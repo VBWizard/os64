@@ -1104,7 +1104,9 @@ SCRIPT OPENS.
   page's address or serial moved (`links_document`), `links_turn`, each
   mirror's origin parsed when its serial moved (so `state` allocates
   nothing), and the head messages no document will take, counted as
-  `no document`. `windows_due` offers a closing child's deadline to the
+  `no document`. The open that returns a link reads its mirror's origin
+  too (`windows_mirror_read`), so a handle is readable in the task that
+  made it. `windows_due` offers a closing child's deadline to the
   loop's sleep.
 - **A link MESSAGE is a queued task** of the document now filed under its
   context: the page on screen's for the window's own links, the frame's
@@ -1189,6 +1191,17 @@ closed and its posts go nowhere, while the window stays on screen with
 - **A closing window's link outlives its window on screen** for at most
   2 s: the window is gone from the screen at once and the process follows
   once its writers are done.
+- **A new window's mirror has its creator's origin, as the creator's
+  binding holds it**, until the window says otherwise. HTML gives the
+  initial `about:blank` its creator's origin; the table carries that
+  origin serialized, and a `file:` page's serializes as `null`, which
+  parses to an opaque origin equal to nothing. So `windows_open` takes the
+  binding's own (`yonder_scripts_origin`), an opaque one with its
+  cluster's identity, and `w.location.href` read at once answers
+  `about:blank`, as in Chrome 159, from `file:` as from `http`. A binding
+  made with frames off has no origin of its own, so there a `file:`
+  page's read throws (DEBTS). Firefox was not captured: in headless
+  screenshot mode its `window.open` answers `null`.
 
 **The proof.** `tools/test_yonder_scripts_host.sh` gains the loopback
 link (`test_yonder_windows.inc`, `test_yonder_windows_os.inc`). The window
@@ -1236,9 +1249,15 @@ condition variables were moved to the monotonic clock the links read.
    an `https` hop are left to WO.4's fixture.
 4. *The page a person opens*, `tools/pages/window-open.html` from `file:`:
    its button opens the child beside it, which shows "saying hello" and
-   "heard back". Once the child closes itself the page shows four `pass`
-   lines and `window.open: 4 of 4`. With `popups = off` its first line
-   is the failure naming `popups = allow`, then `window.open: 0 of 4`.
+   "heard back". Once the child closes itself the page shows five `pass`
+   lines, among them `its address at once: about:blank`, read in the task
+   that opened the window, and `window.open: 5 of 5`. With the mirror read
+   at the open taken out by hand, that line reads `FAIL reading its
+   address at once threw SecurityError` and the count `4 of 5`; with the
+   read put back but the creator's origin left out, the same. With
+   `popups = off` its first line is the failure naming `popups = allow`,
+   then `window.open: 0 of 5` (seen at `0 of 4`, before the fifth step).
+   With frames off the fifth step fails as the DEBTS row says.
 
 **A window that makes no link is what it was.** The yonder of d93ddc6cc
 (before this half) was built out of tree with the build's own compile and

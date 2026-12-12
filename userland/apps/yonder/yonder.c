@@ -34153,8 +34153,10 @@ static const char *s_popups_refused;
 // context of each of its top documents.
 static links_start_t s_start;
 static char s_opened_name[OWL_NAME_MAX + 1];
-// Each link's mirror origin as a way_origin_t, parsed at the page's turn
-// when the mirror's serial moves, so `state` reads it with no allocation.
+// Each link's mirror origin as a way_origin_t, read at the open that
+// returns the link (a new window's is its creator's own, windows_open) and
+// parsed at the page's turn when the mirror's serial moves, so `state`
+// reads it with no allocation.
 typedef struct {
     links_token_t token;
     uint64_t serial;
@@ -34295,6 +34297,19 @@ static void windows_refused_said(const links_counts_t *before, const links_count
         status_rest("No memory for another window.");
 }
 
+// One link's mirror origin, parsed when its serial moved.
+static void windows_mirror_read(MirrorOrigin *o)
+{
+    if (o->token == LINKS_NO_TOKEN)
+        return;
+    links_mirror_t m;
+    links_state(s_links, o->token, &m);
+    if (m.closed || m.serial == o->serial)
+        return;
+    way_origin_of(m.origin, 0, &o->origin);
+    o->serial = m.serial;
+}
+
 // window.open, for a new window or a name the page's own frames do not
 // hold (dom/windows.h). The initiator snapshot, the referrer and the
 // person's activation are read now, the moment the script called; an
@@ -34345,9 +34360,20 @@ static os64_dom_link_t windows_open(void *opaque, os64_dom_t *source, os64_dom_c
     }
     if (answer == LINKS_UNLINKED)
         return OS64_DOM_NO_LINK;
+    // The handle returned reads its mirror's origin at once, not at the
+    // next turn. A new window's is its initial about:blank, whose origin is
+    // its creator's: the binding's own where it has one, so an opaque
+    // origin (a file: page's) is the same origin as the script asking, as
+    // the table's serialized "null" cannot be.
     uint32_t slot = (uint32_t)(token & 0xF) - 1;
-    if (slot < LINKS_SLOTS && s_mirrors[slot].token != token)
-        s_mirrors[slot] = (MirrorOrigin){token, UINT64_MAX, {.opaque = true}};
+    if (slot < LINKS_SLOTS) {
+        if (s_mirrors[slot].token != token)
+            s_mirrors[slot] = (MirrorOrigin){token, UINT64_MAX, {.opaque = true}};
+        windows_mirror_read(&s_mirrors[slot]);
+        way_origin_t own;
+        if (answer == LINKS_OPENED && s_mirrors[slot].serial != UINT64_MAX && yonder_scripts_origin(host, &own))
+            s_mirrors[slot].origin = own;
+    }
     return token;
 }
 
@@ -34391,9 +34417,10 @@ static os64_dom_link_answer_t windows_link(void *opaque, os64_dom_link_t link, c
     return a == LINKS_OK ? OS64_DOM_LINK_OK : a == LINKS_IS_FULL ? OS64_DOM_LINK_FULL : OS64_DOM_LINK_CLOSED;
 }
 
-// The mirror now: the table's, and the origin parsed at the last turn.
-// A mirror whose serial moved since then reads an opaque origin until the
-// next turn, which grants nothing.
+// The mirror now: the table's, and the origin as it was last read (the
+// open that returned the link, or a turn). A mirror whose serial
+// moved since then reads an opaque origin until the next turn, which
+// grants nothing.
 static void windows_state(void *opaque, os64_dom_link_t link, os64_dom_window_state_t *out)
 {
     (void)opaque;
@@ -34492,17 +34519,8 @@ static void windows_document(void)
 // Each known link's mirror origin, parsed when its serial moved.
 static void windows_mirrors(void)
 {
-    for (uint32_t i = 0; i < LINKS_SLOTS; i++) {
-        MirrorOrigin *o = &s_mirrors[i];
-        if (o->token == LINKS_NO_TOKEN)
-            continue;
-        links_mirror_t m;
-        links_state(s_links, o->token, &m);
-        if (m.closed || m.serial == o->serial)
-            continue;
-        way_origin_of(m.origin, 0, &o->origin);
-        o->serial = m.serial;
-    }
+    for (uint32_t i = 0; i < LINKS_SLOTS; i++)
+        windows_mirror_read(&s_mirrors[i]);
 }
 
 // The host a message filed under `context` goes to now: the page on

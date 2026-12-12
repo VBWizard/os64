@@ -891,6 +891,11 @@ const char *yonder_scripts_referrer(const yonder_scripts_t *scripts);
 // inherits from). False, both untouched, for any other host, which asks as
 // its address says.
 bool yonder_scripts_requester(const yonder_scripts_t *scripts, way_origin_t *origin, const char **address);
+// With `frames`: the origin `scripts`' binding was made with, an opaque one
+// carrying its cluster's identity, so it is the same origin as the
+// binding's own. False, `origin` untouched, for a host with no binding or
+// one made without `frames`.
+bool yonder_scripts_origin(const yonder_scripts_t *scripts, way_origin_t *origin);
 // The page's own document.referrer (the options' referrer, kept): what a
 // Reload of the page keeps for the page that replaces it. "" for none.
 const char *yonder_scripts_document_referrer(const yonder_scripts_t *scripts);

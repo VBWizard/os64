@@ -4268,6 +4268,14 @@ bool yonder_scripts_requester(const yonder_scripts_t *s, way_origin_t *origin, c
     return true;
 }
 
+bool yonder_scripts_origin(const yonder_scripts_t *s, way_origin_t *origin)
+{
+    if (s == NULL || s->dom == NULL || (s->kept == NULL && s->frame == NULL))
+        return false;
+    *origin = s->origin;
+    return true;
+}
+
 const char *yonder_scripts_referrer(const yonder_scripts_t *s)
 {
     return s != NULL && !s->url_cut ? s->url : NULL;
