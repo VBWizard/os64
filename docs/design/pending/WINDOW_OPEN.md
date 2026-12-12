@@ -467,7 +467,9 @@ gives a sandboxed frame no page at all, so no sandboxed context calls
 
 No kernel, ABI or libos64 change is expected; WO.3's design state says so
 or says what is missing (`os64_gui_window_focus` for a window whose program
-does not hold the focus is the one to check). libway changes in WO.4.
+does not hold the focus is the one to check). libway changes in WO.4;
+WO.1 makes one of its MIME predicates public (`way_mime_quoted_byte`), so
+its library is rebuilt with that slice too.
 
 | Slice | What | Proof |
 |---|---|---|
