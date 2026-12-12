@@ -40,6 +40,12 @@
 #define LINKS_HELLO_MS 10000u       // a child's whole HELLO, from STARTING
 #define LINKS_CLOSE_MS 3000u        // a child's end-of-file after CLOSE, or the page's turn kills it
 #define LINKS_DRAIN_MS 20u          // a retired link's writer finishes by itself in this, or the drain reads
+#define LINKS_TELL_MS 250u          // a link is told the jar's changes at most this often from the turn
+#define LINKS_JAR_MS 2000u          // an opened window's first load waits at most this for the opener's first JAR
+// The most changes one JAR carries, in bytes: the face's longest change
+// must fit in it, or a cursor could stall behind that change. A tell longer
+// than this goes as several JARs.
+#define LINKS_JAR_CAP (64u << 10)
 
 // A link as libdom holds it: (generation << 4) | (slot + 1), never 0. A
 // slot's generation moves when the slot is freed, so a token kept past its
@@ -67,6 +73,8 @@ typedef enum {
     LINKS_RULE_DIRECTION,            // CLOSE to an opener, CLOSING to an opened window
     LINKS_RULE_JAVASCRIPT,           // a NAVIGATE to a javascript: address
     LINKS_RULE_NO_MEMORY,            // a record arrived with no memory to hold it
+    LINKS_RULE_POLICY,               // a NAVIGATE past the start carrying an opener policy
+    LINKS_RULE_JAR,                  // a JAR whose changes break the jar's format
     LINKS_RULE_PAST_LAST,            // one past the link's own rules
 } links_rule_t;
 
@@ -103,6 +111,42 @@ typedef enum {
     LINKS_ARRIVALS,
 } links_arrival_t;
 
+// What one applied JAR did, as the jar counts it: its changes set or
+// replaced, removed, changing nothing, and dropped (a jar refusing
+// cookies, a set already past its expiry with nothing to remove, no
+// memory).
+typedef struct {
+    uint32_t set, removed, same, dropped;
+} links_jar_applied_t;
+
+// THE WINDOW'S COOKIE JAR, as the links tell it and apply what they are
+// told (WINDOW_OPEN.md § 8; libway's way_jar_watch and its neighbours,
+// which these stand for so this file needs no libway header). Every call
+// but `changes` is made on the page's thread, and none with a link's lock
+// held.
+typedef struct {
+    // A link exists: start stamping changes. False when the window's
+    // cookies are off or on no memory: the links then tell nothing, and
+    // the next link asks again.
+    bool (*watch)(void *opaque);
+    // No link is told any more.
+    void (*unwatch)(void *opaque);
+    // The latest stamp, read without a lock.
+    uint64_t (*tells)(void *opaque);
+    // The changes stamped after `after`, those that came from link `skip`
+    // left out, into `out`, at most `cap` bytes; `*through` is the stamp
+    // they cover through (at `after` when nothing could be told).
+    size_t (*tell)(void *opaque, uint64_t after, uint8_t skip, uint8_t *out, size_t cap, uint64_t *through);
+    // How many changes the bytes hold, or -1 when they break the format. It
+    // reads only its arguments: the reader thread checks each JAR with it.
+    int32_t (*changes)(const uint8_t *bytes, size_t length);
+    // A JAR's changes, from link `from` (slot + 1). False for bytes that
+    // break the format, with nothing changed.
+    bool (*apply)(void *opaque, const uint8_t *bytes, size_t length, uint8_t from, links_jar_applied_t *counts);
+    // Every link still told has heard through `oldest`.
+    void (*told)(void *opaque, uint64_t oldest);
+} links_jar_t;
+
 // What the page gives the links. Every call but `ring` and `pack_free` is
 // made on the page's thread.
 typedef struct {
@@ -129,6 +173,8 @@ typedef struct {
     void (*leave)(void *opaque);
     // Deadlines in milliseconds; 0 takes LINKS_HELLO_MS and LINKS_CLOSE_MS.
     uint32_t hello_ms, close_ms;
+    // The jar; NULL for a window whose links carry no cookies.
+    const links_jar_t *jar;
 } links_env_t;
 
 typedef struct links links_t;
@@ -153,6 +199,10 @@ typedef struct {
     const char *document_address, *document_origin;
     const char *from;
     bool activation;
+    // The policy the new window's first, blank document starts from, as
+    // the start's NAVIGATE carries it (owl.h): 0 for none, else 1 to
+    // OWL_OPENER_POLICIES.
+    uint8_t opener_policy;
 } links_open_ask_t;
 
 typedef enum {
@@ -227,6 +277,21 @@ typedef enum {
 // queued whatever the queue holds: a link has one, and a second asks for
 // nothing more.
 //
+// THE JAR'S CHANGES GO AHEAD (WINDOW_OPEN.md § WO.4b, as built). A link is
+// told what the jar has changed since its cursor at the turn, at most once
+// in LINKS_TELL_MS, and at once ahead of a POST, a NAVIGATE and each
+// record that ends a side's writing, so a message is never read before
+// the cookies set ahead of it. A JAR is held to the bound as a POST is: one
+// that does not fit answers FULL, its cursor where it was, and so does the
+// POST or NAVIGATE behind it. The JAR ahead of a record that ends a side's
+// writing is queued whatever the queue holds, as that record is. When the
+// opener's jar has anything to tell, HELLO says a tell follows the start;
+// it is the first the link writes after the start's records, from stamp 0,
+// and the JAR that completes it is marked OWL_JAR_END (an empty one if
+// nothing was left to tell). A JAR's changes are checked whole as the
+// reader takes it, and a JAR that breaks the jar's format breaks the link.
+// A JAR is applied when the turn reaches it, ahead of any MESSAGE behind it.
+//
 // A message: the pack is the link's once this answers LINKS_OK.
 links_answer_t links_post(links_t *t, links_token_t link, const char *origin, const char *target, uint8_t *pack,
                           size_t pack_length);
@@ -251,6 +316,30 @@ void links_document(links_t *t, const char *address, const char *origin);
 // nothing more from then on.
 void links_context_ended(links_t *t, const void *context);
 void links_cluster_retired(links_t *t, const void *cluster);
+// The top-level document's opener policy switched (way_coop_switch): every
+// link of the window, its parent link too, is told the jar's changes and
+// severed (OWL_SEVER_POLICY). Answers how many were.
+uint32_t links_policy_sever(links_t *t);
+
+// Every link the jar is told over hears what it has not, whatever the pace
+// says: the face calls it before it writes the cookie file, after the
+// turn has applied what the links brought (jar.h § THE ORDER AROUND A
+// SAVE). A link with no room is passed over.
+void links_tell_all(links_t *t);
+
+// THE OPENED WINDOW'S FIRST LOAD WAITS for the opener's first tell when
+// HELLO says one follows, and never longer than LINKS_JAR_MS from the
+// start: the window runs its turn meanwhile and only that load waits. The
+// wait ends at the parent link's JAR marked OWL_JAR_END, at the link's end,
+// or at the deadline, each answered once and counted (links_counts_t).
+typedef enum {
+    LINKS_HOLD_NONE,     // nothing waits: never held, or the end already answered
+    LINKS_HOLD_WAITING,  // the first load waits
+    LINKS_HOLD_END,      // ends now: the opener's first tell is in the jar
+    LINKS_HOLD_ENDED,    // ends now: the parent link ended first
+    LINKS_HOLD_LATE,     // ends now: LINKS_JAR_MS passed first
+} links_hold_t;
+links_hold_t links_hold(links_t *t, uint64_t now_us);
 
 // ── The page's turn ──────────────────────────────────────────────────────
 
@@ -260,7 +349,9 @@ void links_cluster_retired(links_t *t, const void *cluster);
 // os64_micros for the pass) and joins threads that are done.
 void links_turn(links_t *t, uint64_t now_us);
 // The earliest deadline a links_turn must meet, on os64_micros' clock: a
-// closing child's. UINT64_MAX for none; the page sleeps no longer.
+// closing child's, a link's next tell when the jar has changed since its
+// last, or the first load's hold. UINT64_MAX for none; the page sleeps no
+// longer.
 uint64_t links_wake_us(const links_t *t);
 
 // The MESSAGE at the head of a slot's records, if one is there.
@@ -306,6 +397,11 @@ typedef struct {
     const char *origin;      // the mirror's
     uint64_t out_records, out_bytes, in_records, in_bytes, full;
     uint64_t arrivals[LINKS_ARRIVALS];
+    // The jar's changes and the JARs carrying them, told and heard; of the
+    // heard, the changes that changed nothing and those dropped, and the
+    // JARs refused as breaking the format. Counts only: never a cookie.
+    uint64_t jar_told_changes, jar_told_records, jar_heard_changes, jar_heard_records;
+    uint64_t jar_same, jar_dropped, jar_refused;
     links_end_t end;
     uint32_t rule;
     int64_t pid;
@@ -320,12 +416,16 @@ typedef struct {
     uint64_t opened, found, unlinked;
     uint64_t refused_popups, refused_limit, refused_name, refused_javascript, refused_memory;
     uint64_t spawn_failed;
+    uint64_t severed_by_policy;  // links links_policy_sever severed
+    // How the first load's hold ended (links_hold).
+    uint64_t hold_end, hold_ended, hold_late;
     uint32_t live;           // processes not yet reaped
 } links_counts_t;
 
 void links_counts(const links_t *t, links_counts_t *out);
 
-// Frees a table whose threads have all been joined (the host suite's).
+// Frees a table whose threads have all been joined (the host suite's). A
+// jar it watches is unwatched, so the jar must still be there.
 void links_free(links_t *t);
 
 #endif

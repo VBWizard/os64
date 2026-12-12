@@ -368,6 +368,84 @@ static unsigned thread_handles_open(void)
 
 typedef enum { SPAWN_REAL, SPAWN_FAKE, SPAWN_FAIL } SpawnMode;
 
+// ── A fake jar ───────────────────────────────────────────────────────────
+// It stands for libway's (links.h's links_jar_t): a change is a u16 length
+// and its bytes, stamped in the order made, and a change whose first byte
+// is '!' breaks the format. A change made here points at the test's own
+// bytes; one applied keeps its first FAKE_TEXT bytes and its length and
+// hash, which is all a test compares.
+#define FAKE_CHANGES 32
+#define FAKE_TEXT 128
+typedef struct {
+    uint64_t stamp;
+    uint8_t from;
+    size_t length;
+    uint32_t hash;
+    const uint8_t *bytes;      // the test's, for a change made here
+    uint8_t own[FAKE_TEXT];    // the first bytes of an applied one
+} FakeChange;
+
+typedef struct {
+    bool watching, refuse_watch, refusing;
+    unsigned watches, unwatches, told_calls, tell_fails;
+    uint64_t tells, told_oldest;
+    unsigned n;
+    FakeChange changes[FAKE_CHANGES];
+} FakeJar;
+
+#define FAKE_JARS 64
+static FakeJar s_fake_jars[FAKE_JARS];
+static unsigned s_fake_jar_next;
+
+static FakeJar *fake_jar_take(void)
+{
+    FakeJar *j = &s_fake_jars[s_fake_jar_next++ % FAKE_JARS];
+    memset(j, 0, sizeof(*j));
+    return j;
+}
+
+static uint32_t fake_hash(const uint8_t *b, size_t n)
+{
+    uint32_t h = 2166136261u;
+    for (size_t i = 0; i < n; i++) h = (h ^ b[i]) * 16777619u;
+    return h;
+}
+
+static const uint8_t *fake_text(const FakeChange *c) { return c->bytes ? c->bytes : c->own; }
+
+static FakeChange *fake_add(FakeJar *j, const uint8_t *bytes, size_t length, uint8_t from, bool keep)
+{
+    if (j->n >= FAKE_CHANGES) return NULL;
+    FakeChange *c = &j->changes[j->n++];
+    *c = (FakeChange){.stamp = j->watching ? ++j->tells : 0, .from = from, .length = length,
+                      .hash = fake_hash(bytes, length), .bytes = keep ? bytes : NULL};
+    if (!keep) memcpy(c->own, bytes, length < FAKE_TEXT ? length : FAKE_TEXT);
+    return c;
+}
+
+static bool fake_has(const FakeJar *j, const char *text)
+{
+    size_t n = strlen(text);
+    for (unsigned i = 0; i < j->n; i++)
+        if (j->changes[i].length == n && j->changes[i].hash == fake_hash((const uint8_t *)text, n)) return true;
+    return false;
+}
+
+static int32_t fake_changes(const uint8_t *b, size_t length)
+{
+    size_t at = 0;
+    int32_t n = 0;
+    while (at < length) {
+        if (length - at < 2) return -1;
+        size_t l = (size_t)b[at] | (size_t)b[at + 1] << 8;
+        at += 2;
+        if (l == 0 || length - at < l || b[at] == '!') return -1;
+        at += l;
+        n++;
+    }
+    return n;
+}
+
 typedef struct Page Page;
 
 typedef struct {
@@ -404,7 +482,105 @@ struct Page {
     Page *opened;              // for a real window: its own page
     links_start_t start;
     uint64_t clock_us;         // the page's time for its turns and closes; 0: the host's clock
+    FakeJar *jar;
+    unsigned jar_at_message;   // the jar's changes when the page took its latest message
 };
+
+// The fake jar's links_jar_t, on the page's thread (`changes` on any).
+static FakeJar *jar_of(void *opaque) { return ((Page *)opaque)->jar; }
+
+static bool fj_watch(void *opaque)
+{
+    FakeJar *j = jar_of(opaque);
+    j->watches++;
+    if (j->refuse_watch) return false;
+    j->watching = true;
+    // A change made before the watch is stamped at it, as everything the
+    // file does not hold is.
+    for (unsigned i = 0; i < j->n; i++) j->changes[i].stamp = ++j->tells;
+    return true;
+}
+
+static void fj_unwatch(void *opaque)
+{
+    FakeJar *j = jar_of(opaque);
+    j->watching = false;
+    j->unwatches++;
+}
+
+static uint64_t fj_tells(void *opaque) { return jar_of(opaque)->tells; }
+
+static size_t fj_tell(void *opaque, uint64_t after, uint8_t skip, uint8_t *out, size_t cap, uint64_t *through)
+{
+    FakeJar *j = jar_of(opaque);
+    *through = after;
+    if (!j->watching) return 0;
+    if (j->tell_fails) {
+        j->tell_fails--;
+        return 0;
+    }
+    size_t used = 0;
+    uint64_t upto = after;
+    bool all = true;
+    for (unsigned i = 0; i < j->n; i++) {
+        const FakeChange *c = &j->changes[i];
+        if (c->stamp <= after) continue;
+        size_t size = skip != 0 && c->from == skip ? 0 : 2 + c->length;
+        if (used + size > cap) {
+            all = false;
+            break;
+        }
+        if (size) {
+            out[used] = (uint8_t)c->length;
+            out[used + 1] = (uint8_t)(c->length >> 8);
+            memcpy(out + used + 2, fake_text(c), c->length);
+            used += size;
+        }
+        upto = c->stamp;
+    }
+    *through = all ? j->tells : upto;
+    return used;
+}
+
+static bool fj_apply(void *opaque, const uint8_t *b, size_t length, uint8_t from, links_jar_applied_t *counts)
+{
+    Page *p = opaque;
+    FakeJar *j = p->jar;
+    if (fake_changes(b, length) < 0) return false;
+    for (size_t at = 0; at < length;) {
+        size_t l = (size_t)b[at] | (size_t)b[at + 1] << 8;
+        at += 2;
+        bool same = false;
+        for (unsigned i = 0; i < j->n && !same; i++)
+            same = j->changes[i].length == l && j->changes[i].hash == fake_hash(b + at, l);
+        if (j->refusing) counts->dropped++;
+        else if (same) counts->same++;
+        else if (fake_add(j, b + at, l, from, false)) counts->set++;
+        else counts->dropped++;
+        at += l;
+    }
+    return true;
+}
+
+static void fj_told(void *opaque, uint64_t oldest)
+{
+    FakeJar *j = jar_of(opaque);
+    j->told_calls++;
+    j->told_oldest = oldest;
+}
+
+static const links_jar_t kFakeJar = {.watch = fj_watch, .unwatch = fj_unwatch, .tells = fj_tells, .tell = fj_tell,
+                                     .changes = fake_changes, .apply = fj_apply, .told = fj_told};
+
+static void env_ring(void *opaque);
+
+// The page sets a cookie: the jar stamps it and rings the page, as libway's
+// ring does at the first change after a tell.
+static void jar_set(Page *p, const char *text)
+{
+    fake_add(p->jar, (const uint8_t *)text, strlen(text), 0, true);
+    env_ring(p);
+}
 
 static uint64_t page_now(const Page *p) { return p->clock_us ? p->clock_us : (uint64_t)now_us(); }
 
@@ -533,9 +709,10 @@ static void page_init(Page *p, const char *who)
     p->who = who;
     p->next_pid = 100;
     p->taking = true;
+    p->jar = fake_jar_take();
     p->env = (links_env_t){.opaque = p, .spawn = env_spawn, .kill = env_kill, .reap = env_reap,
                            .reaped_other = env_reaped_other, .ring = env_ring, .pack_free = env_pack_free,
-                           .navigate = env_navigate, .focus = env_focus, .leave = env_leave};
+                           .navigate = env_navigate, .focus = env_focus, .leave = env_leave, .jar = &kFakeJar};
 }
 
 // One pass of a page: its turn, its messages, a CLOSE answered by leaving.
@@ -547,6 +724,7 @@ static void page_pass(Page *p)
         for (uint32_t i = 0; i < LINKS_SLOTS; i++) {
             links_message_t m;
             while (links_message_peek(p->t, i, &m)) {
+                p->jar_at_message = p->jar->n;
                 p->messages++;
                 size_t n = m.message.pack.length < sizeof(p->last_pack) ? m.message.pack.length : sizeof(p->last_pack);
                 memcpy(p->last_pack, m.message.pack.bytes, n);
@@ -572,14 +750,15 @@ static bool table_empty(const links_t *t)
     return true;
 }
 
-// Every real window's page, and its exit once its table is empty after it
-// left (or once the suite says it may go).
+// Every real window's page and the windows it opened, and its exit once its
+// table is empty after it left (or once the suite says it may go).
 static void windows_pass(Page *p, bool let_go)
 {
     for (int i = 0; i < MAX_WINDOWS; i++) {
         Window *w = &p->windows[i];
         if (!w->used || !w->page || !w->page->t) continue;
         page_pass(w->page);
+        windows_pass(w->page, let_go);
         if ((w->page->left || let_go) && table_empty(w->page->t)) {
             links_free(w->page->t);
             w->page->t = NULL;
@@ -641,6 +820,19 @@ static bool until_quiet(Page *p, void *arg)
     return true;
 }
 
+// A window's own windows' pages, freed as the window's is.
+static void windows_free(Page *p)
+{
+    for (int i = 0; i < MAX_WINDOWS; i++) {
+        Window *w = &p->windows[i];
+        if (!w->used) continue;
+        window_close_ends(w);
+        if (w->page) windows_free(w->page);
+        free(w->page);
+        w->page = NULL;
+    }
+}
+
 // A case ends with the opener leaving and every fake window gone; a table
 // is freed only once its threads are joined (links_free's contract), so a
 // case that cannot get there leaks, and the leak check says so too.
@@ -660,13 +852,7 @@ static void page_end(Page *p)
         check(quiet, "the case's links all end");
     }
     if (!quiet) return;
-    for (int i = 0; i < MAX_WINDOWS; i++) {
-        Window *w = &p->windows[i];
-        if (!w->used) continue;
-        window_close_ends(w);
-        free(w->page);
-        w->page = NULL;
-    }
+    windows_free(p);
     if (p->t) links_free(p->t);
     p->t = NULL;
 }
@@ -1411,6 +1597,16 @@ static void broken_cases(void)
         owl_navigate_t n = {.address = {(const uint8_t *)"JAVASCRIPT:x", 12}, .initiator = {(const uint8_t *)"o", 1}};
         k->length = owl_put_navigate(b, 600, &n);
     }
+    ADD("policy", true, LINKS_RULE_POLICY);
+    {
+        owl_navigate_t n = {.opener_policy = 1, .address = {(const uint8_t *)"https://b.test/", 15},
+                            .initiator = {(const uint8_t *)"o", 1}};
+        k->length = owl_put_navigate(b, 600, &n);
+    }
+    ADD("jar changes", true, LINKS_RULE_JAR);
+    k->length = owl_put_jar_head(b, 600, 0, 4);
+    memcpy(b + k->length, "\x02\x00!x", 4);
+    k->length += 4;
 #undef ADD
     for (size_t i = 0; i < count; i++) {
         Page p;
@@ -1433,6 +1629,9 @@ static void broken_cases(void)
             fprintf(stderr, "  %s: end %s rule %s\n", cases[i].what, links_end_name(info.end), links_rule_name(info.rule));
         check(ended && info.end == LINKS_END_BROKEN && info.rule == cases[i].rule && info.state == LINKS_CLOSED,
               "broken: the link is CLOSED with the rule");
+        check((info.jar_refused == 1) == (cases[i].rule == LINKS_RULE_JAR) && info.jar_heard_records == 0 &&
+                  p.jar->n == 0,
+              "broken: a JAR breaking the format is refused whole, nothing applied");
         links_mirror_t m;
         links_state(p.t, token, &m);
         check(m.closed, "broken: and reads closed");
@@ -1460,6 +1659,7 @@ static bool until_parent_ended(Page *p, void *arg)
 
 typedef struct {
     int down[2], up[2];
+    uint8_t hello_bits;        // a linked start's HELLO bits, set before opened_make
     Page page;
 } Opened;
 
@@ -1470,7 +1670,7 @@ static bool opened_make(Opened *o, bool linked)
     page_init(&o->page, "opened");
     if (pipe2(o->down, O_CLOEXEC) || pipe2(o->up, O_CLOEXEC)) return false;
     uint8_t start[OWL_START_MAX];
-    owl_hello_t h = {.version = 1, .role = OWL_ROLE_OPENER, .bits = linked ? 0 : OWL_HELLO_NOOPENER, .cookies = 2,
+    owl_hello_t h = {.version = 1, .role = OWL_ROLE_OPENER, .bits = linked ? o->hello_bits : OWL_HELLO_NOOPENER, .cookies = 2,
                      .width = -1, .height = -1, .name = {(const uint8_t *)"w", 1}};
     size_t n = owl_put_hello(start, sizeof(start), &h);
     if (linked) {
@@ -2575,6 +2775,430 @@ static void handles_closed(const char *which)
     check(open == 0, "every thread handle is closed by the end of its case");
 }
 
+// ── The jar over the links ───────────────────────────────────────────────
+
+// The cookies set before a window is opened, while it is asked for and
+// before a post all reach it ahead of the post; nothing comes back.
+static void jar_order_case(void)
+{
+    Page p;
+    page_init(&p, "opener");
+    p.t = links_make(&p.env);
+    jar_set(&p, "sid=1");
+    links_token_t token;
+    links_open_ask_t ask = ask_for("https://b.test/", "");
+    ask.opener_policy = 3;
+    check(links_open(p.t, &ask, &token) == LINKS_OPENED, "jar order: open");
+    check(p.jar->watches == 1 && p.jar->watching, "jar order: the first link watches the jar");
+    check(links_post(p.t, token, "https://a.test", "*", pack_of("early"), 5) == LINKS_OK, "jar order: a post asked");
+    check(links_navigate(p.t, token, "https://b.test/instead", false, "", "https://a.test", false) == LINKS_OK,
+          "jar order: a navigate asked");
+    jar_set(&p, "asking=2");
+    links_turn(p.t, page_now(&p));
+    Window *w = only_window(&p);
+    Page *c = w ? w->page : NULL;
+    check(c && c->t && (c->start.hello.bits & OWL_HELLO_JAR), "jar order: HELLO says a tell follows");
+    if (!c || !c->t) return;
+    char address[OWL_ADDRESS_MAX + 1];
+    span_copy(address, c->start.navigate.address);
+    check(c->start.navigate.opener_policy == 3 && strcmp(address, "https://b.test/instead") == 0,
+          "jar order: the start NAVIGATE carries the policy asked, through a navigate while asking");
+    uint64_t now = page_now(c);
+    check(links_hold(c->t, now) == LINKS_HOLD_WAITING, "jar order: the first load waits");
+    check(links_wake_us(c->t) <= now + (uint64_t)LINKS_JAR_MS * 1000, "jar order: its deadline is a wake");
+    unsigned one = 1, two = 2, three = 3;
+    check(pump(&p, until_child_messages, &one, false), "jar order: the early post arrives");
+    check(c->jar_at_message == 2 && fake_has(c->jar, "sid=1") && fake_has(c->jar, "asking=2"),
+          "jar order: the start's tell went ahead of the post asked with it");
+    check(links_hold(c->t, page_now(c)) == LINKS_HOLD_END && links_hold(c->t, page_now(c)) == LINKS_HOLD_NONE,
+          "jar order: the wait ends at END, answered once");
+    links_counts_t counts;
+    links_counts(c->t, &counts);
+    check(counts.hold_end == 1 && counts.hold_ended == 0 && counts.hold_late == 0, "jar order: and counted");
+    jar_set(&p, "late=3");
+    check(links_post(p.t, token, "https://a.test", "*", pack_of("hi"), 2) == LINKS_OK, "jar order: a post");
+    check(pump(&p, until_child_messages, &two, false) && c->jar_at_message == 3 && fake_has(c->jar, "late=3"),
+          "jar order: a cookie set before a post is applied before the post is reachable");
+    // The same value again changes nothing there.
+    jar_set(&p, "sid=1");
+    check(links_post(p.t, token, "https://a.test", "*", pack_of("re"), 2) == LINKS_OK, "jar order: a third post");
+    check(pump(&p, until_child_messages, &three, false), "jar order: it arrives");
+    // Turns enough for the window to tell what it heard, were it to.
+    for (int i = 0; i < 40; i++) {
+        page_pass(&p);
+        windows_pass(&p, false);
+        nap_ms(10);
+    }
+    links_info_t up = info_of(p.t, token), down = info_of(c->t, links_parent(c->t));
+    check(up.jar_told_records == 3 && up.jar_told_changes == 4, "jar order: the opener's counts");
+    check(down.jar_heard_records == 3 && down.jar_heard_changes == 4 && down.jar_same == 1 && down.jar_dropped == 0 &&
+              c->jar->n == 3,
+          "jar order: the window's counts, the value set again changing nothing");
+    check(p.jar->n == 4 && up.jar_heard_records == 0 && down.jar_told_records == 0,
+          "jar order: nothing heard is told back");
+    check(p.jar->told_calls > 0 && p.jar->told_oldest == p.jar->tells, "jar order: the jar hears what every link has");
+    check(close_now(&p, token) == LINKS_OK && pump(&p, until_slot_free, &token, false), "jar order: closed");
+    check(p.jar->unwatches == 1 && !p.jar->watching, "jar order: the last link's end unwatches the jar");
+    page_end(&p);
+}
+
+// Paced at the turn, at once ahead of a post and a navigate and on asking,
+// not ahead of a focus; a tell short of memory answers FULL and moves
+// nothing.
+static void jar_pace_case(void)
+{
+    Page p;
+    page_init(&p, "opener");
+    p.mode = SPAWN_FAKE;
+    p.clock_us = 1000000;
+    p.t = links_make(&p.env);
+    links_token_t token;
+    links_open_ask_t ask = ask_for("https://b.test/", "");
+    check(links_open(p.t, &ask, &token) == LINKS_OPENED, "jar pace: open");
+    links_turn(p.t, p.clock_us);
+    Window *w = only_window(&p);
+    uint8_t hello[512];
+    fake_write(w, hello, fake_hello(hello, OWL_ROLE_OPENED, OWL_VERSION));
+    check(pump(&p, until_state, &token, false), "jar pace: open link");
+    check(info_of(p.t, token).jar_told_records == 0, "jar pace: an empty jar tells nothing");
+    jar_set(&p, "a=1");
+    check(links_wake_us(p.t) <= p.clock_us, "jar pace: a change never told wakes the turn now");
+    links_turn(p.t, p.clock_us);
+    check(info_of(p.t, token).jar_told_records == 1, "jar pace: the turn tells");
+    p.clock_us += 100000;
+    jar_set(&p, "b=2");
+    links_turn(p.t, p.clock_us);
+    check(info_of(p.t, token).jar_told_records == 1, "jar pace: not again within LINKS_TELL_MS");
+    check(links_wake_us(p.t) == 1000000 + (uint64_t)LINKS_TELL_MS * 1000, "jar pace: the next tell is a wake");
+    p.clock_us = 1000000 + (uint64_t)LINKS_TELL_MS * 1000;
+    links_turn(p.t, p.clock_us);
+    check(info_of(p.t, token).jar_told_records == 2 && links_wake_us(p.t) == UINT64_MAX,
+          "jar pace: told at LINKS_TELL_MS, and nothing owed after");
+    p.clock_us += 10000;
+    jar_set(&p, "c=3");
+    links_tell_all(p.t);
+    check(info_of(p.t, token).jar_told_records == 3, "jar pace: asked for every link, told whatever the pace");
+    jar_set(&p, "d=4");
+    check(links_focus(p.t, token) == LINKS_OK && info_of(p.t, token).jar_told_records == 3,
+          "jar pace: a focus does not tell");
+    check(links_navigate(p.t, token, "https://b.test/2", false, "", "https://a.test", false) == LINKS_OK &&
+              info_of(p.t, token).jar_told_records == 4,
+          "jar pace: a navigate tells first");
+    jar_set(&p, "e=5");
+    p.jar->tell_fails = 1;
+    uint64_t full = info_of(p.t, token).full;
+    uint8_t *pack = pack_of("x");
+    check(links_post(p.t, token, "https://a.test", "*", pack, 1) == LINKS_IS_FULL, "jar pace: a tell short of memory: FULL");
+    free(pack);
+    check(info_of(p.t, token).jar_told_records == 4 && info_of(p.t, token).full == full + 1,
+          "jar pace: counted once, nothing told");
+    check(links_post(p.t, token, "https://a.test", "*", pack_of("y"), 1) == LINKS_OK &&
+              info_of(p.t, token).jar_told_records == 5 && info_of(p.t, token).jar_told_changes == 5,
+          "jar pace: then told from where it was");
+    window_close_ends(w);
+    w->exited = true;
+    check(pump(&p, until_slot_free, &token, false), "jar pace: the link ends");
+    page_end(&p);
+}
+
+// A JAR that does not fit the send bound answers FULL, and the post behind
+// it; the cursor stays, so the tell ahead of CLOSE, which the bound does not
+// hold, carries the change.
+static void jar_full_case(void)
+{
+    Page p;
+    page_init(&p, "opener");
+    p.mode = SPAWN_FAKE;
+    p.env.close_ms = 60000;
+    p.t = links_make(&p.env);
+    links_token_t token;
+    links_open_ask_t ask = ask_for("https://b.test/", "");
+    check(links_open(p.t, &ask, &token) == LINKS_OPENED, "jar full: open");
+    links_turn(p.t, page_now(&p));
+    Window *w = only_window(&p);
+    uint8_t hello[512];
+    fake_write(w, hello, fake_hello(hello, OWL_ROLE_OPENED, OWL_VERSION));
+    check(pump(&p, until_state, &token, false), "jar full: open link");
+    static char address[8001];
+    memcpy(address, "https://b.test/", 15);
+    memset(address + 15, 'a', sizeof(address) - 16);
+    unsigned queued = 0;
+    while (queued < 4096 && links_navigate(p.t, token, address, false, "", "https://a.test", false) == LINKS_OK) queued++;
+    while (queued < 8192 && links_focus(p.t, token) == LINKS_OK) queued++;
+    static const char kBig[] = "big=vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv";
+    jar_set(&p, kBig);
+    uint64_t full = info_of(p.t, token).full;
+    uint8_t *pack = pack_of("p");
+    check(links_post(p.t, token, "https://a.test", "*", pack, 1) == LINKS_IS_FULL, "jar full: the post behind it is FULL");
+    free(pack);
+    links_info_t info = info_of(p.t, token);
+    check(info.jar_told_records == 0 && info.full == full + 1, "jar full: the JAR not queued, counted once");
+    check(close_now(&p, token) == LINKS_OK && info_of(p.t, token).jar_told_records == 1,
+          "jar full: the tell ahead of CLOSE is queued at the bound");
+    size_t jar_length = OWL_JAR_HEAD_BYTES + 2 + sizeof(kBig) - 1;
+    uint8_t last[256];
+    check(read_to_end(w, last, jar_length + OWL_HEADER_BYTES), "jar full: the stream read to its end");
+    check(last[4] == OWL_JAR && last[12] == 0 && last[13] == sizeof(kBig) - 1 &&
+              memcmp(last + 15, kBig, sizeof(kBig) - 1) == 0 && last[jar_length + 4] == OWL_CLOSE,
+          "jar full: the change the FULL left is told, then CLOSE");
+    window_close_ends(w);
+    w->exited = true;
+    check(pump(&p, until_slot_free, &token, false), "jar full: the link ends");
+    page_end(&p);
+}
+
+typedef struct {
+    Page *page;
+    links_token_t token;
+} LinkOf;
+
+static bool until_link_open(Page *p, void *arg)
+{
+    (void)p;
+    LinkOf *l = arg;
+    return state_of(l->page->t, l->token) == LINKS_OPEN;
+}
+
+static bool until_link_free(Page *p, void *arg)
+{
+    (void)p;
+    LinkOf *l = arg;
+    return info_of(l->page->t, l->token).token != l->token;
+}
+
+static bool until_has(Page *p, void *arg)
+{
+    (void)p;
+    return fake_has(((Page *)arg)->jar, "g=1");
+}
+
+// Three windows in a chain: the grandchild's change reaches the opener
+// through the window between, and no jar hears it back.
+static void jar_chain_case(void)
+{
+    Page a;
+    page_init(&a, "opener");
+    a.t = links_make(&a.env);
+    links_token_t tb, tc;
+    links_open_ask_t ask = ask_for("https://b.test/", "");
+    check(links_open(a.t, &ask, &tb) == LINKS_OPENED && pump(&a, until_state, &tb, false), "jar chain: a opens b");
+    Page *b = only_window(&a)->page;
+    ask = ask_for("https://c.test/", "");
+    check(links_open(b->t, &ask, &tc) == LINKS_OPENED, "jar chain: b opens c");
+    LinkOf bc = {b, tc};
+    check(pump(&a, until_link_open, &bc, false), "jar chain: c's link open");
+    Page *c = only_window(b)->page;
+    jar_set(c, "g=1");
+    check(pump(&a, until_has, &a, false), "jar chain: c's change reaches a");
+    for (int i = 0; i < 40; i++) {
+        page_pass(&a);
+        windows_pass(&a, false);
+        nap_ms(10);
+    }
+    check(fake_has(b->jar, "g=1") && a.jar->n == 1 && b->jar->n == 1 && c->jar->n == 1,
+          "jar chain: each jar holds it once");
+    check(info_of(c->t, links_parent(c->t)).jar_heard_records == 0 && info_of(b->t, tc).jar_told_records == 0 &&
+              info_of(a.t, tb).jar_told_records == 0 && info_of(b->t, links_parent(b->t)).jar_told_records == 1,
+          "jar chain: told on up the chain, never back");
+    check(close_now(b, tc) == LINKS_OK && pump(&a, until_link_free, &bc, false), "jar chain: b closes c");
+    page_end(&a);
+}
+
+static bool until_hold_ends(Page *p, void *arg)
+{
+    links_hold_t *h = arg;
+    *h = links_hold(p->t, (uint64_t)now_us());
+    return *h != LINKS_HOLD_WAITING;
+}
+
+static bool until_jar_has(Page *p, void *arg) { return fake_has(p->jar, arg); }
+
+// The opened window's first load waits: for END, not for a JAR without
+// it; for the link's end; or until LINKS_JAR_MS.
+static void jar_hold_cases(void)
+{
+    static const links_hold_t kWant[] = {LINKS_HOLD_END, LINKS_HOLD_ENDED, LINKS_HOLD_LATE};
+    for (int how = 0; how < 3; how++) {
+        Opened *o = calloc(1, sizeof(*o));
+        o->hello_bits = OWL_HELLO_JAR;
+        check(opened_make(o, true), "hold: made");
+        Page *p = &o->page;
+        uint64_t now = (uint64_t)now_us();
+        check(links_hold(p->t, now) == LINKS_HOLD_WAITING, "hold: the first load waits");
+        check(links_wake_us(p->t) > now && links_wake_us(p->t) <= now + (uint64_t)LINKS_JAR_MS * 1000,
+              "hold: its deadline is a wake");
+        links_hold_t got = LINKS_HOLD_WAITING;
+        if (how == 0) {
+            uint8_t bytes[64];
+            size_t n = owl_put_jar_head(bytes, sizeof(bytes), 0, 5);
+            memcpy(bytes + n, "\x03\x00x=1", 5);
+            n += 5;
+            check(write(o->down[1], bytes, n) == (ssize_t)n, "hold: a JAR");
+            check(opened_until(o, until_jar_has, "x=1"), "hold: applied");
+            check(links_hold(p->t, (uint64_t)now_us()) == LINKS_HOLD_WAITING, "hold: a JAR without END keeps it");
+            n = owl_put_jar_head(bytes, sizeof(bytes), OWL_JAR_END, 5);
+            memcpy(bytes + n, "\x03\x00y=2", 5);
+            n += 5;
+            check(write(o->down[1], bytes, n) == (ssize_t)n, "hold: the JAR marked END");
+            check(opened_until(o, until_hold_ends, &got) && fake_has(p->jar, "y=2"),
+                  "hold: ends with its changes applied");
+        } else if (how == 1) {
+            close(o->down[1]);
+            o->down[1] = -1;
+            check(opened_until(o, until_hold_ends, &got), "hold: ends");
+        } else {
+            got = links_hold(p->t, now + (uint64_t)LINKS_JAR_MS * 1000);
+        }
+        check(got == kWant[how] && links_hold(p->t, now) == LINKS_HOLD_NONE, "hold: the end, answered once");
+        links_counts_t counts;
+        links_counts(p->t, &counts);
+        check(counts.hold_end == (how == 0) && counts.hold_ended == (how == 1) && counts.hold_late == (how == 2),
+              "hold: counted by its end");
+        if (o->down[1] >= 0) close(o->down[1]);
+        int64_t by = now_us() + 5000000;
+        while (!table_empty(p->t) && now_us() < by) {
+            page_pass(p);
+            nap_ms(1);
+        }
+        bool ended = table_empty(p->t);
+        check(ended, "hold: its threads end");
+        if (ended) links_free(p->t);
+        check(p->jar->unwatches == 1, "hold: the jar unwatched");
+        close(o->up[0]);
+        free(o);
+    }
+}
+
+static bool until_both_orphaned(Page *p, void *arg)
+{
+    (void)arg;
+    unsigned done = 0;
+    for (int i = 0; i < MAX_WINDOWS; i++) {
+        Window *w = &p->windows[i];
+        if (!w->used || !w->page) continue;
+        if (!w->page->t) {
+            done++;
+            continue;
+        }
+        links_mirror_t m;
+        links_state(w->page->t, links_parent(w->page->t), &m);
+        done += m.closed && fake_has(w->page->jar, "s=1");
+    }
+    return done == 2;
+}
+
+// An opener's policy switching severs every link, its changes told first;
+// an opened window's severs its parent.
+static void jar_policy_cases(void)
+{
+    Page p;
+    page_init(&p, "opener");
+    p.t = links_make(&p.env);
+    links_token_t t1, t2;
+    links_open_ask_t ask = ask_for("https://b.test/", "");
+    check(links_open(p.t, &ask, &t1) == LINKS_OPENED && links_open(p.t, &ask, &t2) == LINKS_OPENED,
+          "policy: two windows");
+    check(pump(&p, until_state, &t1, false) && pump(&p, until_state, &t2, false), "policy: both open");
+    check(p.jar->watches == 1, "policy: the jar watched once for both");
+    jar_set(&p, "s=1");
+    check(links_policy_sever(p.t) == 2 && state_of(p.t, t1) == LINKS_SEVERED && state_of(p.t, t2) == LINKS_SEVERED,
+          "policy: every link severed");
+    check(info_of(p.t, t1).jar_told_records == 1 && info_of(p.t, t2).jar_told_records == 1,
+          "policy: each told first");
+    links_counts_t counts;
+    links_counts(p.t, &counts);
+    check(counts.severed_by_policy == 2 && links_policy_sever(p.t) == 0, "policy: counted, and none left");
+    check(pump(&p, until_both_orphaned, NULL, false), "policy: both windows heard the change, then the SEVER");
+    page_end(&p);
+
+    Page q;
+    page_init(&q, "opener");
+    q.t = links_make(&q.env);
+    links_token_t t;
+    ask = ask_for("https://b.test/", "");
+    check(links_open(q.t, &ask, &t) == LINKS_OPENED && pump(&q, until_state, &t, false), "policy: a window");
+    Page *c = only_window(&q)->page;
+    jar_set(c, "up=1");
+    check(links_policy_sever(c->t) == 1, "policy: the opened window severs its parent");
+    links_mirror_t m;
+    links_state(c->t, links_parent(c->t), &m);
+    check(m.closed, "policy: its opener reads null");
+    check(pump(&q, until_ended, &t, false) && info_of(q.t, t).end == LINKS_END_SEVERED && fake_has(q.jar, "up=1"),
+          "policy: the opener hears the change, then the SEVER");
+    page_end(&q);
+
+    // On the wire: SEVER says why.
+    Page f;
+    page_init(&f, "opener");
+    f.mode = SPAWN_FAKE;
+    f.t = links_make(&f.env);
+    ask = ask_for("https://b.test/", "");
+    check(links_open(f.t, &ask, &t) == LINKS_OPENED, "policy: a fake window");
+    links_turn(f.t, page_now(&f));
+    Window *w = only_window(&f);
+    uint8_t hello[512];
+    fake_write(w, hello, fake_hello(hello, OWL_ROLE_OPENED, OWL_VERSION));
+    check(pump(&f, until_state, &t, false) && links_policy_sever(f.t) == 1, "policy: severed");
+    uint8_t last[13];
+    check(read_to_end(w, last, sizeof(last)) && last[4] == OWL_SEVER && last[12] == OWL_SEVER_POLICY,
+          "policy: SEVER's why is the policy");
+    window_close_ends(w);
+    w->exited = true;
+    check(pump(&f, until_slot_free, &t, false), "policy: the fake window's link ends");
+    page_end(&f);
+}
+
+// Cookies off: the jar will not watch, so nothing is told and HELLO says
+// nothing follows; the next link asks again.
+static void jar_off_case(void)
+{
+    Page p;
+    page_init(&p, "opener");
+    p.mode = SPAWN_FAKE;
+    p.jar->refuse_watch = true;
+    jar_set(&p, "x=1");
+    p.t = links_make(&p.env);
+    links_token_t token;
+    links_open_ask_t ask = ask_for("https://b.test/", "");
+    check(links_open(p.t, &ask, &token) == LINKS_OPENED && p.jar->watches == 1 && !p.jar->watching,
+          "jar off: open, the jar not watched");
+    links_turn(p.t, page_now(&p));
+    links_start_t *start = malloc(sizeof(*start));
+    links_start_read(only_window(&p)->in, start);
+    check(start->ok && !(start->hello.bits & OWL_HELLO_JAR), "jar off: HELLO says no tell follows");
+    free(start);
+    check(info_of(p.t, token).jar_told_records == 0, "jar off: nothing told");
+    links_token_t other;
+    check(links_open(p.t, &ask, &other) == LINKS_OPENED && p.jar->watches == 2, "jar off: the next link asks again");
+    page_end(&p);
+}
+
+// The longest change a tell carries crosses in one JAR.
+static void jar_longest_case(void)
+{
+    static uint8_t longest[LINKS_JAR_CAP - 2];
+    memset(longest, 'L', sizeof(longest));
+    Page p;
+    page_init(&p, "opener");
+    p.t = links_make(&p.env);
+    fake_add(p.jar, longest, sizeof(longest), 0, true);
+    links_token_t token;
+    links_open_ask_t ask = ask_for("https://b.test/", "");
+    check(links_open(p.t, &ask, &token) == LINKS_OPENED && pump(&p, until_state, &token, false), "jar longest: open");
+    Page *c = only_window(&p)->page;
+    int64_t by = now_us() + 5000000;
+    while (c->jar->n == 0 && now_us() < by) {
+        page_pass(&p);
+        windows_pass(&p, false);
+        nap_ms(1);
+    }
+    check(c->jar->n == 1 && c->jar->changes[0].length == sizeof(longest) &&
+              c->jar->changes[0].hash == fake_hash(longest, sizeof(longest)) &&
+              info_of(p.t, token).jar_told_records == 1,
+          "jar longest: one JAR, whole");
+    page_end(&p);
+}
+
 int main(void)
 {
     // SIGPIPE keeps its default: a write that finds no reader ends the suite.
@@ -2617,6 +3241,14 @@ int main(void)
     state_case(), handles_closed("state");
     allocation_cases(), handles_closed("allocation");
     leave_case(), handles_closed("leave");
+    jar_order_case(), handles_closed("jar order");
+    jar_pace_case(), handles_closed("jar pace");
+    jar_full_case(), handles_closed("jar full");
+    jar_chain_case(), handles_closed("jar chain");
+    jar_hold_cases(), handles_closed("jar hold");
+    jar_policy_cases(), handles_closed("jar policy");
+    jar_off_case(), handles_closed("jar off");
+    jar_longest_case(), handles_closed("jar longest");
     check(threads_live() == 0, "no thread outlives its case");
     check(s_copy_violations == 0, "no copy was read with patience");
     printf("links: %u checks, %u failed\n", checks, failures);

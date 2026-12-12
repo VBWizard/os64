@@ -3,7 +3,10 @@
 (userland/apps/yonder/links.c: tokens and their generations, the limit and
 its reap, the open's refusals and its name lookup, the start bytes, the
 reader's rules and bounds, the drain, the HELLO and CLOSE deadlines, SEVER,
-STATE, leaving), against tools/test_yonder_links_host.sh: a mutant is CAUGHT
+STATE, leaving, the jar's tells (their pace, their bound, what goes ahead
+of what, the cursor, the skip), END and the opened window's hold, and the
+opener policy's NAVIGATE and sever), against
+tools/test_yonder_links_host.sh: a mutant is CAUGHT
 when the suite fails, MISSED when it passes, which means a test is missing
 and gets written. A build failure is neither. A mutant that hangs is caught
 by the timeout.
@@ -20,7 +23,13 @@ exit again, unless a broken record ended the link inside the close's
 deadline, a race no test can place), and a CLOSE turning the drain off (an
 opened window that took CLOSE ends its link only once its writer is done,
 so the drain finds the writer done before it reads, with the rule or
-without it).
+without it). Nor, from the jar: a link left over at an unwatch losing its
+`jar_on` (a link that is no longer told is one whose writing has ended),
+the unwatch in links_free (the suite frees a table only after its links
+ended, which unwatched it already), the unwatch when links_make_opened's
+threads do not start (no test reads the jar of a window that failed to
+start), and a jar the watch refused still telling (the jar itself then
+stamps nothing).
 """
 import argparse
 import pathlib
@@ -211,8 +220,8 @@ mutants = [
      '(uint64_t)deadline_ms(t->env.close_ms, LINKS_CLOSE_MS) * 1000',
      '(uint64_t)LINKS_CLOSE_MS * 1000'),
     ('the-wake-forgets-a-closing-child', LINKS,
-     'if (s && close_owed(s) && s->close_by_us < wake) wake = s->close_by_us;',
-     'if (s && close_owed(s) && s->close_by_us < wake && !s->closing) wake = s->close_by_us;'),
+     'if (close_owed(s) && s->close_by_us < wake) wake = s->close_by_us;',
+     'if (close_owed(s) && s->close_by_us < wake && !s->closing) wake = s->close_by_us;'),
     ('a-closed-link-takes-verbs', LINKS,
      '    send_terminal(s, OWL_CLOSE, 0);\n    s->closing = true;',
      '    send_terminal(s, OWL_CLOSE, 0);\n    s->closing = false;'),
@@ -242,15 +251,15 @@ mutants = [
 
     # The record that ends a side's writing, in the slot's own node.
     ('the-last-record-is-held-to-the-bound', LINKS,
-     '    if (s->term_queued) return;\n    s->term_queued = true;',
-     '    if (s->term_queued || !send_room(s, OWL_HEADER_BYTES + 1)) return;\n    s->term_queued = true;'),
+     '    jar_tell(s, TELL_EXEMPT);\n    s->term_queued = true;',
+     '    jar_tell(s, TELL_EXEMPT);\n    if (!send_room(s, OWL_HEADER_BYTES + 1)) return;\n    s->term_queued = true;'),
     ('the-last-record-needs-memory', LINKS,
-     '    if (s->term_queued) return;\n    s->term_queued = true;',
-     '    if (s->term_queued) return;\n    void *probe = os64_malloc(1);\n    if (!probe) return;\n    os64_free(probe);\n'
+     '    jar_tell(s, TELL_EXEMPT);\n    s->term_queued = true;',
+     '    jar_tell(s, TELL_EXEMPT);\n    void *probe = os64_malloc(1);\n    if (!probe) return;\n    os64_free(probe);\n'
      '    s->term_queued = true;'),
     ('a-second-last-record-is-queued', LINKS,
-     '    if (s->term_queued) return;\n    s->term_queued = true;',
-     '    if (s->term_queued && type == 0xff) return;\n    s->term_queued = true;'),
+     '    if (s->term_queued) return;\n    jar_tell(s, TELL_EXEMPT);',
+     '    if (s->term_queued && type == 0xff) return;\n    jar_tell(s, TELL_EXEMPT);'),
     ('the-last-record-is-not-last', LINKS,
      '*n = (LinkNode){.type = (uint8_t)type, .bytes = s->term_bytes, .last = true};',
      '*n = (LinkNode){.type = (uint8_t)type, .bytes = s->term_bytes, .last = type == 0};'),
@@ -303,6 +312,139 @@ mutants = [
     ('leaving-never-closes-a-writer', LINKS,
      'send_terminal(s, !s->child && s->state == LINKS_OPEN ? OWL_CLOSING : (owl_type_t)0, 0);',
      'if (s->state == LINKS_FREE) send_terminal(s, OWL_CLOSING, 0);'),
+
+    # The jar: what is told, when, and what is heard.
+    ('the-turn-tells-nothing', LINKS,
+     '        jar_pace(s, now_us);\n',
+     '        (void)jar_pace;\n'),
+    ('a-tell-ignores-the-pace', LINKS,
+     'if (s->told_us != 0 && now_us - s->told_us < (uint64_t)LINKS_TELL_MS * 1000) return;',
+     'if (now_us == 0) return;'),
+    ('a-post-goes-ahead-of-its-cookies', LINKS,
+     '    // The cookies set before the post reach the peer before it does.\n    if (!jar_tell(s, TELL_HELD)) return LINKS_IS_FULL;\n',
+     '    // The cookies set before the post reach the peer before it does.\n'),
+    ('a-full-tell-lets-the-post-through', LINKS,
+     '    // The cookies set before the post reach the peer before it does.\n    if (!jar_tell(s, TELL_HELD)) return LINKS_IS_FULL;\n',
+     '    // The cookies set before the post reach the peer before it does.\n    (void)jar_tell(s, TELL_HELD);\n'),
+    ('a-navigate-goes-ahead-of-its-cookies', LINKS,
+     '    if (!jar_tell(s, TELL_HELD)) return LINKS_IS_FULL;\n    LinkNode *n = size && send_room',
+     '    LinkNode *n = size && send_room'),
+    ('the-terminal-tells-nothing', LINKS,
+     '    jar_tell(s, TELL_EXEMPT);\n    s->term_queued = true;',
+     '    s->term_queued = true;'),
+    ('the-terminal-tell-is-held-to-the-bound', LINKS,
+     '    jar_tell(s, TELL_EXEMPT);\n    s->term_queued = true;',
+     '    jar_tell(s, TELL_HELD);\n    s->term_queued = true;'),
+    ('a-jar-past-the-bound-is-queued', LINKS,
+     'room == TELL_EXEMPT || send_room(s, size) ? send_node(s) : NULL;',
+     'room == TELL_EXEMPT || send_room(s, 0) ? send_node(s) : NULL;'),
+    ('a-full-jar-moves-the-cursor', LINKS,
+     '                if (node) os64_free(node);\n                s->full++;\n                return false;',
+     '                if (node) os64_free(node);\n                s->full++;\n                s->told_through = through;\n                return false;'),
+    ('a-full-jar-is-not-counted', LINKS,
+     '                if (node) os64_free(node);\n                s->full++;\n                return false;',
+     '                if (node) os64_free(node);\n                return false;'),
+    ('a-tell-short-of-memory-answers-nothing', LINKS,
+     '            if (through == s->told_through) {\n                s->full++;\n                return false;\n            }',
+     '            if (through == s->told_through) {\n                s->full++;\n                return true;\n            }'),
+    ('a-tell-skips-nothing', LINKS,
+     'n = jar->tell(t->env.opaque, s->told_through, (uint8_t)(s->index + 1), t->scratch, LINKS_JAR_CAP,',
+     'n = jar->tell(t->env.opaque, s->told_through, (uint8_t)0, t->scratch, LINKS_JAR_CAP,'),
+    ('a-jar-is-heard-from-another-link', LINKS,
+     'jar->apply(t->env.opaque, heard->changes.bytes, heard->changes.length, (uint8_t)(s->index + 1), &counts)',
+     'jar->apply(t->env.opaque, heard->changes.bytes, heard->changes.length, (uint8_t)(s->index + 2), &counts)'),
+    ('the-start-tell-goes-behind-the-asked-post', LINKS,
+     '    os64_lock_release(&s->lock);\n    jar_tell(s, TELL_HELD);\n    os64_lock_acquire(&s->lock);\n    if (asked) {\n'
+     '        if (s->sq_tail) s->sq_tail->next = asked;\n        else s->sq_head = asked;\n'
+     '        s->sq_tail = asked_tail;\n        s->sq_bytes += asked_bytes;\n    }\n    os64_lock_release(&s->lock);\n',
+     '    os64_lock_release(&s->lock);\n    os64_lock_acquire(&s->lock);\n    if (asked) {\n'
+     '        if (s->sq_tail) s->sq_tail->next = asked;\n        else s->sq_head = asked;\n'
+     '        s->sq_tail = asked_tail;\n        s->sq_bytes += asked_bytes;\n    }\n    os64_lock_release(&s->lock);\n'
+     '    jar_tell(s, TELL_HELD);\n'),
+    ('the-jar-never-hears-what-links-heard', LINKS,
+     '        t->env.jar->told(t->env.opaque, oldest);\n',
+     '        (void)oldest;\n'),
+    ('the-last-link-leaves-the-jar-watched', LINKS,
+     '    if (!any) {\n        jar_end(t);\n        return;',
+     '    if (!any) {\n        return;'),
+    ('every-link-watches-again', LINKS,
+     '    if (t->watching) return true;\n    if (!t->env.jar) return false;',
+     '    if (!t->env.jar) return false;'),
+    ('tell-all-tells-nothing', LINKS,
+     'if (s && jar_live(s)) jar_tell(s, TELL_HELD);',
+     'if (s && !jar_live(s)) jar_tell(s, TELL_HELD);'),
+    ('the-next-tell-is-no-wake', LINKS,
+     '        if (jar_owed(s) && tell_us < wake) wake = tell_us;\n',
+     '        (void)tell_us;\n'),
+    ('told-changes-not-counted', LINKS,
+     's->jar_told_changes += changes > 0 ? (uint64_t)changes : 0;',
+     's->jar_told_changes += changes > 0 ? 0 : 0;'),
+    ('a-same-change-not-counted', LINKS,
+     '    s->jar_same += counts.same;\n',
+     ''),
+
+    # The start's tell, END, and the opened window's hold.
+    ('hello-never-says-a-tell-follows', LINKS,
+     '(ask->noreferrer ? OWL_HELLO_NOREFERRER : 0) | (jar ? OWL_HELLO_JAR : 0));',
+     '(ask->noreferrer ? OWL_HELLO_NOREFERRER : 0) | (jar ? 0 : 0));'),
+    ('one-stamp-owes-no-end', LINKS,
+     's->jar_end_owed = s->jar_on && t->env.jar->tells(t->env.opaque) > 0;',
+     's->jar_end_owed = s->jar_on && t->env.jar->tells(t->env.opaque) > 1;'),
+    ('the-end-is-never-marked', LINKS,
+     'owl_put_jar_head(bytes, size, end ? OWL_JAR_END : 0, (uint32_t)n);',
+     'owl_put_jar_head(bytes, size, 0, (uint32_t)n);'),
+    ('every-jar-is-marked-end', LINKS,
+     'owl_put_jar_head(bytes, size, end ? OWL_JAR_END : 0, (uint32_t)n);',
+     'owl_put_jar_head(bytes, size, OWL_JAR_END, (uint32_t)n);'),
+    ('the-end-owed-is-never-paid', LINKS,
+     '        if (end) s->jar_end_owed = false;\n',
+     ''),
+    ('a-jar-without-end-ends-the-hold', LINKS,
+     'if (!s->child && (heard->bits & OWL_JAR_END)) t->hold_end_seen = true;',
+     'if (!s->child) t->hold_end_seen = true;'),
+    ('the-hold-never-ends-at-end', LINKS,
+     '    if (t->hold_end_seen) {\n        end = LINKS_HOLD_END;',
+     '    if (false) {\n        end = LINKS_HOLD_END;'),
+    ('the-hold-outlives-its-link', LINKS,
+     '} else if (!s || s->ended || !delivering(s)) {',
+     '} else if (!s) {'),
+    ('the-hold-has-no-deadline', LINKS,
+     '} else if (now_us >= t->hold_by_us) {',
+     '} else if (now_us == 0) {'),
+    ('the-hold-is-answered-again', LINKS,
+     '    t->holding = false;\n    return end;',
+     '    return end;'),
+    ('the-hold-is-no-wake', LINKS,
+     '    if (t->holding && t->hold_by_us < wake) wake = t->hold_by_us;\n',
+     ''),
+
+    # The opener policy: the start's NAVIGATE, a later one, the sever.
+    ('the-start-forgets-its-policy', LINKS,
+     '    navigate.opener_policy = ask->opener_policy;\n',
+     ''),
+    ('a-navigate-while-asking-forgets-the-policy', LINKS,
+     '        navigate.opener_policy = s->start_policy;\n',
+     ''),
+    ('a-later-navigate-may-carry-a-policy', LINKS,
+     '        if (navigate.opener_policy != 0) return LINKS_RULE_POLICY;\n',
+     ''),
+    ('a-policy-sever-spares-the-parent', LINKS,
+     '    uint32_t severed = 0;\n    for (uint32_t i = 0; i < LINKS_SLOTS; i++) {',
+     '    uint32_t severed = 0;\n    for (uint32_t i = 1; i < LINKS_SLOTS; i++) {'),
+    ('a-policy-sever-gives-another-why', LINKS,
+     '        sever(s, OWL_SEVER_POLICY);\n',
+     '        sever(s, OWL_SEVER_CONTEXT_ENDED);\n'),
+    ('a-policy-sever-is-not-counted', LINKS,
+     '    t->counts.severed_by_policy += severed;\n',
+     ''),
+
+    # A JAR the jar's format refuses.
+    ('a-jar-breaking-the-format-is-taken', LINKS,
+     'return env && env->changes(jar.changes.bytes, jar.changes.length) < 0 ? LINKS_RULE_JAR : LINKS_RULE_NONE;',
+     'return env && env->changes(jar.changes.bytes, jar.changes.length) < -1 ? LINKS_RULE_JAR : LINKS_RULE_NONE;'),
+    ('a-refused-jar-is-not-counted', LINKS,
+     '    if (s->p_rule == LINKS_RULE_JAR) s->jar_refused++;\n',
+     ''),
 ]
 
 

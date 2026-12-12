@@ -95,6 +95,17 @@ typedef struct LinkSlot {
     LinkNode term_node;
     uint8_t term_bytes[SEND_INLINE];
     bool term_queued;
+    uint8_t start_policy;   // the start NAVIGATE's opener_policy, kept while ASKING may rewrite it
+
+    // The jar (the page's own). `jar_on`: the link is told the jar's
+    // changes; `told_through` is its cursor, `told_us` the clock of the
+    // turn it was last told at or after. `jar_end_owed`: HELLO said the
+    // opener's first tell follows, and the JAR completing it has not been
+    // queued.
+    bool jar_on, jar_end_owed;
+    uint64_t told_through, told_us;
+    uint64_t jar_told_changes, jar_told_records, jar_heard_changes, jar_heard_records;
+    uint64_t jar_same, jar_dropped, jar_refused;
 } LinkSlot;
 
 typedef struct {
@@ -120,10 +131,23 @@ struct links {
     bool has_last[LINKS_SLOTS];
     links_info_t last[LINKS_SLOTS];
     char last_origin[LINKS_SLOTS][OWL_ORIGIN_MAX + 1];
+    // The jar: watched while a link is told (`scratch` is a tell's bytes
+    // before they are queued), `told_oldest` the last stamp given to
+    // env.jar->told, `now_us` the last turn's clock, which a tell outside
+    // the turn is stamped with.
+    bool watching;
+    uint8_t *scratch;
+    uint64_t told_oldest, now_us;
+    // The opened window's first load (links_hold).
+    bool holding, hold_end_seen;
+    uint64_t hold_by_us;
 };
 
+_Static_assert(LINKS_JAR_CAP <= OWL_JAR_CHANGES_MAX, "a tell's bytes fit one JAR");
+
 static const char *const kLinkRuleNames[] = {
-    "hello not first", "hello again", "version", "role", "direction", "javascript", "no memory",
+    "hello not first", "hello again", "version", "role", "direction", "javascript", "no memory", "policy",
+    "jar changes",
 };
 _Static_assert(sizeof(kLinkRuleNames) / sizeof(kLinkRuleNames[0]) == LINKS_RULE_PAST_LAST - LINKS_RULE_HELLO_NOT_FIRST,
                "a name for each of the link's own rules");
@@ -359,13 +383,178 @@ static bool send_room(LinkSlot *s, uint64_t bytes)
     return room;
 }
 
+// ── The jar ──────────────────────────────────────────────────────────────
+
+static bool delivering(const LinkSlot *s);
+
+typedef enum { TELL_HELD, TELL_EXEMPT } TellRoom;
+
+// What the jar has for link `s` past its cursor, queued as JARs behind what
+// the link has queued already. Each JAR is held to the send bound but for
+// TELL_EXEMPT, the tell ahead of a record that ends the link's writing.
+// The JAR whose changes reach the jar's latest stamp carries OWL_JAR_END
+// while one is owed, and an empty JAR carries it when nothing was left to
+// tell. True when the cursor reached the latest stamp; false when a JAR did
+// not fit or memory was short (counted in `full`), the cursor then after
+// the last JAR queued, so nothing is skipped and the rest is told later.
+static bool jar_tell(LinkSlot *s, TellRoom room)
+{
+    links_t *t = s->t;
+    if (!s->jar_on || !t->watching || s->term_queued || s->state == LINKS_ASKING) return true;
+    const links_jar_t *jar = t->env.jar;
+    uint64_t target = jar->tells(t->env.opaque);
+    if (s->told_through >= target && !s->jar_end_owed) return true;
+    s->told_us = t->now_us;
+    while (s->told_through < target || s->jar_end_owed) {
+        uint64_t through = s->told_through;
+        size_t n = 0;
+        if (through < target) {
+            n = jar->tell(t->env.opaque, s->told_through, (uint8_t)(s->index + 1), t->scratch, LINKS_JAR_CAP,
+                          &through);
+            // Nothing covered: the jar was short of memory to sort.
+            if (through == s->told_through) {
+                s->full++;
+                return false;
+            }
+        }
+        bool end = s->jar_end_owed && through >= target;
+        // Bytes to send, or the END owed on none; otherwise the stamps
+        // covered were this link's own changes, which it is not told.
+        if (n > 0 || end) {
+            size_t size = OWL_JAR_HEAD_BYTES + n;
+            LinkNode *node = room == TELL_EXEMPT || send_room(s, size) ? send_node(s) : NULL;
+            uint8_t *bytes = node ? os64_malloc(size) : NULL;
+            if (!bytes) {
+                if (node) os64_free(node);
+                s->full++;
+                return false;
+            }
+            owl_put_jar_head(bytes, size, end ? OWL_JAR_END : 0, (uint32_t)n);
+            os64_memcpy(bytes + OWL_JAR_HEAD_BYTES, t->scratch, n);
+            int32_t changes = jar->changes(t->scratch, n);
+            node->type = OWL_JAR;
+            node->bytes = bytes;
+            node->own_bytes = true;
+            node->length = (uint32_t)size;
+            send_append(s, node);
+            s->jar_told_records++;
+            s->jar_told_changes += changes > 0 ? (uint64_t)changes : 0;
+        }
+        s->told_through = through;
+        if (end) s->jar_end_owed = false;
+    }
+    return true;
+}
+
+// A link the jar's changes are still told to: its cursor holds back what
+// the jar may forget.
+static bool jar_live(const LinkSlot *s)
+{
+    return s->jar_on && !s->term_queued && !s->ended && delivering(s);
+}
+
+// The first link to be told: the jar starts stamping. False when it will
+// not (cookies off, no memory); the link is then told nothing.
+static bool jar_begin(links_t *t)
+{
+    if (t->watching) return true;
+    if (!t->env.jar) return false;
+    t->scratch = os64_malloc(LINKS_JAR_CAP);
+    if (!t->scratch) return false;
+    if (!t->env.jar->watch(t->env.opaque)) {
+        os64_free(t->scratch);
+        t->scratch = NULL;
+        return false;
+    }
+    t->watching = true;
+    t->told_oldest = 0;
+    return true;
+}
+
+static void jar_end(links_t *t)
+{
+    t->env.jar->unwatch(t->env.opaque);
+    os64_free(t->scratch);
+    t->scratch = NULL;
+    t->watching = false;
+    t->told_oldest = 0;
+    // A link left over is told nothing: a later watch starts its stamps
+    // again, and only the links made then are told them.
+    for (uint32_t i = 0; i < LINKS_SLOTS; i++)
+        if (t->slots[i]) t->slots[i]->jar_on = false;
+}
+
+// After the turn: the jar forgets what every live link has heard, and stops
+// stamping when no link is told.
+static void jar_settle(links_t *t)
+{
+    if (!t->watching) return;
+    bool any = false;
+    uint64_t oldest = UINT64_MAX;
+    for (uint32_t i = 0; i < LINKS_SLOTS; i++) {
+        const LinkSlot *s = t->slots[i];
+        if (!s || !jar_live(s)) continue;
+        any = true;
+        if (s->told_through < oldest) oldest = s->told_through;
+    }
+    if (!any) {
+        jar_end(t);
+        return;
+    }
+    if (oldest > t->told_oldest) {
+        t->told_oldest = oldest;
+        t->env.jar->told(t->env.opaque, oldest);
+    }
+}
+
+// A link owes a tell: the jar has changed past its cursor, or its END is
+// owed.
+static bool jar_owed(const LinkSlot *s)
+{
+    const links_t *t = s->t;
+    if (!s->jar_on || !t->watching || s->term_queued || s->state == LINKS_ASKING) return false;
+    return s->jar_end_owed || s->told_through < t->env.jar->tells(t->env.opaque);
+}
+
+// The turn's tell: at most once in LINKS_TELL_MS for each link.
+static void jar_pace(LinkSlot *s, uint64_t now_us)
+{
+    if (!jar_owed(s)) return;
+    if (s->told_us != 0 && now_us - s->told_us < (uint64_t)LINKS_TELL_MS * 1000) return;
+    jar_tell(s, TELL_HELD);
+}
+
+// A JAR heard, applied to the jar as from this link (its changes were
+// checked whole as the reader took it). The parent link's END ends the
+// first load's wait.
+static void jar_hear(LinkSlot *s, const owl_jar_t *heard)
+{
+    links_t *t = s->t;
+    const links_jar_t *jar = t->env.jar;
+    s->jar_heard_records++;
+    if (!s->child && (heard->bits & OWL_JAR_END)) t->hold_end_seen = true;
+    if (!jar) return;
+    int32_t changes = jar->changes(heard->changes.bytes, heard->changes.length);
+    s->jar_heard_changes += changes > 0 ? (uint64_t)changes : 0;
+    links_jar_applied_t counts = {0, 0, 0, 0};
+    if (!jar->apply(t->env.opaque, heard->changes.bytes, heard->changes.length, (uint8_t)(s->index + 1), &counts)) {
+        s->jar_refused++;
+        return;
+    }
+    s->jar_same += counts.same;
+    s->jar_dropped += counts.dropped;
+}
+
 // The record that ends this side's writing, in the slot's own node: it
 // cannot fail, and a link that has queued one queues no second (the writer
 // closes its end after the first). Type 0 is the END at leaving, which
-// writes nothing.
+// writes nothing. The jar's changes the link has not heard go ahead of it,
+// whatever the queue holds: a window that sets a cookie and closes must
+// not lose the cookie to a full queue.
 static void send_terminal(LinkSlot *s, owl_type_t type, uint8_t why)
 {
     if (s->term_queued) return;
+    jar_tell(s, TELL_EXEMPT);
     s->term_queued = true;
     LinkNode *n = &s->term_node;
     *n = (LinkNode){.type = (uint8_t)type, .bytes = s->term_bytes, .last = true};
@@ -410,10 +599,11 @@ static owl_navigate_t navigate_fields(const char *address, bool replace, const c
 
 // HELLO, STATE (when linked) and NAVIGATE: what an opener writes into an
 // empty pipe before its child runs. 0 when a field breaks owl's rules.
-static size_t compose_start(uint8_t *out, const links_open_ask_t *ask, size_t *navigate_at)
+// `jar`: the opener's first tell follows them.
+static size_t compose_start(uint8_t *out, const links_open_ask_t *ask, bool jar, size_t *navigate_at)
 {
     uint8_t bits = (uint8_t)((ask->popup ? OWL_HELLO_POPUP : 0) | (ask->noopener ? OWL_HELLO_NOOPENER : 0) |
-                             (ask->noreferrer ? OWL_HELLO_NOREFERRER : 0));
+                             (ask->noreferrer ? OWL_HELLO_NOREFERRER : 0) | (jar ? OWL_HELLO_JAR : 0));
     owl_hello_t hello = {.version = OWL_VERSION, .role = OWL_ROLE_OPENER, .bits = bits, .cookies = ask->cookies,
                          .width = ask->width, .height = ask->height,
                          .name = {(const uint8_t *)ask->name, (uint32_t)ask->name_length}};
@@ -428,6 +618,7 @@ static size_t compose_start(uint8_t *out, const links_open_ask_t *ask, size_t *n
     *navigate_at = at;
     owl_navigate_t navigate = navigate_fields(ask->address, false, ask->noreferrer ? "" : ask->from,
                                               ask->document_origin, ask->activation);
+    navigate.opener_policy = ask->opener_policy;
     size_t n = owl_put_navigate(out + at, OWL_START_MAX - at, &navigate);
     return n == 0 ? 0 : at + n;
 }
@@ -462,7 +653,7 @@ static links_open_answer_t open_unlinked(links_t *t, const links_open_ask_t *ask
         return LINKS_REFUSED;
     }
     size_t navigate_at;
-    size_t length = compose_start(start, ask, &navigate_at);
+    size_t length = compose_start(start, ask, false, &navigate_at);
     int32_t down[2];
     int64_t pid = -1;
     if (length != 0 && os64_pipe(down) >= 0) {
@@ -540,7 +731,12 @@ links_open_answer_t links_open(links_t *t, const links_open_ask_t *ask, links_to
         t->counts.refused_memory++;
         return LINKS_REFUSED;
     }
-    s->start_length = compose_start(s->start, ask, &s->navigate_at);
+    // The first link watches the jar. HELLO says a tell follows when the
+    // jar has anything stamped to tell from 0.
+    s->jar_on = jar_begin(t);
+    s->jar_end_owed = s->jar_on && t->env.jar->tells(t->env.opaque) > 0;
+    s->start_policy = ask->opener_policy;
+    s->start_length = compose_start(s->start, ask, s->jar_end_owed, &s->navigate_at);
     if (s->start_length == 0) {
         slot_free(s);
         t->counts.spawn_failed++;
@@ -636,6 +832,24 @@ static void start(LinkSlot *s)
     s->out = down[1];
     s->copy = down[0];
     s->state = LINKS_STARTING;
+    // The jar's first tell goes ahead of what the page queued while the
+    // link was asked for (a POST in the same script as the open): no
+    // thread runs yet, so the queue is set aside and put back behind it.
+    os64_lock_acquire(&s->lock);
+    LinkNode *asked = s->sq_head, *asked_tail = s->sq_tail;
+    uint64_t asked_bytes = s->sq_bytes;
+    s->sq_head = s->sq_tail = NULL;
+    s->sq_bytes = 0;
+    os64_lock_release(&s->lock);
+    jar_tell(s, TELL_HELD);
+    os64_lock_acquire(&s->lock);
+    if (asked) {
+        if (s->sq_tail) s->sq_tail->next = asked;
+        else s->sq_head = asked;
+        s->sq_tail = asked_tail;
+        s->sq_bytes += asked_bytes;
+    }
+    os64_lock_release(&s->lock);
     if (!threads_start(s)) {
         // No thread holds an end: close them and end the window.
         os64_close(s->in);
@@ -702,7 +916,18 @@ static uint32_t record_rule(Reading *r, const LinkNode *n)
         owl_navigate_t navigate;
         owl_rule_t rule = owl_parse_navigate(n->bytes, n->length, &navigate);
         if (rule != OWL_OK) return rule;
+        // A policy is the start's alone, which the start's reader takes.
+        if (navigate.opener_policy != 0) return LINKS_RULE_POLICY;
         return span_scheme_is_javascript(navigate.address) ? LINKS_RULE_JAVASCRIPT : LINKS_RULE_NONE;
+    }
+    case OWL_JAR: {
+        // Checked whole here, on the reader, so a JAR the page reaches
+        // applies all its changes or the link broke before it.
+        owl_jar_t jar;
+        owl_rule_t rule = owl_parse_jar(n->bytes, n->length, &jar);
+        if (rule != OWL_OK) return rule;
+        const links_jar_t *env = s->t->env.jar;
+        return env && env->changes(jar.changes.bytes, jar.changes.length) < 0 ? LINKS_RULE_JAR : LINKS_RULE_NONE;
     }
     case OWL_MESSAGE: {
         owl_message_t message;
@@ -1055,7 +1280,13 @@ links_t *links_make_opened(const links_env_t *env, const links_start_t *start, i
     hello->length = (uint32_t)owl_put_hello(hello->bytes, SEND_INLINE, &back);
     send_append(s, hello);
     t->parent = token_of(s);
+    s->jar_on = jar_begin(t);
+    if (start->hello.bits & OWL_HELLO_JAR) {
+        t->holding = true;
+        t->hold_by_us = (uint64_t)os64_micros() + (uint64_t)LINKS_JAR_MS * 1000;
+    }
     if (!threads_start(s)) {
+        if (t->watching) jar_end(t);
         slot_free(s);
         os64_free(t);
         close_ends(in, out, copy);
@@ -1091,6 +1322,8 @@ links_answer_t links_post(links_t *t, links_token_t link, const char *origin, co
     }
     size_t head = owl_size_message_head(&m);
     if (head == 0) return LINKS_IS_CLOSED;
+    // The cookies set before the post reach the peer before it does.
+    if (!jar_tell(s, TELL_HELD)) return LINKS_IS_FULL;
     LinkNode *n = send_room(s, head + pack_length) ? send_node(s) : NULL;
     if (!n) {
         s->full++;
@@ -1147,13 +1380,16 @@ links_answer_t links_navigate(links_t *t, links_token_t link, const char *addres
     if (address && scheme_is_javascript(address)) return LINKS_IS_JAVASCRIPT;
     owl_navigate_t navigate = navigate_fields(address, replace, from, initiator, activation);
     if (s->state == LINKS_ASKING) {
-        // Nothing is written yet: this NAVIGATE is the start's.
+        // Nothing is written yet: this NAVIGATE is the start's, and keeps
+        // the start's policy.
+        navigate.opener_policy = s->start_policy;
         size_t n = owl_put_navigate(s->start + s->navigate_at, OWL_START_MAX - s->navigate_at, &navigate);
         if (n == 0) return LINKS_IS_FULL;
         s->start_length = s->navigate_at + n;
         return LINKS_OK;
     }
     size_t size = owl_size_navigate(&navigate);
+    if (!jar_tell(s, TELL_HELD)) return LINKS_IS_FULL;
     LinkNode *n = size && send_room(s, size) ? send_node(s) : NULL;
     uint8_t *bytes = n ? os64_malloc(size) : NULL;
     if (!bytes) {
@@ -1216,6 +1452,53 @@ void links_cluster_retired(links_t *t, const void *cluster)
         LinkSlot *s = t->slots[i];
         if (s && delivering(s) && s->cluster == cluster) sever(s, OWL_SEVER_CLUSTER_RETIRED);
     }
+}
+
+// Every link, the parent's too: the document that made them is not the one
+// now in the window (WINDOW_OPEN.md § 3). A link whose last record is
+// queued already is ending of itself and is not counted.
+uint32_t links_policy_sever(links_t *t)
+{
+    if (!t) return 0;
+    uint32_t severed = 0;
+    for (uint32_t i = 0; i < LINKS_SLOTS; i++) {
+        LinkSlot *s = t->slots[i];
+        if (!s || !delivering(s) || s->term_queued) continue;
+        sever(s, OWL_SEVER_POLICY);
+        severed++;
+    }
+    t->counts.severed_by_policy += severed;
+    return severed;
+}
+
+void links_tell_all(links_t *t)
+{
+    if (!t) return;
+    for (uint32_t i = 0; i < LINKS_SLOTS; i++) {
+        LinkSlot *s = t->slots[i];
+        if (s && jar_live(s)) jar_tell(s, TELL_HELD);
+    }
+}
+
+links_hold_t links_hold(links_t *t, uint64_t now_us)
+{
+    if (!t || !t->holding) return LINKS_HOLD_NONE;
+    const LinkSlot *s = slot_of(t, t->parent);
+    links_hold_t end;
+    if (t->hold_end_seen) {
+        end = LINKS_HOLD_END;
+        t->counts.hold_end++;
+    } else if (!s || s->ended || !delivering(s)) {
+        end = LINKS_HOLD_ENDED;
+        t->counts.hold_ended++;
+    } else if (now_us >= t->hold_by_us) {
+        end = LINKS_HOLD_LATE;
+        t->counts.hold_late++;
+    } else {
+        return LINKS_HOLD_WAITING;
+    }
+    t->holding = false;
+    return end;
 }
 
 // ── The page's turn ──────────────────────────────────────────────────────
@@ -1291,6 +1574,12 @@ static void apply(LinkSlot *s)
             t->env.navigate(t->env.opaque, token_of(s), s->context, &navigate);
             break;
         }
+        case OWL_JAR: {
+            owl_jar_t jar;
+            owl_parse_jar(n->bytes, n->length, &jar);
+            jar_hear(s, &jar);
+            break;
+        }
         case OWL_FOCUS:
             if (!t->focused) t->env.focus(t->env.opaque);
             t->focused = true;
@@ -1340,6 +1629,7 @@ static void end_if_ended(LinkSlot *s)
         if (s->end == LINKS_END_NONE || end != LINKS_END_EOF) s->end = end;
     }
     s->end_rule = s->p_rule;
+    if (s->p_rule == LINKS_RULE_JAR) s->jar_refused++;
     if (s->child) {
         if (s->state != LINKS_SEVERED) s->state = LINKS_CLOSED;
     } else {
@@ -1419,6 +1709,7 @@ void links_turn(links_t *t, uint64_t now_us)
 {
     if (!t) return;
     t->focused = false;
+    t->now_us = now_us;
     for (uint32_t i = 0; i < LINKS_SLOTS; i++) {
         LinkSlot *s = t->slots[i];
         if (!s) continue;
@@ -1431,19 +1722,27 @@ void links_turn(links_t *t, uint64_t now_us)
         apply(s);
         end_if_ended(s);
         kill_if_late(s, now_us);
+        // The jar's changes go ahead of the document's STATE, as they went
+        // ahead of everything the page asked for since the last turn.
+        jar_pace(s, now_us);
         state_hand_off(s);
         join_if_done(s);
     }
+    jar_settle(t);
 }
 
 uint64_t links_wake_us(const links_t *t)
 {
     uint64_t wake = UINT64_MAX;
     if (!t) return wake;
-    for (uint32_t i = 1; i < LINKS_SLOTS; i++) {
+    for (uint32_t i = 0; i < LINKS_SLOTS; i++) {
         const LinkSlot *s = t->slots[i];
-        if (s && close_owed(s) && s->close_by_us < wake) wake = s->close_by_us;
+        if (!s) continue;
+        if (close_owed(s) && s->close_by_us < wake) wake = s->close_by_us;
+        uint64_t tell_us = s->told_us + (uint64_t)LINKS_TELL_MS * 1000;
+        if (jar_owed(s) && tell_us < wake) wake = tell_us;
     }
+    if (t->holding && t->hold_by_us < wake) wake = t->hold_by_us;
     return wake;
 }
 
@@ -1573,6 +1872,13 @@ static void info_of(const LinkSlot *s, links_info_t *out)
     out->in_bytes = s->in_bytes;
     out->full = s->full;
     for (uint32_t i = 0; i < LINKS_ARRIVALS; i++) out->arrivals[i] = s->arrivals[i];
+    out->jar_told_changes = s->jar_told_changes;
+    out->jar_told_records = s->jar_told_records;
+    out->jar_heard_changes = s->jar_heard_changes;
+    out->jar_heard_records = s->jar_heard_records;
+    out->jar_same = s->jar_same;
+    out->jar_dropped = s->jar_dropped;
+    out->jar_refused = s->jar_refused;
     out->end = s->end;
     out->rule = s->end_rule;
     out->pid = s->row >= 0 && t->rows[s->row].used ? t->rows[s->row].pid : -1;
@@ -1588,6 +1894,7 @@ void links_counts(const links_t *t, links_counts_t *out)
 void links_free(links_t *t)
 {
     if (!t) return;
+    if (t->watching) jar_end(t);
     for (uint32_t i = 0; i < LINKS_SLOTS; i++)
         if (t->slots[i]) slot_free(t->slots[i]);
     os64_free(t);
