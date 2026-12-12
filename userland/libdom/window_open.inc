@@ -1084,11 +1084,21 @@ static JSValue open_navigate(os64_dom_t *window, DBrowsingContext *context, JSCo
     return result;
 }
 
-/* HTML's window open steps for `dom`'s window: the address resolved
- * against the entry document, which is also the initiator the host
- * snapshots; the target chosen among `dom`'s window's own contexts (the
- * keywords, then a frame by name); anything else asked of the host, and
- * the handle for its link filed where `dom` files them (handle_list). */
+/* HTML's "fully active" for a window: its binding delivering and, when it
+ * shows a browsing context, that context still its own
+ * (window_document_context): a frame whose iframe left its document, or a
+ * discarded context, is not. */
+static bool window_fully_active(os64_dom_t *dom)
+{
+    return d_delivery_active(dom) && (!dom->browsing_context || window_document_context(dom));
+}
+
+/* HTML's window open steps for `dom`'s window: a window or entry not fully
+ * active answered null; the address resolved against the entry document,
+ * which is also the initiator the host snapshots; the target chosen among
+ * `dom`'s window's own contexts (the keywords, then a frame by name);
+ * anything else asked of the host, and the handle for its link filed where
+ * `dom` files them (handle_list). */
 JSValue d_window_open(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *argv)
 {
     DString url = {0}, target = {0}, features = {0};
@@ -1103,8 +1113,12 @@ JSValue d_window_open(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *a
     char address[OS64_DOM_URL_MAX];
     address[0] = 0;
     if (!converted) goto done;
-    if (!entry || !d_delivery_active(entry) || !d_delivery_active(dom)) {
-        d_error(ctx, "InvalidStateError", "The document that called open is inactive");
+    /* Asked after the conversions, which run script that may remove this
+     * window's frame: a window or an entry not fully active asks nothing
+     * and answers null, as Chrome 159 does (Firefox 161 throws an error no
+     * standard names). */
+    if (!entry || !d_delivery_active(entry) || !window_fully_active(dom)) {
+        result = JS_NULL;
         goto done;
     }
     if (url.data && url.length &&

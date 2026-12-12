@@ -807,6 +807,70 @@ static void wo_frames_cases(void)
     check(wo.ended == 1 && wo.ended_context == c2, "window.open frames: the removed frame ended once");
     check(os64_dom_context_discard(c2, os64_dom_context_generation(c2), &out) == OS64_JS_OK && wo.ended == 1,
           "window.open frames: its discard ends nothing more");
+    /* A frame that removes its own iframe is no longer fully active: open()
+     * asks nothing and answers null, a keyword included, and the
+     * three-argument document.open throws InvalidAccessError; the removal
+     * inside the address's conversion counts too. */
+    wo_realm_run(realm,
+        "for(const id of ['four','five']){const f=document.createElement('iframe');f.id=id;document.body.append(f);}",
+        "window.open frames: two more frames");
+    os64_dom_child_t gone = wo_child(cluster, &a, "https://a.test/gone");
+    os64_dom_child_t gone2 = wo_child(cluster, &a, "https://a.test/gone2");
+    os64_dom_context_t *c4 = os64_dom_context_create(cluster, root, gone.binding,
+                                                     native_id(document->document, "four"), "gone", &out).context;
+    os64_dom_context_t *c5 = os64_dom_context_create(cluster, root, gone2.binding,
+                                                     native_id(document->document, "five"), "gone2", &out).context;
+    check(c4 && c5, "window.open frames: the two frames hold windows");
+    wo_provide(gone.binding, 0);
+    wo_provide(gone2.binding, 0);
+    unsigned opens = wo.opens;
+    wo_realm_run(gone.realm, "assert(open('/before')===null,'asked, refused');", "window.open frames: a frame asks");
+    check(wo.opens == opens + 1 && wo.ended == 1, "window.open frames: the frame asked once, nothing ended");
+    wo_realm_run(gone.realm,
+        "parent.document.getElementById('four').remove();"
+        "assert(open('/x')===null,'a removed frame opens nothing');"
+        "assert(open('','_self')===null,'nor answers a keyword');"
+        "let e=null;try{document.open('/d','n','')}catch(x){e=x}"
+        "assert(e&&e.name==='InvalidAccessError','three-argument document.open throws');",
+        "window.open frames: a frame that removed its own iframe");
+    check(wo.opens == opens + 1 && wo.ended == 2 && wo.ended_context == c4,
+          "window.open frames: the removed frame asked nothing and ended once");
+    check(os64_dom_context_discard(c4, os64_dom_context_generation(c4), &out) == OS64_JS_OK && wo.ended == 2,
+          "window.open frames: its discard ends nothing more");
+    /* A frame still in its document whose realm retires inside the
+     * address's conversion no longer delivers: null, nothing asked. */
+    os64_dom_child_t retiring = wo_child(cluster, &a, "https://a.test/retiring");
+    wo_realm_run(realm, "const f=document.createElement('iframe');f.id='six';document.body.append(f);",
+                 "window.open frames: a frame to retire");
+    check(os64_dom_context_create(cluster, root, retiring.binding, native_id(document->document, "six"), "retiring",
+                                  &out).context != NULL,
+          "window.open frames: the frame to retire holds a window");
+    wo_provide(retiring.binding, 0);
+    retirement_realms[2] = retiring.realm;
+    check(os64_js_realm_task_begin(retiring.realm, OS64_JS_ABI_ID, "window.open retire", &out) == OS64_JS_OK,
+          "window.open frames: a task to expose the retirement mark");
+    JSContext *rctx = os64_js_realm_context(retiring.realm, OS64_JS_ABI_ID, &out);
+    JSValue rglobal = JS_GetGlobalObject(rctx);
+    check(JS_SetPropertyStr(rctx, rglobal, "retire",
+                            JS_NewCFunctionMagic(rctx, retirement_mark, "retire", 0, JS_CFUNC_generic_magic, 2)) >= 0,
+          "window.open frames: the retirement mark exposed");
+    JS_FreeValue(rctx, rglobal);
+    check(os64_js_task_end(runtime, OS64_JS_ABI_ID, &out) == OS64_JS_OK, "window.open frames: its task ends");
+    wo_realm_run(retiring.realm,
+        "let r;try{r=open({toString(){retire();return '/x'}})}catch(x){r=x}"
+        "assert(r===null,'a window that stopped delivering opens nothing');",
+        "window.open frames: a frame retired inside a conversion");
+    retirement_realms[2] = NULL;
+    check(os64_js_realm_is_retired(retiring.realm) && wo.opens == opens + 1,
+          "window.open frames: a retired window asked nothing");
+    wo_realm_run(gone2.realm,
+        "const f=parent.document.getElementById('five');"
+        "assert(open({toString(){f.remove();return '/x'}})===null,'removed while its address converted');",
+        "window.open frames: the frame removed inside a conversion");
+    check(wo.opens == opens + 1 && wo.ended == 2,
+          "window.open frames: removed in a conversion, nothing asked and nothing ended");
+    check(os64_dom_context_discard(c5, os64_dom_context_generation(c5), &out) == OS64_JS_OK && wo.ended == 2,
+          "window.open frames: a frame that never asked ends nothing");
     /* The top's own asks never end a context; a frame discarded by the top's
      * replacement ends after the commit. */
     wo_realm_run(first.realm, "open('/v');", "window.open frames: the same-origin frame asks");
@@ -818,7 +882,7 @@ static void wo_frames_cases(void)
     wo.watch_next = next.binding;
     check(os64_dom_context_replace(root, os64_dom_context_generation(root), next.binding, &out) == OS64_JS_OK,
           "window.open frames: the top navigates");
-    check(wo.ended == 2 && wo.ended_context == c1 && wo.ended_after_commit,
+    check(wo.ended == 3 && wo.ended_context == c1 && wo.ended_after_commit,
           "window.open frames: the frame it discarded ended after the commit, the top did not");
     wo_realm_run(next.realm, "assert(window.name==='the-top','an opened window keeps its name');",
                  "window.open frames: the name across origins");

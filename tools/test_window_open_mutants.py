@@ -29,8 +29,9 @@ the keywords' case and their answer with noopener, a named frame with
 noopener navigated and null, the asker's own context first, an untouched
 frame of its document offered to the hook, and the familiarity rule,
 `_blank` sent with no name,
-an unresolvable address, noopener null whatever the host answers) and
-three-argument document.open.
+an unresolvable address, noopener null whatever the host answers, a window
+not fully active asking nothing and answering null) and three-argument
+document.open (refused from a removed frame).
 
 The shape is test_clone_pack_mutants.py's: each mutant is applied to the
 tree's copy of its file, the suite is run, and the file is put back from
@@ -235,8 +236,18 @@ mutants = [
      '    if (link != OS64_DOM_NO_LINK && !asked.noopener) result = d_handle(dom, ctx, link, false);\n',
      '    if (link != OS64_DOM_NO_LINK) result = d_handle(dom, ctx, link, false);\n'),
     ('three-argument-document-open-not-routed', WINDOW,
-     '        if (argc >= 3) {\n            if (made != NULL || !d_delivery_active(dom))\n',
-     '        if (argc >= 30) {\n            if (made != NULL || !d_delivery_active(dom))\n'),
+     '        if (argc >= 3) {\n            if (made != NULL || !window_fully_active(dom))\n',
+     '        if (argc >= 30) {\n            if (made != NULL || !window_fully_active(dom))\n'),
+    ('document-open-from-a-removed-frame-routed', WINDOW,
+     '            if (made != NULL || !window_fully_active(dom))\n',
+     '            if (made != NULL || !d_delivery_active(dom))\n'),
+    ('a-removed-frame-asks-the-host', OPEN,
+     '    if (!entry || !d_delivery_active(entry) || !window_fully_active(dom)) {\n',
+     '    if (!entry || !d_delivery_active(entry) || !d_delivery_active(dom)) {\n'),
+    ('an-inactive-window-throws', OPEN,
+     '    if (!entry || !d_delivery_active(entry) || !window_fully_active(dom)) {\n        result = JS_NULL;\n',
+     '    if (!entry || !d_delivery_active(entry) || !window_fully_active(dom)) {\n'
+     '        d_error(ctx, "InvalidStateError", "The document that called open is inactive");\n'),
 ]
 
 

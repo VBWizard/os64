@@ -652,9 +652,14 @@ link, &message, &refusal)` for each MESSAGE, freeing the pack with
 thread, under a provider loan; a call into this header from inside a
 task or a loan is refused (`BUSY`, `REFUSED`).
 
-**`window.open`'s steps.** The address is resolved against the entry
-document (SyntaxError when it cannot be); the entry or this window's
-document inactive is InvalidStateError. An empty target is `_blank`.
+**`window.open`'s steps.** After the arguments are converted (which runs
+script, and so may remove this window's frame), a window that is not
+fully active asks nothing and answers `null`, a keyword included: its
+binding or the entry not delivering, or its context discarded or its
+iframe gone from its document. That is Chrome 159's answer from a frame
+that removed itself; Firefox 161 throws an error no standard names
+(captured). The address is resolved against the entry document
+(SyntaxError when it cannot be). An empty target is `_blank`.
 HTML's features tokenizer and popup check: `width`/`innerwidth`,
 `height`/`innerheight`, `popup`, `noopener`, `noreferrer` (which sets
 `noopener`), and the bar features for the popup check alone. `noopener`
@@ -692,8 +697,9 @@ context:
   handle for the link.
 
 `document.open` with three arguments is `window.open` on the document's
-window; on a document with no window or an inactive one,
-InvalidAccessError.
+window; on a document with no window or one not fully active (a frame
+that removed its own iframe among them), InvalidAccessError, as both
+browsers throw.
 
 **The handle** is a `Window` with a null prototype and window_cross_names'
 seventeen keys, whatever the two origins: the other window is another
@@ -824,13 +830,17 @@ one appended in the same task found by name through the frames hook, the
 host's `open` asked nothing, and one the hook refuses left to the host's
 `open`, a named frame with `noopener`, a cross-realm function, `top.close()` from either frame,
 `context_ended` on removal and after a replace's commit, never for the
-root, and the opened top's name kept across an origin change. Every
+root, a frame that removed its own iframe (or had it removed inside the
+address's conversion) and one whose realm retired inside it opening
+nothing and answering `null`, a keyword included, the three-argument
+`document.open` there throwing, `context_ended` still told once, and the
+opened top's name kept across an origin change. Every
 allocation refused in turn across an open, a post, a location read and an
 arrival. `tools/test_window_open_mutants.py`, one mutant for each rule,
-53 of them, each built under the suite's `-Werror`.
+56 of them, each built under the suite's `-Werror`.
 
-`--window-open` makes 320 checks in about 1 s in the target profile and
-1,781 in about 31 s sanitized, where the sweep refuses 248 allocations.
+`--window-open` makes 337 checks in about 1 s in the target profile and
+1,798 in about 30 s sanitized, where the sweep refuses 248 allocations.
 
 **Booked** (DEBTS.md § Classic browser scripting): the mirror's other
 keys; `noreferrer` on an existing context; HTML's termination nesting

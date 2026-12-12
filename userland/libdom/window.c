@@ -274,6 +274,7 @@ static size_t before_fragment(const char *url)
 }
 
 static int fragment_navigation(os64_dom_t *dom, JSContext *ctx, const char *url, bool replace);
+static bool window_fully_active(os64_dom_t *dom);
 
 /* `name` as the URL parser's fragment state writes it: the fragment
  * percent-encode set (C0 controls, space, `"`, `<`, `>`, backtick, and
@@ -487,10 +488,11 @@ static JSValue window_member(JSContext *ctx, JSValueConst self, int argc, JSValu
         return document_write(dom, ctx, argc, argv, magic == W_WRITELN);
     case W_OPEN:
         /* With three arguments, open() is the window's window.open, for a
-         * document that is fully active: a document made by script has no
-         * window to open from. */
+         * document that is fully active (window_fully_active): a document
+         * made by script has no window to open from, and a frame whose
+         * iframe left its document is not fully active. */
         if (argc >= 3) {
-            if (made != NULL || !d_delivery_active(dom))
+            if (made != NULL || !window_fully_active(dom))
                 return d_error(ctx, "InvalidAccessError", "This document is not fully active");
             return d_window_open(dom, ctx, argc, argv);
         }
