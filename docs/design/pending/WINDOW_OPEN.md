@@ -1964,7 +1964,8 @@ reads its handle not closed; Yes opens the window, which says hello); B
 a No); C a link aimed at `_blank` (never asked; its window has no
 opener); D the same with `rel=opener` (its window says hello); E a script
 clicking C (asked under `ask`); F eight opens at one press (under `allow`
-seven open and the eighth is refused, and C is refused as a ninth); G a
+with no other window open all eight open, and C is then refused as a
+ninth); G a
 page that asks as it loads (asked under `ask` and `allow`; Back withdraws
 the question). Its "What to see" says what each setting does to each
 door. The forms are the window-open fixture's (a `file:` page sends no
@@ -1982,9 +1983,10 @@ line; G asked at load, Back withdrew it; the forms 1 and 2 opened
 unasked, 3 asked and Yes opened it, 4 was sent in place, 5's link opened
 a window; `login.html`'s Open, then Yes, passed every line with the
 server's `/api sid=present js=present`. Under `allow`, A and E opened
-unasked; F opened seven and refused the eighth; C refused as a ninth (the
-record: `opened 8`, `unlinked 1`, `the limit 3`, `asked 0`); G asked at
-load, and a press on No answered it; `login.html`'s Open passed every
+unasked; F, with A's window still open, opened seven and refused the
+eighth; C was refused as a ninth, and G's page with them (the record:
+`opened 8`, `unlinked 1`, `the limit 3`, `asked 0`); booted again, G
+asked at load, and a press on No answered it; `login.html`'s Open passed every
 line unasked. Under `off`, A was refused with its status line and C was
 followed in place; `window-open.html` under `ask`, asked as "A page
 wants to open a window" (a `file:` page's origin is opaque), then Yes:
