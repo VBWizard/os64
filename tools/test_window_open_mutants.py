@@ -14,8 +14,10 @@ What is broken: the post's order (detach only on the host's OK, a port
 refused before the value is read, a link not live reading nothing, FULL a
 QuotaExceededError, the pack the host's on OK); the arrival's order (the
 target origin checked against the document now, nothing listening
-entering no engine, a refused pack and an engine failure told apart, a
-call inside a loan refused); the handle (one a link while held, unlisted
+entering no engine, a refused pack a messageerror, a call inside a loan
+refused; an engine failure while unpacking has no mutant, since the task
+fails with or without its branch and the suite's arrival cuts hold that);
+the handle (one a link while held, unlisted
 when collected, `closed` asked, `close()` nothing on the parent's); the
 mirror (its href kept only while the serial stands, gated by origin, its
 origin the state's, a no never kept, a closed one empty for every
@@ -94,10 +96,6 @@ mutants = [
     ('a-refused-pack-fired-as-message', OPEN,
      '        type = "messageerror";\n',
      '        type = "message";\n'),
-    ('an-engine-failure-fired-as-messageerror', OPEN,
-     '    } else if (broke.rule == D_UNPACK_NONE) {\n        JS_FreeValue(ctx, source);\n        return JS_EXCEPTION;\n'
-     '    }\n',
-     '    }\n'),
     ('an-arrival-taken-inside-a-loan', OPEN,
      '(!message->pack && message->pack_length) ||\n        windows_quiescent(dom, outcome) != OS64_JS_OK)\n',
      '(!message->pack && message->pack_length) ||\n        (0 && windows_quiescent(dom, outcome) != OS64_JS_OK))\n'),

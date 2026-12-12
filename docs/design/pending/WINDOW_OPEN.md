@@ -841,7 +841,7 @@ allocation refused in turn across an open, a post, a location read and an
 arrival; and in an arrival alone, in each heap, where every refusal FAILS
 and dispatches nothing, the listeners counted outside the page's runtime.
 `tools/test_window_open_mutants.py`, one mutant for each rule,
-56 of them, each built under the suite's `-Werror`.
+55 of them, each built under the suite's `-Werror`.
 
 `--window-open` makes 409 checks in about 1 s in the target profile and
 2,644 in about 43 s sanitized, where the sweep refuses 248 allocations and
