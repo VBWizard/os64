@@ -37,7 +37,7 @@
  *   "OCP1", v32 transfer slots, v32 items, the slots, the items.
  *   A slot and a buffer: flags (1 resizable), v32 length, [v32 max], bytes.
  *   A slot may instead be a port: flags 2 and its lane, 4 bytes, never 0,
- *   whose low bit is the sending side's (message.c § A PORT CROSSES A
+ *   whose low bit is the sending side's (lanes.inc, A PORT CROSSES A
  *   LINK). Only a pack that crosses a link carries one: the lane is the
  *   link's, and both pack and unpack refuse a port without one.
  *   An item: [key: 0 v32 index | 1 text], kind, payload, then its children.

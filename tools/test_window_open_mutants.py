@@ -64,6 +64,7 @@ WINDOW = 'userland/libdom/window.c'
 BROWSING = 'userland/libdom/browsing.c'
 PROXY = 'userland/libdom/window_proxy.inc'
 LANES = 'userland/libdom/lanes.inc'
+CORE = 'userland/libdom/core.c'
 
 mutants = [
     # The post through a handle.
@@ -311,6 +312,10 @@ mutants = [
      '    a->refusal->lane = broke.rule == D_UNPACK_LANE;\n', '    a->refusal->lane = false;\n'),
     ('an-unread-pack-is-not-said', OPEN,
      '    refusal->unread = !a.unpacked;\n', '    refusal->unread = false;\n'),
+    ('a-departed-frame-keeps-its-lanes', CORE,
+     '    d_message_far_end(dom);\n    departure_detach(dom);\n', '    departure_detach(dom);\n'),
+    ('a-far-end-stops-at-the-first', MESSAGE,
+     '            again = true;\n            break;\n', '            break;\n'),
 ]
 
 

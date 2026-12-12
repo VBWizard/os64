@@ -1429,6 +1429,113 @@ static void wo_port_departure_cases(void)
     check(dom_settled(), "port departure: teardown returns every allocation");
 }
 
+/* Everything carried and run, the frame's tasks from its own binding, as
+ * yonder's frame hosts run them. */
+static void wo_pump_frame(os64_dom_t *frame)
+{
+    for (unsigned turns = 0; turns < 8; turns++) {
+        wo_pump();
+        os64_js_outcome_t out;
+        while (os64_dom_message_fire(frame, &out)) {}
+    }
+    wo_pump();
+}
+
+/* An opened window with a frame: the ports that arrive at its top are
+ * moved to the frame, and keep their lanes there (the cluster's table,
+ * reached from any member); the frame's document departing closes them. */
+static void wo_port_frame_cases(void)
+{
+    memset(&wo, 0, sizeof(wo));
+    wo.open_to = 1;
+    wo.stream = -1;
+    os64_dom_options_t opener_options = p2b_options("https://a.test/opener");
+    wo.windows[0].fixture = fixture_new(&opener_options);
+    wo.windows[0].dom = wo.windows[0].fixture.binding;
+    wo.windows[0].address = "https://a.test/opener";
+    way_origin_of(wo.windows[0].address, 0, &wo.windows[0].origin);
+    check(wo.windows[0].dom != NULL, "port frame: the opener");
+    wo_provide(wo.windows[0].dom, 0);
+
+    os64_js_config_t config = fixture_config();
+    config.limits.memory_bytes = 64u << 20;
+    os64_js_outcome_t out;
+    os64_js_runtime_t *runtime = NULL;
+    check(os64_js_create_with_teardown(&config, OS64_JS_TEARDOWN_FATAL, OS64_JS_ABI_ID, &runtime, &out) == OS64_JS_OK,
+          "port frame: the opened window's runtime");
+    os64_dom_cluster_limits_t limits = {64u << 20, 16u << 20, 8u << 20, 256u << 20, 128u << 20};
+    os64_dom_cluster_t *cluster = os64_dom_cluster_create_with_browser_jobs(runtime, &limits, &out);
+    os64_js_realm_t *realm = os64_js_primary_realm(runtime, OS64_JS_ABI_ID, &out);
+    way_origin_t b;
+    way_origin_of("https://b.test/", 0, &b);
+    os64_page_state_t *state;
+    os64_html_document_t *document = wo_parse("<!doctype html><html><body><iframe id=one></iframe></body></html>",
+                                              &state);
+    os64_dom_options_t options = wo_frame_options("https://b.test/opened");
+    os64_dom_admission_t admission = os64_dom_create_in_realm_with_origin(cluster, realm, document, state, &options,
+                                                                          &b, &out);
+    if (!admission.consumed) {
+        os64_page_state_free(state);
+        os64_html_document_free(document);
+    }
+    os64_dom_t *top = admission.binding;
+    os64_dom_context_t *root = top ? os64_dom_context_create(cluster, NULL, top, NULL, "", &out).context : NULL;
+    os64_dom_child_t frame = wo_child(cluster, &b, "https://b.test/frame");
+    os64_dom_context_t *c1 =
+        os64_dom_context_create(cluster, root, frame.binding, native_id(document->document, "one"), "", &out).context;
+    check(top && root && c1, "port frame: an opened window of one frame");
+    wo.windows[1].dom = top;
+    wo.windows[1].address = "https://b.test/opened";
+    way_origin_of(wo.windows[1].address, 0, &wo.windows[1].origin);
+    wo_provide(top, 1);
+    wo_provide(frame.binding, 1);
+
+    wo_run(0, "globalThis.heard=[];globalThis.w=open('/x');", "port frame: the opener opens");
+    check(os64_dom_window_opened(top, wo_token(0), OS64_DOM_OPENED_BY_SCRIPT, &out) == OS64_JS_OK,
+          "port frame: the opened window is told");
+    wo_realm_run(realm, "onmessage=e=>frames[0].postMessage('moved','*',[...e.ports]);",
+                 "port frame: the top hands what arrives to its frame");
+    wo_realm_run(frame.realm,
+                 "globalThis.fgot=[];onmessage=e=>{const p=e.ports[0];"
+                 "p.onmessage=m=>{fgot.push(m.data);p.postMessage('from the frame');};};",
+                 "port frame: the frame answers on the port");
+    wo_run(0, "globalThis.c=new MessageChannel();c.port1.onmessage=e=>heard.push(e.data);"
+              "globalThis.d=new MessageChannel();w.postMessage('take','*',[c.port2,d.port2]);",
+           "port frame: two ports to the opened window");
+    wo_pump_frame(frame.binding);
+    check(os64_dom_lanes_live(top, wo_token(0)) == 2 && os64_dom_lanes_live(frame.binding, wo_token(0)) == 2,
+          "port frame: two lanes, the cluster's, seen from the top and the frame");
+    wo_run(0, "c.port1.postMessage('to the frame');", "port frame: the opener posts");
+    wo_pump_frame(frame.binding);
+    wo_realm_run(frame.realm, "assert(fgot.length===1&&fgot[0]==='to the frame','the frame heard it');",
+                 "port frame: the frame heard the opener");
+    wo_run(0, "assert(heard.length===1&&heard[0]==='from the frame','heard the frame');",
+           "port frame: the opener heard the frame");
+    unsigned port_closes = wo.port_closes;
+    check(os64_dom_context_discard(c1, os64_dom_context_generation(c1), &out) == OS64_JS_OK,
+          "port frame: the frame's context is discarded");
+    check(os64_dom_lanes_live(top, wo_token(0)) == 2, "port frame: the lanes live until the document departs");
+    check(os64_dom_depart_finish(frame.binding, &out) == OS64_JS_OK, "port frame: the frame's document departs");
+    check(os64_dom_lanes_owed(top) == 2, "port frame: each lane's close is owed, the cluster's to tell");
+    wo_pump();
+    check(wo.port_closes == port_closes + 2 && os64_dom_lanes_live(top, wo_token(0)) == 0 &&
+          os64_dom_lanes_live(wo.windows[0].dom, wo_token(0)) == 0,
+          "port frame: the frame's document going closes its lanes, each told once, ended at both ends");
+
+    wo_drop_queue();
+    os64_dom_drain(wo.windows[0].dom);
+    os64_dom_cluster_drain(cluster);
+    os64_js_destroy(runtime);
+    os64_dom_cluster_free(cluster);
+    DomFixture *f = &wo.windows[0].fixture;
+    if (f->runtime) os64_js_destroy(f->runtime);
+    if (f->binding) os64_dom_free(f->binding);
+    if (f->state) os64_page_state_free(f->state);
+    if (f->document) os64_html_document_free(f->document);
+    memset(&wo, 0, sizeof(wo));
+    check(dom_settled(), "port frame: teardown returns every allocation");
+}
+
 /* A link carries at most OS64_DOM_LANES_MAX lanes in a runtime: a post
  * past it is refused whole, and a lane arriving past it arrives closed. */
 static void wo_port_bound_cases(void)
@@ -1532,6 +1639,7 @@ static void dom_window_open_cases(void)
     wo_opened_cases();
     wo_port_cases();
     wo_port_departure_cases();
+    wo_port_frame_cases();
     wo_port_bound_cases();
     wo_port_relay_cases();
     wo_frames_cases();

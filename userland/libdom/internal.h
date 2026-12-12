@@ -2859,7 +2859,7 @@ void d_clone_mark(JSRuntime *rt, const DClone *clone, JS_MarkFunc *mark);
 size_t d_clone_port_slots(const DClone *clone);
 JSValueConst d_clone_port(const DClone *clone, size_t slot);
 /* A port this record shipped has been handed on by its sender (to a lane,
- * message.c § A PORT CROSSES A LINK): the record no longer gives it up. */
+ * lanes.inc, A PORT CROSSES A LINK): the record no longer gives it up. */
 void d_clone_unsend(DClone *clone, size_t slot);
 /* The record freed. A port this record shipped and never landed is given
  * up (d_port_give_up); one it did not ship (the post refused before it
@@ -2953,7 +2953,7 @@ void d_port_ship(JSContext *ctx, JSValueConst port);
 JSValue d_port_arrive(os64_dom_t *dom, JSContext *ctx);
 void d_port_land(JSContext *ctx, JSValueConst sent, JSValueConst arrived);
 void d_port_give_up(JSRuntime *rt, JSValueConst port);
-/* A port arriving on a link (message.c § A PORT CROSSES A LINK): `lane`
+/* A port arriving on a link (lanes.inc, A PORT CROSSES A LINK): `lane`
  * opened in `dom`'s runtime, and `*stand_in` the port the record holds for
  * it, shipped, whose partner is the lane's far end. 0, or 1 when the lane
  * is live already (the link is to be broken), or -1 with an exception
@@ -3016,6 +3016,9 @@ int d_idle_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
  * callbacks), and what os64_dom_free frees (the idle entries). */
 void d_message_drain(os64_dom_t *dom);
 void d_message_cancel(os64_dom_t *dom);
+/* A departing document's ports paired across a link disentangled, their
+ * lanes' closes owed (lanes.inc). */
+void d_message_far_end(os64_dom_t *dom);
 /* A task of the binding's own on the posted-message queue, its source
  * `kind` (a string that outlives it) for the host's record: `run` is
  * called as the queue reaches it, between tasks, with `held` (held until

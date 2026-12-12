@@ -146,7 +146,7 @@ struct DMessage {
     const char *kind;
 };
 
-/* A post to another window (§ A PORT CROSSES A LINK): the ask, its verb,
+/* A post to another window (lanes.inc, A PORT CROSSES A LINK): the ask, its verb,
  * origins and lane filled in by the door, and who carries it, a handle's
  * holder or the posting port's binding. */
 typedef struct {
@@ -381,7 +381,7 @@ JSValue d_window_post_message(os64_dom_t *target, JSContext *ctx, int argc, JSVa
 /* postMessage through a handle (window_open.inc): HTML's window post message
  * steps with the target window in another program. The arguments are
  * converted as d_window_post_message converts them; the message is written
- * here and posted by far_post's steps (§ A PORT CROSSES A LINK): its ports
+ * here and posted by far_post's steps (lanes.inc, A PORT CROSSES A LINK): its ports
  * given lanes, packed, handed to the host as the link's POST, and the
  * transfer list detached only once the host has taken it, so a refusal
  * anywhere leaves it as it was. A drained handle, or a link not live,
@@ -583,7 +583,7 @@ typedef struct DPort {
     DMessage *pending, *pending_last;
     size_t pending_ports;
     struct DPort *previous, *next;      /* weak membership in dom->ports */
-    /* A FAR port (§ A PORT CROSSES A LINK): the stand-in for an end in
+    /* A FAR port (lanes.inc, A PORT CROSSES A LINK): the stand-in for an end in
      * another window, whose lane this is. It is never listed, never
      * started and never queued on, and no script holds it; what reaches it
      * goes down the lane. NULL for every other port, and for a far one
@@ -591,7 +591,7 @@ typedef struct DPort {
     DLane *far;
 } DPort;
 
-/* A lane's state (§ A PORT CROSSES A LINK has the table). */
+/* A lane's state (lanes.inc, A PORT CROSSES A LINK, has the table). */
 enum { L_RESERVED, L_SHIPPED, L_LANDING, L_LANDED, L_CLOSE_OWED };
 
 struct DLane {
@@ -853,6 +853,24 @@ void d_message_drain(os64_dom_t *dom)
     }
 }
 
+/* A departing document's ports paired across a link: each disentangled,
+ * its lane's close owed. The departure keeps the binding's list for its
+ * drain, and a disentangle can finalize a listed port, so each pass
+ * starts again from the head. */
+void d_message_far_end(os64_dom_t *dom)
+{
+    for (bool again = true; again;) {
+        again = false;
+        for (DPort *p = dom->ports; p != NULL; p = p->next) {
+            DPort *partner = port_of(p->partner);
+            if (partner == NULL || partner->far == NULL) continue;
+            port_disentangle(dom->engine, p);
+            again = true;
+            break;
+        }
+    }
+}
+
 /* Disentangled, and what this one was sent and had not started on goes. A
  * shipped port is inert: closing it does nothing. */
 static void port_close(JSContext *ctx, DPort *p)
@@ -997,7 +1015,7 @@ static JSValue port_member(JSContext *ctx, JSValueConst self, int argc, JSValueC
     }
     if (converted == 0 && !d_require_active(dom, ctx)) converted = -1;
     /* A partner in another window: the message crosses its lane, by the
-     * steps a handle's post takes (§ A PORT CROSSES A LINK). */
+     * steps a handle's post takes (lanes.inc, A PORT CROSSES A LINK). */
     DPort *partner = converted == 0 && !doomed ? port_of(p->partner) : NULL;
     if (partner != NULL && partner->far != NULL) return port_post_far(dom, ctx, p, argv[0], transfer, count);
     /* The node first, so a quota refusal detaches nothing; then the message
