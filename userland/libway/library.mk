@@ -4,7 +4,7 @@
 # (the I/O half), libpage (what a page asks), libhtml (the tree a page
 # is) and libos64.
 LIBWAY_SRCS := libway/session.c libway/load.c libway/jar.c libway/cache.c libway/origin.c \
-               libway/frame_policy.c
+               libway/frame_policy.c libway/opener_policy.c
 LIBWAY_OBJS := $(patsubst %,$(OBJ)/pic/%.o,$(LIBWAY_SRCS))
 LIBWAY_SO := $(BIN)/libway.so
 LIBWAY_CFLAGS = $(LIBOS64_CFLAGS) -O2 -fvisibility=hidden -I$(CURDIR)/libway/include

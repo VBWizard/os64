@@ -1,0 +1,27 @@
+#!/bin/bash
+# libway's opener policy (way/opener_policy.h) on the host, under ASan and
+# UBSan: the header's parse, a new window's first policy, HTML's check
+# step by step, two browsers' captured answers as data, and cut and garbled
+# values never read past their length. tools/test_opener_policy_host.c says
+# what is proved.
+#
+#   tools/test_opener_policy_host.sh [fuzz rounds, default 20000]
+set -eu
+cd "$(git rev-parse --show-toplevel)"
+
+work=$(mktemp -d)
+cleanup() {
+    status=$?
+    if [ "$status" -eq 0 ]; then rm -rf "$work"; else echo "opener policy test artifacts: $work" >&2; fi
+}
+trap cleanup EXIT
+
+. tools/host_build.sh
+host_flags=(-std=c11 -g -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all
+            -I userland/libway/include -I userland/libos64/include -I abi/include)
+host_sources=(tools/test_opener_policy_host.c userland/libway/opener_policy.c userland/libway/origin.c
+              userland/libos64/url.c userland/libos64/str.c userland/libos64/fmt.c)
+host_objects "$work"
+cc -fsanitize=address,undefined "${host_objs[@]}" -o "$work/opener_policy_driver"
+
+"$work/opener_policy_driver" "${1:-20000}"

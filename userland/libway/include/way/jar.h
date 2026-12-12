@@ -157,8 +157,118 @@ bool way_jar_overlay(way_jar_t *to, way_jar_t *from, uint64_t through, int64_t n
 void way_jar_saved(way_jar_t *jar, uint64_t through);
 
 // Every cookie, and every change a file had still to hear, let go. A
-// face empties the file itself.
+// face empties the file itself. A watched jar tells its links each cookie
+// let go (§ Linked windows below), so the windows linked to this one clear
+// theirs too, by the cookie.
 void way_jar_clear(way_jar_t *jar);
+
+// ── Linked windows (WINDOW_OPEN.md § 8) ─────────────────────────────────
+//
+// A WINDOW AND THE WINDOWS IT OPENED, OR THAT OPENED IT, tell each other
+// every change to a cookie over their link, beside the file: a session
+// cookie never reaches the file, and a kept one reaches it a second later
+// at most. The link's numbering is the jar's own, apart from the file's,
+// which skips session cookies and is reset by every save. Each change the
+// jar makes, or applies from a link, takes the next STAMP; a face keeps,
+// for each link, the stamp it has told that link through (its cursor), and
+// asks for what is newer (way_jar_tell), which the other window's jar
+// applies (way_jar_apply). A change applied from a link carries that
+// link's number, `from`, and is told to every other link and never back to
+// its own: links form a tree, so nothing comes round again.
+//
+// What is told: a cookie stored (a replacement by the same value too, which
+// the other jar lets go by), a site's removal, a cookie let go past a
+// limit (the other jar, counting its own uses, would let go of another),
+// stamped ahead of the set that caused it, each cookie Clear lets go, and
+// a cookie past its expiry whose latest change a link may not have heard
+// (that link holds the version before, which its clock does not let go).
+// What is not: the expiry of a cookie every link has heard (each jar
+// purges it by the same clock), and what a jar learns from the file
+// (every window follows the file itself).
+//
+// AN APPLIED CHANGE IS NUMBERED FOR THE FILE as the jar's own change is,
+// when the file keeps it, so the receiver's next following of a file the
+// sender has not yet written does not put the older value back.
+//
+// THE ORDER AROUND A SAVE: a face tells every live link what it has not
+// heard before it writes the file, and applies what its links have told
+// it before it writes. Then a window's save never writes a value older
+// than one a linked window has saved, but for one case: a change still on
+// its way when the other window saves. That window writes the older value,
+// the sender takes it back at its next following, and the next save of the
+// window that wrote it puts the newer value back, a second later at most
+// (DEBTS.md, a cookie changed twice within a second). A tell that cannot be
+// queued does not hold the save back: a file held behind a stalled window
+// loses more on a crash than that second does.
+
+// The most one change takes on a link: a `cap` of this much lets
+// way_jar_tell tell every change.
+#define WAY_JAR_CHANGE_MAX (27 + WAY_COOKIE_BYTES_MAX + (OS64_URL_HOST_MAX - 1) + (OS64_URL_PATH_MAX - 1))
+
+// Start stamping changes, for a window whose first link exists. Each cookie
+// the file does not hold at `now` (a session cookie, one whose line the
+// file's reader would not take back, a change no file has heard; with
+// `whole`, every cookie, for a window whose file holds none) is stamped
+// now, and so is each removal no file has heard, so a link told from stamp
+// 0 hears what the file would not tell the other window. `ring(ctx)` is
+// called with no lock held, by whichever thread made the change, at the
+// first change after each tell: a thread choosing a request's cookies, or
+// following the file, makes one when it lets a cookie go (an expiry no
+// link has heard, a limit held). One more call may come after
+// way_jar_unwatch, from a thread that changed the jar just before, so
+// `ctx` must outlive the jar. Watching a watched jar changes only the
+// ring. False on no memory, the jar not watched.
+bool way_jar_watch(way_jar_t *jar, bool whole, int64_t now, void (*ring)(void *), void *ctx);
+// The last link has ended: the stamps, and the removals kept to be told,
+// go.
+void way_jar_unwatch(way_jar_t *jar);
+// The latest stamp, read without the lock: a link whose cursor is here
+// has heard everything.
+uint64_t way_jar_tells(const way_jar_t *jar);
+
+// The changes stamped after `after`, as bytes into `out`, at most `cap`,
+// those from link `skip` left out (0 leaves none out), in stamp order: a
+// cookie a limit let go for a set is stamped ahead of the set, so however
+// the changes are cut into tells its removal arrives first and the other
+// jar lets go of the same one. `*through` is the stamp they cover through:
+// what was stamped after `after` up to it is in the bytes, was `skip`'s,
+// or waits no longer (a later change took its place). A change that does
+// not fit ends the bytes before it, `*through` short of way_jar_tells; one
+// may not fit in a `cap` under WAY_JAR_CHANGE_MAX. A jar not watched tells
+// nothing, `*through` at `after`; one refusing cookies tells nothing,
+// `*through` its latest stamp. Answers the length.
+size_t way_jar_tell(way_jar_t *jar, uint64_t after, uint8_t skip, uint8_t *out, size_t cap,
+                    uint64_t *through);
+
+// What one way_jar_apply did: cookies set or replaced, removed, the ones
+// that changed nothing (a set equal to the jar's cookie in every field,
+// a removal of one the jar does not hold), the ones dropped (by a jar
+// refusing cookies, a set past its expiry with no namesake here, or for
+// want of memory, which `short_of_memory` says), and cookies of this jar's
+// own let go past a limit after.
+typedef struct {
+    int32_t set, removed, same, dropped, evicted;
+    bool short_of_memory;
+} way_jar_applied_t;
+
+// Bytes way_jar_tell wrote, from link `from` (1 or more), laid over this
+// jar at `now`: each set in place of its namesake, keeping the namesake's
+// age, or new with the age it was told; each removal of the cookie it
+// names; a set already past its expiry, a removal of its namesake. The
+// jar's expired cookies go first, as before a hear. What changes is
+// stamped for the jar's other links; what changes nothing is stamped for
+// none and rings nothing. The jar's limits hold after each set, what they
+// let go stamped ahead of it. False, with nothing changed, for bytes that
+// break the format (jar.c § Linked windows: a peer that writes them is a
+// broken build), or `from` 0. `counts` may be NULL.
+bool way_jar_apply(way_jar_t *jar, const uint8_t *bytes, size_t length, uint8_t from, int64_t now,
+                   way_jar_applied_t *counts);
+
+// Every live link has heard through `oldest`: the removals stamped at or
+// before it are forgotten, and a cookie stamped at or before it expires
+// untold. Until it is first given, and after an unwatch, no stamp counts
+// as heard, so every stamped cookie's expiry is told.
+void way_jar_told(way_jar_t *jar, uint64_t oldest);
 
 // `cookies = off`: while `refuse` is true the jar hears no cookie and
 // sends none. What it holds stays until it is cleared.

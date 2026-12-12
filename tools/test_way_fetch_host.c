@@ -833,6 +833,76 @@ static void sounds_are_pages_for_a_face_that_plays_them(void)
         os64_fetch_close(o.fetch);
 }
 
+// THE HEAD'S OPENER POLICY is the final response's (way_head_t), or the
+// redirect's own when the load stops there and shows it; a redirect
+// followed is not read, and a response on an address that is not
+// potentially trustworthy has none. Loopback addresses are trustworthy
+// over http, which is what lets the scripted peers carry it.
+static way_coop_t opened_policy(const char *url, bool *opened)
+{
+    way_session_t session = {.name="fixture", .agent="fixture", .accept="text/html"};
+    way_leg_t leg = way_leg(&session);
+    way_opening_t o;
+    os64_fetch_status_t why;
+    *opened = way_open(&leg, url, NULL, &o, &why);
+    if (!*opened)
+        return WAY_COOPS;
+    way_coop_t coop = o.head.opener_policy;
+    os64_fetch_close(o.fetch);
+    return coop;
+}
+
+static void opener_policy_heads(void)
+{
+    static const char kSo[] = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n"
+                              "Cross-Origin-Opener-Policy: same-origin\r\nContent-Length: 2\r\n\r\nhi";
+    static const char kNone[] = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 2\r\n\r\nhi";
+    bool opened;
+
+    fresh();
+    script("127.0.0.1", kSo);
+    expect("opener policy: the final head's", opened_policy("http://127.0.0.1/", &opened) == WAY_COOP_SAME_ORIGIN,
+           NULL);
+    fresh();
+    script("coop.test", kSo);
+    expect("opener policy: none on an address not trustworthy",
+           opened_policy("http://coop.test/", &opened) == WAY_COOP_UNSAFE_NONE && opened, NULL);
+
+    // A redirect's lines are not the page's, either way round.
+    fresh();
+    script("127.0.0.1", "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.2/\r\n"
+                        "Cross-Origin-Opener-Policy: same-origin\r\nContent-Length: 0\r\n\r\n");
+    script("127.0.0.2", kNone);
+    expect("opener policy: a redirect followed is not read",
+           opened_policy("http://127.0.0.1/", &opened) == WAY_COOP_UNSAFE_NONE && opened, NULL);
+    fresh();
+    script("127.0.0.1", "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.2/\r\nContent-Length: 0\r\n\r\n");
+    script("127.0.0.2", kSo);
+    expect("opener policy: the head after a redirect",
+           opened_policy("http://127.0.0.1/", &opened) == WAY_COOP_SAME_ORIGIN, NULL);
+    fresh();
+    script("127.0.0.1", "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.2/\r\n"
+                        "Cross-Origin-Opener-Policy: same-origin-allow-popups\r\nContent-Length: 0\r\n\r\n");
+    script("127.0.0.2", kSo);
+    expect("opener policy: the redirect's lines emptied, the final's taken",
+           opened_policy("http://127.0.0.1/", &opened) == WAY_COOP_SAME_ORIGIN, NULL);
+
+    // A redirect with no Location is the page shown, and its lines are.
+    fresh();
+    script("127.0.0.1", "HTTP/1.1 302 Found\r\nContent-Type: text/html\r\n"
+                        "Cross-Origin-Opener-Policy: same-origin-allow-popups\r\nContent-Length: 2\r\n\r\nhi");
+    expect("opener policy: a redirect shown is read",
+           opened_policy("http://127.0.0.1/", &opened) == WAY_COOP_SAME_ORIGIN_ALLOW_POPUPS, NULL);
+
+    // Two lines are one list, which is no policy.
+    fresh();
+    script("127.0.0.1", "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n"
+                        "Cross-Origin-Opener-Policy: same-origin\r\nCross-Origin-Opener-Policy: same-origin\r\n"
+                        "Content-Length: 2\r\n\r\nhi");
+    expect("opener policy: two lines", opened_policy("http://127.0.0.1/", &opened) == WAY_COOP_UNSAFE_NONE && opened,
+           NULL);
+}
+
 // A picture asked for by itself is a page for a face that shows pictures,
 // its body left unread for the face; for one that does not, it is not a
 // page and the sentence says how to keep it.
@@ -1653,6 +1723,7 @@ int main(void)
     pieces_make_the_same_page();
     pictures_are_pages_for_a_face_that_shows_them();
     sounds_are_pages_for_a_face_that_plays_them();
+    opener_policy_heads();
     whole_without_memory();
     options_left_alone();
     validator_identity();

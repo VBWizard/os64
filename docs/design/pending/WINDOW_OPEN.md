@@ -489,25 +489,35 @@ frame no page at all, so no sandboxed context calls `open`.
   replacement inside one second defeats. So cookies cross on the pipe:
   - a JAR record carries the sender's jar changes that this link has not
     heard, with everything the jar keeps of each (the session ones, the
-    host-only and HttpOnly marks, SameSite, the age, and removals). libway
-    gains the two calls for it over the jar's numbered changes
-    (`way_jar_changes`): the changes after a number as bytes, and those
-    bytes laid over a jar as `way_jar_overlay` lays a file's.
+    host-only and HttpOnly marks, SameSite, the age, and removals). The jar
+    numbers its changes for its links apart from the file's numbering,
+    which skips a session cookie and is reset by every save: each change
+    takes the jar's next stamp, a window keeps for each link the stamp it
+    has told that link through, and libway's calls give the changes after
+    a stamp as bytes and lay those bytes over another jar (`way_jar_watch`,
+    `way_jar_tell`, `way_jar_apply`; jar.h § Linked windows).
   - the opener's first JAR, after HELLO, is everything the file does not
     hold: its session cookies, or under `cookies = session` its whole jar.
-  - a JAR goes before every NAVIGATE, MESSAGE and CLOSING when there are
-    changes to tell, and the receiver's loop lays it over its jar before it
-    takes the record behind it. So by the time a `message` handler runs,
-    its first request already carries what the other window set.
+  - a JAR goes at a page's turn when there are changes to tell and 250 ms
+    have passed since the link's last one, and at once before every
+    NAVIGATE, MESSAGE, CLOSING and SEVER and before the window writes its
+    cookie file. The receiver's loop lays it over its jar before it takes
+    the record behind it, and before it writes its own file. So by the
+    time a `message` handler runs, its first request already carries what
+    the other window set.
   - a change heard on a link is told on the window's other links and never
-    back on the one it came from.
+    back on the one it came from, and is numbered for the file as the
+    window's own change is, so following a file the other window has not
+    yet written does not put the older value back.
   - the opened window takes its cookie mode from HELLO. Under `off` no JAR
     is sent and a JAR heard is dropped. A cookie never reaches a script by
     this road: the jar's own HttpOnly rule still stands between it and
     `document.cookie`.
 
   The file keeps its job for cookies that outlive the windows; its
-  size-and-second weakness between two UNLINKED windows is a DEBTS row.
+  size-and-second weakness between two UNLINKED windows is a DEBTS row,
+  and so is the one change the order around a save leaves to race (a
+  cookie changed twice within a second).
 - **The opener policy** (§ 6): the header read on a top-level response,
   the check, and SEVER.
 - **Admission, the question, the status lines** (§ 4), and
@@ -1276,3 +1286,161 @@ two fewer on another, with the live count equal each time. Each run
 printed the same line on the terminal. Beside that, the scripts host
 suite's checks on pages with no `open` (most of its 26,083 frames-off
 and 54,316 frames-on) pass unchanged.
+
+## WO.4a, as built (2026-12-12, Opus)
+
+libway alone: the jar's changes told over a link, and the opener policy.
+Nothing in yonder calls either yet; WO.4b wires them (the JAR record, the
+hold of the first load, SEVER by policy).
+
+**The jar's links** (`jar.c` § Linked windows, `jar.h` the contract).
+
+- `way_jar_watch` starts the link numbering at a window's first link. It
+  stamps what the file would not tell the other window: each session
+  cookie, each cookie whose line the file's reader would not take back,
+  each change no file has heard, with `whole` (`cookies = session`) every
+  cookie, and each removal no file has heard. `way_jar_unwatch` drops the
+  stamps at the last link's end.
+- Each change after that takes the next stamp, under the jar's lock:
+  a cookie stored (`hear`, and an applied set), a site's removal, a
+  cookie let go past a limit (stamped ahead of the set that caused it,
+  `stored`), each cookie Clear lets go, and a cookie past its expiry whose
+  latest change a link may not have heard: stamped after `heard`, the
+  stamp every live link has heard through (`way_jar_told`'s, 0 until it is
+  first given). That link holds the version before, which its own clock
+  does not let go. The expiry of a cookie every link has heard is not
+  stamped: each jar purges it by the same clock. Nor is what a jar
+  learns from the file, and a line taken from the file forgets a removal
+  of that cookie still waiting to be told, since the line is the other
+  window's newer word. A set and a removal of one cookie are never both
+  waiting: a set forgets the removal.
+- `way_jar_tells` is the latest stamp, read without the lock (an acquire
+  load), which is what lets a turn ask "anything new?" for nothing. The
+  RING (`way_jar_watch`'s `ring(ctx)`) is called at the first change after
+  each tell, outside the lock, by the thread that made it: a page that
+  sets `document.cookie` every frame rings once a tell, not once a set.
+- `way_jar_tell` writes the changes after a cursor in stamp order. A
+  cookie a limit let go for a set is stamped ahead of the set, so however
+  a face cuts the changes into tells the removal arrives first and the
+  receiver lets go of the same cookie, not one of its own choosing. A
+  change from link `skip` is left out (never told back). What does not
+  fit ends the bytes before it, `*through` short of the latest; a change
+  a later one replaced moves `*through` past it with no bytes.
+  `WAY_JAR_CHANGE_MAX` is the room one change can take.
+- `way_jar_apply` validates the whole record before it changes anything:
+  the op, the lengths against what a jar holds (a set's name and value
+  together within `WAY_COOKIE_BYTES_MAX` and not both empty, a domain and
+  a path within
+  libos64's URL fields, the path rooted and with no NUL, no control byte
+  in a name, a value or a domain but a tab in the first two), the flags a
+  removal or a set may carry, SameSite.
+  Bytes that break it are a broken peer, and are refused whole. Then the
+  receiver's expired cookies go, as before a hear, so a limit never lets
+  a live cookie go in an expired one's place. Each set replaces its
+  namesake keeping the receiver's age for it (RFC 6265 § 5.3 step 11), or
+  is new with the age it was told; one equal to the jar's cookie in every
+  field counts `same`, and stamps nothing and rings nothing; one already
+  past its expiry is a removal of its namesake from that link, noted for
+  the file and told on, since the version the receiver and its other
+  links hold is older than the one that expired (`dropped` when there is
+  no namesake). The receiver's own limits hold after each set, and what
+  they let go is `evicted`, stamped ahead of the set and told on. A jar
+  refusing cookies drops every change.
+- **An applied change is numbered for the file** as the jar's own is,
+  when the file keeps it. Without it the receiver's next following of a
+  file the sender had not yet written took the old value back: the
+  sign-in case ((a'') below).
+- `way_jar_told` forgets the removals every live link has heard, and
+  keeps that stamp as `heard`. At
+  `WAY_COOKIES_MAX` removals waiting, the oldest is forgotten, and the
+  other window keeps that cookie until its own rules or the file let it
+  go.
+
+**The record's entries**: an op byte (0 a set, 1 a removal); the name and
+value, the domain, the path, each a 16-bit length and its bytes; a flags
+byte (1 host-only, 2 Secure, 4 HttpOnly); SameSite, a byte; the expiry
+and the creation, 64-bit; all little-endian. A removal carries the name,
+the domain, the path and a flags byte holding host-only alone, and
+nothing else.
+
+**The interleavings, traced before tell and apply were written**
+(`tools/test_way_jar.inc`, `cookie_link_interleavings`):
+
+- (a) one change numbered in both windows, each then saving, in both
+  orders: the file and both jars end at the change.
+- (a') numbered, with the sender's NEXT change still on its way when the
+  receiver saves: the receiver writes the older value over the newer one
+  the sender saved, the sender takes it back at its next following, and
+  the receiver's next save puts the newer back. The coordinator ruled
+  the order around a save (C4): a window tells every live link before it
+  writes its file, whatever the pacing; it applies what its links told it
+  before it writes; and a tell that cannot be queued (FULL) does not hold
+  the save, since a file held behind a stalled window loses more on a
+  crash than the race costs. (a'+) drives the two jars in that order and
+  both ends hold the newer value whichever saves first; (a') stays as the
+  record of the case the order leaves, the DEBTS row "A cookie changed
+  twice within a second". The cure if a page ever needs it is a held
+  mark and a saved-through stamp (C6), not built.
+- (a'') unnumbered: the receiver's next navigation follows a file the
+  sender has not written and takes the old value back. That is the
+  sign-in, so an applied change is numbered.
+- (b) `cookies = session` emptying the file as one of two windows leaves
+  is what any two windows do today, linked or not; a sentence in the same
+  DEBTS row, no cure.
+
+**The pacing, and the case it leaves.** WO.4b tells a link at the first
+page's turn 250 ms past its last tell, and at once ahead of NAVIGATE,
+MESSAGE, CLOSING, SEVER and a save. So a window that navigates ITSELF within a quarter second of a
+change the other window made, with no record between them, makes its first
+request without that change; its next request has it. No page found needs
+more, and there is no DEBTS row for it.
+
+**The opener policy** (`opener_policy.c`, `way/opener_policy.h`).
+
+- The header is read as RFC 9651 § 4.2 reads an item: one token, case
+  significant, its parameters parsed and ignored, every bare item's
+  grammar checked (integers, decimals, strings, tokens, byte sequences,
+  booleans, Dates and Display Strings). A value that is not one of the
+  four, two lines (one value joined by ", ", no item), a line too long to
+  read, or a response from an address that is not potentially trustworthy
+  is `unsafe-none`. A Date parameter is RFC 9651's and Firefox 161 takes
+  it; Chrome 159 refuses the value (RFC 8941's items had no Dates). yonder
+  takes it. The NAME `localhost` is not trustworthy in os64
+  (DIVERGENCES.md, the browser's script requests), so a policy served from
+  `http://localhost` is `unsafe-none`, where both browsers honour it.
+- `way_coop_hear` keeps one head's lines as they arrive (`way_open` sees
+  each header and keeps no block), `way_coop_of_heard` answers from them.
+  `way_open` sets `way_head_t.opener_policy` from the final head, or from
+  the redirect's own head when the load stops at that hop; a head made any
+  other way holds `unsafe-none`. HTML also judges each redirect followed,
+  and yonder does not (DEBTS.md).
+- `way_coop_initial` gives a new window's first document its creator's
+  top's policy when the creator is same-origin with that top, else
+  `unsafe-none`. `way_coop_switch` is HTML § 7.1.3.2's check, the popup
+  variant for a window still on its initial `about:blank` and the ordinary
+  one ("not matching") after.
+- **`noopener-allow-popups` is honoured** as HTML and Chrome 159 do.
+  Firefox 161 reads it as `unsafe-none`: of the 64 captured cases (each
+  read from both windows, 128 readings) it keeps the link in 12 (24
+  readings) where Chrome and HTML cut it (DIVERGENCES.md).
+
+**The capture** (the rig stays in the kit): an opener of each policy
+opened a popup to a page of each policy, on its own origin and another,
+directly and through a page with no policy. The 64 rows are data in
+`tools/test_opener_policy_capture.inc`, with the browsers' versions.
+Chrome's answers equal `way_coop_switch`'s in all 64, Firefox's in all 64
+with `noopener-allow-popups` read as `unsafe-none`.
+
+**Proof.** `tools/test_way_host.sh` (the jar's links among libway's
+cases, with the four cases of the PR's first review: a set and its
+eviction cut into two tells, an applied set at a limit with an expired
+cookie held, an unheard replacement expiring before its tell, a set
+expired on the way relayed to a third window), 729 checks;
+`tools/test_opener_policy_host.sh 3000`, 6,288
+checks; `tools/test_way_fetch_host.sh`, 223 checks, among them the head's
+policy over a live loopback server, a redirect stopped and followed. Two
+mutant harnesses, `tools/test_opener_policy_mutants.py` (58) and
+`tools/test_way_jar_link_mutants.py` (68): each break's text is found
+once and each builds under `-Werror`; neither has been run, by the
+coordinator's ruling (the slice adds no threaded code). Each harness's
+docstring names the breaks no test could tell.

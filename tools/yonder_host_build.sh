@@ -70,7 +70,8 @@ for name in text.split("LIBSVG_SRCS := ", 1)[1].splitlines()[0].split():
         userland/libflow/{store,attrs,style,motion,dump,boxes,layout,flow,computed}.c \
         userland/libgarb/{tokenize,parse,decode,dump,select,values,props,media,cascade,timing,write}.c \
         userland/libway/session.c userland/libway/origin.c userland/libway/jar.c userland/libway/cache.c \
-        userland/libway/load.c userland/libway/frame_policy.c userland/apps/yonder/trip.c \
+        userland/libway/load.c userland/libway/frame_policy.c userland/libway/opener_policy.c \
+        userland/apps/yonder/trip.c \
         userland/apps/yonder/fetch_job.c userland/apps/yonder/fetch_pipe.c userland/apps/yonder/fetch_ring.c \
         userland/apps/yonder/media_bytes.c \
         tools/yonder_host_menus.c tools/yonder_host_console.c \
