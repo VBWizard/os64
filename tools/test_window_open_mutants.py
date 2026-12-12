@@ -6,7 +6,9 @@ for an opened window in window.c, browsing.c and window_proxy.inc),
 against tools/test_dom_host.sh --window-open: a mutant is CAUGHT when the
 suite fails, MISSED when it passes, which means a test is missing and gets
 written. A build failure is neither: every mutant must build under the
-suite's -Werror.
+suite's -Werror, so one that would leave a static function with no caller
+keeps the call and changes its answer. A name is lowercase letters, digits
+and hyphens, the only names mutants_parallel.py's verdict line reads.
 
 What is broken: the post's order (detach only on the host's OK, a port
 refused before the value is read, a link not live reading nothing, FULL a
