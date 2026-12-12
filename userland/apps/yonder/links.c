@@ -81,6 +81,7 @@ typedef struct LinkSlot {
         p_writer_done;
     uint32_t p_rule;
     bool ended, killed;
+    bool close_taken;       // the parent link: CLOSE applied, the window leaving
     uint64_t state_sent;
     uint64_t in_records, in_bytes, full;
     uint64_t arrivals[LINKS_ARRIVALS];
@@ -113,6 +114,8 @@ struct links {
 static const char *const kLinkRuleNames[] = {
     "hello not first", "hello again", "version", "role", "direction", "javascript", "no memory",
 };
+_Static_assert(sizeof(kLinkRuleNames) / sizeof(kLinkRuleNames[0]) == LINKS_RULE_PAST_LAST - LINKS_RULE_HELLO_NOT_FIRST,
+               "a name for each of the link's own rules");
 
 const char *links_rule_name(uint32_t rule)
 {
@@ -126,6 +129,7 @@ static const char *const kEndNames[] = {
     "none", "end of file", "ended mid-record", "closing", "broken", "severed", "hello timeout",
     "killed", "spawn failed", "write failed", "read failed", "no memory",
 };
+_Static_assert(sizeof(kEndNames) / sizeof(kEndNames[0]) == LINKS_ENDS, "a name for each end");
 
 const char *links_end_name(links_end_t end)
 {
@@ -624,6 +628,10 @@ typedef struct {
     owl_reader_t owl;
     LinkNode *partial;
     bool hello_seen;
+    // A CLOSE or a SEVER passed. Its sender reads its end to end-of-file
+    // while it runs, so it frees this side's writer, and the copy is not
+    // read: every byte taken there is one the sender's reader would lose.
+    bool peer_finishing;
 } Reading;
 
 static void reader_report(LinkSlot *s, bool *flag, uint32_t rule)
@@ -745,30 +753,47 @@ static uint32_t reader_feed(Reading *r, const uint8_t *bytes, size_t n)
                 node_free(r->s->t, node);
                 return rule;
             }
+            if (node->type == OWL_CLOSE || node->type == OWL_SEVER) r->peer_finishing = true;
             reader_queue(r->s, node);
         }
     }
     return LINKS_RULE_NONE;
 }
 
+// The writer is done, or becomes done within `ms`: it rings when it is.
+static bool writer_done_within(LinkSlot *s, uint32_t ms)
+{
+    int64_t by = (int64_t)os64_micros() + (int64_t)ms * 1000;
+    for (;;) {
+        os64_lock_acquire(&s->lock);
+        bool done = s->writer_done;
+        os64_lock_release(&s->lock);
+        if (done) return true;
+        int64_t left_us = by - (int64_t)os64_micros();
+        if (left_us <= 0) return false;
+        os64_bell_wait(&s->rbell, (uint64_t)(left_us + 999) / 1000);
+    }
+}
+
 // Once retired, the writer may be held in a write into a peer that is
-// gone, which only a read of this side's own copy can free. Polls only:
-// the kernel keeps one waiting reader a pipe, and a drain parked in the
-// copy could take that place from a peer still parked reading it, leaving
-// the peer asleep. A writer held for room means the pipe holds bytes, so a
-// poll frees room; an empty pipe with the writer not done means it is not
-// held there, and it rings when it closes.
+// gone, which only a read of this side's own copy can free. The drain is
+// for that writer alone. Every byte it takes is one the peer loses if the
+// peer is still reading this pipe, so a writer that finishes by itself
+// within LINKS_DRAIN_MS is left to, and nothing is read. One still not
+// done then is held, so the pipe holds bytes: a poll takes them, and polls
+// go on while they find bytes, waiting again when one finds none. Polls
+// only: the kernel keeps one waiting reader a pipe, and a drain parked in
+// the copy could take that place from a peer still parked reading it,
+// leaving the peer asleep.
 static void reader_drain(LinkSlot *s, uint8_t *buffer, size_t capacity)
 {
     if (s->copy < 0) return;
+    bool wait = true;
     for (;;) {
+        if (wait && writer_done_within(s, LINKS_DRAIN_MS)) return;
         int64_t n = os64_read_for(s->copy, buffer, capacity, 0);
-        if (n > 0) continue;
-        if (n != OS64_ERR_TIMEOUT) break;  // end-of-file: the writer has closed its end
-        os64_lock_acquire(&s->lock);
-        bool writer_done = s->writer_done;
-        os64_lock_release(&s->lock);
-        if (!writer_done) os64_bell_wait(&s->rbell, LINKS_DRAIN_MS);
+        if (n == 0 || (n < 0 && n != OS64_ERR_TIMEOUT)) return;  // end-of-file: the writer has closed
+        wait = n == OS64_ERR_TIMEOUT;
     }
 }
 
@@ -813,7 +838,7 @@ static int64_t reader_main(void *arg)
     if (rule != LINKS_RULE_NONE) reader_report(s, &s->stopped, rule);
     if (r.partial) node_free(s->t, r.partial);
     while (!retired_now(s)) os64_bell_wait(&s->rbell, OS64_WAIT_FOREVER);
-    reader_drain(s, buffer, sizeof(buffer));
+    if (!r.peer_finishing) reader_drain(s, buffer, sizeof(buffer));
     if (s->copy >= 0) os64_close(s->copy);
     os64_close(s->in);
     os64_lock_acquire(&s->lock);
@@ -896,7 +921,7 @@ static int64_t writer_main(void *arg)
     os64_lock_acquire(&s->lock);
     s->writer_done = true;
     os64_lock_release(&s->lock);
-    ring(&s->rbell);  // the drain looks again: a poll now finds end-of-file
+    ring(&s->rbell);  // a drain waiting for this writer ends its wait
     page_ring(s);
     return 0;
 }
@@ -1249,6 +1274,7 @@ static void apply(LinkSlot *s)
             t->focused = true;
             break;
         case OWL_CLOSE:
+            s->close_taken = true;
             t->env.leave(t->env.opaque);
             break;
         case OWL_CLOSING:
@@ -1270,6 +1296,11 @@ static void end_if_ended(LinkSlot *s)
     links_t *t = s->t;
     bool over = s->p_eof || s->p_stopped || s->p_timed_out || s->p_read_failed || s->p_write_failed;
     if (s->ended || !over || s->page_head) return;
+    // An opened window that took CLOSE is leaving: the opener's end-of-file
+    // follows the CLOSE, and the link runs on until the writer has written
+    // what the window queued as it left, CLOSING last, so the opener hears
+    // all of it.
+    if (s->close_taken && !s->p_writer_done) return;
     s->ended = true;
     if (s->end == LINKS_END_NONE || s->end == LINKS_END_CLOSING || s->end == LINKS_END_SEVERED) {
         links_end_t end = s->p_rule ? LINKS_END_BROKEN

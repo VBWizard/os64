@@ -18,10 +18,13 @@
 // NO SIGPIPE. Each side keeps a READ end of its own outgoing pipe (the
 // "copy"), so a write never finds no reader. A write into a peer that is
 // gone blocks once the pipe is full instead, and after the link is retired
-// the reader frees it by draining the copy. The drain only POLLS: the
-// kernel keeps one waiting reader a pipe, so a drain parked in the copy
-// could take the registration of a peer still parked reading it and leave
-// that peer asleep with nothing to wake it.
+// the reader frees it by draining the copy. The drain reads only for a
+// writer still not done LINKS_DRAIN_MS after the retire, since the peer
+// may be reading the same pipe, and never after the peer's CLOSE or SEVER,
+// whose sender reads to end-of-file. It only POLLS: the kernel keeps one
+// waiting reader a pipe, so a drain parked in the copy could take the
+// registration of a peer still parked reading it and leave that peer
+// asleep with nothing to wake it.
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -36,7 +39,7 @@
 #define LINKS_SEND_BYTES (16u << 20) // a POST past this answers FULL
 #define LINKS_HELLO_MS 10000u       // a child's whole HELLO, from STARTING
 #define LINKS_CLOSE_MS 3000u        // a child's end-of-file after CLOSE, or it is killed
-#define LINKS_DRAIN_MS 20u          // the drain's wait between polls
+#define LINKS_DRAIN_MS 20u          // a retired link's writer finishes by itself in this, or the drain reads
 
 // A link as libdom holds it: (generation << 4) | (slot + 1), never 0. A
 // slot's generation moves when the slot is freed, so a token kept past its
@@ -64,6 +67,7 @@ typedef enum {
     LINKS_RULE_DIRECTION,            // CLOSE to an opener, CLOSING to an opened window
     LINKS_RULE_JAVASCRIPT,           // a NAVIGATE to a javascript: address
     LINKS_RULE_NO_MEMORY,            // a record arrived with no memory to hold it
+    LINKS_RULE_PAST_LAST,            // one past the link's own rules
 } links_rule_t;
 
 const char *links_rule_name(uint32_t rule);
@@ -82,6 +86,7 @@ typedef enum {
     LINKS_END_WRITE_FAILED,
     LINKS_END_READ_FAILED,
     LINKS_END_NO_MEMORY,    // the window could not be started for want of memory
+    LINKS_ENDS,
 } links_end_t;
 
 const char *links_end_name(links_end_t end);
@@ -119,7 +124,9 @@ typedef struct {
     // filed under at its open (NULL for the window, and for the parent link).
     void (*navigate)(void *opaque, links_token_t link, const void *context, const owl_navigate_t *navigate);
     void (*focus)(void *opaque);
-    void (*leave)(void *opaque);  // CLOSE, at an opened window
+    // CLOSE, at an opened window. The window leaves, calling links_leave:
+    // the parent link ends once its writer has written what was queued.
+    void (*leave)(void *opaque);
     // Deadlines in milliseconds; 0 takes LINKS_HELLO_MS and LINKS_CLOSE_MS.
     uint32_t hello_ms, close_ms;
 } links_env_t;
@@ -160,7 +167,9 @@ links_open_answer_t links_open(links_t *t, const links_open_ask_t *ask, links_to
 // ── The opened window ────────────────────────────────────────────────────
 
 // The records an opener wrote before this process ran, read from `in`
-// without waiting. `ok` false names why this is an ordinary window.
+// without waiting. `ok` false names why this is an ordinary window. It is
+// about 46 KiB: the caller gives it static storage, never a stack frame,
+// since a thread's stack is not sized for it.
 typedef struct {
     bool ok;
     const char *why;

@@ -94,16 +94,21 @@ int32_t os64_snprintf(char *out, size_t cap, const char *fmt, ...)
 int64_t os64_micros(void) { return now_us(); }
 void os64_yield(void) { sched_yield(); }
 
-// The copy ends: a read of one must be a poll.
+// The copy ends: a read of one must be a poll, and each read is counted by
+// whose copy it is.
 #define MAX_FD 4096
+enum { COPY_NONE, COPY_OPENER, COPY_WINDOW, COPY_KINDS };
 static int s_copy[MAX_FD];
 static unsigned s_copy_violations;
+static unsigned s_copy_reads[COPY_KINDS];
 
-static void mark_copy(int fd, bool is)
+static void mark_copy(int fd, int kind)
 {
-    if (fd >= 0 && fd < MAX_FD) __atomic_store_n(&s_copy[fd], is, __ATOMIC_RELEASE);
+    if (fd >= 0 && fd < MAX_FD) __atomic_store_n(&s_copy[fd], kind, __ATOMIC_RELEASE);
 }
-static bool is_copy(int fd) { return fd >= 0 && fd < MAX_FD && __atomic_load_n(&s_copy[fd], __ATOMIC_ACQUIRE); }
+static int copy_kind(int fd) { return fd >= 0 && fd < MAX_FD ? __atomic_load_n(&s_copy[fd], __ATOMIC_ACQUIRE) : COPY_NONE; }
+static bool is_copy(int fd) { return copy_kind(fd) != COPY_NONE; }
+static unsigned copy_reads(int kind) { return __atomic_load_n(&s_copy_reads[kind], __ATOMIC_ACQUIRE); }
 
 int64_t os64_pipe(int32_t h[2])
 {
@@ -117,13 +122,15 @@ int64_t os64_pipe(int32_t h[2])
 
 int64_t os64_close(int32_t handle)
 {
-    mark_copy(handle, false);
+    mark_copy(handle, COPY_NONE);
     return close(handle) == 0 ? 0 : -1;
 }
 
 int64_t os64_read_for(int32_t handle, void *buf, size_t len, uint64_t timeout_ms)
 {
-    if (timeout_ms != 0 && is_copy(handle)) {
+    int kind = copy_kind(handle);
+    if (kind != COPY_NONE) __atomic_add_fetch(&s_copy_reads[kind], 1, __ATOMIC_ACQ_REL);
+    if (timeout_ms != 0 && kind != COPY_NONE) {
         __atomic_add_fetch(&s_copy_violations, 1, __ATOMIC_RELAXED);
         check(false, "a copy read with patience");
     }
@@ -332,7 +339,7 @@ struct Page {
     Window windows[MAX_WINDOWS];
     int64_t next_pid;
     unsigned kills, real_kills, reaped_others;
-    unsigned navigates, focuses, leaves;
+    unsigned navigates, focuses, leaves, leave_posts;
     char navigate_address[OWL_ADDRESS_MAX + 1], navigate_from[OWL_ADDRESS_MAX + 1];
     char navigate_initiator[OWL_ORIGIN_MAX + 1];
     uint8_t navigate_bits;
@@ -370,7 +377,18 @@ static void env_navigate(void *opaque, links_token_t link, const void *context, 
 }
 
 static void env_focus(void *opaque) { ((Page *)opaque)->focuses++; }
-static void env_leave(void *opaque) { ((Page *)opaque)->leaves++; }
+static uint8_t *pack_of(const char *text);
+
+// A window's last words: `leave_posts` messages up as it leaves.
+static void env_leave(void *opaque)
+{
+    Page *p = opaque;
+    p->leaves++;
+    for (unsigned i = 0; i < p->leave_posts; i++) {
+        uint8_t *pack = pack_of("last");
+        if (links_post(p->t, links_parent(p->t), "https://b.test", "*", pack, 4) != LINKS_OK) free(pack);
+    }
+}
 
 static Window *window_of(Page *p, int64_t pid)
 {
@@ -400,8 +418,8 @@ static int64_t env_spawn(void *opaque, int32_t in, int32_t out, int32_t err)
     *w = (Window){.used = true, .pid = p->next_pid++, .in = dup(in), .out = out >= 0 ? dup(out) : -1,
                   .err = err >= 0 ? dup(err) : -1, .fake = p->mode == SPAWN_FAKE};
     // The opener keeps `in` as its copy; the window's own copy is `err`.
-    if (out >= 0) mark_copy(in, true);
-    if (w->err >= 0) mark_copy(w->err, true);
+    if (out >= 0) mark_copy(in, COPY_OPENER);
+    if (w->err >= 0) mark_copy(w->err, COPY_WINDOW);
     if (w->fake) return w->pid;
     Page *child = calloc(1, sizeof(*child));
     page_init(child, "opened");
@@ -825,10 +843,9 @@ static void loopback_case(void)
     check(links_close(p.t, token) == LINKS_IS_CLOSED, "loopback: a second close answers closed");
     links_info_t before = info_of(p.t, token);
     check(before.closing, "loopback: the record says closing");
-    // The window reads CLOSE and then this side's end-of-file, so its link
-    // is over before it leaves: what ends this one is its end-of-file.
-    check(pump(&p, until_ended, &token, false) && info_of(p.t, token).end == LINKS_END_EOF,
-          "loopback: the window's end-of-file ends it");
+    // The window reads CLOSE and leaves: it says CLOSING, then its end.
+    check(pump(&p, until_ended, &token, false) && info_of(p.t, token).end == LINKS_END_CLOSING,
+          "loopback: the window says CLOSING");
     check(pump(&p, until_slot_free, &token, false), "loopback: the link ends and its slot is freed");
     check(c->leaves == 1, "loopback: the window heard CLOSE");
     check(pump(&p, until_quiet, NULL, false), "loopback: every thread ends");
@@ -876,6 +893,171 @@ static void sever_case(bool by_cluster)
     check(info_of(p.t, token).state == LINKS_FREE, "sever: freed");
     check(pump(&p, until_quiet, NULL, true), "sever: every thread ends");
     check(p.kills == 0, "sever: nothing killed");
+    page_end(&p);
+}
+
+// ── A CLOSE and a SEVER taken in order ───────────────────────────────────
+
+// The link's record at the last pass it was still in its slot.
+typedef struct {
+    links_token_t token;
+    links_info_t last;
+} Watch;
+
+static bool until_gone_watching(Page *p, void *arg)
+{
+    Watch *w = arg;
+    links_info_t info = info_of(p->t, w->token);
+    if (info.token != w->token) return true;
+    w->last = info;
+    return false;
+}
+
+// What the window posted before the CLOSE reached it and as it left all
+// reaches the opener, then CLOSING; the window reads nothing of its copy.
+// Run many times: a side that reads its own copy early eats what the
+// other side is about to read.
+static void close_order_case(unsigned rounds)
+{
+    unsigned bad_messages = 0, bad_end = 0, window_reads = 0;
+    for (unsigned round = 0; round < rounds; round++) {
+        Page p;
+        page_init(&p, "opener");
+        p.t = links_make(&p.env);
+        links_open_ask_t ask = ask_for("https://b.test/", "");
+        links_token_t token;
+        check(links_open(p.t, &ask, &token) == LINKS_OPENED, "close order: open");
+        check(pump(&p, until_state, &token, false), "close order: open link");
+        Page *c = only_window(&p)->page;
+        c->leave_posts = 5;
+        unsigned reads = copy_reads(COPY_WINDOW);
+        for (int i = 0; i < 20; i++) {
+            uint8_t *pack = pack_of("before");
+            if (links_post(c->t, links_parent(c->t), "https://b.test", "*", pack, 6) != LINKS_OK) free(pack);
+        }
+        check(links_close(p.t, token) == LINKS_OK, "close order: close");
+        Watch watch = {.token = token};
+        check(pump(&p, until_gone_watching, &watch, false), "close order: the link ends");
+        check(pump(&p, until_quiet, NULL, false), "close order: the window leaves");
+        if (p.messages != 25) {
+            if (!bad_messages) fprintf(stderr, "  close order: the opener heard %u of 25\n", p.messages);
+            bad_messages++;
+        }
+        if (watch.last.end != LINKS_END_CLOSING || watch.last.rule != 0) {
+            if (!bad_end) fprintf(stderr, "  close order: ended %s, rule %u\n", links_end_name(watch.last.end), watch.last.rule);
+            bad_end++;
+        }
+        window_reads += copy_reads(COPY_WINDOW) - reads;
+        page_end(&p);
+    }
+    check(bad_messages == 0, "close order: every message before and during the leave arrives");
+    check(bad_end == 0, "close order: the opener's end says closing, with no rule");
+    check(window_reads == 0, "close order: a window that took CLOSE reads nothing of its copy");
+}
+
+// A SEVER with the window's messages in flight: the opener's end stays
+// severed, no rule, and the window reads nothing of its copy.
+static void sever_order_case(unsigned rounds)
+{
+    unsigned bad_end = 0, window_reads = 0;
+    for (unsigned round = 0; round < rounds; round++) {
+        Page p;
+        page_init(&p, "opener");
+        p.t = links_make(&p.env);
+        links_open_ask_t ask = ask_for("https://b.test/", "");
+        ask.context = "ctx";
+        links_token_t token;
+        check(links_open(p.t, &ask, &token) == LINKS_OPENED, "sever order: open");
+        check(pump(&p, until_state, &token, false), "sever order: open link");
+        Page *c = only_window(&p)->page;
+        unsigned reads = copy_reads(COPY_WINDOW);
+        for (int i = 0; i < 20; i++) {
+            uint8_t *pack = malloc(4096);
+            memset(pack, i, 4096);
+            if (links_post(c->t, links_parent(c->t), "https://b.test", "*", pack, 4096) != LINKS_OK) free(pack);
+        }
+        links_context_ended(p.t, "ctx");
+        Watch watch = {.token = token};
+        check(pump(&p, until_gone_watching, &watch, true), "sever order: the link ends");
+        if (watch.last.end != LINKS_END_SEVERED || watch.last.rule != 0) {
+            if (!bad_end) fprintf(stderr, "  sever order: ended %s, rule %u\n", links_end_name(watch.last.end), watch.last.rule);
+            bad_end++;
+        }
+        check(pump(&p, until_quiet, NULL, true), "sever order: every thread ends");
+        window_reads += copy_reads(COPY_WINDOW) - reads;
+        page_end(&p);
+    }
+    check(bad_end == 0, "sever order: the opener's end stays severed, with no rule");
+    check(window_reads == 0, "sever order: a window that took SEVER reads nothing of its copy");
+}
+
+// The window's writer held in a write when the SEVER reaches it, the
+// opener's page not turning: the window does not drain (the opener reads
+// its end to end-of-file once its page turns), and its writer is freed by
+// that.
+static void sever_held_case(void)
+{
+    Page p;
+    page_init(&p, "opener");
+    p.t = links_make(&p.env);
+    links_open_ask_t ask = ask_for("https://b.test/", "");
+    ask.context = "ctx";
+    links_token_t token;
+    check(links_open(p.t, &ask, &token) == LINKS_OPENED, "sever held: open");
+    check(pump(&p, until_state, &token, false), "sever held: open link");
+    Page *c = only_window(&p)->page;
+    // The opener turns no more: its reader holds at its bound, the pipe
+    // fills, and the window's writer is held, writing nothing for 300 ms
+    // with its queue at FULL.
+    bool held = false;
+    uint64_t written = 0;
+    int64_t still_since = now_us();
+    int64_t by = now_us() + 20000000;
+    while (!held && now_us() < by) {
+        uint8_t *pack = malloc(65536);
+        memset(pack, 7, 65536);
+        bool full = links_post(c->t, links_parent(c->t), "https://b.test", "*", pack, 65536) == LINKS_IS_FULL;
+        if (full) {
+            free(pack);
+            nap_ms(5);
+        }
+        page_pass(c);
+        links_info_t ci;
+        links_info(c->t, 0, &ci);
+        if (ci.out_records != written) {
+            written = ci.out_records;
+            still_since = now_us();
+        }
+        held = full && now_us() - still_since > 300000;
+    }
+    check(held, "sever held: the window's writer is held");
+    unsigned reads = copy_reads(COPY_WINDOW);
+    links_context_ended(p.t, "ctx");
+    links_mirror_t m;
+    by = now_us() + 5000000;
+    do {
+        page_pass(c);
+        links_state(c->t, links_parent(c->t), &m);
+        nap_ms(1);
+    } while (!m.closed && now_us() < by);
+    check(m.closed, "sever held: the window took the SEVER");
+    for (int i = 0; i < 200; i++) {
+        page_pass(c);
+        nap_ms(1);
+    }
+    links_info_t ci;
+    links_info(c->t, 0, &ci);
+    if (ci.state != LINKS_ORPHANED || ci.end != LINKS_END_SEVERED)
+        fprintf(stderr, "  sever held: the window's link is %d, ended %s\n", (int)ci.state, links_end_name(ci.end));
+    check(ci.state == LINKS_ORPHANED && ci.end == LINKS_END_SEVERED, "sever held: the window's link is orphaned, severed");
+    check(copy_reads(COPY_WINDOW) == reads, "sever held: the window reads nothing of its copy");
+    // The opener turns again: it reads to end-of-file, which frees the
+    // window's writer.
+    Watch watch = {.token = token};
+    check(pump(&p, until_gone_watching, &watch, true), "sever held: the opener's link ends");
+    check(watch.last.end == LINKS_END_SEVERED && watch.last.rule == 0, "sever held: severed, with no rule");
+    check(pump(&p, until_quiet, NULL, true), "sever held: every thread ends");
+    check(copy_reads(COPY_WINDOW) == reads, "sever held: and still nothing");
     page_end(&p);
 }
 
@@ -1217,7 +1399,7 @@ static bool opened_make(Opened *o, bool linked)
     // The window's own copy of its outgoing pipe; the test keeps up[0] as
     // the opener's end. down[0], up[1] and the copy are the table's.
     int copy = dup(o->up[0]);
-    mark_copy(copy, true);
+    mark_copy(copy, COPY_WINDOW);
     o->page.t = links_make_opened(&o->page.env, &o->page.start, o->down[0], o->up[1], copy);
     return o->page.t != NULL;
 }
@@ -1442,12 +1624,12 @@ static void killed_mid_write_case(void)
     uint8_t hello[512];
     fake_write(w, hello, fake_hello(hello, OWL_ROLE_OPENED, OWL_VERSION));
     check(pump(&p, until_state, &token, false), "killed: open link");
-    // The window reads nothing: 2 MiB of posts fill its pipe and hold the
+    // The window reads nothing: 8 MiB of posts fill its pipe and hold the
     // opener's writer in a write.
-    for (int i = 0; i < 32; i++) {
-        uint8_t *pack = malloc(65536);
-        memset(pack, i, 65536);
-        check(links_post(p.t, token, "https://a.test", "*", pack, 65536) == LINKS_OK, "killed: a large post");
+    for (int i = 0; i < 8; i++) {
+        uint8_t *pack = malloc(1u << 20);
+        memset(pack, i, 1u << 20);
+        check(links_post(p.t, token, "https://a.test", "*", pack, 1u << 20) == LINKS_OK, "killed: a large post");
     }
     nap_ms(100);
     links_turn(p.t);
@@ -1457,11 +1639,16 @@ static void killed_mid_write_case(void)
     size_t n = put_header(part, OWL_MESSAGE, 40);
     fake_write(w, part, n + 4);
     nap_ms(20);
+    unsigned reads = copy_reads(COPY_OPENER);
+    int64_t died = now_us();
     window_close_ends(w);
     w->exited = true;
     check(pump(&p, until_ended, &token, false) && info_of(p.t, token).end == LINKS_END_MID_RECORD,
           "killed: the link ends mid-record");
     check(pump(&p, until_slot_free, &token, false), "killed: the drain frees the writer and both threads end");
+    // The rest of a 1 MiB record, polled while polls find bytes.
+    check((now_us() - died) / 1000 < 2000, "killed: the drain reads on while it finds bytes");
+    check(copy_reads(COPY_OPENER) > reads, "killed: the drain read the copy");
     check(p.kills == 0, "killed: no kill was needed");
     page_end(&p);
 }
@@ -1506,7 +1693,10 @@ static void drain_close_case(void)
         nap_ms(1);
     }
     check(closed, "drain: CLOSE reaches the window");
-    // A broken record now: the link is retired while the writer waits.
+    // A broken record now: the link is retired while the writer waits, and
+    // the writer finishes inside the drain's first wait, so the drain reads
+    // nothing.
+    unsigned reads = copy_reads(COPY_OPENER);
     uint8_t bad[12];
     put_header(bad, OWL_FOCUS, 0);
     bad[0] = 'Z';
@@ -1515,6 +1705,7 @@ static void drain_close_case(void)
     check(pump(&p, until_slot_free, &token, false), "drain: both threads end");
     int64_t took_ms = (now_us() - broke) / 1000;
     check(took_ms < 1000, "drain: well before the close deadline");
+    check(copy_reads(COPY_OPENER) == reads, "drain: a writer that finishes by itself leaves the copy unread");
     check(p.kills == 0, "drain: no kill");
     page_end(&p);
 }
@@ -1825,6 +2016,9 @@ int main(void)
     loopback_case();
     sever_case(false);
     sever_case(true);
+    close_order_case(40);
+    sever_order_case(40);
+    sever_held_case();
     window_filed_case();
     refusal_cases();
     unlinked_case();

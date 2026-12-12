@@ -153,8 +153,8 @@ copy held, a write never finds no reader: a write into a window that has
 gone blocks once the pipe is full, and nothing else. A handled SIGPIPE was
 the other way, and was not taken: the kernel publishes it to every thread
 of the task (DEBTS.md). The copy is read by nothing until the link is
-retired; then the reader thread drains it (below) so a writer held in such
-a write is freed.
+retired; then, if a writer is held in such a write, the reader thread
+drains it (below) to free the writer.
 
 **One writer an end, kept so.** The end of a process is then an
 end-of-file at the other, which is how a side learns the other is gone,
@@ -194,7 +194,7 @@ runs as an ordinary window with no opener.
 | MESSAGE | both | sender's origin, target origin, a packed clone | `postMessage` |
 | FOCUS | both | none | `focus()` |
 | CLOSE | opener to opened | none | `w.close()` |
-| CLOSING | opened to opener | none | the opened window is closing (its script or its person; after a CLOSE the opener's end-of-file has ended the link first, and the opener's record says end-of-file) |
+| CLOSING | opened to opener | none | the opened window is closing (its script, its person, or CLOSE) |
 | SEVER | both | why | this end no longer stands for a window the other may reach; both windows stay open |
 
 **The initiator travels with the navigation.** yonder decides a downgrade
@@ -239,15 +239,19 @@ and a mutant harness.
   A STATE goes in a node the link keeps for it, at most one a pass and
   only the latest, so a document change allocates nothing.
 - *A write into a window that has gone* blocks (above), and is freed by
-  the DRAIN: once its link is retired, the reader thread reads its own
-  side's copy until the writer has closed its end. It reads it by POLLING
-  only (a read with no patience, then a 20 ms wait on a bell the writer
-  rings when it closes), never parked in it: the kernel keeps one waiting
-  reader a pipe, so a drain parked in the copy could take the place of a
-  peer still parked reading that pipe, and the peer would sleep with
-  nothing to wake it. A writer held for room means the pipe holds bytes,
-  so a poll frees it; an empty pipe with the writer not done means the
-  writer is not held there.
+  the DRAIN, the reader thread's last act once its link is retired. The
+  peer may still be reading that pipe, and every byte the drain takes is
+  one the peer loses, so the drain is for a HELD writer alone: it first
+  waits up to 20 ms on a bell the writer rings when it closes, reading
+  nothing, and a writer done by then is left to. One still not done is
+  held, so the pipe holds bytes: the drain POLLS the copy (a read with no
+  patience) while polls find bytes, and waits again when one finds none,
+  until end-of-file. It is never parked in the copy: the kernel keeps one
+  waiting reader a pipe, so a drain parked there could take the place of a
+  peer still parked reading it, and the peer would sleep with nothing to
+  wake it. A reader that took the peer's CLOSE or SEVER does not drain at
+  all: their sender reads its end to end-of-file, which frees this side's
+  writer.
 - *Ending.* A side that has nothing more to say closes its writing end,
   which is the other reader's end-of-file. A reader ends at end-of-file, a
   broken rule, or a read that fails; an end-of-file inside a record is
@@ -261,7 +265,11 @@ and a mutant harness.
 - *What is queued when a window closes.* A popup's last act is commonly
   `opener.postMessage(done)` then `window.close()`. A closing window drains
   its send queues first, for at most 2 s, then writes CLOSING and ends. A
-  queue that cannot drain because the other side is gone is dropped.
+  queue that cannot drain because the other side is gone is dropped. A
+  window closed by its opener's CLOSE does the same: the opener's
+  end-of-file follows the CLOSE, and the window's link runs on past it
+  until its writer has written what the window queued as it left, CLOSING
+  last.
 
 ## 6. The lifecycle
 
@@ -277,8 +285,8 @@ and a mutant harness.
 
 **CLOSE** (`w.close()`) is read as closed at once, in any state: `closed`
 is true and every verb on the link answers CLOSED from the moment it is
-asked, while the link itself runs on until the window's end-of-file, or
-its kill 3 s after CLOSE.
+asked, while the link itself runs on: the window's last messages still
+arrive, then its CLOSING and its end-of-file, or its kill 3 s after CLOSE.
 
 **An unlinked window has no link.** Its HELLO (with the `noopener` bit) and
 first NAVIGATE are written into a pipe of which the opener keeps no end,
@@ -941,9 +949,11 @@ it over POSIX:
   the window.
 - *Retiring* (end-of-file, a broken rule, a failed read or write, a HELLO
   timeout) drops what the page had not taken and wakes both threads; the
-  writer stops at its next record, and the reader drains its copy by
-  polling until the writer has closed. The page joins both and frees the
-  slot, and the generation moves.
+  writer stops at its next record, and the reader drains its copy as § 5
+  says: nothing if the writer is done within 20 ms or the peer sent CLOSE
+  or SEVER, otherwise polls while they find bytes. The page joins both and
+  frees the slot, and the generation moves. An opened window's parent link
+  that took CLOSE is retired only once its writer is done.
 - *STATE* goes in the slot's own node, at most one a turn and the latest.
 - *The opened side*: `links_start_read` takes the start records off slot 0
   without waiting (and any bytes past them, for the parent link's reader);
@@ -962,10 +972,11 @@ the opened window's own start, comes with its caller in WO.3b.
 
 **Decided here.**
 
-- **A CLOSE ends at the window's end-of-file.** The opened window reads
-  CLOSE and then the opener's end-of-file, so its link is over before it
-  leaves and it writes no CLOSING; the opener's record says end-of-file
-  with `closing` set. CLOSING is what a window that closes by itself says.
+- **A CLOSE ends at the window's CLOSING.** The opened window reads CLOSE
+  and leaves (`env.leave`, which calls `links_leave`), and its link outlives
+  the opener's end-of-file until the writer has written the messages
+  queued before and during the leave, then CLOSING. The opener hears them
+  all and records `closing`.
 - **A broken rule kills nobody.** The side that saw it stops; the other
   reads an end-of-file, and a window lives on with no opener. Its process
   row stays until a reap finds it.
@@ -989,13 +1000,22 @@ under ASan and UBSan, then ThreadSanitizer, with SIGPIPE at its default (a
 raise ends the suite) and any read of a copy with patience counted as a
 failure: the loopback link both ways (HELLO, STATE, NAVIGATE with its
 initiator, MESSAGE, FOCUS, CLOSE, the found name and its context and
-origin, the mirror before HELLO); SEVER by context and by cluster; the
+origin, the mirror before HELLO); SEVER by context and by cluster; forty
+CLOSEs with the window's messages in flight and more posted as it
+leaves, every one arriving before CLOSING, and forty SEVERs with messages
+in flight, the end staying severed with no rule, neither window reading
+its copy; a SEVER reaching a window whose writer is held while its
+opener's page does not turn, the window reading nothing until the
+opener's reader frees the writer; the
 refusals, a failed spawn, pipe and bell; an unlinked window; the limit,
 an unlinked ninth and an old token; each owl rule and each link rule at
 an opener and at an opened window, and starts that are none; HELLO's
 whole-record deadline against a window that sends four bytes and then
-two; CLOSE's kill; a window killed mid-record with the writer held; the
-drain against a writer waiting out a CLOSE; each receive bound alone and
-both at once with FULL; STATE allocating nothing; every allocation
-refused in turn; leaving. `tools/test_yonder_links_mutants.py`, 55
-mutants, the two left out named in its docstring.
+two; CLOSE's kill; a window killed mid-record with the writer held in a
+1 MiB record, freed within 2 s by polls while they find bytes; the drain
+against a writer waiting out a CLOSE, which finishes inside the first wait
+and leaves the copy unread; each receive bound alone and both at once
+with FULL; STATE allocating nothing; every allocation refused in turn;
+leaving. Each copy's reads are counted by whose copy it is.
+`tools/test_yonder_links_mutants.py`, 62 mutants, the two left out named
+in its docstring.

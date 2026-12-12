@@ -17,9 +17,10 @@ beside another harness that edits the same tree; the per-mutant logs are in
 Not here, because no test can make them differ from links.c as it is:
 kill_if_owed's own `exit_owed` (the killed window's end-of-file owes the
 exit again, unless a broken record ended the link inside the close's
-deadline, a race no test can place), and the drain's wait between polls (a
-writer held in a write leaves bytes for every poll, and a writer that
-finishes rings the drain).
+deadline, a race no test can place), and a CLOSE turning the drain off (an
+opened window that took CLOSE ends its link only once its writer is done,
+so the drain finds the writer done before it reads, with the rule or
+without it).
 """
 import argparse
 import pathlib
@@ -152,8 +153,23 @@ mutants = [
      'int64_t n = os64_read_for(s->copy, buffer, capacity, 0);',
      'int64_t n = os64_read_for(s->copy, buffer, capacity, LINKS_DRAIN_MS);'),
     ('the-drain-is-skipped', LINKS,
-     '    if (s->copy < 0) return;\n    for (;;) {',
-     '    if (s->copy >= -1) return;\n    for (;;) {'),
+     '    if (s->copy < 0) return;\n    bool wait = true;',
+     '    if (s->copy >= -1) return;\n    bool wait = true;'),
+    ('the-drain-reads-before-it-waits', LINKS,
+     '    bool wait = true;\n    for (;;) {',
+     '    bool wait = false;\n    for (;;) {'),
+    ('the-drain-ignores-a-finished-writer', LINKS,
+     '        if (done) return true;',
+     '        if (done && ms == 0) return true;'),
+    ('the-drain-waits-between-polls-that-find-bytes', LINKS,
+     'wait = n == OS64_ERR_TIMEOUT;',
+     'wait = n != 0;'),
+    ('the-drain-runs-after-a-close-or-a-sever', LINKS,
+     'if (!r.peer_finishing) reader_drain(s, buffer, sizeof(buffer));',
+     'if (r.s != NULL) reader_drain(s, buffer, sizeof(buffer));'),
+    ('a-sever-leaves-the-drain-on', LINKS,
+     'if (node->type == OWL_CLOSE || node->type == OWL_SEVER) r->peer_finishing = true;',
+     'if (node->type == OWL_CLOSE) r->peer_finishing = true;'),
 
     # HELLO's deadline.
     ('hellos-deadline-restarted-at-each-read', LINKS,
@@ -185,6 +201,12 @@ mutants = [
     ('a-closed-link-takes-verbs', LINKS,
      '    s->closing = true;\n    return LINKS_OK;',
      '    s->closing = false;\n    return LINKS_OK;'),
+    ('a-closed-window-ends-at-the-end-of-file', LINKS,
+     'if (s->close_taken && !s->p_writer_done) return;',
+     'if (s->close_taken && !s->p_writer_done && s->child) return;'),
+    ('a-close-taken-is-not-marked', LINKS,
+     '            s->close_taken = true;',
+     '            s->close_taken = s->child;'),
     ('an-opened-window-closes-its-opener', LINKS,
      'if (!s || !live(s) || !s->child) return LINKS_IS_CLOSED;',
      'if (!s || !live(s) || s->state == LINKS_FREE) return LINKS_IS_CLOSED;'),
