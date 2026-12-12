@@ -33838,6 +33838,28 @@ static void downloads_picked(void *user, size_t row)
         status_rest("The menu would not open.");
 }
 
+// What a program this window starts gets in its slots 0 to 2: -1 gives it
+// this window's own, which is right for an ordinary window. An opened
+// window's slots 0 to 2 are its link's ends (WINDOW_OPEN.md § 9), so its
+// start sets this to a /dev/null handle before anything is started, or a
+// program it started would hold the link open.
+static int32_t s_spawn_slot = -1;
+
+// THE SPAWN DOOR: every program yonder starts is started here, so what a
+// child inherits is decided in one place (tools/test_yonder_host.sh fails
+// on a spawn anywhere else in yonder). A program that does not start says
+// `why` in the status line, unless its arguments were more than a spawn
+// carries: that answer is returned for the caller to name.
+static int64_t yonder_spawn(char *const argv[], const char *why)
+{
+    int64_t pid = os64_spawn_redirected(argv[0], argv, s_spawn_slot, s_spawn_slot, s_spawn_slot, 0);
+    if (pid > 0)
+        g.children++;
+    else if (pid != OS64_SPAWN_TOO_LONG)
+        status_rest(why);
+    return pid;
+}
+
 // Roam on the folder a finished download went to.
 static void download_show(const Download *d)
 {
@@ -33847,11 +33869,8 @@ static void download_show(const Download *d)
     if (slash != NULL)
         slash[slash == folder ? 1 : 0] = '\0';
     char *argv[] = {"/bin/roam", folder, NULL};
-    int64_t pid = os64_spawn(argv[0], argv);
-    if (pid > 0)
-        g.children++;
-    else
-        status_rest("Roam would not start.");
+    // A path is far shorter than a spawn's bound: `why` covers every refusal.
+    (void)yonder_spawn(argv, "Roam would not start.");
 }
 
 // As yonder leaves, after the pool: its destroy cancelled the running ones.
@@ -34019,13 +34038,8 @@ static void context_query(void *app, const os64_ui_action_context_t *ctx, uint32
 static void context_open(const char *address)
 {
     char *argv[] = {"/bin/yonder", (char *)address, NULL};
-    int64_t pid = os64_spawn(argv[0], argv);
-    if (pid > 0)
-        g.children++;
-    else if (pid == OS64_SPAWN_TOO_LONG)
+    if (yonder_spawn(argv, "A new window would not start.") == OS64_SPAWN_TOO_LONG)
         status_rest("That address is too long to hand to a new window.");
-    else if (pid <= 0)
-        status_rest("A new window would not start.");
 }
 
 // A child that has finished is collected at the window's next turn, never

@@ -1,0 +1,210 @@
+#ifndef YONDER_OWL_H
+#define YONDER_OWL_H
+
+// owl.h: the records two yonder windows trade over a link's pipes
+// (WINDOW_OPEN.md § 5 and "WO.3a, as built"). Pure: no library call and no
+// yonder header, so the host drives it beside a model at every split point
+// (tools/test_owl_host.sh) and its mutants break each rule
+// (tools/test_owl_mutants.py).
+//
+// A RECORD is a 12-byte header and a payload:
+//   magic "OWL1" | type u8 | flags u8 (0) | reserved u16 (0) | length u32
+// Integers are little-endian. A string is a u32 length and its bytes, with
+// no terminator and no NUL inside, under a bound of its own. An origin is
+// its serialization, or "null" for an opaque one.
+//
+// A record that breaks a rule breaks the link: owl names the rule and
+// takes nothing more from that stream. End-of-file inside a record is not
+// a rule: the peer died while writing (owl_take_ended).
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#define OWL_HEADER_BYTES 12u
+#define OWL_VERSION 1u
+// An address is a document's URL: libdom's OS64_DOM_URL_MAX less its NUL.
+#define OWL_ADDRESS_MAX 8191u
+// A scheme, a host at the URL parser's bound and a port, serialized.
+#define OWL_ORIGIN_MAX 512u
+// A browsing context's name: os64_dom_context_create's bound.
+#define OWL_NAME_MAX 255u
+// libdom's pack bound (D_CLONE_PACK_MAX): owl carries a pack and never
+// reads inside it.
+#define OWL_PACK_MAX ((16u << 20) - (64u << 10))
+// yonder's cookie modes (cookies.h: on, session, off), carried in HELLO
+// for the opened window to share the opener's.
+#define OWL_COOKIE_MODES 3u
+
+typedef enum {
+    OWL_HELLO = 1,
+    OWL_JAR = 2,       // reserved for the cookie handoff: unknown to this build
+    OWL_STATE = 3,
+    OWL_NAVIGATE = 4,
+    OWL_MESSAGE = 5,
+    OWL_FOCUS = 6,
+    OWL_CLOSE = 7,
+    OWL_CLOSING = 8,
+    OWL_SEVER = 9,
+} owl_type_t;
+
+typedef enum {
+    OWL_OK = 0,
+    OWL_BAD_MAGIC,     // the magic is not "OWL1"
+    OWL_UNKNOWN_TYPE,  // a type this build does not know
+    OWL_HEADER_FLAGS,  // a header flag is set
+    OWL_RESERVED,      // the reserved bytes are not 0
+    OWL_TOO_LONG,      // the length is over the type's maximum
+    OWL_SHORT,         // a field runs past the payload
+    OWL_FIELD_LONG,    // a string is over its bound
+    OWL_EMPTY,         // a field that must not be empty is
+    OWL_NUL,           // a string holds a 0 byte
+    OWL_BAD_BITS,      // a bit this version does not define is set
+    OWL_BAD_VALUE,     // a number out of its range
+    OWL_TRAILING,      // bytes left after the last field
+} owl_rule_t;
+
+// The rule's name for a record: "owl bad magic", and so on.
+const char *owl_rule_name(owl_rule_t rule);
+
+typedef struct {
+    const uint8_t *bytes;
+    uint32_t length;
+} owl_span_t;
+
+// HELLO: the first record each way.
+#define OWL_ROLE_OPENER 0u
+#define OWL_ROLE_OPENED 1u
+#define OWL_HELLO_POPUP 0x01u
+#define OWL_HELLO_NOOPENER 0x02u
+#define OWL_HELLO_NOREFERRER 0x04u
+#define OWL_HELLO_BITS 0x07u
+typedef struct {
+    uint16_t version;      // OWL_VERSION; owl refuses 0, the link any other
+    uint8_t role;          // OWL_ROLE_*
+    uint8_t bits;          // OWL_HELLO_*
+    uint8_t cookies;       // below OWL_COOKIE_MODES
+    int32_t width, height; // the size asked, -1 for none
+    owl_span_t name;       // 0 to OWL_NAME_MAX
+} owl_hello_t;
+
+// STATE: the sender's document now, for the other side's mirror.
+typedef struct {
+    owl_span_t address;    // 1 to OWL_ADDRESS_MAX
+    owl_span_t origin;     // 1 to OWL_ORIGIN_MAX
+} owl_state_t;
+
+// NAVIGATE: a navigation the other side performs as its initiator asked.
+#define OWL_NAVIGATE_REPLACE 0x01u
+#define OWL_NAVIGATE_ACTIVATION 0x02u
+#define OWL_NAVIGATE_BITS 0x03u
+typedef struct {
+    uint8_t bits;          // OWL_NAVIGATE_*
+    uint8_t opener_policy; // 0: no value is defined yet
+    owl_span_t address;    // 1 to OWL_ADDRESS_MAX
+    owl_span_t from;       // 0 to OWL_ADDRESS_MAX: the asking document's address, empty for none
+    owl_span_t initiator;  // 1 to OWL_ORIGIN_MAX: the asking document's origin
+} owl_navigate_t;
+
+// MESSAGE: a postMessage. The pack follows the head as its own piece.
+typedef struct {
+    owl_span_t origin;     // 1 to OWL_ORIGIN_MAX: the poster's
+    owl_span_t target;     // 1 to OWL_ORIGIN_MAX: "*", an origin or "null"
+    owl_span_t pack;       // 1 to OWL_PACK_MAX
+} owl_message_t;
+
+// SEVER: the link ends without either window closing.
+#define OWL_SEVER_CONTEXT_ENDED 0u
+#define OWL_SEVER_CLUSTER_RETIRED 1u
+#define OWL_SEVER_WHYS 2u
+
+// The largest payload of each type, and of the three records an opener
+// writes before its child runs.
+#define OWL_STRING_MAX(bound) (4u + (bound))
+#define OWL_HELLO_MAX (2u + 1u + 1u + 1u + 1u + 4u + 4u + OWL_STRING_MAX(OWL_NAME_MAX))
+#define OWL_STATE_MAX (OWL_STRING_MAX(OWL_ADDRESS_MAX) + OWL_STRING_MAX(OWL_ORIGIN_MAX))
+#define OWL_NAVIGATE_MAX (1u + 1u + 2u * OWL_STRING_MAX(OWL_ADDRESS_MAX) + OWL_STRING_MAX(OWL_ORIGIN_MAX))
+#define OWL_MESSAGE_HEAD_MAX (2u * OWL_STRING_MAX(OWL_ORIGIN_MAX) + 4u)
+#define OWL_MESSAGE_MAX (OWL_MESSAGE_HEAD_MAX + OWL_PACK_MAX)
+#define OWL_START_MAX (3u * OWL_HEADER_BYTES + OWL_HELLO_MAX + OWL_STATE_MAX + OWL_NAVIGATE_MAX)
+
+// The opener writes HELLO, STATE and NAVIGATE into an empty pipe from the
+// page's thread before its child runs, which is safe only while they fit
+// the pipe whole: the write then never waits. The number to stay under is
+// the kernel's PIPE_CAPACITY (kernel/include/pipe.h, 64 KiB), a kernel
+// header ring 3 cannot include.
+_Static_assert(OWL_START_MAX < 65536u, "the start records must fit an empty pipe");
+
+// The largest payload a type may carry: 0 for FOCUS, CLOSE and CLOSING,
+// and for a type this build does not know.
+uint32_t owl_payload_max(uint8_t type);
+
+// ── Building ─────────────────────────────────────────────────────────────
+// Each writes the header and the payload into `buffer` and answers the
+// bytes written, or 0 when `capacity` is short or a field breaks its rule
+// (a sender's bug: owl never writes a record its reader would refuse).
+size_t owl_size_hello(const owl_hello_t *h);
+size_t owl_put_hello(uint8_t *buffer, size_t capacity, const owl_hello_t *h);
+size_t owl_size_state(const owl_state_t *s);
+size_t owl_put_state(uint8_t *buffer, size_t capacity, const owl_state_t *s);
+size_t owl_size_navigate(const owl_navigate_t *n);
+size_t owl_put_navigate(uint8_t *buffer, size_t capacity, const owl_navigate_t *n);
+// A MESSAGE is written in two pieces: this head (the header, both origins
+// and the pack's length), then the pack's own bytes as they are.
+size_t owl_size_message_head(const owl_message_t *m);
+size_t owl_put_message_head(uint8_t *buffer, size_t capacity, const owl_message_t *m);
+// FOCUS, CLOSE, CLOSING: a header alone.
+size_t owl_put_empty(uint8_t *buffer, size_t capacity, owl_type_t type);
+size_t owl_put_sever(uint8_t *buffer, size_t capacity, uint8_t why);
+
+// ── Taking ───────────────────────────────────────────────────────────────
+// A reader walks a stream that arrives in pieces of any size. It keeps the
+// header itself; a payload goes where the caller puts it.
+typedef enum {
+    OWL_MORE,      // every byte given was taken; give more
+    OWL_NEED,      // a header was taken: give a buffer of `length` bytes (owl_give)
+    OWL_RECORD,    // a whole record: `type`, `payload`, `length`
+    OWL_BROKEN,    // `rule` broken; the reader takes nothing more
+} owl_event_kind_t;
+
+typedef struct {
+    owl_event_kind_t kind;
+    uint8_t type;
+    uint32_t length;
+    uint8_t *payload;
+    owl_rule_t rule;
+} owl_event_t;
+
+typedef struct {
+    uint8_t header[OWL_HEADER_BYTES];
+    uint32_t header_have;
+    uint8_t type;
+    uint32_t length;
+    uint8_t *payload;      // the caller's buffer, once given
+    uint32_t payload_have;
+    bool needing;          // a header waits for owl_give
+    owl_rule_t broken;
+} owl_reader_t;
+
+void owl_reader_init(owl_reader_t *r);
+// Takes from `bytes` up to the next event and answers it; `*used` is how
+// many bytes were taken. Called again with the rest after a RECORD; after a
+// NEED, owl_give comes first. A BROKEN reader answers BROKEN and takes
+// nothing.
+owl_event_kind_t owl_take(owl_reader_t *r, const uint8_t *bytes, size_t n, size_t *used, owl_event_t *event);
+// The payload buffer a NEED asked for: at least the length it named.
+void owl_give(owl_reader_t *r, uint8_t *buffer);
+// At end-of-file: whether a record was under way (part of a header, or a
+// header and less than its payload).
+bool owl_take_ended(const owl_reader_t *r);
+
+// ── Reading ──────────────────────────────────────────────────────────────
+// Each answers OWL_OK with the fields as spans into `payload`, or the rule
+// the payload breaks. Nothing is copied.
+owl_rule_t owl_parse_hello(const uint8_t *payload, uint32_t length, owl_hello_t *out);
+owl_rule_t owl_parse_state(const uint8_t *payload, uint32_t length, owl_state_t *out);
+owl_rule_t owl_parse_navigate(const uint8_t *payload, uint32_t length, owl_navigate_t *out);
+owl_rule_t owl_parse_message(const uint8_t *payload, uint32_t length, owl_message_t *out);
+owl_rule_t owl_parse_sever(const uint8_t *payload, uint32_t length, uint8_t *why);
+
+#endif
