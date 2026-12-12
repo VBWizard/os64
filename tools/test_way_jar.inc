@@ -771,6 +771,112 @@ static void cookie_file_two_windows(void)
     way_jar_free(b);
 }
 
+// A LINK'S CHANGE AND THE FILE (WINDOW_OPEN.md § 8, WO.4's rulings § 2.1).
+// A change heard over a link is laid into the receiving jar either
+// NUMBERED for the file, as a hear numbers it (stood for here by hearing
+// the same Set-Cookie), or UNNUMBERED, as a file's line goes in (stood for
+// by reading a one-line text). These are the interleavings that decide
+// which: each window saving as cookies.c's write_now does (save_window),
+// and following the file as its look before a navigation does.
+static void cookie_link_interleavings(void)
+{
+    static char file[1 << 14];
+    static const char kLineV1[] = "w.test\tFALSE\t/\tFALSE\t9000\tx\tv1\n";
+
+    // (a) One change numbered in both windows, each then saving, in both
+    // orders: the file and both jars end at the change.
+    for (int order = 0; order < 2; order++) {
+        file[0] = '\0';
+        way_jar_t *a = way_jar_new(), *b = way_jar_new();
+        hear(a, "http://w.test/", false, "x=v1; Max-Age=5000", 100);
+        hear(b, "http://w.test/", false, "x=v1; Max-Age=5000", 100);
+        save_window(order == 0 ? a : b, file, sizeof(file), 101);
+        save_window(order == 0 ? b : a, file, sizeof(file), 102);
+        expect(order == 0 ? "link: numbered in both, the opener saving first, the file holds it"
+                          : "link: numbered in both, the opened window saving first, the file holds it",
+               strstr(file, "\tx\tv1\n") != NULL, file);
+        jar_expect("link: numbered in both, the first jar holds it", a, "http://w.test/", false, 103, "x=v1");
+        jar_expect("link: numbered in both, the second jar holds it", b, "http://w.test/", false, 103, "x=v1");
+        way_jar_free(a);
+        way_jar_free(b);
+    }
+
+    // (a') Numbered, with the sender's NEXT change still on its way when
+    // the receiver saves: the receiver writes the change it holds over the
+    // newer one the sender saved, and the sender, following the file,
+    // takes the older value back until the receiver's next save.
+    {
+        file[0] = '\0';
+        way_jar_t *a = way_jar_new(), *b = way_jar_new();
+        hear(a, "http://w.test/", false, "x=v1; Max-Age=5000", 100);
+        hear(b, "http://w.test/", false, "x=v1; Max-Age=5000", 100);     // applied, numbered
+        save_window(a, file, sizeof(file), 101);
+        hear(a, "http://w.test/", false, "x=v2; Max-Age=5000", 102);     // told at a's next turn
+        save_window(a, file, sizeof(file), 103);
+        save_window(b, file, sizeof(file), 103);                          // v2 not yet applied in b
+        expect("link race: the receiver's save writes the older value over the newer",
+               strstr(file, "\tx\tv1\n") != NULL, file);
+        way_jar_follow(a, file, strlen(file), 104, NULL);                // a's look before a navigation
+        jar_expect("link race: the sender, following, takes the older value back", a, "http://w.test/", false, 104,
+                   "x=v1");
+        hear(b, "http://w.test/", false, "x=v2; Max-Age=5000", 105);     // v2 applied, numbered
+        save_window(b, file, sizeof(file), 106);
+        way_jar_follow(a, file, strlen(file), 106, NULL);
+        jar_expect("link race: the receiver's next save puts the newer back", a, "http://w.test/", false, 106,
+                   "x=v2");
+        way_jar_free(a);
+        way_jar_free(b);
+    }
+
+    // (a'') Unnumbered: the sender saved an older value and has not yet
+    // saved its newer one (its writes are a second apart); the receiver,
+    // which applied the newer, follows the file at its next navigation and
+    // takes the older value back.
+    {
+        file[0] = '\0';
+        way_jar_t *a = way_jar_new(), *b = way_jar_new();
+        hear(a, "http://w.test/", false, "x=v0; Max-Age=5000", 100);
+        save_window(a, file, sizeof(file), 100);                          // the file: v0
+        hear(a, "http://w.test/", false, "x=v1; Max-Age=5000", 100);     // saved a second later
+        way_jar_read(b, kLineV1, sizeof(kLineV1) - 1, 100, NULL);        // applied, unnumbered
+        way_jar_follow(b, file, strlen(file), 100, NULL);                // b's look before a navigation
+        jar_expect("link, unnumbered: the receiver, following, takes the older value back", b, "http://w.test/",
+                   false, 100, "x=v0");
+        way_jar_t *c = way_jar_new();
+        hear(c, "http://w.test/", false, "x=v1; Max-Age=5000", 100);     // the same, numbered
+        way_jar_follow(c, file, strlen(file), 100, NULL);
+        jar_expect("link, numbered: the receiver, following, keeps the newer", c, "http://w.test/", false, 100,
+                   "x=v1");
+        way_jar_free(a);
+        way_jar_free(b);
+        way_jar_free(c);
+    }
+
+    // (b) `cookies = session` empties the file as a window leaves
+    // (cookies.c yonder_cookies_flush). A window in the same mode never
+    // follows the file, so nothing it holds goes; a window that has been
+    // switched to `on` since follows the emptied file and lets go every
+    // kept cookie it has saved, one a link told it among them.
+    {
+        way_jar_t *a = way_jar_new(), *none = way_jar_new();
+        hear(a, "http://w.test/", false, "x=v1; Max-Age=5000", 100);     // applied, numbered
+        hear(a, "http://w.test/", false, "s=session", 100);
+        file[0] = '\0';
+        save_window(a, file, sizeof(file), 101);                          // a saved it while `on`
+        size_t len;
+        char *empty = way_jar_text(none, 102, &len);                      // the leaving window's flush
+        snprintf(file, sizeof(file), "%s", empty);
+        os64_free(empty);
+        jar_expect("link, session: a window that does not follow keeps what it holds", a, "http://w.test/", false,
+                   102, "x=v1; s=session");
+        way_jar_follow(a, file, strlen(file), 103, NULL);
+        jar_expect("link, session: a window switched to on loses its saved kept cookies to the emptied file", a,
+                   "http://w.test/", false, 103, "s=session");
+        way_jar_free(a);
+        way_jar_free(none);
+    }
+}
+
 static void cookie_switch(void)
 {
     way_jar_t *jar = way_jar_new();
@@ -1021,6 +1127,7 @@ static void jar_cases(void)
     cookie_file_round_trip();
     cookie_file_hostile();
     cookie_file_two_windows();
+    cookie_link_interleavings();
     cookie_file_edges();
     cookie_switch();
     cookie_scripts();
