@@ -35,6 +35,11 @@ The pages, in the order WINDOW_OPEN.md's acceptance runs them:
                         opens a.test /third.html; the third sets a cookie
                         and posts to its opener, which posts to its own;
                         the first fetches /api3.
+  a.test /blank.html    a window opened at '' and sent to b.test
+                        /landed.html 50 ms later, while its first load
+                        waits for the opener's cookies; `?first` opens it at
+                        b.test /first.html instead, which is never requested
+                        when the later navigation replaces it.
   <origin> /coop.html?opener=X
                         the opener policy pairs: eight popups at a time
                         (yonder's LINKS_PROCESSES), each response policy on
@@ -151,6 +156,20 @@ window.addEventListener('message', function (e) {
 document.cookie = 'k3=1';
 opener.postMessage('set', '{b}');
 </script>""",
+        '/blank.html': HEAD + """<title>blank then</title>
+<h1>A window sent elsewhere at once (a.test)</h1><ol id="out"></ol>
+<script>
+""" + LINE + """
+var first = location.search.indexOf('first') >= 0;
+var w = window.open(first ? '{b}/first.html' : '', first ? 'thenfirst' : 'then', 'width=420,height=300');
+line(w === null ? 'open answered null: popups = allow in yonder.conf' : 'open: a handle');
+setTimeout(function () { w.location = '{b}/landed.html'; }, 50);
+window.addEventListener('message', function (e) {
+    if (e.source !== w) return;
+    line(e.data === 'landed' ? 'the window landed the second address: pass'
+                             : 'FAIL: the window loaded ' + e.data);
+});
+</script>""",
     },
     'b': {
         '/child.html': HEAD + """<title>child</title>
@@ -174,6 +193,12 @@ window.addEventListener('message', function (e) {
     opener.postMessage('passed', '{a}');
 });
 </script>""",
+        '/first.html': HEAD + """<title>first</title>
+<h1>The address the window was opened at (b.test)</h1>
+<script>if (window.opener) window.opener.postMessage('first.html', '*');</script>""",
+        '/landed.html': HEAD + """<title>landed</title>
+<h1>The window's second address (b.test)</h1>
+<script>if (window.opener) window.opener.postMessage('landed', '*');</script>""",
     },
 }
 
