@@ -104,6 +104,11 @@ typedef struct {
     void *ctx;
 } yonder_net_writer_t;
 void yonder_net_flush(yonder_net_t *net, const yonder_net_writer_t *writer, bool leaving);
+// Whether a message has ended since the last flush began: its storage is
+// freed at the flush that writes it, so the window flushes when this says
+// so and not only when the record is written. False for NULL. Window
+// thread.
+bool yonder_net_owed(yonder_net_t *net);
 
 // What the record says of its folder: messages numbered, kept (written
 // at least once), and not kept past the count, past the bytes, or for want

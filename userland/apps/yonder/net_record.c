@@ -71,9 +71,11 @@ struct yonder_net {
     // Under the lock.
     bool gone;
     uint32_t asked, past_count, lost;
+    uint32_t ended;                     // messages kept that have ended
     Message *messages[YONDER_NET_MESSAGES_MAX];
     yonder_net_tap_t *taps;
     // The window's alone.
+    uint32_t ended_flushed;             // `ended` as the last flush began
     uint32_t kept, past_bytes;
     uint64_t bytes, index_bytes;
     bool index_owed;
@@ -322,6 +324,7 @@ static void tap_end(void *ctx, os64_fetch_status_t status, bool redirected, cons
     os64_lock_acquire(&tap->net->lock);
     Message *m = tap->current;
     if (m != NULL) {
+        tap->net->ended++;
         m->ended = true;
         m->ended_us = now;
         m->end_status = status;
@@ -732,6 +735,7 @@ void yonder_net_flush(yonder_net_t *net, const yonder_net_writer_t *writer, bool
     Text text = {0};
     os64_lock_acquire(&net->lock);
     uint32_t asked = net->asked;
+    net->ended_flushed = net->ended;
     os64_lock_release(&net->lock);
     for (uint32_t i = 0; i < asked && i < YONDER_NET_MESSAGES_MAX; i++) {
         // Copied out under the lock; rendered and written after it.
@@ -802,6 +806,16 @@ void yonder_net_flush(yonder_net_t *net, const yonder_net_writer_t *writer, bool
         }
     }
     os64_free(text.p);
+}
+
+bool yonder_net_owed(yonder_net_t *net)
+{
+    if (net == NULL)
+        return false;
+    os64_lock_acquire(&net->lock);
+    bool owed = net->ended != net->ended_flushed;
+    os64_lock_release(&net->lock);
+    return owed;
 }
 
 void yonder_net_counts(yonder_net_t *net, yonder_net_counts_t *out)

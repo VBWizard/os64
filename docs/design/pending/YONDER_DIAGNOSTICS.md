@@ -1084,9 +1084,13 @@ plain fact to both readers), and each `request` line of a script's
 request ends `, message <n>`, the message whose answer the page got.
 
 **When it is written.** The window writes the folder each time it writes
-the record: a message whose file changed since it was written is written
-again, whole, and a message that ended, or one still out when the page
-leaves, is written a last time and its storage freed. The messages are
+the record, and between those, at most once a second, whenever a message
+has ended since it last wrote (the messages' turn, `net_turn`, which a
+page that goes on asking after it arrived needs: an ended message's
+storage waits for the write). A message whose file changed since it was
+written is written again, whole, and a message that ended, or one still
+out when the page leaves, is written a last time and its storage freed.
+The messages are
 one NET object (`net_record.c`) shared by the window and the job threads
 under one lock: a tap's call takes it to copy what it heard into the
 message's storage, the window takes it to copy a message out and writes

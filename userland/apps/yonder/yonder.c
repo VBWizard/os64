@@ -8722,6 +8722,27 @@ static void diag_net(yonder_diag_t *d, bool leaving)
     yonder_diag_head_fact(d, "network", line);
 }
 
+// THE MESSAGES' TURN: a message keeps its storage until a flush writes it
+// after it ended, and the record is written only at its milestones, so a
+// page that goes on asking after them (one that polls) has what ended
+// written here, at most once in NET_TURN_MS, by the shown page's record
+// and the one arriving.
+#define NET_TURN_MS 1000
+static uint64_t s_net_turn_ms;
+static void net_turn(void)
+{
+    if (!s_diag.net)
+        return;
+    uint64_t now = yonder_now_ms();
+    if (now - s_net_turn_ms < NET_TURN_MS)
+        return;
+    s_net_turn_ms = now;
+    if (yonder_net_owed(yonder_diag_net(g.page.diag)))
+        diag_net(g.page.diag, false);
+    if (g.stream.diag != g.page.diag && yonder_net_owed(yonder_diag_net(g.stream.diag)))
+        diag_net(g.stream.diag, false);
+}
+
 // The record let go, its messages' hold with it: a request still out keeps
 // nothing more.
 static void diag_release(yonder_diag_t *d)
@@ -37346,6 +37367,8 @@ int main(int argc, char **argv)
         cookies_turn();
         tr_call(YONDER_TR_CENSUS);
         census_turn();
+        tr_call(YONDER_TR_MESSAGES);
+        net_turn();
         tr_call(YONDER_TR_CHILDREN);
         children_turn();
         tr_call(YONDER_TR_DOWNLOADS);

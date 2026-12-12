@@ -131,8 +131,11 @@ static void case_lifecycle(void)
     yonder_net_tap_t *tap = yonder_net_tap(net, YONDER_NET_FETCH, NULL);
     const os64_fetch_tap_t *c = yonder_net_tap_calls(tap);
 
-    // ASKED: written while under way, nothing sent.
+    // ASKED: written while under way, nothing sent; nothing has ended, so
+    // nothing is owed.
+    CHECK(!yonder_net_owed(net) && !yonder_net_owed(NULL));
     c->begin(c->ctx, "https://b.test/api/session", "POST", 0);
+    CHECK(!yonder_net_owed(net));
     yonder_net_flush(net, &kWriter, false);
     CHECK(has(1, "message: 1\nasked by: fetch\n") && has(1, "method: POST\naddress: https://b.test/api/session\n"));
     CHECK(has(1, "sent: no\nanswered: no\nended: still under way when the record was written\nend\n"));
@@ -155,7 +158,10 @@ static void case_lifecycle(void)
     answer(c, 200, "{\"ok\":false,");
     c->piece(c->ctx, "\"error\":\"stale\"}", 16);
     c->end(c->ctx, OS64_FETCH_OK, false, NULL);
+    // Ended: owed until a flush writes it.
+    CHECK(yonder_net_owed(net));
     yonder_net_flush(net, &kWriter, false);
+    CHECK(!yonder_net_owed(net));
     CHECK(has(1, "ended: ") && has(1, "answered whole\n"));
     CHECK(has(1, "< status: 200 OK\n< Content-Type: application/json\n< Set-Cookie: sid=...; Secure; HttpOnly\n"
                  "< body: 28 bytes, shown whole\n<| {\"ok\":false,\"error\":\"stale\"}\nend\n"));

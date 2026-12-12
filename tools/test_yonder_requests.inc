@@ -553,6 +553,24 @@ static void request_network_case(void) {
         yonder_diag_file_name(g.page.diag,name,sizeof(name));
         snprintf(txt,sizeof(txt),"/tmp/kept/%s",name);
         snprintf(net,sizeof(net),"/tmp/kept/%.*s.net",(int)strlen(name)-4,name);
+        /* A request after the page settled, as a page that polls makes: its
+         * message is written by the messages' turn, with no record written,
+         * and its storage freed there. */
+        fake_answer("GET","http://fixture.test/poll",200,"Content-Type: text/plain\r\n","polled");
+        check(yonder_scripts_address(g.page.scripts,"javascript:void(fetch('/poll'))",NULL) && script_turn() &&
+              request_land("/poll") && loop_settle(),"network: the page polls after it settled");
+        snprintf(file,sizeof(file),"%s/0003.txt",net);
+        bool before=fake_text(file)!=NULL;
+        now_ms+=NET_TURN_MS;
+        net_turn();
+        const char *poll=fake_text(file);
+        if(on) {
+            check(!before && yonder_net_owed(yonder_diag_net(g.page.diag))==false && poll!=NULL &&
+                  has(poll,"<| polled\n") && has(poll,"answered whole\n"),
+                  "network: the messages' turn writes what ended after the record was written");
+        } else {
+            check(!before && poll==NULL,"network off: the messages' turn writes nothing");
+        }
         request_drop();
         const char *record=fake_text(txt);
         if(!on) {
@@ -573,13 +591,14 @@ static void request_network_case(void) {
             snprintf(file,sizeof(file),"%s/index.txt",net);
             const char *index=fake_text(file);
             check(index!=NULL && has(index,"\n1\tfetch\tPOST\thttp://fixture.test/api\t200\t") &&
-                  has(index,"\n2\txhr\tGET\thttp://fixture.test/x\t200\t") && has(index,"# kept 2 of 2;"),
+                  has(index,"\n2\txhr\tGET\thttp://fixture.test/x\t200\t") && has(index,"\n3\tfetch\tGET\thttp://fixture.test/poll\t200\t") &&
+                  has(index,"# kept 3 of 3;"),
                   "network: the index has a row for each");
             check(record!=NULL && has(record,"request POST http://fixture.test/api: 200 basic, 0 hops, 6 bytes") &&
                   has(record,", message 1\n") && has(record,", message 2\n"),
                   "network: the record's request lines name their messages");
             char fact[200];
-            snprintf(fact,sizeof(fact),"\nnetwork: 2 messages kept in %.*s.net, 0 not kept; it holds what was sent "
+            snprintf(fact,sizeof(fact),"\nnetwork: 3 messages kept in %.*s.net, 0 not kept; it holds what was sent "
                      "and answered: cookies, session keys and whatever was typed into a form\n",(int)strlen(name)-4,name);
             check(record!=NULL && has(record,fact),"network: the head says what the folder holds");
             if(record!=NULL && !has(record,fact)) fprintf(stderr,"%s\n",record);

@@ -60,6 +60,7 @@ typedef enum {
     YONDER_TR_STORAGE,          // upkeep: storage
     YONDER_TR_COOKIES,          // upkeep: the cookie file
     YONDER_TR_CENSUS,           // upkeep: the census's sample
+    YONDER_TR_MESSAGES,         // upkeep: the record's messages written
     YONDER_TR_CHILDREN,         // upkeep: children collected
     YONDER_TR_DOWNLOADS,        // upkeep: downloads
     YONDER_TR_HOLD,             // upkeep: a held Back or Forward
