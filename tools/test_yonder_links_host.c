@@ -1594,6 +1594,9 @@ static void question_linked_cases(void)
     links_open_ask_t again = ask_for("https://b.test/again", "w");
     again.popups = LINKS_POPUPS_ASK;
     check(links_open(p.t, &again, &found) == LINKS_FOUND && found == token, "question: found by its name");
+    // A post made while the question is up waits behind the start.
+    check(links_post(p.t, token, "https://a.test", "*", pack_of("asked"), 5, NULL, 0) == LINKS_OK,
+          "question: a post while asked is queued");
     check(links_answer(p.t, token, LINKS_SAY_YES) == LINKS_ANSWER_STARTING && !links_asking(p.t, token),
           "question: Yes starts it");
     check(links_answer(p.t, token, LINKS_SAY_YES) == LINKS_ANSWER_NONE, "question: answered once");
@@ -1611,6 +1614,10 @@ static void question_linked_cases(void)
         check(strcmp(address, "https://b.test/again") == 0, "question: the start's address is the found one's");
     }
     check(pump(&p, until_state, &token, false), "question: open after Yes");
+    unsigned one = 1;
+    check(c && (pump(&p, until_messages, &one, false) || c->messages == 1) && c->messages == 1 &&
+              c->last_pack_length == 5 && memcmp(c->last_pack, "asked", 5) == 0,
+          "question: the post made while asked arrives after Yes");
     check(close_now(&p, token) == LINKS_OK, "question: closed");
     check(pump(&p, until_slot_free, &token, false), "question: gone");
     links_counts_t c0 = counts_now(p.t);
