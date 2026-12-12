@@ -975,10 +975,10 @@ static void h2_tap_piece(void *ctx, const void *bytes, size_t n)
 static void h2_tap_end(void *ctx, os64_fetch_status_t status, bool redirected, const char *why)
 {
     h2_tap_t *t = ctx;
-    (void)why;
     t->ends++;
-    snprintf(t->log + strlen(t->log), sizeof(t->log) - strlen(t->log), "end %s%s %zu;", os64_fetch_status_name(status),
-             redirected ? " redirected" : "", t->bytes);
+    snprintf(t->log + strlen(t->log), sizeof(t->log) - strlen(t->log), "end %s%s %zu%s%s;",
+             os64_fetch_status_name(status), redirected ? " redirected" : "", t->bytes, why != NULL ? " " : "",
+             why != NULL ? why : "");
 }
 
 static void tap_cases(void)

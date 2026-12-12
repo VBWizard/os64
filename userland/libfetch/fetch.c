@@ -1687,7 +1687,7 @@ static int64_t finish(os64_fetch_t *f, os64_fetch_status_t status, int64_t answe
     f->status = status;
     f->final_answer = answer;
     if (f->tap_open)
-        tap_end(f, status, false, os64_fetch_reason(f));
+        tap_end(f, status, false, status == OS64_FETCH_OK ? NULL : os64_fetch_reason(f));
     return answer;
 }
 
@@ -2137,7 +2137,7 @@ os64_fetch_t *os64_fetch_open(const char *url, const os64_fetch_options_t *opt)
     // The tap hears the hop end here when there is no body to read: no
     // head, a body that cannot be read, or one that is empty by its head.
     if (f->tap_open && (!f->have_head || f->over || (f->head.has_length && f->head.length == 0)))
-        tap_end(f, f->status, false, os64_fetch_reason(f));
+        tap_end(f, f->status, false, f->status == OS64_FETCH_OK ? NULL : os64_fetch_reason(f));
     return f;
 }
 

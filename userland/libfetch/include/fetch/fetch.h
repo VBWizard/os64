@@ -290,9 +290,10 @@ typedef struct os64_fetch_tap {
     void (*field)(void *ctx, const char *name, size_t name_len, const char *value, size_t value_len);
     void (*headed)(void *ctx, int32_t status, const char *reason, bool http2);
     void (*piece)(void *ctx, const void *bytes, size_t n);
-    // `status` is the fetch's word for the hop (OK for one that ended
-    // whole, or that was redirected); `why` the sentence os64_fetch_reason
-    // would give.
+    // `status` is the fetch's word for the hop: OK for one that ended
+    // whole, that was redirected, or whose caller closed it before its
+    // body's end. `why` is NULL for one that ended whole, and otherwise a
+    // sentence: os64_fetch_reason's, or what happened to it.
     void (*end)(void *ctx, os64_fetch_status_t status, bool redirected, const char *why);
     void *ctx;
 } os64_fetch_tap_t;

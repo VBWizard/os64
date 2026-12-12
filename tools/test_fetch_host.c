@@ -2745,7 +2745,7 @@ static void tap_heard_piece(void *ctx, const void *bytes, size_t n)
 static void tap_heard_end(void *ctx, os64_fetch_status_t status, bool redirected, const char *why)
 {
     tap_test_t *t = ctx;
-    tap_log(t, "end %s%s %zu (%s);", os64_fetch_status_name(status), redirected ? " redirected" : "", t->bytes, why);
+    tap_log(t, "end %s%s %zu (%s);", os64_fetch_status_name(status), redirected ? " redirected" : "", t->bytes, why != NULL ? why : "whole");
     t->bytes = 0;
 }
 
@@ -2769,7 +2769,7 @@ static void case_tap(void)
     os64_fetch_options_t opt = { .method_name = "POST", .body = "x=1", .body_len = 3, .tap = &tap };
     CHECK(fetch_all("http://a.test/p", &opt, out, sizeof(out), why, sizeof(why)) == OS64_FETCH_OK);
     CHECK(strcmp(t.log, "begin POST http://a.test/p 0;sent POST /p HTTP/1.1 whole body x=1;field X-A=1;"
-                        "headed 200 OK;end ok 5 (no problem);") == 0);
+                        "headed 200 OK;end ok 5 (whole);") == 0);
 
     // A redirect libfetch follows is two hops; the first ends redirected,
     // its body unread.
@@ -2781,7 +2781,7 @@ static void case_tap(void)
     CHECK(fetch_all("http://a.test/o", &opt, out, sizeof(out), NULL, 0) == OS64_FETCH_OK);
     CHECK(tap_starts(t.log, "begin GET http://a.test/o 0;sent GET /o HTTP/1.1 whole body ;headed 302 Found;"
                          "end ok redirected 0 ("));
-    CHECK(strstr(t.log, ");begin GET http://b.test/n 1;sent GET /n HTTP/1.1 whole body ;headed 200 OK;end ok 2 (no problem);"));
+    CHECK(strstr(t.log, ");begin GET http://b.test/n 1;sent GET /n HTTP/1.1 whole body ;headed 200 OK;end ok 2 (whole);"));
 
     // A hop that fails before anything is sent ends with the failure, heard once.
     memset(&t, 0, sizeof(t));
