@@ -2383,15 +2383,17 @@ static void no_memory_end_case(void)
     page_end(&p);
 }
 
-// A link a context or a cluster ends while its CLOSE is on the way, or
-// before: it delivers nothing from then on, a MESSAGE already taken from
-// the pipe included, and its last record is the first that ended it.
+// A link a context, a cluster or an opener policy's switch ends while its
+// CLOSE is on the way, or before: it delivers nothing from then on, a
+// MESSAGE already taken from the pipe included, and its last record is the
+// first that ended it. The switch counts it either way.
+enum { SEVER_BY_CONTEXT, SEVER_BY_CLUSTER, SEVER_BY_POLICY };
 static bool until_in_two(Page *p, void *arg)
 {
     return info_of(p->t, *(links_token_t *)arg).in_records >= 2;
 }
 
-static void sever_closing_case(bool by_cluster, bool close_first)
+static void sever_closing_case(int by, bool close_first)
 {
     Page p;
     page_init(&p, "opener");
@@ -2413,8 +2415,16 @@ static void sever_closing_case(bool by_cluster, bool close_first)
     fake_write(w, bytes, n);
     check(pump(&p, until_in_two, &token, false), "sever closing: the window's MESSAGE is the page's");
     if (close_first) check(close_now(&p, token) == LINKS_OK, "sever closing: close");
-    if (by_cluster) links_cluster_retired(p.t, "cl");
-    else links_context_ended(p.t, "ctx");
+    if (by == SEVER_BY_CLUSTER) {
+        links_cluster_retired(p.t, "cl");
+    } else if (by == SEVER_BY_POLICY) {
+        links_counts_t counts;
+        check(links_policy_sever(p.t) == 1, "sever closing: the switch severs it");
+        links_counts(p.t, &counts);
+        check(counts.severed_by_policy == 1, "sever closing: and counts it");
+    } else {
+        links_context_ended(p.t, "ctx");
+    }
     check(state_of(p.t, token) == LINKS_SEVERED, "sever closing: SEVERED at once");
     if (!close_first) check(close_now(&p, token) == LINKS_IS_CLOSED, "sever closing: a close after answers closed");
     p.taking = true;
@@ -3388,10 +3398,12 @@ int main(void)
     send_bound_case(false), handles_closed("send bound, CLOSE");
     send_bound_case(true), handles_closed("send bound, SEVER");
     no_memory_end_case(), handles_closed("no memory");
-    sever_closing_case(false, true), handles_closed("sever closing, context");
-    sever_closing_case(true, true), handles_closed("sever closing, cluster");
-    sever_closing_case(false, false), handles_closed("sever, then close, context");
-    sever_closing_case(true, false), handles_closed("sever, then close, cluster");
+    sever_closing_case(SEVER_BY_CONTEXT, true), handles_closed("sever closing, context");
+    sever_closing_case(SEVER_BY_CLUSTER, true), handles_closed("sever closing, cluster");
+    sever_closing_case(SEVER_BY_POLICY, true), handles_closed("sever closing, policy");
+    sever_closing_case(SEVER_BY_CONTEXT, false), handles_closed("sever, then close, context");
+    sever_closing_case(SEVER_BY_CLUSTER, false), handles_closed("sever, then close, cluster");
+    sever_closing_case(SEVER_BY_POLICY, false), handles_closed("sever, then close, policy");
     javascript_case(), handles_closed("javascript");
     receive_bound_case(1, 1000, LINKS_RECEIVE_RECORDS), handles_closed("receive bound, records");
     receive_bound_case(128 << 10, 200, (LINKS_RECEIVE_BYTES >> 17)), handles_closed("receive bound, bytes");

@@ -1492,8 +1492,12 @@ plus one; a later NAVIGATE carrying one breaks the link
   occupant brought (a session cookie a sign-in set), and the new window
   has told nothing yet; a change of the window's own echoed in a first
   tell that goes in pieces applies there as `same`.
-- `links_policy_sever` tells each link what it has not heard, then severs
-  it with `OWL_SEVER_POLICY`. `links_tell_all` tells every link whatever
+- `links_policy_sever` tells each link still delivering what it has not
+  heard, then severs it with `OWL_SEVER_POLICY`. A link closing at this
+  side's CLOSE is severed too, so the window's last messages do not reach
+  the new document; it writes no SEVER (its CLOSE is its last record, the
+  jar told ahead of it), and it is counted in `severed by policy` like the
+  rest. `links_tell_all` tells every link whatever
   the pace says, and answers how many links the jar is told over.
 - `links_hold`: an opened window whose HELLO set the JAR bit holds its
   first NAVIGATE until the parent link's END is applied, the link ends, or
@@ -1666,7 +1670,7 @@ sign-in window's record `end 1` (an opener with nothing stamped now holds
 its window for one empty END).
 
 **Proof.** Host suites: libway 744, owl 41,138, opener policy 6,322 (3,000
-fuzz rounds; 40,322 at the default 20,000), links 3,278, fetch job 811,
+fuzz rounds; 40,322 at the default 20,000), links 3,389, fetch job 811,
 way_fetch 223, frame policy 453, scripts 26,123 with frames off and
 54,356 with them on, each 0 failed.
 The scripts suite's window cases cover the hold (the first script in the
@@ -1678,6 +1682,9 @@ order around a save through yonder's own turns, Clear cookies told, the
 policy's head and departure (a switch severs, clears the name and counts;
 a load that fails after its head leaves `s_coop`, so a window opened
 after starts from the old policy; a second navigation replaces what was
-owed), and a record holding no cookie. Mutants for links grow to 123 and
+owed), and a record holding no cookie. The links suite holds a reused
+slot told its last occupant's cookie, and a closing link the policy
+severs, counted, with its queued MESSAGE never delivered. Mutants for
+links grow to 126 and
 for the jar's links to 73, each found once and built under `-Werror`, not
 run.

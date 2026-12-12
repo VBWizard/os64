@@ -1465,16 +1465,18 @@ void links_cluster_retired(links_t *t, const void *cluster)
     }
 }
 
-// Every link, the parent's too: the document that made them is not the one
-// now in the window (WINDOW_OPEN.md § 3). A link whose last record is
-// queued already is ending of itself and is not counted.
+// Every link still delivering, the parent's too: the document that made
+// them is not the one now in the window (WINDOW_OPEN.md § 3). A link
+// closing at this side's CLOSE is severed and counted as well, or the
+// window's last messages would reach the new document; it writes no
+// SEVER, its CLOSE being its last record, and was told the jar with it.
 uint32_t links_policy_sever(links_t *t)
 {
     if (!t) return 0;
     uint32_t severed = 0;
     for (uint32_t i = 0; i < LINKS_SLOTS; i++) {
         LinkSlot *s = t->slots[i];
-        if (!s || !delivering(s) || s->term_queued) continue;
+        if (!s || !delivering(s)) continue;
         sever(s, OWL_SEVER_POLICY);
         severed++;
     }

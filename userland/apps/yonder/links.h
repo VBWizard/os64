@@ -319,8 +319,10 @@ void links_document(links_t *t, const char *address, const char *origin);
 void links_context_ended(links_t *t, const void *context);
 void links_cluster_retired(links_t *t, const void *cluster);
 // The top-level document's opener policy switched (way_coop_switch): every
-// link of the window, its parent link too, is told the jar's changes and
-// severed (OWL_SEVER_POLICY). Answers how many were.
+// link of the window still delivering, its parent link too, is told the
+// jar's changes and severed (OWL_SEVER_POLICY), a link closing at this
+// side's CLOSE among them (it was told at its CLOSE, and writes no SEVER).
+// Answers how many were, and counts them (`severed_by_policy`).
 uint32_t links_policy_sever(links_t *t);
 
 // Every link the jar is told over hears what it has not, whatever the pace
