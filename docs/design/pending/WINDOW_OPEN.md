@@ -1602,8 +1602,7 @@ switched pair to look at, `&common` for the sign-in shape) need
 `tls.conf` naming a store that holds the fixture root, which belongs only
 in a test VM's own copy of `/home`.
 
-**The acceptance in QEMU** (WO4_DESIGN_STATE.md § 11's steps;
-`tools/window_open_serve.py --https`, the guest's `/home` holding `hosts`,
+**The acceptance in QEMU** (`tools/window_open_serve.py --https`, the guest's `/home` holding `hosts`,
 a `tls.conf` naming a store of the public roots and the fixture root, and
 `yonder.conf` with scripts, frames, popups and cookies on):
 
