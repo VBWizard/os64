@@ -31,6 +31,16 @@ The pages, in the order WINDOW_OPEN.md's acceptance runs them:
                         and closes; the opener's handler fetches /api at
                         once. `?p`: a persistent cookie replaced by one of
                         the same length, in the same second.
+  a.test /login-port.html?way=1|2
+                        the sign-in with a MessagePort: opens b.test
+                        /idp-port.html, which goes to a.test
+                        /callback-port.html (setting `sid` as /callback.html
+                        does). Way 1: the callback says it is ready, the
+                        opener hands it a port, and the completion comes
+                        back on that port. Way 2: the callback hands the
+                        opener a port, the opener answers on it, and the
+                        completion comes back on it. The opener's handler
+                        fetches /api at the completion, as /login.html's does.
   a.test /three.html    three windows: opens b.test /middle.html, which
                         opens a.test /third.html; the third sets a cookie
                         and posts to its opener, which posts to its own;
@@ -137,6 +147,78 @@ document.cookie = 'js=1';
 opener.postMessage('done', '{a}');
 window.close();
 </script>""",
+        '/login-port.html': HEAD + """<title>login by port</title>
+<h1>Sign in by a port (a.test)</h1><ol id="out"></ol><p>Type here: <input id="f"></p>
+<script>
+""" + LINE + """
+var way = location.search.indexOf('way=2') >= 0 ? 2 : 1;
+line('way ' + way + (way === 1 ? ': a port to the window' : ': a port from the window'));
+var w = window.open('{b}/idp-port.html?way=' + way, 'signin', 'width=420,height=300');
+line(w === null ? 'open answered null: popups = allow in yonder.conf' : 'the sign-in window is open');
+// The completion comes on the port: the request, then the window's close.
+// One that never comes is a FAIL by its own name.
+var heard = false;
+setTimeout(function () { if (!heard) line('FAIL: no completion on the port within 15 s'); }, 15000);
+function listen(port) {
+    port.onmessage = function (e) {
+        if (e.data !== 'done') return;
+        heard = true;
+        line('the completion came on the port: pass');
+        fetch('/api').then(function (r) { return r.text(); }).then(function (t) {
+            line('the request carried both cookies: ' + t);
+        });
+        var until = setInterval(function () {
+            if (!w.closed) return;
+            clearInterval(until);
+            line('w.closed: true');
+            document.getElementById('f').focus();
+        }, 100);
+    };
+}
+var ch = way === 1 ? new MessageChannel() : null;
+if (ch) listen(ch.port1);
+window.addEventListener('message', function (e) {
+    line('origin: ' + (e.origin === '{a}' ? 'pass' : 'FAIL ' + e.origin));
+    line('source: ' + (e.source === w ? 'pass' : 'FAIL'));
+    if (way === 1) {
+        if (e.data !== 'ready') return;
+        w.postMessage('port', '{a}', [ch.port2]);
+        line('a port went to the window');
+    } else {
+        if (!e.ports.length) return line('FAIL: no port came with ' + e.data);
+        line('a port came from the window');
+        listen(e.ports[0]);
+        e.ports[0].postMessage('answer');
+    }
+});
+</script>""",
+        '/callback-port.html': HEAD + """<title>callback by port</title>
+<h1>Signed in (a.test), by a port</h1><ol id="out"></ol>
+<script>
+""" + LINE + """
+var way = location.search.indexOf('way=2') >= 0 ? 2 : 1;
+function finish(port) {
+    document.cookie = 'js=1';
+    port.postMessage('done');
+    window.close();
+}
+if (way === 1) {
+    window.addEventListener('message', function (e) {
+        if (e.origin !== '{a}' || !e.ports.length) return;
+        line('a port came from the opener');
+        finish(e.ports[0]);
+    });
+    opener.postMessage('ready', '{a}');
+} else {
+    var ch = new MessageChannel();
+    ch.port1.onmessage = function (e) {
+        if (e.data !== 'answer') return;
+        line('the opener answered on the port');
+        finish(ch.port1);
+    };
+    opener.postMessage('port', '{a}', [ch.port2]);
+}
+</script>""",
         '/three.html': HEAD + """<title>first</title>
 <h1>The first window (a.test)</h1><ol id="out"></ol>
 <script>
@@ -182,6 +264,9 @@ window.addEventListener('message', function (e) {
         '/idp.html': HEAD + """<title>sign-in</title>
 <h1>The sign-in window (b.test)</h1><p>Signing in...</p>
 <script>setTimeout(function () { location.href = '{a}/callback.html' + location.search; }, 1000);</script>""",
+        '/idp-port.html': HEAD + """<title>sign-in by port</title>
+<h1>The sign-in window (b.test)</h1><p>Signing in...</p>
+<script>setTimeout(function () { location.href = '{a}/callback-port.html' + location.search; }, 1000);</script>""",
         '/middle.html': HEAD + """<title>middle</title>
 <h1>The middle window (b.test)</h1><ol id="out"></ol>
 <script>
@@ -372,13 +457,13 @@ def handler_for(name, origins, secure):
             extra = []
             if path == '/login.html' and 'p' in q:
                 extra.append(('Set-Cookie', 'p=AAAA; Max-Age=3600; Path=/'))
-            elif path == '/callback.html':
+            elif path in ('/callback.html', '/callback-port.html'):
                 sid = secrets.token_hex(8)
                 SET['sid'] = sid
                 extra.append(('Set-Cookie', 'sid=%s; Path=/' % sid))
                 if 'p' in q:
                     extra.append(('Set-Cookie', 'p=BBBB; Max-Age=3600; Path=/'))
-                say('%s /callback sets sid%s' % (host, ' and p (new)' if 'p' in q else ''))
+                say('%s %s sets sid%s' % (host, path[:-5], ' and p (new)' if 'p' in q else ''))
             elif path == '/api':
                 if 'p' in q:
                     got = {'BBBB': 'new', 'AAAA': 'old'}.get(jar.get('p'), 'absent' if 'p' not in jar else 'other')
