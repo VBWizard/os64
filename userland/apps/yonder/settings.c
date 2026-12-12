@@ -215,13 +215,13 @@ bool yonder_settings_saved_popups(const char **refused)
     if (rc == 0 && os64_streq_nocase(value, "allow"))
         return true;
     if (rc == 0 && os64_streq_nocase(value, "ask"))
-        *refused = "yonder.conf's popups = ask is not built yet; windows a page opens are refused.";
+        *refused = "yonder.conf's popups = ask is read as off; windows a page opens are refused.";
     else if (rc == 0 && !os64_streq_nocase(value, "off"))
         *refused = "yonder.conf's popups is not allow or off; windows a page opens are refused.";
     else if (rc != 0 && rc != OS64_CONF_NO_FILE && rc != OS64_CONF_NO_KEY)
         *refused = "yonder.conf's popups could not be read; windows a page opens are refused.";
     if (*refused != NULL)
-        os64_debug_log("yonder: yonder.conf's popups is not allow or off; it is read as off");
+        os64_debug_log(*refused);
     return false;
 }
 
