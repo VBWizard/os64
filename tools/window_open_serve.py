@@ -47,6 +47,11 @@ a window that opens another does so unpressed, and is asked about.
                         opens a.test /third.html; the third sets a cookie
                         and posts to its opener, which posts to its own;
                         the first fetches /api3.
+  a.test /forms.html    the forms aimed at _blank (WO.5): a GET, a
+                        formtarget, a script's requestSubmit, a POST (sent
+                        in place), and /based.html, a page whose <base
+                        target> is _blank; each lands on b.test
+                        /formed.html, which says its address and opener.
   a.test /blank.html    a window opened at '' and sent to b.test
                         /landed.html 50 ms later, while its first load
                         waits for the opener's cookies; `?first` opens it at
@@ -257,6 +262,31 @@ window.addEventListener('message', function (e) {
 document.cookie = 'k3=1';
 opener.postMessage('set', '{b}');
 </script>""",
+        '/forms.html': HEAD + """<title>forms</title>
+<h1>Forms aimed at a window (a.test)</h1>
+<p>1. <form action="{b}/formed.html" target="_blank" style="display:inline">
+<input name="q" value="one" size="6"> <button>Send</button></form> a GET aimed at _blank:
+a window at once, never asked, with no opener.</p>
+<p>2. <form action="{b}/formed.html" style="display:inline"><input type="hidden" name="q" value="two">
+<button formtarget="_blank">Send in a window</button></form> a form sent in place but for
+this button's formtarget.</p>
+<p>3. <form id="scripted" action="{b}/formed.html" target="_blank" style="display:inline">
+<input type="hidden" name="q" value="three"></form><button id="submit">The script sends it</button>
+the page's script sends a form aimed at _blank: asked under ask.</p>
+<p>4. <form action="{b}/formed.html" method="post" target="_blank" style="display:inline">
+<input type="hidden" name="q" value="four"><button>Post</button></form> a POST aimed at _blank
+is sent in this window (DEBTS.md).</p>
+<p>5. <a href="/based.html">A page whose base target is _blank</a>: its link, which names no
+target, opens a window.</p>
+<script>
+document.getElementById('submit').addEventListener('click', function () {
+    document.getElementById('scripted').requestSubmit();
+});
+</script>""",
+        '/based.html': HEAD + """<title>based</title><base target="_blank">
+<h1>A page whose base target is _blank (a.test)</h1>
+<p><a href="{b}/formed.html?q=based">This link names no target</a>: the base aims it at a
+new window.</p>""",
         '/blank.html': HEAD + """<title>blank then</title>
 <h1>A window sent elsewhere at once (a.test)</h1>""" + PRESS + """<ol id="out"></ol>
 <script>
@@ -300,6 +330,13 @@ window.addEventListener('message', function (e) {
         '/first.html': HEAD + """<title>first</title>
 <h1>The address the window was opened at (b.test)</h1>
 <script>if (window.opener) window.opener.postMessage('first.html', '*');</script>""",
+        '/formed.html': HEAD + """<title>formed</title>
+<h1>Where the form went (b.test)</h1><ol id="out"></ol>
+<script>
+""" + LINE + """
+line('address: ' + location.href);
+line('opener: ' + (window.opener === null ? 'none' : 'a handle'));
+</script>""",
         '/landed.html': HEAD + """<title>landed</title>
 <h1>The window's second address (b.test)</h1>
 <script>if (window.opener) window.opener.postMessage('landed', '*');</script>""",
@@ -539,6 +576,12 @@ def handler_for(name, origins, secure):
                 return
             body = page.replace('{a}', origins['a']).replace('{b}', origins['b'])
             return self.send(body, extra=extra)
+
+        def do_POST(self):
+            # A POST aimed at _blank is sent in place: the page it lands on
+            # is served as a GET's would be, its body read and dropped.
+            self.rfile.read(int(self.headers.get('Content-Length', '0') or '0'))
+            return self.do_GET()
 
         def coop_report(self, path, q, host):
             run = q.get('run', '?')
