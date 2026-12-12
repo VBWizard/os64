@@ -34780,8 +34780,9 @@ static uint64_t windows_due(void)
 // NAVIGATE waits for them (links_hold: their END, the link's end, or
 // LINKS_JAR_MS), while the loop turns, paints and takes input; windows_turn
 // performs it, unless another navigation began while it waited (the
-// opener's NAVIGATE, or the window's own), which replaces it. A start that is not whole, or unlinked, has its ends
-// closed, and the window makes its table at its first open.
+// opener's NAVIGATE, or the window's own), which replaces it. A start that
+// is not whole, or unlinked, has its ends closed, and the window makes its
+// table at its first open.
 static void windows_start(int32_t in, int32_t out, int32_t copy)
 {
     span_text(s_start.hello.name, s_opened_name, sizeof(s_opened_name));
