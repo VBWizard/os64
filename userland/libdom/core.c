@@ -1281,6 +1281,7 @@ static int install_binding(os64_dom_t *dom, JSContext *ctx)
     if (installed >= 0) installed = d_window_install(dom, ctx, global);
     if (installed >= 0) installed = d_modern_install(dom, ctx, global);
     if (installed >= 0) installed = d_location_exotic_install(dom, ctx, global);
+    if (installed >= 0) installed = d_window_open_install(dom, ctx, global);
     JS_FreeValue(ctx, global);
     if (installed < 0 || !d_report_host(dom)) goto fail;
     /* Publish the base provider after fallible installation: a failed standalone
@@ -1553,6 +1554,7 @@ static void child_abort(os64_dom_t *dom, struct DObservers *observers, struct DC
     dom->closed = true;
     d_location_exotic_drain(dom);
     d_window_proxy_drain(dom);
+    d_windows_drain(dom);
     d_mutation_stop(dom);
     departure_detach(dom);
     dom->options.url = dom->options.referrer = NULL;
@@ -1778,6 +1780,7 @@ static void binding_drain(os64_dom_t *dom)
     d_observers_member_gone(dom);
     d_location_exotic_drain(dom);
     d_window_proxy_drain(dom);
+    d_windows_drain(dom);
     d_mutation_stop(dom);
     /* What the page changed in its storage and has not committed goes to
      * the store before the binding is gone: the last of its commits. */
@@ -1829,6 +1832,10 @@ static void binding_free(os64_dom_t *dom)
      * here too (abandoning a parser calls libhtml, never the engine). A
      * drained binding has none left. */
     d_writers_abandon(dom);
+    /* A handle is unlisted when the engine collects it, so none is listed
+     * after the engine's destruction; a binding freed before it keeps a
+     * live handle from reaching freed memory. */
+    d_handles_drain(&dom->handles);
     for (DQuery *query = dom->queries; query != NULL;) {
         DQuery *next = query->next;
         d_query_free(dom, query);
@@ -1908,6 +1915,8 @@ void os64_dom_cluster_drain(os64_dom_cluster_t *cluster)
     d_context_release_frames(cluster, NULL);
     for (size_t i = 0; i < cluster->count; ++i)
         binding_drain(cluster->members[i]);
+    for (DBrowsingContext *context = cluster->contexts; context; context = context->registry_next)
+        d_handles_drain(&context->handles);
 }
 
 void os64_dom_cluster_free(os64_dom_cluster_t *cluster)
@@ -1924,6 +1933,10 @@ void os64_dom_cluster_free(os64_dom_cluster_t *cluster)
     d_navigation_authority_free(cluster);
     for (DBrowsingContext *context = cluster->contexts; context;) {
         DBrowsingContext *next = context->registry_next;
+        /* A handle is unlisted when the engine collects it, so after the
+         * engine's destruction this finds none; before it, it keeps a live
+         * handle from reaching the record freed below. */
+        d_handles_drain(&context->handles);
         if (context->navigation) {
             cluster->bytes -= sizeof(*context->navigation);
             os64_free(context->navigation);

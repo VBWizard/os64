@@ -218,9 +218,9 @@ static JSValue document_write(os64_dom_t *dom, JSContext *ctx, int argc, JSValue
 
 /* The page's address taken apart for location's readers. The parser drops
  * a fragment and keeps the query in the path; location splits them. */
-static JSValue location_part(os64_dom_t *dom, JSContext *ctx, int part)
+/* One of Location's parts of `url`: L_HREF to L_ORIGIN. */
+static JSValue url_part(JSContext *ctx, const char *url, int part)
 {
-    const char *url = page_url(dom);
     const char *hash = url;
     while (*hash != '\0' && *hash != '#') hash++;
     if (part == L_HREF) return JS_NewString(ctx, url);
@@ -259,6 +259,11 @@ static JSValue location_part(os64_dom_t *dom, JSContext *ctx, int part)
     default: return JS_NewString(ctx, "");
     }
     return JS_NewString(ctx, text);
+}
+
+static JSValue location_part(os64_dom_t *dom, JSContext *ctx, int part)
+{
+    return url_part(ctx, page_url(dom), part);
 }
 
 static size_t before_fragment(const char *url)
@@ -481,6 +486,14 @@ static JSValue window_member(JSContext *ctx, JSValueConst self, int argc, JSValu
         if (made != NULL) return d_made_write(dom, ctx, made, argc, argv, magic == W_WRITELN);
         return document_write(dom, ctx, argc, argv, magic == W_WRITELN);
     case W_OPEN:
+        /* With three arguments, open() is the window's window.open, for a
+         * document that is fully active: a document made by script has no
+         * window to open from. */
+        if (argc >= 3) {
+            if (made != NULL || !d_delivery_active(dom))
+                return d_error(ctx, "InvalidAccessError", "This document is not fully active");
+            return d_window_open(dom, ctx, argc, argv);
+        }
         /* The window's open() over the parser that is running answers the
          * document and changes nothing; once its parse has ended, open()
          * would replace the page, which is refused (DEBTS.md). An empty
@@ -2138,6 +2151,7 @@ int d_script_connected(os64_dom_t *dom, const os64_html_node_t *const *scripts, 
 
 #include "location_exotic.inc"
 #include "window_proxy.inc"
+#include "window_open.inc"
 
 void d_exposure_counts(const os64_dom_t *dom, DExposureCounts *out)
 {
@@ -2153,6 +2167,8 @@ void d_exposure_counts(const os64_dom_t *dom, DExposureCounts *out)
         for (DLocationDescriptor *at = dom->location_exotic->cache; at; at = at->next)
             counts.location_descriptor_roots += at->function != NULL;
     }
+    const DHandleList *handles = dom->browsing_context ? &dom->browsing_context->handles : &dom->handles;
+    for (const DHandle *h = handles->first; h; h = h->next) counts.handles_listed++;
     *out = counts;
 }
 #include "window_index.inc"

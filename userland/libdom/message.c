@@ -366,6 +366,91 @@ JSValue d_window_post_message(os64_dom_t *target, JSContext *ctx, int argc, JSVa
     return JS_UNDEFINED;
 }
 
+/* postMessage through a handle (window_open.inc): HTML's window post message
+ * steps with the target window in another program. The arguments are
+ * converted as d_window_post_message converts them; the message is written
+ * and packed here and the pack handed to the host as the link's POST, and
+ * the transfer list is detached only once the host has taken it, so a
+ * refusal anywhere leaves it as it was. A MessagePort cannot cross a link
+ * (DEBTS.md): one in the transfer list refuses before the value is read. A
+ * drained handle, or a link not live, answers nothing; a link whose queue
+ * is full refuses with QuotaExceededError. */
+JSValue d_link_post(os64_dom_t *reader, JSContext *ctx, DHandle *h, int argc, JSValueConst *argv)
+{
+    if (argc < 1) return JS_ThrowTypeError(ctx, "postMessage needs a message");
+    bool string_form = argc >= 3 ||
+        (argc == 2 && !JS_IsUndefined(argv[1]) && !JS_IsNull(argv[1]) && !JS_IsObject(argv[1]));
+    DString origin_text = {0};
+    JSValue *transfer = NULL;
+    size_t count = 0;
+    int converted = 0;
+    if (string_form) {
+        converted = d_string_text(reader, ctx, argv[1], &origin_text, true) ? 0 : -1;
+        if (converted == 0 && argc >= 3 && !JS_IsUndefined(argv[2])) {
+            converted = d_sequence(reader, ctx, argv[2], D_SEQUENCE_MAX, &transfer, &count);
+            if (converted == 0) converted = d_clone_objects(ctx, transfer, count);
+        }
+    } else {
+        converted = d_clone_transfer(reader, ctx, argc, argv, 1, &transfer, &count);
+        if (converted == 0 && argc > 1 && JS_IsObject(argv[1])) {
+            JSValue value = JS_GetPropertyStr(ctx, argv[1], "targetOrigin");
+            converted = JS_IsException(value) ? -1
+                      : JS_IsUndefined(value) ? 0 : d_string_text(reader, ctx, value, &origin_text, true) ? 0 : -1;
+            JS_FreeValue(ctx, value);
+        }
+    }
+    os64_dom_t *poster = converted < 0 ? NULL
+                       : reader->binding_origin != NULL ? d_settings_binding(reader, OS64_JS_SETTINGS_INCUMBENT) : reader;
+    if (converted == 0) converted = post_live(poster, reader, reader, ctx);
+    /* The target origin as the host carries it: "*", or a serialized
+     * origin, "null" for one no document has. */
+    DMessage scratch = {.source = JS_UNDEFINED, .port = JS_UNDEFINED};
+    if (converted > 0 && target_origin(reader, reader, poster, ctx, &origin_text, &scratch) < 0) converted = -1;
+    d_string_free(reader, &origin_text);
+    char target_text[WAY_ORIGIN_TEXT_MAX] = "*";
+    if (converted > 0 && scratch.target_kind != T_ANY &&
+        (scratch.target == NULL || !way_origin_serialize(scratch.target, target_text, sizeof(target_text))))
+        os64_strcopy(target_text, sizeof(target_text), "null");
+    d_free(reader, scratch.target);
+    for (size_t i = 0; converted > 0 && i < count; i++)
+        if (d_port_state(transfer[i]) != 0) {
+            d_error(ctx, "DataCloneError", "A MessagePort cannot be sent to another window");
+            converted = -1;
+        }
+    /* A link not live answers nothing, as a window whose document left does. */
+    if (converted > 0 && !d_handle_live(h)) converted = 0;
+    DClone *clone = converted > 0 ? d_clone_write(reader, ctx, argv[0], transfer, count) : NULL;
+    if (converted > 0 && clone == NULL) converted = -1;
+    /* Serialization can run getters that retire either binding. */
+    if (converted > 0) converted = post_live(poster, reader, reader, ctx);
+    size_t length = 0;
+    uint8_t *pack = converted > 0 ? d_clone_pack(ctx, clone, &length) : NULL;
+    if (converted > 0 && pack == NULL) converted = -1;
+    if (converted > 0) {
+        way_origin_t origin;
+        char origin_text_out[WAY_ORIGIN_TEXT_MAX];
+        message_origin(poster, &origin);
+        if (!way_origin_serialize(&origin, origin_text_out, sizeof(origin_text_out)))
+            os64_strcopy(origin_text_out, sizeof(origin_text_out), "null");
+        os64_dom_link_ask_t ask = {.verb = OS64_DOM_LINK_POST, .origin = origin_text_out,
+                                   .target_origin = target_text, .pack = pack, .pack_length = length};
+        os64_dom_link_answer_t answer = d_handle_tell(h, &ask);
+        if (answer == OS64_DOM_LINK_OK) {
+            /* The host owns the pack now. */
+            d_clone_detach(ctx, clone, transfer, count);
+        } else {
+            d_clone_pack_free(pack);
+            if (answer == OS64_DOM_LINK_FULL) {
+                d_error(ctx, "QuotaExceededError", "The other window's messages are not being taken");
+                converted = -1;
+            }
+        }
+    }
+    d_clone_free(reader->engine, clone);
+    d_sequence_free(ctx, transfer, count);
+    return converted < 0 ? JS_EXCEPTION : JS_UNDEFINED;
+}
+
 /* window.postMessage: the window it is a member of, the receiver a WindowProxy
  * forwarded or the defining one (d_member_callback), is the target. */
 static JSValue post_message(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,

@@ -274,7 +274,11 @@ static JSValue window_cross_call(JSContext *ctx, JSValueConst self, int argc,
     switch (magic) {
     case 0: case 1: case 7: return d_window_identity(dom, ctx);
     case 2: return JS_DupValue(ctx, dom->location->value);
-    case 3: case 5: case 6: return JS_UNDEFINED; /* Existing no-close/no-focus policy. */
+    case 3:
+        /* close(): a top window a script opened closes (d_window_close). */
+        d_window_close(dom);
+        return JS_UNDEFINED;
+    case 5: case 6: return JS_UNDEFINED; /* No focus policy. */
     case 4: return JS_NewBool(ctx, !context);
     case 8: {
         size_t count;
@@ -282,7 +286,7 @@ static JSValue window_cross_call(JSContext *ctx, JSValueConst self, int argc,
         return JS_NewUint32(ctx, (uint32_t)count);
     }
     case 9: return context ? d_window_proxy(ctx, d_browsing_context_top(context)) : JS_NULL;
-    case 10: return JS_NULL; /* No script-created windows/opener relation. */
+    case 10: return d_window_opener(dom, ctx);
     case 11: return context ? d_window_proxy(ctx, context->parent ? context->parent : context) : JS_NULL;
     case 12: return d_window_post_message(dom, ctx, argc, argv);
     default: return JS_ThrowInternalError(ctx, "Unknown Window descriptor");

@@ -68,7 +68,7 @@ enum { C_FRAME_ELEMENT, C_LENGTH, C_TOP, C_PARENT, C_ORIGIN, C_SECURE, C_AGENT_C
 enum {
     B_OPENER, B_CLOSED, B_CLOSE, B_CLIENT_INFORMATION, B_MOVE_TO, B_MOVE_BY, B_RESIZE_TO, B_RESIZE_BY,
     B_CAPTURE_EVENTS, B_RELEASE_EVENTS, B_QUEUE_MICROTASK, B_ISOLATED, B_EXTERNAL, B_SEARCH_PROVIDER,
-    B_VISIBLE, B_NAME,
+    B_VISIBLE, B_NAME, B_OPEN,
     /* window's members that ask the browsing context, each B_CONTEXT + its
      * C_ question. */
     B_CONTEXT, B_BAR = B_CONTEXT + C_AGENT_CLUSTER + 1
@@ -265,13 +265,23 @@ static JSValue browsing_member(JSContext *ctx, JSValueConst self, int argc, JSVa
         return result;
     }
     case B_OPENER:
-        if (!set) return JS_NULL;
-        return argc > 0 && JS_IsNull(argv[0]) ? JS_UNDEFINED : own_property(dom, ctx, "opener", argc, argv);
+        /* The opener's handle while the link to it is live; `opener = null`
+         * lets the opener go for good, and any other value shadows it. */
+        if (!set) return d_window_opener(dom, ctx);
+        if (argc > 0 && JS_IsNull(argv[0])) {
+            d_window_disown(dom);
+            return JS_UNDEFINED;
+        }
+        return own_property(dom, ctx, "opener", argc, argv);
     case B_CLOSED:
-        return JS_NewBool(ctx, dom->browsing_context && dom->browsing_context->proxy &&
+        return JS_NewBool(ctx, dom->closing || (dom->browsing_context && dom->browsing_context->proxy &&
             (dom->browsing_context->discarded || dom->browsing_context->frame_removed ||
-             dom->browsing_context->active != dom));
-    case B_CLOSE: case B_CAPTURE_EVENTS: case B_RELEASE_EVENTS: return JS_UNDEFINED;
+             dom->browsing_context->active != dom)));
+    case B_CLOSE:
+        d_window_close(dom);
+        return JS_UNDEFINED;
+    case B_CAPTURE_EVENTS: case B_RELEASE_EVENTS: return JS_UNDEFINED;
+    case B_OPEN: return d_window_open(dom, ctx, argc, argv);
     case B_CLIENT_INFORMATION:
         return set ? own_property(dom, ctx, "clientInformation", argc, argv) : JS_DupValue(ctx, dom->navigator->value);
     case B_MOVE_TO: case B_MOVE_BY: case B_RESIZE_TO: case B_RESIZE_BY: {
@@ -315,7 +325,8 @@ static JSValue browsing_member(JSContext *ctx, JSValueConst self, int argc, JSVa
     case B_VISIBLE:
         if (JS_GetOpaque(self, os64_js_class_id(&bar_slot)) == NULL)
             return JS_ThrowTypeError(ctx, "Expected a BarProp");
-        return JS_TRUE;
+        /* A window opened as a popup shows none of its bars. */
+        return JS_NewBool(ctx, !d_window_popup(dom));
     default:
         if (magic >= B_CONTEXT && magic < B_BAR) {
             /* length, parent and origin are [Replaceable]; the others have
@@ -365,6 +376,7 @@ int d_browsing_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         {"close", B_CLOSE, 0}, {"moveTo", B_MOVE_TO, 2}, {"moveBy", B_MOVE_BY, 2},
         {"resizeTo", B_RESIZE_TO, 2}, {"resizeBy", B_RESIZE_BY, 2}, {"captureEvents", B_CAPTURE_EVENTS, 0},
         {"releaseEvents", B_RELEASE_EVENTS, 0}, {"queueMicrotask", B_QUEUE_MICROTASK, 1},
+        {"open", B_OPEN, 0},
     };
     for (size_t i = 0; i < sizeof(kAttributes) / sizeof(kAttributes[0]); i++)
         if (d_accessor(dom, ctx, global, kAttributes[i].name, browsing_member, kAttributes[i].magic,
