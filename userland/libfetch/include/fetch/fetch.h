@@ -248,11 +248,6 @@ typedef struct {
 // navigation's, is under 300 bytes.
 #define OS64_FETCH_ORDER_MAX    512
 
-// WHAT A CLIENT SAYS FIRST ON AN HTTP/2 CONNECTION, and how it shapes its
-// requests there. A server sees all of it before it sees a header, and it
-// differs from one browser to the next, so a caller that asks as a browser
-// asks says it as that browser does (HTTP2.md § 2.9, and § 4 H2.5 for the
-// captures the browser presets' values come from).
 // ── The tap: a record of what went and what came back ───────────────────
 //
 // For a caller that keeps a record of a fetch's conversation (yonder's
@@ -298,6 +293,11 @@ typedef struct os64_fetch_tap {
     void *ctx;
 } os64_fetch_tap_t;
 
+// WHAT A CLIENT SAYS FIRST ON AN HTTP/2 CONNECTION, and how it shapes its
+// requests there. A server sees all of it before it sees a header, and it
+// differs from one browser to the next, so a caller that asks as a browser
+// asks says it as that browser does (HTTP2.md § 2.9, and § 4 H2.5 for the
+// captures the browser presets' values come from).
 #define OS64_FETCH_H2_SETTINGS_MAX 8
 #define OS64_FETCH_H2_PRIORITY_MAX 32
 typedef enum {

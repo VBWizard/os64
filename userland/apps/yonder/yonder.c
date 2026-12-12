@@ -12204,7 +12204,8 @@ static void trip_send(const char *url, os64_page_request_t *request, const char 
     // the page's own bytes beside it.
     char words[160] = "";
     char name[96];
-    if (s_diag.keep && yonder_diag_net(diag) != NULL && yonder_diag_file_name(diag, name, sizeof(name))) {
+    if (s_diag.keep && yonder_diag_net(diag) != NULL && yonder_diag_file_name(diag, name, sizeof(name)) &&
+        os64_strlen(name) > 4) {
         name[os64_strlen(name) - 4] = '\0';
         os64_snprintf(words, sizeof(words), "the page's bytes, as its parser was fed them, are kept in %s.html", name);
     }
