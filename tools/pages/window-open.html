@@ -17,9 +17,11 @@ page, this page answers with a MessagePort, the child answers on that port
 and says it heard with a port of its own, this page and the child talk on
 that one, and the child closes itself two seconds later; this page sees it
 close.
-Each step is a line below, then the count. A window opens only with
-<code>popups = allow</code> in <code>yonder.conf</code>; without it the
-first line says so. Each line goes to the console too.</p>
+Each step is a line below, then the count. The press opens the window
+under <code>popups = allow</code> in <code>yonder.conf</code>; under
+<code>popups = ask</code>, the default, yonder asks first on the bar at
+the top of this window, and Yes opens it. With No, or <code>popups =
+off</code>, the first line says so. Each line goes to the console too.</p>
 <p><button id="go">Open the window</button></p>
 <ol id="out"></ol>
 <script>
@@ -69,7 +71,7 @@ document.getElementById('go').addEventListener('click', function () {
     if (w !== null || done) return;
     w = window.open('window-open-child.html', 'kid', 'width=480,height=360');
     if (w === null) {
-        line('FAIL  open answered null: popups = allow in yonder.conf lets this page open a window', 'fail');
+        line('FAIL  open answered null: windows are off in Settings, or a question was answered No', 'fail');
         finish();
         return;
     }
@@ -95,9 +97,9 @@ document.getElementById('go').addEventListener('click', function () {
     setTimeout(function () {
         if (done) return;
         clearInterval(polls);
-        line('FAIL  the child did not finish within 15 s', 'fail');
+        line('FAIL  the child did not finish within 30 s of the press', 'fail');
         finish();
-    }, 15000);
+    }, 30000);
 });
 </script>
 </main>

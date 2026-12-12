@@ -1,0 +1,30 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>window-ask - the window</title>
+<style>
+body{margin:0;background:#e6ecef;color:#25292f;font:17px sans-serif}
+main{margin:18px}
+code{font-size:15px}
+</style>
+<main>
+<h1>A window window-ask.html asked for</h1>
+<p>The door it came through: <b id="door"></b></p>
+<p>Its opener: <b id="opener"></b></p>
+<p id="said"></p>
+<p><button id="close">Close this window</button></p>
+<script>
+var q = new URLSearchParams(location.search);
+document.getElementById('door').textContent = q.get('door') || '(none named)';
+var opener = window.opener;
+document.getElementById('opener').textContent = opener === null
+    ? 'none: this window cannot reach the page that opened it'
+    : 'a handle: this window says hello to the page that opened it';
+if (opener !== null) {
+    opener.postMessage('hello from ' + (q.get('door') || 'a window'), '*');
+    document.getElementById('said').textContent = 'Said hello; the opening page lists it.';
+}
+if (q.get('q') !== null)
+    document.getElementById('said').textContent += ' The form sent q=' + q.get('q') + '.';
+document.getElementById('close').addEventListener('click', function () { window.close(); });
+</script>
+</main>

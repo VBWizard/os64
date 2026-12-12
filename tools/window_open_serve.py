@@ -20,7 +20,9 @@ Referer and Sec-Fetch-* headers it arrived with ("-" for one absent). A
 cookie's value is never printed: a request that should carry one prints
 whether it did, and whether it was the value the fixture set.
 
-The pages, in the order WINDOW_OPEN.md's acceptance runs them:
+The pages, in the order WINDOW_OPEN.md's acceptance runs them. Each
+first window opens at a press of the page's Open button (PRESS says why);
+a window that opens another does so unpressed, and is asked about.
 
   a.test /opener.html   the WO.3 navigations: opens b.test /child.html,
                         sends it to /child2.html, which sends its opener
@@ -100,32 +102,47 @@ def chrome_cuts(opener, when, response, same):
 HEAD = '<!doctype html><meta charset="utf-8">'
 LINE = ("function line(t){var li=document.createElement('li');li.textContent=t;"
         "document.getElementById('out').appendChild(li);console.log(t)}")
+# A page opens its window at a press of its button, never at load: under
+# popups = allow the press is the page's use, which is what lets the window
+# open unasked, and under ask, yonder's default, it is asked about all the
+# same (WINDOW_OPEN.md, WO.5, as built). A window that opens another is
+# never pressed, so that one is asked about under either.
+PRESS = ('<p><button id="go">Open</button> Under <code>popups = allow</code> the press opens the '
+         'window; under <code>popups = ask</code>, the default, yonder asks first, and Yes opens it.</p>')
+NULL = "open answered null: windows are off, or the answer was No"
+
+
+def on_press(js):
+    """`js`, run once, at the first press of the page's button."""
+    return ("var pressed = false;\ndocument.getElementById('go').addEventListener('click', function () {\n"
+            "if (pressed) return;\npressed = true;\n" + js + "});\n")
+
 
 PAGES = {
     'a': {
         '/opener.html': HEAD + """<title>opener</title>
-<h1>The opener (a.test)</h1><ol id="out"></ol>
+<h1>The opener (a.test)</h1>""" + PRESS + """<ol id="out"></ol>
 <script>
-""" + LINE + """
+""" + LINE + on_press("""
 var w = window.open('{b}/child.html', 'kid', 'width=460,height=320');
-line(w === null ? 'open answered null: popups = allow in yonder.conf' : 'open: a handle');
+line(w === null ? '""" + NULL + """' : 'open: a handle');
 window.addEventListener('message', function (e) {
     if (e.source !== w || e.data !== 'hello') return;
     line('the window said hello; sending it to child2.html');
     w.location = '{b}/child2.html';
 });
-</script>""",
+""") + """</script>""",
         '/after.html': HEAD + """<title>after</title>
 <h1>The opener, sent here by its window (a.test)</h1>
 <p>opener.location brought this page. The server's log says what the
 request carried.</p>""",
         '/login.html': HEAD + """<title>login</title>
-<h1>Sign in (a.test)</h1><ol id="out"></ol><p>Type here: <input id="f"></p>
+<h1>Sign in (a.test)</h1>""" + PRESS + """<ol id="out"></ol><p>Type here: <input id="f"></p>
 <script>
-""" + LINE + """
+""" + LINE + on_press("""
 var p = location.search.indexOf('p') >= 0;
 var w = window.open('{b}/idp.html' + (p ? '?p' : ''), 'signin', 'width=420,height=300');
-line(w === null ? 'open answered null: popups = allow in yonder.conf' : 'the sign-in window is open');
+line(w === null ? '""" + NULL + """' : 'the sign-in window is open');
 window.addEventListener('message', function (e) {
     line('origin: ' + (e.origin === '{a}' ? 'pass' : 'FAIL ' + e.origin));
     line('source: ' + (e.source === w ? 'pass' : 'FAIL'));
@@ -139,7 +156,7 @@ window.addEventListener('message', function (e) {
         document.getElementById('f').focus();
     }, 100);
 });
-</script>""",
+""") + """</script>""",
         '/callback.html': HEAD + """<title>callback</title>
 <h1>Signed in (a.test)</h1>
 <script>
@@ -148,17 +165,18 @@ opener.postMessage('done', '{a}');
 window.close();
 </script>""",
         '/login-port.html': HEAD + """<title>login by port</title>
-<h1>Sign in by a port (a.test)</h1><ol id="out"></ol><p>Type here: <input id="f"></p>
+<h1>Sign in by a port (a.test)</h1>""" + PRESS + """<ol id="out"></ol><p>Type here: <input id="f"></p>
 <script>
-""" + LINE + """
+""" + LINE + on_press("""
 var way = location.search.indexOf('way=2') >= 0 ? 2 : 1;
 line('way ' + way + (way === 1 ? ': a port to the window' : ': a port from the window'));
 var w = window.open('{b}/idp-port.html?way=' + way, 'signin', 'width=420,height=300');
-line(w === null ? 'open answered null: popups = allow in yonder.conf' : 'the sign-in window is open');
+line(w === null ? '""" + NULL + """' : 'the sign-in window is open');
 // The completion comes on the port: the request, then the window's close.
-// One that never comes is a FAIL by its own name.
+// One that never comes is a FAIL by its own name; the time counts from
+// the press, so it covers a question answered.
 var heard = false;
-setTimeout(function () { if (!heard) line('FAIL: no completion on the port within 15 s'); }, 15000);
+setTimeout(function () { if (!heard) line('FAIL: no completion on the port within 30 s'); }, 30000);
 function listen(port) {
     port.onmessage = function (e) {
         if (e.data !== 'done') return;
@@ -191,7 +209,7 @@ window.addEventListener('message', function (e) {
         e.ports[0].postMessage('answer');
     }
 });
-</script>""",
+""") + """</script>""",
         '/callback-port.html': HEAD + """<title>callback by port</title>
 <h1>Signed in (a.test), by a port</h1><ol id="out"></ol>
 <script>
@@ -220,18 +238,19 @@ if (way === 1) {
 }
 </script>""",
         '/three.html': HEAD + """<title>first</title>
-<h1>The first window (a.test)</h1><ol id="out"></ol>
+<h1>The first window (a.test)</h1>""" + PRESS + """<p>The middle window opens the third with
+no press, so it asks: Yes there too.</p><ol id="out"></ol>
 <script>
-""" + LINE + """
+""" + LINE + on_press("""
 var w = window.open('{b}/middle.html', 'middle', 'width=420,height=300');
-line(w === null ? 'open answered null' : 'the middle window is open');
+line(w === null ? '""" + NULL + """' : 'the middle window is open');
 window.addEventListener('message', function (e) {
     line('heard ' + e.data + ' from ' + e.origin);
     fetch('/api3').then(function (r) { return r.text(); }).then(function (t) {
         line('the third window\\'s cookie reached this request: ' + t);
     });
 });
-</script>""",
+""") + """</script>""",
         '/third.html': HEAD + """<title>third</title>
 <h1>The third window (a.test)</h1>
 <script>
@@ -239,19 +258,19 @@ document.cookie = 'k3=1';
 opener.postMessage('set', '{b}');
 </script>""",
         '/blank.html': HEAD + """<title>blank then</title>
-<h1>A window sent elsewhere at once (a.test)</h1><ol id="out"></ol>
+<h1>A window sent elsewhere at once (a.test)</h1>""" + PRESS + """<ol id="out"></ol>
 <script>
-""" + LINE + """
+""" + LINE + on_press("""
 var first = location.search.indexOf('first') >= 0;
 var w = window.open(first ? '{b}/first.html' : '', first ? 'thenfirst' : 'then', 'width=420,height=300');
-line(w === null ? 'open answered null: popups = allow in yonder.conf' : 'open: a handle');
-setTimeout(function () { w.location = '{b}/landed.html'; }, 50);
+line(w === null ? '""" + NULL + """' : 'open: a handle');
+if (w !== null) setTimeout(function () { w.location = '{b}/landed.html'; }, 50);
 window.addEventListener('message', function (e) {
     if (e.source !== w) return;
     line(e.data === 'landed' ? 'the window landed the second address: pass'
                              : 'FAIL: the window loaded ' + e.data);
 });
-</script>""",
+""") + """</script>""",
     },
     'b': {
         '/child.html': HEAD + """<title>child</title>
@@ -350,10 +369,11 @@ function batch(n) {
         });
     }, 1000);
 }
-batch(0);
-"""
-    return HEAD + '<title>coop %s</title><h1>Opener policy: %s</h1><ol id="out"></ol><script>%s</script>' % (
-        opener, opener, js)
+""" + on_press('batch(0);\n')
+    # Eight at a time are asked about one by one under ask, and a question
+    # up refuses the rest: the pairs run under popups = allow.
+    return HEAD + '<title>coop %s</title><h1>Opener policy: %s</h1>%s<ol id="out"></ol><script>%s</script>' % (
+        opener, opener, PRESS, js)
 
 
 POPUP = """
@@ -371,17 +391,18 @@ setTimeout(function () {
 
 def coop_pair(opener, response, other):
     return HEAD + """<title>pair</title><h1>Opener policy %s, popup answering %s</h1>
-<ol id="out"></ol><p>Type here: <input id="f"></p><script>%s
+%s<ol id="out"></ol><p>Type here: <input id="f"></p><script>%s%s</script>""" % (
+        opener, response, PRESS, LINE, on_press("""
 var w = window.open('%s/pair-popup?coop=%s', 'pair', 'width=420,height=300');
 setTimeout(function () { line('w.closed: ' + (w === null ? 'null' : w.closed)); }, 3000);
-</script>""" % (opener, response, LINE, other, response)
+""" % (other, response)))
 
 
 def coop_common(other):
     return HEAD + """<title>common</title><h1>same-origin-allow-popups, a cross-origin popup sending nothing</h1>
-<ol id="out"></ol><script>%s
+%s<ol id="out"></ol><script>%s""" % (PRESS, LINE) + on_press(("""
 var w = window.open('%s/common-popup', 'common', 'width=420,height=300');
-line(w === null ? 'open answered null' : 'open: a handle');
+line(w === null ? '""" + NULL + """' : 'open: a handle');
 window.addEventListener('message', function (e) {
     line('heard ' + e.data + ' from ' + e.origin + '; w.closed: ' + w.closed);
     setTimeout(function () { w.close(); }, 500);
@@ -389,7 +410,7 @@ window.addEventListener('message', function (e) {
         if (w.closed) { clearInterval(until); line('w.closed: true'); }
     }, 100);
 });
-</script>""" % (LINE, other)
+""") % other) + "</script>"
 
 
 def tally(run):
