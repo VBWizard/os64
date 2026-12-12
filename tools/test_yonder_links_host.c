@@ -1,0 +1,1850 @@
+/* YONDER'S WINDOW LINKS ON THE HOST (userland/apps/yonder/links.c): the
+ * table, its threads, the queues between them and the page, the drain and
+ * the deadlines, over POSIX pipes and threads standing in for libos64's.
+ *
+ * Two kinds of window sit at the other end of a link. A REAL one is
+ * another links table in this process, started on the ends the spawn was
+ * given (links_start_read, links_make_opened) and driven by the test as its
+ * page. A FAKE one is the ends alone, which the test writes and reads by
+ * hand to break a rule, hang, or die mid-record; killing it closes them.
+ *
+ * Held throughout: SIGPIPE keeps its default, so a write that ever found
+ * no reader would end the suite. Every read of a link's COPY (the read end
+ * a side keeps of its own outgoing pipe, which only the drain reads) must
+ * be a poll: a read of one with any other patience fails the suite. And
+ * ASan's leak check (or TSan's race check, in the second build) runs over
+ * every case.
+ *
+ *   tools/test_yonder_links_host.sh */
+
+#define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <pthread.h>
+#include <sched.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "../userland/apps/yonder/links.h"
+#include "os64/bell.h"
+#include "os64/fmt.h"
+#include "os64/io.h"
+#include "os64/mem.h"
+#include "os64/proc.h"
+#include "os64/str.h"
+#include "os64/syscall_numbers.h"
+#include "os64/thread.h"
+
+static unsigned checks, failures;
+
+static void check(bool ok, const char *what)
+{
+    __atomic_add_fetch(&checks, 1, __ATOMIC_RELAXED);
+    if (!ok) {
+        __atomic_add_fetch(&failures, 1, __ATOMIC_RELAXED);
+        fprintf(stderr, "FAIL: %s\n", what);
+    }
+}
+
+static int64_t now_us(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
+}
+
+static void nap_ms(unsigned ms) { usleep(ms * 1000u); }
+
+// ── libos64, beneath ─────────────────────────────────────────────────────
+
+static __thread char t_thread_name[32];
+static __thread int t_fail_countdown;   // > 0: the allocation that brings it to 0 fails
+static int s_reader_fail;               // the next allocation on a reader thread fails
+static int s_thread_fail;               // the next thread start fails
+static int s_bell_fail;                 // the next bell fails
+static int s_pipe_fail;                 // the next pipe fails
+
+void *os64_malloc(size_t n)
+{
+    if (t_fail_countdown > 0 && --t_fail_countdown == 0) return NULL;
+    if (strncmp(t_thread_name, "link-read", 9) == 0 &&
+        __atomic_exchange_n(&s_reader_fail, 0, __ATOMIC_ACQ_REL))
+        return NULL;
+    return malloc(n);
+}
+void os64_free(void *p) { free(p); }
+void *os64_memset(void *d, int c, size_t n) { return memset(d, c, n); }
+void *os64_memcpy(void *d, const void *s, size_t n) { return n ? memcpy(d, s, n) : d; }
+int os64_memcmp(const void *a, const void *b, size_t n) { return memcmp(a, b, n); }
+size_t os64_strlen(const char *s) { return strlen(s); }
+bool os64_streq(const char *a, const char *b) { return strcmp(a, b) == 0; }
+int32_t os64_snprintf(char *out, size_t cap, const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(out, cap, fmt, ap);
+    va_end(ap);
+    return n;
+}
+int64_t os64_micros(void) { return now_us(); }
+void os64_yield(void) { sched_yield(); }
+
+// The copy ends: a read of one must be a poll.
+#define MAX_FD 4096
+static int s_copy[MAX_FD];
+static unsigned s_copy_violations;
+
+static void mark_copy(int fd, bool is)
+{
+    if (fd >= 0 && fd < MAX_FD) __atomic_store_n(&s_copy[fd], is, __ATOMIC_RELEASE);
+}
+static bool is_copy(int fd) { return fd >= 0 && fd < MAX_FD && __atomic_load_n(&s_copy[fd], __ATOMIC_ACQUIRE); }
+
+int64_t os64_pipe(int32_t h[2])
+{
+    if (__atomic_exchange_n(&s_pipe_fail, 0, __ATOMIC_ACQ_REL)) return -1;
+    int fds[2];
+    if (pipe2(fds, O_CLOEXEC) != 0) return -1;
+    h[0] = fds[0];
+    h[1] = fds[1];
+    return 0;
+}
+
+int64_t os64_close(int32_t handle)
+{
+    mark_copy(handle, false);
+    return close(handle) == 0 ? 0 : -1;
+}
+
+int64_t os64_read_for(int32_t handle, void *buf, size_t len, uint64_t timeout_ms)
+{
+    if (timeout_ms != 0 && is_copy(handle)) {
+        __atomic_add_fetch(&s_copy_violations, 1, __ATOMIC_RELAXED);
+        check(false, "a copy read with patience");
+    }
+    struct pollfd p = {.fd = handle, .events = POLLIN};
+    int wait = timeout_ms == OS64_WAIT_FOREVER ? -1 : (int)(timeout_ms > 100000 ? 100000 : timeout_ms);
+    int r;
+    do r = poll(&p, 1, wait);
+    while (r < 0 && errno == EINTR);
+    if (r == 0) return OS64_ERR_TIMEOUT;
+    ssize_t n = read(handle, buf, len);
+    return n < 0 ? -1 : n;
+}
+
+int64_t os64_read(int32_t handle, void *buf, size_t len)
+{
+    if (is_copy(handle)) {
+        __atomic_add_fetch(&s_copy_violations, 1, __ATOMIC_RELAXED);
+        check(false, "a copy read that waits");
+    }
+    ssize_t n;
+    do n = read(handle, buf, len);
+    while (n < 0 && errno == EINTR);
+    return n < 0 ? -1 : n;
+}
+
+int64_t os64_write(int32_t handle, const void *buf, size_t len)
+{
+    ssize_t n;
+    do n = write(handle, buf, len);
+    while (n < 0 && errno == EINTR);
+    return n < 0 ? -1 : n;
+}
+
+// Bells: a flag under a mutex.
+#define MAX_BELLS 256
+typedef struct {
+    bool used, rung, closed;
+    pthread_mutex_t mutex;
+    pthread_cond_t cond;
+} HostBell;
+static HostBell s_bells[MAX_BELLS];
+static pthread_mutex_t s_bells_lock = PTHREAD_MUTEX_INITIALIZER;
+
+int64_t os64_bell_make(os64_bell_t *bell)
+{
+    bell->handle = -1;
+    if (__atomic_exchange_n(&s_bell_fail, 0, __ATOMIC_ACQ_REL)) return -1;
+    pthread_mutex_lock(&s_bells_lock);
+    for (int i = 0; i < MAX_BELLS; i++)
+        if (!s_bells[i].used) {
+            s_bells[i].used = true;
+            s_bells[i].rung = s_bells[i].closed = false;
+            pthread_mutex_init(&s_bells[i].mutex, NULL);
+            pthread_cond_init(&s_bells[i].cond, NULL);
+            bell->handle = i;
+            break;
+        }
+    pthread_mutex_unlock(&s_bells_lock);
+    return bell->handle >= 0 ? 0 : -1;
+}
+
+int64_t os64_bell_ring(os64_bell_t *bell)
+{
+    if (bell->handle < 0) return -1;
+    HostBell *b = &s_bells[bell->handle];
+    pthread_mutex_lock(&b->mutex);
+    b->rung = true;
+    pthread_cond_signal(&b->cond);
+    pthread_mutex_unlock(&b->mutex);
+    return 0;
+}
+
+int64_t os64_bell_wait(os64_bell_t *bell, uint64_t timeout_ms)
+{
+    if (bell->handle < 0) return -1;
+    HostBell *b = &s_bells[bell->handle];
+    struct timespec until;
+    clock_gettime(CLOCK_MONOTONIC, &until);
+    uint64_t ms = timeout_ms == OS64_WAIT_FOREVER ? 3600000u : timeout_ms;
+    until.tv_sec += (time_t)(ms / 1000);
+    until.tv_nsec += (long)(ms % 1000) * 1000000L;
+    if (until.tv_nsec >= 1000000000L) {
+        until.tv_sec++;
+        until.tv_nsec -= 1000000000L;
+    }
+    pthread_mutex_lock(&b->mutex);
+    int64_t answer = 1;
+    while (!b->rung && !b->closed) {
+        if (pthread_cond_timedwait(&b->cond, &b->mutex, &until) == ETIMEDOUT) {
+            answer = OS64_ERR_TIMEOUT;
+            break;
+        }
+    }
+    if (b->closed) answer = 0;
+    else if (b->rung) {
+        b->rung = false;
+        answer = 1;
+    }
+    pthread_mutex_unlock(&b->mutex);
+    return answer;
+}
+
+void os64_bell_close(os64_bell_t *bell)
+{
+    if (bell->handle < 0) return;
+    HostBell *b = &s_bells[bell->handle];
+    pthread_mutex_lock(&b->mutex);
+    b->closed = true;
+    pthread_cond_broadcast(&b->cond);
+    pthread_mutex_unlock(&b->mutex);
+    pthread_mutex_destroy(&b->mutex);
+    pthread_cond_destroy(&b->cond);
+    pthread_mutex_lock(&s_bells_lock);
+    b->used = false;
+    pthread_mutex_unlock(&s_bells_lock);
+    bell->handle = -1;
+}
+
+// Threads.
+#define MAX_THREADS 256
+typedef struct {
+    bool used;
+    pthread_t thread;
+    int64_t (*fn)(void *);
+    void *arg;
+    char name[32];
+} HostThread;
+static HostThread s_threads[MAX_THREADS];
+static pthread_mutex_t s_threads_lock = PTHREAD_MUTEX_INITIALIZER;
+static unsigned s_threads_live;
+
+static void *thread_trampoline(void *arg)
+{
+    HostThread *h = arg;
+    snprintf(t_thread_name, sizeof(t_thread_name), "%s", h->name);
+    h->fn(h->arg);
+    return NULL;
+}
+
+int64_t os64_thread_named(int64_t (*fn)(void *), void *arg, const char *name)
+{
+    if (__atomic_exchange_n(&s_thread_fail, 0, __ATOMIC_ACQ_REL)) return -1;
+    pthread_mutex_lock(&s_threads_lock);
+    int found = -1;
+    for (int i = 0; i < MAX_THREADS && found < 0; i++)
+        if (!s_threads[i].used) found = i;
+    if (found >= 0) {
+        HostThread *h = &s_threads[found];
+        h->used = true;
+        h->fn = fn;
+        h->arg = arg;
+        snprintf(h->name, sizeof(h->name), "%s", name);
+        if (pthread_create(&h->thread, NULL, thread_trampoline, h) != 0) {
+            h->used = false;
+            found = -1;
+        } else {
+            s_threads_live++;
+        }
+    }
+    pthread_mutex_unlock(&s_threads_lock);
+    return found;
+}
+
+int64_t os64_thread_join(int32_t handle, int64_t *retval)
+{
+    if (retval) *retval = 0;
+    HostThread *h = &s_threads[handle];
+    pthread_join(h->thread, NULL);
+    pthread_mutex_lock(&s_threads_lock);
+    h->used = false;
+    s_threads_live--;
+    pthread_mutex_unlock(&s_threads_lock);
+    return 0;
+}
+
+static unsigned threads_live(void)
+{
+    pthread_mutex_lock(&s_threads_lock);
+    unsigned n = s_threads_live;
+    pthread_mutex_unlock(&s_threads_lock);
+    return n;
+}
+
+// ── Pages and the windows they start ─────────────────────────────────────
+
+typedef enum { SPAWN_REAL, SPAWN_FAKE, SPAWN_FAIL } SpawnMode;
+
+typedef struct Page Page;
+
+typedef struct {
+    bool used;
+    int64_t pid;
+    int in, out, err;          // the window's own ends (dups), -1 when closed
+    bool fake, exited, reaped, killed;
+    Page *page;                // a real window's page
+} Window;
+
+#define MAX_WINDOWS 32
+
+struct Page {
+    const char *who;
+    links_t *t;
+    links_env_t env;
+    unsigned rings;
+    SpawnMode mode;
+    Window windows[MAX_WINDOWS];
+    int64_t next_pid;
+    unsigned kills, real_kills, reaped_others;
+    unsigned navigates, focuses, leaves;
+    char navigate_address[OWL_ADDRESS_MAX + 1], navigate_from[OWL_ADDRESS_MAX + 1];
+    char navigate_initiator[OWL_ORIGIN_MAX + 1];
+    uint8_t navigate_bits;
+    links_token_t navigate_link;
+    const void *navigate_context;
+    bool taking;               // the page takes the messages that reach it
+    bool left;                 // links_leave was called for a CLOSE
+    unsigned messages;
+    uint8_t last_pack[64];
+    size_t last_pack_length;
+    char last_origin[OWL_ORIGIN_MAX + 1], last_target[OWL_ORIGIN_MAX + 1];
+    Page *opened;              // for a real window: its own page
+    links_start_t start;
+};
+
+static void env_ring(void *opaque) { __atomic_add_fetch(&((Page *)opaque)->rings, 1, __ATOMIC_RELAXED); }
+static void env_pack_free(uint8_t *pack) { free(pack); }
+
+static void span_copy(char *out, owl_span_t s)
+{
+    memcpy(out, s.bytes, s.length);
+    out[s.length] = 0;
+}
+
+static void env_navigate(void *opaque, links_token_t link, const void *context, const owl_navigate_t *n)
+{
+    Page *p = opaque;
+    p->navigates++;
+    p->navigate_link = link;
+    p->navigate_context = context;
+    p->navigate_bits = n->bits;
+    span_copy(p->navigate_address, n->address);
+    span_copy(p->navigate_from, n->from);
+    span_copy(p->navigate_initiator, n->initiator);
+}
+
+static void env_focus(void *opaque) { ((Page *)opaque)->focuses++; }
+static void env_leave(void *opaque) { ((Page *)opaque)->leaves++; }
+
+static Window *window_of(Page *p, int64_t pid)
+{
+    for (int i = 0; i < MAX_WINDOWS; i++)
+        if (p->windows[i].used && p->windows[i].pid == pid) return &p->windows[i];
+    return NULL;
+}
+
+static void window_close_ends(Window *w)
+{
+    if (w->in >= 0) os64_close(w->in);
+    if (w->out >= 0) os64_close(w->out);
+    if (w->err >= 0) os64_close(w->err);
+    w->in = w->out = w->err = -1;
+}
+
+static void page_init(Page *p, const char *who);
+
+static int64_t env_spawn(void *opaque, int32_t in, int32_t out, int32_t err)
+{
+    Page *p = opaque;
+    if (p->mode == SPAWN_FAIL) return -1;
+    Window *w = NULL;
+    for (int i = 0; i < MAX_WINDOWS && !w; i++)
+        if (!p->windows[i].used) w = &p->windows[i];
+    if (!w) return -1;
+    *w = (Window){.used = true, .pid = p->next_pid++, .in = dup(in), .out = out >= 0 ? dup(out) : -1,
+                  .err = err >= 0 ? dup(err) : -1, .fake = p->mode == SPAWN_FAKE};
+    // The opener keeps `in` as its copy; the window's own copy is `err`.
+    if (out >= 0) mark_copy(in, true);
+    if (w->err >= 0) mark_copy(w->err, true);
+    if (w->fake) return w->pid;
+    Page *child = calloc(1, sizeof(*child));
+    page_init(child, "opened");
+    w->page = child;
+    links_start_read(w->in, &child->start);
+    if (!child->start.ok || (child->start.hello.bits & OWL_HELLO_NOOPENER)) {
+        // An unlinked (or startless) window: it holds what it was given
+        // and lives on its own.
+        window_close_ends(w);
+        w->exited = true;
+        return w->pid;
+    }
+    child->t = links_make_opened(&child->env, &child->start, w->in, w->out, w->err);
+    w->in = w->out = w->err = -1;  // the table's now
+    return w->pid;
+}
+
+static void env_kill(void *opaque, int64_t pid)
+{
+    Page *p = opaque;
+    p->kills++;
+    Window *w = window_of(p, pid);
+    check(w != NULL, "a kill names a window");
+    if (!w) return;
+    check(!w->reaped, "a kill never names a reaped pid");
+    if (!w->fake) {
+        p->real_kills++;
+        return;
+    }
+    window_close_ends(w);
+    w->killed = w->exited = true;
+}
+
+static int64_t env_reap(void *opaque)
+{
+    Page *p = opaque;
+    for (int i = 0; i < MAX_WINDOWS; i++) {
+        Window *w = &p->windows[i];
+        if (w->used && w->exited && !w->reaped) {
+            w->reaped = true;
+            return w->pid;
+        }
+    }
+    return 0;
+}
+
+static void env_reaped_other(void *opaque, int64_t pid)
+{
+    (void)pid;
+    ((Page *)opaque)->reaped_others++;
+}
+
+static void page_init(Page *p, const char *who)
+{
+    memset(p, 0, sizeof(*p));
+    p->who = who;
+    p->next_pid = 100;
+    p->taking = true;
+    p->env = (links_env_t){.opaque = p, .spawn = env_spawn, .kill = env_kill, .reap = env_reap,
+                           .reaped_other = env_reaped_other, .ring = env_ring, .pack_free = env_pack_free,
+                           .navigate = env_navigate, .focus = env_focus, .leave = env_leave};
+}
+
+// One pass of a page: its turn, its messages, a CLOSE answered by leaving.
+static void page_pass(Page *p)
+{
+    if (!p->t) return;
+    links_turn(p->t);
+    if (p->taking)
+        for (uint32_t i = 0; i < LINKS_SLOTS; i++) {
+            links_message_t m;
+            while (links_message_peek(p->t, i, &m)) {
+                p->messages++;
+                size_t n = m.message.pack.length < sizeof(p->last_pack) ? m.message.pack.length : sizeof(p->last_pack);
+                memcpy(p->last_pack, m.message.pack.bytes, n);
+                p->last_pack_length = m.message.pack.length;
+                span_copy(p->last_origin, m.message.origin);
+                span_copy(p->last_target, m.message.target);
+                links_message_taken(p->t, i, LINKS_ARRIVAL_MESSAGE);
+            }
+        }
+    if (p->leaves && !p->left) {
+        p->left = true;
+        links_leave(p->t);
+    }
+}
+
+static bool table_empty(const links_t *t)
+{
+    for (uint32_t i = 0; i < LINKS_SLOTS; i++) {
+        links_info_t info;
+        links_info(t, i, &info);
+        if (info.state != LINKS_FREE) return false;
+    }
+    return true;
+}
+
+// Every real window's page, and its exit once its table is empty after it
+// left (or once the suite says it may go).
+static void windows_pass(Page *p, bool let_go)
+{
+    for (int i = 0; i < MAX_WINDOWS; i++) {
+        Window *w = &p->windows[i];
+        if (!w->used || !w->page || !w->page->t) continue;
+        page_pass(w->page);
+        if ((w->page->left || let_go) && table_empty(w->page->t)) {
+            links_free(w->page->t);
+            w->page->t = NULL;
+            w->exited = true;
+        }
+    }
+}
+
+typedef bool (*Until)(Page *p, void *arg);
+
+// Pass the opener and its windows until `until` holds; false at 5 s.
+static bool pump(Page *p, Until until, void *arg, bool let_go)
+{
+    int64_t by = now_us() + 5000000;
+    while (now_us() < by) {
+        page_pass(p);
+        windows_pass(p, let_go);
+        if (until(p, arg)) return true;
+        nap_ms(1);
+    }
+    return false;
+}
+
+static links_state_t state_of(const links_t *t, links_token_t token)
+{
+    links_info_t info;
+    links_info(t, (uint32_t)((token & 15) - 1), &info);
+    return info.token == token ? info.state : LINKS_FREE;
+}
+
+static links_info_t info_of(const links_t *t, links_token_t token)
+{
+    links_info_t info;
+    links_info(t, (uint32_t)((token & 15) - 1), &info);
+    return info;
+}
+
+static bool until_state(Page *p, void *arg)
+{
+    links_token_t token = *(links_token_t *)arg;
+    return state_of(p->t, token) == LINKS_OPEN;
+}
+
+static bool until_slot_free(Page *p, void *arg)
+{
+    links_token_t token = *(links_token_t *)arg;
+    links_info_t info;
+    links_info(p->t, (uint32_t)((token & 15) - 1), &info);
+    return info.token != token;
+}
+
+// Every window has exited and every slot is free: nothing runs.
+static bool until_quiet(Page *p, void *arg)
+{
+    (void)arg;
+    if (!table_empty(p->t)) return false;
+    for (int i = 0; i < MAX_WINDOWS; i++)
+        if (p->windows[i].used && p->windows[i].page && p->windows[i].page->t) return false;
+    return true;
+}
+
+// A case ends with the opener leaving and every fake window gone; a table
+// is freed only once its threads are joined (links_free's contract), so a
+// case that cannot get there leaks, and the leak check says so too.
+static void page_end(Page *p)
+{
+    for (int i = 0; i < MAX_WINDOWS; i++) {
+        Window *w = &p->windows[i];
+        if (w->used && w->fake) {
+            window_close_ends(w);
+            w->exited = true;
+        }
+    }
+    bool quiet = true;
+    if (p->t) {
+        links_leave(p->t);
+        quiet = pump(p, until_quiet, NULL, true);
+        check(quiet, "the case's links all end");
+    }
+    if (!quiet) return;
+    for (int i = 0; i < MAX_WINDOWS; i++) {
+        Window *w = &p->windows[i];
+        if (!w->used) continue;
+        window_close_ends(w);
+        free(w->page);
+        w->page = NULL;
+    }
+    if (p->t) links_free(p->t);
+    p->t = NULL;
+}
+
+static links_open_ask_t ask_for(const char *address, const char *name)
+{
+    return (links_open_ask_t){.popups = true, .address = address, .name = name, .name_length = strlen(name),
+                              .width = 480, .height = 360, .cookies = 1,
+                              .document_address = "https://a.test/signin", .document_origin = "https://a.test",
+                              .from = "https://a.test/signin", .activation = true};
+}
+
+static uint8_t *pack_of(const char *text)
+{
+    size_t n = strlen(text);
+    uint8_t *p = malloc(n);
+    memcpy(p, text, n);
+    return p;
+}
+
+// ── A fake window's bytes ────────────────────────────────────────────────
+
+static void fake_write(Window *w, const void *bytes, size_t n)
+{
+    check(w->out >= 0 && write(w->out, bytes, n) == (ssize_t)n, "a fake window writes");
+}
+
+static size_t fake_hello(uint8_t *out, uint8_t role, uint16_t version)
+{
+    owl_hello_t h = {.version = version, .role = role, .width = -1, .height = -1};
+    return owl_put_hello(out, 512, &h);
+}
+
+// Read what the opener wrote, without waiting: the bytes, or -1 at end.
+static ssize_t fake_read(Window *w, uint8_t *out, size_t cap)
+{
+    struct pollfd pfd = {.fd = w->in, .events = POLLIN};
+    if (poll(&pfd, 1, 0) <= 0) return 0;
+    ssize_t n = read(w->in, out, cap);
+    return n == 0 ? -1 : n;
+}
+
+static Window *only_window(Page *p)
+{
+    for (int i = MAX_WINDOWS - 1; i >= 0; i--)
+        if (p->windows[i].used) return &p->windows[i];
+    return NULL;
+}
+
+// ── The loopback link ────────────────────────────────────────────────────
+
+static bool until_child_has_link(Page *p, void *arg)
+{
+    (void)arg;
+    Window *w = only_window(p);
+    return w && w->page && w->page->t;
+}
+
+static bool until_messages(Page *p, void *arg)
+{
+    unsigned want = *(unsigned *)arg;
+    Window *w = only_window(p);
+    return p->messages >= want && w && w->page && w->page->messages >= want;
+}
+
+static bool until_both_heard(Page *p, void *arg)
+{
+    (void)arg;
+    Window *w = only_window(p);
+    return p->messages >= 1 && w && w->page && w->page->messages >= 2;
+}
+
+static bool until_child_navigated(Page *p, void *arg)
+{
+    unsigned want = *(unsigned *)arg;
+    Window *w = only_window(p);
+    return w && w->page && w->page->navigates >= want;
+}
+
+static bool until_child_focused(Page *p, void *arg)
+{
+    (void)arg;
+    Window *w = only_window(p);
+    return w && w->page && w->page->focuses == 1;
+}
+
+static bool until_serial(Page *p, void *arg)
+{
+    links_token_t token = *(links_token_t *)arg;
+    links_mirror_t m;
+    links_state(p->t, token, &m);
+    return m.serial >= 1 && strcmp(m.address, "https://b.test/after") == 0;
+}
+
+static bool until_parent_serial(Page *p, void *arg)
+{
+    (void)arg;
+    Window *w = only_window(p);
+    if (!w || !w->page || !w->page->t) return false;
+    links_mirror_t m;
+    links_state(w->page->t, links_parent(w->page->t), &m);
+    return !m.closed && strcmp(m.address, "https://a.test/next") == 0;
+}
+
+static bool until_opener_navigated(Page *p, void *arg)
+{
+    (void)arg;
+    return p->navigates == 1;
+}
+
+// The link has an end on its record, or its slot is gone.
+static bool until_ended(Page *p, void *arg)
+{
+    links_token_t token = *(links_token_t *)arg;
+    links_info_t info = info_of(p->t, token);
+    return info.token != token || info.end != LINKS_END_NONE;
+}
+
+static void loopback_case(void)
+{
+    Page p;
+    page_init(&p, "opener");
+    p.t = links_make(&p.env);
+    check(p.t != NULL, "loopback: a table");
+    const char *context = "frame-context";
+    links_open_ask_t ask = ask_for("https://b.test/signin?code=1", "signin");
+    ask.context = context;
+    ask.cluster = "cluster";
+    ask.popup = true;
+    links_token_t token;
+    check(links_open(p.t, &ask, &token) == LINKS_OPENED && token == ((1u << 4) | 2u), "loopback: open answers slot 1, generation 1");
+    links_mirror_t m;
+    links_state(p.t, token, &m);
+    check(!m.closed && m.serial == 0 && strcmp(m.address, "about:blank") == 0 && strcmp(m.origin, "https://a.test") == 0,
+          "loopback: ASKING reads about:blank with the opener's origin");
+    // A post and a navigate while ASKING: the post waits behind the start,
+    // the navigate replaces the start's.
+    check(links_post(p.t, token, "https://a.test", "*", pack_of("early"), 5) == LINKS_OK, "loopback: a post in ASKING is queued");
+    check(links_navigate(p.t, token, "https://b.test/instead", false, "https://a.test/signin", "https://a.test", false) == LINKS_OK,
+          "loopback: a navigate in ASKING");
+    check(pump(&p, until_child_has_link, NULL, false), "loopback: the window starts with a link");
+    Window *w = only_window(&p);
+    Page *c = w->page;
+    check(c->start.ok && c->start.has_state, "loopback: the start is read whole");
+    check(c->start.hello.role == OWL_ROLE_OPENER && c->start.hello.bits == OWL_HELLO_POPUP && c->start.hello.cookies == 1 &&
+          c->start.hello.width == 480 && c->start.hello.height == 360 && c->start.hello.name.length == 6 &&
+          memcmp(c->start.hello.name.bytes, "signin", 6) == 0, "loopback: HELLO carries the open's fields");
+    char text[OWL_ADDRESS_MAX + 1];
+    span_copy(text, c->start.state.address);
+    check(strcmp(text, "https://a.test/signin") == 0, "loopback: STATE is the opener's document");
+    span_copy(text, c->start.navigate.address);
+    check(strcmp(text, "https://b.test/instead") == 0 && c->start.navigate.bits == 0,
+          "loopback: the start NAVIGATE is the one asked last");
+    check(pump(&p, until_state, &token, false), "loopback: HELLO opens the link");
+    links_state(c->t, links_parent(c->t), &m);
+    check(!m.closed && strcmp(m.origin, "https://a.test") == 0 && strcmp(m.address, "https://a.test/signin") == 0,
+          "loopback: the opened window mirrors its opener's start");
+    unsigned one = 1;
+    check(pump(&p, until_messages, &one, false) || c->messages == 1, "loopback: the early post arrives");
+    check(c->messages == 1 && c->last_pack_length == 5 && memcmp(c->last_pack, "early", 5) == 0 &&
+          strcmp(c->last_origin, "https://a.test") == 0 && strcmp(c->last_target, "*") == 0,
+          "loopback: the message whole at the opened window");
+    // The other way: STATE, then a message.
+    links_document(c->t, "https://b.test/after", "https://b.test");
+    check(pump(&p, until_serial, &token, false), "loopback: the opened window's STATE moves the mirror");
+    links_state(p.t, token, &m);
+    check(strcmp(m.origin, "https://b.test") == 0 && m.serial == 1, "loopback: the mirror's origin and serial");
+    check(links_post(c->t, links_parent(c->t), "https://b.test", "https://a.test", pack_of("hi"), 2) == LINKS_OK,
+          "loopback: the opened window posts up");
+    check(links_post(p.t, token, "https://a.test", "https://b.test", pack_of("back"), 4) == LINKS_OK, "loopback: and down");
+    unsigned two = 2;
+    check(pump(&p, until_both_heard, NULL, false), "loopback: both arrive");
+    check(c->messages == 2 && c->last_pack_length == 4 && memcmp(c->last_pack, "back", 4) == 0,
+          "loopback: the second message down");
+    check(p.messages == 1 && p.last_pack_length == 2 && strcmp(p.last_target, "https://a.test") == 0,
+          "loopback: the opener heard the opened window");
+    // FOCUS, and NAVIGATE each way.
+    check(links_focus(p.t, token) == LINKS_OK, "loopback: focus");
+    check(pump(&p, until_child_focused, NULL, false), "loopback: the window is focused");
+    check(links_navigate(p.t, token, "https://b.test/third", true, "https://a.test/signin", "https://a.test", true) == LINKS_OK,
+          "loopback: w.location");
+    check(pump(&p, until_child_navigated, &one, false), "loopback: the window navigates");
+    check(strcmp(c->navigate_address, "https://b.test/third") == 0 && strcmp(c->navigate_from, "https://a.test/signin") == 0 &&
+          strcmp(c->navigate_initiator, "https://a.test") == 0 &&
+          c->navigate_bits == (OWL_NAVIGATE_REPLACE | OWL_NAVIGATE_ACTIVATION) && c->navigate_link == links_parent(c->t) &&
+          c->navigate_context == NULL, "loopback: the navigation's fields");
+    check(links_navigate(c->t, links_parent(c->t), "https://a.test/back", false, "https://b.test/after", "https://b.test", false) == LINKS_OK,
+          "loopback: opener.location");
+    check(pump(&p, until_opener_navigated, NULL, false), "loopback: the opener navigates");
+    check(p.navigate_link == token && p.navigate_context == context && strcmp(p.navigate_address, "https://a.test/back") == 0,
+          "loopback: on the context the link is filed under");
+    // The opener's own document, for the window's mirror of it.
+    links_document(p.t, "https://a.test/next", "https://a.test");
+    check(pump(&p, until_parent_serial, NULL, false), "loopback: the opener's STATE");
+    // A name found, with the same origin and context: navigated, not opened.
+    links_open_ask_t again = ask_for("https://b.test/fourth", "signin");
+    again.context = context;
+    links_token_t found;
+    check(links_open(p.t, &again, &found) == LINKS_FOUND && found == token, "loopback: a name finds its link");
+    check(pump(&p, until_child_navigated, &two, false) && strcmp(c->navigate_address, "https://b.test/fourth") == 0,
+          "loopback: and navigates it");
+    again.context = NULL;
+    links_token_t other;
+    links_counts_t counts;
+    links_counts(p.t, &counts);
+    check(counts.found == 1 && counts.opened == 1, "loopback: the counts");
+    // Another context's name is not this one's: a second window.
+    check(links_open(p.t, &again, &other) == LINKS_OPENED && other != token, "loopback: a name in another context opens anew");
+    check(links_close(p.t, other) == LINKS_OK && state_of(p.t, other) == LINKS_FREE,
+          "loopback: CLOSE in ASKING frees the slot at once, nothing started");
+    // Another origin's name is not this one's either.
+    again.context = context;
+    again.document_origin = "https://b.test";
+    check(links_open(p.t, &again, &other) == LINKS_OPENED && other != token, "loopback: a name of another origin opens anew");
+    check(links_close(p.t, other) == LINKS_OK, "loopback: and is closed");
+    // An opened window cannot close its opener; a pack past owl's bound is
+    // refused before it is read.
+    check(links_close(c->t, links_parent(c->t)) == LINKS_IS_CLOSED, "loopback: the opener is not the window's to close");
+    uint8_t small[16] = {0};
+    check(links_post(p.t, token, "https://a.test", "*", small, OWL_PACK_MAX + 1) == LINKS_IS_FULL,
+          "loopback: a pack past OWL_PACK_MAX answers FULL");
+    // CLOSE: closed at once, then CLOSING and end-of-file.
+    check(links_close(p.t, token) == LINKS_OK, "loopback: close");
+    links_state(p.t, token, &m);
+    check(m.closed && strcmp(m.address, "") == 0 && strcmp(m.origin, "null") == 0, "loopback: closed from the CLOSE");
+    uint8_t *late = pack_of("late");
+    check(links_post(p.t, token, "https://a.test", "*", late, 4) == LINKS_IS_CLOSED, "loopback: a post after close answers closed");
+    free(late);
+    check(links_close(p.t, token) == LINKS_IS_CLOSED, "loopback: a second close answers closed");
+    links_info_t before = info_of(p.t, token);
+    check(before.closing, "loopback: the record says closing");
+    // The window reads CLOSE and then this side's end-of-file, so its link
+    // is over before it leaves: what ends this one is its end-of-file.
+    check(pump(&p, until_ended, &token, false) && info_of(p.t, token).end == LINKS_END_EOF,
+          "loopback: the window's end-of-file ends it");
+    check(pump(&p, until_slot_free, &token, false), "loopback: the link ends and its slot is freed");
+    check(c->leaves == 1, "loopback: the window heard CLOSE");
+    check(pump(&p, until_quiet, NULL, false), "loopback: every thread ends");
+    check(p.kills == 0, "loopback: nothing killed");
+    check(links_exit_owed(p.t), "loopback: the window's exit is owed");
+    check(env_reap(&p) == w->pid && links_reaped(p.t, w->pid) && !links_exit_owed(p.t), "loopback: reaped");
+    links_state(p.t, token, &m);
+    check(m.closed, "loopback: the old token reads closed");
+    page_end(&p);
+}
+
+// A link severed by its context, and one by its cluster.
+static bool until_child_orphaned(Page *p, void *arg)
+{
+    (void)arg;
+    Window *w = only_window(p);
+    if (!w || !w->page || !w->page->t) return w && w->exited;
+    links_mirror_t m;
+    links_state(w->page->t, links_parent(w->page->t), &m);
+    return m.closed;
+}
+
+static void sever_case(bool by_cluster)
+{
+    Page p;
+    page_init(&p, "opener");
+    p.t = links_make(&p.env);
+    links_open_ask_t ask = ask_for("https://b.test/", "");
+    ask.context = "ctx";
+    ask.cluster = "cl";
+    links_token_t token;
+    check(links_open(p.t, &ask, &token) == LINKS_OPENED, "sever: open");
+    check(pump(&p, until_state, &token, false), "sever: open link");
+    links_cluster_retired(p.t, "other");
+    links_context_ended(p.t, "other");
+    check(state_of(p.t, token) == LINKS_OPEN, "sever: another context or cluster leaves it");
+    if (by_cluster) links_cluster_retired(p.t, "cl");
+    else links_context_ended(p.t, "ctx");
+    check(state_of(p.t, token) == LINKS_SEVERED, "sever: SEVERED at once");
+    uint8_t *pack = pack_of("x");
+    check(links_post(p.t, token, "https://a.test", "*", pack, 1) == LINKS_IS_CLOSED, "sever: a post answers closed");
+    free(pack);
+    check(pump(&p, until_child_orphaned, NULL, false), "sever: the window is orphaned");
+    check(pump(&p, until_slot_free, &token, true), "sever: the link ends");
+    check(info_of(p.t, token).state == LINKS_FREE, "sever: freed");
+    check(pump(&p, until_quiet, NULL, true), "sever: every thread ends");
+    check(p.kills == 0, "sever: nothing killed");
+    page_end(&p);
+}
+
+// A window started for a link filed under the window is not severed by a
+// cluster (only frame-filed links carry one).
+static void window_filed_case(void)
+{
+    Page p;
+    page_init(&p, "opener");
+    p.t = links_make(&p.env);
+    links_open_ask_t ask = ask_for("https://b.test/", "");
+    ask.cluster = "cl";
+    links_token_t token;
+    check(links_open(p.t, &ask, &token) == LINKS_OPENED, "window-filed: open");
+    links_cluster_retired(p.t, "cl");
+    check(state_of(p.t, token) == LINKS_ASKING, "window-filed: a cluster does not sever it");
+    links_context_ended(p.t, NULL);
+    check(state_of(p.t, token) == LINKS_ASKING, "window-filed: no context to end");
+    check(links_close(p.t, token) == LINKS_OK, "window-filed: closed");
+    page_end(&p);
+}
+
+// ── Refusals, unlinked, the limit ────────────────────────────────────────
+
+static void refusal_cases(void)
+{
+    Page p;
+    page_init(&p, "opener");
+    p.t = links_make(&p.env);
+    links_token_t token;
+    links_open_ask_t ask = ask_for("https://b.test/", "");
+    ask.popups = false;
+    check(links_open(p.t, &ask, &token) == LINKS_REFUSED && token == LINKS_NO_TOKEN, "refusals: popups off");
+    ask = ask_for("JavaScript:alert(1)", "");
+    check(links_open(p.t, &ask, &token) == LINKS_REFUSED, "refusals: javascript:");
+    char name[300];
+    memset(name, 'n', sizeof(name));
+    ask = ask_for("https://b.test/", "");
+    ask.name = name;
+    ask.name_length = 256;
+    check(links_open(p.t, &ask, &token) == LINKS_REFUSED, "refusals: a name of 256");
+    ask.name_length = 255;
+    check(links_open(p.t, &ask, &token) == LINKS_OPENED, "refusals: a name of 255 opens");
+    check(links_close(p.t, token) == LINKS_OK, "refusals: closed");
+    p.mode = SPAWN_FAIL;
+    ask = ask_for("https://b.test/", "");
+    check(links_open(p.t, &ask, &token) == LINKS_OPENED, "refusals: admitted");
+    links_turn(p.t);
+    links_mirror_t m;
+    links_state(p.t, token, &m);
+    check(m.closed && info_of(p.t, token).state == LINKS_FREE, "refusals: a failed spawn reads closed, slot freed");
+    links_counts_t counts;
+    links_counts(p.t, &counts);
+    check(counts.refused_popups == 1 && counts.refused_javascript == 1 && counts.refused_name == 1 && counts.spawn_failed == 1 &&
+          counts.live == 0, "refusals: each counted");
+    // A pipe that will not open, and a bell that will not ring.
+    p.mode = SPAWN_FAKE;
+    check(links_open(p.t, &ask, &token) == LINKS_OPENED, "refusals: admitted again");
+    s_pipe_fail = 1;
+    links_turn(p.t);
+    check(info_of(p.t, token).state == LINKS_FREE, "refusals: no pipe, no window");
+    check(links_open(p.t, &ask, &token) == LINKS_OPENED, "refusals: and again");
+    s_bell_fail = 1;
+    links_turn(p.t);
+    check(info_of(p.t, token).state == LINKS_FREE && only_window(&p) == NULL, "refusals: no bell, no window");
+    links_counts(p.t, &counts);
+    check(counts.spawn_failed == 3, "refusals: each a failed start");
+    page_end(&p);
+}
+
+static void unlinked_case(void)
+{
+    Page p;
+    page_init(&p, "opener");
+    p.t = links_make(&p.env);
+    links_token_t token;
+    links_open_ask_t ask = ask_for("https://b.test/x", "");
+    ask.noopener = ask.noreferrer = true;
+    check(links_open(p.t, &ask, &token) == LINKS_UNLINKED && token == LINKS_NO_TOKEN, "unlinked: started with no token");
+    Window *w = only_window(&p);
+    check(w && w->page && w->page->start.ok && (w->page->start.hello.bits & OWL_HELLO_NOOPENER) &&
+          !w->page->start.has_state && w->page->start.navigate.from.length == 0,
+          "unlinked: HELLO and NAVIGATE, no STATE, from empty under noreferrer");
+    check(table_empty(p.t), "unlinked: no slot");
+    links_counts_t counts;
+    links_counts(p.t, &counts);
+    check(counts.unlinked == 1 && counts.live == 1, "unlinked: a process row");
+    check(env_reap(&p) == w->pid && links_reaped(p.t, w->pid), "unlinked: reaped by its row");
+    links_counts(p.t, &counts);
+    check(counts.live == 0, "unlinked: the row is free");
+    check(!links_reaped(p.t, 4242), "unlinked: a stranger's pid is not a row");
+    p.mode = SPAWN_FAIL;
+    check(links_open(p.t, &ask, &token) == LINKS_REFUSED, "unlinked: a failed spawn");
+    page_end(&p);
+}
+
+static bool until_closed_all(Page *p, void *arg)
+{
+    links_token_t *tokens = arg;
+    for (int i = 0; i < 8; i++)
+        if (info_of(p->t, tokens[i]).token == tokens[i]) return false;
+    return true;
+}
+
+static void limit_case(void)
+{
+    Page p;
+    page_init(&p, "opener");
+    p.mode = SPAWN_FAKE;
+    p.env.hello_ms = 60000;
+    p.t = links_make(&p.env);
+    links_token_t tokens[8], token;
+    links_open_ask_t ask = ask_for("https://b.test/", "");
+    for (int i = 0; i < 8; i++) check(links_open(p.t, &ask, &tokens[i]) == LINKS_OPENED, "limit: eight open");
+    check(links_open(p.t, &ask, &token) == LINKS_REFUSED, "limit: the ninth, while eight ask, is refused");
+    ask.noopener = true;
+    check(links_open(p.t, &ask, &token) == LINKS_REFUSED, "limit: an unlinked ninth, while eight ask, is refused");
+    ask.noopener = false;
+    links_turn(p.t);
+    check(links_open(p.t, &ask, &token) == LINKS_REFUSED, "limit: the ninth, with eight running, is refused");
+    // Unlinked counts the same.
+    ask.noopener = true;
+    check(links_open(p.t, &ask, &token) == LINKS_REFUSED, "limit: an unlinked ninth too");
+    ask.noopener = false;
+    // Each window says HELLO, is closed, and exits.
+    for (int i = 0; i < MAX_WINDOWS; i++) {
+        Window *w = &p.windows[i];
+        if (!w->used) continue;
+        uint8_t hello[512];
+        fake_write(w, hello, fake_hello(hello, OWL_ROLE_OPENED, OWL_VERSION));
+    }
+    for (int i = 0; i < 8; i++) check(pump(&p, until_state, &tokens[i], false), "limit: each opens");
+    for (int i = 0; i < 8; i++) check(links_close(p.t, tokens[i]) == LINKS_OK, "limit: each closed");
+    for (int i = 0; i < 50; i++) {
+        links_turn(p.t);
+        nap_ms(2);
+    }
+    for (int i = 0; i < MAX_WINDOWS; i++) {
+        Window *w = &p.windows[i];
+        if (!w->used) continue;
+        uint8_t closing[12];
+        fake_write(w, closing, owl_put_empty(closing, sizeof(closing), OWL_CLOSING));
+        window_close_ends(w);
+        w->exited = true;
+    }
+    check(pump(&p, until_closed_all, tokens, false), "limit: all eight end");
+    check(p.kills == 0, "limit: no kill");
+    links_counts_t counts;
+    links_counts(p.t, &counts);
+    check(counts.live == 8, "limit: eight rows until reaped");
+    check(info_of(p.t, tokens[0]).state == LINKS_FREE, "limit: slot 1 free");
+    // A child of the page's that is no window of the table's.
+    p.windows[MAX_WINDOWS - 1] = (Window){.used = true, .pid = 999, .in = -1, .out = -1, .err = -1, .exited = true};
+    check(links_open(p.t, &ask, &token) == LINKS_OPENED, "limit: the ninth, after the reaps, opens");
+    links_counts(p.t, &counts);
+    check(counts.live == 0 && p.reaped_others == 1, "limit: the open reaped all eight and handed on the stranger");
+    check((token & 15) == (tokens[0] & 15) && token >> 4 == (tokens[0] >> 4) + 1,
+          "limit: the ninth takes slot 1 with the next generation");
+    links_mirror_t m;
+    links_state(p.t, tokens[0], &m);
+    uint8_t *pack = pack_of("old");
+    check(m.closed && links_post(p.t, tokens[0], "https://a.test", "*", pack, 3) == LINKS_IS_CLOSED &&
+          links_focus(p.t, tokens[0]) == LINKS_IS_CLOSED && links_close(p.t, tokens[0]) == LINKS_IS_CLOSED,
+          "limit: the old token is closed while its slot holds the new link");
+    free(pack);
+    links_state(p.t, token, &m);
+    check(!m.closed, "limit: the new token is live");
+    check(links_close(p.t, token) == LINKS_OK, "limit: closed");
+    page_end(&p);
+}
+
+// ── Broken records ───────────────────────────────────────────────────────
+
+typedef struct {
+    const char *what;
+    uint8_t bytes[600];
+    size_t length;
+    bool hello_first;
+    uint32_t rule;
+} Breaking;
+
+static size_t put_header(uint8_t *out, uint8_t type, uint32_t length)
+{
+    memcpy(out, "OWL1", 4);
+    out[4] = type;
+    out[5] = out[6] = out[7] = 0;
+    out[8] = (uint8_t)length;
+    out[9] = (uint8_t)(length >> 8);
+    out[10] = (uint8_t)(length >> 16);
+    out[11] = (uint8_t)(length >> 24);
+    return 12;
+}
+
+// Each owl rule and each link rule, sent to an opener by its window: the
+// link ends broken with that rule, and the window is not killed for it.
+static void broken_cases(void)
+{
+    Breaking cases[24];
+    size_t count = 0;
+    uint8_t *b;
+    Breaking *k;
+#define ADD(name, first, r) (k = &cases[count++], *k = (Breaking){.what = name, .hello_first = first, .rule = r}, b = k->bytes)
+    ADD("bad magic", true, OWL_BAD_MAGIC);
+    k->length = put_header(b, OWL_FOCUS, 0);
+    b[0] = 'X';
+    ADD("unknown type", true, OWL_UNKNOWN_TYPE);
+    k->length = put_header(b, OWL_JAR, 0);
+    ADD("header flags", true, OWL_HEADER_FLAGS);
+    k->length = put_header(b, OWL_FOCUS, 0);
+    b[5] = 1;
+    ADD("reserved", true, OWL_RESERVED);
+    k->length = put_header(b, OWL_FOCUS, 0);
+    b[7] = 1;
+    ADD("too long", true, OWL_TOO_LONG);
+    k->length = put_header(b, OWL_SEVER, 2);
+    ADD("short", true, OWL_SHORT);
+    // A STATE whose address length runs past its three bytes.
+    k->length = put_header(b, OWL_STATE, 3);
+    memcpy(b + 12, "\x05\x00\x00", 3);
+    k->length += 3;
+    ADD("field long", true, OWL_FIELD_LONG);
+    k->length = put_header(b, OWL_STATE, 8);
+    memcpy(b + 12, "\x00\x20\x00\x00\x01\x00\x00\x00", 8);
+    k->length += 8;
+    ADD("empty", true, OWL_EMPTY);
+    k->length = put_header(b, OWL_STATE, 9);
+    memcpy(b + 12, "\x00\x00\x00\x00\x01\x00\x00\x00o", 9);
+    k->length += 9;
+    ADD("nul", true, OWL_NUL);
+    k->length = put_header(b, OWL_STATE, 10);
+    memcpy(b + 12, "\x01\x00\x00\x00\x00\x01\x00\x00\x00o", 10);
+    k->length += 10;
+    ADD("bad bits", true, OWL_BAD_BITS);
+    {
+        owl_navigate_t n = {.address = {(const uint8_t *)"a", 1}, .initiator = {(const uint8_t *)"o", 1}};
+        k->length = owl_put_navigate(b, 600, &n);
+        b[12] = 0x80;
+    }
+    ADD("bad value", true, OWL_BAD_VALUE);
+    k->length = put_header(b, OWL_SEVER, 1);
+    b[12] = 7;
+    k->length = 13;
+    ADD("trailing", true, OWL_TRAILING);
+    {
+        // A STATE with a byte after its last field.
+        owl_state_t s = {{(const uint8_t *)"a", 1}, {(const uint8_t *)"o", 1}};
+        k->length = owl_put_state(b, 600, &s);
+        b[8]++;
+        b[k->length++] = 0;
+    }
+    ADD("hello not first", false, LINKS_RULE_HELLO_NOT_FIRST);
+    k->length = owl_put_empty(b, 600, OWL_FOCUS);
+    ADD("hello again", true, LINKS_RULE_HELLO_AGAIN);
+    k->length = fake_hello(b, OWL_ROLE_OPENED, OWL_VERSION);
+    ADD("version", false, LINKS_RULE_VERSION);
+    k->length = fake_hello(b, OWL_ROLE_OPENED, 2);
+    ADD("role", false, LINKS_RULE_ROLE);
+    k->length = fake_hello(b, OWL_ROLE_OPENER, OWL_VERSION);
+    ADD("direction", true, LINKS_RULE_DIRECTION);
+    k->length = owl_put_empty(b, 600, OWL_CLOSE);
+    ADD("javascript", true, LINKS_RULE_JAVASCRIPT);
+    {
+        owl_navigate_t n = {.address = {(const uint8_t *)"JAVASCRIPT:x", 12}, .initiator = {(const uint8_t *)"o", 1}};
+        k->length = owl_put_navigate(b, 600, &n);
+    }
+#undef ADD
+    for (size_t i = 0; i < count; i++) {
+        Page p;
+        page_init(&p, "opener");
+        p.mode = SPAWN_FAKE;
+        p.t = links_make(&p.env);
+        links_token_t token;
+        links_open_ask_t ask = ask_for("https://b.test/", "");
+        check(links_open(p.t, &ask, &token) == LINKS_OPENED, "broken: open");
+        links_turn(p.t);
+        Window *w = only_window(&p);
+        if (cases[i].hello_first) {
+            uint8_t hello[512];
+            fake_write(w, hello, fake_hello(hello, OWL_ROLE_OPENED, OWL_VERSION));
+        }
+        fake_write(w, cases[i].bytes, cases[i].length);
+        bool ended = pump(&p, until_ended, &token, false);
+        links_info_t info = info_of(p.t, token);
+        if (!(ended && info.end == LINKS_END_BROKEN && info.rule == cases[i].rule))
+            fprintf(stderr, "  %s: end %s rule %s\n", cases[i].what, links_end_name(info.end), links_rule_name(info.rule));
+        check(ended && info.end == LINKS_END_BROKEN && info.rule == cases[i].rule && info.state == LINKS_CLOSED,
+              "broken: the link is CLOSED with the rule");
+        links_mirror_t m;
+        links_state(p.t, token, &m);
+        check(m.closed, "broken: and reads closed");
+        // The window reads our end-of-file and may live on, orphaned: it is
+        // not killed, and its row waits for a reap.
+        check(pump(&p, until_slot_free, &token, false), "broken: the threads end");
+        links_counts_t counts;
+        links_counts(p.t, &counts);
+        check(p.kills == 0 && !links_exit_owed(p.t) && counts.live == 1, "broken: no kill, and the row stays");
+        window_close_ends(w);
+        w->exited = true;
+        check(env_reap(&p) == w->pid && links_reaped(p.t, w->pid), "broken: reaped when it goes");
+        page_end(&p);
+    }
+}
+
+// The same at an opened window: its parent link ORPHANED with the rule.
+static bool until_parent_ended(Page *p, void *arg)
+{
+    (void)arg;
+    links_info_t info;
+    links_info(p->t, 0, &info);
+    return info.state == LINKS_FREE || info.end != LINKS_END_NONE;
+}
+
+typedef struct {
+    int down[2], up[2];
+    Page page;
+} Opened;
+
+// An opened window made by hand: the start written into `down`, the table
+// on the child's ends, the opener's ends kept by the test.
+static bool opened_make(Opened *o, bool linked)
+{
+    page_init(&o->page, "opened");
+    if (pipe2(o->down, O_CLOEXEC) || pipe2(o->up, O_CLOEXEC)) return false;
+    uint8_t start[OWL_START_MAX];
+    owl_hello_t h = {.version = 1, .role = OWL_ROLE_OPENER, .bits = linked ? 0 : OWL_HELLO_NOOPENER, .cookies = 2,
+                     .width = -1, .height = -1, .name = {(const uint8_t *)"w", 1}};
+    size_t n = owl_put_hello(start, sizeof(start), &h);
+    if (linked) {
+        owl_state_t s = {{(const uint8_t *)"https://a.test/", 15}, {(const uint8_t *)"https://a.test", 14}};
+        n += owl_put_state(start + n, sizeof(start) - n, &s);
+    }
+    owl_navigate_t nv = {.address = {(const uint8_t *)"https://b.test/", 15}, .initiator = {(const uint8_t *)"https://a.test", 14}};
+    n += owl_put_navigate(start + n, sizeof(start) - n, &nv);
+    // A record past the start, already in the pipe: the parent link's.
+    n += owl_put_empty(start + n, sizeof(start) - n, OWL_FOCUS);
+    check(write(o->down[1], start, n) == (ssize_t)n, "opened: the start written");
+    links_start_read(o->down[0], &o->page.start);
+    if (!o->page.start.ok) return false;
+    // The window's own copy of its outgoing pipe; the test keeps up[0] as
+    // the opener's end. down[0], up[1] and the copy are the table's.
+    int copy = dup(o->up[0]);
+    mark_copy(copy, true);
+    o->page.t = links_make_opened(&o->page.env, &o->page.start, o->down[0], o->up[1], copy);
+    return o->page.t != NULL;
+}
+
+static bool opened_until(Opened *o, bool (*until)(Page *, void *), void *arg)
+{
+    int64_t by = now_us() + 5000000;
+    while (now_us() < by) {
+        page_pass(&o->page);
+        if (until(&o->page, arg)) return true;
+        nap_ms(1);
+    }
+    return false;
+}
+
+static bool until_page_focused(Page *p, void *arg)
+{
+    (void)arg;
+    return p->focuses == 1;
+}
+
+static void opened_cases(void)
+{
+    static const struct {
+        const char *what;
+        uint8_t type;
+        uint32_t rule;
+    } rules[] = {
+        {"closing to an opened window", OWL_CLOSING, LINKS_RULE_DIRECTION},
+        {"a second hello", OWL_HELLO, LINKS_RULE_HELLO_AGAIN},
+    };
+    for (size_t i = 0; i < sizeof(rules) / sizeof(rules[0]); i++) {
+        Opened *o = calloc(1, sizeof(*o));
+        check(opened_make(o, true), "opened: made");
+        check(opened_until(o, until_page_focused, NULL), "opened: a record past the start is the link's");
+        // The window's HELLO back is the first thing up.
+        uint8_t got[64];
+        ssize_t n = read(o->up[0], got, sizeof(got));
+        owl_hello_t back;
+        check(n == 12 + 18 && got[4] == OWL_HELLO && owl_parse_hello(got + 12, 18, &back) == OWL_OK &&
+              back.role == OWL_ROLE_OPENED && back.cookies == 2, "opened: HELLO back, its cookies the opener's");
+        uint8_t bytes[512];
+        size_t length = rules[i].type == OWL_HELLO ? fake_hello(bytes, OWL_ROLE_OPENER, 1)
+                                                   : owl_put_empty(bytes, sizeof(bytes), (owl_type_t)rules[i].type);
+        check(write(o->down[1], bytes, length) == (ssize_t)length, "opened: the bad record");
+        check(opened_until(o, until_parent_ended, NULL), "opened: the parent link ends");
+        links_info_t info;
+        links_info(o->page.t, 0, &info);
+        if (info.state != LINKS_FREE)
+            check(info.state == LINKS_ORPHANED && info.end == LINKS_END_BROKEN && info.rule == rules[i].rule,
+                  "opened: ORPHANED with the rule");
+        links_mirror_t m;
+        links_state(o->page.t, links_parent(o->page.t), &m);
+        check(m.closed, "opened: opener reads null");
+        close(o->down[1]);
+        check(opened_until(o, until_parent_ended, NULL), "opened: still ended");
+        int64_t by = now_us() + 5000000;
+        while (!table_empty(o->page.t) && now_us() < by) {
+            page_pass(&o->page);
+            nap_ms(1);
+        }
+        bool ended = table_empty(o->page.t);
+        check(ended, "opened: its threads end");
+        if (ended) links_free(o->page.t);
+        close(o->up[0]);
+        free(o);
+    }
+    // An unlinked start: ok, the noopener bit, no STATE; it makes no
+    // parent link, and the ends it was given are closed.
+    Opened *o = calloc(1, sizeof(*o));
+    check(!opened_make(o, false) && o->page.t == NULL, "opened: an unlinked start makes no parent link");
+    check(o->page.start.ok && (o->page.start.hello.bits & OWL_HELLO_NOOPENER) && !o->page.start.has_state,
+          "opened: an unlinked start reads whole");
+    check(fcntl(o->down[0], F_GETFD) < 0 && fcntl(o->up[1], F_GETFD) < 0, "opened: its ends are closed");
+    close(o->down[1]);
+    close(o->up[0]);
+    free(o);
+    // Starts that are no start at all.
+    static const struct {
+        const char *what;
+        int kind;
+    } bad[] = {{"nothing", 0}, {"a STATE first", 1}, {"a HELLO from an opened window", 2}, {"no NAVIGATE", 3},
+               {"half a HELLO", 4}, {"a javascript: start", 5}};
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        int fds[2];
+        check(pipe2(fds, O_CLOEXEC) == 0, "start: a pipe");
+        uint8_t bytes[1024];
+        size_t n = 0;
+        owl_state_t s = {{(const uint8_t *)"a", 1}, {(const uint8_t *)"o", 1}};
+        owl_navigate_t nv = {.address = {(const uint8_t *)"javascript:1", 12}, .initiator = {(const uint8_t *)"o", 1}};
+        switch (bad[i].kind) {
+        case 1: n = owl_put_state(bytes, sizeof(bytes), &s); break;
+        case 2: n = fake_hello(bytes, OWL_ROLE_OPENED, 1); break;
+        case 3:
+            n = fake_hello(bytes, OWL_ROLE_OPENER, 1);
+            n += owl_put_state(bytes + n, sizeof(bytes) - n, &s);
+            break;
+        case 4: n = fake_hello(bytes, OWL_ROLE_OPENER, 1) - 3; break;
+        case 5:
+            n = fake_hello(bytes, OWL_ROLE_OPENER, 1);
+            n += owl_put_state(bytes + n, sizeof(bytes) - n, &s);
+            n += owl_put_navigate(bytes + n, sizeof(bytes) - n, &nv);
+            break;
+        }
+        if (n) check(write(fds[1], bytes, n) == (ssize_t)n, "start: written");
+        links_start_t *start = malloc(sizeof(*start));
+        links_start_read(fds[0], start);
+        if (start->ok) fprintf(stderr, "  %s read as a start\n", bad[i].what);
+        check(!start->ok && start->why != NULL, "start: refused, with a reason");
+        free(start);
+        close(fds[0]);
+        close(fds[1]);
+    }
+}
+
+// ── HELLO's deadline ─────────────────────────────────────────────────────
+
+static bool until_timeout(Page *p, void *arg)
+{
+    links_token_t token = *(links_token_t *)arg;
+    return info_of(p->t, token).end == LINKS_END_HELLO_TIMEOUT;
+}
+
+static void hello_deadline_case(bool drips)
+{
+    Page p;
+    page_init(&p, "opener");
+    p.mode = SPAWN_FAKE;
+    p.env.hello_ms = 600;
+    p.t = links_make(&p.env);
+    links_token_t token;
+    links_open_ask_t ask = ask_for("https://b.test/", "");
+    check(links_open(p.t, &ask, &token) == LINKS_OPENED, "hello deadline: open");
+    links_turn(p.t);
+    int64_t started = now_us();
+    Window *w = only_window(&p);
+    uint8_t hello[512];
+    size_t n = fake_hello(hello, OWL_ROLE_OPENED, OWL_VERSION);
+    bool timed = false;
+    if (drips) {
+        // Four bytes, then two more, then nothing: the deadline is the
+        // whole record's, from STARTING.
+        int64_t by = started + 3000000;
+        bool four = false, two = false;
+        while (now_us() < by && !timed) {
+            int64_t at = now_us() - started;
+            if (!four && at >= 250000) {
+                fake_write(w, hello, 4);
+                four = true;
+            }
+            if (!two && at >= 500000) {
+                fake_write(w, hello + 4, 2);
+                two = true;
+            }
+            links_turn(p.t);
+            timed = info_of(p.t, token).end == LINKS_END_HELLO_TIMEOUT;
+            nap_ms(1);
+        }
+    } else {
+        timed = pump(&p, until_timeout, &token, false);
+    }
+    int64_t took_ms = (now_us() - started) / 1000;
+    if (drips && took_ms >= 1000) fprintf(stderr, "  the HELLO timeout took %lld ms\n", (long long)took_ms);
+    check(timed && took_ms >= 550 && (!drips || took_ms < 1000), "hello deadline: timed out at the whole record's deadline");
+    check(p.kills == 1 && w->killed, "hello deadline: the window is killed by pid");
+    links_mirror_t m;
+    links_state(p.t, token, &m);
+    check(m.closed && info_of(p.t, token).state != LINKS_OPEN, "hello deadline: CLOSED");
+    check(pump(&p, until_slot_free, &token, false), "hello deadline: the reader reads the kill's end-of-file and ends");
+    check(links_exit_owed(p.t) && env_reap(&p) == w->pid && links_reaped(p.t, w->pid), "hello deadline: reaped");
+    (void)n;
+    page_end(&p);
+}
+
+// ── CLOSE, and a window that does not go ─────────────────────────────────
+
+static bool until_killed(Page *p, void *arg)
+{
+    (void)arg;
+    return p->kills == 1;
+}
+
+static void close_kill_case(void)
+{
+    Page p;
+    page_init(&p, "opener");
+    p.mode = SPAWN_FAKE;
+    p.env.close_ms = 300;
+    p.t = links_make(&p.env);
+    links_token_t token;
+    links_open_ask_t ask = ask_for("https://b.test/", "");
+    check(links_open(p.t, &ask, &token) == LINKS_OPENED, "close kill: open");
+    links_turn(p.t);
+    Window *w = only_window(&p);
+    uint8_t hello[512];
+    fake_write(w, hello, fake_hello(hello, OWL_ROLE_OPENED, OWL_VERSION));
+    check(pump(&p, until_state, &token, false), "close kill: open link");
+    check(links_close(p.t, token) == LINKS_OK, "close kill: close");
+    int64_t asked = now_us();
+    check(pump(&p, until_killed, NULL, false), "close kill: killed when no end-of-file came");
+    int64_t took_ms = (now_us() - asked) / 1000;
+    check(took_ms >= 250 && took_ms < 2000, "close kill: after the close deadline");
+    check(info_of(p.t, token).end == LINKS_END_KILLED, "close kill: the record says killed");
+    check(pump(&p, until_slot_free, &token, false), "close kill: the threads end");
+    check(links_exit_owed(p.t), "close kill: the exit is owed");
+    page_end(&p);
+}
+
+// ── A window killed mid-write, with the opener's writer held ─────────────
+
+static void killed_mid_write_case(void)
+{
+    Page p;
+    page_init(&p, "opener");
+    p.mode = SPAWN_FAKE;
+    p.t = links_make(&p.env);
+    links_token_t token;
+    links_open_ask_t ask = ask_for("https://b.test/", "");
+    check(links_open(p.t, &ask, &token) == LINKS_OPENED, "killed: open");
+    links_turn(p.t);
+    Window *w = only_window(&p);
+    uint8_t hello[512];
+    fake_write(w, hello, fake_hello(hello, OWL_ROLE_OPENED, OWL_VERSION));
+    check(pump(&p, until_state, &token, false), "killed: open link");
+    // The window reads nothing: 2 MiB of posts fill its pipe and hold the
+    // opener's writer in a write.
+    for (int i = 0; i < 32; i++) {
+        uint8_t *pack = malloc(65536);
+        memset(pack, i, 65536);
+        check(links_post(p.t, token, "https://a.test", "*", pack, 65536) == LINKS_OK, "killed: a large post");
+    }
+    nap_ms(100);
+    links_turn(p.t);
+    check(info_of(p.t, token).out_records == 0, "killed: the writer is held in its first post");
+    // Half a record, then the window dies.
+    uint8_t part[20];
+    size_t n = put_header(part, OWL_MESSAGE, 40);
+    fake_write(w, part, n + 4);
+    nap_ms(20);
+    window_close_ends(w);
+    w->exited = true;
+    check(pump(&p, until_ended, &token, false) && info_of(p.t, token).end == LINKS_END_MID_RECORD,
+          "killed: the link ends mid-record");
+    check(pump(&p, until_slot_free, &token, false), "killed: the drain frees the writer and both threads end");
+    check(p.kills == 0, "killed: no kill was needed");
+    page_end(&p);
+}
+
+// ── The drain that never parks ───────────────────────────────────────────
+
+// A writer that is not held in a write closes and rings: the drain sees
+// end-of-file within one bound of it.
+static bool until_close_written(Page *p, void *arg)
+{
+    (void)p;
+    Window *w = arg;
+    uint8_t buf[256];
+    ssize_t n = fake_read(w, buf, sizeof(buf));
+    return n > 0 && n >= 12 && buf[n - 12 + 4] == OWL_CLOSE;
+}
+
+static void drain_close_case(void)
+{
+    Page p;
+    page_init(&p, "opener");
+    p.mode = SPAWN_FAKE;
+    p.env.close_ms = 1500;
+    p.t = links_make(&p.env);
+    links_token_t token;
+    links_open_ask_t ask = ask_for("https://b.test/", "");
+    check(links_open(p.t, &ask, &token) == LINKS_OPENED, "drain: open");
+    links_turn(p.t);
+    Window *w = only_window(&p);
+    uint8_t hello[512];
+    fake_write(w, hello, fake_hello(hello, OWL_ROLE_OPENED, OWL_VERSION));
+    check(pump(&p, until_state, &token, false), "drain: open link");
+    // Drain what the start wrote, then CLOSE: the writer waits out its close.
+    uint8_t buf[OWL_START_MAX];
+    while (fake_read(w, buf, sizeof(buf)) > 0) {}
+    check(links_close(p.t, token) == LINKS_OK, "drain: close");
+    int64_t by = now_us() + 3000000;
+    bool closed = false;
+    while (!closed && now_us() < by) {
+        links_turn(p.t);
+        closed = until_close_written(&p, w);
+        nap_ms(1);
+    }
+    check(closed, "drain: CLOSE reaches the window");
+    // A broken record now: the link is retired while the writer waits.
+    uint8_t bad[12];
+    put_header(bad, OWL_FOCUS, 0);
+    bad[0] = 'Z';
+    int64_t broke = now_us();
+    fake_write(w, bad, 12);
+    check(pump(&p, until_slot_free, &token, false), "drain: both threads end");
+    int64_t took_ms = (now_us() - broke) / 1000;
+    check(took_ms < 1000, "drain: well before the close deadline");
+    check(p.kills == 0, "drain: no kill");
+    page_end(&p);
+}
+
+// ── A stalled receiver ───────────────────────────────────────────────────
+
+static bool until_full(Page *p, void *arg)
+{
+    (void)p;
+    return *(bool *)arg;
+}
+
+static bool until_child_quiet(Page *p, void *arg)
+{
+    (void)arg;
+    Window *w = only_window(p);
+    return w && w->exited && until_quiet(p, NULL);
+}
+
+// The window's reader holds at either bound alone: `posts` packs of `size`
+// bytes, of which it takes `held` while its page takes none, and every one
+// once the page takes again.
+static bool until_child_messages(Page *p, void *arg)
+{
+    unsigned want = *(unsigned *)arg;
+    Window *w = only_window(p);
+    return w && w->page && w->page->messages >= want;
+}
+
+static void receive_bound_case(size_t size, unsigned posts, unsigned held)
+{
+    Page p;
+    page_init(&p, "opener");
+    p.t = links_make(&p.env);
+    links_token_t token;
+    links_open_ask_t ask = ask_for("https://b.test/", "");
+    check(links_open(p.t, &ask, &token) == LINKS_OPENED, "bound: open");
+    check(pump(&p, until_state, &token, false), "bound: open link");
+    Page *c = only_window(&p)->page;
+    c->taking = false;
+    // A post may find the send queue full until the writer has moved it on.
+    int64_t by = now_us() + 5000000;
+    for (unsigned i = 0; i < posts && now_us() < by;) {
+        uint8_t *pack = malloc(size);
+        memset(pack, (int)i, size);
+        if (links_post(p.t, token, "https://a.test", "*", pack, size) == LINKS_OK) {
+            i++;
+        } else {
+            free(pack);
+            nap_ms(1);
+        }
+    }
+    links_info_t ci;
+    int64_t until = now_us() + 5000000;
+    do {
+        page_pass(&p);
+        page_pass(c);
+        links_info(c->t, 0, &ci);
+        if (ci.in_records >= held) break;
+        nap_ms(1);
+    } while (now_us() < until);
+    nap_ms(100);
+    page_pass(c);
+    links_info(c->t, 0, &ci);
+    if (ci.in_records != held) fprintf(stderr, "  %zu-byte packs: the window took %llu\n", size, (unsigned long long)ci.in_records);
+    check(ci.in_records == held, "bound: the reader holds at the bound");
+    c->taking = true;
+    check(pump(&p, until_child_messages, &posts, false) && c->messages == posts, "bound: every message once it takes");
+    page_end(&p);
+}
+
+static void stalled_case(bool receiver_leaves)
+{
+    Page p;
+    page_init(&p, "opener");
+    p.t = links_make(&p.env);
+    links_token_t token;
+    links_open_ask_t ask = ask_for("https://b.test/", "");
+    ask.context = "ctx";
+    check(links_open(p.t, &ask, &token) == LINKS_OPENED, "stalled: open");
+    check(pump(&p, until_state, &token, false), "stalled: open link");
+    Window *w = only_window(&p);
+    Page *c = w->page;
+    c->taking = false;
+    // 64 KiB packs until FULL: the window's reader holds at its bound, its
+    // pipe fills, the opener's writer is held, and its queue reaches 16 MiB.
+    bool full = false;
+    unsigned posted = 0;
+    int64_t by = now_us() + 20000000;
+    while (!full && now_us() < by) {
+        uint8_t *pack = malloc(65536);
+        memset(pack, (int)posted, 65536);
+        links_answer_t a = links_post(p.t, token, "https://a.test", "*", pack, 65536);
+        if (a == LINKS_IS_FULL) {
+            free(pack);
+            full = true;
+        } else {
+            posted++;
+        }
+        page_pass(&p);
+        page_pass(c);
+    }
+    check(pump(&p, until_full, &full, false) && full, "stalled: POST answers FULL");
+    // 256 packs of 64 KiB reach both bounds at once; the reader takes
+    // that many and no more.
+    links_info_t ci;
+    int64_t until = now_us() + 5000000;
+    do {
+        page_pass(c);
+        links_info(c->t, 0, &ci);
+        if (ci.in_records >= LINKS_RECEIVE_RECORDS) break;
+        nap_ms(1);
+    } while (now_us() < until);
+    nap_ms(100);
+    page_pass(c);
+    links_info(c->t, 0, &ci);
+    if (ci.in_records != LINKS_RECEIVE_RECORDS) fprintf(stderr, "  the window took %llu\n", (unsigned long long)ci.in_records);
+    check(ci.in_records == LINKS_RECEIVE_RECORDS, "stalled: the window's reader holds at its bound");
+    links_info_t oi = info_of(p.t, token);
+    // FULL comes once the opener holds LINKS_SEND_BYTES of its own: what
+    // the window holds, a pack in the pipe, and 16 MiB queued.
+    if (posted > 2 * LINKS_RECEIVE_RECORDS + 4) fprintf(stderr, "  FULL after %u posts\n", posted);
+    check(oi.full >= 1 && posted > LINKS_RECEIVE_RECORDS && posted <= 2 * LINKS_RECEIVE_RECORDS + 4,
+          "stalled: the opener's queue went to its bound past what the window holds");
+    if (receiver_leaves) {
+        // The window goes: CLOSING, its end closed. The opener retires,
+        // and its drain frees its held writer.
+        links_leave(c->t);
+        c->left = true;
+        check(pump(&p, until_ended, &token, false) && info_of(p.t, token).end == LINKS_END_CLOSING,
+              "stalled: the window said CLOSING");
+        check(pump(&p, until_slot_free, &token, false), "stalled: the opener's link ends");
+    } else {
+        // The opener's link is severed behind 16 MiB of messages.
+        links_context_ended(p.t, "ctx");
+    }
+    // The window takes again: what is left reaches it, and it ends.
+    c->taking = true;
+    check(pump(&p, until_child_quiet, NULL, true), "stalled: both pairs of threads end");
+    check(p.kills == 0 && p.real_kills == 0, "stalled: no kill");
+    if (!receiver_leaves) check(c->messages == posted, "stalled: every message reached the window before the SEVER");
+    page_end(&p);
+}
+
+// ── STATE allocates nothing ──────────────────────────────────────────────
+
+static bool until_state_seen(Page *p, void *arg)
+{
+    const char *want = arg;
+    Window *w = only_window(p);
+    if (!w || !w->page || !w->page->t) return false;
+    links_mirror_t m;
+    links_state(w->page->t, links_parent(w->page->t), &m);
+    return strcmp(m.address, want) == 0;
+}
+
+static void state_case(void)
+{
+    Page p;
+    page_init(&p, "opener");
+    p.t = links_make(&p.env);
+    links_token_t token;
+    links_open_ask_t ask = ask_for("https://b.test/", "");
+    check(links_open(p.t, &ask, &token) == LINKS_OPENED, "state: open");
+    check(pump(&p, until_state, &token, false), "state: open link");
+    Window *w = only_window(&p);
+    links_info_t before = info_of(p.t, token);
+    // Many documents in one pass, every allocation refused: one STATE,
+    // the last.
+    t_fail_countdown = 1;
+    char address[64];
+    for (int i = 0; i < 50; i++) {
+        snprintf(address, sizeof(address), "https://a.test/%d", i);
+        links_document(p.t, address, "https://a.test");
+        t_fail_countdown = 1;
+    }
+    links_turn(p.t);
+    check(t_fail_countdown == 1, "state: the pass allocated nothing");
+    t_fail_countdown = 0;
+    check(pump(&p, until_state_seen, "https://a.test/49", false), "state: the latest arrives");
+    for (int i = 0; i < 20; i++) {
+        page_pass(&p);
+        windows_pass(&p, false);
+        nap_ms(1);
+    }
+    links_info_t after = info_of(p.t, token);
+    check(after.out_records == before.out_records + 1, "state: one STATE for the pass");
+    // Again while one is being written: each pass sends at most one, and
+    // only the latest is sent once it can be.
+    for (int i = 0; i < 5; i++) {
+        snprintf(address, sizeof(address), "https://a.test/again/%d", i);
+        links_document(p.t, address, "https://a.test");
+        links_turn(p.t);
+    }
+    check(pump(&p, until_state_seen, "https://a.test/again/4", false), "state: the latest again");
+    after = info_of(p.t, token);
+    check(after.out_records <= before.out_records + 6, "state: never more than one a pass");
+    (void)w;
+    check(links_close(p.t, token) == LINKS_OK, "state: close");
+    check(pump(&p, until_quiet, NULL, false), "state: ends");
+    page_end(&p);
+}
+
+// ── Every allocation refused ─────────────────────────────────────────────
+
+static void allocation_cases(void)
+{
+    // Each allocation the page makes in one scenario refused in turn, until
+    // a run refuses none: every refusal answers, and nothing leaks.
+    bool table_refused = false, slot_refused = false, unlinked_refused = false, post_full = false;
+    bool navigate_full = false, finished = false;
+    for (int k = 1; k < 64 && !finished; k++) {
+        Page p;
+        page_init(&p, "opener");
+        p.mode = SPAWN_FAKE;
+        t_fail_countdown = k;
+        p.t = links_make(&p.env);
+        if (!p.t) {
+            t_fail_countdown = 0;
+            table_refused = true;
+            continue;
+        }
+        links_open_ask_t ask = ask_for("https://b.test/", "");
+        links_token_t token, none;
+        links_open_answer_t a = links_open(p.t, &ask, &token);
+        if (a == LINKS_REFUSED) slot_refused = true;
+        links_open_ask_t un = ask;
+        un.noopener = true;
+        if (links_open(p.t, &un, &none) == LINKS_REFUSED) unlinked_refused = true;
+        if (a == LINKS_OPENED) {
+            links_turn(p.t);
+            // A post or navigate whose node is refused answers FULL, and
+            // the pack stays the caller's.
+            uint8_t *pack = pack_of("p");
+            links_answer_t answer = links_post(p.t, token, "https://a.test", "*", pack, 1);
+            if (answer != LINKS_OK) {
+                free(pack);
+                post_full = true;
+            }
+            check(answer == LINKS_OK || answer == LINKS_IS_FULL, "allocation: a post answers OK or FULL");
+            answer = links_navigate(p.t, token, "https://b.test/2", false, "", "https://a.test", false);
+            if (answer != LINKS_OK) navigate_full = true;
+            check(answer == LINKS_OK || answer == LINKS_IS_FULL, "allocation: a navigate answers OK or FULL");
+        }
+        finished = t_fail_countdown > 0;
+        t_fail_countdown = 0;
+        page_end(&p);
+    }
+    check(finished && table_refused && slot_refused && unlinked_refused && post_full && navigate_full,
+          "allocation: each allocation refused in turn");
+    // An arrival with no memory breaks the link, and nothing leaks.
+    Page p;
+    page_init(&p, "opener");
+    p.t = links_make(&p.env);
+    links_token_t token;
+    links_open_ask_t ask = ask_for("https://b.test/", "");
+    check(links_open(p.t, &ask, &token) == LINKS_OPENED, "arrival: open");
+    check(pump(&p, until_state, &token, false), "arrival: open link");
+    Window *w = only_window(&p);
+    s_reader_fail = 1;
+    check(links_post(w->page->t, links_parent(w->page->t), "https://b.test", "*", pack_of("m"), 1) == LINKS_OK,
+          "arrival: a post up");
+    check(pump(&p, until_ended, &token, false), "arrival: the link ends");
+    links_info_t info = info_of(p.t, token);
+    check(info.end == LINKS_END_BROKEN && info.rule == LINKS_RULE_NO_MEMORY, "arrival: broken, no memory");
+    check(pump(&p, until_quiet, NULL, true), "arrival: every thread ends");
+    page_end(&p);
+    // A thread that will not start: the window is ended.
+    page_init(&p, "opener");
+    p.mode = SPAWN_FAKE;
+    p.t = links_make(&p.env);
+    check(links_open(p.t, &ask, &token) == LINKS_OPENED, "thread: open");
+    s_thread_fail = 1;
+    links_turn(p.t);
+    check(info_of(p.t, token).state == LINKS_FREE && p.kills == 1, "thread: no reader, the window is killed");
+    page_end(&p);
+}
+
+// ── Leaving ──────────────────────────────────────────────────────────────
+
+static bool until_flushed(Page *p, void *arg)
+{
+    (void)arg;
+    return links_flushed(p->t);
+}
+
+static void leave_case(void)
+{
+    Page p;
+    page_init(&p, "opener");
+    p.t = links_make(&p.env);
+    links_token_t a, b;
+    links_open_ask_t ask = ask_for("https://b.test/", "");
+    check(links_open(p.t, &ask, &a) == LINKS_OPENED && links_open(p.t, &ask, &b) == LINKS_OPENED, "leave: two");
+    check(pump(&p, until_state, &a, false) && pump(&p, until_state, &b, false), "leave: both open");
+    links_token_t asking;
+    check(links_open(p.t, &ask, &asking) == LINKS_OPENED, "leave: one asking");
+    links_leave(p.t);
+    check(info_of(p.t, asking).state == LINKS_FREE, "leave: what never started goes");
+    check(pump(&p, until_flushed, NULL, false), "leave: every writer finishes");
+    check(pump(&p, until_quiet, NULL, true), "leave: the windows are orphaned and every thread ends");
+    page_end(&p);
+}
+
+int main(void)
+{
+    // SIGPIPE keeps its default: a write that finds no reader ends the suite.
+    loopback_case();
+    sever_case(false);
+    sever_case(true);
+    window_filed_case();
+    refusal_cases();
+    unlinked_case();
+    limit_case();
+    broken_cases();
+    opened_cases();
+    hello_deadline_case(false);
+    hello_deadline_case(true);
+    close_kill_case();
+    killed_mid_write_case();
+    drain_close_case();
+    receive_bound_case(1, 1000, LINKS_RECEIVE_RECORDS);
+    receive_bound_case(128 << 10, 200, (LINKS_RECEIVE_BYTES >> 17));
+    stalled_case(true);
+    stalled_case(false);
+    state_case();
+    allocation_cases();
+    leave_case();
+    check(threads_live() == 0, "no thread outlives its case");
+    check(s_copy_violations == 0, "no copy was read with patience");
+    printf("links: %u checks, %u failed\n", checks, failures);
+    return failures != 0;
+}
