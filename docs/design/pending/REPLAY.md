@@ -388,7 +388,8 @@ sides lack those lines alike.
 
 The page's state, decided in ONE function from the run itself (never by
 reading the record back): UNJUDGED (anything in § 2-4 refused; the kept
-record lost lines, or says settings changed during the load; a harness
+record lost lines, or says settings changed during the load; its window
+asked for a window, or was opened by one; a harness
 check failed; the window's own record lost lines; the write faulted; the
 child died) outranks UNFINISHED (no
 verdict reached: never arrived, busy for ever, a job out at the budget)
@@ -396,6 +397,24 @@ outranks INCOMPLETE (an index line unmatched either way, a navigation the
 page started) outranks VERDICT. Only VERDICT pages are judged clean or
 compared; the tally counts VERDICT records and a census record's kept
 lines whatever it lost, and names a placeholder as damage.
+
+**A replay is one window alone.** It is opened by no window, opens none
+and answers no question, and the `popups` setting that decided what a
+page's ask came to is none of its inputs. So a kept record whose
+`windows` block (WINDOW_OPEN.md § 8) says the window was opened by
+another (`windows: opened by ...`) is UNJUDGED "it is a window another
+opened, and a replay is one window alone"; one whose block counts any
+window asked for, whatever came of it (opened, found, unlinked, a
+question asked, an ask refused, a `_blank` read in place), is UNJUDGED
+"its window asked for a window, and a replay is one window alone"; and
+one whose block lacks one of those counts is UNJUDGED as not counting
+what its window asked for. None is compared or counted clean. A block
+that counts nothing is judged as a record with no block is: its lines
+are plain facts, which a replay does not state and nothing compares,
+since the diff compares replays and never a kept record with its
+replay. The block counts since the window first asked, so every later
+page of a window that asked reads as asking too, and is unjudged with
+it.
 
 ## 6. One process per page
 
@@ -440,6 +459,12 @@ none rather than the old one, and one it cannot remove refuses the run.
   where it was kept: the debt below books its replay as going only as far
   as going, so it must stop at that navigation, to where the page went,
   and be incomplete for nothing else, and the self-test counts it apart.
+  Two kinds of fixture are written out apart from the kept pages: one
+  whose window asked for a window (§ 5), whose replay must be unjudged
+  for that, and at least one fixture does; and one that never arrived
+  waiting on a module, which the keeping run fetches no more than a
+  replay does (§ 4), so yonder kept nothing but its record, which must
+  not say `kept:`.
 - **The mutants**: the two harnesses rule 4 names apply one hand mutant
   per rule in § 1-7 between them (`tools/test_yonder_diag_mutants.py`
   yonder's own, among them § 1's placeholder that is not whole;

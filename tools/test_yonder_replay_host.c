@@ -118,7 +118,12 @@
  * answers no picture or font either way). Each replays complete, except a
  * page that went elsewhere by itself where it was kept: its replay goes as
  * far as going, there, and is incomplete for that alone, and those are
- * counted apart (rp_went_as_kept). Then copies of one, and pages
+ * counted apart (rp_went_as_kept); and a page whose window asked for a
+ * window, which is kept in WORK-DIR/windows instead and replayed from
+ * there, each unjudged for it (rp_windows_why); and a page that never
+ * arrived, waiting on a module this harness does not fetch, whose record
+ * alone is written, to WORK-DIR/modules, and is not a kept page
+ * (rp_module_asked). Then copies of one, and pages
  * written here, are replayed as corpora that must not pass silently
  * (rp_corpus_cases), each refusal checked by the reason its one rule
  * gives; tools/test_yonder_replay_mutants.py breaks each rule in turn and
@@ -233,6 +238,19 @@ enum { F_STATUS, F_FINAL, F_BODY, F_TYPE, F_CHARSET, F_ENCRYPTED, F_TLS, F_SCRIP
 static const char *const kFacts[F_N]={"status","final address","body","content-type","charset","encrypted",
     "TLS","scripts","laid out at","kept","bytes","kept lines","modern","zoom","appearance","motion",
     "script seconds","animate","agent","cookies","clock","tz"};
+/* A REPLAY IS ONE WINDOW ALONE (REPLAY.md § 5; WINDOW_OPEN.md § 8, A replay):
+ * it is opened by no window, starts none, answers no question, and the
+ * `popups` setting that decided what a page's ask came to is not among its
+ * inputs. What a kept record's `windows` block (WINDOW_OPEN.md § 8) says
+ * of its window, by its lines (rp_windows_of): NONE, no block; QUIET, a
+ * block whose every count of a window asked for, refused, opened or found
+ * (kWindowCounts) is there and 0; ASKED, one of them is more; UNREAD, one
+ * of them is not there; OPENED, the window was opened by another; each
+ * saying more than those before it, and the most any line says stands. A
+ * record of any but NONE and QUIET is unjudged (rp_windows_why). The
+ * block counts since the window's link table was made, so a page whose
+ * window asked before it came reads as asking too. */
+typedef enum { RP_WINDOWS_NONE, RP_WINDOWS_QUIET, RP_WINDOWS_UNREAD, RP_WINDOWS_ASKED, RP_WINDOWS_OPENED } RpWindows;
 /* A page file as yonder writes it (diag.c): a kept page's, or the one the
  * window writes in a replay. Its VERSION (REPLAY.md § 3) is 2 when it says
  * any of the inputs version 2 added (`agent:`, `cookies:`, `clock:`,
@@ -246,6 +264,7 @@ typedef struct {
     const char *unjudged;   /* why the record says it cannot be judged; NULL when it does not */
     char *said;             /* what its `REPLAY unjudged:` line says, which `unjudged` may point at */
     bool ended;             /* its last line is YONDER_DIAG_END */
+    RpWindows windows;      /* the most its `windows` block's lines say */
 } RpRecord;
 /* Why a record that says it lost lines is unjudged; --measure (rp_measure)
  * replays such a page anyway, to measure yonder on it: its replay is then
@@ -626,6 +645,60 @@ static RpLine rp_classify(const char *line, size_t len, bool index) {
     return l;
 }
 
+/* THE WINDOWS BLOCK'S COUNTS OF WINDOWS ASKED FOR (diag_windows, yonder.c):
+ * each by the plain fact it is on and the words before it. An ask counts
+ * one wherever it went (opened, found, unlinked, put to the person,
+ * refused), and so does a link or form aimed at _blank read in place,
+ * which only `popups = off` reads so. */
+static const struct { const char *key, *words; } kWindowCounts[]={
+    {"windows","opened"},{"windows","found"},{"windows","unlinked"},
+    {"questions","asked"},{"questions","off"},{"questions","a question up"},{"questions","after a No"},
+    {"questions","the limit"},{"questions","target=_blank read in place"},
+    {"windows refused","popups off"},{"windows refused","at the limit"},{"windows refused","long name"},
+    {"windows refused","javascript"},{"windows refused","no memory"},{"windows refused","spawn failed"}};
+/* The count `words` stand before in a block line's value (`v`, `n`
+ * bytes): `<words> <count>` at the value's start or after `, `, `; ` or
+ * `: `, the count ending the value or ending at `,`, `;` or `:`, read by
+ * rp_decimal. False when the value holds no such count. */
+static bool rp_window_count(const char *v, size_t n, const char *words, uint32_t *count) {
+    size_t w=strlen(words);
+    for(const char *at=v; (at=rp_find(at,n-(size_t)(at-v),words,w))!=NULL; at++) {
+        bool led=at==v || (at-v>=2 && (at[-2]==',' || at[-2]==';' || at[-2]==':') && at[-1]==' ');
+        const char *d=at+w+1, *end=v+n;
+        if(!led || at+w>=end || at[w]!=' ') continue;
+        size_t digits=rp_digit_run(d,end);
+        if(digits>0 && (d+digits==end || d[digits]==',' || d[digits]==';' || d[digits]==':') &&
+           rp_decimal(d,digits,count)) return true;
+    }
+    return false;
+}
+/* What one plain fact of a record says of its window (RpWindows): a
+ * `windows` line beginning `opened by` (a script's window, or one another
+ * version of yonder opened) is OPENED; a line of kWindowCounts holding
+ * every count it should is QUIET when each is 0 and ASKED when one is not,
+ * and UNREAD when one is not there; any other fact says nothing. */
+static RpWindows rp_windows_of(const char *key, size_t klen, const char *v, size_t n) {
+    if(rp_is(key,klen,"windows") && rp_starts(v,n,"opened by ")) return RP_WINDOWS_OPENED;
+    RpWindows said=RP_WINDOWS_NONE;
+    for(size_t i=0;i<sizeof(kWindowCounts)/sizeof(kWindowCounts[0]);i++) {
+        if(!rp_is(key,klen,kWindowCounts[i].key)) continue;
+        uint32_t count=0;
+        RpWindows one=!rp_window_count(v,n,kWindowCounts[i].words,&count) ? RP_WINDOWS_UNREAD :
+                      count!=0 ? RP_WINDOWS_ASKED : RP_WINDOWS_QUIET;
+        if(one>said) said=one;
+    }
+    return said;
+}
+/* Why a record's window makes it a page no replay can judge, or NULL. */
+static const char kWindowAsked[]="its window asked for a window, and a replay is one window alone";
+static const char kWindowUnread[]="its `windows` block does not count what its window asked for, "
+                                  "and a replay is one window alone";
+static const char kWindowOpened[]="it is a window another opened, and a replay is one window alone";
+static const char *rp_windows_why(RpWindows w) {
+    return w==RP_WINDOWS_OPENED ? kWindowOpened : w==RP_WINDOWS_ASKED ? kWindowAsked :
+           w==RP_WINDOWS_UNREAD ? kWindowUnread : NULL;
+}
+
 /* A KEPT PAGE'S RECORD READ WHOLE, every line a kind of the grammar
  * (rp_classify), by the rules tools/yonder_records.py reads a record yonder
  * wrote by: NULL with `r` filled, or why it is not a whole record (`r`
@@ -694,7 +767,12 @@ static const char *rp_record_read(const char *text, size_t size, RpRecord *r) {
                 } else r->facts[i]=rp_unescape(l.b,l.blen,true);
             }
         } else if(!strcmp(l.kind,"fact")) {
-            /* A plain fact may repeat: no reader parses one. */
+            /* A plain fact may repeat, and no reader parses one as a head
+             * fact; the windows block's are looked into for what they say
+             * of the window (rp_windows_of), the most any line says
+             * standing. */
+            RpWindows w=rp_windows_of(l.a,l.alen,l.b,l.blen);
+            if(w>r->windows) r->windows=w;
         } else if(!strcmp(l.kind,"REFUSED")) {
             snprintf(said,sizeof(said),"it is not a whole page file: %s",l.why);
             why=said;
@@ -915,10 +993,14 @@ static void rp_unfinished_add(const char *why) {
     rp_unfinished=true;
 }
 
+/* The run asked for a module script, a fetch no run answers (REPLAY.md
+ * § 4): a page whose module imports a file waits on it and never arrives. */
+static bool rp_module_asked;
 static os64_work_id_t rp_submit(const os64_work_t *work) {
     if(rp_njobs==rp_capjobs) { rp_capjobs=rp_capjobs ? rp_capjobs*2 : 64; rp_jobs=realloc(rp_jobs,rp_capjobs*sizeof(*rp_jobs)); }
     RpJob *j=&rp_jobs[rp_njobs];
     *j=(RpJob){++rp_ids,*work,*(const uint32_t *)work->job,false};
+    if(j->kind==YONDER_JOB_FETCH && ((const yonder_fetch_job_t *)work->job)->module) rp_module_asked=true;
     if(j->kind==YONDER_JOB_TRIP && rp_trip_expected) {
         rp_trip_expected=false;
     } else if(j->kind==YONDER_JOB_TRIP) {
@@ -1141,7 +1223,7 @@ typedef struct {
     uint64_t budget_ms;
 } RpLoad;
 typedef enum { RP_QUIET, RP_SPENT, RP_BUSY, RP_NAVIGATED } RpEnd;
-typedef struct { RpEnd end; bool arrived; unsigned harness_failures; size_t live_after; } RpRan;
+typedef struct { RpEnd end; bool arrived, module_asked; unsigned harness_failures; size_t live_after; } RpRan;
 
 /* The inputs the harness would give a page that names none: its agent,
  * the cookies its fake jar hands a script, its clock, and its own zone.
@@ -1224,7 +1306,7 @@ static RpRan rp_run(const RpLoad *load, rp_lookup_t lookup, void *ctx, RpIndex *
     unsigned failed=failures;
     rp_lookup=lookup; rp_lookup_ctx=ctx; rp_order=order;
     rp_said.n=0; rp_incomplete=0; rp_unfinished=false;
-    rp_trip_expected=!load->local; rp_navigated=false;
+    rp_trip_expected=!load->local; rp_navigated=false; rp_module_asked=false;
     /* A text context of the page's own: what one page's glyphs left in its
      * caches is neither a later page's to find nor held against it. */
     os64_text_options_t options={.memory={.alloc=probe_alloc,.free=probe_free},
@@ -1273,6 +1355,7 @@ static RpRan rp_run(const RpLoad *load, rp_lookup_t lookup, void *ctx, RpIndex *
         check(false,"replay self-test: a harness check made to fail, to prove its page is unjudged");
     rp_left_over();
     ran.arrived=page_doc(&g.page)!=NULL;
+    ran.module_asked=rp_module_asked;
     /* ONLY A PAGE REPLAYED TO A VERDICT IS JUDGED (yonder_corpus_diff.py):
      * what stopped short says why, on the record itself, so its lines are
      * never read as the page's. A page that went elsewhere has said so. */
@@ -1287,8 +1370,9 @@ static RpRan rp_run(const RpLoad *load, rp_lookup_t lookup, void *ctx, RpIndex *
         rp_unfinished_add(why);
     }
     /* Leaving, in yonder's own order as it closes: the pool first, which
-     * lets go of what it still holds, then the pages, which write their
-     * records, the session history the page's own entries are in, and
+     * lets go of what it still holds, then the pages, a window's question
+     * the page asked going with its host, which write their records, the
+     * session history the page's own entries are in, the links' end, and
      * after the departure write, which reads their counts, the canvases'
      * kept draws. */
     clock_step=0;
@@ -1296,10 +1380,32 @@ static RpRan rp_run(const RpLoad *load, rp_lookup_t lookup, void *ctx, RpIndex *
     pool_submit_hook=NULL; pool_cancel_hook=NULL; pool_open=false; g.pool=NULL; rp_order=NULL;
     if(g.stream.active) stream_drop();
     inputs_drop();
+    window_host_going(g.page.scripts);
     yonder_scripts_free(g.page.scripts); g.page.scripts=NULL;
     forms_drop();
     page_clear(&g.page); page_clear(&g.coming.page);
     way_history_clear(&g.way);
+    windows_leave();
+    /* The link table is the window's, made at the page's first ask for a
+     * window, and yonder's process ending is what lets it go; a run ends a
+     * window and not its process, so it goes here, with what the window
+     * counts beside it, and the next page the process loads starts in a
+     * window that never asked. A replay answers no question, so no window
+     * was started and no link holds a thread; one that did would be read
+     * freed under it, and is a check that fails instead. */
+    if(s_links!=NULL) {
+        links_counts_t c; links_counts(s_links,&c);
+        bool idle=c.live==0;
+        for(uint32_t i=0;i<LINKS_SLOTS && idle;i++) {
+            links_info_t info; links_info(s_links,i,&info);
+            idle=info.state==LINKS_FREE;
+        }
+        check(idle,"replay: no window the page asked for is left linked when it is left");
+        if(idle) links_free(s_links);
+        s_links=NULL;
+        memset(s_mirrors,0,sizeof(s_mirrors)); s_document_sent[0]='\0'; s_document_serial=0;
+    }
+    s_blank_in_place=0; s_coop_switches=0;
     yonder_canvas_keeps_free(g.canvas_keeps); g.canvas_keeps=NULL;
     /* The list of canvases a paint acknowledges unseen is the process's,
      * kept between paints, and yonder's process ending is what lets it go;
@@ -1728,6 +1834,9 @@ static int rp_replay_page(const char *kept, const char *out, const char *name, u
         snprintf(why,sizeof(why),"it was kept %s",r.facts[F_KEPT]);
         unjudged=why; goto judge;
     }
+    /* A REPLAY IS ONE WINDOW ALONE (RpWindows): a page whose window asked
+     * for another, or was opened by one, is never compared. */
+    if((unjudged=rp_windows_why(r.windows))!=NULL) goto judge;
     path=rp_cat(base,".html","");
     got=rp_fs_read(path,&bytes,&len,&fault);
     free(path);
@@ -2466,9 +2575,30 @@ typedef enum { RP_COPY, RP_DROP_SCRIPT_LINE, RP_BAD_NUMBER, RP_NO_MEMORY, RP_FUL
                RP_SWAP_NUMBERS, RP_BIG_LINES, RP_JUNK_BYTES, RP_V1, RP_V3, RP_EMPTY_INDEX, RP_NO_VERSION,
                RP_CR, RP_INDEX_CONTROL, RP_SECOND_ADDRESS, RP_LEADING_ZERO, RP_NOT_UTF8, RP_PAST_END,
                RP_SECOND_VERDICT, RP_PLACEHOLDER, RP_FEWER_LINES, RP_ESCAPED_NOT_UTF8, RP_SECOND_KEPT,
-               RP_SECOND_VERSION } RpEdit;
+               RP_SECOND_VERSION, RP_BLOCK_QUIET, RP_BLOCK_ASKED, RP_BLOCK_UNREAD, RP_BLOCK_OPENED } RpEdit;
 /* The fact RP_DROP_FACT takes out of the record. */
 static const char *rp_drop_fact;
+/* A WINDOWS BLOCK as diag_windows (yonder.c) writes one, put in a record
+ * for each RP_BLOCK_ edit: every count 0 (QUIET); one question asked
+ * and withdrawn (ASKED); the refusals' line without its last count
+ * (UNREAD); and a window a script opened, which counts nothing (OPENED).
+ * Each differs from QUIET on one line, so one rule alone can tell it. */
+#define RP_WINDOWS_ROLE(role) "windows: " role ", popups ask, live 0 of 8; opened 0, found 0, unlinked 0; " \
+    "policy switches 0, severed by policy 0; another version 0\n"
+#define RP_WINDOWS_ASKS(asked, withdrawn) "questions: asked " asked ": yes 0, no 0, withdrawn " withdrawn "; refused: " \
+    "off 0, a question up 0, after a No 0, the limit 0; target=_blank read in place 0\n" \
+    "windows jar: first load held: end 0, link ended 0, late 0, superseded 0; removals forgotten 0\n"
+#define RP_WINDOWS_REFUSED "windows refused: popups off 0, at the limit 0, long name 0, javascript 0, no memory 0"
+static const char *rp_windows_block(RpEdit edit) {
+    switch(edit) {
+    case RP_BLOCK_QUIET: return RP_WINDOWS_ROLE("an opener") RP_WINDOWS_ASKS("0","0") RP_WINDOWS_REFUSED ", spawn failed 0\n";
+    case RP_BLOCK_ASKED: return RP_WINDOWS_ROLE("an opener") RP_WINDOWS_ASKS("1","1") RP_WINDOWS_REFUSED ", spawn failed 0\n";
+    case RP_BLOCK_UNREAD: return RP_WINDOWS_ROLE("an opener") RP_WINDOWS_ASKS("0","0") RP_WINDOWS_REFUSED "\n";
+    case RP_BLOCK_OPENED: return RP_WINDOWS_ROLE("opened by a script") RP_WINDOWS_ASKS("0","0") RP_WINDOWS_REFUSED
+                                   ", spawn failed 0\n";
+    default: return NULL;
+    }
+}
 
 /* The kept page `name` copied from `kept` into `dir`, with `edit` made to
  * it. The problems found. */
@@ -2538,6 +2668,17 @@ static unsigned rp_copy_page(const char *kept, const char *name, const char *dir
                 if(len>=4 && !strcmp(text+len-4,YONDER_DIAG_END "\n")) len-=4;
                 text=realloc(text,len+strlen(add)+5); memcpy(text+len,add,strlen(add)); len+=strlen(add);
                 memcpy(text+len,YONDER_DIAG_END "\n",5); len+=4;
+            }
+            if(!strcmp(kFiles[f],".txt") && rp_windows_block(edit)!=NULL) {
+                /* Before its `end`, where yonder writes the block among
+                 * the plain facts. */
+                const char *add=rp_windows_block(edit);
+                if(len<4 || strcmp(text+len-4,YONDER_DIAG_END "\n")) { printf("  %s: the record has no end\n",dir); bad++; }
+                else {
+                    len-=4;
+                    text=realloc(text,len+strlen(add)+5); memcpy(text+len,add,strlen(add)); len+=strlen(add);
+                    memcpy(text+len,YONDER_DIAG_END "\n",5); len+=4;
+                }
             }
             if(!strcmp(kFiles[f],".txt") && edit==RP_CUT) {
                 /* Cut short just before its `end`, as a quota would cut it,
@@ -2752,7 +2893,9 @@ static unsigned rp_corpus_cases(const char *work, const char *kept, const char *
      * index's version line again after its lines, a plain fact
      * whose bytes are not UTF-8, a line past `end`, a second verdict, the
      * claim's placeholder never replaced, a `kept lines` one short of its
-     * index, and an agent escaped to a byte that is no part of UTF-8: none
+     * index, an agent escaped to a byte that is no part of UTF-8, and a
+     * windows block counting a question asked, one missing a count, and
+     * one of a window a script opened (rp_windows_block): none
      * is judged, each says why on a record of its own, and
      * each makes the answer 2. */
     static const struct { const char *dir; RpEdit edit; const char *why; } kRefused[]={
@@ -2784,7 +2927,10 @@ static unsigned rp_corpus_cases(const char *work, const char *kept, const char *
         {"/secondverdict",RP_SECOND_VERDICT,"it is not a whole page file: a second verdict line"},
         {"/placeholder",RP_PLACEHOLDER,"its name was claimed and its record never written"},
         {"/fewerlines",RP_FEWER_LINES,"its record says its index holds 2 lines, and it holds 3"},
-        {"/escapednotutf8",RP_ESCAPED_NOT_UTF8,"it is not a whole page file: a field that escapes to bytes that are not UTF-8"}};
+        {"/escapednotutf8",RP_ESCAPED_NOT_UTF8,"it is not a whole page file: a field that escapes to bytes that are not UTF-8"},
+        {"/windowasked",RP_BLOCK_ASKED,kWindowAsked},
+        {"/windowunread",RP_BLOCK_UNREAD,kWindowUnread},
+        {"/windowopened",RP_BLOCK_OPENED,kWindowOpened}};
     for(size_t i=0;i<sizeof(kRefused)/sizeof(kRefused[0]);i++) {
         dir=rp_cat(work,kRefused[i].dir,"");
         bad+=rp_copy_page(kept,name,dir,kRefused[i].edit);
@@ -2830,6 +2976,19 @@ static unsigned rp_corpus_cases(const char *work, const char *kept, const char *
         }
         free(record); free(dir);
     }
+
+    /* A WINDOWS BLOCK THAT COUNTS NOTHING (RpWindows) says its window asked
+     * for none: the page is judged as one with no block is. Its replay
+     * writes no block, and nothing compares a kept record's plain facts
+     * with its replay's (REPLAY.md § 5). */
+    dir=rp_cat(work,"/windowquiet","");
+    bad+=rp_copy_page(kept,name,dir,RP_BLOCK_QUIET);
+    rc=rp_replay_copy(dir,name,60000,&t,&record);
+    if(rc!=0 || t.states[RP_UNJUDGED]!=0 || t.states[RP_VERDICT]!=1 || record==NULL ||
+       strstr(record,"\nREPLAY state: verdict\n")==NULL) {
+        printf("  a record whose windows block counts nothing was not judged (%d)\n",rc); bad++;
+    }
+    free(record); free(dir);
 
     /* No time to finish: every page that did not arrive says so on its
      * record, and none is clean. */
@@ -3571,9 +3730,11 @@ static unsigned rp_paint_cases(void) {
 }
 
 static int rp_self_test(const char *work) {
-    char kept[4096], out[4096];
+    char kept[4096], out[4096], apart_dir[4096], waiting_dir[4096];
     snprintf(kept,sizeof(kept),"%s/kept",work); snprintf(out,sizeof(out),"%s/out",work);
-    if(!rp_put_dir(kept) || !rp_put_dir(out)) {
+    snprintf(apart_dir,sizeof(apart_dir),"%s/windows",work);
+    snprintf(waiting_dir,sizeof(waiting_dir),"%s/modules",work);
+    if(!rp_put_dir(kept) || !rp_put_dir(out) || !rp_put_dir(apart_dir) || !rp_put_dir(waiting_dir)) {
         fprintf(stderr,"replay self-test: cannot make %s\n",kept); return 2;
     }
     /* The hand-made pages: a sheet that imports another, a label it is read
@@ -3734,6 +3895,12 @@ static int rp_self_test(const char *work) {
                 rp_harness_inputs(&load);
                 if(set==3 && hand[i].other) rp_other_inputs(&load);
                 fake_reset(); snprintf(fake_dirs[nfake_dirs++],256,"/tmp/kept");
+                /* The console's capture emptied, as a new yonder's own
+                 * output starts: it is the harness's, of a fixed size, and
+                 * a capture the pages before had filled would refuse this
+                 * page's console.log, which no replay of it (a process of
+                 * its own) would. */
+                output_len=0;
                 size_t live_before=live;
                 RpRan ran=rp_run(&load,rp_site_lookup,&site,NULL);
                 pages++;
@@ -3747,7 +3914,21 @@ static int rp_self_test(const char *work) {
                     rp_add(&went,name,strlen(name)); rp_add(&went,"\t",1);
                     rp_add(&went,rp_first[RP_INCOMPLETE]+11,strlen(rp_first[RP_INCOMPLETE]+11)); rp_add(&went,"\n",1);
                 }
-                if(record==NULL || !rp_copy_kept(kept) || ran.harness_failures!=0 || ran.live_after!=live_before) {
+                /* A page whose window asked for a window, or was opened by
+                 * one, is written out apart (rp_windows_why), and so is one
+                 * that never arrived waiting on a module, which this run
+                 * fetches no more than a replay does (rp_module_asked), so
+                 * yonder kept nothing of it but its record: every page in
+                 * `kept` is one a replay judges, which the shell's later
+                 * passes over it require. */
+                const char *apart=NULL;
+                RpRecord read;
+                if(record!=NULL && rp_record_read(record,wlen,&read)==NULL) {
+                    apart=rp_windows_why(read.windows);
+                    rp_record_free(&read);
+                }
+                const char *to=apart!=NULL ? apart_dir : !ran.arrived && ran.module_asked ? waiting_dir : kept;
+                if(record==NULL || !rp_copy_kept(to) || ran.harness_failures!=0 || ran.live_after!=live_before) {
                     printf("  %s (%s): %s\n",address,set<3 ? files[i] : hand[i].what,
                         record==NULL ? "no record" : ran.harness_failures ? "harness checks failed" :
                         ran.live_after!=live_before ? "did not let go of what it held" : "not written out");
@@ -3817,7 +3998,55 @@ static int rp_self_test(const char *work) {
     unsigned gone=0;
     char **records=NULL; size_t nrecords=0;
     RpFault fault;
-    if(rp_fs_list(kept,".txt",&records,&nrecords,&fault)!=RP_FS_OK || nrecords!=pages) bad++;
+    /* The pages kept apart for their window, replayed as a corpus of their
+     * own: each is unjudged, by the reason its kept record gives, and none
+     * is replayed. A fixture asks for a window as it loads, so there is at
+     * least one, and a keeper that stopped keeping it apart is a case that
+     * fails. */
+    unsigned apart=0;
+    {
+        RpTally w={0};
+        char *apart_out=rp_cat(work,"/windows-out","");
+        int wrc=rp_replay_dir(apart_dir,apart_out,60000,NULL,&w);
+        if(rp_fs_list(apart_dir,".txt",&records,&nrecords,&fault)!=RP_FS_OK) bad++;
+        for(size_t i=0;i<nrecords;i++) {
+            size_t alen=0;
+            char *a=rp_cat(apart_dir,"/",records[i]), *b=rp_cat(apart_out,"/",records[i]);
+            char *x=rp_file(a,&alen), *y=rp_file(b,NULL);
+            const char *why=NULL;
+            RpRecord read;
+            if(x!=NULL && rp_record_read(x,alen,&read)==NULL) { why=rp_windows_why(read.windows); rp_record_free(&read); }
+            char state[256];
+            snprintf(state,sizeof(state),"\nREPLAY state: unjudged %s\nend\n",why!=NULL ? why : "");
+            if(why==NULL || y==NULL || strstr(y,state)==NULL) {
+                printf("  %s: kept apart for its window, and its replay is not unjudged for it\n",records[i]);
+                bad++;
+            }
+            free(x); free(y); free(a); free(b);
+        }
+        apart=(unsigned)nrecords;
+        if(wrc!=2 || apart==0 || w.states[RP_UNJUDGED]!=apart || rp_replayed(&w)!=0) {
+            printf("  the pages kept apart for their window: %u, answering %d, %u unjudged and %u replayed\n",
+                   apart,wrc,w.states[RP_UNJUDGED],rp_replayed(&w));
+            bad++;
+        }
+        rp_fs_names_free(records,nrecords); records=NULL; nrecords=0;
+        free(apart_out);
+    }
+    /* The pages that never arrived, waiting on a module: yonder kept no
+     * page, so nothing is there to replay, and a record that says `kept:`
+     * is a page that should have been replayed. */
+    unsigned waiting=0;
+    if(rp_fs_list(waiting_dir,".txt",&records,&nrecords,&fault)!=RP_FS_OK) bad++;
+    for(size_t i=0;i<nrecords;i++) {
+        char *a=rp_cat(waiting_dir,"/",records[i]), *x=rp_file(a,NULL);
+        if(x==NULL || strstr(x,"\nkept: ")!=NULL) { printf("  %s: kept, and kept apart as never arriving\n",records[i]); bad++; }
+        free(x); free(a);
+    }
+    waiting=(unsigned)nrecords;
+    rp_fs_names_free(records,nrecords); records=NULL; nrecords=0;
+    if(rp_fs_list(kept,".txt",&records,&nrecords,&fault)!=RP_FS_OK || nrecords+apart+waiting!=pages) bad++;
+    unsigned judged=(unsigned)nrecords;
     for(size_t i=0;i<nrecords;i++) {
         size_t alen=0, blen=0;
         char *a=rp_cat(kept,"/",records[i]), *b=rp_cat(out,"/",records[i]);
@@ -3830,7 +4059,7 @@ static int rp_self_test(const char *work) {
     }
     rp_fs_names_free(records,nrecords);
     free(text);
-    if(rc!=0 || rp_replayed(&t)!=pages || t.states[RP_INCOMPLETE]!=gone || t.states[RP_UNFINISHED]!=0) bad++;
+    if(rc!=0 || rp_replayed(&t)!=judged || t.states[RP_INCOMPLETE]!=gone || t.states[RP_UNFINISHED]!=0) bad++;
     bad+=rp_corpus_cases(work,kept,first_hand,other_hand);
     bad+=rp_grammar_vectors();
     bad+=rp_window_cases();
@@ -3838,8 +4067,9 @@ static int rp_self_test(const char *work) {
     bad+=rp_paint_cases();
     bad+=rp_went_cases();
     bad+=rp_faults;
-    printf("replay self-test: %u pages kept and replayed, %u of them going elsewhere by themselves as kept, %u problems\n",
-           pages,gone,bad);
+    printf("replay self-test: %u pages kept and replayed, %u of them going elsewhere by themselves as kept, "
+           "%u unjudged for their window, %u never kept as they wait on a module, %u problems\n",
+           pages,gone,apart,waiting,bad);
     return bad!=0;
 }
 
