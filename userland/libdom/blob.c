@@ -343,6 +343,13 @@ static char *type_normalized(JSContext *ctx, const char *type, size_t length)
     return out;
 }
 
+bool d_blob_type_holdable(const char *type, size_t length)
+{
+    for (size_t i = 0; i < length; i++)
+        if (!way_mime_quoted_byte((unsigned char)type[i])) return false;
+    return true;
+}
+
 /* A Blob (or a File, with `file`) of the bytes (taken) and type (taken),
  * with `prototype` (the class's when not an object). */
 static JSValue blob_make(JSContext *ctx, JSValueConst prototype, uint8_t *bytes, size_t length, char *type,

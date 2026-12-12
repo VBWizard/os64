@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
 """One deliberate break at a time to the packed clone (userland/libdom/
-clone_pack.c), against tools/test_dom_host.sh --clone-pack: a mutant is
-CAUGHT when the suite fails, MISSED when it passes, which means a test is
-missing and gets written. A build failure is neither.
+clone_pack.c, and the Blob type rule it shares with blob.c), against
+tools/test_dom_host.sh --clone-pack: a mutant is CAUGHT when the suite
+fails, MISSED when it passes, which means a test is missing and gets
+written. A build failure is neither.
 
 What is broken: each rule the unpacker holds untrusted bytes to (the length
 bound, the header, a field cut short, a number's spelling, the counts'
 bounds, each kind's tags and flags, text that is not the engine's own, a
-key's spelling and an array's `length` key, a reference forward, a view its buffer cannot hold, the
-ends of the views past their buffers' bytes summed, a view's child, an
-ImageData's array as its constructor holds one (its kind, its length and a
-fixed buffer, written inside it or named), the value's shape), the order objects are
-numbered in, and on the packing side each bound the sender refuses at, a
+Blob's type, a key's spelling and an array's `length` key, a reference
+forward, a view its buffer cannot hold, the ends of the views past their
+buffers' bytes summed, a view's child, an ImageData's array as its
+constructor holds one (its kind, its length and a fixed buffer, written
+inside it or named), the value's shape), the order objects are numbered
+in, and on the packing side each bound the sender refuses at, a
 value's one spelling, and the first size that makes a common message one
 allocation. The BigInts' digits bound is broken on each side.
 
@@ -30,6 +32,7 @@ import sys
 
 CASES = 'bash tools/test_dom_host.sh --clone-pack'
 PACK = 'userland/libdom/clone_pack.c'
+BLOB = 'userland/libdom/blob.c'
 
 mutants = [
     # The unpacker's rules.
@@ -114,6 +117,12 @@ mutants = [
     ('a-ctext-holding-a-nul', PACK,
      '    if (os64_memchr(text, 0, length) != NULL) return refuse(u, D_UNPACK_TEXT, field);\n',
      '    (void)field;\n'),
+    ('a-blob-type-unchecked', PACK,
+     '        if (!d_blob_type_holdable(data->type, os64_strlen(data->type))) return refuse(u, D_UNPACK_TEXT, type_at);\n',
+     '        (void)type_at;\n'),
+    ('a-blob-type-of-any-byte', BLOB,
+     '        if (!way_mime_quoted_byte((unsigned char)type[i])) return false;\n',
+     '        if (type[i] == 0) return false;\n'),
     ('a-wrapper-of-undefined', PACK,
      '        if (kind == W_WRAPPER ? sub < W_FALSE || sub > W_STRING : sub != W_INT32 && sub != W_FLOAT64)\n',
      '        if (kind == W_WRAPPER ? sub > W_STRING : sub != W_INT32 && sub != W_FLOAT64)\n'),

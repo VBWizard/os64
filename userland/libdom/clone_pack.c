@@ -41,7 +41,8 @@
  *   RegExp (flags, source text), 0x16 buffer, 0x17 view (kind, v32 offset,
  *   v32 length; one child: a buffer), 0x18 map (v32 entries; twice that many
  *   children), 0x19 set, 0x1A error (name, flags 1 message 2 stack 4 cause,
- *   the texts; the cause its child), 0x1B blob (flags 1 File, ctext type,
+ *   the texts; the cause its child), 0x1B blob (flags 1 File, ctext type
+ *   of bytes a Blob's type holds (d_blob_type_holdable),
  *   [ctext name, 8-byte lastModified], v32 length, bytes), 0x1C
  *   DOMException (ctext name, ctext message), 0x1D ImageData (v32 width,
  *   v32 height; one child: a Uint8ClampedArray of 4 x width x height
@@ -813,7 +814,10 @@ static int take_item(DUnpacker *u, DItem *item, uint64_t *children, uint64_t *en
         if (take_byte(u, &flags) < 0) return -1;
         if (flags & ~BLOB_FILE) return refuse(u, D_UNPACK_TAG, at);
         DData *data = data_make(u, item);
+        const uint8_t *type_at = u->at;
         if (data == NULL || take_ctext(u, &data->type) < 0) return -1;
+        /* The type a request's header lines may carry: one a Blob can hold. */
+        if (!d_blob_type_holdable(data->type, os64_strlen(data->type))) return refuse(u, D_UNPACK_TEXT, type_at);
         data->file = flags & BLOB_FILE;
         if (data->file) {
             if (take_ctext(u, &data->name) < 0 || take_le(u, 8, &modified) < 0) return -1;

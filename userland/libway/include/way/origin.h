@@ -155,6 +155,12 @@ int32_t way_cors_unsafe_names(const char *block, size_t len, char *out, size_t c
 bool way_mime_parse(const char *value, size_t len, char *essence, size_t ecap, char *charset,
                     size_t ccap);
 
+// MIME Sniffing's "HTTP quoted-string token code point", as a byte: tab, the
+// printable ASCII range, and the bytes a header's isomorphic decoding makes
+// U+0080..FF. A parameter value is made of them, and every other byte of a
+// MIME type this library serializes is printable ASCII.
+bool way_mime_quoted_byte(unsigned char c);
+
 // Fetch § 2.2.2 "extract a MIME type" over a Content-Type's combined value
 // (its lines joined with ", "): split as "get, decode, and split" splits,
 // so a comma in a quoted value is the value's; each part that parses and

@@ -2350,6 +2350,15 @@ bool d_blob_get(JSValueConst value, const uint8_t **bytes, size_t *length, const
 struct DKept *d_blob_kept(JSValueConst value);
 /* A new Blob of `bytes` and their type, both taken. */
 JSValue d_blob_new(os64_dom_t *dom, JSContext *ctx, DBytes *bytes);
+/* Whether `length` bytes are a type a Blob can hold: each one a MIME
+ * type's (way_mime_quoted_byte). Every maker gives one: the constructors
+ * and slice() keep printable ASCII lowercased, and a body's blob() and
+ * XHR's response a serialized MIME type, whose parameter values keep their
+ * case and may hold a tab and bytes past 0x7E. What it leaves out, the
+ * other controls among them CR and LF, is what keeps a type that is
+ * written into a request's header lines (XHR's Content-Type, a FormData
+ * part's) on its one line. */
+bool d_blob_type_holdable(const char *type, size_t length);
 /* BYTES A PAGE KEEPS OUTSIDE THE ENGINE (kept.c; XHR_BYTES.md): a
  * response's body, or a Blob the page made; process memory charged to the
  * page's body bound, refcounted. d_kept_new answers NULL when the process
@@ -2804,7 +2813,8 @@ typedef enum {
                                 * views past their buffers' bytes ending past
                                 * D_CLONE_PACK_MAX together */
     D_UNPACK_TAG,              /* a kind, a flag or a number spelled otherwise */
-    D_UNPACK_TEXT,             /* text that is not the engine's own, or a BigInt's that is not canonical */
+    D_UNPACK_TEXT,             /* text that is not the engine's own, a BigInt's that is not
+                                * canonical, or a type no Blob holds */
     D_UNPACK_KEY,              /* a key spelled otherwise, or an array's `length` */
     D_UNPACK_REFERENCE,        /* a reference to an object not yet made */
     D_UNPACK_VIEW,             /* a view past 2^31-1, off its element, or past a fixed

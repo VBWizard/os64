@@ -574,6 +574,20 @@ static const PackForged kPackForged[] = {
     PF("an error whose cause is missing", ONE "\x1a\x00\x04", PR_BOUND, 6),
     PF("a blob of unknown flags", ONE "\x1b\x02", PR_TAG, 7),
     PF("a blob whose type holds a NUL", ONE "\x1b\x00\x02" "a\x00" "\x00", PR_TEXT, 8),
+    PF("a blob's type: CR LF and a header line", ONE "\x1b\x00\x0b" "a/b\r\nX-Y: z" "\x00", PR_TEXT, 8),
+    PF("a blob's type: LF", ONE "\x1b\x00\x04" "a/b\n" "\x00", PR_TEXT, 8),
+    PF("a blob's type: CR", ONE "\x1b\x00\x04" "a/b\r" "\x00", PR_TEXT, 8),
+    PF("a blob's type: a control byte", ONE "\x1b\x00\x04" "a/" "\x01" "b" "\x00", PR_TEXT, 8),
+    PF("a blob's type: DEL", ONE "\x1b\x00\x03" "a/" "\x7f" "\x00", PR_TEXT, 8),
+    PF("a file's type: CR LF", ONE "\x1b\x01\x02" "\r\n" "\x01" "n" "\x05\x00\x00\x00\x00\x00\x00\x00" "\x00", PR_TEXT,
+       8),
+    PF("a blob's type: printable", ONE "\x1b\x00\x0a" "text/plain" "\x00", PR_NONE, 0),
+    /* XHR's response Blob is typed with a serialized MIME type, whose
+     * parameter values keep their case and may hold a tab and bytes past
+     * 0x7E. */
+    PF("a blob's type: a parameter's case", ONE "\x1b\x00\x18" "text/plain;charset=UTF-8" "\x00", PR_NONE, 0),
+    PF("a blob's type: a tab and bytes past 0x7E",
+       ONE "\x1b\x00\x14" "text/plain;x=\"a\tb\xc3\xa9\"" "\x00", PR_NONE, 0),
     PF("an empty blob", ONE "\x1b\x00\x00\x00", PR_NONE, 0),
     PF("a file", ONE "\x1b\x01\x00\x01" "n" "\x05\x00\x00\x00\x00\x00\x00\x80" "\x01" "z", PR_NONE, 0),
     PF("a blob's bytes cut", ONE "\x1b\x00\x00\x03" "zz", PR_SHORT, 10),

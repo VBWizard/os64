@@ -699,9 +699,7 @@ int32_t way_cors_unsafe_names(const char *block, size_t len, char *out, size_t c
 
 // ── MIME types ──────────────────────────────────────────────────────────
 
-// MIME Sniffing's "HTTP quoted-string token code point": tab, the printable
-// ASCII range and the bytes a header's isomorphic decoding makes U+0080..FF.
-static bool quoted_token_byte(unsigned char c)
+bool way_mime_quoted_byte(unsigned char c)
 {
     return c == 0x09 || (c >= 0x20 && c <= 0x7E) || c >= 0x80;
 }
@@ -777,7 +775,7 @@ static bool mime_walk(const char *value, size_t len, char *essence, size_t ecap,
                         c = value[at++];
                     }
                 }
-                if (!quoted_token_byte((unsigned char)c))
+                if (!way_mime_quoted_byte((unsigned char)c))
                     valid = false;
                 if (got_len + 1 < sizeof(got))
                     got[got_len++] = c;
@@ -796,7 +794,7 @@ static bool mime_walk(const char *value, size_t len, char *essence, size_t ecap,
             if (to == from)
                 continue;
             for (size_t i = from; i < to; i++) {
-                if (!quoted_token_byte((unsigned char)value[i]))
+                if (!way_mime_quoted_byte((unsigned char)value[i]))
                     valid = false;
                 if (got_len + 1 < sizeof(got))
                     got[got_len++] = value[i];
