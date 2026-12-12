@@ -50,6 +50,13 @@ int64_t os64_write(int32_t handle, const void *buf, size_t len)
     return (int64_t)len;
 }
 
+// The record's tap (net_record.h): no case gives the job one.
+void yonder_net_tap_done(struct yonder_net_tap *tap);
+void yonder_net_tap_done(struct yonder_net_tap *tap)
+{
+    CHECK(tap == NULL, "a job with no tap lets go of none");
+}
+
 // What the stubs answer.
 static const uint8_t *served;
 static size_t served_len;

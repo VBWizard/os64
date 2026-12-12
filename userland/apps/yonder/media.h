@@ -65,6 +65,9 @@ typedef struct {
 // element's kind and the address. `fed`: the session plays a fed media
 // (os64/media_fed.h, a page's MediaSource) that it makes and holds the
 // page's hold of, so there is nothing to fetch and `url` is never opened.
+// `tap`: what hears its requests for the record's messages (net_record.h),
+// borrowed for the call: the session takes one of its own like it, and each
+// request it makes another. NULL for nothing.
 typedef struct {
     const char *url;
     const char *page_url;
@@ -77,6 +80,7 @@ typedef struct {
     const char *element;
     const char *named;
     bool fed;
+    struct yonder_net_tap *tap;
 } yonder_media_request_t;
 
 // Once, before the first open; and once as yonder leaves, after the pages

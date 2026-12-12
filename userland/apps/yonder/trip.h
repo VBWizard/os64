@@ -46,6 +46,10 @@ typedef struct {
     // to the window. A frame's load asks nobody: its face confirms nothing
     // (a downgrade is declined without a question) and says no progress.
     way_frame_load_t *frame;
+    // What hears its requests and their answers for the record's messages
+    // (net_record.h), NULL for nothing: the job's own hold, let go by its
+    // release.
+    struct yonder_net_tap *tap;
 } yonder_trip_t;
 
 // 1 when a page's bytes all went down the mailbox, 0 when there was no page

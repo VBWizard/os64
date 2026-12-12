@@ -394,6 +394,7 @@ cache_dir = /var/cache/yonder
 | `motion` | `reduce` or `no-preference`: what pages are told about movement | `no-preference` |
 | `diagnostics` | a directory to write a file about each page into, an absolute path | none |
 | `keep_pages` | `on` or `off`: keep each page's own bytes, scripts and style sheets beside its diagnostics file; keeps nothing without `diagnostics` | `off` |
+| `diagnostics_network` | `on` or `off`: keep each message a page's requests sent and what came back, in a `.net` folder beside its diagnostics file (YONDER_DIAGNOSTICS.md § The network record). **That folder holds your cookies, session keys and whatever you typed into a form**, headers and bodies as they went: share it as you would a password. Keeps nothing without `diagnostics` | `off` |
 | `census` | a host whose pages' files say in detail who holds their memory, by kind and over time (MEMORY_CENSUS.md): that host and its subdomains, or `*` for every page. Repeat the line for more hosts. Every page's file has the one-line summary either way | none |
 | `modern` | `on` or `off`: the Modern Web surface | `on` |
 | `shadow_dom` | `off`: no shadow trees (`attachShadow`, scoped style, `adoptedStyleSheets` and the rest), for a developer comparing a page without them; anything else leaves them on, with `modern` on; read when yonder starts | on |
@@ -404,7 +405,7 @@ cache_dir = /var/cache/yonder
 
 A value yonder cannot use is ignored and the default used. A bad `agent`,
 `cache_mb`, `zoom`, `script_seconds`, `script_memory_mb`, `page_memory_mb`,
-`keep_pages` or `diagnostics` says so in the log; a `diagnostics` folder
+`keep_pages`, `diagnostics_network` or `diagnostics` says so in the log; a `diagnostics` folder
 that cannot be made says so on the status line as well, and so does a bad
 `modern`, `profile` or `cookies`, and a bad `downloads` the first time a
 file is saved. A bad `cache` or `cache_dir` is replaced without a word.

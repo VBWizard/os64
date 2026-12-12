@@ -76,6 +76,10 @@ typedef struct {
     bool recoverable;              // preserve non-data raster bytes through admission/layout
     yonder_picture_backing_t *source; // owned immutable input for a resample
     bool source_clean;
+    // What hears its requests for the record's messages (net_record.h),
+    // the hooks' tap; NULL for nothing. The job's own hold, which
+    // yonder_picture_release lets go; a canvas request's fetch borrows it.
+    struct yonder_net_tap *tap;
 } yonder_picture_job_t;
 
 // A tagged product: raster pixels, a moving GIF sequence, or an independently

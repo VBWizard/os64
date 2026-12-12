@@ -25,6 +25,7 @@
 #define CONF_ZOOM "zoom"
 #define CONF_DIAGNOSTICS "diagnostics"
 #define CONF_KEEP_PAGES "keep_pages"
+#define CONF_DIAGNOSTICS_NETWORK "diagnostics_network"
 #define CONF_APPEARANCE "appearance"
 #define CONF_SCRIPT_SECONDS "script_seconds"
 #define CONF_SCRIPT_MEMORY_MB "script_memory_mb"
@@ -445,6 +446,19 @@ bool yonder_settings_saved_keep_pages(void)
         return true;
     if (rc != 0 || !os64_streq_nocase(value, "off"))
         os64_debug_log("yonder: yonder.conf's keep_pages is neither on nor off; pages are not kept");
+    return false;
+}
+
+bool yonder_settings_saved_diagnostics_network(void)
+{
+    char value[8];
+    int64_t rc = os64_conf_get(CONF_NAME, CONF_DIAGNOSTICS_NETWORK, value, sizeof(value));
+    if (rc == OS64_CONF_NO_FILE || rc == OS64_CONF_NO_KEY)
+        return false;
+    if (rc == 0 && os64_streq_nocase(value, "on"))
+        return true;
+    if (rc != 0 || !os64_streq_nocase(value, "off"))
+        os64_debug_log("yonder: yonder.conf's diagnostics_network is neither on nor off; messages are not kept");
     return false;
 }
 

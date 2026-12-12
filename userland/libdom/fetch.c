@@ -2677,6 +2677,7 @@ static void host_request(const DReq *q, const char *headers, size_t headers_leng
         .body_length = q->body.has ? q->body.length : 0,
         .mode = q->mode, .credentials = q->credentials, .redirect = q->redirect, .policy = q->policy,
         .preflight = false, .referrer = referrer, .cache = (uint8_t)q->cache, .blob = q->blob,
+        .initiator = OS64_DOM_BY_FETCH,
     };
 }
 

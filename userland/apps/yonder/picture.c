@@ -4,6 +4,7 @@
 #include "diag.h"
 #include "dom/dom.h"
 #include "fetch_job.h"
+#include "net_record.h"
 #include "scale.h"
 #include "os64/fmt.h"
 #include "os64/mem.h"
@@ -313,7 +314,7 @@ int64_t yonder_picture_run(void *job, bool (*cancelled)(void *ctx), void *ctx, v
     }
     if(j->recoverable || j->canvas_request || j->display_cors) {
         yonder_fetch_job_t request={.agent=j->agent,.identity=j->hooks.identity,.url=j->url,
-            .jar=j->hooks.jar,.cache=j->hooks.cache,.max_body=OS64_IMAGE_CAP_DEFAULT,
+            .jar=j->hooks.jar,.cache=j->hooks.cache,.max_body=OS64_IMAGE_CAP_DEFAULT,.tap=j->tap,
             .default_accept=j->svg_enabled?PICTURE_ACCEPT:OS64_IMAGE_ACCEPT ", */*;q=0.5"};
         unsigned mode=j->canvas_request?j->canvas_request:j->display_cors?j->display_cors:1;
         request.request.mode=mode==1?WAY_MODE_NO_CORS:WAY_MODE_CORS;
@@ -398,6 +399,7 @@ void yonder_picture_release(void *job, void *product)
         yonder_picture_backing_free(((yonder_picture_job_t *)job)->source);
         os64_free(((yonder_picture_job_t *)job)->data_url);
         os64_dom_blob_release(((yonder_picture_job_t *)job)->blob);
+        yonder_net_tap_done(((yonder_picture_job_t *)job)->tap);
     }
     os64_free(job);
 }

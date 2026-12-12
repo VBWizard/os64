@@ -34,6 +34,10 @@ typedef struct {
     // A blob: address's entry (BLOB_URLS.md), held: the source is read
     // from its bytes in place, and yonder_script_release lets it go.
     struct os64_dom_blob *blob;
+    // What hears its requests for the record's messages (net_record.h),
+    // the hooks' tap; NULL for nothing. The job's own hold, which
+    // yonder_script_release lets go.
+    struct yonder_net_tap *tap;
 } yonder_script_job_t;
 
 typedef struct {

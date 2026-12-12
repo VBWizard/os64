@@ -835,7 +835,7 @@ static void request_of(const DXhr *x, os64_dom_t *dom, const char *headers, size
         .credentials = x->with_credentials ? WAY_CREDENTIALS_INCLUDE : WAY_CREDENTIALS_SAME_ORIGIN,
         .redirect = WAY_REDIRECT_FOLLOW, .policy = WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN,
         .preflight = x->upload_listener, .referrer = dom->url != NULL ? dom->url : "",
-        .blob = x->blob,
+        .blob = x->blob, .initiator = OS64_DOM_BY_XHR,
     };
 }
 

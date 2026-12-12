@@ -962,7 +962,7 @@ bool os64_ui_theme_session(os64_ui_theme_t *theme, uint64_t *installed, uint64_t
 }
 static char saved_scripts[8], saved_zoom[8], saved_seconds[8], saved_diagnostics[256], saved_appearance[8],
     saved_web_audio[16], saved_animations[8], saved_motion[16], saved_keep_pages[16], saved_modern[16], saved_profile[300], saved_cookies[16],
-    saved_page_memory[16], saved_script_memory[16], settings_report[256];
+    saved_page_memory[16], saved_script_memory[16], saved_diagnostics_network[16], settings_report[256];
 /* yonder.conf's saved agent, "" for none. */
 static char saved_agent[300];
 /* What reading yonder.conf's profile answers instead, when not 0. */
@@ -976,7 +976,8 @@ int64_t os64_conf_get(const char *file, const char *key, char *out, size_t cap) 
         os64_streq(key,"keep_pages") ? saved_keep_pages : os64_streq(key,"modern") ? saved_modern :
         os64_streq(key,"profile") ? saved_profile : os64_streq(key,"agent") ? saved_agent :
         os64_streq(key,"cookies") ? saved_cookies : os64_streq(key,"page_memory_mb") ? saved_page_memory :
-        os64_streq(key,"script_memory_mb") ? saved_script_memory : "";
+        os64_streq(key,"script_memory_mb") ? saved_script_memory :
+        os64_streq(key,"diagnostics_network") ? saved_diagnostics_network : "";
     if(os64_streq(key,"profile") && profile_conf_failure!=0) return profile_conf_failure;
     if(!value[0]) return OS64_CONF_NO_KEY;
     /* A value too long for `out` is TRUNCATED, as the real reader says. */
@@ -10723,7 +10724,7 @@ static void diag_keep_cases(void) {
         yonder_diag_head_fact(d,"kept lines","0");
         for(unsigned i=0;i<YONDER_DIAG_FACTS_MAX;i++) { char k[16]; snprintf(k,sizeof(k),"script %u",i); yonder_diag_fact(d,k,"ran"); }
         static const char *const kHead[]={"status","final address","body","content-type","charset","encrypted",
-            "TLS","scripts","laid out at","kept","kept lines"};
+            "TLS","scripts","laid out at","kept","kept lines","network"};
         for(size_t i=0;i<sizeof(kHead)/sizeof(kHead[0]);i++) yonder_diag_head_fact(d,kHead[i],"x");
         big=malloc(1<<16); yonder_diag_render(d,big,1<<16);
         check(has(big,"\nscript 511: ran\n") && has(big,"\nkept lines: x\n") && !has(big,"not kept") &&
@@ -10826,25 +10827,29 @@ static void diag_keep_cases(void) {
     keep_end();
 
     /* A NAME BESIDE ANOTHER'S KEPT FILES IS NOT FRESH, kept or not: with
-     * keep_pages off, a number whose page bytes or folder are there is
-     * passed over too, so a record is never paired with another load's kept
-     * page. The claimed file holds only `verdict: unwritten` and the
-     * claim's nonce until the record is written. */
+     * keep_pages off, a number whose page bytes, folder or messages' folder
+     * are there is passed over too, so a record is never paired with
+     * another load's kept page. The claimed file holds only `verdict:
+     * unwritten` and the claim's nonce until the record is written. */
     keep_begin(false);
     next=s_diag.next;
+    char net_folder[64];
     snprintf(left,sizeof(left),"/tmp/kept/fixture.test-%04u.html",(unsigned)next);
     snprintf(folder,sizeof(folder),"/tmp/kept/fixture.test-%04u.d",(unsigned)next+1);
+    snprintf(net_folder,sizeof(net_folder),"/tmp/kept/fixture.test-%04u.net",(unsigned)next+2);
     fh=os64_open(left,"w"); os64_write((int32_t)fh,"<p>another's",12); os64_close((int32_t)fh);
     os64_mkdir(folder);
+    os64_mkdir(net_folder);
     loop_page("<p>revisit</p>");
-    snprintf(path,sizeof(path),"/tmp/kept/fixture.test-%04u.txt",(unsigned)next+2);
-    check(yonder_diag_seq(g.stream.diag)==next+2 && fake_text(path)!=NULL &&
+    snprintf(path,sizeof(path),"/tmp/kept/fixture.test-%04u.txt",(unsigned)next+3);
+    check(yonder_diag_seq(g.stream.diag)==next+3 && fake_text(path)!=NULL &&
           has(fake_text(path),"\n" YONDER_DIAG_UNWRITTEN " ") && !has(fake_text(path),"verdict: clean"),
-          "claim, keep off: a number beside another's kept bytes or folder is passed over, and the claim reads unwritten");
+          "claim, keep off: a number beside another's kept bytes or folders is passed over, and the claim reads unwritten");
     check(loop_settle() && g.page.tree!=NULL,"claim, keep off: the page arrives");
     loop_drop();
     check(has(fake_text(path),"\nverdict: clean\n") && !strcmp(fake_text(left),"<p>another's") &&
-          fake_is_dir(folder),"claim, keep off: the record replaces its placeholder, and touches nothing of theirs");
+          fake_is_dir(folder) && fake_is_dir(net_folder),
+          "claim, keep off: the record replaces its placeholder, and touches nothing of theirs");
     keep_end();
 
     /* THE NAME IS PROVED OURS BY THE CLAIM'S NONCE: a claimed file removed

@@ -26,6 +26,7 @@
 #include "fetch_job.h"
 #include "fetch_pipe.h"
 #include "media_bytes.h"
+#include "net_record.h"
 
 #include "dom/dom.h"
 #include "os64/date.h"
@@ -481,6 +482,7 @@ void yonder_fetch_release(void *job, void *product)
     if (j != NULL) {
         yonder_fetch_pipe_release(j->pipe);
         os64_dom_blob_release(j->blob);
+        yonder_net_tap_done(j->tap);
         os64_free(j->url);
         os64_free(j->headers);
         os64_free(j->body);
@@ -701,6 +703,7 @@ static void opt_base(os64_fetch_options_t *opt, Hop *h, yonder_fetch_job_t *job,
     opt->on_set_cookie = hop_cookie_heard;
     opt->on_header = hop_header;
     opt->ctx = h;
+    opt->tap = yonder_net_tap_calls(job->tap);
 }
 
 // § 4.8: the preflight for this hop, judged, and its grants kept. False
@@ -719,7 +722,9 @@ static bool preflight(Hop *h, yonder_fetch_job_t *job, way_request_t *r, const c
     opt.method_name = "OPTIONS";
     opt.accept = "*/*";
     opt.extra_headers = lines;
+    yonder_net_tap_preflight(job->tap, true);
     os64_fetch_t *f = os64_fetch_open(url, &opt);
+    yonder_net_tap_preflight(job->tap, false);
     if (f == NULL) {
         network_error(got, "out of memory");
         return false;

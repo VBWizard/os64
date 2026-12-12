@@ -50,6 +50,10 @@ typedef struct {
     // A blob: address's entry (BLOB_URLS.md), held: the fetch answers from
     // it, and yonder_sheet_release lets it go. NULL for any other address.
     struct os64_dom_blob *blob;
+    // What hears its requests for the record's messages (net_record.h);
+    // NULL for nothing. The job's own hold, which yonder_sheet_release lets
+    // go; the fetch the run makes borrows it.
+    struct yonder_net_tap *tap;
 } yonder_sheet_job_t;
 
 typedef struct {

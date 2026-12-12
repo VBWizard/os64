@@ -3,6 +3,7 @@
 #include "trip.h"
 #include "image/image.h"
 #include "media.h"
+#include "net_record.h"
 #include "os64/gui.h"
 #include "os64/mem.h"
 #include "os64/str.h"
@@ -80,6 +81,7 @@ int64_t yonder_trip_run(void *job, bool (*cancelled)(void *ctx), void *ctx, void
     leg.pictures = OS64_IMAGE_ACCEPT;
     leg.sounds = trip->sounds ? yonder_media_sounds() : NULL;
     leg.frame = trip->frame;
+    leg.tap = yonder_net_tap_calls(trip->tap);
 
     yonder_verdict_t verdict;
     os64_memset(&verdict, 0, sizeof(verdict));
@@ -143,6 +145,7 @@ void yonder_trip_release(void *job, void *product)
     if (trip != NULL) {
         os64_page_request_free(&trip->request);
         yonder_mail_drop(trip->mail);
+        yonder_net_tap_done(trip->tap);
         os64_free(trip->frame);
         os64_free(trip);
     }

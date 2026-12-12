@@ -23,8 +23,14 @@
  *     fail_reason: a TLS failure, say);
  *   - a HEAD's answer and a 204, 205 or 304 have no body;
  *   - max_body is refused on the read that would pass it, as LIMIT;
+ *   - a read the caller's `cancelled` answers yes to is INTERRUPTED;
  *   - a body may arrive in pieces, or break part way (fake_answer_t's
- *     piece and cut), with a host's hook run between reads.
+ *     piece and cut), with a host's hook run between reads;
+ *   - a tap (fetch.h's os64_fetch_tap_t) hears each hop in libfetch's order:
+ *     begin, sent (an HTTP/1.1 head whose request line names the whole
+ *     address, then Host, the fields asked for, the extra and body lines),
+ *     each field, headed, each piece, and one end: redirected, failed, at
+ *     the body's end or its failure, or at close.
  *
  * An answer comes from fake_answers (the first whose method, when it names
  * one, and address match), else from fake_resolve when a host set one; an
@@ -134,7 +140,18 @@ struct os64_fetch {
     os64_fetch_detail_t detail;
     char location[2048];
     char reason[256];
+    const os64_fetch_tap_t *tap;
+    bool tap_open;              /* the tap heard this hop begin and not yet end */
+    bool (*cancelled)(void *ctx);
+    void *ctx;
 };
+
+/* The hop's end, said once. */
+static void fake_tap_end(os64_fetch_t *f, os64_fetch_status_t status, bool redirected, const char *why) {
+    if(!f->tap_open) return;
+    f->tap_open=false;
+    if(f->tap->end) f->tap->end(f->tap->ctx,status,redirected,why);
+}
 
 static bool fake_redirect(int32_t s) { return s==301||s==302||s==303||s==307||s==308; }
 /* The redirects followed to reach the fetch being opened (os64_fetch_open
@@ -169,9 +186,14 @@ static os64_fetch_t *fake_hop(os64_fetch_t *f, const char *url, const os64_fetch
          ((hop->kind==OS64_FETCH_HOP_DOWNGRADE || hop->kind==OS64_FETCH_HOP_SELF) && verdict==OS64_FETCH_HOP_FOLLOW));
     if(!follow) { f->status=OS64_FETCH_REDIRECT_STOPPED; return f; }
     uint32_t most=opt->max_hops!=0 ? opt->max_hops : OS64_FETCH_HOPS_DEFAULT;
-    if(fake_hops_in+1>most) { f->status=OS64_FETCH_TOO_MANY_HOPS; return f; }
+    if(fake_hops_in+1>most) {
+        f->status=OS64_FETCH_TOO_MANY_HOPS;
+        fake_tap_end(f,f->status,false,"fake: too many redirects");
+        return f;
+    }
     char next[sizeof(f->location)];
     snprintf(next,sizeof(next),"%s",f->location);
+    fake_tap_end(f,OS64_FETCH_OK,true,"redirected; its body was not read");
     fake_fetch_free(f);
     fake_hops_in++;
     os64_fetch_t *there=os64_fetch_open(next,opt);
@@ -202,12 +224,25 @@ os64_fetch_t *os64_fetch_open(const char *url, const os64_fetch_options_t *opt) 
     bool parsed=os64_url_parse(url,&u)==OS64_URL_OK;
     bool encrypted=parsed && !strcmp(u.scheme,"https");
     if(parsed && u.port==0) u.port=encrypted?443:80;
-    if(opt->cancelled && opt->cancelled(opt->ctx)) { f->status=OS64_FETCH_INTERRUPTED; return f; }
+    f->tap=opt->tap;
+    f->cancelled=opt->cancelled;
+    f->ctx=opt->ctx;
+    if(f->tap!=NULL) {
+        f->tap_open=true;
+        if(f->tap->begin) f->tap->begin(f->tap->ctx,url,method,fake_hops_in);
+    }
+    if(opt->cancelled && opt->cancelled(opt->ctx)) {
+        f->status=OS64_FETCH_INTERRUPTED;
+        fake_tap_end(f,f->status,false,"fake: cancelled");
+        return f;
+    }
+    char fields[OS64_FETCH_HOP_FIELDS_MAX];
+    fields[0]='\0';
     if(opt->headers_for && parsed) {
-        char fields[OS64_FETCH_HOP_FIELDS_MAX];
-        fields[0]='\0';
         if(!opt->headers_for(opt->ctx,&u,encrypted,fields,sizeof(fields))) {
-            f->status=OS64_FETCH_REQUEST_FAILED; return f;
+            f->status=OS64_FETCH_REQUEST_FAILED;
+            fake_tap_end(f,f->status,false,"fake: the request's fields were refused");
+            return f;
         }
         if(nfake_requests<=FAKE_REQUESTS) snprintf(fake_requests[nfake_requests-1].fields,sizeof(fake_requests[0].fields),"%s",fields);
     }
@@ -217,11 +252,28 @@ os64_fetch_t *os64_fetch_open(const char *url, const os64_fetch_options_t *opt) 
             f->a=fake_answers[i]; found=true;
         }
     if(!found && fake_resolve!=NULL) found=fake_resolve(method,url,&f->a,&f->scratch);
-    if(!found) { f->status=OS64_FETCH_DIAL_FAILED; snprintf(f->reason,sizeof(f->reason),"fake: no answer for %s %s",method,url); return f; }
+    if(!found) {
+        f->status=OS64_FETCH_DIAL_FAILED; snprintf(f->reason,sizeof(f->reason),"fake: no answer for %s %s",method,url);
+        fake_tap_end(f,f->status,false,f->reason);
+        return f;
+    }
     if(f->a.fail!=OS64_FETCH_OK) {
         f->status=f->a.fail;
         snprintf(f->reason,sizeof(f->reason),"%s",f->a.fail_reason?f->a.fail_reason:"fake: it failed");
+        fake_tap_end(f,f->status,false,f->reason);
         return f;
+    }
+    if(f->tap!=NULL && f->tap->sent) {
+        size_t cap=strlen(method)+strlen(url)+strlen(fields)+(opt->extra_headers?strlen(opt->extra_headers):0)+
+                   (opt->body_headers?strlen(opt->body_headers):0)+(parsed?strlen(u.host):0)+64;
+        char *text=malloc(cap);
+        if(text!=NULL) {
+            int n=snprintf(text,cap,"%s %s HTTP/1.1\r\nHost: %s\r\n%s%s%s\r\n",method,url,parsed?u.host:"",fields,
+                           opt->extra_headers?opt->extra_headers:"",opt->body_headers?opt->body_headers:"");
+            os64_fetch_sent_t sent={.text=text,.text_len=(size_t)n,.body=opt->body,.body_len=opt->body_len};
+            f->tap->sent(f->tap->ctx,&sent);
+            free(text);
+        }
     }
     if(f->a.body && f->a.body_len==0) f->a.body_len=strlen(f->a.body);
     /* The head, line by line, as libfetch hands it over. */
@@ -231,6 +283,7 @@ os64_fetch_t *os64_fetch_open(const char *url, const os64_fetch_options_t *opt) 
         const char *v=colon+1; while(*v==' ') v++;
         size_t nlen=(size_t)(colon-p), vlen=(size_t)(end-v);
         if(opt->on_header) opt->on_header(opt->ctx,p,nlen,v,vlen);
+        if(f->tap!=NULL && f->tap->field) f->tap->field(f->tap->ctx,p,nlen,v,vlen);
         if(nlen==10 && !strncasecmp(p,"set-cookie",10) && opt->on_set_cookie && parsed)
             opt->on_set_cookie(opt->ctx,&u,encrypted,v,vlen);
         if(nlen==8 && !strncasecmp(p,"location",8)) {
@@ -255,10 +308,12 @@ os64_fetch_t *os64_fetch_open(const char *url, const os64_fetch_options_t *opt) 
         const char *end=strstr(p,"\r\n");
         if(end==NULL) break;
         if(opt->on_header) opt->on_header(opt->ctx,p,(size_t)(end-p),NULL,0);
+        if(f->tap!=NULL && f->tap->field) f->tap->field(f->tap->ctx,p,(size_t)(end-p),NULL,0);
         p=end+2;
     }
     f->head.status=f->a.status;
     snprintf(f->head.reason,sizeof(f->head.reason),"%s",f->a.reason?f->a.reason:"");
+    if(f->tap!=NULL && f->tap->headed) f->tap->headed(f->tap->ctx,f->head.status,f->head.reason,false);
     f->head.location=f->location;
     f->head.encrypted=encrypted;
     snprintf(f->head.url_text,sizeof(f->head.url_text),"%s",url);
@@ -287,25 +342,41 @@ int64_t os64_fetch_read(os64_fetch_t *f, void *buf, size_t cap) {
     fake_reads++;
     if(f->over) return f->status==OS64_FETCH_OK||f->status==OS64_FETCH_REDIRECT_STOPPED ? 0 : -1;
     if(cap==0) return -1;
+    if(f->cancelled && f->cancelled(f->ctx)) {
+        f->over=true; f->status=OS64_FETCH_INTERRUPTED;
+        fake_tap_end(f,f->status,false,"fake: cancelled");
+        return -1;
+    }
     /* The status is the last outcome's: a read's, once one is made. */
     size_t left=f->body_len-f->at;
-    if(f->a.cut!=0 && f->at>=f->a.cut) { f->over=true; f->status=OS64_FETCH_BROKE; return -1; }
-    if(left==0) { f->over=true; f->status=OS64_FETCH_OK; return 0; }
+    if(f->a.cut!=0 && f->at>=f->a.cut) {
+        f->over=true; f->status=OS64_FETCH_BROKE;
+        fake_tap_end(f,f->status,false,"fake: the connection broke");
+        return -1;
+    }
+    if(left==0) { f->over=true; f->status=OS64_FETCH_OK; fake_tap_end(f,f->status,false,NULL); return 0; }
     if(fake_read_hook!=NULL) fake_read_hook(f->at);
     size_t n=cap<left?cap:left;
     if(f->a.piece!=0 && n>f->a.piece) n=f->a.piece;
     if(f->a.cut!=0 && f->at+n>f->a.cut) n=f->a.cut-f->at;
     if(f->max_body && f->at+n>f->max_body) {
-        if(f->at>=f->max_body) { f->over=true; f->status=OS64_FETCH_LIMIT; return -1; }
+        if(f->at>=f->max_body) {
+            f->over=true; f->status=OS64_FETCH_LIMIT;
+            fake_tap_end(f,f->status,false,"fake: past the body's limit");
+            return -1;
+        }
         n=(size_t)(f->max_body-f->at);
     }
     memcpy(buf,f->a.body+f->at,n); f->at+=n;
+    if(f->tap!=NULL && f->tap->piece) f->tap->piece(f->tap->ctx,buf,n);
     return (int64_t)n;
 }
 const char *os64_fetch_reason(os64_fetch_t *f) { return f->reason[0]?f->reason:"fake: the fetch failed"; }
 void os64_fetch_close(os64_fetch_t *f) {
     if(f==NULL) return;
     fake_closes++;
+    fake_tap_end(f,f->cancelled && f->cancelled(f->ctx) ? OS64_FETCH_INTERRUPTED : f->status,false,
+                 "closed by its caller before the body's end");
     free(f->scratch);
     os64_free(f);
 }

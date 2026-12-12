@@ -23,7 +23,10 @@ typedef struct {
     const yonder_net_tap_t *tap;        // who asked, and what its bodies are
     bool preflight;
     uint32_t redirect;                  // which redirect of its request this is, 0 for the first ask
-    uint32_t from;                      // the message before it in its request, 0 for none
+    // The message whose redirect led to it (a preflight's: to the request it
+    // is for), the one it asks again, and the preflight asked just before
+    // it; 0 for none.
+    uint32_t from_redirect, from_again, from_preflight;
     const char *url;                    // set before the message is published, never changed
     char method[HTTP_METHOD_NAME_MAX];
     int64_t asked_us, sent_us, headed_us, ended_us;
@@ -53,7 +56,11 @@ struct yonder_net_tap {
     // Under the lock.
     bool preflight_next;
     Message *current;
-    uint32_t last, last_kept, actuals;
+    // Numbers of its last request that was not a preflight and of the
+    // preflight asked since it; the last kept; the redirects followed.
+    uint32_t last_actual, last_preflight, last_kept, redirects;
+    bool in_preflight;                  // the hop under way is a preflight
+    bool last_redirected;               // last_actual ended as a redirect
 };
 
 struct yonder_net {
@@ -141,7 +148,6 @@ void yonder_net_drop(yonder_net_t *net)
 
 static void tap_begin(void *ctx, const char *url, const char *method, uint32_t hop)
 {
-    (void)hop;      // a job that follows its own redirects opens each as a first hop: counted here
     yonder_net_tap_t *tap = ctx;
     yonder_net_t *net = tap->net;
     os64_lock_acquire(&net->lock);
@@ -150,10 +156,27 @@ static void tap_begin(void *ctx, const char *url, const char *method, uint32_t h
         os64_lock_release(&net->lock);
         return;
     }
+    // A request follows its tap's last one's redirect when libfetch says so
+    // (`hop`) or when that one ended as a redirect: a job that follows its
+    // own opens each hop as a first one. Any other request after the first
+    // is the same one asked again (a validation answered for another
+    // resource, say).
     uint32_t number = ++net->asked;
     bool preflight = tap->preflight_next;
-    uint32_t from = tap->last, redirect = preflight ? tap->actuals : tap->actuals++;
-    tap->last = number;
+    bool followed = tap->last_actual != 0 && (hop > 0 || tap->last_redirected);
+    uint32_t from_redirect = followed ? tap->last_actual : 0;
+    uint32_t from_again = !followed ? tap->last_actual : 0, from_preflight = 0;
+    uint32_t redirect = tap->redirects + (followed ? 1 : 0);
+    tap->in_preflight = preflight;
+    if (preflight) {
+        tap->last_preflight = number;
+    } else {
+        from_preflight = tap->last_preflight;
+        tap->last_preflight = 0;
+        tap->last_actual = number;
+        tap->last_redirected = false;
+        tap->redirects = redirect;
+    }
     tap->last_kept = 0;
     if (number > YONDER_NET_MESSAGES_MAX) {
         net->past_count++;
@@ -182,7 +205,9 @@ static void tap_begin(void *ctx, const char *url, const char *method, uint32_t h
     m->tap = tap;
     m->preflight = preflight;
     m->redirect = redirect;
-    m->from = from;
+    m->from_redirect = from_redirect;
+    m->from_again = preflight ? 0 : from_again;
+    m->from_preflight = from_preflight;
     m->url = copy;
     os64_strcopy(m->method, sizeof(m->method), method);
     m->asked_us = now;
@@ -306,6 +331,8 @@ static void tap_end(void *ctx, os64_fetch_status_t status, bool redirected, cons
         m->why[wlen] = '\0';
         m->stamp++;
     }
+    if (!tap->in_preflight)
+        tap->last_redirected = redirected || status == OS64_FETCH_REDIRECT_STOPPED;
     tap->current = NULL;
     os64_lock_release(&tap->net->lock);
 }
@@ -342,6 +369,11 @@ yonder_net_tap_t *yonder_net_tap(yonder_net_t *net, yonder_net_asker_t asker, co
         return NULL;
     }
     return tap;
+}
+
+yonder_net_tap_t *yonder_net_tap_like(const yonder_net_tap_t *tap)
+{
+    return tap != NULL ? yonder_net_tap(tap->net, tap->asker, tap->note) : NULL;
 }
 
 const os64_fetch_tap_t *yonder_net_tap_calls(yonder_net_tap_t *tap)
@@ -531,6 +563,12 @@ static void outcome(Text *t, const Message *m, bool leaving, bool index)
         adds(t, "cancelled");
         return;
     }
+    // Handed back unfollowed: the job judges it, and a request it follows
+    // is the next message, after this one.
+    if (m->end_status == OS64_FETCH_REDIRECT_STOPPED) {
+        addf(t, index ? "%d redirect" : "a redirect, handed back to its asker to follow or refuse", (int)m->status);
+        return;
+    }
     bool headed = m->headed_us >= 0;
     if (m->end_status == OS64_FETCH_OK && !m->has_why) {
         if (index)
@@ -541,9 +579,7 @@ static void outcome(Text *t, const Message *m, bool leaving, bool index)
     }
     if (index && headed)
         addf(t, "%d ", (int)m->status);
-    adds(t, m->end_status == OS64_FETCH_OK              ? "ended early: "
-            : m->end_status == OS64_FETCH_REDIRECT_STOPPED ? "a redirect, not followed by the fetch: "
-                                                            : "failed: ");
+    adds(t, m->end_status == OS64_FETCH_OK ? "ended early: " : "failed: ");
     escaped(t, (const uint8_t *)m->why, os64_strlen(m->why), !index);
 }
 
@@ -568,12 +604,15 @@ static void render(Text *t, const yonder_net_t *net, const Message *m, const uin
         addf(t, "asked by: preflight, for a %s\n", yonder_net_asker_name(tap->asker));
     else
         addf(t, "asked by: %s\n", yonder_net_asker_name(tap->asker));
-    if (m->from != 0 && m->redirect != 0 && !m->preflight)
-        addf(t, "after: message %u, which redirected it (redirect %u)\n", (unsigned)m->from, (unsigned)m->redirect);
-    else if (m->from != 0 && !m->preflight)
-        addf(t, "after: the preflight in message %u\n", (unsigned)m->from);
-    else if (m->from != 0)
-        addf(t, "after: message %u, which redirected it\n", (unsigned)m->from);
+    if (m->from_redirect != 0 && m->preflight)
+        addf(t, "after: message %u, which redirected the request it is for\n", (unsigned)m->from_redirect);
+    else if (m->from_redirect != 0)
+        addf(t, "after: message %u, which redirected it (redirect %u)\n", (unsigned)m->from_redirect,
+             (unsigned)m->redirect);
+    else if (m->from_again != 0)
+        addf(t, "after: message %u, the same request asked again\n", (unsigned)m->from_again);
+    if (m->from_preflight != 0)
+        addf(t, "after: the preflight in message %u\n", (unsigned)m->from_preflight);
     addf(t, "asked: %ld ms after the navigation began\n", ms_from(net->began_us, m->asked_us));
     adds(t, "method: ");
     escaped(t, (const uint8_t *)m->method, os64_strlen(m->method), true);

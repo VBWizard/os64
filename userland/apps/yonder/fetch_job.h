@@ -96,6 +96,11 @@ typedef struct {
     // release. NULL for any other address, and for a blob: URL
     // that named nothing, which is a network error.
     struct os64_dom_blob *blob;
+    // What hears each request the run sends, a preflight among them, and
+    // its answer, for the record's messages (net_record.h); NULL for
+    // nothing. The job's own hold, which yonder_fetch_release lets go; a job
+    // built to borrow another's fields borrows this too.
+    struct yonder_net_tap *tap;
 } yonder_fetch_job_t;
 
 typedef struct {

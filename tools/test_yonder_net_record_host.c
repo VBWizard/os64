@@ -196,6 +196,42 @@ static void case_http2(void)
     yonder_net_drop(net);
 }
 
+// A redirect the job follows that needs a preflight of its own: the
+// preflight is for the request the redirect led to, and the request is
+// after both. Then the same address asked again after an answer that was
+// no redirect (a validation answered for another resource): no redirect.
+static void case_followed(void)
+{
+    forget_files();
+    yonder_net_t *net = yonder_net_new(0, fake_now);
+    yonder_net_tap_t *tap = yonder_net_tap(net, YONDER_NET_FETCH, NULL);
+    const os64_fetch_tap_t *c = yonder_net_tap_calls(tap);
+    c->begin(c->ctx, "https://a.test/r", "PUT", 0);
+    c->headed(c->ctx, 307, "Temporary Redirect", false);
+    c->end(c->ctx, OS64_FETCH_REDIRECT_STOPPED, false, "closed by its caller before the body's end");
+    yonder_net_tap_preflight(tap, true);
+    c->begin(c->ctx, "https://b.test/api", "OPTIONS", 0);
+    c->headed(c->ctx, 204, "No Content", false);
+    c->end(c->ctx, OS64_FETCH_OK, false, NULL);
+    yonder_net_tap_preflight(tap, false);
+    c->begin(c->ctx, "https://b.test/api", "PUT", 0);
+    c->headed(c->ctx, 304, "Not Modified", false);
+    c->end(c->ctx, OS64_FETCH_OK, false, NULL);
+    c->begin(c->ctx, "https://b.test/api", "PUT", 0);
+    c->headed(c->ctx, 200, "OK", false);
+    c->end(c->ctx, OS64_FETCH_OK, false, NULL);
+    yonder_net_flush(net, &kWriter, true);
+    CHECK(has(1, "a redirect, handed back to its asker to follow or refuse\n") && !has(1, "after: "));
+    CHECK(has(2, "asked by: preflight, for a fetch\nafter: message 1, which redirected the request it is for\n"));
+    CHECK(has(3, "after: message 1, which redirected it (redirect 1)\nafter: the preflight in message 2\n"));
+    CHECK(has(4, "asked by: fetch\nafter: message 3, the same request asked again\nasked: ") &&
+          !has(4, "redirect"));
+    if (failures)
+        show(3);
+    yonder_net_tap_done(tap);
+    yonder_net_drop(net);
+}
+
 // A preflight, the request after it, and a redirect the job follows, each
 // a message; a failure, a cancellation and a redirect libfetch follows.
 static void case_endings(void)
@@ -229,7 +265,7 @@ static void case_endings(void)
 
     CHECK(has(1, "asked by: preflight, for a fetch\n") && has(1, "method: OPTIONS\n") && has(1, "answered whole\n"));
     CHECK(has(2, "asked by: fetch\nafter: the preflight in message 1\n") &&
-          has(2, "a redirect, not followed by the fetch: the server sent it on to https://b.test/next\n"));
+          has(2, "a redirect, handed back to its asker to follow or refuse\n"));
     CHECK(has(3, "after: message 2, which redirected it (redirect 1)\n") && has(3, "sent: no\nanswered: no\n") &&
           has(3, "failed: no road to b.test: connection refused\n"));
     CHECK(has(4, "asked by: document\n") && has(4, "redirected; its body was not read\n") &&
@@ -237,7 +273,7 @@ static void case_endings(void)
     CHECK(has(5, "after: message 4, which redirected it (redirect 1)\n") && has(5, "cancelled\n") &&
           has(5, "< body: 6 bytes, not shown: the page's bytes are a.test-0001.html\n") && !has(5, "<| "));
     CHECK(strstr(s_index, "\n1\tpreflight fetch\tOPTIONS\thttps://b.test/api\t204\t0\t0\n") &&
-          strstr(s_index, "\n2\tfetch\tPOST\thttps://b.test/api\t307 a redirect, not followed by the fetch: ") &&
+          strstr(s_index, "\n2\tfetch\tPOST\thttps://b.test/api\t307 redirect\t") &&
           strstr(s_index, "\n3\tfetch\tPOST\thttps://b.test/next\tfailed: no road to b.test: connection refused\t") &&
           strstr(s_index, "\n4\tdocument\tGET\thttp://a.test/old\t301 redirected\t0\t0\n") &&
           strstr(s_index, "\n5\tdocument\tGET\thttp://a.test/new\tcancelled\t0\t6\n") &&
@@ -434,6 +470,7 @@ int main(void)
     case_lifecycle();
     case_http2();
     case_endings();
+    case_followed();
     case_page_left();
     case_caps();
     case_failed_write();

@@ -34,6 +34,10 @@ typedef struct {
     // A blob: address's entry (BLOB_URLS.md), held: the face is read from
     // its bytes in place, and yonder_webfont_release lets it go.
     struct os64_dom_blob *blob;
+    // What hears its requests for the record's messages (net_record.h),
+    // the hooks' tap; NULL for nothing. The job's own hold, which
+    // yonder_webfont_release lets go.
+    struct yonder_net_tap *tap;
 } yonder_webfont_job_t;
 
 // The file as a plain SFNT, or why there is none. `container` is what the

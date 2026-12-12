@@ -71,12 +71,16 @@ yonder_net_t *yonder_net_new(int64_t began_us, int64_t (*now_us)(void));
 // last tap's job has let go of its own. Any thread may be the last.
 void yonder_net_drop(yonder_net_t *net);
 
-// A request's tap, made on the window thread with the job: `asker`, and
-// what its answers' bodies are, `body_note` NULL to show them to the cap,
-// or the sentence said instead (where the bytes are kept, or that they are
-// not). NULL on no memory, or once the record has let go: the request then
-// goes unrecorded. The job holds it until yonder_net_tap_done.
+// A request's tap, made with its job: `asker`, and what its answers'
+// bodies are, `body_note` NULL to show them to the cap, or the sentence
+// said instead (where the bytes are kept, or that they are not). NULL for
+// no NET, on no memory, or once the record has let go: the request then
+// goes unrecorded. The job holds it until yonder_net_tap_done. Any thread.
 yonder_net_tap_t *yonder_net_tap(yonder_net_t *net, yonder_net_asker_t asker, const char *body_note);
+// A new tap of the same NET, asker and words, for another request of the
+// same holder's (a media element's each Range request). NULL for NULL, on
+// no memory, and once the record has let go. Any thread.
+yonder_net_tap_t *yonder_net_tap_like(const yonder_net_tap_t *tap);
 // The calls to hand libfetch (os64_fetch_options_t.tap), for this tap's life.
 const os64_fetch_tap_t *yonder_net_tap_calls(yonder_net_tap_t *tap);
 // The next request this tap hears is a preflight (`on`), or not: said by

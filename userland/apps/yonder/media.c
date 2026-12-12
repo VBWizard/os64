@@ -55,6 +55,7 @@
 #include "fetch_pipe.h"
 #include "census.h"
 #include "media_bytes.h"
+#include "net_record.h"
 #include "os64/audio.h"
 #include "os64/bell.h"
 #include "os64/lock.h"
@@ -180,6 +181,9 @@ struct yonder_media {
     const way_identity_t *identity;
     uint64_t page;
     os64_dom_media_cors_t cors;
+    // What hears its requests for the record's messages (net_record.h),
+    // the session's own hold: each loader job gets a tap like it.
+    struct yonder_net_tap *tap;
     yonder_fetch_job_t *job;
     yonder_fetch_pipe_t *pipe;
     int32_t file;
@@ -794,6 +798,7 @@ static bool loader_start(yonder_media_t *m, uint64_t from)
     job->default_accept = "*/*";
     job->url = copy_text(m->url);
     job->blob = os64_dom_blob_hold(m->blob);
+    job->tap = yonder_net_tap_like(m->tap);
     job->headers = os64_calloc(1, 48);
     if (job->headers != NULL && from > 0) {
         os64_snprintf(job->headers, 48, "Range: bytes=%llu-\r\n", (unsigned long long)from);
@@ -1230,6 +1235,7 @@ static void session_free(yonder_media_t *m)
     os64_free(m->url);
     os64_free(m->named);
     os64_dom_blob_release(m->blob);
+    yonder_net_tap_done(m->tap);
     os64_free(m->page_url);
     os64_free(m);
 }
@@ -1254,6 +1260,7 @@ yonder_media_t *yonder_media_open(const yonder_media_request_t *r)
     m->bell = (os64_bell_t)OS64_BELL_NONE;
     m->url = copy_text(r->url);
     m->blob = os64_dom_blob_hold(r->blob);
+    m->tap = yonder_net_tap_like(r->tap);
     m->page_url = copy_text(r->page_url != NULL ? r->page_url : "about:blank");
     m->picture = r->picture;
     os64_strcopy(m->element, sizeof(m->element), r->element != NULL ? r->element : (r->picture ? "video" : "audio"));

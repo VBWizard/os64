@@ -182,6 +182,12 @@ bool yonder_settings_saved_diagnostics(char *out, size_t cap);
 // for the replay corpus). Off when absent; a value that is neither `on` nor
 // `off` is logged and read as off. It keeps nothing without `diagnostics`.
 bool yonder_settings_saved_keep_pages(void);
+// Whether yonder.conf asks for each page's messages to be kept beside its
+// page file (`diagnostics_network = on`, net_record.h: what each request
+// sent and what came back, cookies and whatever a form sent among them).
+// Off when absent; a value that is neither `on` nor `off` is logged and read
+// as off. It keeps nothing without `diagnostics`.
+bool yonder_settings_saved_diagnostics_network(void);
 
 // THE PROFILE FOLDER (YONDER_HONEY_DO.md § Where yonder's files live):
 // `profile = <dir>`, where the person's own files are kept, page storage

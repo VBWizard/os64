@@ -1871,8 +1871,9 @@ os64_dom_blob_usage_t os64_dom_blob_store_usage(os64_dom_blob_store_t *store);
  * parsed it), its normalized method, its author headers as a header block
  * (way/origin.h), its body bytes (NULL for none), its mode, credentials
  * mode, redirect mode and referrer policy, whether an upload listener asks
- * for a preflight, the address its Referer names ("" for none), and its
- * cache mode. */
+ * for a preflight, the address its Referer names ("" for none), its cache
+ * mode, and which API made it. */
+typedef enum { OS64_DOM_BY_FETCH = 0, OS64_DOM_BY_XHR } os64_dom_initiator_t;
 typedef struct {
     const char *url;
     const char *method;
@@ -1895,6 +1896,9 @@ typedef struct {
     // host that keeps it holds it (os64_dom_blob_hold). NULL for any other
     // address, and for a blob: URL that named nothing then.
     os64_dom_blob_t *blob;
+    // fetch() or XMLHttpRequest, for the host's record of what the page
+    // asked; it changes nothing about how the request is run.
+    uint8_t initiator;
 } os64_dom_request_t;
 /* The answer, borrowed for the call: `ok` false is a network error, which
  * carries nothing else (Fetch: a network error tells the page nothing; the

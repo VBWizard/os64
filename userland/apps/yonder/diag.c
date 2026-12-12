@@ -125,6 +125,11 @@ struct yonder_diag {
         char *index;
         size_t index_len;
     } keep;
+    // THE NETWORK RECORD'S FOLDER (yonder_diag_keep_net): made, or a step
+    // that failed, which ends it; and the messages it is for, the setter's
+    // (yonder_diag_net_set).
+    bool net_made, net_failed;
+    struct yonder_net *net;
 };
 
 static char *copy(const char *s)
@@ -1223,10 +1228,12 @@ int64_t yonder_diag_claim(yonder_diag_t *d, const char *dir, bool keep)
         if (!kept_path(d, dir, ".txt", path, sizeof(path)) || !claim_file(d, path))
             continue;
         // Its kept files' names must be fresh too, whether or not this
-        // record keeps its page: no page's bytes and no folder by that
-        // name left from before, which a reader would pair with this
-        // record. With `keep`, the folder is made here.
+        // record keeps its page or its messages: no page's bytes and no
+        // folder by those names left from before, which a reader would
+        // pair with this record. With `keep`, the page's folder is made
+        // here; the messages' is made at the first message kept.
         bool fresh = kept_path(d, dir, ".html", html, sizeof(html)) && os64_stat(html, &e) != 0 &&
+                     kept_path(d, dir, ".net", folder, sizeof(folder)) && os64_stat(folder, &e) != 0 &&
                      kept_path(d, dir, ".d", folder, sizeof(folder)) && os64_stat(folder, &e) != 0;
         if (fresh && !keep)
             return claim_take(d, dir, path) ? 0 : YONDER_DIAG_UNCLAIMED;
@@ -1420,6 +1427,57 @@ int64_t yonder_diag_keep_resource(const yonder_diag_claim_t *c, yonder_diag_kept
     }
     os64_free(text);
     return keep_failed(d);
+}
+
+void yonder_diag_net_set(yonder_diag_t *d, struct yonder_net *net)
+{
+    if (d != NULL)
+        d->net = net;
+}
+
+struct yonder_net *yonder_diag_net(const yonder_diag_t *d)
+{
+    return d != NULL ? d->net : NULL;
+}
+
+bool yonder_diag_net_name(const yonder_diag_t *d, char *out, size_t cap)
+{
+    char name[96];
+    if (!yonder_diag_file_name(d, name, sizeof(name)))
+        return false;
+    name[os64_strlen(name) - 4] = '\0';
+    int n = os64_snprintf(out, cap, "%s.net", name);
+    return n > 0 && (size_t)n < cap;
+}
+
+int64_t yonder_diag_keep_net(const yonder_diag_claim_t *c, const char *file, const void *bytes, size_t n)
+{
+    if (c == NULL)
+        return 0;
+    yonder_diag_t *d = c->record;
+    char folder[OS64_PATH_MAX], path[OS64_PATH_MAX];
+    if (d->net_failed || file == NULL || file[0] == '\0' || os64_strchr(file, '/') != NULL ||
+        !kept_path(d, c->dir, ".net", folder, sizeof(folder)))
+        return -1;
+    int p = os64_snprintf(path, sizeof(path), "%s/%s", folder, file);
+    if (p <= 0 || (size_t)p >= sizeof(path)) {
+        d->net_failed = true;
+        return -1;
+    }
+    // Made here, where nothing was at the claim: one there now is
+    // another's, which mkdir refuses.
+    if (!d->net_made) {
+        if (os64_mkdir(folder) != 0) {
+            d->net_failed = true;
+            return -1;
+        }
+        d->net_made = true;
+    }
+    if (!write_whole(path, bytes, n)) {
+        d->net_failed = true;
+        return -1;
+    }
+    return 0;
 }
 
 // The sequence a name `<anything>-<digits>.txt` carries, 0 for any other.
