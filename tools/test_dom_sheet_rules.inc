@@ -152,6 +152,8 @@ static void dom_sheet_rules_refusal_cases(DomFixture *f)
         "var t=sheet('@import url(a.css);'),T=t.sheet;"
         "assert(T.cssRules.length===1&&T.cssRules[0] instanceof CSSImportRule,'an import counts');"
         "assert(throwsName(function(){T.insertRule('a{}',0)},'HierarchyRequestError'),'a style rule before an import');"
+        /* A rule no sheet reads is a SyntaxError wherever it would go. */
+        "assert(throwsName(function(){T.insertRule('a>>>{}',0)},'SyntaxError'),'a rule no sheet reads, before an import');"
         "assert(T.insertRule('@layer l;',0)===0,'a layer statement before an import');"
         "assert(T.insertRule('@import url(b.css);',1)===1&&T.insertRule('@import url(c.css);',3)===3,"
         "'an import among the leading imports and layer statements');"
@@ -323,6 +325,42 @@ static void dom_sheet_rules_delete_cases(DomFixture *f)
         "sheet-rules-delete");
 }
 
+/* The engine's count on the object the global `name` holds, less the
+ * reading's own; -1 when it holds no object. */
+static int rules_object_count(DomFixture *f, const char *name)
+{
+    os64_js_outcome_t out;
+    JSContext *ctx = os64_js_context(f->runtime, OS64_JS_ABI_ID, &out);
+    if (ctx == NULL) return -1;
+    JSValue global = JS_GetGlobalObject(ctx);
+    JSValue value = JS_GetPropertyStr(ctx, global, name);
+    int count = JS_IsObject(value) ? __js_rc(JS_VALUE_GET_PTR(value))->ref_count - 1 : -1;
+    JS_FreeValue(ctx, value);
+    JS_FreeValue(ctx, global);
+    return count;
+}
+
+/* A listed rule's wrapper holds one count on its sheet, and a rule taken
+ * out gives it back (rules.c, rule_unlist); a rule never wrapped held
+ * none. Read off the sheet object's count: the binding's registry holds
+ * a count of its own on a sheet, so whether a collection takes the sheet
+ * cannot show the hold. */
+static void dom_sheet_rules_holder_cases(DomFixture *f)
+{
+    dom_script(f, RULES_ASSERT "var s=sheet('a{} b{} c{}');globalThis.held=s.sheet;held.cssRules[1];",
+               "sheet-rules-holder-setup");
+    int listed = rules_object_count(f, "held");
+    dom_script(f, "held.deleteRule(2);", "sheet-rules-holder-unwrapped");
+    int unwrapped = rules_object_count(f, "held");
+    dom_script(f, "held.deleteRule(1);", "sheet-rules-holder-wrapped");
+    int wrapped = rules_object_count(f, "held");
+    char got[96];
+    snprintf(got, sizeof(got), "sheet rules: a deleted rule's hold on its sheet (counts %d, %d, %d)", listed,
+             unwrapped, wrapped);
+    check(listed > 0 && unwrapped == listed && wrapped == listed - 1, got);
+    dom_script(f, "held.ownerNode.remove();delete globalThis.held;", "sheet-rules-holder-done");
+}
+
 /* A sheet's life: each cause makes the element's sheet again (b.html). */
 static void dom_sheet_rules_life_cases(DomFixture *f)
 {
@@ -481,7 +519,11 @@ static void dom_sheet_rules_quirks_cases(void)
         "r.style.height='20';assert(r.style.height==='20','its rule\\'s style takes it');agree(s,s.sheet,'quirks');"
         "var d=document.implementation.createHTMLDocument(''),m=sheet('a{width:10}',d).sheet.cssRules[0];"
         "assert(m.cssText==='a { }','a made document drops it: '+m.cssText);"
-        "m.style.height='20';assert(m.style.height==='','nor does its rule\\'s style');",
+        "m.style.height='20';assert(m.style.height==='','nor does its rule\\'s style');"
+        /* Its style reads with its document's mode, never the page's that
+         * the write runs in: a value only the page takes replaces nothing. */
+        "m.style.height='5px';m.style.height='20';"
+        "assert(m.style.height==='5px'&&m.cssText==='a { height: 5px; }','a value its document refuses: '+m.cssText);",
         "sheet-rules-quirks");
     fixture_free(&f);
 }
@@ -664,8 +706,18 @@ static void dom_sheet_rules_cluster_cases(void)
     child_install_unconsumed(&f.pending, child);
     if (child.state == OS64_DOM_CHILD_ACTIVE) {
         child_install_publish(&f, child, "C");
-        realm_script(child.realm, RULES_ASSERT "globalThis.s=sheet('p{}');s.id='frame-sheet';s.sheet.cssRules;",
-                     "sheet-rules-cluster-frame");
+        realm_script(child.realm, RULES_ASSERT "globalThis.s=sheet('p{}');s.id='frame-sheet';s.sheet.cssRules;"
+                     "globalThis.u=sheet('q{}');", "sheet-rules-cluster-frame");
+        /* A frame's sheet whose FIRST read is through the parent's own
+         * `sheet` accessor is still the frame's: its realm's CSSStyleSheet,
+         * its rules the frame's kinds, and the object the frame reads after. */
+        realm_script(f.parent, RULES_ASSERT
+            "var U=Object.getOwnPropertyDescriptor(HTMLStyleElement.prototype,'sheet').get.call(C.u);"
+            "assert(Object.getPrototypeOf(U)===C.CSSStyleSheet.prototype&&"
+            "U.cssRules[0] instanceof C.CSSStyleRule,'a frame\\'s sheet first read from its parent');C.parentRead=U;",
+            "sheet-rules-cluster-first-read");
+        realm_script(child.realm, RULES_ASSERT "assert(u.sheet===parentRead,'the frame reads the same sheet');",
+                     "sheet-rules-cluster-first-read-frame");
         /* The parent writes the frame's rule through its style: the write is
          * the frame's binding's, and touches the frame's document. */
         const os64_html_node_t *node = native_id(frame_doc->document, "frame-sheet");
@@ -776,6 +828,7 @@ static void dom_sheet_rules_cases(void)
     dom_sheet_rules_identity_cases(&f);
     dom_sheet_rules_writing_cases(&f);
     dom_sheet_rules_delete_cases(&f);
+    dom_sheet_rules_holder_cases(&f);
     dom_sheet_rules_life_cases(&f);
     dom_sheet_rules_use_cases(&f);
     dom_sheet_rules_host_cases(&f);
