@@ -535,7 +535,8 @@ mutants = [
      'return magic == E_ANCHOR_TEXT ? d_content_get(dom, ctx, node, D_TEXT_CONTENT) : d_child_text(dom, ctx, node);',
      'return magic != E_TITLE_TEXT ? d_content_get(dom, ctx, node, D_TEXT_CONTENT) : d_child_text(dom, ctx, node);'),
     # A style sheet's rules (rules.c; SHEET_RULES.md § 5, SR.2's design § 11).
-    ('sheets-import-count', 'sheets', 'rules', 'taken++ >= imports) continue;', 'taken++ < 0) continue;'),
+    ('sheets-import-count', 'sheets', 'rules', '        if (kind == GARB_RULE_IMPORT && taken++ >= imports) continue;',
+     '        (void)imports;\n        if (kind == GARB_RULE_IMPORT && taken++ < 0) continue;'),
     ('sheets-charset-listed', 'sheets', 'rules', 'if (kind == GARB_RULE_NONE || kind == GARB_RULE_CHARSET) continue;',
      'if (kind == GARB_RULE_NONE) continue;'),
     ('sheets-index-past', 'sheets', 'rules', '    if (index > r->n) {\n        failed', '    if (index >= r->n) {\n        failed'),
@@ -557,7 +558,7 @@ mutants = [
     ('sheets-made-document-touches', 'sheets', 'adopted', '    if (owner != NULL && d_in_window_tree(owner, root))',
      '    if (owner != NULL)'),
     ('sheets-touch-detached', 'sheets', 'rules', '    if (r->detached) return;\n    if (d_sheet_constructed(sheet)) {',
-     '    if (d_sheet_constructed(sheet)) {'),
+     '    (void)r;\n    if (d_sheet_constructed(sheet)) {'),
     ('sheets-delete-keeps-parent', 'sheets', 'rules', '    rule->sheet = NULL;\n    if (rule->wrapper', '    if (rule->wrapper'),
     ('sheets-delete-keeps-holder', 'sheets', 'rules',
      '    if (rule->wrapper != NULL) d_view_release(dom->engine, rule->wrapper);\n    else rule_free(dom, rule);',
