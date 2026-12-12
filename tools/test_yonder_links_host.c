@@ -909,7 +909,8 @@ static void page_end(Page *p)
 
 static links_open_ask_t ask_for(const char *address, const char *name)
 {
-    return (links_open_ask_t){.popups = true, .address = address, .name = name, .name_length = strlen(name),
+    // A touched page under `allow`: opened without a question.
+    return (links_open_ask_t){.popups = LINKS_POPUPS_ALLOW, .touched = true, .address = address, .name = name, .name_length = strlen(name),
                               .width = 480, .height = 360, .cookies = 1,
                               .document_address = "https://a.test/signin", .document_origin = "https://a.test",
                               .from = "https://a.test/signin", .activation = true};
@@ -1426,7 +1427,7 @@ static void refusal_cases(void)
     p.t = links_make(&p.env);
     links_token_t token;
     links_open_ask_t ask = ask_for("https://b.test/", "");
-    ask.popups = false;
+    ask.popups = LINKS_POPUPS_OFF;
     check(links_open(p.t, &ask, &token) == LINKS_REFUSED && token == LINKS_NO_TOKEN, "refusals: popups off");
     ask = ask_for("JavaScript:alert(1)", "");
     check(links_open(p.t, &ask, &token) == LINKS_REFUSED, "refusals: javascript:");
@@ -1488,6 +1489,246 @@ static void unlinked_case(void)
     check(!links_reaped(p.t, 4242), "unlinked: a stranger's pid is not a row");
     p.mode = SPAWN_FAIL;
     check(links_open(p.t, &ask, &token) == LINKS_REFUSED, "unlinked: a failed spawn");
+    page_end(&p);
+}
+
+// ── Questions (WINDOW_OPEN.md § 4, the person's answer) ───────────────
+
+static links_counts_t counts_now(const links_t *t)
+{
+    links_counts_t c;
+    links_counts(t, &c);
+    return c;
+}
+
+// Admission's order: who is asked, who is not, and who is refused.
+static void admission_cases(void)
+{
+    Page p;
+    page_init(&p, "opener");
+    p.mode = SPAWN_FAKE;
+    p.t = links_make(&p.env);
+    links_token_t token, other;
+    links_open_ask_t ask = ask_for("https://b.test/", "");
+    ask.popups = LINKS_POPUPS_ASK;
+    unsigned rings = p.rings;
+    check(links_open(p.t, &ask, &token) == LINKS_ASKED && token != LINKS_NO_TOKEN && p.rings == rings,
+          "admission: ask asks, and rings nothing");
+    check(links_asking(p.t, token) && info_of(p.t, token).question && !info_of(p.t, token).unlinked,
+          "admission: the slot holds the question");
+    links_turn(p.t, page_now(&p));
+    links_turn(p.t, page_now(&p));
+    check(only_window(&p) == NULL && state_of(p.t, token) == LINKS_ASKING, "admission: nothing starts while asked");
+    uint32_t lane;
+    check(links_lane(p.t, token, &lane) == LINKS_IS_CLOSED, "admission: a question gives no lane");
+    links_mirror_t m;
+    links_state(p.t, token, &m);
+    check(!m.closed, "admission: the handle is not closed while asked");
+    // Another ask that would raise a question, while one is up.
+    ask.question_up = true;
+    check(links_open(p.t, &ask, &other) == LINKS_REFUSED && other == LINKS_NO_TOKEN, "admission: busy under ask");
+    ask.popups = LINKS_POPUPS_ALLOW;
+    ask.touched = false;
+    check(links_open(p.t, &ask, &other) == LINKS_REFUSED, "admission: busy under allow, untouched");
+    check(counts_now(p.t).refused_busy == 2, "admission: each busy refusal counted");
+    // Not asked, so not busy: a touched page under allow, and a press.
+    ask.touched = true;
+    check(links_open(p.t, &ask, &other) == LINKS_OPENED, "admission: allow, touched, opens with a question up");
+    check(close_now(&p, other) == LINKS_OK, "admission: closed");
+    ask.popups = LINKS_POPUPS_ASK;
+    ask.touched = false;
+    ask.pressed = true;
+    ask.activation = false;
+    check(links_open(p.t, &ask, &other) == LINKS_OPENED, "admission: a press opens under ask, a question up");
+    check(close_now(&p, other) == LINKS_OK, "admission: closed again");
+    ask.question_up = false;
+    ask.pressed = false;
+    // allow asks an untouched page and opens a touched one.
+    ask.popups = LINKS_POPUPS_ALLOW;
+    check(links_open(p.t, &ask, &other) == LINKS_ASKED, "admission: allow asks an untouched page");
+    check(links_answer(p.t, other, LINKS_SAY_WITHDRAW) == LINKS_ANSWER_CLOSED, "admission: withdrawn");
+    // After a No: refused without transient activation, whatever the
+    // setting; asked with it; opened by a press.
+    ask.said_no = true;
+    ask.touched = true;
+    check(links_open(p.t, &ask, &other) == LINKS_REFUSED, "admission: after No, allow and touched, refused");
+    ask.popups = LINKS_POPUPS_ASK;
+    check(links_open(p.t, &ask, &other) == LINKS_REFUSED, "admission: after No, ask, refused");
+    ask.noopener = true;
+    check(links_open(p.t, &ask, &other) == LINKS_REFUSED, "admission: after No, unlinked, refused");
+    ask.noopener = false;
+    check(counts_now(p.t).refused_after_no == 3, "admission: each after-No refusal counted");
+    ask.activation = true;
+    check(links_open(p.t, &ask, &other) == LINKS_ASKED, "admission: after No, transient activation asks");
+    check(links_answer(p.t, other, LINKS_SAY_WITHDRAW) == LINKS_ANSWER_CLOSED, "admission: withdrawn again");
+    ask.activation = false;
+    ask.pressed = true;
+    check(links_open(p.t, &ask, &other) == LINKS_OPENED, "admission: after No, a press opens");
+    check(close_now(&p, other) == LINKS_OK, "admission: closed a third time");
+    // off refuses a press too: yonder reads a pressed link in place itself.
+    ask.popups = LINKS_POPUPS_OFF;
+    check(links_open(p.t, &ask, &other) == LINKS_REFUSED && counts_now(p.t).refused_popups == 1,
+          "admission: off refuses");
+    links_counts_t c = counts_now(p.t);
+    check(c.asked == 3 && c.withdrawn == 2 && c.answered_yes == 0 && c.answered_no == 0,
+          "admission: questions counted");
+    check(links_answer(p.t, token, LINKS_SAY_NO) == LINKS_ANSWER_CLOSED, "admission: the first answered No");
+    page_end(&p);
+}
+
+// A linked question: Yes starts it at the next turn, watching the jar only
+// from then; No and every way a slot ends withdraw it.
+static void question_linked_cases(void)
+{
+    Page p;
+    page_init(&p, "opener");
+    p.t = links_make(&p.env);
+    jar_set(&p, "sid=1");
+    links_token_t token, found;
+    links_open_ask_t ask = ask_for("https://b.test/", "w");
+    ask.popups = LINKS_POPUPS_ASK;
+    check(links_open(p.t, &ask, &token) == LINKS_ASKED, "question: asked");
+    links_turn(p.t, page_now(&p));
+    check(p.jar->watches == 0 && !p.jar->watching, "question: the jar is not watched while asked");
+    // The name finds it while asked; a new address is the start's.
+    links_open_ask_t again = ask_for("https://b.test/again", "w");
+    again.popups = LINKS_POPUPS_ASK;
+    check(links_open(p.t, &again, &found) == LINKS_FOUND && found == token, "question: found by its name");
+    // A post made while the question is up waits behind the start.
+    check(links_post(p.t, token, "https://a.test", "*", pack_of("asked"), 5, NULL, 0) == LINKS_OK,
+          "question: a post while asked is queued");
+    check(links_answer(p.t, token, LINKS_SAY_YES) == LINKS_ANSWER_STARTING && !links_asking(p.t, token),
+          "question: Yes starts it");
+    check(links_answer(p.t, token, LINKS_SAY_YES) == LINKS_ANSWER_NONE, "question: answered once");
+    check(only_window(&p) == NULL, "question: nothing spawned before the turn");
+    links_turn(p.t, page_now(&p));
+    check(p.jar->watches == 1 && p.jar->watching, "question: the jar watched from the start");
+    Window *w = only_window(&p);
+    Page *c = w ? w->page : NULL;
+    check(c && c->t && (c->start.hello.bits & OWL_HELLO_JAR) && c->start.hello.width == 480 &&
+              c->start.hello.name.length == 1 && c->start.has_state,
+          "question: HELLO put again with the jar's bit, the rest kept");
+    if (c && c->t) {
+        char address[OWL_ADDRESS_MAX + 1];
+        span_copy(address, c->start.navigate.address);
+        check(strcmp(address, "https://b.test/again") == 0, "question: the start's address is the found one's");
+    }
+    check(pump(&p, until_state, &token, false), "question: open after Yes");
+    unsigned one = 1;
+    check(c && (pump(&p, until_messages, &one, false) || c->messages == 1) && c->messages == 1 &&
+              c->last_pack_length == 5 && memcmp(c->last_pack, "asked", 5) == 0,
+          "question: the post made while asked arrives after Yes");
+    check(close_now(&p, token) == LINKS_OK, "question: closed");
+    check(pump(&p, until_slot_free, &token, false), "question: gone");
+    links_counts_t c0 = counts_now(p.t);
+    check(c0.asked == 1 && c0.answered_yes == 1 && c0.opened == 1 && c0.withdrawn == 0, "question: Yes counted");
+    // No.
+    check(links_open(p.t, &ask, &token) == LINKS_ASKED, "question: asked again");
+    check(links_answer(p.t, token, LINKS_SAY_NO) == LINKS_ANSWER_CLOSED, "question: No");
+    links_mirror_t m;
+    links_state(p.t, token, &m);
+    check(m.closed && state_of(p.t, token) == LINKS_FREE && !links_asking(p.t, token),
+          "question: No reads closed, slot freed");
+    check(counts_now(p.t).answered_no == 1 && counts_now(p.t).withdrawn == 0, "question: No counted, not withdrawn");
+    check(links_answer(p.t, token, LINKS_SAY_NO) == LINKS_ANSWER_NONE, "question: no second No");
+    // w.close() while asked.
+    check(links_open(p.t, &ask, &token) == LINKS_ASKED, "question: asked a third time");
+    check(close_now(&p, token) == LINKS_OK && !links_asking(p.t, token), "question: closed while asked");
+    check(counts_now(p.t).withdrawn == 1, "question: a close withdraws");
+    // The asking frame ends, its cluster retires, the policy switches, the
+    // window leaves.
+    links_open_ask_t framed = ask;
+    framed.context = "frame";
+    framed.cluster = "cl";
+    check(links_open(p.t, &framed, &token) == LINKS_ASKED, "question: a frame asks");
+    links_context_ended(p.t, "frame");
+    check(!links_asking(p.t, token) && counts_now(p.t).withdrawn == 2, "question: its frame ended withdraws");
+    check(links_open(p.t, &framed, &token) == LINKS_ASKED, "question: a frame asks again");
+    links_cluster_retired(p.t, "cl");
+    check(!links_asking(p.t, token) && counts_now(p.t).withdrawn == 3, "question: its cluster retired withdraws");
+    check(links_open(p.t, &ask, &token) == LINKS_ASKED, "question: asked under a policy");
+    links_policy_sever(p.t);
+    check(!links_asking(p.t, token) && counts_now(p.t).withdrawn == 4, "question: a policy switch withdraws");
+    check(links_open(p.t, &ask, &token) == LINKS_ASKED, "question: asked before leaving");
+    // Spawn fails after Yes.
+    links_token_t failing;
+    links_open_ask_t second = ask_for("https://b.test/2", "");
+    second.popups = LINKS_POPUPS_ALLOW;
+    second.touched = false;
+    check(links_open(p.t, &second, &failing) == LINKS_ASKED, "question: allow asks untouched");
+    p.mode = SPAWN_FAIL;
+    check(links_answer(p.t, failing, LINKS_SAY_YES) == LINKS_ANSWER_STARTING, "question: Yes before a failing spawn");
+    links_turn(p.t, page_now(&p));
+    links_state(p.t, failing, &m);
+    check(m.closed && counts_now(p.t).spawn_failed == 1, "question: a failed spawn after Yes reads closed");
+    p.mode = SPAWN_REAL;
+    links_leave(p.t);
+    check(!links_asking(p.t, token) && counts_now(p.t).withdrawn == 5, "question: leaving withdraws");
+    page_end(&p);
+}
+
+// An unlinked question: its start bytes wait in a slot that no page holds,
+// and Yes spawns it then and frees the slot.
+static void question_unlinked_cases(void)
+{
+    Page p;
+    page_init(&p, "opener");
+    p.t = links_make(&p.env);
+    links_token_t token, other;
+    links_open_ask_t ask = ask_for("https://b.test/u", "n");
+    ask.popups = LINKS_POPUPS_ASK;
+    ask.noopener = ask.noreferrer = true;
+    check(links_open(p.t, &ask, &token) == LINKS_ASKED_UNLINKED && token != LINKS_NO_TOKEN,
+          "unlinked question: asked, a token for the question");
+    check(info_of(p.t, token).unlinked && info_of(p.t, token).question, "unlinked question: held in a slot");
+    links_turn(p.t, page_now(&p));
+    check(only_window(&p) == NULL, "unlinked question: nothing spawned while asked");
+    // Its name is not a window's to find.
+    links_open_ask_t named = ask_for("https://b.test/", "n");
+    check(links_open(p.t, &named, &other) == LINKS_OPENED && other != token, "unlinked question: not found by name");
+    check(close_now(&p, other) == LINKS_OK, "unlinked question: the named one closed");
+    check(links_answer(p.t, token, LINKS_SAY_YES) == LINKS_ANSWER_STARTED && state_of(p.t, token) == LINKS_FREE,
+          "unlinked question: Yes started it, slot freed");
+    Window *w = only_window(&p);
+    check(w && w->page && w->page->start.ok && (w->page->start.hello.bits & OWL_HELLO_NOOPENER) &&
+              !(w->page->start.hello.bits & OWL_HELLO_JAR) && !w->page->start.has_state &&
+              w->page->start.navigate.from.length == 0,
+          "unlinked question: HELLO and NAVIGATE, no STATE, no jar");
+    links_counts_t c = counts_now(p.t);
+    check(c.unlinked == 1 && c.answered_yes == 1 && c.asked == 1 && c.opened == 1, "unlinked question: counted");
+    check(links_open(p.t, &ask, &token) == LINKS_ASKED_UNLINKED, "unlinked question: asked again");
+    check(links_answer(p.t, token, LINKS_SAY_NO) == LINKS_ANSWER_CLOSED && state_of(p.t, token) == LINKS_FREE,
+          "unlinked question: No frees it");
+    check(links_open(p.t, &ask, &token) == LINKS_ASKED_UNLINKED, "unlinked question: asked a third time");
+    p.mode = SPAWN_FAIL;
+    check(links_answer(p.t, token, LINKS_SAY_YES) == LINKS_ANSWER_FAILED && state_of(p.t, token) == LINKS_FREE,
+          "unlinked question: a failed spawn after Yes");
+    c = counts_now(p.t);
+    check(c.spawn_failed == 1 && c.unlinked == 1 && c.answered_yes == 2 && c.answered_no == 1,
+          "unlinked question: the failure counted");
+    page_end(&p);
+}
+
+// A question holds its place against the limit, linked or not.
+static void question_limit_case(void)
+{
+    Page p;
+    page_init(&p, "opener");
+    p.mode = SPAWN_FAKE;
+    p.t = links_make(&p.env);
+    links_token_t tokens[8], token;
+    links_open_ask_t ask = ask_for("https://b.test/", "");
+    ask.popups = LINKS_POPUPS_ASK;
+    for (int i = 0; i < 8; i++) {
+        ask.noopener = i % 2 == 1;
+        check(links_open(p.t, &ask, &tokens[i]) == (ask.noopener ? LINKS_ASKED_UNLINKED : LINKS_ASKED),
+              "question limit: eight asked");
+    }
+    ask.pressed = true;
+    check(links_open(p.t, &ask, &token) == LINKS_REFUSED && counts_now(p.t).refused_limit == 1,
+          "question limit: a ninth refused, a press too");
+    for (int i = 0; i < 8; i++) links_answer(p.t, tokens[i], LINKS_SAY_NO);
+    check(table_empty(p.t), "question limit: every No frees its slot");
     page_end(&p);
 }
 
@@ -2924,12 +3165,13 @@ static void jar_order_case(void)
     links_open_ask_t ask = ask_for("https://b.test/", "");
     ask.opener_policy = 3;
     check(links_open(p.t, &ask, &token) == LINKS_OPENED, "jar order: open");
-    check(p.jar->watches == 1 && p.jar->watching, "jar order: the first link watches the jar");
+    check(p.jar->watches == 0 && !p.jar->watching, "jar order: a link not yet started does not watch");
     check(links_post(p.t, token, "https://a.test", "*", pack_of("early"), 5, NULL, 0) == LINKS_OK, "jar order: a post asked");
     check(links_navigate(p.t, token, "https://b.test/instead", false, "", "https://a.test", false) == LINKS_OK,
           "jar order: a navigate asked");
     jar_set(&p, "asking=2");
     links_turn(p.t, page_now(&p));
+    check(p.jar->watches == 1 && p.jar->watching, "jar order: the first link watches the jar from its start");
     Window *w = only_window(&p);
     Page *c = w ? w->page : NULL;
     check(c && c->t && (c->start.hello.bits & OWL_HELLO_JAR), "jar order: HELLO says a tell follows");
@@ -3410,7 +3652,7 @@ static void jar_policy_cases(void)
 }
 
 // Cookies off: the jar will not watch, so nothing is told and HELLO says
-// nothing follows; the next link asks again.
+// nothing follows; the next link asks again at its start.
 static void jar_off_case(void)
 {
     Page p;
@@ -3421,16 +3663,18 @@ static void jar_off_case(void)
     p.t = links_make(&p.env);
     links_token_t token;
     links_open_ask_t ask = ask_for("https://b.test/", "");
-    check(links_open(p.t, &ask, &token) == LINKS_OPENED && p.jar->watches == 1 && !p.jar->watching,
-          "jar off: open, the jar not watched");
+    check(links_open(p.t, &ask, &token) == LINKS_OPENED && p.jar->watches == 0, "jar off: open");
     links_turn(p.t, page_now(&p));
+    check(p.jar->watches == 1 && !p.jar->watching, "jar off: started, the jar not watched");
     links_start_t *start = malloc(sizeof(*start));
     links_start_read(only_window(&p)->in, start);
     check(start->ok && !(start->hello.bits & OWL_HELLO_JAR), "jar off: HELLO says no tell follows");
     free(start);
     check(info_of(p.t, token).jar_told_records == 0, "jar off: nothing told");
     links_token_t other;
-    check(links_open(p.t, &ask, &other) == LINKS_OPENED && p.jar->watches == 2, "jar off: the next link asks again");
+    check(links_open(p.t, &ask, &other) == LINKS_OPENED, "jar off: the next link");
+    links_turn(p.t, page_now(&p));
+    check(p.jar->watches == 2, "jar off: the next link asks again");
     page_end(&p);
 }
 
@@ -3703,6 +3947,10 @@ int main(void)
     jar_longest_case(), handles_closed("jar longest");
     lanes_case(), handles_closed("lanes");
     lanes_lost_case(), handles_closed("lanes lost");
+    admission_cases(), handles_closed("admission");
+    question_linked_cases(), handles_closed("question linked");
+    question_unlinked_cases(), handles_closed("question unlinked");
+    question_limit_case(), handles_closed("question limit");
     check(threads_live() == 0, "no thread outlives its case");
     check(s_copy_violations == 0, "no copy was read with patience");
     printf("links: %u checks, %u failed\n", checks, failures);

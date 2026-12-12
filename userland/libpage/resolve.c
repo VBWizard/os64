@@ -346,23 +346,25 @@ bool p_document_url(os64_page_t *page, const char *text)
     return true;
 }
 
-// The first `base` with an `href`, wherever libhtml kept it — the body
-// included, since a misplaced one is left where it was found. An EMPTY href
-// counts and outranks a later base that names somewhere else, because
-// `<base href="">` resolves to the document's own address.
-static const char *find_base(const os64_html_node_t *n)
+// The first `base` with an `href`, and the first with a `target`, wherever
+// libhtml kept them — the body included, since a misplaced one is left
+// where it was found — in one walk, which ends once both are found. An
+// EMPTY href counts and outranks a later base that names somewhere else,
+// because `<base href="">` resolves to the document's own address; an
+// empty target counts too, as HTML's "get an element's target" reads it.
+static bool find_base(const os64_html_node_t *n, const char **href, const char **target)
 {
     for (; n != NULL; n = n->next) {
         if (p_is(n, OS64_HTML_TAG_BASE)) {
-            const char *href = p_attr(n, "href");
-            if (href != NULL)
-                return href;
+            if (*href == NULL)
+                *href = p_attr(n, "href");
+            if (*target == NULL)
+                *target = p_attr(n, "target");
         }
-        const char *found = find_base(n->first_child);
-        if (found != NULL)
-            return found;
+        if ((*href != NULL && *target != NULL) || find_base(n->first_child, href, target))
+            return true;
     }
-    return NULL;
+    return false;
 }
 
 bool p_base(os64_page_t *page)
@@ -378,7 +380,13 @@ bool p_base(os64_page_t *page)
                                    : page->doc != NULL ? page->doc->document : NULL;
     if (root == NULL && page->doc != NULL)
         root = page->doc->html;
-    const char *href = find_base(root);
+    const char *href = NULL, *target = NULL;
+    (void)find_base(root, &href, &target);
+    // Copied: a link pressed after a script changed the tree reads the
+    // target the model was built with, as it reads the base URL.
+    page->base_target = target != NULL ? p_copy(page, target, os64_strlen(target)) : NULL;
+    if (target != NULL && page->base_target == NULL)
+        return false;
     if (href == NULL)
         return true;
 

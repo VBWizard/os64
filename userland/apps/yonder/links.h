@@ -57,7 +57,8 @@ typedef uint64_t links_token_t;
 
 typedef enum {
     LINKS_FREE = 0,
-    LINKS_ASKING,    // admitted; the window starts at the next links_turn
+    LINKS_ASKING,    // admitted; the window starts at the next links_turn, or,
+                     // held for the person's answer, after links_answer's Yes
     LINKS_STARTING,  // started; its HELLO has not come
     LINKS_OPEN,
     LINKS_SEVERED,   // the asking context ended or its cluster retired
@@ -219,10 +220,17 @@ typedef struct links links_t;
 // A table of links, made at the first open; NULL when out of memory.
 links_t *links_make(const links_env_t *env);
 
+// The window's `popups` setting (WINDOW_OPEN.md § 4).
+typedef enum {
+    LINKS_POPUPS_OFF,    // every open refused (yonder follows a link or GET form aimed at _blank in place)
+    LINKS_POPUPS_ALLOW,  // opened, but a top document not yet used is asked about
+    LINKS_POPUPS_ASK,    // each window asked about, but for the person's own press
+} links_popups_t;
+
 typedef struct {
     const void *context;    // the frame context that asked, NULL for the window
     const void *cluster;    // what retires a frame-filed link
-    bool popups;            // the setting allows windows
+    links_popups_t popups;
     const char *address;    // absolute, "" for about:blank
     const char *name;       // `name_length` bytes, none for _blank
     size_t name_length;
@@ -233,7 +241,13 @@ typedef struct {
     // script's own navigation takes (`from`: its referrer, "" when cut).
     const char *document_address, *document_origin;
     const char *from;
-    bool activation;
+    // `activation`: the asking document's transient activation (a press in
+    // the last moments). `pressed`: the person's own press of a link or a
+    // form, never asked about. `touched`: the top document has been used
+    // (sticky activation). `said_no`: the person answered No to a window
+    // this top document asked for. `question_up`: a question is on the
+    // window's bar, or owed to it.
+    bool activation, pressed, touched, said_no, question_up;
     // The policy the new window's first, blank document starts from, as
     // the start's NAVIGATE carries it (owl.h): 0 for none, else 1 to
     // OWL_OPENER_POLICIES.
@@ -241,13 +255,44 @@ typedef struct {
 } links_open_ask_t;
 
 typedef enum {
-    LINKS_OPENED,        // a new link in ASKING: `*token`
-    LINKS_FOUND,         // an open child link of that name: `*token`
-    LINKS_UNLINKED,      // a window started with no link (noopener)
-    LINKS_REFUSED,       // the counters say why
+    LINKS_OPENED,          // a new link in ASKING: `*token`
+    LINKS_FOUND,           // an open child link of that name: `*token`
+    LINKS_UNLINKED,        // a window started with no link (noopener)
+    LINKS_REFUSED,         // the counters say why
+    LINKS_ASKED,           // a new link in ASKING held for the person's answer: `*token`
+    LINKS_ASKED_UNLINKED,  // a window with no link held for the answer: `*token` names the
+                           // question, and is never given to a page
 } links_open_answer_t;
 
+// Admission (WINDOW_OPEN.md § 4), in this order: a javascript: address is
+// refused; a name an open child holds is FOUND; `off` refuses; past the
+// limit, or a name too long, refuses; a person's own press starts; a top
+// document the person said No to is refused without transient activation;
+// then an ask under `ask`, or under `allow` from an untouched top
+// document, is ASKED, or refused while another question is up; anything
+// else starts.
 links_open_answer_t links_open(links_t *t, const links_open_ask_t *ask, links_token_t *token);
+
+typedef enum {
+    LINKS_SAY_NO,        // the person's No: nothing starts
+    LINKS_SAY_YES,       // the person's Yes
+    LINKS_SAY_WITHDRAW,  // the question went without an answer (counted as withdrawn)
+} links_say_t;
+
+typedef enum {
+    LINKS_ANSWER_NONE,      // no question is held under that token
+    LINKS_ANSWER_CLOSED,    // No or withdrawn: the slot is free, nothing started
+    LINKS_ANSWER_STARTING,  // Yes to a linked window: it starts at the next links_turn
+    LINKS_ANSWER_STARTED,   // Yes to an unlinked window: started now
+    LINKS_ANSWER_FAILED,    // Yes to an unlinked window whose spawn failed (counted)
+} links_answer_kind_t;
+
+// The answer to the question `token` names (LINKS_ASKED or
+// LINKS_ASKED_UNLINKED).
+links_answer_kind_t links_answer(links_t *t, links_token_t token, links_say_t say);
+// True while `token` names a question still waiting for its answer: false
+// once the slot has gone (closed, its context ended, the window leaving).
+bool links_asking(const links_t *t, links_token_t token);
 
 // ── The opened window ────────────────────────────────────────────────────
 
@@ -471,6 +516,8 @@ typedef struct {
     uint64_t generation;
     links_token_t token;
     bool closing;            // CLOSE asked
+    bool question;           // held for the person's answer
+    bool unlinked;           // a window with no link, held while asked
     const void *context;
     const char *origin;      // the mirror's
     uint64_t out_records, out_bytes, in_records, in_bytes, full;
@@ -497,6 +544,10 @@ bool links_last(const links_t *t, uint32_t slot, links_info_t *out);
 typedef struct {
     uint64_t opened, found, unlinked;
     uint64_t refused_popups, refused_limit, refused_name, refused_javascript, refused_memory;
+    // Questions: asked, answered, gone unanswered (closed, their context
+    // ended, the window left, the bar taken), and asks refused while one
+    // was up or by a top document the person said No to.
+    uint64_t asked, answered_yes, answered_no, withdrawn, refused_busy, refused_after_no;
     uint64_t spawn_failed;
     uint64_t severed_by_policy;  // links links_policy_sever severed
     // How the first load's hold ended (links_hold).

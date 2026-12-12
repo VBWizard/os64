@@ -121,7 +121,7 @@ static void opened_main(int32_t in, int32_t out, int32_t copy) {
     s_links=NULL; memset(s_mirrors,0,sizeof(s_mirrors)); s_document_sent[0]='\0'; s_document_serial=0;
     load_drop();
     checks=failures=0;
-    s_opened=true; s_popups=true; s_leaving=NULL;
+    s_opened=true; s_popups=LINKS_POPUPS_ALLOW; s_leaving=NULL;
     /* Its jar is its own, empty, with no file (the copy forked is the
      * opener's), and its clock is the links' (os64_micros), so the hold's
      * deadline is ahead of it. */
@@ -284,11 +284,13 @@ static void windows_table_free(void) {
 }
 
 /* The opener's page, its clock moved to the links' (os64_micros, which a
- * link's reader stamps an arrival with), so what arrives is due. */
+ * link's reader stamps an arrival with), so what arrives is due, and the
+ * person's press on it given, so `popups = allow` opens unasked. */
 static void windows_load(const char *html) {
     load_open(html);
     now_ms=(uint64_t)clock_us/1000+1000;
     fload_settle();
+    yonder_scripts_activate(page_host(&g.page));
 }
 
 /* The opener's jar case (WINDOWS_CHILD_JAR): a real jar and cookie file
@@ -372,7 +374,7 @@ static void windows_jar_case(const char *mode) {
 static void windows_supersede_case(const char *mode, bool typed) {
     char name[240];
     const char *kind=typed ? "typed" : "superseded";
-    s_popups=true;
+    s_popups=LINKS_POPUPS_ALLOW;
     s_window_case=typed ? WINDOWS_LOCAL : WINDOWS_SUPERSEDE;
     s_nlanded=0; s_landed_trip=NULL;
     s_reaped_before=s_reaped; s_failed_before=s_reaped_failed;
@@ -470,6 +472,122 @@ static void windows_policy_case(const char *mode) {
     s_opened_name[0]='\0';
 }
 
+/* THE QUESTION (WINDOW_OPEN.md § WO.5, as built): under ask, open answers
+ * a handle at once and the bar asks; nothing starts before Yes, and a
+ * second ask while it is up is refused. A No closes the handle and marks
+ * the page, whose next ask with no press is refused; a press asks again,
+ * and the page going withdraws that question. Under allow, a page nobody
+ * has used is asked. */
+static void windows_question_case(const char *mode) {
+    char name[240];
+    static char record[65536];
+    links_counts_t c;
+    s_popups=LINKS_POPUPS_ASK;
+    s_window_case=WINDOWS_OPENER_GOES;
+    s_reaped_before=s_reaped; s_failed_before=s_reaped_failed;
+    unsigned spawned=s_spawned;
+    windows_load(WINDOWS_OPENER);
+    check(frames_js("w=open('http://b.test/child.html','kid');say(w?'handle':'null');say('closed '+w.closed)"),
+          "windows: a page asks under ask");
+    for (int i=0;i<3;i++) windows_pass();
+    links_counts(s_links,&c);
+    snprintf(name,sizeof(name),"windows (%s): under ask, open answers a handle at once, not closed; the bar asks "
+             "in the opener's words and nothing starts",mode);
+    check(strncmp(load_log(),"handle,closed false",19)==0 && g.asker==ASK_WINDOW && c.asked==1 &&
+          s_spawned==spawned && strstr(g.qtext,"http://fixture.test wants to open a window at b.test")!=NULL,name);
+    check(frames_js("say(String(open('http://b.test/child.html','other')))"),"windows: a second ask while one is up");
+    links_counts(s_links,&c);
+    snprintf(name,sizeof(name),"windows (%s): a second ask while the bar is up answers null, counted",mode);
+    check(strstr(load_log(),",null")!=NULL && c.refused_busy==1 && c.asked==1 && g.asker==ASK_WINDOW,name);
+    bar_answered(true);
+    snprintf(name,sizeof(name),"windows (%s): Yes starts the window, which says hello",mode);
+    check(windows_until(windows_hello) && s_spawned==spawned+1,name);
+    check(frames_js("w.close()") && windows_until(windows_closed_seen),"windows: the window asked for closes");
+    snprintf(name,sizeof(name),"windows (%s): the window Yes started is reaped, its checks passed",mode);
+    check(windows_until(windows_reaped) && s_reaped_failed==s_failed_before,name);
+    links_counts(s_links,&c);
+    check(c.answered_yes==1 && c.answered_no==0,"windows: the Yes is counted");
+    load_drop();
+    windows_table_free();
+
+    /* No, then the after-No rule, then a press asking again. */
+    spawned=s_spawned;
+    windows_load(WINDOWS_OPENER);
+    check(frames_js("w=open('http://b.test/child.html','kid');say(w?'handle':'null')") && g.asker==ASK_WINDOW,
+          "windows: the page asks again");
+    bar_answered(false);
+    windows_pass();
+    check(frames_js("say('closed '+w.closed);say(String(open('http://b.test/child.html','again')))"),
+          "windows: after the No, the page reads its handle and asks with no press");
+    links_counts(s_links,&c);
+    snprintf(name,sizeof(name),"windows (%s): No closes the handle; the page's next ask with no press answers null, "
+             "counted, and the status line says a press asks again",mode);
+    check(os64_streq(load_log(),"handle,closed true,null") && c.answered_no==1 && c.refused_after_no==1 &&
+          c.asked==1 && g.asker==ASK_NONE && s_spawned==spawned && strstr(g.status_text,"after a No")!=NULL,name);
+    yonder_scripts_activate(page_host(&g.page));
+    check(frames_js("say(String(!!open('http://b.test/child.html','pressed')))"),"windows: the page asks at a press");
+    links_counts(s_links,&c);
+    snprintf(name,sizeof(name),"windows (%s): after a No, a press asks again",mode);
+    check(strstr(load_log(),",true")!=NULL && c.asked==2 && g.asker==ASK_WINDOW,name);
+    diag_observe(load_root(),"when asked");
+    yonder_diag_render(load_root()->diag,record,sizeof(record));
+    snprintf(name,sizeof(name),"windows (%s): the record's questions line counts the asks and the answers",mode);
+    check(strstr(record,"questions: asked 2: yes 0, no 1, withdrawn 0; refused: off 0, a question up 0, after a No 1")
+          !=NULL,name);
+    load_drop();
+    links_counts(s_links,&c);
+    snprintf(name,sizeof(name),"windows (%s): the page going withdraws its question, and nothing starts",mode);
+    check(c.withdrawn==1 && g.asker==ASK_NONE && g.window_token==LINKS_NO_TOKEN && s_spawned==spawned,name);
+    windows_table_free();
+
+    /* Allow, a page nobody has used: asked, and Esc's No answers it. */
+    s_popups=LINKS_POPUPS_ALLOW;
+    load_open(WINDOWS_OPENER);
+    now_ms=(uint64_t)clock_us/1000+1000;
+    fload_settle();
+    check(frames_js("w=open('http://b.test/child.html','kid');say(w?'handle':'null')"),
+          "windows: an untouched page asks under allow");
+    links_counts(s_links,&c);
+    snprintf(name,sizeof(name),"windows (%s): under allow, a page nobody has used is asked",mode);
+    check(os64_streq(load_log(),"handle") && c.asked==1 && g.asker==ASK_WINDOW && s_spawned==spawned,name);
+    bar_answered(false);
+    links_counts(s_links,&c);
+    check(c.answered_no==1 && g.asker==ASK_NONE && s_spawned==spawned,"windows: its No starts nothing");
+    load_drop();
+    windows_table_free();
+}
+
+/* A LINK AIMED AT _blank (WINDOW_OPEN.md § 4): a script's click() is asked
+ * about under ask; the person's own press is not, and starts an unlinked
+ * window (refused at its spawn here, so no copy of this process runs a
+ * window with no link). */
+static void windows_link_door_case(const char *mode) {
+    char name[240];
+    links_counts_t c;
+    s_popups=LINKS_POPUPS_ASK;
+    unsigned spawned=s_spawned;
+    load_open("<p id=out>-</p><p><a id=c href=http://b.test/alone.html target=_blank>a window</a></p>");
+    now_ms=(uint64_t)clock_us/1000+1000;
+    fload_settle();
+    check(frames_js("document.getElementById('c').click()"),"windows: a script clicks a link aimed at _blank");
+    links_counts(s_links,&c);
+    snprintf(name,sizeof(name),"windows (%s): under ask, a script's click() on a _blank link is asked about, and "
+             "the page stays",mode);
+    check(s_links!=NULL && c.asked==1 && g.asker==ASK_WINDOW && s_spawned==spawned &&
+          fnav_trip()==NULL,name);
+    bar_answered(false);
+    s_spawn_refuse=1;
+    input_click_at("c");
+    links_counts(s_links,&c);
+    snprintf(name,sizeof(name),"windows (%s): the person's own press on it is not asked about: its unlinked window "
+             "is started, and the page stays",mode);
+    check(c.asked==1 && c.spawn_failed==1 && g.asker==ASK_NONE && s_spawn_refuse==0 &&
+          fnav_trip()==NULL,name);
+    load_drop();
+    windows_table_free();
+    s_popups=LINKS_POPUPS_ALLOW;
+}
+
 static void windows_cases(void) {
     const char *mode=s_frames_switch ? "frames on" : "frames off";
     char name[240];
@@ -485,24 +603,24 @@ static void windows_cases(void) {
     check(s_links==NULL && strstr(record,"\nwindows")==NULL,name);
     load_drop();
 
-    /* POPUPS OFF: open answers null, counted, and the status line names
-     * the setting. */
-    s_popups=false;
-    load_open(WINDOWS_OPENER);
-    fload_settle();
+    /* POPUPS OFF: open answers null, counted, nothing is asked, and the
+     * status line names the setting. */
+    s_popups=LINKS_POPUPS_OFF;
+    windows_load(WINDOWS_OPENER);
     check(frames_js("say(String(open('http://b.test/child.html','kid')))"),"windows: the page asks for a window");
     links_counts_t c; links_counts(s_links,&c);
-    snprintf(name,sizeof(name),"windows (%s): with popups = off, open answers null, the refusal is counted and the "
-             "status line names popups = allow",mode);
-    check(os64_streq(load_log(),"null") && c.refused_popups==1 && c.opened==0 && s_spawned==0 &&
-          strstr(g.status_text,"popups = allow")!=NULL,name);
+    snprintf(name,sizeof(name),"windows (%s): with popups = off, open answers null, the refusal is counted, nothing "
+             "is asked and the status line names the setting",mode);
+    check(os64_streq(load_log(),"null") && c.refused_popups==1 && c.opened==0 && c.asked==0 && s_spawned==0 &&
+          g.asker==ASK_NONE && strstr(g.status_text,"Settings has windows off")!=NULL,name);
     load_drop();
     windows_table_free();
 
     /* THE EXCHANGE: open gives a handle; a post each way, each with
      * event.source the other's WindowProxy; the window disowns its opener;
-     * w.location navigates it; it closes itself, and w.closed says so. */
-    s_popups=true;
+     * w.location navigates it; it closes itself, and w.closed says so.
+     * Under allow, on a page the person has used, nothing is asked. */
+    s_popups=LINKS_POPUPS_ALLOW;
     s_window_case=WINDOWS_EXCHANGE;
     s_nlanded=0; s_landed_trip=NULL;
     s_reaped_before=s_reaped; s_failed_before=s_reaped_failed;
@@ -515,6 +633,9 @@ static void windows_cases(void) {
     snprintf(name,sizeof(name),"windows (%s): the window says hello and hears back, each post's source the "
              "other's window",mode);
     check(heard && strstr(load_log(),"w hello http://b.test,w heard back http://b.test")!=NULL,name);
+    links_counts(s_links,&c);
+    snprintf(name,sizeof(name),"windows (%s): under allow a page the person used is not asked",mode);
+    check(c.asked==0 && g.asker==ASK_NONE,name);
     check(frames_js("w.postMessage('disown','*')") && windows_until(windows_disowned),
           "windows: the window disowns its opener, and says so first");
     check(frames_js("w.location.href='http://b.test/two.html'"),"windows: the opener sends the window elsewhere");
@@ -557,6 +678,8 @@ static void windows_cases(void) {
     windows_supersede_case(mode,false);
     windows_supersede_case(mode,true);
     windows_policy_case(mode);
+    windows_question_case(mode);
+    windows_link_door_case(mode);
 
     if (!s_frames_switch) return;
     /* A FRAME'S LINK: filed under the frame's context, severed when the
@@ -590,5 +713,22 @@ static void windows_cases(void) {
         check(windows_until(windows_reaped) && s_reaped_failed==s_failed_before,name);
         windows_table_free();
     }
+    /* A FRAME'S QUESTION: filed under the frame's context, so the frame
+     * going withdraws it, the bar comes down and nothing starts. */
+    s_popups=LINKS_POPUPS_ASK;
+    fake_answer(NULL,"http://fixture.test/f.html",200,html_type,
+                "<script>var w;function op(){w=open('http://b.test/child.html','fk');return !!w}</script>");
+    unsigned spawned=s_spawned;
+    windows_load("<p id=out>-</p><iframe id=f src=f.html></iframe>");
+    check(frames_js("document.getElementById('out').textContent=String(frames[0].op())") &&
+          os64_streq(load_log(),"true") && g.asker==ASK_WINDOW,"windows: a frame's window is asked about under ask");
+    check(frames_js("document.getElementById('f').remove()"),"windows: the asking frame is removed");
+    windows_pass();
+    links_counts_t fc; links_counts(s_links,&fc);
+    check(g.asker==ASK_NONE && g.window_token==LINKS_NO_TOKEN && fc.withdrawn==1 && fc.answered_no==0 &&
+          s_spawned==spawned,"windows: the asking frame going withdraws its question, and nothing starts");
+    load_drop();
+    windows_table_free();
+    s_popups=LINKS_POPUPS_ALLOW;
     fake_fetch_reset();
 }

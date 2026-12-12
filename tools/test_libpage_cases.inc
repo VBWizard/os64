@@ -10,8 +10,40 @@
 
 // ── A. The base and reference resolution ────────────────────────────────
 
+// `<base target>` as the model keeps it (os64_page_base_target): the first
+// base with a target, found in the walk that finds the first with an href.
+static void base_target_is(const char *name, const char *html, const char *want)
+{
+    checks++;
+    os64_html_document_t *doc = parse(html, "utf-8");
+    os64_page_t *page = doc != NULL ? os64_page_build(doc, kPage, NULL, NULL) : NULL;
+    const char *got = page != NULL ? os64_page_base_target(page) : "(no page)";
+    if (want == NULL ? got != NULL : got == NULL || strcmp(got, want) != 0)
+        fail(name, "base target %s, wanted %s", got != NULL ? got : "(none)", want != NULL ? want : "(none)");
+    os64_page_free(page);
+    os64_html_document_free(doc);
+}
+
+static void base_targets(void)
+{
+    base_target_is("A: no base target", "<base href='http://one/'><a href=x>l</a>", NULL);
+    base_target_is("A: a base target", "<base target=_blank><a href=x>l</a>", "_blank");
+    base_target_is("A: an empty base target counts", "<base target=''><base target=_blank>", "");
+    base_target_is("A: the first base target wins", "<base target=one><base target=two>", "one");
+    base_target_is("A: href and target on two bases", "<base href='http://one/'><base target=main>", "main");
+    base_target_is("A: a target found past the href", "<base target=t><base href='http://one/'>", "t");
+    base_target_is("A: a base target in the body", "<body><p>x<base target=late><a href=x>l</a>", "late");
+    // The href still comes from the first base that has one.
+    run((PCase){.steps = "A1",
+                .name = "A: the href's base, a target's base before it",
+                .html = "<base target=_blank><base href='http://two/b/'><a href=x>l</a>",
+                .link = true,
+                .url = "http://two/b/x"});
+}
+
 static void family_a(void)
 {
+    base_targets();
     run((PCase){.steps = "A4,G1",
                 .name = "A: relative link",
                 .html = "<a href=next.html>x</a>",
