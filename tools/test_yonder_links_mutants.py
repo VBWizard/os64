@@ -15,7 +15,7 @@ beside another harness that edits the same tree; the per-mutant logs are in
 --logs.
 
 Not here, because no test can make them differ from links.c as it is:
-kill_if_owed's own `exit_owed` (the killed window's end-of-file owes the
+kill_if_late's own `exit_owed` (the killed window's end-of-file owes the
 exit again, unless a broken record ended the link inside the close's
 deadline, a race no test can place), and a CLOSE turning the drain off (an
 opened window that took CLOSE ends its link only once its writer is done,
@@ -56,11 +56,20 @@ mutants = [
     ('an-unlinked-window-takes-no-row', LINKS,
      '    row_take(t, pid);\n    t->counts.unlinked++;',
      '    t->counts.unlinked++;'),
+    ('a-reaped-row-stays-named', LINKS,
+     'if (t->slots[j] && t->slots[j]->row == (int32_t)i) t->slots[j]->row = -1;',
+     'if (t->slots[j] && t->slots[j]->row == (int32_t)i && t->slots[j]->row < 0) t->slots[j]->row = -1;'),
 
     # The open's refusals and its name lookup.
     ('javascript-is-matched-by-case', LINKS,
      "if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');",
      "if (c >= 'A' && c <= 'A') c = (char)(c - 'A' + 'a');"),
+    ('a-javascript-open-looks-up-the-name', LINKS,
+     '    if (scheme_is_javascript(ask->address)) {\n        t->counts.refused_javascript++;',
+     '    if (scheme_is_javascript(ask->address) && !find_named(t, ask)) {\n        t->counts.refused_javascript++;'),
+    ('a-javascript-navigate-is-sent', LINKS,
+     'if (address && scheme_is_javascript(address)) return LINKS_IS_JAVASCRIPT;',
+     'if (address && scheme_is_javascript(address) && !address[0]) return LINKS_IS_JAVASCRIPT;'),
     ('a-long-name-is-not-refused-by-name', LINKS,
      'if (ask->name_length > OWL_NAME_MAX) {',
      'if (ask->name_length > OWL_NAME_MAX + 1) {'),
@@ -131,8 +140,8 @@ mutants = [
      'LinkNode *node = os64_malloc(sizeof(*node) + e.length);\n            if (!node) return LINKS_RULE_NO_MEMORY;',
      'LinkNode *node = os64_malloc(sizeof(*node) + e.length);\n            if (!node) continue;'),
     ('a-broken-link-never-ends', LINKS,
-     'bool over = s->p_eof || s->p_stopped || s->p_timed_out || s->p_read_failed || s->p_write_failed;',
-     'bool over = s->p_eof || s->p_timed_out || s->p_read_failed || s->p_write_failed;'),
+     'return s->p_eof || s->p_stopped || s->p_timed_out || s->p_read_failed || s->p_write_failed;',
+     'return s->p_eof || s->p_timed_out || s->p_read_failed || s->p_write_failed;'),
 
     # The reader's bounds, and the room that frees it.
     ('the-record-bound-counts-only-the-readers-list', LINKS,
@@ -188,19 +197,25 @@ mutants = [
      'if (row->used && (s->p_eof || s->p_timed_out)) row->exit_owed = true;',
      'if (row->used && s->p_timed_out) row->exit_owed = true;'),
 
-    # CLOSE and its deadline.
+    # CLOSE and its deadline, the page's.
     ('close-never-kills', LINKS,
-     '    s->kill_owed = true;\n    os64_lock_release(&s->lock);\n    page_ring(s);\n}',
-     '    s->kill_owed = false;\n    os64_lock_release(&s->lock);\n    page_ring(s);\n}'),
-    ('close-waits-out-a-retired-link', LINKS,
-     'bool over = s->eof || s->retired;',
-     'bool over = s->eof;'),
-    ('the-writer-waits-after-focus-not-close', LINKS,
-     'if (type == OWL_CLOSE) writer_close_wait(s);',
-     'if (type == OWL_FOCUS) writer_close_wait(s);'),
+     'if (!close_owed(s) || now_us < s->close_by_us) return;',
+     'if (!close_owed(s) || now_us < s->close_by_us || s->close_by_us) return;'),
+    ('close-kills-a-microsecond-early', LINKS,
+     'if (!close_owed(s) || now_us < s->close_by_us) return;',
+     'if (!close_owed(s) || now_us + 1 < s->close_by_us) return;'),
+    ('close-kills-after-the-end-of-file', LINKS,
+     'return s->close_by_us != 0 && !s->killed && !s->p_eof && s->row >= 0;',
+     'return s->close_by_us != 0 && !s->killed && s->row >= 0;'),
+    ('the-close-deadline-ignores-close-ms', LINKS,
+     '(uint64_t)deadline_ms(t->env.close_ms, LINKS_CLOSE_MS) * 1000',
+     '(uint64_t)LINKS_CLOSE_MS * 1000'),
+    ('the-wake-forgets-a-closing-child', LINKS,
+     'if (s && close_owed(s) && s->close_by_us < wake) wake = s->close_by_us;',
+     'if (s && close_owed(s) && s->close_by_us < wake && !s->closing) wake = s->close_by_us;'),
     ('a-closed-link-takes-verbs', LINKS,
-     '    s->closing = true;\n    return LINKS_OK;',
-     '    s->closing = false;\n    return LINKS_OK;'),
+     '    send_terminal(s, OWL_CLOSE, 0);\n    s->closing = true;',
+     '    send_terminal(s, OWL_CLOSE, 0);\n    s->closing = false;'),
     ('a-closed-window-ends-at-the-end-of-file', LINKS,
      'if (s->close_taken && !s->p_writer_done) return;',
      'if (s->close_taken && !s->p_writer_done && s->child) return;'),
@@ -211,24 +226,48 @@ mutants = [
      'if (!s || !live(s) || !s->child) return LINKS_IS_CLOSED;',
      'if (!s || !live(s) || s->state == LINKS_FREE) return LINKS_IS_CLOSED;'),
 
-    # Sending.
+    # Sending: every record but the last is held to the bound.
     ('the-send-bound-doubled', LINKS,
-     'bool over = s->sq_bytes + head + pack_length > LINKS_SEND_BYTES;',
-     'bool over = s->sq_bytes + head + pack_length > 2 * LINKS_SEND_BYTES;'),
+     'bool room = s->sq_bytes + bytes <= LINKS_SEND_BYTES;',
+     'bool room = s->sq_bytes + bytes <= 2 * LINKS_SEND_BYTES;'),
+    ('a-navigate-is-not-held-to-the-bound', LINKS,
+     'LinkNode *n = size && send_room(s, size) ? send_node(s) : NULL;',
+     'LinkNode *n = size ? send_node(s) : NULL;'),
+    ('a-focus-is-not-held-to-the-bound', LINKS,
+     'LinkNode *n = send_room(s, OWL_HEADER_BYTES) ? send_node(s) : NULL;',
+     'LinkNode *n = send_node(s);'),
     ('a-pack-past-owls-bound-is-sent', LINKS,
      'if (pack_length > OWL_PACK_MAX) {',
      'if (pack_length > OWL_PACK_MAX + 1) {'),
 
+    # The record that ends a side's writing, in the slot's own node.
+    ('the-last-record-is-held-to-the-bound', LINKS,
+     '    if (s->term_queued) return;\n    s->term_queued = true;',
+     '    if (s->term_queued || !send_room(s, OWL_HEADER_BYTES + 1)) return;\n    s->term_queued = true;'),
+    ('the-last-record-needs-memory', LINKS,
+     '    if (s->term_queued) return;\n    s->term_queued = true;',
+     '    if (s->term_queued) return;\n    void *probe = os64_malloc(1);\n    if (!probe) return;\n    os64_free(probe);\n'
+     '    s->term_queued = true;'),
+    ('a-second-last-record-is-queued', LINKS,
+     '    if (s->term_queued) return;\n    s->term_queued = true;',
+     '    if (s->term_queued && type == 0xff) return;\n    s->term_queued = true;'),
+    ('the-last-record-is-not-last', LINKS,
+     '*n = (LinkNode){.type = (uint8_t)type, .bytes = s->term_bytes, .last = true};',
+     '*n = (LinkNode){.type = (uint8_t)type, .bytes = s->term_bytes, .last = type == 0};'),
+
     # SEVER.
     ('sever-sends-nothing', LINKS,
-     'if (send_sever(s, why) != LINKS_OK) s->closing = true;',
-     'if (why == 0xff && send_sever(s, why) != LINKS_OK) s->closing = true;'),
+     '    send_terminal(s, OWL_SEVER, why);',
+     '    if (why == 0xff) send_terminal(s, OWL_SEVER, why);'),
     ('a-severed-link-stays-open', LINKS,
      '    s->state = LINKS_SEVERED;\n    s->end = LINKS_END_SEVERED;',
      '    s->end = LINKS_END_SEVERED;'),
-    ('sever-is-not-the-last-record', LINKS,
-     '    n->type = OWL_SEVER;\n    n->length = (uint32_t)owl_put_sever(n->bytes, SEND_INLINE, why);\n    n->last = true;',
-     '    n->type = OWL_SEVER;\n    n->length = (uint32_t)owl_put_sever(n->bytes, SEND_INLINE, why);\n    n->last = false;'),
+    ('a-closing-link-outlives-its-context', LINKS,
+     'if (s && delivering(s) && s->context == context) sever(s, OWL_SEVER_CONTEXT_ENDED);',
+     'if (s && delivering(s) && !s->closing && s->context == context) sever(s, OWL_SEVER_CONTEXT_ENDED);'),
+    ('a-closing-link-outlives-its-cluster', LINKS,
+     'if (s && delivering(s) && s->cluster == cluster) sever(s, OWL_SEVER_CLUSTER_RETIRED);',
+     'if (s && delivering(s) && !s->closing && s->cluster == cluster) sever(s, OWL_SEVER_CLUSTER_RETIRED);'),
 
     # STATE.
     ('the-mirror-serial-stands-still', LINKS,
@@ -237,14 +276,33 @@ mutants = [
     ('a-state-takes-a-node', LINKS,
      '    LinkNode *n = &s->state_node;\n    *n = (LinkNode){.type = OWL_STATE',
      '    LinkNode *n = send_node(s) ? &s->state_node : &s->state_node;\n    *n = (LinkNode){.type = OWL_STATE'),
+    ('a-freed-state-node-rings-nothing', LINKS,
+     'if (state_free) page_ring(s);',
+     'if (state_free && type == 0) page_ring(s);'),
+
+    # What the page is rung for.
+    ('a-taken-message-rings-not-for-what-is-behind', LINKS,
+     'if (s->page_head || (!s->ended && stream_over(s))) t->env.ring(t->env.opaque);',
+     'if ((s->page_head && s->ended) || (!s->ended && stream_over(s))) t->env.ring(t->env.opaque);'),
+    ('a-taken-message-rings-not-for-the-end', LINKS,
+     'if (s->page_head || (!s->ended && stream_over(s))) t->env.ring(t->env.opaque);',
+     'if (s->page_head || (!s->ended && stream_over(s) && s->page_head)) t->env.ring(t->env.opaque);'),
+
+    # A joined thread's handle.
+    ('a-joined-reader-keeps-its-handle', LINKS,
+     '        os64_close((int32_t)s->reader);',
+     '        (void)s->reader;'),
+    ('a-joined-writer-keeps-its-handle', LINKS,
+     '        os64_close((int32_t)s->writer);',
+     '        (void)s->writer;'),
 
     # Leaving.
     ('leaving-says-no-closing', LINKS,
-     'if (!s->child && s->state == LINKS_OPEN) send_empty(s, OWL_CLOSING, false);',
-     'if (s->child && s->state == LINKS_OPEN) send_empty(s, OWL_CLOSING, false);'),
+     'send_terminal(s, !s->child && s->state == LINKS_OPEN ? OWL_CLOSING : (owl_type_t)0, 0);',
+     'send_terminal(s, s->child && s->state == LINKS_OPEN ? OWL_CLOSING : (owl_type_t)0, 0);'),
     ('leaving-never-closes-a-writer', LINKS,
-     'if (send_empty(s, (owl_type_t)0, true) != LINKS_OK) {',
-     'if (send_empty(s, (owl_type_t)0, false) != LINKS_OK) {'),
+     'send_terminal(s, !s->child && s->state == LINKS_OPEN ? OWL_CLOSING : (owl_type_t)0, 0);',
+     'if (s->state == LINKS_FREE) send_terminal(s, OWL_CLOSING, 0);'),
 ]
 
 

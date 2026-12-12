@@ -62,7 +62,7 @@ typedef struct LinkSlot {
     uint64_t sq_bytes;
     LinkNode *free_nodes;
     // `stopped`: the reader met a broken rule and reads no more.
-    bool eof, stopped, ended_mid, timed_out, read_failed, write_failed, kill_owed, reader_done, writer_done, retired;
+    bool eof, stopped, ended_mid, timed_out, read_failed, write_failed, reader_done, writer_done, retired;
     bool state_busy;
     uint32_t rule;
     uint64_t out_records, out_bytes;
@@ -77,11 +77,11 @@ typedef struct LinkSlot {
     LinkNode *page_head, *page_tail;
     uint32_t page_records;
     uint64_t page_bytes;
-    bool p_eof, p_stopped, p_ended_mid, p_timed_out, p_read_failed, p_write_failed, p_kill_owed, p_reader_done,
-        p_writer_done;
+    bool p_eof, p_stopped, p_ended_mid, p_timed_out, p_read_failed, p_write_failed, p_reader_done, p_writer_done;
     uint32_t p_rule;
     bool ended, killed;
     bool close_taken;       // the parent link: CLOSE applied, the window leaving
+    uint64_t close_by_us;   // CLOSE asked: the child's end-of-file by then, or it is killed; 0 for none
     uint64_t state_sent;
     uint64_t in_records, in_bytes, full;
     uint64_t arrivals[LINKS_ARRIVALS];
@@ -89,6 +89,12 @@ typedef struct LinkSlot {
     uint32_t end_rule;
     LinkNode state_node;
     uint8_t state_bytes[STATE_BYTES];
+    // The record that ends this side's writing (CLOSE, SEVER, CLOSING or
+    // the END at leaving), in the slot's own node so it needs no memory. A
+    // link writes at most one: `term_queued` once it is on its way.
+    LinkNode term_node;
+    uint8_t term_bytes[SEND_INLINE];
+    bool term_queued;
 } LinkSlot;
 
 typedef struct {
@@ -218,6 +224,7 @@ static LinkSlot *slot_new(links_t *t, uint32_t index)
     s->rbell = (os64_bell_t)OS64_BELL_NONE;
     s->wbell = (os64_bell_t)OS64_BELL_NONE;
     s->state_node.bytes = s->state_bytes;
+    s->term_node.bytes = s->term_bytes;
     t->slots[index] = s;
     return s;
 }
@@ -233,7 +240,7 @@ static void list_free(LinkSlot *s, LinkNode *n)
 {
     while (n) {
         LinkNode *next = n->next;
-        if (n != &s->state_node) node_free(s->t, n);
+        if (n != &s->state_node && n != &s->term_node) node_free(s->t, n);
         n = next;
     }
 }
@@ -341,26 +348,30 @@ static void send_append(LinkSlot *s, LinkNode *n)
     if (was_empty) ring(&s->wbell);
 }
 
-static links_answer_t send_empty(LinkSlot *s, owl_type_t type, bool last)
+// Whether `bytes` more wait behind what is queued within LINKS_SEND_BYTES.
+// Every record but the slot's last is held to it, so a writer held by a
+// peer that reads nothing holds a bounded queue.
+static bool send_room(LinkSlot *s, uint64_t bytes)
 {
-    LinkNode *n = send_node(s);
-    if (!n) return LINKS_IS_FULL;
-    n->type = (uint8_t)type;
-    n->length = (uint32_t)owl_put_empty(n->bytes, SEND_INLINE, type);
-    n->last = last;
-    send_append(s, n);
-    return LINKS_OK;
+    os64_lock_acquire(&s->lock);
+    bool room = s->sq_bytes + bytes <= LINKS_SEND_BYTES;
+    os64_lock_release(&s->lock);
+    return room;
 }
 
-static links_answer_t send_sever(LinkSlot *s, uint8_t why)
+// The record that ends this side's writing, in the slot's own node: it
+// cannot fail, and a link that has queued one queues no second (the writer
+// closes its end after the first). Type 0 is the END at leaving, which
+// writes nothing.
+static void send_terminal(LinkSlot *s, owl_type_t type, uint8_t why)
 {
-    LinkNode *n = send_node(s);
-    if (!n) return LINKS_IS_FULL;
-    n->type = OWL_SEVER;
-    n->length = (uint32_t)owl_put_sever(n->bytes, SEND_INLINE, why);
-    n->last = true;
+    if (s->term_queued) return;
+    s->term_queued = true;
+    LinkNode *n = &s->term_node;
+    *n = (LinkNode){.type = (uint8_t)type, .bytes = s->term_bytes, .last = true};
+    if (type == OWL_SEVER) n->length = (uint32_t)owl_put_sever(n->bytes, SEND_INLINE, why);
+    else if (type != 0) n->length = (uint32_t)owl_put_empty(n->bytes, SEND_INLINE, type);
     send_append(s, n);
-    return LINKS_OK;
 }
 
 // ── Opening ──────────────────────────────────────────────────────────────
@@ -485,6 +496,12 @@ static LinkSlot *find_named(const links_t *t, const links_open_ask_t *ask)
 links_open_answer_t links_open(links_t *t, const links_open_ask_t *ask, links_token_t *token)
 {
     *token = LINKS_NO_TOKEN;
+    // Refused before a name is looked up: a found window would be sent a
+    // NAVIGATE its side answers by breaking the link.
+    if (scheme_is_javascript(ask->address)) {
+        t->counts.refused_javascript++;
+        return LINKS_REFUSED;
+    }
     if (ask->name_length > 0 && ask->name_length <= OWL_NAME_MAX) {
         LinkSlot *found = find_named(t, ask);
         if (found) {
@@ -504,10 +521,6 @@ links_open_answer_t links_open(links_t *t, const links_open_ask_t *ask, links_to
     if (processes(t) >= LINKS_PROCESSES) reap_now(t);
     if (processes(t) >= LINKS_PROCESSES) {
         t->counts.refused_limit++;
-        return LINKS_REFUSED;
-    }
-    if (scheme_is_javascript(ask->address)) {
-        t->counts.refused_javascript++;
         return LINKS_REFUSED;
     }
     if (ask->name_length > OWL_NAME_MAX) {
@@ -654,7 +667,6 @@ static void reader_report(LinkSlot *s, bool *flag, uint32_t rule)
     *flag = true;
     if (rule && !s->rule) s->rule = rule;
     os64_lock_release(&s->lock);
-    ring(&s->wbell);  // a writer waiting out a CLOSE hears it
     page_ring(s);
 }
 
@@ -862,24 +874,6 @@ static int64_t reader_main(void *arg)
     return 0;
 }
 
-static void writer_close_wait(LinkSlot *s)
-{
-    int64_t by = (int64_t)os64_micros() + (int64_t)deadline_ms(s->t->env.close_ms, LINKS_CLOSE_MS) * 1000;
-    for (;;) {
-        os64_lock_acquire(&s->lock);
-        bool over = s->eof || s->retired;
-        os64_lock_release(&s->lock);
-        if (over) return;
-        int64_t left_us = by - (int64_t)os64_micros();
-        if (left_us <= 0) break;
-        os64_bell_wait(&s->wbell, (uint64_t)(left_us + 999) / 1000);
-    }
-    os64_lock_acquire(&s->lock);
-    s->kill_owed = true;
-    os64_lock_release(&s->lock);
-    page_ring(s);
-}
-
 static int64_t writer_main(void *arg)
 {
     LinkSlot *s = arg;
@@ -915,19 +909,22 @@ static int64_t writer_main(void *arg)
             s->out_records++;
             s->out_bytes += size;
         }
-        if (n == &s->state_node) {
+        bool state_free = n == &s->state_node;
+        if (state_free) {
             s->state_busy = false;
-        } else {
+        } else if (n != &s->term_node) {
             n->next = s->free_nodes;
             s->free_nodes = n;
         }
         if (!ok) s->write_failed = true;
         os64_lock_release(&s->lock);
+        // A document that changed while the node was busy was not handed
+        // off: the page's next turn sends the latest.
+        if (state_free) page_ring(s);
         if (!ok) break;
         if (last) {
             os64_close(s->out);
             closed = true;
-            if (type == OWL_CLOSE) writer_close_wait(s);
             break;
         }
     }
@@ -1094,10 +1091,7 @@ links_answer_t links_post(links_t *t, links_token_t link, const char *origin, co
     }
     size_t head = owl_size_message_head(&m);
     if (head == 0) return LINKS_IS_CLOSED;
-    os64_lock_acquire(&s->lock);
-    bool over = s->sq_bytes + head + pack_length > LINKS_SEND_BYTES;
-    os64_lock_release(&s->lock);
-    LinkNode *n = over ? NULL : send_node(s);
+    LinkNode *n = send_room(s, head + pack_length) ? send_node(s) : NULL;
     if (!n) {
         s->full++;
         return LINKS_IS_FULL;
@@ -1110,7 +1104,10 @@ links_answer_t links_post(links_t *t, links_token_t link, const char *origin, co
     return LINKS_OK;
 }
 
-links_answer_t links_close(links_t *t, links_token_t link)
+// CLOSE is queued whatever the queue holds, and its deadline is the page's:
+// a writer held behind a peer that reads nothing never writes it, and the
+// turn past `close_by_us` kills that child all the same.
+links_answer_t links_close(links_t *t, links_token_t link, uint64_t now_us)
 {
     LinkSlot *s = slot_of(t, link);
     if (!s || !live(s) || !s->child) return LINKS_IS_CLOSED;
@@ -1120,8 +1117,9 @@ links_answer_t links_close(links_t *t, links_token_t link)
         slot_free(s);
         return LINKS_OK;
     }
-    if (send_empty(s, OWL_CLOSE, true) != LINKS_OK) return LINKS_IS_FULL;
+    send_terminal(s, OWL_CLOSE, 0);
     s->closing = true;
+    s->close_by_us = now_us + (uint64_t)deadline_ms(t->env.close_ms, LINKS_CLOSE_MS) * 1000;
     return LINKS_OK;
 }
 
@@ -1129,7 +1127,15 @@ links_answer_t links_focus(links_t *t, links_token_t link)
 {
     LinkSlot *s = slot_of(t, link);
     if (!s || !live(s)) return LINKS_IS_CLOSED;
-    return send_empty(s, OWL_FOCUS, false);
+    LinkNode *n = send_room(s, OWL_HEADER_BYTES) ? send_node(s) : NULL;
+    if (!n) {
+        s->full++;
+        return LINKS_IS_FULL;
+    }
+    n->type = OWL_FOCUS;
+    n->length = (uint32_t)owl_put_empty(n->bytes, SEND_INLINE, OWL_FOCUS);
+    send_append(s, n);
+    return LINKS_OK;
 }
 
 links_answer_t links_navigate(links_t *t, links_token_t link, const char *address, bool replace, const char *from,
@@ -1137,6 +1143,8 @@ links_answer_t links_navigate(links_t *t, links_token_t link, const char *addres
 {
     LinkSlot *s = slot_of(t, link);
     if (!s || !live(s)) return LINKS_IS_CLOSED;
+    // The peer answers a javascript: NAVIGATE by breaking the link.
+    if (address && scheme_is_javascript(address)) return LINKS_IS_JAVASCRIPT;
     owl_navigate_t navigate = navigate_fields(address, replace, from, initiator, activation);
     if (s->state == LINKS_ASKING) {
         // Nothing is written yet: this NAVIGATE is the start's.
@@ -1146,10 +1154,11 @@ links_answer_t links_navigate(links_t *t, links_token_t link, const char *addres
         return LINKS_OK;
     }
     size_t size = owl_size_navigate(&navigate);
-    LinkNode *n = size ? send_node(s) : NULL;
+    LinkNode *n = size && send_room(s, size) ? send_node(s) : NULL;
     uint8_t *bytes = n ? os64_malloc(size) : NULL;
     if (!bytes) {
         if (n) os64_free(n);
+        s->full++;
         return LINKS_IS_FULL;
     }
     n->type = OWL_NAVIGATE;
@@ -1170,6 +1179,15 @@ void links_document(links_t *t, const char *address, const char *origin)
     t->doc_serial++;
 }
 
+// A severed, closed or orphaned link takes nothing more; a link closing at
+// this side's CLOSE still hears what its window says before it goes.
+static bool delivering(const LinkSlot *s)
+{
+    return s->state != LINKS_SEVERED && s->state != LINKS_CLOSED && s->state != LINKS_ORPHANED;
+}
+
+// The link delivers nothing from now on. A link whose last record is
+// queued already (its CLOSE) writes no SEVER.
 static void sever(LinkSlot *s, uint8_t why)
 {
     if (s->state == LINKS_ASKING) {
@@ -1179,9 +1197,7 @@ static void sever(LinkSlot *s, uint8_t why)
     }
     s->state = LINKS_SEVERED;
     s->end = LINKS_END_SEVERED;
-    // A SEVER that finds no memory leaves the peer to learn it from the
-    // end-of-file the retire gives it.
-    if (send_sever(s, why) != LINKS_OK) s->closing = true;
+    send_terminal(s, OWL_SEVER, why);
 }
 
 void links_context_ended(links_t *t, const void *context)
@@ -1189,7 +1205,7 @@ void links_context_ended(links_t *t, const void *context)
     if (!t || !context) return;
     for (uint32_t i = 1; i < LINKS_SLOTS; i++) {
         LinkSlot *s = t->slots[i];
-        if (s && live(s) && s->context == context) sever(s, OWL_SEVER_CONTEXT_ENDED);
+        if (s && delivering(s) && s->context == context) sever(s, OWL_SEVER_CONTEXT_ENDED);
     }
 }
 
@@ -1198,7 +1214,7 @@ void links_cluster_retired(links_t *t, const void *cluster)
     if (!t || !cluster) return;
     for (uint32_t i = 1; i < LINKS_SLOTS; i++) {
         LinkSlot *s = t->slots[i];
-        if (s && live(s) && s->cluster == cluster) sever(s, OWL_SEVER_CLUSTER_RETIRED);
+        if (s && delivering(s) && s->cluster == cluster) sever(s, OWL_SEVER_CLUSTER_RETIRED);
     }
 }
 
@@ -1228,7 +1244,6 @@ static void take(LinkSlot *s)
     s->p_timed_out = s->timed_out;
     s->p_read_failed = s->read_failed;
     s->p_write_failed = s->write_failed;
-    s->p_kill_owed = s->kill_owed;
     s->p_reader_done = s->reader_done;
     s->p_writer_done = s->writer_done;
     s->p_rule = s->rule;
@@ -1243,13 +1258,6 @@ static void retire(LinkSlot *s)
     page_drop_all(s);
     ring(&s->rbell);
     ring(&s->wbell);
-}
-
-// A severed, closed or orphaned link takes nothing more; a link closing at
-// this side's CLOSE still hears what its window says before it goes.
-static bool delivering(const LinkSlot *s)
-{
-    return s->state != LINKS_SEVERED && s->state != LINKS_CLOSED && s->state != LINKS_ORPHANED;
 }
 
 // The records ahead of the first MESSAGE, in order.
@@ -1304,12 +1312,17 @@ static void apply(LinkSlot *s)
     }
 }
 
+// The link's stream has ended, as far as the page has taken.
+static bool stream_over(const LinkSlot *s)
+{
+    return s->p_eof || s->p_stopped || s->p_timed_out || s->p_read_failed || s->p_write_failed;
+}
+
 // A link whose stream has ended, once nothing it sent is left ahead of it.
 static void end_if_ended(LinkSlot *s)
 {
     links_t *t = s->t;
-    bool over = s->p_eof || s->p_stopped || s->p_timed_out || s->p_read_failed || s->p_write_failed;
-    if (s->ended || !over || s->page_head) return;
+    if (s->ended || !stream_over(s) || s->page_head) return;
     // An opened window that took CLOSE is leaving: the opener's end-of-file
     // follows the CLOSE, and the link runs on until the writer has written
     // what the window queued as it left, CLOSING last, so the opener hears
@@ -1345,13 +1358,21 @@ static void end_if_ended(LinkSlot *s)
     retire(s);
 }
 
-static void kill_if_owed(LinkSlot *s)
+// A child asked to CLOSE whose end-of-file has not reached the page and
+// whose process this link still owns: the link's deadline is one to keep.
+static bool close_owed(const LinkSlot *s)
+{
+    return s->close_by_us != 0 && !s->killed && !s->p_eof && s->row >= 0;
+}
+
+// A reaped row is no longer the link's (links_reaped clears `row`), so the
+// pid killed here is always the child the CLOSE was for.
+static void kill_if_late(LinkSlot *s, uint64_t now_us)
 {
     links_t *t = s->t;
-    if (!s->p_kill_owed || s->killed || s->row < 0) return;
+    if (!close_owed(s) || now_us < s->close_by_us) return;
     LinkRow *row = &t->rows[s->row];
     s->killed = true;
-    if (!row->used) return;  // reaped already: the pid may name another
     t->env.kill(t->env.opaque, row->pid);
     row->exit_owed = true;
     if (s->end == LINKS_END_NONE) s->end = LINKS_END_KILLED;
@@ -1379,15 +1400,22 @@ static void state_hand_off(LinkSlot *s)
     send_append(s, n);
 }
 
+// A join reads the thread's handle and leaves it open: each is closed here.
 static void join_if_done(LinkSlot *s)
 {
     if (!s->ended || !s->p_reader_done || !s->p_writer_done) return;
-    if (s->reader >= 0) os64_thread_join((int32_t)s->reader, NULL);
-    if (s->writer >= 0) os64_thread_join((int32_t)s->writer, NULL);
+    if (s->reader >= 0) {
+        os64_thread_join((int32_t)s->reader, NULL);
+        os64_close((int32_t)s->reader);
+    }
+    if (s->writer >= 0) {
+        os64_thread_join((int32_t)s->writer, NULL);
+        os64_close((int32_t)s->writer);
+    }
     slot_free(s);
 }
 
-void links_turn(links_t *t)
+void links_turn(links_t *t, uint64_t now_us)
 {
     if (!t) return;
     t->focused = false;
@@ -1402,10 +1430,21 @@ void links_turn(links_t *t)
         if (__atomic_exchange_n(&s->rang, 0u, __ATOMIC_ACQ_REL)) take(s);
         apply(s);
         end_if_ended(s);
-        kill_if_owed(s);
+        kill_if_late(s, now_us);
         state_hand_off(s);
         join_if_done(s);
     }
+}
+
+uint64_t links_wake_us(const links_t *t)
+{
+    uint64_t wake = UINT64_MAX;
+    if (!t) return wake;
+    for (uint32_t i = 1; i < LINKS_SLOTS; i++) {
+        const LinkSlot *s = t->slots[i];
+        if (s && close_owed(s) && s->close_by_us < wake) wake = s->close_by_us;
+    }
+    return wake;
 }
 
 bool links_message_peek(const links_t *t, uint32_t slot, links_message_t *out)
@@ -1427,6 +1466,10 @@ void links_message_taken(links_t *t, uint32_t slot, links_arrival_t arrival)
     if (!s || !s->page_head || s->page_head->type != OWL_MESSAGE) return;
     if ((unsigned)arrival < LINKS_ARRIVALS) s->arrivals[arrival]++;
     page_pop(s);
+    // The turn stopped at this MESSAGE: what waited behind it, or the
+    // link's end waiting on an empty list, is the next turn's, and the
+    // reader that queued it may never ring again.
+    if (s->page_head || (!s->ended && stream_over(s))) t->env.ring(t->env.opaque);
 }
 
 // ── Children ─────────────────────────────────────────────────────────────
@@ -1437,8 +1480,8 @@ bool links_reaped(links_t *t, int64_t pid)
     for (uint32_t i = 0; i < LINKS_PROCESSES; i++)
         if (t->rows[i].used && t->rows[i].pid == pid) {
             t->rows[i] = (LinkRow){0};
-            // The row may be the next window's before this link ends: the
-            // link lets go of it now, so it can never name that window.
+            // The row may be taken by the next window started: no link
+            // keeps naming it.
             for (uint32_t j = 0; j < LINKS_SLOTS; j++)
                 if (t->slots[j] && t->slots[j]->row == (int32_t)i) t->slots[j]->row = -1;
             return true;
@@ -1468,12 +1511,10 @@ void links_leave(links_t *t)
             continue;
         }
         if (s->writer < 0) continue;
-        if (!s->child && s->state == LINKS_OPEN) send_empty(s, OWL_CLOSING, false);
-        // An END node: the writer closes its end after what is queued.
-        if (send_empty(s, (owl_type_t)0, true) != LINKS_OK) {
-            // No memory for it: the writer ends at once.
-            retire(s);
-        }
+        // CLOSING on the parent link, END on the rest: the writer closes
+        // its end after what is queued and this. A link whose CLOSE or SEVER
+        // is queued already ends after that one.
+        send_terminal(s, !s->child && s->state == LINKS_OPEN ? OWL_CLOSING : (owl_type_t)0, 0);
     }
 }
 

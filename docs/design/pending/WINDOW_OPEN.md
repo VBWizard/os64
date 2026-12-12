@@ -215,7 +215,10 @@ writing end, and treats the other as gone; the record says which rule
 broke. The other side is not killed for it: it reads an end-of-file, and
 an opened window lives on with no opener. Nothing is skipped or resynced: the two ends are the same
 build of the same program, so a bad record is a bug, and a link that limps
-on would hide it.
+on would hide it. A side never sends a `javascript:` NAVIGATE: an `open`
+that names a window, and a navigation through a handle, refuse the address
+before anything is written, and the page reports a refused navigation,
+not a closed link.
 
 The framing (build a record, take records off a byte stream that arrives
 in pieces) is a pure core, `apps/yonder/owl.c`, with no yonder headers:
@@ -234,10 +237,18 @@ and a mutant harness.
   pipe to the sender's own bound and nothing grows without limit. Retiring
   a link wakes a reader that is waiting for room.
 - *Writing.* Writes go to a send queue of at most 16 MiB a link, drained by
-  a writer thread. A `postMessage` that would overflow it throws
-  `QuotaExceededError` (the link's answer FULL) and the record counts it.
-  A STATE goes in a node the link keeps for it, at most one a pass and
-  only the latest, so a document change allocates nothing.
+  a writer thread. Every record but the link's last is held to that bound:
+  a `postMessage` that would overflow it throws `QuotaExceededError` (the
+  link's answer FULL), a NAVIGATE or a FOCUS past it is FULL too, and the
+  record counts each. A STATE goes in a node the link keeps for it, at most
+  one a pass and only the latest, so a document change allocates nothing;
+  when the writer gives the node back it rings the page, which sends the
+  latest document if it changed meanwhile.
+- *The last record.* The record that ends a side's writing (CLOSE, SEVER,
+  CLOSING, or the END a leaving window queues, which writes nothing) goes
+  in a second node the link keeps, whatever is queued. A link writes one:
+  the writer closes its end after it, and a second asks for nothing more.
+  So ending a link never needs memory and never waits on the bound.
 - *A write into a window that has gone* blocks (above), and is freed by
   the DRAIN, the reader thread's last act once its link is retired. The
   peer may still be reading that pipe, and every byte the drain takes is
@@ -259,9 +270,16 @@ and a mutant harness.
   side never abandons a thread blocked in a read: an opened process whose
   whole HELLO has not come 10 s after STARTING (one deadline for the whole
   record, fixed at STARTING, so a child that dribbles bytes cannot stretch
-  it) is killed by its process ID, as is one that has not closed its end
-  3 s after CLOSE; the kill closes its ends, and the reader reads that
-  end-of-file.
+  it) is killed by its process ID, and so is one whose end-of-file has not
+  reached the opener's page 3 s after CLOSE was asked; the kill closes its
+  ends, and the reader reads that end-of-file. The CLOSE deadline is the
+  page's, kept at its turn with the time it reads once a pass, and its
+  loop sleeps no longer than the earliest one: a child that is not reading
+  holds the writer behind a full pipe, so the CLOSE may never be written,
+  and the child is killed all the same. A kill names a process the link
+  still owns: a reaped window's row is no link's from the reap on, so the
+  next window started may take it and is never killed for a CLOSE that
+  was not its own.
 - *What is queued when a window closes.* A popup's last act is commonly
   `opener.postMessage(done)` then `window.close()`. A closing window drains
   its send queues first, for at most 2 s, then writes CLOSING and ends. A
@@ -286,7 +304,11 @@ and a mutant harness.
 **CLOSE** (`w.close()`) is read as closed at once, in any state: `closed`
 is true and every verb on the link answers CLOSED from the moment it is
 asked, while the link itself runs on: the window's last messages still
-arrive, then its CLOSING and its end-of-file, or its kill 3 s after CLOSE.
+arrive, then its CLOSING and its end-of-file, or its kill 3 s after CLOSE
+was asked. A closing link is still filed under its context: the context
+ending, or its cluster retiring, makes it SEVERED at once, so it delivers
+nothing more, a message already read included; no SEVER is written behind
+the CLOSE, which is the link's last record.
 
 **An unlinked window has no link.** Its HELLO (with the `noopener` bit) and
 first NAVIGATE are written into a pipe of which the opener keeps no end,
@@ -929,9 +951,10 @@ it over POSIX:
   is `(generation << 4) | (slot + 1)`, never 0. ASKING links and started
   windows not yet reaped, linked or not, count against the limit of 8, and
   an open at the limit reaps once first (a pid that is not a window's is
-  handed back). The open's order: a name already open in the asking
-  context and origin (navigated, FOUND), popups off, the limit,
-  `javascript:`, a name over 255, then unlinked or a new slot.
+  handed back). A reap clears the row from every link that names it. The
+  open's order: `javascript:`, a name already open in the asking context
+  and origin (navigated, FOUND), popups off, the limit, a name over 255,
+  then unlinked or a new slot.
 - *Starting*, at the page's next turn: two pipes, the start records
   written into `down`, the spawn on `(down[0], up[1], up[0])`, `up[1]`
   closed, `down[0]` kept as the copy, the two threads. A pipe, a bell or a
@@ -943,18 +966,29 @@ it over POSIX:
   whole record, fixed as it starts; at it the window is killed and the
   reader reads on, discarding, to the end-of-file the kill gives it.
 - *The writer* writes queued records and a MESSAGE's pack without copying
-  it; a record marked last (CLOSE, SEVER, the END a leave queues) is
-  followed by closing its end. After CLOSE it waits 3 s for the window's
-  end-of-file, or for the link to be retired, and otherwise the page kills
-  the window.
+  it, and closes its end after the link's last record (CLOSE, SEVER,
+  CLOSING or the END a leave queues), which is the slot's own node
+  (`send_terminal`): a link queues one, it needs no memory and the send
+  bound does not hold it. POST, NAVIGATE and FOCUS answer FULL past the
+  bound, or with no memory for their node.
+- *CLOSE's deadline* is the page's: `links_close` takes the caller's time
+  and sets `close_by_us`, `links_turn` takes the caller's time for the pass
+  and kills a closing child whose end-of-file the page has not taken by
+  then, and `links_wake_us` answers the earliest such deadline for the
+  page's sleep. `links.c` reads no clock on the page's thread for it.
 - *Retiring* (end-of-file, a broken rule, a failed read or write, a HELLO
   timeout) drops what the page had not taken and wakes both threads; the
   writer stops at its next record, and the reader drains its copy as § 5
   says: nothing if the writer is done within 20 ms or the peer sent CLOSE
-  or SEVER, otherwise polls while they find bytes. The page joins both and
-  frees the slot, and the generation moves. An opened window's parent link
-  that took CLOSE is retired only once its writer is done.
-- *STATE* goes in the slot's own node, at most one a turn and the latest.
+  or SEVER, otherwise polls while they find bytes. The page joins both,
+  closes their handles and frees the slot, and the generation moves. An
+  opened window's parent link that took CLOSE is retired only once its
+  writer is done.
+- *STATE* goes in the slot's own node, at most one a turn and the latest;
+  the writer rings the page when it gives the node back.
+- *The page's bell.* The threads ring it when they hand something over;
+  `links_message_taken` rings it when a record or the link's end waits
+  behind the MESSAGE taken, since the turn stopped there.
 - *The opened side*: `links_start_read` takes the start records off slot 0
   without waiting (and any bytes past them, for the parent link's reader);
   `links_make_opened` puts the parent link on slots 0 to 2, OPEN, its
@@ -977,6 +1011,12 @@ the opened window's own start, comes with its caller in WO.3b.
   the opener's end-of-file until the writer has written the messages
   queued before and during the leave, then CLOSING. The opener hears them
   all and records `closing`.
+- **A context ending severs a closing link too.** The match is "filed
+  there and still delivering", so a link whose CLOSE is on its way stops
+  delivering at once; its CLOSE stays the last record written.
+- **`javascript:` is refused before a name is looked up**, and a handle's
+  navigation to it answers `LINKS_IS_JAVASCRIPT`: the receiver would
+  break a healthy link for it.
 - **A broken rule kills nobody.** The side that saw it stops; the other
   reads an end-of-file, and a window lives on with no opener. Its process
   row stays until a reap finds it.
@@ -1011,11 +1051,24 @@ refusals, a failed spawn, pipe and bell; an unlinked window; the limit,
 an unlinked ninth and an old token; each owl rule and each link rule at
 an opener and at an opened window, and starts that are none; HELLO's
 whole-record deadline against a window that sends four bytes and then
-two; CLOSE's kill; a window killed mid-record with the writer held in a
-1 MiB record, freed within 2 s by polls while they find bytes; the drain
-against a writer waiting out a CLOSE, which finishes inside the first wait
-and leaves the copy unread; each receive bound alone and both at once
-with FULL; STATE allocating nothing; every allocation refused in turn;
-leaving. Each copy's reads are counted by whose copy it is.
-`tools/test_yonder_links_mutants.py`, 62 mutants, the two left out named
-in its docstring.
+two; CLOSE's kill on the page's own clock, set by hand (a held 1 MiB post,
+then CLOSE: not at the deadline less a microsecond, killed at it; a window
+whose end-of-file comes in time, never), and a window reaped at the limit
+before its end-of-file reached the page, whose row the next window takes
+and which the deadline then does not kill; a window killed mid-record
+with the writer held in a 1 MiB record, freed within 2 s by polls while
+they find bytes; a broken record inside a CLOSE's deadline, the writer
+done and the copy unread; a MESSAGE with a NAVIGATE or the end behind it,
+and a STATE behind a held post with a second document skipped, each
+reached with passes only on the page's bell; 1,200 NAVIGATEs behind a
+held writer stopping at the send bound with FULL, FOCUS and POST FULL
+there, and a CLOSE and a SEVER still the last record written; every
+allocation refused across a sever, a close and a leave; a context or a
+cluster ending a link before and after its CLOSE, a message already read
+not delivered; `javascript:` refused by name and by handle with the link
+still open; each receive bound alone and both at once with FULL; STATE
+allocating nothing; every allocation refused in turn; leaving. Each copy's
+reads are counted by whose copy it is, and the thread handles still open
+at the end of every case (a join leaves its handle open, as libos64's
+does). `tools/test_yonder_links_mutants.py`, 79 mutants, the two left out
+named in its docstring.
