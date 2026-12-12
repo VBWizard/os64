@@ -302,6 +302,13 @@ void yonder_diag_streamed_one(yonder_diag_t *d, const yonder_streamed_one_t *one
 // its own, YONDER_DIAG_MSE_FACTS, room for every line it writes.
 #define YONDER_DIAG_MSE_FACTS 4
 void yonder_diag_mse_fact(yonder_diag_t *d, const char *key, const char *value);
+// The same, for the window's windows block (yonder.c's diag_windows: the
+// windows its pages opened, or the one that opened it, by origin and
+// count), rewritten whole at each write of the record in a room of its own,
+// YONDER_DIAG_WINDOWS_FACTS: two lines for the window and one for each
+// link slot, the opener's among them.
+#define YONDER_DIAG_WINDOWS_FACTS 11
+void yonder_diag_windows_fact(yonder_diag_t *d, const char *key, const char *value);
 // The plain lines whose keys begin `prefix` let go, the rest kept in
 // order — and so are those of them that met no room, so a set of lines
 // rewritten whole, when there may be fewer now, is counted once.

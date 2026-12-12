@@ -41,7 +41,9 @@ typedef struct {
     bool closed;               /* the link is not live (closed, severed, orphaned, a stale token) */
     uint64_t serial;           /* moves whenever `address` or `origin` changes */
     const char *address;       /* borrowed until the call returns; "" when closed */
-    way_origin_t origin;       /* that document's origin; opaque with id 0 when not a tuple */
+    way_origin_t origin;       /* that document's origin. A new window's initial about:blank has
+                                * its creator's, which may be an opaque one of the reader's own
+                                * cluster; any other opaque origin has id 0, the same as nothing */
 } os64_dom_window_state_t;
 
 typedef enum {

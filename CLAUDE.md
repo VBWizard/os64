@@ -746,7 +746,11 @@ own (ackprobe.c says why) and its verdict is the counters'.
   and each yonder window holds a `/dev/mediakeys` session of its own once
   its page has something to say (`apps/yonder/keys.c`, AUDIO_YONDER.md
   § Y.6; `/tests/pages/media-session.html`; on a fresh `/home`, yonder
-  runs scripts only with `scripts = on` in `yonder.conf`).
+  runs scripts only with `scripts = on` in `yonder.conf`; with
+  `popups = allow` beside it a page's `window.open` starts a second yonder
+  joined by a pipe, WINDOW_OPEN.md, tried with
+  `/tests/pages/window-open.html`, and each page record's `windows:` block
+  is what to read when a window's messages go nowhere).
   AUDIO_YONDER.md §§ As built (Y.2.1 to Y.3) are the record,
   and `/tests/pages/audio.html`, `audio-controls.html` and
   `audio-mix.html` the pages to try (`audio-range.html` wants

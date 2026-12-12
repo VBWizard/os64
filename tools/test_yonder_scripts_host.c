@@ -232,6 +232,7 @@ static yonder_diag_t *diag_new_claimed(const char *url, uint32_t seq);
  * `w` and `x`, read from the start by `r`. */
 #define FAKE_HANDLE 1000
 #define FAKE_FILES 128
+#include "test_yonder_windows_os.inc"
 /* A file's modification time is the fake second it was last published in
  * (fake_second, which a case moves), as a real disk's is in whole
  * seconds. */
@@ -282,6 +283,12 @@ static const char *fake_text(const char *path) {
 }
 int64_t os64_open(const char *p, const char *m) {
     char parent[256];
+    if(!strncmp(p,"/proc/",6) && !strcmp(m,"w")) return proc_ctl_open(p);
+    if(!strcmp(p,"/dev/null") && !strcmp(m,"u")) {
+        int fd=open("/dev/null",O_RDWR|O_CLOEXEC);
+        link_fd_mark(fd,true);
+        return fd;
+    }
     if(fake_fail_open || fake_parent(p,parent,sizeof(parent))==NULL || !fake_is_dir(parent) ||
        (strcmp(m,"w") && strcmp(m,"x") && strcmp(m,"r"))) return -1;
     int f=fake_file(p);
@@ -299,6 +306,8 @@ int64_t os64_open(const char *p, const char *m) {
     return FAKE_HANDLE+f;
 }
 int64_t os64_write(int32_t h, const void *b, size_t n) {
+    if(link_fd(h)) return link_write(h,b,n);
+    if(h==PROC_CTL_HANDLE) return proc_ctl_write(b,n);
     if(h<FAKE_HANDLE) return port_os64_write(h,b,n);
     int f=h-FAKE_HANDLE;
     if(fake_fail_write) return -1;
@@ -310,6 +319,7 @@ int64_t os64_write(int32_t h, const void *b, size_t n) {
     return (int64_t)n;
 }
 int64_t os64_read(int32_t h, void *b, size_t n) {
+    if(link_fd(h)) return link_read(h,b,n);
     if(h<FAKE_HANDLE || h>=FAKE_HANDLE+FAKE_FILES || !fake_files[h-FAKE_HANDLE].used) return -1;
     int f=h-FAKE_HANDLE;
     size_t left=fake_files[f].len-fake_files[f].read_at, take=n<left ? n : left;
@@ -318,6 +328,8 @@ int64_t os64_read(int32_t h, void *b, size_t n) {
     return (int64_t)take;
 }
 int64_t os64_close(int32_t h) {
+    if(link_fd(h)) return link_close(h);
+    if(link_thread_close(h) || h==PROC_CTL_HANDLE) return 0;
     int f=h-FAKE_HANDLE;
     return f>=0 && f<FAKE_FILES && fake_files[f].used && fake_fail_close_at!=NULL &&
            !strcmp(fake_files[f].path,fake_fail_close_at) ? -1 : 0;
@@ -424,6 +436,13 @@ int64_t os64_micros(void) { if (micros_hook != NULL) micros_hook(); return clock
  * window, fetch_pipe.h), which on this host runs on the same thread and
  * so could never answer: no case may reach one. */
 int64_t os64_sleep(uint64_t ms) {
+    /* A window leaving waits for its links' writers, which run on threads
+     * of their own (yonder.c windows_flushed): that sleep is real. */
+    if (s_sleep_real) {
+        struct timespec t = {(time_t)(ms / 1000), (long)(ms % 1000) * 1000000L};
+        nanosleep(&t, NULL);
+        return 0;
+    }
     fprintf(stderr,"os64_sleep(%llu): a pipe's writer waited for the window, which cannot run\n",
             (unsigned long long)ms);
     abort();
@@ -22049,6 +22068,7 @@ static void frames_navigation_review_cases(void) {
 #include "test_yonder_frames_motion.inc"
 #include "test_yonder_sheet_rules.inc"
 
+#include "test_yonder_windows.inc"
 int main(void)
 {
     os64_text_options_t options={.memory={.alloc=probe_alloc,.free=probe_free},
@@ -22194,6 +22214,15 @@ int main(void)
         check(os64_text_destroy(probe_text)==OS64_FONT_OK,"local links: text released");
         check(live==0,"local links: heap empty");
         printf("yonder local links: %u checks, %u failures\n",checks,failures);
+        return failures ? 1 : 0;
+    }
+    if(getenv("YONDER_WINDOWS_ONLY")) {
+        /* Windows a script opens alone (test_yonder_windows.inc). */
+        windows_cases();
+        os64_text_font_release(probe_font);
+        check(os64_text_destroy(probe_text)==OS64_FONT_OK,"windows: text released");
+        check(live==0,"windows: heap empty");
+        printf("yonder windows (%s): %u checks, %u failures\n",s_frames_switch?"on":"off",checks,failures);
         return failures ? 1 : 0;
     }
     if(getenv("YONDER_IMAGES_ONLY")) {
@@ -22420,6 +22449,7 @@ int main(void)
     paint_cost_cases();
     whole_view_cases();
     title_fit_cases();
+    windows_cases();
     frames_root_cases();
     frames_child_cases();
     frames_turns_cases();

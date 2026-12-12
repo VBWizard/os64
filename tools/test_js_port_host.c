@@ -103,13 +103,21 @@ void *os64_malloc(size_t n)
     n = (n + 15) & ~(size_t)15;
     Block *block = malloc(sizeof(*block) + n);
     if (!block) return NULL;
-    block->meta.size = n; live++; live_bytes += n;
+    // Counted atomically: a host may allocate from threads of its own.
+    block->meta.size = n; __atomic_add_fetch(&live, 1, __ATOMIC_RELAXED); __atomic_add_fetch(&live_bytes, n, __ATOMIC_RELAXED);
     return block + 1;
 }
 // A region is what the caller would book on os64; there are none here.
 void *os64_malloc_from(size_t n, const void *caller) { (void)caller; return os64_malloc(n); }
 size_t os64_malloc_size(const void *p) { return ((const Block *)p)[-1].meta.size; }
-void os64_free(void *p) { if (p) { live--; live_bytes -= os64_malloc_size(p); free((Block *)p - 1); } }
+void os64_free(void *p)
+{
+    if (p) {
+        __atomic_sub_fetch(&live, 1, __ATOMIC_RELAXED);
+        __atomic_sub_fetch(&live_bytes, os64_malloc_size(p), __ATOMIC_RELAXED);
+        free((Block *)p - 1);
+    }
+}
 void *os64_realloc(void *p, size_t n)
 {
     if (!p) return os64_malloc(n);

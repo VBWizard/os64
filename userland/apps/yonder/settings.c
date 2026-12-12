@@ -43,6 +43,7 @@
 #define CONF_PROFILE "profile"
 #define CONF_DOWNLOADS "downloads"
 #define CONF_COOKIES "cookies"
+#define CONF_POPUPS "popups"
 
 // The list's height, in rows; the dialog's rows are a line of words, the
 // list, field, cache row, zoom row, the page-script switch with the
@@ -204,6 +205,24 @@ bool yonder_settings_saved_mse(void)
 {
     char value[8];
     return os64_conf_get(CONF_NAME, CONF_MSE, value, sizeof(value)) == 0 && os64_streq_nocase(value, "on");
+}
+
+bool yonder_settings_saved_popups(const char **refused)
+{
+    char value[8];
+    *refused = NULL;
+    int64_t rc = os64_conf_get(CONF_NAME, CONF_POPUPS, value, sizeof(value));
+    if (rc == 0 && os64_streq_nocase(value, "allow"))
+        return true;
+    if (rc == 0 && os64_streq_nocase(value, "ask"))
+        *refused = "yonder.conf's popups = ask is read as off; windows a page opens are refused.";
+    else if (rc == 0 && !os64_streq_nocase(value, "off"))
+        *refused = "yonder.conf's popups is not allow or off; windows a page opens are refused.";
+    else if (rc != 0 && rc != OS64_CONF_NO_FILE && rc != OS64_CONF_NO_KEY)
+        *refused = "yonder.conf's popups could not be read; windows a page opens are refused.";
+    if (*refused != NULL)
+        os64_debug_log(*refused);
+    return false;
 }
 
 bool yonder_settings_saved_frames(void)

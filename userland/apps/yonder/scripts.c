@@ -700,6 +700,10 @@ static void retire(yonder_scripts_t *s)
         member_end(s);
         return;
     }
+    // Before its frames end: a frame whose context cannot be discarded
+    // tells the windows provider nothing, and its links go all the same.
+    if (s->options.retiring != NULL)
+        s->options.retiring(s->options.opaque, s);
     children_end(s);
     s->dead = true;
     s->blocking = -1;
@@ -1232,14 +1236,15 @@ static bool frames_admit(yonder_scripts_t *s, const os64_dom_options_t *options,
 // The page's root context, showing its binding: the realm's global `this`
 // becomes its proxy. A refusal leaves the binding as it was; a context made
 // and then discarded departs the binding, which is finished here. Either
-// way the caller retires the host.
-static bool frames_root(yonder_scripts_t *s, os64_js_outcome_t *out)
+// way the caller retires the host. `name` is the context's (window.name),
+// "" for none.
+static bool frames_root(yonder_scripts_t *s, const char *name, os64_js_outcome_t *out)
 {
     if (member_refused(s)) {
         out->status = OS64_JS_HOST_FAILURE;
         return false;
     }
-    os64_dom_context_result_t root = os64_dom_context_create(s->kept->cluster, NULL, s->dom, NULL, "", out);
+    os64_dom_context_result_t root = os64_dom_context_create(s->kept->cluster, NULL, s->dom, NULL, name, out);
     if (root.context == NULL && root.consumed) {
         os64_js_outcome_t finish;
         (void)os64_dom_depart_finish(s->dom, &finish);
@@ -1254,9 +1259,17 @@ static bool frames_root(yonder_scripts_t *s, os64_js_outcome_t *out)
 // the engine it was written against, with no Intl at all). The page's realm
 // takes it through the runtime's installers, a frame's through its
 // installation, so a frame's script finds what the page's does.
+static int32_t s_console_handle = 1;
+
+void yonder_scripts_console(int32_t handle)
+{
+    s_console_handle = handle;
+}
+
 static os64_dom_realm_birth_t realm_birth(const yonder_scripts_t *s)
 {
-    return (os64_dom_realm_birth_t){OS64_JS_OUTPUT_CONSOLE, 1, s->options.modern ? OS64_JS_LOCALE : NULL};
+    return (os64_dom_realm_birth_t){OS64_JS_OUTPUT_CONSOLE, s_console_handle,
+                                    s->options.modern ? OS64_JS_LOCALE : NULL};
 }
 
 static bool realm_born(os64_js_runtime_t *runtime, const os64_dom_realm_birth_t *birth, os64_js_outcome_t *out)
@@ -1271,7 +1284,9 @@ static bool realm_born(os64_js_runtime_t *runtime, const os64_dom_realm_birth_t 
 // page on screen alone (its media, the fed source, full screen, the
 // session's history, CSS animations, audio) are a root's: a member's
 // binding has none of them, so a frame's document reads them as a document
-// with no host for them does (DEBTS.md, the frame's providers row). The options come first,
+// with no host for them does (DEBTS.md, the frame's providers row). The
+// windows a script opens are the window's, which every document in it
+// asks: a member's binding has them too. The options come first,
 // the providers set after the binding is made in two halves, the state the
 // session gave the document handed over between them (ensure_runtime).
 static void binding_options(yonder_scripts_t *s, os64_dom_options_t *options)
@@ -1348,9 +1363,11 @@ static void binding_presenters(yonder_scripts_t *s)
 
 // The providers of what the document asks of the network and the store:
 // its user agent, its cookies, its storage, its record's census of missing
-// globals, its requests.
+// globals, its requests, and the windows it opens.
 static void binding_services(yonder_scripts_t *s)
 {
+    if (s->options.windows.open != NULL)
+        os64_dom_set_windows(s->dom, &s->options.windows);
     os64_dom_set_user_agent(s->dom, s->user_agent, s->user_agent_opaque);
     os64_dom_set_cookies(s->dom, &s->cookies);
     if (s->options.storage != NULL) {
@@ -1455,9 +1472,16 @@ static bool ensure_runtime(yonder_scripts_t *s, os64_js_outcome_t *out)
         out->status = OS64_JS_HOST_FAILURE;
         return false;
     }
+    // A window a script opened says so, and gives its root context the
+    // name its opener asked for, at every top document: yonder makes a
+    // cluster for each, so this is how the name survives its navigations.
+    os64_dom_link_t parent = OS64_DOM_NO_LINK;
+    uint32_t opened_flags = 0;
+    const char *name = "";
+    bool opened = s->options.opened != NULL && s->options.opened(s->options.opaque, &parent, &opened_flags, &name);
     // The root context last, with every provider in place and before any
     // author script runs in the realm, which the door asks of its host.
-    if (s->options.frames && !frames_root(s, out))
+    if (s->options.frames && !frames_root(s, name, out))
         return false;
     // The host's hook, once the root context is made: it is asked only from
     // a script's read of a frame, and a script runs only in a runtime this
@@ -1472,6 +1496,14 @@ static bool ensure_runtime(yonder_scripts_t *s, os64_js_outcome_t *out)
         os64_dom_frame_nav_policy_t policy = {s, navigation_snapshot, navigation_allow};
         if (os64_dom_frames_navigation_policy(s->kept->cluster, &policy, out) != OS64_JS_OK)
             return false;
+    }
+    // The opened window's birth (dom/windows.h), before any author script:
+    // what `opener`, `close()` and the bars answer. A binding that will not
+    // take it runs as an ordinary window's, which the log says.
+    if (opened) {
+        os64_js_outcome_t born;
+        if (os64_dom_window_opened(s->dom, parent, opened_flags, &born) != OS64_JS_OK)
+            os64_debug_log("yonder: an opened window's document was not told it was opened");
     }
     // The module map comes with the runtime, so a classic script's
     // dynamic import() has its loader; a map that cannot be made leaves
@@ -2281,6 +2313,13 @@ bool yonder_frame_timer_fire(yonder_frame_t *f, uint64_t now, os64_js_outcome_t 
 bool yonder_frame_message_fire(yonder_frame_t *f, os64_js_outcome_t *out)
 {
     return frame_task_begin(f, out) && yonder_scripts_message_fire(f->own, out);
+}
+
+bool yonder_frame_window_message(yonder_frame_t *f, os64_dom_link_t link, const os64_dom_window_message_t *message,
+                                 os64_dom_arrival_t *arrival, os64_js_outcome_t *out)
+{
+    *arrival = OS64_DOM_ARRIVAL_NO_DOCUMENT;
+    return frame_task_begin(f, out) && yonder_scripts_window_message(f->own, link, message, arrival, out);
 }
 
 bool yonder_frame_animation_fire(yonder_frame_t *f, uint64_t now, uint64_t frame_us, os64_js_outcome_t *out)
@@ -3847,6 +3886,27 @@ bool yonder_scripts_message_fire(yonder_scripts_t *s, os64_js_outcome_t *out)
     return true;
 }
 
+bool yonder_scripts_window_message(yonder_scripts_t *s, os64_dom_link_t link,
+                                   const os64_dom_window_message_t *message, os64_dom_arrival_t *arrival,
+                                   os64_js_outcome_t *out)
+{
+    os64_memset(out, 0, sizeof(*out));
+    *arrival = OS64_DOM_ARRIVAL_NO_DOCUMENT;
+    if (s == NULL || s->dead || s->dom == NULL)
+        return false;
+    s->written = 0;
+    s->task_address = NULL;
+    s->task_us = -1;
+    *arrival = os64_dom_window_message(s->dom, link, message, NULL, out);
+    // Only these entered the engine: a mismatch, an unheard message and a
+    // refusal ran nothing to judge.
+    if (*arrival != OS64_DOM_ARRIVAL_MESSAGE && *arrival != OS64_DOM_ARRIVAL_ERROR &&
+        *arrival != OS64_DOM_ARRIVAL_FAILED)
+        return false;
+    judged(s, out);
+    return true;
+}
+
 uint64_t yonder_scripts_idle_next(const yonder_scripts_t *s)
 {
     return s != NULL && !s->dead ? os64_dom_idle_next(s->dom) : UINT64_MAX;
@@ -4205,6 +4265,14 @@ bool yonder_scripts_requester(const yonder_scripts_t *s, way_origin_t *origin, c
     if (origin != NULL)
         *origin = s->origin;
     *address = requester_address(s);
+    return true;
+}
+
+bool yonder_scripts_origin(const yonder_scripts_t *s, way_origin_t *origin)
+{
+    if (s == NULL || s->dom == NULL || (s->kept == NULL && s->frame == NULL))
+        return false;
+    *origin = s->origin;
     return true;
 }
 

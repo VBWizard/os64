@@ -17,9 +17,10 @@ typedef struct {
 // (yonder_diag_reading_fact), the load timeline's
 // (yonder_diag_timeline_fact), the measuring switches' summaries
 // (yonder_diag_summary_fact), the streamed requests' block
-// (yonder_diag_streamed_one) and the MSE block (yonder_diag_mse_fact).
+// (yonder_diag_streamed_one), the MSE block (yonder_diag_mse_fact) and the
+// windows block (yonder_diag_windows_fact).
 typedef enum { ROOM_FACTS, ROOM_HEAD, ROOM_READINGS, ROOM_TIMELINE, ROOM_SUMMARY, ROOM_STREAMED, ROOM_MSE,
-               ROOMS } FactRoom;
+               ROOM_WINDOWS, ROOMS } FactRoom;
 
 // The lines that met no room are counted as distinct lines, as the file
 // says them: each is kept by its key (`gone`) so a line asked for again —
@@ -584,7 +585,7 @@ static void fact_set(yonder_diag_t *d, const char *key, const char *value, FactR
     static const uint32_t kQuota[ROOMS] = {YONDER_DIAG_FACTS_MAX, YONDER_DIAG_HEAD_FACTS,
                                            YONDER_DIAG_READING_FACTS, YONDER_DIAG_TIMELINE_FACTS,
                                            YONDER_DIAG_SUMMARY_FACTS, YONDER_DIAG_STREAMED_FACTS,
-                                           YONDER_DIAG_MSE_FACTS};
+                                           YONDER_DIAG_MSE_FACTS, YONDER_DIAG_WINDOWS_FACTS};
     if (d == NULL)
         return;
     Table *t = &d->facts;
@@ -647,6 +648,11 @@ void yonder_diag_summary_fact(yonder_diag_t *d, const char *key, const char *val
 void yonder_diag_mse_fact(yonder_diag_t *d, const char *key, const char *value)
 {
     fact_set(d, key, value, ROOM_MSE);
+}
+
+void yonder_diag_windows_fact(yonder_diag_t *d, const char *key, const char *value)
+{
+    fact_set(d, key, value, ROOM_WINDOWS);
 }
 
 // The plain lines whose keys begin `prefix` (or, when `whole`, are exactly
@@ -890,7 +896,7 @@ size_t yonder_diag_render(const yonder_diag_t *d, char *out, size_t cap)
     // line missing from the record is named by its room; past the lines the
     // record can tell apart (`and more not counted`) none is.
     static const char *const kRooms[ROOMS] = {"plain lines", "head lines", "readings", "timeline lines",
-                                              "summaries", "streamed lines", "MSE lines"};
+                                              "summaries", "streamed lines", "MSE lines", "windows lines"};
     uint32_t lost_in[ROOMS] = {0};
     for (uint32_t i = 0; i < d->facts.ngone; i++)
         if (d->facts.gone[i].room < ROOMS) lost_in[d->facts.gone[i].room]++;
