@@ -34443,8 +34443,8 @@ static const links_env_t kLinksEnv = {
     .ended = windows_link_ended};
 
 // A link broken by a HELLO of another OWL_VERSION, said on each side: the
-// window yonder started is another build (the binary was replaced while
-// this one ran), and only a restart gives both sides one.
+// two windows are different builds (the binary was replaced while the
+// opener ran), and only a restart gives both sides one.
 #define WINDOWS_OTHER_VERSION_OPENED \
     "The window this page opened is another version of yonder, so they cannot talk; restart yonder."
 #define WINDOWS_OTHER_VERSION_OPENER \
