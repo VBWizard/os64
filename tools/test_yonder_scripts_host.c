@@ -1047,15 +1047,27 @@ static bool fake_cookie_short;          /* the jar says the string did not fit, 
 /* A jar that answers by the page's address and transport, as libway's
  * does (NULL: every page reads fake_cookie_read). */
 static const char *(*fake_cookie_answer)(const char *page_url, bool encrypted);
+/* The windows' jar case (test_yonder_windows.inc) gives the window a real
+ * jar, and the door then reads and sets it as libway's does. */
+static bool fake_cookie_real;
 size_t way_script_cookies(way_jar_t *jar, const char *page_url, bool encrypted, char *out, size_t cap, bool *whole) {
-    (void)jar; *whole=!fake_cookie_short; snprintf(fake_cookie_url,sizeof(fake_cookie_url),"%s",page_url?page_url:"");
+    *whole=!fake_cookie_short; snprintf(fake_cookie_url,sizeof(fake_cookie_url),"%s",page_url?page_url:"");
     fake_cookie_encrypted=encrypted;
+    os64_url_t u;
+    if (fake_cookie_real && jar!=NULL) {
+        out[0]='\0';
+        return os64_url_parse(page_url,&u)==OS64_URL_OK
+            ? way_jar_script_cookies(jar,&u,encrypted,js_test_clock.epoch,out,cap,NULL) : 0;
+    }
     return (size_t)snprintf(out,cap,"%s",fake_cookie_answer!=NULL ? fake_cookie_answer(page_url,encrypted) : fake_cookie_read);
 }
 void way_script_cookie(way_jar_t *jar, const char *page_url, bool encrypted, const char *text, size_t len) {
-    (void)jar; snprintf(fake_cookie_url,sizeof(fake_cookie_url),"%s",page_url?page_url:"");
+    snprintf(fake_cookie_url,sizeof(fake_cookie_url),"%s",page_url?page_url:"");
     fake_cookie_encrypted=encrypted;
     snprintf(fake_cookie_set,sizeof(fake_cookie_set),"%.*s",(int)len,text);
+    os64_url_t u;
+    if (fake_cookie_real && jar!=NULL && os64_url_parse(page_url,&u)==OS64_URL_OK)
+        way_jar_script_hear(jar,&u,encrypted,text,len,js_test_clock.epoch);
 }
 
 static os64_text_context_t *probe_text;

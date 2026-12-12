@@ -29,6 +29,7 @@ uint32_t owl_payload_max(uint8_t type)
 {
     switch (type) {
     case OWL_HELLO: return OWL_HELLO_MAX;
+    case OWL_JAR: return OWL_JAR_MAX;
     case OWL_STATE: return OWL_STATE_MAX;
     case OWL_NAVIGATE: return OWL_NAVIGATE_MAX;
     case OWL_MESSAGE: return OWL_MESSAGE_MAX;
@@ -40,7 +41,7 @@ uint32_t owl_payload_max(uint8_t type)
 
 static bool owl_type_known(uint8_t type)
 {
-    return type == OWL_HELLO || (type >= OWL_STATE && type <= OWL_SEVER);
+    return type >= OWL_HELLO && type <= OWL_SEVER;
 }
 
 // ── Building ─────────────────────────────────────────────────────────────
@@ -151,7 +152,8 @@ size_t owl_put_state(uint8_t *buffer, size_t capacity, const owl_state_t *s)
 
 size_t owl_size_navigate(const owl_navigate_t *n)
 {
-    if ((n->bits & ~OWL_NAVIGATE_BITS) || n->opener_policy != 0 || !string_fits(n->address, 1, OWL_ADDRESS_MAX) ||
+    if ((n->bits & ~OWL_NAVIGATE_BITS) || n->opener_policy > OWL_OPENER_POLICIES ||
+        !string_fits(n->address, 1, OWL_ADDRESS_MAX) ||
         !string_fits(n->from, 0, OWL_ADDRESS_MAX) || !string_fits(n->initiator, 1, OWL_ORIGIN_MAX))
         return 0;
     return OWL_HEADER_BYTES + 2u + 12u + n->address.length + n->from.length + n->initiator.length;
@@ -188,6 +190,15 @@ size_t owl_put_message_head(uint8_t *buffer, size_t capacity, const owl_message_
     put_string(&w, m->origin);
     put_string(&w, m->target);
     put_u32(&w, m->pack.length);
+    return finish(&w, buffer);
+}
+
+size_t owl_put_jar_head(uint8_t *buffer, size_t capacity, uint8_t bits, uint32_t changes_length)
+{
+    if ((bits & ~OWL_JAR_BITS) || changes_length > OWL_JAR_CHANGES_MAX) return 0;
+    Writer w = {buffer, buffer + capacity, false};
+    put_header(&w, OWL_JAR, 1u + changes_length);
+    put_u8(&w, bits);
     return finish(&w, buffer);
 }
 
@@ -394,7 +405,7 @@ owl_rule_t owl_parse_navigate(const uint8_t *payload, uint32_t length, owl_navig
     out->bits = take_u8(&p);
     fail(&p, (out->bits & ~OWL_NAVIGATE_BITS) != 0, OWL_BAD_BITS);
     out->opener_policy = take_u8(&p);
-    fail(&p, out->opener_policy != 0, OWL_BAD_VALUE);
+    fail(&p, out->opener_policy > OWL_OPENER_POLICIES, OWL_BAD_VALUE);
     out->address = take_string(&p, 1, OWL_ADDRESS_MAX);
     out->from = take_string(&p, 0, OWL_ADDRESS_MAX);
     out->initiator = take_string(&p, 1, OWL_ORIGIN_MAX);
@@ -423,5 +434,19 @@ owl_rule_t owl_parse_sever(const uint8_t *payload, uint32_t length, uint8_t *why
     Parser p = {payload, payload + length, OWL_OK};
     *why = take_u8(&p);
     fail(&p, *why >= OWL_SEVER_WHYS, OWL_BAD_VALUE);
+    return finished(&p);
+}
+
+owl_rule_t owl_parse_jar(const uint8_t *payload, uint32_t length, owl_jar_t *out)
+{
+    Parser p = {payload, payload + length, OWL_OK};
+    *out = (owl_jar_t){0, {0, 0}};
+    out->bits = take_u8(&p);
+    fail(&p, (out->bits & ~OWL_JAR_BITS) != 0, OWL_BAD_BITS);
+    // The changes are the rest, as bytes: the header's bound holds them.
+    if (p.rule == OWL_OK) {
+        out->changes = (owl_span_t){p.at, (uint32_t)(p.end - p.at)};
+        p.at = p.end;
+    }
     return finished(&p);
 }

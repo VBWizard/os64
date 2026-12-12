@@ -128,6 +128,7 @@ static uint32_t m_max(unsigned type)
 {
     switch (type) {
     case 1: return 2 + 1 + 1 + 1 + 1 + 4 + 4 + 4 + 255;
+    case 2: return 1u << 20;
     case 3: return 4 + 8191 + 4 + 512;
     case 4: return 1 + 1 + 4 + 8191 + 4 + 8191 + 4 + 512;
     case 5: return 4 + 512 + 4 + 512 + 4 + (16u << 20) - (64u << 10);
@@ -147,7 +148,7 @@ static MStream m_read(const uint8_t *s, size_t n)
         unsigned type = h[4];
         uint32_t length = (uint32_t)h[8] | (uint32_t)h[9] << 8 | (uint32_t)h[10] << 16 | (uint32_t)h[11] << 24;
         if (memcmp(h, "OWL1", 4) != 0) { m.broken = OWL_BAD_MAGIC; break; }
-        if (type != 1 && (type < 3 || type > 9)) { m.broken = OWL_UNKNOWN_TYPE; break; }
+        if (type < 1 || type > 9) { m.broken = OWL_UNKNOWN_TYPE; break; }
         if (h[5]) { m.broken = OWL_HEADER_FLAGS; break; }
         if (h[6] || h[7]) { m.broken = OWL_RESERVED; break; }
         if (length > m_max(type)) { m.broken = OWL_TOO_LONG; break; }
@@ -277,7 +278,7 @@ static void build_cases(void)
     check(owl_put_hello(buffer, sizeof(buffer), &bad) == 0, "hello: version 0 is not written");
     bad = h; bad.role = 2;
     check(owl_put_hello(buffer, sizeof(buffer), &bad) == 0, "hello: role 2 is not written");
-    bad = h; bad.bits = 8;
+    bad = h; bad.bits = 16;
     check(owl_put_hello(buffer, sizeof(buffer), &bad) == 0, "hello: an undefined bit is not written");
     bad = h; bad.cookies = 3;
     check(owl_put_hello(buffer, sizeof(buffer), &bad) == 0, "hello: cookie mode 3 is not written");
@@ -330,8 +331,14 @@ static void build_cases(void)
     owl_navigate_t nbad = nfrom;
     nbad.bits = 4;
     check(owl_put_navigate(buffer, sizeof(buffer), &nbad) == 0, "navigate: an undefined bit is not written");
-    nbad = nfrom; nbad.opener_policy = 1;
-    check(owl_put_navigate(buffer, sizeof(buffer), &nbad) == 0, "navigate: a policy is not written");
+    for (unsigned policy = 1; policy <= 4; policy++) {
+        nbad = nfrom; nbad.opener_policy = (uint8_t)policy;
+        size = owl_put_navigate(buffer, sizeof(buffer), &nbad);
+        check(size != 0 && buffer[13] == policy && owl_parse_navigate(buffer + 12, (uint32_t)(size - 12), &nb) == OWL_OK &&
+              nb.opener_policy == policy, "navigate: each policy written and read back");
+    }
+    nbad = nfrom; nbad.opener_policy = 5;
+    check(owl_put_navigate(buffer, sizeof(buffer), &nbad) == 0, "navigate: a policy past the four is not written");
     nbad = nfrom; nbad.initiator = span("", 0);
     check(owl_put_navigate(buffer, sizeof(buffer), &nbad) == 0, "navigate: an empty initiator is not written");
     nbad = nfrom; nbad.from = span(long_address, 8192);
@@ -370,13 +377,41 @@ static void build_cases(void)
     uint8_t why;
     size = owl_put_sever(buffer, sizeof(buffer), 1);
     check(size == 13 && owl_parse_sever(buffer + 12, 1, &why) == OWL_OK && why == 1, "sever: read back");
-    check(owl_put_sever(buffer, sizeof(buffer), 2) == 0, "sever: a why this build does not know is not written");
+    size = owl_put_sever(buffer, sizeof(buffer), OWL_SEVER_POLICY);
+    check(size == 13 && owl_parse_sever(buffer + 12, 1, &why) == OWL_OK && why == 2, "sever: the policy's why");
+    check(owl_put_sever(buffer, sizeof(buffer), 3) == 0, "sever: a why this build does not know is not written");
+
+    // A JAR: the head owl writes, the changes laid after it as bytes.
+    uint8_t *jar = malloc(12 + OWL_JAR_MAX + 1);
+    if (!jar) abort();
+    size = owl_put_jar_head(jar, 12 + 1, OWL_JAR_END, 3);
+    memcpy(jar + size, "\0\1\2", 3);
+    Bytes jp = {0};
+    m_u8(&jp, 1); m_raw(&jp, "\0\1\2", 3);
+    m_record(&model, 2, &jp);
+    check(size == OWL_JAR_HEAD_BYTES && model.length == size + 3 && memcmp(model.bytes, jar, model.length) == 0,
+          "jar: the head and the changes are the model's record");
+    owl_jar_t jb;
+    check(owl_parse_jar(jar + 12, 4, &jb) == OWL_OK && jb.bits == OWL_JAR_END && jb.changes.length == 3 &&
+          memcmp(jb.changes.bytes, "\0\1\2", 3) == 0, "jar: read back, NULs in the changes kept");
+    size = owl_put_jar_head(jar, 12 + OWL_JAR_MAX, 0, OWL_JAR_CHANGES_MAX);
+    check(size == OWL_JAR_HEAD_BYTES && jar[8] == 0 && jar[9] == 0 && jar[10] == 0x10 && jar[11] == 0,
+          "jar: the changes at their bound fill the payload's");
+    check(owl_put_jar_head(jar, 12 + OWL_JAR_MAX, 0, OWL_JAR_CHANGES_MAX + 1) == 0,
+          "jar: changes past their bound are not written");
+    check(owl_put_jar_head(jar, 12 + OWL_JAR_MAX, 2, 0) == 0, "jar: an undefined bit is not written");
+    check(owl_put_jar_head(jar, OWL_JAR_HEAD_BYTES - 1, 0, 0) == 0, "jar: one byte short of room writes nothing");
+    size = owl_put_jar_head(jar, 12 + 1, 0, 0);
+    check(size == OWL_JAR_HEAD_BYTES && owl_parse_jar(jar + 12, 1, &jb) == OWL_OK && jb.changes.length == 0,
+          "jar: no changes, a bits byte alone");
+    free(jar);
+    m_free(&model); m_free(&jp);
     check(owl_put_sever(buffer, 12, 0) == 0, "sever: one byte short of room writes nothing");
 
     free(name); free(address); free(origin); free(long_address); free(long_origin);
-    check(OWL_START_MAX < 65536 && owl_payload_max(OWL_JAR) == 0 && owl_payload_max(0) == 0 &&
+    check(OWL_START_MAX < 65536 && owl_payload_max(OWL_JAR) == OWL_JAR_MAX && owl_payload_max(0) == 0 &&
           owl_payload_max(OWL_SEVER) == 1 && owl_payload_max(OWL_MESSAGE) == m_max(5),
-          "the bounds: the start fits a pipe, JAR is unknown");
+          "the bounds: the start fits a pipe, a JAR is a mebibyte");
     for (unsigned type = 0; type < 256; type++)
         check(owl_payload_max((uint8_t)type) == m_max(type), "the bounds: each type's maximum is the model's");
     check(strcmp(owl_rule_name(OWL_BAD_MAGIC), "owl bad magic") == 0 && strcmp(owl_rule_name(OWL_TRAILING), "owl trailing") == 0 &&
@@ -391,9 +426,11 @@ static owl_rule_t parse(unsigned type, const Bytes *p)
     owl_state_t s;
     owl_navigate_t n;
     owl_message_t m;
+    owl_jar_t j;
     uint8_t why;
     switch (type) {
     case 1: return owl_parse_hello(p->bytes, (uint32_t)p->length, &h);
+    case 2: return owl_parse_jar(p->bytes, (uint32_t)p->length, &j);
     case 3: return owl_parse_state(p->bytes, (uint32_t)p->length, &s);
     case 4: return owl_parse_navigate(p->bytes, (uint32_t)p->length, &n);
     case 5: return owl_parse_message(p->bytes, (uint32_t)p->length, &m);
@@ -433,8 +470,9 @@ static void payload_rule_cases(void)
     hello_payload(&p, 0, 2, "x", 1); expect(1, &p, OWL_OK, "hello: version 2 is the link's to refuse");
     hello_payload(&p, 1, 1, "x", 1); expect(1, &p, OWL_OK, "hello: role 1");
     hello_payload(&p, 1, 2, "x", 1); expect(1, &p, OWL_BAD_VALUE, "hello: role 2");
-    hello_payload(&p, 2, 7, "x", 1); expect(1, &p, OWL_OK, "hello: every defined bit");
-    for (unsigned bit = 3; bit < 8; bit++) {
+    hello_payload(&p, 2, 15, "x", 1); expect(1, &p, OWL_OK, "hello: every defined bit");
+    hello_payload(&p, 2, 8, "x", 1); expect(1, &p, OWL_OK, "hello: the JAR bit alone");
+    for (unsigned bit = 4; bit < 8; bit++) {
         hello_payload(&p, 2, 1u << bit, "x", 1);
         expect(1, &p, OWL_BAD_BITS, "hello: an undefined bit");
     }
@@ -479,8 +517,10 @@ static void payload_rule_cases(void)
         p = (Bytes){0}; m_u8(&p, bits); m_u8(&p, 0); m_text(&p, address, 1); m_text(&p, "", 0); m_text(&p, origin, 1);
         expect(4, &p, bits < 4 ? OWL_OK : OWL_BAD_BITS, "navigate: the bits");
     }
-    p = (Bytes){0}; m_u8(&p, 0); m_u8(&p, 1); m_text(&p, address, 1); m_text(&p, "", 0); m_text(&p, origin, 1);
-    expect(4, &p, OWL_BAD_VALUE, "navigate: a policy");
+    for (unsigned policy = 0; policy < 256; policy++) {
+        p = (Bytes){0}; m_u8(&p, 0); m_u8(&p, policy); m_text(&p, address, 1); m_text(&p, "", 0); m_text(&p, origin, 1);
+        expect(4, &p, policy <= 4 ? OWL_OK : OWL_BAD_VALUE, "navigate: the policy");
+    }
     p = (Bytes){0}; m_u8(&p, 0); m_u8(&p, 0); m_text(&p, "", 0); m_text(&p, "", 0); m_text(&p, origin, 1);
     expect(4, &p, OWL_EMPTY, "navigate: an empty address");
     p = (Bytes){0}; m_u8(&p, 0); m_u8(&p, 0); m_text(&p, address, 1); m_text(&p, "", 0); m_text(&p, "", 0);
@@ -521,7 +561,15 @@ static void payload_rule_cases(void)
 
     p = (Bytes){0}; m_u8(&p, 0); expect(9, &p, OWL_OK, "sever: context ended");
     p = (Bytes){0}; m_u8(&p, 1); expect(9, &p, OWL_OK, "sever: cluster retired");
-    p = (Bytes){0}; m_u8(&p, 2); expect(9, &p, OWL_BAD_VALUE, "sever: a why this build does not know");
+    p = (Bytes){0}; m_u8(&p, 2); expect(9, &p, OWL_OK, "sever: the policy switched");
+    p = (Bytes){0}; m_u8(&p, 3); expect(9, &p, OWL_BAD_VALUE, "sever: a why this build does not know");
+
+    for (unsigned bits = 0; bits < 256; bits++) {
+        p = (Bytes){0}; m_u8(&p, bits); m_raw(&p, "\0z", 2);
+        expect(2, &p, bits < 2 ? OWL_OK : OWL_BAD_BITS, "jar: the bits");
+    }
+    p = (Bytes){0}; m_u8(&p, 1); expect(2, &p, OWL_OK, "jar: the end alone, no changes");
+    p = (Bytes){0}; expect(2, &p, OWL_SHORT, "jar: no bits");
     p = (Bytes){0}; expect(9, &p, OWL_SHORT, "sever: no why");
     p = (Bytes){0}; m_u8(&p, 0); m_u8(&p, 0); expect(9, &p, OWL_TRAILING, "sever: a byte after");
     free(name); free(address); free(origin);
@@ -556,7 +604,7 @@ static void header_cases(void)
         memcpy(x, h, 12);
         x[4] = (uint8_t)type;
         x[8] = 0;  // length 0: within every known type's maximum
-        bool known = type == 1 || (type >= 3 && type <= 9);
+        bool known = type >= 1 && type <= 9;
         check(header_verdict(x) == (known ? OWL_OK : OWL_UNKNOWN_TYPE), "header: each type");
     }
     for (unsigned bit = 0; bit < 8; bit++) {
@@ -573,7 +621,7 @@ static void header_cases(void)
             check(header_verdict(x) == OWL_RESERVED, "header: each reserved bit");
         }
     // The order a reader meets them: magic, type, flags, reserved, length.
-    uint8_t all[12] = {'O', 'W', 'L', '2', 2, 1, 1, 0, 0xff, 0xff, 0xff, 0xff};
+    uint8_t all[12] = {'O', 'W', 'L', '2', 10, 1, 1, 0, 0xff, 0xff, 0xff, 0xff};
     check(header_verdict(all) == OWL_BAD_MAGIC, "header: magic first");
     all[3] = '1';
     check(header_verdict(all) == OWL_UNKNOWN_TYPE, "header: then the type");
@@ -583,7 +631,7 @@ static void header_cases(void)
     check(header_verdict(all) == OWL_RESERVED, "header: then the reserved bytes");
     all[6] = 0;
     check(header_verdict(all) == OWL_TOO_LONG, "header: then the length");
-    static const unsigned kTypes[] = {1, 3, 4, 5, 6, 7, 8, 9};
+    static const unsigned kTypes[] = {1, 2, 3, 4, 5, 6, 7, 8, 9};
     for (size_t i = 0; i < sizeof(kTypes) / sizeof(kTypes[0]); i++) {
         uint8_t x[12];
         Bytes at = {0}, past = {0};
@@ -620,6 +668,10 @@ static void stream_of_every_kind(Bytes *s)
     m_raw(s, pack, sizeof(pack));
     m_raw(s, buffer, owl_put_empty(buffer, sizeof(buffer), OWL_FOCUS));
     m_raw(s, buffer, owl_put_empty(buffer, sizeof(buffer), OWL_CLOSE));
+    static uint8_t changes[40];
+    for (size_t i = 0; i < sizeof(changes); i++) changes[i] = (uint8_t)(i * 13);
+    m_raw(s, buffer, owl_put_jar_head(buffer, sizeof(buffer), OWL_JAR_END, sizeof(changes)));
+    m_raw(s, changes, sizeof(changes));
     m_raw(s, buffer, owl_put_sever(buffer, sizeof(buffer), 0));
     m_raw(s, buffer, owl_put_empty(buffer, sizeof(buffer), OWL_CLOSING));
 }
@@ -637,7 +689,7 @@ static void split_cases(void)
     Bytes s = {0};
     stream_of_every_kind(&s);
     MStream whole = m_read(s.bytes, s.length);
-    check(whole.count == 8 && whole.broken == OWL_OK && !whole.ended_mid, "split: the model reads eight records");
+    check(whole.count == 9 && whole.broken == OWL_OK && !whole.ended_mid, "split: the model reads nine records");
     check(drive_matches(s.bytes, s.length, NULL, 0, &whole), "split: in one piece, as the model");
     for (size_t at = 0; at <= s.length; at++) {
         size_t cut[1] = {at};

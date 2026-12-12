@@ -250,6 +250,9 @@ static yonder_cookies_mode_t s_cookies_asked;
 // Whether this window was started by a script's window.open in another
 // (`--opened`, WINDOW_OPEN.md § 6): its slots 0 to 2 are its link's ends.
 static bool s_opened;
+// The window's links (the section WINDOWS A SCRIPT OPENS): NULL until the
+// first open, or an opened window's start.
+static links_t *s_links;
 
 // WHAT YONDER SAYS OF ITSELF, a line on its own terminal (slot 1). An
 // opened window's slot 1 is its link to its opener, where a stray line
@@ -282,6 +285,9 @@ static uint64_t windows_due(void);
 static uint64_t windows_message_at(const void *context);
 static bool windows_message_fire(const void *context, yonder_scripts_t *host, yonder_frame_t *frame,
                                  os64_js_outcome_t *out);
+// The opener policy at a top-level head, and at the old page's departure.
+static void coop_commit(const way_head_t *head, bool decides);
+static void coop_departs(void);
 
 // A GIF frame that asks for 10 ms or less is shown for this long, as every
 // browser shows the ones that ask for "as fast as you can".
@@ -3969,6 +3975,11 @@ static struct {
         bool modern;                // the modern switch, captured then too
         bool has_head;
         way_head_t head;
+        // The opener policy of the document the head makes (coop_commit):
+        // the window's (s_coop) once the page on screen departs for it
+        // (stream_parser), and gone with the stream if it never does.
+        bool coop_owed;
+        way_coop_doc_t coop;
         os64_html_parser_t *parser; // NULL until the head (HTML), or until a text body's first bytes are in hand (stream_open)
         bool text_utf8;
         // A text body's first bytes, gathered whole before its encoding is
@@ -11516,6 +11527,8 @@ static void stream_mark(os64_dom_milestone_t which)
 
 static void open_local(const char *path, NavKind kind, const way_position_t *crumb)
 {
+    // An opened window's held first load is replaced by this one.
+    links_hold_supersede(s_links);
     uint8_t *bytes = NULL;
     size_t len = 0;
     char line[512];
@@ -11560,6 +11573,9 @@ static void open_local(const char *path, NavKind kind, const way_position_t *cru
     g.stream.has_head = true;
     g.stream.head.body = WAY_BODY_HTML;
     os64_snprintf(g.stream.head.url, sizeof(g.stream.head.url), "file://%s", path);
+    // A file sends no policy: its document is unsafe-none, and decides
+    // nothing.
+    coop_commit(&g.stream.head, false);
     // A file's head is whole here, and nothing is parsed yet.
     diag_cookies(g.stream.diag, g.stream.head.url, g.stream.head.encrypted);
     g.stream.has_verdict = true;
@@ -11859,6 +11875,10 @@ static void trip_send(const char *url, os64_page_request_t *request, const char 
                       const way_origin_t *initiator, NavKind kind, way_initiator_t by,
                       const way_position_t *crumb)
 {
+    // An opened window's held first load is replaced by this one, whoever
+    // began it (links_hold answers SUPERSEDED); the held load's own trip
+    // starts after the hold has been answered.
+    links_hold_supersede(s_links);
     // A navigation carries the cookies another window kept since this one
     // last looked: a sign-in there is this window's at its next page.
     yonder_cookies_look(s_cookies);
@@ -27777,9 +27797,19 @@ static void storage_turn(void)
 // THE COOKIE FILE'S TURN: the write the jar's changes owe it, when it is
 // due (cookies.h), and a file that could not be kept said on the status
 // line, once.
+//
+// THE ORDER AROUND A SAVE, for a window with links (way/jar.h § Linked
+// windows; WINDOW_OPEN.md § WO.4b, as built): the pass applies what its
+// links brought (windows_turn, early in the pass); then, when the write is
+// due, it tells every live link what it has not heard, whatever the links'
+// pacing says, and only then writes the file. A tell the queue has no room
+// for does not hold the write.
 static void cookies_turn(void)
 {
-    yonder_cookies_turn(s_cookies, yonder_now_ms());
+    uint64_t now = yonder_now_ms();
+    if (s_links != NULL && yonder_cookies_due(s_cookies) <= now)
+        links_tell_all(s_links);
+    yonder_cookies_turn(s_cookies, now);
     const char *problem = yonder_cookies_problem(s_cookies);
     if (problem != NULL && !os64_streq(problem, s_cookies_said)) {
         os64_strcopy(s_cookies_said, sizeof(s_cookies_said), problem);
@@ -27804,18 +27834,30 @@ static const char *cookies_problem(void)
     return yonder_cookies_problem(s_cookies);
 }
 
-// Settings' "Clear cookies": the jar emptied, and the file.
+// Settings' "Clear cookies": the jar emptied, and the file. The windows
+// this one is linked to are told each cookie that went at once, so their
+// jars empty too (one jar is the model the person has), and the line says
+// so.
 static void cookies_clear(char *line, size_t cap)
 {
     if (s_cookies == NULL) {
         int32_t had = way_jar_count(g.way.jar);
         way_jar_clear(g.way.jar);
-        os64_snprintf(line, cap, "Cleared this window's cookies: %d gone.", (int)had);
+        if (links_tell_all(s_links) > 0)
+            os64_snprintf(line, cap, "Cleared this window's cookies and its linked windows': %d gone.", (int)had);
+        else
+            os64_snprintf(line, cap, "Cleared this window's cookies: %d gone.", (int)had);
         return;
     }
     int64_t gone = yonder_cookies_clear(s_cookies);
     s_cookies_said[0] = '\0';
-    if (gone < 0)
+    if (links_tell_all(s_links) > 0) {
+        if (gone < 0)
+            os64_snprintf(line, cap, "Cleared this window's cookies and its linked windows'; %s could not be emptied.",
+                          yonder_cookies_path(s_cookies));
+        else
+            os64_snprintf(line, cap, "Cleared this window's cookies and its linked windows': %ld gone.", (long)gone);
+    } else if (gone < 0)
         os64_snprintf(line, cap, "Cleared this window's cookies; %s could not be emptied.",
                       yonder_cookies_path(s_cookies));
     else if (yonder_cookies_path(s_cookies)[0] == '\0')
@@ -28978,6 +29020,7 @@ static os64_html_parser_t *body_parser(const way_head_t *head, bool scripting, c
 static bool stream_parser(const void *first, size_t n)
 {
     page_departs();
+    coop_departs();
     g.stream.parser = body_parser(&g.stream.head, g.stream.scripting, first, n, &g.stream.text_utf8);
     if (g.stream.parser == NULL)
         return false;
@@ -29527,6 +29570,9 @@ static bool stream_turn(void)
     if (mail != NULL && !g.stream.has_head && yonder_mail_take_head(mail, &g.stream.head)) {
         g.stream.has_head = true;
         g.stream.page.encrypted = g.stream.head.encrypted;
+        // Before the old page departs or any of the new one's scripts run:
+        // the links a policy cuts go now, whatever the body does.
+        coop_commit(&g.stream.head, true);
         // Before any of the page's scripts can ask: their host takes the
         // timing when it is made, at the parse.
         g.stream.timing.redirects = g.stream.head.redirects;
@@ -34139,10 +34185,9 @@ static int64_t yonder_spawn_linked(char *const argv[], int32_t in, int32_t out, 
 // ── WINDOWS A SCRIPT OPENS (WINDOW_OPEN.md; § WO.3b, as built) ──────────
 //
 // window.open's provider (dom/windows.h) over the link table (links.h).
-// The table is NULL until the first open, or an opened window's start, and
-// every hook into the loop asks that first: a window that never opens one
-// gains the checks and nothing else.
-static links_t *s_links;
+// The table (s_links) is NULL until the first open, or an opened window's
+// start, and every hook into the loop asks that first: a window that never
+// opens one gains the checks and nothing else.
 static const char *s_leaving;   // why the loop ended, defined with on_close
 // yonder.conf's `popups = allow`; the status line's sentence when the key
 // was there and refused.
@@ -34153,6 +34198,16 @@ static const char *s_popups_refused;
 // context of each of its top documents.
 static links_start_t s_start;
 static char s_opened_name[OWL_NAME_MAX + 1];
+// The start's NAVIGATE, waiting for the opener's first cookies (links_hold;
+// windows_start, windows_turn).
+static bool s_start_held;
+// How many top-level heads a policy switched at (coop_commit), for the
+// record.
+static uint64_t s_coop_switches;
+// The opener policy of the top-level document on screen (coop_commit): what
+// the next head is checked against and what a window this one opens starts
+// from. An ordinary window's first is its initial blank's, unsafe-none.
+static way_coop_doc_t s_coop = {WAY_COOP_UNSAFE_NONE, {.opaque = true}, true};
 // Each link's mirror origin as a way_origin_t, read at the open that
 // returns the link (a new window's is its creator's own, windows_open) and
 // parsed at the page's turn when the mirror's serial moves, so `state`
@@ -34216,10 +34271,75 @@ static void windows_close_taken(void *opaque)
     g.running = false;
 }
 
+// THE JAR OVER THE LINKS (WINDOW_OPEN.md § WO.4b, as built): the links
+// tell the window's jar's changes and apply what they are told
+// (links.h's links_jar_t, over libway's way_jar_watch and its neighbours).
+// A link's tells are cut at LINKS_JAR_CAP, which holds the longest change.
+_Static_assert(WAY_JAR_CHANGE_MAX <= LINKS_JAR_CAP, "a tell's buffer holds the longest change");
+
+// The jar's clock, the wall's seconds (cookies.c's): read at a watch and
+// at each JAR applied, never per frame.
+static int64_t windows_jar_now(void)
+{
+    os64_time_t t;
+    return os64_time(&t) == 0 ? t.epoch : 0;
+}
+
+// Refused while cookies are off. A window whose file holds no cookie (no
+// file, or SESSION) stamps its whole jar, which the file would not tell.
+static bool windows_jar_watch(void *opaque)
+{
+    (void)opaque;
+    if (way_jar_refusing(g.way.jar))
+        return false;
+    bool whole = s_cookies == NULL || yonder_cookies_mode(s_cookies) == YONDER_COOKIES_SESSION;
+    return way_jar_watch(g.way.jar, whole, windows_jar_now(), windows_ring, NULL);
+}
+
+static void windows_jar_unwatch(void *opaque)
+{
+    (void)opaque;
+    way_jar_unwatch(g.way.jar);
+}
+
+static uint64_t windows_jar_tells(void *opaque)
+{
+    (void)opaque;
+    return way_jar_tells(g.way.jar);
+}
+
+static size_t windows_jar_tell(void *opaque, uint64_t after, uint8_t skip, uint8_t *out, size_t cap,
+                               uint64_t *through)
+{
+    (void)opaque;
+    return way_jar_tell(g.way.jar, after, skip, out, cap, through);
+}
+
+static bool windows_jar_apply(void *opaque, const uint8_t *bytes, size_t length, uint8_t from,
+                              links_jar_applied_t *counts)
+{
+    (void)opaque;
+    way_jar_applied_t c;
+    bool ok = way_jar_apply(g.way.jar, bytes, length, from, windows_jar_now(), &c);
+    *counts = (links_jar_applied_t){(uint32_t)c.set, (uint32_t)c.removed, (uint32_t)c.same, (uint32_t)c.dropped};
+    return ok;
+}
+
+static void windows_jar_told(void *opaque, uint64_t oldest)
+{
+    (void)opaque;
+    way_jar_told(g.way.jar, oldest);
+}
+
+static const links_jar_t kLinksJar = {
+    .watch = windows_jar_watch, .unwatch = windows_jar_unwatch, .tells = windows_jar_tells,
+    .tell = windows_jar_tell, .changes = way_jar_tell_changes, .apply = windows_jar_apply,
+    .told = windows_jar_told};
+
 static const links_env_t kLinksEnv = {
     .spawn = windows_spawn, .kill = windows_kill, .reap = windows_reap, .reaped_other = windows_reaped_other,
     .ring = windows_ring, .pack_free = os64_dom_pack_free, .navigate = windows_navigate, .focus = windows_focus,
-    .leave = windows_close_taken};
+    .leave = windows_close_taken, .jar = &kLinksJar};
 
 // The table, made at its first need; NULL when out of memory.
 static links_t *windows_table(void)
@@ -34333,6 +34453,15 @@ static os64_dom_link_t windows_open(void *opaque, os64_dom_t *source, os64_dom_c
     char origin[OWL_ORIGIN_MAX + 1];
     windows_origin_text(p, origin, sizeof(origin));
     const char *referrer = yonder_scripts_referrer(host);
+    // The new window's initial blank starts from this window's policy when
+    // the asking document is same origin with its top-level one (HTML's
+    // creator rule); a window opened with no opener has no creator, and
+    // starts unsafe-none (owl's 0).
+    way_origin_t creator, top_origin;
+    page_origin(p, &creator);
+    page_origin(root, &top_origin);
+    uint8_t opener_policy =
+        features->noopener ? 0 : (uint8_t)(way_coop_initial(s_coop.coop, &creator, &top_origin) + 1);
     size_t have;
     links_open_ask_t ask = {
         .context = context, .cluster = page_scripts(root), .popups = s_popups, .address = address,
@@ -34341,7 +34470,7 @@ static os64_dom_link_t windows_open(void *opaque, os64_dom_t *source, os64_dom_c
         .cookies = (uint8_t)(s_cookies != NULL ? yonder_cookies_mode(s_cookies) : s_cookies_asked),
         .document_address = page_address(p, &have), .document_origin = origin,
         .from = features->noreferrer || referrer == NULL ? "" : referrer,
-        .activation = yonder_scripts_activation_transient(host)};
+        .activation = yonder_scripts_activation_transient(host), .opener_policy = opener_policy};
     links_counts_t before, after;
     links_counts(s_links, &before);
     links_token_t token = LINKS_NO_TOKEN;
@@ -34613,18 +34742,31 @@ static bool windows_message_fire(const void *context, yonder_scripts_t *host, yo
 }
 
 // The page's turn of its links: the document's STATE, the records the
-// threads handed over, the mirrors, and the messages no document will take.
+// threads handed over (the JARs among them applied to the jar), the
+// mirrors, the start's NAVIGATE once its hold ends, and the messages no
+// document will take.
 static void windows_turn(void)
 {
     if (s_links == NULL)
         return;
     windows_document();
-    links_turn(s_links, yonder_now_us());
+    uint64_t now = yonder_now_us();
+    links_turn(s_links, now);
     windows_mirrors();
+    // A navigation begun while the start was held (the opener's NAVIGATE,
+    // made in this turn's links_turn, or the window's own: an address
+    // typed, a favourite) replaces the start's, which never began.
+    links_hold_t hold = s_start_held ? links_hold(s_links, now) : LINKS_HOLD_NONE;
+    if (s_start_held && hold != LINKS_HOLD_WAITING) {
+        s_start_held = false;
+        if (hold != LINKS_HOLD_SUPERSEDED)
+            windows_navigate(NULL, LINKS_NO_TOKEN, NULL, &s_start.navigate);
+    }
     windows_no_document();
 }
 
-// When the links next need the page's turn: a closing child's deadline.
+// When the links next need the page's turn: a closing child's deadline, a
+// tell the pace holds back, the start's hold.
 static uint64_t windows_due(void)
 {
     uint64_t us = links_wake_us(s_links);
@@ -34632,13 +34774,27 @@ static uint64_t windows_due(void)
 }
 
 // An opened window's start (WINDOW_OPEN.md § 6): its parent link on the
-// ends it was started with (slots 0 to 2, for a linked start), and its
-// first NAVIGATE performed as its initiator's navigation. A start that is
-// not whole, or unlinked, has its ends closed, and the window makes its
+// ends it was started with (slots 0 to 2, for a linked start), its initial
+// blank's opener policy, and its first NAVIGATE performed as its
+// initiator's navigation. When HELLO says the opener's cookies follow, the
+// NAVIGATE waits for them (links_hold: their END, the link's end, or
+// LINKS_JAR_MS), while the loop turns, paints and takes input; windows_turn
+// performs it, unless another navigation began while it waited (the
+// opener's NAVIGATE, or the window's own), which replaces it. A start that
+// is not whole, or unlinked, has its ends closed, and the window makes its
 // table at its first open.
 static void windows_start(int32_t in, int32_t out, int32_t copy)
 {
     span_text(s_start.hello.name, s_opened_name, sizeof(s_opened_name));
+    if (s_start.ok) {
+        // owl's 0 is no policy given; n is way_coop_t n - 1.
+        char initiator[OWL_ORIGIN_MAX + 1];
+        span_text(s_start.navigate.initiator, initiator, sizeof(initiator));
+        uint8_t policy = s_start.navigate.opener_policy;
+        s_coop.coop = policy > 0 && policy <= WAY_COOPS ? (way_coop_t)(policy - 1) : WAY_COOP_UNSAFE_NONE;
+        way_origin_of(initiator, 0, &s_coop.origin);
+        s_coop.initial_blank = true;
+    }
     s_links = links_make_opened(&kLinksEnv, &s_start, in, out, copy);
     if (s_links != NULL) {
         links_token_t parent = links_parent(s_links);
@@ -34647,8 +34803,44 @@ static void windows_start(int32_t in, int32_t out, int32_t copy)
     } else if (s_start.ok && !(s_start.hello.bits & OWL_HELLO_NOOPENER)) {
         os64_debug_log("yonder: the link to the window that opened this one could not be made");
     }
-    if (s_start.ok)
+    if (!s_start.ok)
+        return;
+    if (s_links != NULL && links_hold(s_links, yonder_now_us()) == LINKS_HOLD_WAITING)
+        s_start_held = true;
+    else
         windows_navigate(NULL, LINKS_NO_TOKEN, NULL, &s_start.navigate);
+}
+
+// THE OPENER POLICY (WINDOW_OPEN.md § WO.4b, as built; way/opener_policy.h).
+// A top-level head, as it is taken, is checked against the document on
+// screen: a switch cuts every link the window has at once (their pending
+// cookies told first, then SEVER with the policy's why), clears the
+// window's name, and is counted, whatever the body does after. The head's
+// own policy waits on the stream and becomes the window's when the page on
+// screen departs for it (coop_departs); a load that ends with no page
+// leaves the window's as it was. A head with no response behind it (a
+// file's) `decides` nothing: its document is unsafe-none.
+static void coop_commit(const way_head_t *head, bool decides)
+{
+    way_origin_t origin;
+    way_origin_of(head->url, 0, &origin);
+    way_coop_t coop = decides ? head->opener_policy : WAY_COOP_UNSAFE_NONE;
+    if (decides && way_coop_switch(&s_coop, coop, &origin)) {
+        s_coop_switches++;
+        s_opened_name[0] = '\0';
+        if (s_links != NULL)
+            (void)links_policy_sever(s_links);
+    }
+    g.stream.coop = (way_coop_doc_t){coop, origin, false};
+    g.stream.coop_owed = true;
+}
+
+static void coop_departs(void)
+{
+    if (!g.stream.coop_owed)
+        return;
+    s_coop = g.stream.coop;
+    g.stream.coop_owed = false;
 }
 
 // After the teardown: CLOSING to the opener, an end to each window this one
@@ -34688,7 +34880,7 @@ static const char *windows_state_name(links_state_t state)
 // origin and its counts; never an address or a message.
 static void diag_windows_link(Page *p, const char *key, const links_info_t *info, bool last, bool parent)
 {
-    char line[600];
+    char line[900];
     size_t at = 0;
     at += (size_t)os64_snprintf(line + at, sizeof(line) - at, "gen %lu %s%s%s, ", (unsigned long)info->generation,
                                 windows_state_name(info->state), info->closing ? ", close asked" : "",
@@ -34713,6 +34905,14 @@ static void diag_windows_link(Page *p, const char *key, const links_info_t *info
             (unsigned long)info->arrivals[LINKS_ARRIVAL_UNHEARD],
             (unsigned long)info->arrivals[LINKS_ARRIVAL_NO_DOCUMENT],
             (unsigned long)info->arrivals[LINKS_ARRIVAL_FAILED]);
+    // The jar's changes by count alone: never a cookie.
+    if (at < sizeof(line))
+        at += (size_t)os64_snprintf(line + at, sizeof(line) - at,
+                                    "; jar told %lu/%lu, heard %lu/%lu, same %lu, refused %lu, dropped %lu",
+                                    (unsigned long)info->jar_told_changes, (unsigned long)info->jar_told_records,
+                                    (unsigned long)info->jar_heard_changes, (unsigned long)info->jar_heard_records,
+                                    (unsigned long)info->jar_same, (unsigned long)info->jar_refused,
+                                    (unsigned long)info->jar_dropped);
     if (info->end != LINKS_END_NONE && at < sizeof(line))
         os64_snprintf(line + at, sizeof(line) - at, "; ended: %s%s%s", links_end_name(info->end),
                       info->end == LINKS_END_BROKEN ? ", " : "",
@@ -34730,11 +34930,23 @@ static void diag_windows(Page *p)
     links_counts_t c;
     links_counts(s_links, &c);
     char line[400];
-    os64_snprintf(line, sizeof(line), "%s, popups %s, live %u of %u; opened %lu, found %lu, unlinked %lu",
+    os64_snprintf(line, sizeof(line),
+                  "%s, popups %s, live %u of %u; opened %lu, found %lu, unlinked %lu; policy switches %lu, "
+                  "severed by policy %lu",
                   links_parent(s_links) != LINKS_NO_TOKEN ? "opened by a script" : "an opener",
                   s_popups ? "allow" : "off", (unsigned)c.live, (unsigned)LINKS_PROCESSES, (unsigned long)c.opened,
-                  (unsigned long)c.found, (unsigned long)c.unlinked);
+                  (unsigned long)c.found, (unsigned long)c.unlinked, (unsigned long)s_coop_switches,
+                  (unsigned long)c.severed_by_policy);
     yonder_diag_windows_fact(p->diag, "windows", line);
+    // The first load's wait for the opener's cookies, by how it ended (a
+    // late one is a slow first sync; a superseded one was replaced by a
+    // navigation begun while it waited), and the removals the jar let go
+    // without telling.
+    os64_snprintf(line, sizeof(line),
+                  "first load held: end %lu, link ended %lu, late %lu, superseded %lu; removals forgotten %lu",
+                  (unsigned long)c.hold_end, (unsigned long)c.hold_ended, (unsigned long)c.hold_late,
+                  (unsigned long)c.hold_superseded, (unsigned long)way_jar_forgotten(g.way.jar));
+    yonder_diag_windows_fact(p->diag, "windows jar", line);
     os64_snprintf(line, sizeof(line),
                   "popups off %lu, at the limit %lu, long name %lu, javascript %lu, no memory %lu, spawn failed %lu",
                   (unsigned long)c.refused_popups, (unsigned long)c.refused_limit, (unsigned long)c.refused_name,

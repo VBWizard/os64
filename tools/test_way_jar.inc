@@ -969,6 +969,25 @@ static void cookie_link_limits(void)
     way_jar_free(full);
     way_jar_free(a);
     way_jar_free(b);
+
+    // Past WAY_COOKIES_MAX removals waiting, the one stamped longest ago is
+    // forgotten untold, and counted.
+    way_jar_t *many = watched(NULL), *peer = way_jar_new();
+    for (int i = 0; i <= WAY_COOKIES_MAX; i++) {
+        snprintf(url, sizeof(url), "http://d%d.test/", i);
+        hear(many, url, false, "g=v", 100);
+        hear(many, url, false, "g=v; Max-Age=0", 100);
+    }
+    expect("link limits: one removal past WAY_COOKIES_MAX forgotten, counted",
+           way_jar_forgotten(many) == 1 && way_jar_forgotten(peer) == 0, NULL);
+    hear(peer, "http://d0.test/", false, "g=v", 100);
+    hear(peer, "http://d1.test/", false, "g=v", 100);
+    uint64_t at = 0;
+    link_pass(many, 0, &at, peer, 1, 100);
+    jar_expect("link limits: the forgotten removal is not told", peer, "http://d0.test/", false, 101, "g=v");
+    jar_expect("link limits: the next one is", peer, "http://d1.test/", false, 101, "");
+    way_jar_free(many);
+    way_jar_free(peer);
 }
 
 // Every change after `*cursor` told in tells of at most `cap` bytes, each
@@ -1361,7 +1380,7 @@ static void cookie_link_format(void)
         n += enc(record + n, &bad[i].e);
         char why[160];
         snprintf(why, sizeof(why), "link format: %s refuses the record", bad[i].why);
-        expect(why, !way_jar_apply(b, record, n, 1, 100, NULL), NULL);
+        expect(why, !way_jar_apply(b, record, n, 1, 100, NULL) && way_jar_tell_changes(record, n) == -1, NULL);
     }
     // The longest of each field is taken.
     enc_t edge = {0, name, "", "a.test", longer, WAY_COOKIE_BYTES_MAX, 0, 6, OS64_URL_PATH_MAX - 1, 1, 3};
@@ -1378,10 +1397,13 @@ static void cookie_link_format(void)
     bool cut_refused = true;
     for (size_t cut = 1; cut < n; cut++)
         if (cut != first)                   // the first change alone is a whole record
-            cut_refused &= !way_jar_apply(b, record, cut, 1, 100, NULL);
+            cut_refused &= !way_jar_apply(b, record, cut, 1, 100, NULL) && way_jar_tell_changes(record, cut) == -1;
     expect("link format: a record cut inside a change refuses it", cut_refused, NULL);
+    expect("link format: a whole record's changes are counted", way_jar_tell_changes(record, n) == 2 &&
+           way_jar_tell_changes(record, first) == 1 && way_jar_tell_changes(record, 0) == 0, NULL);
     record[n] = 0;
-    expect("link format: a byte left over refuses the record", !way_jar_apply(b, record, n + 1, 1, 100, NULL), NULL);
+    expect("link format: a byte left over refuses the record", !way_jar_apply(b, record, n + 1, 1, 100, NULL) &&
+           way_jar_tell_changes(record, n + 1) == -1, NULL);
     expect("link format: a change from no link is refused", !way_jar_apply(b, record, n, 0, 100, NULL), NULL);
     jar_expect("link format: nothing a refused record held was applied", b, "http://a.test/", false, 100, "keep=1");
     way_jar_applied_t c;

@@ -38,7 +38,7 @@
 
 typedef enum {
     OWL_HELLO = 1,
-    OWL_JAR = 2,       // reserved for the cookie handoff: unknown to this build
+    OWL_JAR = 2,
     OWL_STATE = 3,
     OWL_NAVIGATE = 4,
     OWL_MESSAGE = 5,
@@ -78,7 +78,11 @@ typedef struct {
 #define OWL_HELLO_POPUP 0x01u
 #define OWL_HELLO_NOOPENER 0x02u
 #define OWL_HELLO_NOREFERRER 0x04u
-#define OWL_HELLO_BITS 0x07u
+// The opener's first JAR follows the start: the opened window holds its
+// first load until a JAR marked OWL_JAR_END is applied, or another
+// navigation replaces that load (links.h links_hold).
+#define OWL_HELLO_JAR 0x08u
+#define OWL_HELLO_BITS 0x0Fu
 typedef struct {
     uint16_t version;      // OWL_VERSION; owl refuses 0, the link any other
     uint8_t role;          // OWL_ROLE_*
@@ -98,9 +102,14 @@ typedef struct {
 #define OWL_NAVIGATE_REPLACE 0x01u
 #define OWL_NAVIGATE_ACTIVATION 0x02u
 #define OWL_NAVIGATE_BITS 0x03u
+// `opener_policy` is the policy an opened window's first, blank document
+// starts from, plus one (1 to OWL_OPENER_POLICIES), on the start's
+// NAVIGATE; 0 on every later one, which a link refuses otherwise. owl reads
+// the number and not its meaning: the policies are libway's.
+#define OWL_OPENER_POLICIES 4u
 typedef struct {
     uint8_t bits;          // OWL_NAVIGATE_*
-    uint8_t opener_policy; // 0: no value is defined yet
+    uint8_t opener_policy; // 0, or 1 to OWL_OPENER_POLICIES
     owl_span_t address;    // 1 to OWL_ADDRESS_MAX
     owl_span_t from;       // 0 to OWL_ADDRESS_MAX: the asking document's address, empty for none
     owl_span_t initiator;  // 1 to OWL_ORIGIN_MAX: the asking document's origin
@@ -116,7 +125,21 @@ typedef struct {
 // SEVER: the link ends without either window closing.
 #define OWL_SEVER_CONTEXT_ENDED 0u
 #define OWL_SEVER_CLUSTER_RETIRED 1u
-#define OWL_SEVER_WHYS 2u
+#define OWL_SEVER_POLICY 2u        // the sender's document's opener policy switched
+#define OWL_SEVER_WHYS 3u
+
+// JAR: changes to the sender's cookie jar, as libway's way_jar_tell writes
+// them, after a bits byte. owl carries the changes and never reads inside
+// them; the receiving face checks them whole. OWL_JAR_END marks the record
+// that completes an opener's first tell, which an opened window waits for.
+#define OWL_JAR_END 0x01u
+#define OWL_JAR_BITS 0x01u
+#define OWL_JAR_MAX (1u << 20)
+#define OWL_JAR_CHANGES_MAX (OWL_JAR_MAX - 1u)
+typedef struct {
+    uint8_t bits;          // OWL_JAR_*
+    owl_span_t changes;    // 0 to OWL_JAR_CHANGES_MAX bytes
+} owl_jar_t;
 
 // The largest payload of each type, and of the three records an opener
 // writes before its child runs.
@@ -153,6 +176,10 @@ size_t owl_put_navigate(uint8_t *buffer, size_t capacity, const owl_navigate_t *
 // and the pack's length), then the pack's own bytes as they are.
 size_t owl_size_message_head(const owl_message_t *m);
 size_t owl_put_message_head(uint8_t *buffer, size_t capacity, const owl_message_t *m);
+// A JAR's head (the header and the bits), which the caller lays the
+// changes after: `changes_length` of them, at most OWL_JAR_CHANGES_MAX.
+#define OWL_JAR_HEAD_BYTES (OWL_HEADER_BYTES + 1u)
+size_t owl_put_jar_head(uint8_t *buffer, size_t capacity, uint8_t bits, uint32_t changes_length);
 // FOCUS, CLOSE, CLOSING: a header alone.
 size_t owl_put_empty(uint8_t *buffer, size_t capacity, owl_type_t type);
 size_t owl_put_sever(uint8_t *buffer, size_t capacity, uint8_t why);
@@ -206,5 +233,6 @@ owl_rule_t owl_parse_state(const uint8_t *payload, uint32_t length, owl_state_t 
 owl_rule_t owl_parse_navigate(const uint8_t *payload, uint32_t length, owl_navigate_t *out);
 owl_rule_t owl_parse_message(const uint8_t *payload, uint32_t length, owl_message_t *out);
 owl_rule_t owl_parse_sever(const uint8_t *payload, uint32_t length, uint8_t *why);
+owl_rule_t owl_parse_jar(const uint8_t *payload, uint32_t length, owl_jar_t *out);
 
 #endif
