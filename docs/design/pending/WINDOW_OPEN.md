@@ -792,15 +792,18 @@ post and its reply with `event.source === w`, MISMATCH, UNHEARD, a refused
 pack, a forged RegExp, NO_DOCUMENT, REFUSED inside a loan, FULL, transfers
 and a port, a link closed by a getter; the mirror cross-origin and
 same-origin, its navigations, and a poll of 1,000 reads of each with no
-allocation; the opened window's opener, disown and close. A window with
+allocation; the opened window's opener, disown and close, and an opener
+whose link has closed; `noopener` null when the host links anyway. A window with
 two frames: the keywords, names and familiarity, a named frame with
 `noopener`, a cross-realm function, `top.close()` from either frame,
 `context_ended` on removal and after a replace's commit, never for the
 root, and the opened top's name kept across an origin change. Every
 allocation refused in turn across an open, a post, a location read and an
-arrival. `tools/test_window_open_mutants.py`, one mutant for each rule.
+arrival. `tools/test_window_open_mutants.py`, one mutant for each rule,
+47 of them, each built under the suite's `-Werror`.
 
-TIMES_LINE
+`--window-open` makes 298 checks in about 1.3 s in the target profile and
+1,759 in about 37 s sanitized, where the sweep refuses 248 allocations.
 
 **Booked** (DEBTS.md § Classic browser scripting): the mirror's other
 keys; `noreferrer` on an existing context; HTML's termination nesting

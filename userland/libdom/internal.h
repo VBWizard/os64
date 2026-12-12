@@ -1209,7 +1209,7 @@ os64_dom_t *d_settings_binding(os64_dom_t *any, os64_js_settings_role_t role);
 /* window.postMessage's steps with the target already chosen (message.c), for
  * the cross-origin proxy's postMessage as for the Window's own member. */
 JSValue d_window_post_message(os64_dom_t *target, JSContext *ctx, int argc, JSValueConst *argv);
-/* WINDOWS A SCRIPT OPENS (window_open.inc; message.c posts and delivers).
+/* WINDOWS A SCRIPT OPENS (window_open.inc; message.c posts through a handle).
  * d_handle: the handle `holder` files for `link` (an existing one while
  * script holds it), made in `ctx`; `parent` names the opened window's
  * handle for its opener. d_handle_live: whether its link is live now.
