@@ -312,12 +312,16 @@ the value is cloned as any `postMessage` clones it (a failure throws
 there, in the caller); a transfer list holding a `MessagePort` throws
 `DataCloneError` (§ 9); the clone is packed (§ 7); a JAR record goes first
 if the sender's jar has changes this link has not heard (§ 8); the MESSAGE
-is queued behind it. At the other end the page's loop takes the JAR, then
+is queued behind it; and only then are the transfer list's buffers
+detached, so a post refused anywhere before (the pack's bounds, a full
+queue) leaves them as they were. At the other end the page's loop takes the JAR, then
 the MESSAGE: it compares the target origin with the origin of the document
 NOW in the context the link belongs to (not when it was sent: a context
 that navigated in between must not get another origin's message), and,
 when it matches, fires `message` on that document's window with `origin`
-the sender's, `source` the handle and `data` the unpacked clone. So a
+the sender's, `source` the handle and `data` the unpacked clone (a pack
+the unpacker refuses, or whose read throws a catchable error, fires
+`messageerror` instead: § WO.1, as built). So a
 frame that opened a window gets the reply in the frame, checked against
 the frame's origin. A mismatch drops it and the record counts it with both
 origins: this is the line that says why a sign-in went nowhere.
@@ -325,15 +329,22 @@ origins: this is the line that says why a sign-in went nowhere.
 ## 7. What libdom gains
 
 **The packed clone** is WORKERS.md's, built here because this needs it
-first: `d_clone_pack(rt, clone) → bytes` and `d_clone_unpack(rt, bytes,
-length) → DClone`, as that document's § The packed clone specifies them
-(a header and the items; a primitive as a tagged scalar; a key atom as its
-string; a `DData`'s bytes and strings copied). Workers take it unchanged.
-One thing differs from that text: there, a pack no reader can take is "only
-a bug". Here the bytes come off a pipe, so `d_clone_unpack` is written as a
-parser of bytes it does not trust: every length checked against what is
-left, every count against a bound, depth bounded, and refused memory
-unwinding what was built. Its proof is a fuzzer's corpus under ASan beside
+first (`userland/libdom/clone_pack.c`; § WO.1, as built):
+`d_clone_pack(ctx, clone, &length) → bytes`, freed with
+`d_clone_pack_free`, and `d_clone_unpack(dom, ctx, bytes, length,
+&refusal) → DClone`. They take a context and not a runtime because this
+engine reads a string, makes one and interns an atom only through a
+context, and unpack takes the binding because a BigInt beyond 64 bits is
+made through its held `BigInt`. A header and the items; a primitive as a
+tagged scalar; a key as its index or its text; a `DData`'s bytes and
+strings copied. Workers take it unchanged. One thing differs from
+WORKERS.md's text: there, a pack no reader can take is "only a bug". Here
+the bytes come off a pipe, so `d_clone_unpack` is written as a parser of
+bytes it does not trust: every length checked against what is left, every
+count against a bound, and refused memory unwinding what was built. Depth
+needs no bound of its own: neither the unpacker nor `d_clone_read`
+recurses (their stacks are heap arrays), and a value's depth is at most
+its item count. Its proof is a corpus of broken packs under ASan beside
 the round-trip suite, and every allocation failed in turn.
 
 **The handle** is an object of the cross-origin kind, and libdom has that
@@ -456,7 +467,9 @@ gives a sandboxed frame no page at all, so no sandboxed context calls
 
 No kernel, ABI or libos64 change is expected; WO.3's design state says so
 or says what is missing (`os64_gui_window_focus` for a window whose program
-does not hold the focus is the one to check). libway changes in WO.4.
+does not hold the focus is the one to check). libway changes in WO.4;
+WO.1 makes one of its MIME predicates public (`way_mime_quoted_byte`), so
+its library is rebuilt with that slice too.
 
 | Slice | What | Proof |
 |---|---|---|
@@ -494,3 +507,115 @@ names `window.open`.
 | 8. The receive queue can grow without bound | § 5: 256 records and 16 MiB, with push-back |
 | 9. Sequential closes can exhaust the slots | § 6: a free slot is taken again with the next generation |
 | The first end-to-end acceptance test | § 10: WO.4's acceptance, as written |
+
+## WO.1, as built (2026-12-11, Opus)
+
+`userland/libdom/clone_pack.c`, declared in `internal.h` beside the rest
+of the clone; the wire form is its header comment. No caller in this
+slice: WO.2's post and its MESSAGE delivery are the first.
+
+**The calls.**
+
+```c
+uint8_t *d_clone_pack(JSContext *ctx, const DClone *clone, size_t *length);
+void d_clone_pack_free(uint8_t *bytes);
+DClone *d_clone_unpack(os64_dom_t *dom, JSContext *ctx, const uint8_t *bytes, size_t length,
+                       DUnpackRefusal *refusal);   /* { rule, at } */
+```
+
+- **Pack** gives one buffer of libos64's heap, charged to no engine, which
+  any thread frees with `d_clone_pack_free`; or NULL with an exception
+  pending: `DataCloneError` for a record past a bound or holding a
+  `MessagePort`, `QuotaExceededError` when the heap refuses, or what the
+  engine threw reading a string. Pack detaches nothing and ships nothing.
+- **Unpack** gives a record of the receiving engine that `d_clone_read`
+  takes unchanged; or NULL with `refusal.rule` naming the rule the bytes
+  broke and `refusal.at` the offset of the field that broke it, and no
+  exception pending; or NULL with `D_UNPACK_NONE` and the receiving
+  engine's own exception pending (memory, the deadline).
+- clone.c's one change is a 35th held intrinsic, `BigInt` (`H_BIGINT`),
+  through which unpack makes a BigInt beyond 64 bits from its text.
+
+**What WO.2 must do with them.**
+
+- **The post's order:** write, pack, queue the pack, and only then
+  `d_clone_detach`. A refusal at the pack or at a full queue then leaves
+  the transfer list's buffers as they were.
+- **The receiver tells three outcomes apart.** A refusal (`rule` not
+  `D_UNPACK_NONE`) is `messageerror`. NULL with `D_UNPACK_NONE` is the
+  receiving engine failing, which is not a `messageerror`: the task ends
+  as `message_make` ends one whose engine refused. And a record unpacked
+  can still make `d_clone_read` throw a catchable error (a RegExp source
+  its constructor refuses, which a forged pack can carry): that is
+  `messageerror` too.
+- **Telling a catchable throw from the engine's failure** must be done
+  inside the task's budgeted call, as `message_make` does.
+  `d_exception_catchable` outside one answers true whenever a realm
+  exists, even after an out-of-memory error.
+
+**The bounds** (each refused at the sender as `DataCloneError` where the
+sender can see it, so a legitimate value meets them there and not as a
+`messageerror`):
+
+| Bound | Value | Why |
+|---|---|---|
+| a pack's length | `D_CLONE_PACK_MAX`, 16 MiB - 64 KiB | § 5's 16 MiB MESSAGE, with room for its two origins |
+| items | `D_CLONE_PACK_ITEMS`, 2^20 | the receiver pays about 150 bytes an item where the wire pays 1 to 4; 2^20 keeps a link from amplifying a small pack into an engine's sticky failure |
+| BigInt digits beyond 64 bits, all of a pack's | `D_CLONE_PACK_BIG_DIGITS`, 2^20 | decimal conversion is quadratic in the digits; one BigInt is held to the engine's parse ceiling, 310,688 digits |
+| transfer slots | `D_SEQUENCE_MAX`, 65,536 | the sender's own transfer list bound |
+| the views past a resizable buffer's bytes, their ends summed | at most `D_CLONE_PACK_MAX` | clone.c's reader grows the buffer to each one's end and back; summed, so a pack of many such views cannot make the receiver grow a buffer over and over. The sender cannot see it, so only the receiver refuses it |
+
+Depth has no bound of its own (§ 7). The suite's 200,000-deep list and
+200,000-long cause chain cross in both profiles.
+
+**What a pack costs.** Pack walks the record once into one buffer whose
+first size is 64 bytes, 16 an item and every buffer's and blob's bytes,
+so the common message is one allocation (the suite counts exactly one for
+a hundred numbers). It makes no engine allocation but a temporary for each
+string the engine does not hold as one piece of ASCII and for each BigInt
+beyond 64 bits. Unpack allocates the record's items and a table of
+where each object is once, a stack of open containers grown by doubling,
+and then only what the record holds.
+
+**What unpack holds beyond the form.** clone.c's reader makes some
+objects without their page-facing constructors, so unpack holds what a
+constructor guarantees wherever something later relies on it: an
+ImageData's array is a `Uint8ClampedArray` of exactly 4 x width x height
+elements over a buffer that is not resizable; a Blob's or File's type has
+only bytes some Blob's type can hold, every one an HTTP quoted-string
+token code point (`d_blob_type_holdable`), so no CR or LF reaches the
+header lines XHR and FormData write a type into; and an array's own
+`length` is never a key, as defining it would coerce the value. The other
+kinds are made by the engine's own constructors (wrappers, `Date` with its
+time clip, `RegExp`, `Map`, `Set`), or reach no consumer that relies on
+more than the form gives (a File's name, which the multipart encoder
+escapes; its `lastModified`; a `DOMException`'s name, whose `code` is a
+lookup, and its message; an error's message and stack).
+
+**The proof** (`tools/test_dom_host.sh --clone-pack`,
+`tools/test_dom_clone_pack.inc`):
+
+- round trips of every kind the clone takes, packed in one runtime and
+  unpacked, packed again byte for byte, read and checked by a script in a
+  second runtime with a binding of its own; identity and cycles; every
+  bound at its edge on both sides;
+- forged packs, one for each rule, each refused with its rule and offset,
+  among them each constructor's fact above broken, beside the legitimate
+  values at its edge taken;
+- a corpus: every prefix of each pack refused, and each byte changed (eight
+  values at each position of a pack of 4 KiB or less, a sample of a larger
+  one, and multi-byte changes), every change refused or taken and, when
+  taken, packing to the same bytes and read without a fault, under ASan
+  and UBSan. 25 packs give 58,122 changes;
+- every allocation failed in turn, the binding's and the engine's, in
+  pack and in unpack, with nothing leaked and a refused unpack never
+  reported as a refusal;
+- `tools/test_clone_pack_mutants.py`, one mutant for each rule.
+
+`--clone-pack` runs in 10.6 s in the target profile and 23.6 s sanitized.
+
+**Booked** (DEBTS.md § Classic browser scripting): pack's engine temporary
+for a string that is not one piece of ASCII; views a getter left past
+their buffer's bytes mid-clone, ending past 16 MiB - 64 KiB together,
+which pack and arrive as `messageerror`; the item and digit bounds as `DataCloneError`s
+`structuredClone` does not give; a long BigInt's decimal text.

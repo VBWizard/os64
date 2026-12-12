@@ -1,4 +1,4 @@
-#include "internal.h"
+#include "clone.h"
 
 /* STRUCTURED CLONE (HTML § 2.7, "Safe passing of structured data"): the
  * StructuredSerializeWithTransfer and StructuredDeserializeWithTransfer
@@ -100,17 +100,6 @@ static JSClassID collector_slot;
 static JSClassID s_object, s_array, s_error, s_date, s_regexp, s_map, s_set, s_boolean, s_number, s_string,
     s_bigint, s_buffer, s_shared;
 
-/* The intrinsics the pair calls, taken before any page ran. */
-enum {
-    H_OBJECT, H_BOOLEAN_VALUE, H_NUMBER_VALUE, H_STRING_VALUE, H_BIGINT_VALUE, H_DATE_TIME,
-    H_REGEXP, H_REGEXP_SOURCE, H_FLAG_FIRST, H_FLAG_LAST = H_FLAG_FIRST + 7,
-    H_BUFFER, H_BUFFER_RESIZABLE, H_BUFFER_MAX, H_BUFFER_RESIZE,
-    H_MAP, H_MAP_SET, H_MAP_FOR_EACH, H_SET, H_SET_ADD, H_SET_FOR_EACH,
-    H_ERROR_FIRST, H_ERROR_LAST = H_ERROR_FIRST + 6, H_SHARED,
-    H_COUNT
-};
-_Static_assert(H_COUNT == D_CLONE_HELD, "internal.h's clone_held holds every intrinsic the pair calls");
-
 /* RegExp's flags in the order its `flags` getter spells them, each read
  * through its own getter, which reads the compiled expression and runs no
  * page code (`flags` itself reads the properties, which a page can
@@ -119,64 +108,10 @@ static const char kFlagGetters[8][12] = {"hasIndices", "global", "ignoreCase", "
                                          "unicodeSets", "sticky"};
 static const char kFlagLetters[8] = {'d', 'g', 'i', 'm', 's', 'u', 'v', 'y'};
 /* The names an Error keeps (HTML's list); any other is "Error". */
-static const char *const kErrorNames[7] = {"Error", "EvalError", "RangeError", "ReferenceError", "SyntaxError",
+static const char *const kErrorNames[D_CLONE_ERROR_NAMES] = {"Error", "EvalError", "RangeError", "ReferenceError", "SyntaxError",
                                            "TypeError", "URIError"};
 
-/* ── The record ───────────────────────────────────────────────────────── */
-
-enum {
-    K_PRIMITIVE, K_REFERENCE, K_OBJECT, K_ARRAY, K_WRAPPER, K_DATE, K_REGEXP, K_BUFFER, K_VIEW, K_MAP, K_SET,
-    K_ERROR, K_BLOB, K_EXCEPTION, K_IMAGE_DATA
-};
-
-/* What a buffer, a blob, an exception or an error carries besides its
- * item, and what a transfer slot holds. Engine memory, the record's. */
-typedef struct {
-    uint8_t *bytes;
-    size_t length;
-    int64_t max;               /* a resizable buffer's maximum, else -1 */
-    char *type, *name;         /* a blob's type and a File's name; an exception's name */
-    char *message;             /* an exception's message */
-    int64_t modified;          /* a File's lastModified */
-    bool file;
-    JSValue stack;             /* an error's own stack, a string, or undefined */
-    /* A transfer slot's MessagePort: the port sent, held from the write
-     * until the record is freed, and the port the read made for it, held
-     * from the read until then; JS_UNDEFINED in a buffer's slot. `sent`
-     * from this record's d_clone_detach until its d_clone_land: while it
-     * is set the port's partner and waiting messages are this record's to
-     * hand over or give up; before it is set (the post refused before it
-     * shipped) and once it is cleared (landed) they are not. */
-    JSValue port, arrived;
-    bool sent;
-} DData;
-
-/* One value of the record, in the order the walk wrote them: a container's
- * children follow it. `key` is the property it is the value of, when its
- * parent is an object or an array. */
-typedef struct {
-    JSValue value;             /* a primitive; a wrapper's primitive; a Date's time; a RegExp's source; an
-                                * error's message (undefined for none) */
-    JSAtom key;
-    uint8_t kind;
-    uint8_t sub;               /* a view's kind (d_view_kind); an error's name; a RegExp's flags */
-    uint32_t id;               /* the object's number; a reference's target */
-    uint64_t count;            /* an object's or array's properties; a map's or set's entries; an error's
-                                * cause (1) or none (0); a view's byte offset; ImageData's width */
-    uint64_t size;             /* an array's length; a view's length; ImageData's height */
-    DData *data;
-} DItem;
-
-struct DClone {
-    DItem *items;
-    size_t count, cap;
-    /* Objects numbered: the transfer list first, then each object as the
-     * walk first meets it. */
-    uint32_t objects;
-    DData *transfers;
-    size_t transfer_count;
-    size_t ports;              /* how many transfer slots hold a port */
-};
+/* ── The record (clone.h) ─────────────────────────────────────────────── */
 
 static void data_free(JSRuntime *rt, DData *data)
 {
@@ -328,7 +263,7 @@ int d_clone_setup(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         take_from(dom, ctx, global, "Boolean", -1, "valueOf", H_BOOLEAN_VALUE, false) < 0 ||
         take_from(dom, ctx, global, "Number", -1, "valueOf", H_NUMBER_VALUE, false) < 0 ||
         take_from(dom, ctx, global, "String", -1, "valueOf", H_STRING_VALUE, false) < 0 ||
-        take_from(dom, ctx, global, "BigInt", -1, "valueOf", H_BIGINT_VALUE, false) < 0 ||
+        take_from(dom, ctx, global, "BigInt", H_BIGINT, "valueOf", H_BIGINT_VALUE, false) < 0 ||
         take_from(dom, ctx, global, "Date", -1, "getTime", H_DATE_TIME, false) < 0 ||
         take_from(dom, ctx, global, "RegExp", H_REGEXP, "source", H_REGEXP_SOURCE, true) < 0 ||
         take_from(dom, ctx, global, "ArrayBuffer", H_BUFFER, "resizable", H_BUFFER_RESIZABLE, true) < 0 ||
@@ -341,7 +276,7 @@ int d_clone_setup(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         return -1;
     for (int i = 0; i < 8; i++)
         if (take_from(dom, ctx, global, "RegExp", -1, kFlagGetters[i], H_FLAG_FIRST + i, true) < 0) return -1;
-    for (int i = 0; i < 7; i++) {
+    for (int i = 0; i < D_CLONE_ERROR_NAMES; i++) {
         JSValue constructor = JS_GetPropertyStr(ctx, global, kErrorNames[i]);
         if (JS_IsException(constructor)) return -1;
         int result = take_value(dom, ctx, constructor, "prototype", H_ERROR_FIRST + i);
@@ -648,7 +583,7 @@ static int write_error(DWriter *w, JSAtom key, JSValueConst value)
     if (JS_IsString(name)) {
         const char *text = JS_ToCString(ctx, name);
         if (text == NULL) { JS_FreeValue(ctx, name); return -1; }
-        for (uint8_t i = 0; i < 7; i++)
+        for (uint8_t i = 0; i < D_CLONE_ERROR_NAMES; i++)
             if (os64_streq(text, kErrorNames[i])) name_index = i;
         JS_FreeCString(ctx, text);
     }
@@ -1137,9 +1072,6 @@ static int deliver(DReader *r, JSAtom key, JSValue value)
     fill->left--;
     return result;
 }
-
-/* A typed array kind's element size, by JSTypedArrayEnum. */
-static const uint8_t kElementBytes[12] = {1, 1, 1, 2, 2, 4, 4, 8, 8, 2, 4, 8};
 
 /* A view made over the buffer its fill holds: the engine's typed array
  * kind, or the DataView constructor taken before any page ran.

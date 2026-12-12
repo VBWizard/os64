@@ -18,8 +18,8 @@
 /* Function-data magic is signed 16-bit; member policy occupies positive bits. */
 #define D_WINDOW_MEMBER 0x4000
 #define D_WINDOW_CROSS 0x2000
-/* The intrinsics the structured clone holds (clone.c's H_COUNT). */
-#define D_CLONE_HELD 34
+/* The intrinsics the structured clone holds (clone.h's H_COUNT). */
+#define D_CLONE_HELD 35
 #include <canvas/canvas.h>
 #include <dom/canvas.h>
 #include <dom/media.h>
@@ -2350,6 +2350,15 @@ bool d_blob_get(JSValueConst value, const uint8_t **bytes, size_t *length, const
 struct DKept *d_blob_kept(JSValueConst value);
 /* A new Blob of `bytes` and their type, both taken. */
 JSValue d_blob_new(os64_dom_t *dom, JSContext *ctx, DBytes *bytes);
+/* Whether `length` bytes are a type a Blob can hold: each one a MIME
+ * type's (way_mime_quoted_byte). A Blob's type is either one normalized to
+ * printable ASCII (the constructors', slice()'s), or a MIME type a response or
+ * overrideMimeType() gave, whose parameter values keep their case and may
+ * hold a tab and bytes past 0x7E. What the rule leaves out, the other
+ * controls among them CR and LF, is what keeps a type that is written into
+ * a request's header lines (XHR's Content-Type, a FormData part's) on its
+ * one line. */
+bool d_blob_type_holdable(const char *type, size_t length);
 /* BYTES A PAGE KEEPS OUTSIDE THE ENGINE (kept.c; XHR_BYTES.md): a
  * response's body, or a Blob the page made; process memory charged to the
  * page's body bound, refcounted. d_kept_new answers NULL when the process
@@ -2782,6 +2791,61 @@ JSValueConst d_clone_port(const DClone *clone, size_t slot);
  * up (d_port_give_up); one it did not ship (the post refused before it
  * committed) is released untouched. */
 void d_clone_free(JSRuntime *rt, DClone *clone);
+/* THE PACKED CLONE (clone_pack.c): a record as bytes another runtime can
+ * read. A pack is at most D_CLONE_PACK_MAX bytes (a link's message is at
+ * most 16 MiB and carries two origins beside it, WINDOW_OPEN.md § 5), holds
+ * at most D_CLONE_PACK_ITEMS values and D_CLONE_PACK_BIG_DIGITS digits of
+ * BigInts beyond 64 bits, and its views past their buffers' bytes end at
+ * most D_CLONE_PACK_MAX bytes in all: the receiver's cost is the record's,
+ * and these bound what a small pack can make it pay. */
+#define D_CLONE_PACK_MAX (16u * 1024 * 1024 - 64 * 1024)
+#define D_CLONE_PACK_ITEMS (1u << 20)
+#define D_CLONE_PACK_BIG_DIGITS (1u << 20)
+/* Which rule a pack broke (D_UNPACK_NONE: none, the receiving engine
+ * threw), and the offset of the field that broke it. */
+typedef enum {
+    D_UNPACK_NONE,
+    D_UNPACK_TOO_LONG,         /* past D_CLONE_PACK_MAX */
+    D_UNPACK_HEADER,           /* not a pack */
+    D_UNPACK_SHORT,            /* a field cut by the end */
+    D_UNPACK_VARINT,           /* a number not spelled minimally in 32 bits */
+    D_UNPACK_BOUND,            /* a count, a length or a size past its bound, or the
+                                * views past their buffers' bytes ending past
+                                * D_CLONE_PACK_MAX together */
+    D_UNPACK_TAG,              /* a kind, a flag or a number spelled otherwise */
+    D_UNPACK_TEXT,             /* text that is not the engine's own, a BigInt's that is not
+                                * canonical, or a type no Blob holds */
+    D_UNPACK_KEY,              /* a key spelled otherwise, or an array's `length` */
+    D_UNPACK_REFERENCE,        /* a reference to an object not yet made */
+    D_UNPACK_VIEW,             /* a view past 2^31-1, off its element, or past a fixed
+                                * buffer's length or a resizable one's max */
+    D_UNPACK_CHILD,            /* a view's child not a buffer, an ImageData's not an array its
+                                * constructor would hold (kind, length, a fixed buffer) */
+    D_UNPACK_SHAPE,            /* the value incomplete, ended early, or followed by bytes */
+} DUnpackRule;
+typedef struct {
+    DUnpackRule rule;
+    size_t at;
+} DUnpackRefusal;
+/* The record as bytes, `*length` of them, in one buffer of libos64's heap,
+ * charged to no engine and freed with d_clone_pack_free from any thread; or
+ * NULL with an exception pending in `ctx`: a DataCloneError for a record
+ * past a bound or holding a MessagePort, a QuotaExceededError when the heap
+ * refuses, or what the engine threw reading a string. Pack detaches and
+ * ships nothing: a caller sending across a link writes, packs, queues the
+ * pack, and only then calls d_clone_detach, so a refusal anywhere before
+ * leaves the transfer list as it was. */
+uint8_t *d_clone_pack(JSContext *ctx, const DClone *clone, size_t *length);
+void d_clone_pack_free(uint8_t *bytes);
+/* Bytes a pack, as a record of `dom`'s engine that d_clone_read takes; or
+ * NULL with `refusal` naming the rule the bytes broke and no exception
+ * pending, or NULL with D_UNPACK_NONE and the engine's exception pending
+ * (memory, the deadline). The bytes are not trusted: any of them may be
+ * anything. A record unpacked can still make d_clone_read throw a
+ * catchable error (a RegExp's source its constructor refuses), which a
+ * receiver treats as it treats a refusal. */
+DClone *d_clone_unpack(os64_dom_t *dom, JSContext *ctx, const uint8_t *bytes, size_t length,
+                       DUnpackRefusal *refusal);
 /* The port side of the clone (message.c), HTML § 9.4.4: whether a value is
  * a MessagePort (0 not one, 1 one, -1 one that is detached: closed or
  * shipped); its transfer steps, given a port that is not detached, which
