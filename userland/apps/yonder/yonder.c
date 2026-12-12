@@ -85,6 +85,7 @@
 #include "trip.h"
 #include "download.h"
 #include "download_job.h"
+#include "links.h"
 
 // The largest file yonder reads: libhtml refuses by size beyond its own
 // budget anyway, and says so; this only keeps a stray path from reading a
@@ -270,6 +271,17 @@ static void say(const char *fmt, ...)
         line[length - 1] = '\0';
     os64_debug_log(line);
 }
+
+// The windows a script opens (the section WINDOWS A SCRIPT OPENS), asked
+// from the loop, the queued tasks, the scripts' options and the record.
+static const os64_dom_windows_t kWindows;
+static bool windows_opened(void *opaque, os64_dom_link_t *parent, uint32_t *flags, const char **name);
+static void windows_retiring(void *opaque, const yonder_scripts_t *root);
+static void windows_turn(void);
+static uint64_t windows_due(void);
+static uint64_t windows_message_at(const void *context);
+static bool windows_message_fire(const void *context, yonder_scripts_t *host, yonder_frame_t *frame,
+                                 os64_js_outcome_t *out);
 
 // A GIF frame that asks for 10 ms or less is shown for this long, as every
 // browser shows the ones that ask for "as fast as you can".
@@ -10232,12 +10244,15 @@ static void diag_frames(Page *p)
     yonder_diag_fact(p->diag, "frames", v);
 }
 
+static void diag_windows(Page *p);
+
 static void diag_observe(Page *p, const char *when)
 {
     yonder_diag_t *d = p->diag;
     reading_key_fact(p);
     diag_frames(p);
     diag_mse(p);
+    diag_windows(p);
     if (!p->elements_seen_leaving)
         diag_elements(d, p);
     if (p->cascade != NULL)
@@ -17117,6 +17132,8 @@ static void pictures_schedule(void)
     // An `--exit-when-loaded` run's next look at whether to leave, which the
     // loop makes (exit_follow).
     deadline_offer(&d, exit_due(), PAST_TIMERS);
+    // A closing window's deadline, kept at the links' turn.
+    deadline_offer(&d, windows_due(), PAST_TIMERS);
     // A held Back or Forward's list, which the loop opens (step_hold_turn).
     deadline_offer(&d, step_hold_due(), PAST_TIMERS);
     // A video strip's hiding or its buffering mark's showing, which the
@@ -23626,7 +23643,8 @@ static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state
         .ledger = s_ledger != YONDER_LEDGER_OFF, .ledger_profile = s_ledger == YONDER_LEDGER_PROFILE,
         .ledger_sample_ticks = ledger_sample_ticks(), .timer_sites = s_diag.dir[0] != '\0',
         .frames = s_frames_switch, .frame_wanted = s_frames_switch ? frame_wanted : NULL,
-        .navigation_loaded = navigation_loaded, .navigation_source = navigation_source};
+        .navigation_loaded = navigation_loaded, .navigation_source = navigation_source,
+        .windows = kWindows, .opened = windows_opened, .retiring = windows_retiring};
     yonder_scripts_t *host = yonder_scripts_new(doc, state, &options);
     yonder_scripts_set_user_agent(host, script_user_agent, NULL);
     const os64_dom_cookies_t cookies = {script_cookies_get, script_cookies_set, host, script_cookies_enabled};
@@ -25195,11 +25213,22 @@ static bool queued_message_first(uint64_t message, uint64_t timer, uint64_t now)
 // FileReader's read) or its next due timer, whichever was queued first —
 // a message when it was posted, a timer when it fell due — the timer first
 // when both were queued at once, so a page whose every message posts
-// another still has its timers run. `what` names the one tried, by the
-// source of the task that ran. True when one ran.
+// another still has its timers run. A message another window's link
+// brought is one more message, queued when its reader took it, each link's
+// in order. `what` names the one tried, by the source of the task that ran.
+// True when one ran.
 static bool queued_task(yonder_scripts_t *host, uint64_t now, const char **what, os64_js_outcome_t *out)
 {
     uint64_t timer = yonder_scripts_timer_next(host), message = yonder_scripts_message_next(host);
+    // Another window's message, by the same rule, before the page's own
+    // when it was queued first: the window's links deliver to the page on
+    // screen.
+    uint64_t link = host == page_scripts(&g.page) ? windows_message_at(NULL) : YONDER_NEVER;
+    if (link <= message && queued_message_first(link, timer, now)) {
+        *what = "window message";
+        if (windows_message_fire(NULL, host, NULL, out))
+            return true;
+    }
     if (queued_message_first(message, timer, now)) {
         *what = "message";
         if (yonder_scripts_message_fire(host, out)) {
@@ -25215,7 +25244,8 @@ static bool queued_task(yonder_scripts_t *host, uint64_t now, const char **what,
 
 // A frame's one task in its turn (realms_task): a ready script of its
 // document's, else a sheet's `load` or `error` owed it (sheet_owe), else
-// its queued task, by queued_task's rule over its binding. Its animations'
+// its queued task, by queued_task's rule over its binding and the links
+// filed under its context. Its animations'
 // update step and animation frames run in the root's display frames
 // (frames_rendering_part); what else a frame's loop would run is not
 // served (DEBTS.md, the rows booked with F.7.5, and "A frame's pictures
@@ -25231,6 +25261,13 @@ static bool frame_queued_task(yonder_frame_t *f, uint64_t now, const char **what
             return true;
     }
     uint64_t timer = yonder_frame_timer_next(f), message = yonder_frame_message_next(f);
+    const void *context = yonder_frame_context(f);
+    uint64_t link = windows_message_at(context);
+    if (link <= message && queued_message_first(link, timer, now)) {
+        *what = "window message";
+        if (windows_message_fire(context, NULL, f, out))
+            return true;
+    }
     if (queued_message_first(message, timer, now)) {
         *what = "message";
         if (yonder_frame_message_fire(f, out)) {
@@ -25353,7 +25390,8 @@ static bool frame_owed_due(const Page *c, uint64_t now)
 static bool frame_task_due(const Page *c, uint64_t now)
 {
     return (c->frame_host != NULL && yonder_frame_task_next(c->frame_host) <= now) || frame_stop_due(c) ||
-           frame_owed_due(c, now) || frame_view_due(c, now);
+           frame_owed_due(c, now) || frame_view_due(c, now) ||
+           (c->frame_host != NULL && windows_message_at(yonder_frame_context(c->frame_host)) <= now);
 }
 
 // A FRAME'S VIEW STEP, in its turn when one is owed (frame_view_owe): one
@@ -25544,7 +25582,8 @@ static bool root_owed(const yonder_scripts_t *host, const Page *p, uint64_t now)
            yonder_scripts_images_pending(host) || yonder_scripts_media_pending(host) ||
            yonder_scripts_owed_pending(host) || yonder_scripts_finalization_pending(host) ||
            yonder_scripts_message_next(host) <= now || yonder_scripts_timer_next(host) <= now ||
-           yonder_scripts_intersections_due(host);
+           yonder_scripts_intersections_due(host) ||
+           (host != NULL && host == page_scripts(&g.page) && windows_message_at(NULL) <= now);
 }
 
 // Whether a root or one of its frames has a task to run now (`p` the
@@ -34068,14 +34107,643 @@ static void context_open(const char *address)
         status_rest("That address is too long to hand to a new window.");
 }
 
+// What a window this one starts on a link holds in a slot the link gives
+// it no end for: /dev/null, opened at the first need and kept.
+static int32_t spawn_null(void)
+{
+    static int32_t null = -1;
+    if (null < 0) {
+        int64_t h = os64_open("/dev/null", "u");
+        null = h >= 0 && h <= INT32_MAX ? (int32_t)h : -1;
+    }
+    return null;
+}
+
+// The door's linked form: a window a script opened, started on its link's
+// ends (`in`, `out`, `err`; -1 is /dev/null, never this window's own). Its
+// process is the link table's to count and reap, not g.children.
+static int64_t yonder_spawn_linked(char *const argv[], int32_t in, int32_t out, int32_t err)
+{
+    int32_t null = in < 0 || out < 0 || err < 0 ? spawn_null() : -1;
+    if ((in < 0 || out < 0 || err < 0) && null < 0)
+        return -1;
+    return os64_spawn_redirected(argv[0], argv, in >= 0 ? in : null, out >= 0 ? out : null,
+                                 err >= 0 ? err : null, 0);
+}
+
+// ── WINDOWS A SCRIPT OPENS (WINDOW_OPEN.md; § WO.3b, as built) ──────────
+//
+// window.open's provider (dom/windows.h) over the link table (links.h).
+// The table is NULL until the first open, or an opened window's start, and
+// every hook into the loop asks that first: a window that never opens one
+// gains the checks and nothing else.
+static links_t *s_links;
+static const char *s_leaving;   // why the loop ended, defined with on_close
+// yonder.conf's `popups = allow`; the status line's sentence when the key
+// was there and refused.
+static bool s_popups;
+static const char *s_popups_refused;
+// An opened window's start records (links_start_t is about 46 KiB, so
+// static storage), and the name HELLO gave it, as a string for the root
+// context of each of its top documents.
+static links_start_t s_start;
+static char s_opened_name[OWL_NAME_MAX + 1];
+// Each link's mirror origin as a way_origin_t, parsed at the page's turn
+// when the mirror's serial moves, so `state` reads it with no allocation.
+typedef struct {
+    links_token_t token;
+    uint64_t serial;
+    way_origin_t origin;
+} MirrorOrigin;
+static MirrorOrigin s_mirrors[LINKS_SLOTS];
+// The document the last STATE carried (windows_document).
+static char s_document_sent[OS64_FETCH_URL_MAX];
+static uint64_t s_document_serial;
+// When links_leave was called, for the flush's bound.
+static uint64_t s_links_left_us;
+#define LINKS_FLUSH_MS 2000u
+
+static void windows_navigate(void *opaque, links_token_t link, const void *context, const owl_navigate_t *navigate);
+static void windows_kill(void *opaque, int64_t pid);
+
+static int64_t windows_spawn(void *opaque, int32_t in, int32_t out, int32_t err)
+{
+    (void)opaque;
+    char *argv[] = {"/bin/yonder", "--opened", NULL};
+    return yonder_spawn_linked(argv, in, out, err);
+}
+
+static int64_t windows_reap(void *opaque)
+{
+    (void)opaque;
+    return os64_reap(NULL);
+}
+
+// A pid the table's reap took that is not a window's: one of g.children.
+static void windows_reaped_other(void *opaque, int64_t pid)
+{
+    (void)opaque;
+    (void)pid;
+    if (g.children > 0)
+        g.children--;
+}
+
+static void windows_ring(void *opaque)
+{
+    (void)opaque;
+    (void)os64_gui_event_ring(g.win, BELL_LINKS);
+}
+
+static void windows_focus(void *opaque)
+{
+    (void)opaque;
+    (void)os64_gui_window_focus(g.win);
+}
+
+// CLOSE from the window that opened this one: the loop ends, and the
+// leaving writes CLOSING after what the page queued as it went.
+static void windows_close_taken(void *opaque)
+{
+    (void)opaque;
+    s_leaving = "the window that opened this one closed it (CLOSE)";
+    g.running = false;
+}
+
+static const links_env_t kLinksEnv = {
+    .spawn = windows_spawn, .kill = windows_kill, .reap = windows_reap, .reaped_other = windows_reaped_other,
+    .ring = windows_ring, .pack_free = os64_dom_pack_free, .navigate = windows_navigate, .focus = windows_focus,
+    .leave = windows_close_taken};
+
+// The table, made at its first need; NULL when out of memory.
+static links_t *windows_table(void)
+{
+    if (s_links == NULL)
+        s_links = links_make(&kLinksEnv);
+    return s_links;
+}
+
+// A window ends by its /proc control file, as kill(1) ends one.
+static void windows_kill(void *opaque, int64_t pid)
+{
+    (void)opaque;
+    char path[40];
+    os64_snprintf(path, sizeof(path), "/proc/%ld/ctl", (long)pid);
+    int64_t h = os64_open(path, "w");
+    if (h < 0) {
+        os64_debug_log("yonder: a window to be ended could not be reached through /proc");
+        return;
+    }
+    (void)os64_write((int32_t)h, "kill", 4);
+    (void)os64_close((int32_t)h);
+}
+
+// The Page whose document `dom` is, a frame's included; NULL for none.
+static Page *page_of_binding(const os64_dom_t *dom)
+{
+    if (dom == NULL)
+        return NULL;
+    PageWalk w;
+    for (Page *p = page_walk_first(&w); p != NULL; p = page_walk_next(&w))
+        if (yonder_scripts_binding(page_host(p)) == dom)
+            return p == &g.stream.page ? stream_page() : p;
+    return NULL;
+}
+
+// The frame whose context `context` is now; NULL for none.
+static Page *page_of_context(const void *context)
+{
+    PageWalk w;
+    for (Page *p = page_walk_first(&w); p != NULL; p = page_walk_next(&w))
+        if (p->parent != NULL && !p->frame_going && p->frame_host != NULL &&
+            (const void *)yonder_frame_context(p->frame_host) == context)
+            return p;
+    return NULL;
+}
+
+// `p`'s origin, serialized; "null" when it does not fit.
+static void windows_origin_text(Page *p, char *out, size_t cap)
+{
+    way_origin_t o;
+    page_origin(p, &o);
+    if (!way_origin_serialize(&o, out, cap))
+        os64_strcopy(out, cap, "null");
+}
+
+static void span_text(owl_span_t span, char *out, size_t cap)
+{
+    size_t n = span.length < cap - 1 ? span.length : cap - 1;
+    os64_memcpy(out, span.bytes, n);
+    out[n] = '\0';
+}
+
+// What a refused open is told, said once in the status line.
+static void windows_refused_said(const links_counts_t *before, const links_counts_t *after)
+{
+    if (after->refused_popups > before->refused_popups)
+        status_rest(s_popups_refused != NULL ? s_popups_refused
+                                             : "A page asked to open a window; popups = allow in yonder.conf lets it.");
+    else if (after->refused_limit > before->refused_limit)
+        status_rest("A page asked for more windows than eight; the ninth was refused.");
+    else if (after->refused_name > before->refused_name)
+        status_rest("A page asked for a window by a name over 255 bytes; it was refused.");
+    else if (after->refused_memory > before->refused_memory)
+        status_rest("No memory for another window.");
+}
+
+// window.open, for a new window or a name the page's own frames do not
+// hold (dom/windows.h). The initiator snapshot, the referrer and the
+// person's activation are read now, the moment the script called; an
+// open that starts a window consumes the activation (WINDOW_OPEN.md § 4).
+static os64_dom_link_t windows_open(void *opaque, os64_dom_t *source, os64_dom_context_t *context,
+                                    const char *address, const char *name, size_t name_length,
+                                    const os64_dom_window_features_t *features)
+{
+    (void)opaque;
+    Page *p = page_of_binding(source);
+    if (p == NULL)
+        return OS64_DOM_NO_LINK;
+    if (windows_table() == NULL) {
+        status_rest("No memory for another window.");
+        return OS64_DOM_NO_LINK;
+    }
+    yonder_scripts_t *host = page_host(p);
+    Page *root = p;
+    while (root->parent != NULL)
+        root = root->parent;
+    char origin[OWL_ORIGIN_MAX + 1];
+    windows_origin_text(p, origin, sizeof(origin));
+    const char *referrer = yonder_scripts_referrer(host);
+    size_t have;
+    links_open_ask_t ask = {
+        .context = context, .cluster = page_scripts(root), .popups = s_popups, .address = address,
+        .name = name, .name_length = name_length, .width = features->width, .height = features->height,
+        .popup = features->popup, .noopener = features->noopener, .noreferrer = features->noreferrer,
+        .cookies = (uint8_t)(s_cookies != NULL ? yonder_cookies_mode(s_cookies) : s_cookies_asked),
+        .document_address = page_address(p, &have), .document_origin = origin,
+        .from = features->noreferrer || referrer == NULL ? "" : referrer,
+        .activation = yonder_scripts_activation_transient(host)};
+    links_counts_t before, after;
+    links_counts(s_links, &before);
+    links_token_t token = LINKS_NO_TOKEN;
+    links_open_answer_t answer = links_open(s_links, &ask, &token);
+    links_counts(s_links, &after);
+    switch (answer) {
+    case LINKS_OPENED:
+    case LINKS_UNLINKED:
+        (void)yonder_scripts_activation_consume(host, (int64_t)yonder_now_us());
+        break;
+    case LINKS_FOUND:
+        break;
+    case LINKS_REFUSED:
+        windows_refused_said(&before, &after);
+        return OS64_DOM_NO_LINK;
+    }
+    if (answer == LINKS_UNLINKED)
+        return OS64_DOM_NO_LINK;
+    uint32_t slot = (uint32_t)(token & 0xF) - 1;
+    if (slot < LINKS_SLOTS && s_mirrors[slot].token != token)
+        s_mirrors[slot] = (MirrorOrigin){token, UINT64_MAX, {.opaque = true}};
+    return token;
+}
+
+static os64_dom_link_answer_t windows_link(void *opaque, os64_dom_link_t link, const os64_dom_link_ask_t *ask)
+{
+    (void)opaque;
+    if (s_links == NULL)
+        return OS64_DOM_LINK_CLOSED;
+    links_answer_t a = LINKS_IS_CLOSED;
+    switch (ask->verb) {
+    case OS64_DOM_LINK_POST:
+        a = links_post(s_links, link, ask->origin, ask->target_origin, ask->pack, ask->pack_length);
+        break;
+    case OS64_DOM_LINK_CLOSE:
+        a = links_close(s_links, link, yonder_now_us());
+        break;
+    case OS64_DOM_LINK_FOCUS:
+        a = links_focus(s_links, link);
+        break;
+    case OS64_DOM_LINK_NAVIGATE: {
+        // The incumbent's snapshot, as a script's own navigation takes it
+        // (navigation_perform).
+        Page *p = page_of_binding(ask->source);
+        yonder_scripts_t *host = p != NULL ? page_host(p) : NULL;
+        char initiator[OWL_ORIGIN_MAX + 1] = "null";
+        if (p != NULL)
+            windows_origin_text(p, initiator, sizeof(initiator));
+        const char *from = yonder_scripts_referrer(host);
+        a = links_navigate(s_links, link, ask->address, ask->replace, from != NULL ? from : "", initiator,
+                           yonder_scripts_activation_transient(host));
+        if (a == LINKS_IS_JAVASCRIPT) {
+            status_rest("A page asked another window to go to a javascript: address; it was refused.");
+            return OS64_DOM_LINK_OK;
+        }
+        break;
+    }
+    case OS64_DOM_LINK_DISOWN:
+        links_disown(s_links);
+        return OS64_DOM_LINK_OK;
+    }
+    return a == LINKS_OK ? OS64_DOM_LINK_OK : a == LINKS_IS_FULL ? OS64_DOM_LINK_FULL : OS64_DOM_LINK_CLOSED;
+}
+
+// The mirror now: the table's, and the origin parsed at the last turn.
+// A mirror whose serial moved since then reads an opaque origin until the
+// next turn, which grants nothing.
+static void windows_state(void *opaque, os64_dom_link_t link, os64_dom_window_state_t *out)
+{
+    (void)opaque;
+    links_mirror_t m;
+    links_state(s_links, link, &m);
+    out->closed = m.closed;
+    out->serial = m.serial;
+    out->address = m.address;
+    uint32_t slot = (uint32_t)(link & 0xF) - 1;
+    if (!m.closed && slot < LINKS_SLOTS && s_mirrors[slot].token == link && s_mirrors[slot].serial == m.serial)
+        out->origin = s_mirrors[slot].origin;
+    else
+        out->origin = (way_origin_t){.opaque = true};
+}
+
+static void windows_context_ended(void *opaque, os64_dom_context_t *context)
+{
+    (void)opaque;
+    if (s_links != NULL)
+        links_context_ended(s_links, context);
+}
+
+// window.close() in a window a script opened: the loop ends.
+static void windows_close_self(void *opaque)
+{
+    (void)opaque;
+    s_leaving = "the page closed its window (window.close)";
+    g.running = false;
+}
+
+static const os64_dom_windows_t kWindows = {NULL, windows_open, windows_link, windows_state,
+                                            windows_context_ended, windows_close_self};
+
+// scripts.h's `opened`: at each top document's runtime, before any author
+// script. An ordinary window, and one whose start was not whole, is none.
+static bool windows_opened(void *opaque, os64_dom_link_t *parent, uint32_t *flags, const char **name)
+{
+    (void)opaque;
+    if (!s_opened || !s_start.ok)
+        return false;
+    *parent = links_parent(s_links);
+    *flags = OS64_DOM_OPENED_BY_SCRIPT | ((s_start.hello.bits & OWL_HELLO_POPUP) ? OS64_DOM_OPENED_POPUP : 0) |
+             (links_disowned(s_links) ? OS64_DOM_OPENED_DISOWNED : 0);
+    *name = s_opened_name;
+    return true;
+}
+
+// scripts.h's `retiring`: the root's cluster goes, and the links its
+// frames filed with it.
+static void windows_retiring(void *opaque, const yonder_scripts_t *root)
+{
+    (void)opaque;
+    if (s_links != NULL)
+        links_cluster_retired(s_links, root);
+}
+
+// A NAVIGATE the other window sent, performed as a navigation its
+// initiator asked: the Referer, the fetch metadata and a downgrade judged
+// from `from` and the initiator, as a script's own navigation is
+// (WINDOW_OPEN.md § 7). A frame-filed link's navigates its frame.
+static void windows_navigate(void *opaque, links_token_t link, const void *context, const owl_navigate_t *navigate)
+{
+    (void)opaque;
+    (void)link;
+    static char address[OWL_ADDRESS_MAX + 1], from[OWL_ADDRESS_MAX + 1], initiator[OWL_ORIGIN_MAX + 1];
+    Page *p = context != NULL ? page_of_context(context) : &g.page;
+    if (p == NULL || navigate->address.length == 0)
+        return;
+    span_text(navigate->address, address, sizeof(address));
+    span_text(navigate->from, from, sizeof(from));
+    span_text(navigate->initiator, initiator, sizeof(initiator));
+    way_origin_t origin;
+    way_origin_of(initiator, 0, &origin);
+    bool replace = (navigate->bits & OWL_NAVIGATE_REPLACE) != 0;
+    PageAsk ask = {from, &origin, false,
+                   replace || page_navigation_replaces(p, (navigate->bits & OWL_NAVIGATE_ACTIVATION) != 0), replace};
+    page_navigate(p, address, &ask);
+}
+
+// The window's document now, for the other windows' mirrors of it, when it
+// changed: the address compare is all a pass costs.
+static void windows_document(void)
+{
+    const char *url = g.page.way.url;
+    if (g.page.serial == s_document_serial && os64_streq(url, s_document_sent))
+        return;
+    s_document_serial = g.page.serial;
+    os64_strcopy(s_document_sent, sizeof(s_document_sent), url);
+    if (url[0] == '\0')
+        return;
+    char origin[OWL_ORIGIN_MAX + 1];
+    windows_origin_text(&g.page, origin, sizeof(origin));
+    links_document(s_links, url, origin);
+}
+
+// Each known link's mirror origin, parsed when its serial moved.
+static void windows_mirrors(void)
+{
+    for (uint32_t i = 0; i < LINKS_SLOTS; i++) {
+        MirrorOrigin *o = &s_mirrors[i];
+        if (o->token == LINKS_NO_TOKEN)
+            continue;
+        links_mirror_t m;
+        links_state(s_links, o->token, &m);
+        if (m.closed || m.serial == o->serial)
+            continue;
+        way_origin_of(m.origin, 0, &o->origin);
+        o->serial = m.serial;
+    }
+}
+
+// The host a message filed under `context` goes to now: the page on
+// screen's for the window's own links, the frame's member for a frame's;
+// NULL when that document has no binding.
+static yonder_scripts_t *windows_host(const void *context, yonder_frame_t **frame)
+{
+    *frame = NULL;
+    yonder_scripts_t *host = NULL;
+    if (context == NULL) {
+        host = page_scripts(&g.page);
+    } else {
+        Page *c = page_of_context(context);
+        if (c != NULL) {
+            *frame = c->frame_host;
+            host = yonder_frame_member(c->frame_host);
+        }
+    }
+    return yonder_scripts_alive(host) && yonder_scripts_binding(host) != NULL ? host : NULL;
+}
+
+static links_arrival_t windows_arrival(os64_dom_arrival_t a)
+{
+    switch (a) {
+    case OS64_DOM_ARRIVAL_MESSAGE: return LINKS_ARRIVAL_MESSAGE;
+    case OS64_DOM_ARRIVAL_ERROR: return LINKS_ARRIVAL_ERROR;
+    case OS64_DOM_ARRIVAL_MISMATCH: return LINKS_ARRIVAL_MISMATCH;
+    case OS64_DOM_ARRIVAL_UNHEARD: return LINKS_ARRIVAL_UNHEARD;
+    case OS64_DOM_ARRIVAL_FAILED: return LINKS_ARRIVAL_FAILED;
+    case OS64_DOM_ARRIVAL_NO_DOCUMENT:
+    case OS64_DOM_ARRIVAL_REFUSED: break;
+    }
+    return LINKS_ARRIVAL_NO_DOCUMENT;
+}
+
+// A head MESSAGE whose document is gone is no task: it is counted and
+// taken in the page's turn.
+static void windows_no_document(void)
+{
+    for (uint32_t i = 0; i < LINKS_SLOTS; i++) {
+        links_message_t m;
+        yonder_frame_t *frame;
+        if (links_message_peek(s_links, i, &m) && windows_host(m.context, &frame) == NULL)
+            links_message_taken(s_links, i, LINKS_ARRIVAL_NO_DOCUMENT);
+    }
+}
+
+// The earliest head MESSAGE filed under `context`, on yonder_now_ms's
+// clock (YONDER_NEVER for none), and its slot.
+static uint64_t windows_message_first(const void *context, uint32_t *slot)
+{
+    uint64_t first = YONDER_NEVER;
+    for (uint32_t i = 0; s_links != NULL && i < LINKS_SLOTS; i++) {
+        links_message_t m;
+        if (links_message_peek(s_links, i, &m) && m.context == context && m.queued_us / 1000 < first) {
+            first = m.queued_us / 1000;
+            *slot = i;
+        }
+    }
+    return first;
+}
+
+static uint64_t windows_message_at(const void *context)
+{
+    uint32_t slot;
+    return windows_message_first(context, &slot);
+}
+
+// The earliest link MESSAGE filed under `context`, run as one task of the
+// document now there (`frame`'s member, or `host`): true when a task ran.
+// One the engine refused waits for a later turn; any other arrival is
+// taken and counted.
+static bool windows_message_fire(const void *context, yonder_scripts_t *host, yonder_frame_t *frame,
+                                 os64_js_outcome_t *out)
+{
+    static char origin[OWL_ORIGIN_MAX + 1], target[OWL_ORIGIN_MAX + 1];
+    uint32_t slot = 0;
+    links_message_t m;
+    if (windows_message_first(context, &slot) == YONDER_NEVER || !links_message_peek(s_links, slot, &m))
+        return false;
+    span_text(m.message.origin, origin, sizeof(origin));
+    span_text(m.message.target, target, sizeof(target));
+    os64_dom_window_message_t message = {origin, target, m.message.pack.bytes, m.message.pack.length};
+    os64_dom_arrival_t arrival = OS64_DOM_ARRIVAL_REFUSED;
+    bool ran = frame != NULL ? yonder_frame_window_message(frame, m.link, &message, &arrival, out)
+                             : yonder_scripts_window_message(host, m.link, &message, &arrival, out);
+    if (arrival != OS64_DOM_ARRIVAL_REFUSED)
+        links_message_taken(s_links, slot, windows_arrival(arrival));
+    return ran;
+}
+
+// The page's turn of its links: the document's STATE, the records the
+// threads handed over, the mirrors, and the messages no document will take.
+static void windows_turn(void)
+{
+    if (s_links == NULL)
+        return;
+    windows_document();
+    links_turn(s_links, yonder_now_us());
+    windows_mirrors();
+    windows_no_document();
+}
+
+// When the links next need the page's turn: a closing child's deadline.
+static uint64_t windows_due(void)
+{
+    uint64_t us = links_wake_us(s_links);
+    return us == UINT64_MAX ? YONDER_NEVER : (us + 999) / 1000;
+}
+
+// An opened window's start (WINDOW_OPEN.md § 6): its parent link on the
+// ends it was started with (slots 0 to 2, for a linked start), and its
+// first NAVIGATE performed as its initiator's navigation. A start that is
+// not whole, or unlinked, has its ends closed, and the window makes its
+// table at its first open.
+static void windows_start(int32_t in, int32_t out, int32_t copy)
+{
+    span_text(s_start.hello.name, s_opened_name, sizeof(s_opened_name));
+    s_links = links_make_opened(&kLinksEnv, &s_start, in, out, copy);
+    if (s_links != NULL) {
+        links_token_t parent = links_parent(s_links);
+        s_mirrors[0] = (MirrorOrigin){parent, UINT64_MAX, {.opaque = true}};
+        windows_mirrors();
+    } else if (s_start.ok && !(s_start.hello.bits & OWL_HELLO_NOOPENER)) {
+        os64_debug_log("yonder: the link to the window that opened this one could not be made");
+    }
+    if (s_start.ok)
+        windows_navigate(NULL, LINKS_NO_TOKEN, NULL, &s_start.navigate);
+}
+
+// After the teardown: CLOSING to the opener, an end to each window this one
+// opened, after what the pages queued as they went.
+static void windows_leave(void)
+{
+    if (s_links == NULL)
+        return;
+    links_leave(s_links);
+    s_links_left_us = yonder_now_us();
+}
+
+// The writers given LINKS_FLUSH_MS from the leave to finish: a peer that
+// reads nothing holds a writer, and the window's exit ends it.
+static void windows_flushed(void)
+{
+    while (s_links != NULL && !links_flushed(s_links) &&
+           yonder_now_us() < s_links_left_us + (uint64_t)LINKS_FLUSH_MS * 1000)
+        (void)os64_sleep(5);
+}
+
+static const char *windows_state_name(links_state_t state)
+{
+    switch (state) {
+    case LINKS_FREE: return "free";
+    case LINKS_ASKING: return "asking";
+    case LINKS_STARTING: return "starting";
+    case LINKS_OPEN: return "open";
+    case LINKS_SEVERED: return "severed";
+    case LINKS_CLOSED: return "closed";
+    case LINKS_ORPHANED: return "orphaned";
+    }
+    return "?";
+}
+
+// One link's line of the record: its state, its filing, its mirror's
+// origin and its counts; never an address or a message.
+static void diag_windows_link(Page *p, const char *key, const links_info_t *info, bool last, bool parent)
+{
+    char line[600];
+    size_t at = 0;
+    at += (size_t)os64_snprintf(line + at, sizeof(line) - at, "gen %lu %s%s%s, ", (unsigned long)info->generation,
+                                windows_state_name(info->state), info->closing ? ", close asked" : "",
+                                last ? " (the slot's last link)" : "");
+    if (parent)
+        at += (size_t)os64_snprintf(line + at, sizeof(line) - at, "opener %s, disowned %s",
+                                    info->origin != NULL ? info->origin : "null",
+                                    links_disowned(s_links) ? "yes" : "no");
+    else
+        at += (size_t)os64_snprintf(line + at, sizeof(line) - at, "filed under %s, mirror %s",
+                                    info->context != NULL ? "a frame" : "the window",
+                                    info->origin != NULL ? info->origin : "null");
+    if (at < sizeof(line))
+        at += (size_t)os64_snprintf(
+            line + at, sizeof(line) - at,
+            "; out %lu records %lu bytes, in %lu records %lu bytes, full %lu; arrivals message %lu, error %lu, "
+            "mismatch %lu, unheard %lu, no document %lu, failed %lu",
+            (unsigned long)info->out_records, (unsigned long)info->out_bytes, (unsigned long)info->in_records,
+            (unsigned long)info->in_bytes, (unsigned long)info->full,
+            (unsigned long)info->arrivals[LINKS_ARRIVAL_MESSAGE], (unsigned long)info->arrivals[LINKS_ARRIVAL_ERROR],
+            (unsigned long)info->arrivals[LINKS_ARRIVAL_MISMATCH],
+            (unsigned long)info->arrivals[LINKS_ARRIVAL_UNHEARD],
+            (unsigned long)info->arrivals[LINKS_ARRIVAL_NO_DOCUMENT],
+            (unsigned long)info->arrivals[LINKS_ARRIVAL_FAILED]);
+    if (info->end != LINKS_END_NONE && at < sizeof(line))
+        os64_snprintf(line + at, sizeof(line) - at, "; ended: %s%s%s", links_end_name(info->end),
+                      info->end == LINKS_END_BROKEN ? ", " : "",
+                      info->end == LINKS_END_BROKEN ? links_rule_name(info->rule) : "");
+    yonder_diag_windows_fact(p->diag, key, line);
+}
+
+// THE RECORD'S `windows` BLOCK (WINDOW_OPEN.md § 8): the windows this one
+// opened and the one that opened it, by origin and count, rewritten at each
+// write of the record. A window with no link table has none.
+static void diag_windows(Page *p)
+{
+    if (s_links == NULL)
+        return;
+    links_counts_t c;
+    links_counts(s_links, &c);
+    char line[400];
+    os64_snprintf(line, sizeof(line), "%s, popups %s, live %u of %u; opened %lu, found %lu, unlinked %lu",
+                  links_parent(s_links) != LINKS_NO_TOKEN ? "opened by a script" : "an opener",
+                  s_popups ? "allow" : "off", (unsigned)c.live, (unsigned)LINKS_PROCESSES, (unsigned long)c.opened,
+                  (unsigned long)c.found, (unsigned long)c.unlinked);
+    yonder_diag_windows_fact(p->diag, "windows", line);
+    os64_snprintf(line, sizeof(line),
+                  "popups off %lu, at the limit %lu, long name %lu, javascript %lu, no memory %lu, spawn failed %lu",
+                  (unsigned long)c.refused_popups, (unsigned long)c.refused_limit, (unsigned long)c.refused_name,
+                  (unsigned long)c.refused_javascript, (unsigned long)c.refused_memory,
+                  (unsigned long)c.spawn_failed);
+    yonder_diag_windows_fact(p->diag, "windows refused", line);
+    for (uint32_t i = 0; i < LINKS_SLOTS; i++) {
+        links_info_t info;
+        links_info(s_links, i, &info);
+        bool last = info.state == LINKS_FREE;
+        if (last && !links_last(s_links, i, &info))
+            continue;
+        char key[24];
+        if (i == 0)
+            os64_strcopy(key, sizeof(key), "windows parent");
+        else
+            os64_snprintf(key, sizeof(key), "windows link %u", (unsigned)i);
+        diag_windows_link(p, key, &info, last, i == 0);
+    }
+}
+
 // A child that has finished is collected at the window's next turn, never
 // waited for: the kernel keeps an uncollected child of a living parent, so
 // a window opened and closed over and over would otherwise pile up until
-// this one exits.
+// this one exits. A pid that was a window's frees its row in the link
+// table; any other is one of g.children.
 static void children_turn(void)
 {
-    while (g.children > 0 && os64_reap(NULL) > 0)
-        g.children--;
+    int64_t pid;
+    while ((g.children > 0 || links_exit_owed(s_links)) && (pid = os64_reap(NULL)) > 0)
+        if ((s_links == NULL || !links_reaped(s_links, pid)) && g.children > 0)
+            g.children--;
 }
 
 static void context_copy(const char *address, const char *said)
@@ -35649,6 +36317,26 @@ static void window_paint(void *user)
 
 int main(int argc, char **argv)
 {
+    // A window a script's window.open started (WINDOW_OPEN.md § 6) is
+    // known before anything prints: its slot 1 is its link, where a stray
+    // line would break the records, so say() writes the kernel log from
+    // here on. Its start records were written before it ran, and are read
+    // now without waiting; whatever it starts holds /dev/null, and so does
+    // its scripts' console.
+    for (int arg = 1; arg < argc; arg++)
+        if (os64_streq(argv[arg], "--opened"))
+            s_opened = true;
+    if (s_opened) {
+        links_start_read(0, &s_start);
+        if (!s_start.ok) {
+            char line[160];
+            os64_snprintf(line, sizeof(line), "yonder: started as an opened window, but its start is none (%s)",
+                          s_start.why != NULL ? s_start.why : "?");
+            os64_debug_log(line);
+        }
+        s_spawn_slot = spawn_null();
+        yonder_scripts_console(s_spawn_slot >= 0 ? s_spawn_slot : 1);
+    }
     const char *why = faces_open();
     if (why != NULL) {
         say("yonder: %s\n", why);
@@ -35738,6 +36426,9 @@ int main(int argc, char **argv)
             s_exit_when_loaded = true;
         else if (os64_streq(argv[arg], "--leave-times"))
             s_leave_times = true;
+        else if (os64_streq(argv[arg], "--opened")) {
+            // Read before faces_open, above.
+        }
         else
             say("yonder: no switch %s; it is passed over\n", argv[arg]);
     }
@@ -35749,6 +36440,7 @@ int main(int argc, char **argv)
     s_shadow_dom = yonder_settings_saved_shadow_dom();
     s_ranges = yonder_settings_saved_ranges();
     s_frames_switch = yonder_settings_saved_frames();
+    s_popups = yonder_settings_saved_popups(&s_popups_refused);
     s_web_audio = yonder_settings_saved_web_audio();
     s_planes = !s_planes_off_asked && yonder_settings_saved_planes();
     s_mse = s_mse_asked != 0 ? s_mse_asked > 0 : yonder_settings_saved_mse();
@@ -35787,6 +36479,24 @@ int main(int argc, char **argv)
     os64_ui_window_options_t options = {.title = title, .x = 60, .y = 40,
         .content_width = 860, .content_height = 640, .flags = OS64_GUI_WINDOW_HAS_SETTINGS,
         .remember = {"yonder-window.conf", OS64_WINDOW_REMEMBER_POSITION_SIZE_AND_MAXIMIZED}};
+    // An opened window takes the size its opener asked for, within the
+    // screen and no smaller than 200 x 150, and neither takes nor saves
+    // the person's placement of their yonder window.
+    if (s_opened) {
+        uint32_t sw = 0, sh = 0;
+        bool screen = os64_gui_screen_info(&sw, &sh) == 0 && sw > 0 && sh > 0;
+        int32_t w = s_start.ok && s_start.hello.width > 0 ? s_start.hello.width : 860;
+        int32_t h = s_start.ok && s_start.hello.height > 0 ? s_start.hello.height : 640;
+        if (screen && (uint32_t)w > sw)
+            w = (int32_t)sw;
+        if (screen && (uint32_t)h > sh)
+            h = (int32_t)sh;
+        options.content_width = (uint32_t)(w < 200 ? 200 : w);
+        options.content_height = (uint32_t)(h < 150 ? 150 : h);
+        options.x = 100;
+        options.y = 80;
+        os64_memset(&options.remember, 0, sizeof(options.remember));
+    }
     if (os64_ui_window_open(&g.ui, &g.ctx, &g.win, &options) != OS64_UI_OK) {
         say("yonder: window initialization failed (%ld)\n", (long)g.win);
         if (g.win > 0) (void)os64_gui_window_destroy(g.win);
@@ -35923,17 +36633,19 @@ int main(int argc, char **argv)
 
     if (first != NULL)
         open_address(first, NAV_GO, NULL, NULL);
+    else if (s_opened)
+        windows_start(0, 1, 2);
     // A file's stream starts with no event to wake the loop for it.
     if (g.stream.active)
         (void)os64_gui_event_ring(g.win, BELL_STREAM);
-    else
+    else if (!s_opened || !s_start.ok || s_start.navigate.address.length == 0)
         status_rest("Type an address, or a path to an HTML file, and press Enter.");
     // What yonder.conf asked for and could not have, and a cookie file that
     // could not be read: said last, so it is still there to read when the
     // window first shows, and in one line, so no refusal hides another.
     {
         const char *refused[] = {diag_refused, modern_refused, profile_refused, favorites_error, cookies_refused,
-                                 yonder_cookies_problem(s_cookies)};
+                                 yonder_cookies_problem(s_cookies), s_popups_refused};
         char said[512] = "";
         for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); i++)
             if (refused[i] != NULL) {
@@ -35946,7 +36658,8 @@ int main(int argc, char **argv)
         if (yonder_cookies_problem(s_cookies) != NULL)
             os64_strcopy(s_cookies_said, sizeof(s_cookies_said), yonder_cookies_problem(s_cookies));
     }
-    os64_ui_set_focus(&g.ui, first != NULL ? &g.view : &g.field.w);
+    bool going = first != NULL || (s_opened && s_start.ok && s_start.navigate.address.length > 0);
+    os64_ui_set_focus(&g.ui, going ? &g.view : &g.field.w);
     sync_bars();
 
     // P5 testing: Million Dollar Homepage's popup stalled while motion kept
@@ -36038,6 +36751,9 @@ int main(int argc, char **argv)
         }
         if (!g.running || g.ui.quit)
             break;
+        // The links to other windows: their records that act, before any
+        // task of the pass (links.h; NULL until a window is opened).
+        windows_turn();
         lt_step(YONDER_LT_STREAM);
         tr_call(YONDER_TR_STREAM);
         bool stream_more = stream_turn();
@@ -36180,6 +36896,9 @@ int main(int argc, char **argv)
     page_clear(&g.page);
     page_clear(&g.coming.page);
     way_history_clear(&g.way);
+    // Every page's unload has run and queued what it said: the links end
+    // after it.
+    windows_leave();
     leave_mark(LEAVE_PAGES);
     // Every page's binding has closed its media sessions by here, and a
     // video whose plane was placed has its hide owed (video_remove): made
@@ -36230,6 +36949,7 @@ int main(int argc, char **argv)
     os64_text_destroy(s_faces.text);
     if (!window_gone)
         os64_gui_window_destroy(g.win);
+    windows_flushed();
     leave_mark(LEAVE_DONE);
     leave_times_said(window_gone);
     yonder_favorites_free(favorites.tree);
