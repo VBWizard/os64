@@ -957,8 +957,9 @@ static bool parse_boolean(const FeatureValue *value)
 }
 
 /* HTML's "tokenize the features argument", keeping the last value of each
- * name window.open reads, then its "check if a popup window is requested",
- * the noopener and noreferrer it gets, and the size it asks for. */
+ * name window.open reads, then its "check if a popup window is requested"
+ * over the features but noopener and noreferrer, the noopener and
+ * noreferrer it gets, and the size it asks for. */
 static void features_parse(const char *text, size_t length, os64_dom_window_features_t *out)
 {
     FeatureValue values[F_COUNT] = {{0}};
@@ -983,8 +984,11 @@ static void features_parse(const char *text, size_t length, os64_dom_window_feat
             value_length = at - value_at;
         }
         if (name_length == 0) continue;
-        named++;
         int feature = feature_named(text + name_at, name_length);
+        /* HTML's open steps take noopener and noreferrer out of the
+         * features before the popup check reads them, so neither makes the
+         * features non-empty. */
+        if (feature != F_NOOPENER && feature != F_NOREFERRER) named++;
         if (feature >= 0) values[feature] = (FeatureValue){text + value_at, value_length, true};
     }
     *out = (os64_dom_window_features_t){.width = -1, .height = -1};
@@ -1033,16 +1037,37 @@ static bool context_familiar(const os64_dom_t *asker, const DBrowsingContext *fo
 }
 
 /* A context of the cluster named `name` the asking window is familiar
- * with: its own first, then the cluster's in registry order (not HTML's
- * tree order: DEBTS.md). */
-static DBrowsingContext *context_by_name(os64_dom_t *asker, const char *name, size_t length)
+ * with: its own first; then, while the cluster has a hook, its document's
+ * frames in tree order (window_frame_named), an iframe no context holds yet
+ * offered to the hook as a reader's name lookup offers it, each one the
+ * asker's child and so familiar; then the cluster's other contexts in
+ * registry order (not HTML's tree order: DEBTS.md). 1 found, in `found`;
+ * 0 none; -1 with an exception pending. */
+static int context_by_name(os64_dom_t *asker, JSContext *ctx, const char *name, size_t length,
+    DBrowsingContext **found)
 {
     DBrowsingContext *current = asker->browsing_context;
-    if (!current || !length) return NULL;
-    if (context_named(current, name, length)) return current;
+    *found = NULL;
+    if (!current || !length) return 0;
+    if (context_named(current, name, length)) {
+        *found = current;
+        return 1;
+    }
+    if (d_frames_counted(current)) {
+        DBrowsingContext *child;
+        int made = window_frame_named(ctx, current, name, length, true, &child);
+        if (made < 0) return -1;
+        if (made > 0 && child && context_named(child, name, length)) {
+            *found = child;
+            return 1;
+        }
+    }
     for (DBrowsingContext *at = current->cluster->contexts; at; at = at->registry_next)
-        if (at != current && context_named(at, name, length) && context_familiar(asker, at)) return at;
-    return NULL;
+        if (at != current && context_named(at, name, length) && context_familiar(asker, at)) {
+            *found = at;
+            return 1;
+        }
+    return 0;
 }
 
 /* An existing context navigated as `<its window>.location.href = address`
@@ -1100,7 +1125,7 @@ JSValue d_window_open(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *a
     else if (span_is(name, name_length, "_blank")) keyword = false, name_length = 0;
     else {
         keyword = false;
-        chosen = context_by_name(dom, name, name_length);
+        if (context_by_name(dom, ctx, name, name_length, &chosen) < 0) goto done;
     }
     if (keyword || chosen) {
         /* An existing window: navigated when an address was given, and

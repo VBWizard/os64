@@ -219,14 +219,33 @@ static int window_frame_by_name(JSContext *ctx, DBrowsingContext *context, const
     return 0;
 }
 
+/* The frame `context`'s window names `name` while the cluster has a hook:
+ * window_frame_by_name's. With `make` an iframe no context holds is offered
+ * to the hook first, since what may be done with it depends on the context
+ * it takes, so 1 comes with `child` set; without it, 1 with `child` NULL is
+ * such an iframe, made nothing for. Asking again after an offer is
+ * bounded: each offer leaves the iframe holding a context or refused (and a
+ * refused one is called nothing, so the search goes on past it), and an
+ * offer that does neither (a provider loan, say) ends the search with
+ * nothing. */
+static int window_frame_named(JSContext *ctx, DBrowsingContext *context, const char *name, size_t length,
+    bool make, DBrowsingContext **child)
+{
+    const os64_html_node_t *element, *offered = NULL;
+    int found;
+    while ((found = window_frame_by_name(ctx, context, name, length, child, &element)) > 0 && !*child && make) {
+        if (element == offered || d_frame_ask(context->active, element) < 0) {
+            found = element == offered ? 0 : -1;
+            break;
+        }
+        offered = element;
+    }
+    return found;
+}
+
 /* The frame a cross-origin reader reaches by name while the cluster has a
- * hook: window_frame_by_name's. With `make` an iframe no context holds is
- * offered to the hook first, since whether it may be reached depends on the
- * origin its context takes, so 1 comes with `child` set; without it, 1 with
- * `child` NULL is such an iframe, made nothing for. Asking again after an
- * offer is bounded: each offer leaves the iframe holding a context or
- * refused, and an offer that does neither (a provider loan, say) ends the
- * search with nothing. */
+ * hook (window_frame_named), whether it may be reached depending on the
+ * origin its context takes. */
 static int window_cross_frame(JSContext *ctx, DBrowsingContext *context, JSAtom key, bool make,
     DBrowsingContext **child)
 {
@@ -238,15 +257,7 @@ static int window_cross_frame(JSContext *ctx, DBrowsingContext *context, JSAtom 
     const char *text = JS_ToCStringLen(ctx, &length, value);
     JS_FreeValue(ctx, value);
     if (!text) return -1;
-    const os64_html_node_t *element, *offered = NULL;
-    int found;
-    while ((found = window_frame_by_name(ctx, context, text, length, child, &element)) > 0 && !*child && make) {
-        if (element == offered || d_frame_ask(context->active, element) < 0) {
-            found = element == offered ? 0 : -1;
-            break;
-        }
-        offered = element;
-    }
+    int found = window_frame_named(ctx, context, text, length, make, child);
     JS_FreeCString(ctx, text);
     return found;
 }

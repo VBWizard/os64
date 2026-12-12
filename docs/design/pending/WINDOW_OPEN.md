@@ -657,7 +657,10 @@ document (SyntaxError when it cannot be); the entry or this window's
 document inactive is InvalidStateError. An empty target is `_blank`.
 HTML's features tokenizer and popup check: `width`/`innerwidth`,
 `height`/`innerheight`, `popup`, `noopener`, `noreferrer` (which sets
-`noopener`), and the bar features for the popup check alone. A `null`
+`noopener`), and the bar features for the popup check alone. `noopener`
+and `noreferrer` are taken out before the popup check (HTML's open steps
+7 and 8), so `"noopener"` alone is no popup and `"noopener,width=300"`
+is one. A `null`
 features is no features (WebIDL's [LegacyNullToEmptyString]: no popup,
 captured in both browsers), while the text `"null"` names one and so is
 a popup; a `null` address or target is the text `"null"`. The target
@@ -670,10 +673,15 @@ context:
 - `_self`, `_parent`, `_top`, any case: that context is navigated when an
   address was given and its proxy returned, with `noopener` too (Chrome
   159 and Firefox 161 agree).
-- a name: the asking context first, then the cluster's contexts in
-  registry order (DEBTS.md), each taken only when the asker is familiar
-  with it (HTML: its own top, or the found context or an ancestor of it
-  whose document is of the asker's origin). It is navigated when an
+- a name: the asking context first; then, while the cluster has a frames
+  hook, the frames of its own document in tree order, an iframe no
+  context holds yet (one appended in the same task, or never touched)
+  offered to the hook as a reader's lookup by name offers it, and called
+  by its `name` attribute until then (a frame the hook refuses is called
+  nothing); then the cluster's other contexts in registry order
+  (DEBTS.md), each taken only when the asker is familiar with it (HTML:
+  its own top, or the found context or an ancestor of it whose document
+  is of the asker's origin; the asker's own frames are). It is navigated when an
   address was given and returned; with `noopener` it is navigated and
   `null` returned. That is Chrome's answer; **Firefox 161 skips the name
   search under `noopener` and opens a new top window**.
@@ -799,8 +807,9 @@ root is never marked.
 slot and generation, carries each POST as the pack's bytes into another
 binding's runtime through `os64_dom_window_message`, and answers `state`
 from its table. Three standalone windows (a.test, b.test, a.test again):
-the handle's shape and every refusal, the features table and a `null`
-features, the keywords,
+the handle's shape and every refusal, the features table (`noopener` and
+`noreferrer` alone and together no popup) and a `null` features, the
+keywords,
 `_self` navigating, three-argument `document.open`, no provider, a link
 named again, a slot taken again with an old handle kept, collection; a
 post and its reply with `event.source === w`, MISMATCH, UNHEARD, a refused
@@ -809,16 +818,19 @@ and a port, a link closed by a getter; the mirror cross-origin and
 same-origin, its navigations, a poll of 1,000 reads of each with no
 allocation, and both closed, read empty without a throw; the opened
 window's opener, disown and close, and an opener whose link has closed;
-`noopener` null when the host links anyway. A window with two frames: the keywords, names and familiarity, a named frame with
-`noopener`, a cross-realm function, `top.close()` from either frame,
+`noopener` null when the host links anyway. A window with frames: the
+keywords, names and familiarity, a frame in the markup never touched and
+one appended in the same task found by name through the frames hook, the
+host's `open` asked nothing, and one the hook refuses left to the host's
+`open`, a named frame with `noopener`, a cross-realm function, `top.close()` from either frame,
 `context_ended` on removal and after a replace's commit, never for the
 root, and the opened top's name kept across an origin change. Every
 allocation refused in turn across an open, a post, a location read and an
 arrival. `tools/test_window_open_mutants.py`, one mutant for each rule,
-51 of them, each built under the suite's `-Werror`.
+53 of them, each built under the suite's `-Werror`.
 
-`--window-open` makes 306 checks in about 1 s in the target profile and
-1,767 in about 30 s sanitized, where the sweep refuses 248 allocations.
+`--window-open` makes 320 checks in about 1 s in the target profile and
+1,781 in about 31 s sanitized, where the sweep refuses 248 allocations.
 
 **Booked** (DEBTS.md § Classic browser scripting): the mirror's other
 keys; `noreferrer` on an existing context; HTML's termination nesting

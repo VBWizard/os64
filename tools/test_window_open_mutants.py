@@ -23,9 +23,12 @@ reader); the opened window (opener null once disowned or its link closed,
 DISOWN told, close() only BY_SCRIPT, the bars, a frame no opened window, a
 name kept across origins, `closed` read across origins); a context's end
 (told on removal, after the commit, once, only for a frame, whatever the
-host answered); window.open's steps (the features' booleans, noreferrer
-and a null features, the keywords' case and their answer with noopener, a named frame with noopener navigated and null, the asker's
-own context first and the familiarity rule, `_blank` sent with no name,
+host answered); window.open's steps (the features' booleans, noopener
+and noreferrer out of the popup check, noreferrer and a null features,
+the keywords' case and their answer with noopener, a named frame with
+noopener navigated and null, the asker's own context first, an untouched
+frame of its document offered to the hook, and the familiarity rule,
+`_blank` sent with no name,
 an unresolvable address, noopener null whatever the host answers) and
 three-argument document.open.
 
@@ -194,6 +197,9 @@ mutants = [
      '    if (value->length == 0 || span_is(value->text, value->length, "yes") ||\n',
      '    if (value->length == 0 || span_is(value->text, value->length, "yes") ||'
      ' span_is(value->text, value->length, "no") ||\n'),
+    ('noopener-counted-for-the-popup-check', OPEN,
+     '        if (feature != F_NOOPENER && feature != F_NOREFERRER) named++;\n',
+     '        named++;\n'),
     ('noreferrer-without-noopener', OPEN,
      '    if (out->noreferrer) out->noopener = true;\n',
      ''),
@@ -217,11 +223,14 @@ mutants = [
      '        if (address[0]) {\n',
      '        if (address[0] && (keyword || !asked.noopener)) {\n'),
     ('the-askers-own-context-not-first', OPEN,
-     '    if (context_named(current, name, length)) return current;\n',
+     '    if (context_named(current, name, length)) {\n        *found = current;\n        return 1;\n    }\n',
      ''),
+    ('an-untouched-frame-not-offered', OPEN,
+     '        int made = window_frame_named(ctx, current, name, length, true, &child);\n',
+     '        int made = window_frame_named(ctx, current, name, length, false, &child);\n'),
     ('an-unfamiliar-frame-found', OPEN,
-     '        if (at != current && context_named(at, name, length) && context_familiar(asker, at)) return at;\n',
-     '        if (at != current && context_named(at, name, length) && (1 || context_familiar(asker, at))) return at;\n'),
+     '        if (at != current && context_named(at, name, length) && context_familiar(asker, at)) {\n',
+     '        if (at != current && context_named(at, name, length) && (1 || context_familiar(asker, at))) {\n'),
     ('noopener-handed-the-hosts-link', OPEN,
      '    if (link != OS64_DOM_NO_LINK && !asked.noopener) result = d_handle(dom, ctx, link, false);\n',
      '    if (link != OS64_DOM_NO_LINK) result = d_handle(dom, ctx, link, false);\n'),

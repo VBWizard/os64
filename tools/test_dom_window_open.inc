@@ -284,8 +284,13 @@ static void wo_handles_cases(void)
         {"toolbar=1,menubar=1,scrollbars=1,status=1", false, false, -1, -1},
         {"menubar=1,scrollbars=1,status=1", true, false, -1, -1},
         {"innerWidth=10 , innerheight = 20", true, false, 10, 20}, {"width=x", true, false, -1, -1},
-        {"noopener=0", true, false, -1, -1}, {"NOOPENER", true, true, -1, -1}, {"noopener=no", true, false, -1, -1},
-        {"noopener=true", true, true, -1, -1}, {"height=-5", true, false, -1, -5}, {",,=,", false, false, -1, -1},
+        /* noopener and noreferrer are taken out before the popup check:
+         * alone, they leave no feature to ask for a popup. */
+        {"noopener", false, true, -1, -1}, {"noreferrer", false, true, -1, -1},
+        {"noopener=0", false, false, -1, -1}, {"NOOPENER", false, true, -1, -1}, {"noopener=no", false, false, -1, -1},
+        {"noopener=true", false, true, -1, -1}, {"noopener,noreferrer", false, true, -1, -1},
+        {"noopener,width=300", true, true, 300, -1},
+        {"height=-5", true, false, -1, -5}, {",,=,", false, false, -1, -1},
     };
     wo.open_to = -1;
     for (size_t i = 0; i < sizeof(kFeatures) / sizeof(kFeatures[0]); i++) {
@@ -602,9 +607,32 @@ static bool wo_nav_allow(void *opaque, const os64_dom_frame_nav_request_t *r, os
     return true;
 }
 
-static void wo_nothing_wanted(void *opaque, os64_dom_t *holder, const os64_html_node_t *element)
+/* The cluster's hook: an untouched iframe of the top's document offered to
+ * it gets a window of `origin` named as its iframe is, as yonder's hook
+ * admits one, while `admit` holds, and is refused otherwise. */
+typedef struct {
+    os64_dom_cluster_t *cluster;
+    os64_dom_context_t *parent;
+    const way_origin_t *origin;
+    bool admit;
+    unsigned offered;
+    os64_dom_t *made;
+} WoWanted;
+
+static os64_dom_child_t wo_child(os64_dom_cluster_t *cluster, const way_origin_t *origin, const char *url);
+
+static void wo_wanted(void *opaque, os64_dom_t *holder, const os64_html_node_t *element)
 {
-    (void)opaque; (void)holder; (void)element;
+    (void)holder;
+    WoWanted *w = opaque;
+    w->offered++;
+    if (!w->admit) return;
+    const os64_html_attr_t *name = os64_html_attr(element, "name");
+    os64_dom_child_t child = wo_child(w->cluster, w->origin, "https://a.test/made");
+    os64_js_outcome_t out;
+    if (child.binding && os64_dom_context_create(w->cluster, w->parent, child.binding, element,
+                                                 name && name->value ? name->value : "", &out).context)
+        w->made = child.binding;
 }
 
 /* The front door's page helpers (test_dom_frames_door.c has its own: that
@@ -663,7 +691,8 @@ static bool wo_realm_run(os64_js_realm_t *realm, const char *body, const char *n
 static void wo_frames_cases(void)
 {
     static const char html[] = "<!doctype html><html><body><iframe id=one name=first></iframe>"
-                               "<iframe id=two name=second></iframe></body></html>";
+                               "<iframe id=two name=second></iframe><iframe id=three name=untouched></iframe>"
+                               "</body></html>";
     memset(&wo, 0, sizeof(wo));
     wo.open_to = -1;
     os64_js_config_t config = fixture_config();
@@ -697,8 +726,9 @@ static void wo_frames_cases(void)
     check(top && root && c1 && c2, "window.open frames: a window of two frames");
     WoAsked asked = {0};
     os64_dom_frame_nav_policy_t policy = {.opaque = &asked, .snapshot = wo_nav_snapshot, .allow = wo_nav_allow};
+    WoWanted wanted = {.cluster = cluster, .parent = root, .origin = &a};
     check(os64_dom_frames_navigation_policy(cluster, &policy, &out) == OS64_JS_OK &&
-          os64_dom_frames_wanted(cluster, wo_nothing_wanted, NULL, &out) == OS64_JS_OK,
+          os64_dom_frames_wanted(cluster, wo_wanted, &wanted, &out) == OS64_JS_OK,
           "window.open frames: a policy and a hook");
     wo.windows[0].dom = top;
     wo_provide(top, 0);
@@ -723,6 +753,30 @@ static void wo_frames_cases(void)
         "window.open frames: from the cross-origin frame");
     check(wo.opens == 1 && !strcmp(wo.asked_name, "first") && wo.asked_context == c2 && wo.asked_source == second.binding,
           "window.open frames: an unfamiliar name is the host's, filed under the asking frame");
+    /* A frame of the asker's own document no context holds yet is found by
+     * its iframe's name: offered to the hook, navigated and returned, the
+     * host's `open` asked nothing; one the hook refuses is no frame. */
+    wanted.admit = true;
+    wo_realm_run(realm,
+        "const w=open('/u2','untouched');"
+        "assert(w!==null&&w===document.getElementById('three').contentWindow,'a frame in the markup never touched');",
+        "window.open frames: an untouched frame by name");
+    check(wanted.offered == 1 && wanted.made && asked.asked == 3 && asked.target == wanted.made && wo.opens == 1,
+          "window.open frames: the untouched frame was made, navigated through the door, the host asked nothing");
+    wanted.made = NULL;
+    wo_realm_run(realm,
+        "const f=document.createElement('iframe');f.name='child';document.body.append(f);"
+        "const w=open('/result','child');assert(w!==null&&w===f.contentWindow,'appended in this task');",
+        "window.open frames: a frame appended in the same task, by name");
+    check(wanted.offered == 2 && wanted.made && asked.asked == 4 && asked.target == wanted.made && wo.opens == 1,
+          "window.open frames: the appended frame was made and navigated, the host asked nothing");
+    wanted.admit = false;
+    wo_realm_run(realm,
+        "const f=document.createElement('iframe');f.name='refused';document.body.append(f);"
+        "assert(open('/r','refused')===null&&f.contentWindow===null,'a frame the hook refuses is no frame');",
+        "window.open frames: a frame the hook refuses, by name");
+    check(wanted.offered == 3 && wo.opens == 2 && !strcmp(wo.asked_name, "refused") && wo.asked_context == NULL,
+          "window.open frames: the refused frame's name is the host's");
     wo.open_to = 1;
     wo_realm_run(realm, "globalThis.w=open('/p');globalThis.fc=w.close;assert(w.close===fc,'one function a realm');",
                  "window.open frames: the top opens a window");
