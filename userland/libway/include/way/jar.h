@@ -212,7 +212,9 @@ void way_jar_clear(way_jar_t *jar);
 // now, and so is each removal no file has heard, so a link told from stamp
 // 0 hears what the file would not tell the other window. `ring(ctx)` is
 // called with no lock held, by whichever thread made the change, at the
-// first change after each tell; one more call may come after
+// first change after each tell: a thread choosing a request's cookies, or
+// following the file, makes one when it lets a cookie go (an expiry no
+// link has heard, a limit held). One more call may come after
 // way_jar_unwatch, from a thread that changed the jar just before, so
 // `ctx` must outlive the jar. Watching a watched jar changes only the
 // ring. False on no memory, the jar not watched.

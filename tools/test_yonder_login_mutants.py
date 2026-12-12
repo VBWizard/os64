@@ -151,10 +151,10 @@ mutants = [
      '        if (false && was_kept && expiry <= now)\n            gone_note(jar, &jar->cookies[same]);\n',
      (WAY,)),
     ('refuse-hears', JAR_C,
-     '    os64_lock_acquire(&jar->lock);\n    if (jar->refusing) {\n        os64_lock_release(&jar->lock);\n        return;\n    }',
+     '    os64_lock_acquire(&jar->lock);\n    if (jar->refusing) {\n        jar_unlock(jar);\n        return;\n    }',
      '    os64_lock_acquire(&jar->lock);', (WAY,)),
     ('refuse-sends', JAR_C,
-     '    if (jar->refusing) {\n        os64_lock_release(&jar->lock);\n        return 0;\n    }\n', '', (WAY,)),
+     '    if (jar->refusing) {\n        jar_unlock(jar);\n        return 0;\n    }\n', '', (WAY,)),
     # 3. The jar's file (yonder)
     ('write-not-coalesced', COOKIES_C, '(k->failed ? YONDER_COOKIES_RETRY_MS : YONDER_COOKIES_WRITE_MS)', '0', (SCRIPTS,)),
     ('retry-at-once', COOKIES_C, '(k->failed ? YONDER_COOKIES_RETRY_MS : YONDER_COOKIES_WRITE_MS)',
