@@ -50,7 +50,8 @@ enum {
 };
 
 /* The mirror Location's keys: the six a cross-origin Location shows first,
- * then the ones a reader of the mirror's origin also reads. */
+ * then the ones a reader of the mirror's origin, or of a closed mirror,
+ * also reads. */
 enum {
     MK_HREF, MK_REPLACE, MK_THEN, MK_TAG, MK_HAS_INSTANCE, MK_SPREADABLE, MK_ORIGIN, MK_PROTOCOL, MK_HOST,
     MK_HOSTNAME, MK_PORT, MK_PATHNAME, MK_SEARCH, MK_HASH, MK_TO_STRING, MK_ASSIGN, MK_COUNT
@@ -670,7 +671,7 @@ static int mirror_get_own(JSContext *ctx, JSPropertyDescriptor *desc, JSValueCon
     if (!entry) return -1;
     if (!desc) return 1;
     descriptor_fill(ctx, entry, desc, mirror_method((unsigned)index));
-    /* href's getter is the mirror's origin's alone. */
+    /* href's getter is shown only to a reader that may read the mirror. */
     if (index == MK_HREF && !same) {
         JS_FreeValue(ctx, desc->getter);
         desc->getter = JS_UNDEFINED;
