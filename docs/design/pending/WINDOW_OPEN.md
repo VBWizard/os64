@@ -364,7 +364,7 @@ one no script can tell apart). What its keys answer:
 | `close()` | the host's `close` for a child link; for the parent link nothing (a window does not close its opener) |
 | `focus()` | the host's `focus`; `blur()` nothing |
 | `postMessage()` | § 6 |
-| `location` | a guarded Location: setting it, or its `href`, and `replace()`, are the host's `navigate`, with the caller's snapshot. Reading `href` and its parts, `toString()` and `assign()` answer from the mirror WHEN the mirror's origin is the reader's, and throw SecurityError otherwise. The part setters, `reload()` and every other key throw SecurityError for every reader (DEBTS.md) |
+| `location` | a guarded Location: setting it, or its `href`, and `replace()`, are the host's `navigate`, with the caller's snapshot. Reading `href` and its parts, `toString()` and `assign()` answer from the mirror WHEN the mirror's origin is the reader's, and throw SecurityError otherwise; a closed mirror answers every reader `""` (`"null"` for `origin`), and a navigation through it asks a host that answers CLOSED. The part setters, `reload()` and every other key throw SecurityError for every reader (DEBTS.md) |
 | `window`, `self`, `frames`, `top`, `parent` | the handle |
 | `length` | 0 |
 | `opener` | on a child's handle, the opener context's own window; on the parent's, `null` |
@@ -657,9 +657,15 @@ document (SyntaxError when it cannot be); the entry or this window's
 document inactive is InvalidStateError. An empty target is `_blank`.
 HTML's features tokenizer and popup check: `width`/`innerwidth`,
 `height`/`innerheight`, `popup`, `noopener`, `noreferrer` (which sets
-`noopener`), and the bar features for the popup check alone. The target
+`noopener`), and the bar features for the popup check alone. A `null`
+features is no features (WebIDL's [LegacyNullToEmptyString]: no popup,
+captured in both browsers), while the text `"null"` names one and so is
+a popup; a `null` address or target is the text `"null"`. The target
 is chosen among THIS window's contexts (the one whose `open` was called;
-the entry only resolves and is the host's `source`):
+the entry only resolves and is the host's `source`). Chrome 159 and
+Firefox 161 both answer `parent.open("", "_self")` called from a child
+frame with the parent (captured), where HTML's text takes the entry's
+context:
 
 - `_self`, `_parent`, `_top`, any case: that context is navigated when an
   address was given and its proxy returned, with `noopener` too (Chrome
@@ -699,9 +705,17 @@ symbols), and a reader of the mirror's origin also `href`, the parts,
 first `about:blank` reads as its opener's. Every other key throws
 SecurityError for every reader (DEBTS.md). A navigation through it is
 resolved against the entry document and asked as NAVIGATE with the
-incumbent as `source`. A poll costs no allocation: `closed` is one call,
-`href` one call, an origin check kept for the serial when it costs a parse,
-and the string kept from the last read while the serial stands.
+incumbent as `source`. **A closed mirror is an empty Location for every
+reader**: the same-origin keys shown, `href`, `toString()` and each part
+`""`, `origin` `"null"`, and `assign`, `replace` and the `href` setter
+asked of a host that answers CLOSED, so none of them throws and a page
+polling `w.location.href` then `w.closed` reaches its `closed` check; the
+keys it does not have and the part setters still throw. That is Firefox
+161's `""`; Chrome 159 keeps the last address, which libdom, holding no
+state of a link, does not have. A poll of a live link costs no
+allocation: `closed` is one call, `href` one call, an origin check kept
+for the serial when it costs a parse (a closed mirror's is not kept), and
+the string kept from the last read while the serial stands.
 
 **The post** (`d_link_post`): the overloads converted as
 `d_window_post_message` converts them; the target origin parsed (`*`,
@@ -785,22 +799,23 @@ root is never marked.
 slot and generation, carries each POST as the pack's bytes into another
 binding's runtime through `os64_dom_window_message`, and answers `state`
 from its table. Three standalone windows (a.test, b.test, a.test again):
-the handle's shape and every refusal, the features table, the keywords,
+the handle's shape and every refusal, the features table and a `null`
+features, the keywords,
 `_self` navigating, three-argument `document.open`, no provider, a link
 named again, a slot taken again with an old handle kept, collection; a
 post and its reply with `event.source === w`, MISMATCH, UNHEARD, a refused
 pack, a forged RegExp, NO_DOCUMENT, REFUSED inside a loan, FULL, transfers
 and a port, a link closed by a getter; the mirror cross-origin and
-same-origin, its navigations, and a poll of 1,000 reads of each with no
-allocation; the opened window's opener, disown and close, and an opener
-whose link has closed; `noopener` null when the host links anyway. A window with
-two frames: the keywords, names and familiarity, a named frame with
+same-origin, its navigations, a poll of 1,000 reads of each with no
+allocation, and both closed, read empty without a throw; the opened
+window's opener, disown and close, and an opener whose link has closed;
+`noopener` null when the host links anyway. A window with two frames: the keywords, names and familiarity, a named frame with
 `noopener`, a cross-realm function, `top.close()` from either frame,
 `context_ended` on removal and after a replace's commit, never for the
 root, and the opened top's name kept across an origin change. Every
 allocation refused in turn across an open, a post, a location read and an
 arrival. `tools/test_window_open_mutants.py`, one mutant for each rule,
-47 of them, each built under the suite's `-Werror`.
+51 of them, each built under the suite's `-Werror`.
 
 `--window-open` makes 298 checks in about 1.3 s in the target profile and
 1,759 in about 37 s sanitized, where the sweep refuses 248 allocations.

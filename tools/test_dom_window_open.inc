@@ -299,6 +299,14 @@ static void wo_handles_cases(void)
                             wo.asked_features.height);
         check(right, "window.open: HTML's tokenizer and popup check");
     }
+    /* `features` is [LegacyNullToEmptyString]; the text "null" names a
+     * feature, and so asks for a popup. */
+    wo_run(0, "open('/f','_blank','null');", "window.open: features the text null");
+    check(wo.asked_features.popup, "window.open: the text \"null\" is a popup");
+    wo_run(0, "open('/f','_blank',null);", "window.open: features null");
+    check(!wo.asked_features.popup, "window.open: null features are no popup");
+    wo_run(0, "open('/f','_blank','null');document.open('/f','_blank',null);", "document.open: features null");
+    check(!wo.asked_features.popup, "document.open: null features are no popup");
     wo_run(0, "assert(open('/r')===null,'a window the host refused is null');", "window.open: refused");
     wo.open_to = 1;
     unsigned opens = wo.opens;
@@ -487,6 +495,22 @@ static void wo_location_cases(void)
     wo.windows[2].address = "https://a.test/moved";
     wo_run(0, "assert(v.location.href==='https://a.test/moved','a new serial reads again');",
            "window location: the serial moves");
+    /* A closed mirror is an empty Location for every reader, so a poll of
+     * href then closed reaches its closed check; w's mirror was of another
+     * origin, v's of this one. */
+    wo_run(0,
+        "w.close();v.close();const seen=[];for(const x of [w,v])seen.push(x.location.href,x.closed);"
+        "assert(seen.join()===',true,,true','the poll reads empty, then closed');"
+        "for(const x of [w,v]){const l=x.location;"
+        "assert(typeof l==='object'&&l.toString()===''&&l.pathname===''&&l.host===''&&l.hash===''&&"
+        "l.search===''&&l.origin==='null','every read empty');"
+        "assert(Reflect.ownKeys(l).length===16&&'pathname' in l&&"
+        "typeof Object.getOwnPropertyDescriptor(l,'href').get==='function','the same-origin keys');"
+        "l.href='/c';l.assign('/c');l.replace('/c');x.location='/c';x.postMessage(1,'*');"
+        "throws('SecurityError',()=>l.reload);throws('SecurityError',()=>l.ancestorOrigins);"
+        "throws('SecurityError',()=>{l.hash='x'});}",
+        "window location: a closed mirror");
+    check(wo.navigates == 4, "window location: a closed link navigates nothing");
     wo_close_standalone();
     check(dom_settled(), "window location: teardown returns every allocation");
 }

@@ -30,7 +30,12 @@
  * reload() and ancestorOrigins among them, and the part setters throw
  * SecurityError for every reader (DEBTS.md). A navigation
  * through it is resolved against the entry document and asked of the host
- * as the link's NAVIGATE, the incumbent its source.
+ * as the link's NAVIGATE, the incumbent its source. A CLOSED MIRROR IS AN
+ * EMPTY LOCATION FOR EVERY READER: the same-origin keys, every read ""
+ * and `origin` "null", and a navigation asked of a host that answers
+ * CLOSED; so a page polling `w.location.href` and then `w.closed` reaches
+ * its `closed` check. The keys it does not have, and the part setters,
+ * still throw.
  *
  * A POLL COSTS NO ALLOCATION. Past the first read in a realm, `w.closed` is
  * one call into the host's table, and `w.location.href` from the mirror's
@@ -536,15 +541,16 @@ static JSClassExoticMethods handle_methods = {
 
 /* ── The mirror Location ─────────────────────────────────────────────── */
 
-/* Whether the reader may read the mirror: its document open and of the
- * reader's origin. A closed mirror's origin is opaque with no token, which
- * is no reader's. A binding with no origin settings is judged by its
- * address, which is a parse and an allocation, so a yes is kept for the
- * state's serial (the serial moves with the origin); a no is asked again,
- * as a refused allocation answers no. */
+/* Whether the reader may read the mirror: its document of the reader's
+ * origin, or no document at all, since a closed mirror is an empty Location
+ * with nothing left to guard. A binding with no origin settings is judged
+ * by its address, which is a parse and an allocation, so a yes for an open
+ * mirror is kept for the state's serial (the serial moves with the origin);
+ * a no is asked again, as a refused allocation answers no, and a closed
+ * mirror's yes is not kept, since its serial may be the open one's. */
 static bool mirror_same(DHandle *h, const os64_dom_window_state_t *state, const os64_dom_t *reader)
 {
-    if (state->closed) return false;
+    if (state->closed) return true;
     if (!reader->binding_origin && h->same_reader == reader && h->same_serial == state->serial) return true;
     way_origin_t origin;
     reader_origin(reader, &origin);
@@ -571,7 +577,9 @@ static JSValue mirror_href(DHandle *h, JSContext *ctx, const os64_dom_window_sta
 }
 
 /* A read a reader of the mirror's origin may make: href and toString's
- * answer, or a part. SecurityError for any other reader. */
+ * answer, or a part. SecurityError for any other reader. A closed mirror
+ * answers every reader "", and "null" for its origin, as Firefox does
+ * (Chrome keeps the last address: WINDOW_OPEN.md § WO.2, as built). */
 static JSValue mirror_read(DHandle *h, os64_dom_t *reader, JSContext *ctx, unsigned key)
 {
     os64_dom_window_state_t state;
@@ -579,6 +587,7 @@ static JSValue mirror_read(DHandle *h, os64_dom_t *reader, JSContext *ctx, unsig
     JSValue result;
     char origin[WAY_ORIGIN_TEXT_MAX];
     if (!mirror_same(h, &state, reader)) result = navigation_denied(ctx);
+    else if (state.closed) result = JS_NewString(ctx, key == MK_ORIGIN ? "null" : "");
     else if (key == MK_HREF || key == MK_TO_STRING) result = mirror_href(h, ctx, &state);
     /* The document's origin, which an about:blank's address does not say. */
     else if (key == MK_ORIGIN)
@@ -1057,9 +1066,12 @@ static JSValue open_navigate(os64_dom_t *window, DBrowsingContext *context, JSCo
 JSValue d_window_open(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *argv)
 {
     DString url = {0}, target = {0}, features = {0};
+    /* `features` is [LegacyNullToEmptyString]: null asks for nothing.
+     * A null address or name is the text "null", as WebIDL has them. */
     bool converted = (argc < 1 || JS_IsUndefined(argv[0]) || d_string_text(dom, ctx, argv[0], &url, true)) &&
         (argc < 2 || JS_IsUndefined(argv[1]) || d_string_text(dom, ctx, argv[1], &target, false)) &&
-        (argc < 3 || JS_IsUndefined(argv[2]) || d_string_text(dom, ctx, argv[2], &features, false));
+        (argc < 3 || JS_IsUndefined(argv[2]) || JS_IsNull(argv[2]) ||
+         d_string_text(dom, ctx, argv[2], &features, false));
     JSValue result = JS_EXCEPTION;
     os64_dom_t *entry = !converted ? NULL : dom->binding_origin ? origin_settings(dom, OS64_JS_SETTINGS_ENTRY) : dom;
     char address[OS64_DOM_URL_MAX];

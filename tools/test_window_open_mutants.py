@@ -18,13 +18,13 @@ entering no engine, a refused pack and an engine failure told apart, a
 call inside a loan refused); the handle (one a link while held, unlisted
 when collected, `closed` asked, `close()` nothing on the parent's); the
 mirror (its href kept only while the serial stands, gated by origin, its
-origin the state's, a no never kept); the opened window (opener null once
-disowned or its link closed, DISOWN told, close() only BY_SCRIPT, the
-bars, a frame no opened window, a name kept across origins, `closed` read
-across origins); a context's end (told on removal, after the commit, once,
-only for a frame, whatever the host answered); window.open's steps (the
-features' booleans and noreferrer, the keywords' case and their answer
-with noopener, a named frame with noopener navigated and null, the asker's
+origin the state's, a no never kept, a closed one empty for every
+reader); the opened window (opener null once disowned or its link closed,
+DISOWN told, close() only BY_SCRIPT, the bars, a frame no opened window, a
+name kept across origins, `closed` read across origins); a context's end
+(told on removal, after the commit, once, only for a frame, whatever the
+host answered); window.open's steps (the features' booleans, noreferrer
+and a null features, the keywords' case and their answer with noopener, a named frame with noopener navigated and null, the asker's
 own context first and the familiarity rule, `_blank` sent with no name,
 an unresolvable address, noopener null whatever the host answers) and
 three-argument document.open.
@@ -126,6 +126,15 @@ mutants = [
     ('a-no-kept-for-the-serial', OPEN,
      '    if (same && !reader->binding_origin) {\n',
      '    if (!reader->binding_origin) {\n'),
+    ('a-closed-mirror-guarded', OPEN,
+     '    if (state->closed) return true;\n',
+     '    if (state->closed) return false;\n'),
+    ('a-closed-mirror-reads-its-last-address', OPEN,
+     '    else if (state.closed) result = JS_NewString(ctx, key == MK_ORIGIN ? "null" : "");\n',
+     ''),
+    ('a-closed-mirrors-origin-empty', OPEN,
+     '    else if (state.closed) result = JS_NewString(ctx, key == MK_ORIGIN ? "null" : "");\n',
+     '    else if (state.closed) result = JS_NewString(ctx, "");\n'),
     ('the-origin-parsed-at-each-read', OPEN,
      '    if (!reader->binding_origin && h->same_reader == reader && h->same_serial == state->serial) return true;\n',
      ''),
@@ -178,6 +187,9 @@ mutants = [
      '    if (filed && !asked.noopener) filed->asked_window = true;\n'),
 
     # window.open's steps.
+    ('null-features-read-as-text', OPEN,
+     '        (argc < 3 || JS_IsUndefined(argv[2]) || JS_IsNull(argv[2]) ||\n',
+     '        (argc < 3 || JS_IsUndefined(argv[2]) ||\n'),
     ('no-parsed-as-true', OPEN,
      '    if (value->length == 0 || span_is(value->text, value->length, "yes") ||\n',
      '    if (value->length == 0 || span_is(value->text, value->length, "yes") ||'
