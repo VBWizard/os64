@@ -778,6 +778,440 @@ static void cookie_file_two_windows(void)
 // by reading a one-line text). These are the interleavings that decide
 // which: each window saving as cookies.c's write_now does (save_window),
 // and following the file as its look before a navigation does.
+// ── Linked windows ──────────────────────────────────────────────────────
+
+static uint8_t s_wire[1 << 16];
+
+static void count_ring(void *ctx)
+{
+    (*(int *)ctx)++;
+}
+
+// What `from` has for the link past `*cursor`, leaving out what came from
+// that link (`skip`), applied in `to` as told by its link `slot`; the
+// cursor moved to what the bytes cover.
+static way_jar_applied_t link_pass(way_jar_t *from, uint8_t skip, uint64_t *cursor, way_jar_t *to, uint8_t slot,
+                                   int64_t now)
+{
+    way_jar_applied_t counts;
+    memset(&counts, 0, sizeof(counts));
+    uint64_t through;
+    size_t n = way_jar_tell(from, *cursor, skip, s_wire, sizeof(s_wire), &through);
+    expect("link: told bytes apply", way_jar_apply(to, s_wire, n, slot, now, &counts), NULL);
+    *cursor = through;
+    return counts;
+}
+
+static way_jar_t *watched(int *rings)
+{
+    way_jar_t *jar = way_jar_new();
+    expect("link: a new jar is watched", way_jar_watch(jar, false, 100, rings != NULL ? count_ring : NULL, rings),
+           NULL);
+    return jar;
+}
+
+static void cookie_link_round_trip(void)
+{
+    int rings_a = 0, rings_b = 0;
+    way_jar_t *a = watched(&rings_a), *b = watched(&rings_b);
+    hear(a, "https://www.example.test/app/x", true,
+         "id=s1; Domain=example.test; Path=/app; Secure; HttpOnly; SameSite=Strict; Max-Age=3000", 100);
+    hear(a, "http://a.test/", false, "s=session", 100);
+    expect("link: two changes, one ring", rings_a == 1, NULL);
+    uint64_t cur = 0;
+    way_jar_applied_t c = link_pass(a, 1, &cur, b, 1, 101);
+    expect("link: two sets applied", c.set == 2 && c.same == 0 && c.removed == 0, NULL);
+    expect("link: the cursor is through the latest stamp", cur == way_jar_tells(a), NULL);
+    expect("link: the receiver rings for its other links", rings_b == 1, NULL);
+
+    // Every field: told from stamp 0, the receiver writes what the sender
+    // wrote, byte for byte (the age it was told included).
+    static uint8_t mine[4096];
+    uint64_t t1, t2;
+    size_t n1 = way_jar_tell(a, 0, 0, mine, sizeof(mine), &t1);
+    size_t n2 = way_jar_tell(b, 0, 0, s_wire, sizeof(s_wire), &t2);
+    expect("link: every field told and applied", n1 > 0 && n1 == n2 && memcmp(mine, s_wire, n1) == 0, NULL);
+    jar_expect("link: the receiver sends what it was told", b, "https://shop.example.test/app/", true, 102,
+               "id=s1");
+    expect("link: the receiver's file keeps the kept one, numbered",
+           strstr(file_of(b, 102), "#HttpOnly_.example.test\tTRUE\t/app\tTRUE\t3100\tid\ts1\n") != NULL &&
+               way_jar_changes(b) > 0,
+           file_of(b, 102));
+    expect("link: and not the session one", strstr(file_of(b, 102), "\ts\t") == NULL, NULL);
+
+    // The same value set again, many times between two tells: one ring,
+    // one change told, and the receiver stamps nothing and rings nothing.
+    for (int i = 0; i < 10; i++)
+        hear(a, "http://a.test/", false, "s=session", 101);
+    expect("link: a page setting one value every frame rings once a tell", rings_a == 2, NULL);
+    uint64_t stamps_b = way_jar_tells(b);
+    int rang_b = rings_b;
+    c = link_pass(a, 1, &cur, b, 1, 101);
+    expect("link: a value set again is one change told, and changes nothing there",
+           c.same == 1 && c.set == 0 && way_jar_tells(b) == stamps_b && rings_b == rang_b, NULL);
+
+    // A same-length replacement within one second.
+    hear(a, "http://a.test/", false, "p=AAAA; Max-Age=3600", 102);
+    link_pass(a, 1, &cur, b, 1, 102);
+    hear(a, "http://a.test/", false, "p=BBBB; Max-Age=3600", 102);
+    c = link_pass(a, 1, &cur, b, 1, 102);
+    expect("link: a same-length replacement in one second is applied", c.set == 1 && c.same == 0, NULL);
+    jar_expect("link: the receiver sends the new value", b, "http://a.test/", false, 102, "s=session; p=BBBB");
+
+    // A site's removal; then one of a cookie the receiver does not hold.
+    uint64_t numbered = way_jar_changes(b);
+    hear(a, "http://a.test/", false, "p=gone; Max-Age=0", 103);
+    c = link_pass(a, 1, &cur, b, 1, 103);
+    expect("link: a site's removal is applied, and the file told", c.removed == 1 && way_jar_changes(b) > numbered,
+           NULL);
+    jar_expect("link: the receiver lets it go", b, "http://a.test/", false, 103, "s=session");
+    way_jar_t *other = watched(NULL), *none = way_jar_new();
+    hear(other, "http://a.test/", false, "q=1", 103);
+    hear(other, "http://a.test/", false, "q=gone; Max-Age=0", 103);
+    uint64_t from_zero = 0;
+    c = link_pass(other, 0, &from_zero, none, 1, 103);
+    expect("link: a removal of a cookie the receiver does not hold changes nothing",
+           c.removed == 0 && c.same == 1 && way_jar_count(none) == 0, NULL);
+    way_jar_free(other);
+    way_jar_free(none);
+
+    // An expiry passing is not told: each jar purges by its own clock.
+    hear(a, "http://a.test/", false, "e=1; Max-Age=5", 104);
+    link_pass(a, 1, &cur, b, 1, 104);
+    hear(a, "http://a.test/", false, "f=1", 110);              // purges e in a
+    c = link_pass(a, 1, &cur, b, 1, 110);
+    expect("link: an expiry passing is not told", c.removed == 0 && c.set == 1, NULL);
+    jar_expect("link: the receiver's clock lets it go", b, "http://a.test/", false, 110, "s=session; f=1");
+
+    // Clear: each cookie let go is told.
+    way_jar_clear(a);
+    c = link_pass(a, 1, &cur, b, 1, 111);
+    expect("link: Clear reaches the linked window", c.removed == 3 && way_jar_count(b) == 0, NULL);
+    way_jar_free(a);
+    way_jar_free(b);
+}
+
+// A cookie let go past a limit is told ahead of the set that let it go,
+// so the receiver, whose own uses would pick another, lets go of the same.
+static void cookie_link_limits(void)
+{
+    way_jar_t *a = watched(NULL), *b = watched(NULL);
+    char url[64], line[64];
+    for (int i = 0; i < WAY_COOKIES_PER_DOMAIN; i++) {
+        snprintf(url, sizeof(url), "http://d.test/p%d/x", i);
+        snprintf(line, sizeof(line), "c%d=v; Path=/p%d", i, i);
+        hear(a, url, false, line, 100);
+    }
+    uint64_t cur = 0;
+    link_pass(a, 1, &cur, b, 1, 100);
+    jar_expect("link limits: the receiver uses c0, the sender does not", b, "http://d.test/p0/", false, 101,
+               "c0=v");
+    hear(a, "http://d.test/p180/x", false, "c180=v; Path=/p180", 102);
+    way_jar_applied_t c = link_pass(a, 1, &cur, b, 1, 102);
+    expect("link limits: the removal, then the set, and nothing of the receiver's own let go",
+           c.removed == 1 && c.set == 1 && c.evicted == 0 && way_jar_count(b) == WAY_COOKIES_PER_DOMAIN, NULL);
+    jar_expect("link limits: the receiver let go of the sender's choice", b, "http://d.test/p0/", false, 103, "");
+    jar_expect("link limits: and kept its own stalest", b, "http://d.test/p1/", false, 103, "c1=v");
+    way_jar_free(a);
+    way_jar_free(b);
+}
+
+// Three windows in a chain, a - b - c: a change reaches every jar and is
+// never told back the way it came.
+static void cookie_link_chain(void)
+{
+    way_jar_t *a = watched(NULL), *b = watched(NULL), *c = watched(NULL);
+    uint64_t ab = 0, ba = 0, bc = 0, cb = 0, through;
+    hear(a, "http://a.test/", false, "x=1", 100);
+    expect("link chain: the opener's change reaches the middle", link_pass(a, 1, &ab, b, 1, 100).set == 1, NULL);
+    expect("link chain: and the middle's child", link_pass(b, 2, &bc, c, 1, 100).set == 1, NULL);
+    size_t n = way_jar_tell(b, ba, 1, s_wire, sizeof(s_wire), &through);
+    expect("link chain: never back to the link it came from", n == 0 && through == way_jar_tells(b), NULL);
+    ba = through;
+    n = way_jar_tell(c, cb, 1, s_wire, sizeof(s_wire), &through);
+    expect("link chain: nor from the child back up", n == 0 && through == way_jar_tells(c), NULL);
+    cb = through;
+    hear(c, "http://a.test/", false, "y=2", 101);
+    expect("link chain: the child's change reaches the middle", link_pass(c, 1, &cb, b, 2, 101).set == 1, NULL);
+    expect("link chain: and the opener", link_pass(b, 1, &ba, a, 1, 101).set == 1, NULL);
+    jar_expect("link chain: the opener holds both", a, "http://a.test/", false, 101, "x=1; y=2");
+    n = way_jar_tell(b, bc, 2, s_wire, sizeof(s_wire), &through);
+    expect("link chain: the child's change is not told back to it", n == 0, NULL);
+    way_jar_free(a);
+    way_jar_free(b);
+    way_jar_free(c);
+}
+
+// Told in pieces: each piece within its room, the cursor exact across
+// them, every change once.
+static void cookie_link_chunks(void)
+{
+    way_jar_t *a = watched(NULL), *b = watched(NULL);
+    char line[64];
+    for (int i = 0; i < 40; i++) {
+        snprintf(line, sizeof(line), "k%02d=value-%02d", i, i);
+        hear(a, "http://a.test/", false, line, 100);
+    }
+    uint64_t cur = 0;
+    int pieces = 0, sets = 0, same = 0;
+    bool within = true, onward = true;
+    while (cur < way_jar_tells(a) && pieces < 100) {
+        uint64_t through;
+        size_t n = way_jar_tell(a, cur, 0, s_wire, 100, &through);
+        within &= n <= 100;
+        onward &= through > cur;
+        way_jar_applied_t c;
+        way_jar_apply(b, s_wire, n, 1, 100, &c);
+        sets += c.set;
+        same += c.same;
+        cur = through;
+        pieces++;
+    }
+    expect("link pieces: more than one, each within its room, each onward", pieces > 1 && within && onward, NULL);
+    expect("link pieces: every change once", sets == 40 && same == 0 && way_jar_count(b) == 40, NULL);
+    static char big[3100];
+    memset(big, 'v', sizeof(big) - 1);
+    memcpy(big, "big=", 4);
+    hear(a, "http://a.test/", false, big, 101);
+    uint64_t through;
+    size_t n = way_jar_tell(a, cur, 0, s_wire, 64, &through);
+    expect("link pieces: a room no change fits tells nothing and moves nothing", n == 0 && through == cur, NULL);
+    n = way_jar_tell(a, cur, 0, s_wire, WAY_JAR_CHANGE_MAX, &through);
+    expect("link pieces: WAY_JAR_CHANGE_MAX's room tells it", n > 3000 && through == way_jar_tells(a), NULL);
+    way_jar_free(a);
+    way_jar_free(b);
+}
+
+// What a watch starts with, what a removal costs until told, and the
+// jars that tell nothing.
+static void cookie_link_watch(void)
+{
+    static const char kFile[] = "f.test\tFALSE\t/\tFALSE\t5000\tk\t1\nf.test\tFALSE\t/\tFALSE\t5000\tg\t1\n";
+    for (int whole = 0; whole < 2; whole++) {
+        way_jar_t *a = way_jar_new(), *b = way_jar_new();
+        read_into(a, kFile, 100);
+        hear(a, "http://f.test/", false, "g=0; Max-Age=0", 100);    // a removal the file has not heard
+        hear(a, "http://f.test/", false, "s=session", 100);
+        hear(a, "http://f.test/", false, "m=1; Max-Age=500", 100);  // a change it has not heard
+        // With `whole`, the window's file holds nothing (`cookies =
+        // session`), and the other window has read none of it.
+        if (!whole)
+            read_into(b, kFile, 100);
+        uint64_t before = way_jar_tells(a);
+        expect("link watch: a jar starts watching", way_jar_watch(a, whole != 0, 100, NULL, NULL), NULL);
+        uint64_t cur = 0;
+        way_jar_applied_t c = link_pass(a, 0, &cur, b, 1, 100);
+        if (whole) {
+            expect("link watch, whole: every cookie, and the removal",
+                   c.set == 3 && c.same == 1 && way_jar_count(b) == 3, NULL);
+        } else {
+            expect("link watch: what the file does not hold, and the removal",
+                   c.set == 2 && c.removed == 1 && c.same == 0 && way_jar_count(b) == 3, NULL);
+            uint64_t now_tells = way_jar_tells(a);
+            expect("link watch: watching again stamps nothing",
+                   now_tells > before && way_jar_watch(a, true, 100, NULL, NULL) && way_jar_tells(a) == now_tells,
+                   NULL);
+        }
+        way_jar_free(a);
+        way_jar_free(b);
+    }
+
+    // A removal told is forgotten once every link has heard it.
+    way_jar_t *a = watched(NULL);
+    hear(a, "http://f.test/", false, "r=1", 100);
+    uint64_t heard = way_jar_tells(a);
+    hear(a, "http://f.test/", false, "r=0; Max-Age=0", 100);
+    uint64_t through;
+    size_t with = way_jar_tell(a, heard, 0, s_wire, sizeof(s_wire), &through);
+    way_jar_told(a, heard);
+    size_t still = way_jar_tell(a, heard, 0, s_wire, sizeof(s_wire), &through);
+    way_jar_told(a, through);
+    size_t gone = way_jar_tell(a, heard, 0, s_wire, sizeof(s_wire), &through);
+    expect("link watch: a removal is kept until every link has heard it", with > 0 && still == with && gone == 0,
+           NULL);
+
+    // A jar not watched, and one refusing cookies, tell nothing; a
+    // refusing jar drops what it is told.
+    way_jar_t *quiet = way_jar_new();
+    hear(quiet, "http://f.test/", false, "q=1", 100);
+    expect("link watch: a jar not watched tells nothing",
+           way_jar_tell(quiet, 0, 0, s_wire, sizeof(s_wire), &through) == 0 && through == 0 &&
+               way_jar_tells(quiet) == 0,
+           NULL);
+    hear(a, "http://f.test/", false, "t=1", 101);
+    way_jar_refuse(a, true);
+    expect("link watch: a jar refusing cookies tells nothing, and is through",
+           way_jar_tell(a, heard, 0, s_wire, sizeof(s_wire), &through) == 0 && through == way_jar_tells(a), NULL);
+    way_jar_refuse(a, false);
+    way_jar_unwatch(a);
+    expect("link watch: unwatched, nothing is told",
+           way_jar_tell(a, 0, 0, s_wire, sizeof(s_wire), &through) == 0 && through == 0, NULL);
+    way_jar_t *teller = watched(NULL);
+    hear(teller, "http://f.test/", false, "u=1", 102);
+    way_jar_refuse(quiet, true);
+    uint64_t cur = 0;
+    way_jar_applied_t c = link_pass(teller, 0, &cur, quiet, 1, 102);
+    way_jar_refuse(quiet, false);
+    expect("link watch: a refusing jar drops what it is told", c.dropped == 1 && c.set == 0, NULL);
+    jar_expect("link watch: and holds what it held", quiet, "http://f.test/", false, 102, "q=1");
+    way_jar_free(teller);
+    way_jar_free(quiet);
+    way_jar_free(a);
+}
+
+// One change in the format, its fields as given, so a test can break any.
+static size_t enc_text(uint8_t *at, const char *s, size_t n)
+{
+    at[0] = (uint8_t)n;
+    at[1] = (uint8_t)(n >> 8);
+    memcpy(at + 2, s, n);
+    return 2 + n;
+}
+
+static size_t enc_i64(uint8_t *at, int64_t v)
+{
+    for (int i = 0; i < 8; i++)
+        at[i] = (uint8_t)((uint64_t)v >> (8 * i));
+    return 8;
+}
+
+typedef struct {
+    uint8_t op;
+    const char *name, *value, *domain, *path;
+    size_t nlen, vlen, dlen, plen;
+    uint8_t flags, same_site;
+} enc_t;
+
+static size_t enc(uint8_t *out, const enc_t *e)
+{
+    size_t at = 0;
+    out[at++] = e->op;
+    at += enc_text(out + at, e->name, e->nlen);
+    if (e->op != 1)
+        at += enc_text(out + at, e->value, e->vlen);
+    at += enc_text(out + at, e->domain, e->dlen);
+    at += enc_text(out + at, e->path, e->plen);
+    out[at++] = e->flags;
+    if (e->op != 1) {
+        out[at++] = e->same_site;
+        at += enc_i64(out + at, 5000);
+        at += enc_i64(out + at, 90);
+    }
+    return at;
+}
+
+// Every rule of the format refuses the whole record, a good change ahead
+// of the bad one included, with nothing changed.
+static void cookie_link_format(void)
+{
+    static char longer[OS64_URL_PATH_MAX + 1], name[WAY_COOKIE_BYTES_MAX + 1];
+    memset(longer, 'a', sizeof(longer));
+    longer[0] = '/';
+    memset(name, 'n', sizeof(name));
+    const enc_t good = {0, "new", "1", "a.test", "/", 3, 1, 6, 1, 1, 0};
+    struct {
+        const char *why;
+        enc_t e;
+    } bad[] = {
+        {"an op past the two", {2, "n", "1", "a.test", "/", 1, 1, 6, 1, 1, 0}},
+        {"a set with no name nor value", {0, "", "", "a.test", "/", 0, 0, 6, 1, 1, 0}},
+        {"a name and value past the cookie's bytes", {0, name, "1", "a.test", "/", WAY_COOKIE_BYTES_MAX, 1, 6, 1, 1, 0}},
+        {"a control byte in the name", {0, "n\x01", "1", "a.test", "/", 2, 1, 6, 1, 1, 0}},
+        {"a delete byte in the value", {0, "n", "1\x7f", "a.test", "/", 1, 2, 6, 1, 1, 0}},
+        {"an empty domain", {0, "n", "1", "", "/", 1, 1, 0, 1, 1, 0}},
+        {"a domain past a host's length", {0, "n", "1", longer, "/", 1, 1, OS64_URL_HOST_MAX, 1, 1, 0}},
+        {"a control byte in the domain", {0, "n", "1", "a\x01test", "/", 1, 1, 6, 1, 1, 0}},
+        {"an empty path", {0, "n", "1", "a.test", "", 1, 1, 6, 0, 1, 0}},
+        {"a path not from /", {0, "n", "1", "a.test", "x", 1, 1, 6, 1, 1, 0}},
+        {"a NUL in the path", {0, "n", "1", "a.test", "/a\0b", 1, 1, 6, 4, 1, 0}},
+        {"a path past a path's length", {0, "n", "1", "a.test", longer, 1, 1, 6, OS64_URL_PATH_MAX, 1, 0}},
+        {"a set's flag past the three", {0, "n", "1", "a.test", "/", 1, 1, 6, 1, 8, 0}},
+        {"a removal's flag past host-only", {1, "n", NULL, "a.test", "/", 1, 0, 6, 1, 2, 0}},
+        {"a SameSite past the four", {0, "n", "1", "a.test", "/", 1, 1, 6, 1, 1, 4}},
+    };
+    static uint8_t record[2 * WAY_JAR_CHANGE_MAX + 64];
+    way_jar_t *b = way_jar_new();
+    hear(b, "http://a.test/", false, "keep=1", 80);
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        size_t n = enc(record, &good);
+        n += enc(record + n, &bad[i].e);
+        char why[160];
+        snprintf(why, sizeof(why), "link format: %s refuses the record", bad[i].why);
+        expect(why, !way_jar_apply(b, record, n, 1, 100, NULL), NULL);
+    }
+    // The longest of each field is taken.
+    enc_t edge = {0, name, "", "a.test", longer, WAY_COOKIE_BYTES_MAX, 0, 6, OS64_URL_PATH_MAX - 1, 1, 3};
+    way_jar_t *scratch = way_jar_new();
+    expect("link format: the longest name, value and path are taken",
+           way_jar_apply(scratch, record, enc(record, &edge), 1, 100, NULL) && way_jar_count(scratch) == 1, NULL);
+    edge = (enc_t){1, "", NULL, longer + 1, "/", 0, 0, OS64_URL_HOST_MAX - 1, 1, 1, 0};
+    expect("link format: a removal with an empty name and the longest domain is taken",
+           way_jar_apply(scratch, record, enc(record, &edge), 1, 100, NULL), NULL);
+    way_jar_free(scratch);
+    // Cut anywhere, or with a byte left over.
+    size_t first = enc(record, &good);
+    size_t n = first + enc(record + first, &(enc_t){1, "keep", NULL, "a.test", "/", 4, 0, 6, 1, 1, 0});
+    bool cut_refused = true;
+    for (size_t cut = 1; cut < n; cut++)
+        if (cut != first)                   // the first change alone is a whole record
+            cut_refused &= !way_jar_apply(b, record, cut, 1, 100, NULL);
+    expect("link format: a record cut inside a change refuses it", cut_refused, NULL);
+    record[n] = 0;
+    expect("link format: a byte left over refuses the record", !way_jar_apply(b, record, n + 1, 1, 100, NULL), NULL);
+    expect("link format: a change from no link is refused", !way_jar_apply(b, record, n, 0, 100, NULL), NULL);
+    jar_expect("link format: nothing a refused record held was applied", b, "http://a.test/", false, 100, "keep=1");
+    way_jar_applied_t c;
+    expect("link format: the whole record applies", way_jar_apply(b, record, n, 1, 100, &c) && c.set == 1 &&
+           c.removed == 1, NULL);
+    jar_expect("link format: and is applied", b, "http://a.test/", false, 100, "new=1");
+    way_jar_free(b);
+}
+
+// Every allocation of watching, telling, applying and clearing failed in
+// turn: nothing leaks or crashes.
+static void cookie_link_memory(void)
+{
+    for (size_t k = 1; k < 64; k++) {
+        size_t before = live;
+        allocations = 0;
+        fail_at = k;
+        way_jar_t *a = way_jar_new(), *b = way_jar_new();
+        if (a != NULL && b != NULL) {
+            hear(a, "http://f.test/", false, "g=1; Max-Age=100", 10);
+            hear(a, "http://f.test/", false, "g=0; Max-Age=0", 10);
+            way_jar_watch(a, false, 10, NULL, NULL);
+            way_jar_watch(b, false, 10, NULL, NULL);
+            hear(a, "http://f.test/", false, "x=1; Max-Age=100", 11);
+            hear(a, "http://f.test/", false, "s=1", 11);
+            hear(a, "http://f.test/", false, "y=1", 11);
+            hear(a, "http://f.test/", false, "y=0; Max-Age=0", 11);
+            uint64_t through;
+            size_t n = way_jar_tell(a, 0, 0, s_wire, sizeof(s_wire), &through);
+            way_jar_apply(b, s_wire, n, 1, 12, NULL);
+            way_jar_told(a, through);
+            way_jar_clear(a);
+            n = way_jar_tell(a, through, 0, s_wire, sizeof(s_wire), &through);
+            way_jar_apply(b, s_wire, n, 1, 12, NULL);
+            way_jar_unwatch(a);
+        }
+        fail_at = 0;
+        way_jar_free(a);
+        way_jar_free(b);
+        expect("link sweep: a failed allocation leaks nothing", live == before, NULL);
+    }
+}
+
+static void cookie_links(void)
+{
+    cookie_link_round_trip();
+    cookie_link_limits();
+    cookie_link_chain();
+    cookie_link_chunks();
+    cookie_link_watch();
+    cookie_link_format();
+    cookie_link_memory();
+}
+
 static void cookie_link_interleavings(void)
 {
     static char file[1 << 14];
@@ -801,17 +1235,24 @@ static void cookie_link_interleavings(void)
         way_jar_free(b);
     }
 
-    // (a') Numbered, with the sender's NEXT change still on its way when
-    // the receiver saves: the receiver writes the change it holds over the
-    // newer one the sender saved, and the sender, following the file,
-    // takes the older value back until the receiver's next save.
+    // (a') THE RACE THE ORDER AROUND A SAVE LEAVES (jar.h; DEBTS.md, a
+    // cookie changed twice within a second): the sender told its next
+    // change before it saved, as the order asks, but the receiver saves
+    // before that change has arrived. The receiver writes the change it
+    // holds over the newer one the sender saved, the sender, following the
+    // file, takes the older value back, and the receiver's next save puts
+    // the newer back. This is what the code does, kept as the row's record.
     {
         file[0] = '\0';
-        way_jar_t *a = way_jar_new(), *b = way_jar_new();
+        way_jar_t *a = watched(NULL), *b = watched(NULL);
+        uint64_t ab = 0, through;
         hear(a, "http://w.test/", false, "x=v1; Max-Age=5000", 100);
-        hear(b, "http://w.test/", false, "x=v1; Max-Age=5000", 100);     // applied, numbered
+        link_pass(a, 1, &ab, b, 1, 100);                                  // applied, numbered
         save_window(a, file, sizeof(file), 101);
-        hear(a, "http://w.test/", false, "x=v2; Max-Age=5000", 102);     // told at a's next turn
+        hear(a, "http://w.test/", false, "x=v2; Max-Age=5000", 102);
+        static uint8_t on_the_pipe[256];
+        size_t n = way_jar_tell(a, ab, 1, on_the_pipe, sizeof(on_the_pipe), &through);   // told before a's save
+        ab = through;
         save_window(a, file, sizeof(file), 103);
         save_window(b, file, sizeof(file), 103);                          // v2 not yet applied in b
         expect("link race: the receiver's save writes the older value over the newer",
@@ -819,11 +1260,37 @@ static void cookie_link_interleavings(void)
         way_jar_follow(a, file, strlen(file), 104, NULL);                // a's look before a navigation
         jar_expect("link race: the sender, following, takes the older value back", a, "http://w.test/", false, 104,
                    "x=v1");
-        hear(b, "http://w.test/", false, "x=v2; Max-Age=5000", 105);     // v2 applied, numbered
+        way_jar_apply(b, on_the_pipe, n, 1, 105, NULL);                  // v2 arrives, numbered
         save_window(b, file, sizeof(file), 106);
         way_jar_follow(a, file, strlen(file), 106, NULL);
         jar_expect("link race: the receiver's next save puts the newer back", a, "http://w.test/", false, 106,
                    "x=v2");
+        way_jar_free(a);
+        way_jar_free(b);
+    }
+
+    // (a'+) The order around a save kept: the sender tells before it saves
+    // and the receiver applies before it saves. Whichever saves first, the
+    // file and both jars end at the newer value.
+    for (int order = 0; order < 2; order++) {
+        file[0] = '\0';
+        way_jar_t *a = watched(NULL), *b = watched(NULL);
+        uint64_t ab = 0;
+        hear(a, "http://w.test/", false, "x=v1; Max-Age=5000", 100);
+        link_pass(a, 1, &ab, b, 1, 100);
+        save_window(a, file, sizeof(file), 101);
+        save_window(b, file, sizeof(file), 101);
+        hear(a, "http://w.test/", false, "x=v2; Max-Age=5000", 102);
+        link_pass(a, 1, &ab, b, 1, 102);                                  // told, then applied, before either saves
+        save_window(order == 0 ? a : b, file, sizeof(file), 103);
+        save_window(order == 0 ? b : a, file, sizeof(file), 103);
+        expect(order == 0 ? "link order: the sender saving first, the file holds the newer"
+                          : "link order: the receiver saving first, the file holds the newer",
+               strstr(file, "\tx\tv2\n") != NULL, file);
+        way_jar_follow(a, file, strlen(file), 104, NULL);
+        way_jar_follow(b, file, strlen(file), 104, NULL);
+        jar_expect("link order: the sender holds the newer", a, "http://w.test/", false, 104, "x=v2");
+        jar_expect("link order: the receiver holds the newer", b, "http://w.test/", false, 104, "x=v2");
         way_jar_free(a);
         way_jar_free(b);
     }
@@ -842,11 +1309,15 @@ static void cookie_link_interleavings(void)
         way_jar_follow(b, file, strlen(file), 100, NULL);                // b's look before a navigation
         jar_expect("link, unnumbered: the receiver, following, takes the older value back", b, "http://w.test/",
                    false, 100, "x=v0");
-        way_jar_t *c = way_jar_new();
-        hear(c, "http://w.test/", false, "x=v1; Max-Age=5000", 100);     // the same, numbered
+        // way_jar_apply numbers what it applies, as hear does.
+        way_jar_t *watching = watched(NULL), *c = way_jar_new();
+        uint64_t cur = 0;
+        hear(watching, "http://w.test/", false, "x=v1; Max-Age=5000", 100);
+        link_pass(watching, 0, &cur, c, 1, 100);
         way_jar_follow(c, file, strlen(file), 100, NULL);
         jar_expect("link, numbered: the receiver, following, keeps the newer", c, "http://w.test/", false, 100,
                    "x=v1");
+        way_jar_free(watching);
         way_jar_free(a);
         way_jar_free(b);
         way_jar_free(c);
@@ -1128,6 +1599,7 @@ static void jar_cases(void)
     cookie_file_hostile();
     cookie_file_two_windows();
     cookie_link_interleavings();
+    cookie_links();
     cookie_file_edges();
     cookie_switch();
     cookie_scripts();

@@ -31,6 +31,11 @@ typedef struct {
     // file of the jar has still to hear it (§ Kept across restarts); 0 once
     // it has, and for a cookie read from one.
     uint64_t changed;
+    // The link stamp of the change that made it what it is (§ Linked
+    // windows), 0 for none, and the link that change came from (0: this
+    // jar's own).
+    uint64_t told;
+    uint8_t from;
 } Cookie;
 
 // A cookie a file of the jar may hold that this jar let go: its name,
@@ -41,6 +46,24 @@ typedef struct {
     bool host_only;
     uint64_t changed;
 } Gone;
+
+// A cookie this jar let go that its links have still to hear of (§ Linked
+// windows): its name, domain and path (one allocation, `name` its start),
+// host-only or not, its stamp, and the link the removal came from.
+typedef struct {
+    char *name, *domain, *path;
+    bool host_only;
+    uint64_t told;
+    uint8_t from;
+} Told;
+
+// One change way_jar_tell writes: a cookie, or a removal (`gone`), by its
+// index, with its stamp to sort by.
+typedef struct {
+    uint64_t told;
+    int32_t index;
+    bool gone;
+} Telling;
 
 struct way_jar {
     os64_lock_t lock;
@@ -54,6 +77,20 @@ struct way_jar {
     int32_t ngone, gonecap;
     // `cookies = off`: nothing is heard and nothing is sent.
     bool refusing;
+    // A window's links (§ Linked windows), while `watching`: the latest
+    // stamp, which way_jar_tells reads without the lock; the removals the
+    // links have still to hear; the page's ring, owed by a change made
+    // since the last tell (`rung`) and called once the lock is let go
+    // (`ring_owed`, jar_unlock); and way_jar_tell's scratch.
+    bool watching;
+    uint64_t tells;
+    Told *told_gone;
+    int32_t ntold, toldcap;
+    void (*ring)(void *);
+    void *ring_ctx;
+    bool rung, ring_owed;
+    Telling *tellings;
+    int32_t tellcap;
 };
 
 way_jar_t *way_jar_new(void)
@@ -68,6 +105,13 @@ static void gone_clear(way_jar_t *jar)
     jar->ngone = 0;
 }
 
+static void told_clear(way_jar_t *jar)
+{
+    for (int32_t i = 0; i < jar->ntold; i++)
+        os64_free(jar->told_gone[i].name);
+    jar->ntold = 0;
+}
+
 void way_jar_free(way_jar_t *jar)
 {
     if (jar == NULL)
@@ -77,7 +121,27 @@ void way_jar_free(way_jar_t *jar)
     os64_free(jar->cookies);
     gone_clear(jar);
     os64_free(jar->gone);
+    told_clear(jar);
+    os64_free(jar->told_gone);
+    os64_free(jar->tellings);
     os64_free(jar);
+}
+
+// The jar's lock let go, and then the page rung when a change made under
+// it owes the ring: never under the lock, since the ring may take locks
+// of the face's own.
+static void jar_unlock(way_jar_t *jar)
+{
+    void (*ring)(void *) = NULL;
+    void *ctx = NULL;
+    if (jar->ring_owed) {
+        jar->ring_owed = false;
+        ring = jar->ring;
+        ctx = jar->ring_ctx;
+    }
+    os64_lock_release(&jar->lock);
+    if (ring != NULL)
+        ring(ctx);
 }
 
 // ── Text ────────────────────────────────────────────────────────────────
@@ -342,6 +406,8 @@ static bool staler(const Cookie *a, const Cookie *b)
 }
 
 static void gone_note(way_jar_t *jar, const Cookie *c);
+static void link_gone(way_jar_t *jar, const char *name, size_t nlen, const char *domain, const char *path,
+                      bool host_only, uint8_t from);
 
 // Cookie `i` let go by the jar's own rules (past its expiry, or past a
 // limit), not by a site. A file may still hold a line in its place: the
@@ -349,12 +415,16 @@ static void gone_note(way_jar_t *jar, const Cookie *c);
 // the value that change replaced. Either way the file is told it is gone
 // (gone_note), or the next save keeps that line and a following brings it
 // back. An unchanged kept cookie past its expiry needs no telling: its line
-// expires with it.
+// expires with it. A cookie let go past a limit is told to the links too
+// (link_gone): the other jar, counting its own uses, would let go of
+// another. One past its expiry is not: each jar purges it by the clock.
 static void let_go(way_jar_t *jar, int32_t i, bool expired)
 {
     const Cookie *c = &jar->cookies[i];
     if (c->changed != 0 || (!expired && c->expiry != INT64_MAX))
         gone_note(jar, c);
+    if (!expired)
+        link_gone(jar, c->name, os64_strlen(c->name), c->domain, c->path, c->host_only, 0);
     drop(jar, i);
 }
 
@@ -531,6 +601,110 @@ static void gone_forget(way_jar_t *jar, const Cookie *c)
     int32_t at = gone_find(jar, c);
     if (at >= 0)
         gone_drop(jar, at);
+}
+
+// ── Stamps for the links (§ Linked windows) ─────────────────────────────
+//
+// A cookie and a removal of the same cookie are never both waiting to be
+// told: a cookie set forgets the removal (link_set), and a removal goes
+// with the cookie's record. So way_jar_tell may put the removals first.
+
+// The next stamp, under the lock, and the ring owed when it is the first
+// since the last tell.
+static uint64_t next_stamp(way_jar_t *jar)
+{
+    uint64_t stamp = jar->tells + 1;
+    __atomic_store_n(&jar->tells, stamp, __ATOMIC_RELEASE);
+    if (!jar->rung) {
+        jar->rung = true;
+        jar->ring_owed = jar->ring != NULL;
+    }
+    return stamp;
+}
+
+static int32_t told_find(const way_jar_t *jar, const char *name, size_t nlen, const char *domain,
+                         const char *path, bool host_only)
+{
+    for (int32_t i = 0; i < jar->ntold; i++) {
+        const Told *t = &jar->told_gone[i];
+        if (t->host_only == host_only && os64_strlen(t->name) == nlen && os64_memcmp(t->name, name, nlen) == 0 &&
+            os64_streq(t->domain, domain) && os64_streq(t->path, path))
+            return i;
+    }
+    return -1;
+}
+
+static void told_drop(way_jar_t *jar, int32_t i)
+{
+    os64_free(jar->told_gone[i].name);
+    jar->told_gone[i] = jar->told_gone[--jar->ntold];
+}
+
+// A cookie of this name, domain and path is in the jar again: a removal
+// of it waiting to be told is no longer what it is.
+static void told_forget(way_jar_t *jar, const Cookie *c)
+{
+    int32_t at = told_find(jar, c->name, os64_strlen(c->name), c->domain, c->path, c->host_only);
+    if (at >= 0)
+        told_drop(jar, at);
+}
+
+// `c` is what this cookie is now, by this jar's own change (`from` 0) or
+// one link `from` told: stamped for every other link.
+static void link_set(way_jar_t *jar, Cookie *c, uint8_t from)
+{
+    if (!jar->watching)
+        return;
+    c->told = next_stamp(jar);
+    c->from = from;
+    told_forget(jar, c);
+}
+
+// A cookie let go, by this jar or by link `from`, kept to be told. At
+// WAY_COOKIES_MAX kept the one stamped longest ago is forgotten, and with
+// no memory to keep this one it is not kept: either way the other window
+// keeps that cookie until its own rules let it go or the file does.
+static void link_gone(way_jar_t *jar, const char *name, size_t nlen, const char *domain, const char *path,
+                      bool host_only, uint8_t from)
+{
+    if (!jar->watching)
+        return;
+    int32_t at = told_find(jar, name, nlen, domain, path, host_only);
+    if (at >= 0) {
+        jar->told_gone[at].told = next_stamp(jar);
+        jar->told_gone[at].from = from;
+        return;
+    }
+    if (jar->ntold == WAY_COOKIES_MAX) {
+        int32_t oldest = 0;
+        for (int32_t i = 1; i < jar->ntold; i++)
+            if (jar->told_gone[i].told < jar->told_gone[oldest].told)
+                oldest = i;
+        told_drop(jar, oldest);
+    }
+    if (jar->ntold == jar->toldcap) {
+        int32_t cap = jar->toldcap > 0 ? jar->toldcap * 2 : 8;
+        Told *grown = os64_realloc(jar->told_gone, (size_t)cap * sizeof(Told));
+        if (grown == NULL)
+            return;
+        jar->told_gone = grown;
+        jar->toldcap = cap;
+    }
+    size_t dlen = os64_strlen(domain), plen = os64_strlen(path);
+    char *block = os64_malloc(nlen + dlen + plen + 3);
+    if (block == NULL)
+        return;
+    Told *t = &jar->told_gone[jar->ntold++];
+    t->name = block;
+    os64_memcpy(t->name, name, nlen);
+    t->name[nlen] = '\0';
+    t->domain = t->name + nlen + 1;
+    os64_memcpy(t->domain, domain, dlen + 1);
+    t->path = t->domain + dlen + 1;
+    os64_memcpy(t->path, path, plen + 1);
+    t->host_only = host_only;
+    t->told = next_stamp(jar);
+    t->from = from;
 }
 
 typedef struct {
@@ -742,13 +916,14 @@ static void hear(way_jar_t *jar, const os64_url_t *from, bool encrypted, const c
             gone_note(jar, &jar->cookies[same]);
         drop(jar, same);
     }
-    if (expiry <= now) {
-        os64_lock_release(&jar->lock);
-        return;
-    }
-    Cookie *c = insert(jar, h.name, h.nlen, h.value, h.vlen, domain, h.path);
+    // A cookie set already expired is a site's removal, which the links
+    // hear of; so is a replacement there was no memory to store, since the
+    // namesake is gone all the same.
+    Cookie *c = expiry > now ? insert(jar, h.name, h.nlen, h.value, h.vlen, domain, h.path) : NULL;
     if (c == NULL) {
-        os64_lock_release(&jar->lock);
+        if (same >= 0)
+            link_gone(jar, h.name, h.nlen, domain, h.path, !h.have_domain, 0);
+        jar_unlock(jar);
         return;
     }
     c->expiry = expiry;
@@ -765,8 +940,12 @@ static void hear(way_jar_t *jar, const os64_url_t *from, bool encrypted, const c
         c->changed = ++jar->changes;
         gone_forget(jar, c);
     }
+    // Every stored set is told, a replacement by the same value too: the
+    // sender's change is cheap to tell, and the receiver lets one that
+    // changes nothing go by (way_jar_apply).
+    link_set(jar, c, 0);
     enforce_limits(jar, c->domain);
-    os64_lock_release(&jar->lock);
+    jar_unlock(jar);
 }
 
 void way_jar_hear(way_jar_t *jar, const os64_url_t *from, bool encrypted, const char *value,
@@ -1298,9 +1477,16 @@ static void read_text(way_jar_t *jar, const char *text, size_t len, int64_t now,
         Cookie c = {.name = (char *)l.h.name, .value = (char *)l.h.value, .domain = l.h.domain,
                     .path = l.h.path, .expiry = l.expiry, .host_only = l.host_only,
                     .secure = l.h.secure, .http_only = l.h.http_only};
-        bool read = changed_here(jar, &c) || put_in(jar, &c, now);
+        bool mine = changed_here(jar, &c);
+        bool read = mine || put_in(jar, &c, now);
         report->read += read;
         report->short_of_memory |= !read;
+        // A line the jar took is another window's cookie, newer than a
+        // removal of it waiting to be told, which would take it from the
+        // linked windows too. What a line says is not told: every window
+        // follows the file itself.
+        if (read && !mine)
+            told_forget(jar, &c);
     }
     if (follow && !jar->refusing && !report->short_of_memory) {
         for (int32_t i = 0; i < jar->n;) {
@@ -1311,7 +1497,7 @@ static void read_text(way_jar_t *jar, const char *text, size_t len, int64_t now,
         }
     }
     enforce_every(jar);
-    os64_lock_release(&jar->lock);
+    jar_unlock(jar);
     os64_free(line);
 }
 
@@ -1409,11 +1595,14 @@ void way_jar_clear(way_jar_t *jar)
     if (jar == NULL)
         return;
     os64_lock_acquire(&jar->lock);
-    for (int32_t i = 0; i < jar->n; i++)
-        os64_free(jar->cookies[i].name);
+    for (int32_t i = 0; i < jar->n; i++) {
+        const Cookie *c = &jar->cookies[i];
+        link_gone(jar, c->name, os64_strlen(c->name), c->domain, c->path, c->host_only, 0);
+        os64_free(c->name);
+    }
     jar->n = 0;
     gone_clear(jar);
-    os64_lock_release(&jar->lock);
+    jar_unlock(jar);
 }
 
 void way_jar_refuse(way_jar_t *jar, bool refuse)
@@ -1433,6 +1622,476 @@ bool way_jar_refusing(way_jar_t *jar)
     bool refusing = jar->refusing;
     os64_lock_release(&jar->lock);
     return refusing;
+}
+
+// ── Linked windows ──────────────────────────────────────────────────────
+//
+// A CHANGE ON A LINK is an entry of bytes (jar.h has the order and why):
+//
+//   op          u8      0 a cookie set, 1 a cookie let go
+//   name        u16 + bytes    (with the value, 1 to WAY_COOKIE_BYTES_MAX
+//   value       u16 + bytes     together; a removal has no value)
+//   domain      u16 + bytes    1 to OS64_URL_HOST_MAX - 1, no control byte
+//   path        u16 + bytes    1 to OS64_URL_PATH_MAX - 1, from '/', no NUL
+//   flags       u8      1 host-only, 2 Secure, 4 HttpOnly (a removal: 1 only)
+//   same_site   u8      a set's, below SAMESITE_STRICT + 1
+//   expiry      i64     a set's, INT64_MAX for a session cookie
+//   created     i64     a set's
+//
+// numbers little-endian. The bounds are what a jar can hold, so a peer
+// that writes past one is a broken build, and the whole record is refused.
+
+enum { CHANGE_SET = 0, CHANGE_GONE = 1 };
+enum { FLAG_HOST_ONLY = 1, FLAG_SECURE = 2, FLAG_HTTP_ONLY = 4 };
+
+_Static_assert(OS64_URL_PATH_MAX <= 65536 && OS64_URL_HOST_MAX <= 65536 && WAY_COOKIE_BYTES_MAX < 65536,
+               "a change's lengths are sixteen bits");
+_Static_assert(WAY_JAR_CHANGE_MAX >= 1 + 2 + 2 + WAY_COOKIE_BYTES_MAX + 2 + (OS64_URL_HOST_MAX - 1) + 2 +
+                                         (OS64_URL_PATH_MAX - 1) + 1 + 1 + 8 + 8,
+               "WAY_JAR_CHANGE_MAX holds the longest change");
+
+static size_t set_size(const Cookie *c)
+{
+    return 1 + 2 + os64_strlen(c->name) + 2 + os64_strlen(c->value) + 2 + os64_strlen(c->domain) + 2 +
+           os64_strlen(c->path) + 1 + 1 + 8 + 8;
+}
+
+static size_t gone_size(const Told *t)
+{
+    return 1 + 2 + os64_strlen(t->name) + 2 + os64_strlen(t->domain) + 2 + os64_strlen(t->path) + 1;
+}
+
+static uint8_t *put_u16(uint8_t *at, size_t v)
+{
+    at[0] = (uint8_t)v;
+    at[1] = (uint8_t)(v >> 8);
+    return at + 2;
+}
+
+static uint8_t *put_i64(uint8_t *at, int64_t v)
+{
+    for (int i = 0; i < 8; i++)
+        at[i] = (uint8_t)((uint64_t)v >> (8 * i));
+    return at + 8;
+}
+
+static uint8_t *put_text(uint8_t *at, const char *s)
+{
+    size_t n = os64_strlen(s);
+    at = put_u16(at, n);
+    os64_memcpy(at, s, n);
+    return at + n;
+}
+
+static uint8_t *write_set(uint8_t *at, const Cookie *c)
+{
+    *at++ = CHANGE_SET;
+    at = put_text(at, c->name);
+    at = put_text(at, c->value);
+    at = put_text(at, c->domain);
+    at = put_text(at, c->path);
+    *at++ = (uint8_t)((c->host_only ? FLAG_HOST_ONLY : 0) | (c->secure ? FLAG_SECURE : 0) |
+                      (c->http_only ? FLAG_HTTP_ONLY : 0));
+    *at++ = (uint8_t)c->same_site;
+    at = put_i64(at, c->expiry);
+    return put_i64(at, c->created);
+}
+
+static uint8_t *write_gone(uint8_t *at, const Told *t)
+{
+    *at++ = CHANGE_GONE;
+    at = put_text(at, t->name);
+    at = put_text(at, t->domain);
+    at = put_text(at, t->path);
+    *at++ = t->host_only ? FLAG_HOST_ONLY : 0;
+    return at;
+}
+
+// Tellings in stamp order: a merge sort from the bottom up, `tmp` as long
+// as `t`.
+static void by_stamp(Telling *t, Telling *tmp, int32_t n)
+{
+    for (int32_t width = 1; width < n; width *= 2) {
+        for (int32_t lo = 0; lo < n; lo += 2 * width) {
+            int32_t mid = lo + width < n ? lo + width : n;
+            int32_t hi = lo + 2 * width < n ? lo + 2 * width : n;
+            int32_t a = lo, b = mid, k = lo;
+            while (a < mid && b < hi)
+                tmp[k++] = t[b].told < t[a].told ? t[b++] : t[a++];
+            while (a < mid)
+                tmp[k++] = t[a++];
+            while (b < hi)
+                tmp[k++] = t[b++];
+        }
+        os64_memcpy(t, tmp, (size_t)n * sizeof(*t));
+    }
+}
+
+static void unwatch(way_jar_t *jar)
+{
+    for (int32_t i = 0; i < jar->n; i++) {
+        jar->cookies[i].told = 0;
+        jar->cookies[i].from = 0;
+    }
+    told_clear(jar);
+    jar->watching = false;
+    jar->ring = NULL;
+    jar->ring_ctx = NULL;
+    jar->rung = jar->ring_owed = false;
+}
+
+bool way_jar_watch(way_jar_t *jar, bool whole, int64_t now, void (*ring)(void *), void *ctx)
+{
+    if (jar == NULL)
+        return false;
+    char *line = os64_malloc(WAY_JAR_LINE_MAX);
+    if (line == NULL)
+        return false;
+    os64_lock_acquire(&jar->lock);
+    if (!jar->watching) {
+        jar->watching = true;
+        jar->ring = NULL;
+        // The cookies the other window cannot read from the file, then
+        // the removals the file has not heard of.
+        for (int32_t i = 0; i < jar->n; i++) {
+            Cookie *c = &jar->cookies[i];
+            if (whole || c->changed != 0 || !round_trips(c, now, line))
+                link_set(jar, c, 0);
+        }
+        int32_t kept = 0;
+        for (int32_t i = 0; i < jar->ngone; i++) {
+            const Gone *g = &jar->gone[i];
+            link_gone(jar, g->name, os64_strlen(g->name), g->domain, g->path, g->host_only, 0);
+            kept += told_find(jar, g->name, os64_strlen(g->name), g->domain, g->path, g->host_only) >= 0;
+        }
+        if (kept < jar->ngone) {
+            unwatch(jar);
+            os64_lock_release(&jar->lock);
+            os64_free(line);
+            return false;
+        }
+        // The stamps just given owe no ring: the face tells a new link
+        // from stamp 0 at its next turn.
+        jar->rung = jar->ring_owed = false;
+    }
+    jar->ring = ring;
+    jar->ring_ctx = ctx;
+    os64_lock_release(&jar->lock);
+    os64_free(line);
+    return true;
+}
+
+void way_jar_unwatch(way_jar_t *jar)
+{
+    if (jar == NULL)
+        return;
+    os64_lock_acquire(&jar->lock);
+    unwatch(jar);
+    os64_free(jar->tellings);
+    jar->tellings = NULL;
+    jar->tellcap = 0;
+    os64_lock_release(&jar->lock);
+}
+
+uint64_t way_jar_tells(const way_jar_t *jar)
+{
+    return jar != NULL ? __atomic_load_n(&jar->tells, __ATOMIC_ACQUIRE) : 0;
+}
+
+size_t way_jar_tell(way_jar_t *jar, uint64_t after, uint8_t skip, uint8_t *out, size_t cap, uint64_t *through)
+{
+    *through = after;
+    if (jar == NULL)
+        return 0;
+    os64_lock_acquire(&jar->lock);
+    jar->rung = false;
+    if (!jar->watching || jar->refusing) {
+        if (jar->watching)
+            *through = jar->tells;
+        os64_lock_release(&jar->lock);
+        return 0;
+    }
+    // Everything stamped after `after`, in stamp order, twice over: the
+    // second half is the sort's.
+    int32_t n = 0, most = jar->n + jar->ntold;
+    if (most * 2 > jar->tellcap) {
+        int32_t want = most * 2 > 32 ? most * 2 : 32;
+        Telling *grown = os64_realloc(jar->tellings, (size_t)want * sizeof(Telling));
+        if (grown == NULL) {
+            os64_lock_release(&jar->lock);
+            return 0;
+        }
+        jar->tellings = grown;
+        jar->tellcap = want;
+    }
+    Telling *t = jar->tellings;
+    for (int32_t i = 0; i < jar->n; i++)
+        if (jar->cookies[i].told > after)
+            t[n++] = (Telling){jar->cookies[i].told, i, false};
+    for (int32_t i = 0; i < jar->ntold; i++)
+        if (jar->told_gone[i].told > after)
+            t[n++] = (Telling){jar->told_gone[i].told, i, true};
+    by_stamp(t, t + n, n);
+    // The longest run from the oldest that fits: what it covers is told
+    // through its last stamp, and a change from `skip` costs nothing.
+    size_t used = 0;
+    int32_t take = 0;
+    uint64_t upto = after;
+    for (; take < n; take++) {
+        uint8_t from = t[take].gone ? jar->told_gone[t[take].index].from : jar->cookies[t[take].index].from;
+        size_t size = skip != 0 && from == skip ? 0
+                      : t[take].gone            ? gone_size(&jar->told_gone[t[take].index])
+                                                : set_size(&jar->cookies[t[take].index]);
+        if (used + size > cap)
+            break;
+        used += size;
+        upto = t[take].told;
+    }
+    // Every change taken: the bytes cover through the latest stamp, past
+    // the stamps of changes since overwritten or forgotten.
+    *through = take == n ? jar->tells : upto;
+    uint8_t *at = out;
+    for (int pass = 0; pass < 2; pass++) {
+        for (int32_t i = 0; i < take; i++) {
+            if (t[i].gone != (pass == 0))
+                continue;
+            if (t[i].gone) {
+                const Told *g = &jar->told_gone[t[i].index];
+                if (skip == 0 || g->from != skip)
+                    at = write_gone(at, g);
+            } else {
+                const Cookie *c = &jar->cookies[t[i].index];
+                if (skip == 0 || c->from != skip)
+                    at = write_set(at, c);
+            }
+        }
+    }
+    os64_lock_release(&jar->lock);
+    return (size_t)(at - out);
+}
+
+// One entry read, as spans of the record's bytes.
+typedef struct {
+    uint8_t op, flags, same_site;
+    const char *name, *value, *domain, *path;
+    size_t nlen, vlen, dlen, plen;
+    int64_t expiry, created;
+} Change;
+
+static bool get_u8(const uint8_t *b, size_t len, size_t *at, uint8_t *v)
+{
+    if (len - *at < 1)
+        return false;
+    *v = b[(*at)++];
+    return true;
+}
+
+static bool get_text(const uint8_t *b, size_t len, size_t *at, const char **s, size_t *n)
+{
+    if (len - *at < 2)
+        return false;
+    *n = (size_t)b[*at] | (size_t)b[*at + 1] << 8;
+    *at += 2;
+    if (len - *at < *n)
+        return false;
+    *s = (const char *)b + *at;
+    *at += *n;
+    return true;
+}
+
+static bool get_i64(const uint8_t *b, size_t len, size_t *at, int64_t *v)
+{
+    if (len - *at < 8)
+        return false;
+    uint64_t u = 0;
+    for (int i = 0; i < 8; i++)
+        u |= (uint64_t)b[*at + i] << (8 * i);
+    *v = (int64_t)u;
+    *at += 8;
+    return true;
+}
+
+// A domain no jar holds: a control byte, which no host has.
+static bool domain_ok(const char *s, size_t n)
+{
+    for (size_t i = 0; i < n; i++)
+        if ((unsigned char)s[i] < 0x20 || s[i] == 0x7f)
+            return false;
+    return true;
+}
+
+// The entry at `*at`, held to the bounds of jar.h's format. False for one
+// that breaks them.
+static bool change_read(const uint8_t *b, size_t len, size_t *at, Change *e)
+{
+    os64_memset(e, 0, sizeof(*e));
+    if (!get_u8(b, len, at, &e->op) || (e->op != CHANGE_SET && e->op != CHANGE_GONE))
+        return false;
+    if (!get_text(b, len, at, &e->name, &e->nlen))
+        return false;
+    if (e->op == CHANGE_SET && !get_text(b, len, at, &e->value, &e->vlen))
+        return false;
+    if (!get_text(b, len, at, &e->domain, &e->dlen) || !get_text(b, len, at, &e->path, &e->plen) ||
+        !get_u8(b, len, at, &e->flags))
+        return false;
+    if (e->op == CHANGE_SET && (!get_u8(b, len, at, &e->same_site) || !get_i64(b, len, at, &e->expiry) ||
+                                !get_i64(b, len, at, &e->created)))
+        return false;
+    size_t bytes = e->nlen + e->vlen;
+    if ((e->op == CHANGE_SET && bytes == 0) || bytes > WAY_COOKIE_BYTES_MAX || !clean(e->name, e->nlen) ||
+        !clean(e->value, e->vlen))
+        return false;
+    if (e->dlen == 0 || e->dlen >= OS64_URL_HOST_MAX || !domain_ok(e->domain, e->dlen))
+        return false;
+    if (e->plen == 0 || e->plen >= OS64_URL_PATH_MAX || e->path[0] != '/' ||
+        os64_memchr(e->path, '\0', e->plen) != NULL)
+        return false;
+    uint8_t flags = e->op == CHANGE_SET ? (FLAG_HOST_ONLY | FLAG_SECURE | FLAG_HTTP_ONLY) : FLAG_HOST_ONLY;
+    return (e->flags & ~flags) == 0 && e->same_site <= SAMESITE_STRICT;
+}
+
+// The cookie an entry names, or -1. Under the lock.
+static int32_t change_find(const way_jar_t *jar, const Change *e, const char *domain, const char *path)
+{
+    bool host_only = (e->flags & FLAG_HOST_ONLY) != 0;
+    for (int32_t i = 0; i < jar->n; i++) {
+        const Cookie *c = &jar->cookies[i];
+        if (c->host_only == host_only && os64_strlen(c->name) == e->nlen &&
+            os64_memcmp(c->name, e->name, e->nlen) == 0 && os64_streq(c->domain, domain) &&
+            os64_streq(c->path, path))
+            return i;
+    }
+    return -1;
+}
+
+// A set from link `from`, under the lock. The name and value are spans
+// of the record; the domain and path, NUL-ended copies.
+static void apply_set(way_jar_t *jar, const Change *e, const char *domain, const char *path, uint8_t from,
+                      int64_t now, way_jar_applied_t *counts)
+{
+    int32_t same = change_find(jar, e, domain, path);
+    // Past its expiry on the way: purged, as this jar's clock would.
+    if (e->expiry <= now) {
+        if (same >= 0)
+            let_go(jar, same, true);
+        counts->dropped++;
+        return;
+    }
+    bool secure = (e->flags & FLAG_SECURE) != 0, http_only = (e->flags & FLAG_HTTP_ONLY) != 0;
+    bool was_kept = false;
+    int64_t created = e->created;
+    uint64_t order = 0;
+    if (same >= 0) {
+        const Cookie *o = &jar->cookies[same];
+        // The same cookie as this jar holds: nothing changes, nothing is
+        // stamped, nobody is rung.
+        if (os64_strlen(o->value) == e->vlen && os64_memcmp(o->value, e->value, e->vlen) == 0 &&
+            o->expiry == e->expiry && o->secure == secure && o->http_only == http_only &&
+            o->same_site == (SameSite)e->same_site) {
+            counts->same++;
+            return;
+        }
+        created = o->created;
+        order = o->order;
+        was_kept = o->expiry != INT64_MAX || o->changed != 0;
+    }
+    Cookie *n = insert(jar, e->name, e->nlen, e->value, e->vlen, domain, path);
+    if (n == NULL) {
+        counts->dropped++;
+        counts->short_of_memory = true;
+        return;
+    }
+    if (same >= 0) {
+        drop(jar, same);                // moves the new record, the last, into its place
+        n = &jar->cookies[same];
+    } else {
+        order = jar->next_order++;
+    }
+    n->expiry = e->expiry;
+    n->created = created;
+    n->order = order;
+    n->used = jar->next_use++;
+    n->host_only = (e->flags & FLAG_HOST_ONLY) != 0;
+    n->secure = secure;
+    n->http_only = http_only;
+    n->same_site = (SameSite)e->same_site;
+    // A change the file keeps, numbered as hear numbers one: newer than
+    // whatever the file holds of it until this window's own save.
+    if (n->expiry != INT64_MAX || was_kept) {
+        n->changed = ++jar->changes;
+        gone_forget(jar, n);
+    }
+    link_set(jar, n, from);
+    counts->set++;
+    int32_t before = jar->n;
+    enforce_limits(jar, n->domain);
+    counts->evicted += before - jar->n;
+}
+
+// A removal from link `from`, under the lock.
+static void apply_gone(way_jar_t *jar, const Change *e, const char *domain, const char *path, uint8_t from,
+                       way_jar_applied_t *counts)
+{
+    int32_t same = change_find(jar, e, domain, path);
+    if (same < 0) {
+        counts->same++;
+        return;
+    }
+    const Cookie *c = &jar->cookies[same];
+    if (c->expiry != INT64_MAX || c->changed != 0)
+        gone_note(jar, c);
+    link_gone(jar, c->name, os64_strlen(c->name), c->domain, c->path, c->host_only, from);
+    drop(jar, same);
+    counts->removed++;
+}
+
+bool way_jar_apply(way_jar_t *jar, const uint8_t *bytes, size_t length, uint8_t from, int64_t now,
+                   way_jar_applied_t *counts)
+{
+    way_jar_applied_t mine;
+    if (counts == NULL)
+        counts = &mine;
+    os64_memset(counts, 0, sizeof(*counts));
+    if (jar == NULL || from == 0 || (bytes == NULL && length > 0))
+        return false;
+    // The whole record is read first: one entry that breaks the format
+    // refuses all of it, with nothing changed.
+    Change e;
+    for (size_t at = 0; at < length;)
+        if (!change_read(bytes, length, &at, &e))
+            return false;
+    char domain[OS64_URL_HOST_MAX], path[OS64_URL_PATH_MAX];
+    os64_lock_acquire(&jar->lock);
+    for (size_t at = 0; at < length;) {
+        change_read(bytes, length, &at, &e);
+        if (jar->refusing) {
+            counts->dropped++;
+            continue;
+        }
+        os64_memcpy(domain, e.domain, e.dlen);
+        domain[e.dlen] = '\0';
+        os64_memcpy(path, e.path, e.plen);
+        path[e.plen] = '\0';
+        if (e.op == CHANGE_SET)
+            apply_set(jar, &e, domain, path, from, now, counts);
+        else
+            apply_gone(jar, &e, domain, path, from, counts);
+    }
+    jar_unlock(jar);
+    return true;
+}
+
+void way_jar_told(way_jar_t *jar, uint64_t oldest)
+{
+    if (jar == NULL)
+        return;
+    os64_lock_acquire(&jar->lock);
+    for (int32_t i = 0; i < jar->ntold;)
+        if (jar->told_gone[i].told <= oldest)
+            told_drop(jar, i);
+        else
+            i++;
+    os64_lock_release(&jar->lock);
 }
 
 // ── A hop's lines ───────────────────────────────────────────────────────
