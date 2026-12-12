@@ -3493,13 +3493,37 @@ static bool until_child_ended(Page *p, void *arg)
 // its slot or, once freed, from what the slot's last link came to.
 static bool until_child_broken(Page *p, void *arg)
 {
-    (void)arg;
+    uint32_t rule = arg != NULL ? *(const uint32_t *)arg : LINKS_RULE_LANE;
     Window *w = only_window(p);
     if (!w || !w->page || !w->page->t) return false;
     links_info_t info;
     links_info(w->page->t, 0, &info);
     if (info.state == LINKS_FREE && !links_last(w->page->t, 0, &info)) return false;
-    return info.end == LINKS_END_BROKEN && info.rule == LINKS_RULE_LANE;
+    return info.end == LINKS_END_BROKEN && info.rule == rule;
+}
+
+// A PORT whose lanes the page could not close back for want of memory
+// breaks the link with LINKS_RULE_NO_MEMORY: nothing would tell those
+// closes again.
+static void lanes_lost_case(void)
+{
+    Page p;
+    page_init(&p, "opener");
+    p.t = links_make(&p.env);
+    links_open_ask_t ask = ask_for("https://b.test/", "");
+    links_token_t token;
+    check(links_open(p.t, &ask, &token) == LINKS_OPENED, "lanes lost: open");
+    check(pump(&p, until_state, &token, false), "lanes lost: the link opens");
+    Page *c = only_window(&p)->page;
+    c->port_answer = LINKS_PORT_LOST;
+    check(links_port_post(p.t, token, 2, pack_of("lost"), 4, NULL, 0) == LINKS_OK &&
+          links_port_post(p.t, token, 2, pack_of("after"), 5, NULL, 0) == LINKS_OK, "lanes lost: a PORT");
+    uint32_t rule = LINKS_RULE_NO_MEMORY;
+    check(pump(&p, until_child_broken, &rule, false), "lanes lost: the link breaks for want of memory");
+    check(strstr(c->lane_log, "P2:after") == NULL, "lanes lost: nothing behind the break is heard");
+    check(pump(&p, until_ended, &token, false), "lanes lost: the opener's end ends too");
+    check(pump(&p, until_slot_free, &token, true), "lanes lost: the slot is freed");
+    page_end(&p);
 }
 
 static void lanes_case(void)
@@ -3678,6 +3702,7 @@ int main(void)
     jar_off_case(), handles_closed("jar off");
     jar_longest_case(), handles_closed("jar longest");
     lanes_case(), handles_closed("lanes");
+    lanes_lost_case(), handles_closed("lanes lost");
     check(threads_live() == 0, "no thread outlives its case");
     check(s_copy_violations == 0, "no copy was read with patience");
     printf("links: %u checks, %u failed\n", checks, failures);

@@ -1762,10 +1762,16 @@ An end is disentangled by `close()`, a record freed unread giving its
 port up, the port's document going (a top's drain, a frame's departure:
 a departed binding is never reused, so its lanes end then and not with
 the cluster), or the runtime retiring, which tells every close it owes
-before it goes. A record no runtime unpacked (no document, the target
-origin, nothing listening, a messageerror) has its lanes closed back by
-the host from a scan of the pack's slots that needs no engine
-(`os64_dom_pack_lanes`).
+before it goes. A port the document had shipped and not yet landed is
+not its own any more: a frame that sends an arrived port to its parent
+and departs before the parent's task leaves that lane open, and a PORT
+arriving meanwhile is read by the binding the host passed and kept on
+the port's own list, as a local post to a port in flight is. A record no
+runtime unpacked (no document, the target origin, nothing listening, a
+messageerror) has its lanes closed back by the host from a scan of the
+pack's slots that needs no engine (`os64_dom_pack_lanes`); a close back
+that no memory can hold breaks the link (`LINKS_RULE_NO_MEMORY`), since
+no runtime owes a lane it never opened and nothing would tell it again.
 
 **The strong hold.** The table holds each lane's far port, so a port
 whose `onmessage` was set on a local variable lives while the lane does:
@@ -1819,18 +1825,22 @@ opened, 2 closed; port records out 1, in 2`, the child `1 opened, 2
 closed; out 2, in 1`). With the PORT record not sent the page stopped at
 `a port went to the window` and the server saw no `/api`; put back and
 rebuilt, `?way=1` passed again, and on the final image (with a frame's
-departure ending its lanes) `?way=2` and `window-open.html` again. Host suites: owl 76,643, links 3,475,
+departure ending its lanes) `?way=2` and `window-open.html` again. Host suites: owl 76,643, links 3,496,
 the clone pack probe 201,522 (203,481 sanitized), the window.open probe
-1,122 (6,580 sanitized), and the DOM suite in full, 703,485 checks
-(1,199,731 sanitized), each 0 failed. The window.open probe covers the post both ways, waiting
+1,139 (6,597 sanitized), and the DOM suite in full, 703,502 checks
+(1,199,748 sanitized), each 0 failed. The window.open probe covers the post both ways, waiting
 messages behind a shipped port, a port inside a port's message, every
 refusal leaving the list as it was, the bound, the stream page standing
 in as a third runtime, a relay, a link ended with lanes live, a drained
-window's closes, a frame holding arrived ports and its departure
-closing them, a waiting message with no record crossing as a
+window's closes, a drain whose first port is finalized with the next
+(held only by its far partner, holding the next by an expando), a frame
+holding arrived ports and its departure closing them, a port the frame
+ships to its parent before departing hearing a PORT that arrived in
+between, a waiting message with no record crossing as a
 messageerror, a close owed when the document departs kept for the drain,
 and every allocation failed in turn; its fake link holds owl's pack
 bound, as yonder's links do. The links suite holds a PORT answered LATER
-to its deadline, with no bell. Mutants written and checked to apply once
-and build under `-Werror`, not run: owl 93, links 154, clone pack 78,
-window.open 80.
+to its deadline, with no bell, and breaks a link with
+`LINKS_RULE_NO_MEMORY` when the page answers that a close back was lost. Mutants written and checked to apply once
+and build under `-Werror`, not run: owl 93, links 156, clone pack 78,
+window.open 82.

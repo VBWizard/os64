@@ -1474,6 +1474,27 @@ static void wo_port_departure_cases(void)
     check(dom_settled(), "port departure: teardown returns every allocation");
 }
 
+/* A drained window whose first listed port is held only by its far
+ * partner, and holds the next listed port by an expando: the disentangle
+ * finalizes both, and the list must still be sound for the drain's next
+ * pass (the sanitized profile reads any freed port). */
+static void wo_port_drain_chain_cases(void)
+{
+    wo_port_setup();
+    wo_run(1, "globalThis.lone=(()=>{const c=new MessageChannel();c.port1.close();return c.port2;})();",
+           "drain chain: a port with no partner, listed first");
+    wo_run(0, "globalThis.a=new MessageChannel();w.postMessage('chain','*',[a.port2]);", "drain chain: a port arrives");
+    wo_pump();
+    wo_run(1, "ports.chain.held=lone;lone=null;delete ports.chain;",
+           "drain chain: held only by its far partner, holding the next listed port");
+    unsigned port_closes = wo.port_closes;
+    os64_dom_drain(wo.windows[1].dom);
+    check(wo.port_closes == port_closes + 1, "drain chain: the lane's close told");
+    while (wo.queued) wo_step(NULL, NULL);
+    wo_close_standalone();
+    check(dom_settled(), "drain chain: teardown returns every allocation");
+}
+
 /* Everything carried and run, the frame's tasks from its own binding, as
  * yonder's frame hosts run them. */
 static void wo_pump_frame(os64_dom_t *frame)
@@ -1538,10 +1559,12 @@ static void wo_port_frame_cases(void)
     wo_run(0, "globalThis.heard=[];globalThis.w=open('/x');", "port frame: the opener opens");
     check(os64_dom_window_opened(top, wo_token(0), OS64_DOM_OPENED_BY_SCRIPT, &out) == OS64_JS_OK,
           "port frame: the opened window is told");
-    wo_realm_run(realm, "onmessage=e=>frames[0].postMessage('moved','*',[...e.ports]);",
+    wo_realm_run(realm,
+                 "globalThis.topgot=[];onmessage=e=>{if(e.data==='up'){const u=e.ports[0];"
+                 "u.onmessage=m=>topgot.push(m.data);return;}frames[0].postMessage('moved','*',[...e.ports]);};",
                  "port frame: the top hands what arrives to its frame");
     wo_realm_run(frame.realm,
-                 "globalThis.fgot=[];onmessage=e=>{const p=e.ports[0];"
+                 "globalThis.fgot=[];onmessage=e=>{const p=e.ports[0];globalThis.fd=e.ports[1];"
                  "p.onmessage=m=>{fgot.push(m.data);p.postMessage('from the frame');};};",
                  "port frame: the frame answers on the port");
     wo_run(0, "globalThis.c=new MessageChannel();c.port1.onmessage=e=>heard.push(e.data);"
@@ -1556,16 +1579,26 @@ static void wo_port_frame_cases(void)
                  "port frame: the frame heard the opener");
     wo_run(0, "assert(heard.length===1&&heard[0]==='from the frame','heard the frame');",
            "port frame: the opener heard the frame");
+    /* The frame sends the second port on to its parent and departs before
+     * the parent's task runs: a PORT arriving meanwhile goes on the port's
+     * own list, and the parent's port hears it once it lands. */
+    wo_realm_run(frame.realm, "parent.postMessage('up','*',[fd]);fd=null;", "port frame: the frame ships a port up");
     unsigned port_closes = wo.port_closes;
     check(os64_dom_context_discard(c1, os64_dom_context_generation(c1), &out) == OS64_JS_OK,
           "port frame: the frame's context is discarded");
     check(os64_dom_lanes_live(top, wo_token(0)) == 2, "port frame: the lanes live until the document departs");
     check(os64_dom_depart_finish(frame.binding, &out) == OS64_JS_OK, "port frame: the frame's document departs");
-    check(os64_dom_lanes_owed(top) == 2, "port frame: each lane's close is owed, the cluster's to tell");
+    check(os64_dom_lanes_owed(top) == 1, "port frame: the lane of the port it held is owed; the shipped one is not");
+    wo_run(0, "d.port1.postMessage('in between');", "port frame: a post while the shipped port is in flight");
+    os64_dom_port_arrival_t answer = OS64_DOM_PORT_NO_LANE;
+    while (wo.queued) wo_step(NULL, &answer);
+    check(answer == OS64_DOM_PORT_DELIVERED, "port frame: the PORT is kept for the port in flight, not dropped");
     wo_pump();
-    check(wo.port_closes == port_closes + 2 && os64_dom_lanes_live(top, wo_token(0)) == 0 &&
-          os64_dom_lanes_live(wo.windows[0].dom, wo_token(0)) == 0,
-          "port frame: the frame's document going closes its lanes, each told once, ended at both ends");
+    wo_realm_run(realm, "assert(JSON.stringify(topgot)==='[\"in between\"]','the parent heard it: '+JSON.stringify(topgot));",
+                 "port frame: the parent's port hears it once it lands");
+    check(wo.port_closes == port_closes + 1 && os64_dom_lanes_live(top, wo_token(0)) == 1 &&
+          os64_dom_lanes_live(wo.windows[0].dom, wo_token(0)) == 1,
+          "port frame: the frame's document going closes its own lane, told once; the shipped port's lives on");
 
     wo_drop_queue();
     os64_dom_drain(wo.windows[0].dom);
@@ -1684,6 +1717,7 @@ static void dom_window_open_cases(void)
     wo_opened_cases();
     wo_port_cases();
     wo_port_departure_cases();
+    wo_port_drain_chain_cases();
     wo_port_frame_cases();
     wo_port_bound_cases();
     wo_port_relay_cases();

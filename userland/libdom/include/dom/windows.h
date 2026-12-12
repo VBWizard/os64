@@ -210,9 +210,10 @@ typedef enum {
     OS64_DOM_PORT_DELIVERED,   /* queued for the port, or for where it is going */
     OS64_DOM_PORT_ERROR,       /* the bytes made no record: a messageerror is queued for the port */
     OS64_DOM_PORT_RELAYED,     /* passed on along the lane its port is paired with, on another link */
-    OS64_DOM_PORT_DROPPED,     /* the lane closes here, its port's document is gone, there was no
-                                * memory, or a relay found its link full or the message carrying a
-                                * port: nothing queued */
+    OS64_DOM_PORT_DROPPED,     /* the lane closes here, its port's document is gone (and the port
+                                * is not in flight to another), there was no memory, or a relay
+                                * found its link full or the message carrying a port: nothing
+                                * queued */
     OS64_DOM_PORT_NO_LANE,     /* no such lane in this runtime: the host asks the other, or counts it */
     OS64_DOM_PORT_BROKEN,      /* the pack broke a lane's rule: the host breaks the link */
     OS64_DOM_PORT_REFUSED,     /* inside a task or a provider loan, or a field NULL: nothing done */

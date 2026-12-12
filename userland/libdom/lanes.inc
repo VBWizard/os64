@@ -484,7 +484,15 @@ os64_dom_port_arrival_t os64_dom_port_message(os64_dom_t *dom, os64_dom_link_t l
     DPort *to = x != NULL ? port_of(x->partner) : NULL;
     if (e->state == L_CLOSE_OWED || to == NULL || to->closed) return OS64_DOM_PORT_DROPPED;
     if (to->far != NULL) return port_relay(dom, to, pack, pack_length, introducer, full);
+    /* A port in flight (shipped) takes the message on its own list whatever
+     * its old binding's state, to go where it lands, as a local post's
+     * does (port_member). When that binding is not active (a frame that
+     * shipped the port to its parent departed before the parent's task),
+     * `dom`, a member of the same runtime, reads the bytes and is charged
+     * for the node and its time, as a local post charges the sender's
+     * binding, not the target's. */
     os64_dom_t *home = to->dom;
+    if (!d_delivery_active(home) && to->shipped) home = dom;
     if (!d_delivery_active(home)) return OS64_DOM_PORT_DROPPED;
     if (d_windows_quiescent(home, outcome) != OS64_JS_OK) return OS64_DOM_PORT_REFUSED;
     /* The node first, so a refusal for memory opens no lane. */

@@ -687,7 +687,9 @@ static void port_unlist(DPort *p)
  * removes cycles (quickjs.c __JS_FreeValueRT, the
  * JS_GC_PHASE_REMOVE_CYCLES test), leaves it and what waits on it to the
  * next collection. A pair with a far end owes its lane's PORT_CLOSE: the
- * window at the other end loses this end. */
+ * window at the other end loses this end. Releasing the partner's hold
+ * can finalize p, so nothing of p is read after it: the last release is
+ * of the local copy, which keeps the partner alive until then. */
 static void port_disentangle(JSRuntime *rt, DPort *p)
 {
     DPort *other = port_of(p->partner);
@@ -846,8 +848,10 @@ void d_message_drain(os64_dom_t *dom)
     d_message_cancel(dom);
     while (dom->ports != NULL) {
         DPort *p = dom->ports;
-        dom->ports = p->next;
-        p->previous = p->next = NULL;
+        /* Unlisted whole, the next port's back link repaired: the
+         * disentangle can finalize p, and with it a port it alone held,
+         * whose own unlist reads its neighbours. */
+        port_unlist(p);
         DPort *partner = port_of(p->partner);
         if (partner != NULL && partner->far != NULL) port_disentangle(dom->engine, p);
     }

@@ -34361,18 +34361,31 @@ static uint8_t windows_introducer(links_token_t link)
     return s_links != NULL && link == links_parent(s_links) ? 0 : 1;
 }
 
+typedef struct {
+    links_token_t link;
+    bool lost; // a close that no memory could hold
+} WindowsLaneClose;
+
 static void windows_lane_close(void *opaque, uint32_t lane)
 {
-    (void)links_port_close(s_links, *(const links_token_t *)opaque, lane);
+    WindowsLaneClose *c = opaque;
+    if (links_port_close(s_links, c->link, lane) == LINKS_IS_FULL)
+        c->lost = true;
 }
 
 // A pack from `link` that no runtime unpacked: each lane it introduces is
-// closed back, so the ports at the other end do not wait for ever. True
-// when a lane breaks the lane's rule, which breaks the link instead.
-static bool windows_pack_unread(links_token_t link, const uint8_t *pack, size_t length)
+// closed back, so the ports at the other end do not wait for ever. The
+// rule the link breaks with, or LINKS_RULE_NONE: LINKS_RULE_LANE when a
+// lane breaks the lane's rule, LINKS_RULE_NO_MEMORY when a close cannot be
+// queued, since no runtime owes a lane it never opened and so nothing
+// would ever tell that close again.
+static uint32_t windows_pack_unread(links_token_t link, const uint8_t *pack, size_t length)
 {
-    return os64_dom_pack_lanes(pack, length, windows_introducer(link), windows_lane_close, &link) ==
-           OS64_DOM_PACK_LANES_RULE;
+    WindowsLaneClose c = {link, false};
+    if (os64_dom_pack_lanes(pack, length, windows_introducer(link), windows_lane_close, &c) ==
+        OS64_DOM_PACK_LANES_RULE)
+        return LINKS_RULE_LANE;
+    return c.lost ? LINKS_RULE_NO_MEMORY : LINKS_RULE_NONE;
 }
 
 // A PORT from `link`, in the links' turn: queued at its port, relayed,
@@ -34397,8 +34410,9 @@ static links_port_taken_t windows_port(void *opaque, links_token_t link, const o
     case OS64_DOM_PORT_DROPPED:
     case OS64_DOM_PORT_NO_LANE: break;
     }
-    if (windows_pack_unread(link, port->pack.bytes, port->pack.length))
-        return LINKS_PORT_BROKEN;
+    uint32_t rule = windows_pack_unread(link, port->pack.bytes, port->pack.length);
+    if (rule != LINKS_RULE_NONE)
+        return rule == LINKS_RULE_LANE ? LINKS_PORT_BROKEN : LINKS_PORT_LOST;
     return a == OS64_DOM_PORT_NO_LANE ? LINKS_PORT_NO_LANE : full ? LINKS_PORT_FULL : LINKS_PORT_HEARD;
 }
 
@@ -34823,10 +34837,10 @@ static void windows_no_document(void)
         links_message_t m;
         yonder_frame_t *frame;
         if (links_message_peek(s_links, i, &m) && windows_host(m.context, &frame) == NULL) {
-            bool broken = windows_pack_unread(m.link, m.message.pack.bytes, m.message.pack.length);
+            uint32_t rule = windows_pack_unread(m.link, m.message.pack.bytes, m.message.pack.length);
             links_message_taken(s_links, i, LINKS_ARRIVAL_NO_DOCUMENT);
-            if (broken)
-                links_break(s_links, m.link, LINKS_RULE_LANE);
+            if (rule != LINKS_RULE_NONE)
+                links_break(s_links, m.link, rule);
         }
     }
 }
@@ -34856,7 +34870,8 @@ static uint64_t windows_message_at(const void *context)
 // document now there (`frame`'s member, or `host`): true when a task ran.
 // One the engine refused waits for a later turn; any other arrival is
 // taken and counted. A pack never unpacked has its lanes closed back, and
-// one that broke a lane's rule breaks the link.
+// one that broke a lane's rule, or whose close no memory could hold,
+// breaks the link (windows_pack_unread).
 static bool windows_message_fire(const void *context, yonder_scripts_t *host, yonder_frame_t *frame,
                                  os64_js_outcome_t *out)
 {
@@ -34875,13 +34890,13 @@ static bool windows_message_fire(const void *context, yonder_scripts_t *host, yo
                              : yonder_scripts_window_message(host, m.link, &message, &arrival, &refusal, out);
     if (arrival == OS64_DOM_ARRIVAL_REFUSED)
         return ran;
-    bool broken = refusal.lane;
+    uint32_t rule = refusal.lane ? LINKS_RULE_LANE : LINKS_RULE_NONE;
     // NO_DOCUMENT here is a host that went between the peek and the task.
-    if (!broken && (refusal.unread || arrival == OS64_DOM_ARRIVAL_NO_DOCUMENT))
-        broken = windows_pack_unread(m.link, m.message.pack.bytes, m.message.pack.length);
+    if (rule == LINKS_RULE_NONE && (refusal.unread || arrival == OS64_DOM_ARRIVAL_NO_DOCUMENT))
+        rule = windows_pack_unread(m.link, m.message.pack.bytes, m.message.pack.length);
     links_message_taken(s_links, slot, windows_arrival(arrival));
-    if (broken)
-        links_break(s_links, m.link, LINKS_RULE_LANE);
+    if (rule != LINKS_RULE_NONE)
+        links_break(s_links, m.link, rule);
     return ran;
 }
 

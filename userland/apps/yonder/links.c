@@ -1810,9 +1810,9 @@ static void apply(LinkSlot *s)
             s->port_in++;
             if (how == LINKS_PORT_NO_LANE) s->port_no_lane++;
             else if (how == LINKS_PORT_FULL) s->port_full++;
-            if (how == LINKS_PORT_BROKEN) {
+            if (how == LINKS_PORT_BROKEN || how == LINKS_PORT_LOST) {
                 page_pop(s);
-                links_break(t, token_of(s), LINKS_RULE_LANE);
+                links_break(t, token_of(s), how == LINKS_PORT_BROKEN ? LINKS_RULE_LANE : LINKS_RULE_NO_MEMORY);
                 return;
             }
             break;

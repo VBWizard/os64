@@ -74,7 +74,7 @@ typedef enum {
     LINKS_RULE_ROLE,                 // a HELLO with the wrong role
     LINKS_RULE_DIRECTION,            // CLOSE to an opener, CLOSING to an opened window
     LINKS_RULE_JAVASCRIPT,           // a NAVIGATE to a javascript: address
-    LINKS_RULE_NO_MEMORY,            // a record arrived with no memory to hold it
+    LINKS_RULE_NO_MEMORY,            // a record arrived, or a lane's close was owed, with no memory to hold it
     LINKS_RULE_POLICY,               // a NAVIGATE past the start carrying an opener policy
     LINKS_RULE_JAR,                  // a JAR whose changes break the jar's format
     LINKS_RULE_LANE,                 // a pack introducing a lane against the lane's rules (links_break)
@@ -166,6 +166,7 @@ typedef enum {
     LINKS_PORT_NO_LANE,    // no runtime of the window held its lane
     LINKS_PORT_FULL,       // relayed onto a link that had no room: dropped
     LINKS_PORT_BROKEN,     // its pack broke a lane's rule: the link breaks (LINKS_RULE_LANE)
+    LINKS_PORT_LOST,       // a lane it opened could not be closed back for want of memory: the link breaks (LINKS_RULE_NO_MEMORY)
     LINKS_PORT_LATER,      // not now: it stays at the head, asked again LINKS_LATER_MS later
 } links_port_taken_t;
 
