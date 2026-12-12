@@ -1667,12 +1667,15 @@ No hold reached its 2 s deadline in any record of the run (33 ended by
 END). After the review's changes, steps 1 and 2 were run again: every
 line `pass`, `/api sid=present js=present`, then `/api p=new`, each
 sign-in window's record `end 1` (an opener with nothing stamped now holds
-its window for one empty END).
+its window for one empty END). Step 1 was run once more after the first
+review round's fixes: every line `pass`, `/api sid=present js=present`,
+the sign-in window `end 1, superseded 0` (its own start's trip begins
+after the hold is answered, and supersedes nothing).
 
 **Proof.** Host suites: libway 744, owl 41,138, opener policy 6,322 (3,000
 fuzz rounds; 40,322 at the default 20,000), links 3,389, fetch job 811,
-way_fetch 223, frame policy 453, scripts 26,123 with frames off and
-54,356 with them on, each 0 failed.
+way_fetch 223, frame policy 453, scripts 26,129 with frames off and
+54,362 with them on, each 0 failed.
 The scripts suite's window cases cover the hold (the first script in the
 opened window reads the opener's cookie), a held start superseded by the
 opener's `w.location` and by an address typed in the window (the window
