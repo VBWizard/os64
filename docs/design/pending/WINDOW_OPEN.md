@@ -1474,9 +1474,13 @@ plus one; a later NAVIGATE carrying one breaks the link
   and the POST or NAVIGATE behind it answers FULL. The JAR ahead of a
   record that ends the writing is queued whatever the queue holds, as
   that record is.
-- When the opener's jar has anything to tell, HELLO's JAR bit is set and
-  the link's first JAR after the start's records is a tell from stamp 0,
-  ended by a JAR marked END (an empty one when nothing was left).
+- When the opener tells the link its jar (the watch is refused while
+  cookies are off), HELLO's JAR bit is set, whether or not the jar has
+  anything stamped yet, and the link's first JAR after the start's records
+  is a tell from stamp 0, ended by a JAR marked END (an empty one when
+  nothing was left). A cookie set between the open and the start's write
+  goes in that tell; a jar with nothing costs one empty END and a turn of
+  the window's hold.
 - The reader thread checks a JAR's changes whole as it takes the record
   (`changes`, libway's pure `way_jar_tell_changes`); a JAR that breaks the
   format breaks the link (`LINKS_RULE_JAR`, counted `refused`). The page's
@@ -1488,8 +1492,13 @@ plus one; a later NAVIGATE carrying one breaks the link
 - `links_hold`: an opened window whose HELLO set the JAR bit holds its
   first NAVIGATE until the parent link's END is applied, the link ends, or
   `LINKS_JAR_MS` (2 s) pass from the start, each answered once and counted
-  (`hold_end`, `hold_ended`, `hold_late`). `links_wake_us` offers the
-  deadline and a paced tell's, so the window sleeps no longer.
+  (`hold_end`, `hold_ended`, `hold_late`). A NAVIGATE from the parent link
+  applied while it waits (`window.open(url)`, then `w.location` when a
+  fetch answers) supersedes the held one, which never began, as a later
+  navigation cancels an earlier one: the answer is `SUPERSEDED`, counted
+  `hold_superseded`, and it wins over an END applied in the same turn.
+  `links_wake_us` offers the deadline and a paced tell's, so the window
+  sleeps no longer.
 
 **Which thread runs the new code.** The reader thread runs one new thing:
 the JAR case of its record check, which calls `way_jar_tell_changes` on
@@ -1515,7 +1524,9 @@ page's thread, and no jar call is made with a link's lock held.
 - **The hold**: `windows_start` sets the first document's opener policy
   from the start's NAVIGATE, makes the links, and holds the NAVIGATE when
   `links_hold` says it waits; `windows_turn` performs it at the hold's
-  end. The loop turns, paints and takes input meanwhile.
+  end, and drops it when the answer is `SUPERSEDED` (the opener's own
+  NAVIGATE was made in that turn's `links_turn`). The loop turns, paints
+  and takes input meanwhile.
 - **The opener policy** is checked once per top-level head, in
   `coop_commit`, as the head is taken (stream_turn) and at `open_local`'s
   head, which decides nothing (a file sends no policy). The new window's
@@ -1524,7 +1535,8 @@ page's thread, and no jar call is made with a link's lock held.
 - **The record**: each link's `jar told <changes>/<records>, heard
   <changes>/<records>, same, refused, dropped`; the window's `policy
   switches` and `severed by policy`; a `windows jar` fact with the hold's
-  endings and `removals forgotten` (`way_jar_forgotten`: removals a jar let
+  endings (`end`, `link ended`, `late`, `superseded`) and `removals
+  forgotten` (`way_jar_forgotten`: removals a jar let
   go untold at its limit or on no memory). Counts only: the host suites
   search every recorded line for the test cookies.
 
@@ -1542,7 +1554,8 @@ policy moves when the old document departs.
 | owed | the load ends with no page (`stream_failed`, `stream_drop`, Stop) | dropped with the stream: `s_coop` is as it was, and a window opened after starts from it |
 | owed | a second navigation before the departure | the new trip's stream starts with nothing owed, and its own head decides |
 | a held start | END applied / the link ends / 2 s | the NAVIGATE is performed, counted by its ending |
-| no hold | HELLO without the JAR bit, or no link | the NAVIGATE is performed at the start |
+| a held start | a NAVIGATE from the opener applied (with or without END in the same turn) | that NAVIGATE is made; the held one is dropped, counted `superseded` |
+| no hold | HELLO without the JAR bit (cookies off), or no link | the NAVIGATE is performed at the start |
 
 **Every way a top-level document is made, and the check.**
 
@@ -1597,8 +1610,11 @@ a `tls.conf` naming a store of the public roots and the fixture root, and
 1. The sign-in: the server reads `/callback sets sid`, then `/api
    sid=present js=present`; the opener shows every line `pass`,
    `w.closed: true`, and takes typing after. The sign-in window's record
-   reads `jar told 2/2`; no record, the kernel log or the server's output
-   holds a cookie's name with its value. With the tell ahead of a POST
+   reads `jar told 2/2`; neither the windows lines of any record, the
+   kernel log nor the server's output holds a cookie's name with its
+   value. The one place a value appears is a record's `cookies:` head
+   fact, which keeps the cookies the page's first script reads, for a
+   replay (`diag_cookies`). With the tell ahead of a POST
    taken out by hand, the page FAILs: `sid=present js=absent`, the
    response's cookie having crossed on the paced tell and the script's,
    set just before the post, arriving after the message. Put back and
@@ -1623,20 +1639,33 @@ a `tls.conf` naming a store of the public roots and the fixture root, and
    `heard 1/1` from its child and `told 1/1` to its opener; what it told
    the child is one record, the start's tell of the two cookies it heard
    from its own opener, so nothing went back.
+8. A window sent elsewhere while its first load is held
+   (`http://a.test:8741/blank.html`: `open('')`, then `w.location` 50 ms
+   later): the window lands `b.test /landed.html`, the opener reads `the
+   window landed the second address: pass`, and the window's record reads
+   `superseded 1`. With `?first` the window is opened at `b.test
+   /first.html`, which the server never sees requested; the window lands
+   the second address, `superseded 1`. An `open('')` start carries no
+   address, so only `?first` shows the order the rule keeps.
 
 No hold reached its 2 s deadline in any record of the run (33 ended by
-END).
+END). After the review's changes, steps 1 and 2 were run again: every
+line `pass`, `/api sid=present js=present`, then `/api p=new`, each
+sign-in window's record `end 1` (an opener with nothing stamped now holds
+its window for one empty END).
 
 **Proof.** Host suites: libway 744, owl 41,138, opener policy 6,322 (3,000
-fuzz rounds; 40,322 at the default 20,000), links 3,217, fetch job 811,
-way_fetch 223, frame policy 453, scripts 26,116 with frames off and
-54,349 with them on, each 0 failed.
+fuzz rounds; 40,322 at the default 20,000), links 3,278, fetch job 811,
+way_fetch 223, frame policy 453, scripts 26,123 with frames off and
+54,356 with them on, each 0 failed.
 The scripts suite's window cases cover the hold (the first script in the
-opened window reads the opener's cookie), a set then a post crossing, the
+opened window reads the opener's cookie), a held start superseded by the
+opener's `w.location` (the window lands the second address, counted; it
+fails with the held start performed anyway), a set then a post crossing, the
 order around a save through yonder's own turns, Clear cookies told, the
 policy's head and departure (a switch severs, clears the name and counts;
 a load that fails after its head leaves `s_coop`, so a window opened
 after starts from the old policy; a second navigation replaces what was
-owed), and a record holding no cookie. Mutants for links grow to 120 and
+owed), and a record holding no cookie. Mutants for links grow to 123 and
 for the jar's links to 73, each found once and built under `-Werror`, not
 run.
