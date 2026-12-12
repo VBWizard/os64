@@ -858,6 +858,25 @@ static void cookie_link_round_trip(void)
     expect("link: a same-length replacement in one second is applied", c.set == 1 && c.same == 0, NULL);
     jar_expect("link: the receiver sends the new value", b, "http://a.test/", false, 102, "s=session; p=BBBB");
 
+    // The same value with any other field changed is a change.
+    static const char *const kFields[] = {"p=BBBB; Max-Age=7200", "p=BBBB; Max-Age=7200; HttpOnly",
+                                          "p=BBBB; Max-Age=7200; HttpOnly; SameSite=Lax"};
+    for (size_t i = 0; i < sizeof(kFields) / sizeof(kFields[0]); i++) {
+        hear(a, "http://a.test/", false, kFields[i], 102);
+        c = link_pass(a, 1, &cur, b, 1, 102);
+        char why[96];
+        snprintf(why, sizeof(why), "link: the same value with another field is a change (%zu)", i);
+        expect(why, c.set == 1 && c.same == 0, NULL);
+    }
+    expect("link: the receiver's file has the new expiry", strstr(file_of(b, 102), "\t7302\tp\tBBBB\n") != NULL,
+           file_of(b, 102));
+
+    // Let go and set again before a tell: one set, no removal.
+    hear(a, "http://a.test/", false, "p=gone; Max-Age=0", 102);
+    hear(a, "http://a.test/", false, "p=BBBB; Max-Age=7200; HttpOnly; SameSite=Lax", 102);
+    c = link_pass(a, 1, &cur, b, 1, 102);
+    expect("link: a cookie let go and set again is told as set, not let go", c.removed == 0 && c.same == 1, NULL);
+
     // A site's removal; then one of a cookie the receiver does not hold.
     uint64_t numbered = way_jar_changes(b);
     hear(a, "http://a.test/", false, "p=gone; Max-Age=0", 103);
@@ -882,6 +901,24 @@ static void cookie_link_round_trip(void)
     c = link_pass(a, 1, &cur, b, 1, 110);
     expect("link: an expiry passing is not told", c.removed == 0 && c.set == 1, NULL);
     jar_expect("link: the receiver's clock lets it go", b, "http://a.test/", false, 110, "s=session; f=1");
+
+    // A change gone before it was told leaves nothing to tell, and the
+    // cursor goes through its stamp.
+    hear(a, "http://a.test/", false, "g=1; Max-Age=1", 130);
+    sent(a, "http://a.test/", false, 132);                     // purges g, untold
+    uint64_t through;
+    expect("link: a change gone before its tell leaves the cursor through it",
+           way_jar_tell(a, cur, 1, s_wire, sizeof(s_wire), &through) == 0 && through == way_jar_tells(a) &&
+               through > cur,
+           NULL);
+    cur = through;
+
+    // A set whose expiry passes on the way is dropped, as the receiver's
+    // clock would.
+    hear(a, "http://a.test/", false, "h=1; Max-Age=2", 140);
+    c = link_pass(a, 1, &cur, b, 1, 145);
+    expect("link: a set past its expiry on the way is dropped", c.dropped == 1 && c.set == 0, NULL);
+    jar_expect("link: and not held", b, "http://a.test/", false, 145, "s=session; f=1");
 
     // Clear: each cookie let go is told.
     way_jar_clear(a);
@@ -912,6 +949,39 @@ static void cookie_link_limits(void)
            c.removed == 1 && c.set == 1 && c.evicted == 0 && way_jar_count(b) == WAY_COOKIES_PER_DOMAIN, NULL);
     jar_expect("link limits: the receiver let go of the sender's choice", b, "http://d.test/p0/", false, 103, "");
     jar_expect("link limits: and kept its own stalest", b, "http://d.test/p1/", false, 103, "c1=v");
+
+    // A receiver full of cookies of its own lets one go after a set, by
+    // its own rule, and says so.
+    way_jar_t *full = way_jar_new();
+    for (int i = 0; i < WAY_COOKIES_PER_DOMAIN; i++) {
+        snprintf(line, sizeof(line), "o%d=v", i);
+        hear(full, "http://d.test/", false, line, 100);
+    }
+    way_jar_t *one = watched(NULL);
+    hear(one, "http://d.test/", false, "fresh=1", 104);
+    uint64_t from_zero = 0;
+    c = link_pass(one, 0, &from_zero, full, 1, 104);
+    expect("link limits: a full receiver lets one of its own go, counted",
+           c.set == 1 && c.evicted == 1 && way_jar_count(full) == WAY_COOKIES_PER_DOMAIN, NULL);
+    way_jar_free(one);
+    way_jar_free(full);
+    way_jar_free(a);
+    way_jar_free(b);
+}
+
+// A replacement keeps the receiver's own age for the cookie, as a
+// replacement there would (RFC 6265 § 5.3 step 11).
+static void cookie_link_ages(void)
+{
+    way_jar_t *a = watched(NULL), *b = way_jar_new();
+    read_into(a, "a.test\tFALSE\t/\tFALSE\t5000\tk\t1\n", 80);
+    hear(b, "http://a.test/", false, "j=1", 95);
+    read_into(b, "a.test\tFALSE\t/\tFALSE\t5000\tk\t1\n", 100);
+    jar_expect("link ages: the receiver's own order", b, "http://a.test/", false, 100, "j=1; k=1");
+    hear(a, "http://a.test/", false, "k=2; Max-Age=4000", 110);
+    uint64_t cur = 0;
+    link_pass(a, 0, &cur, b, 1, 110);
+    jar_expect("link ages: a replacement keeps the receiver's age", b, "http://a.test/", false, 110, "j=1; k=2");
     way_jar_free(a);
     way_jar_free(b);
 }
@@ -937,6 +1007,16 @@ static void cookie_link_chain(void)
     jar_expect("link chain: the opener holds both", a, "http://a.test/", false, 101, "x=1; y=2");
     n = way_jar_tell(b, bc, 2, s_wire, sizeof(s_wire), &through);
     expect("link chain: the child's change is not told back to it", n == 0, NULL);
+    bc = through;
+
+    // A removal travels the same way, and is not told back either.
+    hear(a, "http://a.test/", false, "x=0; Max-Age=0", 102);
+    expect("link chain: the opener's removal reaches the middle", link_pass(a, 1, &ab, b, 1, 102).removed == 1, NULL);
+    n = way_jar_tell(b, ba, 1, s_wire, sizeof(s_wire), &through);
+    expect("link chain: a removal is not told back the way it came", n == 0, NULL);
+    ba = through;
+    expect("link chain: and reaches the child", link_pass(b, 2, &bc, c, 1, 102).removed == 1, NULL);
+    jar_expect("link chain: the child lets it go", c, "http://a.test/", false, 102, "y=2");
     way_jar_free(a);
     way_jar_free(b);
     way_jar_free(c);
@@ -952,6 +1032,8 @@ static void cookie_link_chunks(void)
         snprintf(line, sizeof(line), "k%02d=value-%02d", i, i);
         hear(a, "http://a.test/", false, line, 100);
     }
+    // A replacement moves the jar's records: the order told is the stamps'.
+    hear(a, "http://a.test/", false, "k00=value-new", 100);
     uint64_t cur = 0;
     int pieces = 0, sets = 0, same = 0;
     bool within = true, onward = true;
@@ -1015,6 +1097,36 @@ static void cookie_link_watch(void)
         way_jar_free(a);
         way_jar_free(b);
     }
+
+    // The stamps a watch gives ring nothing, and the first change after it
+    // rings.
+    int rings = 0;
+    way_jar_t *ringing = way_jar_new();
+    hear(ringing, "http://f.test/", false, "s=session", 100);
+    way_jar_watch(ringing, false, 100, count_ring, &rings);
+    expect("link watch: the watch's own stamps ring nothing", rings == 0 && way_jar_tells(ringing) == 1, NULL);
+    hear(ringing, "http://f.test/", false, "t=1", 100);
+    expect("link watch: the first change after it rings", rings == 1, NULL);
+    way_jar_free(ringing);
+
+    // A line another window wrote outranks a removal not yet told: it is
+    // that window's cookie, newer than this jar's removal once saved.
+    way_jar_t *saver = watched(NULL);
+    hear(saver, "http://f.test/", false, "w=1; Max-Age=500", 100);
+    static char saved_file[1 << 12];
+    saved_file[0] = '\0';
+    save_window(saver, saved_file, sizeof(saved_file), 100);
+    uint64_t heard_saver = way_jar_tells(saver);
+    hear(saver, "http://f.test/", false, "w=0; Max-Age=0", 101);
+    save_window(saver, saved_file, sizeof(saved_file), 101);
+    way_jar_follow(saver, "f.test\tFALSE\t/\tFALSE\t600\tw\t2\n", 29, 102, NULL);
+    way_jar_t *peer = way_jar_new();
+    hear(peer, "http://f.test/", false, "w=2; Max-Age=498", 102);
+    way_jar_applied_t told = link_pass(saver, 0, &heard_saver, peer, 1, 102);
+    expect("link watch: a line another window wrote outranks a removal not yet told", told.removed == 0, NULL);
+    jar_expect("link watch: the other window keeps it", peer, "http://f.test/", false, 102, "w=2");
+    way_jar_free(peer);
+    way_jar_free(saver);
 
     // A removal told is forgotten once every link has heard it.
     way_jar_t *a = watched(NULL);
@@ -1205,6 +1317,7 @@ static void cookie_links(void)
 {
     cookie_link_round_trip();
     cookie_link_limits();
+    cookie_link_ages();
     cookie_link_chain();
     cookie_link_chunks();
     cookie_link_watch();

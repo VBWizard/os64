@@ -129,6 +129,8 @@ static const ParseRow kParse[] = {
     {"R2 spaces after the semicolon", "Cross-Origin-Opener-Policy: same-origin;  a=1;b\r\n", NULL, "https://a.test/",
      C_SO},
     {"R3 another token", "Cross-Origin-Opener-Policy: same-site\r\n", NULL, "https://a.test/", C_UN},
+    {"R3 a value's prefix", "Cross-Origin-Opener-Policy: same-orig\r\n", NULL, "https://a.test/", C_UN},
+    {"R3 a value and more", "Cross-Origin-Opener-Policy: same-origins\r\n", NULL, "https://a.test/", C_UN},
     {"R4 a token's colon and slash", "Cross-Origin-Opener-Policy: same-origin/x\r\n", NULL, "https://a.test/", C_UN},
     {"R5 an integer", "Cross-Origin-Opener-Policy: 1\r\n", NULL, "https://a.test/", C_UN},
     {"R6 an integer parameter", "Cross-Origin-Opener-Policy: same-origin;x=-123456789012345\r\n", NULL,
