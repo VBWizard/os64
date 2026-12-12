@@ -7,6 +7,21 @@
 set -eu
 cd "$(git rev-parse --show-toplevel)"
 
+# THE SPAWN DOOR (yonder.c's yonder_spawn, and yonder_spawn_linked for an
+# opened window's own start): every program yonder starts goes through it,
+# because an opened window's slots 0 to 2 are its link's ends and the door
+# decides what a child inherits. A spawn anywhere else in yonder fails here.
+strays=$(awk '
+    /^static [a-z0-9_ ]*yonder_spawn(_linked)?\(/ { door = 1 }
+    !door && /os64_(spawn[a-z_]*|launch_file)[ \t]*\(/ { print FILENAME ":" FNR ": " $0 }
+    door && /^}/ { door = 0 }
+' userland/apps/yonder/*.c userland/apps/yonder/*.h)
+if [ -n "$strays" ]; then
+    echo "a program started outside yonder's spawn door:" >&2
+    echo "$strays" >&2
+    exit 1
+fi
+
 work=$(mktemp -d)
 cleanup() {
     status=$?
