@@ -3147,12 +3147,13 @@ static size_t put_navigate(uint8_t *out, size_t cap, const char *address)
 // The opened window's first load waits: for END, not for a JAR without
 // it; for the link's end; or until LINKS_JAR_MS. A NAVIGATE the opener
 // sent while it waits supersedes it, applied in the turn that also brings
-// END (window.open('') then w.location = a second address) or alone.
+// END (window.open(url) then w.location = a second address) or alone, and
+// so does a navigation the window begins itself (links_hold_supersede).
 static void jar_hold_cases(void)
 {
-    static const links_hold_t kWant[] = {LINKS_HOLD_END, LINKS_HOLD_ENDED, LINKS_HOLD_LATE, LINKS_HOLD_SUPERSEDED,
-                                         LINKS_HOLD_SUPERSEDED};
-    for (int how = 0; how < 5; how++) {
+    static const links_hold_t kWant[] = {LINKS_HOLD_END,        LINKS_HOLD_ENDED,      LINKS_HOLD_LATE,
+                                         LINKS_HOLD_SUPERSEDED, LINKS_HOLD_SUPERSEDED, LINKS_HOLD_SUPERSEDED};
+    for (int how = 0; how < 6; how++) {
         Opened *o = calloc(1, sizeof(*o));
         o->hello_bits = OWL_HELLO_JAR;
         check(opened_make(o, true), "hold: made");
@@ -3182,6 +3183,14 @@ static void jar_hold_cases(void)
             check(opened_until(o, until_hold_ends, &got), "hold: ends");
         } else if (how == 2) {
             got = links_hold(p->t, now + (uint64_t)LINKS_JAR_MS * 1000);
+        } else if (how == 5) {
+            // The window begins a navigation of its own, then END arrives.
+            links_hold_supersede(p->t);
+            uint8_t bytes[16];
+            size_t n = owl_put_jar_head(bytes, sizeof(bytes), OWL_JAR_END, 0);
+            check(write(o->down[1], bytes, n) == (ssize_t)n, "hold: END after the window's own navigation");
+            check(opened_until(o, until_hold_ends, &got) && p->navigates == 0,
+                  "hold: ends, the opener having navigated nothing");
         } else {
             uint8_t bytes[700];
             size_t n = 0;
@@ -3194,6 +3203,9 @@ static void jar_hold_cases(void)
             check(links_wake_us(p->t) == UINT64_MAX, "hold: its deadline is no longer a wake");
         }
         check(got == kWant[how] && links_hold(p->t, now) == LINKS_HOLD_NONE, "hold: the end, answered once");
+        // Answered, the hold is past superseding.
+        links_hold_supersede(p->t);
+        check(links_hold(p->t, now) == LINKS_HOLD_NONE, "hold: a navigation after the answer supersedes nothing");
         links_counts_t counts;
         links_counts(p->t, &counts);
         check(counts.hold_end == (how == 0) && counts.hold_ended == (how == 1) && counts.hold_late == (how == 2) &&

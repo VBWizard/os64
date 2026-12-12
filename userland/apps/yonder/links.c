@@ -138,8 +138,9 @@ struct links {
     bool watching;
     uint8_t *scratch;
     uint64_t told_oldest, now_us;
-    // The opened window's first load (links_hold): `hold_superseded`, the
-    // parent link navigated the window while it was held.
+    // The opened window's first load (links_hold): `hold_superseded`,
+    // another navigation began while it was held (the parent link's
+    // NAVIGATE, or one the face told with links_hold_supersede).
     bool holding, hold_end_seen, hold_superseded;
     uint64_t hold_by_us;
 };
@@ -1493,6 +1494,11 @@ uint32_t links_tell_all(links_t *t)
         }
     }
     return told;
+}
+
+void links_hold_supersede(links_t *t)
+{
+    if (t && t->holding) t->hold_superseded = true;
 }
 
 links_hold_t links_hold(links_t *t, uint64_t now_us)

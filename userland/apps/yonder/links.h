@@ -338,16 +338,21 @@ uint32_t links_tell_all(links_t *t);
 // NAVIGATE from the parent link applied while it waits (window.open(url)
 // and then w.location) supersedes the held load, which never began, as a
 // later navigation cancels an earlier one: the answer says not to make it,
-// and it wins over an END applied in the same turn.
+// and it wins over an END applied in the same turn. So does a navigation
+// the window begins itself while it waits (an address typed, a favourite),
+// told by links_hold_supersede.
 typedef enum {
     LINKS_HOLD_NONE,       // nothing waits: never held, or the end already answered
     LINKS_HOLD_WAITING,    // the first load waits
     LINKS_HOLD_END,        // ends now: the opener's first tell is in the jar
     LINKS_HOLD_ENDED,      // ends now: the parent link ended first
     LINKS_HOLD_LATE,       // ends now: LINKS_JAR_MS passed first
-    LINKS_HOLD_SUPERSEDED, // ends now, the load not made: the parent link navigated the window
+    LINKS_HOLD_SUPERSEDED, // ends now, the load not made: another navigation came first
 } links_hold_t;
 links_hold_t links_hold(links_t *t, uint64_t now_us);
+// A top-level navigation begins in the window: while the first load waits,
+// it is superseded. Nothing once the hold has been answered.
+void links_hold_supersede(links_t *t);
 
 // ── The page's turn ──────────────────────────────────────────────────────
 

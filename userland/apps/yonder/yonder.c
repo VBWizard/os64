@@ -11527,6 +11527,8 @@ static void stream_mark(os64_dom_milestone_t which)
 
 static void open_local(const char *path, NavKind kind, const way_position_t *crumb)
 {
+    // An opened window's held first load is replaced by this one.
+    links_hold_supersede(s_links);
     uint8_t *bytes = NULL;
     size_t len = 0;
     char line[512];
@@ -11873,6 +11875,10 @@ static void trip_send(const char *url, os64_page_request_t *request, const char 
                       const way_origin_t *initiator, NavKind kind, way_initiator_t by,
                       const way_position_t *crumb)
 {
+    // An opened window's held first load is replaced by this one, whoever
+    // began it (links_hold answers SUPERSEDED); the held load's own trip
+    // starts after the hold has been answered.
+    links_hold_supersede(s_links);
     // A navigation carries the cookies another window kept since this one
     // last looked: a sign-in there is this window's at its next page.
     yonder_cookies_look(s_cookies);
@@ -34747,8 +34753,9 @@ static void windows_turn(void)
     uint64_t now = yonder_now_us();
     links_turn(s_links, now);
     windows_mirrors();
-    // A NAVIGATE the opener sent while the start was held has been made in
-    // this turn already, and replaces the start's, which never began.
+    // A navigation begun while the start was held (the opener's NAVIGATE,
+    // made in this turn's links_turn, or the window's own: an address
+    // typed, a favourite) replaces the start's, which never began.
     links_hold_t hold = s_start_held ? links_hold(s_links, now) : LINKS_HOLD_NONE;
     if (s_start_held && hold != LINKS_HOLD_WAITING) {
         s_start_held = false;
@@ -34772,8 +34779,8 @@ static uint64_t windows_due(void)
 // initiator's navigation. When HELLO says the opener's cookies follow, the
 // NAVIGATE waits for them (links_hold: their END, the link's end, or
 // LINKS_JAR_MS), while the loop turns, paints and takes input; windows_turn
-// performs it, unless a NAVIGATE from the opener came while it waited,
-// which replaces it. A start that is not whole, or unlinked, has its ends
+// performs it, unless another navigation began while it waited (the
+// opener's NAVIGATE, or the window's own), which replaces it. A start that is not whole, or unlinked, has its ends
 // closed, and the window makes its table at its first open.
 static void windows_start(int32_t in, int32_t out, int32_t copy)
 {
@@ -34931,9 +34938,9 @@ static void diag_windows(Page *p)
                   (unsigned long)c.severed_by_policy);
     yonder_diag_windows_fact(p->diag, "windows", line);
     // The first load's wait for the opener's cookies, by how it ended (a
-    // late one is a slow first sync; a superseded one was replaced by the
-    // opener's own navigation), and the removals the jar let go without
-    // telling.
+    // late one is a slow first sync; a superseded one was replaced by a
+    // navigation begun while it waited), and the removals the jar let go
+    // without telling.
     os64_snprintf(line, sizeof(line),
                   "first load held: end %lu, link ended %lu, late %lu, superseded %lu; removals forgotten %lu",
                   (unsigned long)c.hold_end, (unsigned long)c.hold_ended, (unsigned long)c.hold_late,

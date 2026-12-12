@@ -1502,9 +1502,10 @@ plus one; a later NAVIGATE carrying one breaks the link
   applied while it waits (`window.open(url)`, then `w.location` when a
   fetch answers) supersedes the held one, which never began, as a later
   navigation cancels an earlier one: the answer is `SUPERSEDED`, counted
-  `hold_superseded`, and it wins over an END applied in the same turn.
-  `links_wake_us` offers the deadline and a paced tell's, so the window
-  sleeps no longer.
+  `hold_superseded`, and it wins over an END applied in the same turn. A
+  navigation the window begins itself while it waits supersedes it the
+  same way, told by `links_hold_supersede`. `links_wake_us` offers the
+  deadline and a paced tell's, so the window sleeps no longer.
 
 **Which thread runs the new code.** The reader thread runs one new thing:
 the JAR case of its record check, which calls `way_jar_tell_changes` on
@@ -1530,9 +1531,13 @@ page's thread, and no jar call is made with a link's lock held.
 - **The hold**: `windows_start` sets the first document's opener policy
   from the start's NAVIGATE, makes the links, and holds the NAVIGATE when
   `links_hold` says it waits; `windows_turn` performs it at the hold's
-  end, and drops it when the answer is `SUPERSEDED` (the opener's own
-  NAVIGATE was made in that turn's `links_turn`). The loop turns, paints
-  and takes input meanwhile.
+  end, and drops it when the answer is `SUPERSEDED`: the opener's own
+  NAVIGATE was made in that turn's `links_turn`, or the window began a
+  top-level navigation itself (an address typed, a favourite, a reload).
+  A top-level navigation that loads a document passes `trip_send` or, for
+  a file, `open_local`, and each tells `links_hold_supersede`; the held start's
+  own trip begins after the hold is answered, so it supersedes nothing.
+  The loop turns, paints and takes input meanwhile.
 - **The opener policy** is checked once per top-level head, in
   `coop_commit`, as the head is taken (stream_turn) and at `open_local`'s
   head, which decides nothing (a file sends no policy). The new window's
@@ -1561,6 +1566,7 @@ policy moves when the old document departs.
 | owed | a second navigation before the departure | the new trip's stream starts with nothing owed, and its own head decides |
 | a held start | END applied / the link ends / 2 s | the NAVIGATE is performed, counted by its ending |
 | a held start | a NAVIGATE from the opener applied (with or without END in the same turn) | that NAVIGATE is made; the held one is dropped, counted `superseded` |
+| a held start | the window begins a top-level navigation itself (`trip_send`, `open_local`) | that navigation goes on; the held one is dropped at the hold's end, counted `superseded` |
 | no hold | HELLO without the JAR bit (cookies off), or no link | the NAVIGATE is performed at the start |
 
 **Every way a top-level document is made, and the check.**
@@ -1665,8 +1671,9 @@ way_fetch 223, frame policy 453, scripts 26,123 with frames off and
 54,356 with them on, each 0 failed.
 The scripts suite's window cases cover the hold (the first script in the
 opened window reads the opener's cookie), a held start superseded by the
-opener's `w.location` (the window lands the second address, counted; it
-fails with the held start performed anyway), a set then a post crossing, the
+opener's `w.location` and by an address typed in the window (the window
+lands the second address, counted; each fails with the held start
+performed anyway), a set then a post crossing, the
 order around a save through yonder's own turns, Clear cookies told, the
 policy's head and departure (a switch severs, clears the name and counts;
 a load that fails after its head leaves `s_coop`, so a window opened
