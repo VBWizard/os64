@@ -2809,7 +2809,8 @@ typedef enum {
     D_UNPACK_REFERENCE,        /* a reference to an object not yet made */
     D_UNPACK_VIEW,             /* a view past 2^31-1, off its element, or past a fixed
                                 * buffer's length or a resizable one's max */
-    D_UNPACK_CHILD,            /* a view's child not a buffer, an ImageData's not its array */
+    D_UNPACK_CHILD,            /* a view's child not a buffer, an ImageData's not an array its
+                                * constructor would hold (kind, length, a fixed buffer) */
     D_UNPACK_SHAPE,            /* the value incomplete, ended early, or followed by bytes */
 } DUnpackRule;
 typedef struct {

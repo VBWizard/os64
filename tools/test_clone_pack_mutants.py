@@ -8,8 +8,9 @@ What is broken: each rule the unpacker holds untrusted bytes to (the length
 bound, the header, a field cut short, a number's spelling, the counts'
 bounds, each kind's tags and flags, text that is not the engine's own, a
 key's spelling and an array's `length` key, a reference forward, a view its buffer cannot hold, the
-ends of the views past their buffers' bytes summed, a view's and an
-ImageData's child, the value's shape), the order objects are
+ends of the views past their buffers' bytes summed, a view's child, an
+ImageData's array as its constructor holds one (its kind, its length and a
+fixed buffer, written inside it or named), the value's shape), the order objects are
 numbered in, and on the packing side each bound the sender refuses at, a
 value's one spelling, and the first size that makes a common message one
 allocation. The BigInts' digits bound is broken on each side.
@@ -139,8 +140,8 @@ mutants = [
      '        if (a + span > INT32_MAX || a % per != 0)\n',
      '        if (a + span > INT32_MAX)\n'),
     ('a-view-over-a-blob', PACK,
-     '        const DData *buffer = child->kind == K_BUFFER ? child->data\n',
-     '        const DData *buffer = child->kind != K_REFERENCE ? child->data\n'),
+     '    return item->kind == K_BUFFER ? item->data :',
+     '    return item->kind != K_REFERENCE ? item->data :'),
     ('a-view-past-a-fixed-buffer', PACK,
      '        if (buffer->max < 0 ? parent->end > buffer->length : parent->end > (uint64_t)buffer->max)\n',
      '        if (buffer->max < 0 ? false : parent->end > (uint64_t)buffer->max)\n'),
@@ -157,11 +158,34 @@ mutants = [
      '        if (parent->end > buffer->length && (u->grown += parent->end) > D_CLONE_PACK_MAX)\n',
      '        if ((u->grown += parent->end) > D_CLONE_PACK_MAX)\n'),
     ('an-image-data-over-any-view', PACK,
-     '        return array != NULL && image_array(array) ? 0 : refuse(u, D_UNPACK_CHILD, at);\n',
-     '        return array != NULL ? 0 : refuse(u, D_UNPACK_CHILD, at);\n'),
-    ('an-image-data-over-uint8-clamped-alone', PACK,
-     '(item->sub == JS_TYPED_ARRAY_UINT8C || item->sub == JS_TYPED_ARRAY_FLOAT16);\n',
-     'item->sub == JS_TYPED_ARRAY_UINT8C;\n'),
+     '        if (child->kind == K_VIEW) return image_array(image, child) ? 0 : refuse(u, D_UNPACK_CHILD, at);\n',
+     '        if (child->kind == K_VIEW) return 0;\n'),
+    ('an-image-data-over-a-float16-array', PACK,
+     '    return array->kind == K_VIEW && array->sub == JS_TYPED_ARRAY_UINT8C && array->size % 4 == 0 &&\n',
+     '    return array->kind == K_VIEW &&\n'
+     '           (array->sub == JS_TYPED_ARRAY_UINT8C || array->sub == JS_TYPED_ARRAY_FLOAT16) &&\n'
+     '           array->size % 4 == 0 &&\n'),
+    ('an-image-data-over-a-part-pixel', PACK,
+     ' && array->size % 4 == 0 &&\n',
+     ' &&\n'),
+    ('an-image-data-over-too-few-elements', PACK,
+     '           image->count * image->size == array->size / 4;\n',
+     '           image->count * image->size >= array->size / 4;\n'),
+    ('an-image-data-over-too-many-elements', PACK,
+     '           image->count * image->size == array->size / 4;\n',
+     '           image->count * image->size <= array->size / 4;\n'),
+    ('an-image-datas-pixels-in-32-bits', PACK,
+     '           image->count * image->size == array->size / 4;\n',
+     '           (uint32_t)(image->count * image->size) == array->size / 4;\n'),
+    ('an-image-data-over-a-resizable-buffer', PACK,
+     '        if (buffer == NULL || (imaged && buffer->max >= 0)) return refuse(u, D_UNPACK_CHILD, at);\n',
+     '        if (buffer == NULL || (imaged && buffer->max < -1)) return refuse(u, D_UNPACK_CHILD, at);\n'),
+    ('an-image-data-over-a-named-array-unchecked', PACK,
+     '        return image_array(image, array) && buffer != NULL',
+     '        return array->kind == K_VIEW && buffer != NULL'),
+    ('an-image-data-over-a-named-array-on-a-resizable-buffer', PACK,
+     ' && buffer != NULL && buffer->max < 0 ? 0 : refuse(u, D_UNPACK_CHILD, at);\n',
+     ' && buffer != NULL ? 0 : refuse(u, D_UNPACK_CHILD, at);\n'),
     ('an-image-data-of-height-0', PACK,
      '        if (a == 0 || b == 0) return refuse(u, D_UNPACK_BOUND, at);\n',
      '        if (a == 0) return refuse(u, D_UNPACK_BOUND, at);\n'),

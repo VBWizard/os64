@@ -304,6 +304,10 @@ static const PackCase kPackCases[] = {
      "var a=new Uint8ClampedArray(8);a[5]=9;var i=new ImageData(2,1);i.data[0]=4;"
      "return [i,new ImageData(a,1),new ImageData(a,2)]", NULL, NULL,
      "ok(got[0].width===2&&got[0].data[0]===4&&got[1].data===got[2].data&&got[1].height===2&&got[2].data[5]===9)", 0},
+    {"clone pack: ImageData after its array, over part of a buffer, and over a buffer transferred",
+     "var b=new ArrayBuffer(12),a=new Uint8ClampedArray(b,4,8);a[0]=7;var i=new ImageData(1,1);i.data[3]=6;"
+     "t=[i.data.buffer];return [a,new ImageData(a,2),i]", NULL, NULL,
+     "ok(got[1].data===got[0]&&got[1].height===1&&got[0].byteOffset===4&&got[0][0]===7&&got[2].data[3]===6)", 0},
     {"clone pack: arrays: holes, length, names and the last index",
      "var a=[1,,3];a.length=6;a.x='y';var b=[];b[4294967294]=1;b['4294967295']=2;return [a,b]", NULL, NULL,
      "ok(got[0].length===6&&!(1 in got[0])&&got[0][2]===3&&got[0].x==='y');"
@@ -529,7 +533,23 @@ static const PackForged kPackForged[] = {
     PF("ImageData over a Uint8ClampedArray", THREE "\x1d\x01\x01" "\x17\x00\x00\x04" "\x16\x00\x04\x01\x02\x03\x04",
        PR_NONE, 0),
     PF("ImageData over a Float16Array",
-       THREE "\x1d\x01\x01" "\x17\x09\x00\x04" "\x16\x00\x08\x00\x00\x00\x00\x00\x00\x00\x00", PR_NONE, 0),
+       THREE "\x1d\x01\x01" "\x17\x09\x00\x04" "\x16\x00\x08\x00\x00\x00\x00\x00\x00\x00\x00", PR_CHILD, 9),
+    PF("ImageData over too few elements", THREE "\x1d\x02\x01" "\x17\x00\x00\x04" "\x16\x00\x04\x01\x02\x03\x04",
+       PR_CHILD, 9),
+    PF("ImageData over too many elements",
+       THREE "\x1d\x01\x01" "\x17\x00\x00\x08" "\x16\x00\x08\x01\x02\x03\x04\x05\x06\x07\x08", PR_CHILD, 9),
+    PF("ImageData over a part pixel", THREE "\x1d\x01\x01" "\x17\x00\x00\x05" "\x16\x00\x05\x01\x02\x03\x04\x05",
+       PR_CHILD, 9),
+    /* (2^32-1)^2 is 1 in 32 bits. */
+    PF("ImageData whose pixels overflow 32 bits",
+       THREE "\x1d\xff\xff\xff\xff\x0f\xff\xff\xff\xff\x0f" "\x17\x00\x00\x04" "\x16\x00\x04\x01\x02\x03\x04", PR_CHILD,
+       17),
+    PF("ImageData over a resizable buffer",
+       THREE "\x1d\x01\x01" "\x17\x00\x00\x04" "\x16\x01\x04\x04\x01\x02\x03\x04", PR_CHILD, 13),
+    PF("ImageData over a view of a transfer slot",
+       "OCP1\x01\x03" "\x00\x04\x01\x02\x03\x04" "\x1d\x01\x01" "\x17\x00\x00\x04" "\x10\x00", PR_NONE, 0),
+    PF("ImageData over a view of a resizable transfer slot",
+       "OCP1\x01\x03" "\x01\x04\x04\x01\x02\x03\x04" "\x1d\x01\x01" "\x17\x00\x00\x04" "\x10\x00", PR_CHILD, 20),
     PF("ImageData over a DataView", THREE "\x1d\x01\x01" "\x17\x0c\x00\x04" "\x16\x00\x04\x01\x02\x03\x04", PR_CHILD, 9),
     PF("ImageData over an Int8Array", THREE "\x1d\x01\x01" "\x17\x01\x00\x04" "\x16\x00\x04\x01\x02\x03\x04", PR_CHILD,
        9),
@@ -537,6 +557,15 @@ static const PackForged kPackForged[] = {
     PF("ImageData over a reference to its array",
        "OCP1\x00\x05" "\x12\x02\x02" "\x00\x00\x17\x00\x00\x04" "\x16\x00\x04\x01\x02\x03\x04" "\x00\x01\x1d\x01\x01"
        "\x10\x02", PR_NONE, 0),
+    PF("ImageData over a reference to an array too long",
+       "OCP1\x00\x05" "\x12\x02\x02" "\x00\x00\x17\x00\x00\x08" "\x16\x00\x08\x01\x02\x03\x04\x05\x06\x07\x08"
+       "\x00\x01\x1d\x01\x01" "\x10\x02", PR_CHILD, 31),
+    PF("ImageData over a reference to an array over a resizable buffer",
+       "OCP1\x00\x05" "\x12\x02\x02" "\x00\x00\x17\x00\x00\x04" "\x16\x01\x04\x04\x01\x02\x03\x04" "\x00\x01\x1d\x01\x01"
+       "\x10\x02", PR_CHILD, 28),
+    PF("ImageData over a reference to a Float16Array",
+       "OCP1\x00\x05" "\x12\x02\x02" "\x00\x00\x17\x09\x00\x04" "\x16\x00\x08\x00\x00\x00\x00\x00\x00\x00\x00"
+       "\x00\x01\x1d\x01\x01" "\x10\x02", PR_CHILD, 31),
     PF("ImageData over a reference to a transfer slot", "OCP1\x01\x02" "\x00\x00" "\x1d\x01\x01" "\x10\x00", PR_CHILD,
        11),
     PF("an error of name 7", ONE "\x1a\x07\x00", PR_TAG, 7),

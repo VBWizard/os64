@@ -44,7 +44,8 @@
  *   the texts; the cause its child), 0x1B blob (flags 1 File, ctext type,
  *   [ctext name, 8-byte lastModified], v32 length, bytes), 0x1C
  *   DOMException (ctext name, ctext message), 0x1D ImageData (v32 width,
- *   v32 height; one child: a Uint8Clamped or Float16 view).
+ *   v32 height; one child: a Uint8ClampedArray of 4 x width x height
+ *   elements over a fixed buffer).
  *
  * WHAT A RECEIVER PAYS IS BOUNDED BY THE PACK: at most D_CLONE_PACK_ITEMS
  * items (the record costs it ~150 bytes an item where the wire costs 1 to
@@ -641,20 +642,39 @@ static const DData *buffer_named(const DUnpacker *u, uint32_t id)
     return item->kind == K_BUFFER ? item->data : NULL;
 }
 
-/* An ImageData's array: a view of a kind ImageData holds. */
-static bool image_array(const DItem *item)
+/* The buffer an item is or names, or NULL when it is or names something
+ * else. */
+static const DData *buffer_of(const DUnpacker *u, const DItem *item)
 {
-    return item->kind == K_VIEW && (item->sub == JS_TYPED_ARRAY_UINT8C || item->sub == JS_TYPED_ARRAY_FLOAT16);
+    return item->kind == K_BUFFER ? item->data : item->kind == K_REFERENCE ? buffer_named(u, item->id) : NULL;
+}
+
+/* Whether `array` is one `image`'s constructor would have held
+ * (image_data.c): a Uint8ClampedArray of four elements a pixel, exactly
+ * width by height pixels. The constructor takes a Float16Array only to
+ * refuse it, its pixel format being rgba-unorm8. Width, height and the
+ * view's length are each a v32, so the product holds in 64 bits and the
+ * comparison is exact. The array's buffer is fixed too, which is checked
+ * where the buffer is known. */
+static bool image_array(const DItem *image, const DItem *array)
+{
+    return array->kind == K_VIEW && array->sub == JS_TYPED_ARRAY_UINT8C && array->size % 4 == 0 &&
+           image->count * image->size == array->size / 4;
 }
 
 /* The one child a view or an ImageData takes, checked: a view's is a
- * buffer, which its bytes must reach; an ImageData's a view it can hold. */
+ * buffer, which its bytes must reach; an ImageData's an array it can hold
+ * (image_array), over a buffer that is not resizable, as the constructor
+ * refuses one (a shared one it cannot be given, and one never arrives). A
+ * view written inside its ImageData has its buffer checked when that
+ * arrives; an array named by a reference is complete, its buffer the item
+ * after it. */
 static int child_check(DUnpacker *u, const DOpen *parent, const DItem *child, const uint8_t *at)
 {
     if (parent->kind == K_VIEW) {
-        const DData *buffer = child->kind == K_BUFFER ? child->data
-            : child->kind == K_REFERENCE ? buffer_named(u, child->id) : NULL;
-        if (buffer == NULL) return refuse(u, D_UNPACK_CHILD, at);
+        const DData *buffer = buffer_of(u, child);
+        bool imaged = u->open_count > 1 && u->open[u->open_count - 2].kind == K_IMAGE_DATA;
+        if (buffer == NULL || (imaged && buffer->max >= 0)) return refuse(u, D_UNPACK_CHILD, at);
         /* A fixed buffer's length is what it was when the view was written.
          * A resizable one may have shrunk under a getter since, and the
          * reader grows it to the view's end and back, once for each view
@@ -669,11 +689,12 @@ static int child_check(DUnpacker *u, const DOpen *parent, const DItem *child, co
         return 0;
     }
     if (parent->kind == K_IMAGE_DATA) {
-        const DItem *array = child;
-        if (child->kind == K_REFERENCE)
-            array = child->id < u->out->transfer_count
-                ? NULL : &u->out->items[u->where[child->id - u->out->transfer_count]];
-        return array != NULL && image_array(array) ? 0 : refuse(u, D_UNPACK_CHILD, at);
+        const DItem *image = &u->out->items[parent->header];
+        if (child->kind == K_VIEW) return image_array(image, child) ? 0 : refuse(u, D_UNPACK_CHILD, at);
+        if (child->kind != K_REFERENCE || child->id < u->out->transfer_count) return refuse(u, D_UNPACK_CHILD, at);
+        const DItem *array = &u->out->items[u->where[child->id - u->out->transfer_count]];
+        const DData *buffer = array->kind == K_VIEW ? buffer_of(u, array + 1) : NULL;
+        return image_array(image, array) && buffer != NULL && buffer->max < 0 ? 0 : refuse(u, D_UNPACK_CHILD, at);
     }
     return 0;
 }
