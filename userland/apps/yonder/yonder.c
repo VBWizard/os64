@@ -244,6 +244,32 @@ static yonder_cookies_mode_t s_cookies_asked;
 #define BELL_FRAMES (1u << 11)    // the frames have work the next pass must do: their loads (frames_load_turn) or their layouts (frames_lay_out)
 #define BELL_KEYS (1u << 8)       // a media key was pressed for this window: keys_turn does it (keys.h)
 #define BELL_FULLSCREEN (1u << 9) // a page asked to enter or leave full screen: fs_turn answers it
+#define BELL_LINKS (1u << 12)     // a link to another window has news: windows_turn takes it (links.h)
+
+// Whether this window was started by a script's window.open in another
+// (`--opened`, WINDOW_OPEN.md § 6): its slots 0 to 2 are its link's ends.
+static bool s_opened;
+
+// WHAT YONDER SAYS OF ITSELF, a line on its own terminal (slot 1). An
+// opened window's slot 1 is its link to its opener, where a stray line
+// would break the records, so its lines go to the kernel log instead.
+static void say(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+static void say(const char *fmt, ...)
+{
+    char line[2048];
+    va_list args;
+    va_start(args, fmt);
+    int32_t n = os64_vsnprintf(line, sizeof(line), fmt, args);
+    va_end(args);
+    size_t length = n < 0 ? 0 : (size_t)n < sizeof(line) ? (size_t)n : sizeof(line) - 1;
+    if (!s_opened) {
+        (void)os64_write(1, line, length);
+        return;
+    }
+    if (length > 0 && line[length - 1] == '\n')
+        line[length - 1] = '\0';
+    os64_debug_log(line);
+}
 
 // A GIF frame that asks for 10 ms or less is shown for this long, as every
 // browser shows the ones that ask for "as fast as you can".
@@ -629,9 +655,9 @@ static bool faces_fallback(void)
         for (int st = 0; st < (int)OS64_FONT_FAMILY_STYLES; st++)
             os64_free(bytes[f][st]);
     if (ok && missing > 0)
-        os64_printf("yonder: %d of 12 faces missing from /etc/fonts (the first: %s); their "
-                    "families are drawn in what is there. `os64get` the fonts lot to fill them.\n",
-                    missing, first);
+        say("yonder: %d of 12 faces missing from /etc/fonts (the first: %s); their "
+            "families are drawn in what is there. `os64get` the fonts lot to fill them.\n",
+            missing, first);
     return ok;
 }
 
@@ -655,10 +681,10 @@ static const char *faces_open(void)
     // before the fallback speaks, by the config's own name for it.
     const char *why = os64_font_config_status_name(error.status);
     if (error.line > 0)
-        os64_printf("yonder: fonts.conf line %u could not be used (%s); using the shipped "
-                    "faces\n", (unsigned)error.line, why);
+        say("yonder: fonts.conf line %u could not be used (%s); using the shipped "
+            "faces\n", (unsigned)error.line, why);
     else
-        os64_printf("yonder: fonts.conf could not be used (%s); using the shipped faces\n", why);
+        say("yonder: fonts.conf could not be used (%s); using the shipped faces\n", why);
     return faces_fallback() ? NULL : "no faces for the page, not even the built-in one";
 }
 
@@ -3169,7 +3195,7 @@ static void cascade_check(const Page *p, const garb_cascade_t *updated, const ga
     for (char *c = why; *c != '\0'; c++)
         if ((unsigned char)*c < 0x20 || (unsigned char)*c == 0x7f) *c = '?';
     s_cascade_differed++;
-    os64_printf("yonder: cascade check: update %u differs from a fresh cascade at %s\n", s_cascade_checked, why);
+    say("yonder: cascade check: update %u differs from a fresh cascade at %s\n", s_cascade_checked, why);
     char line[1200];
     os64_snprintf(line, sizeof(line), "this yonder's checks: %u of %u differed; the latest, on this page, at %s",
                   s_cascade_differed, s_cascade_checked / s_cascade_check, why);
@@ -3217,7 +3243,7 @@ static void kept_read_check(const Page *p, const garb_cascade_t *built, const ga
     if (wrong != NULL) {
         s_read_differed++;
         os64_snprintf(latest, sizeof(latest), "%s", wrong);
-        os64_printf("yonder: kept read check: %s\n", wrong);
+        say("yonder: kept read check: %s\n", wrong);
     }
     char line[640];
     os64_snprintf(line, sizeof(line), "this yonder's checks: %u of %u differed%s%s", s_read_differed,
@@ -16996,8 +17022,8 @@ static void exit_follow(void)
     bool quiet = exit_settled() && now >= s_exit_quiet_from + EXIT_QUIET_MS;
     if (!quiet && now < s_exit_started + EXIT_GIVE_UP_MS)
         return;
-    os64_printf("yonder: %s, leaving\n",
-                quiet ? "the page is loaded and quiet" : "the page never went quiet in two minutes");
+    say("yonder: %s, leaving\n",
+        quiet ? "the page is loaded and quiet" : "the page never went quiet in two minutes");
     g.running = false;
 }
 
@@ -19929,13 +19955,13 @@ static void video_rate_say(void)
     s_video_rate_next_ms = now + (uint64_t)s_video_rate_s * 1000;
     if (!s_video_rate_legend) {
         s_video_rate_legend = true;
-        os64_printf("video-rate legend: t ms since boot; v the video; scr pictures that reached the glass a "
-                    "second (off its plane, a page paint that drew the picture, even one the page then painted "
-                    "over); gap the longest the glass went without a new one, ms, while it played in view and the "
-                    "window was not wholly covered (one partly behind another, the video hidden, reads as a "
-                    "gap); pick the pace's picks "
-                    "a second; drop its drops a second; plane 1 on its plane, 0 not; strip 1 its controls' strip "
-                    "drawn, 0 hidden, - no controls\n");
+        say("video-rate legend: t ms since boot; v the video; scr pictures that reached the glass a "
+            "second (off its plane, a page paint that drew the picture, even one the page then painted "
+            "over); gap the longest the glass went without a new one, ms, while it played in view and the "
+            "window was not wholly covered (one partly behind another, the video hidden, reads as a "
+            "gap); pick the pace's picks "
+            "a second; drop its drops a second; plane 1 on its plane, 0 not; strip 1 its controls' strip "
+            "drawn, 0 hidden, - no controls\n");
     }
     for (int32_t i = 0; i < VIDEOS_MAX; i++) {
         Video *v = &s_videos[i];
@@ -19957,8 +19983,8 @@ static void video_rate_say(void)
         for (int32_t k = 0; k < g.nplayers; k++)
             if (g.players[k]->video && g.players[k]->node == v->node)
                 strip = yonder_strip_drawn(&g.players[k]->strip) ? "1" : "0";
-        os64_printf("video-rate,t=%lu,v=%d,scr=%s,gap=%lu,pick=%s,drop=%s,plane=%d,strip=%s\n", (unsigned long)now,
-                    (int)i, gfps, (unsigned long)(v->glass_gap_us / 1000), fps, drops, v->placed ? 1 : 0, strip);
+        say("video-rate,t=%lu,v=%d,scr=%s,gap=%lu,pick=%s,drop=%s,plane=%d,strip=%s\n", (unsigned long)now,
+            (int)i, gfps, (unsigned long)(v->glass_gap_us / 1000), fps, drops, v->placed ? 1 : 0, strip);
         v->glass_gap_us = 0;
     }
 }
@@ -20668,8 +20694,8 @@ static void planes_prepare(void)
             // page's again, painted from `frame`. Said on the console with
             // the GUI's answer, since a plane ending under a live window is
             // not meant to happen.
-            os64_printf("plane: video %d's plane %s (the GUI's answer %d)\n", (int)i,
-                        f.plane_state == OS64_MEDIA_PLANE_ENDED ? "ended" : "was refused", f.plane_refusal);
+            say("plane: video %d's plane %s (the GUI's answer %d)\n", (int)i,
+                f.plane_state == OS64_MEDIA_PLANE_ENDED ? "ended" : "was refused", f.plane_refusal);
             v->ask_again_ms = yonder_now_ms() + PLANE_HOLD_OFF_MS;
             if (v->placed)
                 plane_mark_window(v->placed_clip);
@@ -21154,10 +21180,10 @@ static void plane_check_row(Video *v, int32_t x, int32_t y, const uint32_t *pain
         v->checked_wrong += wrong;
         if (wrong && !*said) {
             *said = true;
-            os64_printf("plane-check: video %d at %d,%d: the page painted %06x, the plane would show %06x "
-                        "(content %08x, %s)\n", (int)(v - s_videos), (int)(x + i), (int)y,
-                        (unsigned)(painted[i] & 0xffffffu), (unsigned)(shown & 0xffffffu), (unsigned)c,
-                        inside ? "inside an overlay" : "outside every overlay");
+            say("plane-check: video %d at %d,%d: the page painted %06x, the plane would show %06x "
+                "(content %08x, %s)\n", (int)(v - s_videos), (int)(x + i), (int)y,
+                (unsigned)(painted[i] & 0xffffffu), (unsigned)(shown & 0xffffffu), (unsigned)c,
+                inside ? "inside an overlay" : "outside every overlay");
         }
     }
 }
@@ -32589,10 +32615,10 @@ static bool controls_face_at(uint32_t zoom, os64_font_set_t **was, uint32_t *was
     }
     if (set == NULL) {
         if (!s_controls_refused)
-            os64_printf("yonder: the Web face (%s) could not be used (%s); form controls are "
-                        "drawn in the Interface font\n",
-                        s_fonts_conf.roles[OS64_FONT_CONFIG_WEB].face[0],
-                        os64_font_config_status_name(st));
+            say("yonder: the Web face (%s) could not be used (%s); form controls are "
+                "drawn in the Interface font\n",
+                s_fonts_conf.roles[OS64_FONT_CONFIG_WEB].face[0],
+                os64_font_config_status_name(st));
         s_controls_refused = true;
         // Already in the Interface font: a lend would only throw away what
         // the controls have laid out in it.
@@ -35213,7 +35239,7 @@ static void leave_times_said(bool window_early)
         at += (size_t)os64_snprintf(said + at, sizeof(said) - at, "%s %s %ld ms", i == LEAVE_WORKERS ? "" : ",",
                                     kStep[i], (long)((s_leave_at[i] - s_leave_at[i - 1]) / 1000));
     os64_debug_log(said);
-    os64_printf("%s\n", said);
+    say("%s\n", said);
 }
 
 // Leaving: yonder's window off the glass as soon as the kernel will take
@@ -35625,7 +35651,7 @@ int main(int argc, char **argv)
 {
     const char *why = faces_open();
     if (why != NULL) {
-        os64_printf("yonder: %s\n", why);
+        say("yonder: %s\n", why);
         return 1;
     }
     // The window is named after the page (title_follow). A FILE given on
@@ -35641,7 +35667,7 @@ int main(int argc, char **argv)
             if (address_arg == 0)
                 address_arg = arg;
             else
-                os64_printf("yonder: one address at a time; %s is passed over\n", argv[arg]);
+                say("yonder: one address at a time; %s is passed over\n", argv[arg]);
         }
         else if (os64_streq(argv[arg], "--script-audit"))
             s_script_audit = true;
@@ -35676,13 +35702,13 @@ int main(int argc, char **argv)
         else if (os64_strlen(argv[arg]) >= 12 && os64_memcmp(argv[arg], "--mse-quota=", 12) == 0) {
             const char *why = "";
             if (os64_media_fed_quota_parse(argv[arg] + 12, &s_mse_quota_picture, &s_mse_quota_sound, &why))
-                os64_printf("yonder: MSE quotas picture %lu KiB, sound %lu KiB (--mse-quota)\n",
-                            (unsigned long)((s_mse_quota_picture ? s_mse_quota_picture : OS64_MEDIA_QUOTA_PICTURE) >> 10),
-                            (unsigned long)((s_mse_quota_sound ? s_mse_quota_sound : OS64_MEDIA_QUOTA_SOUND) >> 10));
+                say("yonder: MSE quotas picture %lu KiB, sound %lu KiB (--mse-quota)\n",
+                    (unsigned long)((s_mse_quota_picture ? s_mse_quota_picture : OS64_MEDIA_QUOTA_PICTURE) >> 10),
+                    (unsigned long)((s_mse_quota_sound ? s_mse_quota_sound : OS64_MEDIA_QUOTA_SOUND) >> 10));
             else
-                os64_printf("yonder: %s: %s; the default quotas are kept (%lu MiB picture, %lu MiB sound)\n", argv[arg],
-                            why, (unsigned long)(OS64_MEDIA_QUOTA_PICTURE >> 20),
-                            (unsigned long)(OS64_MEDIA_QUOTA_SOUND >> 20));
+                say("yonder: %s: %s; the default quotas are kept (%lu MiB picture, %lu MiB sound)\n", argv[arg],
+                    why, (unsigned long)(OS64_MEDIA_QUOTA_PICTURE >> 20),
+                    (unsigned long)(OS64_MEDIA_QUOTA_SOUND >> 20));
         }
         else if (os64_streq(argv[arg], "--plane-check"))
             s_plane_check = 1;
@@ -35713,7 +35739,7 @@ int main(int argc, char **argv)
         else if (os64_streq(argv[arg], "--leave-times"))
             s_leave_times = true;
         else
-            os64_printf("yonder: no switch %s; it is passed over\n", argv[arg]);
+            say("yonder: no switch %s; it is passed over\n", argv[arg]);
     }
     s_exit_started = s_exit_quiet_from = yonder_now_ms();
     g.scripts_on = yonder_settings_saved_scripts();
@@ -35762,7 +35788,7 @@ int main(int argc, char **argv)
         .content_width = 860, .content_height = 640, .flags = OS64_GUI_WINDOW_HAS_SETTINGS,
         .remember = {"yonder-window.conf", OS64_WINDOW_REMEMBER_POSITION_SIZE_AND_MAXIMIZED}};
     if (os64_ui_window_open(&g.ui, &g.ctx, &g.win, &options) != OS64_UI_OK) {
-        os64_printf("yonder: window initialization failed (%ld)\n", (long)g.win);
+        say("yonder: window initialization failed (%ld)\n", (long)g.win);
         if (g.win > 0) (void)os64_gui_window_destroy(g.win);
         return 1;
     }
@@ -35795,7 +35821,7 @@ int main(int argc, char **argv)
     g.cache = yonder_settings_cache_open(); // NULL keeps nothing: pictures come from the network
 
     if (!os64_ui_on_gesture_cancel(&g.ui, pointer_widget_canceled)) {
-        os64_printf("yonder: could not install pointer cancellation observer\n");
+        say("yonder: could not install pointer cancellation observer\n");
         os64_gui_window_destroy(g.win);
         return 1;
     }

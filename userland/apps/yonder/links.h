@@ -285,6 +285,9 @@ typedef struct {
 } links_info_t;
 
 void links_info(const links_t *t, uint32_t slot, links_info_t *out);
+// What the last link freed from a slot came to, as it was then (its pid
+// -1): false when none has been.
+bool links_last(const links_t *t, uint32_t slot, links_info_t *out);
 
 typedef struct {
     uint64_t opened, found, unlinked;

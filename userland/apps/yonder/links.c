@@ -109,6 +109,11 @@ struct links {
     char doc_address[OWL_ADDRESS_MAX + 1];
     char doc_origin[OWL_ORIGIN_MAX + 1];
     uint64_t doc_serial;
+    // What each slot's last link came to, kept as its slot was freed
+    // (links_last).
+    bool has_last[LINKS_SLOTS];
+    links_info_t last[LINKS_SLOTS];
+    char last_origin[LINKS_SLOTS][OWL_ORIGIN_MAX + 1];
 };
 
 static const char *const kLinkRuleNames[] = {
@@ -233,11 +238,20 @@ static void list_free(LinkSlot *s, LinkNode *n)
     }
 }
 
+static void info_of(const LinkSlot *s, links_info_t *out);
+
 // The slot's threads are joined (or never ran): its storage goes and the
-// generation moves, so every token that named it now names nothing.
+// generation moves, so every token that named it now names nothing. What
+// the link came to stays for the record.
 static void slot_free(LinkSlot *s)
 {
     links_t *t = s->t;
+    uint32_t i = s->index;
+    info_of(s, &t->last[i]);
+    copy_text(t->last_origin[i], sizeof(t->last_origin[i]), s->mirror_origin);
+    t->last[i].origin = t->last_origin[i];
+    t->last[i].pid = -1;
+    t->has_last[i] = true;
     list_free(s, s->rq_head);
     list_free(s, s->sq_head);
     list_free(s, s->page_head);
@@ -1423,6 +1437,10 @@ bool links_reaped(links_t *t, int64_t pid)
     for (uint32_t i = 0; i < LINKS_PROCESSES; i++)
         if (t->rows[i].used && t->rows[i].pid == pid) {
             t->rows[i] = (LinkRow){0};
+            // The row may be the next window's before this link ends: the
+            // link lets go of it now, so it can never name that window.
+            for (uint32_t j = 0; j < LINKS_SLOTS; j++)
+                if (t->slots[j] && t->slots[j]->row == (int32_t)i) t->slots[j]->row = -1;
             return true;
         }
     return false;
@@ -1485,6 +1503,20 @@ void links_info(const links_t *t, uint32_t slot, links_info_t *out)
         out->pid = -1;
         return;
     }
+    info_of(s, out);
+}
+
+bool links_last(const links_t *t, uint32_t slot, links_info_t *out)
+{
+    if (!t || slot >= LINKS_SLOTS || !t->has_last[slot]) return false;
+    *out = t->last[slot];
+    return true;
+}
+
+static void info_of(const LinkSlot *s, links_info_t *out)
+{
+    const links_t *t = s->t;
+    os64_memset(out, 0, sizeof(*out));
     LinkSlot *w = (LinkSlot *)s;
     os64_lock_acquire(&w->lock);
     out->out_records = s->out_records;

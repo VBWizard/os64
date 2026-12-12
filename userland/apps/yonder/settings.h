@@ -139,6 +139,12 @@ bool yonder_settings_saved_mse(void);
 // `frames = on` (IFRAME.md § The Page tree); anything else, or no key,
 // leaves the page's binding standalone. Read at start.
 bool yonder_settings_saved_frames(void);
+// A key with no row in the dialog: a page's script may open windows
+// (window.open, WINDOW_OPEN.md) only with `popups = allow`, without case;
+// `off`, or no key, refuses them. Anything else is read as off, `*refused`
+// the status line's sentence for it: `ask` among them, which is not built.
+// Read at start.
+bool yonder_settings_saved_popups(const char **refused);
 bool yonder_settings_saved_web_audio(void);
 // yonder.conf's `ledger` developer key: where each page's script time goes,
 // written to its record beside the paint counts (`on`), and with a sampling
