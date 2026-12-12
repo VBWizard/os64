@@ -219,6 +219,7 @@ static void case_followed(void)
     c->end(c->ctx, OS64_FETCH_OK, false, NULL);
     c->begin(c->ctx, "https://b.test/api", "PUT", 0);
     c->headed(c->ctx, 200, "OK", false);
+    c->piece(c->ctx, "y", 1);
     c->end(c->ctx, OS64_FETCH_OK, false, NULL);
     yonder_net_flush(net, &kWriter, true);
     CHECK(has(1, "a redirect, handed back to its asker to follow or refuse\n") && !has(1, "after: "));
@@ -226,6 +227,7 @@ static void case_followed(void)
     CHECK(has(3, "after: message 1, which redirected it (redirect 1)\nafter: the preflight in message 2\n"));
     CHECK(has(4, "asked by: fetch\nafter: message 3, the same request asked again\nasked: ") &&
           !has(4, "redirect"));
+    CHECK(has(4, "< body: 1 byte, shown whole\n<| y\nend\n"));
     if (failures)
         show(3);
     yonder_net_tap_done(tap);
@@ -259,7 +261,7 @@ static void case_endings(void)
     d->end(d->ctx, OS64_FETCH_OK, true, "redirected; its body was not read");
     d->begin(d->ctx, "http://a.test/new", "GET", 1);
     d->headed(d->ctx, 200, "OK", false);
-    d->piece(d->ctx, "<html>", 6);
+    d->piece(d->ctx, "<", 1);
     d->end(d->ctx, OS64_FETCH_INTERRUPTED, false, "interrupted");
     yonder_net_flush(net, &kWriter, false);
 
@@ -271,12 +273,12 @@ static void case_endings(void)
     CHECK(has(4, "asked by: document\n") && has(4, "redirected; its body was not read\n") &&
           has(4, "< body: 0 bytes, not shown: the page's bytes are a.test-0001.html\n"));
     CHECK(has(5, "after: message 4, which redirected it (redirect 1)\n") && has(5, "cancelled\n") &&
-          has(5, "< body: 6 bytes, not shown: the page's bytes are a.test-0001.html\n") && !has(5, "<| "));
+          has(5, "< body: 1 byte, not shown: the page's bytes are a.test-0001.html\n") && !has(5, "<| "));
     CHECK(strstr(s_index, "\n1\tpreflight fetch\tOPTIONS\thttps://b.test/api\t204\t0\t0\n") &&
           strstr(s_index, "\n2\tfetch\tPOST\thttps://b.test/api\t307 redirect\t") &&
           strstr(s_index, "\n3\tfetch\tPOST\thttps://b.test/next\tfailed: no road to b.test: connection refused\t") &&
           strstr(s_index, "\n4\tdocument\tGET\thttp://a.test/old\t301 redirected\t0\t0\n") &&
-          strstr(s_index, "\n5\tdocument\tGET\thttp://a.test/new\tcancelled\t0\t6\n") &&
+          strstr(s_index, "\n5\tdocument\tGET\thttp://a.test/new\tcancelled\t0\t1\n") &&
           strstr(s_index, "# kept 5 of 5; not kept: 0 past 2000 messages, 0 past 16 MiB, 0 for want"));
     if (failures) {
         for (uint32_t i = 1; i <= 5; i++)

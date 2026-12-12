@@ -586,7 +586,7 @@ static void outcome(Text *t, const Message *m, bool leaving, bool index)
 // A body's length, and how much of it the file shows.
 static void body_size(Text *t, const char *prefix, uint64_t len, bool ended)
 {
-    addf(t, "%sbody: %lu bytes", prefix, (unsigned long)len);
+    addf(t, "%sbody: %lu byte%s", prefix, (unsigned long)len, len == 1 ? "" : "s");
     if (!ended)
         addf(t, " so far, the first %lu shown\n", (unsigned long)smaller(len, YONDER_NET_BODY_SHOWN));
     else if (len <= YONDER_NET_BODY_SHOWN)
@@ -661,7 +661,8 @@ static void render(Text *t, const yonder_net_t *net, const Message *m, const uin
             addf(t, "< head: %lu bytes, the first %lu shown\n", (unsigned long)m->ans_head,
                  (unsigned long)YONDER_NET_HEAD_SHOWN);
         if (tap->note != NULL) {
-            addf(t, "< body: %lu bytes%s, not shown: ", (unsigned long)m->ans_body, m->ended ? "" : " so far");
+            addf(t, "< body: %lu byte%s%s, not shown: ", (unsigned long)m->ans_body, m->ans_body == 1 ? "" : "s",
+                 m->ended ? "" : " so far");
             adds(t, tap->note);
             adds(t, "\n");
         } else {
