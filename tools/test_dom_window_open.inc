@@ -41,13 +41,14 @@ typedef struct {
     unsigned queued;
     int open_to;
     unsigned opens, unlinked, closes, focuses, navigates, disowns, ended, close_selfs, posts;
+    unsigned heard_messages, heard_errors;
     char asked_address[OS64_DOM_URL_MAX], asked_name[64];
     size_t asked_name_length;
     os64_dom_window_features_t asked_features;
     os64_dom_context_t *asked_context, *ended_context;
     os64_dom_t *asked_source, *navigate_source;
     char navigated[OS64_DOM_URL_MAX];
-    bool navigate_replace, nested, link_unlinked;
+    bool navigate_replace, nested, link_unlinked, closed_keeps;
     os64_dom_arrival_t nested_arrival;
     os64_dom_context_t *watch_root;
     os64_dom_t *watch_next;
@@ -138,13 +139,20 @@ static os64_dom_link_answer_t wo_link_ask(void *opaque, os64_dom_link_t token, c
 }
 
 /* The opened side reads as about:blank of its opener's origin until it
- * has said hello. */
+ * has said hello. A closed link answers no address, or, with
+ * `closed_keeps`, the last address and origin it had, which a host may
+ * leave in place. */
 static void wo_state(void *opaque, os64_dom_link_t token, os64_dom_window_state_t *out)
 {
     unsigned k = wo_window(opaque);
     WoLink *link = wo_link(token);
+    unsigned other = link ? (k == link->opener ? link->opened : link->opener) : 0;
+    if (link && link->closed && wo.closed_keeps) {
+        *out = (os64_dom_window_state_t){.closed = true, .serial = wo.windows[other].serial + 2,
+                                         .address = wo.windows[other].address, .origin = wo.windows[other].origin};
+        return;
+    }
     if (!link || link->closed) { *out = (os64_dom_window_state_t){.closed = true, .address = ""}; return; }
-    unsigned other = k == link->opener ? link->opened : link->opener;
     if (other == link->opened && !link->hello) {
         *out = (os64_dom_window_state_t){.serial = 1, .address = "about:blank",
                                          .origin = wo.windows[link->opener].origin};
@@ -199,6 +207,16 @@ static JSValue wo_attempts(JSContext *ctx, JSValueConst self, int argc, JSValueC
     return JS_NewFloat64(ctx, (double)attempts);
 }
 
+/* hear(true) counts a messageerror, hear(false) a message: kept here, so
+ * the count survives a runtime that failed. */
+static JSValue wo_hear(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
+{
+    (void)self;
+    if (argc > 0 && JS_ToBool(ctx, argv[0])) wo.heard_errors++;
+    else wo.heard_messages++;
+    return JS_UNDEFINED;
+}
+
 /* Three standalone windows, each its own runtime: an opener of a.test, a
  * window of b.test and one of a.test. */
 static bool wo_open_standalone(void)
@@ -220,6 +238,7 @@ static bool wo_open_standalone(void)
                                                OS64_JS_ABI_ID, &(os64_js_outcome_t){0});
         JSValue global = JS_GetGlobalObject(ctx);
         JS_SetPropertyStr(ctx, global, "attempts", JS_NewCFunction(ctx, wo_attempts, "attempts", 0));
+        JS_SetPropertyStr(ctx, global, "hear", JS_NewCFunction(ctx, wo_hear, "hear", 1));
         JS_FreeValue(ctx, global);
     }
     return true;
@@ -452,6 +471,67 @@ static void wo_message_cases(void)
     check(dom_settled(), "window messages: teardown returns every allocation");
 }
 
+/* Three fresh windows; window 0 opens window 1 and posts to it, and window
+ * 1's listeners count through `hear`. The waiting pack is `*message`. */
+static void wo_arrival_setup(os64_dom_window_message_t *message)
+{
+    check(wo_open_standalone(), "arrival cuts: three windows");
+    wo_run(0, "globalThis.w=open('/x');w.postMessage({a:[1,2],b:'x'.repeat(100),c:new Map([[1,{d:2}]])},'*');",
+           "arrival cuts: a post");
+    os64_js_outcome_t out;
+    check(wo.queued == 1 && os64_dom_window_opened(wo.windows[1].dom, wo_token(0), OS64_DOM_OPENED_BY_SCRIPT, &out) ==
+                                OS64_JS_OK, "arrival cuts: the opened window, a message waiting for it");
+    wo_run(1, "onmessage=()=>hear(false);onmessageerror=()=>hear(true);", "arrival cuts: the listeners count");
+    *message = (os64_dom_window_message_t){.origin = wo.queue[0].origin, .target_origin = "*",
+                                           .pack = wo.queue[0].pack, .pack_length = wo.queue[0].length};
+}
+
+/* An allocation refused while an arrival is taken, in either heap: the
+ * arrival FAILS and dispatches nothing, neither a message nor a
+ * messageerror, since an engine that could not read the pack says nothing
+ * about the bytes. The unpack's own allocations are among the points in
+ * the sanitized profile, whose engine asks the allocator for each block.
+ * A pack that breaks a rule is the messageerror. Each point has fresh
+ * windows: a refused engine allocation fails the runtime it was asked in. */
+static void wo_arrival_cut_cases(void)
+{
+    os64_dom_window_message_t message;
+    os64_dom_arrival_refusal_t refusal;
+    os64_js_outcome_t out;
+    wo_arrival_setup(&message);
+    check(os64_dom_window_message(wo.windows[1].dom, wo_token(0), &message, &refusal, &out) == OS64_DOM_ARRIVAL_MESSAGE &&
+          wo.heard_messages == 1 && wo.heard_errors == 0, "arrival cuts: the pack arrives whole, one message heard");
+    uint8_t junk[] = {0x00, 0x01, 0x02};
+    os64_dom_window_message_t bad = {.origin = "https://a.test", .target_origin = "*", .pack = junk,
+                                     .pack_length = sizeof(junk)};
+    check(os64_dom_window_message(wo.windows[1].dom, wo_token(0), &bad, &refusal, &out) == OS64_DOM_ARRIVAL_ERROR &&
+          refusal.rule != 0 && wo.heard_messages == 1 && wo.heard_errors == 1,
+          "arrival cuts: a pack that breaks a rule is an error, one messageerror heard");
+    wo_close_standalone();
+    size_t failed[2] = {0, 0};
+    for (int heap = 0; heap < 2; heap++)
+        for (size_t at = 1;; at++) {
+            wo_arrival_setup(&message);
+            Cut *cut = heap ? &engine_cut : &binding_cut;
+            cut_arm(cut, (heap ? attempts : dom_attempts) + at);
+            os64_dom_arrival_t arrival = os64_dom_window_message(wo.windows[1].dom, wo_token(0), &message, &refusal, &out);
+            bool met = cut_end(cut);
+            if (!met)
+                check(arrival == OS64_DOM_ARRIVAL_MESSAGE && wo.heard_messages == 1 && wo.heard_errors == 0,
+                      "arrival cuts: past the last allocation the pack arrives, heard once");
+            else {
+                failed[heap]++;
+                check(arrival == OS64_DOM_ARRIVAL_FAILED && wo.heard_messages == 0 && wo.heard_errors == 0,
+                      "arrival cuts: a refused allocation fails the arrival and dispatches nothing");
+            }
+            wo_close_standalone();
+            check(dom_settled(), "arrival cuts: a refused allocation returns every other");
+            if (!met) break;
+        }
+    check(failed[0] > 0 && failed[1] > 0, "arrival cuts: each heap has allocations to refuse");
+    printf("window.open arrival cuts: %zu and %zu arrivals failed (binding, engine)\n", failed[0], failed[1]);
+}
+
 static void wo_location_cases(void)
 {
     check(wo_open_standalone(), "window location: three windows");
@@ -500,6 +580,18 @@ static void wo_location_cases(void)
     wo.windows[2].address = "https://a.test/moved";
     wo_run(0, "assert(v.location.href==='https://a.test/moved','a new serial reads again');",
            "window location: the serial moves");
+    /* libdom empties a closed mirror itself: a host that still answers the
+     * last address, origin and serial, the serial v's href was last read
+     * at, is read as "" and "null" all the same. */
+    wo.closed_keeps = true;
+    wo_run(0,
+        "w.close();v.close();"
+        "for(const x of [w,v]){const l=x.location;"
+        "assert(x.closed===true&&l.href===''&&l.toString()===''&&l.origin==='null','href, toString and origin');"
+        "for(const k of ['protocol','host','hostname','port','pathname','search','hash'])"
+        "assert(l[k]==='','the part '+k+' is empty');}",
+        "window location: a closed mirror whose host kept its address");
+    wo.closed_keeps = false;
     /* A closed mirror is an empty Location for every reader, so a poll of
      * href then closed reaches its closed check; w's mirror was of another
      * origin, v's of this one. */
@@ -871,6 +963,25 @@ static void wo_frames_cases(void)
           "window.open frames: removed in a conversion, nothing asked and nothing ended");
     check(os64_dom_context_discard(c5, os64_dom_context_generation(c5), &out) == OS64_JS_OK && wo.ended == 2,
           "window.open frames: a frame that never asked ends nothing");
+    /* A frame whose one ask was for an unlinked window still ends once: the
+     * host may hold an ask filed under that context that made no link, and
+     * the end is how it learns the context has gone. */
+    os64_dom_child_t lone = wo_child(cluster, &b, "https://b.test/lone");
+    wo_realm_run(realm, "const f=document.createElement('iframe');f.id='seven';document.body.append(f);",
+                 "window.open frames: a frame that asks only unlinked");
+    os64_dom_context_t *c7 = os64_dom_context_create(cluster, root, lone.binding, native_id(document->document, "seven"),
+                                                     "lone", &out).context;
+    check(c7 != NULL, "window.open frames: the unlinked asker holds a window");
+    wo_provide(lone.binding, 0);
+    unsigned unlinked = wo.unlinked;
+    wo_realm_run(lone.realm, "assert(open('/u','_blank','noopener')===null,'unlinked: null');",
+                 "window.open frames: the frame asks for an unlinked window");
+    check(wo.unlinked == unlinked + 1 && wo.asked_context == c7 && wo.ended == 2,
+          "window.open frames: asked unlinked under its context, nothing ended");
+    wo_realm_run(realm, "document.getElementById('seven').remove();", "window.open frames: the unlinked asker removed");
+    check(wo.ended == 3 && wo.ended_context == c7, "window.open frames: the unlinked asker ended once");
+    check(os64_dom_context_discard(c7, os64_dom_context_generation(c7), &out) == OS64_JS_OK && wo.ended == 3,
+          "window.open frames: its discard ends nothing more");
     /* The top's own asks never end a context; a frame discarded by the top's
      * replacement ends after the commit. */
     wo_realm_run(first.realm, "open('/v');", "window.open frames: the same-origin frame asks");
@@ -882,7 +993,7 @@ static void wo_frames_cases(void)
     wo.watch_next = next.binding;
     check(os64_dom_context_replace(root, os64_dom_context_generation(root), next.binding, &out) == OS64_JS_OK,
           "window.open frames: the top navigates");
-    check(wo.ended == 3 && wo.ended_context == c1 && wo.ended_after_commit,
+    check(wo.ended == 4 && wo.ended_context == c1 && wo.ended_after_commit,
           "window.open frames: the frame it discarded ended after the commit, the top did not");
     wo_realm_run(next.realm, "assert(window.name==='the-top','an opened window keeps its name');",
                  "window.open frames: the name across origins");
@@ -897,6 +1008,7 @@ static void dom_window_open_cases(void)
 {
     wo_handles_cases();
     wo_message_cases();
+    wo_arrival_cut_cases();
     wo_location_cases();
     wo_opened_cases();
     wo_frames_cases();

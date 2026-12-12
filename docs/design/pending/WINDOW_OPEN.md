@@ -822,25 +822,30 @@ post and its reply with `event.source === w`, MISMATCH, UNHEARD, a refused
 pack, a forged RegExp, NO_DOCUMENT, REFUSED inside a loan, FULL, transfers
 and a port, a link closed by a getter; the mirror cross-origin and
 same-origin, its navigations, a poll of 1,000 reads of each with no
-allocation, and both closed, read empty without a throw; the opened
+allocation, and both closed, read empty without a throw, also when the
+host still answers the last address, origin and serial; the opened
 window's opener, disown and close, and an opener whose link has closed;
 `noopener` null when the host links anyway. A window with frames: the
 keywords, names and familiarity, a frame in the markup never touched and
 one appended in the same task found by name through the frames hook, the
 host's `open` asked nothing, and one the hook refuses left to the host's
 `open`, a named frame with `noopener`, a cross-realm function, `top.close()` from either frame,
-`context_ended` on removal and after a replace's commit, never for the
-root, a frame that removed its own iframe (or had it removed inside the
+`context_ended` on removal (a frame whose one ask was unlinked included)
+and after a replace's commit, never for the root, a frame that removed
+its own iframe (or had it removed inside the
 address's conversion) and one whose realm retired inside it opening
 nothing and answering `null`, a keyword included, the three-argument
 `document.open` there throwing, `context_ended` still told once, and the
 opened top's name kept across an origin change. Every
 allocation refused in turn across an open, a post, a location read and an
-arrival. `tools/test_window_open_mutants.py`, one mutant for each rule,
+arrival; and in an arrival alone, in each heap, where every refusal FAILS
+and dispatches nothing, the listeners counted outside the page's runtime.
+`tools/test_window_open_mutants.py`, one mutant for each rule,
 56 of them, each built under the suite's `-Werror`.
 
-`--window-open` makes 337 checks in about 1 s in the target profile and
-1,798 in about 30 s sanitized, where the sweep refuses 248 allocations.
+`--window-open` makes 409 checks in about 1 s in the target profile and
+2,644 in about 43 s sanitized, where the sweep refuses 248 allocations and
+the arrival's own refusals fail 90 arrivals.
 
 **Booked** (DEBTS.md § Classic browser scripting): the mirror's other
 keys; `noreferrer` on an existing context; HTML's termination nesting
