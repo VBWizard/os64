@@ -34747,9 +34747,13 @@ static void windows_turn(void)
     uint64_t now = yonder_now_us();
     links_turn(s_links, now);
     windows_mirrors();
-    if (s_start_held && links_hold(s_links, now) != LINKS_HOLD_WAITING) {
+    // A NAVIGATE the opener sent while the start was held has been made in
+    // this turn already, and replaces the start's, which never began.
+    links_hold_t hold = s_start_held ? links_hold(s_links, now) : LINKS_HOLD_NONE;
+    if (s_start_held && hold != LINKS_HOLD_WAITING) {
         s_start_held = false;
-        windows_navigate(NULL, LINKS_NO_TOKEN, NULL, &s_start.navigate);
+        if (hold != LINKS_HOLD_SUPERSEDED)
+            windows_navigate(NULL, LINKS_NO_TOKEN, NULL, &s_start.navigate);
     }
     windows_no_document();
 }
@@ -34768,8 +34772,9 @@ static uint64_t windows_due(void)
 // initiator's navigation. When HELLO says the opener's cookies follow, the
 // NAVIGATE waits for them (links_hold: their END, the link's end, or
 // LINKS_JAR_MS), while the loop turns, paints and takes input; windows_turn
-// performs it. A start that is not whole, or unlinked, has its ends closed,
-// and the window makes its table at its first open.
+// performs it, unless a NAVIGATE from the opener came while it waited,
+// which replaces it. A start that is not whole, or unlinked, has its ends
+// closed, and the window makes its table at its first open.
 static void windows_start(int32_t in, int32_t out, int32_t copy)
 {
     span_text(s_start.hello.name, s_opened_name, sizeof(s_opened_name));
@@ -34926,11 +34931,13 @@ static void diag_windows(Page *p)
                   (unsigned long)c.severed_by_policy);
     yonder_diag_windows_fact(p->diag, "windows", line);
     // The first load's wait for the opener's cookies, by how it ended (a
-    // late one is a slow first sync), and the removals the jar let go
-    // without telling.
-    os64_snprintf(line, sizeof(line), "first load held: end %lu, link ended %lu, late %lu; removals forgotten %lu",
+    // late one is a slow first sync; a superseded one was replaced by the
+    // opener's own navigation), and the removals the jar let go without
+    // telling.
+    os64_snprintf(line, sizeof(line),
+                  "first load held: end %lu, link ended %lu, late %lu, superseded %lu; removals forgotten %lu",
                   (unsigned long)c.hold_end, (unsigned long)c.hold_ended, (unsigned long)c.hold_late,
-                  (unsigned long)way_jar_forgotten(g.way.jar));
+                  (unsigned long)c.hold_superseded, (unsigned long)way_jar_forgotten(g.way.jar));
     yonder_diag_windows_fact(p->diag, "windows jar", line);
     os64_snprintf(line, sizeof(line),
                   "popups off %lu, at the limit %lu, long name %lu, javascript %lu, no memory %lu, spawn failed %lu",

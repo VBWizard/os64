@@ -281,13 +281,15 @@ typedef enum {
 // told what the jar has changed since its cursor at the turn, at most once
 // in LINKS_TELL_MS, and at once ahead of a POST, a NAVIGATE and each
 // record that ends a side's writing, so a message is never read before
-// the cookies set ahead of it. A JAR is held to the bound as a POST is: one
-// that does not fit answers FULL, its cursor where it was, and so does the
-// POST or NAVIGATE behind it. The JAR ahead of a record that ends a side's
-// writing is queued whatever the queue holds, as that record is. When the
-// opener's jar has anything to tell, HELLO says a tell follows the start;
-// it is the first the link writes after the start's records, from stamp 0,
-// and the JAR that completes it is marked OWL_JAR_END (an empty one if
+// the cookies set ahead of it. A JAR is held to the bound as a POST is:
+// when one does not fit, the cursor stays after the last JAR queued, and
+// the POST or NAVIGATE behind it answers FULL. The JAR ahead of a record
+// that ends a side's writing is queued whatever the queue holds, as that
+// record is. When the opener tells the link its jar, HELLO says a tell
+// follows the start, whether or not the jar has anything stamped yet: a
+// cookie set after the open and before the tell is written is in it. That
+// tell is the first the link writes after the start's records, from stamp
+// 0, and the JAR that completes it is marked OWL_JAR_END (an empty one if
 // nothing was left to tell). A JAR's changes are checked whole as the
 // reader takes it, and a JAR that breaks the jar's format breaks the link.
 // A JAR is applied when the turn reaches it, ahead of any MESSAGE behind it.
@@ -332,13 +334,18 @@ uint32_t links_tell_all(links_t *t);
 // HELLO says one follows, and never longer than LINKS_JAR_MS from the
 // start: the window runs its turn meanwhile and only that load waits. The
 // wait ends at the parent link's JAR marked OWL_JAR_END, at the link's end,
-// or at the deadline, each answered once and counted (links_counts_t).
+// or at the deadline, each answered once and counted (links_counts_t). A
+// NAVIGATE from the parent link applied while it waits (window.open(url)
+// and then w.location) supersedes the held load, which never began, as a
+// later navigation cancels an earlier one: the answer says not to make it,
+// and it wins over an END applied in the same turn.
 typedef enum {
-    LINKS_HOLD_NONE,     // nothing waits: never held, or the end already answered
-    LINKS_HOLD_WAITING,  // the first load waits
-    LINKS_HOLD_END,      // ends now: the opener's first tell is in the jar
-    LINKS_HOLD_ENDED,    // ends now: the parent link ended first
-    LINKS_HOLD_LATE,     // ends now: LINKS_JAR_MS passed first
+    LINKS_HOLD_NONE,       // nothing waits: never held, or the end already answered
+    LINKS_HOLD_WAITING,    // the first load waits
+    LINKS_HOLD_END,        // ends now: the opener's first tell is in the jar
+    LINKS_HOLD_ENDED,      // ends now: the parent link ended first
+    LINKS_HOLD_LATE,       // ends now: LINKS_JAR_MS passed first
+    LINKS_HOLD_SUPERSEDED, // ends now, the load not made: the parent link navigated the window
 } links_hold_t;
 links_hold_t links_hold(links_t *t, uint64_t now_us);
 
@@ -419,7 +426,7 @@ typedef struct {
     uint64_t spawn_failed;
     uint64_t severed_by_policy;  // links links_policy_sever severed
     // How the first load's hold ended (links_hold).
-    uint64_t hold_end, hold_ended, hold_late;
+    uint64_t hold_end, hold_ended, hold_late, hold_superseded;
     uint32_t live;           // processes not yet reaped
 } links_counts_t;
 

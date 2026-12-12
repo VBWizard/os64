@@ -44,7 +44,7 @@
 
 /* The opener's address: the fixture's final address (stream_head). */
 #define WINDOWS_OPENER_ADDRESS "http://fixture.test/final"
-enum { WINDOWS_EXCHANGE, WINDOWS_OPENER_GOES, WINDOWS_SEVERED, WINDOWS_JAR };
+enum { WINDOWS_EXCHANGE, WINDOWS_OPENER_GOES, WINDOWS_SEVERED, WINDOWS_JAR, WINDOWS_SUPERSEDE };
 static int s_window_case;
 
 /* The child's record of each page it landed: the trip's address, Referer
@@ -127,14 +127,19 @@ static void opened_main(int32_t in, int32_t out, int32_t copy) {
      * deadline is ahead of it. */
     s_cookies=NULL;
     stream_window(); g.scripts_on=true; g.script_ms=5000; g.modern=true; g.running=true;
-    if (s_window_case==WINDOWS_JAR) { g.way.jar=way_jar_new(); now_ms=(uint64_t)clock_us/1000; }
+    bool jarred=s_window_case==WINDOWS_JAR || s_window_case==WINDOWS_SUPERSEDE;
+    if (jarred) { g.way.jar=way_jar_new(); now_ms=(uint64_t)clock_us/1000; }
     links_start_read(in,&s_start);
     check(s_start.ok,"opened window: its start reads whole off its slot 0");
     windows_start(in,out,copy);
     check(s_links!=NULL && links_parent(s_links)!=LINKS_NO_TOKEN,"opened window: its parent link is made");
-    if (s_window_case==WINDOWS_JAR)
+    if (jarred)
         check(s_start_held && fnav_trip()==NULL,
               "opened window (jar): HELLO says its opener's cookies follow, and its first load waits for them");
+    /* The opener's END and its NAVIGATE (w.location, once the link is
+     * open) both reach the reader before the first turn, which takes them
+     * together. */
+    if (s_window_case==WINDOWS_SUPERSEDE) nanosleep(&(struct timespec){1,0},NULL);
     uint64_t until=windows_wall_ms()+10000;
     while (g.running && windows_wall_ms()<until) {
         bool landed=opened_land();
@@ -144,11 +149,13 @@ static void opened_main(int32_t in, int32_t out, int32_t copy) {
     }
     if (s_nlanded>0) snprintf(s_landed[s_nlanded-1].said,sizeof(s_landed[0].said),"%s",load_log());
     const char *kind=s_window_case==WINDOWS_EXCHANGE ? "exchange" : s_window_case==WINDOWS_OPENER_GOES ? "opener goes"
-                     : s_window_case==WINDOWS_JAR ? "jar" : "severed";
+                     : s_window_case==WINDOWS_JAR ? "jar" : s_window_case==WINDOWS_SUPERSEDE ? "superseded"
+                     : "severed";
     char name[200];
     snprintf(name,sizeof(name),"opened window (%s): its first page is its opener's navigation, from the opener's "
              "address and origin",kind);
-    const char *first=s_window_case==WINDOWS_JAR ? "http://fixture.test/jar.html" : "http://b.test/child.html";
+    const char *first=s_window_case==WINDOWS_JAR ? "http://fixture.test/jar.html"
+                      : s_window_case==WINDOWS_SUPERSEDE ? "http://b.test/two.html" : "http://b.test/child.html";
     check(s_nlanded>=1 && os64_streq(s_landed[0].url,first) &&
           os64_streq(s_landed[0].referrer,WINDOWS_OPENER_ADDRESS) && os64_streq(s_landed[0].initiator,"fixture.test"),
           name);
@@ -162,6 +169,12 @@ static void opened_main(int32_t in, int32_t out, int32_t copy) {
               "opened window (jar): the wait ended at the opener's END, counted; it heard its opener and told it");
         check(!g.running && s_leaving!=NULL && strstr(s_leaving,"(CLOSE)")!=NULL,
               "opened window (jar): its opener's w.close() ends its loop");
+    } else if (s_window_case==WINDOWS_SUPERSEDE) {
+        links_counts_t c; links_counts(s_links,&c);
+        check(c.hold_superseded==1 && c.hold_end==0 && c.hold_ended==0 && c.hold_late==0 && s_nlanded==1,
+              "opened window (superseded): the held start is dropped for its opener's w.location, counted");
+        check(!g.running && s_leaving!=NULL && strstr(s_leaving,"window.close")!=NULL,
+              "opened window (superseded): the page it landed closes it");
     } else if (s_window_case==WINDOWS_EXCHANGE) {
         /* A name is a context's, and only a page with frames on has a root
          * context (scripts.c frames_root). */
@@ -332,6 +345,34 @@ static void windows_jar_case(const char *mode) {
     nfake_dirs=dirs;
 }
 
+/* A WINDOW SENT ELSEWHERE while its first load is held (the sign-in shape:
+ * a window opened inside the click, w.location when a fetch answers). The
+ * opener's jar is empty, and HELLO still says a tell follows, so the
+ * window holds its start; the opener's NAVIGATE, applied in the turn that
+ * applies END, replaces it (links_hold's SUPERSEDED). The start's address
+ * is a page and not about:blank: a blank start made after the trip would
+ * leave the trip running, and a page's would replace it. */
+static void windows_supersede_case(const char *mode) {
+    char name[240];
+    s_popups=true;
+    s_window_case=WINDOWS_SUPERSEDE;
+    s_nlanded=0; s_landed_trip=NULL;
+    s_reaped_before=s_reaped; s_failed_before=s_reaped_failed;
+    windows_load(WINDOWS_OPENER);
+    g.way.jar=way_jar_new();
+    check(frames_js("w=open('http://b.test/child.html','sup');say(w?'handle':'null')") && s_links!=NULL,
+          "windows (superseded): the page opens a window, holding an empty jar");
+    check(windows_until(windows_link_open),"windows (superseded): its link opens");
+    check(frames_js("w.location.href='http://b.test/two.html'"),"windows (superseded): the opener sends it elsewhere");
+    snprintf(name,sizeof(name),"windows (%s, superseded): the window lands the second address, not its held "
+             "start, and closes itself; its process is reaped, its checks passed",mode);
+    check(windows_until(windows_closed_seen) && windows_until(windows_reaped) && s_reaped_failed==s_failed_before,name);
+    load_drop();
+    windows_table_free();
+    way_jar_free(g.way.jar);
+    g.way.jar=NULL;
+}
+
 /* THE OPENER POLICY AT A HEAD (yonder.c coop_commit): the opener's own
  * navigation meets a head whose policy switches. The cut is made as the
  * head is taken; the window's policy moves only when the page on screen
@@ -493,6 +534,7 @@ static void windows_cases(void) {
     windows_table_free();
 
     windows_jar_case(mode);
+    windows_supersede_case(mode);
     windows_policy_case(mode);
 
     if (!s_frames_switch) return;

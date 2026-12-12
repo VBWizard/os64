@@ -138,8 +138,9 @@ struct links {
     bool watching;
     uint8_t *scratch;
     uint64_t told_oldest, now_us;
-    // The opened window's first load (links_hold).
-    bool holding, hold_end_seen;
+    // The opened window's first load (links_hold): `hold_superseded`, the
+    // parent link navigated the window while it was held.
+    bool holding, hold_end_seen, hold_superseded;
     uint64_t hold_by_us;
 };
 
@@ -731,10 +732,12 @@ links_open_answer_t links_open(links_t *t, const links_open_ask_t *ask, links_to
         t->counts.refused_memory++;
         return LINKS_REFUSED;
     }
-    // The first link watches the jar. HELLO says a tell follows when the
-    // jar has anything stamped to tell from 0.
+    // The first link watches the jar. HELLO says a tell follows whenever
+    // the link is told the jar, stamped or not yet: a cookie set before the
+    // start is written goes in that tell, ahead of the window's first
+    // request. A jar with nothing costs one empty END and a turn of hold.
     s->jar_on = jar_begin(t);
-    s->jar_end_owed = s->jar_on && t->env.jar->tells(t->env.opaque) > 0;
+    s->jar_end_owed = s->jar_on;
     s->start_policy = ask->opener_policy;
     s->start_length = compose_start(s->start, ask, s->jar_end_owed, &s->navigate_at);
     if (s->start_length == 0) {
@@ -1490,7 +1493,10 @@ links_hold_t links_hold(links_t *t, uint64_t now_us)
     if (!t || !t->holding) return LINKS_HOLD_NONE;
     const LinkSlot *s = slot_of(t, t->parent);
     links_hold_t end;
-    if (t->hold_end_seen) {
+    if (t->hold_superseded) {
+        end = LINKS_HOLD_SUPERSEDED;
+        t->counts.hold_superseded++;
+    } else if (t->hold_end_seen) {
         end = LINKS_HOLD_END;
         t->counts.hold_end++;
     } else if (!s || s->ended || !delivering(s)) {
@@ -1576,6 +1582,9 @@ static void apply(LinkSlot *s)
         case OWL_NAVIGATE: {
             owl_navigate_t navigate;
             owl_parse_navigate(n->bytes, n->length, &navigate);
+            // A later navigation replaces the held first load, which never
+            // began: links_hold answers SUPERSEDED, and the face drops it.
+            if (!s->child && t->holding) t->hold_superseded = true;
             t->env.navigate(t->env.opaque, token_of(s), s->context, &navigate);
             break;
         }

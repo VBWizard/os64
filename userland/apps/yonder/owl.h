@@ -79,7 +79,8 @@ typedef struct {
 #define OWL_HELLO_NOOPENER 0x02u
 #define OWL_HELLO_NOREFERRER 0x04u
 // The opener's first JAR follows the start: the opened window holds its
-// first load until a JAR marked OWL_JAR_END is applied (links.h).
+// first load until a JAR marked OWL_JAR_END is applied, or a NAVIGATE from
+// the opener replaces that load (links.h links_hold).
 #define OWL_HELLO_JAR 0x08u
 #define OWL_HELLO_BITS 0x0Fu
 typedef struct {
