@@ -110,7 +110,7 @@ static const DModernRow kModern[] = {
     {(const char *const[]){"FileReader", NULL}, d_file_reader_install},
     {(const char *const[]){"opener", "closed", "clientInformation", "isSecureContext", "frameElement", "origin",
                            "crossOriginIsolated", "originAgentCluster", "close", "moveTo", "moveBy", "resizeTo",
-                           "resizeBy", "captureEvents", "releaseEvents", "queueMicrotask", "ononline",
+                           "resizeBy", "captureEvents", "releaseEvents", "queueMicrotask", "open", "ononline",
                            "onoffline", "onlanguagechange", NULL},
      d_browsing_install},
     {(const char *const[]){"locationbar", "menubar", "personalbar", "scrollbars", "statusbar", "toolbar", "BarProp",

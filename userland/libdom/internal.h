@@ -24,6 +24,18 @@
 #include <dom/canvas.h>
 #include <dom/media.h>
 #include <dom/pointer.h>
+#include <dom/windows.h>
+
+/* The handles for windows a script opened that one holder keeps
+ * (window_open.inc): a browsing context's, or a binding's that has none.
+ * Weak: a handle unlists itself when it is collected, and a drain unlists
+ * them all before the holder is freed. */
+typedef struct DHandle DHandle;
+typedef struct {
+    DHandle *first;
+    struct os64_dom_context *context;
+    struct os64_dom *dom;
+} DHandleList;
 
 /* Embedded consumers of libdom's document listener. Registration happens
  * during binding construction, or later from outside any callback (the
@@ -518,6 +530,13 @@ struct os64_dom_context {
      * and both fields stay until the discard. */
     bool frame_removed;
     DNavigationRequest *navigation;
+    /* The handles of the links filed under this context (window_open.inc). */
+    DHandleList handles;
+    /* A document in this frame context called window.open for a new
+     * window, whatever the host answered; `ended_owed` marks one whose
+     * context_ended a context change owes once it has committed
+     * (browsing_context.inc). */
+    bool asked_window, ended_owed;
     size_t name_length;
     /* Reserved at admission: conversion may allocate, native rename does not.
      * Length preserves embedded NULs in script-supplied DOMStrings. */
@@ -1104,6 +1123,20 @@ struct os64_dom {
      * cleanup release messages waiting on ports that have not started. A
      * port shipped in a transfer list leaves it (message.c). */
     struct DPort *ports;
+    /* WINDOWS A SCRIPT OPENS (window_open.inc, dom/windows.h): the host's
+     * provider; the handles this binding keeps when it has no browsing
+     * context; and, for a top document in a window a script opened, the
+     * link to its opener and what os64_dom_window_opened said of it.
+     * `disowned` is also set by `opener = null`; `closing` by the first
+     * window.close() the provider was told of. */
+    os64_dom_windows_t windows;
+    DHandleList handles;
+    os64_dom_link_t parent_link;
+    uint32_t opened_flags;
+    bool disowned, closing;
+    /* toStringTag, hasInstance and isConcatSpreadable, taken at install by
+     * a binding with no Location exotic to borrow them from. */
+    JSAtom handle_symbols[3];
     void (*global_miss)(void *opaque, const char *name);
     void *global_miss_opaque;
     /* The Window's name index (window_index.inc), NULL until a named lookup
@@ -1176,6 +1209,27 @@ os64_dom_t *d_settings_binding(os64_dom_t *any, os64_js_settings_role_t role);
 /* window.postMessage's steps with the target already chosen (message.c), for
  * the cross-origin proxy's postMessage as for the Window's own member. */
 JSValue d_window_post_message(os64_dom_t *target, JSContext *ctx, int argc, JSValueConst *argv);
+/* WINDOWS A SCRIPT OPENS (window_open.inc; message.c posts through a handle).
+ * d_handle: the handle `holder` files for `link` (an existing one while
+ * script holds it), made in `ctx`; `parent` names the opened window's
+ * handle for its opener. d_handle_live: whether its link is live now.
+ * d_handle_tell: a verb asked of the host for its link (CLOSED for a
+ * drained handle). d_link_post: postMessage through a handle, `reader` the
+ * method's binding. */
+JSValue d_handle(os64_dom_t *holder, JSContext *ctx, os64_dom_link_t link, bool parent);
+void d_handles_drain(DHandleList *list);
+bool d_handle_live(DHandle *h);
+os64_dom_link_answer_t d_handle_tell(DHandle *h, const os64_dom_link_ask_t *ask);
+JSValue d_link_post(os64_dom_t *reader, JSContext *ctx, DHandle *h, int argc, JSValueConst *argv);
+/* window.open, the method's binding `dom`; and an opened window's own
+ * opener, `opener = null`, close() and whether its BarProps read hidden. */
+JSValue d_window_open(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *argv);
+JSValue d_window_opener(os64_dom_t *dom, JSContext *ctx);
+void d_window_disown(os64_dom_t *dom);
+void d_window_close(os64_dom_t *dom);
+bool d_window_popup(const os64_dom_t *dom);
+int d_window_open_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
+void d_windows_drain(os64_dom_t *dom);
 int d_location_exotic_install(os64_dom_t *, JSContext *, JSValueConst);
 void d_location_exotic_drain(os64_dom_t *);
 void d_exposure_counts(const os64_dom_t *, DExposureCounts *);

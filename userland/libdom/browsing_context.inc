@@ -332,14 +332,40 @@ static bool frame_in_run(const os64_html_node_t *node)
     return false;
 }
 
+/* A frame context that asked for a window has ended: the host is told once
+ * (dom/windows.h's context_ended), through the provider of the last
+ * document the context showed, which may have retired: the context
+ * outlives its documents. A root never asks; a top window's links end with
+ * its program. */
+static void context_end_windows(DBrowsingContext *at)
+{
+    if (!at->asked_window || !at->parent) return;
+    at->asked_window = at->ended_owed = false;
+    os64_dom_t *window = at->window;
+    if (!window || !window->windows.context_ended) return;
+    d_provider_hold(window);
+    window->windows.context_ended(window->windows.opaque, at);
+    d_provider_leave(window);
+}
+
+/* What a committed context change owes the host (context_change_commit
+ * marks it, since the commit itself calls out to nobody). */
+static void context_change_ended(os64_dom_cluster_t *cluster)
+{
+    for (DBrowsingContext *at = cluster->contexts; at; at = at->registry_next)
+        if (at->ended_owed) context_end_windows(at);
+}
+
 /* `top` and every context under it read as removed. The context tree has
- * at most the cluster's 65 records; the walk follows its own links. */
+ * at most the cluster's 65 records; the walk follows its own links. A
+ * removed context that asked for a window has ended. */
 static void frame_remove_subtree(DBrowsingContext *top)
 {
     DBrowsingContext *at = top;
     for (;;) {
         if (!at->frame_removed) at->cluster->frames_removed++;
         at->frame_removed = true;
+        context_end_windows(at);
         if (at->first_child) { at = at->first_child; continue; }
         while (at != top && !at->next_sibling) at = at->parent;
         if (at == top) return;
@@ -468,7 +494,9 @@ static os64_js_status_t context_change_check(DBrowsingContext *context, uint64_t
 
 /* The commit: allocation-free, no host callback, no engine entry. Each
  * descendant is retired and discarded and lets go of its frame element; a
- * discarded context lets go of its own, a replaced one keeps it. */
+ * discarded context lets go of its own, a replaced one keeps it. A
+ * discarded context that asked for a window is marked ended_owed, which
+ * the caller pays once the commit is whole (context_change_ended). */
 static void context_change_commit(DBrowsingContext *context, os64_dom_t *candidate, bool discard)
 {
     os64_dom_cluster_t *cluster = context->cluster;
@@ -480,6 +508,7 @@ static void context_change_commit(DBrowsingContext *context, os64_dom_t *candida
         context_unlink(at);
         at->active = NULL;
         at->discarded = true;
+        at->ended_owed = at->asked_window;
         at->generation++;
     }
     context->active = discard ? NULL : candidate;
@@ -488,10 +517,15 @@ static void context_change_commit(DBrowsingContext *context, os64_dom_t *candida
         context_release_frame(context);
         context_unlink(context);
         context->discarded = true;
+        context->ended_owed = context->asked_window;
     } else {
-        /* Private roots have no opener. HTML clears a top-level target name
-         * on an origin-changing document commit; nested names persist. */
-        if (!context->parent && !way_origin_same(context->window->binding_origin, candidate->binding_origin)) {
+        /* HTML clears a top-level target name on an origin-changing
+         * document commit, except in a window a script opened whose opener
+         * it still has (its window's parent link, not disowned); nested
+         * names persist. */
+        const os64_dom_t *was = context->window;
+        bool opened = was->parent_link != OS64_DOM_NO_LINK && !was->disowned;
+        if (!context->parent && !opened && !way_origin_same(was->binding_origin, candidate->binding_origin)) {
             context->name_length = 0;
             context->name[0] = 0;
         }
@@ -506,6 +540,7 @@ static os64_js_status_t context_change(DBrowsingContext *context, uint64_t expec
     os64_js_status_t status = context_change_check(context, expected, candidate, discard, false, outcome);
     if (status != OS64_JS_OK) return status;
     context_change_commit(context, candidate, discard);
+    context_change_ended(context->cluster);
     return OS64_JS_OK;
 }
 
@@ -716,6 +751,7 @@ os64_js_status_t os64_dom_context_replace(os64_dom_context_t *context, uint64_t 
     status = door_identity(context, candidate, outcome);
     if (status != OS64_JS_OK) return status;
     context_change_commit(context, candidate, false);
+    context_change_ended(context->cluster);
     return OS64_JS_OK;
 }
 
