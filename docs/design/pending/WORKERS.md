@@ -418,7 +418,8 @@ trusts no byte, and its NULL means one of two things a receiver tells
 apart: a refusal (a rule named, a `messageerror`), or the receiving
 engine's own failure (memory, the deadline), which is not one. A page can
 make a pack the reader refuses, though only by contrivance: a getter
-that shrinks a resizable buffer by more than 16 MiB mid-clone (DEBTS.md).
+that shrinks a resizable buffer under views already written, so their ends
+past its bytes sum past the pack's bound (DEBTS.md).
 A record unpacked whose `d_clone_read` throws a catchable error is a
 `messageerror` too, which is where HTML's deserialization failure goes
 anyway.

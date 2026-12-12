@@ -7,8 +7,9 @@ missing and gets written. A build failure is neither.
 What is broken: each rule the unpacker holds untrusted bytes to (the length
 bound, the header, a field cut short, a number's spelling, the counts'
 bounds, each kind's tags and flags, text that is not the engine's own, a
-key's spelling, a reference forward, a view its buffer cannot hold, a
-view's and an ImageData's child, the value's shape), the order objects are
+key's spelling, a reference forward, a view its buffer cannot hold, the
+ends of the views past their buffers' bytes summed, a view's and an
+ImageData's child, the value's shape), the order objects are
 numbered in, and on the packing side each bound the sender refuses at, a
 value's one spelling, and the first size that makes a common message one
 allocation. The BigInts' digits bound is broken on each side.
@@ -138,14 +139,20 @@ mutants = [
      '        const DData *buffer = child->kind == K_BUFFER ? child->data\n',
      '        const DData *buffer = child->kind != K_REFERENCE ? child->data\n'),
     ('a-view-past-a-fixed-buffer', PACK,
-     '        bool reached = buffer->max < 0 ? parent->end <= buffer->length\n',
-     '        bool reached = buffer->max < 0 ? true\n'),
+     '        if (buffer->max < 0 ? parent->end > buffer->length : parent->end > (uint64_t)buffer->max)\n',
+     '        if (buffer->max < 0 ? false : parent->end > (uint64_t)buffer->max)\n'),
     ('a-view-past-a-resizable-max', PACK,
-     '            : parent->end <= (uint64_t)buffer->max &&\n',
-     '            : true &&\n'),
-    ('a-view-growing-a-buffer-past-the-bound', PACK,
-     '(parent->end <= buffer->length || parent->end - buffer->length <= D_CLONE_PACK_MAX);\n',
-     '(parent->end <= buffer->length || parent->end - buffer->length <= D_CLONE_PACK_MAX + 1);\n'),
+     '        if (buffer->max < 0 ? parent->end > buffer->length : parent->end > (uint64_t)buffer->max)\n',
+     '        if (buffer->max < 0 ? parent->end > buffer->length : false)\n'),
+    ('grown-views-ending-past-the-bound', PACK,
+     '        if (parent->end > buffer->length && (u->grown += parent->end) > D_CLONE_PACK_MAX)\n',
+     '        if (parent->end > buffer->length && (u->grown += parent->end) > D_CLONE_PACK_MAX + 1)\n'),
+    ('grown-views-each-alone', PACK,
+     '        if (parent->end > buffer->length && (u->grown += parent->end) > D_CLONE_PACK_MAX)\n',
+     '        if (parent->end > buffer->length && parent->end > D_CLONE_PACK_MAX)\n'),
+    ('a-view-within-its-bytes-counted-as-grown', PACK,
+     '        if (parent->end > buffer->length && (u->grown += parent->end) > D_CLONE_PACK_MAX)\n',
+     '        if ((u->grown += parent->end) > D_CLONE_PACK_MAX)\n'),
     ('an-image-data-over-any-view', PACK,
      '        return array != NULL && image_array(array) ? 0 : refuse(u, D_UNPACK_CHILD, at);\n',
      '        return array != NULL ? 0 : refuse(u, D_UNPACK_CHILD, at);\n'),

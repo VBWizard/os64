@@ -504,7 +504,7 @@ static const PackForged kPackForged[] = {
     PF("a view reaching the pack's bound past a resizable buffer",
        TWO "\x17\x02\x00\x80\x80\xfc\x07" "\x16\x01\x00\xff\xff\xff\xff\x07", PR_NONE, 0),
     PF("a view reaching a byte further",
-       TWO "\x17\x02\x00\x81\x80\xfc\x07" "\x16\x01\x00\xff\xff\xff\xff\x07", PR_VIEW, 13),
+       TWO "\x17\x02\x00\x81\x80\xfc\x07" "\x16\x01\x00\xff\xff\xff\xff\x07", PR_BOUND, 13),
     PF("a view past a resizable buffer's max", TWO "\x17\x02\x00\x05" "\x16\x01\x00\x04", PR_VIEW, 10),
     PF("a view over a number", TWO "\x17\x02\x00\x00" "\x00", PR_CHILD, 10),
     PF("a view over a map", TWO "\x17\x02\x00\x00" "\x18\x00", PR_CHILD, 10),
@@ -567,9 +567,56 @@ static void pack_forged_one(DomFixture *f, const char *name, const uint8_t *lite
     free(bytes);
 }
 
+static size_t forged_v32(uint8_t *out, uint32_t value)
+{
+    size_t n = 0;
+    for (; value >= 0x80; value >>= 7) out[n++] = (uint8_t)(value | 0x80);
+    out[n++] = (uint8_t)value;
+    return n;
+}
+
+/* An array of three Uint8Array views over one transfer slot, a resizable
+ * buffer of 16 bytes: one within its bytes, then two ending at `first` and
+ * `second`, which the reader grows the buffer to in turn. *second_at is
+ * where the last view's child is. */
+static size_t forged_grown_views(uint8_t *pack, uint32_t first, uint32_t second, size_t *second_at)
+{
+    memcpy(pack, "OCP1\x01\x07" "\x01\x10\xff\xff\xff\xff\x07", 13);
+    size_t n = 13;
+    memset(pack + n, 0, 16);
+    n += 16;
+    memcpy(pack + n, "\x12\x03\x03", 3);
+    n += 3;
+    const uint32_t ends[3] = {16, first, second};
+    for (uint32_t i = 0; i < 3; i++) {
+        pack[n++] = 0x00;                                /* an index key */
+        pack[n++] = (uint8_t)i;
+        pack[n++] = 0x17;
+        pack[n++] = 0x02;
+        pack[n++] = 0x00;                                /* at offset 0 */
+        n += forged_v32(pack + n, ends[i]);
+        *second_at = n;
+        pack[n++] = 0x10;                                /* a reference to the slot */
+        pack[n++] = 0x00;
+    }
+    return n;
+}
+
 /* The forged packs too long or too many to spell as literals. */
 static void pack_forged_built(DomFixture *f)
 {
+    /* Views past their buffer's bytes: their ends together at the pack's
+     * bound, the one within the bytes adding nothing; then a byte past it,
+     * refused although each view alone is within it. */
+    {
+        uint8_t pack[96];
+        size_t at, n = forged_grown_views(pack, 8000000, (uint32_t)PACK_MAX - 8000000, &at);
+        pack_forged_one(f, "clone pack forged: views past their buffer's bytes, their ends at the bound", pack, n,
+                        PR_NONE, 0, false);
+        n = forged_grown_views(pack, 8000000, (uint32_t)PACK_MAX - 8000000 + 1, &at);
+        pack_forged_one(f, "clone pack forged: views past their buffer's bytes, their ends a byte past the bound",
+                        pack, n, PR_BOUND, at, false);
+    }
     /* A pack one byte past the bound is refused before a byte is read. */
     uint8_t *big = calloc(PACK_MAX + 1, 1);
     if (big == NULL) abort();

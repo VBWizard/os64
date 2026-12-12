@@ -561,7 +561,7 @@ sender can see it, so a legitimate value meets them there and not as a
 | items | `D_CLONE_PACK_ITEMS`, 2^20 | the receiver pays about 150 bytes an item where the wire pays 1 to 4; 2^20 keeps a link from amplifying a small pack into an engine's sticky failure |
 | BigInt digits beyond 64 bits, all of a pack's | `D_CLONE_PACK_BIG_DIGITS`, 2^20 | decimal conversion is quadratic in the digits; one BigInt is held to the engine's parse ceiling, 310,688 digits |
 | transfer slots | `D_SEQUENCE_MAX`, 65,536 | the sender's own transfer list bound |
-| a view's growth of a resizable buffer past its bytes | at most `D_CLONE_PACK_MAX` | clone.c's reader grows the buffer to the view's end and back |
+| the views past a resizable buffer's bytes, their ends summed | at most `D_CLONE_PACK_MAX` | clone.c's reader grows the buffer to each one's end and back; summed, so a pack of many such views cannot make the receiver grow a buffer over and over. The sender cannot see it, so only the receiver refuses it |
 
 Depth has no bound of its own (§ 7). The suite's 200,000-deep list and
 200,000-long cause chain cross in both profiles.
@@ -593,10 +593,10 @@ and then only what the record holds.
   reported as a refusal;
 - `tools/test_clone_pack_mutants.py`, one mutant for each rule.
 
-`--clone-pack` runs in 9.3 s in the target profile and 27.4 s sanitized.
+`--clone-pack` runs in 8.8 s in the target profile and 26.9 s sanitized.
 
 **Booked** (DEBTS.md § Classic browser scripting): pack's engine temporary
-for a string that is not one piece of ASCII; a view whose buffer a getter
-shrank by more than 16 MiB mid-clone, which packs and arrives as
-`messageerror`; the item and digit bounds as `DataCloneError`s
+for a string that is not one piece of ASCII; views a getter left past
+their buffer's bytes mid-clone, ending past 16 MiB - 64 KiB together,
+which pack and arrive as `messageerror`; the item and digit bounds as `DataCloneError`s
 `structuredClone` does not give; a long BigInt's decimal text.

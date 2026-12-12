@@ -2786,8 +2786,9 @@ void d_clone_free(JSRuntime *rt, DClone *clone);
  * read. A pack is at most D_CLONE_PACK_MAX bytes (a link's message is at
  * most 16 MiB and carries two origins beside it, WINDOW_OPEN.md § 5), holds
  * at most D_CLONE_PACK_ITEMS values and D_CLONE_PACK_BIG_DIGITS digits of
- * BigInts beyond 64 bits: the receiver's cost is the record's, and these
- * bound what a small pack can make it pay. */
+ * BigInts beyond 64 bits, and its views past their buffers' bytes end at
+ * most D_CLONE_PACK_MAX bytes in all: the receiver's cost is the record's,
+ * and these bound what a small pack can make it pay. */
 #define D_CLONE_PACK_MAX (16u * 1024 * 1024 - 64 * 1024)
 #define D_CLONE_PACK_ITEMS (1u << 20)
 #define D_CLONE_PACK_BIG_DIGITS (1u << 20)
@@ -2799,12 +2800,15 @@ typedef enum {
     D_UNPACK_HEADER,           /* not a pack */
     D_UNPACK_SHORT,            /* a field cut by the end */
     D_UNPACK_VARINT,           /* a number not spelled minimally in 32 bits */
-    D_UNPACK_BOUND,            /* a count, a length or a size past its bound */
+    D_UNPACK_BOUND,            /* a count, a length or a size past its bound, or the
+                                * views past their buffers' bytes ending past
+                                * D_CLONE_PACK_MAX together */
     D_UNPACK_TAG,              /* a kind, a flag or a number spelled otherwise */
     D_UNPACK_TEXT,             /* text that is not the engine's own, or a BigInt's that is not canonical */
     D_UNPACK_KEY,              /* a key spelled otherwise */
     D_UNPACK_REFERENCE,        /* a reference to an object not yet made */
-    D_UNPACK_VIEW,             /* a view its buffer cannot hold */
+    D_UNPACK_VIEW,             /* a view past 2^31-1, off its element, or past a fixed
+                                * buffer's length or a resizable one's max */
     D_UNPACK_CHILD,            /* a view's child not a buffer, an ImageData's not its array */
     D_UNPACK_SHAPE,            /* the value incomplete, ended early, or followed by bytes */
 } DUnpackRule;

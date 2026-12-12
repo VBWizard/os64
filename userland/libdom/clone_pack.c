@@ -49,11 +49,13 @@
  * WHAT A RECEIVER PAYS IS BOUNDED BY THE PACK: at most D_CLONE_PACK_ITEMS
  * items (the record costs it ~150 bytes an item where the wire costs 1 to
  * 4), D_CLONE_PACK_BIG_DIGITS digits of long BigInts (decimal conversion
- * is quadratic), and a view's growth of a resizable buffer at most the
- * pack's own bound past its bytes (clone.c's view_make grows the buffer to
- * the view's end and back). Pack refuses the first two at the sender, as a
- * DataCloneError, so a legitimate value never meets them as a refusal at
- * the other end.
+ * is quadratic), and the views that reach past a resizable buffer's bytes
+ * at most D_CLONE_PACK_MAX bytes of ends between them (clone.c's view_make
+ * grows the buffer to each one's end and back). Pack refuses the first two
+ * at the sender, as a DataCloneError, so a legitimate value never meets
+ * them as a refusal at the other end. It cannot see the third: a value
+ * whose views a getter left past their buffer's bytes, ending past the
+ * bound together, is refused at the other end (DEBTS.md).
  *
  * MEMORY. A pack is one buffer of libos64's heap, charged to no engine
  * (any thread may free it, with d_clone_pack_free), its first size taken
@@ -366,6 +368,7 @@ typedef struct {
     DOpen *open;
     size_t open_count, open_cap;
     uint64_t digits;           /* the long BigInts' digits so far */
+    uint64_t grown;            /* the ends of the views past their buffers' bytes so far */
 } DUnpacker;
 
 static int refuse(DUnpacker *u, DUnpackRule rule, const uint8_t *at)
@@ -646,12 +649,16 @@ static int child_check(DUnpacker *u, const DOpen *parent, const DItem *child, co
         if (buffer == NULL) return refuse(u, D_UNPACK_CHILD, at);
         /* A fixed buffer's length is what it was when the view was written.
          * A resizable one may have shrunk under a getter since, and the
-         * reader grows it to the view's end and back, which is bounded by
-         * the pack's own bound past its bytes. */
-        bool reached = buffer->max < 0 ? parent->end <= buffer->length
-            : parent->end <= (uint64_t)buffer->max &&
-                  (parent->end <= buffer->length || parent->end - buffer->length <= D_CLONE_PACK_MAX);
-        return reached ? 0 : refuse(u, D_UNPACK_VIEW, at);
+         * reader grows it to the view's end and back, once for each view
+         * past its bytes: the ends of all of them together are held to the
+         * pack's own bound, so a pack of many such views cannot make the
+         * receiver grow a buffer over and over. The sum cannot overflow:
+         * each end is at most INT32_MAX and the views at most the items. */
+        if (buffer->max < 0 ? parent->end > buffer->length : parent->end > (uint64_t)buffer->max)
+            return refuse(u, D_UNPACK_VIEW, at);
+        if (parent->end > buffer->length && (u->grown += parent->end) > D_CLONE_PACK_MAX)
+            return refuse(u, D_UNPACK_BOUND, at);
+        return 0;
     }
     if (parent->kind == K_IMAGE_DATA) {
         const DItem *array = child;
