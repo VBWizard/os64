@@ -1,0 +1,68 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>window.open - a window, a hello and a goodbye</title>
+<style>
+body{margin:0;background:#efece6;color:#2f2b25;font:17px sans-serif}
+main{max-width:900px;margin:24px auto;padding:0 24px}
+h1{font-size:34px;margin:6px 0 10px}.eyebrow{color:#7a6f5c;font-size:13px;letter-spacing:3px}
+#out li{font-family:monospace}.pass{color:#2f6b3a}.fail{color:#a4302a}
+</style>
+<main>
+<p class="eyebrow">YONDER / WINDOW.OPEN / A HELLO AND A GOODBYE</p>
+<h1>A window this page opens</h1>
+<p>The script opens <code>window-open-child.html</code> in a window of its
+own. The child says hello to this page, this page answers, the child says
+it heard, and closes itself a moment later; this page sees it close. Each
+step is a line below, then the count. A window opens only with
+<code>popups = allow</code> in <code>yonder.conf</code>; without it the
+first line says so. Each line goes to the console too.</p>
+<ol id="out"></ol>
+<script>
+var out = document.getElementById('out'), passed = 0, steps = 4, done = false;
+function line(text, cls) {
+    var item = document.createElement('li');
+    item.className = cls;
+    item.textContent = text;
+    out.appendChild(item);
+    console.log(text);
+}
+function step(what) { passed++; line('pass  ' + what, 'pass'); }
+function finish() {
+    if (done) return;
+    done = true;
+    document.title = 'window.open: ' + passed + ' of ' + steps;
+    line(document.title, passed === steps ? 'pass' : 'fail');
+}
+var w = window.open('window-open-child.html', 'kid', 'width=460,height=320');
+if (w === null) {
+    line('FAIL  open answered null: popups = allow in yonder.conf lets this page open a window', 'fail');
+    finish();
+} else {
+    if (!w.closed) step('open: a handle');
+    else line('FAIL  open answered a window already closed', 'fail');
+    window.addEventListener('message', function (e) {
+        if (e.source !== w) return;
+        if (e.data === 'hello') {
+            step('child said hello');
+            w.postMessage('back', '*');
+        } else if (e.data === 'heard') {
+            step('child heard back');
+        }
+    });
+    var polls = setInterval(function () {
+        if (!w.closed) return;
+        clearInterval(polls);
+        step('closed seen');
+        finish();
+    }, 100);
+    // A step that never comes is a FAIL by its own name, not a page that
+    // waits forever.
+    setTimeout(function () {
+        if (done) return;
+        clearInterval(polls);
+        line('FAIL  the child did not finish within 15 s', 'fail');
+        finish();
+    }, 15000);
+}
+</script>
+</main>

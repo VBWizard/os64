@@ -1,0 +1,35 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>window.open - the child</title>
+<style>
+body{margin:0;background:#e6ecef;color:#25292f;font:17px sans-serif}
+main{margin:18px;}
+#out li{font-family:monospace}
+</style>
+<main>
+<h1>The child</h1>
+<p>Opened by <code>window-open.html</code>. It says hello, waits for the
+answer, says it heard, and closes itself.</p>
+<ol id="out"></ol>
+<script>
+var out = document.getElementById('out');
+function line(text) {
+    var item = document.createElement('li');
+    item.textContent = text;
+    out.appendChild(item);
+}
+if (window.opener === null) {
+    line('no opener: open window-open.html instead');
+} else {
+    window.addEventListener('message', function (e) {
+        if (e.source !== window.opener || e.data !== 'back') return;
+        line('heard back');
+        window.opener.postMessage('heard', '*');
+        // Long enough for a person to see this window before it goes.
+        setTimeout(function () { window.close(); }, 1500);
+    });
+    line('saying hello');
+    window.opener.postMessage('hello', '*');
+}
+</script>
+</main>

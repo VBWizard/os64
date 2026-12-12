@@ -27488,6 +27488,11 @@ static bool ordinary_task(yonder_scripts_t *host, task_age_t *ages, bool shown, 
     uint64_t message = yonder_scripts_message_next(host), timer = yonder_scripts_timer_next(host);
     if (timer == 0)
         timer = now;
+    // Another window's message to the page on screen is one of its
+    // messages (queued_task).
+    uint64_t link = host != NULL && host == page_scripts(&g.page) ? windows_message_at(NULL) : YONDER_NEVER;
+    if (link < message)
+        message = link;
     uint64_t queued = message <= now ? message : UINT64_MAX;
     if (timer <= now && timer < queued)
         queued = timer;

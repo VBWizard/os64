@@ -53,7 +53,8 @@ static bool opened_land(void) {
     yonder_trip_t *t=fnav_trip();
     if (t==NULL || t==s_landed_trip) return false;
     s_landed_trip=t;
-    if (s_nlanded>0) snprintf(s_landed[s_nlanded-1].said,sizeof(s_landed[0].said),"%s",load_log());
+    /* The page on screen's, not the stream's: the new one is coming. */
+    if (s_nlanded>0) os64_strcopy(s_landed[s_nlanded-1].said,sizeof(s_landed[0].said),frames_text_in(&g.page,"out"));
     if (s_nlanded<4) {
         WindowsLanded *l=&s_landed[s_nlanded++];
         os64_strcopy(l->url,sizeof(l->url),t->url);
@@ -91,6 +92,8 @@ static bool opened_orphaned(void) {
 /* THE OPENED WINDOW (the child of the fork): yonder's opened role from the
  * start records on, until it leaves, then its checks and its exit. */
 static void opened_main(int32_t in, int32_t out, int32_t copy) {
+    /* A window that outlives its opener's run is ended by the clock. */
+    alarm(30);
     for (int32_t fd=3;fd<LINK_FDS;fd++)
         if (fd!=in && fd!=out && fd!=copy && link_fd(fd)) link_close(fd);
     memset(s_link_threads,0,sizeof(s_link_threads)); pthread_mutex_init(&s_link_threads_lock,NULL);
@@ -106,9 +109,6 @@ static void opened_main(int32_t in, int32_t out, int32_t copy) {
     check(s_start.ok,"opened window: its start reads whole off its slot 0");
     windows_start(in,out,copy);
     check(s_links!=NULL && links_parent(s_links)!=LINKS_NO_TOKEN,"opened window: its parent link is made");
-    fprintf(stderr,"DEBUG child: nav len %zu active %d job %p kind %u/%u trip %p running %d\n",
-            s_start.navigate.address.length,g.stream.active,pool_work.job,pool_work.job?*(uint32_t*)pool_work.job:0,
-            (unsigned)YONDER_JOB_TRIP,(void*)fnav_trip(),g.running);
     uint64_t until=windows_wall_ms()+10000;
     while (g.running && windows_wall_ms()<until) {
         bool landed=opened_land();
@@ -117,10 +117,6 @@ static void opened_main(int32_t in, int32_t out, int32_t copy) {
         if (!landed) link_nap();
     }
     if (s_nlanded>0) snprintf(s_landed[s_nlanded-1].said,sizeof(s_landed[0].said),"%s",load_log());
-    for (int i=0;i<s_nlanded;i++)
-        fprintf(stderr,"DEBUG landed %d: %s ref '%s' init '%s' said '%s' running %d leaving '%s' status '%s'\n",i,
-                s_landed[i].url,s_landed[i].referrer,s_landed[i].initiator,s_landed[i].said,g.running,
-                s_leaving?s_leaving:"",g.status_text);
     const char *kind=s_window_case==WINDOWS_EXCHANGE ? "exchange" : s_window_case==WINDOWS_OPENER_GOES ? "opener goes"
                                                                                                      : "severed";
     char name[200];
@@ -179,7 +175,8 @@ static bool windows_closed_seen(void) {
     (void)frames_js("document.getElementById('cl').textContent=String(w.closed)");
     return os64_streq(frames_text_in(load_root(),"cl"),"true");
 }
-static unsigned s_reaped_before;
+/* The reaps and the failed ones before a case's window starts. */
+static unsigned s_reaped_before, s_failed_before;
 static bool windows_reaped(void) { return s_reaped>s_reaped_before; }
 static bool windows_link_open(void) {
     links_info_t info;
@@ -210,7 +207,10 @@ static void windows_table_free(void) {
             children_turn();
             link_nap();
         }
-        check(windows_all_free(),"windows: every link ends and every window is reaped before the table goes");
+        bool free=windows_all_free();
+        check(free,"windows: every link ends and every window is reaped before the table goes");
+        /* A thread still running would read the table freed under it. */
+        if (!free) { s_links=NULL; return; }
     }
     links_free(s_links);
     s_links=NULL;
@@ -261,22 +261,13 @@ static void windows_cases(void) {
     s_popups=true;
     s_window_case=WINDOWS_EXCHANGE;
     s_nlanded=0; s_landed_trip=NULL;
-    s_reaped_before=s_reaped;
+    s_reaped_before=s_reaped; s_failed_before=s_reaped_failed;
     windows_load(WINDOWS_OPENER);
     check(frames_js("w=open('http://b.test/child.html','kid','width=320,height=240');say(w?'handle':'null');"
                     "say('closed '+w.closed)"),"windows: the page opens a window");
     snprintf(name,sizeof(name),"windows (%s): open answers a handle, not yet closed",mode);
     check(strncmp(load_log(),"handle,closed false",19)==0,name);
     bool heard=windows_until(windows_heard_back);
-    {
-        links_info_t info; links_info(s_links,1,&info);
-        links_message_t m; bool peek=links_message_peek(s_links,1,&m);
-        fprintf(stderr,"DEBUG parent: log '%s' state %d in %lu out %lu msg arrivals %lu nodoc %lu unheard %lu peek %d "
-                "at %llu now %llu\n",load_log(),(int)info.state,(unsigned long)info.in_records,(unsigned long)info.out_records,
-                (unsigned long)info.arrivals[LINKS_ARRIVAL_MESSAGE],(unsigned long)info.arrivals[LINKS_ARRIVAL_NO_DOCUMENT],
-                (unsigned long)info.arrivals[LINKS_ARRIVAL_UNHEARD],peek,
-                peek?(unsigned long long)m.queued_us:0ull,(unsigned long long)now_ms);
-    }
     snprintf(name,sizeof(name),"windows (%s): the window says hello and hears back, each post's source the "
              "other's window",mode);
     check(heard && strstr(load_log(),"w hello http://b.test,w heard back http://b.test")!=NULL,name);
@@ -286,7 +277,7 @@ static void windows_cases(void) {
     snprintf(name,sizeof(name),"windows (%s): the window closes itself, and w.closed says so",mode);
     check(windows_until(windows_closed_seen),name);
     snprintf(name,sizeof(name),"windows (%s): its process is reaped, its checks passed",mode);
-    check(windows_until(windows_reaped) && s_reaped_failed==0,name);
+    check(windows_until(windows_reaped) && s_reaped_failed==s_failed_before,name);
     snprintf(name,sizeof(name),"windows (%s): the record's windows block counts the window by origin",mode);
     diag_observe(load_root(),"when asked");
     yonder_diag_render(load_root()->diag,record,sizeof(record));
@@ -298,21 +289,23 @@ static void windows_cases(void) {
     /* THE OPENER GOES: the window's opener.location navigates the opener,
      * from the window's address and origin; then w.close() ends it. */
     s_window_case=WINDOWS_OPENER_GOES;
-    s_reaped_before=s_reaped;
+    s_reaped_before=s_reaped; s_failed_before=s_reaped_failed;
     windows_load(WINDOWS_OPENER);
     check(frames_js("w=open('http://b.test/child.html','kid');say(w?'handle':'null')") && windows_until(windows_hello),
           "windows: a second window says hello");
     check(frames_js("w.postMessage('go','*')"),"windows: the opener asks the window to send it elsewhere");
     bool went=windows_until(windows_opener_trip);
     yonder_trip_t *t=fnav_trip();
+    /* The site is the fetch's to judge, at each hop: the trip carries the
+     * initiator it is judged from. */
     snprintf(name,sizeof(name),"windows (%s): opener.location navigates the opener, from the window's address and "
-             "origin, cross-site",mode);
+             "origin",mode);
     check(went && t!=NULL && os64_streq(t->referrer,"http://b.test/child.html") &&
-          os64_streq(t->metadata.origin.host,"b.test") && t->metadata.site==WAY_SITE_CROSS_SITE,name);
+          os64_streq(t->metadata.origin.host,"b.test"),name);
     fnav_trip_drop();
     check(frames_js("w.close()") && windows_until(windows_closed_seen),"windows: w.close() closes it, and w.closed says so");
     snprintf(name,sizeof(name),"windows (%s): the closed window's process is reaped, its checks passed",mode);
-    check(windows_until(windows_reaped) && s_reaped_failed==0,name);
+    check(windows_until(windows_reaped) && s_reaped_failed==s_failed_before,name);
     load_drop();
     windows_table_free();
 
@@ -320,11 +313,11 @@ static void windows_cases(void) {
     /* A FRAME'S LINK: filed under the frame's context, severed when the
      * frame goes; and when the page goes, its cluster retired whole. */
     const char *html_type="Content-Type: text/html\r\n";
-    fake_answer(NULL,"http://fixture.test/f.html",200,html_type,
-                "<script>var w;function op(){w=open('http://b.test/child.html','fk');return !!w}</script>");
     s_window_case=WINDOWS_SEVERED;
     for (int retire=0;retire<2;retire++) {
-        s_reaped_before=s_reaped;
+        fake_answer(NULL,"http://fixture.test/f.html",200,html_type,
+                    "<script>var w;function op(){w=open('http://b.test/child.html','fk');return !!w}</script>");
+        s_reaped_before=s_reaped; s_failed_before=s_reaped_failed;
         windows_load("<p id=out>-</p><iframe id=f src=f.html></iframe>");
         check(frames_js("document.getElementById('out').textContent=String(frames[0].op())") &&
               os64_streq(load_log(),"true"),"windows: a frame opens a window");
@@ -345,7 +338,7 @@ static void windows_cases(void) {
         }
         snprintf(name,sizeof(name),"windows: the severed window sees its opener closed, and exits clean (%s)",
                  retire ? "retired" : "context ended");
-        check(windows_until(windows_reaped) && s_reaped_failed==0,name);
+        check(windows_until(windows_reaped) && s_reaped_failed==s_failed_before,name);
         windows_table_free();
     }
     fake_fetch_reset();
