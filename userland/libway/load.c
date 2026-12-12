@@ -120,13 +120,14 @@ static void frame_line(way_frame_load_t *f, const char *canonical, const char *n
     f->lines_len += need;
 }
 
-// Each head's Content-Disposition, for way_leg_t.offer, and a frame's
-// framing lines: a redirect's are heard too, and the hop that follows it
-// empties them (hop_ask), so what is left when the last head is in is the
-// final head's.
+// Each head's Content-Disposition, for way_leg_t.offer, its opener policy
+// lines, and a frame's framing lines: a redirect's are heard too, and the
+// hop that follows it empties them (hop_ask), so what is left when the last
+// head is in is the final head's.
 static void leg_header(void *ctx, const char *name, size_t name_len, const char *value, size_t value_len)
 {
     way_leg_t *s = ctx;
+    way_coop_hear(&s->coop, name, name_len, value, value_len);
     if (s->frame != NULL) {
         if (name_is(name, name_len, "content-security-policy"))
             frame_line(s->frame, "Content-Security-Policy", name, name_len, value, value_len);
@@ -410,6 +411,10 @@ static os64_fetch_verdict_t hop_ask(void *ctx, const os64_fetch_hop_t *hop)
     if (s->frame != NULL && hop->kind == OS64_FETCH_HOP_NONE)
         return OS64_FETCH_HOP_STOP;
     s->offer.disposition[0] = '\0';     // the redirect's own, heard before this
+    // The redirect's opener policy lines are kept aside, not emptied: a
+    // page's load that stops here shows this head (way_open).
+    s->coop_hop = s->coop;
+    os64_memset(&s->coop, 0, sizeof(s->coop));
     if (s->frame != NULL)
         s->frame->lines_len = s->frame->omitted_len = 0;
     // The first hop whose target is off the asked origin, or has no parsed
@@ -509,6 +514,8 @@ bool way_open(way_leg_t *s, const char *url, const os64_page_request_t *request,
     show(s);
     way_origin_of(url, 0, &s->asked_origin);
     s->left_at = 0;
+    os64_memset(&s->coop, 0, sizeof(s->coop));
+    os64_memset(&s->coop_hop, 0, sizeof(s->coop_hop));
     s->offer.url[0] = s->offer.type[0] = s->offer.disposition[0] = '\0';
     way_frame_load_t *frame = s->frame;
     if (frame != NULL) {
@@ -677,6 +684,10 @@ bool way_open(way_leg_t *s, const char *url, const os64_page_request_t *request,
     head_copy(&out->head, head, html ? WAY_BODY_HTML : image ? WAY_BODY_IMAGE : sound ? WAY_BODY_MEDIA
                                                                                       : WAY_BODY_TEXT);
     out->head.redirects = s->left_at != 0 && s->left_at <= head->hops ? 0 : head->hops;
+    // A load stopped at a hop shows that redirect's head, whose lines
+    // hop_ask set aside; every other load's final head is the last heard.
+    bool stopped = ended == OS64_FETCH_REDIRECT_STOPPED || ended == OS64_FETCH_TOO_MANY_HOPS;
+    out->head.opener_policy = way_coop_of_heard(stopped ? &s->coop_hop : &s->coop, head->url_text);
     const os64_fetch_detail_t *detail = os64_fetch_detail(f);
     out->head.tls_version = detail->tls_version;
     out->head.tls_fallback = detail->tls_fallback;

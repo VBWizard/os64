@@ -30,6 +30,7 @@
 #include "way/cache.h"
 #include "way/jar.h"
 #include "way/frame_policy.h"
+#include "way/opener_policy.h"
 #include "way/origin.h"
 
 #pragma GCC visibility push(default)
@@ -270,6 +271,11 @@ typedef struct {
     // (0 for none).
     way_origin_t asked_origin;
     uint32_t left_at;
+    // way_open's own, for way_head_t.opener_policy: the Cross-Origin-Opener-
+    // Policy lines of the head being heard, and of the last head a hop was
+    // asked about, which is the final head when the load stops at a hop and
+    // shows the redirect's own body.
+    way_coop_heard_t coop, coop_hop;
     // The cookies this load's hops left out for want of room (jar.h), for
     // the face's record of the page.
     way_cookies_short_t cookies_short;
@@ -366,6 +372,12 @@ typedef struct {
     // The response's Last-Modified as written, "" when it sent none
     // (document.lastModified reads it).
     char last_modified[OS64_FETCH_KEEP_FIELD];
+    // The opener policy (way_coop_of, opener_policy.h) of the response
+    // the page is made from: the final head, or a redirect's own when the
+    // load stops at that hop. HTML also judges each redirect followed on
+    // the way, and yonder does not (DEBTS.md). way_open's alone; a head
+    // made any other way holds unsafe-none (0).
+    way_coop_t opener_policy;
 } way_head_t;
 
 // A fetch open with its head read and judged a page. The fetch is the
