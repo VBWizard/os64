@@ -1352,7 +1352,7 @@ static void broken_cases(void)
     k->length = put_header(b, OWL_FOCUS, 0);
     b[0] = 'X';
     ADD("unknown type", true, OWL_UNKNOWN_TYPE);
-    k->length = put_header(b, OWL_JAR, 0);
+    k->length = put_header(b, OWL_SEVER + 1, 0);
     ADD("header flags", true, OWL_HEADER_FLAGS);
     k->length = put_header(b, OWL_FOCUS, 0);
     b[5] = 1;
