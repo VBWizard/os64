@@ -846,6 +846,8 @@ static void start(LinkSlot *s)
     // The jar's first tell goes ahead of what the page queued while the
     // link was asked for (a POST in the same script as the open): no
     // thread runs yet, so the queue is set aside and put back behind it.
+    // A tell short of memory sends what it could not after them, its END
+    // with it, which the window's first load still waits for.
     os64_lock_acquire(&s->lock);
     LinkNode *asked = s->sq_head, *asked_tail = s->sq_tail;
     uint64_t asked_bytes = s->sq_bytes;
