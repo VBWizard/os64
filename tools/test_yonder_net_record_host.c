@@ -18,10 +18,41 @@
 
 // ── libos64, as the host has it ─────────────────────────────────────────
 
-void *os64_malloc(size_t size) { return malloc(size != 0 ? size : 1); }
-void *os64_calloc(size_t count, size_t size) { return calloc(count != 0 ? count : 1, size != 0 ? size : 1); }
-void *os64_realloc(void *ptr, size_t size) { return realloc(ptr, size != 0 ? size : 1); }
-void os64_free(void *ptr) { free(ptr); }
+// What the NET holds, counted: the allocations live, and a number of the
+// next ones to fail.
+static long s_live;
+static int s_fail_allocs;
+static bool fail_one(void)
+{
+    int n = __atomic_load_n(&s_fail_allocs, __ATOMIC_RELAXED);
+    return n > 0 && __atomic_compare_exchange_n(&s_fail_allocs, &n, n - 1, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED);
+}
+static void *counted(void *p)
+{
+    if (p != NULL)
+        __atomic_add_fetch(&s_live, 1, __ATOMIC_RELAXED);
+    return p;
+}
+void *os64_malloc(size_t size) { return fail_one() ? NULL : counted(malloc(size != 0 ? size : 1)); }
+static void (*s_on_calloc)(void);   // run once, at the next calloc
+void *os64_calloc(size_t count, size_t size)
+{
+    void (*hook)(void) = __atomic_exchange_n(&s_on_calloc, NULL, __ATOMIC_RELAXED);
+    if (hook != NULL)
+        hook();
+    return fail_one() ? NULL : counted(calloc(count != 0 ? count : 1, size != 0 ? size : 1));
+}
+void *os64_realloc(void *ptr, size_t size)
+{
+    void *p = realloc(ptr, size != 0 ? size : 1);
+    return ptr == NULL ? counted(p) : p;
+}
+void os64_free(void *ptr)
+{
+    if (ptr != NULL)
+        __atomic_sub_fetch(&s_live, 1, __ATOMIC_RELAXED);
+    free(ptr);
+}
 void os64_yield(void) { sched_yield(); }
 // fmt.c's printers write to a handle; nothing here calls them.
 int64_t os64_write(int32_t handle, const void *buf, size_t len);
@@ -559,6 +590,169 @@ static void case_row_agrees(void)
     yonder_net_drop(net);
 }
 
+// What the NET holds is bounded by its caps: a tap no message points at is
+// freed at its done, whether it asked nothing or only past the count; a
+// tap a kept message points at outlives its done, and its words are the
+// message's still. A begin with no memory is numbered and counted.
+static void case_taps_bounded(void)
+{
+    forget_files();
+    yonder_net_t *net = yonder_net_new(0, fake_now);
+    yonder_net_tap_t *pic = yonder_net_tap(net, YONDER_NET_PICTURE, "a picture's bytes are not kept");
+    const os64_fetch_tap_t *c = yonder_net_tap_calls(pic);
+    c->begin(c->ctx, "https://b.test/p.png", "GET", 0);
+    c->headed(c->ctx, 200, "OK", false);
+    c->piece(c->ctx, "png", 3);
+    c->end(c->ctx, OS64_FETCH_OK, false, NULL);
+    yonder_net_tap_done(pic);
+    yonder_net_flush(net, &kWriter, false);
+    CHECK(has(1, "asked by: picture\n") && has(1, "< body: 3 bytes, not shown: a picture's bytes are not kept\n"));
+    CHECK(s_index != NULL && strstr(s_index, "\n1\tpicture\tGET\thttps://b.test/p.png\t200\t"));
+
+    yonder_net_tap_t *tap = yonder_net_tap(net, YONDER_NET_FETCH, NULL);
+    c = yonder_net_tap_calls(tap);
+    __atomic_store_n(&s_fail_allocs, 1, __ATOMIC_RELAXED);
+    c->begin(c->ctx, "https://b.test/none", "GET", 0);
+    c->end(c->ctx, OS64_FETCH_OK, false, NULL);
+    yonder_net_counts_t n;
+    yonder_net_counts(net, &n);
+    CHECK(n.asked == 2 && n.lost == 1 && yonder_net_tap_last(tap) == 0);
+    for (uint32_t i = 3; i <= YONDER_NET_MESSAGES_MAX; i++) {
+        c->begin(c->ctx, "https://b.test/poll", "GET", 0);
+        c->end(c->ctx, OS64_FETCH_OK, false, NULL);
+        yonder_net_flush(net, &kWriter, false);
+    }
+    yonder_net_tap_done(tap);
+    CHECK(s_files[2] == NULL && has(3, "address: https://b.test/poll\n"));
+    long held = __atomic_load_n(&s_live, __ATOMIC_RELAXED);
+    for (int i = 0; i < 5000; i++)
+        yonder_net_tap_done(yonder_net_tap(net, YONDER_NET_FETCH, "asked nothing"));
+    for (int i = 0; i < 5000; i++) {
+        yonder_net_tap_t *t = yonder_net_tap(net, YONDER_NET_XHR, "past the count");
+        c = yonder_net_tap_calls(t);
+        c->begin(c->ctx, "https://b.test/poll", "GET", 0);
+        c->end(c->ctx, OS64_FETCH_OK, false, NULL);
+        yonder_net_tap_done(t);
+    }
+    yonder_net_flush(net, &kWriter, false);
+    long now = __atomic_load_n(&s_live, __ATOMIC_RELAXED);
+    CHECK(now == held);
+    if (now != held)
+        fprintf(stderr, "taps: %ld allocations held, then %ld\n", held, now);
+    yonder_net_counts(net, &n);
+    CHECK(n.asked == YONDER_NET_MESSAGES_MAX + 5000 && n.past_count == 5000);
+    yonder_net_drop(net);
+}
+
+// THE DEPARTURE FLUSH IS TERMINAL: a request begun inside it, and a later
+// flush, find nothing numbered after it began; the index's counts add up.
+static const os64_fetch_tap_t *s_late;
+static void begin_late(uint32_t number)
+{
+    if (number == 1 && s_late != NULL) {
+        s_late->begin(s_late->ctx, "https://b.test/late", "GET", 0);
+        s_late->headed(s_late->ctx, 200, "OK", false);
+        s_late = NULL;
+    }
+}
+
+static yonder_net_t *s_departing;
+static void depart(void)
+{
+    yonder_net_flush(s_departing, &kWriter, true);
+}
+
+static void case_departure_terminal(void)
+{
+    forget_files();
+    yonder_net_t *net = yonder_net_new(0, fake_now);
+    yonder_net_tap_t *tap = yonder_net_tap(net, YONDER_NET_FETCH, NULL);
+    yonder_net_tap_t *late = yonder_net_tap(net, YONDER_NET_XHR, NULL);
+    const os64_fetch_tap_t *c = yonder_net_tap_calls(tap);
+    c->begin(c->ctx, "https://b.test/x", "GET", 0);
+    c->headed(c->ctx, 200, "OK", false);
+    s_late = yonder_net_tap_calls(late);
+    s_during_write = begin_late;
+    yonder_net_flush(net, &kWriter, true);
+    s_during_write = NULL;
+    yonder_net_flush(net, &kWriter, false);
+    CHECK(has(1, "the page left first\n") && s_files[2] == NULL);
+    CHECK(!has(1, "still under way") && !has(2, "still under way"));
+    yonder_net_counts_t n;
+    yonder_net_counts(net, &n);
+    CHECK(n.asked == n.kept + n.past_count + n.past_bytes + n.lost);
+    CHECK(s_index != NULL && strstr(s_index, "# kept 1 of 1; not kept: 0 past"));
+    CHECK(yonder_net_tap(net, YONDER_NET_FETCH, NULL) == NULL);
+    yonder_net_tap_done(tap);
+    yonder_net_tap_done(late);
+    yonder_net_drop(net);
+
+    // The departure beginning while a request makes its message's storage,
+    // between the begin's first look and its number.
+    forget_files();
+    net = yonder_net_new(0, fake_now);
+    tap = yonder_net_tap(net, YONDER_NET_FETCH, NULL);
+    late = yonder_net_tap(net, YONDER_NET_XHR, NULL);
+    c = yonder_net_tap_calls(tap);
+    c->begin(c->ctx, "https://b.test/x", "GET", 0);
+    s_departing = net;
+    __atomic_store_n(&s_on_calloc, depart, __ATOMIC_RELAXED);
+    const os64_fetch_tap_t *l = yonder_net_tap_calls(late);
+    l->begin(l->ctx, "https://b.test/late", "GET", 0);
+    yonder_net_flush(net, &kWriter, false);
+    yonder_net_counts(net, &n);
+    CHECK(has(1, "the page left first\n") && s_files[2] == NULL && n.asked == 1);
+    CHECK(s_index != NULL && strstr(s_index, "# kept 1 of 1; not kept: 0 past"));
+    yonder_net_tap_done(tap);
+    yonder_net_tap_done(late);
+    yonder_net_drop(net);
+}
+
+// A job's thread beginning requests while the window's departure flush
+// runs: ThreadSanitizer's case, and every message numbered is written as
+// what it came to, none as still under way.
+static int s_stop;
+static void *asker_thread(void *p)
+{
+    yonder_net_t *net = p;
+    for (int i = 0; i < 3000 && !__atomic_load_n(&s_stop, __ATOMIC_RELAXED); i++) {
+        yonder_net_tap_t *t = yonder_net_tap(net, YONDER_NET_FETCH, NULL);
+        if (t == NULL)
+            break;
+        const os64_fetch_tap_t *c = yonder_net_tap_calls(t);
+        c->begin(c->ctx, "https://b.test/r", "GET", 0);
+        c->headed(c->ctx, 200, "OK", false);
+        c->end(c->ctx, OS64_FETCH_OK, false, NULL);
+        yonder_net_tap_done(t);
+    }
+    return NULL;
+}
+
+static void case_departure_race(void)
+{
+    forget_files();
+    yonder_net_t *net = yonder_net_new(0, fake_now);
+    __atomic_store_n(&s_stop, 0, __ATOMIC_RELAXED);
+    pthread_t thread;
+    pthread_create(&thread, NULL, asker_thread, net);
+    for (int i = 0; i < 20; i++) {
+        yonder_net_flush(net, &kWriter, false);
+        sched_yield();
+    }
+    yonder_net_flush(net, &kWriter, true);
+    __atomic_store_n(&s_stop, 1, __ATOMIC_RELAXED);
+    pthread_join(thread, NULL);
+    yonder_net_flush(net, &kWriter, false);
+    yonder_net_counts_t n;
+    yonder_net_counts(net, &n);
+    CHECK(n.asked == n.kept + n.past_count + n.past_bytes + n.lost);
+    bool none_under_way = true;
+    for (uint32_t i = 1; i <= n.asked && i < FILES; i++)
+        none_under_way = none_under_way && !has(i, "still under way");
+    CHECK(none_under_way);
+    yonder_net_drop(net);
+}
+
 int main(void)
 {
     case_lifecycle();
@@ -570,6 +764,9 @@ int main(void)
     case_failed_write();
     case_index_counts();
     case_row_agrees();
+    case_taps_bounded();
+    case_departure_terminal();
+    case_departure_race();
     case_escape();
     case_threads();
     forget_files();

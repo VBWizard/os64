@@ -11,12 +11,15 @@
 // TWO THREADS AND ONE LOCK. The record's NET is the window's; each request's
 // job holds a TAP of it, which libfetch calls on the job's thread
 // (os64_fetch_tap_t) as the request goes and its answer comes. The NET has
-// one lock, a leaf: a tap's call takes it to number a message and to copy
-// what it was handed into the message's storage, and the window takes it to
-// copy a message out, then lets it go before it renders or writes anything.
-// Nothing but copying runs under it. So the window can write a message that
-// is still under way, which is what a record taken while an answer hangs
-// needs.
+// one lock, a leaf: a tap's call takes it to number a message and publish
+// it in the same hold, and to copy what it was handed into the message's
+// storage; the window takes it to copy a message out, then lets it go
+// before it renders or writes anything. Nothing but copying runs under it.
+// So the window can write a message that is still under way, which is what
+// a record taken while an answer hangs needs.
+//
+// What the NET holds is bounded by its caps: a message stays until the NET
+// goes, and a tap outlives its job only while a message points at it.
 //
 // A message's storage is ONE allocation made when its request begins,
 // sized by the caps below, and freed once the window has written its end:
@@ -67,19 +70,22 @@ typedef struct yonder_net_tap yonder_net_tap_t;
 // A record's NET, its navigation begun at `began_us` on `now_us`'s clock,
 // which each message's times are read from. NULL on no memory.
 yonder_net_t *yonder_net_new(int64_t began_us, int64_t (*now_us)(void));
-// The record's hold let go: nothing more is kept, and the NET goes when the
-// last tap's job has let go of its own. Any thread may be the last.
+// The record's hold let go: nothing more is kept (as after its last write
+// began), and the NET goes when the last tap's job has let go of its own.
+// Any thread may be the last.
 void yonder_net_drop(yonder_net_t *net);
 
 // A request's tap, made with its job: `asker`, and what its answers'
 // bodies are, `body_note` NULL to show them to the cap, or the sentence
 // said instead (where the bytes are kept, or that they are not). NULL for
-// no NET, on no memory, or once the record has let go: the request then
-// goes unrecorded. The job holds it until yonder_net_tap_done. Any thread.
+// no NET, on no memory, or once the record has let go or its last write
+// has begun: the request then goes unrecorded. The job holds it until
+// yonder_net_tap_done, and touches it not at all after. Any thread.
 yonder_net_tap_t *yonder_net_tap(yonder_net_t *net, yonder_net_asker_t asker, const char *body_note);
 // A new tap of the same NET, asker and words, for another request of the
-// same holder's (a media element's each Range request). NULL for NULL, on
-// no memory, and once the record has let go. Any thread.
+// same holder's (a media element's each Range request), from a tap still
+// held. NULL for NULL, on no memory, and once the record has let go or its
+// last write has begun. Any thread.
 yonder_net_tap_t *yonder_net_tap_like(const yonder_net_tap_t *tap);
 // The calls to hand libfetch (os64_fetch_options_t.tap), for this tap's life.
 const os64_fetch_tap_t *yonder_net_tap_calls(yonder_net_tap_t *tap);
@@ -89,16 +95,16 @@ void yonder_net_tap_preflight(yonder_net_tap_t *tap, bool on);
 // The number of the last message the tap began, 0 for none (not kept, or
 // nothing asked). Any thread.
 uint32_t yonder_net_tap_last(yonder_net_tap_t *tap);
-// The job lets go. Any thread.
+// The job lets go: a tap no message points at is freed here. Any thread.
 void yonder_net_tap_done(yonder_net_tap_t *tap);
 
 // The window writing what moved: each message whose state changed since its
 // last write, as its file's whole text, and the index whole when a
 // message's file was written or a number on its last line moved, once a
 // message is kept. A message's index row is made with its file, from the
-// same copy, so the two agree. `leaving` is the record's last write: a
-// message not ended is written as "the page left first", and is not
-// written again. A writer answering nonzero has failed: the message is
+// same copy, so the two agree. `leaving` is the record's last write:
+// nothing is numbered once it begins, a message not ended is written as
+// "the page left first", and none is written again. A writer answering nonzero has failed: the message is
 // counted not kept, or the index is tried again at the next flush. Window
 // thread.
 typedef struct {

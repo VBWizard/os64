@@ -1096,11 +1096,15 @@ two agree; one whose write failed keeps the row of its last
 good write. The index is written again whenever a row or a number on
 its last line moved. The messages are
 one NET object (`net_record.c`) shared by the window and the job threads
-under one lock: a tap's call takes it to copy what it heard into the
-message's storage, the window takes it to copy a message out and writes
-the file after letting it go; nothing but copying runs under it. A
-request still out when the record is let go keeps nothing more, and the
-NET is freed by the last of the record and the requests to let it go.
+under one lock: a tap's call takes it to number a message and publish it
+in the same hold and to copy what it heard into the message's storage,
+the window takes it to copy a message out and writes the file after
+letting it go; nothing but copying runs under it. Nothing is numbered
+once the record's last write begins, so that write finds every message
+there is, and a request still out keeps nothing more. A request's tap
+outlives the request only while one of its messages is kept, so what the
+NET holds is bounded by the caps; the NET is freed by the last of the
+record and the requests to let it go.
 `tools/test_yonder_net_record_host.sh` proves the object under
 ThreadSanitizer and ASan, `test_yonder_fetch_job_host.sh` the taps through
 a job, `test_yonder_scripts_host.sh` a page's, and

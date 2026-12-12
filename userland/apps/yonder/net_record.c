@@ -61,8 +61,12 @@ struct yonder_net_tap {
     os64_fetch_tap_t calls;
     yonder_net_asker_t asker;
     char *note;                         // NULL: the answers' bodies are shown
-    yonder_net_tap_t *next;             // the NET's list
     // Under the lock.
+    yonder_net_tap_t *prev, *next;      // the NET's list
+    // The messages published for it, which point at it: a tap outlives its
+    // job only while this is not 0, so the taps kept are no more than the
+    // messages.
+    uint32_t published;
     bool preflight_next;
     Message *current;
     // Numbers of its last request that was not a preflight and of the
@@ -78,7 +82,7 @@ struct yonder_net {
     int64_t began_us;
     int64_t (*now_us)(void);
     // Under the lock.
-    bool gone;
+    bool gone;                          // let go, or its last write begun: nothing more is numbered
     uint32_t asked, past_count, lost;
     uint32_t ended;                     // messages kept that have ended
     Message *messages[YONDER_NET_MESSAGES_MAX];
@@ -161,6 +165,43 @@ void yonder_net_drop(yonder_net_t *net)
 
 // ── A tap's calls, on the job's thread ──────────────────────────────────
 
+// A request numbered, and its place among its tap's: which message it
+// follows, if any. Under the lock.
+typedef struct {
+    uint32_t number, redirect, from_redirect, from_again, from_preflight;
+    bool preflight;
+} Numbered;
+
+static Numbered number_it(yonder_net_t *net, yonder_net_tap_t *tap, uint32_t hop)
+{
+    // A request follows its tap's last one's redirect when libfetch says so
+    // (`hop`) or when that one ended as a redirect: a job that follows its
+    // own opens each hop as a first one. Any other request after the first
+    // is the same one asked again (a validation answered for another
+    // resource, say).
+    Numbered n = {.number = ++net->asked, .preflight = tap->preflight_next};
+    bool followed = tap->last_actual != 0 && (hop > 0 || tap->last_redirected);
+    n.from_redirect = followed ? tap->last_actual : 0;
+    n.from_again = !followed && !n.preflight ? tap->last_actual : 0;
+    n.redirect = tap->redirects + (followed ? 1 : 0);
+    tap->in_preflight = n.preflight;
+    if (n.preflight) {
+        tap->last_preflight = n.number;
+    } else {
+        n.from_preflight = tap->last_preflight;
+        tap->last_preflight = 0;
+        tap->last_actual = n.number;
+        tap->last_redirected = false;
+        tap->redirects = n.redirect;
+    }
+    tap->last_kept = 0;
+    return n;
+}
+
+// A NUMBERED MESSAGE IS PUBLISHED IN THE SAME HOLD: the number is taken
+// where the message is published or counted not kept (past the count, or
+// for want of memory), so a flush that reads `asked` finds each number up
+// to it published or counted, and a record that is gone numbers nothing.
 static void tap_begin(void *ctx, const char *url, const char *method, uint32_t hop)
 {
     yonder_net_tap_t *tap = ctx;
@@ -171,29 +212,8 @@ static void tap_begin(void *ctx, const char *url, const char *method, uint32_t h
         os64_lock_release(&net->lock);
         return;
     }
-    // A request follows its tap's last one's redirect when libfetch says so
-    // (`hop`) or when that one ended as a redirect: a job that follows its
-    // own opens each hop as a first one. Any other request after the first
-    // is the same one asked again (a validation answered for another
-    // resource, say).
-    uint32_t number = ++net->asked;
-    bool preflight = tap->preflight_next;
-    bool followed = tap->last_actual != 0 && (hop > 0 || tap->last_redirected);
-    uint32_t from_redirect = followed ? tap->last_actual : 0;
-    uint32_t from_again = !followed ? tap->last_actual : 0, from_preflight = 0;
-    uint32_t redirect = tap->redirects + (followed ? 1 : 0);
-    tap->in_preflight = preflight;
-    if (preflight) {
-        tap->last_preflight = number;
-    } else {
-        from_preflight = tap->last_preflight;
-        tap->last_preflight = 0;
-        tap->last_actual = number;
-        tap->last_redirected = false;
-        tap->redirects = redirect;
-    }
-    tap->last_kept = 0;
-    if (number > YONDER_NET_MESSAGES_MAX) {
+    if (net->asked >= YONDER_NET_MESSAGES_MAX) {
+        number_it(net, tap, hop);
         net->past_count++;
         os64_lock_release(&net->lock);
         return;
@@ -205,36 +225,46 @@ static void tap_begin(void *ctx, const char *url, const char *method, uint32_t h
     Message *m = os64_calloc(1, sizeof(*m));
     uint8_t *store = os64_malloc(STORE_SIZE);
     char *copy = os64_malloc(ulen + 1);
-    int64_t now = net->now_us();
-    if (m == NULL || store == NULL || copy == NULL) {
+    bool made = m != NULL && store != NULL && copy != NULL;
+    if (made) {
+        os64_memcpy(copy, url, ulen + 1);
+        m->url = copy;
+        os64_strcopy(m->method, sizeof(m->method), method);
+        m->tap = tap;
+        m->asked_us = net->now_us();
+        m->sent_us = m->headed_us = m->ended_us = -1;
+        m->store = store;
+    }
+
+    os64_lock_acquire(&net->lock);
+    bool kept = false;
+    if (!net->gone) {
+        Numbered n = number_it(net, tap, hop);
+        if (n.number > YONDER_NET_MESSAGES_MAX) {
+            net->past_count++;
+        } else if (!made) {
+            net->lost++;
+        } else {
+            m->number = n.number;
+            m->preflight = n.preflight;
+            m->redirect = n.redirect;
+            m->from_redirect = n.from_redirect;
+            m->from_again = n.from_again;
+            m->from_preflight = n.from_preflight;
+            net->messages[n.number - 1] = m;
+            tap->current = m;
+            tap->last_kept = n.number;
+            tap->published++;
+            m->stamp++;
+            kept = true;
+        }
+    }
+    os64_lock_release(&net->lock);
+    if (!kept) {
         os64_free(m);
         os64_free(store);
         os64_free(copy);
-        os64_lock_acquire(&net->lock);
-        net->lost++;
-        os64_lock_release(&net->lock);
-        return;
     }
-    os64_memcpy(copy, url, ulen + 1);
-    m->number = number;
-    m->tap = tap;
-    m->preflight = preflight;
-    m->redirect = redirect;
-    m->from_redirect = from_redirect;
-    m->from_again = preflight ? 0 : from_again;
-    m->from_preflight = from_preflight;
-    m->url = copy;
-    os64_strcopy(m->method, sizeof(m->method), method);
-    m->asked_us = now;
-    m->sent_us = m->headed_us = m->ended_us = -1;
-    m->store = store;
-
-    os64_lock_acquire(&net->lock);
-    net->messages[number - 1] = m;
-    tap->current = m;
-    tap->last_kept = number;
-    m->stamp++;
-    os64_lock_release(&net->lock);
 }
 
 // `n` bytes onto a part of the store at `*len`, as much as its cap holds
@@ -375,6 +405,8 @@ yonder_net_tap_t *yonder_net_tap(yonder_net_t *net, yonder_net_asker_t asker, co
     bool gone = net->gone;
     if (!gone) {
         tap->next = net->taps;
+        if (net->taps != NULL)
+            net->taps->prev = tap;
         net->taps = tap;
         __atomic_add_fetch(&net->refs, 1, __ATOMIC_RELAXED);
     }
@@ -416,11 +448,29 @@ uint32_t yonder_net_tap_last(yonder_net_tap_t *tap)
     return last;
 }
 
-// The tap itself stays on the NET's list, which its messages point into.
+// A tap no message points at goes now; one that a message points at stays
+// on the NET's list for the NET's life.
 void yonder_net_tap_done(yonder_net_tap_t *tap)
 {
-    if (tap != NULL)
-        net_unref(tap->net);
+    if (tap == NULL)
+        return;
+    yonder_net_t *net = tap->net;
+    os64_lock_acquire(&net->lock);
+    bool unused = tap->published == 0;
+    if (unused) {
+        if (tap->prev != NULL)
+            tap->prev->next = tap->next;
+        else
+            net->taps = tap->next;
+        if (tap->next != NULL)
+            tap->next->prev = tap->prev;
+    }
+    os64_lock_release(&net->lock);
+    if (unused) {
+        os64_free(tap->note);
+        os64_free(tap);
+    }
+    net_unref(net);
 }
 
 // ── The text (window thread) ────────────────────────────────────────────
@@ -745,6 +795,11 @@ void yonder_net_flush(yonder_net_t *net, const yonder_net_writer_t *writer, bool
     Text text = {0}, row = {0};
     os64_lock_acquire(&net->lock);
     uint32_t asked = net->asked;
+    // THE DEPARTURE FLUSH IS TERMINAL: nothing is numbered after it begins,
+    // so every message is in its range and written a last time (one not
+    // ended as left), and a later flush finds each of them final.
+    if (leaving)
+        net->gone = true;
     net->ended_flushed = net->ended;
     net->omitted_flushed = net->past_count + net->lost;
     os64_lock_release(&net->lock);
