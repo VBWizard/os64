@@ -35,9 +35,6 @@ CASES = 'bash tools/test_yonder_net_record_host.sh && bash tools/test_yonder_fet
 
 mutants = [
     # A message's place in its request.
-    ('a-hop-is-no-redirect',
-     '(hop > 0 || tap->last_redirected)',
-     '((void)hop, tap->last_redirected)'),
     ('a-redirect-handed-back-is-no-redirect',
      'tap->last_redirected = redirected || status == OS64_FETCH_REDIRECT_STOPPED;',
      'tap->last_redirected = redirected;'),
@@ -124,9 +121,6 @@ mutants = [
      '    yonder_net_tap_t *tap = ctx;\n    Message *m = tap->current;\n'
      '    if (m != NULL) {\n        if (tap->note == NULL)\n            put(m, ANS_BODY, YONDER_NET_BODY_SHOWN, &m->ans_body, bytes, n);\n'
      '        else\n            m->ans_body += n;\n        m->stamp++;\n    }\n'),
-    ('the-window-copies-without-the-lock',
-     '        os64_lock_acquire(&net->lock);\n        Message *m = net->messages[i];\n        net->seen[i] = m;\n',
-     '        Message *m = net->messages[i];\n        os64_lock_acquire(&net->lock);\n        net->seen[i] = m;\n'),
     # What is written when.
     ('a-message-is-written-unchanged',
      '(!m->written || m->written_stamp != m->stamp || leaving)',

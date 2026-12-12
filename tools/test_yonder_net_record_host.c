@@ -1,8 +1,9 @@
 // yonder's network record (userland/apps/yonder/net_record.c) on the host:
 // a case for each row of a message's life (asked, sent over HTTP/1.1 and
-// over HTTP/2, headed, its pieces, ended whole, failed, cancelled,
-// redirected, a preflight, written while under way, the page left first),
-// each cap (a body, a head, the messages, the bytes), a body that is not
+// over HTTP/2, sent twice, headed, its pieces, ended whole, ended early,
+// failed, cancelled, redirected, a preflight, written while under way, the
+// page left first) and the times it gives, each cap (a body, a head, a
+// piece that crosses one, the messages, the bytes), a body that is not
 // shown, the escape, and a job's thread writing while the window writes,
 // which ThreadSanitizer judges (tools/test_yonder_net_record_host.sh).
 
@@ -77,6 +78,10 @@ static int checks, failures;
 static int64_t s_now;
 static int64_t fake_now(void) { return __atomic_add_fetch(&s_now, 1000, __ATOMIC_RELAXED); }
 
+// A clock that reads what the case last set.
+static int64_t s_set;
+static int64_t set_now(void) { return __atomic_load_n(&s_set, __ATOMIC_RELAXED); }
+
 // ── The writer: the latest text of each file ────────────────────────────
 
 #define FILES ((int)YONDER_NET_MESSAGES_MAX + 1)
@@ -130,6 +135,15 @@ static void forget_files(void)
 static bool has(uint32_t number, const char *text)
 {
     return number < FILES && s_files[number] != NULL && strstr(s_files[number], text) != NULL;
+}
+
+static int count_of(uint32_t number, const char *text)
+{
+    int n = 0;
+    if (number < FILES && s_files[number] != NULL)
+        for (const char *p = s_files[number]; (p = strstr(p, text)) != NULL; p += strlen(text))
+            n++;
+    return n;
 }
 
 static void show(uint32_t number)
@@ -753,6 +767,216 @@ static void case_departure_race(void)
     yonder_net_drop(net);
 }
 
+// Each time a file gives, against a clock the case sets: the navigation
+// began at 1 s, and a request sent twice was sent when it was first sent.
+// Its head and body are kept once.
+static void case_times(void)
+{
+    forget_files();
+    __atomic_store_n(&s_set, 1000000, __ATOMIC_RELAXED);
+    yonder_net_t *net = yonder_net_new(1000000, set_now);
+    yonder_net_tap_t *tap = yonder_net_tap(net, YONDER_NET_FETCH, NULL);
+    const os64_fetch_tap_t *c = yonder_net_tap_calls(tap);
+    __atomic_store_n(&s_set, 1005000, __ATOMIC_RELAXED);
+    c->begin(c->ctx, "https://b.test/api/session", "POST", 0);
+    __atomic_store_n(&s_set, 1012000, __ATOMIC_RELAXED);
+    send_h1(c, kBody);
+    __atomic_store_n(&s_set, 1020000, __ATOMIC_RELAXED);
+    send_h1(c, kBody);          // the retry rule's second send
+    __atomic_store_n(&s_set, 1040000, __ATOMIC_RELAXED);
+    answer(c, 200, "{}");
+    __atomic_store_n(&s_set, 1100000, __ATOMIC_RELAXED);
+    c->end(c->ctx, OS64_FETCH_OK, false, NULL);
+    yonder_net_flush(net, &kWriter, false);
+    CHECK(has(1, "asked: 5 ms after the navigation began\n"));
+    CHECK(has(1, "sent: 12 ms, HTTP/1.1, twice (sent again on a fresh connection)\n"));
+    CHECK(has(1, "answered: 40 ms, 28 ms after it was sent\n"));
+    CHECK(has(1, "ended: 100 ms, answered whole\n"));
+    CHECK(count_of(1, "> POST /api/session HTTP/1.1\n") == 1 && count_of(1, ">| ") == 1 &&
+          has(1, "> body: 28 bytes, shown whole\n"));
+    if (failures)
+        show(1);
+    yonder_net_tap_done(tap);
+    yonder_net_drop(net);
+}
+
+// Redirects in a row are counted along the chain, whoever follows them:
+// a job that follows its own, and libfetch, whose next hop says so.
+static void case_redirect_chain(void)
+{
+    forget_files();
+    yonder_net_t *net = yonder_net_new(0, fake_now);
+    yonder_net_tap_t *tap = yonder_net_tap(net, YONDER_NET_FETCH, NULL);
+    const os64_fetch_tap_t *c = yonder_net_tap_calls(tap);
+    c->begin(c->ctx, "https://b.test/1", "GET", 0);
+    c->headed(c->ctx, 307, "Temporary Redirect", false);
+    c->end(c->ctx, OS64_FETCH_REDIRECT_STOPPED, false, "the server sent it on to https://b.test/2");
+    c->begin(c->ctx, "https://b.test/2", "GET", 0);
+    c->headed(c->ctx, 308, "Permanent Redirect", false);
+    c->end(c->ctx, OS64_FETCH_REDIRECT_STOPPED, false, "the server sent it on to https://b.test/3");
+    c->begin(c->ctx, "https://b.test/3", "GET", 0);
+    c->headed(c->ctx, 200, "OK", false);
+    c->end(c->ctx, OS64_FETCH_OK, false, NULL);
+
+    yonder_net_tap_t *doc = yonder_net_tap(net, YONDER_NET_DOCUMENT, NULL);
+    const os64_fetch_tap_t *d = yonder_net_tap_calls(doc);
+    for (uint32_t hop = 0; hop < 3; hop++) {
+        d->begin(d->ctx, "http://a.test/", "GET", hop);
+        d->headed(d->ctx, hop < 2 ? 301 : 200, hop < 2 ? "Moved" : "OK", false);
+        if (hop < 2)
+            d->end(d->ctx, OS64_FETCH_OK, true, "redirected; its body was not read");
+        else
+            d->end(d->ctx, OS64_FETCH_OK, false, NULL);
+    }
+    yonder_net_flush(net, &kWriter, false);
+    CHECK(!has(1, "after: ") && has(2, "after: message 1, which redirected it (redirect 1)\n"));
+    CHECK(has(3, "after: message 2, which redirected it (redirect 2)\n"));
+    CHECK(!has(4, "after: ") && has(5, "after: message 4, which redirected it (redirect 1)\n"));
+    CHECK(has(6, "after: message 5, which redirected it (redirect 2)\n"));
+    if (failures) {
+        show(3);
+        show(6);
+    }
+    yonder_net_tap_done(tap);
+    yonder_net_tap_done(doc);
+    yonder_net_drop(net);
+}
+
+// A piece that crosses its cap is cut at the cap: the request's head in
+// the middle of a field, and the answer's body, the last of the storage,
+// where a byte past the cap is past the allocation (ASan's to see).
+static void case_store_cut(void)
+{
+    forget_files();
+    yonder_net_t *net = yonder_net_new(0, fake_now);
+    yonder_net_tap_t *tap = yonder_net_tap(net, YONDER_NET_FETCH, NULL);
+    const os64_fetch_tap_t *c = yonder_net_tap_calls(tap);
+    static char value[YONDER_NET_HEAD_SHOWN];
+    memset(value, 'v', sizeof(value));
+    static char body[YONDER_NET_BODY_SHOWN];
+    memset(body, 'b', sizeof(body));
+    c->begin(c->ctx, "https://b.test/cut", "POST", 0);
+    http_field_t fields[] = {
+        {":method", "POST", 7, 4, false}, {"x-long", value, 6, sizeof(value) - 10, false},
+        {"x-after", "tail", 7, 4, false},
+    };
+    os64_fetch_sent_t s = {.http2 = true, .fields = fields, .count = 3, .body = "B", .body_len = 1};
+    c->sent(c->ctx, &s);
+    c->headed(c->ctx, 200, "OK", true);
+    c->piece(c->ctx, "0123456789", 10);
+    c->piece(c->ctx, body, sizeof(body));
+    c->end(c->ctx, OS64_FETCH_OK, false, NULL);
+    yonder_net_flush(net, &kWriter, false);
+    // x-long's value crosses the cap: its first 32745 bytes are shown, and
+    // nothing after them.
+    CHECK(has(1, "> :method: POST\n> x-long: vvvv") && !has(1, "x-after"));
+    CHECK(has(1, "> head: 32798 bytes, the first 32768 shown\n> body: 1 byte, shown whole\n>| B\n"));
+    static char line[YONDER_NET_HEAD_SHOWN + 64];
+    snprintf(line, sizeof(line), "\n> x-long: %.*s\n> head: ", 32745, value);
+    CHECK(has(1, line));
+    CHECK(has(1, "< body: 16394 bytes, the first 16384 shown\n<| 0123456789bbbb"));
+    char tail[32];
+    snprintf(tail, sizeof(tail), "%.10s\nend\n", body);
+    CHECK(count_of(1, "\n<| ") == 1 && has(1, tail));
+    if (failures)
+        show(1);
+    yonder_net_tap_done(tap);
+    yonder_net_drop(net);
+}
+
+// A message written while under way and not moved since is written again
+// when the page leaves, as left.
+static void case_left_unchanged(void)
+{
+    forget_files();
+    yonder_net_t *net = yonder_net_new(0, fake_now);
+    yonder_net_tap_t *tap = yonder_net_tap(net, YONDER_NET_FETCH, NULL);
+    const os64_fetch_tap_t *c = yonder_net_tap_calls(tap);
+    c->begin(c->ctx, "https://b.test/slow", "GET", 0);
+    c->headed(c->ctx, 200, "OK", false);
+    c->piece(c->ctx, "ab", 2);
+    yonder_net_flush(net, &kWriter, false);
+    CHECK(s_writes[1] == 1 && has(1, "ended: still under way when the record was written\n"));
+    yonder_net_flush(net, &kWriter, true);
+    CHECK(s_writes[1] == 2 && has(1, "ended: the page left first\n") && strstr(s_index, "\tpage left\t0\t2\n"));
+    yonder_net_flush(net, &kWriter, true);
+    CHECK(s_writes[1] == 2);
+    yonder_net_tap_done(tap);
+    yonder_net_drop(net);
+}
+
+// A hop that ended OK with a reason (its caller closed it before its
+// body's end) says the reason, in its file and in its row.
+static void case_ended_early(void)
+{
+    forget_files();
+    yonder_net_t *net = yonder_net_new(0, fake_now);
+    yonder_net_tap_t *tap = yonder_net_tap(net, YONDER_NET_FETCH, NULL);
+    const os64_fetch_tap_t *c = yonder_net_tap_calls(tap);
+    c->begin(c->ctx, "https://b.test/long", "GET", 0);
+    c->headed(c->ctx, 200, "OK", false);
+    c->piece(c->ctx, "<ht", 3);
+    c->end(c->ctx, OS64_FETCH_OK, false, "closed by its caller before the body's end");
+    yonder_net_flush(net, &kWriter, false);
+    CHECK(has(1, "ended: ") && has(1, ", ended early: closed by its caller before the body's end\n"));
+    CHECK(strstr(s_index, "\n1\tfetch\tGET\thttps://b.test/long\t200 ended early: closed by its caller before the "
+                          "body's end\t0\t3\n"));
+    if (failures) {
+        show(1);
+        fprintf(stderr, "%s", s_index);
+    }
+    yonder_net_tap_done(tap);
+    yonder_net_drop(net);
+}
+
+// One request's head, fields and pieces arriving while the window flushes
+// its message again and again: ThreadSanitizer's case. The window runs
+// until the job's thread has ended it, and the pieces go on until twenty
+// flushes have run beside them. The two counters are relaxed, which
+// orders nothing, so only the NET's lock can.
+static int s_ended, s_flushes, s_pieces;
+static void *one_request_thread(void *p)
+{
+    const os64_fetch_tap_t *c = yonder_net_tap_calls(p);
+    c->begin(c->ctx, "https://b.test/stream", "POST", 0);
+    for (int k = 0; k < 3; k++)
+        send_h1(c, kBody);
+    for (int k = 0; k < 200; k++)
+        c->field(c->ctx, "X-Field", 7, "value", 5);
+    c->headed(c->ctx, 200, "OK", false);
+    int until = __atomic_load_n(&s_flushes, __ATOMIC_RELAXED) + 20;
+    int k = 0;
+    for (; k < 5000 || __atomic_load_n(&s_flushes, __ATOMIC_RELAXED) < until; k++)
+        c->piece(c->ctx, "0123456789", 10);
+    s_pieces = k;
+    c->end(c->ctx, OS64_FETCH_OK, false, NULL);
+    __atomic_store_n(&s_ended, 1, __ATOMIC_RELAXED);
+    return NULL;
+}
+
+static void case_one_request_race(void)
+{
+    forget_files();
+    yonder_net_t *net = yonder_net_new(0, fake_now);
+    yonder_net_tap_t *tap = yonder_net_tap(net, YONDER_NET_FETCH, NULL);
+    __atomic_store_n(&s_ended, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&s_flushes, 0, __ATOMIC_RELAXED);
+    pthread_t thread;
+    pthread_create(&thread, NULL, one_request_thread, tap);
+    while (!__atomic_load_n(&s_ended, __ATOMIC_RELAXED)) {
+        yonder_net_flush(net, &kWriter, false);
+        __atomic_add_fetch(&s_flushes, 1, __ATOMIC_RELAXED);
+    }
+    pthread_join(thread, NULL);
+    yonder_net_flush(net, &kWriter, false);
+    char size[96];
+    snprintf(size, sizeof(size), "< body: %d bytes, the first 16384 shown\n", 10 * s_pieces);
+    CHECK(s_pieces >= 5000 && has(1, "answered whole\n") && has(1, size));
+    CHECK(count_of(1, "< X-Field: value\n") == 200 && count_of(1, "> POST /api/session") == 1);
+    yonder_net_tap_done(tap);
+    yonder_net_drop(net);
+}
+
 int main(void)
 {
     case_lifecycle();
@@ -768,7 +992,13 @@ int main(void)
     case_departure_terminal();
     case_departure_race();
     case_escape();
+    case_times();
+    case_redirect_chain();
+    case_store_cut();
+    case_left_unchanged();
+    case_ended_early();
     case_threads();
+    case_one_request_race();
     forget_files();
     if (failures != 0) {
         fprintf(stderr, "test_yonder_net_record_host: %d of %d checks failed\n", failures, checks);
