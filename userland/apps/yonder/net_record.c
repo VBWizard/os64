@@ -208,6 +208,9 @@ static void tap_begin(void *ctx, const char *url, const char *method, uint32_t h
     yonder_net_t *net = tap->net;
     os64_lock_acquire(&net->lock);
     tap->current = NULL;
+    // Whatever this request comes to, the tap's last message is not kept
+    // until one is published for it.
+    tap->last_kept = 0;
     if (net->gone) {
         os64_lock_release(&net->lock);
         return;
