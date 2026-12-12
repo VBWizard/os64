@@ -147,7 +147,9 @@ static bool link_thread_close(int32_t handle) {
  * yonder's `--opened` and runs opened_main (test_yonder_windows.inc) in the
  * child, which never returns; os64_reap is waitpid's, and a child that
  * failed a check fails the run. /proc/<pid>/ctl takes `kill`. */
+#ifndef YONDER_HOST_FAKES_ONLY
 static void opened_main(int32_t in, int32_t out, int32_t copy) __attribute__((noreturn));
+#endif
 static unsigned s_spawned, s_reaped, s_reaped_failed;
 static int64_t s_spawn_refuse;   /* the next spawn fails */
 int64_t os64_spawn_redirected(const char *path, char *const argv[], int32_t in, int32_t out, int32_t err,
@@ -155,12 +157,19 @@ int64_t os64_spawn_redirected(const char *path, char *const argv[], int32_t in, 
     (void)flags;
     if (s_spawn_refuse) { s_spawn_refuse = 0; return -1; }
     if (!os64_streq(path, "/bin/yonder") || argv[1] == NULL || !os64_streq(argv[1], "--opened")) return -1;
+#ifdef YONDER_HOST_FAKES_ONLY
+    /* A build that takes these fakes without the windows' cases has no
+     * opened role to run: a spawn is refused, as one the system refuses. */
+    (void)in; (void)out; (void)err; (void)s_spawned;
+    return -1;
+#else
     fflush(NULL);
     pid_t pid = fork();
     if (pid < 0) return -1;
     if (pid == 0) opened_main(in, out, err);
     s_spawned++;
     return pid;
+#endif
 }
 int64_t os64_reap(int32_t *exit_code) {
     int status = 0;

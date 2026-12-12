@@ -1938,7 +1938,7 @@ static bool rp_one_process(const char *kept, const char *out, const char *name, 
         if(rp_dirty_page!=NULL && !strcmp(name,rp_dirty_page)) {
             /* What a page could leave behind: the console's buffer full,
              * and the allocator set to fail at its next ask. */
-            output_len=sizeof(output); fail_at=attempts+1;
+            output_len=sizeof(output); cut_arm(&engine_cut,attempts+1);
         }
         /* A status naming a state the record does not say. */
         if(rp_lie_page!=NULL && !strcmp(name,rp_lie_page)) code=RP_CHILD_BASE+RP_UNFINISHED;
