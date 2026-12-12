@@ -47,7 +47,7 @@ typedef struct {
     os64_dom_context_t *asked_context, *ended_context;
     os64_dom_t *asked_source, *navigate_source;
     char navigated[OS64_DOM_URL_MAX];
-    bool navigate_replace, nested;
+    bool navigate_replace, nested, link_unlinked;
     os64_dom_arrival_t nested_arrival;
     os64_dom_context_t *watch_root;
     os64_dom_t *watch_next;
@@ -78,7 +78,9 @@ static os64_dom_link_t wo_open(void *opaque, os64_dom_t *source, os64_dom_contex
     memcpy(wo.asked_name, name, name_length < sizeof(wo.asked_name) ? name_length : sizeof(wo.asked_name) - 1);
     wo.asked_name[name_length < sizeof(wo.asked_name) ? name_length : sizeof(wo.asked_name) - 1] = 0;
     wo.asked_features = *features;
-    if (features->noopener) { wo.unlinked++; return OS64_DOM_NO_LINK; }
+    /* `link_unlinked` makes a host that answers a link for noopener too,
+     * which libdom must not hand to the page. */
+    if (features->noopener && !wo.link_unlinked) { wo.unlinked++; return OS64_DOM_NO_LINK; }
     if (wo.open_to < 0) return OS64_DOM_NO_LINK;
     /* A name this window's open link already has is that link. */
     for (unsigned slot = 0; name_length && slot < WO_SLOTS; slot++)
@@ -119,7 +121,9 @@ static os64_dom_link_answer_t wo_link_ask(void *opaque, os64_dom_link_t token, c
         return OS64_DOM_LINK_OK;
     }
     case OS64_DOM_LINK_CLOSE:
-        if (k == link->opener) { link->closed = true; wo.closes++; }
+        /* Counted from either side; only the opener's closes. */
+        wo.closes++;
+        if (k == link->opener) link->closed = true;
         return OS64_DOM_LINK_OK;
     case OS64_DOM_LINK_FOCUS: wo.focuses++; return OS64_DOM_LINK_OK;
     case OS64_DOM_LINK_NAVIGATE:
@@ -268,6 +272,11 @@ static void wo_handles_cases(void)
         "window.open: a window asked unlinked");
     check(wo.opens == 3 && wo.unlinked == 2 && wo.asked_features.noopener && wo.asked_features.noreferrer &&
           !wo.asked_address[0] && wo.asked_name_length == 0, "window.open: noreferrer sets noopener; _blank has no name");
+    wo.link_unlinked = true;
+    wo_run(0, "assert(open('/u','','noopener')===null,'noopener is null whatever the host answers');",
+           "window.open: a host that links an unlinked window");
+    wo.link_unlinked = false;
+    wo.links[1].used = false;
     struct { const char *features; bool popup, noopener; int32_t width, height; } kFeatures[] = {
         {"", false, false, -1, -1}, {"popup", true, false, -1, -1}, {"popup=0", false, false, -1, -1},
         {"popup=yes", true, false, -1, -1}, {"width=100", true, false, 100, -1},
@@ -423,7 +432,7 @@ static void wo_message_cases(void)
            "window messages: the buffer arrived whole");
     wo_run(0, "const b=new ArrayBuffer(4);const n=w.postMessage({get x(){w.close();return 1}},'*',[b]);"
               "assert(n===undefined&&b.byteLength===4&&w.closed===true,'closed during the write: nothing taken or detached');"
-              "assert(w.postMessage(1,'*')===undefined,'quiet');",
+              "let read=false;assert(w.postMessage({get x(){read=true}},'*')===undefined&&!read,'a closed link reads nothing');",
            "window messages: a link closed by a getter, then closed");
     check(wo.closes == 1 && wo.queued == 0, "window messages: close asked once; a closed link carries nothing");
     wo_close_standalone();
@@ -475,7 +484,8 @@ static void wo_location_cases(void)
         "assert(h===0&&a===b,'the href poll allocated '+(b-a));",
         "window location: 1,000 reads of closed and href allocate nothing");
     wo.windows[2].serial++;
-    wo_run(0, "assert(v.location.href==='https://a.test/same','a new serial reads again');",
+    wo.windows[2].address = "https://a.test/moved";
+    wo_run(0, "assert(v.location.href==='https://a.test/moved','a new serial reads again');",
            "window location: the serial moves");
     wo_close_standalone();
     check(dom_settled(), "window location: teardown returns every allocation");
@@ -508,6 +518,11 @@ static void wo_opened_cases(void)
     wo_run(2, "assert(opener===null,'no opener');close();assert(closed===false,'not opened by script');",
            "opened window: disowned and not script-closable");
     check(wo.close_selfs == 1 && wo.disowns == 1, "opened window: neither asked the host");
+    /* An opener whose link has closed is null. */
+    check(os64_dom_window_opened(wo.windows[2].dom, wo_token(0), 0, &out) == OS64_JS_OK, "opened window: told again");
+    wo_run(2, "assert(opener!==null,'an opener while its link is live');", "opened window: a live parent link");
+    wo.links[0].closed = true;
+    wo_run(2, "assert(opener===null,'none once it has closed');", "opened window: a closed parent link");
     wo_close_standalone();
     check(dom_settled(), "opened window: teardown returns every allocation");
 }
@@ -530,7 +545,8 @@ static void wo_sweep_cases(void)
             os64_js_run(wo.windows[0].fixture.runtime, source, strlen(source), "sweep", &out);
             if (wo.queued) {
                 os64_dom_arrival_refusal_t refusal;
-                wo_deliver(&refusal);
+                check(wo_deliver(&refusal) != OS64_DOM_ARRIVAL_ERROR,
+                      "window sweep: a refused allocation is never a messageerror");
             }
             bool met = cut_end(cut);
             wo_close_standalone();
@@ -692,10 +708,14 @@ static void wo_frames_cases(void)
     wo.open_to = -1;
     check(os64_dom_window_opened(first.binding, OS64_DOM_NO_LINK, 0, &out) == OS64_JS_BAD_ARGUMENT,
           "window.open frames: a frame is no opened window");
-    /* A parent link the host holds nothing for: closed if asked. */
-    check(os64_dom_window_opened(top, (os64_dom_link_t)(WO_SLOTS + 1), OS64_DOM_OPENED_BY_SCRIPT, &out) == OS64_JS_OK,
+    /* Its parent link is the top's own child link here, which the fake
+     * host answers as live: enough for `opener`. */
+    check(os64_dom_window_opened(top, wo_token(0), OS64_DOM_OPENED_BY_SCRIPT, &out) == OS64_JS_OK,
           "window.open frames: the top is one");
-    wo_realm_run(second.realm, "top.close();assert(top.closed===true,'closing, read across origins');",
+    wo_realm_run(first.realm, "assert(top.opener!==null&&top.opener===top.opener,'the opener of the top');",
+                 "window.open frames: a same-origin frame reads the top's opener");
+    wo_realm_run(second.realm, "assert(top.opener!==null,'across origins too');"
+                               "top.close();assert(top.closed===true,'closing, read across origins');",
                  "window.open frames: a cross-origin frame closes the top");
     check(wo.close_selfs == 1, "window.open frames: through the cross-origin close");
     wo_realm_run(first.realm, "close();top.close();", "window.open frames: a same-origin frame closes the top");
@@ -713,6 +733,7 @@ static void wo_frames_cases(void)
      * replacement ends after the commit. */
     wo_realm_run(first.realm, "open('/v');", "window.open frames: the same-origin frame asks");
     wo_realm_run(realm, "open('/v');", "window.open frames: the top asks");
+    check(wo.asked_source == top && wo.asked_context == NULL, "window.open frames: the top's links are filed under no frame");
     /* To another origin: a window a script opened keeps its name. */
     os64_dom_child_t next = wo_child(cluster, &b, "https://b.test/next");
     wo.watch_root = root;
