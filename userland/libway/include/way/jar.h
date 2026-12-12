@@ -225,6 +225,11 @@ void way_jar_unwatch(way_jar_t *jar);
 // The latest stamp, read without the lock: a link whose cursor is here
 // has heard everything.
 uint64_t way_jar_tells(const way_jar_t *jar);
+// How many removals the jar let go without telling them, since it was
+// made: past WAY_COOKIES_MAX waiting to be told, the one stamped longest
+// ago, or one there was no memory to keep. A linked window keeps each such
+// cookie until its own rules or the file let it go.
+uint64_t way_jar_forgotten(way_jar_t *jar);
 
 // The changes stamped after `after`, as bytes into `out`, at most `cap`,
 // those from link `skip` left out (0 leaves none out), in stamp order: a
@@ -263,6 +268,10 @@ typedef struct {
 // broken build), or `from` 0. `counts` may be NULL.
 bool way_jar_apply(way_jar_t *jar, const uint8_t *bytes, size_t length, uint8_t from, int64_t now,
                    way_jar_applied_t *counts);
+// How many changes bytes way_jar_tell wrote hold, or -1 when they break the
+// format way_jar_apply refuses. It reads only its arguments, so any thread
+// may ask.
+int32_t way_jar_tell_changes(const uint8_t *bytes, size_t length);
 
 // Every live link has heard through `oldest`: the removals stamped at or
 // before it are forgotten, and a cookie stamped at or before it expires

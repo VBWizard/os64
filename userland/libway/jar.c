@@ -83,9 +83,10 @@ struct way_jar {
     // first given, so until then no change counts as heard); the removals
     // the links have still to hear; the page's ring, owed by a change made
     // since the last tell (`rung`) and called once the lock is let go
-    // (`ring_owed`, jar_unlock); and way_jar_tell's scratch.
+    // (`ring_owed`, jar_unlock); and way_jar_tell's scratch. `forgotten`
+    // counts the removals let go untold (link_gone), for the record.
     bool watching;
-    uint64_t tells, heard;
+    uint64_t tells, heard, forgotten;
     Told *told_gone;
     int32_t ntold, toldcap;
     void (*ring)(void *);
@@ -718,7 +719,8 @@ static int32_t stored(way_jar_t *jar, Cookie *c, uint8_t from)
 // A cookie let go, by this jar or by link `from`, kept to be told. At
 // WAY_COOKIES_MAX kept the one stamped longest ago is forgotten, and with
 // no memory to keep this one it is not kept: either way the other window
-// keeps that cookie until its own rules let it go or the file does.
+// keeps that cookie until its own rules let it go or the file does, and
+// `forgotten` counts it.
 static void link_gone(way_jar_t *jar, const char *name, size_t nlen, const char *domain, const char *path,
                       bool host_only, uint8_t from)
 {
@@ -736,19 +738,24 @@ static void link_gone(way_jar_t *jar, const char *name, size_t nlen, const char 
             if (jar->told_gone[i].told < jar->told_gone[oldest].told)
                 oldest = i;
         told_drop(jar, oldest);
+        jar->forgotten++;
     }
     if (jar->ntold == jar->toldcap) {
         int32_t cap = jar->toldcap > 0 ? jar->toldcap * 2 : 8;
         Told *grown = os64_realloc(jar->told_gone, (size_t)cap * sizeof(Told));
-        if (grown == NULL)
+        if (grown == NULL) {
+            jar->forgotten++;
             return;
+        }
         jar->told_gone = grown;
         jar->toldcap = cap;
     }
     size_t dlen = os64_strlen(domain), plen = os64_strlen(path);
     char *block = os64_malloc(nlen + dlen + plen + 3);
-    if (block == NULL)
+    if (block == NULL) {
+        jar->forgotten++;
         return;
+    }
     Told *t = &jar->told_gone[jar->ntold++];
     t->name = block;
     os64_memcpy(t->name, name, nlen);
@@ -1856,6 +1863,16 @@ uint64_t way_jar_tells(const way_jar_t *jar)
     return jar != NULL ? __atomic_load_n(&jar->tells, __ATOMIC_ACQUIRE) : 0;
 }
 
+uint64_t way_jar_forgotten(way_jar_t *jar)
+{
+    if (jar == NULL)
+        return 0;
+    os64_lock_acquire(&jar->lock);
+    uint64_t n = jar->forgotten;
+    jar_unlock(jar);
+    return n;
+}
+
 size_t way_jar_tell(way_jar_t *jar, uint64_t after, uint8_t skip, uint8_t *out, size_t cap, uint64_t *through)
 {
     *through = after;
@@ -2105,6 +2122,18 @@ static void apply_gone(way_jar_t *jar, const Change *e, const char *domain, cons
         return;
     }
     removed(jar, same, from, counts);
+}
+
+int32_t way_jar_tell_changes(const uint8_t *bytes, size_t length)
+{
+    if (bytes == NULL && length > 0)
+        return -1;
+    Change e;
+    int32_t n = 0;
+    for (size_t at = 0; at < length; n++)
+        if (!change_read(bytes, length, &at, &e))
+            return -1;
+    return n;
 }
 
 bool way_jar_apply(way_jar_t *jar, const uint8_t *bytes, size_t length, uint8_t from, int64_t now,

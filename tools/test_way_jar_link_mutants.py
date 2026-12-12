@@ -78,6 +78,9 @@ mutants = [
      'path_match(h.path, os64_strlen(h.path), c->path)) {\n            jar_unlock(jar);\n            return;',
      'path_match(h.path, os64_strlen(h.path), c->path)) {\n            os64_lock_release(&jar->lock);\n            return;'),
     ('the-overlay-keeps-its-ring', '    ring_call(ring_to);\n', '    (void)ring_to;\n'),
+    ('a-forgotten-removal-is-not-counted', '        told_drop(jar, oldest);\n        jar->forgotten++;\n',
+     '        told_drop(jar, oldest);\n'),
+    ('a-broken-tell-is-counted', '            return -1;\n    return n;\n}', '            return n;\n    return n;\n}'),
     # Telling.
     ('stamp-order-ignored', '    by_stamp(t, t + n, n);\n', '    (void)by_stamp;\n'),
     ('pieces-overrun-the-room', '        if (used + size > cap)', '        if (used > cap)'),
