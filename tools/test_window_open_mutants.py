@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """One deliberate break at a time to the windows a script opens
-(userland/libdom/window_open.inc, the post through a handle in message.c,
-the context's end in browsing_context.inc, and the members that answer
-for an opened window in window.c, browsing.c and window_proxy.inc),
+(userland/libdom/window_open.inc, the post to another window in message.c
+and lanes.inc, the context's end in browsing_context.inc, and the members
+that answer for an opened window in window.c, browsing.c and
+window_proxy.inc),
 against tools/test_dom_host.sh --window-open: a mutant is CAUGHT when the
 suite fails, MISSED when it passes, which means a test is missing and gets
 written. A build failure is neither: every mutant must build under the
@@ -11,8 +12,15 @@ keeps the call and changes its answer. A name is lowercase letters, digits
 and hyphens, the only names mutants_parallel.py's verdict line reads.
 
 What is broken: the post's order (detach only on the host's OK, a port
-refused before the value is read, a link not live reading nothing, FULL a
-QuotaExceededError, the pack the host's on OK); the arrival's order (the
+whose waiting messages carry ports refused before anything is reserved, a
+link not live reading nothing, FULL a QuotaExceededError, the pack the
+host's on OK); a port across a link (its lane bounded and undone with a
+refused post, its waiting messages sent behind it, a far partner posted to
+by its lane, a close owed by a closed or departing end and told, kept owed
+at FULL, a lane past the bound or a relay carrying a port refused, a
+closed lane and a link's end ending lanes, bytes with no record a
+messageerror, a lane's broken rule and an unread pack said to the host,
+and a messageerror's ports never landed); the arrival's order (the
 target origin checked against the document now, nothing listening
 entering no engine, a refused pack a messageerror, a call inside a loan
 refused; an engine failure while unpacking has no mutant, since the task
@@ -55,32 +63,27 @@ CONTEXT = 'userland/libdom/browsing_context.inc'
 WINDOW = 'userland/libdom/window.c'
 BROWSING = 'userland/libdom/browsing.c'
 PROXY = 'userland/libdom/window_proxy.inc'
+LANES = 'userland/libdom/lanes.inc'
 
 mutants = [
     # The post through a handle.
-    ('detach-before-the-hosts-ok', MESSAGE,
-     '        os64_dom_link_answer_t answer = d_handle_tell(h, &ask);\n',
+    ('detach-before-the-hosts-ok', LANES,
+     '        os64_dom_link_answer_t answer = far_tell(post, &post->ask);\n',
      '        d_clone_detach(ctx, clone, transfer, count);\n'
-     '        os64_dom_link_answer_t answer = d_handle_tell(h, &ask);\n'),
-    ('a-port-let-through', MESSAGE,
-     '        if (d_port_state(transfer[i]) != 0) {\n',
-     '        if (0 && d_port_state(transfer[i]) != 0) {\n'),
+     '        os64_dom_link_answer_t answer = far_tell(post, &post->ask);\n'),
+    ('a-port-whose-messages-carry-ports-sent', LANES,
+     '        if (c.carries) {\n', '        if (0 && c.carries) {\n'),
     ('a-closed-link-still-reads-the-value', MESSAGE,
      '    if (converted > 0 && !d_handle_live(h)) converted = 0;\n',
      '    if (0 && converted > 0 && !d_handle_live(h)) converted = 0;\n'),
-    ('full-a-quiet-drop', MESSAGE,
-     '                d_error(ctx, "QuotaExceededError", "The other window\'s messages are not being taken");\n'
-     '                converted = -1;\n',
-     '                converted = 0;\n'),
-    ('a-closed-post-detaches', MESSAGE,
-     '            d_clone_pack_free(pack);\n            if (answer == OS64_DOM_LINK_FULL) {\n',
-     '            d_clone_pack_free(pack);\n'
-     '            if (answer == OS64_DOM_LINK_CLOSED) d_clone_detach(ctx, clone, transfer, count);\n'
-     '            if (answer == OS64_DOM_LINK_FULL) {\n'),
-    ('the-pack-freed-after-ok', MESSAGE,
-     '            d_clone_detach(ctx, clone, transfer, count);\n        } else {\n',
-     '            d_clone_detach(ctx, clone, transfer, count);\n            d_clone_pack_free(pack);\n'
-     '        } else {\n'),
+    ('full-a-quiet-drop', LANES,
+     '            result = answer == OS64_DOM_LINK_FULL ? -1 : 0;\n', '            result = 0;\n'),
+    ('a-closed-post-detaches', LANES,
+     '        } else {\n            if (answer == OS64_DOM_LINK_FULL)\n',
+     '        } else {\n            if (answer == OS64_DOM_LINK_CLOSED) d_clone_detach(ctx, clone, transfer, count);\n'
+     '            if (answer == OS64_DOM_LINK_FULL)\n'),
+    ('the-pack-freed-after-ok', LANES,
+     '            pack = NULL;\n            w.made = 0;\n', '            w.made = 0;\n'),
 
     # The arrival.
     ('the-target-origin-unchecked', OPEN,
@@ -97,8 +100,8 @@ mutants = [
      '        type = "messageerror";\n',
      '        type = "message";\n'),
     ('an-arrival-taken-inside-a-loan', OPEN,
-     '(!message->pack && message->pack_length) ||\n        windows_quiescent(dom, outcome) != OS64_JS_OK)\n',
-     '(!message->pack && message->pack_length) ||\n        (0 && windows_quiescent(dom, outcome) != OS64_JS_OK))\n'),
+     '(!message->pack && message->pack_length) ||\n        d_windows_quiescent(dom, outcome) != OS64_JS_OK) {\n',
+     '(!message->pack && message->pack_length) ||\n        (0 && d_windows_quiescent(dom, outcome) != OS64_JS_OK)) {\n'),
 
     # The handle.
     ('a-new-handle-each-time', OPEN,
@@ -246,6 +249,68 @@ mutants = [
      '    if (!entry || !d_delivery_active(entry) || !window_fully_active(dom)) {\n        result = JS_NULL;\n',
      '    if (!entry || !d_delivery_active(entry) || !window_fully_active(dom)) {\n'
      '        d_error(ctx, "InvalidStateError", "The document that called open is inactive");\n'),
+
+    # A port across a link (WINDOW_OPEN.md § WO.6): its lane reserved and
+    # bounded, a post taken whole or undone, what waits on it sent behind,
+    # a far partner posted to by its lane, the lane's end owed and told,
+    # the receiving side's rules, and a relay.
+    ('lanes-past-the-bound-reserved', LANES,
+     '    if (lanes_open(t, post->link) >= OS64_DOM_LANES_MAX) {\n',
+     '    if (lanes_open(t, post->link) > OS64_DOM_LANES_MAX) {\n'),
+    ('lanes-close-owed-count-to-the-bound', LANES,
+     '        if (e->link == link && e->state != L_CLOSE_OWED) open++;\n',
+     '        if (e->link == link) open++;\n'),
+    ('a-refused-post-keeps-its-lanes', LANES,
+     '    if (result <= 0 && entries != NULL) lanes_unreserve(ctx, entries, count);\n',
+     '    if (0 && result <= 0 && entries != NULL) lanes_unreserve(ctx, entries, count);\n'),
+    ('waiting-messages-left-behind', LANES,
+     '        waiting_each(p, transfer[i], waiting_pack, &w);\n',
+     '        if (0) waiting_each(p, transfer[i], waiting_pack, &w);\n'),
+    ('a-partnerless-port-leaves-its-lane-open', LANES,
+     '        if (port_of(x->partner) == NULL) lane_owe(e);\n', ''),
+    ('a-far-partner-posted-to-here', MESSAGE,
+     '    if (partner != NULL && partner->far != NULL) return port_post_far(dom, ctx, p, argv[0], transfer, count);\n',
+     '    if (0 && partner != NULL && partner->far != NULL) return port_post_far(dom, ctx, p, argv[0], transfer, count);\n'),
+    ('a-closed-port-owes-no-close', MESSAGE,
+     '    if (other != NULL && other->far != NULL) lane_owe(other->far);\n', ''),
+    ('a-departing-page-keeps-its-far-pairs', MESSAGE,
+     '        if (partner != NULL && partner->far != NULL) port_disentangle(dom->engine, p);\n',
+     '        (void)partner;\n'),
+    ('bytes-with-no-record-are-a-message', MESSAGE,
+     '    if (message->clone == NULL)\n        return d_message_event_new(dom, ctx, "messageerror", JS_NULL, origin, source, JS_UNDEFINED);\n',
+     ''),
+    ('a-full-settle-ends-the-lane', LANES,
+     '        if (lanes_tell(dom, e->link, &ask, draining) == OS64_DOM_LINK_FULL && !draining) {\n',
+     '        if (lanes_tell(dom, e->link, &ask, draining) == OS64_DOM_LINK_FULL && draining) {\n'),
+    ('a-drain-tells-nothing', LANES,
+     '    if (provider != NULL) lanes_settle(t, provider, true);\n',
+     '    if (0 && provider != NULL) lanes_settle(t, provider, true);\n'),
+    ('a-lane-arriving-past-the-bound-opens', LANES,
+     '    bool over = lanes_open(t, source->link) >= OS64_DOM_LANES_MAX;\n',
+     '    bool over = lanes_open(t, source->link) > OS64_DOM_LANES_MAX;\n'),
+    ('a-port-close-ends-nothing', LANES,
+     '    if (e == NULL) return false;\n    lane_end(e);\n    return true;\n',
+     '    if (e == NULL) return false;\n    return true;\n'),
+    ('a-link-ended-ends-one-lane', LANES,
+     '        lane_end(e);\n        e = t->first;\n', '        lane_end(e);\n        break;\n'),
+    ('a-relay-carries-a-port', LANES,
+     '    if (read != OS64_DOM_PACK_LANES_OK || lanes != 0) return OS64_DOM_PORT_DROPPED;\n',
+     '    if (read != OS64_DOM_PACK_LANES_OK) return OS64_DOM_PORT_DROPPED;\n'),
+    ('a-relay-full-is-not-said', LANES,
+     '    if (answer == OS64_DOM_LINK_FULL) *full = true;\n', '    if (0 && answer == OS64_DOM_LINK_FULL) *full = true;\n'),
+    ('a-lane-message-with-no-partner-queued', LANES,
+     '    if (e->state == L_CLOSE_OWED || to == NULL || to->closed) return OS64_DOM_PORT_DROPPED;\n',
+     '    if (to == NULL) return OS64_DOM_PORT_DROPPED;\n'),
+    ('a-lane-rule-broken-is-an-error', LANES,
+     '        } else if (message->clone == NULL && broke.rule == D_UNPACK_LANE) {\n            answer = OS64_DOM_PORT_BROKEN;\n',
+     '        } else if (message->clone == NULL && broke.rule == D_UNPACK_LANE + 100) {\n            answer = OS64_DOM_PORT_BROKEN;\n'),
+    ('a-messageerror-lands-its-ports', OPEN,
+     '    if (!JS_IsException(event) && !a->refused) d_clone_land(ctx, clone);\n',
+     '    if (!JS_IsException(event)) d_clone_land(ctx, clone);\n'),
+    ('a-window-message-breaking-a-lane-is-not-said', OPEN,
+     '    a->refusal->lane = broke.rule == D_UNPACK_LANE;\n', '    a->refusal->lane = false;\n'),
+    ('an-unread-pack-is-not-said', OPEN,
+     '    refusal->unread = !a.unpacked;\n', '    refusal->unread = false;\n'),
 ]
 
 

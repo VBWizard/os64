@@ -16,8 +16,9 @@
  * a token, and libdom asks the host about it when a page reads.
  *
  * THREADS. libdom calls the provider on the page's thread, from inside a
- * member a script called or a frames.h call that ends a frame context,
- * under a provider loan: a provider must not call into libdom or enter the
+ * member a script called, a frames.h call that ends a frame context, or a
+ * host call below that tells a lane's records (a settle, a relay, a
+ * runtime retiring), under a provider loan: a provider must not call into libdom or enter the
  * engine (a call it makes refuses). The
  * host's calls into libdom below are made from its page loop with the
  * engine idle, as os64_dom_message_fire is, and refuse inside a task or a

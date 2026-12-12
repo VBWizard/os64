@@ -4,8 +4,11 @@
 its reap, the open's refusals and its name lookup, the start bytes, the
 reader's rules and bounds, the drain, the HELLO and CLOSE deadlines, SEVER,
 STATE, leaving, the jar's tells (their pace, their bound, what goes ahead
-of what, the cursor, the skip), END and the opened window's hold, and the
-opener policy's NAVIGATE and sever), against
+of what, the cursor, the skip), END and the opened window's hold, the
+opener policy's NAVIGATE and sever, and the lanes (their numbers, a
+follow's bound and order, the PORT and PORT_CLOSE handed to the page and
+counted, a lane's broken rule, the end told once, and a HELLO of another
+version said and answered)), against
 tools/test_yonder_links_host.sh: a mutant is CAUGHT
 when the suite fails, MISSED when it passes, which means a test is missing
 and gets written. A build failure is neither. A mutant that hangs is caught
@@ -246,8 +249,8 @@ mutants = [
      'LinkNode *n = send_room(s, OWL_HEADER_BYTES) ? send_node(s) : NULL;',
      'LinkNode *n = send_node(s);'),
     ('a-pack-past-owls-bound-is-sent', LINKS,
-     'if (pack_length > OWL_PACK_MAX) {',
-     'if (pack_length > OWL_PACK_MAX + 1) {'),
+     'if (pack_length > OWL_PACK_MAX || behind == UINT64_MAX) {\n        s->full++;\n        return LINKS_IS_FULL;\n    }\n    size_t head',
+     'if (pack_length > OWL_PACK_MAX + 1 || behind == UINT64_MAX) {\n        s->full++;\n        return LINKS_IS_FULL;\n    }\n    size_t head'),
 
     # The record that ends a side's writing, in the slot's own node.
     ('the-last-record-is-held-to-the-bound', LINKS,
@@ -466,6 +469,70 @@ mutants = [
     ('a-refused-jar-is-not-counted', LINKS,
      '    if (s->p_rule == LINKS_RULE_JAR) s->jar_refused++;\n',
      ''),
+
+    # The lanes (WINDOW_OPEN.md § WO.6): their numbers, the follow's bound,
+    # the PORT and PORT_CLOSE handed to the page in order, a lane's broken
+    # rule, the link's end told once, and another version said.
+    ('a-lane-carries-the-other-sides-bit', LINKS,
+     '*lane = s->lanes_given << 1 | (s->child ? OWL_ROLE_OPENER : OWL_ROLE_OPENED);',
+     '*lane = s->lanes_given << 1 | (s->child ? OWL_ROLE_OPENED : OWL_ROLE_OPENER);'),
+    ('a-lane-given-twice', LINKS,
+     '    s->lanes_given++;\n    *lane = s->lanes_given << 1',
+     '    if (s->lanes_given == 0) s->lanes_given++;\n    *lane = s->lanes_given << 1'),
+    ('a-window-not-started-gives-a-lane', LINKS,
+     'if (!s || !live(s) || s->state == LINKS_ASKING) return LINKS_IS_CLOSED;\n    if (s->lanes_given',
+     'if (!s || !live(s)) return LINKS_IS_CLOSED;\n    if (s->lanes_given'),
+    ('a-follow-is-held-to-no-bound', LINKS,
+     '        bytes += OWL_PORT_HEAD_BYTES + follow[i].pack_length;\n', ''),
+    ('a-follow-with-lane-zero-is-sent', LINKS,
+     'if (follow[i].lane == 0 || follow[i].pack_length == 0 || follow[i].pack_length > OWL_PACK_MAX)',
+     'if (follow[i].pack_length == 0 || follow[i].pack_length > OWL_PACK_MAX)'),
+    ('a-follows-ports-are-not-counted', LINKS,
+     '    s->port_out += count;\n    return LINKS_OK;', '    return LINKS_OK;'),
+    ('a-follow-goes-ahead-of-its-record', LINKS,
+     '    send_append(s, head);\n    while (nodes) {\n        LinkNode *next = nodes->next;\n        nodes->next = NULL;\n'
+     '        send_append(s, nodes);\n        nodes = next;\n    }',
+     '    while (nodes) {\n        LinkNode *next = nodes->next;\n        nodes->next = NULL;\n'
+     '        send_append(s, nodes);\n        nodes = next;\n    }\n    send_append(s, head);'),
+    ('a-port-on-lane-zero-is-sent', LINKS,
+     'if (!s || !live(s) || lane == 0) return LINKS_IS_CLOSED;\n    uint64_t behind',
+     'if (!s || !live(s)) return LINKS_IS_CLOSED;\n    uint64_t behind'),
+    ('a-port-is-held-to-no-bound', LINKS,
+     'LinkNode *n = send_room(s, OWL_PORT_HEAD_BYTES + pack_length + behind) ? send_node(s) : NULL;',
+     'LinkNode *n = send_node(s);'),
+    ('a-ports-post-is-not-counted', LINKS,
+     '    if (answer == LINKS_OK) s->port_out++;\n', ''),
+    ('a-port-close-is-held-to-the-bound', LINKS,
+     '    if (!s || !live(s) || lane == 0) return LINKS_IS_CLOSED;\n    LinkNode *n = send_node(s);',
+     '    if (!s || !live(s) || lane == 0) return LINKS_IS_CLOSED;\n'
+     '    LinkNode *n = send_room(s, OWL_HEADER_BYTES + 4) ? send_node(s) : NULL;'),
+    ('a-port-close-is-not-counted', LINKS,
+     '    send_append(s, n);\n    s->lanes_closed++;\n', '    send_append(s, n);\n'),
+    ('a-port-asked-later-is-dropped', LINKS,
+     '            if (how == LINKS_PORT_LATER) {\n                t->env.ring(t->env.opaque);\n                return;\n',
+     '            if (how == LINKS_PORT_LATER) {\n                t->env.ring(t->env.opaque);\n                break;\n'),
+    ('a-port-for-no-lane-is-not-counted', LINKS,
+     '            if (how == LINKS_PORT_NO_LANE) s->port_no_lane++;\n            else ',
+     '            '),
+    ('a-relay-dropped-full-is-not-counted', LINKS,
+     '            else if (how == LINKS_PORT_FULL) s->port_full++;\n', ''),
+    ('a-broken-lane-does-not-break-the-link', LINKS,
+     '                links_break(t, token_of(s), LINKS_RULE_LANE);\n', ''),
+    ('a-port-close-heard-is-not-counted', LINKS,
+     '            s->lanes_closed++;\n            if (!t->env.port_closed', '            if (!t->env.port_closed'),
+    ('a-port-close-for-no-lane-is-not-counted', LINKS,
+     'if (!t->env.port_closed || !t->env.port_closed(t->env.opaque, token_of(s), lane)) s->port_no_lane++;',
+     'if (t->env.port_closed) t->env.port_closed(t->env.opaque, token_of(s), lane);'),
+    ('the-end-is-told-at-every-turn', LINKS,
+     '        if (!s->ended_told && !delivering(s)) {', '        if (!delivering(s)) {'),
+    ('the-end-is-never-told', LINKS,
+     '            if (t->env.ended) t->env.ended(t->env.opaque, token_of(s));\n', ''),
+    ('another-version-is-not-said', LINKS,
+     '                    start->other_version = true;\n', ''),
+    ('another-version-gets-no-hello-back', LINKS,
+     'if (length) (void)write_all(out, hello, length);', '(void)length;'),
+    ('another-version-is-not-counted', LINKS,
+     '    if (s->p_rule == LINKS_RULE_VERSION) t->counts.other_version++;\n', ''),
 ]
 
 

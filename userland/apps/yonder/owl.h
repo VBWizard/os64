@@ -2,7 +2,7 @@
 #define YONDER_OWL_H
 
 // owl.h: the records two yonder windows trade over a link's pipes
-// (WINDOW_OPEN.md § 5 and "WO.3a, as built"). Pure: no library call and no
+// (WINDOW_OPEN.md § 5, "WO.3a, as built" and "WO.6, as built"). Pure: no library call and no
 // yonder header, so the host drives it beside a model at every split point
 // (tools/test_owl_host.sh) and its mutants break each rule
 // (tools/test_owl_mutants.py).
@@ -22,7 +22,9 @@
 #include <stdint.h>
 
 #define OWL_HEADER_BYTES 12u
-#define OWL_VERSION 1u
+// HELLO's version. Two windows of different versions do not link: a
+// build that adds a record a peer would refuse as unknown moves it.
+#define OWL_VERSION 2u
 // An address is a document's URL: libdom's OS64_DOM_URL_MAX less its NUL.
 #define OWL_ADDRESS_MAX 8191u
 // A scheme, a host at the URL parser's bound and a port, serialized.
@@ -46,6 +48,8 @@ typedef enum {
     OWL_CLOSE = 7,
     OWL_CLOSING = 8,
     OWL_SEVER = 9,
+    OWL_PORT = 10,
+    OWL_PORT_CLOSE = 11,
 } owl_type_t;
 
 typedef enum {
@@ -122,6 +126,16 @@ typedef struct {
     owl_span_t pack;       // 1 to OWL_PACK_MAX
 } owl_message_t;
 
+// PORT: a message on a MessagePort whose other end is across the link
+// (WINDOW_OPEN.md § 9): the lane, then the pack as its own piece, which
+// runs to the end of the payload. PORT_CLOSE: that lane ended at the
+// sender's end. A lane is never 0; which lanes are live, and whose bit a
+// lane carries, are the page thread's to check (libdom's lane table).
+typedef struct {
+    uint32_t lane;         // not 0
+    owl_span_t pack;       // 1 to OWL_PACK_MAX
+} owl_port_t;
+
 // SEVER: the link ends without either window closing.
 #define OWL_SEVER_CONTEXT_ENDED 0u
 #define OWL_SEVER_CLUSTER_RETIRED 1u
@@ -149,6 +163,9 @@ typedef struct {
 #define OWL_NAVIGATE_MAX (1u + 1u + 2u * OWL_STRING_MAX(OWL_ADDRESS_MAX) + OWL_STRING_MAX(OWL_ORIGIN_MAX))
 #define OWL_MESSAGE_HEAD_MAX (2u * OWL_STRING_MAX(OWL_ORIGIN_MAX) + 4u)
 #define OWL_MESSAGE_MAX (OWL_MESSAGE_HEAD_MAX + OWL_PACK_MAX)
+#define OWL_PORT_HEAD_BYTES (OWL_HEADER_BYTES + 4u)
+#define OWL_PORT_MAX (4u + OWL_PACK_MAX)
+#define OWL_PORT_CLOSE_MAX 4u
 #define OWL_START_MAX (3u * OWL_HEADER_BYTES + OWL_HELLO_MAX + OWL_STATE_MAX + OWL_NAVIGATE_MAX)
 
 // The opener writes HELLO, STATE and NAVIGATE into an empty pipe from the
@@ -176,6 +193,10 @@ size_t owl_put_navigate(uint8_t *buffer, size_t capacity, const owl_navigate_t *
 // and the pack's length), then the pack's own bytes as they are.
 size_t owl_size_message_head(const owl_message_t *m);
 size_t owl_put_message_head(uint8_t *buffer, size_t capacity, const owl_message_t *m);
+// A PORT is written in two pieces too: this head (the header and the
+// lane), then the pack's bytes. 0 for lane 0 or a pack out of bounds.
+size_t owl_put_port_head(uint8_t *buffer, size_t capacity, uint32_t lane, uint32_t pack_length);
+size_t owl_put_port_close(uint8_t *buffer, size_t capacity, uint32_t lane);
 // A JAR's head (the header and the bits), which the caller lays the
 // changes after: `changes_length` of them, at most OWL_JAR_CHANGES_MAX.
 #define OWL_JAR_HEAD_BYTES (OWL_HEADER_BYTES + 1u)
@@ -234,5 +255,7 @@ owl_rule_t owl_parse_navigate(const uint8_t *payload, uint32_t length, owl_navig
 owl_rule_t owl_parse_message(const uint8_t *payload, uint32_t length, owl_message_t *out);
 owl_rule_t owl_parse_sever(const uint8_t *payload, uint32_t length, uint8_t *why);
 owl_rule_t owl_parse_jar(const uint8_t *payload, uint32_t length, owl_jar_t *out);
+owl_rule_t owl_parse_port(const uint8_t *payload, uint32_t length, owl_port_t *out);
+owl_rule_t owl_parse_port_close(const uint8_t *payload, uint32_t length, uint32_t *lane);
 
 #endif

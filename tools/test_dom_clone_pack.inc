@@ -930,6 +930,11 @@ static void dom_clone_pack_lane_cases(void)
     check(d_clone_pack_lanes(two, sizeof(two) - 1, 0, pack_lane_keep, &scanned) == OS64_DOM_PACK_LANES_OK &&
           scanned.count == 2 && scanned.lanes[0] == 2 && scanned.lanes[1] == 4,
           "clone pack lanes: the scan names each lane in slot order");
+    /* A resizable buffer's slot (its bytes and its bound) stepped over. */
+    static const uint8_t after[] = "OCP1\x02\x01" "\x01\x02\x04\x07\x08" "\x02\x02\x00\x00\x00" "\x00";
+    scanned = (PackLanes){0};
+    check(d_clone_pack_lanes(after, sizeof(after) - 1, 0, pack_lane_keep, &scanned) == OS64_DOM_PACK_LANES_OK &&
+          scanned.count == 1 && scanned.lanes[0] == 2, "clone pack lanes: a buffer's slot is stepped over");
     check(d_clone_pack_lanes(two, sizeof(two) - 1, 1, pack_lane_keep, &(PackLanes){0}) == OS64_DOM_PACK_LANES_RULE,
           "clone pack lanes: a lane without the sender's bit breaks the rule");
     static const uint8_t zero[] = "OCP1\x01\x01" "\x02\x00\x00\x00\x00" "\x00";
