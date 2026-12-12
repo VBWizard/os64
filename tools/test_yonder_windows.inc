@@ -31,9 +31,20 @@
     "onmessage=function(e){say((e.source===w?'w ':'? ')+e.data+' '+e.origin);" \
     "if(e.data=='hello')w.postMessage('back','http://b.test')}</script>"
 
+/* THE JAR ACROSS THE LINK (WINDOW_OPEN.md § WO.4b, as built): the window
+ * opened on the opener's own site reads, at its first script, the cookie
+ * its opener held before the open (its first load waits for it), sets one
+ * and posts; the opener's handler reads it at once. */
+#define WINDOWS_CHILD_JAR "<p id=out>-</p><script>" \
+    "document.getElementById('out').textContent='first '+document.cookie;" \
+    "document.cookie='js=1';opener.postMessage('set','http://fixture.test')</script>"
+#define WINDOWS_OPENER_JAR "<p id=out>-</p><p id=cl>-</p><script>var w,got=[];" \
+    "function say(s){got.push(s);document.getElementById('out').textContent=got.join(',')}" \
+    "onmessage=function(e){say(e.data+' '+document.cookie)}</script>"
+
 /* The opener's address: the fixture's final address (stream_head). */
 #define WINDOWS_OPENER_ADDRESS "http://fixture.test/final"
-enum { WINDOWS_EXCHANGE, WINDOWS_OPENER_GOES, WINDOWS_SEVERED };
+enum { WINDOWS_EXCHANGE, WINDOWS_OPENER_GOES, WINDOWS_SEVERED, WINDOWS_JAR };
 static int s_window_case;
 
 /* The child's record of each page it landed: the trip's address, Referer
@@ -46,6 +57,7 @@ static const void *s_landed_trip;
 static const char *windows_body(const char *url) {
     if (os64_streq(url,"http://b.test/child.html")) return WINDOWS_CHILD_ONE;
     if (os64_streq(url,"http://b.test/two.html")) return WINDOWS_CHILD_TWO;
+    if (os64_streq(url,"http://fixture.test/jar.html")) return WINDOWS_CHILD_JAR;
     return "<p id=out>unknown</p>";
 }
 /* The window's own trip, landed once with the page its address names. */
@@ -89,6 +101,12 @@ static bool opened_orphaned(void) {
     return s_links==NULL || m.closed;
 }
 
+/* The parent link's counts (slot 0). */
+static links_info_t info_of_parent(void) {
+    links_info_t info; links_info(s_links,0,&info);
+    return info;
+}
+
 /* THE OPENED WINDOW (the child of the fork): yonder's opened role from the
  * start records on, until it leaves, then its checks and its exit. */
 static void opened_main(int32_t in, int32_t out, int32_t copy) {
@@ -104,11 +122,19 @@ static void opened_main(int32_t in, int32_t out, int32_t copy) {
     load_drop();
     checks=failures=0;
     s_opened=true; s_popups=true; s_leaving=NULL;
+    /* Its jar is its own, empty, with no file (the copy forked is the
+     * opener's), and its clock is the links' (os64_micros), so the hold's
+     * deadline is ahead of it. */
+    s_cookies=NULL;
     stream_window(); g.scripts_on=true; g.script_ms=5000; g.modern=true; g.running=true;
+    if (s_window_case==WINDOWS_JAR) { g.way.jar=way_jar_new(); now_ms=(uint64_t)clock_us/1000; }
     links_start_read(in,&s_start);
     check(s_start.ok,"opened window: its start reads whole off its slot 0");
     windows_start(in,out,copy);
     check(s_links!=NULL && links_parent(s_links)!=LINKS_NO_TOKEN,"opened window: its parent link is made");
+    if (s_window_case==WINDOWS_JAR)
+        check(s_start_held && fnav_trip()==NULL,
+              "opened window (jar): HELLO says its opener's cookies follow, and its first load waits for them");
     uint64_t until=windows_wall_ms()+10000;
     while (g.running && windows_wall_ms()<until) {
         bool landed=opened_land();
@@ -118,14 +144,25 @@ static void opened_main(int32_t in, int32_t out, int32_t copy) {
     }
     if (s_nlanded>0) snprintf(s_landed[s_nlanded-1].said,sizeof(s_landed[0].said),"%s",load_log());
     const char *kind=s_window_case==WINDOWS_EXCHANGE ? "exchange" : s_window_case==WINDOWS_OPENER_GOES ? "opener goes"
-                                                                                                     : "severed";
+                     : s_window_case==WINDOWS_JAR ? "jar" : "severed";
     char name[200];
     snprintf(name,sizeof(name),"opened window (%s): its first page is its opener's navigation, from the opener's "
              "address and origin",kind);
-    check(s_nlanded>=1 && os64_streq(s_landed[0].url,"http://b.test/child.html") &&
+    const char *first=s_window_case==WINDOWS_JAR ? "http://fixture.test/jar.html" : "http://b.test/child.html";
+    check(s_nlanded>=1 && os64_streq(s_landed[0].url,first) &&
           os64_streq(s_landed[0].referrer,WINDOWS_OPENER_ADDRESS) && os64_streq(s_landed[0].initiator,"fixture.test"),
           name);
-    if (s_window_case==WINDOWS_EXCHANGE) {
+    if (s_window_case==WINDOWS_JAR) {
+        check(s_nlanded>=1 && os64_streq(s_landed[0].said,"first sid=1"),
+              "opened window (jar): its first script reads the cookie its opener held before the open");
+        links_counts_t c; links_counts(s_links,&c);
+        links_info_t up=info_of_parent();
+        check(c.hold_end==1 && c.hold_ended==0 && c.hold_late==0 && up.jar_heard_records>=1 && up.jar_told_records>=1 &&
+              up.jar_refused==0,
+              "opened window (jar): the wait ended at the opener's END, counted; it heard its opener and told it");
+        check(!g.running && s_leaving!=NULL && strstr(s_leaving,"(CLOSE)")!=NULL,
+              "opened window (jar): its opener's w.close() ends its loop");
+    } else if (s_window_case==WINDOWS_EXCHANGE) {
         /* A name is a context's, and only a page with frames on has a root
          * context (scripts.c frames_root). */
         const char *named=s_frames_switch ? "name kid" : "name -";
@@ -226,6 +263,152 @@ static void windows_load(const char *html) {
     fload_settle();
 }
 
+/* The opener's jar case (WINDOWS_CHILD_JAR): a real jar and cookie file
+ * for this window, document.cookie reading and setting them. */
+static void windows_jar_hear(const char *line) {
+    os64_url_t u;
+    if (os64_url_parse("http://fixture.test/",&u)==OS64_URL_OK)
+        way_jar_hear(g.way.jar,&u,false,line,strlen(line),js_test_clock.epoch);
+}
+static bool windows_jar_heard(void) { return strstr(load_log(),"set ")!=NULL; }
+static void windows_jar_case(const char *mode) {
+    char name[240];
+    static char record[65536];
+    s_window_case=WINDOWS_JAR;
+    s_nlanded=0; s_landed_trip=NULL;
+    s_reaped_before=s_reaped; s_failed_before=s_reaped_failed;
+    windows_load(WINDOWS_OPENER_JAR);
+    int dirs=nfake_dirs;
+    snprintf(fake_dirs[nfake_dirs++],256,"/tmp/profile");
+    fake_cookie_real=true;
+    g.way.jar=way_jar_new();
+    s_cookies=yonder_cookies_new(g.way.jar,"/tmp/profile",YONDER_COOKIES_ON);
+    windows_jar_hear("sid=1");
+    check(frames_js("w=open('http://fixture.test/jar.html','j');say(w?'handle':'null')") && s_links!=NULL,
+          "windows (jar): the page opens a window on its own site, holding a session cookie");
+    snprintf(name,sizeof(name),"windows (%s, jar): the window's cookie, set just before it posted, is the opener's "
+             "when its handler runs",mode);
+    check(windows_until(windows_jar_heard) && strstr(load_log(),"set ")!=NULL && strstr(load_log(),"js=1")!=NULL,name);
+
+    /* THE ORDER AROUND A SAVE, through yonder's own turns: a change the
+     * pace holds back is told by the cookie file's turn before it writes. */
+    links_info_t before,paced,held,saved;
+    links_info(s_links,1,&before);
+    now_ms+=1000;
+    windows_jar_hear("c4=a; Max-Age=100000");
+    windows_turn();
+    links_info(s_links,1,&paced);
+    windows_jar_hear("c4=b; Max-Age=100000");
+    windows_turn();
+    links_info(s_links,1,&held);
+    int writes=fake_writes;
+    cookies_turn();
+    links_info(s_links,1,&saved);
+    snprintf(name,sizeof(name),"windows (%s, jar): a change the pace holds back is told before the cookie file is "
+             "written, in the same turn",mode);
+    check(paced.jar_told_records==before.jar_told_records+1 && held.jar_told_records==paced.jar_told_records &&
+          saved.jar_told_records==held.jar_told_records+1 && fake_writes>writes &&
+          strstr(fake_text("/tmp/profile/cookies"),"\tc4\tb")!=NULL,name);
+
+    /* The record counts the jar's changes, and names no cookie. */
+    diag_observe(load_root(),"when asked");
+    yonder_diag_render(load_root()->diag,record,sizeof(record));
+    snprintf(name,sizeof(name),"windows (%s, jar): the record counts what the jar told and heard, and names no "
+             "cookie",mode);
+    check(strstr(record,"jar told ")!=NULL && strstr(record,"heard 1/1")!=NULL &&
+          strstr(record,"first load held:")!=NULL && strstr(record,"sid=")==NULL && strstr(record,"js=")==NULL &&
+          strstr(record,"c4=")==NULL,name);
+
+    check(frames_js("w.close()") && windows_until(windows_closed_seen),"windows (jar): w.close() closes it");
+    snprintf(name,sizeof(name),"windows (%s, jar): its process is reaped, its checks passed",mode);
+    check(windows_until(windows_reaped) && s_reaped_failed==s_failed_before,name);
+    load_drop();
+    windows_table_free();
+    yonder_cookies_free(s_cookies);
+    s_cookies=NULL;
+    way_jar_free(g.way.jar);
+    g.way.jar=NULL;
+    fake_cookie_real=false;
+    nfake_dirs=dirs;
+}
+
+/* THE OPENER POLICY AT A HEAD (yonder.c coop_commit): the opener's own
+ * navigation meets a head whose policy switches. The cut is made as the
+ * head is taken; the window's policy moves only when the page on screen
+ * departs for the new one, and a load that ends with no page, or that a
+ * second navigation replaces, leaves it as it was. */
+static void windows_policy_head(const char *url, const char *type, way_coop_t coop) {
+    way_head_t h=stream_head(type,"",false);
+    os64_strcopy(h.url,sizeof(h.url),url);
+    h.opener_policy=coop;
+    yonder_mail_post_head(g.stream.mail,&h);
+    (void)stream_turn();
+}
+static void windows_policy_case(const char *mode) {
+    char name[240];
+    s_window_case=WINDOWS_SEVERED;
+    s_reaped_before=s_reaped; s_failed_before=s_reaped_failed;
+    windows_load(WINDOWS_OPENER);
+    way_coop_doc_t was=s_coop;
+    check(was.coop==WAY_COOP_UNSAFE_NONE && !was.initial_blank,"policy: the page landed is unsafe-none, its own");
+    check(frames_js("w=open('http://b.test/child.html','kid');say(w?'handle':'null')") && windows_until(windows_link_open),
+          "policy: the page opens a window, linked");
+
+    /* A text body's head: the old page is still on screen when it is taken. */
+    check(frames_js("location.href='http://fixture.test/coop'") && fnav_until_trip()!=NULL,"policy: the opener leaves");
+    os64_strcopy(s_opened_name,sizeof(s_opened_name),"named");
+    uint64_t switches=s_coop_switches;
+    windows_policy_head("http://fixture.test/coop","text/plain",WAY_COOP_SAME_ORIGIN);
+    links_info_t info; links_info(s_links,1,&info);
+    links_counts_t c; links_counts(s_links,&c);
+    snprintf(name,sizeof(name),"policy (%s): a head that switches cuts every link as it is taken, clears the window's "
+             "name and is counted",mode);
+    check(info.state==LINKS_SEVERED && c.severed_by_policy==1 && s_coop_switches==switches+1 && s_opened_name[0]=='\0',
+          name);
+    windows_turn();
+    /* The old page is still g.page while the new one streams. */
+    check(frames_js("document.getElementById('cl').textContent=String(w.closed)") &&
+          os64_streq(frames_text_in(&g.page,"cl"),"true"),
+          "policy: the old page's w.closed reads true at the window's next turn");
+    check(g.stream.coop_owed && s_coop.coop==was.coop && way_origin_same(&s_coop.origin,&was.origin),
+          "policy: the window's policy waits for the page on screen to depart");
+    fnav_trip_drop();
+    check(s_coop.coop==was.coop && way_origin_same(&s_coop.origin,&was.origin) && !g.stream.coop_owed,
+          "policy: a load that ends with no page leaves the window's policy as it was");
+    snprintf(name,sizeof(name),"policy (%s): the severed window sees its opener closed, and exits clean",mode);
+    check(windows_until(windows_reaped) && s_reaped_failed==s_failed_before,name);
+
+    /* An HTML head: its page departs the old one at once, and the policy
+     * moves with it. */
+    check(frames_js("location.href='http://fixture.test/so'") && fnav_until_trip()!=NULL,"policy: the opener leaves again");
+    windows_policy_head("http://fixture.test/so","text/html",WAY_COOP_SAME_ORIGIN);
+    way_origin_t fixture; way_origin_of("http://fixture.test/",0,&fixture);
+    check(s_coop.coop==WAY_COOP_SAME_ORIGIN && way_origin_same(&s_coop.origin,&fixture) && !g.stream.coop_owed,
+          "policy: a page that departs the old one takes its head's policy");
+    stream_post_body((const uint8_t *)"<p id=out>so</p>",16,YONDER_STREAM_CHUNK);
+    stream_post_verdict(true,OS64_FETCH_OK,"");
+    (void)loop_settle();
+
+    /* A pending policy goes with its trip: a second navigation started
+     * before the first's page departs replaces it. */
+    check(frames_js("location.href='http://fixture.test/first'") && fnav_until_trip()!=NULL,"policy: a first trip");
+    windows_policy_head("http://fixture.test/first","text/plain",WAY_COOP_UNSAFE_NONE);
+    check(g.stream.coop_owed && g.stream.coop.coop==WAY_COOP_UNSAFE_NONE && s_coop.coop==WAY_COOP_SAME_ORIGIN,
+          "policy: the first head's policy is pending");
+    fnav_trip_drop();
+    check(frames_js("location.href='http://fixture.test/second'") && fnav_until_trip()!=NULL && !g.stream.coop_owed,
+          "policy: a second trip starts with nothing pending");
+    windows_policy_head("http://fixture.test/second","text/html",WAY_COOP_SAME_ORIGIN_ALLOW_POPUPS);
+    check(s_coop.coop==WAY_COOP_SAME_ORIGIN_ALLOW_POPUPS,"policy: the second head's page takes its own policy");
+    stream_post_body((const uint8_t *)"<p id=out>2</p>",15,YONDER_STREAM_CHUNK);
+    stream_post_verdict(true,OS64_FETCH_OK,"");
+    (void)loop_settle();
+    load_drop();
+    windows_table_free();
+    s_coop=(way_coop_doc_t){WAY_COOP_UNSAFE_NONE,{.opaque=true},true};
+    s_opened_name[0]='\0';
+}
+
 static void windows_cases(void) {
     const char *mode=s_frames_switch ? "frames on" : "frames off";
     char name[240];
@@ -308,6 +491,9 @@ static void windows_cases(void) {
     check(windows_until(windows_reaped) && s_reaped_failed==s_failed_before,name);
     load_drop();
     windows_table_free();
+
+    windows_jar_case(mode);
+    windows_policy_case(mode);
 
     if (!s_frames_switch) return;
     /* A FRAME'S LINK: filed under the frame's context, severed when the

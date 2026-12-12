@@ -2876,8 +2876,8 @@ static void jar_pace_case(void)
           "jar pace: told at LINKS_TELL_MS, and nothing owed after");
     p.clock_us += 10000;
     jar_set(&p, "c=3");
-    links_tell_all(p.t);
-    check(info_of(p.t, token).jar_told_records == 3, "jar pace: asked for every link, told whatever the pace");
+    check(links_tell_all(p.t) == 1 && info_of(p.t, token).jar_told_records == 3,
+          "jar pace: asked for every link, told whatever the pace, and the link counted");
     jar_set(&p, "d=4");
     check(links_focus(p.t, token) == LINKS_OK && info_of(p.t, token).jar_told_records == 3,
           "jar pace: a focus does not tell");

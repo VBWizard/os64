@@ -1471,13 +1471,18 @@ uint32_t links_policy_sever(links_t *t)
     return severed;
 }
 
-void links_tell_all(links_t *t)
+uint32_t links_tell_all(links_t *t)
 {
-    if (!t) return;
+    if (!t) return 0;
+    uint32_t told = 0;
     for (uint32_t i = 0; i < LINKS_SLOTS; i++) {
         LinkSlot *s = t->slots[i];
-        if (s && jar_live(s)) jar_tell(s, TELL_HELD);
+        if (s && jar_live(s)) {
+            jar_tell(s, TELL_HELD);
+            told++;
+        }
     }
+    return told;
 }
 
 links_hold_t links_hold(links_t *t, uint64_t now_us)

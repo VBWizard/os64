@@ -324,8 +324,9 @@ uint32_t links_policy_sever(links_t *t);
 // Every link the jar is told over hears what it has not, whatever the pace
 // says: the face calls it before it writes the cookie file, after the
 // turn has applied what the links brought (jar.h § THE ORDER AROUND A
-// SAVE). A link with no room is passed over.
-void links_tell_all(links_t *t);
+// SAVE). A link with no room is passed over, and counted all the same:
+// answers how many links the jar is told over.
+uint32_t links_tell_all(links_t *t);
 
 // THE OPENED WINDOW'S FIRST LOAD WAITS for the opener's first tell when
 // HELLO says one follows, and never longer than LINKS_JAR_MS from the
