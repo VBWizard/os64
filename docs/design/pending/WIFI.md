@@ -514,7 +514,7 @@ Descriptors released through a Block Ack are counted separately.
 
 For hardware comparisons, boot with `WIFIPHYTEST DEBUG_NET` and write
 `phy legacy`, `phy wmm`, `phy ht20`, `phy ht20-rx2`, `phy ht20-phy`,
-`phy ht40`, `phy rx-ba`, `phy rx-ba2` or `phy auto` to `/sys/net/wifi`.
+`phy ht40`, `phy rx-ba`, `phy rx-ba2`, `phy rx-64k` or `phy auto` to `/sys/net/wifi`.
 A changed profile starts a fresh association on a live station and closes
 its Wi-Fi sockets. Use wired management for the test. Legacy omits QoS and
 HT, WMM adds QoS, HT20 adds single-stream HT, and auto uses the negotiated
@@ -736,7 +736,7 @@ and idle chains. The transmit offer and rate table stay single-stream.
 [HT and VHT capability fields](https://github.com/torvalds/linux/blob/v6.12/include/linux/ieee80211.h#L1661-L1707)
 and [VHT MCS map values](https://github.com/torvalds/linux/blob/v6.12/include/linux/ieee80211.h#L1871-L1888).
 
-On either receive agreement profile, `ack merge` and `ack normal` toggle
+On the receive agreement profiles, `ack merge` and `ack normal` toggle
 a transmit mailbox experiment without reassociation. Normal is the default.
 With at least four entries queued, the driver can replace the tail up to
 three times when consecutive bare IPv4 TCP ACKs advance for the same flow
@@ -745,6 +745,30 @@ Duplicate ACKs, options, zero windows, payloads and control flags bypass
 replacement. The replacement copies the newer frame before DMA submission.
 `rx_trial` shows the switch and the cumulative number of replacements.
 Link teardown clears the switch.
+
+On the same kernel the P5 received 16 MiB at 42.68–54.70 Mbps on
+one stream and 62.47–86.06 Mbps on two. The two-stream profile used
+two actual streams for the 64 MiB comparison below. Each row combines
+mailbox events over two verified transfers on generation 5.
+
+| ACK handling | Verified Mbps | Mailbox full | ACKs replaced |
+| --- | --- | ---: | ---: |
+| Normal | 80.86 / 80.83 | 35,225 | 0 |
+| Merge | 82.78 / 83.54 | 244 | 21,569 |
+| Normal | 88.07 / 81.90 | 30,775 | 0 |
+
+Merging reduced queue pressure without a consistent speed increase.
+`phy rx-64k` uses the `rx-ba2` stream selection and raises the advertised
+HT and VHT maximum A-MPDU length exponents from zero to three on a
+VHT offer. This permits 65,535 bytes instead of 8,191. The receive
+agreement still uses a 64-slot reorder window. Compare `ampdu_desc`
+and `ampdu_runs` deltas for an estimate of the descriptors per burst.
+The former counts decoded TID-zero A-MPDU descriptors matching the
+agreement before ordering. The latter counts the first such descriptor
+and changes of the firmware PHY toggle. Missing bursts or retransmissions
+can affect the estimate.
+[HT and VHT exponents](https://github.com/torvalds/linux/blob/v6.12/include/linux/ieee80211.h#L1728-L1755)
+and [iwlwifi PHY toggle handling](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/mvm/rxmq.c#L2022-L2036).
 
 The `station_data` line reports the selected mode, width and queue IDs.
 A hotspot without usable WMM keeps the legacy path. A failed QoS setup

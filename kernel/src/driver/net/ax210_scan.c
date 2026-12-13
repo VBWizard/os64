@@ -485,6 +485,7 @@ size_t ax210_encode_assoc_body(const ax210_beacon_t *peer, ax210_station_phy_t p
     if (phy.mode) {
         uint8_t ht[28] = {45, 26, 0, 0, 0, 0xff, [17] = 1};
         ht[2] = phy.width ? 2 : 0;
+        ht[4] = phy.ampdu_64k ? 3 : 0; // HT A-MPDU exponent, 2^(13 + exponent) - 1 bytes.
         if (phy.rx_two) {
             ht[2] |= 0x0c; // Disable static spatial multiplexing power save.
             ht[6] = 0xff; // Receive HT MCS 8–15.
@@ -494,7 +495,12 @@ size_t ax210_encode_assoc_body(const ax210_beacon_t *peer, ax210_station_phy_t p
         ie += sizeof(ht);
     }
     if (phy.mode == 2) {
-        const uint8_t vht[] = {191, 12, 0, 0, 0, 0, phy.rx_two ? 0xf0 : 0xfc, 0xff, 0, 0, 0xfc, 0xff, 0, 0};
+        uint8_t vht[] = {191, 12, 0, 0, 0, 0, phy.rx_two ? 0xf0 : 0xfc, 0xff, 0, 0, 0xfc, 0xff, 0, 0};
+        if (phy.ampdu_64k) {
+            // VHT capability bits 23–25 carry the same exponent.
+            vht[4] = 0x80;
+            vht[5] = 1;
+        }
         memcpy(ie, vht, sizeof(vht));
         ie += sizeof(vht);
     }

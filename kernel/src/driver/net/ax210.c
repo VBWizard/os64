@@ -278,13 +278,13 @@ static struct {
     uint8_t bssid[6];
 } s_legacy_retry;
 
-typedef enum { PHY_AUTO, PHY_LEGACY, PHY_WMM, PHY_HT20, PHY_HT20_RX2, PHY_HT20_PHY, PHY_HT40, PHY_RX_BA, PHY_RX_BA2 } ax210_phy_limit_t;
+typedef enum { PHY_AUTO, PHY_LEGACY, PHY_WMM, PHY_HT20, PHY_HT20_RX2, PHY_HT20_PHY, PHY_HT40, PHY_RX_BA, PHY_RX_BA2, PHY_RX_64K } ax210_phy_limit_t;
 static ax210_phy_limit_t s_requested_phy;
 static bool ba_trial(ax210_phy_limit_t profile)
 {
-    return profile == PHY_RX_BA || profile == PHY_RX_BA2;
+    return profile == PHY_RX_BA || profile == PHY_RX_BA2 || profile == PHY_RX_64K;
 }
-static const char *const phy_names[] = {"auto", "legacy", "wmm", "ht20", "ht20-rx2", "ht20-phy", "ht40", "rx-ba", "rx-ba2"};
+static const char *const phy_names[] = {"auto", "legacy", "wmm", "ht20", "ht20-rx2", "ht20-phy", "ht40", "rx-ba", "rx-ba2", "rx-64k"};
 
 static uint64_t s_control_phys, s_rx_phys, s_image_phys, s_pnvm_phys;
 static ax210_boot_dma_t *s_dma;
@@ -428,7 +428,7 @@ static struct {
     uint64_t ba_command_deadline;
     ax210_addba_t ba_request;
     uint8_t baid;
-    bool ba_active, ba_removing, ba_cancel;
+    bool ba_active, ba_removing, ba_cancel, ampdu_seen, ampdu_toggle;
     uint64_t session_deadline;
     uint16_t country, auth_status;
     uint16_t mcc_notice;
@@ -558,6 +558,7 @@ static uint64_t s_ht_success, s_vht_success;
 // for a fresh agreement before the new BAID can admit data.
 static ax210_reorder_t s_order;
 static uint64_t s_ba_starts, s_ba_rejects, s_ba_stops, s_ba_ordered, s_ba_ignored, s_ba_releases;
+static uint64_t s_ampdu_runs, s_ampdu_descriptors;
 static uint64_t s_addba_seen, s_addba_busy, s_addba_posted;
 static uint32_t s_last_addba, s_addba_tid_mask, s_rx_tid_mask;
 static uint64_t s_rx_ampdu, s_rx_legacy, s_rx_other, s_rx_mcs[2][8], s_rx_width[4], s_rx_nss2;
@@ -1882,7 +1883,8 @@ static ax210_station_phy_t station_profile(const ax210_ap_phy_t *ap)
         wide80 = 0;
     ax210_station_phy_t profile = ax210_select_phy(ap, link.phy_channel, sku, ht20_comparison() ? 0 : wide40, wide80);
     unsigned antennas = link.nvm.rx_chains;
-    profile.rx_two = link.offer_limit == PHY_RX_BA2 && profile.mode == 2 &&
+    profile.ampdu_64k = link.offer_limit == PHY_RX_64K && profile.mode == 2;
+    profile.rx_two = (link.offer_limit == PHY_RX_BA2 || profile.ampdu_64k) && profile.mode == 2 &&
                      !(sku & (1u << 5)) && (antennas & (antennas - 1)) &&
                      ((ap->vht_tx_mcs >> 2) & 3u) != 3;
     return profile;
@@ -3249,6 +3251,16 @@ static bool order_rx_data(ax210_fw_span_t payload)
     ax210_ccmp_result_t result = ax210_decode_ccmp_rx(payload, link.target, link.mac, &rx);
     if (result != AX210_CCMP_OK || rx.group || rx.tid != 0 || rx.key_id != 0)
         return false;
+    // Measure in DMA order. The PHY toggle tracks an aggregate, whereas
+    // the ordered delivery path can cross releases and skip duplicates.
+    if ((kDebugLevel & DEBUG_NET) && (payload.data[5] & (1u << 5))) {
+        bool toggle = (payload.data[5] & (1u << 6)) != 0;
+        if (!link.ampdu_seen || toggle != link.ampdu_toggle)
+            __atomic_add_fetch(&s_ampdu_runs, 1, __ATOMIC_RELAXED);
+        link.ampdu_seen = true;
+        link.ampdu_toggle = toggle;
+        __atomic_add_fetch(&s_ampdu_descriptors, 1, __ATOMIC_RELAXED);
+    }
     unsigned sn = (info >> 12) & 4095u;
     bool queued = sn == rx.sequence && !(info & (1u << 31)) &&
         ax210_reorder_push(&s_order, micros_now(), sn, info & 4095u, rx.pn,
@@ -3280,6 +3292,7 @@ static void handle_baid_reply(const ax210_notification_t *packet)
         link.ba_cancel = false;
     } else {
         link.baid = id;
+        link.ampdu_seen = false;
         ax210_reorder_start(&s_order, link.ba_request.start_sequence, deliver_ordered);
         link.ba_active = true;
         __atomic_add_fetch(&s_ba_starts, 1, __ATOMIC_RELAXED);
@@ -4725,8 +4738,11 @@ size_t ax210_copy_report(char *out, size_t capacity)
             bool merge = s_station.merge_acks;
             uint64_t replaced = s_station.acks_replaced;
             spinlock_release_irqrestore(&s_station.lock, flags);
-            snprintf(out + size, capacity - size, "rx_trial: nss2=%lu ack_merge=%u acks_replaced=%lu\n",
-                     (unsigned long)__atomic_load_n(&s_rx_nss2, __ATOMIC_RELAXED), merge, (unsigned long)replaced);
+            snprintf(out + size, capacity - size,
+                     "rx_trial: nss2=%lu ack_merge=%u acks_replaced=%lu ampdu_runs=%lu ampdu_desc=%lu\n",
+                     (unsigned long)__atomic_load_n(&s_rx_nss2, __ATOMIC_RELAXED), merge, (unsigned long)replaced,
+                     (unsigned long)__atomic_load_n(&s_ampdu_runs, __ATOMIC_RELAXED),
+                     (unsigned long)__atomic_load_n(&s_ampdu_descriptors, __ATOMIC_RELAXED));
             size += strnlen(out + size, capacity - size - 1);
         }
         uint32_t sample = __atomic_load_n(&s_last_addba, __ATOMIC_RELAXED);
