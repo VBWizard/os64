@@ -500,7 +500,7 @@ its gateway. ARP entries and pending frames belong to their link. With no
 IP=, Ethernet has no address on a Wi-Fi boot.
 
 After association the live station configures the AX210 firmware rate table
-with the selected legacy rates and negotiated single-stream MCS mask. After
+with the selected legacy rates and single-stream transmit MCS mask. After
 DHCP, protected unicast IPv4 uses firmware rate selection. A rejected
 table leaves the basic rate available. Writing `rate basic`, `rate 54`
 or `rate auto` to `/sys/net/wifi` switches policy on the same association.
@@ -514,7 +514,7 @@ Descriptors released through a Block Ack are counted separately.
 
 For hardware comparisons, boot with `WIFIPHYTEST DEBUG_NET` and write
 `phy legacy`, `phy wmm`, `phy ht20`, `phy ht20-rx2`, `phy ht20-phy`,
-`phy ht40`, `phy rx-ba` or `phy auto` to `/sys/net/wifi`.
+`phy ht40`, `phy rx-ba`, `phy rx-ba2` or `phy auto` to `/sys/net/wifi`.
 A changed profile starts a fresh association on a live station and closes
 its Wi-Fi sockets. Use wired management for the test. Legacy omits QoS and
 HT, WMM adds QoS, HT20 adds single-stream HT, and auto uses the negotiated
@@ -542,8 +542,9 @@ the latest request, including the starting sequence and requested window.
 A posted decline does not prove the AP received it. `rx_rates` counts
 accepted protected unicast descriptors. Its TID mask uses bit 16 for
 non-QoS traffic. `ampdu` reports the firmware PHY flag independently of
-Block Ack negotiation. `rx_ht_mcs` and `rx_vht_mcs` group single-stream
-MCS 0–7 by modulation. Subtract samples from the same association for a
+Block Ack negotiation. `rx_ht_mcs` and `rx_vht_mcs` group MCS 0–7 by
+modulation across stream counts. `rx_trial` counts two-stream HT/VHT
+descriptors separately as `nss2` under `WIFIPHYTEST`. Subtract samples from the same association for a
 transfer. [Intel rate fields](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/fw/api/rs.h#L473-L525)
 and [RX PHY flags](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/fw/api/rx.h#L246-L253)
 define the reported fields.
@@ -609,7 +610,7 @@ MCS map of `0x0000`. Taken literally this requires MCS 0–7 on up to
 eight spatial streams, inconsistent with the AP’s four-stream capability
 maps. [Linux mac80211 documents this interoperability problem](https://github.com/torvalds/linux/blob/v6.15/net/mac80211/mlme.c#L379-L390).
 Os64 treats zero as an unspecified basic set. Nonzero requirements still
-have to fit the single-stream MCS 0–7 offer. The separate AP RX and TX
+have to fit the single-stream transmit MCS 0–7 offer. The separate AP RX and TX
 capability maps, association response, channel geometry and regulatory
 limits still apply. Under `DEBUG_NET`, `ap_vht_basic` reports the raw map
 and compatibility decision. Interpret the map only when `present=1`.
@@ -634,7 +635,7 @@ beacon operation elements. With `DEBUG_NET`, the snapshot also gives center
 channels, MCS maps, and the separate NVM and country-profile 40 and 80 MHz
 bits on valid non-DFS 5 GHz channels. [Intel channel flags](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/iwl-nvm-parse.c#L130-L163)
 
-For live joins, the station offers WMM best effort and one spatial stream
+By default the live station offers WMM best effort and one spatial stream
 at MCS 0–7 when the AP capabilities permit it. Authentication starts on
 the primary channel at 20 MHz. The offer and association response bound
 the operating profile. A 40 MHz pair or 80 MHz block requires permission
@@ -709,6 +710,41 @@ ignored descriptors, and explicit release notifications. Reconnect
 discards the agreement as part of firmware teardown.
 [Intel reorder fields](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/fw/api/rx.h#L236-L253)
 and [release layouts](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/fw/api/rx.h#L793-L827).
+
+The P5 control and receive agreement used the same VHT80 association
+offer and automatic transmit policy on channel 44. Generation 1 had
+no receive agreement. Generation 2 timed out waiting for WPA2 message 1.
+Generation 3 acquired a lease and firmware allocated one session.
+
+| Profile | MiB per transfer | Verified Mbps | TCP held out of order | TX mailbox full |
+| --- | ---: | --- | ---: | ---: |
+| Auto | 4 | 8.10 / 7.37 | 0 | 0 |
+| rx-ba | 4 | 49.11 / 51.77 | 0 | 119 |
+| rx-ba | 16 | 49.03 / 55.81 | 0 | 6,887 |
+| rx-ba | 64 | 56.09 / 55.35 | 0 | 46,467 |
+
+Across 168 MiB the receiver ordered 120,762 descriptors. Retry fell
+from 100% of decoded unicast data on the control to 2.29%. Ten gateway
+echoes during the large transfers averaged 52 ms and peaked at 99 ms.
+
+`phy rx-ba2` adds a second receive stream to the receive agreement trial
+when VHT80 is eligible, the AP supports two-stream transmit, MIMO is
+permitted and the NVM lists two receive antennas. HT advertises unequal
+TX and RX capabilities and disables spatial multiplexing power save.
+VHT advertises receive MCS 0–7 on both streams. RLC requests two active
+and idle chains. The transmit offer and rate table stay single-stream.
+[HT and VHT capability fields](https://github.com/torvalds/linux/blob/v6.12/include/linux/ieee80211.h#L1661-L1707)
+and [VHT MCS map values](https://github.com/torvalds/linux/blob/v6.12/include/linux/ieee80211.h#L1871-L1888).
+
+On either receive agreement profile, `ack merge` and `ack normal` toggle
+a transmit mailbox experiment without reassociation. Normal is the default.
+With at least four entries queued, the driver can replace the tail up to
+three times when consecutive bare IPv4 TCP ACKs advance for the same flow
+and sequence. The previous entry must show that the tail also advanced.
+Duplicate ACKs, options, zero windows, payloads and control flags bypass
+replacement. The replacement copies the newer frame before DMA submission.
+`rx_trial` shows the switch and the cumulative number of replacements.
+Link teardown clears the switch.
 
 The `station_data` line reports the selected mode, width and queue IDs.
 A hotspot without usable WMM keeps the legacy path. A failed QoS setup

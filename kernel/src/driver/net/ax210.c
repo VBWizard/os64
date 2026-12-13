@@ -6,6 +6,7 @@
 #include "driver/net/ax210_reorder.h"
 #include "driver/net/dhcp.h"
 #include "driver/net/ethernet.h"
+#include "driver/net/ipv4.h"
 #include "driver/net/net_device.h"
 #include "driver/net/net_wire.h"
 #include "driver/net/tcp.h"
@@ -277,9 +278,13 @@ static struct {
     uint8_t bssid[6];
 } s_legacy_retry;
 
-typedef enum { PHY_AUTO, PHY_LEGACY, PHY_WMM, PHY_HT20, PHY_HT20_RX2, PHY_HT20_PHY, PHY_HT40, PHY_RX_BA } ax210_phy_limit_t;
+typedef enum { PHY_AUTO, PHY_LEGACY, PHY_WMM, PHY_HT20, PHY_HT20_RX2, PHY_HT20_PHY, PHY_HT40, PHY_RX_BA, PHY_RX_BA2 } ax210_phy_limit_t;
 static ax210_phy_limit_t s_requested_phy;
-static const char *const phy_names[] = {"auto", "legacy", "wmm", "ht20", "ht20-rx2", "ht20-phy", "ht40", "rx-ba"};
+static bool ba_trial(ax210_phy_limit_t profile)
+{
+    return profile == PHY_RX_BA || profile == PHY_RX_BA2;
+}
+static const char *const phy_names[] = {"auto", "legacy", "wmm", "ht20", "ht20-rx2", "ht20-phy", "ht40", "rx-ba", "rx-ba2"};
 
 static uint64_t s_control_phys, s_rx_phys, s_image_phys, s_pnvm_phys;
 static ax210_boot_dma_t *s_dma;
@@ -308,6 +313,7 @@ static net_device_t s_wifi_dev = { .name = "ax2100", .model = "Intel AX210", .mt
 _Static_assert(AX210_MGMT_TFD_COUNT % AX210_LIVE_TX_WINDOW == 0, "DMA windows divide the TX ring");
 static struct {
     uint16_t length;
+    uint8_t replacements;
     uint8_t bytes[NET_FRAME_MAX];
 } s_live_tx[AX210_LIVE_TX_DEPTH];
 
@@ -320,7 +326,8 @@ static struct {
     uint64_t generation;
     bool started, associated, assoc_pending, ended, keys_submitted;
     bool port_open, install_group, collecting_tx;
-    uint64_t tx_wake_requests, tx_coalesced;
+    bool merge_acks;
+    uint64_t tx_wake_requests, tx_coalesced, acks_replaced;
     uint16_t outcome;
     unsigned head, count;
     os64_wifi_event_t assoc, rx[AX210_EAPOL_INBOX];
@@ -553,7 +560,7 @@ static ax210_reorder_t s_order;
 static uint64_t s_ba_starts, s_ba_rejects, s_ba_stops, s_ba_ordered, s_ba_ignored, s_ba_releases;
 static uint64_t s_addba_seen, s_addba_busy, s_addba_posted;
 static uint32_t s_last_addba, s_addba_tid_mask, s_rx_tid_mask;
-static uint64_t s_rx_ampdu, s_rx_legacy, s_rx_other, s_rx_mcs[2][8], s_rx_width[4];
+static uint64_t s_rx_ampdu, s_rx_legacy, s_rx_other, s_rx_mcs[2][8], s_rx_width[4], s_rx_nss2;
 static uint64_t s_split_accepted, s_split_invalid, s_split_first, s_split_last;
 static uint64_t s_ccmp_rx[AX210_CCMP_OK + 1], s_rx_retry, s_rx_retry_decoded, s_rx_key_drop;
 static uint64_t s_rx_equal_pn, s_rx_older_pn, s_rx_fragment_buffers;
@@ -847,6 +854,47 @@ bool ax210_wants_uplink(void)
     return strcmp(kWifiMode, "dhcp") == 0;
 }
 
+// A cumulative ACK can supersede the preceding one while it still belongs
+// to the mailbox. Exclude options, fragments, window closure, control flags,
+// payloads and any change of flow or sequence. Compare padded Ethernet input.
+static bool advancing_ack(const uint8_t *old, const uint8_t *next)
+{
+    if (memcmp(old, next, ETH_HDR_LEN) || net_read16(old + 12) != ETH_TYPE_IPV4)
+        return false;
+    const uint8_t *a = old + ETH_HDR_LEN, *b = next + ETH_HDR_LEN;
+    if (a[0] != 0x45 || a[9] != IPV4_PROTO_TCP || net_read16(a + 2) != IPV4_HDR_MIN + TCP_HDR_MIN ||
+        (net_read16(a + 6) & ~0x4000u) || memcmp(a, b, 4) || memcmp(a + 6, b + 6, 4) ||
+        memcmp(a + 12, b + 12, 16)) // Both addresses, both ports and TCP sequence.
+        return false;
+    a += IPV4_HDR_MIN;
+    b += IPV4_HDR_MIN;
+    if (net_read16(a + 12) != (0x5000u | TCP_ACK) || net_read16(b + 12) != (0x5000u | TCP_ACK) ||
+        !net_read16(a + 14) || !net_read16(b + 14))
+        return false;
+    uint32_t progress = net_read32(b + 8) - net_read32(a + 8);
+    return progress && progress < 0x80000000u;
+}
+
+// Under the station lock. Keep a preceding ACK as evidence that the tail
+// itself advanced, so the last member of a duplicate train survives.
+// Bound thinning to four submissions per entry and leave short bursts alone.
+static bool merge_pending_ack(const void *data, uint16_t length)
+{
+    if (length != ETH_MIN_FRAME || s_live_tx_count < 4 || !s_station.merge_acks)
+        return false;
+    unsigned tail = (s_live_tx_front + s_live_tx_count - 1) % AX210_LIVE_TX_DEPTH;
+    unsigned prev = (tail + AX210_LIVE_TX_DEPTH - 1) % AX210_LIVE_TX_DEPTH;
+    if (s_live_tx[tail].length != length || s_live_tx[prev].length != length ||
+        s_live_tx[tail].replacements >= 3 ||
+        !advancing_ack(s_live_tx[prev].bytes, s_live_tx[tail].bytes) ||
+        !advancing_ack(s_live_tx[tail].bytes, data))
+        return false;
+    memcpy(s_live_tx[tail].bytes, data, length);
+    ++s_live_tx[tail].replacements;
+    ++s_station.acks_replaced;
+    return true;
+}
+
 static int32_t station_transmit(net_device_t *dev, const void *data, uint16_t length)
 {
     int32_t result = -1;
@@ -855,11 +903,14 @@ static int32_t station_transmit(net_device_t *dev, const void *data, uint16_t le
     if (s_station.port_open &&
         length >= ETH_HDR_LEN && length <= NET_FRAME_MAX &&
         memcmp((const uint8_t *)data + 6, dev->mac, 6) == 0) {
-        if (s_live_tx_count == AX210_LIVE_TX_DEPTH) {
+        if (merge_pending_ack(data, length)) {
+            result = 0;
+        } else if (s_live_tx_count == AX210_LIVE_TX_DEPTH) {
             __atomic_add_fetch(&s_live_tx_full, 1, __ATOMIC_RELAXED);
             result = NET_TX_BUSY;
         } else {
             unsigned tail = (s_live_tx_front + s_live_tx_count) % AX210_LIVE_TX_DEPTH;
+            s_live_tx[tail].replacements = 0;
             s_live_tx[tail].length = length;
             memcpy(s_live_tx[tail].bytes, data, length);
             // An empty mailbox needs a wake unless knet is already going
@@ -1352,8 +1403,8 @@ static void begin_stop(const char *phase, const char *reason)
 {
     // A failed live diagnostic must not repeat on each automatic reconnect.
     // Keep a profile change requested by the operator during teardown.
-    if (link.port_opened && link.offer_limit == PHY_RX_BA) {
-        ax210_phy_limit_t trial = PHY_RX_BA;
+    if (link.port_opened && ba_trial(link.offer_limit)) {
+        ax210_phy_limit_t trial = link.offer_limit;
         __atomic_compare_exchange_n(&s_requested_phy, &trial, PHY_AUTO, false,
                                     __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
     }
@@ -1372,6 +1423,7 @@ static void begin_stop(const char *phase, const char *reason)
     if (s_wpa2_handshake) {
         uint64_t flags = spinlock_acquire_irqsave(&s_station.lock);
         station_end_locked();
+        s_station.merge_acks = false;
         spinlock_release_irqrestore(&s_station.lock, flags);
     }
     s_stop_phase = phase;
@@ -1828,7 +1880,12 @@ static ax210_station_phy_t station_profile(const ax210_ap_phy_t *ap)
     unsigned sku = link.offer_limit == PHY_WMM ? 0 : link.nvm.sku_flags;
     if (link.offer_limit == PHY_HT40)
         wide80 = 0;
-    return ax210_select_phy(ap, link.phy_channel, sku, ht20_comparison() ? 0 : wide40, wide80);
+    ax210_station_phy_t profile = ax210_select_phy(ap, link.phy_channel, sku, ht20_comparison() ? 0 : wide40, wide80);
+    unsigned antennas = link.nvm.rx_chains;
+    profile.rx_two = link.offer_limit == PHY_RX_BA2 && profile.mode == 2 &&
+                     !(sku & (1u << 5)) && (antennas & (antennas - 1)) &&
+                     ((ap->vht_tx_mcs >> 2) & 3u) != 3;
+    return profile;
 }
 
 // Association can narrow the offer. A different beacon or response cannot
@@ -1844,6 +1901,8 @@ static void confirm_station_profile(void)
         confirmed.mode = link.phy.mode;
         confirmed.mcs = link.phy.mcs;
     }
+    // The AP has seen the receive capability even if its reply narrows the width.
+    confirmed.rx_two = link.phy.rx_two && confirmed.mode;
     confirmed.qos &= link.phy.qos;
     printd(DEBUG_NET, "ax210: association channel=%u offered_mhz=%u confirmed_mhz=%u "
            "beacon_ies=0x%02x reply_ies=0x%02x beacon_vht_basic_unsupported=%u reply_vht_basic_unsupported=%u\n",
@@ -1868,6 +1927,8 @@ static unsigned associated_rx_chains(void)
 {
     const unsigned mimo_disabled = 1u << 5;
     unsigned antennas = link.nvm.rx_chains;
+    if (link.phy.rx_two)
+        return 2;
     if (link.offer_limit == PHY_HT20_RX2 && link.phy.mode == 1 &&
         !(link.nvm.sku_flags & mimo_disabled) && (antennas & (antennas - 1)))
         return 2;
@@ -2316,7 +2377,7 @@ static void handle_addba(const ax210_addba_t *request)
             return;
         }
         link.ba_cancel = true;
-    } else if (link.offer_limit == PHY_RX_BA && link.phy.mode == 2 && !tid &&
+    } else if (ba_trial(link.offer_limit) && link.phy.mode == 2 && !tid &&
                (request->parameters & 2u) && (request->parameters >> 6) >= AX210_BA_WINDOW &&
                s_firmware.baid_ml &&
                ax210_fw_command_version(&s_firmware, AX210_DATA_PATH_GROUP, AX210_BAID_CONFIG, 2, 1)) {
@@ -2349,7 +2410,7 @@ static void finish_station_exchange(void)
             const uint32_t phy[] = {0, 2, link.phy_channel, geometry,
                                     !band && s_firmware.concurrent_dual_band, 0, 0, 0};
             send_command(AX210_WAIT_ASSOC_PHY, AX210_LONG_GROUP, AX210_PHY_CONTEXT, 0, phy, sizeof(phy));
-        } else if (ht20_comparison() && link.phy.mode == 1) {
+        } else if (link.phy.rx_two || (ht20_comparison() && link.phy.mode == 1)) {
             configure_station_rx(AX210_WAIT_ASSOC_RLC);
         } else
             configure_ap_peer(true);
@@ -3057,9 +3118,11 @@ static void record_unicast_rate(const uint8_t *desc, uint8_t tid)
     unsigned mode = (rate >> 8) & 7u;
     unsigned width = (rate >> 11) & 7u;
     unsigned mcs = rate & (mode == 2 ? 7u : 15u);
+    if ((mode == 2 || mode == 3) && (rate & (1u << 4)))
+        __atomic_add_fetch(&s_rx_nss2, 1, __ATOMIC_RELAXED);
     if (mode <= 1)
         __atomic_add_fetch(&s_rx_legacy, 1, __ATOMIC_RELAXED);
-    else if (mode <= 3 && mcs < 8 && !(rate & (1u << 4)))
+    else if (mode <= 3 && mcs < 8)
         __atomic_add_fetch(&s_rx_mcs[mode - 2][mcs], 1, __ATOMIC_RELAXED);
     else
         __atomic_add_fetch(&s_rx_other, 1, __ATOMIC_RELAXED);
@@ -4559,6 +4622,16 @@ long ax210_control_command(const char *line, size_t length)
         }
         return -1;
     }
+    if (kWifiPhyTest && (kDebugLevel & DEBUG_NET) &&
+        ((length == 9 && !memcmp(line, "ack merge", 9)) ||
+         (length == 10 && !memcmp(line, "ack normal", 10)))) {
+        uint64_t flags = spinlock_acquire_irqsave(&s_station.lock);
+        bool allowed = s_station.port_open && ba_trial(__atomic_load_n(&s_requested_phy, __ATOMIC_ACQUIRE));
+        if (allowed)
+            s_station.merge_acks = length == 9;
+        spinlock_release_irqrestore(&s_station.lock, flags);
+        return allowed ? 0 : -1;
+    }
     ax210_rate_policy_t policy;
     if (length == 9 && memcmp(line, "rate auto", 9) == 0)
         policy = AX210_RATE_AUTO;
@@ -4647,6 +4720,15 @@ size_t ax210_copy_report(char *out, size_t capacity)
                  (unsigned long)__atomic_load_n(&s_ba_ignored, __ATOMIC_RELAXED),
                  (unsigned long)__atomic_load_n(&s_ba_releases, __ATOMIC_RELAXED));
         size += strnlen(out + size, capacity - size - 1);
+        if (kWifiPhyTest) {
+            flags = spinlock_acquire_irqsave(&s_station.lock);
+            bool merge = s_station.merge_acks;
+            uint64_t replaced = s_station.acks_replaced;
+            spinlock_release_irqrestore(&s_station.lock, flags);
+            snprintf(out + size, capacity - size, "rx_trial: nss2=%lu ack_merge=%u acks_replaced=%lu\n",
+                     (unsigned long)__atomic_load_n(&s_rx_nss2, __ATOMIC_RELAXED), merge, (unsigned long)replaced);
+            size += strnlen(out + size, capacity - size - 1);
+        }
         uint32_t sample = __atomic_load_n(&s_last_addba, __ATOMIC_RELAXED);
         snprintf(out + size, capacity - size,
                  "rx_addba: requests=%lu declines_posted=%lu busy=%lu tids=0x%04x "

@@ -48,7 +48,7 @@ static bool wpa2_probe, wpa2_handshake, wpa2_keys, wpa2_rx, wpa2_traffic, wpa2_l
 static unsigned station_wakes;
 static unsigned radio_session = 1;
 static bool lifecycle, dual_band, high_absent, high_fallback, high_delayed;
-static bool rx_ba, reject_rx_ba, timeout_rx_ba;
+static bool rx_ba, reject_rx_ba, timeout_rx_ba, two_stream;
 static bool tx_timeout, ba_window, rx_debug, phy_test, zero_basic;
 static bool retry_rank, retry_missing, retry_incompatible;
 static bool wide_join, ht40_join, retry_qos, setup_fault, tx_burst, radio_irq, radio_backstop;
@@ -1159,6 +1159,8 @@ static void post_ordered_ack(ax210_boot_dma_t *dma, const uint8_t sta[6], const 
 {
     uint8_t *p = post_dhcp_reply(dma, sta, peer, pn, random_u32(), DHCP_MSG_ACK, false);
     p[5] = 32;
+    if (two_stream)
+        put32(p + 36, 0x5313);
     put32(p + 16, (4u << 24) | (sn << 12) | nssn);
     p[64 + 22] = sn << 4;
     p[64 + 23] = sn >> 4;
@@ -1220,6 +1222,8 @@ static void check_rx_ba(ax210_boot_dma_t *dma, const uint8_t sta[6], const uint8
     advance(1);
     advance(100001);
     assert(debug_rx_delivered == start + 4);
+    if (two_stream)
+        assert(strstr(ax210_probe_report(), "rx_trial: nss2=4 "));
     on_rx_delivery = NULL;
     post_ba_action(dma, sta, peer, true);
     advance(1);
@@ -1229,6 +1233,44 @@ static void check_rx_ba(ax210_boot_dma_t *dma, const uint8_t sta[6], const uint8
     ++station_wakes;
     advance(1);
     assert(strstr(ax210_probe_report(), "rx_ba: starts=1 rejected=0 stops=1 ordered=4 ignored=1 releases=1"));
+}
+
+static void check_ack_merge(ax210_boot_dma_t *dma, unsigned *index, const ax210_command_tfd_t *ring)
+{
+    uint8_t frame[60] = {2};
+    memcpy(frame + 6, live_device->mac, 6);
+    net_write16(frame + 12, 0x0800);
+    frame[14] = 0x45;
+    net_write16(frame + 16, 40);
+    frame[23] = 6;
+    frame[46] = 0x50;
+    frame[47] = 0x10;
+    frame[48] = 0x80;
+    assert(ax210_control_command("ack merge", 9) == 0);
+    for (unsigned i = 1; i <= 16; ++i) {
+        net_write32(frame + 42, i == 9 ? 8 : i);
+        frame[35] = i == 11 ? 1 : 0; // Different source port.
+        frame[47] = i == 12 ? 0x11 : 0x10;
+        frame[48] = i == 13 ? 0 : 0x80;
+        frame[17] = i == 14 ? 41 : 40;
+        frame[46] = i == 15 ? 0x60 : 0x50;
+        if (i == 16)
+            assert(ax210_control_command("ack normal", 10) == 0);
+        assert(live_device->ops->transmit(live_device, frame, sizeof(frame)) == 0);
+    }
+    ++station_wakes;
+    advance(1);
+    const unsigned expected[] = {1, 2, 3, 7, 8, 8, 10, 11, 12, 13, 14, 15, 16};
+    unsigned frames = sizeof(expected) / sizeof(expected[0]);
+    assert(registers[0x460 / 4] == (0x20000u | (uint16_t)(*index + frames)));
+    for (unsigned i = 0; i < frames; ++i) {
+        const uint8_t *cmd = (const void *)(uintptr_t)(ring[(*index + i) % 256].address + kHHDMOffset);
+        assert(net_read32(cmd + 96) == expected[i]);
+    }
+    *index += frames;
+    inject_tx_completion(dma, 2, *index);
+    ++station_wakes;
+    assert(strstr(ax210_probe_report(), "ack_merge=0 acks_replaced=3"));
 }
 
 static void run_live_dhcp(ax210_boot_dma_t *dma, const uint8_t sta[6], const uint8_t bssid[6],
@@ -1487,6 +1529,11 @@ static void run_live_dhcp(ax210_boot_dma_t *dma, const uint8_t sta[6], const uin
         feedback = strstr(ax210_probe_report(), "tx_feedback:");
         assert(feedback && strcmp(feedback, debug_snapshot) == 0);
     }
+    if (two_stream) {
+        assert(strstr(ax210_probe_report(), "rx_chain_count: 2"));
+        check_ack_merge(dma, &index, data_ring);
+    } else if (!rx_ba)
+        assert(ax210_control_command("ack merge", 9) < 0);
     if (rx_debug)
         check_rx_diagnostics(dma, sta, bssid);
     if (wide_join) {
@@ -2225,12 +2272,17 @@ static void run_passive_scan(ax210_boot_dma_t *dma, const char *scenario)
         uint8_t ht[28] = {45, 26, 0, 0, 0, 0xff, [17] = 1};
         bool allow_wide = !phy_test || radio_session == 1 || radio_session >= 7;
         ht[2] = wide_join && allow_wide ? 2 : 0;
+        if (two_stream) {
+            ht[2] = 14;
+            ht[6] = 0xff;
+            ht[17] = 3;
+        }
         if (!phy_test || radio_session != 3) {
             memcpy(expected_body + body_bytes, ht, sizeof(ht));
             body_bytes += sizeof(ht);
         }
         if (wide_join && allow_wide && !(phy_test && radio_session == 7)) {
-            const uint8_t vht[] = {191, 12, 0, 0, 0, 0, 0xfc, 0xff, 0, 0, 0xfc, 0xff, 0, 0};
+            const uint8_t vht[] = {191, 12, 0, 0, 0, 0, two_stream ? 0xf0 : 0xfc, 0xff, 0, 0, 0xfc, 0xff, 0, 0};
             memcpy(expected_body + body_bytes, vht, sizeof(vht));
             body_bytes += sizeof(vht);
         }
@@ -2293,7 +2345,7 @@ static void run_passive_scan(ax210_boot_dma_t *dma, const char *scenario)
         post_packet(dma, 0, 8, 0, update_index++, 0);
         ++station_wakes;
         advance(1);
-        check_rlc_command(dma, update_index, 0x1406);
+        check_rlc_command(dma, update_index, two_stream ? 0x2806 : 0x1406);
         post_packet(dma, 5, 8, 0, update_index++, 0);
         ++station_wakes;
         advance(1);
@@ -2934,7 +2986,8 @@ int main(int argc, char **argv)
     phy_test = strcmp(argv[1], "wifi-dhcp-passive-client-phy-test") == 0;
     reject_rx_ba = strcmp(argv[1], "wifi-dhcp-passive-client-rx-ba-reject") == 0;
     timeout_rx_ba = strcmp(argv[1], "wifi-dhcp-passive-client-rx-ba-timeout") == 0;
-    rx_ba = timeout_rx_ba || reject_rx_ba || strcmp(argv[1], "wifi-dhcp-passive-client-rx-ba") == 0;
+    two_stream = strcmp(argv[1], "wifi-dhcp-passive-client-rx-ba2") == 0;
+    rx_ba = two_stream || timeout_rx_ba || reject_rx_ba || strcmp(argv[1], "wifi-dhcp-passive-client-rx-ba") == 0;
     wide_join |= rx_ba;
     kWifiPhyTest = phy_test || rx_ba;
     ht40_join |= tx_timeout || ba_window || rx_debug || phy_test;
@@ -2989,7 +3042,7 @@ int main(int argc, char **argv)
 
     ax210_probe();
     if (rx_ba) {
-        assert(ax210_control_command("phy rx-ba", 9) == 0);
+        assert(ax210_control_command(two_stream ? "phy rx-ba2" : "phy rx-ba", two_stream ? 10 : 9) == 0);
         ++station_wakes;
     }
     assert(strcmp(ax210_probe_report(), "phase: disabled\n") != 0);

@@ -51,7 +51,7 @@ bool ax210_decode_auth_reply(ax210_fw_span_t payload, const ax210_beacon_t *peer
                              const uint8_t station[6], uint16_t *status);
 bool ax210_is_auth_mpdu(ax210_fw_span_t payload);
 typedef struct {
-    bool qos;
+    bool qos, rx_two;
     uint8_t mode, width, control_position, mcs;
 } ax210_station_phy_t;
 

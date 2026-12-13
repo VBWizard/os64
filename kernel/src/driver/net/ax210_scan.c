@@ -242,7 +242,7 @@ static void decode_phy_ie(ax210_ap_phy_t *phy, unsigned id, const uint8_t *p, si
         phy->vht_basic_mcs = basic;
         // Some APs leave this map zero even though that would require
         // eight streams (Linux mac80211 mlme.c, VHT basic MCS check).
-        // For nonzero maps our single stream covers MCS 0-7 or no
+        // For nonzero maps our TX stream covers MCS 0-7 or no
         // requirement. The separate RX and TX capability maps still apply.
         phy->unsupported_vht_basic = basic != 0 && basic != 0xfffc && basic != 0xffff;
         phy->vht_width = p[0];
@@ -411,7 +411,7 @@ bool ax210_is_auth_mpdu(ax210_fw_span_t payload)
     return payload.length > AX210_MPDU_DESC_BYTES && payload.data[AX210_MPDU_DESC_BYTES] == 0xb0;
 }
 
-// Advertise one spatial stream. The 5 GHz blocks below are the non-DFS
+// Start with one spatial stream. The 5 GHz blocks below are the non-DFS
 // bonded channels in our scan set. Each constituent needs local permission.
 ax210_station_phy_t ax210_select_phy(const ax210_ap_phy_t *ap, unsigned channel,
                                      unsigned sku, uint32_t allowed40, uint32_t allowed80)
@@ -485,11 +485,16 @@ size_t ax210_encode_assoc_body(const ax210_beacon_t *peer, ax210_station_phy_t p
     if (phy.mode) {
         uint8_t ht[28] = {45, 26, 0, 0, 0, 0xff, [17] = 1};
         ht[2] = phy.width ? 2 : 0;
+        if (phy.rx_two) {
+            ht[2] |= 0x0c; // Disable static spatial multiplexing power save.
+            ht[6] = 0xff; // Receive HT MCS 8–15.
+            ht[17] = 3; // TX differs from RX, one transmit stream.
+        }
         memcpy(ie, ht, sizeof(ht));
         ie += sizeof(ht);
     }
     if (phy.mode == 2) {
-        const uint8_t vht[] = {191, 12, 0, 0, 0, 0, 0xfc, 0xff, 0, 0, 0xfc, 0xff, 0, 0};
+        const uint8_t vht[] = {191, 12, 0, 0, 0, 0, phy.rx_two ? 0xf0 : 0xfc, 0xff, 0, 0, 0xfc, 0xff, 0, 0};
         memcpy(ie, vht, sizeof(vht));
         ie += sizeof(vht);
     }
