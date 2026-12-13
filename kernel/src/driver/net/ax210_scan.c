@@ -596,12 +596,16 @@ ax210_ccmp_result_t ax210_decode_ccmp_rx(ax210_fw_span_t payload, const ax210_be
     rx->retry = (frame[1] & 8u) != 0;
     if ((read16(payload.data + 12) & (cipher_mask | decrypted)) != (ccmp | decrypted))
         return AX210_CCMP_DECRYPT;
-    if (payload.data[3] & 0x40u)
+    // RX_MPDU v3 supplies one descriptor per hardware-split MSDU. The
+    // copied QoS header can still carry the over-the-air aggregate bit.
+    bool split = (payload.data[3] & 0x40u) != 0;
+    uint8_t index = split ? payload.data[4] & 0x7fu : 0;
+    if (split && (!qos || group || !index))
         return AX210_CCMP_FW_AMSDU;
     if ((frame[1] & 0x84u) || (frame[22] & 15u) || (frame[16] & 1u) ||
         mpdu.length < header + 8 + pad + 8)
         return AX210_CCMP_HEADER;
-    if (qos && (frame[24] & 0x80u))
+    if (qos && !split && (frame[24] & 0x80u))
         return AX210_CCMP_AIR_AMSDU;
 
     // Gen3 retains the CCMP header and puts optional padding after it.
@@ -612,7 +616,12 @@ ax210_ccmp_result_t ax210_decode_ccmp_rx(ax210_fw_span_t payload, const ax210_be
     static const uint8_t snap[] = { 0xaa, 0xaa, 3, 0, 0, 0 };
     if (memcmp(llc, snap, sizeof(snap)) != 0)
         return AX210_CCMP_LLC;
+    // Keep the supplicant on the ordinary, unsplit EAPOL path.
+    if (split && net_read16(llc + 6) != 0x0800 && net_read16(llc + 6) != 0x0806)
+        return AX210_CCMP_FW_AMSDU;
     *rx = (ax210_ccmp_rx_t) {
+        .sequence = read16(frame + 22) >> 4,
+        .subframe = index, .last_subframe = split && (payload.data[4] & 0x80u),
         .ethertype = net_read16(llc + 6),
         .network = { llc + 8, mpdu.length - (size_t)(llc + 8 - frame) },
         .pn = iv[0] | (uint64_t)iv[1] << 8 | (uint64_t)iv[4] << 16 |

@@ -601,6 +601,20 @@ capability maps, association response, channel geometry and regulatory
 limits still apply. Under `DEBUG_NET`, `ap_vht_basic` reports the raw map
 and compatibility decision. Interpret the map only when `present=1`.
 
+With the zero-map exception the P5 negotiated VHT80 on channel 44.
+Two checked 4 MiB downloads per profile on one boot exposed a receive
+problem specific to the VHT80 runs in this comparison.
+
+| Profile | Generation | Downloads (Mbps) | Firmware-split subframes discarded | TCP segments held out of order |
+| --- | ---: | --- | ---: | ---: |
+| Auto VHT80 | 1 | 1.14 / 1.24 | 920 | 1,559 |
+| HT40 ceiling | 3 | 6.21 / 6.22 | 0 | 0 |
+| Auto VHT80 | 5 | 1.28 / 1.36 | 938 | 1,557 |
+
+The Retry share of decoded unicast data was 100% in these six transfers.
+Generations 2 and 4 timed out waiting for WPA2 message 1. The next
+generation acquired a lease in each case.
+
 The selected AP’s scan snapshot in `/sys/net/wifi` lists WMM parameter availability,
 HT and VHT capability presence and the channel width reported by its
 beacon operation elements. With `DEBUG_NET`, the snapshot also gives center
@@ -617,7 +631,22 @@ chains through RLC v2 and waits for acknowledgement before updating the
 AP peer. 2.4 GHz stays at 20 MHz. The associated MAC uses
 the AP's EDCA parameters. TID zero has its own firmware queue, descriptor
 ring and completion cursor. Authentication, EAPOL and Block Ack responses
-use the management queue. Each protected QoS frame carries one MSDU.
+use the management queue. Each outgoing protected QoS frame carries one MSDU.
+
+For HT and VHT unicast IPv4 and ARP, the AX210 can return a separate
+RX_MPDU descriptor for each MSDU inside one A-MSDU. Each descriptor
+must pass the data header, address, CCMP, SNAP and key checks. The first
+subframe advances the pairwise PN for its TID. Subsequent subframes
+must match that PN, TID, sequence number and next index. The worker
+delivers them individually and retains no pointers into recycled pages.
+A final descriptor closes the sequence. An unsplit on-air aggregate
+remains unsupported. Under `DEBUG_NET`, `split_accepted` counts accepted
+subframes and `split_invalid` counts unexpected continuations. The Retry
+counters count decoded subframes individually when firmware splits an
+aggregate. [Intel RX descriptor flags](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/fw/api/rx.h#L176-L185)
+and [iwlwifi subframe numbering](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/mvm/rxmq.c#L2134-L2165)
+describe the hardware format.
+
 The driver disables TX A-MPDU for all TIDs when it creates the AP peer.
 Association updates the peer's width without changing those TIDs. The
 station declines incoming ADDBA requests. [Intel station setup](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/mvm/sta.c)

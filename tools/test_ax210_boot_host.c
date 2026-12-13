@@ -1005,6 +1005,70 @@ static void count_debug_rx(net_device_t *dev)
     ++debug_rx_delivered;
 }
 
+static uint8_t *post_split(ax210_boot_dma_t *dma, const uint8_t sta[6], const uint8_t bssid[6],
+                           uint64_t pn, uint8_t info)
+{
+    uint8_t *p = post_dhcp_reply(dma, sta, bssid, pn, random_u32(), DHCP_MSG_ACK, false);
+    p[3] |= 0x40;
+    p[4] = info;
+    p[64 + 22] = 0xd0;
+    p[64 + 23] = 0x12;
+    p[64 + 24] |= 0x80;
+    return p;
+}
+
+static void check_split_rx(ax210_boot_dma_t *dma, const uint8_t sta[6], const uint8_t bssid[6], uint64_t pn)
+{
+    unsigned start = debug_rx_delivered;
+    post_split(dma, sta, bssid, pn + 20, 0x82); // Orphan cannot advance the PN.
+    post_split(dma, sta, bssid, pn, 1);
+    post_msix(1, 0);
+    ++station_wakes;
+    advance(1);
+    assert(debug_rx_delivered == start + 1);
+
+    // A copied header may have the QoS aggregation bit cleared by hardware.
+    post_split(dma, sta, bssid, pn, 2)[64 + 24] &= ~0x80u;
+    post_split(dma, sta, bssid, pn, 0x83);
+    post_split(dma, sta, bssid, pn, 0x84); // Past the last descriptor.
+    post_split(dma, sta, bssid, pn, 1);    // Repeated aggregate.
+    post_split(dma, sta, bssid, pn, 0x82);
+    post_msix(1, 0);
+    ++station_wakes;
+    advance(1);
+    assert(debug_rx_delivered == start + 3);
+
+    post_split(dma, sta, bssid, pn + 1, 1);
+    post_split(dma, sta, bssid, pn + 1, 0x83); // Gap.
+    post_split(dma, sta, bssid, pn + 2, 1);
+    post_split(dma, sta, bssid, pn + 2, 0x82)[64 + 23] ^= 1; // Different sequence.
+    post_split(dma, sta, bssid, pn + 3, 1);
+    post_split(dma, sta, bssid, pn + 3, 0x82)[64 + 24] ^= 1; // Different TID.
+    post_split(dma, sta, bssid, pn + 4, 1);
+    post_split(dma, sta, bssid, pn + 5, 0x82); // Different PN.
+    post_dhcp_reply(dma, sta, bssid, pn + 5, random_u32(), DHCP_MSG_ACK, false);
+    post_split(dma, sta, bssid, pn + 5, 0x82); // Cannot extend an ordinary frame.
+    post_split(dma, sta, bssid, pn + 6, 1)[12] &= ~0x40u;
+    post_split(dma, sta, bssid, pn + 6, 0x82);
+    post_msix(1, 0);
+    ++station_wakes;
+    advance(1);
+    assert(debug_rx_delivered == start + 8);
+    assert(strstr(ax210_probe_report(), "rx_amsdu: split_accepted=7 split_invalid=9\n"));
+
+    kDebugLevel = 0;
+    post_split(dma, sta, bssid, pn + 7, 1);
+    post_split(dma, sta, bssid, pn + 7, 0x82);
+    post_split(dma, sta, bssid, pn + 8, 1)[64 + 26 + 3] |= 0x40; // Wrong key.
+    post_split(dma, sta, bssid, pn + 8, 0x82);
+    post_msix(1, 0);
+    ++station_wakes;
+    advance(1);
+    assert(debug_rx_delivered == start + 10);
+    kDebugLevel = DEBUG_NET;
+    assert(strstr(ax210_probe_report(), "rx_amsdu: split_accepted=7 split_invalid=9\n"));
+}
+
 static void check_rx_diagnostics(ax210_boot_dma_t *dma, const uint8_t sta[6], const uint8_t bssid[6])
 {
     const uint64_t pn = 0xeeeeeeee0000ull;
@@ -1016,7 +1080,7 @@ static void check_rx_diagnostics(ax210_boot_dma_t *dma, const uint8_t sta[6], co
     uint8_t *p = post_dhcp_reply(dma, sta, bssid, pn + 1, random_u32(), DHCP_MSG_ACK, false);
     p[12] &= ~0x40u; // MIC not verified.
     p = post_dhcp_reply(dma, sta, bssid, pn + 2, random_u32(), DHCP_MSG_ACK, false);
-    p[3] |= 0x40; // Firmware split an A-MSDU.
+    p[3] |= 0x40; // Split flag without a subframe index.
     p[64 + 1] |= 8; // Marked but rejected before decode.
     p = post_dhcp_reply(dma, sta, bssid, pn + 3, random_u32(), DHCP_MSG_ACK, false);
     p[64 + 24] |= 0x80; // QoS A-MSDU flag.
@@ -1060,6 +1124,7 @@ static void check_rx_diagnostics(ax210_boot_dma_t *dma, const uint8_t sta[6], co
     assert(debug_rx_delivered == 2);
     kDebugLevel = DEBUG_NET;
     assert(strstr(ax210_probe_report(), expected));
+    check_split_rx(dma, sta, bssid, pn + 12);
     on_rx_delivery = NULL;
 }
 
