@@ -14,6 +14,23 @@ association, link counters and loaded latency. Use a longer transfer once
 the 4 MiB diagnostic runs become too short for stable timing. Report
 Internet measurements separately because the WAN path can limit them.
 
+### Measuring receive throughput
+
+On an isolated test network run `/tests/netrecv 7201 4` on Os64. Within
+30 seconds start `python3 tools/tcpsource.py HOST 7201 4` on the sender.
+Use the numeric address of the interface being measured for `HOST`.
+The receiver accepts one TCP connection on any local interface, closes
+the listener and checks numbered 64 KiB blocks in memory. Each invocation
+measures one transfer. Match the sizes at both ends, from 1 to 128 MiB.
+The transfer has a 10 second idle limit and a 120 second total limit.
+
+The sender reports payload Mbps through the receiver's final confirmation.
+The receiver also prints verified bytes and elapsed microseconds starting
+just before it sends its greeting. Keep both readings, and check interface
+byte deltas to confirm routing. Repeat with 32 MiB or more on a fast link.
+A wired baseline that cannot exceed the target leaves the Wi-Fi ceiling
+unresolved. Record the sender's own upstream connection too.
+
 ## 1. Hardware and code we can build on
 
 The running P5 enumerates an Intel AX210 at PCI `03:00.0`, vendor/device
