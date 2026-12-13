@@ -4067,9 +4067,9 @@ static int rp_self_test(const char *work) {
     bad+=rp_paint_cases();
     bad+=rp_went_cases();
     bad+=rp_faults;
-    printf("replay self-test: %u pages kept and replayed, %u of them going elsewhere by themselves as kept, "
-           "%u unjudged for their window, %u never kept as they wait on a module, %u problems\n",
-           pages,gone,apart,waiting,bad);
+    printf("replay self-test: %u pages loaded: %u kept and replayed, %u of them going elsewhere by themselves as kept; "
+           "%u unjudged for their window; %u never kept as they wait on a module; %u problems\n",
+           pages,judged,gone,apart,waiting,bad);
     return bad!=0;
 }
 
