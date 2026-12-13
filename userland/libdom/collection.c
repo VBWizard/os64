@@ -301,8 +301,7 @@ JSValue d_children(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *root
     DValue *entry = d_find(dom, root);
     if (entry == NULL) return JS_ThrowTypeError(ctx, "Missing node wrapper");
     dom = entry->dom;
-    os64_js_outcome_t outcome;
-    ctx = os64_js_realm_context(dom->realm, OS64_JS_ABI_ID, &outcome);
+    ctx = os64_js_query_realm_context(&dom->query, dom->realm);
     if (ctx == NULL) return JS_EXCEPTION;
     DQuery *query = elements ? d_more_peek(entry)->children : entry->child_nodes;
     if (query != NULL) return JS_DupValue(ctx, query->entry->value);

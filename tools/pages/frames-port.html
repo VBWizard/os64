@@ -1,0 +1,70 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frames - a frame hands its page a MessagePort</title>
+<!-- A MessagePort moves through postMessage (IFRAME.md F.18): the frame
+     posts this page one end of a channel, and the two talk over it. -->
+<style>
+body{margin:0;background:#e6eaef;color:#20262e;font:17px sans-serif}
+main{max-width:900px;margin:24px auto;padding:0 24px}
+h1{font-size:34px;margin:6px 0 10px}.eyebrow{color:#56606c;font-size:13px;letter-spacing:3px}
+#out li{font-family:monospace}.pass{color:#2f6b3a}.fail{color:#a4302a}
+iframe{display:block;width:360px;height:120px;border:2px solid #6a7a8a;margin:12px 0}
+</style>
+<main>
+<p class="eyebrow">YONDER / FRAMES / MESSAGE PORT</p>
+<h1>A frame hands this page a port</h1>
+<p>The frame below makes a <code>MessageChannel</code>, posts a message to
+one end, and sends that end to this page with
+<code>parent.postMessage</code>. This page answers over the port, the frame
+sends a second port over the first, and this page uses that one too. A
+port works between origins, so the page reads the same served over http
+or opened from a file: with <code>frames = on</code> every line reads
+<code>pass</code>, the frame says <code>pong sent, extra answered</code>,
+and the title is <code>frames port 5/5</code>; with it off there is no
+frame to talk to and the title is <code>frames port 0/5</code>.</p>
+<iframe id="frame" src="frames-port-child.html"></iframe>
+<ol id="out"></ol>
+<script>
+var seen = { handed: false, queued: false, pong: false, extra: false, ghost: false }, said = false;
+addEventListener('message', function (e) {
+    if (e.data !== 'here is a port' || e.ports.length !== 1) return;
+    var port = e.ports[0];
+    seen.handed = port instanceof MessagePort && e.source === document.getElementById('frame').contentWindow;
+    var first = true;
+    port.onmessage = function (m) {
+        if (first) { seen.queued = m.data === 'queued before it moved'; first = false; port.postMessage('ping'); return; }
+        if (m.data === 'ghost') seen.ghost = true;
+        if (m.data === 'pong') seen.pong = true;
+        if (m.data === 'a second port' && m.ports.length === 1) {
+            var extra = m.ports[0];
+            extra.onmessage = function (x) { seen.extra = x.data === 'extra answered'; setTimeout(say, 200); };
+            extra.postMessage('over the second port');
+        }
+    };
+});
+function say() {
+    if (said) return;
+    said = true;
+    var results = [
+        ["the frame hands this page a MessagePort through postMessage", seen.handed],
+        ["the message queued for it before it moved arrives with it", seen.queued],
+        ["the frame answers over the port", seen.pong],
+        ["a second port sent over the first works", seen.extra],
+        ["the frame's own end, once sent, delivers nothing", seen.handed && !seen.ghost]
+    ];
+    var out = document.getElementById('out'), passed = 0;
+    for (var i = 0; i < results.length; i++) {
+        var item = document.createElement('li');
+        item.className = results[i][1] ? 'pass' : 'fail';
+        item.textContent = (results[i][1] ? 'pass  ' : 'FAIL  ') + results[i][0];
+        if (results[i][1]) passed++;
+        out.appendChild(item);
+        console.log(item.textContent);
+    }
+    document.title = 'frames port ' + passed + '/' + results.length;
+    console.log('RESULT ' + document.title);
+}
+// The frame loads after this page's first layout: wait at most ten seconds.
+setTimeout(say, 10000);
+</script>
+</main>

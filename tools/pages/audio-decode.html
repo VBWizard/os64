@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Decode and play</title>
+<style>
+body { max-width: 35em; margin: 3em auto; padding: 0 1em; font: 18px sans-serif; }
+button { font: inherit; padding: .5em 1em; }
+</style>
+<h1>Decode and play</h1>
+<p>Play a WAV note followed by an MP3 from two decoded audio buffers.</p>
+<button type="button" id="play">Play</button>
+<p id="result" aria-live="polite"></p>
+<script>
+"use strict";
+// The file fixture carries a short 660 Hz MP3 so it can also run offline.
+const offlineMP3 = "SUQzBAAAAAAAI1RTU0UAAAAPAAADTGF2ZjYwLjE2LjEwMAAAAAAAAAAAAAAA//MgxAAHiALVuUEYAqpAZLvwAfB8Hz8EAxE4IBh1IPg+H+CHB9/OUef5RyqVQ1//7WoZ/f/zIsQIClh6oAGawAD9dVUBFYKBkxwDHhgHVxX9B54twHyz+tTU3BUJeDQlO/LV////13+0//MgxAYJ+GpUAd4AABCoIUPDgCSUBswNhnjR8GBMNEG4whQEC9QWABRxfmGpdDT9kjUmR//zIMQFCcByRACftoFQ1RKgkEE7AQGEwYThDTBMxMYdT4z4zANBQshqupxYte0LzqZ0j/r/8yDEBQmAbkQABjwp7EA5iEd6mCECIYfo+JwUkGAoeEwMASBkA9OxssFUNyuO7etRJ6Wi//MixAYJ+HJAAAe4LSd5AAMQgRioPRgmIXmjYeoWEQcMIJj0HAYQl0lcuNFb+xnF8XZEPJz/8yDEBgg4ZlQAA/wpBhgBgwGwFTCODcNPYPUDCDAkCNDsz2ApmtUq/tmrJHrXwjuMAgOi//MgxAwIeG5MAAd2LXmBtwHGNTmFqJ140Bj0OBlquNFZ7lPet8p4ccdYhdswFABjB7B/NP/zIMQRB8BmWAAHtC1xCcPcDGTyMrcojKqtOu8tTUFt0WDFACEINgwYh3WzXzHDMFw8gZD/8yLEGQjYbkgAB3YtMnBwSrE02Bp23UrW9dsQ+7i6y+ACArMHoDI0fgXz1ijBIS8zIX2lNf/zIMQdB7BmWAAHtC2Jbv7jVjjxsgRDEAHAURzAylDAmaTNT05MCDilGpmsDTt/Cmret8v/8yDEJQhQblAAB3YtcUftgiOYYBIYPIBxo/gIHmJmVQFuWBOzKqUrqu4X5qJtwVXEAAbc//MgxCoHoGZYAAe0LcBhWML7xNK7EMVBEBSmiQbIWs2eWRUVuqr967Yl8CNumYTARmDsDP/zIsQyCNBuTAAGOilmjkBUeEwaJGWeXK7UZpiW6sLd6ZeBaaAgGlmJMYNjyYzeYdfc2ZGi//MgxDYHkGZYAAe0LciTXDQojwHLNb6E0dgj3cqzsHt4s8eAAHgJwEEKYjIxhzTiNnzMZ//zIMQ+CThuRAAGeika3GPEJgYMhJWGcmNCxarPuFJSUnMKl+2lQkQAgEMCxDMYyjNb+vP/8yDEQAnIakAAB7Yt0vZjIUaTJ4YDEgQDCgBIZTnWvlSAMLTYgQj2QIRmH4B74BmAj9/P//MixD8PuJ5IAV0wAUhIAASIxGJBIIAoF3CjfgfwH2MEnv8IL3VvwTkvGiS24kw2iZ0n49T/8yDEKA/5AspZj2gChkoS1bfJRM8X1KSVR+fDAJgdp5fkAiPQTEFNRTMuMTAwqqqqqqqq//MgxA8AAANIAcAAAKqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqg==";
+
+function waveNote() {
+    const rate = 16000, frames = 4800;
+    const buffer = new ArrayBuffer(44 + frames * 2);
+    const view = new DataView(buffer);
+    function tag(at, text) {
+        for (let i = 0; i < text.length; ++i) view.setUint8(at + i, text.charCodeAt(i));
+    }
+    tag(0, "RIFF"); view.setUint32(4, buffer.byteLength - 8, true);
+    tag(8, "WAVE"); tag(12, "fmt "); view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+    view.setUint32(24, rate, true); view.setUint32(28, rate * 2, true);
+    view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+    tag(36, "data"); view.setUint32(40, frames * 2, true);
+    for (let i = 0; i < frames; ++i)
+        view.setInt16(44 + 2*i, 6400 * Math.sin(2*Math.PI*440*i/rate), true);
+    return buffer;
+}
+
+function loadMP3() {
+    const url = location.protocol === "file:" ? "data:audio/mpeg;base64," + offlineMP3 : "audio-tone.mp3";
+    return new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open("GET", url);
+        xhr.responseType = "arraybuffer";
+        xhr.onload = () => resolve(xhr.response);
+        xhr.onerror = () => reject(new Error("MP3 download failed"));
+        xhr.send();
+    });
+}
+const button = document.getElementById("play"), result = document.getElementById("result");
+button.onclick = async () => {
+    button.disabled = true;
+    let context;
+    try {
+        context = new AudioContext();
+        await context.resume();
+        const encoded = await loadMP3();
+        const wav = context.decodeAudioData(waveNote());
+        let callbackBuffer;
+        const mp3 = context.decodeAudioData(encoded, b => { callbackBuffer = b; });
+        if (encoded.byteLength !== 0) throw new Error("Encoded input was not detached");
+        const [a, b] = await Promise.all([wav, mp3]);
+        if (b !== callbackBuffer || a.sampleRate !== context.sampleRate || b.sampleRate !== context.sampleRate)
+            throw new Error("Decoded buffer mismatch");
+        let ended = 0;
+        function play(buffer, time) {
+            const source = context.createBufferSource();
+            source.buffer = buffer;
+            source.connect(context.destination);
+            source.onended = () => {
+                if (++ended === 2) {
+                    result.textContent = "Played both at " + context.sampleRate + " Hz. MP3 channels: " + b.numberOfChannels;
+                    setTimeout(async () => { await context.close(); button.disabled = false; }, 400);
+                }
+            };
+            source.start(time);
+        }
+        const start = context.currentTime + .25;
+        play(a, start); play(b, start + a.duration + .15);
+        result.textContent = "Playing decoded audio.";
+    } catch (error) {
+        result.textContent = String(error);
+        if (context) await context.close();
+        button.disabled = false;
+    }
+};
+</script>
+</html>

@@ -755,7 +755,7 @@ void vfs_demote_all_mounts_readonly(const char *why)
 		vfs_demote_mount_readonly(fs);
 		demoted++;
 		printf("VFS: '%s' demoted to READ-ONLY (%s)\n", kMountTable[i].prefix, why);
-		printd(DEBUG_VFS, "VFS: mount '%s' demoted to read-only: %s\n",
+		printd(DEBUG_EXCEPTIONS, "VFS: mount '%s' demoted to read-only: %s\n",
 		       kMountTable[i].prefix, why);
 	}
 	if (demoted > 0)

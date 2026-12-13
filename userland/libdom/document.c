@@ -55,12 +55,14 @@
  *     same object every read, as images and forms are (classic.c), and so
  *     are a document of its own's.
  *
- * A document of its own has no browsing context: readyState "complete",
- * visibilityState "hidden" and hidden true, referrer "", currentScript
- * null, hasFocus() false, URL and documentURI "about:blank", its maker's
- * origin's domain, which it refuses to set (SecurityError), "CSS1Compat"
- * (no-quirks), "UTF-8", the content type its making gave it, and the time
- * it is asked for lastModified. Its activeElement is its body, document
+ * A document of its own has no browsing context: readyState "loading"
+ * from its open() until its close() moves it on, else "complete"
+ * (implementation.c, THE WRITER), visibilityState "hidden" and hidden
+ * true, referrer "", currentScript null, hasFocus() false, URL and
+ * documentURI "about:blank", its maker's origin's domain, which it refuses
+ * to set (SecurityError), the mode its writing gave it ("CSS1Compat", for
+ * no-quirks, until something written says otherwise), "UTF-8", the content
+ * type its making gave it, and the time it is asked for lastModified. Its activeElement is its body, document
  * element or null, since nothing in it can have focus.
  *
  * The handlers onreadystatechange, onvisibilitychange and
@@ -289,7 +291,7 @@ static JSValue document_member(JSContext *ctx, JSValueConst self, int argc, JSVa
     switch (magic) {
     case P_READY_STATE: {
         static const char *const kStates[] = {"loading", "interactive", "complete"};
-        return JS_NewString(ctx, kStates[window ? dom->readiness : OS64_DOM_COMPLETE]);
+        return JS_NewString(ctx, kStates[window ? dom->readiness : d_made_readiness(dom, document)]);
     }
     case P_VISIBILITY_STATE: return JS_NewString(ctx, window ? "visible" : "hidden");
     case P_HIDDEN: return JS_NewBool(ctx, !window);
@@ -317,7 +319,8 @@ static JSValue document_member(JSContext *ctx, JSValueConst self, int argc, JSVa
     }
     case P_URL: return JS_NewString(ctx, window && dom->url != NULL ? dom->url : "about:blank");
     case P_COMPAT_MODE:
-        return JS_NewString(ctx, window && dom->document->quirks == OS64_HTML_QUIRKS ? "BackCompat" : "CSS1Compat");
+        return JS_NewString(ctx, (window ? dom->document->quirks : d_made_quirks(dom, document)) == OS64_HTML_QUIRKS
+                                     ? "BackCompat" : "CSS1Compat");
     case P_DIR: {
         /* The html element's dir, limited to its known values; "" and
          * nothing set when the document element is not an HTML html. A

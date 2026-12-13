@@ -79,6 +79,8 @@
 	// Unlink a task from the kTaskList spine (undertaker burial phase 1 —
 	// see the walker-safety note at the definition).
 	void scheduler_remove_task(task_t *task);
+	// A pass now, through the self-IPI. Returns with the caller's interrupt
+	// state (wait_if.h): a syscall body comes back with IF=0, a daemon IF=1.
 	void scheduler_trigger(core_local_storage_t *cls);
 	// Wake the thread of `task` that waits in task_wait, or owe it the wake
 	// (the waiter is named because it is not always the first thread —

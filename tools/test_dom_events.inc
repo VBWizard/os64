@@ -775,11 +775,11 @@ static void dom_write_cases(void)
     for (size_t cut = 1; cut <= count; cut++) {
         before = writes;
         size_t target = dom_attempts + cut;
-        dom_fail_at = target;
+        cut_arm(&binding_cut, target);
         int ok = dom_script(&f, "try{document.write('ab',1);globalThis.refused=false}"
                                 "catch(e){if(e.name!=='QuotaExceededError')throw e;globalThis.refused=true}",
                             "write-allocation-cut.js");
-        dom_fail_at = 0;
+        cut_disarm(&binding_cut);
         dom_sweeps++;
         if (ok) dom_script(&f, DOM_ASSERT "assert(refused)", "write-allocation-caught.js");
         check(writes == before, "write: an allocation refused before the host is called writes nothing");

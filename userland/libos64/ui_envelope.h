@@ -2,6 +2,8 @@
 #define OS64_UI_ENVELOPE_H
 #include "os64/font_config.h"
 #include "os64/ui.h"
+#define UI_ENVELOPE_ALERT 32u
+bool ui_theme_rgb(const char *s, size_t length, uint32_t *out);
 #define UI_ENVELOPE_FONTS 4u
 #define UI_ENVELOPE_GEOMETRY 8u
 #define UI_ENVELOPE_INHERIT 16u

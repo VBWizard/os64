@@ -127,12 +127,16 @@ static void dom_stream_callback_settings_cases(void)
     }
 }
 
-static void dom_stream_callback_failure_cases(void)
+/* One teardown policy and one operation family, or every one of either
+ * given -1, so the whole run can give each pair a part of its own. */
+static void dom_stream_callback_failure_cases(int sweep_policy, int sweep_family)
 {
     /* Both capture and invocation allocate engine-traced holders/promises.
      * Compile outside the seam; sweep the whole operation, then root teardown. */
+    dom_warm_process("stream callback failure sweep");
     for(int policy=OS64_JS_TEARDOWN_FATAL;policy<=OS64_JS_TEARDOWN_RECLAIM;policy++)
     for(unsigned family=0;family<3;family++) {
+        if((sweep_policy>=0&&sweep_policy!=policy)||(sweep_family>=0&&sweep_family!=(int)family))continue;
         size_t inventory=0;
         for(size_t cut=0;cut<=inventory;cut++) {
             CeFixture f;if(!sc_open(&f,policy,2,true)){ce_close(&f);continue;}
@@ -152,7 +156,7 @@ static void dom_stream_callback_failure_cases(void)
             check(os64_js_realm_task_begin(ce_realms[0],OS64_JS_ABI_ID,"stream-cut",&out)==OS64_JS_OK,
                   "stream failure: operation task opened");
             os64_js_status_t result=os64_js_realm_call(ce_realms[0],OS64_JS_ABI_ID,fn,JS_UNDEFINED,0,NULL,NULL,&out);
-            size_t measured=attempts-ce_started;fail_at=0;JS_FreeValue(ctx,fn);
+            size_t measured=attempts-ce_started;cut_disarm(&engine_cut);JS_FreeValue(ctx,fn);
             if(!cut) {
                 check(result==OS64_JS_OK&&measured<512,"stream failure: bounded allocation inventory measured");
                 inventory=measured<512?measured:0;

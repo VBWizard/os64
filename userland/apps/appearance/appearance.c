@@ -26,6 +26,10 @@ static char gHex[8], gSelectedColor[64];
 static unsigned gPage = 1;
 static os64_ui_theme_t gUndoThemes[32];
 static size_t gUndoCount;
+static uint32_t gAlert = OS64_UI_ALERT_DEFAULT, gBaselineAlert, gStartupAlert, gUndoAlerts[32];
+
+static bool alert_color_row(size_t i)
+{ return gIndividual.checked && i == os64_ui_theme_color_count(); }
 static bool gPickerEditing;
 static void sync_color(void);
 static void remember_edit(void);
@@ -115,7 +119,7 @@ static bool same_theme(const os64_ui_theme_t *a, const os64_ui_theme_t *b)
 }
 
 static bool theme_dirty(void)
-{ return !same_theme(&gPreview.theme, &gBaseline) || !os64_streq(gName, gLoadedName); }
+{ return gAlert != gBaselineAlert || !same_theme(&gPreview.theme, &gBaseline) || !os64_streq(gName, gLoadedName); }
 static bool draft_dirty(void)
 { return font_page_dirty() || theme_dirty(); }
 
@@ -126,7 +130,7 @@ static void describe_palette(void)
     for (unsigned i = 0; i < 3; ++i) {
         os64_ui_theme_t named = gPreview.theme;
         os64_ui_theme_palette(&named, (os64_ui_palette_t)i);
-        if (same_theme(&named, &gPreview.theme)) { gPalette = i; break; }
+        if (gAlert == OS64_UI_ALERT_DEFAULT && same_theme(&named, &gPreview.theme)) { gPalette = i; break; }
     }
     os64_ui_listbox_set(&gEditor, &gPalettes, 3, gPalette < 3 ? (int)gPalette : -1);
     sync_color();
@@ -140,7 +144,7 @@ static void refresh_composition(void)
     gCorners[0].text = gPreview.theme.control_radius ? "Square" : "Square *";
     gCorners[1].text = gPreview.theme.control_radius ? "Gently rounded *" : "Gently rounded";
     os64_ui_set_enabled(&gEditor, &gUndo, gPage == 3 ? font_page_can_undo() : gUndoCount != 0);
-    gStartupLabel.text = same_theme(&gPreview.theme, &gStartupTheme) ?
+    gStartupLabel.text = gAlert == gStartupAlert && same_theme(&gPreview.theme, &gStartupTheme) ?
         "Startup: this composition" : "Startup: another appearance";
     os64_ui_mark_dirty(&gEditor, &gRoot);
     os64_ui_mark_dirty(&gPreview, &gCanvas);
@@ -151,8 +155,9 @@ static void palette_click(os64_ui_listbox_t *list, void *user)
     (void)user;
     os64_ui_theme_t next = gPreview.theme;
     os64_ui_theme_palette(&next, (os64_ui_palette_t)list->selected);
-    if (same_theme(&next, &gPreview.theme)) return;
+    if (gAlert == OS64_UI_ALERT_DEFAULT && same_theme(&next, &gPreview.theme)) return;
     remember_edit();
+    gAlert = OS64_UI_ALERT_DEFAULT;
     gPreview.theme = next;
     gApplyStatus = "Preview changed";
     gChanged |= OS64_UI_COMPONENT_PALETTE;
@@ -179,15 +184,20 @@ static void style_click(os64_ui_widget_t *w, void *user)
 static void remember_edit(void)
 {
     if (gUndoCount == 32) {
-        for (size_t i = 1; i < 32; ++i) gUndoThemes[i - 1] = gUndoThemes[i];
+        for (size_t i = 1; i < 32; ++i) {
+            gUndoThemes[i - 1] = gUndoThemes[i];
+            gUndoAlerts[i - 1] = gUndoAlerts[i];
+        }
         --gUndoCount;
     }
+    gUndoAlerts[gUndoCount] = gAlert;
     gUndoThemes[gUndoCount++] = gPreview.theme;
 }
 
 static uint32_t selected_color(void)
 {
     size_t i = gColors.selected >= 0 ? (size_t)gColors.selected : 0;
+    if (alert_color_row(i)) return gAlert;
     return gIndividual.checked ? os64_ui_theme_color_get(&gPreview.theme, i) :
         os64_ui_palette_role_get(&gPreview.theme, i);
 }
@@ -203,7 +213,7 @@ static void sync_color(void)
 {
     size_t i = gColors.selected >= 0 ? (size_t)gColors.selected : 0;
     os64_snprintf(gSelectedColor, sizeof(gSelectedColor), "%s",
-        gIndividual.checked ? os64_ui_theme_color_label(i) : os64_ui_palette_role_name(i));
+        alert_color_row(i) ? "Critical alert" : gIndividual.checked ? os64_ui_theme_color_label(i) : os64_ui_palette_role_name(i));
     os64_ui_colorpicker_set(&gEditor, &gPicker, selected_color());
     sync_hex();
     os64_ui_theme_t probe = gPreview.theme;
@@ -215,7 +225,8 @@ static void sync_color(void)
 static void edit_color(uint32_t color)
 {
     size_t i = gColors.selected >= 0 ? (size_t)gColors.selected : 0;
-    if (gIndividual.checked) os64_ui_theme_color_set(&gPreview.theme, i, color);
+    if (alert_color_row(i)) gAlert = color;
+    else if (gIndividual.checked) os64_ui_theme_color_set(&gPreview.theme, i, color);
     else os64_ui_palette_role_set(&gPreview.theme, i, color);
     gChanged |= OS64_UI_COMPONENT_PALETTE;
     gPalette = 3;
@@ -262,12 +273,14 @@ static void hex_click(os64_ui_widget_t *w, void *user)
 static const char *color_label(size_t index, void *user)
 {
     (void)user;
+    if (alert_color_row(index)) return "Critical alert";
     return gIndividual.checked ? os64_ui_theme_color_label(index) : os64_ui_palette_role_name(index);
 }
 
 static uint32_t color_swatch(size_t index, void *user)
 {
     (void)user;
+    if (alert_color_row(index)) return gAlert;
     return gIndividual.checked ? os64_ui_theme_color_get(&gPreview.theme, index) :
         os64_ui_palette_role_get(&gPreview.theme, index);
 }
@@ -295,7 +308,7 @@ static void individual_changed(os64_ui_checkbox_t *cb, void *user)
 {
     (void)user;
     os64_ui_listbox_set(&gEditor, &gColors, cb->checked ?
-        os64_ui_theme_color_count() : OS64_UI_PALETTE_ROLE_COUNT, 0);
+        os64_ui_theme_color_count() + 1 : OS64_UI_PALETTE_ROLE_COUNT, 0);
     gColorHint.text = cb->checked ? "Fine-tune a control color." : "Shared roles keep colors together.";
     color_selection(&gColors, NULL);
 }
@@ -320,6 +333,7 @@ static void undo_click(os64_ui_widget_t *w, void *user)
     if (gPage == 3) { font_page_undo(); return; }
     if (!gUndoCount) return;
     gPreview.theme = gUndoThemes[--gUndoCount];
+    gAlert = gUndoAlerts[gUndoCount];
     gChanged = OS64_UI_COMPONENT_PALETTE | OS64_UI_COMPONENT_TREATMENT;
     describe_palette();
     gApplyStatus = "Edit undone in preview";
@@ -333,8 +347,10 @@ static void reset_component_click(os64_ui_widget_t *w, void *user)
     uint32_t component = gPage == 2 ? OS64_UI_COMPONENT_TREATMENT : OS64_UI_COMPONENT_PALETTE;
     os64_ui_theme_t next = gPreview.theme;
     os64_ui_theme_merge(&next, &gBaseline, component);
-    if (same_theme(&next, &gPreview.theme)) return;
+    uint32_t alert = component == OS64_UI_COMPONENT_PALETTE ? gBaselineAlert : gAlert;
+    if (gAlert == alert && same_theme(&next, &gPreview.theme)) return;
     remember_edit();
+    gAlert = alert;
     gPreview.theme = next;
     gChanged |= component;
     describe_palette();
@@ -406,7 +422,7 @@ static void apply_click(os64_ui_widget_t *w, void *user)
     // An unchanged preview can still be explicitly reapplied as a composition.
     uint32_t components = gChanged ? gChanged :
         OS64_UI_COMPONENT_PALETTE | OS64_UI_COMPONENT_TREATMENT;
-    int result = os64_ui_theme_apply(&gPreview.theme, components, &generation);
+    int result = os64_ui_theme_apply_alert(&gPreview.theme, components, &generation, &gAlert);
     if (result == 0) {
         gApplyStatus = "Applied to this session";
         os64_ui_theme_session(&gEditor.theme, &gEditor.appearance_generation, generation);
@@ -414,6 +430,7 @@ static void apply_click(os64_ui_widget_t *w, void *user)
         uint64_t installed = 0;
         os64_ui_theme_session(&gPreview.theme, &installed, generation);
         describe_palette();
+        gAlert = os64_ui_alert_color();
         gChanged = 0;
     } else if (result == OS64_UI_APPLY_CONFLICT) {
         gApplyStatus = "Changed elsewhere; Apply again to retry";
@@ -459,6 +476,7 @@ static void themes_scrolled(os64_ui_scrollbar_t *scroll, void *user)
 static void refresh_collection(void)
 {
     os64_ui_theme_startup(&gStartupTheme);
+    gStartupAlert = os64_ui_alert_color_startup();
     int count = os64_ui_theme_list(gSaved, sizeof(gSaved) / sizeof(gSaved[0]));
     gSavedCount = count >= 0 ? (size_t)count : 0;
     if (count < 0) gApplyStatus = count == OS64_UI_THEME_LIMIT ?
@@ -517,6 +535,7 @@ static void load_selected(void)
     gPreview.theme = theme;
     gUndoCount = 0;
     gBaseline = theme;
+    gBaselineAlert = gAlert = os64_ui_alert_color_decode(envelope,envelope_length);
     os64_strcopy(gLoadedName, sizeof(gLoadedName), name);
     os64_ui_textfield_set(&gEditor, &gNameField, name);
     gChanged = OS64_UI_COMPONENT_PALETTE | OS64_UI_COMPONENT_TREATMENT;
@@ -540,11 +559,12 @@ static void load_click(os64_ui_widget_t *w, void *user)
 
 static void save_draft(bool replace)
 {
-    int result = os64_ui_theme_save_snapshot(gName, &gPreview.theme,
-        gLoadedEnvelopeLength ? gLoadedEnvelope : NULL, gLoadedEnvelopeLength, replace);
+    int result = os64_ui_theme_save_alert(gName, &gPreview.theme,
+        gLoadedEnvelopeLength ? gLoadedEnvelope : NULL, gLoadedEnvelopeLength, replace, &gAlert);
     if (result == OS64_UI_THEME_EXISTS) { ask_confirmation(CONFIRM_REPLACE); return; }
     if (!result) {
         gBaseline = gPreview.theme;
+        gBaselineAlert = gAlert;
         os64_strcopy(gLoadedName, sizeof(gLoadedName), gName);
         gApplyStatus = "Saved; session unchanged";
         refresh_collection();
@@ -571,10 +591,11 @@ static void startup_click(os64_ui_widget_t *w, void *user)
 {
     (void)w; (void)user;
     if (draft_dirty()) gApplyStatus = "Save your changes before choosing startup";
-    else if (os64_ui_theme_set_startup(&gPreview.theme) != 0)
+    else if (os64_ui_theme_startup_alert(&gPreview.theme,&gAlert) != 0)
         gApplyStatus = "Startup save failed; previous choice kept";
     else {
         gStartupTheme = gPreview.theme;
+        gStartupAlert = gAlert;
         os64_ui_theme_session(&gEditor.theme, &gEditor.appearance_generation, 0);
         gApplyStatus = "Chosen for startup; session unchanged";
     }
@@ -937,6 +958,7 @@ static void setup(void)
     // The editor follows startup and session appearance; the specimen is
     // independently editable and adopts a collection entry only on Load.
     os64_ui_theme_startup(&gStartupTheme);
+    gStartupAlert = os64_ui_alert_color_startup();
     os64_ui_theme_defaults(&gPreview.theme);
     os64_ui_theme_palette(&gPreview.theme, OS64_UI_PALETTE_MIDNIGHT);
     os64_ui_panel(&gRoot);
@@ -977,6 +999,7 @@ static void setup(void)
     os64_ui_textfield_set(&gEditor, &gNameField, kNames[0]);
     os64_strcopy(gLoadedName, sizeof(gLoadedName), kNames[0]);
     gBaseline = gPreview.theme;
+    gBaselineAlert = gAlert;
     os64_ui_add_child(&gRoot, &gSave);
     os64_ui_add_child(&gPages[0], &gStartup);
     page_label(0, &gStartupLabel, "");

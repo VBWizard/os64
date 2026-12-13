@@ -202,11 +202,11 @@ static void dom_animation_cases(void)
     if(!fixture_ready(&f))return;
     p2b_script(&f,"globalThis.cb=()=>{};cancelAnimationFrame(requestAnimationFrame(cb));",
                "frame: allocation refusal setup");
-    dom_fail_at=dom_attempts+1;
+    cut_arm(&binding_cut, dom_attempts+1);
     const char *source="requestAnimationFrame(cb)";
     check(os64_js_run(f.runtime,source,strlen(source),"frame-oom.js",&out)!=OS64_JS_OK,
           "frame: allocation refused");
-    dom_fail_at=0;
+    cut_disarm(&binding_cut);
     check(os64_dom_animation_next(f.binding)==UINT64_MAX,"frame: refusal leaves queue empty");
     fixture_free(&f);
 }

@@ -7,7 +7,8 @@
  * top-level window that the person opened, never a frame and never a
  * window a script opened, and each answer below is what HTML gives such a
  * window. Private proxy-bearing contexts instead answer length/top/parent
- * and closed from their retained native context record:
+ * and closed from their retained native context record (closed: discarded,
+ * replaced, or a frame whose iframe left its document):
  *
  *   - opener reads null (no script opened it); assigning null keeps it
  *     null, and assigning anything else makes it window's own data
@@ -58,7 +59,7 @@
  * BarProps, external) take an assignment as window's own data property;
  * top, [LegacyUnforgeable], has no setter and cannot be redefined. */
 
-static JSClassID bar_slot, external_slot, scheduled_job_slot;
+static JSClassID bar_slot, external_slot;
 static int bar_mark, external_mark;
 
 /* What window answers from its browsing context (context_answer). */
@@ -101,40 +102,36 @@ static JSValue microtask(JSContext *ctx, int argc, JSValueConst *argv)
     return result;
 }
 
-/* A queued job owns the holder; its callback is a traced edge, not a second
- * C root. Discarding or draining the engine job releases the capture too. */
+/* A queued microtask's payload, inside the engine's job entry
+ * (JS_EnqueueJobPayload): the job owns the capture, a root of the collector
+ * as a job's arguments are, and the engine finalizes it once, whether the
+ * job runs or is discarded. */
 typedef struct {
     os64_dom_t *activity, *report;
     DScheduledCallback callback;
     uint32_t script;
 } ScheduledJob;
 
-static void scheduled_job_mark(JSRuntime *rt, JSValueConst value, JS_MarkFunc *mark)
+static JSValue scheduled_run(JSContext *ctx, void *payload)
 {
-    ScheduledJob *job = JS_GetOpaque(value, os64_js_class_id(&scheduled_job_slot));
-    if (job) JS_MarkValue(rt, job->callback.value, mark);
-}
-
-static void scheduled_job_free(JSRuntime *rt, JSValue value)
-{
-    ScheduledJob *job = JS_GetOpaque(value, os64_js_class_id(&scheduled_job_slot));
-    if (job) {
-        d_scheduled_clear(job->activity, &job->callback);
-        js_free_rt(rt, job);
-    }
-}
-
-static JSValue scheduled_microtask(JSContext *ctx, int argc, JSValueConst *argv)
-{
-    (void)argc;
-    ScheduledJob *job = JS_GetOpaque(argv[0], os64_js_class_id(&scheduled_job_slot));
-    if (!job) return JS_ThrowInternalError(ctx, "Scheduled microtask holder is unavailable");
+    ScheduledJob *job = payload;
     JSValue result = d_scheduled_invoke(job->activity, ctx, &job->callback, JS_UNDEFINED, 0, NULL);
     /* The report binding is retained with the cluster. Avoid a checked
      * context lookup here: terminal failure must keep its pending exception. */
     if (JS_IsException(result)) job->report->thrown_script = job->script;
     return result;
 }
+
+/* Needs no binding: the record names its runtime. */
+static void scheduled_finalize(JSRuntime *rt, void *payload)
+{
+    ScheduledJob *job = payload;
+    if (job->callback.captured.runtime) os64_js_callback_release(rt, &job->callback.captured);
+    else JS_FreeValueRT(rt, job->callback.value);
+    job->callback = (DScheduledCallback)D_SCHEDULED_CALLBACK_INIT;
+}
+
+static const JSJobPayloadClass scheduled_job_class = {scheduled_run, scheduled_finalize};
 
 static JSValue queue_callback(os64_dom_t *dom, JSContext *ctx, JSValueConst function)
 {
@@ -150,20 +147,14 @@ static JSValue queue_callback(os64_dom_t *dom, JSContext *ctx, JSValueConst func
         JS_FreeValue(ctx, JS_GetException(ctx));
         owner = ctx;
     }
-    os64_js_outcome_t out;
-    JSContext *activity = os64_js_realm_context(dom->realm, OS64_JS_ABI_ID, &out);
-    JSContext *report_context = os64_js_realm_context(report->realm, OS64_JS_ABI_ID, &out);
+    JSContext *activity = os64_js_query_realm_context(&dom->query, dom->realm);
+    JSContext *report_context = os64_js_query_realm_context(&report->query, report->realm);
     if (!activity || !report_context) goto fail;
-    JSValue object = JS_NewObjectClass(ctx, (int)os64_js_class_id(&scheduled_job_slot));
-    if (JS_IsException(object)) goto fail;
-    ScheduledJob *job = js_malloc(ctx, sizeof(*job));
-    if (!job) { JS_FreeValue(ctx, object); goto fail; }
-    *job = (ScheduledJob){dom, report, callback, script};
-    callback = (DScheduledCallback)D_SCHEDULED_CALLBACK_INIT;
-    JS_SetOpaque(object, job);
-    int queued = JS_EnqueueJobOwned(report_context, owner, activity, scheduled_microtask, 1, &object);
-    JS_FreeValue(ctx, object);
-    return queued < 0 ? JS_EXCEPTION : JS_UNDEFINED;
+    ScheduledJob job = {dom, report, callback, script};
+    /* Enqueueing takes the capture; a refusal leaves it here. */
+    if (JS_EnqueueJobPayload(report_context, owner, activity, &scheduled_job_class, &job, sizeof(job)) < 0)
+        goto fail;
+    return JS_UNDEFINED;
 fail:
     d_scheduled_clear(dom, &callback);
     return JS_EXCEPTION;
@@ -179,10 +170,14 @@ static const char *page_address(const os64_dom_t *dom)
  * isSecureContext and originAgentCluster, every one asked here and none
  * installed as a constant, so the frame slice teaches this one function
  * what a frame's context answers instead of reshaping seven members.
- * `context` is the binding whose window is asked. Private proxy-bearing
- * contexts use their native tree for length/top/parent; ordinary bindings
- * keep the standalone answers. Frame elements and ancestor-based secure
- * context calculation remain part of the browser tree integration. */
+ * `context` is the binding whose window is asked. Proxy-bearing contexts
+ * count their frames for length (d_frame_count: the document tree's iframes
+ * while the cluster has a hook, the child contexts without one), use their
+ * native tree for top/parent and their frame element (dom/frames.h) for
+ * frameElement, and answer as a closed window (length 0, top and parent
+ * null) once their own iframe has left its document (frame_removed);
+ * ordinary bindings keep the standalone answers. Ancestor-based secure context calculation remains part of the
+ * browser tree integration. */
 /* A SECURE CONTEXT: a page whose address is potentially trustworthy
  * (libway's one judgement, way_url_trustworthy, which counts about:blank,
  * what a binding with no address is), or a page read from disk. Secure
@@ -203,17 +198,28 @@ static JSValue context_answer(os64_dom_t *context, JSContext *ctx, int question)
 {
     DBrowsingContext *browsing = context->browsing_context;
     if (browsing && browsing->proxy) {
-        bool attached = !browsing->discarded && browsing->active == context;
+        bool attached = !browsing->discarded && !browsing->frame_removed && browsing->active == context;
         if (question == C_LENGTH) {
-            uint32_t count = 0;
-            if (attached) for (DBrowsingContext *at = browsing->first_child; at; at = at->next_sibling) ++count;
-            return JS_NewUint32(ctx, count);
+            size_t count = 0;
+            if (attached && d_frame_count(browsing, ctx, &count) < 0) return JS_EXCEPTION;
+            return JS_NewUint32(ctx, (uint32_t)count);
         }
         if (question == C_TOP || question == C_PARENT) {
             if (!attached) return JS_NULL;
             DBrowsingContext *related = question == C_TOP ? d_browsing_context_top(browsing)
                 : browsing->parent ? browsing->parent : browsing;
             return d_window_proxy(ctx, related);
+        }
+        /* The element holding this window, wrapped in its own (the
+         * parent's) realm, when the link passes the read gate and this
+         * window's document, which a caller reaching this member is same
+         * origin with, is same origin with the holder's. */
+        if (question == C_FRAME_ELEMENT) {
+            const os64_dom_t *holder = browsing->frame_holder;
+            if (!attached || !d_frame_link_live(browsing) || !context->binding_origin ||
+                !holder->binding_origin || !way_origin_same(context->binding_origin, holder->binding_origin))
+                return JS_NULL;
+            return d_wrap(browsing->frame_holder, ctx, browsing->frame_element);
         }
     }
     switch (question) {
@@ -263,7 +269,8 @@ static JSValue browsing_member(JSContext *ctx, JSValueConst self, int argc, JSVa
         return argc > 0 && JS_IsNull(argv[0]) ? JS_UNDEFINED : own_property(dom, ctx, "opener", argc, argv);
     case B_CLOSED:
         return JS_NewBool(ctx, dom->browsing_context && dom->browsing_context->proxy &&
-            (dom->browsing_context->discarded || dom->browsing_context->active != dom));
+            (dom->browsing_context->discarded || dom->browsing_context->frame_removed ||
+             dom->browsing_context->active != dom));
     case B_CLOSE: case B_CAPTURE_EVENTS: case B_RELEASE_EVENTS: return JS_UNDEFINED;
     case B_CLIENT_INFORMATION:
         return set ? own_property(dom, ctx, "clientInformation", argc, argv) : JS_DupValue(ctx, dom->navigator->value);
@@ -290,9 +297,8 @@ static JSValue browsing_member(JSContext *ctx, JSValueConst self, int argc, JSVa
             JS_FreeValue(ctx, JS_GetException(ctx));
             owner = ctx;
         }
-        os64_js_outcome_t access;
-        JSContext *activity = os64_js_realm_context(dom->realm, OS64_JS_ABI_ID, &access);
-        JSContext *report_context = os64_js_realm_context(report_owner->realm, OS64_JS_ABI_ID, &access);
+        JSContext *activity = os64_js_query_realm_context(&dom->query, dom->realm);
+        JSContext *report_context = os64_js_query_realm_context(&report_owner->query, report_owner->realm);
         if (!activity || !report_context) return JS_EXCEPTION;
         JSValueConst job[2] = {argv[0], JS_NewUint32(ctx, script)};
         /* The job writes thrown_script through its execution binding. Keep
@@ -340,7 +346,7 @@ int d_browsing_classic(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         return -1;
     JSAtom atom = JS_NewAtom(ctx, "top");
     if (atom == JS_ATOM_NULL) return -1;
-    JSValue get = JS_NewCFunctionData(ctx, browsing_member, 0, d_window_member_magic(dom, ctx, global, "top", B_CONTEXT + C_TOP, 1), 1, &dom->anchor->value);
+    JSValue get = JS_NewCFunctionDataOwnRealm(ctx, browsing_member, 0, d_window_member_magic(dom, ctx, global, "top", B_CONTEXT + C_TOP, 1), 1, &dom->anchor->value);
     int result = JS_IsException(get) ? -1 : JS_DefinePropertyGetSet(ctx, global, atom, get, JS_UNDEFINED,
                                                                      JS_PROP_ENUMERABLE);
     JS_FreeAtom(ctx, atom);
@@ -349,13 +355,6 @@ int d_browsing_classic(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
 
 int d_browsing_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
 {
-    if (d_settings(dom, scheduled)) {
-        JSClassID id = os64_js_class_id(&scheduled_job_slot);
-        const JSClassDef definition = {.class_name = "ScheduledMicrotask",
-            .finalizer = scheduled_job_free, .gc_mark = scheduled_job_mark};
-        if (!JS_IsRegisteredClass(dom->engine, id) && JS_NewClass(dom->engine, id, &definition) < 0)
-            return -1;
-    }
     static const struct { const char *name; int magic; bool writable; } kAttributes[] = {
         {"opener", B_OPENER, true}, {"closed", B_CLOSED, false},
         {"clientInformation", B_CLIENT_INFORMATION, true}, {"isSecureContext", B_CONTEXT + C_SECURE, false},

@@ -66,9 +66,9 @@ hook is insufficient for QuickJS's throwing callers.
 The private Window's `location` accessor keeps its PutForwards setter and
 becomes nonconfigurable, joining the existing unforgeable `window`, `document`
 and `top` members. Borrowed members still validate the actual receiver before
-conversion. Cross-origin method descriptor caching retains HTML's distinction
-between a callable original property, which gets the native IDL wrapper, and
-a noncallable original value; this milestone does not replace that algorithm.
+conversion. A cross-origin method's descriptor holds the native IDL wrapper,
+made in the reader's realm, whatever the target stored under the name
+(IFRAME.md, F.7.21); this milestone does not change that algorithm.
 
 The named object borrows one binding-owned DValue containing its ordinary
 class-string backing object. Both the DValue and document shell survive through

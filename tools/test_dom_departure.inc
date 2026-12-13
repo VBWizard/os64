@@ -129,10 +129,10 @@ static void dom_departure_cases(void)
                 char id[24]; snprintf(id,sizeof(id),"extra%u",i);
                 os64_html_node_t *node=(os64_html_node_t *)native_id(p.binding->document->document,id);
                 size_t cut=dom_attempts+3;
-                if (i==6) dom_fail_at=cut;
+                if (i==6) cut_arm(&binding_cut, cut);
                 check(node&&os64_html_set_attr(p.binding->document,node,"data-pulse","yes",3)==OS64_HTML_OK,
                       "departure: native mutation survives reaction queue refusal");
-                dom_fail_at=0;
+                cut_disarm(&binding_cut);
                 if (i==6) check(dom_attempts>=cut,"departure: reaction queue allocation refused");
             }
             check(os64_dom_depart_finish(p.binding,&out)==OS64_JS_BAD_ARGUMENT,

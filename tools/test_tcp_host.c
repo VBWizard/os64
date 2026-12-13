@@ -14,7 +14,7 @@ static tcp_conn_t* init(void)
 	c->rcv_buf = calloc(1, TCP_RCV_BUF); c->snd_buf = calloc(1, TCP_SND_BUF);
 	kTcpConnList = c; kTicksSinceStart = 100; npackets = 0;
 	disposition = IPV4_TX_SENT; dev.mtu = 1500;
-	cls.currentThread = &test_thread; interrupted = false; sleeps = 0; sleep_hook = NULL;
+	interrupted = false; sleeps = 0; sleep_hook = NULL;
 	s_tomb_head = s_tomb_tail = NULL; s_tomb_count = 0;
 	memset(&kTcpStats, 0, sizeof(kTcpStats));
 	return c;

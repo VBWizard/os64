@@ -139,12 +139,66 @@ static void check_composed(int64_t handle, int32_t ox, int32_t oy, int32_t overl
 		}
 	}
 	kfree(pixels);
+	// The geometry, so a failure on another machine's decoration says
+	// what it was given.
+	if (!drew || bad != 0) {
+		irq = gui_lock(GUI_LOCK_OTHER);
+		w = window_of(handle);
+		rect_t f = w ? w->frame : (rect_t){0, 0, 0, 0};
+		gui_unlock(irq);
+		printd(DEBUG_TESTS, "\ttest_planes - %s: composed %d, %u of %ux%u pixels wrong; frame %dx%d, content %ux%u\n",
+		       what, drew ? 1 : 0, bad, vw, vh, f.w, f.h, cw, ch);
+	}
 	check(drew && bad == 0, what, (int64_t)bad);
+}
+
+// A plane past the content: gui_planes_compose answers false and touches
+// no pixel of the view, which is what sends the window's paint to its
+// content blit.
+static void check_not_composed(int64_t handle, const char *what)
+{
+	enum { VW = 400, VH = 300 };
+	uint32_t *pixels = kmalloc_try((uint64_t)VW * VH * 4);
+	if (pixels == NULL) {
+		check(false, "no memory for the view", 0);
+		return;
+	}
+	for (uint32_t i = 0; i < VW * VH; i++)
+		pixels[i] = 0xDEADBEEF;
+	surface_t view = {pixels, VW, VH, VW};
+	uint64_t irq = gui_lock(GUI_LOCK_OTHER);
+	window_t *w = window_of(handle);
+	bool drew = w == NULL || gui_planes_compose(w, &view, (rect_t){0, 0, VW, VH}, (rect_t){0, 0, VW, VH});
+	gui_unlock(irq);
+	uint32_t touched = 0;
+	for (uint32_t i = 0; i < VW * VH; i++)
+		touched += pixels[i] != 0xDEADBEEF;
+	kfree(pixels);
+	check(!drew && touched == 0, what, (int64_t)touched);
+}
+
+// The window's content made `cw` x `ch`, through the frame the window
+// manager takes: the frame is the content plus whatever the decoration
+// adds, which is the person's (a decoration of their own may have a far
+// taller title bar than the built-in one), so it is measured, never assumed.
+static void shrink_content_to(int64_t handle, int32_t cw, int32_t ch)
+{
+	uint64_t irq = gui_lock(GUI_LOCK_OTHER);
+	window_t *w = window_of(handle);
+	if (w) {
+		rect_t f = w->frame;
+		int32_t extra_w = f.w - (int32_t)w->content.width, extra_h = f.h - (int32_t)w->content.height;
+		(void)wm_resize(w, (rect_t){f.x, f.y, cw + extra_w, ch + extra_h});
+	}
+	gui_unlock(irq);
 }
 
 bool test_planes(void)
 {
-	int64_t handle = gui_window_create("planes", PT_X, PT_Y, 320, 200, GUI_WINDOW_START_UNFOCUSED);
+	// Sized by its content, so the planes' places below are inside it
+	// whatever the decoration takes.
+	int64_t handle = gui_window_create("planes", PT_X, PT_Y, 320, 200,
+	                                   GUI_WINDOW_START_UNFOCUSED | OS64_GUI_CREATE_CONTENT_SIZE);
 	if (handle == GUI_ERR_NOT_RUNNING) {
 		printd(DEBUG_TESTS, "\tSKIP: test_planes (no GUI on this boot)\n");
 		return true;
@@ -288,17 +342,16 @@ bool test_planes(void)
 
 	// A window made smaller after the commit: the clip is cut to the content
 	// as it stands, and nothing past it is read or drawn.
-	irq = gui_lock(GUI_LOCK_OTHER);
-	w = window_of(handle);
-	if (w) {
-		rect_t f = w->frame;
-		(void)wm_resize(w, (rect_t){f.x, f.y, f.w - 100, f.h - 60});
-	}
-	gui_unlock(irq);
+	// The plane at (200,100), 64x48, keeps a corner of itself.
+	shrink_content_to(handle, 220, 140);
 	os64_gui_plane_edit_t hide_b = hide_edit(pb);
 	rc = gui_window_publish_edits(handle, NULL, &hide_b, 1);
 	check(rc == 0 && plane_state(handle, pb) == GUI_PLANE_PICTURED, "hidden after the shrink", rc);
 	check_composed(handle, 200, 100, 0, content_px, "composed after a shrink: the clip cut to the content");
+	// Smaller still, the plane wholly past the content: the planes compose
+	// nothing, and the window's paint blits the content alone.
+	shrink_content_to(handle, 150, 90);
+	check_not_composed(handle, "a shrink past the plane: nothing composed, nothing drawn");
 
 	// The creator's exit takes its planes: hidden, then gone, pairs kept.
 	gui_thread_planes_exit(self);
@@ -354,7 +407,7 @@ bool test_planes(void)
 	// right edge is not covered, and its plane is not shown (the occlusion
 	// walk knows only the windows above).
 	int64_t edge = gui_window_create("planes edge", (int32_t)kFrameBuffer.width - 150, 40, 400, 200,
-	                                 GUI_WINDOW_START_UNFOCUSED);
+	                                 GUI_WINDOW_START_UNFOCUSED | OS64_GUI_CREATE_CONTENT_SIZE);
 	int64_t ep = edge > 0 ? gui_plane_create(edge, PT_PIC_W, PT_PIC_H) : -1;
 	if (ep > 0) {
 		gui_plane_publish(edge, (uint32_t)ep, PT_PIC_W, PT_PIC_H);

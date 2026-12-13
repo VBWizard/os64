@@ -1,7 +1,6 @@
 #!/bin/bash
-# A refused thread start in yonder's media host, on the host, under ASan and
-# UBSan (apps/yonder/media.c with its threads, player and fetch stubbed:
-# tools/test_yonder_media_threads_host.c says what it proves).
+# Exercise Yonder's media thread-start and live renderer disconnect paths
+# on the host under ASan and UBSan.
 #
 #   tools/test_yonder_media_threads_host.sh
 
@@ -23,6 +22,7 @@ cc -std=gnu11 -g -O1 -Wall -Wextra -Werror -fsanitize=address,undefined \
    -I userland/libwebp/include -I userland/libgzip/include -I userland/apps/yonder \
    -isystem userland/obj/js/upstream \
    tools/test_yonder_media_threads_host.c userland/apps/yonder/media_bytes.c \
+   userland/libmedia/media_buffer_source.c userland/libmedia/media_channels.c userland/libmedia/media_queue.c userland/libmedia/media_pcm.c \
    -lm -o "$work/test_yonder_media_threads"
 
 "$work/test_yonder_media_threads"

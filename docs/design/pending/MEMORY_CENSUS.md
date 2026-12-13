@@ -58,7 +58,7 @@ What each owner has today, and what this design adds:
 | **script** (the engine's heap) | peak only (`os64_js_heap_peak`) | the LIVE charge (`os64_js_heap_bytes`), and in the census tier the engine's own breakdown (§ 5) |
 | **html** (the document) | `doc->arena_bytes` (which already holds the retired blocks pins keep and the change records), `node_count` | — (read as they are) |
 | **page** (libpage's state) | `os64_page_state_bytes` | — |
-| **sheets** (parsed stylesheets) | `os64_arena_stats` on each sheet's arena | a sum over the page's sheets |
+| **sheets** (parsed stylesheets) | `os64_arena_stats` on each sheet's arena | a sum over the page's sheets, and beside it every other live parse (a measuring or staged table's, one kept for reuse), each once, from the window's list of live parses |
 | **cascade** | none | `garb_cascade_bytes` over its private arenas, and in the census tier by part (`garb_cascade_parts`: its state, its reading of the sheets, its style attributes, its tables), since its state, its reading and each attribute's parse are held to different ceilings |
 | **layout** (libflow's tree and styles) | none public | `flow_tree_stats`: arena bytes, box count, computed-style bytes; in the census tier by part (styles, boxes, lines, public) |
 | **pictures** | `Page.kept_bytes`, not printed | printed; with the SVG cache's numbers already recorded |
@@ -176,7 +176,12 @@ Values are printed with a unit suffix, truncated to three significant
 figures — four from 1000 to 1023 of a unit (`yonder_census_size`); times
 keep their seconds under two hours (`+12m10s`); the summary's owners come biggest first,
 and the line format is `owner value [count unit]` separated by `; `, so a
-script can split it without knowing the owners in advance. A summary that
+script can split it without knowing the owners in advance. An owner that
+answers for a second holding apart from its own number names it after its
+count as ` (aside value [count unit])`, and the aside is counted against
+`uncounted`: `sheets 38.5M 64 sheets (others 33.0M 12 parses)` (the parses
+no table of the page names), `media 63.7M 1 sessions (decoded 25.0M 8
+pictures)` (the decoded pictures its players hold, which are FFmpeg's). A summary that
 would pass its budget drops its smallest owners and ends `;...`.
 
 ## 9. Proof

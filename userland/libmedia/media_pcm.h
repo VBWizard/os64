@@ -1,9 +1,8 @@
 #ifndef OS64_MEDIA_PCM_H
 #define OS64_MEDIA_PCM_H
-// media_pcm.c — one decoded frame of any sample layout into the stream's
-// own: signed 16-bit stereo, interleaved, at the media's rate (the rate is
-// the resampler's business, after this). PURE: no FFmpeg or os64 header,
-// so tools/test_media_pcm_host.sh drives it against a model.
+// Convert decoded sample layouts to interleaved device stereo or extract
+// a channel as Float32 at the source rate. The host PCM tests run this
+// conversion independently of FFmpeg.
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -42,5 +41,10 @@ typedef struct {
 // Writes in->frames stereo frames (2 * frames samples) to `out`. False for
 // a channel count out of range, which writes nothing.
 bool media_pcm_to_stereo(const media_pcm_in_t *in, int16_t *out);
+
+// Convert a contiguous region from one decoded channel to normalized Float32.
+// The caller has validated the plane, channel and frame bounds.
+void media_pcm_read_channel(const media_pcm_in_t *in, uint32_t channel, uint32_t first,
+                            uint32_t frames, float *out);
 
 #endif

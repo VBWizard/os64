@@ -1157,9 +1157,142 @@ static bool proc_copy_task_bytes(task_t *task, uintptr_t task_va,
 //
 // A program with no libos64 heap (a raw fixture, a foreign binary) says so
 // plainly rather than pretending to have an empty heap.
+// The rows a /proc/<pid>/heap prints at most (os64/heap.h,
+// OS64_HEAP_REPORT_ROWS), and the most a program may say its array has.
+// A `caller` line is at most 146 bytes (every number at its widest), so a
+// full table of the print cap is under 150 KiB of text, the lib lines after
+// it, which the synthetic file's buffer grows to hold; past the cap the file
+// says how many rows it cut.
+#define PROC_HEAP_ROWS_PRINT   1024u
+#define PROC_HEAP_ROWS_CAP_MAX 65536u
+
+// What reading a program's rows came to.
+typedef enum
+{
+	PROC_ROWS_NONE,         // the program carries no rows' array
+	PROC_ROWS_OK,           // `rows_n` rows copied
+	PROC_ROWS_REFUSED,      // the program's address, size or count broke a rule
+	PROC_ROWS_UNREADABLE,   // a page of the array is not the task's mapped memory
+} proc_rows_state_t;
+
+// Whether the report's rows' array may be copied, and how many rows: the
+// address, size and count are the program's word, so each is held to a rule
+// before anything is read through them. `*why` names the one broken.
+static bool proc_heap_rows_plan(const os64_heap_report_t *r, uint64_t *n, const char **why)
+{
+	if (r->rows_at == 0 || (r->rows_at & 0x7) != 0)
+	{
+		*why = "rows_at is not an aligned address";
+		return false;
+	}
+	if (r->rows_cap > PROC_HEAP_ROWS_CAP_MAX)
+	{
+		*why = "rows_cap past the most a reader takes";
+		return false;
+	}
+	if (r->rows_used > r->rows_cap)
+	{
+		*why = "rows_used past rows_cap";
+		return false;
+	}
+	*n = r->rows_used < PROC_HEAP_ROWS_PRINT ? r->rows_used : PROC_HEAP_ROWS_PRINT;
+	uint64_t bytes = *n * sizeof(os64_heap_caller_t);
+	if (r->rows_at >= USER_CANONICAL_MAX || bytes > USER_CANONICAL_MAX - r->rows_at)
+	{
+		*why = "the rows reach past the task's half";
+		return false;
+	}
+	return true;
+}
+
+// The task's report, its first `want` bytes, and with `plan` the rows'
+// array it names, as many of them as `room` (the rows `rows` holds) takes:
+// false when the report could not be read at all, `*stable` whether two
+// copies bracketed one even generation, and `*rows_state` (with `*rows_n`
+// and `*why`) what came of the rows.
+static bool proc_heap_read(task_t *task, os64_heap_report_t *r, os64_heap_report_t *check, size_t want,
+                           bool plan, os64_heap_caller_t *rows, uint64_t room, uint64_t *rows_n,
+                           proc_rows_state_t *rows_state, const char **why, bool *stable)
+{
+	// SEQLOCK READ (PR #26, Codex's catch): the copy is byte-sequential and
+	// `generation` sits at offset 16, long before the counters — so a single
+	// pass can capture an EVEN generation and then counters a writer is
+	// already mutating: a mixed snapshot stamped "torn no", complete with a
+	// false "audit BROKEN". The classic cure: copy TWICE and accept only when
+	// both generations match and are even — equality across the second copy's
+	// generation read brackets the first copy's entire window, and the rows,
+	// copied between the two, which every writer changes under the same
+	// generation. The count of rows is the first copy's, fixed before they
+	// are read. A heap busy enough to defeat four attempts is reported torn,
+	// never guessed at.
+	*stable = false;
+	*rows_state = PROC_ROWS_NONE;
+	*rows_n = 0;
+	for (int attempt = 0; attempt < 4 && !*stable; attempt++)
+	{
+		if (!proc_copy_task_bytes(task, task->heapReportVirt, r, want))
+			return false;
+		if (plan)
+		{
+			*rows_n = 0;
+			bool planned = proc_heap_rows_plan(r, rows_n, why);
+			if (*rows_n > room)
+				*rows_n = room;
+			if (!planned)
+				*rows_state = PROC_ROWS_REFUSED;
+			else if (*rows_n == 0)
+				*rows_state = PROC_ROWS_OK;
+			else if (!proc_copy_task_bytes(task, (uintptr_t)r->rows_at, rows, *rows_n * sizeof(*rows)))
+				*rows_state = PROC_ROWS_UNREADABLE;
+			else
+				*rows_state = PROC_ROWS_OK;
+		}
+		if (!proc_copy_task_bytes(task, task->heapReportVirt, check, want))
+			return false;
+		*stable = ((r->generation & 1) == 0) && (check->generation == r->generation);
+	}
+	return true;
+}
+
+// The libraries the task has mapped, the program among them, each with the
+// address its first page runs at and its file's identity: what a `caller`
+// line's address is read against offline, against the build that identity
+// names. Walked from the task's own list of loaded objects, not its
+// mappings, so a heap of many regions cannot push them out of view; the list
+// is made at the task's creation and let go at its burial, and is read here
+// on the terms the rest of this file reads a task.
+static void proc_heap_libraries(synth_text_t *t, task_t *task)
+{
+	if (task->shared_objects == NULL)
+		return;
+	for (dlist_node_t *node = task->shared_objects->head; node != NULL; node = node->next)
+	{
+		const shared_object_t *so = (const shared_object_t *)node->data;
+		if (so == NULL)
+			continue;
+		char path[TASK_MAX_PATH_LEN * 4];
+		synth_text_escape(so->path, path, sizeof(path));
+		synth_text_addf(t, "lib\t0x%lx ident %lu %s\n", (uint64_t)shared_object_page_va(so, 0), so->ident, path);
+	}
+}
+
+// One row of who took regions: `who` names a sentinel row, NULL prints the
+// caller's address.
+static void proc_heap_caller_line(synth_text_t *t, const os64_heap_caller_t *c, const char *who)
+{
+	char address[24];
+	if (who == NULL)
+	{
+		snprintf(address, sizeof(address), "0x%lx", c->caller);
+		who = address;
+	}
+	synth_text_addf(t, "caller\t%s taken %lu given %lu bytes_taken %lu bytes_given %lu\n", who, c->taken,
+	                c->given, c->bytes_taken, c->bytes_given);
+}
+
 static void proc_gen_heap(synth_text_t *t, task_t *task)
 {
-	os64_heap_report_t r;
+	os64_heap_report_t r, check;
 
 	if (task->heapReportVirt == 0)
 	{
@@ -1168,26 +1301,62 @@ static void proc_gen_heap(synth_text_t *t, task_t *task)
 		return;
 	}
 
-	// SEQLOCK READ (PR #26, Codex's catch): the copy is byte-sequential and
-	// `generation` sits at offset 16, long before the counters — so a single
-	// pass can capture an EVEN generation and then counters a writer is
-	// already mutating: a mixed snapshot stamped "torn no", complete with a
-	// false "audit BROKEN". The classic cure: copy TWICE and accept only when
-	// both generations match and are even — equality across the second copy's
-	// generation read brackets the first copy's entire window. A heap busy
-	// enough to defeat four attempts is reported torn, never guessed at.
-	os64_heap_report_t check;
+	// The version-1 bytes first, which every program has (os64/heap.h, AN
+	// EXTENSION, NOT A BUMP), then only as far as its bits say: reading past
+	// a program's report would read whatever its memory holds next, or fail
+	// on a page it never mapped and lose the whole report. The rows' array
+	// is read with the report it belongs to, into storage of its own, never
+	// on this stack; a program carrying both layouts is read by its array.
+	memset(&r, 0, sizeof(r));
 	bool stable = false;
-	for (int attempt = 0; attempt < 4 && !stable; attempt++)
+	uint64_t rows_n = 0;
+	proc_rows_state_t rows_state = PROC_ROWS_NONE;
+	const char *why = NULL;
+	os64_heap_caller_t *rows = NULL;
+	bool read = proc_heap_read(task, &r, &check, OS64_HEAP_REPORT_V1_BYTES, false, NULL, 0, &rows_n, &rows_state,
+	                           &why, &stable);
+	if (read && r.magic == OS64_HEAP_REPORT_MAGIC && r.version == OS64_HEAP_REPORT_VERSION)
 	{
-		if (!proc_copy_task_bytes(task, task->heapReportVirt, &r, sizeof(r)) ||
-		    !proc_copy_task_bytes(task, task->heapReportVirt, &check, sizeof(check)))
+		uint32_t bits = r.extensions;
+		if (bits & OS64_HEAP_REPORT_ROWS)
 		{
-			synth_text_addf(t, "heap\tunreadable\n");
-			synth_text_addf(t, "report_at\t%p\n", (void *)task->heapReportVirt);
-			return;
+			// The copy is sized to the rows this read takes, planned from a
+			// first read with no room: every process listing opens this file
+			// for every task, and a copy the print cap's size is a frame run
+			// whose free unmaps it and shoots the mapping down on every CPU,
+			// where a small program's few rows are a ledger object. An
+			// attempt that finds more rows than were planned takes what the
+			// copy holds, and `callers_cut` says the rest.
+			read = proc_heap_read(task, &r, &check, sizeof(r), true, NULL, 0, &rows_n, &rows_state, &why, &stable);
+			uint64_t room = 0;
+			if (read && rows_state == PROC_ROWS_OK && proc_heap_rows_plan(&r, &room, &why) && room != 0)
+			{
+				rows = kmalloc(room * sizeof(*rows));
+				if (rows == NULL)
+				{
+					rows_state = PROC_ROWS_REFUSED;
+					why = "no memory for the copy";
+				}
+				else
+					read = proc_heap_read(task, &r, &check, sizeof(r), true, rows, room, &rows_n, &rows_state, &why,
+					                      &stable);
+			}
 		}
-		stable = ((r.generation & 1) == 0) && (check.generation == r.generation);
+		else if (bits & OS64_HEAP_REPORT_CALLERS)
+		{
+			read = proc_heap_read(task, &r, &check, OS64_HEAP_REPORT_CALLERS_BYTES, false, NULL, 0, &rows_n,
+			                      &rows_state, &why, &stable);
+		}
+		// The bits that chose how far to read choose what is printed, whatever
+		// a later copy of the word says.
+		r.extensions = bits;
+	}
+	if (!read)
+	{
+		kfree(rows);
+		synth_text_addf(t, "heap\tunreadable\n");
+		synth_text_addf(t, "report_at\t%p\n", (void *)task->heapReportVirt);
+		return;
 	}
 
 	if (r.magic != OS64_HEAP_REPORT_MAGIC || r.version != OS64_HEAP_REPORT_VERSION)
@@ -1199,6 +1368,7 @@ static void proc_gen_heap(synth_text_t *t, task_t *task)
 		synth_text_addf(t, "report_at\t%p\n", (void *)task->heapReportVirt);
 		synth_text_addf(t, "magic\t%p\n", (void *)r.magic);
 		synth_text_addf(t, "version\t%u\n", r.version);
+		kfree(rows);   // the reread can find what the first read did not
 		return;
 	}
 
@@ -1265,6 +1435,51 @@ static void proc_gen_heap(synth_text_t *t, task_t *task)
 		                (uint64_t)1 << (i + OS64_HEAP_CLASS_MIN_SHIFT),
 		                r.live_by_class[i]);
 	}
+
+	// WHO MAPS (os64/heap.h): one line a row, raw addresses, then the
+	// libraries to read them against. A count the program gave is held to
+	// the table before it indexes anything, and a copied row is printed,
+	// never followed.
+	if (r.extensions & OS64_HEAP_REPORT_ROWS)
+	{
+		if (rows_state == PROC_ROWS_REFUSED)
+			synth_text_addf(t, "callers\trefused (%s: rows_at %p rows_cap %lu rows_used %lu)\n", why,
+			                (void *)r.rows_at, r.rows_cap, r.rows_used);
+		else if (rows_state == PROC_ROWS_UNREADABLE)
+			synth_text_addf(t, "callers\tunreadable (rows_at %p, %lu rows)\n", (void *)r.rows_at, rows_n);
+		else
+		{
+			for (uint64_t i = 0; i < rows_n; i++)
+			{
+				const os64_heap_caller_t *c = &rows[i];
+				bool others = i == OS64_HEAP_ROW_OTHERS && c->caller == OS64_HEAP_CALLER_OTHERS;
+				bool pools = i == OS64_HEAP_ROW_POOLS && c->caller == OS64_HEAP_CALLER_POOLS;
+				if (c->taken != 0)
+					proc_heap_caller_line(t, c, others ? "others" : pools ? "pools" : NULL);
+			}
+			if (r.rows_used > rows_n)
+				synth_text_addf(t, "callers_cut\t%lu\n", r.rows_used - rows_n);
+		}
+		if (r.unrowed >= OS64_HEAP_UNROWED_MAX)
+			synth_text_addf(t, "callers_unrowed\t%u or more\n", OS64_HEAP_UNROWED_MAX);
+		else
+			synth_text_addf(t, "callers_unrowed\t%lu\n", r.unrowed);
+	}
+	else if (r.extensions & OS64_HEAP_REPORT_CALLERS)
+	{
+		uint64_t used = r.callers_used < OS64_HEAP_CALLERS ? r.callers_used : OS64_HEAP_CALLERS;
+		for (uint64_t i = 0; i < OS64_HEAP_CALLERS; i++)
+		{
+			const os64_heap_caller_t *c = &r.callers[i];
+			bool others = i == OS64_HEAP_CALLERS - 1 && c->caller == OS64_HEAP_CALLER_OTHERS;
+			if ((i >= used && !others) || c->taken == 0)
+				continue;
+			proc_heap_caller_line(t, c, others ? "others" : c->caller == OS64_HEAP_CALLER_POOLS ? "pools" : NULL);
+		}
+	}
+	kfree(rows);
+	if (r.extensions & (OS64_HEAP_REPORT_ROWS | OS64_HEAP_REPORT_CALLERS))
+		proc_heap_libraries(t, task);
 }
 
 static void proc_gen_thread_status(synth_text_t *t, task_t *task, thread_t *th)

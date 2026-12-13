@@ -47,6 +47,24 @@ static bool run_confirm(void *ctx, const char *question, bool security, const ch
     return yonder_mail_wait(r->trip->mail, number, r->cancelled, r->ctx);
 }
 
+// A frame's load asks nobody (trip.h): any question is answered no, at
+// once, and counted.
+static uint64_t s_frame_questions;
+static bool frame_confirm(void *ctx, const char *question, bool security, const char *refused)
+{
+    (void)ctx;
+    (void)question;
+    (void)security;
+    (void)refused;
+    __atomic_add_fetch(&s_frame_questions, 1, __ATOMIC_RELAXED);
+    return false;
+}
+
+uint64_t yonder_trip_frame_questions(void)
+{
+    return __atomic_load_n(&s_frame_questions, __ATOMIC_RELAXED);
+}
+
 int64_t yonder_trip_run(void *job, bool (*cancelled)(void *ctx), void *ctx, void **out)
 {
     (void)out;                  // no product: the verdict rides the mailbox
@@ -57,18 +75,25 @@ int64_t yonder_trip_run(void *job, bool (*cancelled)(void *ctx), void *ctx, void
     way_leg_t leg = way_leg_as(trip->session, trip->agent, trip->identity);
     leg.metadata = trip->metadata;
     os64_strcopy(leg.referrer, sizeof(leg.referrer), trip->referrer);
-    leg.face = (way_face_t){&r, run_confirm, run_cancelled, run_progress};
+    leg.face = trip->frame != NULL ? (way_face_t){&r, frame_confirm, run_cancelled, NULL}
+                                   : (way_face_t){&r, run_confirm, run_cancelled, run_progress};
     leg.pictures = OS64_IMAGE_ACCEPT;
     leg.sounds = trip->sounds ? yonder_media_sounds() : NULL;
+    leg.frame = trip->frame;
 
     yonder_verdict_t verdict;
     os64_memset(&verdict, 0, sizeof(verdict));
     way_opening_t o;
     if (!way_open(&leg, trip->url, trip->has_request ? &trip->request : NULL, &o, &verdict.fetch)) {
-        // No page: libway's sentence says what there was instead.
+        // No page: libway's sentence says what there was instead, and for
+        // a frame which rule refused it, if one did.
         os64_strcopy(verdict.reason, sizeof(verdict.reason), leg.status);
         verdict.cookies_short = leg.cookies_short;
         verdict.offer = leg.offer;
+        if (trip->frame != NULL) {
+            verdict.frame = trip->frame->verdict;
+            os64_strcopy(verdict.frame_at, sizeof(verdict.frame_at), trip->frame->at);
+        }
         yonder_mail_post_verdict(trip->mail, &verdict);
         ring(trip);
         return 0;
@@ -118,6 +143,7 @@ void yonder_trip_release(void *job, void *product)
     if (trip != NULL) {
         os64_page_request_free(&trip->request);
         yonder_mail_drop(trip->mail);
+        os64_free(trip->frame);
         os64_free(trip);
     }
 }

@@ -403,8 +403,9 @@ at its own moment); a picture taken on it is simply gone.
 | **starting** | (the hold's bound passes, no advancing report) | runs at real time from where it held, so a silent device never freezes the picture | starting, late (counted at its end) |
 | **starting** | advancing report, current generation | unchanged; the difference from the ear becomes drift, the bound applied (rows below) | following |
 | starting, awaiting | report not advancing, or of sound heard before the wait began | unchanged (refused) | same |
-| running | source → heard (unmute) | unchanged, and keeps running: a picture already moving does not stop | **awaiting** |
-| awaiting | advancing report | unchanged; the difference becomes drift, the bound applied | following |
+| running | source → heard: a REJOIN (an unmute, the device come free, a place in a full mix) | unchanged, and keeps running: a picture already moving does not stop | **awaiting** |
+| awaiting | advancing report, the ear behind the reading by more than the bound | unchanged, and keeps running; says how late, and the output lets that much of the voice's sound go (a flush when no other voice is unheard in the device, else a skip past what it holds), counted in the voice's rejoins | awaiting |
+| awaiting | advancing report, the ear within the bound or ahead | unchanged at that moment; the difference becomes drift, with no bound applied and no step, worked off by the slew | following |
 | **following** | (reading) | the ear's view (`H` + the wall time since `Th`) plus the drift, worked toward 0 | |
 | following | (the last report older than its trust, still_us past `Th`) | holds where that left it, drift and all: the ear is taken as stopped; the state reads **still** (a device that stopped says so at once, and is starved) | following |
 | following | advancing report, the reading within the bound of the new view | unchanged at that moment; drift recomputed against the new report | following |
@@ -440,11 +441,19 @@ mechanism, not a guard:** with gaps closer than about 1.6 s it fires at
 nearly every one, so a nonzero `held ahead` count is the clock doing its
 job, not a fault. Below that density it does not fire.
 
-**The hold's bound is the player's** (`os64_media_clock_hold`): the first
-advancing report cannot come before the sink's delay has passed, so the
-bound is the larger of a quarter second and that delay plus 150 ms. The
-headphones' delay is about 150 ms and unmeasured, which a fixed quarter
-second would cut too close.
+**The hold's bound is the player's** (`os64_media_clock_hold`): the
+larger of a sink's start latency (two seconds) and the sink's delay plus
+150 ms. It runs from the start and again from the moment the device first
+takes the start's sound (`os64_media_clock_device_took`, once a write
+to the device has accepted it), so it measures the sink and not the
+player. The first
+bound was a quarter second, and on the P5 the headphones were first heard
+about a second after a start (restarting their stream). The picture ran
+on unheard for 0.7 s and was then held back as long while the sound
+caught up: a frozen picture a second into every fed video. A healthy start
+ends its hold at its first report, so the bound decides only how long a
+device that never makes a sound heard freezes the picture. Other browsers
+hold time still until the sound starts, the same way.
 
 **A starved hold lasts as long as the clock is told**: a fresh advancing
 report or the monotonic source ends it, and the PLAYER owns the rule
@@ -1025,8 +1034,30 @@ what it decided, in the code's own words:
   ends the element's full screen. `/tests/pages/fullscreen*.html` are the
   pages to try.
 
-Slice 3 is the player widget's button, and waits on #692 (V.6.3, the
-strip over the picture that hides when idle).
+**As built (V8 slice 3): the controls' full-screen button and the
+double-click.**
+- **The button** is at the right end of a `<video controls>`' strip, shown
+  only while the element may go full screen (`os64_dom_fullscreen_allowed`:
+  a provider for its document, so never in a frame's, and the element in
+  it), drawn as four corners out, or in while it is the fullscreen element.
+  As the strip narrows it goes after the speaker; the play button stays.
+- **Pressing it** asks through the host's own entry,
+  `os64_dom_fullscreen_request`: the request steps with no transient
+  activation (the press was the person's, to yonder's control) and no
+  promise, every other check made and every refusal a `fullscreenerror` at
+  the element. Pressed while its element is full screen, it leaves, as
+  Escape does. The page hears `fullscreenchange` as for its own request.
+- **The keyboard** reaches it by Tab: the controls are one widget with two
+  stops, the strip's and then the button's (Shift+Tab arrives on the
+  button), and Space or Enter on the button toggles. There is no key of its own (Chris: a key would take a page's).
+- **A double-click on the picture** (two clicks on it made within 500 ms,
+  timed by their events' ticks, with no click on a strip or another
+  video's picture between) toggles
+  too; its two clicks have played and paused, so the element ends as it
+  was. yonder fires no `dblclick`, so a page keeps the gesture by
+  preventing the second click.
+- **Idle-hide** in full screen is V.6.3's strip as it was: the element's
+  box is the screen, and the strip its bottom band.
 
 ## 10. Slices (a first cut, to be argued)
 

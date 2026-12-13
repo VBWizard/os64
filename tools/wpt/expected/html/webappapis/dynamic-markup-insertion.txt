@@ -1,0 +1,75 @@
+# WPT's html/webappapis/dynamic-markup-insertion in yonder, at WPT a699fb16767be39ba3e61a8e8b6bef60383f08ee.
+# tools/test_yonder_wpt_host.c says what each section means. [required] and
+# [excluded] are written by hand; tools/test_yonder_wpt_host.sh html/webappapis/dynamic-markup-insertion --update
+# rewrites [passing].
+[required]
+# None can be: the tests of a document a script made (createHTMLDocument and
+# DOMParser in opening-the-input-stream/active.window.html and
+# event-listeners.window.html: its children removed, the Window's listeners
+# kept) pass, but each page's harness times out on its tests of frames, and
+# a timeout fails a page whole. tools/test_dom_made_write.inc holds what
+# they test.
+[excluded]
+[passing]
+document-write/001.html	document.write
+document-write/002.html	document.write
+document-write/003.html	document.write
+document-write/004.html	document.write
+document-write/005.html	document.write
+document-write/006.html	document.write
+document-write/007.html	document.write
+document-write/008.html	document.write
+document-write/009.html	document.write
+document-write/010.html	document.write
+document-write/011.html	document.write
+document-write/012.html	document.write
+document-write/013.html	document.write
+document-write/014.html	document.write
+document-write/015.html	document.write
+document-write/016.html	document.write
+document-write/017.html	document.write
+document-write/018.html	document.write
+document-write/019.html	document.write
+document-write/020.html	document.write
+document-write/021.html	document.write
+document-write/022.html	document.write
+document-write/023.html	document.write
+document-write/024.html	document.write
+document-write/025.html	document.write
+document-write/026.html	document.write
+document-write/027.html	document.write
+document-write/028.html	document.write
+document-write/029.html	document.write
+document-write/030.html	document.write
+document-write/031.html	document.write
+document-write/032.html	document.write
+document-write/033.html	document.write
+document-write/034.html	document.write
+document-write/035.html	document.write
+document-write/036.html	document.write
+document-write/037.html	document.write
+document-write/038.html	document.write
+document-write/039.html	document.write
+document-write/040.html	document.write entity
+document-write/041.html	document.write entity
+document-write/042.html	document.write entity
+document-write/043.html	document.write entity
+document-write/044.html	document.write
+document-write/045.html	document.write
+document-write/046.html	document.write
+document-write/049.html	document.write plaintext
+document-write/050.html	document.write plaintext
+document-write/051.html	document.write \\r\\n
+document-write/document.write-02.html	Calling document.write with null and undefined
+document-write/script_001.html	document.write script
+document-write/script_003.html	document.write script writing a further script
+document-write/script_005.html	document.write external script
+document-write/script_006.html	document.write external script followed by internal script
+document-write/script_007.html	document.write external script that document.writes inline script
+document-write/script_008.html	document.write external script that document.writes external script
+document-write/script_010.html	document.write external script tokenizer order
+document-write/script_011.html	document.write external script that document.writes external script
+document-write/script_013.html	document.write
+document-writeln/document.writeln-02.html	Calling document.writeln with null and undefined
+opening-the-input-stream/002.html	document.open during parsing
+opening-the-input-stream/custom-element.window.html	document.open() works in custom element constructor for createElement()

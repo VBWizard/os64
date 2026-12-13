@@ -1,0 +1,28 @@
+# Answer whether an atom is an array index from the atom itself, public, so an
+# exotic object can tell an index key from a name without making its string.
+--- a/quickjs.h
++++ b/quickjs.h
+@@ -646,6 +646,9 @@
+     return JS_AtomToCStringLen(ctx, NULL, atom);
+ }
+ JSAtom JS_ValueToAtom(JSContext *ctx, JSValueConst val);
++/* os64: whether an atom is an array index (0 to 2^32-2), and which, read
++   from the atom itself: no string is made and nothing is allocated. */
++JS_BOOL JS_AtomGetArrayIndex(JSContext *ctx, JSAtom atom, uint32_t *pindex);
+ 
+ /* object class support */
+ 
+--- a/quickjs.c
++++ b/quickjs.c
+@@ -4368,6 +4368,11 @@
+     }
+ }
+ 
++JS_BOOL JS_AtomGetArrayIndex(JSContext *ctx, JSAtom atom, uint32_t *pindex)
++{
++    return JS_AtomIsArrayIndex(ctx, pindex, atom);
++}
++
+ /* This test must be fast if atom is not a numeric index (e.g. a
+    method name). Return JS_UNDEFINED if not a numeric
+    index. JS_EXCEPTION can also be returned. */

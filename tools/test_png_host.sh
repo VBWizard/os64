@@ -132,12 +132,20 @@ def assemble(w, h, depth, color, rows, filters=None, palette=None, trns=None,
     assert depth in depths[color]
     filters = filters or [0] * h
     bpp = (channels[color] * depth + 7) // 8
-    previous = None
     filtered = bytearray()
-    for values, kind in zip(rows, filters):
-        raw = pack_samples(values, depth)
-        filtered += filter_row(raw, previous, bpp, kind)
-        previous = raw
+    grids = [(0, 0, 1, 1)] if interlace == 0 else [
+        (0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4),
+        (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2)]
+    for x0, y0, dx, dy in grids:
+        if x0 >= w:
+            continue
+        previous = None
+        for y in range(y0, h, dy):
+            values = [rows[y][x * channels[color] + c]
+                      for x in range(x0, w, dx) for c in range(channels[color])]
+            raw = pack_samples(values, depth)
+            filtered += filter_row(raw, previous, bpp, filters[y])
+            previous = raw
     raw_stream = bytes(filtered) if raw_override is None else raw_override
     compressed = zstream(raw_stream, level, strategy) if z_override is None else z_override
 
@@ -274,7 +282,26 @@ reserved_name, reserved_rgba, _ = assemble(5, 5, 8, 6, filter_rows,
 exact("reserved_name", reserved_name, reserved_rgba)
 fixture("reserved_critical", assemble(5, 5, 8, 6, filter_rows,
         before=[chunk(b"ABcD", b"future")])[0])
-fixture("interlaced", assemble(5, 5, 8, 6, filter_rows, interlace=1)[0])
+# Odd dimensions exercise all seven passes, with fresh filter history for
+# each pass. Short and narrow images skip passes in different positions.
+for color, legal_depths in depths.items():
+    for depth in legal_depths:
+        limit = 2 if color == 3 else 1 << depth
+        rows = [[(x * 37 + y * 53 + c * 197) % limit
+                 for x in range(11) for c in range(channels[color])] for y in range(9)]
+        valid(f"adam7_c{color}d{depth}", 11, 9, depth, color, rows,
+              interlace=1, filters=[4, 2, 3, 1, 0, 4, 2, 3, 4],
+              palette=[(3, 1, 4), (1, 5, 9)] if color == 3 else None,
+              trns=[0, 173] if color == 3 else None)
+for w, h in [(1, 1), (1, 9), (9, 1), (3, 2)]:
+    valid(f"tiny_{w}x{h}", w, h, 1, 0, [[(x + y) % 2 for x in range(w)] for y in range(h)],
+          interlace=1, filters=[4] * h)
+
+_, _, adam_z = valid("adam7_split", 5, 5, 8, 6, filter_rows, interlace=1,
+                     filters=[4, 3, 2, 1, 0], split=[1] * 64)
+adam_raw = zlib.decompress(adam_z)
+for name, raw in [("short", adam_raw[:-1]), ("long", adam_raw + bytes(1))]:
+    fixture(f"adam7_{name}", assemble(5, 5, 8, 6, filter_rows, interlace=1, raw_override=raw)[0])
 
 nonconsecutive = (signature + ihdr(5, 5, 8, 6) +
                   chunk(b"IDAT", base_z[:3]) + chunk(b"abCd", b"gap") +
@@ -316,6 +343,7 @@ for color in 0 2 3 4 6; do
         esac
         run "$work/c${color}d${depth}.png" "$work/c${color}d${depth}.rgba" \
             "$width" 1 0 ok any
+        run "$work/adam7_c${color}d${depth}.png" "$work/adam7_c${color}d${depth}.rgba" 11 9 0 ok any
     done
 done
 echo "PNG legal color types and bit depths                         PASS"
@@ -347,7 +375,15 @@ run "$work/overlong_raster.png" - 0 0 0 "malformed PNG" any
 run "$work/unknown_critical.png" - 0 0 0 "unsupported PNG variant" 0
 run "$work/reserved_name.png" "$work/reserved_name.rgba" 5 5 0 ok any
 run "$work/reserved_critical.png" - 0 0 0 "unsupported PNG variant" 0
-run "$work/interlaced.png" - 0 0 0 "unsupported PNG variant" 0
+for size in 1x1 1x9 9x1 3x2; do
+    run "$work/tiny_$size.png" "$work/tiny_$size.rgba" "${size%x*}" "${size#*x}" 0 ok any
+done
+run "$work/adam7_split.png" "$work/adam7_split.rgba" 5 5 0 ok any
+run "$work/adam7_short.png" - 0 0 0 "malformed PNG" any
+run "$work/adam7_long.png" - 0 0 0 "malformed PNG" any
+run "$work/adam7_split.png" - 0 0 24 "decoded image exceeds limit" 0
+run mutate "$work/adam7_split.png"
+echo "PNG Adam7 passes, filters, split chunks and size checks       PASS"
 run "$work/nonconsecutive.png" - 0 0 0 "malformed PNG" 0
 run "$work/bad_ancillary_gap.png" - 0 0 0 "malformed PNG" 0
 run "$work/after_iend.png" - 0 0 0 "malformed PNG" 0

@@ -117,13 +117,11 @@ void audio_sink_delay(const audio_sink_t *sink, uint32_t delay_us);
 bool audio_sink_owns_volume(const audio_sink_t *sink, bool owned);
 bool audio_sink_volume_set(const audio_sink_t *sink, uint32_t volume);
 uint32_t audio_sink_volume_now(const audio_sink_t *sink);
-// Has `sink` sound to take now: it is the sink, the ring holds frames and
-// the stream is not paused (audio_stream_has_sound). Any thread; never
+// Has this sink a notification or unpaused media to play? Any thread; never
 // sleeps; takes the stream's lock, so never from inside a nudge.
 bool audio_sink_has_sound(const audio_sink_t *sink);
-// audio_sink_has_sound's answer and, in *paused, whether the stream is
-// paused (whoever the sink is), read in one hold of the lock so the two
-// agree. The same rules as audio_sink_has_sound.
+// Read sound availability and output pause in one lock hold. During a
+// notification media remains paused but the sink must continue pulling.
 bool audio_sink_sound(const audio_sink_t *sink, bool *paused);
 // Fill `out` with `frames` frames (audio_stream_pull) and wake whoever was
 // waiting on what it changed. Any thread; never sleeps.

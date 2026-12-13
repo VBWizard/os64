@@ -50,6 +50,7 @@ int64_t gui_window_destroy(int64_t handle);
 // Rename an owned window. `title` is a KERNEL string (the syscall copies it
 // in first); `flags` is GUI_WINDOW_TITLE_UTF8 or 0. os64/gui.h carries the
 // contract.
+int64_t gui_corner_place(int64_t handle,uint64_t options,uint64_t right,uint64_t top);
 int64_t gui_window_set_pinned(int64_t handle,uint64_t pinned);
 // Enter (1) or leave (0) full screen; os64/gui.h carries the contract and
 // wm_set_full_screen the rules.

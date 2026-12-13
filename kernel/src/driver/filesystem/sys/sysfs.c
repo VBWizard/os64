@@ -73,7 +73,7 @@
 //                                waited for it (thread_reap.h)
 //   /sys/memory/shootdown        the waited invalidation's rounds, the late
 //                                ones and the longest wait (smp_core.h)
-//   /sys/memory/usercopy         user copies that faulted after their check
+//   /sys/memory/usercopy         user copies that faulted after their check, and the check's refusals
 //                                and answered not copied (user_copy.h)
 //   /sys/random                  the entropy pool: which instructions the
 //                                CPU advertises and which passed the boot
@@ -90,6 +90,11 @@
 //   /sys/cpu/                    the processors: "count", then one directory
 //                                per CPU, named by CPU number
 //   /sys/cpu/count               how many CPUs the scheduler runs, bare
+//   /sys/cpu/waits               what a wait giving back the caller's
+//                                interrupt state costs, and the tripwire
+//                                for a kernel thread it would leave off
+//                                (wait_if.h); its since-read maximum starts
+//                                again at each read, as /sys/usb's does
 //   /sys/cpu/<n>/time            the CPU's time ledger (was /proc/cores
 //                                until 2026-08-12 — a machine fact wearing a
 //                                process-tree address; top(1) followed it here)
@@ -188,6 +193,7 @@
 #include "smp.h"                    // core_local_storage_t, kCPUCount
 #include "smp_core.h"               // get_core_local_storage_for_core, mpAcctSettleAll
 #include "user_copy.h"              // user_copy_counts_read — /sys/memory/usercopy
+#include "user_refusal.h"           // the refusals /sys/memory/usercopy lists
 #include "nmi_probe.h"              // the probe trigger behind cpu/<n>/probe
 #include "driver/block/block_cache.h"   // /sys/cache — the block cache's own numbers
 #include "conf.h"                       // /sys/conf — the config search path and its takers
@@ -229,6 +235,8 @@
 #include "allocator.h"      // /sys/memory — the frame table and the ledger
 #include "thread_reap.h"    // /sys/memory/reap
 #include "accounting.h"
+#include "syscall.h"        // syscall_table — /sys/cpu/waits names a stretch's syscall
+#include "wait_if.h"        // /sys/cpu/waits
 
 extern volatile uint64_t kTicksSinceStart;   // /sys/log stamps the sink heartbeat against it
 extern uint64_t  kCPUCyclesPerSecond;  // boot-calibrated: the cycles→µs exchange rate
@@ -399,6 +407,7 @@ typedef enum
 	SYS_NODE_PCIFILE,    // /bus/pci/<bus:dev.fn>
 	SYS_NODE_CPUDIR,     // /cpu
 	SYS_NODE_CPUCOUNT,   // /cpu/count
+	SYS_NODE_CPUWAITS,   // /cpu/waits
 	SYS_NODE_CPUCORE,    // /cpu/<n>
 	SYS_NODE_CPUFILE,    // /cpu/<n>/{time,state,probe}
 	SYS_NODE_CACHEFILE,  // /cache — the block cache's own numbers (2026-08-16)
@@ -486,6 +495,13 @@ static void sys_parse_path(const char *path, sys_path_t *out)
 			if (synth_next_component(path, &pos, comp, sizeof(comp)))
 				return;
 			out->type = SYS_NODE_CPUCOUNT;
+			return;
+		}
+		if (strcmp(comp, "waits") == 0)
+		{
+			if (synth_next_component(path, &pos, comp, sizeof(comp)))
+				return;
+			out->type = SYS_NODE_CPUWAITS;
 			return;
 		}
 		// A core directory is a strict decimal core number, and only for a
@@ -886,6 +902,31 @@ static void sys_gen_cpu_count(synth_text_t *t)
 	synth_text_addf(t, "%u\n", (unsigned)kCPUCount);
 }
 
+// /sys/cpu/waits — a syscall's stretches between its waits and its end, and
+// kernel threads that entered a wait with interrupts off (wait_if.h). Under
+// B a stretch runs with interrupts off; under WAITSTI the same stretch is
+// timed with them on, and the first line says which.
+static const char *sys_syscall_name(int64_t n)
+{
+	if (n < 0 || n >= MAX_SYSCALLS || syscall_table[n].name == NULL)
+		return "none";
+	return syscall_table[n].name;
+}
+
+static void sys_gen_cpu_waits(synth_text_t *t)
+{
+	wait_if_counts_t c;
+	wait_if_read(&c);
+	synth_text_addf(t, "waits return with interrupts %s\n",
+	                c.waitsti ? "ON (WAITSTI): stretches below ran with them on"
+	                          : "as entered: a syscall's stretches below ran with them off");
+	synth_text_addf(t, "stretches after a wait: %lu, %lu of 1 ms or more; longest since boot %lu us "
+	                "(syscall %s); since last read %lu us (syscall %s)\n",
+	                c.stretches, c.long_stretches, c.boot.us, sys_syscall_name(c.boot.syscall),
+	                c.since.us, sys_syscall_name(c.since.syscall));
+	synth_text_addf(t, "kernel threads entering a wait with interrupts off: %lu\n", c.kernel_off);
+}
+
 // /sys/cache — the block cache confesses its size and its effectiveness
 // (2026-08-16, born of a morning where 36MB of post-soak "missing" memory had
 // to be INFERRED to be cache warm-up; a file beats an inference). Same
@@ -1260,6 +1301,12 @@ static void sys_gen_memory_reap(synth_text_t *t)
 // copy, or it could not be read in), each answered "not copied" instead of
 // a panic (user_copy.h; USER_COPY.md). None is the expected number outside a
 // program racing its own memory, as /tests/copyrace does on purpose.
+// Then the check's task read two ways and the times they differed
+// (user_copy.h's tripwire), then the CHECK'S REFUSALS: their counts, and the last ones kept, most
+// recent first, each with the test that failed and the walk it read
+// (user_refusal.h has the line). A refusal is a program handing the kernel
+// an address it cannot use, or the check misjudging one; the walk and the
+// second walk say which.
 static void sys_gen_memory_usercopy(synth_text_t *t)
 {
 	user_copy_counts_t c;
@@ -1267,6 +1314,28 @@ static void sys_gen_memory_usercopy(synth_text_t *t)
 	synth_text_addf(t, "recovered: %lu, %lu since last read\n", c.total, c.since_read);
 	if (c.total != 0)
 		synth_text_addf(t, "last: task %lu, at 0x%016lx\n", c.last_task, c.last_cr2);
+	// The check's task read two ways, and the times they differed: a thread
+	// moved between CPUs mid-read (user_copy.h's tripwire). None expected.
+	synth_text_addf(t, "moved mid-check: %lu, %lu since last read\n", c.moved, c.moved_since_read);
+	if (c.moved != 0)
+		synth_text_addf(t, "last moved: task %lu read through CPU %lu's storage (running thread %lu), call %ld\n",
+		                c.moved_task, c.moved_other_cpu, c.moved_other_thread, c.moved_syscall);
+	// The copy of the ring is the read's own: two readers may render at once.
+	user_refusal_t *kept = kmalloc(USER_REFUSAL_KEEP * sizeof(*kept));
+	uint64_t total, since_read, dropped;
+	size_t n = user_copy_refusals_read(kept, kept != NULL ? USER_REFUSAL_KEEP : 0, &total, &since_read, &dropped);
+	synth_text_addf(t, "refused: %lu, %lu since last read, %lu not kept (their slot was being written)\n", total,
+	                since_read, dropped);
+	for (size_t i = 0; i < n; i++)
+	{
+		char name[USER_REFUSAL_NAME + 1], escaped[4 * USER_REFUSAL_NAME + 1], line[USER_REFUSAL_LINE_MAX];
+		memcpy(name, kept[i].name, USER_REFUSAL_NAME);
+		name[USER_REFUSAL_NAME] = '\0';
+		synth_text_escape(name, escaped, sizeof(escaped));
+		user_refusal_format(&kept[i], escaped[0] != '\0' ? escaped : "-", line, sizeof(line));
+		synth_text_addf(t, "%s", line);
+	}
+	kfree(kept);
 }
 
 // /sys/memory/shootdown — the waited invalidation's rounds (smp_core.h).
@@ -2869,7 +2938,7 @@ static int sys_open(vfs_file_t **vfs_file, const char *path, const char *mode,
 		if (!sys_pci_find(sp.pci_key, &v))
 			return -1;
 	}
-	else if (sp.type != SYS_NODE_CPUCOUNT && sp.type != SYS_NODE_CPUFILE
+	else if (sp.type != SYS_NODE_CPUCOUNT && sp.type != SYS_NODE_CPUWAITS && sp.type != SYS_NODE_CPUFILE
 	         && sp.type != SYS_NODE_CACHEFILE && sp.type != SYS_NODE_LOGFILE
 	         && sp.type != SYS_NODE_GUIFILE && sp.type != SYS_NODE_NETIP
 	         && sp.type != SYS_NODE_NETDHCP && sp.type != SYS_NODE_NETTCP
@@ -2940,6 +3009,8 @@ static int sys_open(vfs_file_t **vfs_file, const char *path, const char *mode,
 		sys_gen_net_card(&text, sp.net);
 	else if (sp.type == SYS_NODE_CPUCOUNT)
 		sys_gen_cpu_count(&text);
+	else if (sp.type == SYS_NODE_CPUWAITS)
+		sys_gen_cpu_waits(&text);
 	else if (strcmp(sp.name, "time") == 0)
 		sys_gen_cpu_time(&text, sp.cpu);
 	else if (strcmp(sp.name, "state") == 0)
@@ -3256,14 +3327,21 @@ static int sys_read_dir(vfs_directory_t *vfs_dir, os64_dirent_t *entry)
 		case SYS_NODE_CPUDIR:
 		{
 			// "count" first (the file a script reads before iterating), then
-			// one directory per core. index 0 = count, 1..N = core index+1.
+			// "waits", then one directory per core. index 0 = count,
+			// 1 = waits, 2..N+1 = core index+2.
 			if (h->index == 0)
 			{
 				h->index = 1;
 				strncpy(entry->name, "count", OS64_DIRENT_NAME_MAX);
 				return 1;
 			}
-			int core = h->index - 1;
+			if (h->index == 1)
+			{
+				h->index = 2;
+				strncpy(entry->name, "waits", OS64_DIRENT_NAME_MAX);
+				return 1;
+			}
+			int core = h->index - 2;
 			if (core < (int)kCPUCount)
 			{
 				h->index++;
@@ -3522,6 +3600,10 @@ static int sys_stat(const char *path, os64_dirent_t *entry, vfs_filesystem_t *vf
 
 		case SYS_NODE_CPUCOUNT:
 			strncpy(entry->name, "count", OS64_DIRENT_NAME_MAX);
+			return 0;
+
+		case SYS_NODE_CPUWAITS:
+			strncpy(entry->name, "waits", OS64_DIRENT_NAME_MAX);
 			return 0;
 
 		case SYS_NODE_CPUCORE:

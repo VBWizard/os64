@@ -141,6 +141,53 @@ __attribute__((unused)) static int rc_one(int base, uint32_t channels, uint32_t 
     return 0;
 }
 
+// Each plane has a distinct signal smaller than one signed 16-bit count.
+// Check the quiet middle and the returned length after draining, including
+// across short output writes and on channel 31.
+static int rc_planar(uint32_t from, uint32_t to)
+{
+    enum { channels = 32, frames = 1536, chunk = 7 };
+    static float samples[channels][frames];
+    float block[channels][chunk];
+    const float *input[channels];
+    float *output[channels];
+    os64_resampler_t *r = os64_resampler_create_planar(channels, from, to);
+    if (!r) return 60;
+    for (unsigned c = 0; c < channels; ++c) {
+        for (unsigned f = 0; f < frames; ++f) samples[c][f] = (float)c * 0x1p-24f;
+        output[c] = block[c];
+        input[c] = samples[c];
+    }
+    uint32_t available = frames, room = chunk;
+    output[channels - 1] = NULL;
+    int failed = 0;
+    if (!os64_resampler_run_planar(r, input, &available, output, &room) ||
+        available != frames || room != chunk) failed = 61;
+    output[channels - 1] = block[channels - 1];
+
+    uint32_t fed = 0, made = 0, tail = os64_resampler_latency(r);
+    uint32_t expected = (uint32_t)(((uint64_t)frames * to + from - 1) / from);
+    while (!failed && (fed < frames || tail)) {
+        int draining = fed == frames;
+        uint32_t take = draining ? tail : frames - fed;
+        if (take > 19) take = 19;
+        room = chunk;
+        for (unsigned c = 0; c < channels; ++c) input[c] = samples[c] + fed;
+        if (os64_resampler_run_planar(r, draining ? NULL : input, &take, output, &room) ||
+            (!take && !room) || room > chunk) { failed = 62; break; }
+        if (draining) tail -= take;
+        else fed += take;
+        for (uint32_t i = 0; i < room; ++i) {
+            if (made + i < expected / 3 || made + i >= 2 * expected / 3) continue;
+            for (unsigned c = 0; c < channels; ++c)
+                if (!(fabs(block[c][i] - samples[c][0]) <= 0x1p-31f)) failed = 63;
+        }
+        made += room;
+    }
+    os64_resampler_destroy(r);
+    return failed ? failed : made == expected ? 0 : 64;
+}
+
 __attribute__((unused)) static int resample_checks(void (*say)(const char *what, long value))
 {
     int failed;
@@ -158,6 +205,10 @@ __attribute__((unused)) static int resample_checks(void (*say)(const char *what,
     if (os64_resampler_run(NULL, frame, &n, frame, &n) == 0) return 54;
     if (os64_resampler_latency(NULL) != 0) return 55;
     os64_resampler_destroy(NULL);
+    if ((failed = rc_planar(44100, 48000)) != 0) return failed;
+    if ((failed = rc_planar(48000, 8000)) != 0) return failed;
+    if (os64_resampler_create_planar(33, 48000, 48000) ||
+        os64_resampler_create_planar(1, 1, 48000)) return 65;
     return 0;
 }
 

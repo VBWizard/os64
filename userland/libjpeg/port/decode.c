@@ -42,16 +42,25 @@ static void message(j_common_ptr common, int level)
 {
     if (level < 0) refuse(common->client_data, OS64_JPEG_MALFORMED);
 }
-static void *allocate(decoder *d, size_t n)
+/* `caller` is who a region the heap takes for the block is booked to
+ * (os64/mem.h, the `_from` doors): libjpeg's memory manager, which the two
+ * doors below read as their own return address. */
+static void *allocate(decoder *d, size_t n, const void *caller)
 {
     if (n > d->cap - d->used) refuse(d, OS64_JPEG_LIMIT);
-    void *p = os64_malloc(n);
+    void *p = os64_malloc_from(n, caller);
     if (!p) refuse(d, OS64_JPEG_NO_MEMORY);
     d->used += n;
     return p;
 }
-void *jpeg_get_small(j_common_ptr c, size_t n) { return allocate(c->client_data, n); }
-void *jpeg_get_large(j_common_ptr c, size_t n) { return allocate(c->client_data, n); }
+void *__attribute__((noinline)) jpeg_get_small(j_common_ptr c, size_t n)
+{
+    return allocate(c->client_data, n, __builtin_return_address(0));
+}
+void *__attribute__((noinline)) jpeg_get_large(j_common_ptr c, size_t n)
+{
+    return allocate(c->client_data, n, __builtin_return_address(0));
+}
 void jpeg_free_small(j_common_ptr c, void *p, size_t n)
 {
     decoder *d = c->client_data;
@@ -169,8 +178,9 @@ os64_jpeg_status_t os64_jpeg_decode(const uint8_t *data, size_t length,
         int cmyk = d->jpeg.jpeg_color_space == JCS_CMYK || d->jpeg.jpeg_color_space == JCS_YCCK;
         d->jpeg.out_color_space = cmyk ? JCS_CMYK : JCS_EXT_BGRA;
         d->jpeg.dct_method = JDCT_ISLOW;
-        d->pixels = allocate(d, (size_t)w * h * 4);
-        d->row = allocate(d, (size_t)w * 4);
+        // Asked for here: booked to this function's own address.
+        d->pixels = allocate(d, (size_t)w * h * 4, (const void *)os64_jpeg_decode);
+        d->row = allocate(d, (size_t)w * 4, (const void *)os64_jpeg_decode);
         if (!jpeg_start_decompress(&d->jpeg)) refuse(d, OS64_JPEG_MALFORMED);
         uint32_t ow = turn >= 5 ? h : w, oh = turn >= 5 ? w : h;
         for (uint32_t y = 0; y < h; y++) {

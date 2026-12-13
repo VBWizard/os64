@@ -41,8 +41,8 @@ its invariants never once whole.
 | `/dev/audio` | The stream. Write PCM. | One open at a time |
 | `/dev/audiopos` | The playback position: one fixed record per read | Anyone |
 | `/dev/audiotap` | What the sink was given, as records. The proof's ear | One open at a time |
-| `/dev/audioctl` | Text verbs: `pause`, `resume`, `flush`, `format ...`. Reads back the state | Anyone |
-| `/dev/volume` | Text, `0` to `100`. Reads back the value | Anyone |
+| `/dev/audioctl` | Text verbs: `pause`, `resume`, `flush`, `format ...`, `chime`. Reads back the state | Anyone |
+| `/dev/volume` | Text, `0` to `100`, `mute` or `unmute`. Reads back the percentage | Anyone |
 | `/sys/audio` | The report | Anyone |
 
 `/dev/audio` and `/dev/volume` are Plan 9's names (and the first is Sun's,
@@ -134,22 +134,20 @@ void audio_sink_attach(const audio_sink_t *sink);   // becomes the sink; one at 
 void audio_sink_detach(const audio_sink_t *sink);   // the null sink takes over
 void audio_sink_failed(const audio_sink_t *sink, const char *why);   // fail closed
 void audio_sink_delay(const audio_sink_t *sink, uint32_t delay_us);  // how far behind the pull the ear is
-bool audio_sink_has_sound(const audio_sink_t *sink);  // it is the sink, the ring holds frames, not paused
+bool audio_sink_has_sound(const audio_sink_t *sink);  // this sink has a chime or unpaused media queued
                                                       // (A.3: the A2DP pump asks before it starts a stream)
 
 // What a pull tells the sink, read under the same lock as the frames.
 typedef struct audio_pulled
 {
-	uint32_t frames;       // how many of `out` are the ring's; the rest is silence
-	uint32_t generation;   // the generation those frames belong to
-	bool     paused;       // the stream is paused: `out` is untouched, send nothing
+	uint32_t frames;       // frames of media or chime before trailing silence
+	uint32_t generation;   // media generation at the start of the pull
+	bool     paused;       // paused with no chime: out is untouched
 	bool     yours;        // false: another sink is the sink now. `out` is untouched
 } audio_pulled_t;
 
-// The sink's one verb. Fills `out` with exactly `frames` frames: the ring's,
-// with the volume applied, then silence for what the ring did not have. It
-// never crosses a generation: frames of one generation, then silence, and
-// the next pull starts the next. Any thread; never sleeps.
+// Take media from one generation, mix the chime, and fill the tail with silence.
+// A paused stream can deliver a chime without consuming media or moving its position.
 audio_pulled_t audio_pull(const audio_sink_t *self, int16_t *out, uint32_t frames);
 ```
 
@@ -183,7 +181,7 @@ runs for the length of the song and ends, as it would with them. It is the
 Its pump is **`kaudio`**, a kernel daemon in `knet`'s shape: pinned to the
 BSP, parked on a doorbell, rung by the tick. The tick rings it only while
 `kAudioClocked` is set: the null sink is the sink, and the stream has work
-(frames queued, or a handle open and not paused), so an idle machine pays
+(a pending chime, or an unpaused stream that is open or has queued frames), so an idle machine pays
 nothing. That flag is one word, written under the stream's lock whenever
 the facts behind it change and READ WITHOUT IT, because the tick's ringers
 run inside the scheduler's pass with the queue lock held, and the stream's
@@ -203,6 +201,11 @@ nothing.
 
 `kaudio` exists on every boot. When a real sink attaches, the tick stops
 ringing it.
+
+`chime` requests two short notes mixed into the output. A request during a chime
+or at zero volume is refused. Muting, changing sinks or failing the sink cancels
+the pending notes. `mute` sets the level to zero and `unmute` restores the most
+recent nonzero setting, including a change made on the active headphones.
 
 **Volume is applied at the pull**, not at the write, so a change is heard
 within what the sink holds and not 200 ms of ring later. `/dev/volume`'s 0

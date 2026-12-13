@@ -28,7 +28,7 @@ static void dom_memory_kind_cases(void)
 }
 
 /* Each operation measured, then run again with each binding allocation it
- * makes refused in turn (dom_fail_at), and then once more, nothing refused,
+ * makes refused in turn (binding_cut), and then once more, nothing refused,
  * in the same binding: the refused run throws QuotaExceededError or nothing,
  * and the run after succeeds, so a refusal left nothing half made that the
  * operation trips over or answers from (a [SameObject] getter's first
@@ -50,9 +50,9 @@ static void extra_sweep(const char *const *operations, size_t n, const os64_dom_
             snprintf(source, sizeof(source),
                      "try{%s}catch(e){if(e.name!=='QuotaExceededError')throw e}", operations[op]);
             size_t target = dom_attempts + cut;
-            dom_fail_at = target;
+            cut_arm(&binding_cut, target);
             dom_script(&f, source, "extra sweep: an allocation refused");
-            dom_fail_at = 0;
+            cut_disarm(&binding_cut);
             dom_sweeps++;
             check(dom_attempts >= target, "extra sweep: the cut was reached");
             char name[160];
@@ -146,11 +146,11 @@ static void dom_reclaim_cases(void)
     size_t nodes = f.document->node_count;
     check(os64_html_remove(f.document,two)==OS64_HTML_OK && f.document->node_count==nodes,
           "cached collection answer keeps an unwrapped detached subtree alive");
-    dom_fail_at=dom_attempts+1;
+    cut_arm(&binding_cut, dom_attempts+1);
     dom_script(&f, RECLAIM_ASSERT
         "throws('QuotaExceededError',()=>answer.length);",
         "reclaim-refresh-refusal.js");
-    dom_fail_at=0;
+    cut_disarm(&binding_cut);
     check(f.document->node_count==nodes,
           "refused collection refresh retains previous answer holds");
     dom_script(&f, RECLAIM_ASSERT "assert(answer.length===1&&answer.item(0)===kept);",

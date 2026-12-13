@@ -1155,9 +1155,13 @@ static void dom_cluster_cases(void)
             os64_dom_effects_release(bindings[0], UINT64_MAX);
             check(os64_dom_cluster_bytes(cluster).dom_bytes < retained,
                   "cluster effects: final borrower release recovers native data");
-            for (size_t i = 0; i < 3; ++i) os64_dom_canvas_visit_damage(bindings[i], cluster_damage, &providers[i]);
-            check(providers[0].damages == 0 && providers[1].damages == 1 && providers[2].damages == 0,
-                  "cluster: adopted Canvas damage belongs to destination host");
+            /* A visit through any member takes every member's canvases
+             * (canvas.h), and the node names the document holding it:
+             * cluster_damage checks it is the destination's. Visiting
+             * acknowledges nothing, so each of the three visits tells it. */
+            for (size_t i = 0; i < 3; ++i) os64_dom_canvas_visit_damage(bindings[i], cluster_damage, &providers[1]);
+            check(providers[0].damages == 0 && providers[1].damages == 3 && providers[2].damages == 0,
+                  "cluster: adopted Canvas damage is told by a visit through any member, as the destination's");
         }
         os64_dom_cluster_limits_t bytes = os64_dom_cluster_bytes(cluster);
         check(bytes.html_bytes && bytes.page_bytes && bytes.dom_bytes && bytes.canvas_bytes,
@@ -1199,9 +1203,9 @@ static void dom_cluster_failure_cases(void)
         check(first.binding && first.consumed, "cluster cut: healthy first member");
         if (!first.binding) abort();
         size_t before = dom_attempts;
-        dom_fail_at = cut ? before + cut : 0;
+        cut_arm(&binding_cut, cut ? before + cut : 0);
         os64_dom_admission_t second = os64_dom_create_in_realm(cluster, child, b.document, b.state, &options, &out);
-        dom_fail_at = 0;
+        cut_disarm(&binding_cut);
         if (!cut) cuts = dom_attempts - before;
         if (!second.consumed) {
             os64_page_state_free(b.state);

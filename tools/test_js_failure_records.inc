@@ -35,7 +35,7 @@ static os64_js_runtime_t *record_create(unsigned policy, os64_js_realm_t **realm
 }
 static void record_close(os64_js_runtime_t *runtime, size_t before)
 {
-    clock_step = 0; clock_error = 0; fail_at = 0;
+    clock_step = 0; clock_error = 0; cut_disarm(&engine_cut);
     os64_js_teardown_report_t report;
     os64_js_destroy_report(runtime, &report);
     check(!report.leaked && live == before, "failure records retain no roots after teardown");
@@ -214,11 +214,11 @@ static void failure_record_cases(void)
     runtime = (void *)1;
     check(os64_js_create_with_failure_records(&config, OS64_JS_TEARDOWN_FATAL, "wrong", &runtime, &out) ==
           OS64_JS_ABI_MISMATCH && runtime == NULL, "record constructor checks ABI before publication");
-    fail_at = attempts + 1;
+    cut_arm(&engine_cut, attempts + 1);
     check(os64_js_create_with_failure_records(&config, OS64_JS_TEARDOWN_RECLAIM, OS64_JS_ABI_ID,
           &runtime, &out) == OS64_JS_HOST_FAILURE && runtime == NULL,
           "record construction failure publishes no runtime");
-    fail_at = 0;
+    cut_disarm(&engine_cut);
     for (unsigned policy = OS64_JS_TEARDOWN_FATAL; policy <= OS64_JS_TEARDOWN_RECLAIM; policy++) {
         for (unsigned mode = 0; mode < 4; mode++) {
             os64_js_realm_t *realm[3] = {0}; JSContext *ctx[3] = {0};
@@ -302,9 +302,9 @@ static void failure_record_cases(void)
                 js_free_rt(JS_GetRuntime(ctx[1]), refused);
             }
             if (mode == 2) {
-                fail_at = attempts + 1;
+                cut_arm(&engine_cut, attempts + 1);
                 void *refused = js_malloc_rt(JS_GetRuntime(ctx[1]), 64 * 1024);
-                fail_at = 0;
+                cut_disarm(&engine_cut);
                 check(refused == NULL, "late host allocator refusal injected");
                 js_free_rt(JS_GetRuntime(ctx[1]), refused);
             }

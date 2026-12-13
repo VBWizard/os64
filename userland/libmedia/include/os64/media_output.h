@@ -19,7 +19,9 @@
 // - tells the voice's clock (os64/media_clock.h), when it has one, what
 //   the ear heard: only when the ear has moved (a PLAYING stream whose ear
 //   stands still says nothing, so the clock's trust decides) or the stream
-//   has stopped; and with no clock, keeps `position` itself;
+//   has stopped, and only once the ear has reached the voice's first frame
+//   (before that it has heard none of it, whatever other voices it hears);
+//   and with no clock, keeps `position` itself;
 // - drops, from a voice with a clock that is not being heard (it does not
 //   want sound, or the device is refused), the frames its clock has passed,
 //   and from a voice with a clock that writes again after a gap in the
@@ -44,8 +46,8 @@
 //   is closed and tried again every OS64_MEDIA_OUTPUT_RETRY_MS. Meanwhile a
 //   voice WAITs (`busy`, its clock held) or PLAYs ON (its clock monotonic)
 //   as its owner chose.
-// - at most OS64_MEDIA_OUTPUT_VOICES are mixed at once; one more that
-//   wants sound is `busy` until one leaves.
+// - a starting or running voice gets a slot ahead of a paused preload.
+//   With OS64_MEDIA_OUTPUT_VOICES active, a further start waits for room.
 //
 // LOCKS: the output's own lock is taken before a voice's (the owner's), and
 // never after one: an owner never calls into the output while holding its
@@ -61,7 +63,9 @@
 
 #pragma GCC visibility push(default)
 
-#define OS64_MEDIA_OUTPUT_VOICES           16
+// A clocked sound holds its slot until its last frame reaches the ear.
+// Allow for simultaneous short effects still in a delayed sink's pipeline.
+#define OS64_MEDIA_OUTPUT_VOICES           32
 #define OS64_MEDIA_OUTPUT_WRITE_PATIENCE_MS 20
 #define OS64_MEDIA_OUTPUT_RETRY_MS         500
 #define OS64_MEDIA_OUTPUT_IDLE_CLOSE_MS    3000
@@ -90,6 +94,7 @@ typedef struct os64_media_output_voice {
                                     // written; a voice that wants and does not run holds the device
                                     // paused if nobody else plays. With no clock, `wants` is both
     bool remove;                    // the owner is done: the output lets go, then sets `gone`
+    bool starting;                  // buffering for playback: needs the sink delay before runs can become true
     double gain;                    // 0 to 1; 0 is a silent voice, still mixed (only `wants` false removes it)
     int64_t sync;                   // frames added to every report to `clock` (gplay's sync dial)
 
@@ -111,6 +116,10 @@ typedef struct os64_media_output_voice {
     bool delay_known;
     uint64_t written, dropped;      // frames written to the device; frames let go unheard
     uint64_t refusals, stalls;      // the device's, while this voice was in the output
+    // A REJOIN (os64/media_clock.h): the sound let go because the ear heard
+    // it later than the clock's reading by more than the bound, each time,
+    // and how many frames in all (counted in `dropped` too).
+    uint64_t rejoins, rejoin_dropped;
 
     // The audio thread's alone; the owner never touches it.
     struct {
@@ -125,6 +134,8 @@ typedef struct os64_media_output_voice {
         } piece[8];                 // where its frames lie in the block last written
         uint32_t pieces;            // 0 once that block is all in the device
         bool stale;                 // a clock voice stopped wanting sound: its frames in the device are from before
+        uint64_t rejoin_mark;       // a rejoin skipped past what the device held: reports before the
+                                    // stream reaches here are of that, and say nothing new
     } priv;
 } os64_media_output_voice_t;
 
@@ -138,7 +149,8 @@ int os64_media_output_create(os64_media_output_t **out);
 int os64_media_output_destroy(os64_media_output_t *o);
 
 // Adds a voice the owner has filled in (its told fields zeroed, `position`
-// -1). Not under the owner's lock. Returns 0, or OS64_MEDIA_BAD_ARGS.
+// -1). Registration clears starting; the owner can request a start once added.
+// Not under the owner's lock. Returns 0, or OS64_MEDIA_BAD_ARGS.
 int os64_media_output_add(os64_media_output_t *o, os64_media_output_voice_t *v);
 
 // Rings the audio thread: an owner changed what it asks (play, pause, a

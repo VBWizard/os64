@@ -288,8 +288,10 @@ long pipe_read(pipe_t *p, char *buf, size_t len, uint64_t deadline)
 	if (len == 0)
 		return 0;
 
-	core_local_storage_t *cls = get_core_local_storage();
-	thread_t *self = cls->currentThread;
+	// One GS-relative load: the thread executing this wherever it is
+	// resumed. Taken again per call, a two-step read (the CPU's storage,
+	// then its currentThread) split by a move would name the old CPU's.
+	thread_t *self = current_thread();
 
 	for (;;)
 	{
@@ -381,8 +383,10 @@ long pipe_write(pipe_t *p, const char *buf, size_t len)
 	if (len == 0)
 		return 0;
 
-	core_local_storage_t *cls = get_core_local_storage();
-	thread_t *self = cls->currentThread;
+	// One GS-relative load: the thread executing this wherever it is
+	// resumed. Taken again per call, a two-step read (the CPU's storage,
+	// then its currentThread) split by a move would name the old CPU's.
+	thread_t *self = current_thread();
 
 	size_t written = 0;
 

@@ -18,7 +18,8 @@
 //
 // A READING NEVER MOVES BACKWARD AND NEVER STEPS, except where it is moved
 // on purpose: a seek is told where to go, and a report that finds it behind
-// the ear by more than THE BOUND (below) steps it forward. Otherwise it
+// the ear by more than THE BOUND (below) steps it forward, unless that
+// report ends a REJOIN (below), which never steps. Otherwise it
 // rises with `t`, and an event leaves the reading at its own `now` where it
 // was. A reading taken AHEAD, for a `t` past the next event, is a forecast
 // that event may revise down (a starve freezes the reading at the starve's
@@ -35,17 +36,41 @@
 // enough from report to report to leave pictures unshown.
 //
 // HOLDS. The reading stands still in four places, and each has an end:
-// - STARTING: after play or seek with the heard source, the reading holds
-//   until the first ADVANCING report of the current generation, so the
-//   picture does not run ahead of a sound the device has not yet made
-//   heard. If none has come within the hold's BOUND it runs at real time
-//   from where it held, so a silent device never freezes the picture; the
-//   first advancing report then becomes drift. The bound is the player's
-//   (os64_media_clock_hold), because the first report cannot come before
-//   the sink's delay has passed: the larger of
-//   OS64_MEDIA_CLOCK_START_HOLD_US and that delay plus 150 ms. A change to
-//   the heard source while running (unmute) does NOT hold: a picture
-//   already moving keeps moving, at real time, until the first report.
+// - STARTING: after play or seek with the heard source (every start: a
+//   play, a resume after a pause or a buffering stall, a seek), the
+//   reading holds until the first ADVANCING report of the current
+//   generation, so the picture does not run ahead of a sound the device
+//   has not yet made heard, to be held back once it is. Other browsers
+//   hold the picture the same way: time does not move until the sound
+//   starts. If no report has come within the hold's BOUND it runs at real
+//   time from where it held, so a silent device never freezes the picture;
+//   the first advancing report then becomes drift. The bound is the
+//   player's (os64_media_clock_hold): the larger of
+//   OS64_MEDIA_CLOCK_START_HOLD_US, a sink's start latency, and the sink's
+//   delay plus 150 ms. It runs from the start, and again from the moment
+//   the device first takes this start's sound
+//   (os64_media_clock_device_took), which can be later, so it measures the
+//   sink's latency and not the player's. A hold already run out is never
+//   lengthened: the reading has moved. No ear, no hold: the
+//   monotonic source (no sound, muted, refused) starts running at once.
+//   A media paused, given its voice, then played is a START: the hold.
+// - NOT A HOLD: A REJOIN. A RUNNING media that gains its voice takes the
+//   heard source while it runs (os64_media_clock_source), and that is
+//   always the same rejoin, whatever gave it the voice: an unmute, the
+//   device coming free (another program's, or refused, and now open), or
+//   a place in a full mix (os64/media_output.h). (A volume of zero does
+//   not take a picture's voice away, so its return is no rejoin.) A rejoin
+//   never holds and never steps: the reading runs at real time
+//   (AWAITING) while reports find the ear behind it by more than the
+//   bound, and each such report says how late the ear is
+//   (os64_media_clock_late) for the player to let that much of the sound
+//   go; the first report finding the ear within the bound, or ahead, has
+//   the clock follow the ear from the reading it has, the difference taken
+//   as drift and worked off by the slew. That is how the two readings join:
+//   the reading at that report is where following starts, so it neither
+//   stands still nor steps. (Ahead by more than the bound, the drift is
+//   more than the bound, and the slew takes it all: the reports after it
+//   allow what that slew has left to do, and step only past it.)
 // - STARVED: a report that says the ear is not advancing (the sound ran
 //   dry, the stream was held) holds the reading, drift and all, because
 //   the sound is the master. IT HOLDS FOR AS LONG AS IT IS TOLD: a fresh
@@ -62,7 +87,8 @@
 //   ear is within it; the slew takes the rest. One finding it more than
 //   the bound BEHIND steps it forward to the bound, the one step forward a
 //   report may make (the pace drops what it passes). The bound applies at
-//   every advancing report, whatever the clock was doing before it. So
+//   every advancing report, whatever the clock was doing before it, but a
+//   rejoin's (NOT A HOLD, above). So
 //   following, the drift is never more than the bound once a hold has
 //   ended, whatever the sound does; during a hold the reading is ahead by
 //   what the report found (a gap can carry it the trust past where the ear
@@ -94,9 +120,13 @@
 #define OS64_MEDIA_CLOCK_HEARD      1
 
 // The least a start on the heard source holds for its first advancing
-// report before running anyway: a quarter second, the bound a new clock
-// has, to tune on the P5.
-#define OS64_MEDIA_CLOCK_START_HOLD_US 250000
+// report before running anyway: a sink's START LATENCY, from the device
+// taking the sound to the ear hearing it. Bluetooth headphones restarting
+// their stream took about a second on the P5 (gplay: "first heard after
+// 1056 ms"); two seconds is that with room. A healthy start ends its hold
+// at its first report, long before the bound; the bound only decides how
+// long a device that never makes a sound heard freezes the picture.
+#define OS64_MEDIA_CLOCK_START_HOLD_US 2000000
 
 // How long past the moment a report describes the ear is trusted to be
 // moving, until the player says otherwise (os64_media_clock_still). It is
@@ -119,7 +149,8 @@
 #define OS64_MEDIA_CLOCK_RUNNING        1   // monotonic
 #define OS64_MEDIA_CLOCK_STARTING       2   // heard: holding for the first advancing report
 #define OS64_MEDIA_CLOCK_STARTING_LATE  3   // heard: the hold ran out; running at real time
-#define OS64_MEDIA_CLOCK_AWAITING       4   // heard, changed to while running: real time until a report
+#define OS64_MEDIA_CLOCK_AWAITING       4   // heard, rejoined while running: real time until a report
+                                            // finds the ear within the bound
 #define OS64_MEDIA_CLOCK_FOLLOWING      5   // heard: following the reports
 #define OS64_MEDIA_CLOCK_STARVED        6   // heard: the last report was not advancing; holding
 #define OS64_MEDIA_CLOCK_STILL          7   // heard: the last report outlived its trust; holding
@@ -132,13 +163,20 @@ typedef struct {
     int64_t base;           // the reading at `since`, drift included (units of media_clock.c);
                             // following, what it holds at while ahead by more than the bound
     int64_t hold_until;     // STARTING: wall when the hold ends
-    int64_t hold_us;        // the bound a start's hold is given (os64_media_clock_hold)
+    bool took;              // STARTING: the device has taken this start's sound (hold_until moved for it)
+    int64_t hold_us;        // the bound the next start's hold is given (os64_media_clock_hold)
+    int64_t start_bound_us; // STARTING: the bound this start was given, which a take extends by
     int64_t still_us;       // the last report's trust
     int64_t still_next;     // the trust the next report takes (os64_media_clock_still)
     int64_t heard;          // FOLLOWING: the reported frame (units) ...
     int64_t heard_wall;     // ... and when it reached the ear
     int64_t drift;          // FOLLOWING: the reading minus the heard view, at `slew_since` (units),
-                            // never more than the bound either way
+                            // never more than the bound either way, but after a rejoin's join with the
+                            // ear ahead of the reading, until the slew has worked that within it
+    int64_t rejoin_drift;   // that join's drift (units, below minus the bound), and when it was set:
+    int64_t rejoin_wall;    // reports meanwhile allow what its slew leaves, never stepping it; 0 none
+    int64_t late;           // AWAITING: frames the ear was behind the reading at the last report,
+                            // more than the bound; 0 for none (os64_media_clock_late)
     int64_t slew_since;     // FOLLOWING: wall when the drift starts being worked off
     // For a readout; never reset.
     uint64_t reports;       // taken
@@ -148,7 +186,10 @@ typedef struct {
     uint64_t stills;        // reports that came after the ear had been taken as stopped
     uint64_t held_ahead;    // reports after which the reading held, ahead by more than the bound
     uint64_t jumped_behind; // reports after which it stepped forward, behind by more
+    uint64_t rejoins;       // rejoins that joined the ear (a report within the bound, or ahead)
+    uint64_t rejoins_late;  // reports while rejoining that found the ear late by more than the bound
     int64_t start_wait_us;  // the last start's wait for its first advancing report
+    int64_t start_held_us;  // how long the last start's reading stood still (its hold, to its end)
     uint64_t report_ages[OS64_MEDIA_CLOCK_AGE_BUCKETS]; // following: the last report's age when replaced
 } os64_media_clock_t;
 
@@ -169,6 +210,11 @@ void os64_media_clock_source(os64_media_clock_t *c, int source, int64_t now);
 // The bound the next start's hold is given, in microseconds (a value
 // below 1 is taken as 1). A start already holding keeps its own.
 void os64_media_clock_hold(os64_media_clock_t *c, int64_t us);
+// The device took the first of `generation`'s sound for this start at wall
+// `wall`: a start still holding holds to `wall` plus its bound, if that is
+// later. Later calls in the same start, calls of another generation, and
+// calls once the hold has run out or ended change nothing.
+void os64_media_clock_device_took(os64_media_clock_t *c, uint32_t generation, int64_t wall);
 // How long past the moment it describes a report is trusted, in
 // microseconds (a value below 1 is taken as 1): OS64_MEDIA_CLOCK_STILL_US.
 // It applies from the next advancing report, so a reading already held is
@@ -182,6 +228,13 @@ void os64_media_clock_still(os64_media_clock_t *c, int64_t us);
 // awaiting, one not advancing or heard before the wait began.
 bool os64_media_clock_heard(os64_media_clock_t *c, uint32_t generation, int64_t frame, int64_t frame_wall,
                             bool advancing, int64_t now);
+
+// A REJOIN's last report found the ear this many frames behind the reading
+// (more than the bound); 0 for none. Cleared by os64_media_clock_late_taken
+// once the player has let that much sound go, and by any change of source,
+// seek or pause.
+int64_t os64_media_clock_late(const os64_media_clock_t *c);
+void os64_media_clock_late_taken(os64_media_clock_t *c);
 
 // The media frame showing at wall time `t`.
 int64_t os64_media_clock_read(const os64_media_clock_t *c, int64_t t);

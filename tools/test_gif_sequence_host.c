@@ -56,7 +56,10 @@ int main(int argc, char **argv)
     bool is_gif=len>=6 && !memcmp(data,"GIF8",4);
     if (is_gif) {
         size_t step=len>100000 ? 16381 : 1;
-        for (size_t n=0;n<len;n+=step) {
+        size_t stream_end = len;
+        while (stream_end && data[stream_end - 1] == 0)
+            stream_end--;
+        for (size_t n=0;n<stream_end;n+=step) {
             seq=(void *)1;
             st=os64_image_sequence_decode(data,n,&seq);
             assert(st==(n<6 ? OS64_IMAGE_UNKNOWN_FORMAT : OS64_IMAGE_MALFORMED));

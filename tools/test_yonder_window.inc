@@ -353,7 +353,33 @@ static void window_stack_case(void) {
     check(yonder_script_stack_limit((size_t)16<<20)==((size_t)8<<20),"window: a 16 MiB stack stops the engine at 8 MiB");
 }
 
+/* A page's own script on its own window, frames off and on (IFRAME.md
+ * F.7.12: on, `window` is its proxy, answered from the page's own realm
+ * without the access walk): an author's accessor sees the window as `this`,
+ * `window.x` and a bare `x` are one property both ways, and a receiver that
+ * is not the window is kept. The answer is the first broken rule's name. */
+static void window_own_case(void) {
+    loop_page("<p id=out>x</p><script>var out=document.getElementById('out');try{"
+        "function rule(c,m){if(!c)throw m}"
+        "var seen=[];"
+        "Object.defineProperty(window,'acc',{get(){seen.push(this===window&&this===self&&this===globalThis);return 5},"
+            "set(v){seen.push(this===window&&v===6)},configurable:true});"
+        "rule(window.acc===5&&self.acc===5&&globalThis.acc===5&&acc===5,'getter');"
+        "window.acc=6;self.acc=6;acc=6;rule(seen.length===7&&seen.every(x=>x),'accessor this');"
+        "window.wx=1;rule(wx===1&&'wx' in window,'window.x then x');"
+        "var bx=2;rule(window.bx===2,'var then window.x');window.bx=3;rule(bx===3,'window.x writes the var');"
+        "var other={};Object.defineProperty(window,'who',{get(){return this},set(v){this.put=v},configurable:true});"
+        "rule(Reflect.get(window,'who',other)===other&&Reflect.get(window,'who')===window,'get receiver');"
+        "rule(Reflect.set(window,'who',7,other)&&other.put===7&&!('put' in window),'set receiver');"
+        "rule(Reflect.set(window,'plain',9,other)&&other.plain===9&&!('plain' in window),'data receiver');"
+        "out.textContent='ok'}catch(e){out.textContent=String(e)}</script>");
+    check(loop_settle() && script_rebuild() && probe_text_is("out","ok"),
+        "window: a page's accessors, names and receivers on its own window");
+    loop_drop();
+}
+
 static void window_cases(void) {
+    window_own_case();
     window_stack_case();
     window_overflow_case();
     window_message_case();

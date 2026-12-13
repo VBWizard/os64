@@ -7,6 +7,8 @@
 // "arg i is a user pointer the dispatcher must range-check".
 
 #include "gui/gui_client.h"
+#include "storage_alerts.h"
+#include "strings/strings.h"
 #include "gui/gui_internal.h"
 #include "gui/window.h"
 #include "gui/compositor.h"
@@ -355,6 +357,19 @@ int64_t gui_window_create(const char *title, int32_t x, int32_t y,
 		if ((int64_t)y+h>kFrameBuffer.height) y=(int32_t)(kFrameBuffer.height-h);
 	}
 
+	bool primary = (flags & OS64_GUI_CREATE_PRIMARY) && task && task->exename[0];
+	if (primary) {
+		for (unsigned i = 0; i < GUI_MAX_WINDOWS; ++i) {
+			window_t *other = s_handles[i];
+			if (other && !other->retiring && !strcmp(other->primary_app, task->exename)) {
+				input_event_t activate = { .type = INPUT_EVENT_ACTIVATE };
+				wm_deliver_event(other, &activate);
+				failure = GUI_ERR_BUSY;
+				gui_unlock(irqflags);
+				goto undo_pivot;
+			}
+		}
+	}
 	int64_t handle = 0;
 	for (int i = 0; i < GUI_MAX_WINDOWS; i++) {
 		if (!s_handles[i]) {
@@ -384,6 +399,8 @@ int64_t gui_window_create(const char *title, int32_t x, int32_t y,
 		goto undo_pivot;
 	}
 
+	if (primary)
+		strncpy(win->primary_app, task->exename, sizeof(win->primary_app) - 1);
 	if (pivot) {
 		// The swap: the kmalloc back buffer retires, the task-backed pages
 		// take its place. The kernel's view is the HHDM alias — valid
@@ -559,6 +576,42 @@ int64_t gui_window_set_title(int64_t handle, const char *title, uint64_t flags)
 	wm_set_title(win, title, (flags & GUI_WINDOW_TITLE_UTF8) != 0);
 	gui_unlock(irqflags);
 	return 0;
+}
+
+int64_t gui_corner_place(int64_t handle, uint64_t options, uint64_t right, uint64_t top)
+{
+	if (options != OS64_GUI_CORNER_RETURN_FOCUS &&
+	    (options & ~(uint64_t)(OS64_GUI_CORNER_SKIP_SWITCHER | OS64_GUI_CORNER_ATTENTION)))
+		return GUI_ERR_BAD_ARGS;
+	int64_t err = 0;
+	uint64_t flags = gui_lock(GUI_LOCK_WINDOW);
+	window_t *w = handle_lookup_owned(handle, &err);
+	if (w) {
+		if (options == OS64_GUI_CORNER_RETURN_FOCUS)
+			wm_corner_return_focus(w);
+		else if (right > kFrameBuffer.width || top > kFrameBuffer.height ||
+		    (w->flags & (GUI_WINDOW_DESKTOP | GUI_WINDOW_FULL_SCREEN | GUI_WINDOW_POPUP)))
+			err = GUI_ERR_BAD_ARGS;
+		else {
+			int32_t x = (int32_t)(kFrameBuffer.width - right) - w->frame.w;
+			int32_t y = (int32_t)top;
+			if (x < 0) x = 0;
+			if (w->frame.x != x || w->frame.y != y) wm_move(w, x, y);
+			window_t *front = wm_focus_root(wm_focused());
+			bool fullscreen = front && front->owner != w->owner && (front->flags & GUI_WINDOW_FULL_SCREEN);
+			// Any primary can request this band. Limit how much of a game it can
+			// cover, even if its owner stalls and never withdraws the request.
+			bool compact = w->frame.w <= OS64_GUI_ATTENTION_MAX_WIDTH &&
+			               w->frame.h <= OS64_GUI_ATTENTION_MAX_HEIGHT &&
+			               right <= OS64_GUI_ATTENTION_MAX_INSET && top <= OS64_GUI_ATTENTION_MAX_INSET;
+			wm_corner_policy(w, options & OS64_GUI_CORNER_SKIP_SWITCHER,
+			                 (options & OS64_GUI_CORNER_ATTENTION) && compact &&
+			                 w->primary_app[0] && storage_alert_pending());
+			err = fullscreen ? 1 : 0;
+		}
+	}
+	gui_unlock(flags);
+	return err;
 }
 
 int64_t gui_window_set_pinned(int64_t handle,uint64_t pinned)

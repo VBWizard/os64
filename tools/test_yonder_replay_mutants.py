@@ -36,6 +36,8 @@ PROOF = 'tools/test_yonder_replay_host.sh'
 WINDOW = 'tools/test_yonder_scripts_host.sh'
 DIAG = 'userland/apps/yonder/diag.c'
 YONDER = 'userland/apps/yonder/yonder.c'
+PRELOADS = 'userland/apps/yonder/style_preload.inc'
+SHEET_ID = 'userland/apps/yonder/diag.h'
 DIFF = str(pathlib.PurePath('tools', 'yonder_corpus_diff.py'))
 
 # THE INPUTS A VERSION 2 RECORD MUST SAY (REPLAY.md § 3), the runner's
@@ -321,10 +323,32 @@ mutants = [
      '    diag_cookies(g.stream.diag, g.stream.head.url, g.stream.head.encrypted);',
      '', PROOF),
     ('cookies-taken-after-scripts', YONDER,
-     '    yonder_diag_head_fact(p->diag, "final address", p->way.url);',
-     '    yonder_diag_head_fact(p->diag, "final address", p->way.url);\n'
+     '    yonder_diag_fact(p->diag, "arrived after", v);',
+     '    yonder_diag_fact(p->diag, "arrived after", v);\n'
      '    diag_cookies(p->diag, p->way.url, yonder_scripts_encrypted(p->scripts));',
      WINDOW),
+    # § 3: the final address is the response's, taken at the head; a page
+    # whose `load` pushes state replays from where it came from.
+    ('final-address-taken-after-load', YONDER,
+     '    yonder_diag_fact(p->diag, "arrived after", v);',
+     '    yonder_diag_fact(p->diag, "arrived after", v);\n'
+     '    yonder_diag_head_fact(p->diag, "final address", p->way.url);',
+     PROOF),
+    # § 4: a style preload's fetch is kept at its arrival, and the sheet
+    # it feeds keeps nothing more.
+    ('preload-not-kept', PRELOADS,
+     '    bool came = got != NULL && got->fetched && got->usable;\n    diag_keep(',
+     '    bool came = got != NULL && got->fetched && got->usable;\n    if (false) diag_keep(',
+     PROOF),
+    # § 4: a preload's identity is marked as a preload's, so a preload and
+    # a stylesheet for one address at the same place are two jobs.
+    ('preload-identity-unmarked', SHEET_ID,
+     '    return (uint32_t)index | (preload ? YONDER_DIAG_SHEET_PRELOAD : 0u);',
+     '    (void)preload;\n    return (uint32_t)index;', PROOF),
+    ('fed-sheet-kept-again', YONDER,
+     '    if (!job->input_present)\n        diag_keep(',
+     '    if (true)\n        diag_keep(',
+     PROOF),
     ('setting-change-unmarked', YONDER,
      '        if (then != NULL && !os64_streq(then, diag_setting(kDiagSettings[i], now, sizeof(now))))',
      '        if (false && then != NULL && !os64_streq(then, diag_setting(kDiagSettings[i], now, sizeof(now))))',
@@ -367,6 +391,23 @@ mutants = [
     ('diff-unjudged-passes', DIFF,
      '    if unjudged:\n        return 2\n',
      '    if False:\n        return 2\n', PROOF),
+    # The self-test's own rule for a fixture that goes elsewhere by itself:
+    # incomplete for that and nothing else, gone where the page went.
+    ('going-any-incomplete', RUNNER,
+     '    static const char kHead[]="\\nREPLAY state: incomplete navigation ";',
+     '    static const char kHead[]="\\nREPLAY state: incomplete ";', PROOF),
+    ('going-with-more-incomplete', RUNNER,
+     '    bool as=!strcmp(want.p,going) && lines==1;',
+     '    bool as=!strcmp(want.p,going) && lines>=1;', PROOF),
+    ('going-anywhere', RUNNER,
+     '    bool as=!strcmp(want.p,going) && lines==1;',
+     '    bool as=lines==1;', PROOF),
+    ('going-where-kept-did-not', RUNNER,
+     '    if(to==NULL && going==NULL) return true;',
+     '    if(to==NULL) return true;', PROOF),
+    ('kept-going-replay-not', RUNNER,
+     '    if(to==NULL && going==NULL) return true;',
+     '    if(going==NULL) return true;', PROOF),
 ]
 
 caught, missed, unbuilt = [], [], []

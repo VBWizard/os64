@@ -53,7 +53,11 @@ static void *chunk_alloc(os64_arena_t *arena, arena_chunk_t *chunk,
     return out;
 }
 
-void *os64_arena_alloc_aligned(os64_arena_t *arena, size_t size, size_t alignment)
+// A chunk the arena grows by is booked to `caller` (os64/mem.h, the `_from`
+// doors): the code whose allocation made the arena grow, which each public
+// entry below reads as its own return address, so the row names the arena's
+// user rather than the arena.
+static void *alloc_from(os64_arena_t *arena, size_t size, size_t alignment, const void *caller)
 {
     if (!arena || !size || !alignment || (alignment & (alignment - 1)))
         return NULL;
@@ -84,12 +88,12 @@ void *os64_arena_alloc_aligned(os64_arena_t *arena, size_t size, size_t alignmen
     size_t capacity = arena->next_capacity > need ? arena->next_capacity : need;
     if (capacity > available - sizeof(arena_chunk_t))
         capacity = available - sizeof(arena_chunk_t);
-    arena_chunk_t *chunk = os64_malloc(sizeof(*chunk) + capacity);
+    arena_chunk_t *chunk = os64_malloc_from(sizeof(*chunk) + capacity, caller);
     // The growth target is a preference: a smaller block may still fit in
     // the heap when the preferred chunk cannot be supplied. Retry once.
     if (!chunk && capacity > need) {
         capacity = need;
-        chunk = os64_malloc(sizeof(*chunk) + capacity);
+        chunk = os64_malloc_from(sizeof(*chunk) + capacity, caller);
     }
     if (!chunk)
         return NULL;
@@ -114,29 +118,34 @@ void *os64_arena_alloc_aligned(os64_arena_t *arena, size_t size, size_t alignmen
     return chunk_alloc(arena, chunk, size, alignment);
 }
 
-void *os64_arena_alloc(os64_arena_t *arena, size_t size)
+void *__attribute__((noinline)) os64_arena_alloc_aligned(os64_arena_t *arena, size_t size, size_t alignment)
 {
-    return os64_arena_alloc_aligned(arena, size, ARENA_ALIGNMENT);
+    return alloc_from(arena, size, alignment, __builtin_return_address(0));
 }
 
-void *os64_arena_calloc(os64_arena_t *arena, size_t count, size_t size)
+void *__attribute__((noinline)) os64_arena_alloc(os64_arena_t *arena, size_t size)
+{
+    return alloc_from(arena, size, ARENA_ALIGNMENT, __builtin_return_address(0));
+}
+
+void *__attribute__((noinline)) os64_arena_calloc(os64_arena_t *arena, size_t count, size_t size)
 {
     if (!count || !size || count > SIZE_MAX / size)
         return NULL;
-    void *out = os64_arena_alloc(arena, count * size);
+    void *out = alloc_from(arena, count * size, ARENA_ALIGNMENT, __builtin_return_address(0));
     if (out)
         os64_memset(out, 0, count * size);
     return out;
 }
 
-char *os64_arena_strdup(os64_arena_t *arena, const char *string)
+char *__attribute__((noinline)) os64_arena_strdup(os64_arena_t *arena, const char *string)
 {
     if (!arena || !string)
         return NULL;
     size_t length = os64_strlen(string);
     if (length == SIZE_MAX)
         return NULL;
-    char *out = os64_arena_alloc(arena, length + 1);
+    char *out = alloc_from(arena, length + 1, ARENA_ALIGNMENT, __builtin_return_address(0));
     if (out)
         os64_memcpy(out, string, length + 1);
     return out;

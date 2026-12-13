@@ -151,7 +151,8 @@ typedef struct {
         const os64_geometry_stroke_t *, os64_geometry_outline_t **);
 } os64_geometry_backend_t;
 
-/* Width zero produces an empty outline. ARCS joins and non-butt degenerate
+/* Width zero produces an empty outline. A positive radius that rounds to zero
+ * on the planned grid contributes no centerline ink. ARCS joins and non-butt degenerate
  * subpaths containing segments return UNSUPPORTED. Nonzero open strokes with
  * round caps/joins whose discarded control polygon stays within one working
  * unit of its start instead retain a round tip. Other curves discarded by

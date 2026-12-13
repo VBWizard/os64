@@ -30,10 +30,16 @@ typedef enum { YONDER_CENSUS_OF_LAYOUT, YONDER_CENSUS_OF_CASCADE, YONDER_CENSUS_
 
 // A part with a name: an owner, or one of an owner's kinds. `unit` names
 // what `count` counts ("boxes", "nodes"); NULL for a count not printed.
+// An owner may name a second holding apart from its own number, memory it
+// answers for that is not the page's own or not its own storage: that is
+// its ASIDE, named, with its own bytes, count and unit
+// (yonder_census_aside), and NULL when it has none.
 typedef struct {
     const char *name;
     uint64_t bytes, count;
     const char *unit;
+    const char *aside, *aside_unit;
+    uint64_t aside_bytes, aside_count;
 } yonder_census_entry_t;
 
 typedef struct {
@@ -72,6 +78,10 @@ typedef struct {
 // dropped, which a sheet built by yonder never reaches.
 void yonder_census_owner(yonder_census_sheet_t *sheet, const char *name, uint64_t bytes, uint64_t count,
                          const char *unit);
+// The aside of the owner called `owner`, which must already be on the
+// sheet (otherwise nothing is kept); a second call replaces the first.
+void yonder_census_aside(yonder_census_sheet_t *sheet, const char *owner, const char *aside, uint64_t bytes,
+                         uint64_t count, const char *unit);
 // One of libdom's kinds, census tier.
 void yonder_census_dom_kind(yonder_census_sheet_t *sheet, const char *name, uint64_t bytes, uint64_t blocks);
 // One part of an owner the census tier breaks down; past
@@ -80,9 +90,10 @@ void yonder_census_part(yonder_census_sheet_t *sheet, yonder_census_of_t of, con
 
 // The summary (the record's `memory` line, its value only): the process
 // heap first, as mapped, with how much of what is live in it no owner
-// counts; then each owner, biggest first, as `name value [count unit]`
-// separated by "; ". Always NUL-terminated and within both `cap` and
-// YONDER_CENSUS_SUMMARY_MAX; owners that would not fit are dropped,
+// counts (an owner's aside is counted); then each owner, biggest first by
+// what it holds with its aside, as `name value [count unit]` and, with an
+// aside, ` (aside value [count unit])`, separated by "; ". Always
+// NUL-terminated and within both `cap` and YONDER_CENSUS_SUMMARY_MAX; owners that would not fit are dropped,
 // smallest first, and the line ends ";..." to say so; a `cap` under 5 gets
 // an empty line. Answers the length.
 size_t yonder_census_summary(const yonder_census_sheet_t *sheet, char *out, size_t cap);

@@ -21,7 +21,7 @@ void audio_stream_init(audio_stream_t *s, int16_t *ring, uint32_t capacity_frame
 	s->ring = ring;
 	s->capacity = capacity_frames;
 	s->rate = rate;
-	s->volume = 100;
+	s->volume = s->last_audible_volume = 100;
 	set_gain(s);
 }
 
@@ -261,6 +261,39 @@ static int16_t apply_gain(int16_t sample, int32_t gain_q15)
 	return (int16_t)(((int32_t)sample * gain_q15) / GAIN_UNITY);
 }
 
+// Two short triangle-wave notes with a tapered envelope. The media position
+// counts ring frames; a reminder has its own cursor even during a media pause.
+bool audio_stream_chime(audio_stream_t *s)
+{
+	if (s->failed || !s->volume || !s->rate || s->chime_remaining) return false;
+	s->chime_remaining = s->rate / 3;
+	return s->chime_remaining != 0;
+}
+
+static uint32_t mix_chime(audio_stream_t *s, int16_t *out, uint32_t frames)
+{
+	uint32_t n = frames < s->chime_remaining ? frames : s->chime_remaining;
+	uint32_t length = s->rate / 3, half = length / 2;
+	for (uint32_t i = 0; i < n; ++i) {
+		uint32_t elapsed = length - s->chime_remaining--;
+		bool second = elapsed >= half;
+		uint32_t pos = second ? elapsed - half : elapsed;
+		uint32_t phase = (pos * (second ? 660u : 523u)) % s->rate;
+		uint32_t triangle = phase < s->rate / 2 ? phase : s->rate - phase;
+		int32_t signal = (int32_t)(triangle * 12000 / s->rate) - 3000;
+		uint32_t end = second ? length - half : half;
+		uint32_t ramp = end - pos < pos ? end - pos : pos;
+		uint32_t fade = s->rate / 100 + 1;
+		if (ramp < fade) signal = signal * (int32_t)ramp / (int32_t)fade;
+		signal = apply_gain((int16_t)signal, s->gain_q15);
+		for (unsigned ch = 0; ch < 2; ++ch) {
+			int32_t mixed = out[2*i + ch] + signal;
+			out[2*i + ch] = mixed > 32767 ? 32767 : mixed < -32768 ? -32768 : mixed;
+		}
+	}
+	return n;
+}
+
 audio_pulled_t audio_stream_pull(audio_stream_t *s, const void *sink, int16_t *out,
                                  uint32_t frames, uint64_t now_us)
 {
@@ -272,16 +305,17 @@ audio_pulled_t audio_stream_pull(audio_stream_t *s, const void *sink, int16_t *o
 		r.yours = false;
 		return r;
 	}
-	if (s->paused)
+	if (s->paused && !s->chime_remaining)
 	{
 		r.paused = true;
 		return r;
 	}
 
-	// One generation's frames a pull: an earlier owner's first, and the pull
-	// that ends them is silence from there on.
+	// Consume at most one media generation per pull. Mix the notification
+	// after filling any remaining output with silence.
 	uint32_t n;
-	if (s->old_frames > 0)
+	if (s->paused) n = 0;
+	else if (s->old_frames > 0)
 	{
 		n = frames < s->old_frames ? frames : s->old_frames;
 		s->old_frames -= n;
@@ -306,20 +340,21 @@ audio_pulled_t audio_stream_pull(audio_stream_t *s, const void *sink, int16_t *o
 		out[i * 2] = 0;
 		out[i * 2 + 1] = 0;
 	}
-	r.frames = n;
-	s->taken_micros = now_us;
+	uint32_t tone = mix_chime(s, out, frames);
+	r.frames = n > tone ? n : tone;
+	if (!s->paused) s->taken_micros = now_us;
 
 	if (s->tap != NULL)
 	{
-		tap_span(s, r.generation, s->total_given, now_us, false, out, n);
-		tap_span(s, s->generation, s->total_given + n, now_us, true, out + n * 2, frames - n);
+		tap_span(s, r.generation, s->total_given, now_us, false, out, r.frames);
+		tap_span(s, s->generation, s->total_given + r.frames, now_us, true, out + r.frames * 2, frames - r.frames);
 	}
 	s->total_given += frames;
-	s->total_silence += frames - n;
+	s->total_silence += frames - r.frames;
 
 	// An underrun is a pull that came up short of an open stream that has
 	// been written to, counted once until a write ends the dry spell.
-	if (n < frames && s->fill == 0 && s->open && s->written && !s->failed && !s->dry_counted)
+	if (!s->paused && n < frames && s->fill == 0 && s->open && s->written && !s->failed && !s->dry_counted)
 	{
 		s->dry_counted = true;
 		s->underruns++;
@@ -358,6 +393,8 @@ bool audio_stream_set_volume(audio_stream_t *s, uint32_t volume)
 	if (volume > 100)
 		return false;
 	s->volume = volume;
+	if (volume) s->last_audible_volume = volume;
+	else s->chime_remaining = 0;
 	set_gain(s);
 	return true;
 }
@@ -386,6 +423,7 @@ bool audio_stream_sink_volume_set(audio_stream_t *s, const void *sink, uint32_t 
 
 void audio_stream_sink_attach(audio_stream_t *s, const void *sink)
 {
+	s->chime_remaining = 0;
 	s->sink = sink;
 	s->failed = false;
 	s->delay_us = 0;
@@ -406,6 +444,7 @@ void audio_stream_sink_failed(audio_stream_t *s, const void *sink)
 	if (s->sink != sink)
 		return;
 	s->failed = true;
+	s->chime_remaining = 0;
 	s->head = 0;
 	s->fill = 0;
 	s->old_frames = 0;
@@ -441,14 +480,14 @@ bool audio_stream_writer_should_wake(const audio_stream_t *s)
 
 bool audio_stream_has_work(const audio_stream_t *s)
 {
-	return !s->failed && !s->paused && (s->open || s->fill > 0);
+	return !s->failed && (s->chime_remaining || (!s->paused && (s->open || s->fill > 0)));
 }
 
 // A failed sink's ring is emptied and takes no writes, so "frames in the
 // ring" already answers no for it.
 bool audio_stream_has_sound(const audio_stream_t *s, const void *sink)
 {
-	return s->sink == sink && !s->paused && s->fill > 0;
+	return s->sink == sink && (s->chime_remaining || (!s->paused && s->fill > 0));
 }
 
 uint32_t audio_clock_due(uint64_t anchor_us, uint64_t now_us, uint64_t taken,

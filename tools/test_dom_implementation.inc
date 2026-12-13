@@ -307,7 +307,8 @@ static void implementation_import_adopt_cases(void)
 }
 
 /* A document with no window: everything that would reach the host or the
- * page's parser does nothing, or says why not. */
+ * page's parser does nothing, or says why not. Its writes go to a parser of
+ * its own (test_dom_made_write.inc has those cases). */
 static void implementation_windowless_cases(void)
 {
     DomFixture f = event_fixture(event_html, "http://fixture.test/dir/page.html");
@@ -321,13 +322,13 @@ static void implementation_windowless_cases(void)
         "assert(d.location===null&&document.location===location,'no location');"
         "throws('TypeError',()=>{d.location='http://fixture.test/'});"
         "assert(d.cookie===''&&document.cookie==='a=1; b=2','cookie-averse');d.cookie='z=9';"
-        "throws('InvalidStateError',()=>d.write('<p>'));throws('InvalidStateError',()=>d.writeln('<p>'));"
-        "throws('InvalidStateError',()=>d.open());assert(d.close()===undefined);"
+        "d.write('<p id=w>');assert(d.getElementById('w')!==null&&d.readyState==='loading','a write opens it');"
+        "assert(d.close()===undefined&&d.readyState==='complete','close ends it');"
         "assert(d.defaultView===null&&document.defaultView===window,'no window for defaultView');"
         "assert(d.scrollingElement===d.documentElement,'its root scrolls');",
         "windowless: location, cookies, the parser and its view");
     check(cookie_heard[0] == 0, "windowless: a cookie set reaches no provider");
-    check(writes == 0, "windowless: a write reaches no parser");
+    check(writes == 0, "windowless: a write reaches no host parser");
     os64_dom_navigation_t ask;
     dom_script(&f, IMPL_ASSERT
         "d.body.innerHTML='<a id=far href=\"/far\">x</a><form id=f action=/send><input id=i>"

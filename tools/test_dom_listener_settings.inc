@@ -58,6 +58,31 @@ static JSValue listener_settings_retire(JSContext *ctx, JSValueConst self, int a
     return JS_UNDEFINED;
 }
 
+/* spend(): the deadline gone in one native call, which polls nothing.
+ * cancel(): the runtime cancelled from inside. */
+static JSValue listener_settings_spend(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
+{
+    (void)ctx; (void)self; (void)argc; (void)argv;
+    dom_clock += 5000000;
+    return JS_UNDEFINED;
+}
+
+static JSValue listener_settings_cancel(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
+{
+    (void)ctx; (void)self; (void)argc; (void)argv;
+    os64_js_cancel(listener_settings_runtime);
+    return JS_UNDEFINED;
+}
+
+static int32_t listener_settings_int(JSContext *ctx, const char *name)
+{
+    JSValue global = JS_GetGlobalObject(ctx), value = JS_GetPropertyStr(ctx, global, name);
+    int32_t n = -1;
+    if (JS_ToInt32(ctx, &n, value) < 0) n = -1;
+    JS_FreeValue(ctx, value); JS_FreeValue(ctx, global);
+    return n;
+}
+
 static void listener_object_identity(JSContext *ctx)
 {
     JSRuntime *engine = JS_GetRuntime(ctx);
@@ -89,7 +114,7 @@ static void listener_object_identity(JSContext *ctx)
 static void dom_listener_settings_cases(void)
 {
     for (int policy = OS64_JS_TEARDOWN_FATAL; policy <= OS64_JS_TEARDOWN_RECLAIM; policy++)
-    for (int mode = 0; mode < 12; mode++) {
+    for (int mode = 0; mode < 16; mode++) {
         p2b_ms = 1000; p2b_us = 1000000;
         os64_js_config_t config = fixture_config(); config.limits.memory_bytes = 64u << 20;
         os64_js_runtime_t *runtime = NULL; os64_js_outcome_t out;
@@ -213,11 +238,11 @@ static void dom_listener_settings_cases(void)
                 JS_RunGC(JS_GetRuntime(b));
                 realm_script(listener_settings_realms[0], "assert(weak.deref()===undefined);", "listener settings: captured edge participates in cycle collection");
                 for (unsigned cut = 1; cut <= 3; cut++) {
-                    dom_fail_at = dom_attempts + cut;
+                    cut_arm(&binding_cut, dom_attempts + cut);
                     const char *registration = "D.addEventListener('cut',B.listener)";
                     check(os64_js_realm_run(listener_settings_realms[0], registration, strlen(registration), "listener-allocation-cut", &out)
                           == OS64_JS_EXCEPTION, "listener settings: native registration allocation refusal");
-                    dom_fail_at = 0;
+                    cut_disarm(&binding_cut);
                     os64_dom_script_ended(bindings[0], "listener-allocation-cut", &out);
                 }
             } else if (mode <= 4) {
@@ -251,6 +276,53 @@ static void dom_listener_settings_cases(void)
                 realm_script(listener_settings_realms[0], "C.node.addEventListener('adopt',B.adopter);C.node.dispatchEvent(new Event('adopt'));",
                              "listener settings: adoption during listener lookup");
                 check(listener_settings_calls == 0, "listener settings: getter adoption rechecks activity owner before method");
+            } else if (mode >= 12) {
+                /* A listener dispatched from script is a borrowed callback:
+                 * it reads no clock, so a deadline it spends is noticed by
+                 * the next observation of the call that dispatched it, not
+                 * as it returns. Before that observation the dispatch's
+                 * second listener runs, and the caller's loop runs until
+                 * the engine's interrupt handler falls due, at most 10000
+                 * polls of the context that polls (one a turn of the loop).
+                 * Mode 12 keeps it in one realm; in mode 13 the listeners
+                 * are B's and the caller is A, so each context counts its
+                 * own polls: still at most 10000 in A's loop. Cancellation
+                 * (14) and the allocator's refusal (15) need no clock and
+                 * are latched as the first listener returns: the second
+                 * never runs. */
+                int caller = mode == 13 ? 0 : 3, owner = mode == 12 ? 3 : 1;
+                JSContext *owner_ctx = listener_settings_contexts[owner];
+                JSValue global = JS_GetGlobalObject(owner_ctx);
+                check(JS_SetPropertyStr(owner_ctx, global, "spend", JS_NewCFunction(owner_ctx, listener_settings_spend, "spend", 0)) >= 0 &&
+                      JS_SetPropertyStr(owner_ctx, global, "cancel", JS_NewCFunction(owner_ctx, listener_settings_cancel, "cancel", 0)) >= 0,
+                      "listener settings: budget seams installed");
+                JS_FreeValue(owner_ctx, global);
+                const char *first = mode == 14 ? "cancel()" : mode == 15 ? "try{new ArrayBuffer(128<<20)}catch(e){}" : "spend()";
+                char setup[256];
+                snprintf(setup, sizeof(setup), "globalThis.second=0;globalThis.first=()=>{%s};globalThis.later=()=>{second=1};", first);
+                realm_script(listener_settings_realms[owner], setup, "listener settings: budget listeners created");
+                const char *source = mode == 12
+                    ? "globalThis.after=0;globalThis.caught=0;addEventListener('spend',first);addEventListener('spend',later);"
+                      "try{dispatchEvent(new Event('spend'));for(;;)after++}catch(e){caught=1}"
+                    : "globalThis.after=0;globalThis.caught=0;addEventListener('spend',B.first);addEventListener('spend',B.later);"
+                      "try{dispatchEvent(new Event('spend'));for(;;)after++}catch(e){caught=1}";
+                os64_js_realm_run(listener_settings_realms[caller], source, strlen(source), "listener-budget", &out);
+                JSContext *caller_ctx = listener_settings_contexts[caller];
+                int32_t second = listener_settings_int(owner_ctx, "second"), after = listener_settings_int(caller_ctx, "after");
+                if (mode <= 13) {
+                    check(out.status == OS64_JS_LIMIT && out.limit == OS64_JS_LIMIT_EXECUTION,
+                          "listener settings: a deadline spent in a script-dispatched listener ends the call LIMIT");
+                    check(second == 1 && after >= 0 && after < 10000,
+                          "listener settings: the overrun is noticed within the interrupt handler's 10000 polls");
+                } else {
+                    check(out.status == (mode == 14 ? OS64_JS_CANCELLED : OS64_JS_LIMIT) &&
+                          (mode == 14 || out.limit == OS64_JS_LIMIT_MEMORY),
+                          "listener settings: a clockless failure inside a borrowed listener ends the call");
+                    check(second == 0 && after == 0,
+                          "listener settings: a clockless failure is latched as the listener returns");
+                }
+                check(listener_settings_int(caller_ctx, "caught") == 0,
+                      "listener settings: the budget's verdict never enters the dispatching caller's catch");
             } else if (mode >= 10) {
                 realm_script(listener_settings_realms[1], mode == 10
                     ? "globalThis.slow={handleEvent(){globalThis.entered=1;while(true){}}};"

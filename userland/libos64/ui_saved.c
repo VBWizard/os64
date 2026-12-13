@@ -118,6 +118,10 @@ int os64_ui_theme_load(const char *name, os64_ui_theme_t *theme)
 
 int os64_ui_theme_save_snapshot(const char *name, const os64_ui_theme_t *theme,
     const char *base, size_t base_length, bool replace)
+{ return os64_ui_theme_save_alert(name,theme,base,base_length,replace,NULL); }
+
+int os64_ui_theme_save_alert(const char *name, const os64_ui_theme_t *theme,
+    const char *base, size_t base_length, bool replace, const uint32_t *alert)
 {
     char dir[OS64_CONF_PATH_MAX], path[OS64_CONF_PATH_MAX];
     char temp[OS64_CONF_PATH_MAX], text[SNAPSHOT_MAX + 1];
@@ -142,6 +146,14 @@ int os64_ui_theme_save_snapshot(const char *name, const os64_ui_theme_t *theme,
              text, sizeof(text));
         if (len < 0) return len == OS64_CONF_NO_MEMORY ? OS64_UI_THEME_IO : OS64_UI_THEME_LIMIT;
     } else os64_memcpy(text, replacement, (size_t)len);
+    if (alert) {
+        char line[40];
+        int k=os64_snprintf(line,sizeof(line),"alert.critical = %06x\n",*alert & 0xffffffu);
+        len=ui_envelope_merge(text,(size_t)len,line,(size_t)k,UI_ENVELOPE_ALERT,
+                              replacement,sizeof(replacement));
+        if (len<0) return OS64_UI_THEME_LIMIT;
+        os64_memcpy(text,replacement,(size_t)len);
+    }
     if (collection(dir, sizeof(dir))) return OS64_UI_THEME_IO;
     os64_mkdir(dir);
     static uint64_t sequence;

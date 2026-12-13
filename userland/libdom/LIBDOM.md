@@ -42,10 +42,16 @@ its consumed installation failure poisons and drains the cluster and requires
 root teardown. Public individual drain/free calls do nothing for cluster members.
 
 `os64_dom_create_child` creates a fresh staged realm and installs its DOM
-privately. Admission checks cumulative slots, aggregate native ledgers and
+privately. The installation's `birth` is what the host gives every window's
+realm (yonder: the console on the page's output and, with the Modern Web
+surface, Intl); the setup installs it through libjs's realm installers before
+the binding, since the engine takes those only in a realm that has evaluated
+nothing. A birth the engine would refuse is `BAD_ARGUMENT`, unconsumed.
+Admission checks cumulative slots, aggregate native ledgers and
 caller-supplied engine headroom before taking document/state ownership.
 `OS64_DOM_CHILD_ENGINE_HEADROOM` supplies an 8 MiB admission allowance for the
-full interface bootstrap and sibling work under the 64 MiB engine limit;
+full interface bootstrap, a birth of console and Intl, and sibling work under
+the 64 MiB engine limit;
 [the validation record](../../docs/design/pending/IFRAME_F3_DOM_VALIDATION.md)
 records measurements for both allocator profiles. Preflight does not reserve
 bytes or make arbitrary later engine OOM recoverable.
@@ -264,7 +270,11 @@ connect runs and a moved control keeps its form:
   script's `src` and a link's and an anchor's `href` (resolved against the
   document's base, and as written when it does not resolve), a script's
   `type`, `defer` and `noModule`, a link's `rel`, `media` and `type`, and
-  an anchor's `rel`.
+  an anchor's `rel`. A script's `text` is its child text, read and set as
+  a title's is: code set there before the script is connected is the code
+  the host is told to run (§ Script elements), and a page that streams a
+  script reads its code there to run it in a script of its own
+  (§ Documents of their own).
   Script, anchor and
   link elements have prototypes of their own for these. `hidden`, `lang`,
   `dir` and `title` are HTMLElement's, and `tabIndex` and `dataset`
@@ -677,7 +687,8 @@ current-origin property checks, reflective defaults, immutable prototype and
 bounded descriptor caches. Cached cross-origin operations retain their original
 Location target while invocation rechecks navigation authority.
 Taking an inactive document's legacy pending ask discards its node holds.
-WindowProxy publication remains gated. History uses its specified SecurityError
+A host publishes contexts and their WindowProxies through `dom/frames.h`
+(§ The frames row). History uses its specified SecurityError
 inactive behavior, described below.
 
 **Element actions.** `click()` is a synthetic click: the event, then the
@@ -807,8 +818,8 @@ do, since an attached Attr's document here is its element's. A Document is
 a NotSupportedError for either.
 
 **It has no window.** Its `location` is null and assigning to it throws;
-it is cookie-averse; `write`, `writeln` and `open` throw
-InvalidStateError, since writing would open it; a link in it navigates
+it is cookie-averse; it has a parser of its own for `open`, `write` and
+`close` (below), never the page's; a link in it navigates
 nowhere, a form in it submits nothing (not even the event), focus and
 blur there reach no host, and a form's reset there fires its event and
 resets no control, since the host carries resets out on the page's model
@@ -832,8 +843,58 @@ namespace and not its document (DEBTS.md). libhtml's tree holds elements of the 
 namespaces only, so an element in no namespace, or another, is a
 NotSupportedError, from `createDocument`, from such a document's
 `createElement` and from `createElementNS`. A new document is in
-no-quirks mode in a browser; here a query or a style attribute in it reads
-with the window's mode, which a quirks page's class selectors show.
+no-quirks mode, and its `compatMode` says so (and then what its writing
+made it, below); a query or a style attribute in it reads with the
+window's mode, which a quirks page's class selectors show. An XML document
+throws InvalidStateError from `open`, `write`, `writeln` and `close`, as
+the standard says.
+
+**An HTML document of its own takes `open()`, `write()`, `writeln()` and
+`close()`** (`implementation.c` § THE WRITER; HTML § 8.4): each drives a
+parser libhtml makes for that document in the page's arena
+(`os64_html_parser_for_document`), building the tree in place, so a
+streamed panel can be written into an element a script has already moved
+into the page, and later writes land there. A write with no open opens
+it, a write after `close()` opens it again, and `open()` erases the
+listeners and handlers of the document and everything in it (the Window's
+are kept: it has none), removes its children and gives it a new parser;
+`readyState` reads `loading` from the open to the close. `close()` parses
+the end and fires `readystatechange` (interactive), `DOMContentLoaded` and
+`readystatechange` (complete) at the document before it returns, and no
+`load`: Firefox's order, and the binding follows Firefox where it and the
+standard differ. The writer is the record of the binding whose arena holds
+the document, whichever window's method was called; a binding that has
+departed or drained refuses with nothing touched, and a write to ANOTHER
+window's own document throws InvalidStateError (that window's methods
+write it). A write's text is handed over as QuickJS holds it, so a stream
+of small ASCII writes allocates nothing in the binding or the parser's
+buffers once they have grown; what it allocates is the tree's own storage.
+A refusal of the parse (the page parser's limits) throws from the write
+that met it, keeps what was parsed, tells the host once
+(`options.refused`) and ignores later writes until `open()` or `close()`.
+
+How it differs, beyond the standard's own words:
+
+| Behaviour | Here | The standard / other browsers |
+|---|---|---|
+| A write, open or close from a reaction the write caused (a custom element's constructor, `connectedCallback`, `attributeChangedCallback`) | InvalidStateError: the guard covers the parse and the reactions after it | Firefox throws; a MutationObserver's callback, after the write, may write, here and there |
+| A custom element the write makes | upgraded when the write's reactions run, not constructed as the parser makes it (DEBTS.md) | constructed synchronously |
+| `open()`'s removal of the children | one MutationObserver record a child | one record for the whole "replace all" |
+| `readystatechange` for `loading` at `open()` | not fired: the erase has just removed every listener that could hear it | fired |
+| A written `<script>` | never runs, then or after it moves into the page; its `text` reads its code, for a page that runs it in a script of its own | the standard's answer and Firefox 161's; not captured for other browsers |
+| `<noscript>` written | markup, since scripting is off for a document with no window, as the standard says | Firefox 161 keeps its contents as raw text (DEBTS.md) |
+| Text told to listeners | a character at a time, as the page's own parse tells it (DEBTS.md has the cost) | |
+| Two parsers open at once (the page's and a made document's, or two made documents') | allowed: the guard is per document | allowed |
+
+What a parser's link reaches, against what a script's insertion does:
+
+| What | Reached by the made parser's link? |
+|---|---|
+| Scripts connected | no, by design: born started, so they never run |
+| Pictures, sheets, `<base>`, `<title>`, collections, ids, the page model | yes: the tree's version and the change log, as for the page's parse |
+| Frames | yes: an iframe placed is stamped as the page parser's are |
+| Mutation observers, custom elements, live ranges, named access, iterators | yes: the listener every change reaches |
+| A newly connected checked radio unchecking its group, a select's reset | partly: right when the written control lands after its peers, which a stream's append does; wrong when it lands before one (DEBTS.md) |
 
 ## Attributes as nodes
 
@@ -1080,7 +1141,10 @@ no-quirks document does in any page, as other browsers' does.
 `os64_dom_set_global_miss` tells an owner-thread hook each name a lookup on
 `window` did not find: a bare name, `typeof`, `window.x`, `window['x']`,
 `globalThis.x`. It does not hear `in`, `hasOwnProperty` or a descriptor
-ask. The hook hears the name before the lookup answers, and the answer
+ask. In a cluster, where `window` and `self` are the window's proxy, the
+proxy tells the hook what a lookup through it missed when the window
+asking is the window itself; another frame's reach for it is not that
+window's census. The hook hears the name before the lookup answers, and the answer
 (undefined, or the ReferenceError) is unchanged, so feature detection sees
 what it always saw. It must not enter JS. The engine side is libjs patch
 0008. Yonder's page file is the consumer
@@ -1545,7 +1609,10 @@ reason for each).
 `originAgentCluster` are each asked of one function of the window's
 browsing context (`context_answer`) and none is installed as a constant,
 as IFRAME.md § What the open slices do now rules, so a frame's context is
-taught there; today every context is a root, and the answers are these.
+taught there. A window with no context, or a root's, answers as below; a
+child's `top`, `parent`, `length` and `frameElement` are its context's
+(`frameElement` the iframe that holds it, for a caller of the same origin,
+else null).
 `[SecureContext]` members ask the same context (`d_secure_context`).
 `opener` null (an
 assignment of anything but null makes it window's own data property),
@@ -1643,17 +1710,48 @@ The classic fixes beside them are every page's, the switch on or off:
 ### The frames row
 
 `frames.c`: the `HTMLIFrameElement` interface over the binding's iframe
-prototype, `D_PROTO_IFRAME`, and `src`, reflected as `script.src` is (read
-resolved against the document's base, set as written). It is the start of
-the HTMLIFrameElement IFRAME.md shapes (§ The cluster and the window
-proxy), a modern row of its own, so the modern switch takes it away whole,
-and phase F1 adds the rest of its members to it. Setting
-`src` sets the attribute, which libpage lists as the frame's link, and
-loads nothing: a frame a script inserts and addresses this way, as scripts
-most often do, is the stand-in a parsed one is. With the modern switch off
-the prototype is there, as every kind's is, with HTMLElement's members
-alone, so `src` set as a property is the script's own and the frame names
-nothing, as before; `setAttribute` and `innerHTML` name it either way.
+prototype, `D_PROTO_IFRAME` (IFRAME.md § The cluster and the window proxy),
+a modern row of its own, so the modern switch takes it away whole. Its
+members check their receiver is an iframe (TypeError otherwise). `src` is
+reflected as `script.src` is (read resolved against the document's base,
+set as written); `srcdoc`, `name`, `allow`, `width` and `height` as
+strings, `allowFullscreen` as a boolean, `referrerPolicy` and `loading` as
+enumerations (`""` and `"eager"` for a missing or invalid value), and
+`sandbox` is a DOMTokenList whose `supports()` knows HTML's keywords. libdom
+gives none of them a meaning: setting `src` sets the attribute, which
+libpage lists as the frame's link, and loads nothing (loading is the
+host's, IFRAME.md). `getSVGDocument()` is null.
+`contentWindow` is the WindowProxy of the context a host made for the
+element, and `contentDocument` its active document when the caller is of
+that document's origin; both are null for an iframe that holds no context.
+With the modern switch off the prototype is there, as every kind's is, with
+HTMLElement's members alone; `setAttribute` and `innerHTML` name the frame
+either way.
+
+**The front door** (`include/dom/frames.h`, `browsing_context.inc`): the
+host's exported calls for publishing contexts. A binding is built with an
+origin (`os64_dom_create_in_realm_with_origin`,
+`os64_dom_create_child_with_origin`, opaque tokens from
+`os64_dom_cluster_opaque_origin`), then `os64_dom_context_create` makes a
+root, or a child for one connected iframe of its parent's active document
+(held with a libhtml node hold until the context is discarded, its holder's
+departure finishes, or the cluster is torn down), and makes the binding's globalThis the
+context's WindowProxy. A child is placed among its siblings at creation, in
+its element's shadow-including tree order, which is `frames[i]`'s, and is
+not moved after: a moved or removed frame keeps its record and its index
+until the host discards it (by HTML a moved iframe is a removed one), so
+`frames.length` counts it meanwhile though its `contentWindow` reads null,
+and an element put back before the discard finds its old context.
+`os64_dom_context_replace` puts a new binding in a context (same proxy, the
+generation moves) and `os64_dom_context_discard` retires one; both, a
+root's creation, navigation dispatch, the navigation policy and the hook
+need the engine idle. A CHILD may be made with script on
+the stack, which is what `os64_dom_frames_wanted`'s hook is for: an
+iframe's `contentWindow` or `contentDocument` read with no context asks the
+host, which may make one then, so a script that appends a frame reads its
+window in the same task. `tools/test_dom_frames_door.c` drives it through
+the public headers alone, and `tools/test_dom_frames_exports.sh` checks the
+built `libdom.so` exports the header's names and none of the hidden ones.
 
 ### The media row
 
@@ -1863,10 +1961,15 @@ StructuredDeserializeWithTransfer, the binding's one copy of them:
 `structuredClone`, `postMessage` and a performance mark's `detail` all go
 through `d_clone_write` and `d_clone_read`. The record is no realm's: what
 it holds (primitives, property keys as atoms, bytes) is the runtime's,
-which every realm of a page shares, so the writer reads in the caller's
-realm and the reader builds in the target's, each through the intrinsics
-its own binding took before any page ran (`d_clone_setup`), as IFRAME.md's
-postMessage across realms needs. Cloned: the primitives (a lone surrogate
+which every realm of a page shares, so the writer reads through the
+serializing realm's binding (a window's postMessage gives it the method's,
+the current realm, and its error is of the realm of the function that
+was called)
+and the reader
+builds in the target's, each through the intrinsics its own binding took
+before any page ran (`d_clone_setup`), as IFRAME.md's postMessage across
+realms needs. The writer knows an object by its engine class, which every
+realm shares, so another realm's Map or Blob is written as what it is. Cloned: the primitives (a lone surrogate
 kept), the Boolean, Number, BigInt and String objects, Date, RegExp (source
 and flags; `lastIndex` 0 again), ArrayBuffer (a resizable one keeps its
 maximum), every typed array and DataView (sharing their buffer as they
@@ -1895,30 +1998,57 @@ graph's depth costs no C stack and a page sizes linear work.
 
 **Posted messages.** `postMessage(message, targetOrigin, transfer)` and
 `postMessage(message, {transfer, targetOrigin})` post to the window whose
-member it is, which is the caller's own: no other window exists for a page
-here to name. `targetOrigin` is `*`, `/` (the default, the poster's
+member it is: the caller's own, or in a cluster another window through its
+WindowProxy (IFRAME.md § postMessage, as built in F.5). The poster is the
+incumbent settings object's window, which a binding without origin
+settings always is. `targetOrigin` is `*`, `/` (the default, the poster's
 origin) or a URL whose origin it is (anything else a SyntaxError, before
-the message is read); then the message is cloned in the poster's realm and
-queued at the target window, one task each, oldest first. The host runs
+the message is read); then the message is cloned by the current realm's
+binding and queued at the target window, one task each, oldest first. A
+target whose document is no longer active is posted nothing and the call
+returns quietly, which is asked first; a poster or a current realm whose
+own document is no longer active, at the call or during it, refuses with
+InvalidStateError (a retired window's kept method refuses on a live
+target and is quiet on its own window), as does a poster with origin
+settings and no browsing context, which has no WindowProxy to be the
+source. The host runs
 them (`os64_dom_message_next` says when the oldest was posted, so a host
 can order them among its timers by time; `os64_dom_message_fire` runs
 one). A message whose targetOrigin the document's origin does not match
-as the task runs, or that nothing could hear, is dropped without a word
+as the task runs (binding origins compared as tuples, an opaque one by
+its token), or that nothing could hear, is dropped without a word
 and without entering the engine, at its own turn: a message behind it
 posted after a timer fell due waits for that timer, which may add its
 listener; else the clone is read in the target's
 realm and a MessageEvent `message` fired at window, with its data, the
-poster's origin, the poster's window as `source`, `lastEventId` "" and an
-empty frozen `ports`; a copy the reader refuses with a catchable
-exception fires `messageerror` instead, which no page reaches today (the
-reader's only refusals in the realm that wrote the record are memory and
-the deadline, which end the task; `message.c` says so). A message a message's task posts is a later task. The queue's
+poster's origin, the poster's WindowProxy as `source`, `lastEventId` ""
+and a frozen `ports`: the MessagePorts its transfer list carried, in list
+order, empty when it carried none (A port moves, below, and IFRAME.md
+§ As built (F.18)); a copy the reader refuses with a catchable
+exception fires `messageerror` instead, which no page reaches today (every
+interface a record names exists where it is read, and the reader's other
+refusals, memory and the deadline, end the task; `message.c` says so). A
+message a message's task posts is a later task. The queue's
 nodes are the binding's memory; the poster's window each message holds is
 the registry's sixth list. **MessageEvent**'s constructor reads its init's
 members in name order (`data`, `lastEventId`, `origin`, `ports`, `source`);
-`ports` must be empty, there being no MessagePort, and `source` must be the
-window or null; `initMessageEvent` too, and `createEvent('MessageEvent')`
-makes one.
+`ports` is a sequence of MessagePorts, frozen as the event's, and `source`
+a window, a MessagePort or null; `initMessageEvent` too, and
+`createEvent('MessageEvent')` makes one.
+
+**A port moves.** A MessagePort in a transfer list, of either door or of
+`structuredClone`, moves (`message.c` § A PORT MOVES): the clone is
+written whole first, a port closed or already sent a DataCloneError, a
+port in its own `postMessage` list a DataCloneError and its partner in
+the list a message delivered nowhere; then the sent port is shipped (its
+queued messages leave the window's queue for its own list, and the sent
+object is inert from then on), and the reader makes the receiver's realm a new
+port that takes the partner, the list and the place in it. A message
+freed unread gives its ports up: the partners are disentangled and what
+waited for the ports dropped, at once and at a constant depth, so a
+chain of ports inside ports frees without recursion. A port in flight is
+held by its record and by nothing else, so a cycle of ports nothing else
+reaches is the engine's to collect.
 
 **Idle callbacks.** `requestIdleCallback(callback, {timeout})` answers a
 handle and puts the callback on the window's list; `cancelIdleCallback`
@@ -2177,6 +2307,12 @@ their existing behavior.
 
 The private [WindowProxy property boundary](../../docs/design/pending/IFRAME_F4_WINDOW_PROXY.md)
 adds stable native proxy identity, current-Window forwarding, restricted child
-lookup and cross-origin descriptor caching. It remains an internal host seam:
-global-this, document/event exposure and browser publication are separate gates.
-Proxy-bearing Windows reject postMessage until the cross-realm adapter exists.
+lookup and cross-origin descriptor caching. A host reaches it only through
+`dom/frames.h`'s front door (§ The frames row), which makes the proxy a
+realm's globalThis when it publishes the context.
+Its postMessage takes the window post message steps (`d_window_post_message`,
+message.c). Called through a same-origin proxy it posts to the current Window,
+the forwarded receiver. A cross-origin proxy hands out a function made for the
+Window it held then, as HTML's CrossOriginGetOwnPropertyHelper makes it, so a
+retained one posts to that Window, and once a navigation has replaced it the
+call answers nothing.

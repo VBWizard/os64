@@ -96,6 +96,11 @@ typedef struct os64_html_node {
      * selectors read: zero at birth and on a clone. Only
      * os64_html_set_state changes them. */
     uint8_t state;
+    /* A document of its own's mode, an os64_html_quirks_t, as the parser
+     * os64_html_parser_for_document made for it left it when it was
+     * finished or abandoned; zero (no-quirks) at birth and on every other
+     * node. Only that parser's release changes it. */
+    uint8_t quirks;
     const char *public_id, *system_id;
     const char *text;
     size_t text_len;
@@ -129,6 +134,9 @@ typedef struct os64_html_document {
     uint64_t work;
     size_t parse_errors;
     os64_html_parse_error_t first_errors[16];
+    /* The embedder's own: zero when the document is made, and never read
+     * or written by libhtml (yonder keeps the frame that shows it here). */
+    void *embedder;
 } os64_html_document_t;
 
 /* NULL options select defaults. For overrides, initialize with options_default;
@@ -148,9 +156,13 @@ void os64_html_parser_destroy(os64_html_parser_t *p);
 void os64_html_document_free(os64_html_document_t *doc);
 
 /* Native lifetime groups retain separate allocation arenas under one cap.
- * Joining transfers document ownership on success. The first arena may have
- * borrowers; parsers must be finished. Later arenas must have no holds,
- * pins, readers or ranges.
+ * Joining transfers document ownership on success. Any arena, the first or
+ * a later one, may have borrowers (holds, pins, readers, ranges) and may
+ * still be parsing (os64_html_parser_document's document), between two
+ * parser calls or inside one; its parser is then finished or abandoned,
+ * never destroyed, since the document is the group's, and group_free ends
+ * the program on a member still borrowed or parsing (by its own parser or
+ * a parser of a document of its own, os64_html_parser_for_document).
  * A realm is a host-assigned byte; this API has no JavaScript dependency.
  * Free models/state/readers/holds before group_free; do not individually free
  * admitted documents. Failed admission changes neither ownership nor budget. */
@@ -291,6 +303,62 @@ int64_t os64_html_parser_write(os64_html_parser_t *p, const char *utf8, size_t l
 int64_t os64_html_parser_end(os64_html_parser_t *p);
 os64_html_document_t *os64_html_parser_document(os64_html_parser_t *p);
 os64_html_document_t *os64_html_parser_abandon(os64_html_parser_t *p);
+/* A DOCUMENT OF ITS OWN, WRITTEN (HTML § 8.4: document.open, write and
+ * close on a document a script made). `document` is a DOCUMENT node of
+ * `doc`'s arena other than its own (os64_html_create_document), HTML, not
+ * XML; anything else is OS64_HTML_BAD_ARGUMENT. The parser builds in
+ * place, in that arena: the nodes it makes are the arena's nodes, so an
+ * element a verb moves out of the document (into the page) goes on
+ * receiving what later appends add, wherever it now is, and a verb's rules
+ * bind those links (see "A verb between two calls" above). Each link is
+ * told to the arena's listener and logged, as the arena's own parser's
+ * are. It may be open while the arena's own parser is, and beside such
+ * parsers of other documents: at most one such parser per document at a
+ * time, which the caller keeps (a second would link a second doctype and
+ * html element).
+ *
+ * It starts with `document` as it stands (os64_html_parser_for_document
+ * removes nothing: emptying it is the caller's verb) and an `html` element
+ * made for it, in the initial insertion mode. Its input is UTF-8 text
+ * appended at the end (`append`), parsed at once as far as it goes; the
+ * tokenizer's state carries a tag or a character reference split between
+ * two appends. There is no encoding to sniff and a `<meta charset>` changes
+ * nothing. Scripting is off: it never stops at a script, a `noscript` is
+ * markup, and every HTML `script` element it makes is born with
+ * `created_binding` ORed into its binding bits, which libhtml never reads.
+ *
+ * Its status is its own, not the document's: `os64_html_parser_status`
+ * answers its refusal, work, errors, input bytes and `quirks` (no-quirks
+ * until its first token, then what the initial insertion mode makes of it:
+ * a doctype's mode, or quirks for anything else), and nothing it meets is
+ * written to `doc`'s own status. Its limits are the arena's own parser's
+ * (the `max_bytes`, `max_work` and `max_depth` that os64_html_parser_new
+ * was given), counted from zero for each parser; its nodes are charged to
+ * the arena's budget. Its parse errors' byte offsets are positions in the
+ * text appended to it, counted from its first append. A refusal ends its
+ * parsing: later appends answer it and change nothing, and the tree keeps
+ * what was parsed. An append made while an element it may link under next
+ * is owned by ANOTHER arena of the group (a verb adopted it into another
+ * binding's document) is refused whole with OS64_HTML_NOT_SUPPORTED,
+ * before anything of it is parsed, and so is its end; such an element is
+ * an open element or an open template's contents, its head or form
+ * element, an element in its formatting list, or its html element.
+ *
+ * `finish` is close(): the end of the input is parsed (unless refused) and
+ * the parser is freed with its status, so a caller that wants the status
+ * reads it before finish, and a refusal the end itself meets is seen by
+ * nobody; `abandon` frees it without parsing the end (and so does
+ * `destroy`). Both leave the parse's mode, the end's included, on
+ * `document`'s `quirks`, and answer the arena's document, whose ownership
+ * does not change. Until one of them, the arena may not be freed
+ * (os64_html_document_free and os64_html_group_free end the program).
+ * `feed`, `write`, `resume` and `end` are not its verbs: each answers
+ * OS64_HTML_BAD_ARGUMENT (its refusal, once it is refused) and changes
+ * nothing. */
+os64_html_parser_t *os64_html_parser_for_document(os64_html_document_t *doc, os64_html_node_t *document,
+                                                  uint8_t created_binding, int64_t *status);
+int64_t os64_html_parser_append(os64_html_parser_t *p, const char *utf8, size_t len);
+const os64_html_document_t *os64_html_parser_status(const os64_html_parser_t *p);
 const os64_html_attr_t *os64_html_attr(const os64_html_node_t *element, const char *name);
 /* The attribute of namespace `ns` (NULL for none) and local name `local`
  * (DOM's "get an attribute by namespace and local name"), NULL for none: a
@@ -429,11 +497,54 @@ void os64_html_holders(const os64_html_document_t *doc, const os64_html_node_t *
                        os64_html_holders_t *out);
 void os64_html_release(const os64_html_document_t *doc, const os64_html_node_t *node);
 uint64_t os64_html_version(const os64_html_document_t *doc);
+/* How many times any document of this program has been made or has moved
+ * its version: one compare tells a reader holding many documents that none
+ * of them has a version it has not seen. */
+uint64_t os64_html_versions_moved(void);
 /* Owned HTML input nodes carrying an unnamespaced form attribute. Includes
  * detached nodes and template contents, independent of input type/value.
  * NULL answers zero. Zero permits skipping explicit-owner scans; a nonzero
  * count does not establish that an affected radio is in the document tree. */
 size_t os64_html_form_input_count(const os64_html_document_t *doc);
+/* Owned HTML iframe elements, connected or detached, template contents
+ * included. NULL answers zero. Zero says the document holds no iframe
+ * anywhere, so a host may skip looking for frames; a nonzero count does not
+ * say one is connected. Insertion and removal leave it (they move the
+ * placement stamp below). */
+size_t os64_html_iframe_count(const os64_html_document_t *doc);
+/* THE PLACEMENT STAMP: rises whenever a subtree holding an HTML iframe (its
+ * shadow trees included; the contents of a template in it not, since they
+ * stay in their own tree when the template moves) is linked into or unlinked
+ * from any tree of the document: connected, detached, or a template's
+ * contents. A deep clone links its copies, so it can raise it too. It never
+ * rises otherwise: an attribute, text, or a subtree with no iframe leaves
+ * it. A host that saw
+ * the same stamp last time knows no iframe has come or gone; one that sees
+ * it move looks again (a rise may be for a detached tree). A subtree is
+ * walked for an iframe only while the document owns one, and keeping the
+ * stamp allocates nothing. NULL answers zero. */
+uint64_t os64_html_iframe_placed(const os64_html_document_t *doc);
+/* THE SRC STAMP AND MARK: an attribute verb that sets an HTML iframe's
+ * `src` (the attribute in no namespace), to any value or to the one it has,
+ * or removes the one it has, MARKS that iframe and raises the document's
+ * src stamp. A set to the value it has counts, since HTML navigates the
+ * frame again for it (a reload), and so does a removal, which navigates it
+ * to about:blank. A refused verb marks nothing. In a batch
+ * (os64_html_set_attrs), a change by qualified name is judged against the
+ * element's attributes as they were before the batch, so a batch that
+ * removes a namespaced `src` and then sets `src` does not mark, though it
+ * leaves a `src` in no namespace (DEBTS.md). The parser, a clone and a
+ * fragment set no mark: a host reads an iframe's `src` when it is placed.
+ * The stamp says that some iframe was marked; the mark says which. A host
+ * that saw the same stamp last time knows no `src` was set since; one that
+ * sees it move clears the mark of each iframe it acts on. A mark stays
+ * until it is cleared, through adoption into another document too (whose
+ * stamp it does not raise). Marking tests the element's tag before any
+ * name, and allocates nothing. NULL answers zero and false; a node that is
+ * no HTML iframe is never marked, and clearing it does nothing. */
+uint64_t os64_html_iframe_src_stamp(const os64_html_document_t *doc);
+bool os64_html_iframe_src_marked(const os64_html_node_t *node);
+void os64_html_iframe_src_clear(const os64_html_node_t *node);
 /* Whether a live node's current document record belongs to this arena,
  * connected or detached. Windowless document records can share an arena.
  * NULL answers false. This is mutation ownership, not storage membership. */
@@ -579,7 +690,9 @@ int64_t os64_html_set_text(os64_html_document_t *doc, os64_html_node_t *node, co
  *
  * THE DOCUMENT PARSER IS TOLD AS A VERB IS: every node it links in or takes
  * out, every character it appends to a text node, every attribute a second
- * `html` or `body` tag adds. A fragment parse tells nothing, since it
+ * `html` or `body` tag adds. When an insertion is told, the inserted nodes
+ * carry their attributes; any later change to them is told as its own
+ * record. A fragment parse tells nothing, since it
  * builds in a tree of its own and the result reaches the document by a
  * verb. Nor does a clone: nothing can be listening to a copy being built.
  *

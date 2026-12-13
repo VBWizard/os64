@@ -262,6 +262,14 @@ int64_t os64_thread(int64_t (*fn)(void *), void *arg)
     return THREAD_HANDLE;
 }
 
+// The same thread with a name, as libfetch's start theirs; the host keeps
+// no names.
+int64_t os64_thread_named(int64_t (*fn)(void *), void *arg, const char *name)
+{
+    (void)name;
+    return os64_thread(fn, arg);
+}
+
 // ── The engine stand-in ─────────────────────────────────────────────────
 
 // One thread at a time: the connection drives its engine under its lock.

@@ -156,10 +156,11 @@ SECTIONS
      * back, and a slot check that is one page too generous costs nothing
      * while one that is one page too tight fails a build for no reason.
      *
-     * APP_SLOT_SIZE is supplied by the build (--defsym, from app_bases.py
-     * --slot-size, the same file that owns the number). The fallback matters
-     * only for a hand-run ld. */
+     * APP_SLOT_SIZE is THIS program's room, supplied by the build (--defsym,
+     * from app_bases.py --slot-size <name>, the same file that owns the
+     * numbers): one slot, or the span of slots of a program that file names
+     * as wide. The fallback, one slot, matters only for a hand-run ld. */
     ASSERT(. - (DEFINED(APP_BASE) ? APP_BASE : 0x400000)
              <= (DEFINED(APP_SLOT_SIZE) ? APP_SLOT_SIZE : 0x400000) - CONSTANT(MAXPAGESIZE),
-           "app image is larger than its app_bases.py slot — it would overlap the next app's address range (see userland/tools/app_bases.py)")
+           "app image is larger than its app_bases.py room — it would overlap the next app's address range (see userland/tools/app_bases.py)")
 }

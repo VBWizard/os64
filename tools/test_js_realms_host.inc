@@ -97,13 +97,13 @@ static void realm_allocation_cases(void)
                 check(false, "allocation sweep child setup"); os64_js_destroy(runtime); return;
             }
             size_t start = attempts;
-            if (cut != 0) fail_at = start + cut;
+            if (cut != 0) cut_arm(&engine_cut, start + cut);
             os64_js_status_t result = operation == 0
                 ? os64_js_realm_create(runtime, OS64_JS_ABI_ID, &child, &out)
                 : operation == 1
                     ? os64_js_realm_install_output(child, 101, OS64_JS_OUTPUT_CONSOLE | OS64_JS_OUTPUT_PRINT, &out)
                     : os64_js_realm_install_intl(child, "en-US", &out);
-            fail_at = 0;
+            cut_disarm(&engine_cut);
             if (cut == 0) {
                 count = attempts - start;
                 check(result == OS64_JS_OK && count != 0, "realm sweep discovers successful allocation inventory");
@@ -221,17 +221,17 @@ static void realm_admission_host_cases(void)
     os64_js_outcome_t out;
     os64_js_realm_t *child = NULL;
     size_t start = attempts;
-    fail_at = start + 1;
+    cut_arm(&engine_cut, start + 1);
     check(os64_js_realm_preflight(runtime, OS64_JS_ABI_ID, SIZE_MAX, &out) == OS64_JS_ADMISSION_REFUSED &&
           os64_js_realm_create_with_headroom(runtime, OS64_JS_ABI_ID, SIZE_MAX, &child, &out) == OS64_JS_ADMISSION_REFUSED &&
           attempts == start && child == NULL, "preflight and refusal attempt no host allocation");
-    fail_at = 0;
+    (void)cut_end(&engine_cut);
     check(os64_js_run(runtime, "true", 4, "after-local-refusal", &out) == OS64_JS_OK,
           "allocation-free refusal sets no allocator failure flag");
     JSContext *context = os64_js_context(runtime, OS64_JS_ABI_ID, &out);
-    fail_at = attempts + 1;
+    cut_arm(&engine_cut, attempts + 1);
     void *memory = js_malloc(context, 2 * 1024 * 1024);
-    fail_at = 0;
+    cut_disarm(&engine_cut);
     check(memory == NULL, "raw allocator refusal reached before wrapper observation");
     js_free(context, memory);
     check(os64_js_realm_preflight(runtime, OS64_JS_ABI_ID, SIZE_MAX, &out) == OS64_JS_FAILED_RUNTIME,
@@ -325,9 +325,9 @@ static void staging_host_cases(void)
             if (!candidate) { os64_js_destroy(runtime); break; }
             size_t start = attempts;
             unsigned mode = 0;
-            fail_at = cut ? start + cut : 0;
+            cut_arm(&engine_cut, cut ? start + cut : 0);
             os64_js_status_t result = os64_js_realm_setup(candidate, OS64_JS_ABI_ID, staging_install, &mode, &out);
-            fail_at = 0;
+            cut_disarm(&engine_cut);
             if (!cut) {
                 cuts = attempts - start;
                 printf("staged setup policy %u: %zu refusal points\n", policy, cuts);

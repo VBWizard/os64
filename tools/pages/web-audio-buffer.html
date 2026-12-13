@@ -1,0 +1,31 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Web Audio buffer test</title>
+<h1>Web Audio buffer test</h1>
+<p id="result">Waiting for JavaScript</p>
+<script>
+(() => {
+  const result = document.getElementById('result');
+  if (typeof AudioBuffer === 'undefined') {
+    result.textContent = 'AudioBuffer is off';
+    return;
+  }
+  try {
+    const clip = new AudioBuffer({numberOfChannels: 2, length: 8, sampleRate: 48000});
+    const left = clip.getChannelData(0);
+    const right = clip.getChannelData(1);
+    const output = new Float32Array(3);
+    left.set([0.25, 0.5, 0.75], 5);
+    clip.copyFromChannel(output, 0, 6);
+    clip.copyToChannel(output, 1, 2);
+    if (right[2] !== 0.5 || right[3] !== 0.75 || right[4] !== 0 ||
+        left[2] !== 0 || left !== clip.getChannelData(0)) {
+      throw new Error('Channel samples differ');
+    }
+    window.testClip = clip;
+    result.textContent = 'PASS — both channels copied correctly';
+  } catch (error) {
+    result.textContent = 'FAIL — ' + error;
+  }
+})();
+</script>

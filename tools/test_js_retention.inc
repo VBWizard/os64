@@ -183,9 +183,9 @@ static void retention_cases(void)
         check(os64_js_create_with_teardown(&config, policy, OS64_JS_ABI_ID, &retention_runtime, &out) == OS64_JS_OK,
               "retention: allocation failure fixture constructs");
         ctx = os64_js_context(retention_runtime, OS64_JS_ABI_ID, &out);
-        fail_at = attempts+1;
+        cut_arm(&engine_cut, attempts+1);
         void *refused = js_malloc_rt(JS_GetRuntime(ctx), 64u << 10);
-        fail_at = 0;
+        cut_disarm(&engine_cut);
         view = os64_js_retention_snapshot(retention_runtime, OS64_JS_ABI_ID);
         check(!refused && view.status == OS64_JS_OK && view.allocator_failures && view.latched_status == OS64_JS_OK,
               "retention: raw allocator failure is visible without observing or clearing its health latch");

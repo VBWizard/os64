@@ -97,7 +97,7 @@ static void t_change_log_merge(void)
      * own comparison of the name (log_same) keeps two attributes apart. */
     for(int round=0;round<2;round++)
         for(int i=0;i<100;i++){
-            char name[16];
+            char name[24];
             snprintf(name,sizeof(name),"data-n%d",i);
             os64_html_set_attr(d,a,name,round?"y":"x",1);
         }
@@ -112,8 +112,11 @@ static void t_change_log_merge(void)
         check(n==100 && distinct,"merge: a hundred attributes of one element, written twice, hold one entry each");
     }
     os64_html_set_text(d,a->first_child,"one",3);
+    check(os64_html_changes(r,&entries)==1 && entries->kind==OS64_HTML_CHANGE_TEXT,
+          "merge: first text update visible while the early reader retains it");
     os64_html_set_text(d,a->first_child,"two",3);
-    check(os64_html_changes(r,&entries)==1 && entries->kind==OS64_HTML_CHANGE_TEXT,"merge: a text replaced twice holds one entry");
+    check(os64_html_changes(r,&entries)==1 && entries->kind==OS64_HTML_CHANGE_TEXT &&
+          entries->version==os64_html_version(d),"merge: a reader caught up before the next text update sees it again");
     os64_html_set_attr(d,a,"title","x",1);
     int64_t why=0;
     HNode *span=os64_html_create_element(d,OS64_HTML_NS_HTML,"span",&why);
@@ -142,7 +145,7 @@ static void t_change_log_merge(void)
     d=parse(many);
     r=os64_html_reader_new(d,os64_html_version(d));
     HNode *els[300];
-    for(int i=0;i<300;i++){ char id[8]; snprintf(id,sizeof(id),"m%d",i); els[i]=id_in(d,id); }
+    for(int i=0;i<300;i++){ char id[16]; snprintf(id,sizeof(id),"m%d",i); els[i]=id_in(d,id); }
     for(int round=0;round<2;round++)
         for(int i=0;i<300;i++){ int n=snprintf(value,sizeof(value),"r%d",round); os64_html_set_attr(d,els[i],"style",value,(size_t)n); }
     check(os64_html_changes(r,&entries)==300,"merge: three hundred elements written twice hold three hundred entries");
@@ -272,6 +275,14 @@ static void t_change_log_parser(void)
         children |= at->kind==OS64_HTML_CHANGE_CHILDREN;
     }
     check(count>2 && text && children,"log parser: multiple entries within one feed version");
+    char run[4096];
+    memset(run,'x',sizeof(run));
+    size_t before=allocations;
+    check(!os64_html_parser_feed(p,run,sizeof(run)),"log parser: long text run");
+    check(allocations-before<64,"log parser: text buffer growth and log entries are bounded for a 4 KiB run");
+    check(os64_html_changes(r,&e)==2 && e->kind==OS64_HTML_CHANGE_CHILDREN &&
+          e->next->kind==OS64_HTML_CHANGE_TEXT && e->next->target->text_len==sizeof(run),
+          "log parser: insertion and coalesced text for the entire run");
     os64_html_reader_free(r);
     d=os64_html_parser_finish(p);os64_html_document_free(d);
     check(live==start_live,"log parser: no retained allocation");

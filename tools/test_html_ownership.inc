@@ -14,10 +14,9 @@ static void t_ownership_groups(void)
     check(os64_html_group_add(g, a, 4) == OS64_HTML_BAD_ARGUMENT &&
           os64_html_group_bytes(g) == charged, "duplicate admission changes no accounting");
     os64_html_hold(b, b->body);
-    check(os64_html_group_add(g, b, 7) == OS64_HTML_BAD_ARGUMENT, "later arena with borrower refused");
-    os64_html_release(b, b->body);
-    check(!os64_html_group_add(g, b, 7), "second independent arena admitted");
+    check(!os64_html_group_add(g, b, 7), "a later arena joins with a hold standing");
     check(os64_html_group_bytes(g) == charged + b->arena_bytes, "arena charged once on admission");
+    os64_html_release(b, b->body);
     check(os64_html_node_creation_realm(a->body) == 3 && os64_html_node_creation_realm(b->body) == 7 &&
           os64_html_node_document(b->body) == b->document, "native node metadata distinct");
     os64_html_group_t *small = os64_html_group_create(sizeof(*g));
@@ -92,6 +91,405 @@ static void t_ownership_groups(void)
            turns, before, stalled, b->arena_bytes, os64_html_group_peak(g));
     os64_html_group_free(g);
     check(live == 0, "lifetime group frees all physical ledgers");
+}
+
+/* A document still being parsed may join a group, as its first member or a
+ * later one; the parser goes on allocating under the group's charge, and the
+ * group refuses to be freed while it does. */
+static bool group_charge_exact(os64_html_group_t *g, os64_html_document_t *doc)
+{
+    return os64_html_group_bytes(g) == sizeof(*g) + doc->arena_bytes;
+}
+static bool group_charge_exact2(os64_html_group_t *g, os64_html_document_t *a, os64_html_document_t *b)
+{
+    return os64_html_group_bytes(g) == sizeof(*g) + a->arena_bytes + b->arena_bytes;
+}
+static void feed_paragraphs(os64_html_parser_t *p, size_t from, size_t count)
+{
+    char chunk[64];
+    for (size_t i = from; i < from + count; i++) {
+        int n = snprintf(chunk, sizeof chunk, "<p id=p%zu>paragraph %zu</p>", i, i);
+        os64_html_parser_feed(p, chunk, (size_t)n);
+    }
+}
+static void t_ownership_group_parsing(void)
+{
+    os64_html_options_t opt = os64_html_options_default();
+    opt.charset = "utf-8";
+    for (int abandon = 0; abandon < 2; abandon++) {
+        os64_html_parser_t *p = os64_html_parser_new(&opt);
+        os64_html_group_t *g = os64_html_group_create(64u * 1024u * 1024u);
+        check(p && g, "parsing-member fixtures");
+        if (!p || !g) return;
+        feed_paragraphs(p, 0, 10);
+        os64_html_document_t *doc = os64_html_parser_document(p);
+        check(!os64_html_group_add(g, doc, 5) && group_charge_exact(g, doc),
+              "a parsing document joins as the first member, charged exactly");
+
+        os64_html_parser_t *q = os64_html_parser_new(&opt);
+        check(q != NULL, "second parser");
+        feed_paragraphs(q, 0, 3);
+        os64_html_document_t *later = os64_html_parser_document(q);
+        check(!os64_html_group_add(g, later, 6) && group_charge_exact2(g, doc, later),
+              "a second parsing document joins as a later member, charged exactly");
+        feed_paragraphs(q, 3, 200);
+        check(os64_html_parser_finish(q) == later && group_charge_exact2(g, doc, later) &&
+              id_in(later, "p202") && os64_html_node_creation_realm(id_in(later, "p202")) == 6,
+              "the later member's parse goes on under the group's charge and realm");
+
+        size_t before = doc->arena_bytes;
+        feed_paragraphs(p, 10, 2000);
+        check(doc->arena_bytes > before && group_charge_exact2(g, doc, later),
+              "the parse goes on under the group's exact charge");
+        check(id_in(doc, "p2009") && os64_html_node_creation_realm(id_in(doc, "p2009")) == 5,
+              "nodes parsed after the join carry the group's realm");
+
+        death_code = 0; death_said[0] = 0; expecting_death = true;
+        if (!setjmp(death_landing)) {
+            os64_html_group_free(g);
+            check(false, "group_free with a member still parsing returned");
+        } else check(death_code == OS64_HTML_FATAL_EXIT && strstr(death_said, "libhtml"),
+                     "group_free refuses a member still parsing");
+        expecting_death = false;
+
+        os64_html_document_t *done = abandon ? os64_html_parser_abandon(p) : os64_html_parser_finish(p);
+        check(done == doc && !((HDoc *)doc)->parser && group_charge_exact2(g, doc, later),
+              abandon ? "abandon leaves the group's charge exact" : "finish leaves the group's charge exact");
+        if (!abandon)
+            check(id_in(doc, "p0") && id_in(doc, "p2009") && doc->body, "the finished tree is whole");
+        os64_html_group_free(g);
+        check(live == 0, abandon ? "abandoned parsing member freed with its group"
+                                 : "finished parsing member freed with its group");
+    }
+
+    os64_html_document_t *first = parse("<body>");
+    os64_html_group_t *g = os64_html_group_create(4u * 1024u * 1024u);
+    os64_html_parser_t *p = os64_html_parser_new(&opt);
+    check(first && g && p && !os64_html_group_add(g, first, 1), "finished first member");
+    feed_paragraphs(p, 0, 3);
+    os64_html_document_t *later = os64_html_parser_document(p);
+    check(!os64_html_group_add(g, later, 2) && group_charge_exact2(g, first, later),
+          "a parsing document joins a finished first member");
+    check(os64_html_parser_finish(p) == later, "and finishes as the group's");
+    os64_html_group_free(g);
+    check(live == 0, "parsing later member freed with its group");
+}
+
+/* A LATER member joins with its borrowers (os64_html_group_add's epoch
+ * translation): what each borrower holds still reads true afterwards. */
+static os64_html_parser_t *lb_parser(bool scripting)
+{
+    os64_html_options_t opt = os64_html_options_default();
+    opt.charset = "utf-8";
+    opt.scripting = scripting;
+    os64_html_parser_t *p = os64_html_parser_new(&opt);
+    char pad[1200];     // past the encoding sniff's window, so a feed parses at once
+    memset(pad, ' ', sizeof pad);
+    memcpy(pad, "<!--", 4);
+    memcpy(pad + sizeof pad - 4, "-->", 3);
+    pad[sizeof pad - 1] = 0;
+    if (p) os64_html_parser_feed(p, pad, strlen(pad));
+    return p;
+}
+static bool lb_reads(const char *borrowed, const char *copy, size_t len)
+{
+    return copy && !memcmp(borrowed, copy, len);
+}
+static size_t lb_wrong_realm(os64_html_document_t *doc, uint8_t realm)
+{
+    size_t wrong = 0;
+    for (HNode *n = ((HDoc *)doc)->live_nodes; n; n = h_meta(n)->live_next)
+        if (h_meta(n)->creation_realm != realm) wrong++;
+    return wrong;
+}
+// A child parsing up to a script stop, holding a pin, a hold, a retired text
+// and a removed subtree, joins (or stays alone, to compare); the first member
+// then lets go of its pin and every member reclaims. `raise_*` drive either
+// document's counter far past the other's, so a pin left with its own number
+// lands below the group's stamps or above them.
+static char *lb_scenario(bool grouped, int raise_first, int raise_child)
+{
+    os64_html_group_t *g = os64_html_group_create(64u << 20);
+    os64_html_document_t *first = parse("<p id=r>root text</p><div>more</div>");
+    HNode *rt = id_in(first, "r")->first_child;
+    for (int i = 0; i < raise_first; i++) os64_html_set_text(first, rt, i % 2 ? "root a" : "root b", 6);
+    if (grouped) check(!os64_html_group_add(g, first, 0), "later borrowers: the first joins");
+    os64_html_pin_t pin_first = os64_html_pin(first);
+    os64_html_set_text(first, rt, "root replaced while pinned", 26);
+
+    os64_html_parser_t *p = lb_parser(true);
+    os64_html_document_t *child = os64_html_parser_document(p);
+    const char *a = "<body><p id=a>alpha text</p><section id=s><span>gone soon</span></section>"
+                    "<b><i>x</b>y</i><table><tr>z<td id=w>w</table><script>s()</script>";
+    check(os64_html_parser_feed(p, a, strlen(a)) == OS64_HTML_SCRIPT, "later borrowers: the child stops at its script");
+    HNode *at = id_in(child, "a")->first_child;
+    for (int i = 0; i < raise_child; i++) os64_html_set_text(child, at, i % 2 ? "alpha a" : "alpha b", 7);
+    os64_html_set_text(child, at, "alpha text", 10);
+    os64_html_pin_t pin_child = os64_html_pin(child);
+    const char *borrowed_a = at->text;
+    size_t len_a = at->text_len;
+    char *copy_a = strndup(borrowed_a, len_a);
+    HNode *section = id_in(child, "s");
+    const HNode *gone = section->first_child->first_child;
+    const char *borrowed_g = gone->text;
+    size_t len_g = gone->text_len;
+    char *copy_g = strndup(borrowed_g, len_g);
+    os64_html_set_text(child, at, "alpha replaced", 14);        // a retired block
+    os64_html_remove(child, section);                           // a waiting unit
+    HNode *held = id_in(child, "w");
+    os64_html_hold(child, held);
+    if (grouped) {
+        size_t before = allocations;
+        check(!os64_html_group_add(g, child, 1),
+              "later borrowers: a parsing child with a pin, a hold, a retired block and a waiting unit joins");
+        check(allocations == before, "later borrowers: the join allocates nothing");
+        check(group_stamps_in_epoch(g), "later borrowers: no stamp past the group's epoch");
+    }
+    os64_html_unpin(first, pin_first);
+    check(lb_reads(borrowed_a, copy_a, len_a), "later borrowers: the child's snapshot reads its replaced text");
+    check(lb_reads(borrowed_g, copy_g, len_g), "later borrowers: the child's snapshot reads its removed subtree");
+    if (grouped)
+        check(((HDoc *)first)->retired_bytes == 0, "later borrowers: the child's pin holds none of the first's retired blocks");
+    check(os64_html_parser_resume(p) == OS64_HTML_OK, "later borrowers: the parse resumes");
+    const char *b = "<p>after the script</p><p>tail</p></body>";
+    os64_html_parser_feed(p, b, strlen(b));
+    os64_html_parser_end(p);
+    check(os64_html_parser_finish(p) == child, "later borrowers: the parse finishes");
+    os64_html_unpin(child, pin_child);
+    os64_html_release(child, held);
+    if (grouped) {
+        check(!lb_wrong_realm(child, 1), "later borrowers: every node of the child names its realm");
+        check(os64_html_retired_bytes(child) == 0 && os64_html_retired_bytes(first) == 0,
+              "later borrowers: nothing retired once every pin is gone");
+        check(group_charge_exact2(g, first, child), "later borrowers: the group's charge is exact");
+    }
+    char *out = calloc(1, 1 << 16);
+    if (out) os64_html_serialize(child->document, true, true, out, 1 << 16);
+    free(copy_a);
+    free(copy_g);
+    if (grouped) os64_html_group_free(g);
+    else {
+        os64_html_document_free(child);
+        os64_html_document_free(first);
+        os64_html_group_free(g);
+    }
+    return out;
+}
+// A join made inside a parser call, from the document's listener at record
+// `join_at` (0: never): after the call advanced the epoch, with a text born
+// before the call grown (and its old block retired) and a text born in the
+// call grown, on both sides of the join.
+static size_t lb_records, lb_join_at;
+static os64_html_group_t *lb_group;
+static os64_html_document_t *lb_child;
+static int64_t lb_joined;
+static void lb_listen(void *opaque, const os64_html_change_t *c)
+{
+    (void)opaque;
+    (void)c;
+    if (++lb_records == lb_join_at) lb_joined = os64_html_group_add(lb_group, lb_child, 1);
+}
+static char *lb_inside_call(size_t join_at, size_t *records)
+{
+    lb_records = 0;
+    lb_join_at = join_at;
+    lb_joined = 1;
+    lb_group = os64_html_group_create(64u << 20);
+    os64_html_document_t *first = parse("<p id=r>root text</p>");
+    os64_html_group_add(lb_group, first, 0);
+    os64_html_pin_t pin_first = os64_html_pin(first);
+    os64_html_set_text(first, id_in(first, "r")->first_child, "root replaced while pinned", 26);
+    os64_html_parser_t *p = lb_parser(false);
+    lb_child = os64_html_parser_document(p);
+    os64_html_parser_feed(p, "<p id=g>abc<section id=s><span>kept</span></section>", 52);
+    os64_html_pin_t pin = os64_html_pin(lb_child);
+    HNode *grow = id_in(lb_child, "g")->first_child;
+    const char *borrowed = grow->text;
+    size_t len = grow->text_len;
+    char *copy = strndup(borrowed, len);
+    const HNode *kept = id_in(lb_child, "s")->first_child->first_child;
+    const char *borrowed_k = kept->text;
+    size_t len_k = kept->text_len;
+    char *copy_k = strndup(borrowed_k, len_k);
+    os64_html_observe(lb_child, lb_listen, NULL);
+    static char call[2048];
+    size_t n = 0;
+    n += (size_t)snprintf(call + n, sizeof call - n, "</section>");
+    memset(call + n, 'g', 300);
+    n += 300;
+    n += (size_t)snprintf(call + n, sizeof call - n, "</p><b><i>x</b>y</i><table><tr>z<td>w</table>"
+                                                     "<a><p>adopt</a>ed</p><p>one<p>two<ul><li>a<li>b</ul>");
+    memset(call + n, 'h', 200);
+    n += 200;
+    n += (size_t)snprintf(call + n, sizeof call - n, "<div><b><i><u>deep</b>tail</i></u></div>");
+    os64_html_parser_feed(p, call, n);
+    os64_html_observe(lb_child, NULL, NULL);
+    bool joined = join_at && join_at <= lb_records;
+    if (joined) check(lb_joined == OS64_HTML_OK && group_stamps_in_epoch(lb_group),
+                      "inside a parser call: joined at record %zu, no stamp past the epoch", join_at);
+    os64_html_unpin(first, pin_first);
+    check(lb_reads(borrowed, copy, len), "inside a parser call (%zu): a snapshot reads the text the call grew", join_at);
+    check(lb_reads(borrowed_k, copy_k, len_k), "inside a parser call (%zu): a snapshot reads a subtree the call moved", join_at);
+    os64_html_parser_feed(p, "<p>after</p>", 12);
+    check(os64_html_parser_finish(p) == lb_child, "inside a parser call: finished");
+    os64_html_unpin(lb_child, pin);
+    if (joined) {
+        check(!lb_wrong_realm(lb_child, 1), "inside a parser call (%zu): every node names its realm", join_at);
+        check(os64_html_retired_bytes(lb_child) == 0 && os64_html_retired_bytes(first) == 0,
+              "inside a parser call (%zu): nothing retired once every pin is gone", join_at);
+        check(group_charge_exact2(lb_group, first, lb_child), "inside a parser call (%zu): the charge is exact", join_at);
+    }
+    char *out = calloc(1, 1 << 16);
+    if (out) os64_html_serialize(lb_child->document, true, false, out, 1 << 16);
+    free(copy);
+    free(copy_k);
+    if (!joined) os64_html_document_free(lb_child);
+    os64_html_group_free(lb_group);
+    *records = lb_records;
+    return out;
+}
+static void t_ownership_later_borrowers(void)
+{
+    // I1, I2 and I4, with the joiner's counter below the group's and above it.
+    int raises[][2] = {{0, 0}, {300, 0}, {0, 300}};
+    for (size_t v = 0; v < H_ARRAY(raises); v++) {
+        char *alone = lb_scenario(false, raises[v][0], raises[v][1]);
+        char *joined = lb_scenario(true, raises[v][0], raises[v][1]);
+        check(alone && joined && !strcmp(alone, joined), "later borrowers (%zu): the joined child parses to the same document", v);
+        free(alone);
+        free(joined);
+    }
+    check(live == 0, "later borrowers freed");
+
+    // I3: between two calls, no script; a pin from before the join on a text
+    // the parser grows after it.
+    {
+        os64_html_group_t *g = os64_html_group_create(64u << 20);
+        os64_html_document_t *first = parse("<p>root</p>");
+        os64_html_group_add(g, first, 0);
+        os64_html_parser_t *p = lb_parser(true);
+        os64_html_document_t *child = os64_html_parser_document(p);
+        os64_html_parser_feed(p, "<p id=g>grow", 12);
+        os64_html_pin_t pin = os64_html_pin(child);
+        HNode *t = id_in(child, "g")->first_child;
+        const char *borrowed = t->text;
+        size_t len = t->text_len;
+        char *copy = strndup(borrowed, len);
+        check(!os64_html_group_add(g, child, 1), "growth across the join: joins between two calls");
+        char more[6001];
+        memset(more, 'm', 6000);
+        more[6000] = 0;
+        os64_html_parser_feed(p, more, 6000);
+        check(lb_reads(borrowed, copy, len), "growth across the join: a snapshot from before it reads what it saw");
+        os64_html_parser_finish(p);
+        os64_html_unpin(child, pin);
+        free(copy);
+        os64_html_group_free(g);
+        check(live == 0, "growth across the join freed");
+    }
+
+    // A join inside a parser call, at every record of the call.
+    {
+        size_t records = 0;
+        char *alone = lb_inside_call(0, &records);
+        check(records > 100, "inside a parser call: the call tells %zu records", records);
+        for (size_t k = 1; k <= records && !checks_failed; k++) {
+            size_t r;
+            char *joined = lb_inside_call(k, &r);
+            check(alone && joined && !strcmp(alone, joined), "inside a parser call (%zu): the same document", k);
+            free(joined);
+        }
+        free(alone);
+        check(live == 0, "inside a parser call freed");
+    }
+
+    // I7: a held node in a removed subtree across the join.
+    {
+        os64_html_group_t *g = os64_html_group_create(4u << 20);
+        os64_html_document_t *first = parse("<p>root</p>"), *child = parse("<div id=d><span id=s>x</span></div><p>p</p>");
+        os64_html_group_add(g, first, 0);
+        size_t nodes = child->node_count;
+        HNode *span = id_in(child, "s");
+        os64_html_hold(child, span);
+        os64_html_remove(child, id_in(child, "d"));
+        check(child->node_count == nodes, "a held removed subtree stays before the join");
+        check(!os64_html_group_add(g, child, 1), "a child holding a node in a removed subtree joins");
+        os64_html_release(child, span);
+        check(child->node_count == nodes - 3 && os64_html_retired_bytes(child) == 0,
+              "released after the join, the subtree is collected through the first member");
+        os64_html_group_free(g);
+        check(live == 0, "held removed subtree freed");
+    }
+
+    // I5: a reader made before the join hears the change made after it.
+    {
+        os64_html_group_t *g = os64_html_group_create(4u << 20);
+        os64_html_document_t *first = parse("<p>root</p>"), *child = parse("<p id=t>text</p>");
+        os64_html_group_add(g, first, 0);
+        for (int i = 0; i < 5; i++) os64_html_set_text(first, first->body->first_child->first_child, "r", 1);
+        os64_html_reader_t *reader = os64_html_reader_new(child, os64_html_version(child));
+        check(reader && !os64_html_group_add(g, child, 1), "a child with a reader joins");
+        os64_html_set_text(child, id_in(child, "t")->first_child, "changed", 7);
+        const os64_html_change_entry_t *entry = NULL;
+        check(os64_html_changes(reader, &entry) == 1 && entry, "the reader hears exactly the change after the join");
+        os64_html_reader_free(reader);
+        os64_html_group_free(g);
+        check(live == 0, "reader across the join freed");
+    }
+
+    // I6: a range's boundary points follow a mutation after the join.
+    {
+        os64_html_group_t *g = os64_html_group_create(4u << 20);
+        os64_html_document_t *first = parse("<p>root</p>"), *child = parse("<p id=t>abcdef</p>");
+        os64_html_group_add(g, first, 0);
+        HNode *t = id_in(child, "t")->first_child;
+        os64_html_range_t *range = os64_html_range_new(child);
+        check(range && !os64_html_range_set(range, 0, t, 2) && !os64_html_range_set(range, 1, t, 4),
+              "a range into the child's text");
+        check(!os64_html_group_add(g, child, 1), "a child with a range joins");
+        check(!os64_html_replace_data(child, t, 0, 1, "", 0), "one unit deleted before the range");
+        const os64_html_node_t *sn = NULL, *en = NULL;
+        uint32_t so = 0, eo = 0;
+        os64_html_range_get(range, 0, &sn, &so);
+        os64_html_range_get(range, 1, &en, &eo);
+        check(sn == t && en == t && so == 1 && eo == 3, "the range's boundaries moved with it (%u, %u)", so, eo);
+        os64_html_range_free(range);
+        os64_html_group_free(g);
+        check(live == 0, "range across the join freed");
+    }
+
+    // The epoch's room: a later join takes two steps of it.
+    {
+        os64_html_group_t *g = os64_html_group_create(4u << 20);
+        os64_html_document_t *first = parse("<p>root</p>"), *child = parse("<p>c</p>");
+        os64_html_group_add(g, first, 0);
+        g->epoch = UINT64_MAX - 1;
+        check(os64_html_group_add(g, child, 1) == OS64_HTML_BAD_ARGUMENT && !((HDoc *)child)->group,
+              "a later join with less than two epochs left is refused, ownership kept");
+        g->epoch = UINT64_MAX - 2;
+        check(!os64_html_group_add(g, child, 1) && g->epoch == UINT64_MAX, "with two left it joins");
+        os64_html_group_free(g);
+        check(live == 0, "epoch room freed");
+    }
+
+    // A group freed while a joined later member's borrower stands ends the program.
+    {
+        os64_html_group_t *g = os64_html_group_create(4u << 20);
+        os64_html_document_t *first = parse("<p>root</p>"), *child = parse("<p>c</p>");
+        os64_html_group_add(g, first, 0);
+        os64_html_pin_t pin = os64_html_pin(child);
+        os64_html_group_add(g, child, 1);
+        death_code = 0; death_said[0] = 0; expecting_death = true;
+        if (!setjmp(death_landing)) {
+            os64_html_group_free(g);
+            check(false, "group_free with a later member's pin standing returned");
+        } else check(death_code == OS64_HTML_FATAL_EXIT && strstr(death_said, "live borrowers"),
+                     "group_free ends the program on a later member's standing pin");
+        expecting_death = false;
+        os64_html_unpin(child, pin);
+        os64_html_group_free(g);
+        check(live == 0, "borrowed later member freed once its pin went");
+    }
 }
 
 static void t_ownership_adoption(void)

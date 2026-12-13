@@ -1,0 +1,270 @@
+/* The refusals a child context's creation keeps that no exported call can
+ * provoke at will (browsing_context.inc § A CHILD'S CREATION INSIDE A TASK):
+ * a recovering or poisoned cluster, one member's provider loan, a member's
+ * departure finish, a cluster-wide provider loan. Each is set on the
+ * private record for one attempt and put back, so the case proves that
+ * check and no other. Beside them, the third result state (consumed, no
+ * context), which only the host suite's native allocation cut can provoke.
+ * The door's own case (test_dom_frames_door.c) proves the rest through
+ * exported names. */
+#include <dom/frames.h>
+
+static const char frames_refusal_html[] =
+    "<!doctype html><html><body><iframe id=one></iframe></body></html>";
+
+static os64_html_document_t *frames_refusal_parse(const char *html)
+{
+    os64_html_options_t options = os64_html_options_default();
+    options.charset = "utf-8";
+    os64_html_parser_t *parser = os64_html_parser_new(&options);
+    os64_html_parser_feed(parser, html, strlen(html));
+    return os64_html_parser_finish(parser);
+}
+
+static os64_dom_child_t frames_refusal_child(os64_dom_cluster_t *cluster, const os64_dom_options_t *options,
+    const way_origin_t *origin)
+{
+    os64_html_document_t *inner = frames_refusal_parse("<!doctype html><p>child</p>");
+    os64_page_state_t *inner_state = os64_page_state_create(inner, 0);
+    os64_dom_installation_t installation = {.engine_headroom = OS64_DOM_CHILD_ENGINE_HEADROOM,
+        .now_ms = 2000, .now_us = 2000000};
+    for (unsigned i = 0; i < OS64_DOM_TIMING_COUNT; i++) installation.timing.at[i] = OS64_DOM_TIMING_NOT_YET;
+    os64_js_outcome_t out;
+    os64_dom_child_t child = os64_dom_create_child_with_origin(cluster, inner, inner_state, options, &installation,
+        origin, &out);
+    if (!child.consumed) { os64_page_state_free(inner_state); os64_html_document_free(inner); }
+    return child;
+}
+
+/* THE THIRD RESULT, mid-task: the record is made, its window identity is
+ * not (a native allocation cut inside the identity's preparation), so the
+ * door discards the record, departs the binding and lets the element go,
+ * all from inside the host's hook with the parent's script on the stack. */
+typedef struct {
+    os64_dom_cluster_t *cluster;
+    os64_dom_context_t *parent;
+    const os64_dom_options_t *options;
+    const way_origin_t *origin;
+    os64_dom_t *failed;
+    os64_js_status_t failed_status;
+    bool unlinked, made_after, cut_too_far;
+} FramesIdentityHook;
+
+static void frames_identity_wanted(void *opaque, os64_dom_t *holder, const os64_html_node_t *element)
+{
+    (void)holder;
+    FramesIdentityHook *h = opaque;
+    os64_js_outcome_t out;
+    os64_dom_child_t candidate = frames_refusal_child(h->cluster, h->options, h->origin);
+    /* A cut that lands before the record (its allocation) is an unconsumed
+     * refusal and the candidate is tried again with the next cut. */
+    for (size_t cut = 1; candidate.binding && cut < 4096; cut++) {
+        cut_arm(&binding_cut, dom_attempts + cut);
+        os64_dom_context_result_t r = os64_dom_context_create(h->cluster, h->parent, candidate.binding, element, "",
+            &out);
+        cut_disarm(&binding_cut);
+        if (r.context) { h->cut_too_far = true; return; }
+        if (r.consumed) {
+            h->failed = candidate.binding;
+            h->failed_status = out.status;
+            h->unlinked = !os64_dom_context_child(h->parent, 0);
+            break;
+        }
+    }
+    os64_dom_child_t again = frames_refusal_child(h->cluster, h->options, h->origin);
+    h->made_after = again.binding &&
+        os64_dom_context_create(h->cluster, h->parent, again.binding, element, "", &out).context != NULL;
+}
+
+static void dom_frames_identity_failure_case(void)
+{
+    os64_js_config_t config = fixture_config();
+    config.limits.memory_bytes = 64u << 20;
+    os64_js_runtime_t *runtime = NULL;
+    os64_js_outcome_t out;
+    check(os64_js_create(&config, OS64_JS_ABI_ID, &runtime, &out) == OS64_JS_OK, "frames identity failure: runtime");
+    os64_dom_cluster_limits_t limits = {64u << 20, 16u << 20, 8u << 20, 256u << 20, 128u << 20};
+    os64_dom_cluster_t *cluster = os64_dom_cluster_create_with_browser_jobs(runtime, &limits, &out);
+    os64_js_realm_t *realm = os64_js_primary_realm(runtime, OS64_JS_ABI_ID, &out);
+    way_origin_t origin;
+    way_origin_of("https://a.test/", 0, &origin);
+    os64_html_document_t *document = frames_refusal_parse(frames_refusal_html);
+    os64_page_state_t *state = os64_page_state_create(document, 0);
+    os64_dom_options_t options = p2b_options("https://a.test/");
+    options.modern = true;
+    os64_dom_admission_t root = os64_dom_create_in_realm_with_origin(cluster, realm, document, state, &options,
+        &origin, &out);
+    os64_dom_context_t *context = root.binding ?
+        os64_dom_context_create(cluster, NULL, root.binding, NULL, "", &out).context : NULL;
+    FramesIdentityHook h = {.cluster = cluster, .parent = context, .options = &options, .origin = &origin};
+    check(context && os64_dom_frames_wanted(cluster, frames_identity_wanted, &h, &out) == OS64_JS_OK,
+        "frames identity failure: a parent and the hook");
+    if (context) {
+        static const char source[] =
+            "const f=document.getElementById('one');"
+            "if(f.contentWindow===null||f.contentWindow!==frames[0]||frames.length!==1)"
+            "throw new Error('the frame made after the failure answers');";
+        os64_js_status_t ran = os64_js_realm_run(realm, source, sizeof(source) - 1, "frames identity failure", &out);
+        if (ran != OS64_JS_OK) fprintf(stderr, "frames identity failure: status=%d message=%s\n", ran, out.message);
+        check(ran == OS64_JS_OK && !h.cut_too_far && h.failed && h.failed_status == OS64_JS_ADMISSION_REFUSED &&
+            h.unlinked && h.made_after,
+            "frames identity failure: mid-task, consumed with no context, the record gone and the element free "
+            "for the next context");
+        check(h.failed && os64_dom_depart_finish(h.failed, &out) == OS64_JS_OK,
+            "frames identity failure: the consumed binding was departed");
+    }
+    os64_dom_cluster_drain(cluster);
+    os64_js_destroy(runtime);
+    os64_dom_cluster_free(cluster);
+    check(live == 0 && dom_live == 0 && !dom_allocations, "frames identity failure: teardown returns every allocation");
+}
+
+/* What a page's own script was answered after its runtime stopped admitting
+ * it, as `note` heard it, and the runtime `cancelNow` cancels. */
+static char frames_admission_noted[512];
+static os64_js_runtime_t *frames_admission_runtime;
+
+static JSValue frames_admission_note(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
+{
+    (void)self;
+    const char *text = argc > 0 ? JS_ToCString(ctx, argv[0]) : NULL;
+    if (text) {
+        size_t at = strlen(frames_admission_noted);
+        snprintf(frames_admission_noted + at, sizeof(frames_admission_noted) - at, "%s%s", at ? "," : "", text);
+        JS_FreeCString(ctx, text);
+    }
+    return JS_UNDEFINED;
+}
+
+static JSValue frames_admission_cancel(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
+{
+    (void)ctx; (void)self; (void)argc; (void)argv;
+    os64_js_cancel(frames_admission_runtime);
+    return JS_UNDEFINED;
+}
+
+/* THE RUNTIME'S ADMISSION, on the own-realm paths (d_own_realm): after a
+ * memory-limit failure the page's script caught, each operation those paths
+ * serve (a Window member, `window.x` get, set and `in`, a plain DOM native)
+ * is answered as the full path answers, because a fast path that finds the
+ * runtime refusing takes the full path; and after its runtime is cancelled
+ * from inside the script, the first of them is refused and ends the script.
+ * The answers are the ones the build before the own-realm paths gives. */
+static void dom_frames_admission_case(void)
+{
+    static const char probes[] =
+        "const probe=(what,f)=>{let r;try{r=f();r='ok:'+typeof r}catch(e){r=(e&&e.name)||'thrown'}note(what+'='+r)};"
+        "probe('document',()=>document);probe('name',()=>window.name);"
+        "probe('get',()=>window.wx);probe('set',()=>{window.wx=2});probe('in',()=>'wx' in window);"
+        "probe('native',()=>doc.createElement('p'));";
+    /* After a cancel the first operation is refused by its full path, and
+     * an error raised on a cancelled runtime cannot be caught
+     * (d_exception_catchable), so it ends the script and nothing is heard.
+     * A fast path that answered instead would be heard. */
+    static const struct { const char *name, *trigger, *expected; } modes[] = {
+        {"memory", "try{new Uint8Array(128*1024*1024)}catch(e){}",
+         "document=SecurityError,name=SecurityError,get=SecurityError,set=SecurityError,in=SecurityError,native=ok:object"},
+        {"cancel", "cancelNow();", ""},
+    };
+    for (unsigned i = 0; i < sizeof(modes) / sizeof(modes[0]); ++i) {
+        os64_js_config_t config = fixture_config();
+        config.limits.memory_bytes = 64u << 20;
+        os64_js_runtime_t *runtime = NULL;
+        os64_js_outcome_t out;
+        check(os64_js_create(&config, OS64_JS_ABI_ID, &runtime, &out) == OS64_JS_OK, "frames admission: runtime");
+        os64_dom_cluster_limits_t limits = {64u << 20, 16u << 20, 8u << 20, 256u << 20, 128u << 20};
+        os64_dom_cluster_t *cluster = os64_dom_cluster_create_with_browser_jobs(runtime, &limits, &out);
+        os64_js_realm_t *realm = os64_js_primary_realm(runtime, OS64_JS_ABI_ID, &out);
+        way_origin_t origin;
+        way_origin_of("https://a.test/", 0, &origin);
+        os64_html_document_t *document = frames_refusal_parse(frames_refusal_html);
+        os64_page_state_t *state = os64_page_state_create(document, 0);
+        os64_dom_options_t options = p2b_options("https://a.test/");
+        options.modern = true;
+        os64_dom_admission_t root = os64_dom_create_in_realm_with_origin(cluster, realm, document, state, &options,
+            &origin, &out);
+        os64_dom_context_t *context = root.binding ?
+            os64_dom_context_create(cluster, NULL, root.binding, NULL, "", &out).context : NULL;
+        check(context != NULL, "frames admission: a page in its context");
+        if (context) {
+            JSContext *ctx = os64_js_realm_context(realm, OS64_JS_ABI_ID, &out);
+            JSValue global = JS_GetGlobalObject(ctx);
+            check(JS_SetPropertyStr(ctx, global, "note", JS_NewCFunction(ctx, frames_admission_note, "note", 1)) == 1 &&
+                JS_SetPropertyStr(ctx, global, "cancelNow",
+                    JS_NewCFunction(ctx, frames_admission_cancel, "cancelNow", 0)) == 1,
+                "frames admission: the host's note and cancel");
+            JS_FreeValue(ctx, global);
+            static const char healthy[] =
+                "window.wx=1;globalThis.doc=document;if(doc.title!==''||window.wx!==1)throw new Error('healthy');";
+            check(os64_js_realm_run(realm, healthy, sizeof(healthy) - 1, "admission healthy", &out) == OS64_JS_OK,
+                "frames admission: the page answers while healthy");
+            frames_admission_noted[0] = 0;
+            frames_admission_runtime = runtime;
+            char source[1024];
+            snprintf(source, sizeof(source), "%s%s", modes[i].trigger, probes);
+            os64_js_status_t ran = os64_js_realm_run(realm, source, strlen(source), "admission refused", &out);
+            frames_admission_runtime = NULL;
+            fprintf(stderr, "frames admission %s: status %d, heard %s\n", modes[i].name, ran, frames_admission_noted);
+            check(ran != OS64_JS_OK && !strcmp(frames_admission_noted, modes[i].expected),
+                i ? "frames admission: after a cancel, the first own-realm operation is refused and ends the script"
+                  : "frames admission: after a caught memory-limit failure, each own-realm operation is answered as "
+                    "the full path answers");
+        }
+        os64_dom_cluster_drain(cluster);
+        os64_js_destroy(runtime);
+        os64_dom_cluster_free(cluster);
+        check(live == 0 && dom_live == 0 && !dom_allocations, "frames admission: teardown returns every allocation");
+    }
+}
+
+static void dom_frames_refusal_cases(void)
+{
+    dom_frames_identity_failure_case();
+    dom_frames_admission_case();
+    os64_js_config_t config = fixture_config();
+    config.limits.memory_bytes = 64u << 20;
+    os64_js_runtime_t *runtime = NULL;
+    os64_js_outcome_t out;
+    check(os64_js_create(&config, OS64_JS_ABI_ID, &runtime, &out) == OS64_JS_OK, "frames refusals: runtime");
+    os64_dom_cluster_limits_t limits = {64u << 20, 16u << 20, 8u << 20, 256u << 20, 128u << 20};
+    os64_dom_cluster_t *cluster = os64_dom_cluster_create_with_browser_jobs(runtime, &limits, &out);
+    os64_js_realm_t *realm = os64_js_primary_realm(runtime, OS64_JS_ABI_ID, &out);
+    way_origin_t origin;
+    way_origin_of("https://a.test/", 0, &origin);
+    os64_html_document_t *document = frames_refusal_parse(frames_refusal_html);
+    os64_page_state_t *state = os64_page_state_create(document, 0);
+    os64_dom_options_t options = p2b_options("https://a.test/");
+    os64_dom_admission_t root = os64_dom_create_in_realm_with_origin(cluster, realm, document, state, &options,
+        &origin, &out);
+    check(root.binding && root.consumed, "frames refusals: parent binding");
+    os64_dom_context_t *context = os64_dom_context_create(cluster, NULL, root.binding, NULL, "", &out).context;
+    const os64_html_node_t *one = native_id(document->document, "one");
+    os64_dom_child_t child = frames_refusal_child(cluster, &options, &origin);
+    check(context && one && child.state == OS64_DOM_CHILD_ACTIVE, "frames refusals: a context and a candidate");
+    if (context && one && child.binding) {
+        for (unsigned which = 0; which < 5; which++) {
+            bool *flag = which == 0 ? &cluster->recovering : which == 1 ? &cluster->poisoned
+                       : which == 3 ? &root.binding->departure_finishing : NULL;
+            size_t *loan = which == 2 ? &root.binding->provider_borrows : which == 4 ? &cluster->provider_borrows
+                         : NULL;
+            if (flag) *flag = true;
+            else ++*loan;
+            os64_dom_context_result_t r = os64_dom_context_create(cluster, context, child.binding, one, "", &out);
+            os64_js_status_t expected = which == 1 ? OS64_JS_FAILED_RUNTIME : OS64_JS_BUSY;
+            if (flag) *flag = false;
+            else --*loan;
+            check(!r.context && !r.consumed && out.status == expected && !child.binding->browsing_context,
+                which == 0 ? "frames refusals: a recovering cluster makes no child"
+                : which == 1 ? "frames refusals: a poisoned cluster makes no child"
+                : which == 2 ? "frames refusals: one member's provider loan refuses a child"
+                : which == 3 ? "frames refusals: a member's departure finish refuses a child"
+                : "frames refusals: a cluster-wide provider loan refuses a child");
+        }
+        os64_dom_context_result_t made = os64_dom_context_create(cluster, context, child.binding, one, "", &out);
+        check(made.context && made.consumed, "frames refusals: with every flag put back the child is made");
+    }
+    os64_dom_cluster_drain(cluster);
+    os64_js_destroy(runtime);
+    os64_dom_cluster_free(cluster);
+    check(live == 0 && dom_live == 0 && !dom_allocations, "frames refusals: teardown returns every allocation");
+}

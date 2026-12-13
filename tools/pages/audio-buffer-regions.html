@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Audio buffer regions</title>
+<style>
+body { max-width: 34em; margin: 3em auto; padding: 0 1em; font: 18px sans-serif; }
+button { padding: .5em 1em; font: inherit; }
+</style>
+<h1>Audio buffer regions</h1>
+<p>Three notes share one buffer. Listen for a short A, a shorter C, then a longer E, with silence between them.</p>
+<button id="play" type="button">Play</button>
+<p id="result" aria-live="polite"></p>
+<script>
+"use strict";
+const button = document.getElementById("play");
+const result = document.getElementById("result");
+button.onclick = async () => {
+    button.disabled = true;
+    let ctx;
+    try {
+        ctx = new AudioContext();
+        await ctx.resume();
+        const rate = 16000;
+        const buffer = ctx.createBuffer(1, rate, rate);
+        const pcm = buffer.getChannelData(0);
+        const pitches = [440, 264, 1320, 110];
+        for (let i = 0; i < pcm.length; ++i) {
+            const hz = pitches[Math.floor(i * 4 / rate)];
+            pcm[i] = .25 * Math.sin(2 * Math.PI * hz * i / rate);
+        }
+        const at = ctx.currentTime + .35;
+        let ended = 0;
+        const speeds = [1, 2, .5, 1];
+        for (let i = 0; i < speeds.length; ++i) {
+            const source = ctx.createBufferSource();
+            source.buffer = buffer;
+            source.connect(ctx.destination);
+            source.playbackRate.value = speeds[i];
+            source.onended = () => {
+                if (++ended === speeds.length) {
+                    result.textContent = "Three notes and one silent source finished.";
+                    setTimeout(async () => { await ctx.close(); button.disabled = false; }, 500);
+                }
+            };
+            source.start(at + .4 * i, i * .25 + .125, i === 3 ? 0 : .125);
+        }
+        result.textContent = "Playing.";
+    } catch (error) {
+        result.textContent = String(error);
+        if (ctx) await ctx.close();
+        button.disabled = false;
+    }
+};
+</script>
+</html>
