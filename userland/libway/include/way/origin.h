@@ -52,12 +52,14 @@ void way_origin_of(const char *url, uint64_t opaque_id, way_origin_t *out);
 // The same, for an address already parsed (libfetch hands a hop's so).
 void way_origin_of_url(const os64_url_t *url, uint64_t opaque_id, way_origin_t *out);
 bool way_origin_same(const way_origin_t *a, const way_origin_t *b);
-// "Same site" until the public-suffix list lands (DEBTS): the same scheme and
-// the same host, ports aside. FINER than the real partition, so every answer
-// it changes in the CORS redirect-taint it serves is the restrictive one;
-// never "the last two labels", which would make evil.co.uk and bank.co.uk
-// one site. Fetch Metadata, where calling a site's own subdomain
-// cross-site is NOT the restrictive answer, asks way_origin_site instead.
+// HTML § same site, ports aside: two opaque origins when they are the same
+// origin; two tuples when their schemes are the same and their hosts are
+// the same or have the same registrable domain by the public-suffix list
+// (way/suffix.h). So www.a.test and static.a.test are one site, and
+// a.example.co.uk and b.example.co.uk are one, but example.co.uk and
+// other.co.uk are two, as are two names under one hosting service's
+// listed suffix. An IP literal, and a host that is itself a public
+// suffix, are each a site alone.
 bool way_origin_same_site(const way_origin_t *a, const way_origin_t *b);
 // "null" for an opaque origin; "scheme://host" with ":port" only when it is
 // not the scheme's default. False when it does not fit in `cap`.
@@ -310,30 +312,17 @@ static inline bool way_dest_navigates(way_dest_t dest)
 
 // Sec-Fetch-Site: the request's origin against every URL of its URL list
 // so far, the furthest of them; NONE for a navigation the browser's own
-// controls started, which stays NONE through its redirects. UNKNOWN is the
-// answer nobody can give without the public-suffix list (way_origin_site),
-// and a request whose site is UNKNOWN sends no Fetch Metadata at all, as a
-// browser from before Fetch Metadata would: nothing it says is false, and
-// a server's resource-isolation policy lets such a request through. The
-// order is the URL list's: a later URL moves the answer only rightward.
+// controls started, which stays NONE through its redirects. The order is
+// the URL list's: a later URL moves the answer only rightward.
 typedef enum {
     WAY_SITE_SAME_ORIGIN = 0,
     WAY_SITE_SAME_SITE,
-    WAY_SITE_UNKNOWN,
     WAY_SITE_CROSS_SITE,
     WAY_SITE_NONE,
 } way_site_t;
 
-// What is KNOWN of how `b` stands to `a` (HTML § same site) without the
-// public-suffix list (DEBTS), beside way_origin_same_site. The same
-// origin; the same scheme and host, ports aside, is the same site; an
-// opaque origin, another scheme, two hosts either of which is an IP
-// literal, or two hosts whose last two labels differ are certainly
-// cross-site (a registrable domain is a public suffix and one label more,
-// so it holds at least a host's last two labels); two different hosts that
-// share their last two labels (www.a.test and static.a.test, but also two
-// sites under one public suffix like a.github.io and b.github.io) are
-// UNKNOWN until the list says which.
+// How `b` stands to `a`: SAME_ORIGIN, else SAME_SITE where
+// way_origin_same_site says so, else CROSS_SITE.
 way_site_t way_origin_site(const way_origin_t *a, const way_origin_t *b);
 
 // Who started a navigation, which decides its Sec-Fetch-Site and whether
@@ -476,8 +465,7 @@ void way_identity_h2(const way_identity_t *id, way_dest_t dest, const struct os6
 // A hop to `to`'s lines, in this order: on a Reload (`m->reload`) the
 // preset's Cache-Control, on every hop; the client hints,
 // Upgrade-Insecure-Requests (a navigation's, on every hop), Sec-Fetch-Site,
-// -Mode, -User and -Dest (a trustworthy `to` only, and none while the
-// site is WAY_SITE_UNKNOWN), Accept-Language, and
+// -Mode, -User and -Dest (a trustworthy `to` only), Accept-Language, and
 // the preset's Priority for the request's destination, on every hop. A
 // line the request already holds, because a page set it (`given`, the
 // WAY_GIVEN_ bits), is not written again: Fetch appends the browser's
@@ -521,12 +509,16 @@ bool way_preflight_judge(const way_request_t *r, const way_response_t *resp, uin
 // ── The partition ───────────────────────────────────────────────────────
 //
 // Fetch's network partition key: the top-level site of the page a request
-// is made for. yonder has no frames, so it is the page's own origin's
-// scheme and host (ORIGIN.md § 1's stand-in, finer than a site, which costs
-// only hits): "<scheme> <host>". An opaque origin's is "opaque <id>", which
-// names nothing outside this run. Both caches key by it — the preflight
-// cache below, and the HTTP cache (SCRIPT_CACHE.md § 3), so that one site's
-// page never learns what another's caused to be kept.
+// is made for. This is the site of `page` (HTML § obtain a site): its
+// scheme and its host's registrable domain, or the host itself where it
+// has none (way_origin_same_site's rule), as "<scheme> <site>"; so the
+// pages of www.a.test and static.a.test share one partition. An opaque
+// origin's is "opaque <id>", which names nothing outside this run. Both
+// caches key by it — the preflight cache below, and the HTTP cache
+// (SCRIPT_CACHE.md § 3), so that one site's page never learns what
+// another's caused to be kept. Callers pass the origin of the document
+// that asks, which for a frame's request is the frame's, not the top
+// level's (DEBTS).
 #define WAY_PARTITION_MAX (WAY_ORIGIN_TEXT_MAX + 24)
 void way_partition_of(const way_origin_t *page, char *out, size_t cap);
 

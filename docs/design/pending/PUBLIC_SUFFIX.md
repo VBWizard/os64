@@ -153,8 +153,8 @@ UBSan, against the table generated exactly as the build generates it:
 - `tools/import_psl.py --check` first: the files are the pinned bytes;
 - every upstream vector (`test_psl.txt`), each input taken through
   `os64_url_parse` as a host reaches libway (which folds its case), a
-  label in another script turned into its A-label first, and its suffix
-  agreeing with its site;
+  label in another script turned into its A-label first, its suffix
+  agreeing with its site, and its site its own site;
 - each rule kind, the longest match, the default rule, a name under a
   PRIVATE-section suffix (chosen from the list's text by the script, so no
   site is named in the tree) and two such names being two sites, IP
@@ -167,8 +167,9 @@ UBSan, against the table generated exactly as the build generates it:
   list writes (counted by the script, apart from the generator), and every
   row found through `way_suffix_of` with the answer its kinds give.
 
-`tools/test_way_suffix_mutants.py` breaks the lookup and the generator one
-rule at a time, in the house format.
+`tools/test_way_suffix_mutants.py` breaks the lookup, the generator and
+the origins that ask the list one rule at a time, in the house format,
+against this suite and `tools/test_way_origin_host.sh`.
 
 ## 7. Not built
 
@@ -204,9 +205,56 @@ rule at a time, in the house format.
   `userland/libway/suffix_table.h`, `userland/libway/suffix.c`,
   `way/suffix.h`. `way_suffix_of` and `way_suffix_site` are exported from
   `libway.so`; the table's symbols are not.
-- **Nothing calls the lookup.** `way_origin_same_site`, `way_origin_site`
-  and the jar answer as they did. ORIGIN.md § 1 no longer says os64 has
-  no list: libway carries it, and those answers do not consult it. Its
-  ruling 1, WIRE.md § 1 and the DEBTS rows about them are PS.2's.
+- **Nothing called the lookup at PS.1**; PS.2, as built, below, says what
+  does now.
 - **Proof**, § 6: 42,713 checks pass, and the suite catches each entry of
   the mutant harness.
+
+## PS.2, as built (2026-12-12, Opus)
+
+- **One rule.** `origin.c`'s `host_site` is a host's half of its site:
+  its registrable domain (`way_suffix_site`), or the host itself where it
+  has none (an IP literal, a host that is a public suffix). Two hosts are
+  of one site when those are equal, which is HTML's "the same host, or
+  the same non-null registrable domain", because a registrable domain is
+  its own registrable domain (the suffix suite proves that for every
+  vector and under every rule). `way_origin_same_site` (opaque origins
+  as before; tuples by scheme and `host_site`), `way_origin_site` and
+  `way_partition_of` all ask it.
+- **Fetch Metadata.** `way_origin_site` answers `same-origin`,
+  `same-site` or `cross-site`. `WAY_SITE_UNKNOWN`, its last producer gone,
+  is removed with every branch that read it: the QUIET PATH, where a
+  request whose two hosts shared their last two labels (a site's sibling
+  subdomains, or two names under one listed suffix) sent no `Sec-Fetch-`
+  line at all, is gone. Such a request now sends all of them, in the
+  places any request's take (`way_identity_lines` and the presets'
+  orders are unchanged): siblings `same-site`, two names under one
+  listed suffix `cross-site`.
+- **The redirect-taint** (ORIGIN.md § 7) between siblings is `same-site`,
+  not `cross-site`. The serialized request origin is `null` for both, as
+  Fetch serializes every taint but `same-origin`, and as Chrome for
+  Testing 159 and Firefox 161 send it (captured for PS.2): ORIGIN.md
+  ruling 1's trigger expected the list to bring the origin back, and it
+  does not.
+- **The partition** (ORIGIN.md § 5) is the page's site, so the pages of
+  `www.a.test` and `static.a.test` share the preflight cache's and the HTTP
+  cache's entries. An entry the HTTP cache kept for a subdomain's page
+  under its old partition (`https www.a.test`) is never asked for again
+  and leaves by the cache's oldest-first sweep. A frame's requests are
+  partitioned by the frame's site, not the top level's: DEBTS.
+- **Not changed here**, each with its DEBTS row: `document.domain`'s
+  setter (libdom), which does not ask the list; the SameSite filter
+  (ORIGIN.md ruling 4); the jar's `Domain` check, which is PS.3's. The
+  frame and opener policies ask same origin and same host, never same
+  site.
+- **The host suites** that link `origin.c` link `suffix.c` and the table
+  beside it, generated per run by `tools/host_build.sh`'s
+  `host_suffix_table`.
+- **Proof.** `tools/test_way_origin_host.sh` (each class of two origins,
+  the partition of each kind of host, the sibling hops' lines and taint,
+  and every row of the PS.2 captures with its `Origin`); the suffix suite
+  adds two names under a PRIVATE suffix cross-site to the origins and a
+  partition each, and a site's site at every vector and under every rule.
+  The mutant harness gains six entries over `origin.c` (and runs the
+  origin suite after the suffix suite); each is found once in its file
+  and builds under `-Werror`, and none has been run.

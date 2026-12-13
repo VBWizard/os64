@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """One deliberate break at a time to the public-suffix lookup
-(userland/libway/suffix.c) and the generator of its table
-(userland/tools/psl_table.py), against tools/test_way_suffix_host.sh: a
-mutant is CAUGHT when the suite fails, MISSED when it passes, which means
+(userland/libway/suffix.c), the generator of its table
+(userland/tools/psl_table.py) and the origins that ask it
+(userland/libway/origin.c), against tools/test_way_suffix_host.sh and
+tools/test_way_origin_host.sh: a
+mutant is CAUGHT when a suite fails, MISSED when both pass, which means
 a test is missing and gets written. A build failure is neither: every
 mutant must build under the suite's -Werror. A mutant that loops forever
 is caught by the timeout. A name is lowercase letters, digits and hyphens,
@@ -12,8 +14,10 @@ What is broken: the comparison (its order, the end of a name), the search
 (its bounds), a label's start, the walk (each rule kind ignored or misapplied, the longest
 match, the default rule, the exception's label), what has no answer (NULL,
 empty, IP literals, each empty label, the root's trailing dot), the site
-(none for a suffix, one label more), and the generator (A-labels, kinds,
-sorting).
+(none for a suffix, one label more), the generator (A-labels, kinds,
+sorting), and the origins (a site by its host or its suffix, the scheme
+left out, nothing cross-site, the partition by host, Fetch Metadata quiet
+again for a same-site request).
 
 Not broken, because no test could tell: the comparison's bytes read signed
 (every name and host is ASCII); the generator reading a line past its
@@ -40,7 +44,8 @@ args.logs.mkdir(parents=True, exist_ok=True)
 
 SUFFIX = 'userland/libway/suffix.c'
 TABLE = 'userland/tools/psl_table.py'
-CASES = 'bash tools/test_way_suffix_host.sh'
+ORIGIN = 'userland/libway/origin.c'
+CASES = 'bash tools/test_way_suffix_host.sh && bash tools/test_way_origin_host.sh'
 
 mutants = [
     # The comparison.
@@ -90,6 +95,17 @@ mutants = [
     ('generator-sorted-backwards', TABLE, "key=lambda row: row[0].encode('ascii'))", "key=lambda row: row[0].encode('ascii'), reverse=True)"),
     ('generator-drops-a-kind', TABLE, "        flags = ' | '.join(k for k in (PLAIN, WILDCARD, EXCEPTION) if k in kinds)",
      "        flags = ' | '.join(k for k in (PLAIN, WILDCARD) if k in kinds) or PLAIN"),
+    # The origins that ask the list (PS.2).
+    ('same-site-by-host', ORIGIN, '    return site != NULL ? site : host;', '    return (void)site, host;'),
+    ('same-site-by-suffix', ORIGIN, '    const char *site = way_suffix_site(host);', '    const char *site = way_suffix_of(host);'),
+    ('same-site-ignores-scheme', ORIGIN,
+     '    return os64_streq(a->scheme, b->scheme) && os64_streq(host_site(a->host), host_site(b->host));',
+     '    return os64_streq(host_site(a->host), host_site(b->host));'),
+    ('site-never-cross', ORIGIN, '    return way_origin_same_site(a, b) ? WAY_SITE_SAME_SITE : WAY_SITE_CROSS_SITE;',
+     '    return WAY_SITE_SAME_SITE;'),
+    ('partition-by-host', ORIGIN, '"%s %s", page->scheme, host_site(page->host));', '"%s %s", page->scheme, page->host);'),
+    ('metadata-quiet-when-same-site', ORIGIN, '    if (ok && trustworthy) {',
+     '    if (ok && trustworthy && m->site != WAY_SITE_SAME_SITE) {'),
 ]
 
 caught, missed, unbuilt = [], [], []

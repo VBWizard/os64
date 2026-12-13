@@ -12,6 +12,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
+. tools/host_build.sh
+host_suffix_table "$work"
 cc -std=c11 -g -O1 -Wall -Wextra -Werror -fsanitize=address,undefined \
    -fno-sanitize-recover=all \
    -I userland/libway/include -I userland/libway -I userland/libfetch/include -I userland/libfetch \
@@ -21,6 +23,7 @@ cc -std=c11 -g -O1 -Wall -Wextra -Werror -fsanitize=address,undefined \
    tools/test_way_fetch_host.c \
    userland/libway/load.c userland/libway/session.c userland/libway/jar.c userland/libway/cache.c \
    userland/libway/origin.c userland/libway/frame_policy.c userland/libway/opener_policy.c \
+   "${host_suffix_sources[@]}" \
    userland/libfetch/fetch.c userland/libfetch/http.c \
    userland/libfetch/transport.c userland/libfetch/proxy.c userland/libfetch/pool.c \
    tools/host_bell.c tools/h2_absent.c -I tools -I userland/libfetch \

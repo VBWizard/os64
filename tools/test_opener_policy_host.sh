@@ -18,8 +18,10 @@ trap cleanup EXIT
 
 . tools/host_build.sh
 host_flags=(-std=c11 -g -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all
-            -I userland/libway/include -I userland/libos64/include -I abi/include)
+            -I userland/libway/include -I userland/libway -I userland/libos64/include -I abi/include)
+host_suffix_table "$work"
 host_sources=(tools/test_opener_policy_host.c userland/libway/opener_policy.c userland/libway/origin.c
+              "${host_suffix_sources[@]}"
               userland/libos64/url.c userland/libos64/str.c userland/libos64/fmt.c)
 host_objects "$work"
 cc -fsanitize=address,undefined "${host_objs[@]}" -o "$work/opener_policy_driver"

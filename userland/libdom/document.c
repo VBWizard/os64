@@ -35,11 +35,11 @@
  *   - URL and documentURI are its address, as location reads it; domain is
  *     its origin's host ("" for an opaque origin), and setting it runs
  *     HTML's checks and then changes nothing, since every window's agent
- *     cluster is origin-keyed (browsing.c's originAgentCluster). Without
- *     the public-suffix list (DEBTS), the check refuses a one-label
- *     domain, every one of which is a suffix the list names, and lets a
- *     longer public suffix (co.uk) through, which only changes whether a
- *     SecurityError is thrown;
+ *     cluster is origin-keyed (browsing.c's originAgentCluster). The check
+ *     does not ask the public-suffix list (libway's way/suffix.h; DEBTS):
+ *     it refuses a one-label domain and lets a longer public suffix
+ *     (co.uk) through, which only changes whether a SecurityError is
+ *     thrown;
  *   - compatMode is "BackCompat" in quirks mode, else "CSS1Compat";
  *     characterSet, charset and inputEncoding the encoding the parser
  *     decoded it with, by its Encoding Standard name; contentType
@@ -225,8 +225,9 @@ static bool ascii_digits_and_dots(const char *text)
  * after WebIDL converts the value: a document with no browsing context, or
  * an opaque origin, is a SecurityError; so is a value that is neither the
  * origin's host nor a suffix of it at a dot (an IP address has none) that
- * could be a registrable domain, which without the public-suffix list
- * means one of more than one label. Then the document's agent cluster is
+ * could be a registrable domain, which this check takes to mean one of
+ * more than one label, without asking the public-suffix list libway
+ * carries (DEBTS). Then the document's agent cluster is
  * origin-keyed, and setting it changes nothing. */
 static JSValue domain_set(os64_dom_t *dom, JSContext *ctx, bool window, JSValueConst value)
 {

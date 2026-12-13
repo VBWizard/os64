@@ -30,9 +30,16 @@ flags=(-O2 -g -std=gnu11 -ffreestanding -fno-builtin -fno-omit-frame-pointer
     '-DLIBDOM_AUDIO_JS="userland/libdom/audio_context.js"' '-DLIBDOM_STREAMS_JS="userland/libdom/streams.js"' '-DLIBJS_INTL_DIR="userland/libjs/intl/"'
     -Iuserland/libmath/include -Iuserland/libjs/port -Iuserland/libjs/include
     -Iuserland/libsvg/include -Iuserland/libpng/include -Iuserland/libcanvas/include -Iuserland/libdraw2d/include -Iuserland/libdom/include -Iuserland/libhtml/include -Iuserland/libxml/include -Iuserland/libpage/include
-    -Iuserland/libgarb/include -Iuserland/libway/include -Iuserland/libpage/upstream/ryu -Iuserland/libos64/include -Iabi/include
+    -Iuserland/libgarb/include -Iuserland/libway/include -Iuserland/libway -Iuserland/libpage/upstream/ryu -Iuserland/libos64/include -Iabi/include
     -Iuserland/libtls/upstream/inc -isystem userland/obj/js/upstream
     '-DGARB_MODERN_PROBE="animation-name"' -w)
+# libway's public-suffix table, which origin.c reads (tools/host_build.sh's
+# host_suffix_table), made again only when the list or its generator is newer.
+psl=userland/libway/psl/public_suffix_list.dat
+if [ ! -f "$out/suffix_table.c" ] || [ "$psl" -nt "$out/suffix_table.c" ] ||
+   [ userland/tools/psl_table.py -nt "$out/suffix_table.c" ]; then
+    python3 userland/tools/psl_table.py "$psl" "$out/suffix_table.c"
+fi
 # The sources tools/test_dom_host.sh compiles, less its own case files.
 srcs=(userland/libjs/runtime/runtime.c userland/libjs/runtime/ledger.c userland/libjs/runtime/owner_incarnation.c userland/libjs/runtime/owner_tickets.c userland/libjs/intl/intl.c userland/libos64/str.c userland/libos64/fmt.c
     userland/libos64/text.c userland/libos64/text_cache.c userland/libos64/text_decode.c userland/libos64/text_bitmap.c
@@ -42,7 +49,7 @@ srcs=(userland/libjs/runtime/runtime.c userland/libjs/runtime/ledger.c userland/
     userland/libpage/upstream/ryu/ryu/d2s.c
     userland/libgarb/{tokenize,parse,decode,dump,select,values,props,media,cascade,timing,write}.c
     userland/libsvg/{core,path,geometry,bounds,hit,stroke,scene,paint,gradient,cache}.c
-    userland/libway/origin.c userland/libcanvas/gradient.c userland/libcanvas/core.c userland/libcanvas/path.c userland/libcanvas/shadow.c userland/libdraw2d/gradient.c userland/libdraw2d/paint.c userland/libdraw2d/stroke.c userland/libdraw2d/blur.c userland/libpng/encode.c userland/libos64/crc32.c)
+    userland/libway/origin.c userland/libway/suffix.c "$out/suffix_table.c" userland/libcanvas/gradient.c userland/libcanvas/core.c userland/libcanvas/path.c userland/libcanvas/shadow.c userland/libdraw2d/gradient.c userland/libdraw2d/paint.c userland/libdraw2d/stroke.c userland/libdraw2d/blur.c userland/libpng/encode.c userland/libos64/crc32.c)
 for name in core node collection content inner_text event timer window geometry classic style mixin modern view \
     storage performance url encoding screen base64 implementation attr exception abort blob fetch xhr \
     browsing crypto subtle subtle_core report document frames clone clone_pack message idle animation webanimation pointer options selection importmap controls elements tables \

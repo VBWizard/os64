@@ -14,8 +14,10 @@ trap cleanup EXIT
 host_flags=(-std=gnu11 -g -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all
     -Iuserland/apps/yonder -Iuserland/libway/include -Iuserland/libfetch/include -Iuserland/libhtml/include
     -Iuserland/libhtml -Iuserland/libpage/include -Iuserland/libgzip/include -Iuserland/libtls/include
-    -Iuserland/libos64/include -Iuserland/libdom/include -Iuserland/libjs/include -Iabi/include)
+    -Iuserland/libos64/include -Iuserland/libdom/include -Iuserland/libjs/include -Iabi/include -Iuserland/libway)
+host_suffix_table "$work"
 host_sources=(tools/test_yonder_script_job_host.c userland/apps/yonder/script_job.c userland/apps/yonder/bytecode.c
+    "${host_suffix_sources[@]}"
     userland/apps/yonder/net_record.c
     userland/apps/yonder/script_decode.c userland/libway/origin.c userland/libos64/str.c userland/libos64/fmt.c
     userland/libos64/url.c tools/host_blob_stub.c)
