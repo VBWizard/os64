@@ -474,6 +474,14 @@ static void test_phy_advertisements(void)
     uint32_t block = 15u << AX210_CHANNEL_2G_COUNT;
     ax210_station_phy_t phy = ax210_select_phy(&ap.phy, 44, 0xf, block, block);
     assert(phy.qos && phy.mode == 2 && phy.width == 2 && phy.control_position == 4);
+    assert(ap.phy.vht_basic_mcs == 0xfffc && !ap.phy.unsupported_vht_basic);
+    // The VHT operation ends just before the six-byte TIM.
+    wire[length - 8] = 0xf0;
+    assert(ax210_decode_beacon(span, channel, &ap));
+    assert(ap.phy.vht_basic_mcs == 0xfff0 && ap.phy.unsupported_vht_basic);
+    assert(ax210_select_phy(&ap.phy, 44, 0xf, block, block).width == 1);
+    wire[length - 8] = 0xfc;
+    assert(ax210_decode_beacon(span, channel, &ap));
     assert(ax210_select_phy(&ap.phy, 44, 0xf, block, block ^ ax210_channel_bit(36)).width == 1);
     assert(ax210_select_phy(&ap.phy, 44, 0xf, block ^ ax210_channel_bit(48), block).width == 0);
     assert(ax210_select_phy(&ap.phy, 44, 7, block, block).mode == 1);
@@ -1086,12 +1094,16 @@ static void run_live_dhcp(ax210_boot_dma_t *dma, const uint8_t sta[6], const uin
         const char *confirmed[] = {
             "mode=HT width_mhz=40 qos_queue=2", "mode=legacy width_mhz=20 qos_queue=0",
             "mode=legacy width_mhz=20 qos_queue=2", "mode=HT width_mhz=20 qos_queue=2",
-            "mode=HT width_mhz=20 qos_queue=2", "mode=HT width_mhz=40 qos_queue=2",
+            "mode=HT width_mhz=20 qos_queue=2", "mode=HT width_mhz=20 qos_queue=2",
+            "mode=HT width_mhz=40 qos_queue=2",
         };
         assert(strstr(profile_report, confirmed[radio_session - 1]));
+        assert(strstr(profile_report, "ap_vht_basic: present=1 map=0xfffc unsupported=0\n"));
+        if (radio_session == 6)
+            assert(strstr(profile_report, "phy_test: requested=ht20-phy\n"));
         assert(strstr(profile_report, radio_session == 5 ? "rx_chain_count: 2\n" : "rx_chain_count: 1\n"));
-        if (radio_session < 6) {
-            const char *next[] = {"phy legacy", "phy wmm", "phy ht20", "phy ht20-rx2", "phy auto"};
+        if (radio_session < 7) {
+            const char *next[] = {"phy legacy", "phy wmm", "phy ht20", "phy ht20-rx2", "phy ht20-phy", "phy auto"};
             const char *cmd = next[radio_session - 1];
             kDebugLevel = 0;
             assert(ax210_control_command(cmd, strlen(cmd)) < 0);
@@ -2018,7 +2030,7 @@ static void run_passive_scan(ax210_boot_dma_t *dma, const char *scenario)
     }
     if (wpa2_live && station_channel == 44 && !((retry_qos || phy_test) && radio_session == 2)) {
         uint8_t ht[28] = {45, 26, 0, 0, 0, 0xff, [17] = 1};
-        bool allow_wide = !phy_test || radio_session == 1 || radio_session == 6;
+        bool allow_wide = !phy_test || radio_session == 1 || radio_session == 7;
         ht[2] = wide_join && allow_wide ? 2 : 0;
         if (!phy_test || radio_session != 3) {
             memcpy(expected_body + body_bytes, ht, sizeof(ht));
@@ -2077,7 +2089,7 @@ static void run_passive_scan(ax210_boot_dma_t *dma, const char *scenario)
     }
 
     uint8_t update_index = auth_index + 1;
-    bool ht20_control = phy_test && (radio_session == 4 || radio_session == 5);
+    bool ht20_control = phy_test && radio_session >= 4 && radio_session <= 6;
     if (wide_join && !(phy_test && radio_session == 3) && !ht20_control) {
         const uint32_t wide_phy[] = {0, 2, 44, ht40_join ? 0x100 : 0x40200, 0, 0, 0, 0};
         check_command(dma, update_index, 1, 8, wide_phy, sizeof(wide_phy));
@@ -2090,6 +2102,13 @@ static void run_passive_scan(ax210_boot_dma_t *dma, const char *scenario)
         advance(1);
         put32(peer + 20, (ht40_join ? 1u : 2u) << 26);
     } else if (ht20_control) {
+        if (radio_session == 6) {
+            const uint32_t same_phy[] = {0, 2, 44, 0, 0, 0, 0, 0};
+            check_command(dma, update_index, 1, 8, same_phy, sizeof(same_phy));
+            post_packet(dma, 0, 8, 0, update_index++, 0);
+            ++station_wakes;
+            advance(1);
+        }
         check_rlc_command(dma, update_index, radio_session == 5 ? 0x2806 : 0x1406);
         post_packet(dma, 5, 8, 0, update_index++, 0);
         ++station_wakes;
@@ -2507,7 +2526,7 @@ static void run_firmware(const char *scenario)
             assert(strstr(report, "umac=0x00000051/81") != NULL);
         } else if (tx_timeout) {
             assert(strstr(report, "timed out waiting for Wi-Fi TX completion"));
-        } else if (phy_test && radio_session < 6) {
+        } else if (phy_test && radio_session < 7) {
             assert(strstr(report, "phase: reconnecting") && strstr(report, "changing the diagnostic association profile"));
         } else if (phy_test) {
             assert(strstr(report, "Wi-Fi DHCP lease expired"));
@@ -2818,7 +2837,7 @@ int main(int argc, char **argv)
         }
     }
     assert((config[4 / 4] & TEST_MASTER) == 0);
-    while ((phy_test && radio_session < 6) || ((lifecycle || retry_qos) && radio_session < 2) ||
+    while ((phy_test && radio_session < 7) || ((lifecycle || retry_qos) && radio_session < 2) ||
            ((high_fallback || retry_missing) && radio_session < 3)) {
         assert(alloc_count == free_count && alloc_count == 4);
         assert((!live_device || !live_device->link_up) && ax210_station_owns(&station_owner));

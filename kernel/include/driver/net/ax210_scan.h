@@ -21,7 +21,7 @@ typedef struct {
     uint8_t present, invalid;
     bool unsupported_ht_basic, unsupported_vht_basic;
     uint8_t ht_primary, ht_operation, ht_protection, ht_rx_mcs[2];
-    uint16_t ht_capabilities, vht_rx_mcs, vht_tx_mcs;
+    uint16_t ht_capabilities, vht_rx_mcs, vht_tx_mcs, vht_basic_mcs;
     uint8_t vht_width, center0, center1;
     struct {
         uint8_t aifsn_acm, ecw;

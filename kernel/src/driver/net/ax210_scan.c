@@ -239,6 +239,7 @@ static void decode_phy_ie(ax210_ap_phy_t *phy, unsigned id, const uint8_t *p, si
         phy->vht_tx_mcs = read16(p + 8);
     } else {
         uint16_t basic = read16(p + 3);
+        phy->vht_basic_mcs = basic;
         phy->unsupported_vht_basic = (basic & 0xfffcu) != 0xfffcu || (basic & 3u) == 1 || (basic & 3u) == 2;
         phy->vht_width = p[0];
         phy->center0 = p[1];
