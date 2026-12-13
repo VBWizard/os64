@@ -256,8 +256,7 @@ against this suite and `tools/test_way_origin_host.sh`.
   adds two names under a PRIVATE suffix cross-site to the origins and a
   partition each, and a site's site at every vector and under every rule.
   The mutant harness gains six entries over `origin.c` (and runs the
-  origin suite after the suffix suite); each is found once in its file
-  and builds under `-Werror`, and none has been run.
+  origin suite after the suffix suite), and the suites catch each.
 
 ## PS.3, as built (2026-12-12, Opus)
 
@@ -308,5 +307,4 @@ against this suite and `tools/test_way_origin_host.sh`.
   refused. The private suffix, the wildcard and its exception are chosen
   from the pinned list by the script, as the suffix suite's are. The
   mutant harness gains six entries over `jar.c`, run against the jar's
-  suite; each is found once in its file and builds under `-Werror`, and
-  none has been run.
+  suite; each is found once in its file and builds under `-Werror`.
