@@ -273,9 +273,9 @@ static struct {
     uint8_t bssid[6];
 } s_legacy_retry;
 
-typedef enum { PHY_AUTO, PHY_LEGACY, PHY_WMM, PHY_HT20, PHY_HT20_RX2 } ax210_phy_limit_t;
+typedef enum { PHY_AUTO, PHY_LEGACY, PHY_WMM, PHY_HT20, PHY_HT20_RX2, PHY_HT20_PHY } ax210_phy_limit_t;
 static ax210_phy_limit_t s_requested_phy;
-static const char *const phy_names[] = {"auto", "legacy", "wmm", "ht20", "ht20-rx2"};
+static const char *const phy_names[] = {"auto", "legacy", "wmm", "ht20", "ht20-rx2", "ht20-phy"};
 
 static uint64_t s_control_phys, s_rx_phys, s_image_phys, s_pnvm_phys;
 static ax210_boot_dma_t *s_dma;
@@ -766,7 +766,8 @@ static void append_scan_results(char *report, size_t capacity)
                              "rx_chain_count: %u\n"
                              "wide_profile_5g: nvm40=0x%03x nvm80=0x%03x mcc40=0x%03x mcc80=0x%03x mcc_cap=0x%04x\n"
                              "ap_channels: ht_primary=%u ht_secondary=%u vht_width_code=%u center0=%u center1=%u\n"
-                             "ap_rates: ht_rx_mcs_0_7=0x%02x ht_rx_mcs_8_15=0x%02x vht_rx_map=0x%04x vht_tx_map=0x%04x\n",
+                             "ap_rates: ht_rx_mcs_0_7=0x%02x ht_rx_mcs_8_15=0x%02x vht_rx_map=0x%04x vht_tx_map=0x%04x\n"
+                             "ap_vht_basic: present=%u map=0x%04x unsupported=%u\n",
                              link.rx_chain_count, link.nvm.wide_5g.mhz40 >> AX210_CHANNEL_2G_COUNT, link.nvm.wide_5g.mhz80 >> AX210_CHANNEL_2G_COUNT,
                              link.mcc.wide_5g.mhz40 >> AX210_CHANNEL_2G_COUNT, link.mcc.wide_5g.mhz80 >> AX210_CHANNEL_2G_COUNT, link.mcc.capabilities,
                              (phy->present & AX210_AP_HT_OP) ? phy->ht_primary : 0,
@@ -777,7 +778,10 @@ static void append_scan_results(char *report, size_t capacity)
                              (phy->present & AX210_AP_HT_CAP) ? phy->ht_rx_mcs[0] : 0,
                              (phy->present & AX210_AP_HT_CAP) ? phy->ht_rx_mcs[1] : 0,
                              (phy->present & AX210_AP_VHT_CAP) ? phy->vht_rx_mcs : 0xffff,
-                             (phy->present & AX210_AP_VHT_CAP) ? phy->vht_tx_mcs : 0xffff);
+                             (phy->present & AX210_AP_VHT_CAP) ? phy->vht_tx_mcs : 0xffff,
+                             !!(phy->present & AX210_AP_VHT_OP),
+                             (phy->present & AX210_AP_VHT_OP) ? phy->vht_basic_mcs : 0,
+                             !!(phy->present & AX210_AP_VHT_OP) && phy->unsupported_vht_basic);
         if (wrote < 0 || (size_t)wrote >= capacity - used) {
             report[used] = 0;
             return;
@@ -1778,7 +1782,8 @@ static void prepare_station_phy(void)
 
 static bool ht20_comparison(void)
 {
-    return link.offer_limit == PHY_HT20 || link.offer_limit == PHY_HT20_RX2;
+    return link.offer_limit == PHY_HT20 || link.offer_limit == PHY_HT20_RX2 ||
+           link.offer_limit == PHY_HT20_PHY;
 }
 
 static ax210_station_phy_t station_profile(const ax210_ap_phy_t *ap)
@@ -2246,14 +2251,15 @@ static void finish_station_exchange(void)
     } else if (s_step == AX210_WAIT_ASSOC && link.assoc_tx_seen && link.assoc_seen) {
         printf("ax210: AP accepted association, AID %u\n", link.assoc_aid);
         confirm_station_profile();
-        if (link.phy.width) {
+        // The same-width experiment replays PHY_CONTEXT before the usual
+        // single-chain RLC update. Keep the control on the direct RLC path.
+        if (link.phy.width || (link.offer_limit == PHY_HT20_PHY && link.phy.mode == 1)) {
             unsigned band = link.phy_channel > 14 ? 0 : 1;
             unsigned geometry = band | link.phy.width << 8 | link.phy.control_position << 16;
             const uint32_t phy[] = {0, 2, link.phy_channel, geometry,
                                     !band && s_firmware.concurrent_dual_band, 0, 0, 0};
             send_command(AX210_WAIT_ASSOC_PHY, AX210_LONG_GROUP, AX210_PHY_CONTEXT, 0, phy, sizeof(phy));
         } else if (ht20_comparison() && link.phy.mode == 1) {
-            // Both HT20 arms issue the same post-association command on the same channel.
             configure_station_rx(AX210_WAIT_ASSOC_RLC);
         } else
             configure_ap_peer(true);

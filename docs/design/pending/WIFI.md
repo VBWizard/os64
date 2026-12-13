@@ -496,16 +496,19 @@ Descriptors released through a Block Ack are counted separately.
 [AX210 rate table v4](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/fw/api/rs.h#L159-L188) · [Gen3 transmit flags](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/fw/api/tx.h#L69-L87)
 
 For hardware comparisons, boot with `WIFIPHYTEST DEBUG_NET` and write
-`phy legacy`, `phy wmm`, `phy ht20`, `phy ht20-rx2` or `phy auto` to `/sys/net/wifi`.
+`phy legacy`, `phy wmm`, `phy ht20`, `phy ht20-rx2`, `phy ht20-phy` or
+`phy auto` to `/sys/net/wifi`.
 A changed profile starts a fresh association on a live station and closes
 its Wi-Fi sockets. Use wired management for the test. Legacy omits QoS and
 HT, WMM adds QoS, HT20 adds single-stream HT, and auto uses the negotiated
-profile. On a confirmed HT20 association the two HT20 profiles send the
-same association request and firmware rate table. Both issue an RLC v2
+profile. On a confirmed HT20 association the HT20 profiles send the
+same association request and firmware rate table. Each issues an RLC v2
 update before the peer update. The rx2 arm requests two idle and active
 receive chains when the NVM permits MIMO and lists at least two receive
-antennas. `rx_chain_count` under `DEBUG_NET` shows the count from the
-last acknowledged RLC command in this generation. Record the generation, selected BSSID and `station_data` after
+antennas. The ht20-phy arm keeps one chain and issues a same-width
+PHY_CONTEXT modify before RLC. `rx_chain_count` under `DEBUG_NET`
+shows the count from the last acknowledged RLC command in this generation.
+Record the generation, selected BSSID and `station_data` after
 each lease. Compare the boot-wide counters by subtraction across each
 transfer. `rx_unicast` covers protected data from the peer that passed the
 initial descriptor checks. Its decoded count precedes the key and packet
@@ -537,6 +540,27 @@ stayed flat throughout. First attempts that never produced a descriptor
 are outside this measurement. Generations 6 and 8 timed out waiting for
 WPA2 message 1 during the requested profile transitions. Both recovered.
 The final HT40 association retained its lease and answered five of five pings.
+
+On December 13 the P5 compared receive chains at HT20 on the same
+channel 44 BSSID. Each generation used QoS queue 2 and automatic rate
+selection. Each transfer delivered 4 MiB to the byte counter over SSH.
+
+| Acknowledged chains | Generation | Downloads (Mbps) | Frames marked Retry / decoded |
+| --- | ---: | --- | ---: |
+| One | 3 | 7.06 / 7.01 | 3,777 / 6,032 |
+| Two | 5 | 5.52 / 5.62 | 5,357 / 6,019 |
+| One | 7 | 6.34 / 7.02 | 4,099 / 6,026 |
+
+Decode rejects stayed flat, so the raw Retry deltas cover the decoded
+population. TCP held zero segments out of order. Generation 5 reported
+two equal packet numbers. A second receive chain did not improve these
+transfers. Each transition timed out once waiting for WPA2 message 1.
+Generation 9 restored automatic HT40 and obtained a lease.
+
+The channel masks allowed 80 MHz, but the beacon failed the station’s
+single-stream VHT basic MCS check. Under `DEBUG_NET`, `ap_vht_basic`
+reports the VHT Operation element’s basic map and the compatibility
+decision. Interpret the map only when `present=1`.
 
 The selected AP’s scan snapshot in `/sys/net/wifi` lists WMM parameter availability,
 HT and VHT capability presence and the channel width reported by its
