@@ -88,6 +88,7 @@ def take(commit):
         'commit': commit,
         'date': info['commit']['committer']['date'],
         'licence': 'MPL-2.0',
+        'vectors_licence': 'CC0-1.0',
         'files': {name: sha256(got[upstream]) for upstream, name in FILES.items()},
     }
     MANIFEST.write_text(json.dumps(manifest, indent=2) + '\n')

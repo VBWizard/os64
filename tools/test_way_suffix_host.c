@@ -15,8 +15,9 @@
 //     buffer of exactly its length first, so a read past its NUL is a
 //     sanitizer's report;
 //   - the table: rows in strictly ascending order (so no name twice),
-//     each name a host's spelling, the names laid end to end, and as many
-//     rules of each kind as the list writes.
+//     each name a host's spelling, the names laid end to end, as many
+//     rules of each kind as the list writes, and every row found by the
+//     lookup with the answer its kinds give.
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -291,9 +292,42 @@ static void table(void)
            (uint32_t)LIST_RULES, (uint32_t)LIST_WILDCARDS, (uint32_t)LIST_EXCEPTIONS);
 }
 
+// Every row found through the lookup itself, so no row is out of the
+// search's reach (the first, the last, and each between): a plain rule's
+// name is its own suffix, a wildcard's name and one label more is a
+// suffix, and an exception's name has the suffix its name less one label.
+static void every_row(void)
+{
+    char host[OS64_URL_HOST_MAX + 16];
+    uint32_t missed = 0;
+    for (uint32_t i = 0; i < way_suffix_row_count; i++) {
+        uint32_t row = way_suffix_rows[i];
+        const char *name = way_suffix_row_name(row);
+        uint32_t kinds = way_suffix_row_kinds(row);
+        const char *suffix;
+        bool ok = true;
+        if (kinds & WAY_SUFFIX_EXCEPTION) {
+            suffix = way_suffix_of(name);
+            ok = suffix != NULL && suffix == strchr(name, '.') + 1;
+        } else if (kinds & WAY_SUFFIX_PLAIN) {
+            suffix = way_suffix_of(name);
+            ok = suffix == name;
+        }
+        if (kinds & WAY_SUFFIX_WILDCARD) {
+            snprintf(host, sizeof(host), "zz-probe.%s", name);
+            suffix = way_suffix_of(host);
+            ok = ok && suffix == host;
+        }
+        if (!ok && missed++ < 10)
+            expect("every row: found by the lookup", false, name);
+    }
+    expect("every row: found by the lookup", missed == 0, NULL);
+}
+
 int main(void)
 {
     table();
+    every_row();
     vectors();
     rule_kinds();
     private_section();
