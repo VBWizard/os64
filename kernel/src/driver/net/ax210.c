@@ -539,7 +539,7 @@ static uint32_t s_last_rate_flags, s_last_rx_rate_flags;
 static uint64_t s_ht_success, s_vht_success;
 // Boot-wide DEBUG_NET counters for protected unicast data from our AP.
 // Fragmented DMA buffers are counted separately before the peer is known.
-static uint64_t s_split_accepted, s_split_invalid;
+static uint64_t s_split_accepted, s_split_invalid, s_split_first, s_split_last;
 static uint64_t s_ccmp_rx[AX210_CCMP_OK + 1], s_rx_retry, s_rx_retry_decoded, s_rx_key_drop;
 static uint64_t s_rx_equal_pn, s_rx_older_pn, s_rx_fragment_buffers;
 static uint64_t s_rx_crc_errors, s_rx_overrun_errors;
@@ -2968,7 +2968,7 @@ static void observe_protected_rx(ax210_fw_span_t payload)
     link.split_next = 0;
     if (result == AX210_CCMP_OTHER)
         return;
-    if (result == AX210_CCMP_OK && rx.subframe && (!s_wpa2_live || !link.phy.mode))
+    if (result == AX210_CCMP_OK && rx.split && (!s_wpa2_live || !link.phy.mode))
         result = AX210_CCMP_FW_AMSDU;
     bool count = (kDebugLevel & DEBUG_NET) && !rx.group && s_wpa2_live;
     if (count) {
@@ -2987,10 +2987,10 @@ static void observe_protected_rx(ax210_fw_span_t payload)
     uint64_t flags = spinlock_acquire_irqsave(&s_station.lock);
     if (s_station.port_open && (rx.group ? (link.installed_groups & (1u << rx.key_id)) != 0 : rx.key_id == 0)) {
         uint64_t *last = rx.group ? &link.group_pn[rx.key_id][rx.tid] : &link.pairwise_pn[rx.tid];
-        // A split aggregate consumes one PN. Index 1 must advance it.
+        // A split aggregate consumes one PN. Index 0 must advance it.
         // Later descriptors belong to that MPDU only while TID, sequence,
-        // current pairwise PN and the next one-based index all agree.
-        bool continuation = rx.subframe > 1;
+        // current pairwise PN and the next index all agree.
+        bool continuation = rx.split && rx.subframe != 0;
         if (continuation && (rx.subframe != expected || rx.tid != link.split_tid ||
                              rx.sequence != link.split_sequence || rx.pn != *last)) {
             if (count)
@@ -3002,9 +3002,14 @@ static void observe_protected_rx(ax210_fw_span_t payload)
         } else {
             *last = rx.pn;
             accepted = true;
-            if (rx.subframe) {
-                if (count)
+            if (rx.split) {
+                if (count) {
                     __atomic_add_fetch(&s_split_accepted, 1, __ATOMIC_RELAXED);
+                    if (rx.subframe == 0)
+                        __atomic_add_fetch(&s_split_first, 1, __ATOMIC_RELAXED);
+                    if (rx.last_subframe)
+                        __atomic_add_fetch(&s_split_last, 1, __ATOMIC_RELAXED);
+                }
                 if (!rx.last_subframe && rx.subframe < 127) {
                     link.split_sequence = rx.sequence;
                     link.split_tid = rx.tid;
@@ -4399,7 +4404,7 @@ size_t ax210_copy_report(char *out, size_t capacity)
                  "rx_unicast: decoded=%lu decrypt_drop=%lu fw_amsdu_drop=%lu air_amsdu_drop=%lu "
                  "header_drop=%lu llc_drop=%lu key_drop=%lu pn_equal=%lu pn_older=%lu retry_bit=%lu retry_decoded=%lu\n"
                  "rx_dma_fragment_buffers: %lu\nrx_mpdu_errors: bad_crc=%lu overrun=%lu\n"
-                 "rx_amsdu: split_accepted=%lu split_invalid=%lu\n",
+                 "rx_amsdu: split_accepted=%lu split_invalid=%lu split_first=%lu split_last=%lu\n",
                  (unsigned long)__atomic_load_n(&s_ccmp_rx[AX210_CCMP_OK], __ATOMIC_RELAXED),
                  (unsigned long)__atomic_load_n(&s_ccmp_rx[AX210_CCMP_DECRYPT], __ATOMIC_RELAXED),
                  (unsigned long)__atomic_load_n(&s_ccmp_rx[AX210_CCMP_FW_AMSDU], __ATOMIC_RELAXED),
@@ -4415,7 +4420,9 @@ size_t ax210_copy_report(char *out, size_t capacity)
                  (unsigned long)__atomic_load_n(&s_rx_crc_errors, __ATOMIC_RELAXED),
                  (unsigned long)__atomic_load_n(&s_rx_overrun_errors, __ATOMIC_RELAXED),
                  (unsigned long)__atomic_load_n(&s_split_accepted, __ATOMIC_RELAXED),
-                 (unsigned long)__atomic_load_n(&s_split_invalid, __ATOMIC_RELAXED));
+                 (unsigned long)__atomic_load_n(&s_split_invalid, __ATOMIC_RELAXED),
+                 (unsigned long)__atomic_load_n(&s_split_first, __ATOMIC_RELAXED),
+                 (unsigned long)__atomic_load_n(&s_split_last, __ATOMIC_RELAXED));
         size += strnlen(out + size, capacity - size - 1);
         snprintf(out + size, capacity - size, "tx_feedback: reports=%lu no_ack_attempts=%lu last_rate_flags=0x%08x\ntsc_hz=%lu\n",
                  (unsigned long)__atomic_load_n(&s_feedback_reports, __ATOMIC_RELAXED),

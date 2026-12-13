@@ -600,7 +600,7 @@ ax210_ccmp_result_t ax210_decode_ccmp_rx(ax210_fw_span_t payload, const ax210_be
     // copied QoS header can still carry the over-the-air aggregate bit.
     bool split = (payload.data[3] & 0x40u) != 0;
     uint8_t index = split ? payload.data[4] & 0x7fu : 0;
-    if (split && (!qos || group || !index))
+    if (split && (!qos || group))
         return AX210_CCMP_FW_AMSDU;
     if ((frame[1] & 0x84u) || (frame[22] & 15u) || (frame[16] & 1u) ||
         mpdu.length < header + 8 + pad + 8)
@@ -621,7 +621,7 @@ ax210_ccmp_result_t ax210_decode_ccmp_rx(ax210_fw_span_t payload, const ax210_be
         return AX210_CCMP_FW_AMSDU;
     *rx = (ax210_ccmp_rx_t) {
         .sequence = read16(frame + 22) >> 4,
-        .subframe = index, .last_subframe = split && (payload.data[4] & 0x80u),
+        .split = split, .subframe = index, .last_subframe = split && (payload.data[4] & 0x80u),
         .ethertype = net_read16(llc + 6),
         .network = { llc + 8, mpdu.length - (size_t)(llc + 8 - frame) },
         .pn = iv[0] | (uint64_t)iv[1] << 8 | (uint64_t)iv[4] << 16 |

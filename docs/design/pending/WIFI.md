@@ -635,17 +635,20 @@ use the management queue. Each outgoing protected QoS frame carries one MSDU.
 
 For HT and VHT unicast IPv4 and ARP, the AX210 can return a separate
 RX_MPDU descriptor for each MSDU inside one A-MSDU. Each descriptor
-must pass the data header, address, CCMP, SNAP and key checks. The first
-subframe advances the pairwise PN for its TID. Subsequent subframes
-must match that PN, TID, sequence number and next index. The worker
+must pass the data header, address, CCMP, SNAP and key checks. The split flag
+distinguishes index zero from ordinary data. The first subframe advances
+the pairwise PN for its TID. Subsequent subframes must match that PN,
+TID, sequence number and next index. The worker
 delivers them individually and retains no pointers into recycled pages.
 A final descriptor closes the sequence. An unsplit on-air aggregate
 remains unsupported. Under `DEBUG_NET`, `split_accepted` counts accepted
-subframes and `split_invalid` counts unexpected continuations. The Retry
-counters count decoded subframes individually when firmware splits an
-aggregate. [Intel RX descriptor flags](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/fw/api/rx.h#L176-L185)
-and [iwlwifi subframe numbering](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/mvm/rxmq.c#L2134-L2165)
-describe the hardware format.
+subframes and `split_invalid` counts unexpected continuations.
+`split_first` counts accepted index-zero descriptors and `split_last`
+counts accepted final descriptors. Retry accounting treats split
+subframes individually. [Intel RX descriptor flags](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/fw/api/rx.h#L176-L185)
+and [OpenBSD iwx receive handling](https://github.com/openbsd/src/blob/f133b38f0e87720f82ec740eb05264298ecab82a/sys/dev/pci/if_iwx.c#L5317-L5324)
+show the split indicator and the distinction between index zero and later
+subframes.
 
 The driver disables TX A-MPDU for all TIDs when it creates the AP peer.
 Association updates the peer's width without changing those TIDs. The

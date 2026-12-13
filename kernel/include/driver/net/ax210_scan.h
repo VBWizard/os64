@@ -71,8 +71,8 @@ typedef struct {
     ax210_fw_span_t network;
     uint8_t destination[6], source[6];
     uint16_t ethertype, sequence;
-    uint8_t key_id, tid, subframe; // RX_MPDU numbers split subframes from 1, ordinary data uses 0.
-    bool group, retry, last_subframe;
+    uint8_t key_id, tid, subframe; // The first split descriptor and ordinary data both have index 0.
+    bool group, retry, split, last_subframe;
 } ax210_ccmp_rx_t;
 
 typedef enum {
