@@ -770,6 +770,51 @@ can affect the estimate.
 [HT and VHT exponents](https://github.com/torvalds/linux/blob/v6.12/include/linux/ieee80211.h#L1728-L1755)
 and [iwlwifi PHY toggle handling](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/mvm/rxmq.c#L2022-L2036).
 
+On the P5 the two-stream comparison used channel 44, automatic transmit
+rates and one lease per aggregate limit. Each row combines two checked
+downloads, dividing total payload bits by total receiver time. Descriptor
+counts per run use the combined counter deltas. The mailbox count records
+busy returns to the network stack.
+
+| Profile | ACK | MiB each | Mbps | Descriptors per run | Mailbox full |
+| --- | --- | ---: | ---: | ---: | ---: |
+| rx-ba2 | Normal | 64 | 84.10 | 4.82 | 28,317 |
+| rx-ba2 | Merge | 64 | 84.97 | 4.70 | 248 |
+| rx-64k | Normal | 64 | 105.06 | 26.23 | 58,514 |
+| rx-64k | Merge | 64 | 117.50 | 29.90 | 3,592 |
+| rx-64k | Merge | 128 | 116.51 | 27.77 | 6,507 |
+
+The two 128 MiB downloads reached 117.06 and 115.97 Mbps individually.
+Across these ten transfers, the TCP counters recorded zero segments
+held or dropped out of order. Ten gateway echoes under the 128 MiB
+load averaged 24.73 ms and peaked at 46.50 ms. The tests used a local
+sender with separate wired management. The faster profiles remain opt-in.
+
+On the same rx-64k lease with ACK merging, the sender measured a single
+64 MiB download, two simultaneous pairs and a final single download.
+Total rates from first send through last verification were 109.64,
+125.60, 107.41 and 123.47 Mbps. The second pair had 42 sender
+retransmissions and 55 segments held out of order. Two connections gave
+no repeatable speed advantage.
+
+With a 256 KiB send buffer request on the Linux sender, single downloads
+reached 105.11 and 108.00 Mbps with zero full mailbox events. Median
+sender TCP round-trip estimates were 27.37 and 26.64 ms, sampled every
+512 KiB. With default buffer sizing before and after, rates reached
+122.75 and 116.40 Mbps with median estimates of 59 and 60 ms. A sender
+buffer limit reduced queue pressure at a cost in throughput.
+
+The Internet comparison used Fast.com in Yonder on the P5. The page
+reported 83 and 150 Mbps on successive runs. During the second run a
+wired observer sampled `/sys/net/ax2100` once per second. The first 20
+consecutive samples above 100 Mbps covered 456,143,184 received bytes
+in 19.996 seconds, averaging 182.50 Mbps with a 237.17 Mbps peak.
+Including the next three samples as traffic fell gave 162.20 Mbps.
+Interface bytes include Ethernet headers and background traffic. The
+page's measurement interval was unknown. During the complete observation
+including upload traffic the driver counted 80,544 full mailbox events
+and 71,358 ACK replacements. The same receive agreement stayed active.
+
 The `station_data` line reports the selected mode, width and queue IDs.
 A hotspot without usable WMM keeps the legacy path. A failed QoS setup
 gets a clean legacy attempt on the same BSSID if it remains eligible,
