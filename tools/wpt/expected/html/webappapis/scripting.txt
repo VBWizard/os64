@@ -84,11 +84,12 @@ reporterror.any.html	self.reportError(1)
 reporterror.any.html	self.reportError(TypeError)
 reporterror.any.html	self.reportError(undefined)
 # P2b: MessageEvent's constructor and initMessageEvent. Each fails with the
-# switch off. What still fails wants a MessagePort (MessageChannel) or a
-# ServiceWorker.
+# switch off. What still fails wants a ServiceWorker.
 events/messageevent-constructor.https.html	Default event values
 events/messageevent-constructor.https.html	MessageEvent constructor called as normal function
+events/messageevent-constructor.https.html	MessageEventInit dictionary
 events/messageevent-constructor.https.html	Passing null for ports member
+events/messageevent-constructor.https.html	initMessageEvent operation
 events/messageevent-constructor.https.html	initMessageEvent operation default parameter values
 events/messageevent-constructor.https.html	ports attribute should be a FrozenArray
 # 0f's P7 (MODERN_WEB.md § 0f's P7, as built): pages that read WPT's
@@ -723,8 +724,10 @@ events/invalid-uncompiled-raw-handler-compiled-once.window.html	Invalid uncompil
 events/invalid-uncompiled-raw-handler-keeps-position.window.html	Compiling invalid uncompiled raw handlers should keep the position in event listener list
 events/messageevent-constructor.https.html	Default event values
 events/messageevent-constructor.https.html	MessageEvent constructor called as normal function
+events/messageevent-constructor.https.html	MessageEventInit dictionary
 events/messageevent-constructor.https.html	Passing null for ports member
 events/messageevent-constructor.https.html	Passing null for ports parameter to initMessageEvent
+events/messageevent-constructor.https.html	initMessageEvent operation
 events/messageevent-constructor.https.html	initMessageEvent operation default parameter values
 events/messageevent-constructor.https.html	ports attribute should be a FrozenArray
 events/uncompiled_event_handler_with_scripting_disabled.html	when scripting is disabled, the handler is never compiled

@@ -16,10 +16,10 @@ static os64_dom_child_t context_candidate_prepare(CeFixture *f, size_t cut, os64
     for(unsigned i=0;i<OS64_DOM_TIMING_COUNT;i++)installation.timing.at[i]=OS64_DOM_TIMING_NOT_YET;
     way_origin_t origin;way_origin_of("https://authority-a.test/",0,&origin);
     context_provider_calls=0;
-    dom_fail_at=cut?dom_attempts+cut:0;
+    cut_arm(&binding_cut, cut?dom_attempts+cut:0);
     os64_dom_child_t child=d_create_child_with_origin(f->cluster,doc.document,doc.state,
         &options,&installation,&origin,out);
-    dom_fail_at=0;
+    cut_disarm(&binding_cut);
     check(context_provider_calls==0,"contexts: candidate setup never calls document providers");
     child_install_unconsumed(&doc,child);
     return child;
@@ -48,10 +48,10 @@ static void dom_browsing_context_cases(void)
         check(!d_browsing_context_create(f.cluster,root,f.bindings[0],"reuse",&out),
               "contexts: a binding cannot publish into two identities");
         size_t reserved=f.cluster->bytes, count=f.cluster->context_count;
-        dom_fail_at=dom_attempts+1;
+        cut_arm(&binding_cut, dom_attempts+1);
         check(!d_browsing_context_create(f.cluster,root,f.bindings[4],"refused",&out)&&
               out.status==OS64_JS_ADMISSION_REFUSED,"contexts: record allocation refusal");
-        dom_fail_at=0;
+        cut_disarm(&binding_cut);
         check(f.cluster->bytes==reserved&&f.cluster->context_count==count&&!f.bindings[4]->browsing_context,
               "contexts: refused reservation consumes neither identity nor charge");
         size_t cap=f.cluster->limits.dom_bytes;f.cluster->limits.dom_bytes=reserved;

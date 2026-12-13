@@ -196,6 +196,7 @@ thread_t* createThread(void* ownerTask, bool kernelThread, uint64_t userStack, b
 	newThread->ownerTask = (void*)ownerTask;
 
 	newThread->threadID = get_thread_id();
+	newThread->syscallNow = -1;   // in no syscall until its first (a kernel thread: ever)
 	fpu_state_init(&newThread->fpuState);
 
 	//TODO: Fixme - is one of the wrong?

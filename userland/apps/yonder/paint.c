@@ -2197,12 +2197,16 @@ static void ellipsis(const Painter *p, const flow_box_t *line)
 // clips is drawn only inside the clip, asked in the coordinates being
 // painted — what clips a sticky box from outside stays put as the box
 // moves — and every verb is handed the view, so the view is narrowed.
+// SVG visibility is inherited inside the viewport; a child may explicitly
+// become visible even when the outer SVG's own frame is hidden.
+bool yonder_box_visible(const flow_box_t *b)
+{
+    return b->style->visibility == FLOW_VISIBLE || (b->replaced && flow_svg_root(b->node));
+}
+
 static bool box_painter(const Painter *outer, const flow_box_t *b, Painter *out)
 {
-    // SVG visibility is inherited inside the viewport; a child may explicitly
-    // become visible even when the outer SVG's own frame is hidden.
-    if ((b->style->visibility != FLOW_VISIBLE && !(b->replaced && flow_svg_root(b->node))) ||
-        outer->groups->hidden != 0)
+    if (!yonder_box_visible(b) || outer->groups->hidden != 0)
         return false;
     Painter clipped = *outer;
     clipped.off = flow_box_doc_offset(b, outer->scroll);
@@ -2293,6 +2297,9 @@ static void paint_box(void *ctx, const flow_box_t *b)
         } else if ((is_canvas(b) || is_video(b)) && p->v->canvas != NULL) {
             spoil(p);
             p->v->canvas(p->v->ctx, b, on_page(p, yonder_content_rect(b)), on_page(p, p->view));
+        } else if (is_frame(b) && p->v->frame != NULL &&
+                   p->v->frame(p->v->ctx, b, on_page(p, yonder_content_rect(b)), on_page(p, p->view))) {
+            spoil(p);
         } else if ((is_frame(b) || is_canvas(b)) && p->v->stand_in != NULL) {
             spoil(p);
             p->v->stand_in(p->v->ctx, b, on_page(p, yonder_content_rect(b)), on_page(p, p->view),
@@ -3207,7 +3214,9 @@ bool yonder_paint_from(const flow_tree_t *tree, os64_gui_rect_t viewport, os64_g
     yonder_paint_layers_refused = 0;
     if (cache != NULL)
         paint_cache_begin(cache);
-    if (dark != NULL)
+    // A transparent paper stays so on a dark page: a frame's, which shows
+    // its parent, drawn dark already, wherever its own document paints nothing.
+    if (dark != NULL && flow_alpha(paper) != 0)
         paper = dark->paper;
     if (top_applies(tree)) {
         // The top layer: the backdrop, then the element's boxes alone.

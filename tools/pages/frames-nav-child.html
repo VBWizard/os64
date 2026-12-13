@@ -1,0 +1,29 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frames - a frame's navigations (the frame)</title>
+<p id="line">-</p>
+<script>
+// frames-nav.html's frame, ?who=<name> naming it in the page's log. It
+// tells the page (top.postMessage: the page may be of another origin)
+// that it loaded and who asked for it (document.referrer), each
+// hashchange it hears, and how each act the page asks of it went: the
+// page posts "go <index> <address>" (navigate the page's frame <index>)
+// or "top <address>" (navigate the page), and hears "<who> ok" or
+// "<who> <the error's name>".
+var who = (location.search.match(/[?&]who=([^&]*)/) || ['', 'leaf'])[1];
+function tell(s) { top.postMessage(who + ' ' + s, '*'); }
+document.getElementById('line').textContent = who;
+tell('loaded from ' + (document.referrer || 'nobody'));
+addEventListener('hashchange', function () { tell('hashchange ' + location.hash); });
+addEventListener('message', function (e) {
+    var words = String(e.data).split(' ');
+    try {
+        if (words[0] === 'go') parent.frames[Number(words[1])].location.href = words[2];
+        else if (words[0] === 'top') top.location.href = words[1];
+        else return;
+        tell('ok');
+    } catch (x) {
+        tell(x.name);
+    }
+});
+</script>

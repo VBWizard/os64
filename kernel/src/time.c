@@ -4,6 +4,8 @@
 #include "serial_logging.h"
 #include "signals.h"
 #include "smp_core.h"
+#include "scheduler.h"   // mp_inScheduler — nap's one refusal
+#include "wait_if.h"     // wait and waitTicks give back the caller's interrupt state
 
 extern int kTimeZoneOffsetMinutes;
 extern volatile uint64_t kTicksSinceStart;
@@ -239,13 +241,13 @@ void kwait(uint64_t msToWait)
 
 void __attribute__((noinline))waitTicks(int TicksToWait)
 {
-    // Enable interrupts before waiting: on the BSP it is THIS core's own timer
+    // Interrupts ON for the wait, and the caller's state back after it
+    // (wait_if.h). On while waiting: on the BSP it is THIS core's own timer
     // ISR that advances kTicksSinceStart, so with interrupts masked the loop
-    // below would never make progress. (It also keeps the wait preemptible,
-    // matching the old hlt-based behavior.)
-	__asm__ __volatile__ ("sti\n");
-    if (TicksToWait<=0)
-        return;
+    // below would never make progress. Back after: a caller that had them off
+    // (a syscall body, call_in_kernel_context's I/O) gets them off again.
+    uint64_t flags = wait_if_enter(__builtin_return_address(0));
+    __asm__ volatile("sti" ::: "memory");
     if (TicksToWait>5000)
         printd(DEBUG_EXCEPTIONS,"waitTicks: Excessive ticks value %u\n",TicksToWait);
 
@@ -256,15 +258,19 @@ void __attribute__((noinline))waitTicks(int TicksToWait)
     // tick, so the wait would hang, or limp forward one stray IPI at a time.
     // kTicksSinceStart is advanced by the BSP timer and is global, so spinning
     // on it is correct on every core -- the same approach kwait() already uses.
-    uint64_t target = kTicksSinceStart + (uint64_t)TicksToWait;
-    while (kTicksSinceStart < target)
-        __asm__ volatile ("pause\n");
-    return;
+    if (TicksToWait > 0)
+    {
+        uint64_t target = kTicksSinceStart + (uint64_t)TicksToWait;
+        while (kTicksSinceStart < target)
+            __asm__ volatile ("pause\n");
+    }
+    wait_if_leave(flags);
 }
 
+// waitTicks in milliseconds, a tick at least; interrupts as waitTicks has
+// them.
 void wait(uint64_t msToWait)
 {
-	__asm__("sti\n");
 	uint64_t ticksToWait = msToWait/MS_PER_TICK;
 	//CLR 12/03/2024: Added in case request is to wait less than MS_PER_TICK
 	if (ticksToWait==0)
@@ -291,39 +297,34 @@ void wait(uint64_t msToWait)
 // IT FALLS BACK TO THE SPIN when this core has no scheduler yet, so it is
 // safe anywhere wait() was. It is NOT safe in two places wait() tolerates:
 // holding a spinlock, or in interrupt context. Parking there is a deadlock,
-// not a delay.
+// not a delay. Interrupts off on the way in is NOT one of them: a syscall
+// body runs with them off, head and tail (wait_if.h), and its nap parks like
+// any other, coming back with them off.
 void nap(uint64_t msToSleep)
 {
-	// WHO AM I? — asked with interrupts OFF, and that is not caution, it is
-	// correctness. get_core_local_storage() reads GS:0, so `cls` names THIS
-	// CORE; a preemption between that read and the `cls->currentThread`
-	// dereference can resume this thread on a DIFFERENT core, after which the
-	// stale CLS names whoever is running on the old one. We would then put an
-	// unrelated thread to sleep and return without sleeping ourselves —
-	// silently, since both halves look like success. Capturing the thread
-	// pointer atomically is enough: SIGSLEEP targets a specific thread and is
-	// correct wherever that thread later runs. (Codex, PR #42.)
-	uint64_t flags;
-	__asm__ volatile("pushfq\n\tpop %0" : "=r"(flags) :: "memory");
-	__asm__ volatile("cli" ::: "memory");
-	core_local_storage_t *cls = get_core_local_storage();
-	thread_t *self = (cls != NULL) ? cls->currentThread : NULL;
-	if (flags & 0x200)
-		__asm__ volatile("sti" ::: "memory");
+	// WHO AM I? — one GS-relative load (current_thread), which names the
+	// thread executing it wherever it is resumed. Two loads (the CPU's
+	// storage, then its currentThread) can be split by a preemption that
+	// resumes this thread on a DIFFERENT core, after which the stale storage
+	// names whoever is running on the old one: we would put an unrelated
+	// thread to sleep and return without sleeping ourselves. SIGSLEEP targets
+	// a specific thread and is correct wherever that thread later runs.
+	// (Codex, PR #42.)
+	thread_t *self = try_get_core_local_storage() != NULL ? current_thread() : NULL;
 
-	// INTERRUPTS ALREADY OFF ON THE WAY IN IS A CONTRACT VIOLATION, and this
-	// is where it gets said out loud rather than left in a comment nobody
-	// reads at 2am. IF=0 on entry means an interrupt handler or a held
-	// spinlock — the two places the header warns about — and parking there
-	// deadlocks rather than delays. Fall back to the spin (which is what the
-	// caller would have got from wait(), and which re-enables interrupts on
-	// its way in) and name the caller's mistake. No current caller does this;
-	// the point is that the next one finds out immediately.
-	if (!(flags & 0x200))
+	// IN A SCHEDULER PASS there is nobody to park into: the pass is what
+	// would do it. Spin instead, and say so: the caller wants wait(). (A
+	// held spinlock cannot be seen from here; the header's warning stands.)
+	// Read with interrupts held off, so the flag is this CPU's own: a move
+	// between reading the CPU and its flag would ask another CPU.
+	uint64_t irq;
+	__asm__ volatile("pushfq\n\tpop %0\n\tcli" : "=r"(irq) :: "memory");
+	bool in_pass = self != NULL && mp_inScheduler[current_cpu()];
+	__asm__ volatile("push %0\n\tpopfq" :: "r"(irq) : "memory", "cc");
+	if (in_pass)
 	{
-		printd(DEBUG_SYSTEM, "nap: called with interrupts DISABLED — spinning instead of "
-		                     "parking. A nap under a spinlock or in interrupt context is a "
-		                     "deadlock, not a delay; the caller wants wait().\n");
+		printd(DEBUG_SYSTEM, "nap: called inside a scheduler pass — spinning instead of "
+		                     "parking; the caller wants wait().\n");
 		wait(msToSleep);
 		return;
 	}

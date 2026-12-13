@@ -43,7 +43,7 @@ LIBJS_TEST_OBJ := $(OBJ)/js/runtime-core-test.o
 $(LIBJS_TEST_OBJ): libjs/tests/runtime_core.c libjs/tests/cases.h $(LIBJS_GENERATED)/.prepared libjs/shared.mk libjs/core.mk
 	$(CC) $(filter-out -fPIC,$(LIBJS_FLAGS)) -fno-pic -fno-pie -c $< -o $@
 $(LIBJS_TEST_ELF): $(LIBJS_TEST_OBJ) $(LAUNCH_OBJS) $(LIBJS_SO) $(LIBOS64_SO) GNUmakefile libjs/shared.mk tools/app_bases.py
-	$(LD) --defsym APP_BASE=$(APP_BASE_jsembedtest) --defsym APP_SLOT_SIZE=$(APP_SLOT_SIZE) \
+	$(LD) --defsym APP_BASE=$(APP_BASE_jsembedtest) --defsym APP_SLOT_SIZE=$(APP_ROOM_jsembedtest) \
 	    $(LDFLAGS) -o $@ $(LIBJS_TEST_OBJ) $(LAUNCH_OBJS) $(LIBJS_SO) $(LIBOS64_SO)
 .PHONY: js-runtime-test
 js-runtime-test: $(LIBJS_TEST_ELF)
@@ -55,13 +55,13 @@ $(OBJ)/js/owner-tickets-test.o: libjs/tests/owner_tickets.c libjs/tests/owner_ti
 	@mkdir -p "$(@D)"
 	$(CC) $(filter-out -fPIC,$(LIBJS_FLAGS)) -fno-pic -fno-pie -c $< -o $@
 $(OBJ)/js/owner-tickets-test: $(OBJ)/js/owner-tickets-test.o $(OBJ)/js/runtime/owner_tickets.o $(LAUNCH_OBJS) $(LIBOS64_SO)
-	$(LD) --defsym APP_BASE=$(APP_BASE_jsembedtest) --defsym APP_SLOT_SIZE=$(APP_SLOT_SIZE) \
+	$(LD) --defsym APP_BASE=$(APP_BASE_jsembedtest) --defsym APP_SLOT_SIZE=$(APP_ROOM_jsembedtest) \
 	    $(LDFLAGS) $(BIG_STACK_LDFLAGS) -o $@ $^
 $(OBJ)/js/owner-tickets-parent.o: libjs/tests/owner_tickets_parent.c libjs/shared.mk GNUmakefile
 	@mkdir -p "$(@D)"
 	$(CC) $(filter-out -fPIC,$(LIBJS_FLAGS)) -fno-pic -fno-pie -c $< -o $@
 $(OBJ)/js/owner-tickets-parent: $(OBJ)/js/owner-tickets-parent.o $(LAUNCH_OBJS) $(LIBOS64_SO)
-	$(LD) --defsym APP_BASE=$(APP_BASE_testrun) --defsym APP_SLOT_SIZE=$(APP_SLOT_SIZE) \
+	$(LD) --defsym APP_BASE=$(APP_BASE_testrun) --defsym APP_SLOT_SIZE=$(APP_ROOM_testrun) \
 	    $(LDFLAGS) -o $@ $^
 .PHONY: js-owner-tickets-test
 js-owner-tickets-test: $(OBJ)/js/owner-tickets-test $(OBJ)/js/owner-tickets-parent
@@ -73,13 +73,13 @@ $(OBJ)/js/owner-incarnation-test.o: libjs/tests/owner_incarnation.c libjs/tests/
 	@mkdir -p "$(@D)"
 	$(CC) $(filter-out -fPIC,$(LIBJS_FLAGS)) -fno-pic -fno-pie -c $< -o $@
 $(OBJ)/js/owner-incarnation-test: $(OBJ)/js/owner-incarnation-test.o $(OBJ)/js/runtime/owner_incarnation.o $(LAUNCH_OBJS) $(LIBOS64_SO)
-	$(LD) --defsym APP_BASE=$(APP_BASE_jsembedtest) --defsym APP_SLOT_SIZE=$(APP_SLOT_SIZE) \
+	$(LD) --defsym APP_BASE=$(APP_BASE_jsembedtest) --defsym APP_SLOT_SIZE=$(APP_ROOM_jsembedtest) \
 	    $(LDFLAGS) -o $@ $^
 $(OBJ)/js/owner-incarnation-parent.o: libjs/tests/owner_incarnation_parent.c libjs/shared.mk GNUmakefile
 	@mkdir -p "$(@D)"
 	$(CC) $(filter-out -fPIC,$(LIBJS_FLAGS)) -fno-pic -fno-pie -c $< -o $@
 $(OBJ)/js/owner-incarnation-parent: $(OBJ)/js/owner-incarnation-parent.o $(LAUNCH_OBJS) $(LIBOS64_SO)
-	$(LD) --defsym APP_BASE=$(APP_BASE_testrun) --defsym APP_SLOT_SIZE=$(APP_SLOT_SIZE) \
+	$(LD) --defsym APP_BASE=$(APP_BASE_testrun) --defsym APP_SLOT_SIZE=$(APP_ROOM_testrun) \
 	    $(LDFLAGS) -o $@ $^
 .PHONY: js-owner-incarnation-test
 js-owner-incarnation-test: $(OBJ)/js/owner-incarnation-test $(OBJ)/js/owner-incarnation-parent
@@ -92,13 +92,13 @@ $(OBJ)/js/owner-runtime-test.o: libjs/tests/owner_runtime.c libjs/tests/owner_ru
 	@mkdir -p "$(@D)"
 	$(CC) $(filter-out -fPIC,$(LIBJS_FLAGS)) -fno-pic -fno-pie -c $< -o $@
 $(OBJ)/js/owner-runtime-test: $(OBJ)/js/owner-runtime-test.o $(LIBJS_CORE) $(LIBJS_RUNTIME_OBJS) $(LAUNCH_OBJS) $(BIN)/libmath.so $(LIBOS64_SO)
-	$(LD) --defsym APP_BASE=$(APP_BASE_jsembedtest) --defsym APP_SLOT_SIZE=$(APP_SLOT_SIZE) \
+	$(LD) --defsym APP_BASE=$(APP_BASE_jsembedtest) --defsym APP_SLOT_SIZE=$(APP_ROOM_jsembedtest) \
 	    $(LDFLAGS) $(BIG_STACK_LDFLAGS) -o $@ $^
 $(OBJ)/js/owner-runtime-parent.o: libjs/tests/owner_runtime_parent.c libjs/shared.mk GNUmakefile
 	@mkdir -p "$(@D)"
 	$(CC) $(filter-out -fPIC,$(LIBJS_FLAGS)) -fno-pic -fno-pie -c $< -o $@
 $(OBJ)/js/owner-runtime-parent: $(OBJ)/js/owner-runtime-parent.o $(LAUNCH_OBJS) $(LIBOS64_SO)
-	$(LD) --defsym APP_BASE=$(APP_BASE_testrun) --defsym APP_SLOT_SIZE=$(APP_SLOT_SIZE) \
+	$(LD) --defsym APP_BASE=$(APP_BASE_testrun) --defsym APP_SLOT_SIZE=$(APP_ROOM_testrun) \
 	    $(LDFLAGS) -o $@ $^
 .PHONY: js-owner-runtime-test
 js-owner-runtime-test: $(OBJ)/js/owner-runtime-test $(OBJ)/js/owner-runtime-parent
@@ -115,7 +115,7 @@ $(LIBJS_ACCEPTANCE_HEADER): ../tools/js_acceptance/prepare.py $(wildcard ../tool
 $(LIBJS_ACCEPTANCE_DIR)/consumer.o: ../tools/js_acceptance/consumer.c $(LIBJS_ACCEPTANCE_HEADER) $(LIBJS_GENERATED)/.prepared libjs/shared.mk libjs/core.mk
 	$(CC) $(filter-out -fPIC,$(LIBJS_FLAGS)) -I$(LIBJS_ACCEPTANCE_DIR) -fno-pic -fno-pie -c $< -o $@
 $(LIBJS_ACCEPTANCE_ELF): $(LIBJS_ACCEPTANCE_DIR)/consumer.o $(LAUNCH_OBJS) $(LIBJS_SO) $(LIBOS64_SO) GNUmakefile libjs/shared.mk tools/app_bases.py
-	$(LD) --defsym APP_BASE=$(APP_BASE_jsembedtest) --defsym APP_SLOT_SIZE=$(APP_SLOT_SIZE) \
+	$(LD) --defsym APP_BASE=$(APP_BASE_jsembedtest) --defsym APP_SLOT_SIZE=$(APP_ROOM_jsembedtest) \
 	    $(LDFLAGS) -o $@ $(LIBJS_ACCEPTANCE_DIR)/consumer.o $(LAUNCH_OBJS) $(LIBJS_SO) $(LIBOS64_SO)
 .PHONY: js-acceptance-test
 js-acceptance-test: $(LIBJS_ACCEPTANCE_ELF)
@@ -132,7 +132,7 @@ $(LIBJS_MEASURE_DIR)/fp_pause.o: ../tools/js_measure/fp_pause.S libjs/shared.mk
 	@mkdir -p "$(@D)"
 	$(CC) $(CFLAGS) -c $< -o $@
 $(LIBJS_MEASURE_ELF): $(LIBJS_MEASURE_OBJS) $(LAUNCH_OBJS) $(LIBJS_SO) $(LIBOS64_SO) GNUmakefile libjs/shared.mk tools/app_bases.py
-	$(LD) --defsym APP_BASE=$(APP_BASE_jsembedtest) --defsym APP_SLOT_SIZE=$(APP_SLOT_SIZE) \
+	$(LD) --defsym APP_BASE=$(APP_BASE_jsembedtest) --defsym APP_SLOT_SIZE=$(APP_ROOM_jsembedtest) \
 	    $(LDFLAGS) -o $@ $(LIBJS_MEASURE_OBJS) $(LAUNCH_OBJS) $(LIBJS_SO) $(LIBOS64_SO)
 .PHONY: js-measure-test
 js-measure-test: $(LIBJS_MEASURE_ELF)

@@ -1,0 +1,27 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frames - a frame's own web fonts (the frame)</title>
+<!-- frames-fonts.html's frame. It declares Beta and names Alpha, which
+     only its parent declares; once Beta has arrived (or after fifteen
+     seconds) it posts its parent what its widths say. -->
+<style>
+@font-face{font-family:Beta;src:url(fonts/SourceCodePro-Regular.otf) format("opentype")}
+body{margin:6px;background:#fff;color:#1f1e1a;font:17px sans-serif}
+.row{margin:6px 0}.lab{display:inline-block;width:280px;font:12px sans-serif;color:#555}
+.w{font-size:24px;white-space:nowrap}
+</style>
+<div class="row"><span class="lab">the frame, Beta (Source Code Pro)</span><span class="w" id="beta" style="font-family:Beta,sans-serif">Hamburgefonstiv 0O1lI</span></div>
+<div class="row"><span class="lab">the frame, Alpha: its parent's (sans)</span><span class="w" id="alpha" style="font-family:Alpha,sans-serif">Hamburgefonstiv 0O1lI</span></div>
+<div class="row"><span class="lab">the frame, the fallback (sans)</span><span class="w" id="plain" style="font-family:sans-serif">Hamburgefonstiv 0O1lI</span></div>
+<script>
+function width(id) { return document.getElementById(id).getBoundingClientRect().width; }
+var polls = 0, poll = setInterval(function () {
+    var own = width('beta') !== width('plain');
+    if (own || ++polls === 60) {
+        clearInterval(poll);
+        parent.postMessage('fonts ' + (own ? 'beta-own' : 'beta-fallback') + ' ' +
+                           (width('alpha') === width('plain') ? 'alpha-fallback' : 'alpha-leaked') + ' ' +
+                           width('beta') + ' ' + width('alpha') + ' ' + width('plain'), '*');
+    }
+}, 250);
+</script>

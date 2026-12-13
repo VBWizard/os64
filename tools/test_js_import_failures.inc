@@ -12,12 +12,12 @@ static void import_failure_cases(void)
                   "import failure: task opened before injection");
             if(phase)check(os64_js_realm_with_settings(f.realm[0],f.realm[1],OS64_JS_ABI_ID,
                 import_invoke,&f,&promise,&out)==OS64_JS_OK,"import failure: import queued before job sweep");
-            size_t start=attempts;if(cut)fail_at=start+cut;
+            size_t start=attempts;if(cut)cut_arm(&engine_cut, start+cut);
             os64_js_status_t status;
             if(!phase)status=os64_js_realm_with_settings(f.realm[0],f.realm[1],OS64_JS_ABI_ID,
                 import_invoke,&f,&promise,&out);
             else status=os64_js_task_end(f.runtime,OS64_JS_ABI_ID,&out);
-            fail_at=0;if(!cut)inventory=attempts-start;
+            cut_disarm(&engine_cut);if(!cut)inventory=attempts-start;
             /* The native resolver's NULL contract is a resolution miss; engine
              * allocation refusal instead latches the terminal host failure. */
             check(status==(f.resolve_refused?OS64_JS_UNHANDLED_REJECTION:cut?OS64_JS_HOST_FAILURE:OS64_JS_OK),

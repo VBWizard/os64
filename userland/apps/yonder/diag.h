@@ -271,6 +271,37 @@ void yonder_diag_timeline_fact(yonder_diag_t *d, const char *key, const char *va
 // YONDER_DIAG_SUMMARY_FACTS.
 #define YONDER_DIAG_SUMMARY_FACTS 32
 void yonder_diag_summary_fact(yonder_diag_t *d, const char *key, const char *value);
+// What one streamed request's body cost inside its pipe (yonder.c, at the
+// request's end). The record keeps a page's streamed requests as one small
+// block whatever their number: the totals over all of them, and the
+// YONDER_DIAG_STREAMED_NOTABLE largest and slowest by name. Its keys are
+// fixed ("streamed requests", "streamed split" (the allocations, grows
+// and bytes copied of the bodies with a length and of those without, and
+// how many requests grew at all), "streamed largest <n>", "streamed
+// slowest <n>") and its room is its own, YONDER_DIAG_STREAMED_FACTS, so a page
+// that fetches a segment a request for an hour neither grows the record
+// nor takes an ordinary fact's place.
+typedef struct {
+    const char *what;           // the request: "<method> <url>"
+    uint64_t bytes;             // handed to the page
+    uint32_t pieces;
+    uint32_t allocations;       // the ring's birth and its grows
+    uint32_t grows;             // its grows alone
+    uint64_t copied;            // the bytes its grows copied
+    uint32_t big;               // pieces of 128 KiB or more
+    uint64_t us;                // from its submission to its end
+    bool length;                // its body came with a length the ring could use
+} yonder_streamed_one_t;
+#define YONDER_DIAG_STREAMED_NOTABLE 8
+#define YONDER_DIAG_STREAMED_FACTS (2 + 2 * YONDER_DIAG_STREAMED_NOTABLE)
+void yonder_diag_streamed_one(yonder_diag_t *d, const yonder_streamed_one_t *one);
+// The same line, for the page's Media Source Extensions block (yonder.c's
+// diag_mse: what a player called and was told, and the fed buffers' quota
+// and evictions), rewritten whole at each write of the record: a long watch
+// fills the ordinary room long before it ends, so the block has a room of
+// its own, YONDER_DIAG_MSE_FACTS, room for every line it writes.
+#define YONDER_DIAG_MSE_FACTS 4
+void yonder_diag_mse_fact(yonder_diag_t *d, const char *key, const char *value);
 // The plain lines whose keys begin `prefix` let go, the rest kept in
 // order — and so are those of them that met no room, so a set of lines
 // rewritten whole, when there may be fewer now, is counted once.
@@ -385,7 +416,7 @@ typedef enum { YONDER_DIAG_KEPT_SCRIPT, YONDER_DIAG_KEPT_SHEET, YONDER_DIAG_KEPT
 // the page saw it fail. The
 // index is written again whole with its line, and the record's `kept lines`
 // fact says how many it holds. `job` is the job's own identity (a
-// script's token, a sheet's place in its page's table, a module's place in
+// script's token, a sheet's yonder_diag_sheet_identity, a module's place in
 // its page's map), so a replay gives
 // two jobs of one kind and address each the outcome its own fetch had;
 // `url` is the address its job carried, `final` the one it came from after
@@ -412,6 +443,21 @@ typedef enum { YONDER_DIAG_KEPT_SCRIPT, YONDER_DIAG_KEPT_SHEET, YONDER_DIAG_KEPT
 // reads a kept page of version 1 by REPLAY.md § 3, matching its jobs by
 // kind and address in the order kept.
 #define YONDER_DIAG_INDEX_VERSION 2
+
+// A `sheet` line's identity. Two tables fetch sheets, a page's stylesheets
+// and its style preloads, each numbering its own from 0, and both are kept
+// as `sheet` lines; a preload and a stylesheet for one address at the same
+// place in their tables would otherwise be one identity, and a replay
+// would hand each the other's outcome whenever their responses came back
+// in the other order. A stylesheet's identity is its place; a preload's is
+// its place with the top bit set (REPLAY.md § 4). The keeper and the
+// replay both take it from here.
+#define YONDER_DIAG_SHEET_PRELOAD 0x80000000u
+static inline uint32_t yonder_diag_sheet_identity(int32_t index, bool preload)
+{
+    return (uint32_t)index | (preload ? YONDER_DIAG_SHEET_PRELOAD : 0u);
+}
+
 int64_t yonder_diag_keep_resource(const yonder_diag_claim_t *c, yonder_diag_kept_t kind, uint32_t job,
                                   const char *url, const char *final, const char *label,
                                   const void *bytes, size_t n);

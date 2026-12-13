@@ -132,6 +132,11 @@ draw2d_status_t draw2d_paint_image(const draw2d_surface_t *, const uint8_t *cove
 draw2d_status_t draw2d_paint_image_at(const draw2d_surface_t *,const uint8_t *coverage,
     const uint8_t *clip,size_t length,const draw2d_image_t *,uint32_t origin_x,uint32_t origin_y,
     draw2d_composite_t,uint64_t max_pixels,draw2d_damage_t *);
+/* As above with no clip and one coverage byte per destination row. The
+ * pixel work limit still applies to the complete destination area. */
+draw2d_status_t draw2d_paint_image_rows_at(const draw2d_surface_t *,const uint8_t *coverage,
+    size_t length,const draw2d_image_t *,uint32_t origin_x,uint32_t origin_y,
+    draw2d_composite_t,uint64_t max_pixels,draw2d_damage_t *);
 draw2d_status_t draw2d_paint_shader(const draw2d_surface_t *,const uint8_t *,const uint8_t *,size_t,
     const draw2d_shader_t *,draw2d_composite_t,uint64_t,draw2d_damage_t *);
 #pragma GCC visibility pop

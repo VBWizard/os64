@@ -68,8 +68,10 @@ typedef enum input_event_type
     // The window entered or left full screen (wm_set_full_screen); no
     // payload, coalesced outside the ring so a full queue cannot lose it.
     INPUT_EVENT_WINDOW_FULL_SCREEN,
+    INPUT_EVENT_ACTIVATE,
 } input_event_type_t;
 
+_Static_assert(INPUT_EVENT_ACTIVATE == OS64_GUI_EVENT_ACTIVATE, "event ABI: activation");
 _Static_assert(INPUT_EVENT_WINDOW_RESIZE    == OS64_GUI_EVENT_WINDOW_RESIZE,    "event ABI: resize");
 _Static_assert(INPUT_EVENT_WINDOW_CLOSE     == OS64_GUI_EVENT_WINDOW_CLOSE,     "event ABI: close");
 _Static_assert(INPUT_EVENT_WINDOW_FOCUS     == OS64_GUI_EVENT_WINDOW_FOCUS,     "event ABI: focus");

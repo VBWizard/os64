@@ -58,11 +58,13 @@ static void uncharge(os64_dom_t *dom, size_t n)
     if (dom->cluster) dom->cluster->kept_bytes -= n;
 }
 
-/* Memory for a body, charged: NULL when the bound or the process refuses. */
-static void *body_alloc(DKept *b, size_t n)
+/* Memory for a body, charged: NULL when the bound or the process refuses.
+ * A region the heap takes for it is booked to body_alloc's caller
+ * (os64/mem.h, the `_from` doors). */
+static void *__attribute__((noinline)) body_alloc(DKept *b, size_t n)
 {
     if (!charge(b->dom, n)) return NULL;
-    void *p = os64_malloc(n);
+    void *p = os64_malloc_from(n, __builtin_return_address(0));
     if (p == NULL) {
         uncharge(b->dom, n);
         return NULL;

@@ -85,9 +85,9 @@ static void dom_recovery_cancel(void *opaque, uint64_t id)
         if (action == 2) os64_js_cancel(f->runtime);
         if (action == 3) dom_clock = -1;
         if (action == 4) {
-            fail_at = attempts + 1;
+            cut_arm(&engine_cut, attempts + 1);
             void *allocation = js_malloc_rt(JS_GetRuntime(f->ctx[0]), 64u << 10);
-            fail_at = 0;
+            cut_disarm(&engine_cut);
             check(!allocation, "DOM recovery: cleanup observes actual allocator OOM");
             js_free_rt(JS_GetRuntime(f->ctx[0]), allocation);
         }
@@ -180,7 +180,7 @@ static bool dom_recovery_open(DomRecoveryFixture *f, unsigned policy, bool moder
 }
 static void dom_recovery_close(DomRecoveryFixture *f)
 {
-    dom_clock_step = 0; dom_clock = 10000000; fail_at = 0; dom_fail_at = 0;
+    dom_clock_step = 0; dom_clock = 10000000; cut_disarm(&engine_cut); cut_disarm(&binding_cut);
     for (unsigned i = 0; i < 3; ++i) {
         if (f->provider[i]) f->provider[i]->armed = false;
         os64_dom_effects_release(f->binding[i], UINT64_MAX);
@@ -391,12 +391,12 @@ static void dom_recovery_fallback_cases(void)
                              "DOM recovery: outstanding engine work remains unsupported");
         if (mode == 4) f.provider[1]->store.forced = OS64_DOM_STORAGE_FULL;
         if (mode == 5) f.provider[1]->store.forced = OS64_DOM_STORAGE_FAILED;
-        if (mode == 6) dom_fail_at = dom_attempts + 1;
+        if (mode == 6) cut_arm(&binding_cut, dom_attempts + 1);
         if (mode >= 7) f.cleanup_action = mode - 5;
         unsigned jobs_before = dom_recovery_job_hits;
         os64_js_outcome_t out;
         os64_js_status_t status = os64_dom_cluster_recover(f.cluster, OS64_JS_ABI_ID, &out);
-        dom_fail_at = 0; dom_clock = 10000000;
+        cut_disarm(&binding_cut); dom_clock = 10000000;
         os64_js_recovery_info_t info;
         check(status != OS64_JS_OK && status != OS64_JS_BUSY &&
               os64_js_recovery_inspect(f.runtime, OS64_JS_ABI_ID, &info) == OS64_JS_OK &&
@@ -541,10 +541,10 @@ static void dom_recovery_constructor_cases(void)
         os64_dom_cluster_drain(cluster); os64_js_destroy(runtime); os64_dom_cluster_free(cluster);
         check(!live && !dom_live, "DOM recovery: empty paired cluster releases every allocation");
         for (size_t cut = 1; cut <= allocations; ++cut) {
-            before = attempts; fail_at = before + cut;
+            before = attempts; cut_arm(&engine_cut, before + cut);
             cluster = os64_dom_cluster_create_with_recovery(&config, policy, OS64_JS_ABI_ID,
                                                           &limits, &runtime, &out);
-            fail_at = 0;
+            cut_disarm(&engine_cut);
             check(attempts >= before + cut && (!!cluster == !!runtime),
                   "DOM recovery: each constructor allocation cut reaches a paired publication boundary");
             if (cluster) {

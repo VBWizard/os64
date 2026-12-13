@@ -10,6 +10,9 @@
 // handles 0, 1 and 2 belong to this file. It proves the runner and the
 // library agree; the guest run proves the same on os64.
 #define _POSIX_C_SOURCE 200809L
+// This shim stands in for the heap, `_from` doors and all (os64/mem.h): the
+// engine it links calls them as os64 does.
+#define OS64_HEAP_SOURCE
 #include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -39,6 +42,8 @@ void *os64_malloc(size_t n)
     s_live++;
     return b + 1;
 }
+// A region is what the caller would book on os64; there are none here.
+void *os64_malloc_from(size_t n, const void *caller) { (void)caller; return os64_malloc(n); }
 size_t os64_malloc_size(const void *p) { return ((const block_t *)p)[-1].size; }
 void os64_free(void *p) { if (p) { s_live--; free((block_t *)p - 1); } }
 void *os64_realloc(void *p, size_t n)

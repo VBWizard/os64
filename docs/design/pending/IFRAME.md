@@ -11,8 +11,9 @@ corpus counts are dated observations, not a new census.*
 *HTTP/2 coordination was checked against Fable's design at `425e6c99`;
 H2.0's bell and H2.2's connection cap are dependencies only where named
 below, not capabilities claimed for this source baseline. The next arc
-is frames, then Workers. Delivery uses short-lived, stackable PRs while
-the `userland` checkpoint comparison is held stable (§ The cut).*
+is frames, then Workers. Delivery is one PR a slice into the
+`frames-integration` branch, which Chris reviews whole before `userland`
+(§ The cut; ruled 2026-12-04).*
 
 ## What this settles
 
@@ -113,8 +114,9 @@ the `userland` checkpoint comparison is held stable (§ The cut).*
    window and `opener` (P3a answers `null`, the blocked popup, and the
    status line says a popup was blocked; a second GUI window is the
    window model's design, not the frame's); `frameset` and `frame` (a
-   layout mode of their own); transfer of `MessagePort` (channels and
-   ports already exist, but port transfer is Workers W3);
+   layout mode of their own); a `MessagePort` sent to a worker (a port
+   between windows moves since F.18, § postMessage's As built (F.18); the
+   worker half, across threads, is Workers W3);
    Content Security Policy beyond `frame-ancestors`; a third-party
    cookie policy (cookies keep today's by-destination rule until the
    SameSite row is paid, and this design records what that row needs
@@ -122,17 +124,19 @@ the `userland` checkpoint comparison is held stable (§ The cut).*
 
 ## What the tree is today
 
-The facts this design moves, checked at `91ad9413`. Paths below are under
-`userland/` unless otherwise stated; function names are search anchors.
+The facts this design moves, checked at `91ad9413`, the first and third
+bullets as F.6 left them. Paths below are under `userland/` unless
+otherwise stated; function names are search anchors.
 
-- **One Page per role.** `g.page` is on screen; `g.coming.page` waits for
-  its sheets; `g.stream.page` is arriving; `g.finishing.page` points at
-  one of them (yonder.c, `struct Page` and the anonymous `g`).
-  `page_of_doc` and `scripts_for` find a page by comparing against
-  exactly these slots, and the loop's deadline scans walk the fixed
-  array `{g.page.scripts, g.stream.scripts, g.coming.page.scripts}`
-  in the deadline/task paths. `g.finishing.page` can alias a Page already
-  in a role: tree visitation must not schedule or free it twice.
+- **A tree of Pages under each role.** `g.page` is on screen;
+  `g.coming.page` waits for its sheets; `g.stream.page` is arriving;
+  `g.finishing.page` points at `stream_finish`'s own local while its
+  DOMContentLoaded runs, a root of its own (yonder.c, `struct Page`).
+  Each holds its frames by links (§ The Page tree, As built (F.6)), and
+  nothing makes a frame before F.7. `page_of_host`, `scripts_for` and
+  the arrivals find a page by walking every tree (`PageWalk`), and the
+  loop's timer and storage scans walk the same way; `page_of_doc`
+  compares the roots and reads a frame's document's slot.
 - **One runtime per Page, one context per runtime, one binding per
   runtime.** `ensure_runtime` (scripts.c) makes the runtime at the first
   script; `struct os64_js_runtime` holds one `JSContext`
@@ -150,8 +154,13 @@ The facts this design moves, checked at `91ad9413`. Paths below are under
   computed from it on every ask (`d_origin`, url.c; `request_origin`
   in yonder.c, which gives an opaque origin the page's serial). Every
   script request carries its page's origin and serial (`request_job`);
-  pictures and web fonts match their arrival against `g.page_serial`,
-  and web fonts and navigations read their referrer from `g.page`'s way.
+  pictures and web fonts name their page by `Page.identity`, and a web
+  font's job names its document's table too (`table`: 0 for the page on
+  screen's, a frame table's serial otherwise, F.9.6): a root's job naming
+  a Page no longer on screen is let go, and so is a frame's naming a
+  table that is gone; navigations, and the page on screen's web fonts,
+  read their referrer from `g.page`'s way, a frame's web fonts from the
+  frame's own address.
   **Since 10/23:** WIRE.md's `Sec-Fetch-Dest`, `-Site`, `-Mode` and `-User`
   are sent (agent.c's header orders per request kind), computed from the
   requesting page; a frame's navigation needs `Sec-Fetch-Dest: iframe`
@@ -185,15 +194,15 @@ The facts this design moves, checked at `91ad9413`. Paths below are under
   `os64_dom_readiness_after` moves readiness for the document in hand;
   a frame's "delay the load event" is one more clause in the same
   `loaded` condition, as § The Page tree says.
-- **Messaging exists for one window.** message.c is P2b's
-  `window.postMessage` to the window itself: `post_message` sets
-  `poster = target`. The clone (clone.c) is written in the poster's realm and
-  read in the target's, the origin check runs at delivery, and the task
-  is one per message, oldest first. clone.c's header says the record is
-  no realm's. `MessageChannel` and `MessagePort` landed 11/07: a port's
-  messages ride the same queue, a port in a transfer list is refused
-  (its DEBTS row). F1 extends attribution, delivery and lifetime across
-  realms using that machinery. `contentWindow`, `contentDocument`,
+- **Messaging crosses windows in a cluster** (F.5; the as-built
+  paragraph under § postMessage). message.c's `d_window_post_message`
+  takes the incumbent's window as the poster, writes the clone (clone.c)
+  in the current realm and reads it in the target's, judges the origin at
+  delivery, and runs one task per message, oldest first. clone.c's header
+  says the record is no realm's. `MessageChannel` and `MessagePort` landed
+  11/07: a port's messages ride the same queue, and since F.18 a port in a
+  transfer list moves to the receiving realm, entangled still (§
+  postMessage's As built (F.18)). `contentWindow`, `contentDocument`,
   `frameElement` (null), `opener` (null) and `window.open` (absent:
   DEBTS.md's frames row) are where 10/23 left them.
 - **Still open from 0e:** P3a (`window.name`, `open` with a target,
@@ -257,7 +266,1157 @@ and arrival-matching reads) moves onto the Page or into the call. The
 rule for every builder from now on, in this slice and before it: **the
 Page in hand, never `g.page`**. `g.page` means "the root the window
 shows", and code that means "the page this node belongs to" asks
-`page_of_doc`, which walks the trees.
+`page_of_doc`.
+
+**As built (F.6).** `Page` has `parent`, `frame` (borrowed: a node of the
+parent's document, not held, since a child is freed before its parent's
+document on every path), `first_child` and `next_sibling` (attach
+appends, so a Page's frames are in the order they were made), and
+`identity`, the number its pictures' and web fonts' jobs name it by for
+its whole life: its first serial, a root's being its navigation's.
+`serial` could not be that number, since it names the sheet table and
+moves at every rebuild. A root is held by value, in a role slot of `g`
+or, while the code moving it between slots holds it, in that code's
+local (`stream_finish`'s `fresh`, `coming_show`'s `page`); a child is on
+the heap, owned by its parent. A Page changes slots through
+`page_move` (the whole struct, its frames re-parented to the new slot,
+the old slot left empty) or `page_children_move` (the frames alone,
+which `stream_finish` uses as it hands the arriving page's fields to its
+own local); every other struct copy (`measured_layout`,
+`sheets_restage`, `script_rebuild`) borrows the links, and only
+`page_clear` frees them, frames first, as `stream_drop` does for the
+arriving page. `page_departs` retires the frames' scripts before the
+root's. The visit is `PageWalk`: the roots in their roles (on screen,
+`stream_finish`'s local during its DOMContentLoaded, waiting for its
+sheets, arriving), each depth first by the links, with no allocation and
+no stack. `page_of_host`, `scripts_for`, `scripts_doc`,
+`page_of_serial` (sheets), `page_of_identity` (pictures and fonts) and
+the preload lookup walk it, and so do the timer and storage scans
+(`pictures_schedule`, `storage_turn`, `storage_clear`); `page_of_doc`
+compares the roots and reads a frame's document's slot (F.9.5.1, As
+built). `g.stream` is a
+`Stream`, the window's one; a frame's own is F.7's. What still addresses
+`g.page` by design: the web-font table `s_web`, the shown root's (a font
+of any other root is let go; a frame's document keeps a table of its own,
+F.9.6), a picture's effects
+on the window (marks, the layout's picture revision, a layout or a
+judging owed, the badge, and resamples, which
+`pictures_judge` asks for the shown page alone), the intersection and
+idle deadlines, the title and the pointer menu (`g.page_serial`, the
+count of pages shown), and the painting and input paths (F.9, F.10).
+`page_child_new` is the birth door: the browser calls it from F.7, and
+the host's page tree case (`tools/test_yonder_page_tree.inc`) calls it
+now.
+
+**As built (F.7.1).** yonder.conf's `frames` (a developer key with no row
+in the dialog, read at start) is off unless it says `on`, and off a page
+is what it was before the key, its record byte for byte. On, it turns on
+two things for every page. The WINDOW PROXY: the page's document is
+admitted into a cluster of its own (`frames_admit` in scripts.c, through
+`os64_dom_create_in_realm_with_origin_and_audio`, every aggregate limit
+`SIZE_MAX`, since one member's own caps bound it as they bound a
+standalone binding), and its root context is made last, after every
+provider and before any author script, so `window`, `self`, `top`,
+`parent` and the realm's global `this` are the proxy. The BROWSER-JOB
+POLICY with the composed callback settings, which that cluster's
+constructor (`os64_dom_cluster_create_with_browser_jobs`) sets whatever
+`browser_jobs` says. The runtime, the cluster, the binding and the
+context come at the page's first need of script, as F.7.15 built it
+(below). A start that fails retires the host and the page is read
+without scripts; when the need was a script's turn, a FAILED line names
+that script. The
+binding's origin is the committed address's tuple, or an
+opaque token of the cluster for an address with none (`file:`, `data:`,
+`about:blank`); a tuple the door refuses as written is asked again as an
+opaque token, and a FAILED line says so when that is what made the
+binding. Once the cluster holds the document and state, the page hands
+them to `yonder_scripts_document_free` in place of their own frees, and
+the cluster is freed at the last of three moments (the host goes, the
+page lets go of its document, the last tree that may read the binding's
+effects goes), its entry (`Kept`) made before the cluster so one never
+exists without the other. Who may navigate the root is decided by who
+asks (libdom `window.c` `asks_for_itself`): a link followed or a form
+submitted in the root's own document, and a script whose entry and
+incumbent settings are both the root's, keep the binding's own queue; a
+child's binding never does. The record names `frames: on` only when it
+is. `tools/test_yonder_scripts_host.sh` runs every case off and then on,
+and `tools/pages/js-bench.html` prices the proxy and the policy on the
+P5 (its RESULT lines go to yonder's standard output, so `yonder
+--exit-when-loaded /tests/pages/js-bench.html > /tmp/js-bench.txt`
+keeps them). A record made with frames on replays with the switch off
+(DEBTS.md, the replay corpus).
+With frames on the window has named properties (an element's id, or a
+form's, image's, embed's or object's name, read as `window.x`, which the
+standalone binding does not offer), so a
+name the window lacks is asked of the window's name index however it is
+read, and twice read as `window.x` when the page has a record (the miss
+census); with frames off a miss asks nothing (js-bench's misses parts
+price it).
+
+**As built, F.7.10 (#842): a binding asks its hot questions through a
+pass.** The questions a binding asks on every call (which realm a context
+is, the settings for a role, the budget, a callback's capture) went through
+libjs's checked entry points, which zero a whole outcome, compare the ABI
+string and walk the outcomes in use on every call. A binding now opens a
+pass when it is made (`os64_js_query_open`, the one checked call, which
+compares the ABI and records the runtime and its incarnation; it holds no
+resource) and closes it when it is freed, and asks through the fast forms
+(`os64_js_query_*`). They leave out only what is constant for the pass's
+life and what success never needs, keep every check that can change
+between calls, and refuse a pass never opened, closed, or whose incarnation is
+not its runtime's (libjs CONTRACT.md § Fast queries has the table). The checked
+entry points are unchanged, and the fast forms are libdom's alone.
+`tools/frames_cost.sh` measures the switch on the host, on against off of
+one build, in ratios (never P5 times); after this cure window is 5.4x, dom
+1.24x and callbacks 1.28x, from 10.6x, 1.35x and 1.33x. js-bench is one
+page a part (`js-bench-<part>.html`), each going to the next and each
+inside a 1.5 s budget, which is what lets `--exit-when-loaded` see the set
+through, since it leaves a page whose only work for 3 s has been timers;
+`js-bench-all.html` runs every part in one page.
+
+**As built, F.7.11 (#843): named access asks a name index.** Named access asks a name index, not the document
+(libdom `window_index.inc`). A binding's first named lookup after it is
+installed walks the document tree once and builds a table from each
+name's atom to a slot that is known, holding how many connected elements
+supply the name (0, 1, or 2 for more) and the first of them, or unknown;
+a name with no slot is supplied by none. A consumer of the document's
+listener (`mutation.c`) keeps it from then on, and never takes a count
+from a record, since libhtml's records do not promise the tree as it was
+before (a node replaced by its own child is already in place when its
+removal is told; two attributes set together are told after the final
+list): a record only marks names unknown, an `id`'s or embed, form, img
+or object `name`'s old value and the element's names now, and the names
+of every element in a child list change's added and removed subtrees,
+with no test of where they are and no pairing across records. A lookup
+of an unknown name walks the tree for that name alone and the slot is
+known again, so the answer is always the tree's, read after the change.
+Upkeep runs inside libhtml's listener and does no more than make an atom
+and grow the table; when either fails, or the table would grow while
+three quarters of it is unknown (a page churning names it never asks
+for), the table is dropped and the next lookup builds it again, or walks
+when that fails too. One predicate says which names an element supplies,
+and the build, the upkeep and every walk ask it. A lookup allocates no
+string for its name unless the name is a number or not ASCII, the census
+is handed the atom, and the table is the binding's memory (`names` among
+its kinds), its storage freed with the binding. A page that asks no
+named lookup builds no table and registers no consumer; installation's
+own reads of absent globals still walk (`window_index_open`), and
+stopping the listener releases the table, since nothing would keep it,
+so a lookup with the listener stopped walks and the first after it
+restarts builds afresh. The DOM and yonder host suites build with
+`OS64_DOM_NAME_INDEX_CHECK`, which answers every lookup by a walk too,
+checks the whole table against the tree at a lookup once the document has
+changed (every known slot exact, every name the tree supplies holding a
+slot), and stops at the first disagreement; the product never sets it.
+On `tools/frames_cost.sh`, with F.7.12's forward, a miss read as
+`window.x` is about 2.3x the switch off, from 671x, and costs the same
+on 30 named elements as on 3000; `objread` is 3.0x to 3.2x;
+`touched` (a name read right after a change marked it) pays one walk of
+the document per read, as before the index.
+
+**As built, F.7.12 (#844): a document's script reaches its own window
+without the cross-realm checks.** The checks a script's access to a
+window makes (which realm a native runs in, which realm called a Window
+member, whether the asker is same origin with the window behind a proxy)
+are skipped when one rule holds, `d_own_realm` (internal.h): the asking realm is
+the target's own realm, and that realm's document is its context's active
+one. Same realm is same origin by identity; the active test keeps a
+departed document's script, whose realm is still its own, away from the
+document now behind its old proxy. The realm the rule compares is the
+one each full path resolves: the native caller for a Window member and
+the current realm for the proxy, both the caller's; for `d_context`, the
+context the native was handed, which since F.7.21 is the libdom
+function's own realm, so there the rule asks nothing of the caller
+(F.7.21's paragraph says what `d_context` answers). The own-realm paths
+keep the runtime's admission checks (libjs's `os64_js_query_lendable` and
+`os64_js_query_settings_open`, what each full path's query checks before
+it resolves) and skip only the source lookup and the origin compare. On
+the rule a native skips the cluster walk, a Window member skips the
+search for its source, and the proxy forwards get, set and has of a key that is no index to the
+raw global (libjs patch 0049 reads an index off the atom), passing the
+raw global as the receiver only when it was given the proxy and the
+proxy is the global's identity, so script still sees the proxy as `this`
+and another receiver is kept. delete, define, own keys and descriptors
+keep the full path, and anything that fails the rule takes it unchanged.
+After this cure the host driver reads window 2.6x and dom 1.1x, from
+5.2x and 1.23x; what remains on `window.` is the bare `window` read, the
+admission checks and the forward itself (DEBTS.md, H).
+
+**As built, F.7.13 (#845): a queued microtask is one allocation and one
+clock read.** Under the browser-job policy `queueMicrotask` made a holder
+object for its capture, the holder's record and the engine's job entry,
+and read the clock three times a job. Engine patch 0050 lets an owned job
+carry a payload inside its queue entry (`JS_EnqueueJobPayload`, a run and
+a finalize hook), so the capture rides in the entry and the engine
+finalizes it once, whether the job runs, is discarded or meets failed
+code. The payload's callback asked through `os64_js_query_job_callback`,
+which, as a payload job's first callback, stood on the observation that
+admitted the job and left the clock to the one after it; listeners,
+scheduled and synchronous callbacks asked through the pass's
+`os64_js_query_callback_with_settings`. F.7.14 retired the job form and
+its mark: every callback reached inside a call now reads no clock, and
+the payload's callback asks through the pass's form like the rest (libjs
+CONTRACT.md § Fast queries gives the rule and its bound).
+Measured on the host driver, policy alone (`jobs` against off): callbacks
+1.10x and micro1 1.35x (from 1.28x and 2.21x); with the switch on, evt1
+1.09x, callbacks 1.16x and micro1 1.64x (from 1.23x, 1.29x and 2.48x). A
+callback's settings scope costs the callback and not the calls inside it,
+and a timer firing's ten clock reads are both modes' (DEBTS.md).
+
+**As built, F.7.15 (#847): with the switch on, the root's runtime comes
+at the page's first need.** The first need is what it always was with
+the switch off (`ensure_runtime` in scripts.c): a script's turn, classic
+or module; an import map; a `javascript:` address; an event dispatched
+to the page (an attribute's handler among them); a form's validation; a
+media element's turn; a press on a modern page. Until then a page has a
+host and no runtime, cluster, binding or context, so a page with no
+script makes none. Whenever the need comes, the document and its state
+join the cluster as its FIRST member, after the model and the layout's
+tree already borrow them: libhtml admits a first member with a parser,
+pins and readers, and libpage admits a first state with models
+borrowing it (`os64_page_state_group_check` gives the reason: ungrouped,
+no value block is marked shared, so a join changes no block and no
+model). A later member is admitted with them too (as built, F.7.17). Measured on
+the host driver (`tools/frames_cost.sh --start`, ratios on this
+machine): a page with no script starts in the same time with the switch
+on as off (0.94x to 1.09x) and makes 0 runtimes, where mode `eager`, the
+order before F.7.15, makes one a page and costs about 220 times as much;
+js-bench.html's start is 1.01x off. The P5 showed a page with no script
+arriving in 49 ms with the switch on against 22 ms off; that page is not
+yet measured on the P5 with this change.
+
+**As built, F.7.21: a member runs in its own realm, whoever calls it.**
+libdom's operations and attributes are made with
+`JS_NewCFunctionDataOwnRealm` (libjs patch 0051): the engine hands the
+body the context the function was made in, as WebIDL's operations and
+attributes run in their relevant realm, and keeps the realm current
+before the call as `NATIVE_CALLER` for the checks that ask. So is every
+other libdom function a page can hold: the `[CEReactions]` trampoline
+custom elements put over a member (custom.c), and the cross-origin
+descriptors' functions, which are made in the reader's realm, so a
+cross-origin caller's error is its own and a same-origin sibling calling
+another reader's copy gets that reader's. A copy is made for the realm
+current at the read and handed to it alone, and everything a cross-origin
+reader can obtain through the proxy and the guarded Location is a
+primitive, a proxy, or an object made in its own realm (the table after
+this paragraph), whichever window reads which. In particular a
+cross-origin method's function performs the ORIGINAL operation and is
+named for it, whatever the target holds under that name (captured in
+Firefox 161): `window_cross_descriptor` never reads the target's own
+property, because a page may store any object of its realm there (a
+global `var close` is enough), and from any object a realm can reach the
+`Function` and the global of the realm that made it. So a copy never
+reaches a realm of another origin: an object crosses an origin through
+that surface, which hands over nothing a page stored, or through
+`postMessage`, on a window or a port, which clones what it carries and
+refuses a function (`frameElement` and `contentDocument` answer `null`
+across origins). So a parent calling
+`w.matchMedia`, `w.getComputedStyle`, a frame canvas's `getContext`, `new
+w.Image`, `new w.Event` or `w.AbortSignal.timeout` gets the frame's
+objects, measured against the frame's view, and a refusal is the frame's
+`DOMException` or `TypeError`; a member refused to a cross-origin
+receiver throws its own realm's `SecurityError`. What a member leaves
+behind follows its owner (captured in Firefox 161): a promise the frame's
+`fetch` rejects for its parent is the frame's, its rejection told to the
+frame's window and to nobody once the frame has gone, and a signal a frame
+makes from its parent's `AbortSignal.timeout` is the parent's and aborts
+after the frame has gone. `d_context` (core.c) therefore asks nothing of
+a function's caller: that a member's own binding is open, its cluster
+neither poisoned nor drained, the ABI libjs's, and its realm usable.
+Refusing a caller because its binding is closed would be wrong by the
+web's rules once departed frames close (F.15): a detached document's
+script that still runs may call its parent's members in other browsers.
+Who may call is `member_access`'s question for a Window member
+(`NATIVE_CALLER`), and reachability's for any other. An exotic hook (a
+proxy's, a document's named properties) is the exception: it is handed
+the accessing realm's context, and `d_context` still refuses one that
+no usable member owns, so a realm outside the cluster may call a
+document's members taken from their prototypes but may not look a name
+up on the document. No departed binding is closed today, so no page can
+see it; F.15, which closes them, owes the question. The probe in `native_call_contexts.h`
+holds the engine half, a call and a construction; `test_dom_host.sh
+--own-realm` holds each family both ways, what is left behind, the
+trampoline's own refusal and a realm outside the cluster calling a
+frame's members; `--window-proxy` holds the cross-origin copies and
+walks the table below for children reading their parent and the parent
+its children, after each target stored objects, another origin's copies
+and replacement functions under the method names; and
+`test_own_realm_mutants.py` breaks each converted site a case can see. Measured on the host bench (six
+interleaved runs a build, one CPU): a getter, a method, an object made and
+a throw cost the same per call before and after within the runs' spread,
+frameless and framed, with the same allocations and clock reads.
+
+What a reader of another origin can obtain, through a WindowProxy
+(`window_proxy.inc`) and the guarded Location (`location_exotic.inc`).
+"The reader's" is the realm current at the access, or, for a copy a
+same-origin sibling handed it, that sibling's:
+
+| The reader | Gets | Because |
+|---|---|---|
+| reads `window`, `self`, `frames`, `top`, `parent`, `opener`, `closed`, `length` | the reader's getter; its result a WindowProxy, `null`, a boolean or a number | `window_cross_descriptor` makes the getter; `window_cross_call` answers with `d_window_identity`, `d_window_proxy`, `JS_NULL` or a number |
+| reads `location` | the reader's getter; its result the target's guarded Location | a window a proxy compares has an origin, so `d_location_exotic_install` replaced its Location |
+| sets `location` | the reader's setter; `undefined` or the reader's error | `location_member`, run in the setter's realm |
+| reads `close`, `focus`, `blur`, `postMessage` | the reader's function, named for the operation, never what the target stored | `window_cross_descriptor` makes it for the key alone |
+| calls one | `undefined`, or the reader's error | `window_cross_call`, `d_window_post_message` |
+| reads an index or a child's name | a WindowProxy, or the reader's `SecurityError` | `window_child_descriptor`, `window_denied(ctx)` |
+| reads `then` or the three symbols | `undefined` | `window_get_own`'s last loop |
+| reads anything else; defines, deletes, sets any key but `location` | the reader's `SecurityError` | `window_denied(ctx)`: the hook is handed the accessing realm |
+| asks for a descriptor | an object of the reader's realm holding the answers above | the engine makes it in the calling function's realm |
+| asks `Reflect.ownKeys`, `in`, `Object.getPrototypeOf`, `Object.isExtensible` | an array of the reader's realm of strings and symbols; a boolean; `null`; a boolean | `window_proxy_keys`, `window_proxy_has`, `window_proxy_prototype` |
+| reads Location's `href` setter or `replace` | the reader's function; calling it, `undefined` or the reader's error | `location_cached_function`, made in `source->realm` |
+| reads Location's `then` or the symbols | `undefined` | `location_cross_descriptor` |
+| reads Location's `href`, or a key of it not named above, or defines, deletes or sets any key but `href`; asks its prototype, its keys | the reader's `SecurityError`; `null`; an array of the reader's realm | `navigation_denied(ctx)`, `location_prototype`, `location_keys` |
+
+**As built, F.9.1 (#855): a frame fetches and holds its own sheets and
+pictures.** A frame's Page gathers what its own document names, under its
+own serial and identity, so every arrival finds the frame
+(`page_of_serial`, `page_of_identity`) and marks it (`frame_owed`), never
+the page on screen (`yonder.c` § A frame's subresources). While its
+document is parsed, the sheets the parse has revealed are sent for as the
+stream's are (`os64_page_sheets_in`, the `style` still arriving skipped);
+once it is parsed its model is built (`frame_model`, the one function that
+makes a frame's model, at need) and its pictures gathered
+(`pictures_start`); the pictures its sheets put behind or over its boxes,
+a background's or a mask's, are sent for after each layout of it
+(`frame_lay_out` calls `css_pictures`, the walk after the page on
+screen's layouts), since libpage's lists hold no sheet's picture and a
+mask whose picture never comes hides its box; a later change to the document rebuilds the model and
+restages the sheet table from it (`sheets_restage`), so a sheet removed
+from it goes. A frame with no box or an empty one gathers the same. A
+commit, and the Page's freeing, let what the old document gathered go
+while that document still exists (`frame_document_leave`: sheets and
+preloads hold its nodes), cancelling what it has out. A picture's body in
+a frame is shown in the document `image_page` writes, as the page's is; a
+sound's is a MISSING line. THE IDLE PASS IS ONE COMPARE:
+`frames_resources`, after the frames' turn, walks the frames only when
+`s_frames_owed` was set (the shape of the loads' owed mark) by a commit, a
+load step, a script task or a frame's arrival, all earlier in the pass
+than it; a frame of a departed page asks for nothing more. What a frame's
+sub-resource request carries: its origin (`Sec-Fetch-Site`, CORS, mixed
+content) is the frame document's (`request_origin`), an about:blank
+document's being the one it inherited, and the picture worker takes the
+request's origin from the job's Fetch Metadata rather than from the
+referrer; the referrer is the frame document's address (about:blank sends
+none, libway's `strip_referrer`); a relative address resolves against the
+document's base, an about:blank document's fallback being its creator's
+(`page_base_address`, under the model and the sheet scan alike); cookies
+are the jar's as for the page (DEBTS.md, "A frame's load sends the jar's
+Lax and Strict cookies"). Not built, each a DEBTS.md row: a frame's sheets
+and pictures on a record (F.11), a ceiling on the pictures of a whole tree
+of frames (F.8), and `img srcset` and `picture` chosen from in a frame
+(F.9.3). Cases: `tools/test_yonder_scripts_host.sh`'s frames resource
+cases (`YONDER_FRAMES_ONLY=load`): a sheet mid-parse under the frame's
+serial and origin, its arrival marking the frame, the model and picture
+once parsed, an idle pass walking nothing and allocating nothing, a
+picture failing, a commit and a removal cancelling what was out, the page
+departing mid-parse, and an about:blank frame's script-written sheet and
+picture asked for from its inherited origin against its parent's base;
+and a picture's document in a frame among the load cases.
+
+**As built, F.9.2 (#857): a frame is laid out after its parent, its box's
+content box the viewport.** `frames_lay_out` is a step of the loop after
+the frames' subresources (`yonder.c` § A frame's layout): a frame is laid
+out (`page_lay_out` on its own Page, at the zoom its root was laid out at)
+in its box's content box in its parent's tree (`yonder_content_rect`), so
+`%`, `vw`/`vh` and its media queries answer the frame; its parent is never
+laid out again for it. THE IDLE PASS IS ONE COMPARE: the frames are walked
+only when `s_frames_layout_owed` was set, by an event that can change what
+a frame's layout reads: a layout of a Page that holds frames (its boxes
+may have moved), a frame's gathering that found its document changed, or
+its form state, zoom or settings moved with the document unchanged since
+the walk last judged it (`frame_moved`: the walk records what it judged a
+frame at whatever came of it, laid out, refused or passed over, so a frame
+with no box or a refused one sets the mark once a change and not at every
+task), a
+frame's sheet or picture arriving (`frame_owes`), or the end of the
+sheets' wait (`pictures_schedule`); a script task does not set it, so a
+script-busy page's passes walk the frames for their subresources and not
+for their layouts. In the walk, a frame whose document, zoom, settings,
+form state (`laid_view_moved`, which the page on screen's restyle asks
+too) and parent's tree are as it last saw them costs field compares (the
+parent's tree is known by `tree_given`, a number each new tree is given),
+and so does a frame whose box was found absent or empty in the tree it is
+looking at; it looks its box up again when its parent has a new tree, and
+is laid out only if that box's size changed. A frame is laid out once its
+document is parsed and gathered, and not while its parent frame owes a
+layout of its own; a frame with no box or an empty content box is never
+laid out, is when its box gains area, and keeps its tree when the area
+goes unless its sheets are restaged meanwhile (below). Its first layout waits for the sheets it found whose media hold in
+its own viewport at the settings it will be laid out at (judged again when
+either moves in the wait), `SHEETS_WAIT_MS` at most from when they were asked for,
+the deadline offered to the ticker (`pictures_schedule`), after which they
+lapse as the page's do (`stream_sheets_hold`'s rule); the wait reads the
+clock once a walk. A layout refused (no memory, the cascade's ceiling) is
+marked with what it was tried at (`frame_judged`) and passed over until one
+of those moves or a sheet or picture of its own arrives, the record saying
+so once; one refused after restaging its sheets keeps the new table and
+the requests it made and gives up its tree and cascade, which name the old
+table's sheets, so it draws nothing until a layout of it succeeds. A laid-out frame's sheet table
+is restaged at its next layout, the old table kept until the new cascade
+replaces the one naming its sheets. That wait is sound only where the
+layout is sure to come: a frame no layout is sure to reach (`frame_stalled`:
+its box absent or empty, or a frame round it with no tree, no box, or its
+layout refused at what it reads now) is restaged at once and gives up its
+tree and cascade for it (`frame_restage_now`), so a sheet its document
+links is asked for at once and it is laid out, with that sheet, when its
+layout comes; a refused layout restages the frames inside it that owe one
+in its own walk. THE BUDGET: at least one owed frame a
+pass, then more while their layouts have taken under 8 ms, the frames on
+screen first, each in the tree's order so a frame follows the frame
+holding it; the time is what `page_lay_out` counts into its stage, and the
+clock is read after each layout for the counter's rate; what is left rings
+`BELL_FRAMES`. A commit lets the old tree, cascade and scrolled boxes go
+with the old document (`frame_document_leave`). The
+record counts a frame's layouts with every other and apart in the
+reading's layouts line (`of them frames'`), and the thread reading has a
+call of its own (`frames laid out`). The tree a frame's layout makes is
+painted in its box by F.9.3 (below). Not built,
+each a DEBTS.md row: a frame laid out while its document streams, and
+`img srcset` chosen from in a frame (F.9.3). Cases:
+`tools/test_yonder_scripts_host.sh`'s frames layout cases
+(`YONDER_FRAMES_ONLY=layout`): the content box at the page's zoom, a media
+query and `vh` answering the frame, one layout counted as a frame's, an
+idle pass walking nothing, reading no clock and allocating nothing, a walk
+with nothing owed laying nothing out, a commit dropping the tree, empty
+and absent boxes, the sheets' wait ended by an arrival and by its
+deadline, a nested frame, the settings and a control's value, a refused
+layout and one refused after its restage, a restage under a live cascade
+and one in a frame with no box, a restage under a refused parent frame and
+one its parent's refusal makes,
+thirty hidden frames costing no
+lookups, sixty-four waiting frames reading the clock once a walk, a
+frame's sheets judged in its viewport and again when dark pages switch on
+in the wait, its wait counted from the ask,
+a frame waiting for its parent frame's own layout, a box empty in one
+axis, a frame with no linked sheet and a sheet that fails, layouts again
+after a zoom, a window resize and a parent script's write, a commit
+letting the cascade go, a frameless page costing the same on and off,
+the counter's rate unknown (one frame a pass), 40 frames on a spent
+budget and on an unspent one, and the 64-frame script-busy pass's cost
+(host nanoseconds).
+
+**As built, F.9.3 (#859): a frame is painted in its box.** The painter asks a
+`frame` verb (paint.h, the table's last) for a frame box after its
+background and border, in the painter's order, before the stand-in; the
+face's (`pane_frame`, yonder.c) finds the box's frame Page among its
+parent's (`frames_child_of`) and paints that Page's tree onto the targets
+open now, through a pane of its own: the parent's targets moved by the
+content box's corner and cut to it and to what the parent is painting,
+the parent's verbs with the child pane as their context, so every group,
+layer and matrix open round the frame box composes over the frame's
+pixels as over a picture's, and a frame inside it is painted the same
+way. The face's verbs read their Page from the pane (`GlassPane.page`)
+where they read the page on screen: its pictures, SVG, model, canvases
+and a stand-in's label; a control in a frame draws inert (the widgets
+are the page on screen's, F.10.2). A frame is painted at its own scroll
+(`page_scroll`), its bars over it (both F.9.4's, below),
+on a TRANSPARENT paper (`FRAME_PAPER`, alpha 0, whose fills draw nothing
+and which stays transparent on a dark page), so a frame whose root
+and body have no background shows its parent, relit when dark, as other
+browsers do; a frame not laid out yet, or one that gave up its tree (a
+committed navigation to its next document, its sheets restaged with no
+box, or a layout refused after restaging them, F.9.2), draws nothing and
+shows its parent too. A box with no Page draws the stand-in: every frame
+box with `frames = off`, a sandboxed or srcdoc frame, and a GOING Page's
+box (`frame_going`, waiting for its host to depart), which
+`frames_child_of` passes over. The record counts an iframe as
+`MISSING element iframe` only where it draws the stand-in
+(`diag_elements` asks `frames_child_of`); one whose load was refused or
+failed is the `frames` line's. Each
+frame's Page keeps its own paint cache (`frame_paint_cache`, made at its
+first paint, `FRAME_PAINT_CACHE_BUDGET`, 8 MiB, emptied when its tree
+goes, freed with the Page), since a cache ages its entries at each
+paint's start and a frame's paint runs inside its parent's: one holds 8
+MiB at most and 64 frames 512 MiB, beside the window's (DEBTS.md, "The
+paint caches of a page's frames have no ceiling together", F.8, and "A
+frame's paint cache holds 8 MiB whatever the frame's size"). A cache
+that finds no memory is not asked for again until the frame's next
+layout, so a short machine's paints make no attempt each. What a frame
+marks is marked on its box, and only for a frame that can show (F.9.4,
+below). A page with
+no frame, or with `frames = off`, paints what it did, the verb table one
+pointer longer and `paint_box` reading it only for a frame box; a repaint
+that does not meet a frame's box paints no frame, and a scroll of the
+parent repaints the frames in view and lays none out. THE DEPTH is the
+paint's own: the pane carries how many frames deep it paints, and a
+frame deeper than `FRAME_PAINT_DEPTH` (16, twice `WAY_FRAME_DEPTH_MAX`)
+draws nothing. `way_frame_bounds` bounds what a load reaches, not where a
+frame is born, and a script can build frames inside frames past it.
+Measured 2026-12-06 at `-O2` with the
+stack painted (`-fstack-usage` agrees): a whole paint of an empty page
+takes 13.9 KB, a typical page of cards 20.4 KB, the stand-in alone 15.3
+KB, an iframe under 100, 250 and 500 nested divs 28.1, 47.3 and 79.3 KB,
+500 opacity contexts 14.4 KB; so a level costs about 10 KB plus 128 bytes
+for each box above the frame's box, and a layout's boxes nest no deeper
+than libflow's `F_DEPTH_MAX` (512), so a level is 75 KB at worst. Sixteen
+levels take about 0.3 to 0.35 MB on typical pages and about 1.3 MB at
+worst, against the window thread's 4 MiB; layout's own worst (740 KB,
+SCRIPT_STACK.md § 2) runs at the same depth of the loop and never inside
+a paint. Not built, each a DEBTS.md row: a frame's
+animations and moving pictures (F.8), a video in a frame (before F.11's
+acceptance), the paint caches' ceiling (F.8), replaced content cut to its
+box's `border-radius`, a frame laid out while its document streams, and a
+backdrop inside a transparent frame, which reads its parent's pixels
+under the frame's box where other browsers read the frame's alone. A
+canvas in a frame is drawn through the frame's member (F.9.5.1, below).
+Cases: `tools/test_yonder_scripts_host.sh`'s frames paint cases
+(`YONDER_FRAMES_ONLY=paint`, `tools/test_yonder_frames_paint.inc`), read
+from `view_paint`'s own pixels: a frame not laid out transparent, its
+layout marking its content box, a repaint away from it painting no frame,
+its document filling its content box from its top and cut to it, a
+scroll of the parent laying nothing out and leaving the frame at its own
+scroll, a picture of the frame's coming in and drawn, a transparent frame
+light and dark, a frame of another origin inside a frame, a turned frame
+box turning its document, a sandboxed frame's stand-in, the chain at the depth bound
+painting its deepest document, two sibling frames each drawing its own,
+a frame cut by an `overflow:hidden` box round it and by a repaint's part,
+a committed navigation marking the frame's box and emptying the cache, a
+layer refused before a frame still counted after it, an opacity group
+round a frame, a hidden frame's picture and a frame laid out out of view
+marking nothing, a refused cache asked for once, a script's chain of
+frames stopped at `FRAME_PAINT_DEPTH`, a frame's canvas drawn
+and a script's change drawn, and a page with no frame painting the same
+pixels, allocations and clock reads with the switch off and on.
+
+**As built, F.9.4: a frame's damage, its own scroll and its bars.** What
+a frame's document marks is marked where it shows (`frames_mark`): in its
+document's coordinates, less the frame's scroll, cut to its content box,
+moved to where the painter puts that box in its parent's document
+(`yonder_content_rect` at `flow_box_doc_offset`, at the parent's scroll),
+and so up the frames to the page on screen, where `mark_part` takes it as
+a part, counted as a frame's in the record's parts. The painter's own
+marks reach it through `doc_mark`, which sends a Page's part to
+`mark_part` or `frames_mark`; a frame's layout, a picture of its coming
+in, its tree going, and its scroll or a scrolled box's moving mark its
+whole view. A frame whose box, or a box round it in its parent's tree or
+in any frame's up the chain, draws as a group, through a matrix, or may
+start to (`damage_unbounded`, the rule a canvas's damage keeps), marks the
+whole view (`WHOLE_FRAME`), as does a part that would land past what 32
+bits can say; one whose box, or an ancestor frame's, is missing from its
+parent's tree marks nothing. Only a frame that CAN SHOW marks
+at all: laid out, at an area, and some of it painted in the view
+(`frame_on_screen`, which places its content box as the painter does,
+the scroll under a fixed box and every matrix included, at each frame's
+own scroll, through every frame up to the page on screen, and answers
+yes where it cannot say), so the frames nobody sees,
+hidden, empty or scrolled away, spoil no kept drawing even under a group,
+and what brings one into view (its parent's layout, a scroll) marks what
+it shows. A frame has a SCROLL of its own
+(`frame_scroll`, read through `page_scroll`, 0,0 at each new document),
+held inside its document by `frame_scroll_set` at every move and after
+every layout; `pane_frame` paints the child at it. A fragment in the
+frame's address (the final address's, else the one asked for) is kept at
+its commit and scrolled to after its first layout (`page_reveal`, the
+page on screen's rule), which scrolls the frame and not its parent. THE
+WHEEL (`wheel_in`, from `wheel_box` for the page on screen) is offered
+first to the frame under the pointer, when that frame is laid out, the
+paint draws it (no deeper than `FRAME_PAINT_DEPTH`), neither its box nor
+a box round it in its parent's tree is drawn through a matrix (libflow's
+`flow_box_through`: a transform that only moves a box is no matrix, and
+`flow_box_doc_offset` carries its move), and the point is inside its
+content box, and so down the frames; then to the page's scrolled boxes,
+innermost outward; then, for a frame, to its own view on the axes a
+person may scroll. Those axes are decided when they can change and kept
+on the frame's Page (`frame_person_decide`: at each layout of the frame,
+and when its parent's document version moves, which a `scrolling`
+attribute set by script moves, marking the frame's view when the answer
+changed so its bar follows): none for `scrolling` no, off or noscroll,
+and not an axis its root, or its body under a visible root, hides or
+clips. The wheel and the bars read the kept answer, so neither looks up
+an attribute. What cannot move passes the notch out, which is CSS
+Overscroll's chaining, chained afresh at each notch (DEBTS.md, "A wheel's
+notches are chained one at a time"). Its BARS (`frame_bars`) are drawn
+over its paint into every target, inside the same cut: its scrolled
+boxes' (`box_bars`, per Page), then over them its own, one on each axis a
+person may scroll where its document reaches past its view, the thumb
+held to its track (`box_bar`); like overlay bars they take no room from
+the content (DEBTS.md, "A frame's scroll bars are drawn over its
+content"). A scroll of the parent repaints the frames in view and lays
+none out. Cases: `tools/test_yonder_frames_scroll.inc`, beside the paint
+cases (`YONDER_FRAMES_ONLY=paint`): a part mapped through the frame's
+scroll and its parent's and cut to its content box, a part out of view
+marking nothing, a part under an effect marking the whole view, a frame
+inside a frame (less its own scroll and its parent frame's, cut to its
+parent frame's content box), a frame in a scrolled container, the wheel
+scrolling the frame then its parent and back, the frame painted at its
+scroll with its bar, `scrolling=no` and a hidden root left still and
+barless, `scrolling` set on the element and removed by script (decided
+at the frames' turn, the frame's content box marked, the bar following),
+repaints and notches deciding
+nothing again, the thumb held to its track over a view that outgrew the
+one laid out, a turned frame and a frame in a turned box passing the wheel
+on, a frame in a translated box (a centred lightbox's among them), under
+`rotate(0)` and under `scale(1)` scrolled by it, the wheel entering no
+frame past the paint's depth, a relayout holding the
+scroll inside a shorter document, and a fragment scrolling the frame to
+its target and the parent not. For the eye, `tools/pages/frames-scrolled.html`,
+judged from screendumps by `tools/frames_scrolled_probe.py`: a frame
+with its bar, one opened at its fragment, one with `scrolling=no`, and
+one in a box moved by translate, before and after the wheel over each of
+the three that differ.
+
+**As built, F.9.6 (#868): a frame's document keeps its own web fonts.** The
+page on screen's table is `s_web`, static as it was; a frame's document's
+is on the heap (`struct WebFonts`, `Page.web`), made on the Page
+`page_of_doc` names by that document's first layout whose cascade has an
+`@font-face` rule, from the layout's font dependencies
+(`frame_font_dependencies`, `webfonts_table_make`), so it is there before
+the layout's first lookup, and a copy laid out for a measurement borrows
+it. `page_web` says which table a Page's lookups read and makes nothing:
+`s_web` for the root on screen, a frame's own, and none for another root
+or a frame with no table, whose text draws in the system's faces. The
+web-font functions take the Page and its table. A frame's table keeps its
+own digest of its rules and its own met characters, so a frame's layout
+moves the window's fonts revision only for a change of its own (the
+revision is still the window's: DEBTS.md), and the page on screen's
+characters are counted again only at a layout of the root
+(`webfonts_layout_now`: `s_root_layouts` for `s_web`, every layout's
+count for a frame's table), so a frame laid out between two of its root's
+layouts leaves the root's graft as it was. A table's character sets
+(`WebFontSets`, 340 KiB) are made when one of its faces first has a range
+to meet (`webfonts_sets_make`). A frame's source is asked for as its
+document: its origin (`request_origin`), its blob store (`page_blobs`,
+through its member, `page_host`, since a restage gives the frame's Page a
+serial its member does not have; a frame's pictures and sheets take theirs
+the same way), its own address as the referrer (`hooks_ask_from`).
+`page_host` is the one door from a Page to its host: a sheet's and a
+preload's `load` and `error` are owed through it (`sheet_owe`,
+`preloads_tell`), and its adoptions are read through it (`sheets_adopted`,
+the layout's scopes), so a frame's restaged Page reaches its member; the
+serial lookup, `scripts_for`, stays where an answer carries a host's
+serial and no Page is at hand. A frame's turn runs the sheets' events owed
+its member (`frame_queued_task`, `yonder_frame_owed_fire`), after a ready
+script and before its timers and messages; its pictures' events it does
+not run (DEBTS.md). Its job names the
+table's serial (`yonder_webfont_job_t.table`, from `s_web_tables`, a
+window-wide count, so no serial is given twice), and a job that comes
+back reaches a table only while its frame's table has that serial
+(`webfont_frame_reaped`): a job of a document a commit replaced, or of a
+frame gone, touches nothing. A frame's face arriving, failing or held
+marks the frame for a layout (`webfonts_move`, `frame_owes`), not the
+root's settle; its failures stay in its table, with no badge and no line
+on the root's record (DEBTS.md, a frame's web fonts on no record). After
+each layout of a frame, its table is fed and, for a layout refused, its
+held files failed (`frame_lay_out`), as the root's layout does for
+`s_web`; the layout consumes what the frame owed BEFORE the feed, so a
+held file the feed opens, or a size refused for room, is owed the next
+layout, and the walk keeps its mark for it (`frames_lay_out`). The workers stopping fail what every frame's table had out
+(`webfonts_orphaned`). The table goes with its document (`frame_document_leave`
+calls `webfonts_table_free`: its jobs cancelled, its files and faces let
+go, its counts given back), and the frame's next document makes its own.
+A page's frames together keep at most `WEBFONT_FILES_MAX` files and
+`WEBFONT_HELD_MAX` held bytes, beside the page on screen's own (the
+root's `frame_font_files` and `frame_font_held`; a source past the files
+is refused with one line on the root's record, `frames_diag`), and the
+bytes of their tables and sets are counted in `frame_font_bytes`, bounded
+by nothing until F.8 (DEBTS.md). The counts move with the frames when a
+page arrives (`page_children_move`), and an arriving page's frames fetch
+their faces from their first layout. A face the page and a frame both
+name is fetched and held by each (ruled: no adoption across tables;
+DEBTS.md), the text engine sharing one open face for the same bytes. A
+page with no frame, and `frames = off`, run as before: a lookup
+(`page_fonts`) on the host's ASan build, three interleaved runs before
+and after, took 3.65 to 3.84 µs before and 3.70 to 3.79 after, and a
+canvas text measure 6.3 to 7.7 µs both ways, which is noise. Cases:
+`tools/test_yonder_frames_fonts.inc` (`YONDER_FRAMES_ONLY=fonts`, and
+`=fonts-cost` for the timings): a frameless page makes no table, and its
+lookups allocate only the system family's own, read no clock and move
+no revision; a frame's
+layout makes its table and a frame with no face has none; its face asked
+for under its identity and serial, arriving into its table and marking
+the frame and not the page on screen; the parent drawing in its own face
+and the frame naming the parent's family in neither; a frame's lookup
+short of memory said on no record; a frame laid out between two of its
+root's layouts leaving the root's graft, digest, met set and revision and
+counting no root character; the workers stopping; a failure in the
+frame's table and on no record of the page's; a file held for room, its
+refused layout failing it and the next layout opening it and the layout
+after drawing in it; a size refused for room drawn in the face by the
+layout after; a blob: face and a blob: picture a frame's script inserts
+after a restage, each taking its entry from the frame's store; a
+stylesheet `<link>`, a failing one and a style preload a frame's script
+inserts, its Page restaged by the first, each heard by the frame's
+script, and a sheet its
+document adopts found after the restage; a commit
+freeing the table and the next document's made under a new serial, with
+jobs of the tables one and two commits gone touching nothing; a
+departure; two frames naming one file; a cross-origin frame's request; the
+tree's ceiling over three frames; and an arrived page's frame keeping its
+table. Mutants: the F.9.6 group of `tools/test_fonts_mutants.py`. QEMU
+page: `tools/pages/frames-fonts.html` (`tools/pages/fonts.sh` first),
+whose frame's two checks read its layout from its script, F.9.5's.
+
+**As built, F.9.5.1: what a frame's script reads, and its canvas.** A
+frame answers its script's geometry from its own layout, under the page
+on screen or under a root still arriving or held. A read (a box, a
+scroll, a style, `elementFromPoint`, a range's rects, a scroll asked
+for) makes the frame current first (`frame_current`, F9F_RULINGS.md).
+The root first: the page on screen by its own rule (`script_current`), a
+root not on screen measured beside itself at the view's size
+(`measured_for`, the layout its own reads use). Then each frame on the
+chain from the root's frame down, gathered if its document moved and
+laid out now in its box, on screen or not, with no budget, a first
+layout waiting for its sheets laid out with what has arrived: under the
+page on screen when it owes a layout (F.9.2's `frame_layout_owes`),
+under a root not on screen in its box in its parent's layout (the
+root's measured one for the root's frame), at the zoom that is measured
+at, whenever its tree was laid out from anything else. Frames off the
+chain are not touched. What it lays out is charged to the reading script
+as the root's reads are. No frame's read is refused, under any root:
+what cannot be laid out (a root that could not be laid out or
+measured, a frame going, a refusal, no memory) reads as a frame with no
+box, zeros, no element under a point, no rects, a computed style whose
+every property is the empty string (libdom's answer for an element with
+no style; the page on screen's own refusal keeps its
+`InvalidStateError`), and a scroll moves nothing, quietly, so a start-up
+script that sizes its canvas from its box never meets an exception, as
+in other browsers (F9F_RULINGS.md, F9f-1's three deviations, question
+3). Under any root a refused layout of the frame stands for every read
+after it until what that layout was tried at moves
+(`frame_refusal_holds`, asked by `frame_lay_out`, the door every attempt
+at a frame's layout goes through: the walk's, a read's, and a read's at
+0 by 0 for a frame with no box), each read answering zeros. A frame with no box in its parent's layout, an
+empty one, or one past `FRAME_PAINT_DEPTH`, and every frame below such a
+one, reads as laid out at 0 by 0 (`frame_boxless_current`: laid out then,
+once, and kept until its box has area; `pane_frame` paints no tree of no
+area), which is what we believe other browsers do and is NOT captured. A
+frame still being parsed is measured beside itself at its box's size
+(`measured_layout`). The providers' frame arm (`frame_of_doc`, asked
+only of a document not the page on screen's) finds the frame by
+`page_of_doc`, which compares the roots in their roles and then reads
+the document's embedder slot (libhtml's `embedder`, which libhtml never
+reads): `page_doc_set`, through which every assignment of a frame
+Page's document goes (its about:blank, a commit, a load's finish or
+failure, a leave, a free), keeps the slot naming the Page exactly while
+it shows that document, so no Page is walked, and a document a frame
+left, which its cluster may keep, answers no Page. The slot's frame is
+answered once a climb from it reaches a root in its role (`page_roots`):
+a frame of a root a move holds in a local answers none. A going frame is
+answered, and reads as one with nothing laid out. The arm reads the
+frame's tree at its laid size, the zoom it was laid out at and its own
+scroll: `script_geometry`, `script_hit` (its viewport its content box,
+an image map's `<area>` answered as on the page on screen, through
+`element_in`), `script_text_rects`, `layout_current`, `view_scroll`
+(`frame_scroll_set`) and `view_scroll_element` (its scrolled boxes,
+marked through `frames_mark`); a frame with nothing laid out answers
+each provider's empty success: zeros, no element and no rects, every
+computed property empty, a point outside an SVG shape's fill,
+`innerText` as for an element not rendered (its text), and scrolls
+that move nothing (`read_unlaid_answers` is that rule for the callers
+of `layout_current`). The observers' two batch providers,
+`script_intersections` and `script_resizes`, answer a frame's document
+the empty success whatever the frame has laid out: every pair or target
+as one with no box, not intersecting and 0 by 0. A parent's observer
+reaches them (a ResizeObserver on an element of the frame, an
+IntersectionObserver whose root is in it or, with the implicit root,
+whose target is), and libdom holds a whole step for a member's first
+two refusals in a row, then passes that member's pairs over and owes
+them (`D_OBSERVER_PATIENCE`, a count of each member's own), so a refusal
+there would hold the parent's observations for two steps and then leave
+the refused pairs owed, and the step asking again, for ever. Its VIEW
+(`frame_view`) is its iframe's content box in its parent's current
+layout, in CSS pixels (`frame_view_box`): the parent is made current
+through the door a box read takes (the root by `script_current` or
+`measured_for`, a parent frame by `frame_current`), so a box read and a
+view read in one task agree, and the box found is kept while the
+parent's layout is the one it was found in (`frame_view_tree`, the
+layout's count among the trees given, and `frame_view_ticks`, the boxes'
+moves without a new tree), so a read with nothing owed is compares. No
+box, a parent frame with no box or still being parsed, or a parent that
+cannot be made current reads 0 by 0, and so does a frame past the
+paint's depth, which makes nothing above it current. Its scroll is its own;
+`outerWidth` stays the window's, and so do `devicePixelRatio` and
+`screen`, as in other browsers. What its view announces (`resize`,
+`scroll`, a media list's `change`) runs in the frame's turn
+(`frame_view_turn`) when something it could hear moved: its first layout
+(`frame_lay_out`), its view found at a new size, zoom or setting
+(`frame_view_found`, the one place that decides a frame's view changed,
+asked wherever its box is found: by the layouts' walk in each parent's
+tree it looks in, by a layout, by a read; so a frame whose box goes,
+laid out or not, hears one `resize` to 0 by 0 and its media lists'
+changes, and hears its box's size when it has one again, while a frame
+born with no box hears nothing until it has one; below a parent frame
+whose view is 0 by 0 its view is 0 by 0, and a change is carried to
+the frames inside, `frames_view_inside`, which finds each again in the
+frame's tree when that was laid out at the new view and leaves them to
+the walk after the frame's layout otherwise: a walk of the frame's
+frames when its view changes and nothing when it does not), or its scroll
+(`frame_scroll_set`) marks it (`frame_view_owe`, which marks no frame
+whose member is not alive, since nothing would pay it) and counts it at
+its root (`frames_view_owed`), and the mark goes when its binding has no
+event left, so display frames with nothing moved ask no frame's view. A
+frame's view step is paced as the root's (`frame_view_due`, the root's
+pacing of its member, judged by the pass's own reading of the clock, so
+a pass reads no clock for any frame it judges): an owed step not yet due is a deadline the loop
+wakes for, so a scroll listener that scrolls at every event does not run
+ahead of the frame's timers. In
+the frame's turn (`realms_frame`) the view step comes after the script
+its parse waits for and the steps its load owes that are due now, so a
+load held by a sheet or a child frame holds it back no more than it
+holds the frame's timers, and before its queued task, to which a view
+step with nothing to say hands on in the same turn. A root's host that
+retires or goes pays its frames' view steps (`frames_turn`): nobody is
+left to hear them, and no mark outlives its servicer. A
+frame's binding compares its size with what its scripts were last TOLD
+(libdom's `told_by_reads`): before its first view step a read of
+`innerWidth` or `innerHeight` records what it answered, so a size read
+before the frame had a box (0 by 0) is corrected by one `resize` and an
+axis never read announces nothing; from the first step on the step
+compares with its own last run, as HTML's resize steps do, so a parent
+that widens its frame and reads the frame's `innerWidth` in one task
+does not swallow the frame's `resize`. A frame of ANOTHER ORIGIN reads the
+same way: its reads force its ancestors' layout and it learns only its
+own box's size. No script runs inside a paint, a layout, a provider's
+call or the observers' measurement, so no read, a frame's or the root's,
+is made there (the root's own rule, which a frame's read keeps), and no
+step holds a tree across a script, since each provider reads the trees
+again, so a layout a child forces frees nothing a parent's running step
+holds (a parent's observer callback that lays out its frame
+and itself is a case, under ASan). A FRAME'S CANVAS is drawn: libdom's
+damage visit is the cluster's (a cluster's records are one table), so the
+root's one visit after a pass finds every member's canvases, a parent's
+script drawing on its child's canvas included. The visit takes the
+canvases listed with damage, as the root's alone did, and runs only when
+libdom's count of the cluster's canvas touches (`os64_dom_canvas_touches`:
+a draw, a reset or a new size, a return to the tree) moved since the
+root last visited (`canvas_visited_at`), so a pass with no canvas damage
+costs what it did and a read that makes the page current costs one
+compare. `canvas_damage_mark` routes each to its document's Page, the
+root's by one compare and a frame's by `page_of_doc` (its document's
+slot, no walk), and marks it through `frames_mark`; a canvas the frame
+cannot show (`frame_on_screen`, false for a going frame and one with no
+box, then the frame's own view), and one in a frame that never had a
+tree, is acknowledged unseen and marks nothing;
+`pane_canvas` reads the frame's host and keeps what a smoothed draw
+keeps in the frame's paint cache. A part of a frame's document is joined
+with every backdrop of that document it reaches (`flow_backdrop_damage`)
+before it is carried up. The cost, on the host (ASan build, ratios on
+that machine, two runs, each a loop of 2000): a box read with nothing
+changed takes 2.7 to 3.1 µs at the root, 3.0 to 3.1 µs in a frame and 2.9
+to 3.3 µs alternating between two frames, beside 0.6 µs for the loop
+alone, so a frame's read costs what the root's does (measured while
+`page_of_doc` walked the Pages, which the slot takes away); an idle pass
+with 0, 1 and 40 admitted frames still reads the clock 5 times and
+allocates nothing (8.0, 8.1 and 19 to 20 µs). Not built, each a DEBTS.md
+row: the one measured slot a frame still being parsed shares with its
+root under a root not on screen, a frame's forced layouts on the status line, the paint-only
+shortcut for a frame's box reads, and a scroll into view carried to the
+parent. `scrollIntoView` is built in no document. Cases:
+`tools/test_yonder_frames_geometry.inc` (`YONDER_FRAMES_ONLY=geometry`):
+a frame's canvas drawn by its own script, by its parent's and by its own
+task, each marked where it shows, a frame's marked in each of 100 passes
+and eight frames' over 100 passes found with no walk, a draw then 100
+box reads visited and marked once; its keeps in the frame's cache; a canvas out of the
+frame's view, a frame out of the page's, one with no box and one that
+never had a tree acknowledged unseen, and a going frame's marking
+nothing; forty frames, the last read a thousand times, walking no Page
+more than ten reads do, a touched about:blank answering no Page once its
+frame navigates and the new document answering the frame, a removed
+frame's reads answering zeros and no element, and a document its cluster
+keeps past its frame's free answering no Page, every answer compared
+with a walk of the Pages (`YONDER_PAGE_OF_DOC_CHECK`); a frame off
+screen that no walk laid out reading its box for its view, a thousand
+view reads in a task costing what ten do (no layout of the frame, a box
+lookup and the parent's layout once a task, never once a read),
+a parent's widening read back in its task, `matchMedia` asked in the
+frame agreeing with its media queries, and a widened then navigated
+frame's parse-time read; a parent's read of its widened frame's
+`innerWidth` leaving the frame its `resize`; `elementFromPoint`
+answering an image map's area; a computed style read empty where
+nothing is laid out; a timer set at a scroll listener's first event
+running before the next view step, and that step a rendering
+opportunity later; a part joined with a backdrop and
+one out of its reach not; the view at two zooms; a box read with nothing
+changed laying nothing out and a parent's write read back laying the
+frame out once; `scrollTo`, `scrollTop` and `elementFromPoint` in the
+frame; its scroll announced once; a wider box heard as one `resize` and a
+media list's `change`; a frame whose load waits for its sheet hearing
+its `resize` and running its timer before its load fires; a root retired
+by a runaway with a frame's view step marked, the mark and the root's
+count cleared at the frames' turn, an idle pass owing nothing, and a
+later layout and scroll of the frame marking nothing;
+display frames over one quiet frame and over 64
+asking nothing; the two cross-realm reads; a parent's observer laying out
+its frame and itself; a read whose layout of the frame is refused
+reading zeros, not an exception, a read after it with nothing changed
+reading zeros too, the frame's scroll then quiet, one after the
+frame changes laying it out, and a refusal that keeps the frame's tree
+(a new zoom, nothing to restage) reading zeros, not that tree; a frame with no
+box read at 0 by 0, laid out once, painted not at all, and corrected by
+one `resize` when given its box; two frames read in turn, each read
+laying out only its own chain; a frame's start-up script reading its
+canvas's box, its body's `offsetWidth` and its view under a root shown,
+held for its sheet, waiting on a blocking script and still arriving,
+each its box and no exception, two deep as well, a frame with no box
+there reading zeros and its view 0 by 0, a frame two deep there whose
+first layout is refused reading zeros for its boxes and its box in its
+parent's layout for its view, a refused layout under such a root tried
+once over a hundred reads with nothing moved, a frame narrowed between two of its reads laid out
+again at its new box, and, once the root is shown, a frame whose box
+changed meanwhile hearing one `resize`, and a view step owed while the
+page arrived taken once it is shown, its root's count moved with it;
+and, in the paint cases, a frame
+below the paint's bound read as one with no box with only it laid out.
+
+**As built, F.10.1 (#863): input reaches a frame.** A person's pointer and
+keys reach the document they are in, whichever frame of the page on
+screen's tree that is (`frames_input.inc`, beside `pointer_input.inc`).
+THE DEEP HIT (`page_hit_deep`) takes the window point down through each
+laid-out frame whose content box holds it, through the scroll and every
+matrix its box is painted through, to the document it lands in, with the
+point in each level's viewport and document, as deep as the paint
+(`FRAME_PAINT_DEPTH`). A box that is no iframe costs the hit a tag
+compare (`frame_page_at`), and the frames a resting pointer is in are
+found by a compare a level against the hover chain, which is the hit's
+memo; only an iframe the pointer has just come to walks its parent's
+frames. THE HOVER CHAIN (`s_hover`) is what each document from the root
+down was last told the pointer is over: a parent hears its frame element
+entered and left and never a move, a press or a point inside, and a
+frame hears its own boundary events at its own coordinates. The Modern
+Web's input sends each document's samples through that document's own
+pointer state (`pointer_frames`, `hover_chain_modern`), the boundary
+samples saying no button is down, since a binding takes a sample's
+buttons for its own pressed state; a press of any button in a frame
+keeps every sample in that frame until every button is up, its hit cut
+at the frame's document (`s_gesture`), which is other browsers' implicit
+capture across documents. A gesture cannot outlive its buttons: a sample
+saying no button is down ends it whatever became of its release, and so
+does a frame that can no longer be pointed at. A gesture that ends
+without its own release ends in one function (`gesture_end`), which
+leaves the frame's binding agreeing: its gesture cancelled (its capture
+and its suppressed compatibility events with it), its hover levels
+forgotten and the binding owing the word that the pointer left, a move
+with no button down that ends libdom's drain after a cancel, so the next
+input to reach it is delivered whole. The classic input queues the same boundaries as `mouseover`
+and `mouseout`, as it does at the root (no `mouseenter` or `mouseleave`
+there either), and follows no drag: a primary press in a frame is held
+for its release alone (`frame_press_hold`, `s_press_page`), the click
+the frame's when the release is on the node pressed, and a move saying
+no button is down lets the press go. Every press in both inputs is let
+go through one function (`press_let_go`). THE FOCUSED DOCUMENT
+(`s_focus_page`) moves to a document when an unprevented primary press
+lands in it, in both inputs (a cancelled `mousedown` and a press of
+another button leave it where it was), and to a control's document when
+the focus reaches that control's widget (F.10.2); a frame that goes gives it to its
+parent's document with no event (HTML's focus fixup fires none). Each
+move with page scripts tells it (`focus_follow`): the window left hears
+`blur`, then the window reached hears `focus`, and no frame element
+hears either, which is Chrome's order in both directions (the capture
+logs F10_FOCUS_CAPTURE_chrome.txt and F10_FOCUS_CAPTURE_firefox.txt,
+taken with `tools/pages/frames-focus-capture.html`, agree on the
+elements and differ only in Firefox's way out, which also fires at the
+document); with none it moves silently (`focus_quiet`).
+`activeElement` up the chain is the frame element and `hasFocus()` is
+true along the chain and false off it (`focus_chain_answer`); a
+cross-origin frame behaves as a same-origin one, `relatedTarget` null.
+Keys go to the focused document. A scroll key the focused frame's
+document does not cancel scrolls that frame's own view
+(`frame_key_scroll`, through F.9.4's `frame_scroll_set`) as the page on
+screen's is scrolled by the same key, on the axes a person may scroll it
+(`frame_person`), and nothing chains out: the page round it never moves.
+Each input in a frame is one frame task
+judged at the root, F.7.5's accounting (`yonder_frame_input_fire`,
+`yonder_frame_pointer_fire`); a press or a key whose type the frame
+document's handler attributes name admits an untouched frame
+(`frame_door`, then `frame_join`), a move never does, and a press is the
+frame's and its ancestors' activation, kept on each frame's Page
+(`frames_touch`) so that a host born after it is born activated
+(`frame_join`). With the Modern Web's input a click in a frame runs its
+activation in the frame's realm, as other browsers' does: a checkbox or
+a radio button changes and fires `input` and `change`, its widget
+following (F.10.2),
+and a submit control fires `submit`, the navigation it then asks being
+refused inside libdom, since a document in a frame never queues its
+own; the classic input runs no activation, and a control's widget sends
+its events (F.10.2). A link, a submit control or
+a stand-in clicked in a frame does nothing but write the root's record
+(`frame_click_record`); a stand-in at the top keeps its door to the
+source. A frame lets go of its input in three steps, each a function
+called at the step it names: when its tree is dropped
+(`input_treeless`), the hover chain forgets it and the levels under it,
+with the Modern Web's input each binding owing the word that the pointer
+left at its next sample (`frame_pointer_stale`; the classic input sends
+no `mouseout` for want of a place), and its gesture and press end, while the focus
+stays, because a restage passes and moving the focus would take a
+person out of the field they are typing in, so keys go on reaching its
+document; from its element's removal the focused document is its
+parent's (`focus_page` asks whether each frame up the chain is still in
+its parent's document), so the script that removed it reads its own
+body as the active element and a key goes to the parent; when it is
+marked going (`input_going`), the focus moves to its parent and its
+queued mouse and key inputs are passed over; and before its Page is freed or its document leaves it
+(`input_scrub`), every state naming it or its document lets go. A page
+with no frame pays a few compares an input, and none of this runs. A
+move measured on the host's ASan build, mean of 2000 after 1000 untimed
+(`YONDER_FRAMES_MOVE_NS=1`), takes about 9.2, 11.7 and 13.0 us in the
+Modern Web's input with no frame, in a frame and two deep, and 3.8, 5.7
+and 7.0 us in the classic; over an ordinary box of a page with seventeen
+frames it takes 19.6 and 12.8 us, where the same page with a `div` in
+each frame's place takes 19.2 and 12.8 (the time is the boxes', and the
+frames add the hit's tag compare); none allocates or reads the clock more
+than the frameless move. Not built, each a DEBTS.md row: a link, a
+form's sender or a stand-in clicked in a frame (F.10.3), and a frame's
+`window.focus()`; a frame's form controls and Tab are F.10.2's (below); the wheel into a
+frame is F.9.4's. Cases: `tools/test_yonder_scripts_host.sh`'s frames
+input cases (`YONDER_FRAMES_ONLY=input`,
+`tools/test_yonder_frames_input.inc`), in both input modes: a click in
+a same-origin and a cross-origin frame at its own point and none in its
+parent, a frame in a frame's click leaving no document above it
+pressed, a transformed frame hit where it is drawn, the hover chain into
+and out of a frame, a gesture dragged out of its frame and released
+outside, a press whose release is lost, the focus moved in and out with
+its events and readings and a cross-origin frame's, a cancelled press
+and a right press leaving it, keys to the focused document, the scroll
+keys scrolling the focused frame and never its parent, a cancelled one
+scrolling nothing and none moving a frame with `scrolling=no`, a click
+in a scrolled frame landing on the node under it with its client and
+page points, admission by a press and none by a move,
+activation kept for a host born later, a link, a form's sender, a
+checkbox, a radio button and a stand-in clicked in a frame, a stand-in
+at the top, and a click on a frame's border, the scrub of a frame
+removed under the pointer, its press and the focus, by script and by
+its own or its parent's handler in the input's own task, of one
+navigated under them and of one whose tree or box goes mid-press, and
+the move's cost at depths 0, 1 and 2 and beside seventeen frames against
+their frameless twin, and a frame's mousedown, keydown and wheel-scroll
+listeners writing a style in the frame and its parent and reading both
+layouts back under the input that ran them (ASan reads any tree held
+across them as a failure; a classic binding takes no view step, so there
+the wheel scrolls the frame unheard). QEMU pages: `tools/pages/frames-input.html` (served on two
+ports, `frames input 8/8`) and `frames-lamplighter.html` (line 4, WASD
+moves the keeper in its frame).
+
+**As built, F.10.2: a frame's form controls take input, and Tab enters and
+leaves a frame.** A widget is kept by its control's node and the Page
+whose document holds it (`FormWidget.page`), so two documents' model
+indices never name each other's controls (`form_widget(p, control)`), and
+every read of a control goes to its own Page's model. THE COUNT: a
+frame's layout counts its model's controls (`frame_forms_count`,
+`Page.form_controls`), its document's leaving uncounts them, and the
+root keeps how many of its tree's Pages count any
+(`frames_with_controls`); while that is 0 the build, the place and the
+sync are the root's alone and a page with no frame, or with frames off,
+runs as before. THE LIST (`forms_run`) is the root's controls in tree
+order with each frame's run spliced in before the first control its
+element precedes, so Tab enters a frame after the control before its
+iframe and leaves to the one after, Shift+Tab the other way, a frame with
+no controls adding nothing, a frame inside a frame the same at its place
+in its parent's run (to the paint's depth). The order of a frame element
+and a control is a walk up both to one parent (`node_precedes`), asked
+only where the list is rebuilt: a key, a paint or a pass rebuilds it only
+when a tree's controls changed (a listener adding one, a frame's layout
+counting anew); a frame in a shadow tree is judged to precede nothing (a
+DEBTS.md row). THE PLACE (`frame_controls_place`): a frame's widgets
+share one climb of the frames above it (`frame_climb_take`, the same
+steps `frame_on_screen` takes and, pinned equal by a case, `frames_mark`'s),
+which gives the window rect the frame's view shows in, the widgets' clip,
+and each control's place (`frame_climb_place`); each level's view is taken
+less the bars it shows (`frame_view_unbarred`, which asks the function
+the bars' paint asks, `frame_bars_shown`), so a widget stops short of a
+frame's bar; a
+widget is hidden where nothing of it is in the clip, or where the deep hit
+at the centre of what is seen of it lands on something else
+(`frame_control_reachable`). It is placed when something may have moved
+it: a layout, a scroll of any level, a forms build (`frame_forms_moved`
+marks a frame's, `forms_frames_turn`, a loop step after the frames'
+layouts, answers it with two flags compared while nothing is owed); at a
+scroll of the root's view alone, a frame found outside the window's view
+at its last place is not climbed while that scroll cannot have brought it
+in (`frame_view_still_off`). THE INPUTS: a frame's widget queues its input in its
+own document (`widget_input`), at the frame point a pointer activation
+took down to it (`page_point_down`) or at 0,0 for a key's, and
+`frame_input_run` sends what the root's widget would: `input`, `change`,
+`focus` and `blur`, a tick put back in the frame's model when its click
+is cancelled, a reset button's `reset` and its form's reset in the
+frame's model, a submit control's and Enter's `submit`, each validated
+first as the root's is (`page_validates_in`: an invalid form fires
+`invalid` and no `submit`). A FRAME'S FORM HAS THE ROOT'S DOOR
+(`form_send_as`, given the frame's Page): every submission a person
+starts in a frame, with scripts or without, Enter in a field, a submit
+control's click or key, an image button, reaches the function the
+root's does, which asks the frame's model whether the form would submit
+(its validation, the rules of implicit submission, a control with no
+form) and says a refusal as the root's is said, the invalid control's
+sentence and the focus on its widget in the frame. Only what would be
+sent is recorded, once a kind ("submit control clicked in a frame",
+"form sent by Enter in a frame's field", F.10.3's row), where F10c's
+navigation will go. A frame's script's `submit()` and `requestSubmit()`
+make no ask yonder sees (libdom's `asks_for_itself`: a document in a
+frame never queues its own navigation), so they send and record nothing
+(DEBTS.md, "a link, a form's sender or a stand-in clicked in a frame").
+THE TREE A DISPATCH
+LEAVES: a frame's listeners may mark it going or navigate it, so after
+every dispatch the step that follows asks `frame_input_still` (the Page's
+identity, compared before the Page is read, its document, and the chain)
+and finds its control again by node, as the root's default actions do;
+`inputs_run` returns at once if the window's page was replaced during an
+input. With the Modern Web's input a press on a frame control's widget,
+or on anything inside it (a button's span), is replayed into libui, as
+the root's is, for its focus, caret and pressed state, also in a frame
+with no script; with the classic input libui hits the widget itself.
+GOING IS THE CHAIN'S (`page_gone_for_input`): a frame inside a frame that
+goes is gone for input with it, its host still serving. THE FOCUS crosses documents in Chrome's order: the
+control's `blur`, the window blur of the document left, the window focus
+of the one reached, the control's `focus`, `relatedTarget` only within
+one document (`focus_follow`). A script's `focus()`, `blur()`, `reset()`
+and `reportValidity()` act for any document of the shown tree
+(`shown_page_of_doc`), and a frame's task that changed its form state,
+or a parent's that changed a same-origin child's, is seen after the task:
+`script_rebuild` compares every counted frame's version when a task wrote
+a page state or changed a document anywhere in the program since it last
+compared (`os64_page_state_epoch`, `os64_html_versions_moved`; one compare
+of two counters otherwise). That walk visits every frame of the tree, at
+most its 64, each a compare or two for a frame with nothing new (DEBTS.md,
+"a task's change visits every frame"). A person's own write through a
+widget is no such move: typing (`forms_flush`), a tick (`check_changed`)
+and a choice in a list (`option_chosen`) count their write out
+(`s_forms_epoch`), so a key, a tick or a choice in a frame or in the page's
+own visits no frame. A gesture in a frame has one door, chosen at its
+press: the press admits an untouched frame whose handler attributes name
+anything the press may cause (its own types, and for a primary press that
+may move the focus or press a control, every type a control's input sends:
+`press_door_types`), before the press is dispatched; a press that reaches
+no binding leaves its release to the frame's native defaults, whatever
+admits the frame meanwhile (`s_gesture_native`). A frame's widgets go before its document does
+(`forms_scrub`, from `input_scrub`) and when it goes for input
+(`input_going`), the focus passing to the view. Not built, each a DEBTS.md
+row: a frame's player widget, and a frame's form sent anywhere (F.10.3).
+Cases (`YONDER_FRAMES_ONLY=input`, both input modes): the list's order
+with a frame of none skipped, the widget's place and clip, Tab and
+Shift+Tab into and out of a frame and a frame in a frame with the queued
+events' order, a key, a press, the frame going with its field focused,
+reset, Enter, a script's value and `focus()` in a frame, a frame's
+handler for each kind of input asking the window to a local file
+(asked without a throw, the frame being the page's origin, and refused at
+the frames' turn since a page from the network may not go to a file; the
+input ending in its tree, under ASan), a frame re-inserted
+by its own handler sending nothing, a press on a button's span, a
+scriptless frame's controls with scripts on and off, the first click on a
+checkbox, choice in a list, key in a field and click on a button in a
+frame whose handler attributes alone can hear them heard once each (the
+checkbox's frame admitted at the press, its binding hearing the move), a
+release whose press reached no binding staying native when the frame is
+admitted between them, validation by
+Enter, key and click, a full-width field clipped short of the frame's
+bar, a frame in a going frame hearing and sending nothing, a navigation ending only
+its own frame's press; ten Tabs making no compare, ten keys in a frame's
+field beside sixteen frames making no build, no compare, no frame visit
+and at most a place a key of that frame alone, ten keys in the page's own
+field visiting no frame, nor ten ticks of a frame's checkbox and ten
+choices in its list, a press on the page's own field after the frame's
+taking the focus back, a timer writing the page's field visiting
+each of sixteen frames once a task and building, laying out and
+allocating nothing more than the page whose frames hold no control, an
+idle pass of the loop over 64 frames
+with controls building, placing and climbing nothing and allocating
+nothing outside its paint (the paint the same as the frames' with no
+controls), one place and one climb for a frame's scroll and for the
+page's, and five climbs for a page scroll with twenty frames, five on
+screen; and in the frames scroll cases, the climb and `frames_mark`
+placing one rect of a frame in a frame in a scrolled container alike.
+QEMU page: `tools/pages/frames-forms.html` (served on two ports, `frames
+forms 8/8`, its last line a frame with no script read back by the
+parent).
 
 **Context identity is not a Page address.** Pages are copied and replaced
 by the existing navigation paths (`arrive_now`, `stream_finish`). A
@@ -303,8 +1462,8 @@ HTML's processing rules, including reassigning `src`, removing it and
 `srcdoc` taking precedence; a changed-string test is not that algorithm.
 The load is a navigation through the pool as the
 window's is (`start_trip`'s judgement, `way_judge`, the mixed-content
-rule against the frame's own document and the top-level page both: an
-`http:` frame in an `https:` page is blocked, as browsers do), with these
+rule against the embedding document and every ancestor: an `http:` frame
+in an `https:` page is blocked, as browsers do), with these
 frame-only steps once the head arrives:
 
 - **May it be framed?** `X-Frame-Options: DENY` refuses; `SAMEORIGIN`
@@ -347,6 +1506,29 @@ frame-only steps once the head arrives:
   are stated in named constants. Count initial blank and loading frames,
   not just completed ones. Retained departed documents remain charged
   even after their active frame slots are released.
+
+**As built (F.7.3).** The three judgements are libway's, pure, in
+`way/frame_policy.h`, and a frame's load is their caller (tracker row
+F.7.7 says whether it is wired). `way_frame_bounds` takes the
+frame's chain length and the frames with a Page in the tree, and answers
+`too-deep` past `WAY_FRAME_DEPTH_MAX` (8) before `too-many` at
+`WAY_FRAME_TREE_MAX` (64). `way_frame_mixed` runs before each hop, the
+first request and every redirect target, against the chain.
+`way_frame_framing` reads the final head: every enforced
+`Content-Security-Policy` policy with `frame-ancestors` must match every
+document of the chain, and only when none has it does `X-Frame-Options`
+decide, by HTML § 7.7's set of values. The header says where it departs
+from the specifications and why: each policy parsed alone, as Chromium
+parses; a path in a source matching only when empty or "/"; an
+IP-addressed ancestor matched by a host source naming that address or by
+`*` as the whole host, as Chromium matches; mixed content prohibited
+under https documents only, as for sub-resources; and a framing line too
+long to read, or a block that cannot be walked to its end, refusing as
+`policy-unreadable` unless a refusal already read stands (DEBTS). The
+chain is nearest first and
+holds committed origins, opaque ones included, which match no source.
+`tools/test_frame_policy_host.sh` runs its decision table and
+`tools/test_frame_policy_mutants.py` breaks each rule.
 
 **The load event waits for the frames.** A document's `load` fires only
 when its own sub-resources and every child frame's `load` have fired or
@@ -470,6 +1652,83 @@ through the tree and test hide/show, nested frames and navigation while
 an animation callback runs. Pin borrowed effect data until
 `yonder_scripts_tree_gone` releases the corresponding layout tree.
 
+**As built, F.8.1: a frame's animations move.** Each Page holds its
+animations' cost state, one `Motion` (the layouts' half and the ticks'),
+and the cost rule's functions take the Page, so a frame is held to the
+rule the page on screen is (MOTION_COST_MS, each half paced to half the
+time). A frame's layout reads its member's script effects, and the member
+follows the trees laid out with them (TreeMarks, `tree_gone`), as the
+root's host does. A frame's Web Animations update step runs after the
+root's in the window's display frames (`frames_web_animations`), and its
+document's `getAnimations` reads the timeline its frame's last layout
+built, made current first (`css_animations_of` through `layout_current`).
+A root keeps the list of its frames whose layout left motion to show
+(`Page.frames_moving`, singly linked from the root to heap frames, moved
+with them by `page_children_move`). In an open display frame, after the
+page's own motion, each listed frame that can be seen and has a layout or
+a tick due by its own rule has its layout asked of the frames' walk, or
+its tick run at the frame's time (`frames_motion`). The walk makes the
+layout before the paint while its budget lasts, recorded as the frame of
+the layouts' half; one it puts off begins in the display frame that
+makes it. A
+tick marks where it shows in the page on screen through the frame's
+PLACE (`frame_place`): whether it is shown and, per level from the frame
+up, its box's size and offset, judged again only when the place stamp
+moved (the trees given, the boxes moved without a new tree, the scrolls,
+the places struck when a frame above goes or loses its tree, the
+window's view and scroll, the full screen layer), so a frame animation
+that only ticks, with nothing else on the page moving, costs no walk of
+the frames above it and no `flow_box_for`. The stamp's counts are the
+whole page's, so any Page's new tree has every moving frame's place
+judged again (DEBTS: "A root animation that moves boxes has every moving
+frame's place judged again each display frame"). A
+frame that cannot be seen (out of view, or not drawn for its own box's
+`visibility` or a frame's above it, the painter's own test; one under
+`opacity: 0` can be seen, as other browsers render it) is neither ticked
+nor asks for a display frame;
+coming into view, it is brought to now before the paint, which is what
+brought it in (a scroll's, its first layout's) and not charged to its
+animations, and its ticks begin in the next display frame; a tick not
+taken then asks for nothing, and the next display frame's tick, finding
+no room in turn, has its layout stand in. The frames'
+ticks share a budget of 4 ms a display frame on the counter, past which
+the rest wait for the next, which begins with the first put off. The
+clock is read once for a display frame's animations, at the first page
+that ticks or is laid out for them (`motion_begin`). Each page is charged
+its own tick or layout as the counter measured it (a layout standing in
+for a tick not taken costs that tick's work too), and the window's paint,
+measured on the counter around it, which every page that moved in the
+display frame shares whole (DEBTS: "A display frame's paint is charged
+whole to every page that moved in it"); nothing is found by subtraction,
+so work no page recorded is charged to none. A paint whose whole view
+something else forced (the parent's scroll, its layout, a picture: yonder
+`whole_forced`) is charged to no page, the root's rule (PILE3.md § Before
+a whole view is painted), so a frame whose tick shares a display frame
+with the parent's scroll goes on moving (F.9.7); a whole view an
+animation's work made is still charged, and wins over a forced one in the
+same display frame: a frame's own tick or layout under a group of the
+parent's, a parent's animation that resizes a frame under a group, a
+backdrop that widens a tick's part to the view. The record's paint line counts the frames'
+own paint caches beside the window's. Before its
+first layout's frame, a frame's animations are held to its own last
+layout, on the counter. A frame's layout refused, while the refusal
+holds, holds its layouts' half still, said as "its layout was refused",
+and its ticks go on; a tick that then finds no room stops them, since no
+layout can stand in. A frame's pause is said
+on the root's record as a line of its own naming the frame's address
+("animations in frame ..."); the status row stays the root's. The costs
+are compared before any tree is walked for what is left to show. Each
+frame is asked once a pass whether its callbacks or its update step are
+due, and an open display frame's rendering step asks each once more,
+for both of its parts (DEBTS: "Every LIVE frame is asked whether its
+animations are due"). Measured on
+the host: a moving frame's place judged again costs 560 to 850 ns for one
+level, which a root animation that moves boxes spends at each of its ticks
+for each shown moving frame (DEBTS: "A root animation that moves boxes has
+every moving frame's place judged again each display frame").
+`tools/test_yonder_frames_motion.inc` holds the cases, and
+`tools/test_yonder_frames_motion_mutants.py` breaks each rule.
+
 ## Retained ownership
 
 F1 needs an explicit ownership table before independent realm retirement
@@ -546,6 +1805,11 @@ script attribution, rejection reporting, console state and output to the
 proper host too. `d_context`, `d_binding` and `d_callback` must distinguish
 the calling realm from the object/provider's owning document; replacing
 one equality test with "same runtime" does not establish authorization.
+As built since F.7.21, the two halves live apart: a libdom function's
+`ctx` is its own realm (libjs patch 0051), so those three answer only
+for the owning binding, and the calling realm is asked where it decides
+something, by `member_access` (`NATIVE_CALLER`) for a Window member and
+by the proxy and Location exotics (the current realm).
 
 **Budgets and outcomes.** The memory limit, job queue and stack limit stay
 the runtime's. Cross-realm calls and checkpoints keep the enclosing task's
@@ -641,7 +1905,12 @@ proxy), `contentDocument` (the document when same-origin, else `null`),
 `getSVGDocument()` (`null`). It stays the modern.c row `d_frames_install` installs, with the kill
 switch taking the whole of frames away: with `modern` off an `iframe` is the box it is today, which is
 what rule 4 asks (a frame that exists and misbehaves is worse than the
-grey box every page already copes with).
+grey box every page already copes with). Yonder has a switch of its own
+beside it, `frames = on|off` in `yonder.conf`: off, a page's binding is
+the standalone one it has always been, with no cluster, no proxy and no
+child, so the same build can be compared both ways; on, every page's
+window is its context's proxy whether or not it holds a frame, because
+the proxy must be the global `this` before the first script runs.
 
 **`postMessage(message, targetOrigin, transfer)`** on a proxy: the
 message is cloned with the structured-clone writer in the caller's realm
@@ -662,6 +1931,89 @@ Opaque-origin equality uses the opaque-origin token, not two serialized
 `"null"` strings. Test navigation and departure between posting and
 delivery; the source does not acquire the target's privileges.
 
+**As built (F.5).** `d_window_post_message` (message.c) takes the steps
+for the Window's own `postMessage` and the cross-origin proxy's. The
+poster is the incumbent settings object's binding (`d_settings_binding`,
+core.c, which the navigation authority asks too). The clone is written
+by the current realm's binding, the method's (the engine's current
+settings; a DataCloneError is of the realm of the function that was
+called, as every libdom function's error is since F.7.21), and read in
+the target's. The message
+keeps the poster's origin serialized, its target origin as a
+`way_origin_t` judged at delivery against the target's binding origin
+(`way_origin_same`: opaque origins by token), and the poster's context
+proxy as `source`; it names no binding and no context, so the poster may
+depart before the task runs. A post to a window whose document is no
+longer active returns undefined, before its arguments are read or after
+serialization, queuing and detaching nothing: unlike HTML no
+DataCloneError is thrown for one; that check comes first. A poster or a
+method's window that has retired, before the call or during it, refuses
+with InvalidStateError (so a retired window's kept method refuses on a
+live target and is quiet on its own window), as does a poster with
+origin settings and no context of its own, which has no proxy to be the
+source. The writer knows an object by its engine class, so another
+realm's Map or Blob is written as what it is. A message queued for a document that is replaced
+or discarded never runs and is freed at its departure. `messageerror`
+stays unreachable: yonder gives every binding one Modern Web switch, so
+every interface a record names exists where it is read. A host running a
+cluster fires each binding it hosts (`os64_dom_message_fire`).
+`tools/test_dom_frame_message.inc` (`--frame-message`) is the proof. The
+writer refusing only its own binding's Location, History, Navigator,
+PluginArray and MimeTypeArray is a DEBTS row, and so is the queue's
+charge to the receiver, which nothing bounds.
+
+**As built (F.18, #878): a port moves.** A `MessagePort` in a transfer
+list, through the window's `postMessage`, a port's or `structuredClone`,
+moves to where the record is read, entangled still. The writer (clone.c)
+numbers the list before the value is walked, refusing an object met twice
+or one that is neither an ArrayBuffer nor a port, and takes each entry as
+it stands after the walk, whose getters may close or send a port: one
+closed or shipped refuses the clone whole, and a refused clone ships
+nothing. A port's own door refuses the port itself, and a message carrying
+its partner is HTML's doomed message, never made. Once the write has
+succeeded `d_clone_detach` ships each port (`d_port_ship`, message.c):
+what it was sent and has not run leaves its binding's queue for its own
+list, in order, and the shipped original is inert, delivering nothing and
+closing to no effect. The reader makes a new port in the receiving realm
+(`d_port_arrive`), and once the event exists `d_clone_land` gives it the
+partner and the waiting list, not started; the event's `ports` is those
+ports, frozen, in list order, and `MessageEventSource` takes a port. A
+record freed unread (a target origin no window has, a departed target, a
+refused event) gives its ports up at once (`d_port_give_up`), each
+disentangled and what waited for it freed in one loop (`messages_free`)
+at a constant depth of C stack however long a chain of ports a page
+builds. A port's mark traces the ports the messages on its own list carry,
+so a cycle of ports held only by such messages is the engine's to collect.
+A port's message is its poster binding's memory wherever it waits, and
+goes back to that binding when freed. The record carries the port object,
+which serves windows of one runtime; a port to a worker is W3's (DEBTS).
+`tools/test_dom_port_transfer.inc` is the proof, its one-window cases run
+in a cluster member and in a standalone binding, with the scripted host's
+port between frames and `/tests/pages/frames-port.html`; WPT's
+webmessaging/ joins the runner, its frame pages excluded by name.
+
+**As built (F.19): a frame's window is born with console and Intl.** A
+window's realm is born with what the host gives every window, decided in
+one place (`apps/yonder/scripts.c` `realm_birth`): the console, writing
+where the page's lines go, and with the Modern Web surface ECMA-402's Intl
+(INTL.md section 9.4; a classic page's frames have the console and no Intl, as
+the page has). The page's realm takes it through the runtime's installers;
+a frame's through its installation's `birth` (`dom/dom.h`), which
+libdom's child setup installs with `os64_js_realm_install_output` and
+`os64_js_realm_install_intl` before the binding, since the engine takes
+those only in a realm that has evaluated nothing. So every realm a frame
+has, the parser's, an inserted one, an about:blank one, and the new realm
+after it navigates, finds a console and Intl of its own (`w.console !==
+console`), whose group depth, counts and timers are the realm's own. A
+birth the engine would refuse is BAD_ARGUMENT before anything is
+consumed; an install's engine refusal fails the child as any setup
+refusal does. A frame's birth keeps 4 to 8 KiB of script heap for the
+console and about 350 KiB more for Intl, inside the child headroom. The proof:
+`tools/test_dom_frame_birth.inc` (`--frame-birth`, with the engine sweep
+over the stage and the birth), the scripted host's frame console cases,
+and `/tests/pages/frames-console.html`. A `srcdoc` frame, which has no
+window until F3, and a worker are not born here.
+
 **The `storage` event** is queued for other eligible documents sharing
 the storage area; it is not a synchronous callback in the writing task.
 Same-origin frames share the top-level context's sessionStorage, while
@@ -671,6 +2023,26 @@ including a synchronous same-origin cross-frame call in the same task.
 The existing per-binding maps commit at settle points, so shared
 in-process storage needs explicit synchronization, not just event firing.
 No-op writes emit no event. The cross-window event half remains deferred.
+
+**As built (F.17).** The front door is `userland/libdom/include/dom/frames.h`, exported from `libdom.so` (`tools/test_dom_frames_exports.sh` holds the list), and a host uses it on a cluster made with the composed callback settings (`os64_dom_cluster_create_with_browser_jobs`, or another constructor built on `..._with_stream_callback_settings`). A ROOT: `os64_dom_create_in_realm_with_origin` for the top document's binding, then, before any author script runs in it, `os64_dom_context_create(cluster, NULL, binding, NULL, name, ...)`, which makes the context and its proxy and installs the proxy as the realm's globalThis in one call. A CHILD: `os64_dom_create_child_with_origin` for the frame's document, then `os64_dom_context_create(cluster, parent, child, iframe, name, ...)` with the iframe connected in the parent's active document and its `name` attribute as the name; the context holds the element with a node hold, is placed among its siblings at creation in the elements' shadow-including tree order (and not moved after: with no hook, a moved or removed frame keeps its record and its index until the host discards it, `frames.length` counts it meanwhile though its `contentWindow` reads null, and an element put back before the discard finds its old context; with a hook, F.7.16 below), and answers `contentWindow`, `contentDocument` and `frameElement`. A child may be made with script on the stack: the host's `os64_dom_frames_wanted` hook is asked by those two getters for a connected iframe with no context, and may make it then. A NAVIGATION: `os64_dom_frames_navigation_policy` once; a script's ask reaches the policy, `os64_dom_context_navigation_dispatch` takes the accepted request, the host loads the new document as a child binding, and `os64_dom_context_replace(context, generation, candidate, ...)` publishes it behind the same proxy, with the outgoing binding and every descendant departed (the host finishes each with `os64_dom_depart_finish`). A REMOVAL: `os64_dom_context_discard(context, generation, ...)` at the host's next safe point, which tombstones the subtree and releases its frame elements; a holder's departure finish and cluster teardown release them too. Replace, discard, a root's creation, navigation dispatch, the policy and the hook need the engine idle and refuse BUSY otherwise. `tools/test_dom_frames_door.c` drives every step through public headers alone (`tools/test_dom_host.sh --frames-door`).
+
+**As built, F.7.16: with a hook, the window counts frames.** A host that makes a frame's context only when script touches it (yonder's, from F.7.4) sets the hook, and while a cluster has one, `window.length`, `frames[i]` and named access count what HTML counts: the iframes of the window's document tree, in tree order, whether a context holds them yet or not, from a list on the holder binding keyed on the document's placement stamp (`os64_html_iframe_placed`, which F.7.4 added: it moves only when a subtree holding an iframe is placed or removed) and made by a walk at the first read after it moved (`d_frame_list`, browsing_context.inc § The frames the window counts). An iframe in a shadow tree is not counted and not named, and its `contentWindow` still answers. Reading a frame that no context holds asks the hook, from `frames[i]`, from a name (an untouched frame is named by its `name` attribute as it reads then, a live one by its context's name, and the name index, F.7.11, counts the iframes offering a name beside the elements supplying it, since a frame comes first) and from a cross-origin reader's name; `length`, a has-check, a delete and a key listing ask nothing, but enumerating the window (`for (k in window)`, `Object.keys`) reads each listed index back for its enumerable bit, and that read asks for every frame no context holds (DEBTS.md, "enumerating the window's keys makes every untouched frame", gated on F.8). A frame the hook makes nothing for is REFUSED, remembered by a bit on the iframe's node (`D_BINDING_FRAME_REFUSED`) and not asked for again until the iframe is removed or moved; it is still counted, and reads null (DIVERGENCES.md, "A frame can be refused a window"). At a removal that takes a frame's iframe out of the holder's document, or a move within it (HTML runs an iframe's removing steps at every move), a consumer of the holder's listener marks the context `frame_removed`: its window reads closed, it is counted no more, its iframe holds no live context, and the iframe put back, in the same task or later, is a new frame; every frame inside it is removed with it (its window reads closed, its `parent` and `top` null, and no iframe of its document is offered to the hook). The consumer passes over a removal from a DocumentFragment that is no shadow root (a drained fragment's record: nothing in a fragment was connected) and a removed run of leaves, and otherwise costs a record the removed nodes plus each live frame's depth, never their product. Whether a record's parent is connected when it is read is no test, since libhtml tells a verb's records after all of its changes: `replaceChild(iframe, itsAncestor)` tells the iframe's removal with its old parent already detached. A frame is marked only when its iframe, as the record is read, lies under a node of the removed run, which it did before the verb or because the verb moved it, so a mark is always a removal: the run's nodes carry a bit (`D_BINDING_FRAME_RUN`) for the length of that one call while each live child's iframe climbs to meet it. While a refusal is outstanding the consumer also walks the removed content for refusal bits, and clears them by the same reasoning. A holder registers it at its first child context made while the cluster has a hook, at a hook set while it has children, or at its first refusal; the discard is still the host's at the end of the task. With no hook the readers count child contexts as before and nothing of the above runs, save three things: each reader asks whether frames are counted (one load of the hook), a context's `frame_removed` is read where its link is, and a watch registered while there was a hook stays registered and returns at once (unless a refusal made then is outstanding, whose bit it clears when the iframe is removed). The name index counts the frame kind only in a table built while the cluster had a hook, and a table built the other way is rebuilt at its next lookup, so with no hook a named walk stops at the second element as it did before F.7.16. Measured 2026-12-05 with `tools/frames_cost.sh`'s driver on one host CPU (ratios on this machine, medians of 9 interleaved trials). Beside no frame on/off is level with the base tree within the spread: `listset` (a list of 3000 items assigned by `innerHTML` over the last one) 1.06 against 1.01, `listempty` (the list assigned into an empty element, then emptied) 1.03 against 1.07, `churn` 1.09 against 1.09, `detached` (the list assigned and emptied in an element in no document) 1.05 against 1.04. Beside 40 live frames on/off reads `listset40` 1.54, `listempty40` 1.56, `churn40` 1.21, `churnk40` 1.29 and `detached40` 1.41; the base tree's driver has no hook and makes no frame, so most of that is the 40 children themselves, and the watch's share is what the same build with the watch compiled out measures in `on`: the watch costs `listset40` 21%, `listempty40` 16%, `churnk40` 11% and `detached40` 12%. That share is the live frames' climbs: libhtml tells a removal one node a record, so emptying a list of 3000 items is 3000 records, each climbing from 40 iframes, wherever the list is (a watch that passed over removals from a parent no longer connected cost `detached40` 2%, and missed a frame moved by a replace). Every other part of the table reads on/off level with the base tree, with the same clock reads. Cases: `tools/test_dom_frames_door.c`'s readers, under the name index's check build; the move cases take each verb shape whose records libhtml tells after its changes (`replaceChild` of the iframe's ancestor, `replaceWith`, `replaceChildren`, `append` and `insertBefore` of an iframe deep in a sibling, `replaceChild` of the iframe by itself, and its ancestor moved), with a live frame and with a refused one.
+
+**As built, F.7.17: a later member joins with its borrowers.** A frame's document may join the page's cluster as a LATER member of its lifetime group with whatever borrows it standing: libhtml's `os64_html_group_check` refuses only a document already grouped, a charge past the group's limit and an epoch with fewer than two steps left, and libpage's `os64_page_state_group_check` refuses only a grouped state, a private owner, a second state of one document and a charge past the cap. Each borrower survives for its own reason, written beside the check (libhtml `core.c`): a parser keeps node pointers held by parser references, scratch blocks, the heap's input and offsets, none of which a join moves, and that holds inside a parser call as well as between two; a hold is a count on the node, and the units waiting for release move with the queues to the first member; a reader counts the document's own version, which a join leaves alone; a range keeps its nodes through its own document. A pin is the one borrower that keeps a number a join changes, and the add translates the joiner's numbers into the group's: with G the group's epoch, its pins and live blocks go to G+1, its retired blocks and node stamps to G+2, and the epoch to G+2, so its pins hold none of another member's retirements, see all of its own live blocks, and hold what it retired before the join. That retention is conservative (every pin in the group holds the joiner's pre-join retirements until it goes; toward the rest of the group the joiner's pins behave like pins taken at the join, so while one stands an older member's parser moves each text node it grows once and that pin holds the old block; exact retention would rank the pin numbers), booked with F.9's pin row in DEBTS.md. On libpage's side an ungrouped state has no value block marked shared, even when its document already shares an HTML group whose verbs move nodes between documents: `p_publish` marks a value only for a control whose node another document owns, and finds its record through `p_state_for_node`, which for an ungrouped state searches that state alone, so another document's node finds no record; migration, the other place a value is marked, needs a second state in the state's group to hold the node, since `tree_change` refuses a node no state of the group holds. So a state joins with its models and changes no block. yonder refuses no frame for a borrower, and its record says no such reason. The join costs, from the built `core.c` on one host CPU (medians, a ratio on this machine): 0.1 µs at 6 nodes, 8.2 µs at 1,004 and 143 µs at 10,004, allocating nothing; `tools/frames_cost.sh`'s parts read level with the base tree in both modes (the `off` column within 2% for every part, three interleaved trials). Cases: `tools/test_html_ownership.inc`'s later-borrowers cases (a parsing child with a pin, a hold, a retired block and a waiting unit joining behind a first member whose epoch is below the child's version and above it, each borrowed string reading true and the document parsing to the same tree as one never joined; a pin from before the join on a text grown after it; a join from the listener at each record of one parser call; a held node in a removed subtree; a reader; a range; the epoch's room; `os64_html_group_free` ending the program on a later member's standing pin), the random walk's join step, with a conservative oracle and every stamp held to the epoch, libpage's later member with a model (its borrowed value surviving a publish after the join, a shared value retired while the model lives) and its ungrouped state in an HTML group (another member's node moved under it by libhtml while its model stands, then the join: a value replaced after it freed, not retired, and the model reading the new one), and the scripted-page host's borrower case and its sweep refusing each allocation of an admission whose document a model and a hold borrow, the root retired after each with no fatal. Mutants: `tools/test_iframe_ownership_mutants.py` breaks each step of the translation and the three pin rules it stands on.
+
+**As built, F.7.4 and F.7.6: a frame is born and departs in yonder.** With `frames = on`, every connected iframe of a Page's document (but one with a `sandbox` or a `srcdoc` attribute, F.13's and F.12's) has a child Page by the end of the pass that connected it, whether or not anything laid the page out: born (state P) with an about:blank document and state of its own and no host, the Page holding its iframe element (`yonder.c` § Frames). Births are found without a listener: libhtml keeps a count of the HTML iframes a document owns (`os64_html_iframe_count`) and a PLACEMENT STAMP (`os64_html_iframe_placed`) that rises only when a subtree holding one is linked into or unlinked from a tree of the document, walking a placed subtree only while the count is above zero; once a pass, after the last step that can run script, `frames_turn` compares each Page's stamp with the one its frames were last matched at and walks the document once only when it moved, so a page with no iframe pays one load a Page a pass and nothing allocates. libdom's window frame list is keyed on the same stamp. Script touching a frame first births it inside the host's hook, set with the root context (`scripts.c` `ensure_runtime`, so the root's runtime exists whenever it runs), which admits it (state L): the about:blank document and state join the root's cluster under today's library rule, and the frame gets a binding (no providers, its document's origin, which for about:blank is its parent's, the window's clocks), a realm and a context, whose host borrows the root's runtime and cluster, owns no `Kept` and never retires (`yonder_frame_t`). A refusal (state R) is remembered by libdom on the element and said once on the root's record: `frame: not admitted: the page has made 65 windows, its own among them, the limit (discarded ones count)`, `... the page's script memory has no room for another window` (libdom's admission asks the engine for 8 MiB of headroom, and a departed frame's realm keeps its memory until the page goes), or `... its window could not be made` (DIVERGENCES.md, "A frame can be refused a window"). With scripts off a Page never has a host. A frame goes when its element leaves the document (the walk no longer finds it) or its context reads removed (libdom marks a removed or moved frame at the removal, so script sees it at once); at the end of that pass its host and its frames' hosts are discarded and finished (a BUSY waits for a later pass), then the Page is freed, its document with it unless admission made it the cluster's, which keeps it until the page goes (DEBTS.md, "a frame that was touched keeps its window's slot"). A moved frame is born again, unless it has gained a `sandbox` or a `srcdoc` meanwhile. THE ROOT'S TEARDOWN is its `retire` (a frame also departs alone: when it goes, and, from C1b on, when a commit replaces the document it showed, whose own frames go with it), whose first step (`children_end`) discards and finishes every frame of the root before the root departs and the cluster drains: the holder's navigation, the window's close, a change of the scripts setting, a stream drop, a failed layout and a sticky outcome all reach it, and `page_clear` and `stream_drop` depart a root with frames before its frames go. Every caller of `retire` runs with the engine idle, so neither call answers BUSY there; a frame left unfinished is the drain's, counted (`yonder_scripts_frames_left`, a BUSY apart), which is what a budget's overrun inside a frame's function does, since it fails the runtime and neither call can then be made. `os64_dom_cluster_frames_removed` is the count that says whether any context was removed since a host last looked. **Still to come:** a frame is still the grey box (F.9 paints it); its `src` is loaded by PR C (C1b: a frame navigates at birth and when its `src` changes, its document its own address's origin, and a frame with a window keeps it across the commit, `yonder.c` § A frame's load; the `load` events are C3's); its turns are F.7.5's, below. Cases: `tools/test_yonder_scripts_host.sh`'s frames child cases (births by the parser, by script and by a timer, the touch, removal and the put-back, a touched frame gaining `sandbox`, going frames freed by a teardown before their settle, a frame in a frame, the holder navigating, scripts turned off, the close, a stream dropped, a root retired by its budget inside a frame's function, a borrower and every allocation of its admission refused in turn, the cap's 65th, 40 untouched frames' birth cost), libhtml's stamp cases at every verb and in the random walk, and `--frames-door`'s removal readers. QEMU pages: `/tests/pages/frames-birth.html` and `/tests/pages/frames-loop.html`.
+
+**As built, F.7.5: a frame's turns.** A LIVE frame's timers, intervals, posted messages, its binding's own queued tasks (a port's message, a FileReader's read) and animation frames run in the window's loop (`yonder.c` § The rotation, F7B3_RULINGS.md). A PASS RUNS ONE TASK, as before frames, and with frames the realm that runs it rotates: the root and its LIVE frames in tree order (depth first), taken cyclically from the one after the realm that ran the last task, which the root's Page keeps by the frame Page's identity (`turn_last`, 0 for the root); the first with a task due runs it and nobody else runs one that pass (`realms_task`). A pass ends without a task only when no realm has one due: a realm whose work was due can run nothing (a frame whose due messages nobody hears is only rid of them), and its turn then hands the pass to the next in the order, each realm offered it at most once a pass (`realms_frames`). A turn that runs nothing runs no script, so the order is still the one taken before any script ran. A frame's turn is its queued task, by the root's rule (the older of its oldest message and its due timer, `frame_queued_task`), so with the root and two frames all busy the tasks run root, frame 1, frame 2, root, and a frame with nothing due is passed over without spending a turn. The root's turn is the sequence it always ran: cleanup, a history event, the view's event on screen, then `ordinary_task`; its idle callback runs only in a pass where no realm ran a task. A page with no frame takes the root's turn without a look. The same function serves the page on screen (`script_turn`), the page arriving (`stream_task`) and the page waiting for its sheets (`coming_turn`), so a frame's timer that an inline script arms while the page streams fires before the stream ends. A frame is served while `yonder_frame_serves` says so (scripts.c): its host LIVE, its root host alive, its context active as admitted and not read removed, since a removed context reads active until its discard at the end of the pass. Its task is the root's in every account: the root's per-task records start again, the frame's storage settles after it, and the outcome is judged on the root (`judged`), so a throw is a FAILED line on the root's record under the frame's address, said once and counted, and an overrun or an exhausted heap retires the root, whose one door ends every frame first, safe because the frame's task has returned; no turn serves a DEAD frame after. A message posted to a frame waits on that frame's queue and runs in its turn; one posted to a removed frame never runs, and goes with the frame at its discard and finish. THE PASS'S CLOCK: the shown page's turn reads the clock where its first step needs it, and again after anything that ran script (a task, a history event's handler, a batch of callbacks), so nothing script queued is judged by a time from before it (`PassClock`, through the rotation, `ordinary_task`, `queued_task`, the idle check and the frame section's steps). The bell's question (`script_followup`) is asked after the paint at a time it reads itself, in a pass that ran script or painted, so what a callback or a history event's handler queued, and a timer that fell due during the paint, ring the bell at once; a pass that did neither asks nothing. Host counts: an idle pass 5 reads and its script steps 3 (9 and 7 before), a pass with a task 9 and 7 (11 and 9 before). THE ANIMATION FRAMES: in an open frame of the display, after the root's callbacks, each LIVE frame's run in tree order, stamped with the display frame's time, one batch a display frame (`frames_animation_frames`); which frames are due is asked at a time read after the root's callbacks, so a frame's callback the root's asked for runs in the same display frame. That phase serves several realms in one pass, and a callback can remove a frame or navigate, so the frames are taken before any runs and each is checked before its turn (active, not removed, LIVE, its root the page on screen's host and alive); a frame Page freed since they were taken (`s_frames_freed`, which `page_child_free` counts) ends the phase. A navigation a callback asks waits for the phase's end like any task's ask, and `close()` does nothing. THE SLEEP AND THE BELL: the ticker is handed each served frame's next timer (`pictures_schedule`), never a removed frame's; the frame work's due takes the frames' asked animation frames (`animation_next`), so an idle frame keeps no display frame coming; and the bell rings again after a pass that ran while the root or a served frame has a task due (`scripts_owed_at`, a check of each frame's context and a compare, no clock). Nothing polls. What a frame's script does not get yet, each a DEBTS.md row and one DIVERGENCES.md entry: its idle callbacks, its Web Animations, CSS animation ticks and observers (F.9), its view and history events, and input (F.10, of which F.10.1 brings the pointer, the keys and the focus). What one task a pass costs (N busy frames make a round N+1 passes) is the DEBTS.md row "With frames, the loop runs one task a pass across all the page's realms", with the host's figures: an idle pass with 0, 1 and 40 idle LIVE frames reads the clock 5 times and allocates nothing in each, and takes 7.2, 7.7 and 17.2 µs. `tools/frames_cost.sh`'s `ctimer1` is `timer1`'s chain of 200 zero-delay timers armed in a frame's window and fired on the frame's binding, against the page's own with the switch off: on/off 1.52 where `timer1`'s is 1.10, with the same allocations and clock reads a round (ratios on one host CPU); where the difference goes is the DEBTS.md row "A timer in a frame costs more than one in the page". Cases: `tools/test_yonder_scripts_host.sh`'s frames turns cases (`YONDER_FRAMES_ONLY=turns` runs them alone): each source in a frame and its order beside the root's, round robin, starvation, a frame with no host, the sleep, messages to a live and a removed frame, the five animation-frame cases and the frees counter, an idle frame and the display, a frame's throw, overrun and exhausted heap, teardown with a frame's timer pending, the page arriving, and the followup's time (a task an animation frame's callback or a hashchange handler queues across a millisecond, a timer due during the paint). QEMU page: `/tests/pages/frames-turns.html`.
+
+**As built, F.7.18 in part (PR C2b-1, #858): a frame's classic scripts run.** A frame's MEMBER host (C2a, #856) acts for the frame's document: its serial (the frame Page's, new at each commit), its referrer (its parent's address by the default policy, none under a parent that is no http or https page), its encryption (the head's, an inheriting document's its parent's), its cookies through the root's door keyed by the member, so by the frame's own address, its user agent, and every provider the root gives its page's document given the frame's document as opaque, the binding's options and providers made by the same three functions as the root's (`binding_options`, `binding_presenters`, `binding_services`), less those of the page on screen alone (media, Media Source, audio decoding, full screen, history, CSS animations: DEBTS.md, the frame's providers row), so a frame's binding no longer has the "no providers" F.7.4 gave it. A runtime and a blob store are its root's (`runtime_of`, `blobs_of`), and its classic scripts run in its binding's realm (`run_item`). THE STOP: a frame's parser stops at a script by the root's rule with the settings the frame took from its page (`frame_stop`): scripts off, or a module or import map on a page without the Modern Web surface, resume at once; on a Modern page a frame's module and import map go to its member as a classic script does, in the frame's own module map since F.7.20 (below; C2b-1 passed them over with a MISSING line); a classic script goes to the frame's member, which decides as the root's host decides (`yonder_scripts_parser_stop`). A stop it takes leaves the load STOPPED (`FrameLoad.stopped`), fed nothing and passed over by the loads' turn; the end's own stop is marked `ending`. THE JOIN: a frame's first script admits it as script reading it would (`frame_join`), its parent first when that is a frame no script has touched, and makes the root's host and binding first when the root has none (`frame_root_host`, `stream_host_make` on an arriving page, `yonder_scripts_bind`), so a page with no script of its own and one scripted frame spends two windows (DEBTS.md, "a frame that was touched keeps its window's slot"). A frame refused a window says why once on the root's record and parses the rest of its document without scripts (`scriptless`), asking nothing again; a root whose runtime cannot be made at that first script retires and says so as a task's retire is said (`frame_bind_failed`). A parse stopped at a script whose member serves no more (its root retired, say) owes the loop's tasks nothing: the loads' turn takes it on, scriptless (`frame_stop_orphaned`), and a task that retires its realm rings that turn. A frame's `document.lastModified` is its own response's (`Page.frame_modified`). A frame's document asks as its frame's origin as bound, an about:blank one's the origin it inherited, for its `src` scripts, `fetch()`, `XMLHttpRequest` and `document.cookie`, whose address is then that of the document it inherits from (yonder.c `script_requester`, scripts.c `member_asks_as`); a page's own path is as it was. A frame's storage commit that a task left pending is the loop's, whichever realm's task wrote it: the member joins its root's list when a task touches its storage (scripts.c `storage_owed`, `storage_list` from the providers' identity, which libdom asks at a task's first touch of an area), every task's end settles the listed members, the root's storage due time and settle read the list, and a member leaves it when a settle finds nothing pending or it ends, so a page whose frames have nothing pending asks its own binding alone; Clear page storage forgets the frames' maps too. A page's arrival keeps whether it came encrypted (`stream_finish`), which an about:blank frame made after it inherits. THE FRAME'S TURN: in the rotation a frame whose parse waits at a script it can take now (`frame_stop_due`: the source in hand, a connected script ready, or the script run) runs a connected script first, one a turn, then the script the parse waits for, a task each, then resumes the parse as the parser carrying on, which the loads' turn feeds again, or which is done or over there (`frame_resume`); otherwise a ready script of its document's, then its queued task (`frame_queued_task`; the plan had it go through `ordinary_task` over the member, and it does not). The tasks are the root's in every account, as F.7.5's are: a throw is a FAILED line on the root's record under the frame's address. The pass's walks key a document's host on `frame_host` (`page_host`), which `scripts_for` and `page_of_host` use, since the page-tree cases make frame Pages with scripts of their own and no frame host. A member whose binding could not be finished, one an admission or a navigation refused or one a navigation replaced, waits for the root's retire on the root's orphan list, and a member's free releases every item. A frame's `document.write`, its `DOMContentLoaded` and readiness, its deferred scripts and a navigation's cancel of its script fetches are C2b-2's (the next paragraph). What a frame's script reads of its geometry is F.9.5.1's (§ As built, F.9.5.1). The cost: an idle pass walks every frame in the rotation (`realms_frames` from `script_turn`, F.7.5's walk), and C2b-1 adds a compare a frame (`frame_stop_due`) and, for an admitted frame, the member's ready check (`yonder_scripts_pending`, a call and three loads); on the host (ASan build, a ratio on that machine) an idle pass with 64 admitted idle frames reads the clock 5 times, allocates nothing and takes 29.5 µs, against 8.2 µs with one and 9.2 with none, and the bell's question over 64 idle frames 5.8 µs. A page with no frame, and `frames = off`, run as before. Cases: `tools/test_yonder_scripts_host.sh`'s frame script cases (`YONDER_FRAMES_ONLY=scripts` runs them alone): an inline script at its place in the frame's realm, a connected script before the parse goes on, a blocking `src` asked at the frame's address with the parse waiting and the load, bytes still in its mail, taking no step, a cross-origin frame's message and its refused read of the parent's document, a throw on the root's record, the windows run out (the refusal said once more), scripts off, the supersede in both orders, a second run returning the heap, a frame freed holding a failed script it has not reported (a frame's modules and import maps are F.7.20's cases, `YONDER_FRAMES_ONLY=modules`), the root retired with every slot stopped at a script and a frame queued, a frame removed while stopped at a script, a frame's first script on a root shown with no host, a navigation refused its window with the candidate's finish refused too, a navigation whose old binding's finish is refused, the root's runtime refused at a frame's first script, and a frame's `document.lastModified` and `document.referrer`. Mutants: `tools/test_yonder_frame_scripts_mutants.py`. QEMU page: `/tests/pages/frames-scripts.html`, served on two ports.
+
+**As built, F.7.18 (PR C2b-2, #860): a frame's document is parsed as a page's is, and asks as its origin.** THE WRITE: a frame's `document.write` from the script its parse is stopped at goes into the parser building the frame's document, at its insertion point (yonder.c `script_write`, `frame_parser_of`, a look at each of the FRAMES_AT_ONCE slots), and the written script runs as one of the frame's; what decides a write is the insertion point, which only the script the parse is stopped at holds while it runs (`s->writing`, set by `yonder_scripts_run_blocking`), so any other write, a timer's during the parse or after it, throws InvalidStateError, as a page's does. THE PARSE'S END: when a frame's document is parsed, to its end or as far as a stopped load read (`frame_parse_over`), its member is told (`yonder_scripts_parse_ended`), so its `defer` scripts run, and it is owed `DOMContentLoaded` (`Page.frame_events_owed`'s `FRAME_OWES_DOM_LOADED`, with when the parse ended). In the rotation a frame owing it runs its deferred scripts, a ready script and a timer due by the parse's end first, each as its queued task, then dispatches `DOMContentLoaded` at its document as a task of its own (`frame_loaded_task`, `yonder_frame_dispatch_fire`), which moves its readiness to "interactive" and fires `readystatechange` as a root's does, with the member's timing marks. A member made after the parse starts "interactive" (`frame_document_of` gives `parsed`) and is owed none. Its `load` follows, which moves it to "complete" (F.7.8 as built). The page's own `DOMContentLoaded` waits for no frame's. THE SUPERSEDE: when a frame's navigation is queued, its shown document's script fetches are cancelled, an `async` one's too, it asks for no script more (a `src` script it prepares fails as one whose address cannot be fetched), and it is owed no `DOMContentLoaded` (`frame_navigate`, `yonder_scripts_supersede`); its ready async and script-inserted scripts, timers and messages run until the commit, which also drops what the replaced document was owed, while a parse the navigation cut never ends, so its `defer` scripts never run (DIVERGENCES.md). The navigation's kind is judged before the load in hand is touched: a `javascript:` address loads nothing and so ends nothing, and the parse goes on. THE ORIGIN TABLE: a frame's `fetch()` and `XMLHttpRequest` go out as its document's origin (C2b-1's `script_requester`), so a cross-origin frame's request to its page's own origin is a cross-origin request carrying the frame's `Origin` and judged by CORS, and a same-origin frame's is a same-origin request. Storage and cookies are per origin and address: a same-origin frame's `localStorage` is its page's, a cross-origin frame's its own origin's, and a frame's `document.cookie` its own address's. The cost: an idle pass's walk gains one compare a frame (`frame_owed_due` reads the owed word before anything else); the parse's end reads the clock once. A page with no frame, and `frames = off`, run as before. Cases (`YONDER_FRAMES_ONLY=scripts`): the write during a frame's parse and its script, the write going into the writer's document alone while its page still arrives and while another, cross-origin frame parses, a timer's write refused, `DOMContentLoaded` waiting for a deferred script whose source is out and then `readystatechange` and `DOMContentLoaded` reading "interactive", a timer due by the parse's end and an async script ready at it running before `DOMContentLoaded`, the page's `DOMContentLoaded` beside a frame on the arriving path, a frame admitted after its parse, and one admitted while a text body's first bytes are awaited, the supersede of fetching scripts (`async` too) and of a parse stopped at one, a superseded document's inserted script fetched from nowhere, a navigated document and the blank one that replaced it hearing no `DOMContentLoaded` the first was owed, a `javascript:` address set mid-parse leaving the parse to end, a cross-origin frame's `fetch()` of its page's origin refused and allowed by CORS with its `Origin`, its `XMLHttpRequest` refused and a same-origin frame's read, and storage and cookies per origin. Mutants: `tools/test_yonder_frame_scripts_mutants.py`, C2b-1's refusals replaced by C2b-2's rules. QEMU page: `/tests/pages/frames-scripts.html`, whose frames now also write during their parse, hear their `DOMContentLoaded`, keep and read storage, and fetch across origins.
+
+**As built, F.7.8 (PR C3a): a frame's load, and the parent's wait for it.** THE EVENTS: what a frame's turn owes is one word of bits (`Page.frame_events_owed`, `FRAME_OWES_*`): its `DOMContentLoaded` (F.7.18's), its LOAD STEP, and its iframe's `load`. The step is owed when its parse is over (`frame_parse_over`, a frame with no member too, the iframes its document holds born first, `frames_follow`, and the sheets it names gathered and sent for, `frame_gather`, since a small document is parsed whole before the frames' subresources step runs: everything its load waits for is known before the step is judged) or when a blank or media document is committed by a navigation, and runs once its `DOMContentLoaded` has been dispatched, its sheets are in or their wait has run out (`frame_sheets_coming`, whatever their media: a `media=print` sheet holds the load and not the layout, so the loop's schedule offers the wait's end for the load itself while the sheets are all that holds it, past or not, `frame_load_waits_on_sheets`, one compare a Page while its load step is not owed: whether the wait is over is the judge's alone, and a judge at or after the deadline never answers "held", so a past deadline is offered only until the pass it wakes; a sheet never asked for holds nothing; `frame_load_ready` lists what a frame's load waits for, and its pictures and an `async` script still out do not hold it), and no frame of its own is loading (`frame_load_ready`): it dispatches `load` at its window, which moves its readiness to "complete" and fires `readystatechange` (`frame_load_task`, with its timing marks), and a member made later starts "complete" (`yonder_frame_document_t.loaded`). Then its iframe hears `load` as a task of the PARENT's realm (`frame_element_load_task`, the root's host or the parent frame's member, `page_realm`), so the order across the tree is the child's window, its iframe, then the parent's own window. A refused or failed navigation (bounds, framing, mixed content, the network, a body no page is made of) owes the iframe's `load` alone (`frame_fails`): `load` for every outcome, never `error`. An iframe with no `src`, or `about:blank`, hears one `load`, a task of the parent's after the insertion (DIVERGENCES.md), and its blank document reads "complete"; one with a `src` hears none for the blank it starts with. A `javascript:` address at the birth is the no-src case (this browser runs no script from an address); set on a frame later it does nothing, and no `load` follows. A document's own (its `DOMContentLoaded` and its window's load, `FRAME_OWES_DOCUMENT`) go with it at a navigation or a commit; an iframe load owed for a load that has finished does not. What is owed is owed once per event: the iframe's loads are a count (`Page.frame_element_loads`), since a refusal can land before the last load's is heard, and the window's load is owed for a blank or media commit only when the commit happened (`frame_blank` says), a failed one owing the iframe's `load` as a failure does. THE COUNT: every Page counts the frames it holds whose load it waits for (`frames_loading`); a frame joins at birth or at a navigation made before its parent's `load` has begun (`frame_count_join`; a frame queued behind the loads' limit is one), with a host or none, and one born after never does. The count goes with the frames when a Page moves (`page_children_move`): frames made while a page streams are counted on the stream's Page and arrive with it. A frame leaves by `frame_count_leave` ALONE: its iframe's `load` (unless it is loading again: a handler of its window's load that sets its address keeps the parent waiting for that load), its departure (`frames_going`, `page_child_free`, which covers its parent's departure), its parent's wait running out, and the end of every wait in a page that departed (`frames_wait_end`). THE ROOT: with no frame still loading, the root's `load` stays inline at its arrival, exactly as before (`page_load_fire`, also frames off); otherwise its wait begins there and the count reaching zero owes it as a task among its history events (`PageEvent.load`, `page_load_owe`, root_owed's existing `nevents` clause), after which a frame born does not hold it. THE BOUND: a Page's wait ends `FRAMES_WAIT_MS` (10 s) after its own conditions are met (`frames_wait_begin`: a root shown, a frame's parse over), one clock value taken then; each frame the wait holds carries `FRAME_HOLDS_WAIT`, and the deadline is compared in that frame's turn with the pass's own time, so no pass reads the clock more; the loop's schedule offers the deadline beside each Page's timers, one compare a Page in the walk the schedule already makes (`pictures_schedule`), so the loop comes round at it when nothing else does. The deadline exists only while the wait is on: `frames_wait_set` is the deadline the Page's conditions set, `frames_wait_due` holds it while the count is above zero, and the count reaching zero, the load step, a commit and a departed root's end of its waits (`frames_wait_end`) clear it, so no past deadline is left to wake the loop. At the deadline every frame the wait holds leaves the count at once (`frames_wait_run_out`), marked as having held it, the parent's `load` fires, and a late frame still fires its own and its iframe's (DIVERGENCES.md). THE COUNT IS THE TREE'S: a frame's load state is kept for every frame of a frames-on tree, a host or none (frames met before the page's first script, a page whose only scripts are handler attributes, a page with scripts off), and a host made later finds it true. A step nobody hears is bookkeeping: with no live host at the root (never made, freed, or retired), the steps run in the frames' turn (`frames_unheard_turn`, through `frame_owed_task`, which runs no script then) while the root's mark is up (`Page.frames_owed`: put up when something is owed or waited for in such a tree, and for every unheard root when a host goes, `s_frames_hosts_moved`), and the mark comes down when nothing is owed and no wait is on; such a root's `load` makes the page loaded at once. A count reaching zero makes somebody look again, whether or not a script ran: in a heard tree the pass's close rings for the turn that judges the Page's own step (`s_frames_look`), in an unheard one the root's mark does. THE RECORD: a `frames` line in every write of the record and in a reading taken by hand (`diag_frames`, called by `diag_observe`; the departure's is taken by `page_clear` before the frames go): how many frames are loaded, refused or failed, and still loading, and whether the page's load stopped waiting, for how many and which. RE-ENTRANCY: each step changes what it changes before its dispatch, and a frame a handler removes is freed only at the end of the pass, its iframe hearing nothing once it has left the document. The cost: an idle pass asks a frame owed nothing one compare, as before (the F.7.5 row); the steps run only while owed, and a step nobody hears runs no task (an iframe's `load` at a root with no `load` listener, `yonder_scripts_listens`, included), so the turn takes the frame's next step or passes on, as `realms_task` hands a pass on; the frames' turn asks each root one compare for its mark, and while a mark is up it costs one walk of the tree and one clock read a pass. A frame's `load` does not wait for its pictures, as the root's does not (DOM_D7.md § Booked). Cases (`YONDER_FRAMES_ONLY=scripts`, `frames_load_event_cases`): the root's inline load before its first task, frames on and off; the order, nested; a frame made while the page streams; a loaded frame sent to about:blank; about:blank and no `src`; a refused and a failed frame; a frame born once the page's load is owed, uncounted; the bound to the millisecond, its record line and the late frame, a frame born while the wait is on, and the wait running out on a frame whose deferred script is out; each exit (departure, as the frame is marked going; the parent's departure; a queued frame; the load); the departure write's frames line; the re-entrant handlers (removal in each, a navigation in the frame's own load and in the page's, a frame added in an iframe's load); a frame's load waiting for its sheet, and for its sheets' deadline; an idle pass with loaded frames against a frameless one; an iframe's load the root cannot hear taking no turn; an iframe above the page's first script met before the rest of the page, a `<body onload>` page with no script element, and a frame whose first script comes after its own iframe; a scriptless frame parsed whole holding an iframe, and an iframe a frame's script writes at the end of its parse; two iframe loads owed before the first is heard; `javascript:` at the birth and set later; a frame parent's wait run out with its `DOMContentLoaded` held, and a departed page's waits ended; a count reaching zero by a step that ran no script, three levels deep; frames on with scripts off (the record says loaded, and an idle pass after the bound asks no wake and no clock read more than a frameless page's); the page's host freed and retired while its wait is on; the tripwires after each (the count is true, and a deadline is held only while its wait is on and is not past). Mutants: `tools/test_yonder_frame_scripts_mutants.py`. QEMU pages: `/tests/pages/frames-scripts.html` gains the loads, and `/tests/pages/frames-load.html` has a nested, a scriptless wrapper's, a refused, a failed, a self-removing and a slow frame; `/tests/pages/frames-load-early.html`, opened as `frames-load-early.html?rate=1500`, has its frames met, and one loaded, before its script has arrived.
+
+**As built, F.7.22 (PR C3b): a frame's navigations.** THE POLICY: with frames on, the root host sets the cluster's navigation policy with its root context (scripts.c § The navigation policy, `os64_dom_frames_navigation_policy`), so libdom's requests (dom/frames.h § NAVIGATION: every ask to navigate a context but a parentless document's of itself) are judged rather than refused whole. The rule is HTML's "familiar with": a source may navigate its own context, and any target that is, or has above it, a document of the source's origin (a source that is itself above the target is such a document), so a parent of any origin may navigate its child, and a frame its sibling when the two share an origin or the sibling's parent is of the frame's. A frame of another origin than the top page navigates it only with the person's transient activation (Chromium's and Firefox's rule beside HTML's), which the snapshot carries from the source (`yonder_scripts_activation_transient`, the same 5 s window as `yonder_scripts_activation_consume`, read without using it up). ACTIVATION IS A DOCUMENT'S, never the frame slot's: a member holds it by three routes, and none hands an old document's to a new one. The input's own dispatch door notes it on the member that hears it (§ F.10.1, `activation_note`), and a member is made for one document; a press in a frame notes it on the host of each ancestor's document there now (`frames_touch`, HTML's activation notification); and the frame Page keeps when a person's input last reached it (`touched_us`), which a host made later for that document is born with (`frame_join`), and which a commit of another document ends (`frame_commit`), so a touch on a frame still loading, or on a scriptless one whose `src` its parent then changes, is not the new document's, while a touch after its commit and before its first script is. The root's activation is its host's, and each of the root's documents has a host of its own. The snapshot's `target_loaded` is the target Page's `loaded`, so libdom makes a navigation of a document not yet completely loaded, asked with no activation, a replacement. A refusal is libdom's SecurityError at the call and one FAILED `navigation` line on the root's record a kind (the asking document's window gone, or the target's, both the snapshot's; not familiar; the top without activation), counted, never one a call. WHEN: an accepted ask puts up the root host's mark (`yonder_scripts_navigations_owed`) and nothing more; the frames' turn, after the asking task has ended, takes the asks while the mark is up (`frames_navigations`). A REQUEST OUTLIVES ITS SOURCE (dom/frames.h § NAVIGATION, #867's third review): the policy judges the source at the ask and at no later point, and the snapshot records the source's address and origin there (`navigation_source`), so the request is performed from them whatever becomes of the source before its turn: removed (as Firefox 161 performs it), emptied or sent elsewhere by its parent's `src`, replaced even by a document of another origin, or navigated by its own ask in the same task. libdom hands the take the request naming its target alone, so nothing at the take reads the source's window, and the document that replaced it lends the request nothing. Only the target voids a request: a later ask of it, or its departure (a child target goes with a source that empties itself). The root's request, which may replace the page and its tree, is taken before the frames' walk and performed after it; the frames' are walked, each Page's frames before the Page, taken (`yonder_scripts_navigation_take`, which checks the policy's generation and the target's again) and performed one at a time, the walk starting again after each perform, until a walk performs nothing. A request the take drops, its target's document having moved on, is one counted line a kind on the record ("dropped at its turn"), so a lost ask is seen; it and the snapshot's two refusals are defences nothing reaches today, and the comment at each says what does not reach it and what would (scripts.c, `yonder_scripts_navigation_take`, `navigation_snapshot`). A source whose address does not fit the record is refused with a line of its own. FOR ONE CONTEXT ONE NAVIGATION WAITS, THE LAST ASKED, WHICHEVER DOOR IT CAME THROUGH. A navigation of a context waits between its ask and its perform at three doors: the context's request (another document's ask, or any ask of a frame's own), a root's own ask in its binding's queue (its `location`, link, form and history calls, taken after its task by `asks_perform`), and a frame's `src` mark, followed by the frames' turn. Each ask lets go of what waits at the other doors, so nothing compares ages at the perform: a context holds one request, so a second ask replaces the first; an accepted request lets go of the root's own ask and unmarks the frame's `src` (libdom, `context_navigate`); a root's own ask lets go of the context's request (`d_navigate`); and the frames' turn, following a `src` mark, lets go of the frame's request (`frames_follow`, `os64_dom_context_navigation_cancel`), which by then was asked before the set, since an ask after it would have cleared the mark. HTML starts each navigation at its ask and the start aborts the one under way, and an ask replaced is not given back when the one that replaced it is later refused or goes stale, as HTML restarts no aborted navigation. Navigations performed at their ask (a person's, a page's refresh, a pointer's link when no script asked) are no door, and let go of nothing: one can meet a request still waiting only when that request was asked earlier in the same pass, and then the request, the older ask, is performed after it and wins (DEBTS.md); for the link a click follows this is the rule the root's own queue already keeps, a script's ask in the click winning over the link. A frame asking the top page to navigate finishes its task before the turn takes it to the root's own door. THE DOOR is `page_navigate(Page *p, const char *url, const PageAsk *ask)`: a Page and an absolute address, asked from `ask->from` and `ask->origin` (the asking document's address and origin as its ask recorded them; a NULL `from`, the target's parent for a frame and the target itself for a root, as they are now), `by_person` (a root's request carries it; a frame's load has no such bit until F.10.3 adds one), `replace` (libdom's decision) and `replace_asked` (`replace()` itself); `ask` may be NULL for a frame, never for a root. It carries a GET and nothing more: a form's POST in a frame needs a method, a body and an enctype, which F.10.3 adds. It judges nothing about who may ask, so a person's click on a link in a frame (F.10.3) calls it as it is. A frame's navigation whose address differs from its document's only in its fragment is a FRAGMENT NAVIGATION (`frame_fragment_go`): no request, no load (one in hand goes on), its binding told first (`yonder_frame_fragment`), then its address moves, a `hashchange` is owed as a task of the frame's (`FRAME_OWES_HASHCHANGE`, its events on `Page.events`, let go at a commit and never holding a `load`), and its view scrolls to the fragment, an empty one being the top, now or at its next layout (`Page.frame_fragment_owed`). A frame's own fragment navigation moves after its task, not inside the setter (DEBTS.md, tracker row F.7.23). Any other is its load (`frame_navigate_to`, `frame_navigate` being the parent's `src`), its request's Referer and initiator the SOURCE's address and origin rather than the parent's; a load a script's navigation asked keeps the asker's address, as it was at the ask, at its commit (`Page.frame_asker`), which the document's `document.referrer` is judged from. A frame's `reload()` is a load of its own address. `replace()` and `assign()` are the same in a frame, which adds no history (DIVERGENCES.md; DEBTS.md, "Back does not step a frame's navigation"); at the top page they stay apart. A `javascript:` address a script sends a frame to runs nothing: a FAILED line, and the frame's load and parse go on (DIVERGENCES.md). A root's navigation is `page_go_url`, the root's own navigations' branch (`navigation_perform`) taken out whole, from the asking document's address and with its origin as the request's initiator, handed down and never rebuilt from the address (`start_trip_as`, `trip_send`: an about:blank frame's origin is its parent's), and a fragment navigation of the page from a frame obeys its `replace()`; `page_navigation_replaces` now asks the asker's transient activation, so a click's navigation while the page's `load` waits for its frames pushes an entry (C3a's DEBTS row, paid). THE COST: an ask to navigate a context is two walks of the Pages, for its target's `loaded` (`navigation_loaded`) and for its source's address and origin (`navigation_source`, with a copy of that address), walks of the root's frame list for the source's and the target's hosts (`host_of_binding`, twice in the snapshot and once for the source and once for each of the target's ancestors in the verdict, so about the target's depth times the frames), and, when the source has had input, a clock read; an accepted one adds a store; a take judges nothing again; the frames' turn asks each root one compare for its mark, and a pass with nothing asked walks nothing, reads no clock and allocates nothing (`s_frames_nav_walks`, the counting case). OUT OF C3b: a link's or a form's `target=` and `window.open(url, name)` naming a frame, and a person's click on a link or a submit in a frame (F.10.3, through the door above). A frame that navigates itself at every load does so forever, the page's own turn running between its loads (DEBTS.md, trigger F.8); an `about:blank` a frame is sent to by another document takes its parent's origin (DEBTS.md). The incumbent stands as libdom gives it (the source is the incumbent settings' binding, the URL resolved against the entry's base); WPT's `html/browsers/browsing-the-web/navigating-across-documents/source`, fetched and run, passes none of its five pages, because the WPT runner loads no frame (DEBTS.md, which names them). Cases (`YONDER_FRAMES_ONLY=nav`, also in `=scripts` and the whole run: `frames_navigation_cases`, `frames_navigation_fairness_cases`, `frames_navigation_asker_cases`, `frames_navigation_review_cases`): a removed asker's ask of the page performed from its address and origin, whether it removed itself or its parent did; a frame's `replace()` of the page's fragment pushing no entry and its assignment one; an about:blank frame sending the page from the origin it inherited; an empty fragment scrolling a frame to its top, laid out or waiting for its layout; activation refused across a commit (a click on a scriptless frame whose `src` then changes, a touch on a loading frame) and kept for a touch after the commit; the page's new document with none; an activation older than five seconds, and the page's activated while the frame's is not, both refused; eight ways a frame of another origin asks the page (`top.location`, its `href` and `replace`, `parent`, `window.top`, a borrowed `replace`, the borrowed `href` setter, `Reflect.apply`), each refused with the frame as the source; frames three deep, allowed by a document two above the target, and found as the source of their asks; a chain of asks that empty frames as the walk goes, the last still performed; a frame's ask and the page's in one task, the frame before and after the asker in the tree; an asker that asks the page and empties itself, and one that asks its sibling and empties itself, both still sent from its address; a request outliving its source (`frames_navigation_source_cases`): the page, a sibling and a parent each asked by a source that is then removed, emptied by its `src`, sent elsewhere by its `src`, or replaced by a document of an opaque origin, each still sent from the source's address and origin, and a child that goes with its asker, removed or emptied, never sent; `javascript:` with a load in hand; a commit letting an owed `hashchange` go; the counting case; the page navigating its frame, nothing done in the call and the turn doing it in one walk with the page's Referer and initiator; two asks in a task, the last performed; `replace()` in a frame; a parent navigating a frame of another origin; a frame of another origin refused its sibling, a SecurityError said once, then a loop of three asks one line counted four; a frame of the page's origin navigating that frame's sibling of another origin, its own address the Referer and kept for `document.referrer`; the top refused without activation; a fragment in a frame (its `hashchange`, no load); a frame's reload; `javascript:`; a frame sending its sibling of its origin on, the sibling's new document reading the frame's address as `document.referrer`; a click in the frame of another origin, its task ending before the page navigates from its origin; a frame reloading at every load with the page's turn running between its loads; a frame of the page's origin navigating the page before it has loaded, replacing its entry; a click's navigation pushing and a script's replacing while the page's `load` waits for a frame; the last ask through any door, a frame's function asking the page and then the page asking for itself, the other order (nothing starting after the task), and a frame's `src` and `location` set in one task, each order (the `src` unmarked at the request's ask). Mutants: `tools/test_yonder_frame_scripts_mutants.py`. QEMU page: `/tests/pages/frames-nav.html` (with `frames-nav-child.html`, served on two ports).
+
+**As built, F.7.20 (PR C2c): a frame's modules and import maps run in its own realm.** THE MAP: every document has a module map of its own (modules.h), which is its realm's loader and compiles in that realm: the root's in the runtime's primary realm, made with its runtime; a member's in its binding's realm, made at `member_bound` when the Modern Web surface is on. It is made there and not at the first module because libjs lets a realm be given its loader only before it has evaluated script, so a map made later could never serve an `import()` made after the frame's first classic script. A module's task opens in its member's realm (`run_module`). The same URL in a parent and a frame is two modules, each fetched and compiled once in its realm, and the bytecode cache serves a blob either realm kept to the other, in both orders. THE REQUEST: a frame's module is fetched through its member's request path, so in cors mode as its document's origin (a cross-origin module's request carries the frame's `Origin`, and one without the server's allow is refused as the root's is), with same-origin credentials and the frame document's address as its referrer (HTML's is the importer's, root and frame alike: DEBTS.md). THE IMPORT MAP: a frame's import map merges into its own map: the parent's never applies to the frame, nor the frame's to the parent. A frame function the parent calls imports in the function's realm, through the frame's map; code the parent hands a frame's `eval` imports as the parent, an eval's code keeping its caller's active script (ECMA-262 PerformEval). THE LIFETIME: `member_end` ends the map (its fetches cancelled, the map refusing from then on, no call into the engine, since it may run with script on the stack); `frame_step` drops it once the binding is finished (its handles let go, the realm's loader released, the page's totals given back its count and bytes); the root's retire drops every member's map, an orphan's too, before the engine goes (`children_end`); `member_free` drops whatever is left. A removed frame stays live until the frames' turn after the task (F.7.6), so the removing task's checkpoint still runs the frame's jobs (DEBTS.md, "A frame removed by a script runs its jobs until that task ends"); from the next task they are dead entries, so a frame module's top-level `await` never resumes and its late throw surfaces nowhere, while the parent's own `await` goes on. An `import()` reached through a frame function the parent kept past the departure returns its promise, fetches nothing and never settles, the job that would load it being the retired realm's. Other browsers fetch nothing and REJECT that promise with a TypeError; yonder leaves it pending (DEBTS.md, "An `import()` through a departed frame's function never settles"). A parent navigating with a frame's graph half fetched takes the whole tree's fetches with it, and nothing of the old graph lands in the next page. THE RECORD: the page's compiles are one `modules compiled` line, its frames' counted in with an `of them N in frames` tail. The caps (2048 modules, 48 MiB of source) are the page's, counted on the root HOST's `yonder_modules_page_t` (never on a Page, which is struct-copied between roles), a module past either refused before its slot or its source is stored, all of them on one counted line, `FAILED modules: refused past the page's caps (...)`: a FAILED line, since a page that far along has filled the room plain lines share. A refused module, and an importer that fails because its import was refused, gets no line of its own from the map. When it is a module script's entry, its element still hears `error` and has the one line any failed module script has, its element's. THE COST: an idle pass asks each admitted frame's map whether it owes anything (`yonder_modules_owed`, a call and three loads, since the map keeps a count of its PENDING modules at every state write), and a settle with nothing pending walks nothing. A frame module's failed fetch or wrong type is a FAILED `script <url>` line on the root's record, as a frame's classic script's is, and `error` at its element; a syntax or evaluation error is the frame window's `error`, and the parent hears nothing. keep_pages keeps no frame module (DEBTS.md, a frame's sheets and pictures on no record). The two MISSING lines a frame's module and import map used to give are gone; with frames off, and on a page without the surface, nothing changed (the non-modern MISSING lines stay). Proved by the scripted host's module cases (`YONDER_FRAMES_ONLY=modules`, `tools/test_yonder_frames_modules.inc`), the `mod-*` mutants in `tools/test_yonder_frame_scripts_mutants.py`, and `tools/pages/frames-modules.html`, a game made of modules in a cross-origin frame. DEBTS.md also names: a dynamic `import()` holds the window's thread, a frame's as the root's; a frame's `modulepreload` is not preloaded; an about:blank frame's scripts resolve against "about:blank".
 
 ## What the open slices do now
 
@@ -697,10 +2069,10 @@ not a claim that the remaining changes are one-line extensions.
   global. DEBTS: "Window named access is absent".
 - **Slice 3 (modules) — LANDED, map per host.** `struct yonder_modules`
   hangs off the page's script host with the runtime, the import map and
-  the record's compile totals. A frame's realm needs a module map of its
-  own and `import.meta.url` of its module. The host already owns its map;
-  F1 makes the shared runtime's loader select that host by realm, rather
-  than letting the last installed loader own all documents' imports.
+  the record's compile totals. Since F.7.20 a frame's member host has a
+  map of its own too, its realm's loader (libjs keeps a loader per realm),
+  and the compile totals and the caps are the page's, kept on the root
+  host (§ As built, F.7.20).
 - **RELAYOUT 5b/5c — LANDED as asked.** The cascade and the memo are per
   Page; a frame's box is replaced with no intrinsic size.
 - **WIRE.md PR 1 — LANDED.** `Sec-Fetch-*` are sent per request kind
@@ -761,9 +2133,9 @@ at three points, stated here so neither doc bends the other:
   worker thread; it does not join the frame tree's runtime/cluster. The clone's
   packed form (W1) is what crosses, so a message to a worker is bytes and
   a message to a frame is the record — the same writer, two readers.
-- **A port's transfer** to a frame or to a worker is W3 and the same
-  slice: message.c's refusal of a port in a transfer list is lifted once,
-  for both.
+- **A port's transfer** to a frame is F.18's (§ postMessage, As built
+  (F.18)): the record carries the port object, which serves windows of
+  one runtime. To a worker it is W3's, which needs the packed form.
 
 ## The oracle
 
@@ -788,8 +2160,12 @@ has Fable read that selection:
   `parent`, the initial about:blank.
 - `html/semantics/embedded-content/the-iframe-element/` — `src`,
   `srcdoc`, `sandbox`, `load`, `contentDocument`, the load-event delay.
-- `webmessaging/` without ports — `postMessage` origin rules, `source`,
-  `data`, `origin`; the with-ports pages excluded by name.
+- `webmessaging/` — `postMessage` origin rules, `source`, `data`,
+  `origin`, and since F.18 its pages that move a port through a frame
+  (`event.ports`, `postMessage_MessagePorts_sorigin`,
+  `Transferred_objects_unusable`, `postMessage_dup_transfer_objects`),
+  which `tools/wpt/expected/webmessaging.txt` excludes by name until the
+  runner has a frame.
 - `html/browsers/browsing-the-web/navigating-across-documents/` — the
   frame navigations; the pages that need `window.open` excluded by name.
 
@@ -833,9 +2209,10 @@ an old corpus record with no frame resources.
 ## The cut
 
 The mergeable slice map and status live in [IFRAME_TRACKER.csv](IFRAME_TRACKER.csv).
-[IFRAME_TRACKER.md](IFRAME_TRACKER.md) defines its upkeep and the proposed
-14-slice breakdown of the stages below. Detailed tasks and proofs belong
-in each slice's implementation brief.
+[IFRAME_TRACKER.md](IFRAME_TRACKER.md) defines its upkeep, the slices
+the stages below break into, the order they are built in and the rules
+that hold a slice to its size (its § The 2026-12-04 recut). Detailed
+tasks belong in each slice's implementation brief.
 
 | Cut | Builds | Oracle | Owner |
 |---|---|---|---|
@@ -858,15 +2235,13 @@ visible frame layout. Suggested reviewable cuts are:
    run a frame while silently ignoring its sandbox or framing policy.
 5. F3's srcdoc, sandbox and coherent storage/event behavior.
 
-Each cut is a short-lived PR intended for `userland`; a preparatory cut
-can land without exposing incomplete frames. While the checkpoint's
-comparison is frozen, leave `userland` and the comparison refs unchanged:
-stack a dependent branch/PR on its predecessor. After the checkpoint,
-land in dependency order and retarget the remaining PRs to `userland`,
-checking their diffs and inherited claims after each merge forward.
-No long-lived iframe integration branch is required. The builder writes
-the concrete ownership/budget decisions and test set before its cut;
-this refresh does not claim those outstanding proofs are completed.
+Each cut is a PR into the `frames-integration` branch, merged there by
+Fable after Codex's clean round; `userland` is merged into that branch as
+it moves, and the branch reaches `userland` through Chris's review of
+the whole of it. A long-lived branch is the price of merging without him
+slice by slice: it is where he tests the arc as it grows. The slice's
+brief states the concrete ownership and budget decisions and the test
+set before its code.
 
 Each PR states its applicable WPT counts before and after, the tally's
 `iframe` count against the records, the corpus count, and for F2 the P5
@@ -892,8 +2267,9 @@ the row reopens and this section says why.
    GUI window per `open`, which is the honey-do's "new window before
    tabs" and a design about windows, not frames.
 
-The 2026-11-09 workflow ruling is short-lived, independently mergeable
-cuts, stacked while the checkpoint comparison is frozen. Ownership and
+The 2026-12-04 workflow ruling (IFRAME_TRACKER.csv Q1) replaces the
+2026-11-09 one of short-lived cuts landing on `userland`: the cuts gather
+on `frames-integration`, Fable merging, Chris reviewing the whole. Ownership and
 aggregate-budget details called out above require implementation briefs
 and proof; they are not silently settled by this document's older claims.
 
@@ -905,6 +2281,41 @@ and proof; they are not silently settled by this document's older claims.
   fixtures before and after; the budget is a few percent, and if it is
   more, the fix is caching the forward's target per call site, not
   exposing the global.
+
+  **As measured on the P5 (F.7.2, 2026-12-05).** `yonder
+  --exit-when-loaded` on the JS benchmark's parts, Chris's `yonder.conf` with
+  and without `frames = on`, milliseconds for 10 rounds, 3 runs each;
+  before is install 2ef389d31, after is d88e42175 (F.7.10 to F.7.13):
+
+  | part | before off -> on | after off -> on |
+  |---|---|---|
+  | window (~460K accesses a round) | 128 -> 1284 (x10) | 129 -> 299 (x2.3); +37 ns an access, was +250 |
+  | dom | 48 -> 62 (+29%) | 35 -> 40 (+13%, runs 38 to 42); new chained page 37 -> 39 |
+  | misses `window.x` (3000 named) | 4.5 -> 1925 | 4.4 -> 8.1; +185 ns a miss, was 96 us |
+  | misses `typeof x` | 5.5 -> 960 | 5.1 -> 6.3 |
+  | misses `'x' in window` | 3.9 -> 958 | 3.9 -> 7.9 |
+  | plain | 78 -> 94.5 | old page 80 -> 94; new chained page 79 -> 77 (the arena cliff, not the switch) |
+  | bare `document` read x100K (new part gdoc) | - | 38 -> 58: +20 ns a read |
+  | protoread (new) | - | 1.0 -> 2.5 |
+  | startup, timers (new) | - | 65 -> 65; 509 -> 509 |
+  | callbacks as shipped (each round ends on a `setTimeout(0)`, so rounded to the timer tick) | 300 -> 400 | 281 -> 317 |
+  | callbacks, no timer at the end (5000 events, thens and microtasks a round) | - | 177 -> 228.5 (+29%) |
+  | of which an event listener (50,000; 2 runs) | - | 76.8 -> 114.7: +760 ns (+49%) |
+  | of which a promise reaction (50,000; 2 runs) | - | 82.1 -> 83.3: 0 |
+  | of which a microtask (50,000; 2 runs) | - | 34.4 -> 42.6: +164 ns (+24%) |
+
+  Not re-measured: a page with no scripts, which arrived 22 ms off and
+  49 ms on before the cures (cure E is in F.7.4's design).
+
+  What was ruled: Chris accepted `window.` access at 2.3 times
+  switch-off on 2026-12-05, and the engine's forwarding object that would
+  take it lower stays booked. The plain row is the engine's allocator
+  (its arena cliff) and not the switch: the new chained page reads 79 ->
+  77. The listener's +760 ns was two clock reads a listener call,
+  each a system call on os64 (about 365 ns on the P5, measured: a million
+  `Date.now()` against a million `Math.abs`); F.7.14 removed both (a
+  callback reached inside a call reads no clock, libjs CONTRACT.md § Fast
+  queries), and the listener row after it is not yet measured on the P5.
 - **Realm retirement while objects live.** A retained function can enter
   its creation realm after its frame leaves. Retain valid backing and
   define which host activity is disabled; existing windowless documents

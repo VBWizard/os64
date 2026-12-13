@@ -106,7 +106,7 @@ static bool is_token(const char *s, size_t len)
 
 // The URL Standard's special schemes with a host, and their ports. file is
 // special too, and its origin is opaque: os64 treats every file as its own.
-static uint16_t special_port(const char *scheme)
+uint16_t way_scheme_default_port(const char *scheme)
 {
     static const struct { const char *scheme; uint16_t port; } kSpecial[] = {
         {"http", 80}, {"https", 443}, {"ws", 80}, {"wss", 443}, {"ftp", 21},
@@ -156,14 +156,14 @@ void way_origin_of(const char *url, uint64_t opaque_id, way_origin_t *out)
 
 void way_origin_of_url(const os64_url_t *url, uint64_t opaque_id, way_origin_t *out)
 {
-    if (special_port(url->scheme) == 0) {
+    if (way_scheme_default_port(url->scheme) == 0) {
         opaque(out, opaque_id);
         return;
     }
     os64_memset(out, 0, sizeof(*out));
     os64_strcopy(out->scheme, sizeof(out->scheme), url->scheme);
     os64_strcopy(out->host, sizeof(out->host), url->host);
-    out->port = url->port != 0 ? url->port : special_port(url->scheme);
+    out->port = url->port != 0 ? url->port : way_scheme_default_port(url->scheme);
 }
 
 bool way_origin_same(const way_origin_t *a, const way_origin_t *b)
@@ -185,9 +185,8 @@ bool way_origin_same_site(const way_origin_t *a, const way_origin_t *b)
 }
 
 // An IPv6 literal (os64's URL keeps it without its brackets, so it holds a
-// colon) or an IPv4 one (dotted digits, as the URL parser writes it): its
-// site is itself.
-static bool ip_literal(const char *host)
+// colon) or an IPv4 one (dotted digits, as the URL parser writes it).
+bool way_host_is_ip(const char *host)
 {
     bool letters = false;
     for (const char *p = host; *p != '\0'; p++) {
@@ -218,7 +217,7 @@ way_site_t way_origin_site(const way_origin_t *a, const way_origin_t *b)
         return WAY_SITE_CROSS_SITE;
     if (os64_streq(a->host, b->host))
         return WAY_SITE_SAME_SITE;
-    if (ip_literal(a->host) || ip_literal(b->host) ||
+    if (way_host_is_ip(a->host) || way_host_is_ip(b->host) ||
         !os64_streq(last_two_labels(a->host), last_two_labels(b->host)))
         return WAY_SITE_CROSS_SITE;
     return WAY_SITE_UNKNOWN;
@@ -228,7 +227,7 @@ bool way_origin_serialize(const way_origin_t *o, char *out, size_t cap)
 {
     if (o->opaque)
         return os64_strcopy(out, cap, "null") < cap;
-    int32_t n = o->port != special_port(o->scheme)
+    int32_t n = o->port != way_scheme_default_port(o->scheme)
         ? os64_snprintf(out, cap, "%s://%s:%u", o->scheme, o->host, (unsigned)o->port)
         : os64_snprintf(out, cap, "%s://%s", o->scheme, o->host);
     return n > 0 && (size_t)n < cap;
@@ -1236,6 +1235,13 @@ void way_metadata_navigation(way_metadata_t *m, way_initiator_t by, const way_or
     m->activation = by != WAY_BY_PAGE;
 }
 
+void way_metadata_frame(way_metadata_t *m, const way_origin_t *initiator)
+{
+    os64_memset(m, 0, sizeof(*m));
+    m->dest = WAY_DEST_IFRAME;
+    m->origin = *initiator;
+}
+
 void way_metadata_request(way_metadata_t *m, const way_origin_t *page, way_dest_t dest,
                           way_mode_t mode)
 {
@@ -1270,7 +1276,7 @@ void way_metadata_hop(way_metadata_t *m, const way_origin_t *to)
 
 way_order_t way_order_of(const way_metadata_t *m)
 {
-    if (m->dest == WAY_DEST_DOCUMENT)
+    if (way_dest_navigates(m->dest))
         return WAY_ORDER_NAVIGATE;
     if (m->preflight)
         return WAY_ORDER_PREFLIGHT;
@@ -1322,7 +1328,7 @@ static const char *site_token(way_site_t site)
 
 static const char *mode_token(const way_metadata_t *m)
 {
-    if (m->dest == WAY_DEST_DOCUMENT)
+    if (way_dest_navigates(m->dest))
         return "navigate";
     switch (m->mode) {
     case WAY_MODE_CORS: return "cors";
@@ -1342,6 +1348,7 @@ static const char *dest_token(way_dest_t dest)
     case WAY_DEST_IMAGE: return "image";
     case WAY_DEST_FONT: return "font";
     case WAY_DEST_AUDIO: return "audio";
+    case WAY_DEST_IFRAME: return "iframe";
     }
     return "empty";
 }
@@ -1380,7 +1387,7 @@ bool way_identity_lines(const way_identity_t *id, const way_metadata_t *m, const
         ok = lines_add(out, cap, &at, id->hints, NULL);
     // Upgrade Insecure Requests § 3.2: every navigation asks, wherever it
     // goes; a trustworthy one is the answer it prefers.
-    if (ok && m->dest == WAY_DEST_DOCUMENT)
+    if (ok && way_dest_navigates(m->dest))
         ok = lines_add(out, cap, &at, "Upgrade-Insecure-Requests: 1", "\r\n");
     // A site nobody can name yet (WAY_SITE_UNKNOWN) silences all four:
     // the others alone would describe a request whose site is missing.
@@ -1389,7 +1396,7 @@ bool way_identity_lines(const way_identity_t *id, const way_metadata_t *m, const
              lines_add(out, cap, &at, "\r\n", NULL) &&
              lines_add(out, cap, &at, "Sec-Fetch-Mode: ", mode_token(m)) &&
              lines_add(out, cap, &at, "\r\n", NULL) &&
-             (m->dest != WAY_DEST_DOCUMENT || !m->activation ||
+             (!way_dest_navigates(m->dest) || !m->activation ||
               lines_add(out, cap, &at, "Sec-Fetch-User: ?1", "\r\n")) &&
              lines_add(out, cap, &at, "Sec-Fetch-Dest: ", dest_token(m->dest)) &&
              lines_add(out, cap, &at, "\r\n", NULL);

@@ -1,0 +1,30 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frames - layout</title>
+<style>
+body{margin:0;background:#eef0e8;color:#2a3022;font:17px sans-serif}
+main{max-width:900px;margin:24px auto;padding:0 24px}
+h1{font-size:34px;margin:6px 0 10px}.eyebrow{color:#5a6a4f;font-size:13px;letter-spacing:3px}
+iframe{display:block;margin:12px 0}
+.many iframe{width:200px;height:60px;border:1px solid #9aab7f}
+</style>
+<main>
+<p class="eyebrow">YONDER / FRAMES / LAYOUT</p>
+<h1>Frames laid out in their boxes</h1>
+<p>Each frame below is laid out in its own box: the first two answer a
+max-width query and 50vh from the frame, not the window, one from this
+page's origin and one from the other port's; the third holds a frame of
+its own. A frame with display:none and one with no area are never laid
+out. Forty small frames follow, below the fold, laid out after the ones
+on screen. Served with tools/pages_serve.py on 8741 and on 8742.</p>
+<iframe id="same" src="frames-layout-child.html" style="width:360px;height:180px;border:4px solid #4f6a3a;padding:6px"></iframe>
+<iframe id="cross" src="http://10.0.2.2:8742/frames-layout-child.html" style="width:600px;height:120px"></iframe>
+<iframe id="nest" src="frames-layout-nest.html" style="width:500px;height:200px"></iframe>
+<iframe id="hidden" src="frames-layout-child.html" style="display:none"></iframe>
+<iframe id="empty" src="frames-layout-child.html" style="width:0;height:0;border:0"></iframe>
+<div class="many" id="many"></div>
+</main>
+<script>
+var many=document.getElementById('many');
+for(var i=0;i<40;i++){var f=document.createElement('iframe');f.src='frames-layout-child.html?'+i;many.appendChild(f);}
+</script>

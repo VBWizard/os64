@@ -20,6 +20,14 @@
 //             to resume, from the window's end, a fetch let go while
 //             nothing played or broken part way.
 //
+// A FED SESSION (a page's MediaSource) has no bytes of its own, no
+// loader and no `prepare`: its player decodes from the fed media
+// (os64/media_fed.h) the session makes at its open, and the page's appends
+// reach that fed media through yonder's fed provider on the window thread.
+// The session holds the page's hold of it and lets go at its close; the
+// player holds its own until it finishes. Its readiness is the player's,
+// passed on as it stands.
+//
 // THE SOUND is the player's voice on yonder's output (os64/media_output.h):
 // libmedia's one audio thread for the program owns the device and mixes
 // every session's voice. An <audio>'s voice WAITs while the device is
@@ -35,7 +43,9 @@
 // they are done as their last touch of the session, and a player says
 // `finished`; only then is the session freed. LOCK ORDER: s_audio.lock, then the output's, then
 // a player's, then a session's; never the other way, so no call into the
-// output or a player is made with a session's lock held. A bell is rung
+// output or a player is made with a session's lock held. A fed media's own
+// lock (os64/media_fed.h) comes before a player's, and the window holds none
+// of yonder's across a call into it. A bell is rung
 // only with the lock that guards its owner's right to close it held
 // (os64/bell.h): a session's under its lock.
 
@@ -43,6 +53,7 @@
 
 #include "fetch_job.h"
 #include "fetch_pipe.h"
+#include "census.h"
 #include "media_bytes.h"
 #include "os64/audio.h"
 #include "os64/bell.h"
@@ -55,6 +66,7 @@
 #include "os64/url.h"
 
 #include <math.h>
+#include <stdarg.h>
 
 #define RATE OS64_AUDIO_RATE
 // The most of a resource kept (media_bytes.h's window): every arrived byte
@@ -118,6 +130,9 @@ struct yonder_media {
     // a <video>. `seek_asked` is a seek waiting for the player (one asked
     // before player_tell gave it the asks).
     bool picture;
+    // A fed session's fed media (os64/media_fed.h), the page's hold of it,
+    // made at the open and let go at the close; NULL for any other.
+    os64_media_fed_t *fed;
     os64_media_player_t *player;    // set once, as the session opens, under `lock`; NULL if its create failed
     bool player_closed;             // os64_media_player_close has been called
     bool player_finished;           // its `finished`: it reads no byte again
@@ -395,12 +410,13 @@ static bool pump_ahead(yonder_media_t *m, uint64_t ahead)
             if (state.unread > 0 && !yonder_media_take_more(&m->window, m->at, ahead))
                 break;
             if (state.unread > 0) {
-                uint8_t *piece = NULL;
-                size_t n = yonder_fetch_pipe_take(m->pipe, YONDER_FETCH_PIPE_TAKE_MAX, &piece);
-                if (n == 0)
+                // Straight from the pipe into the window: one copy.
+                size_t n;
+                const uint8_t *piece = yonder_fetch_pipe_borrow(m->pipe, YONDER_FETCH_PIPE_CHUNK_MAX, &n);
+                if (piece == NULL)
                     break;
                 bool kept = keep(m, piece, n);
-                os64_free(piece);
+                yonder_fetch_pipe_give_back(m->pipe, kept ? n : 0);
                 if (!kept) {
                     m->failed = true;
                     return true;
@@ -1033,7 +1049,10 @@ static void session_facts(yonder_media_t *m, os64_dom_media_facts_t *out)
         // it fails as the open's code says (open_error); a failure
         // after it is a decode's; the bytes' own failure is the network's.
         bool opened = f.info.sound == OS64_MEDIA_PLAYABLE || f.info.picture == OS64_MEDIA_PLAYABLE;
-        out->error = opened ? OS64_DOM_MEDIA_ERR_DECODE : open_error(f.failure);
+        // A fed player opens once libdom has every initialization segment
+        // (HAVE_METADATA), so any failure of it is the media's: a decode
+        // error, which is what ends a fed source (dom/media.h).
+        out->error = opened || m->fed != NULL ? OS64_DOM_MEDIA_ERR_DECODE : open_error(f.failure);
         os64_lock_acquire(&m->lock);
         if (m->facts.error == 0 && m->open_result == 0) {
             m->open_result = f.failure;
@@ -1102,27 +1121,38 @@ static void session_facts(yonder_media_t *m, os64_dom_media_facts_t *out)
     }
     out->probed = probed;
     out->seekable = f.info.seekable;
-    // The readiness libdom's readyState is made from (VIDEO.md § 5's table):
-    // the queues' while paused; while the player PLAYS at least FUTURE
-    // (its queues drain and refill as it plays, which is no wait), and
-    // ENOUGH once reached until it buffers; a buffering player is
-    // CURRENT, which is libdom's `waiting`.
-    bool playing = f.state == OS64_MEDIA_PLAYER_PLAYING;
-    if (f.state == OS64_MEDIA_PLAYER_BUFFERING || !playing)
-        m->enough_held = false;     // the window's own; read and written here alone
-    m->enough_held |= playing && f.enough;
-    out->current = f.current || playing;
-    out->future = playing || (f.future && f.state != OS64_MEDIA_PLAYER_BUFFERING);
-    out->enough = m->enough_held || (f.enough && f.state != OS64_MEDIA_PLAYER_BUFFERING);
-    // A seek leaves readyState as it was until it lands (the table's "as
-    // is"); then the readiness is the new place's.
-    os64_lock_acquire(&m->lock);
-    bool landing = m->seek_landing;
-    os64_lock_release(&m->lock);
-    if (landing) {
-        out->current = (m->ready_held & 1u) != 0;
-        out->future = (m->ready_held & 2u) != 0;
-        out->enough = (m->ready_held & 4u) != 0;
+    // Every video's playback quality counters (getVideoPlaybackQuality).
+    out->frames_shown = f.pace.shown;
+    out->frames_dropped = f.pace.dropped + f.pace.skipped;
+    if (m->fed != NULL) {
+        // A fed media's readiness is libmedia's, computed where its ranges
+        // and the play position are, and is passed on as it stands.
+        out->current = f.current;
+        out->future = f.future;
+        out->enough = f.enough;
+    } else {
+        // The readiness libdom's readyState is made from (VIDEO.md § 5's table):
+        // the queues' while paused; while the player PLAYS at least FUTURE
+        // (its queues drain and refill as it plays, which is no wait), and
+        // ENOUGH once reached until it buffers; a buffering player is
+        // CURRENT, which is libdom's `waiting`.
+        bool playing = f.state == OS64_MEDIA_PLAYER_PLAYING;
+        if (f.state == OS64_MEDIA_PLAYER_BUFFERING || !playing)
+            m->enough_held = false;     // the window's own; read and written here alone
+        m->enough_held |= playing && f.enough;
+        out->current = f.current || playing;
+        out->future = playing || (f.future && f.state != OS64_MEDIA_PLAYER_BUFFERING);
+        out->enough = m->enough_held || (f.enough && f.state != OS64_MEDIA_PLAYER_BUFFERING);
+        // A seek leaves readyState as it was until it lands (the table's "as
+        // is"); then the readiness is the new place's.
+        os64_lock_acquire(&m->lock);
+        bool landing = m->seek_landing;
+        os64_lock_release(&m->lock);
+        if (landing) {
+            out->current = (m->ready_held & 1u) != 0;
+            out->future = (m->ready_held & 2u) != 0;
+            out->enough = (m->ready_held & 4u) != 0;
+        }
     }
     // The facts kept are what libdom was told (a seek's held readiness
     // is taken from them).
@@ -1138,6 +1168,14 @@ static void session_facts(yonder_media_t *m, os64_dom_media_facts_t *out)
     out->picture = m->picture && f.info.picture == OS64_MEDIA_PLAYABLE;
     out->width = out->picture ? f.info.width : 0;
     out->height = out->picture ? f.info.height : 0;
+    // A fed media's picture changes size at a quality switch (a new
+    // initialization segment), and videoWidth is the current picture's: the
+    // size of the last one converted, which runs a few pictures ahead of the
+    // screen (the player's ready queue), so resize may come that early.
+    if (out->picture && m->fed != NULL && f.convert.count > 0 && f.convert.src_w > 0 && f.convert.src_h > 0) {
+        out->width = f.convert.src_w;
+        out->height = f.convert.src_h;
+    }
     // With loop on the player runs on from its start (os64_media_player_loop)
     // and never ends, so libdom hears no end.
     out->ended = f.state == OS64_MEDIA_PLAYER_ENDED;
@@ -1172,9 +1210,16 @@ static bool threads_done_locked(const yonder_media_t *m)
            (m->player == NULL || m->player_finished);
 }
 
+struct os64_media_output *yonder_media_shared_output(void)
+{
+    return audio_running() ? s_audio.output : NULL;
+}
+
 // Frees a session no thread is using any more (threads_done_locked).
 static void session_free(yonder_media_t *m)
 {
+    if (m->fed != NULL)
+        os64_media_fed_close(m->fed);   // the page's hold, if the close never came
     if (m->file >= 0)
         os64_close(m->file);        // the player never reads it again (player_finished)
     yonder_fetch_release(m->job, m->product);
@@ -1213,10 +1258,13 @@ yonder_media_t *yonder_media_open(const yonder_media_request_t *r)
     m->picture = r->picture;
     os64_strcopy(m->element, sizeof(m->element), r->element != NULL ? r->element : (r->picture ? "video" : "audio"));
     m->named = copy_text(r->named != NULL ? r->named : r->url);
-    if (m->url == NULL || m->page_url == NULL || m->named == NULL || os64_bell_make(&m->bell) != 0) {
+    if (m->url == NULL || m->page_url == NULL || m->named == NULL || os64_bell_make(&m->bell) != 0 ||
+        (r->fed && os64_media_fed_create(&m->fed) != 0)) {
         session_free(m);
         return NULL;
     }
+    if (m->fed != NULL)
+        os64_media_fed_quota(m->fed, s_env.fed_quota_picture, s_env.fed_quota_sound);
     m->opening = true;              // until the player's first look (player_look)
     // On the list before the player starts, so a decoding thread that runs
     // at once is already one a freed loader slot rings.
@@ -1227,7 +1275,8 @@ yonder_media_t *yonder_media_open(const yonder_media_request_t *r)
     // A <video> wants its picture and plays on unheard when the device is
     // refused; an <audio> wants its sound and waits (VIDEO.md § 5).
     os64_media_player_config_t cfg = {
-        .prepare = session_prepare,
+        .prepare = m->fed != NULL ? NULL : session_prepare,
+        .fed = m->fed,
         .want = OS64_MEDIA_WANT_SOUND | (m->picture ? OS64_MEDIA_WANT_PICTURE : 0u),
         .output = s_audio.output,
         .refused = m->picture ? OS64_MEDIA_VOICE_PLAY_ON : OS64_MEDIA_VOICE_WAIT,
@@ -1244,6 +1293,9 @@ yonder_media_t *yonder_media_open(const yonder_media_request_t *r)
         m->stop = true;
         m->closed = true;
         os64_lock_release(&m->lock);
+        if (m->fed != NULL)
+            os64_media_fed_close(m->fed);   // the page's hold; the player never took one
+        m->fed = NULL;
         return NULL;
     }
     os64_lock_acquire(&m->lock);
@@ -1282,6 +1334,24 @@ void yonder_media_close(yonder_media_t *m)
     ring_reader_locked(m);
     os64_lock_release(&m->lock);
     player_close(m);
+    // The page's hold of a fed media; the player's goes at its finish, and
+    // the last of the two frees it.
+    if (m->fed != NULL)
+        os64_media_fed_close(m->fed);
+    m->fed = NULL;
+}
+
+os64_media_fed_t *yonder_media_fed(yonder_media_t *m)
+{
+    return m != NULL ? m->fed : NULL;
+}
+
+double yonder_media_position(yonder_media_t *m)
+{
+    os64_media_player_facts_t f;
+    if (!yonder_media_player_facts(m, &f) || !f.probed)
+        return NAN;
+    return (double)f.position / RATE;
 }
 
 void yonder_media_play(yonder_media_t *m)
@@ -1395,7 +1465,8 @@ bool yonder_media_report(uint32_t i, char *out, size_t cap)
     os64_media_player_facts_t f = {0};
     if (p != NULL)
         os64_media_player_facts(p, &f);
-    const char *kind = m->blob != NULL ? "blob" : is_scheme(m->url, "file:") ? "file" : "network";
+    const char *kind = is_scheme(m->url, "mediasource:") ? "fed"
+                       : m->blob != NULL ? "blob" : is_scheme(m->url, "file:") ? "file" : "network";
     // The bytes' scalars belong to the decoding thread, which writes them
     // without a lock: read as they stand, for a record, nothing decided
     // on them.
@@ -1429,6 +1500,139 @@ bool yonder_media_report(uint32_t i, char *out, size_t cap)
     return true;
 }
 
+// Appends at `*at`, cut at `cap`.
+static void holdings_put(char *out, size_t cap, size_t *at, const char *fmt, ...) OS64_PRINTF(4, 5);
+static void holdings_put(char *out, size_t cap, size_t *at, const char *fmt, ...)
+{
+    if (*at + 1 >= cap)
+        return;
+    va_list args;
+    va_start(args, fmt);
+    int n = os64_vsnprintf(out + *at, cap - *at, fmt, args);
+    va_end(args);
+    if (n > 0)
+        *at += (size_t)n < cap - *at ? (size_t)n : cap - *at - 1;
+}
+
+uint64_t yonder_media_bytes(uint32_t *sessions, uint64_t *decoded, uint32_t *pictures)
+{
+    uint64_t bytes = 0, decoded_bytes = 0;
+    uint32_t n = 0, held = 0;
+    os64_lock_acquire(&s_audio.lock);
+    yonder_media_t *list = s_audio.sessions;
+    os64_lock_release(&s_audio.lock);
+    // The list changes only on this thread (an open, the reap), and a
+    // session's fed media lives while m->fed is set (yonder_media_close).
+    for (yonder_media_t *m = list; m != NULL; m = m->next) {
+        if (m->closed)
+            continue;
+        n++;
+        os64_lock_acquire(&m->lock);
+        os64_media_player_t *p = m->player_closed ? NULL : m->player;
+        os64_lock_release(&m->lock);
+        if (p != NULL) {
+            os64_media_player_facts_t f;
+            os64_media_player_facts(p, &f);
+            bytes += f.frames_bytes;
+            decoded_bytes += f.pictures_bytes;
+            held += f.pictures_held;
+        }
+        if (m->fed != NULL) {
+            os64_media_fed_counts_t c;
+            os64_media_fed_counts(m->fed, &c);
+            bytes += c.slab_bytes + c.spare_bytes + c.block_bytes;
+        }
+    }
+    if (sessions != NULL)
+        *sessions = n;
+    if (decoded != NULL)
+        *decoded = decoded_bytes;
+    if (pictures != NULL)
+        *pictures = held;
+    return bytes;
+}
+
+void yonder_media_fed_totals(yonder_media_fed_totals_t *out)
+{
+    os64_memset(out, 0, sizeof(*out));
+    os64_lock_acquire(&s_audio.lock);
+    yonder_media_t *list = s_audio.sessions;
+    os64_lock_release(&s_audio.lock);
+    // As yonder_media_bytes: the list changes only on this thread, and a
+    // session's fed media lives while m->fed is set.
+    for (yonder_media_t *m = list; m != NULL; m = m->next) {
+        if (m->closed || m->fed == NULL)
+            continue;
+        out->sessions++;
+        os64_media_fed_buffer_counts_t bc;
+        for (uint32_t k = 0; os64_media_fed_buffer_counts(m->fed, k, &bc); k++) {
+            out->buffers++;
+            out->frame_bytes += bc.frame_bytes;
+            out->quota += bc.quota;
+            out->evictions += bc.evictions;
+            out->evicted_bytes += bc.evicted_bytes;
+        }
+    }
+}
+
+bool yonder_media_holdings(uint32_t i, char *out, size_t cap)
+{
+    if (out == NULL || cap == 0)
+        return false;
+    out[0] = '\0';
+    os64_lock_acquire(&s_audio.lock);
+    yonder_media_t *m = s_audio.sessions;
+    for (uint32_t n = 0; m != NULL && (n < i || m->closed); m = m->next)
+        if (!m->closed)
+            n++;
+    os64_lock_release(&s_audio.lock);
+    if (m == NULL)
+        return false;
+    os64_lock_acquire(&m->lock);
+    os64_media_player_t *p = m->player_closed ? NULL : m->player;
+    os64_lock_release(&m->lock);
+    size_t at = 0;
+    char a[16], b[16], c[16], d[16];
+    if (p != NULL && m->picture) {
+        os64_media_player_facts_t f = {0};
+        os64_media_player_facts(p, &f);
+        yonder_census_size(f.frames_bytes, a, sizeof(a));
+        holdings_put(out, cap, &at, "pictures decoded %u of %u, ready %u of %u, converted %u holding %s at %ux%u",
+                     (unsigned)f.decoded, (unsigned)f.decoded_depth, (unsigned)f.ready, (unsigned)f.ready_depth,
+                     (unsigned)f.frames_held, a, (unsigned)f.convert.w, (unsigned)f.convert.h);
+    } else {
+        holdings_put(out, cap, &at, p == NULL ? "no player" : "a sound alone");
+    }
+    // The page's hold keeps the fed media while m->fed is set, and only
+    // this thread clears it (yonder_media_close).
+    if (m->fed == NULL)
+        return true;
+    os64_media_fed_counts_t fc;
+    os64_media_fed_counts(m->fed, &fc);
+    yonder_census_size(fc.slab_bytes, a, sizeof(a));
+    yonder_census_size(fc.frame_bytes, b, sizeof(b));
+    yonder_census_size(fc.spare_bytes, c, sizeof(c));
+    yonder_census_size(fc.block_bytes, d, sizeof(d));
+    holdings_put(out, cap, &at, "; slabs %s held for frames %s, %s kept spare (%lu made, %lu reused), blocks %s", a,
+                 b, c, (unsigned long)fc.slabs_made, (unsigned long)fc.slabs_reused, d);
+    os64_media_fed_buffer_counts_t bc;
+    for (uint32_t k = 0; os64_media_fed_buffer_counts(m->fed, k, &bc); k++) {
+        char from[24], to[24], seconds[24];
+        yonder_media_seconds(bc.start, from, sizeof(from));
+        yonder_media_seconds(bc.end, to, sizeof(to));
+        yonder_media_seconds(bc.seconds, seconds, sizeof(seconds));
+        yonder_census_size(bc.frame_bytes, a, sizeof(a));
+        yonder_census_size(bc.quota, b, sizeof(b));
+        yonder_census_size(bc.evicted_bytes, c, sizeof(c));
+        yonder_census_size(bc.input_bytes, d, sizeof(d));
+        holdings_put(out, cap, &at, "; buffer %u %s: %s in %u ranges, %s to %s, frames %s of %s, %lu evictions "
+                     "taking %s, input %s", (unsigned)k,
+                     bc.video && bc.audio ? "video+audio" : bc.video ? "video" : bc.audio ? "audio" : "no init yet",
+                     seconds, (unsigned)bc.ranges, from, to, a, b, (unsigned long)bc.evictions, c, d);
+    }
+    return true;
+}
+
 bool yonder_media_failure_take(yonder_media_t *m, int code, char *out, size_t cap)
 {
     os64_lock_acquire(&m->lock);
@@ -1443,7 +1647,9 @@ bool yonder_media_failure_take(yonder_media_t *m, int code, char *out, size_t ca
     if (!take)
         return false;
     yonder_media_failure_t f = {
-        .element = m->element, .error = error, .reason = reason, .fetched = !is_scheme(m->named, "file:"),
+        // A fed session (url "mediasource:") fetched nothing, as a file did not.
+        .element = m->element, .error = error, .reason = reason,
+        .fetched = !is_scheme(m->named, "file:") && !is_scheme(m->url, "mediasource:"),
         .status = heard.status, .type = heard.type, .received = heard.received, .range_from = heard.from,
         .said = result != 0 ? os64_media_strerror(result) : "", .format = info.format, .sound = info.codec,
         .picture = info.picture_codec, .sound_unplayable = info.sound == OS64_MEDIA_UNPLAYABLE,
@@ -1615,7 +1821,7 @@ void yonder_media_reap(void)
     }
 }
 
-void yonder_media_stop(void)
+void yonder_media_close_players(void)
 {
     os64_lock_acquire(&s_audio.lock);
     for (yonder_media_t *m = s_audio.sessions; m != NULL; m = m->next) {
@@ -1643,6 +1849,11 @@ void yonder_media_stop(void)
             break;
         player_close(open);
     }
+}
+
+void yonder_media_stop(void)
+{
+    yonder_media_close_players();
     // No thread has a handle to join (thread_start): this waits for every
     // session to be freed, as its threads say they are done and its player
     // says `finished` (the output has let go of its voice), because the

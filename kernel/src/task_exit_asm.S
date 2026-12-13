@@ -50,9 +50,9 @@ task_exit_with_retval:
 // resume such a thread — the tripwire's own comment names "the cikc-hosted
 // disk closes" as a suspected open door. This `cli` is that door closing.
 //
-// Most callers were already safe BY ACCIDENT, not by design: syscall bodies
-// enter with IF=0 (SFMASK clears it, smp_core.c), and the shared-object page
-// read runs from a #PF whose 0x8E gate did the same. But task_destroy's burial
+// Most callers already arrive with IF=0: syscall bodies (SFMASK clears it at
+// entry, smp_core.c, and a syscall's waits give it back, wait_if.h), and the
+// shared-object page read, from a #PF whose 0x8E gate did the same. But task_destroy's burial
 // close (task.c) is reached from KWORKER — an ordinary kernel thread,
 // dispatched with RFLAGS=0x202 — so it borrowed this stack with interrupts
 // ON. One scheduling IPI (vector IPI_TIMER_SCHEDULE_VECTOR, an 0x8E gate with
@@ -67,7 +67,10 @@ task_exit_with_retval:
 // callees: NVMe's completion wait POLLS against an rdtsc deadline under an
 // irqsave ioLock (nvme_wait_for_completion says so in writing — it must not
 // depend on ticks precisely because it already runs with IF=0), and nothing on
-// the filesystem/block close path sleeps, yields, or does a bare `sti`.
+// the filesystem/block close path sleeps or yields. AHCI's polled waits are
+// the exception: they go through wait(), which turns interrupts on for its
+// spin and back off after it (wait_if.h), so on a SATA root a pass during
+// that spin could find this context on the borrowed stack (booked in DEBTS).
 // RFLAGS is saved on the CALLER's stack, so the caller's IF — whatever it was
 // — is what comes back.
 .globl call_in_kernel_context

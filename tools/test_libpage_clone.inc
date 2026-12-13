@@ -82,7 +82,7 @@ static void dom_clone_allocation_cases(void)
         const char *published=control?control->value:NULL;size_t bytes=os64_page_state_bytes(f.state);
         char *before=native_serialized(f.document->document);
         uint64_t tree=os64_html_version(f.document),version=os64_page_state_version(f.state);
-        size_t target=attempts+cut;fail_at=target;copy=os64_page_node_clone(f.state,f.document->body,true,&status);fail_at=0;dom_sweeps++;
+        size_t target=attempts+cut;cut_arm(&engine_cut, target);copy=os64_page_node_clone(f.state,f.document->body,true,&status);cut_disarm(&engine_cut);dom_sweeps++;
         check(attempts>=target,"native clone injection point reached");
         check(!copy&&status==OS64_HTML_NO_MEMORY,"each native clone allocation failure refuses");
         const char *after=NULL;size_t after_length=0;bool checked=false;
@@ -121,7 +121,7 @@ static void dom_clone_character_data_cases(void)
         check(os64_page_node_value(f.state,copy,&borrowed,&length)==0&&length==10,"clean clone CharacterData borrowed value");
         const char *published=control?control->value:NULL;size_t bytes=os64_page_state_bytes(f.state);
         tree=os64_html_version(f.document);version=os64_page_state_version(f.state);
-        size_t target=attempts+cut;fail_at=target;int64_t status=os64_page_node_set_text(f.state,copy->first_child,"changed-child",13);fail_at=0;dom_sweeps++;
+        size_t target=attempts+cut;cut_arm(&engine_cut, target);int64_t status=os64_page_node_set_text(f.state,copy->first_child,"changed-child",13);cut_disarm(&engine_cut);dom_sweeps++;
         check(attempts>=target&&status==OS64_HTML_NO_MEMORY,"CharacterData reached state/HTML allocation failure refuses");
         const char *after=NULL;size_t after_length=0;
         check(os64_page_node_value(f.state,copy,&after,&after_length)==0&&after==borrowed&&after_length==length&&!memcmp(after,"clean-area",length),"CharacterData refusal retains borrowed clean clone bytes");

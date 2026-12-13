@@ -41,7 +41,8 @@
 #define YONDER_FETCH_RESERVE ((size_t)YONDER_FETCH_BODY_MAX * 2 + ((size_t)4 << 20))
 // A module's job's: its compiled form read beside them.
 #define YONDER_FETCH_MODULE_RESERVE (YONDER_FETCH_RESERVE + SCRIPT_BYTECODE_MAX)
-// What a streamed body is read off the wire in, a read at a time.
+// The most one read off the wire takes of a streamed body, into the space
+// the pipe lends; also the first size of the cache's copy of it.
 #define YONDER_FETCH_PIECE ((size_t)64 * 1024)
 
 typedef struct yonder_fetch_pipe yonder_fetch_pipe_t;

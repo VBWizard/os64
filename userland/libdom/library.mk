@@ -32,7 +32,7 @@ LIBDOM_BEARSSL := $(patsubst %,$(OBJ)/pic/libtls/upstream/src/%.c.o,hash/sha1 ha
 LIBDOM_SRCS += libdom/frames.c
 # The media row (AUDIO_YONDER.md): HTMLMediaElement, HTMLAudioElement, Audio,
 # and HTMLVideoElement playing sound alone (§ Y.4).
-LIBDOM_SRCS += libdom/media.c libdom/mse.c libdom/video.c
+LIBDOM_SRCS += libdom/media.c libdom/mse.c libdom/video.c libdom/audio_buffer.c libdom/audio_context.c
 # AUDIO_YONDER.md § Y.6: navigator.mediaSession, the media keys' door.
 LIBDOM_SRCS += libdom/media_session.c
 # VIDEO.md § 9: the Fullscreen API.
@@ -114,7 +114,7 @@ $(LIBDOM_GEOMETRY_TEST_OBJ): libdom/tests/geometry.c libdom/include/dom/dom.h \
 	$(CC) $(filter-out -fPIC,$(LIBDOM_CFLAGS)) -fno-pic -fno-pie -c $< -o $@
 $(LIBDOM_GEOMETRY_TEST_ELF): $(LIBDOM_GEOMETRY_TEST_OBJ) $(OBJ)/apps/yonder/geometry.c.o \
     $(LAUNCH_OBJS) $(LIBDOM_SO) $(LIBJS_SO) $(LIBFLOW_SO) $(LIBGARB_SO) $(LIBPAGE_SO) $(LIBHTML_SO) $(BIN)/libfreetype.so $(LIBOS64_SO)
-	$(LD) --defsym APP_BASE=$(APP_BASE_jsembedtest) --defsym APP_SLOT_SIZE=$(APP_SLOT_SIZE) \
+	$(LD) --defsym APP_BASE=$(APP_BASE_jsembedtest) --defsym APP_SLOT_SIZE=$(APP_ROOM_jsembedtest) \
 	    $(LDFLAGS) $(BIG_STACK_LDFLAGS) -o $@ $^
 .PHONY: dom-geometry-test
 dom-geometry-test: $(LIBDOM_GEOMETRY_TEST_ELF)
@@ -128,7 +128,7 @@ $(LIBDOM_REALMS_TEST_OBJ): libdom/tests/realms.c libdom/tests/realm_cases.h \
 	@mkdir -p "$(@D)"
 	$(CC) $(filter-out -fPIC,$(LIBDOM_CFLAGS)) -fno-pic -fno-pie -c $< -o $@
 $(LIBDOM_REALMS_TEST_ELF): $(LIBDOM_REALMS_TEST_OBJ) $(LAUNCH_OBJS) $(LIBDOM_SO) $(LIBJS_SO) $(LIBPAGE_SO) $(LIBHTML_SO) $(LIBOS64_SO)
-	$(LD) --defsym APP_BASE=$(APP_BASE_jsembedtest) --defsym APP_SLOT_SIZE=$(APP_SLOT_SIZE) \
+	$(LD) --defsym APP_BASE=$(APP_BASE_jsembedtest) --defsym APP_SLOT_SIZE=$(APP_ROOM_jsembedtest) \
 	    $(LDFLAGS) $(BIG_STACK_LDFLAGS) -o $@ $^
 .PHONY: dom-realms-test
 dom-realms-test: $(LIBDOM_REALMS_TEST_ELF)
@@ -141,7 +141,7 @@ $(LIBDOM_RECOVERY_TEST_OBJ): libdom/tests/recovery.c libdom/tests/recovery_cases
 	@mkdir -p "$(@D)"
 	$(CC) $(filter-out -fPIC,$(LIBDOM_CFLAGS)) -fno-pic -fno-pie -c $< -o $@
 $(LIBDOM_RECOVERY_TEST_ELF): $(LIBDOM_RECOVERY_TEST_OBJ) $(LAUNCH_OBJS) $(LIBDOM_SO) $(LIBJS_SO) $(LIBPAGE_SO) $(LIBHTML_SO) $(LIBOS64_SO)
-	$(LD) --defsym APP_BASE=$(APP_BASE_jsembedtest) --defsym APP_SLOT_SIZE=$(APP_SLOT_SIZE) \
+	$(LD) --defsym APP_BASE=$(APP_BASE_jsembedtest) --defsym APP_SLOT_SIZE=$(APP_ROOM_jsembedtest) \
 	    $(LDFLAGS) $(BIG_STACK_LDFLAGS) -o $@ $^
 .PHONY: dom-recovery-test
 dom-recovery-test: $(LIBDOM_RECOVERY_TEST_ELF) $(OBJ)/dom/recovery-parent
@@ -150,6 +150,8 @@ $(OBJ)/dom/recovery-parent.o: libdom/tests/recovery_parent.c libdom/library.mk
 	@mkdir -p "$(@D)"
 	$(CC) $(filter-out -fPIC,$(LIBDOM_CFLAGS)) -fno-pic -fno-pie -c $< -o $@
 $(OBJ)/dom/recovery-parent: $(OBJ)/dom/recovery-parent.o $(LAUNCH_OBJS) $(LIBOS64_SO)
-	$(LD) --defsym APP_BASE=$(APP_BASE_testrun) --defsym APP_SLOT_SIZE=$(APP_SLOT_SIZE) \
+	$(LD) --defsym APP_BASE=$(APP_BASE_testrun) --defsym APP_SLOT_SIZE=$(APP_ROOM_testrun) \
 	    $(LDFLAGS) -o $@ $^
 -include $(OBJ)/dom/recovery-parent.d
+
+$(OBJ)/pic/libdom/audio_context.c.o: libdom/audio_context.js

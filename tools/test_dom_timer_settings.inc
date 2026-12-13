@@ -197,11 +197,11 @@ static void dom_timer_settings_cases(void)
                     "catch(e){assert(e.name==='InvalidStateError')}});", "timer settings: jobs cannot guess missing incumbent");
                 check(os64_dom_timer_next(bindings[1]) == UINT64_MAX, "timer settings: refusal and cancellation leave no timer");
                 for (unsigned cut = 1; cut <= 2; cut++) {
-                    dom_fail_at = dom_attempts + cut;
+                    cut_arm(&binding_cut, dom_attempts + cut);
                     const char *registration = "B.setTimeout(C.probe,0,42)";
                     check(os64_js_realm_run(timer_settings_realms[0], registration, strlen(registration), "capture-allocation-cut", &out)
                           == OS64_JS_EXCEPTION, "timer settings: record and argument allocation refusal");
-                    dom_fail_at = 0;
+                    cut_disarm(&binding_cut);
                     check(os64_dom_timer_next(bindings[1]) == UINT64_MAX, "timer settings: allocation refusal releases capture");
                     os64_dom_script_ended(bindings[0], "capture-allocation-cut", &out);
                 }

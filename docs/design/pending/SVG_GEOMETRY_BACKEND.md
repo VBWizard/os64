@@ -83,7 +83,7 @@ translation would place the picture near the viewport.
 
 This is a coordinate-conversion allowance, not an end-to-end bound on the
 stroked boundary or pixel coverage. Stroke radius rounds to the working grid;
-positive radii below half a grid unit are refused. Miter ratio rounds to
+a radius that rounds to zero contributes no centerline coverage. Miter ratio rounds to
 16.16 without changing the SVG ratio, and values below one are invalid.
 The measured right-angle transition remains 92681/65536 (bevel) versus
 92682/65536 (miter). Curve approximation and coverage approximation retain

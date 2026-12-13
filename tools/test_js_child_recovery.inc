@@ -72,9 +72,9 @@ static os64_js_status_t recovery_host_prepare(void *opaque, const os64_js_recove
     if (h->mode == 2) os64_js_cancel(h->runtime);
     if (h->mode == 3) clock_error = -72;
     if (h->mode == 4) {
-        fail_at = attempts + 1;
+        cut_arm(&engine_cut, attempts + 1);
         void *p = js_malloc_rt(JS_GetRuntime(h->ctx[0]), 64 * 1024);
-        fail_at = 0;
+        cut_disarm(&engine_cut);
         check(p == NULL, "native cleanup OOM is injected through the real host allocator");
         js_free_rt(JS_GetRuntime(h->ctx[0]), p);
     }
@@ -146,7 +146,7 @@ static bool recovery_fixture(RecoveryHarness *h, unsigned policy)
 }
 static void recovery_destroy(RecoveryHarness *h, size_t before)
 {
-    clock_error = 0; clock_step = 0; fail_at = 0;
+    clock_error = 0; clock_step = 0; cut_disarm(&engine_cut);
     os64_js_outcome_t out;
     for (unsigned i = 0; i < 4; i++)
         check(os64_js_callback_clear(h->runtime, OS64_JS_ABI_ID, &h->callback[i], &out) == OS64_JS_OK,
@@ -189,9 +189,9 @@ static void recovery_inject(RecoveryHarness *h, unsigned mode)
     if (mode == 2) os64_js_cancel(h->runtime);
     if (mode == 3) clock_error = -72;
     if (mode == 4) {
-        fail_at = attempts + 1;
+        cut_arm(&engine_cut, attempts + 1);
         void *p = js_malloc_rt(JS_GetRuntime(h->ctx[0]), 64 * 1024);
-        fail_at = 0;
+        cut_disarm(&engine_cut);
         check(p == NULL, "late host OOM injected"); js_free_rt(JS_GetRuntime(h->ctx[0]), p);
     }
     if (mode == 5) {

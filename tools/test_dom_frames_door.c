@@ -1,0 +1,2045 @@
+/* THE FRONT DOOR'S CASE (IFRAME.md § The cluster and the window proxy, the
+ * F.17 slice): a host that has only libdom's exported names stands up a
+ * parent and two children of different origins from HTML bytes and reads
+ * across them. This file is its own translation unit, compiled with the
+ * public include directories alone, and test_dom_host.sh refuses it a
+ * quoted #include, so nothing private can reach it. It is linked into the
+ * DOM host's probe, which hands it the probe's check, a question about
+ * whether every allocation came back, and a cut that fails one of the
+ * binding's allocations. */
+#include <dom/dom.h>
+#include <dom/frames.h>
+#include <html/html.h>
+#include <page/page.h>
+#include <way/origin.h>
+#include <os64/js.h>
+#include <os64/js_engine.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef void (*door_check_fn)(int passed, const char *name);
+typedef bool (*door_settled_fn)(void);
+/* The binding's `after`th allocation from now fails, and must: an arm no
+ * allocation meets before the next call fails the probe at exit; 0 disarms. */
+typedef void (*door_cut_fn)(size_t after);
+void dom_frames_door_cases(door_check_fn check, door_settled_fn settled, door_cut_fn cut);
+
+static door_check_fn door_check;
+/* The outcome the script running now was given, which a host callback must
+ * never see written. */
+static os64_js_outcome_t *door_running_outcome;
+
+static const char door_assert[] =
+    "function assert(c,m){if(!c)throw new Error('assertion failed: '+(m||''))}"
+    "function denied(f){let e;try{f()}catch(x){e=x}assert(e&&e.name==='SecurityError','SecurityError')}";
+
+static const char door_parent_html[] =
+    "<!doctype html><html><head><title>parent</title></head><body>"
+    "<iframe id=one name=first></iframe><div><iframe id=two name=second></iframe></div>"
+    "<p id=plain></p></body></html>";
+static const char door_child_html[] =
+    "<!doctype html><html><head><title>child</title></head><body><p id=inside>inside</p></body></html>";
+
+typedef struct {
+    os64_html_document_t *document;
+    os64_page_state_t *state;
+} DoorDocument;
+
+static DoorDocument door_parse(const char *html)
+{
+    DoorDocument d = {0};
+    os64_html_options_t options = os64_html_options_default();
+    options.charset = "utf-8";
+    os64_html_parser_t *parser = os64_html_parser_new(&options);
+    if (!parser) return d;
+    os64_html_parser_feed(parser, html, strlen(html));
+    d.document = os64_html_parser_finish(parser);
+    d.state = os64_page_state_create(d.document, 0);
+    return d;
+}
+
+static void door_unconsumed(DoorDocument *d, bool consumed)
+{
+    if (!consumed) {
+        os64_page_state_free(d->state);
+        os64_html_document_free(d->document);
+    }
+    d->document = NULL;
+    d->state = NULL;
+}
+
+/* The element whose id is `id`, by a walk of the public node fields, shadow
+ * trees included. */
+static const os64_html_node_t *door_find(const os64_html_node_t *node, const char *id)
+{
+    for (; node; node = node->next) {
+        const os64_html_attr_t *attr = os64_html_attr(node, "id");
+        if (attr && !strcmp(attr->value, id)) return node;
+        const os64_html_node_t *inner = node->shadow_root ? door_find(node->shadow_root->first_child, id) : NULL;
+        if (!inner) inner = door_find(node->first_child, id);
+        if (inner) return inner;
+    }
+    return NULL;
+}
+
+static uint64_t door_ms(void *opaque) { (void)opaque; return 2000; }
+static uint64_t door_us(void *opaque) { (void)opaque; return 2000000; }
+
+static os64_dom_options_t door_options(const char *url, bool modern)
+{
+    os64_dom_options_t options = os64_dom_default_options();
+    options.url = url;
+    options.modern = modern;
+    options.shadow_trees = modern;
+    options.now_ms = door_ms;
+    options.now_us = door_us;
+    return options;
+}
+
+static os64_dom_installation_t door_installation(void)
+{
+    os64_dom_installation_t installation = {.engine_headroom = OS64_DOM_CHILD_ENGINE_HEADROOM,
+        .now_ms = 2000, .now_us = 2000000};
+    installation.timing.origin_us = 1000000;
+    installation.timing.origin_epoch_us = 1234000000;
+    for (unsigned i = 0; i < OS64_DOM_TIMING_COUNT; ++i) installation.timing.at[i] = OS64_DOM_TIMING_NOT_YET;
+    return installation;
+}
+
+/* A script in `realm`, with assert and denied defined, in a block of its
+ * own. */
+static bool door_run(os64_js_realm_t *realm, const char *body, const char *name)
+{
+    size_t length = sizeof(door_assert) + strlen(body) + 3;
+    char *source = malloc(length);
+    if (!source) abort();
+    snprintf(source, length, "%s{%s}", door_assert, body);
+    os64_js_outcome_t out;
+    door_running_outcome = &out;
+    os64_js_status_t status = os64_js_realm_run(realm, source, strlen(source), name, &out);
+    door_running_outcome = NULL;
+    free(source);
+    if (status != OS64_JS_OK)
+        fprintf(stderr, "frames door script %s: status=%d message=%s\n%s\n", name, status, out.message,
+            out.stack_trace);
+    door_check(status == OS64_JS_OK, name);
+    return status == OS64_JS_OK;
+}
+
+/* A parent of origin a.test showing door_parent_html, with its context. */
+typedef struct {
+    os64_js_runtime_t *runtime;
+    os64_dom_cluster_t *cluster;
+    os64_js_realm_t *realm;
+    os64_dom_t *binding;
+    os64_html_document_t *document;
+    os64_dom_context_t *context;
+    way_origin_t a, b;
+    bool modern;
+} DoorPage;
+
+static bool door_open_showing(DoorPage *page, bool modern, bool settings, const char *html);
+
+static bool door_open(DoorPage *page, bool modern, bool settings)
+{
+    return door_open_showing(page, modern, settings, door_parent_html);
+}
+
+static bool door_open_audio(DoorPage *page, bool modern, bool settings, const char *html,
+    const os64_dom_web_audio_provider_t *provider, const os64_dom_audio_live_t *live);
+
+static bool door_open_showing(DoorPage *page, bool modern, bool settings, const char *html)
+{
+    return door_open_audio(page, modern, settings, html, NULL, NULL);
+}
+
+/* How many times the usual memory a page opened now gets: a case that
+ * fills the cluster's 65 contexts needs more than one page's worth. */
+static size_t door_memory_scale = 1;
+
+/* With a provider or a live table, the binding is made by the audio
+ * constructor; with neither, by the plain one. */
+static bool door_open_audio(DoorPage *page, bool modern, bool settings, const char *html,
+    const os64_dom_web_audio_provider_t *provider, const os64_dom_audio_live_t *live)
+{
+    memset(page, 0, sizeof(*page));
+    page->modern = modern;
+    size_t scale = door_memory_scale;
+    os64_js_config_t config = {.limits = {scale * (64u << 20), 256 * 1024, 64 * 1024, 1000, 100}};
+    os64_js_outcome_t out;
+    if (os64_js_create_with_teardown(&config, OS64_JS_TEARDOWN_FATAL, OS64_JS_ABI_ID, &page->runtime, &out) != OS64_JS_OK)
+        return false;
+    os64_dom_cluster_limits_t limits = {scale * (64u << 20), scale * (16u << 20), scale * (8u << 20),
+        scale * (256u << 20), scale * (128u << 20)};
+    page->cluster = settings ? os64_dom_cluster_create_with_browser_jobs(page->runtime, &limits, &out)
+                             : os64_dom_cluster_create(page->runtime, &limits, &out);
+    page->realm = os64_js_primary_realm(page->runtime, OS64_JS_ABI_ID, &out);
+    if (!page->cluster || !page->realm) return false;
+    way_origin_of("https://a.test/", 0, &page->a);
+    way_origin_of("https://b.test/", 0, &page->b);
+    DoorDocument d = door_parse(html);
+    os64_dom_options_t options = door_options("https://a.test/parent", modern);
+    os64_dom_admission_t admission = provider || live
+        ? os64_dom_create_in_realm_with_origin_and_audio(page->cluster, page->realm,
+            d.document, d.state, &options, &page->a, provider, live, &out)
+        : os64_dom_create_in_realm_with_origin(page->cluster, page->realm,
+            d.document, d.state, &options, &page->a, &out);
+    page->document = d.document;
+    door_unconsumed(&d, admission.consumed);
+    page->binding = admission.binding;
+    return page->binding != NULL;
+}
+
+static bool door_root(DoorPage *page)
+{
+    os64_js_outcome_t out;
+    os64_dom_context_result_t root = os64_dom_context_create(page->cluster, NULL, page->binding, NULL, "", &out);
+    page->context = root.context;
+    return root.context && root.consumed;
+}
+
+/* A child binding of `origin` showing `html`, not yet in a context; its
+ * document goes to `*document` when that is not NULL. */
+static os64_dom_child_t door_child_showing(DoorPage *page, const way_origin_t *origin, const char *url,
+    const char *html, os64_html_document_t **document)
+{
+    DoorDocument d = door_parse(html);
+    if (document) *document = d.document;
+    os64_dom_options_t options = door_options(url, page->modern);
+    os64_dom_installation_t installation = door_installation();
+    os64_js_outcome_t out;
+    os64_dom_child_t child = os64_dom_create_child_with_origin(page->cluster, d.document, d.state, &options,
+        &installation, origin, &out);
+    door_unconsumed(&d, child.consumed);
+    return child;
+}
+
+static os64_dom_child_t door_child(DoorPage *page, const way_origin_t *origin, const char *url)
+{
+    return door_child_showing(page, origin, url, door_child_html, NULL);
+}
+
+static void door_close(DoorPage *page)
+{
+    os64_dom_cluster_drain(page->cluster);
+    os64_js_destroy(page->runtime);
+    os64_dom_cluster_free(page->cluster);
+    memset(page, 0, sizeof(*page));
+}
+
+/* A parent and two children, made out of tree order, read from all three
+ * realms and from the host. */
+static void door_tree_cases(door_settled_fn settled)
+{
+    DoorPage page;
+    door_check(door_open(&page, true, true) && door_root(&page), "frames door: parent and its context");
+    const os64_html_node_t *one = door_find(page.document->document, "one");
+    const os64_html_node_t *two = door_find(page.document->document, "two");
+    const os64_html_node_t *plain = door_find(page.document->document, "plain");
+    os64_js_outcome_t out;
+    os64_dom_child_t second = door_child(&page, &page.b, "https://b.test/second");
+    os64_dom_child_t first = door_child(&page, &page.a, "https://a.test/first");
+    door_check(second.state == OS64_DOM_CHILD_ACTIVE && first.state == OS64_DOM_CHILD_ACTIVE,
+        "frames door: two children installed");
+
+    os64_dom_context_result_t refused = os64_dom_context_create(page.cluster, page.context, second.binding,
+        plain, "second", &out);
+    door_check(!refused.context && !refused.consumed && out.status == OS64_JS_BAD_ARGUMENT,
+        "frames door: an element that is not an iframe is refused, nothing consumed");
+    refused = os64_dom_context_create(page.cluster, page.context, second.binding, NULL, "second", &out);
+    door_check(!refused.context && !refused.consumed && out.status == OS64_JS_BAD_ARGUMENT,
+        "frames door: a child without its element is refused");
+    refused = os64_dom_context_create(page.cluster, NULL, second.binding, two, "second", &out);
+    door_check(!refused.context && !refused.consumed && out.status == OS64_JS_BAD_ARGUMENT,
+        "frames door: a root with an element is refused");
+
+    os64_dom_context_result_t c2 = os64_dom_context_create(page.cluster, page.context, second.binding, two,
+        "second", &out);
+    os64_dom_context_result_t c1 = os64_dom_context_create(page.cluster, page.context, first.binding, one,
+        "first", &out);
+    door_check(c1.context && c1.consumed && c2.context && c2.consumed, "frames door: two child contexts");
+    os64_dom_child_t spare = door_child(&page, &page.a, "https://a.test/spare");
+    refused = os64_dom_context_create(page.cluster, page.context, spare.binding, one, "again", &out);
+    door_check(!refused.context && !refused.consumed && out.status == OS64_JS_BAD_ARGUMENT,
+        "frames door: an iframe holding a live context is refused a second");
+
+    os64_dom_t *holder = NULL;
+    door_check(os64_dom_context_child(page.context, 0) == c1.context &&
+        os64_dom_context_child(page.context, 1) == c2.context && !os64_dom_context_child(page.context, 2),
+        "frames door: children in their elements' tree order, not creation order");
+    door_check(os64_dom_context_parent(c1.context) == page.context && os64_dom_context_top(c2.context) == page.context &&
+        !os64_dom_context_parent(page.context) && os64_dom_context_generation(c1.context) == 1 &&
+        os64_dom_context_active(c1.context, 1) == first.binding && !os64_dom_context_active(c1.context, 2),
+        "frames door: the readers");
+    door_check(os64_dom_context_frame_element(c2.context, &holder) == two && holder == page.binding &&
+        !os64_dom_context_frame_element(page.context, &holder) && !holder,
+        "frames door: a child's frame element and its holder; a root has none");
+
+    door_run(page.realm,
+        "assert(frames.length===2&&window.length===2,'length');"
+        "assert(frames[0].name==='first','same-origin child first');"
+        "denied(()=>frames[1].name);"
+        "assert(frames[0].parent===window&&frames[1].parent===window&&frames[1].top===window,'parent');"
+        "assert(globalThis===window&&this===window&&self===window&&document.defaultView===window,'identity');",
+        "frames door: the parent reads its frames");
+    door_run(first.realm,
+        "assert(parent!==window&&parent===top,'parent');"
+        "assert(parent.document.title==='parent','same-origin parent document');"
+        "assert(parent.frames[0]===window&&window.name==='first','its own place');",
+        "frames door: the same-origin child reads its parent");
+    door_run(second.realm,
+        "assert(parent===top&&parent.frames[1]===window,'parent');"
+        "denied(()=>parent.document);",
+        "frames door: the cross-origin child cannot read its parent's document");
+
+    door_run(page.realm,
+        "const one=document.getElementById('one'),two=document.getElementById('two');"
+        "assert(one.contentWindow===frames[0]&&two.contentWindow===frames[1],'contentWindow is frames[i]');"
+        "assert(one.contentWindow.parent===window&&two.contentWindow.parent===window,'its parent');"
+        "const inner=one.contentDocument;"
+        "assert(inner===frames[0].document&&inner.title==='child','same-origin contentDocument');"
+        "assert(inner.body instanceof frames[0].HTMLElement&&!(inner.body instanceof HTMLElement),"
+        "'the body is an element of the child realm');"
+        "assert(two.contentDocument===null,'cross-origin contentDocument');"
+        "denied(()=>two.contentWindow.document);"
+        "assert(two.contentWindow.closed===false&&two.contentWindow.length===0&&"
+        "two.contentWindow.window===two.contentWindow,'the cross-origin list still answers');"
+        "assert(one.getSVGDocument()===null&&frameElement===null,'getSVGDocument; a root has no frameElement');"
+        "assert(document.getElementById('plain').contentWindow===undefined,'only an iframe has the members');"
+        "let refused;try{Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype,'contentWindow').get"
+        ".call(document.body)}catch(e){refused=e}assert(refused instanceof TypeError,'brand check');",
+        "frames door: the parent reads contentWindow and contentDocument");
+    door_run(first.realm,
+        "assert(frameElement===parent.document.getElementById('one'),'same-origin frameElement');"
+        "assert(frameElement instanceof parent.HTMLIFrameElement,'an element of the parent realm');",
+        "frames door: the same-origin child reads its frameElement");
+    door_run(second.realm, "assert(frameElement===null,'cross-origin frameElement');",
+        "frames door: the cross-origin child reads frameElement as null");
+
+    /* The target name is the attribute at creation: changing it afterwards
+     * renames nothing (WPT name-attribute.window.js; HTML's "create a new
+     * child navigable" reads it once). */
+    door_run(page.realm,
+        "const one=document.getElementById('one');"
+        "assert(one.name==='first','reflected name');"
+        "one.name='renamed';assert(one.getAttribute('name')==='renamed','name sets the attribute');"
+        "assert(one.contentWindow.name==='first','the context keeps its initial name');"
+        "one.removeAttribute('name');assert(one.contentWindow.name==='first'&&one.name==='','still');",
+        "frames door: changing the name attribute does not rename the context");
+    door_run(first.realm, "assert(window.name==='first','from inside');",
+        "frames door: the child reads its initial name");
+    door_run(page.realm,
+        "const f=document.createElement('iframe');"
+        "assert(f.srcdoc===''&&f.allow===''&&f.width===''&&f.height===''&&f.allowFullscreen===false,'defaults');"
+        "assert(f.referrerPolicy===''&&f.loading==='eager','enumerated defaults');"
+        "f.srcdoc='<p>x</p>';f.allow='fullscreen';f.width='300';f.height='150';f.allowFullscreen=true;"
+        "assert(f.getAttribute('srcdoc')==='<p>x</p>'&&f.getAttribute('allow')==='fullscreen'&&"
+        "f.getAttribute('width')==='300'&&f.getAttribute('height')==='150'&&f.hasAttribute('allowfullscreen'),"
+        "'the setters set the attributes');"
+        "f.setAttribute('referrerpolicy','NO-REFERRER');assert(f.referrerPolicy==='no-referrer','limited, folded');"
+        "f.setAttribute('referrerpolicy','bogus');assert(f.referrerPolicy==='','invalid reads empty');"
+        "f.setAttribute('loading','LAZY');assert(f.loading==='lazy','lazy');"
+        "f.setAttribute('loading','soon');assert(f.loading==='eager','invalid reads eager');"
+        "const s=f.sandbox;assert(s===f.sandbox&&s instanceof DOMTokenList&&s.length===0,'one sandbox list');"
+        "s.add('allow-scripts');assert(f.getAttribute('sandbox')==='allow-scripts','add writes the attribute');"
+        "f.sandbox='allow-forms allow-same-origin';assert(s.length===2&&s.contains('allow-forms'),'PutForwards');"
+        "assert(s.supports('allow-scripts')&&s.supports('ALLOW-POPUPS')&&!s.supports('allow-everything'),"
+        "'supports names the keywords');",
+        "frames door: HTMLIFrameElement's reflected members");
+
+    /* A removed iframe answers nothing at once; the host's discard lets the
+     * element go. */
+    door_run(first.realm, "globalThis.readFrame=()=>frameElement;", "frames door: the child keeps a reader");
+    door_run(page.realm,
+        "const one=document.getElementById('one');one.remove();"
+        "assert(one.contentWindow===null&&one.contentDocument===null,'removed');"
+        "assert(frames[0].readFrame()===null,'the child reads its frameElement as null');",
+        "frames door: a removed iframe answers null before the host discards");
+    door_check(os64_dom_context_frame_element(c1.context, NULL) == one &&
+        os64_dom_context_discard(c1.context, 1, &out) == OS64_JS_OK &&
+        !os64_dom_context_frame_element(c1.context, NULL),
+        "frames door: the link is held until the discard releases it");
+
+    door_close(&page);
+    door_check(settled(), "frames door: teardown returns every allocation");
+}
+
+/* The clusters the door will not publish in. */
+static void door_cluster_refusals(door_settled_fn settled)
+{
+    os64_js_outcome_t out;
+    DoorPage page;
+    door_check(door_open(&page, true, false), "frames door refusals: a cluster without the settings");
+    os64_dom_context_result_t r = os64_dom_context_create(page.cluster, NULL, page.binding, NULL, "", &out);
+    door_check(!r.context && !r.consumed && out.status == OS64_JS_BAD_ARGUMENT,
+        "frames door refusals: no context without the composed callback settings");
+    door_close(&page);
+
+    door_check(door_open(&page, true, true), "frames door refusals: a cluster with an origin-less member");
+    DoorDocument d = door_parse(door_child_html);
+    os64_dom_options_t options = door_options("https://a.test/plain", true);
+    os64_dom_installation_t installation = door_installation();
+    os64_dom_child_t plain = os64_dom_create_child(page.cluster, d.document, d.state, &options, &installation, &out);
+    door_unconsumed(&d, plain.consumed);
+    r = os64_dom_context_create(page.cluster, NULL, page.binding, NULL, "", &out);
+    door_check(plain.state == OS64_DOM_CHILD_ACTIVE && !r.context && !r.consumed && out.status == OS64_JS_BAD_ARGUMENT,
+        "frames door refusals: no context in a cluster with a member made without an origin");
+    os64_dom_child_t none = door_child(&page, NULL, "https://a.test/none");
+    door_check(none.state == OS64_DOM_CHILD_REFUSED && !none.consumed,
+        "frames door refusals: the door's child needs an origin");
+    door_close(&page);
+
+    door_check(door_open(&page, true, true), "frames door refusals: a touched global");
+    door_run(page.realm, "Object.defineProperty(globalThis,'globalThis',{value:1});",
+        "frames door refusals: a script changes globalThis");
+    r = os64_dom_context_create(page.cluster, NULL, page.binding, NULL, "", &out);
+    door_check(!r.context && !r.consumed && out.status == OS64_JS_BAD_ARGUMENT,
+        "frames door refusals: a binding whose globalThis is not pristine is refused, not consumed");
+    door_close(&page);
+    door_check(settled(), "frames door refusals: teardown returns every allocation");
+}
+
+/* Which elements a child may take, its name's limit, and a frame inside a
+ * shadow tree, placed in shadow-including tree order between light-tree
+ * frames: before, the host's shadow tree, the host's own child, after. */
+static const char door_shadow_html[] =
+    "<!doctype html><html><head><title>shadow</title></head><body>"
+    "<iframe id=before></iframe><div id=host><iframe id=light></iframe></div><iframe id=after></iframe>"
+    "<iframe id=loose></iframe></body></html>";
+static const char door_framed_child_html[] =
+    "<!doctype html><html><body><iframe id=own></iframe></body></html>";
+
+static void door_element_cases(door_settled_fn settled)
+{
+    DoorPage page;
+    os64_js_outcome_t out;
+    door_check(door_open_showing(&page, true, true, door_shadow_html) && door_root(&page),
+        "frames door elements: parent");
+    const os64_html_node_t *loose = door_find(page.document->document, "loose");
+    door_run(page.realm,
+        "globalThis.loose=document.getElementById('loose');loose.remove();"
+        "const shadow=document.getElementById('host').attachShadow({mode:'open'});"
+        "const f=document.createElement('iframe');f.id='shadowed';shadow.append(f);"
+        "assert(f.isConnected&&!loose.isConnected,'connected and not');",
+        "frames door elements: a disconnected iframe and one in a shadow tree");
+    os64_html_document_t *own_document = NULL;
+    os64_dom_child_t framed = door_child_showing(&page, &page.a, "https://a.test/framed", door_framed_child_html,
+        &own_document);
+    const os64_html_node_t *own = framed.consumed ? door_find(own_document->document, "own") : NULL;
+    os64_dom_child_t candidate = door_child(&page, &page.a, "https://a.test/candidate");
+    door_check(loose && own && candidate.state == OS64_DOM_CHILD_ACTIVE, "frames door elements: the candidates");
+
+    os64_dom_context_result_t r = os64_dom_context_create(page.cluster, page.context, candidate.binding, loose, "",
+        &out);
+    door_check(!r.context && !r.consumed && out.status == OS64_JS_BAD_ARGUMENT,
+        "frames door elements: a disconnected iframe of the parent's document is refused, nothing consumed");
+    r = os64_dom_context_create(page.cluster, page.context, candidate.binding, own, "", &out);
+    door_check(!r.context && !r.consumed && out.status == OS64_JS_BAD_ARGUMENT,
+        "frames door elements: an iframe of another document is refused, nothing consumed");
+    char name[258];
+    memset(name, 'n', sizeof(name) - 1);
+    name[sizeof(name) - 1] = 0;
+    r = os64_dom_context_create(page.cluster, page.context, candidate.binding,
+        door_find(page.document->document, "before"), name, &out);
+    door_check(!r.context && !r.consumed && out.status == OS64_JS_BAD_ARGUMENT,
+        "frames door elements: a name over 255 bytes is refused, nothing consumed");
+    door_run(page.realm,
+        "document.body.append(loose);assert(loose.isConnected&&loose.contentWindow===null,'put back, no context');",
+        "frames door elements: the refused iframe is put back");
+    name[255] = 0;
+    r = os64_dom_context_create(page.cluster, page.context, candidate.binding, loose, name, &out);
+    door_check(r.context && r.consumed,
+        "frames door elements: the refusals held nothing, and a name of 255 bytes is taken");
+
+    /* Made out of order, the frames land in shadow-including tree order. */
+    static const char *const order[] = {"after", "light", "shadowed", "before"};
+    os64_dom_context_t *made[4] = {0};
+    for (unsigned i = 0; i < 4; ++i) {
+        os64_dom_child_t child = door_child(&page, &page.a, "https://a.test/placed");
+        made[i] = os64_dom_context_create(page.cluster, page.context, child.binding,
+            door_find(page.document->document, order[i]), order[i], &out).context;
+    }
+    door_check(made[0] && made[1] && made[2] && made[3] &&
+        os64_dom_context_child(page.context, 0) == made[3] && os64_dom_context_child(page.context, 1) == made[2] &&
+        os64_dom_context_child(page.context, 2) == made[1] && os64_dom_context_child(page.context, 3) == made[0] &&
+        os64_dom_context_child(page.context, 4) == r.context,
+        "frames door elements: before, the shadow tree's frame, the host's child, after, then the frame put back");
+    door_run(page.realm,
+        "const shadowed=document.getElementById('host').shadowRoot.firstChild;"
+        "assert(frames.length===5&&shadowed.contentWindow===frames[1]&&frames[1].name==='shadowed','frames[1]');"
+        "assert(frames[0].name==='before'&&frames[2].name==='light'&&frames[3].name==='after','its neighbours');",
+        "frames door elements: script reads the shadow tree's frame at its place");
+    door_close(&page);
+    door_check(settled(), "frames door elements: teardown returns every allocation");
+}
+
+/* A child's creation refuses under a provider loan (the navigation policy
+ * runs under one), under a discarded or departed parent, and in a drained
+ * cluster. */
+typedef struct {
+    DoorPage *page;
+    os64_dom_t *candidate;
+    const os64_html_node_t *element;
+    os64_js_status_t status;
+    bool consumed, asked;
+} DoorLoan;
+
+static bool door_loan_snapshot(void *opaque, os64_dom_t *source, os64_dom_t *target,
+    os64_dom_frame_nav_snapshot_t *snapshot)
+{
+    (void)source; (void)target; (void)snapshot;
+    DoorLoan *loan = opaque;
+    os64_js_outcome_t out;
+    os64_dom_context_result_t r = os64_dom_context_create(loan->page->cluster, loan->page->context, loan->candidate,
+        loan->element, "", &out);
+    loan->asked = true;
+    loan->status = r.context ? OS64_JS_OK : out.status;
+    loan->consumed = r.consumed;
+    return false;
+}
+
+static bool door_loan_allow(void *opaque, const os64_dom_frame_nav_request_t *request, os64_dom_frame_nav_phase_t phase)
+{
+    (void)opaque; (void)request; (void)phase;
+    return false;
+}
+
+static void door_child_refusals(door_settled_fn settled)
+{
+    DoorPage page;
+    os64_js_outcome_t out;
+    door_check(door_open(&page, true, true) && door_root(&page), "frames door child refusals: parent");
+    const os64_html_node_t *one = door_find(page.document->document, "one");
+    const os64_html_node_t *two = door_find(page.document->document, "two");
+    os64_dom_child_t first = door_child(&page, &page.a, "https://a.test/first");
+    os64_dom_context_t *c1 = os64_dom_context_create(page.cluster, page.context, first.binding, one, "", &out).context;
+    os64_dom_child_t spare = door_child(&page, &page.a, "https://a.test/spare");
+    DoorLoan loan = {.page = &page, .candidate = spare.binding, .element = two};
+    os64_dom_frame_nav_policy_t policy = {.opaque = &loan, .snapshot = door_loan_snapshot, .allow = door_loan_allow};
+    door_check(c1 && os64_dom_frames_navigation_policy(page.cluster, &policy, &out) == OS64_JS_OK,
+        "frames door child refusals: a child and a policy");
+    door_run(page.realm, "denied(()=>{frames[0].location.href='https://a.test/next'});",
+        "frames door child refusals: a navigation asks the policy");
+    door_check(loan.asked && loan.status == OS64_JS_BUSY && !loan.consumed && !os64_dom_context_child(page.context, 1),
+        "frames door child refusals: no child is made under a provider loan");
+
+    os64_dom_child_t grandchild = door_child(&page, &page.a, "https://a.test/grandchild");
+    door_check(os64_dom_context_discard(c1, 1, &out) == OS64_JS_OK, "frames door child refusals: discard");
+    os64_dom_context_result_t r = os64_dom_context_create(page.cluster, c1, grandchild.binding, two, "", &out);
+    door_check(!r.context && !r.consumed && out.status == OS64_JS_BAD_ARGUMENT,
+        "frames door child refusals: a discarded parent holds no frame");
+    door_check(os64_dom_depart(page.binding, &out) == OS64_JS_OK, "frames door child refusals: the parent departs");
+    r = os64_dom_context_create(page.cluster, page.context, spare.binding, two, "", &out);
+    door_check(!r.context && !r.consumed && out.status == OS64_JS_BAD_ARGUMENT,
+        "frames door child refusals: a parent whose document departed holds no frame");
+    door_check(os64_dom_depart_finish(page.binding, &out) == OS64_JS_OK,
+        "frames door child refusals: the departure finishes");
+
+    os64_dom_cluster_drain(page.cluster);
+    r = os64_dom_context_create(page.cluster, page.context, spare.binding, two, "", &out);
+    door_check(!r.context && !r.consumed && out.status == OS64_JS_FAILED_RUNTIME,
+        "frames door child refusals: a drained cluster makes no child");
+    door_close(&page);
+    door_check(settled(), "frames door child refusals: teardown returns every allocation");
+}
+
+/* Replacement keeps the proxy and moves the generation; discard leaves a
+ * tombstone; both let go of what they should. */
+static void door_change_cases(door_settled_fn settled)
+{
+    DoorPage page;
+    os64_js_outcome_t out;
+    door_check(door_open(&page, true, true) && door_root(&page), "frames door changes: parent");
+    const os64_html_node_t *one = door_find(page.document->document, "one");
+    const os64_html_node_t *two = door_find(page.document->document, "two");
+    os64_dom_child_t first = door_child(&page, &page.a, "https://a.test/first");
+    os64_dom_child_t second = door_child(&page, &page.a, "https://a.test/second");
+    os64_dom_context_t *c1 = os64_dom_context_create(page.cluster, page.context, first.binding, one, "first", &out).context;
+    os64_dom_context_t *c2 = os64_dom_context_create(page.cluster, page.context, second.binding, two, "second", &out).context;
+    door_check(c1 && c2, "frames door changes: two children");
+    door_run(page.realm, "globalThis.kept=frames[0];globalThis.keptSecond=frames[1];",
+        "frames door changes: the parent keeps both proxies");
+    /* Replacement retires the old document's realm: it runs no script, and
+     * a function it left with the parent is refused every member. */
+    door_run(first.realm, "parent.oldReader=()=>[frameElement,parent,closed];",
+        "frames door changes: the first document leaves a reader");
+
+    os64_dom_child_t next = door_child(&page, &page.b, "https://b.test/next");
+    door_check(os64_dom_context_replace(c1, 2, next.binding, &out) == OS64_JS_BAD_ARGUMENT,
+        "frames door changes: a stale generation is refused");
+    door_check(os64_dom_context_replace(c1, 1, next.binding, &out) == OS64_JS_OK &&
+        os64_dom_context_generation(c1) == 2 && os64_dom_context_active(c1, 2) == next.binding &&
+        os64_dom_context_frame_element(c1, NULL) == one,
+        "frames door changes: replace publishes, the generation rises, the element stays");
+    door_run(page.realm,
+        "assert(frames[0]===kept,'same proxy');denied(()=>kept.document);"
+        "const one=document.getElementById('one');"
+        "assert(one.contentWindow===kept&&one.contentDocument===null,'judged against the new document');",
+        "frames door changes: the same proxy answers for the new cross-origin document");
+    door_run(next.realm,
+        "assert(parent===top&&parent.frames[0]===window,'new document in place');"
+        "assert(frameElement===null,'cross-origin to its holder');",
+        "frames door changes: the new document is the frame");
+    door_run(page.realm, "denied(()=>oldReader());",
+        "frames door changes: the replaced document's realm is retired and answers no member");
+
+    door_check(os64_dom_context_discard(c2, 1, &out) == OS64_JS_OK && os64_dom_context_generation(c2) == 2 &&
+        !os64_dom_context_frame_element(c2, NULL) && os64_dom_context_child(page.context, 1) == NULL &&
+        os64_dom_context_discard(c2, 2, &out) == OS64_JS_BAD_ARGUMENT,
+        "frames door changes: discard releases the element and leaves a tombstone");
+    door_run(page.realm,
+        "assert(frames.length===1&&keptSecond.closed===true,'closed');"
+        "const two=document.getElementById('two');"
+        "assert(two.contentWindow===null&&two.contentDocument===null,'no context');",
+        "frames door changes: a kept proxy of a discarded frame is closed");
+    door_close(&page);
+    door_check(settled(), "frames door changes: teardown returns every allocation");
+}
+
+/* The holder departs: script stops seeing the frame element at the
+ * departure mark, and the finish lets it go. */
+static void door_departure_cases(door_settled_fn settled)
+{
+    DoorPage page;
+    os64_js_outcome_t out;
+    door_check(door_open(&page, true, true) && door_root(&page), "frames door departure: parent");
+    const os64_html_node_t *one = door_find(page.document->document, "one");
+    os64_dom_child_t first = door_child(&page, &page.a, "https://a.test/first");
+    os64_dom_context_t *c1 = os64_dom_context_create(page.cluster, page.context, first.binding, one, "first", &out).context;
+    door_check(c1 != NULL, "frames door departure: a child");
+    door_run(first.realm, "assert(frameElement!==null,'linked');", "frames door departure: linked before");
+    door_check(os64_dom_depart(page.binding, &out) == OS64_JS_OK, "frames door departure: the parent departs");
+    door_run(first.realm, "assert(frameElement===null,'unlinked');",
+        "frames door departure: frameElement is null from the departure mark on");
+    os64_dom_t *holder = NULL;
+    door_check(os64_dom_context_frame_element(c1, &holder) == one && holder == page.binding,
+        "frames door departure: the link stays until the finish");
+    door_check(os64_dom_depart_finish(page.binding, &out) == OS64_JS_OK &&
+        !os64_dom_context_frame_element(c1, &holder) && !holder,
+        "frames door departure: the finish releases the link");
+    door_close(&page);
+    door_check(settled(), "frames door departure: teardown returns every allocation");
+}
+
+/* THE HOST'S HOOK: a script's own iframe answers in the same script. */
+enum { WANT_ASKED, WANT_BOTH, WANT_NOTHING, WANT_FORBIDDEN };
+typedef struct {
+    DoorPage *page;
+    unsigned calls, mode;
+    const os64_html_node_t *other;
+    os64_dom_context_t *made, *other_made;
+    bool forbidden_refused, alias_refused, element_seen;
+} DoorWanted;
+
+static os64_dom_context_t *door_wanted_make(DoorWanted *w, const os64_html_node_t *element, const char *url)
+{
+    os64_js_outcome_t out;
+    os64_dom_child_t child = door_child(w->page, &w->page->a, url);
+    if (child.state != OS64_DOM_CHILD_ACTIVE) return NULL;
+    return os64_dom_context_create(w->page->cluster, w->page->context, child.binding, element, "", &out).context;
+}
+
+static void door_wanted(void *opaque, os64_dom_t *holder, const os64_html_node_t *element)
+{
+    DoorWanted *w = opaque;
+    w->calls++;
+    w->element_seen = element && holder == w->page->binding;
+    if (!w->element_seen || w->mode == WANT_NOTHING) return;
+    os64_js_outcome_t out;
+    if (w->mode == WANT_FORBIDDEN) {
+        os64_dom_child_t candidate = door_child(w->page, &w->page->a, "https://a.test/candidate");
+        os64_dom_context_t *first = os64_dom_context_child(w->page->context, 0);
+        bool busy = os64_dom_context_replace(first, os64_dom_context_generation(first), candidate.binding, &out) ==
+            OS64_JS_BUSY;
+        busy = busy && os64_dom_context_discard(first, os64_dom_context_generation(first), &out) == OS64_JS_BUSY;
+        os64_dom_context_result_t root = os64_dom_context_create(w->page->cluster, NULL, candidate.binding, NULL, "",
+            &out);
+        busy = busy && !root.context && !root.consumed && out.status == OS64_JS_BUSY;
+        busy = busy && os64_dom_frames_wanted(w->page->cluster, NULL, NULL, &out) == OS64_JS_BUSY;
+        busy = busy && os64_dom_frames_navigation_policy(w->page->cluster, NULL, &out) == OS64_JS_BUSY;
+        busy = busy && os64_dom_depart_finish(w->page->binding, &out) == OS64_JS_BUSY;
+        w->forbidden_refused = busy && os64_dom_context_generation(first) == 1;
+        /* The running script's outcome is refused without a write. */
+        os64_js_outcome_t saved = *door_running_outcome;
+        os64_dom_context_result_t alias = os64_dom_context_create(w->page->cluster, w->page->context,
+            candidate.binding, element, "", door_running_outcome);
+        w->alias_refused = !alias.context && !alias.consumed && !memcmp(&saved, door_running_outcome, sizeof(saved));
+        /* So is a root binding's admission with no origin: the outcome is
+         * asked about before the origin. */
+        os64_dom_admission_t root_binding = os64_dom_create_in_realm_with_origin(w->page->cluster, w->page->realm,
+            NULL, NULL, NULL, NULL, door_running_outcome);
+        w->alias_refused = w->alias_refused && !root_binding.binding && !root_binding.consumed &&
+            !memcmp(&saved, door_running_outcome, sizeof(saved));
+    }
+    w->made = door_wanted_make(w, element, "https://a.test/wanted");
+    if (w->mode == WANT_BOTH) w->other_made = door_wanted_make(w, w->other, "https://a.test/other");
+}
+
+static void door_wanted_cases(door_settled_fn settled)
+{
+    DoorPage page;
+    os64_js_outcome_t out;
+    door_check(door_open(&page, true, true) && door_root(&page), "frames door hook: parent");
+    DoorWanted w = {.page = &page, .mode = WANT_BOTH, .other = door_find(page.document->document, "two")};
+    door_check(os64_dom_frames_wanted(page.cluster, door_wanted, &w, &out) == OS64_JS_OK, "frames door hook: set");
+
+    door_run(page.realm,
+        "const one=document.getElementById('one'),two=document.getElementById('two');"
+        "assert(one.contentWindow!==null&&one.contentWindow===frames[0],'the asked frame');"
+        "assert(two.contentWindow===frames[1]&&frames.length===2,'and the other the host chose to make');",
+        "frames door hook: one touch may bring several frames into being");
+    door_check(w.calls == 1 && w.element_seen && w.made && w.other_made,
+        "frames door hook: asked once, for the touched element; the second read found its context");
+
+    w.mode = WANT_ASKED;
+    w.calls = 0;
+    door_run(page.realm,
+        "const f=document.createElement('iframe');"
+        "assert(f.contentWindow===null&&f.contentDocument===null,'a disconnected iframe asks nothing');"
+        "document.body.appendChild(f);"
+        "const w=f.contentWindow;"
+        "assert(w!==null&&w===frames[2]&&w.parent===window&&w.top===window,'made inside the same script');"
+        "const d=f.contentDocument;"
+        "assert(d===w.document&&d.body instanceof w.HTMLElement&&!(d.body instanceof HTMLElement),"
+        "'its document, of its own realm');",
+        "frames door hook: an appended iframe's contentWindow in the same script");
+    door_check(w.calls == 1, "frames door hook: the disconnected reads never reached the host");
+
+    w.mode = WANT_FORBIDDEN;
+    w.calls = 0;
+    door_run(page.realm,
+        "const f=document.createElement('iframe');document.body.appendChild(f);"
+        "assert(f.contentWindow===frames[3],'made after the refusals');",
+        "frames door hook: the host's other calls are refused inside the hook");
+    door_check(w.calls == 1 && w.forbidden_refused && w.alias_refused && w.made,
+        "frames door hook: replace, discard, root creation, policy and hook changes and a finish refuse BUSY, "
+        "the running outcome is never written (by a child's context or a root binding's admission), and the "
+        "child is still made");
+
+    w.mode = WANT_NOTHING;
+    w.calls = 0;
+    door_run(page.realm,
+        "const f=document.createElement('iframe');document.body.appendChild(f);"
+        "assert(f.contentWindow===null&&f.contentDocument===null,'the host made nothing');"
+        "assert(frames[4]===undefined&&frames.length===5&&!(4 in frames),'counted, and read as nothing');",
+        "frames door hook: a host that makes nothing answers null");
+    door_check(w.calls == 1, "frames door hook: a refused frame is not asked for again at each read");
+    door_run(page.realm,
+        "const f=document.body.lastChild;f.remove();assert(frames.length===4,'gone');"
+        "document.body.appendChild(f);assert(f.contentWindow===null,'asked again');",
+        "frames door hook: a refused iframe put back is offered again");
+    door_check(w.calls == 2, "frames door hook: asked once more, after it was put back");
+
+    door_check(os64_dom_frames_wanted(page.cluster, NULL, NULL, &out) == OS64_JS_OK, "frames door hook: cleared");
+    w.calls = 0;
+    door_run(page.realm,
+        "const f=document.createElement('iframe');document.body.appendChild(f);"
+        "assert(f.contentWindow===null&&frames.length===4&&frames[4]===undefined,'no hook, nothing made');",
+        "frames door hook: with no hook the same script reads null");
+    door_check(w.calls == 0, "frames door hook: a cleared hook is never called");
+    door_close(&page);
+    door_check(settled(), "frames door hook: teardown returns every allocation");
+}
+
+/* With the modern switch off, the frames row is gone whole; the windows
+ * still know each other. */
+static void door_classic_cases(door_settled_fn settled)
+{
+    DoorPage page;
+    os64_js_outcome_t out;
+    door_check(door_open(&page, false, true) && door_root(&page), "frames door classic: parent");
+    const os64_html_node_t *one = door_find(page.document->document, "one");
+    os64_dom_child_t first = door_child(&page, &page.a, "https://a.test/first");
+    door_check(os64_dom_context_create(page.cluster, page.context, first.binding, one, "first", &out).context != NULL,
+        "frames door classic: a child");
+    door_run(page.realm,
+        "const one=document.getElementById('one');"
+        "assert(!('contentWindow' in one)&&!('contentDocument' in one)&&!('getSVGDocument' in one),'no members');"
+        "assert(typeof HTMLIFrameElement==='undefined','no interface');"
+        "assert(frames.length===1&&frames[0].parent===window,'the window tree');",
+        "frames door classic: none of the members exist");
+    door_close(&page);
+    door_check(settled(), "frames door classic: teardown returns every allocation");
+}
+
+/* A policy that allows everything and counts what it was asked. */
+typedef struct {
+    unsigned asked;
+    os64_dom_t *source, *target;
+} DoorAsked;
+
+static bool door_asked_snapshot(void *opaque, os64_dom_t *source, os64_dom_t *target,
+    os64_dom_frame_nav_snapshot_t *snapshot)
+{
+    DoorAsked *asked = opaque;
+    asked->asked++;
+    asked->source = source;
+    asked->target = target;
+    snapshot->target_loaded = true;
+    return true;
+}
+
+static bool door_asked_allow(void *opaque, const os64_dom_frame_nav_request_t *request, os64_dom_frame_nav_phase_t phase)
+{
+    (void)opaque; (void)request; (void)phase;
+    return true;
+}
+
+/* What the binding's own queue holds, released; kind NONE when empty. */
+static os64_dom_navigation_t door_take(os64_dom_t *binding, os64_html_document_t *document)
+{
+    os64_dom_navigation_t ask;
+    if (!os64_dom_take_navigation(binding, &ask)) return ask;
+    if (ask.node) os64_html_release(document, ask.node);
+    if (ask.submitter) os64_html_release(document, ask.submitter);
+    return ask;
+}
+
+static const char door_nav_html[] =
+    "<!doctype html><html><head><title>parent</title></head><body>"
+    "<iframe id=one name=first></iframe><a id=link href=/linked>link</a>"
+    "<form id=form action=/sent><button id=send>send</button></form></body></html>";
+static const char door_nav_child_html[] =
+    "<!doctype html><html><head><title>child</title></head><body><a id=link href=/inner>link</a></body></html>";
+
+/* WHO ASKS decides where a navigation goes: a root's own document keeps the
+ * binding's queue, with the node, submitter and delta the door cannot carry;
+ * a framed document, and another document asking of the root, go through the
+ * door (or, for history, are not made). */
+static void door_navigation_cases(door_settled_fn settled)
+{
+    DoorPage page;
+    os64_js_outcome_t out;
+    DoorAsked asked = {0};
+    os64_dom_frame_nav_policy_t policy = {.opaque = &asked, .snapshot = door_asked_snapshot, .allow = door_asked_allow};
+    door_check(door_open_showing(&page, true, true, door_nav_html) && door_root(&page) &&
+        os64_dom_frames_navigation_policy(page.cluster, &policy, &out) == OS64_JS_OK,
+        "frames door navigation: a root and a policy");
+    const os64_html_node_t *one = door_find(page.document->document, "one");
+    const os64_html_node_t *link = door_find(page.document->document, "link");
+    const os64_html_node_t *form = door_find(page.document->document, "form");
+    const os64_html_node_t *send = door_find(page.document->document, "send");
+    os64_html_document_t *inner = NULL;
+    os64_dom_child_t child = door_child_showing(&page, &page.a, "https://a.test/child", door_nav_child_html, &inner);
+    os64_dom_context_result_t framed = os64_dom_context_create(page.cluster, page.context, child.binding, one, "first", &out);
+    door_check(framed.context != NULL, "frames door navigation: a same-origin child");
+
+    door_run(page.realm, "location.href='/next';", "frames door navigation: the root sets its own location");
+    os64_dom_navigation_t ask = door_take(page.binding, page.document);
+    door_check(ask.kind == OS64_DOM_NAVIGATE_URL && !strcmp(ask.url, "https://a.test/next") && asked.asked == 0,
+        "frames door navigation: the root's own location ask is the binding's, the policy not asked");
+    door_run(page.realm, "location.replace('/instead');", "frames door navigation: the root replaces itself");
+    ask = door_take(page.binding, page.document);
+    door_check(ask.kind == OS64_DOM_NAVIGATE_REPLACE && !strcmp(ask.url, "https://a.test/instead") && asked.asked == 0,
+        "frames door navigation: the root's own replace is the binding's");
+    door_run(page.realm, "location.reload();", "frames door navigation: the root reloads itself");
+    ask = door_take(page.binding, page.document);
+    door_check(ask.kind == OS64_DOM_NAVIGATE_RELOAD && asked.asked == 0,
+        "frames door navigation: the root's own reload is the binding's");
+    door_run(page.realm, "history.back();", "frames door navigation: the root goes back");
+    ask = door_take(page.binding, page.document);
+    door_check(ask.kind == OS64_DOM_NAVIGATE_HISTORY && ask.delta == -1,
+        "frames door navigation: the root's own history call keeps its delta");
+    door_run(page.realm, "document.getElementById('link').click();", "frames door navigation: the root's link");
+    ask = door_take(page.binding, page.document);
+    door_check(ask.kind == OS64_DOM_NAVIGATE_FOLLOW && ask.node == link && asked.asked == 0,
+        "frames door navigation: the root's link is followed with its node");
+    door_run(page.realm, "document.getElementById('send').click();", "frames door navigation: the root's form");
+    ask = door_take(page.binding, page.document);
+    door_check(ask.kind == OS64_DOM_NAVIGATE_SUBMIT && ask.node == form && ask.submitter == send && asked.asked == 0,
+        "frames door navigation: the root's form is submitted with its submitter");
+
+    door_run(child.realm, "location.href='/elsewhere';", "frames door navigation: the child sets its own location");
+    ask = door_take(child.binding, inner);
+    door_check(ask.kind == OS64_DOM_NAVIGATE_NONE && asked.asked == 1 && asked.source == child.binding &&
+        asked.target == child.binding, "frames door navigation: the child's own ask goes through the door");
+    door_run(child.realm, "document.getElementById('link').click();history.back();",
+        "frames door navigation: the child's link and history");
+    ask = door_take(child.binding, inner);
+    door_check(ask.kind == OS64_DOM_NAVIGATE_NONE && asked.asked == 1,
+        "frames door navigation: the child's link and history are not made");
+
+    door_run(child.realm, "parent.location.href='/from-child';",
+        "frames door navigation: the child sets the root's location");
+    ask = door_take(page.binding, page.document);
+    door_check(ask.kind == OS64_DOM_NAVIGATE_NONE && asked.asked == 2 && asked.source == child.binding &&
+        asked.target == page.binding, "frames door navigation: a root asked by another binding goes through the door");
+    door_run(child.realm, "parent.history.back();", "frames door navigation: the child sends the root back");
+    ask = door_take(page.binding, page.document);
+    door_check(ask.kind == OS64_DOM_NAVIGATE_NONE && asked.asked == 2,
+        "frames door navigation: a history call another binding makes of the root is not made");
+    door_run(page.realm, "frames[0].location.href='/to-child';",
+        "frames door navigation: the root sets the child's location");
+    door_check(asked.asked == 3 && asked.source == page.binding && asked.target == child.binding &&
+        door_take(page.binding, page.document).kind == OS64_DOM_NAVIGATE_NONE,
+        "frames door navigation: the root asking of its child goes through the door");
+    door_close(&page);
+    door_check(settled(), "frames door navigation: teardown returns every allocation");
+}
+
+/* A provider and a renderer that do nothing but count, so the case can ask
+ * whether the cluster's teardown gave back everything a script took. */
+static struct { size_t reserved, reserves, opened, closed, sources, released; } door_audio;
+static bool door_audio_reserve(void *opaque, size_t bytes)
+{
+    (void)opaque;
+    door_audio.reserved += bytes;
+    door_audio.reserves++;
+    return true;
+}
+static void door_audio_release(void *opaque, size_t bytes) { (void)opaque; door_audio.reserved -= bytes; }
+static void *door_audio_open(void) { door_audio.opened++; return &door_audio; }
+static void door_audio_close(void *context) { (void)context; door_audio.closed++; }
+static void door_audio_run(void *context, bool running) { (void)context; (void)running; }
+static double door_audio_time(void *context) { (void)context; return 0; }
+static void *door_audio_reserve_source(void *context) { (void)context; door_audio.sources++; return &door_audio.sources; }
+static void door_audio_start(void *context, void *source, const float *const *planes, uint32_t channels,
+    uint32_t length, float sample_rate, double when, double offset, double rate, bool connected)
+{
+    (void)context; (void)source; (void)planes; (void)channels; (void)length; (void)sample_rate;
+    (void)when; (void)offset; (void)rate; (void)connected;
+}
+static void door_audio_update(void *context, void *source, double rate, bool connected, double stop)
+{
+    (void)context; (void)source; (void)rate; (void)connected; (void)stop;
+}
+static bool door_audio_ended(void *context, void *source) { (void)context; (void)source; return false; }
+static void door_audio_source_release(void *context, void *source) { (void)context; (void)source; door_audio.released++; }
+
+/* A document of many elements is admitted and given its root context: the
+ * installation's reads of the global that miss reach the window's named
+ * properties, which walk the document with no page's call to budget them,
+ * and a page's own miss still walks it under its budget. */
+static void door_large_cases(door_settled_fn settled)
+{
+    static char html[16384];
+    size_t at = (size_t)snprintf(html, sizeof(html), "<!doctype html>");
+    for (int i = 0; i < 300 && at < sizeof(html) - 64; i++)
+        at += (size_t)snprintf(html + at, sizeof(html) - at, "<p>%d</p>", i);
+    snprintf(html + at, sizeof(html) - at, "<p id=last>last</p>");
+    DoorPage page;
+    door_check(door_open_showing(&page, true, true, html) && door_root(&page),
+        "frames door: a document of three hundred elements is admitted and gets its context");
+    if (page.context)
+        door_run(page.realm, "assert(typeof noSuchName === 'undefined' && window.last.id === 'last', "
+            "'a miss and a named element, read through the walk');", "frames door: a large document's names");
+    door_close(&page);
+    door_check(settled(), "frames door large: teardown returns every allocation");
+}
+
+/* The names a binding's global-miss hook heard, joined by '|'. */
+static char door_misses[256];
+
+static void door_miss_heard(void *opaque, const char *name)
+{
+    (void)opaque;
+    size_t at = strlen(door_misses);
+    snprintf(door_misses + at, sizeof(door_misses) - at, "%s%s", at ? "|" : "", name);
+}
+
+/* A cluster member's `window` and `self` are its proxy: a miss read through
+ * them is told to the hook as a bare name's is, a name found is not, and a
+ * same-origin child reading the parent's proxy is not the parent's census. */
+static void door_miss_cases(door_settled_fn settled)
+{
+    DoorPage page;
+    door_check(door_open(&page, true, true) && door_root(&page), "frames door miss: parent and its context");
+    const os64_html_node_t *one = door_find(page.document->document, "one");
+    os64_js_outcome_t out;
+    os64_dom_child_t first = door_child(&page, &page.a, "https://a.test/first");
+    os64_dom_context_result_t c1 = os64_dom_context_create(page.cluster, page.context, first.binding, one,
+        "first", &out);
+    door_check(c1.context && c1.consumed, "frames door miss: a same-origin child in its context");
+    door_misses[0] = 0;
+    os64_dom_set_global_miss(page.binding, door_miss_heard, NULL);
+    door_run(page.realm,
+        "assert(window.noSuchA===undefined&&self.noSuchB===undefined&&typeof noSuchC==='undefined','misses');"
+        "assert(window.plain.id==='plain'&&typeof window.document==='object','found');",
+        "frames door miss: the parent reads its own global");
+    door_run(first.realm, "assert(parent.noSuchD===undefined,'the parent asked from the child');",
+        "frames door miss: the child reads the parent");
+    door_check(!strcmp(door_misses, "noSuchA|noSuchB|noSuchC"),
+        "frames door miss: the hook heard the parent's three misses, through the proxy and bare, and nothing else");
+    if (strcmp(door_misses, "noSuchA|noSuchB|noSuchC"))
+        fprintf(stderr, "frames door miss: heard %s\n", door_misses);
+    /* What the page then gives a name answers by it and is heard no more;
+     * renamed, the old name is a miss again; a child context keeps its name
+     * over an element's. */
+    door_misses[0] = 0;
+    door_run(page.realm,
+        "const late=document.createElement('p');late.id='noSuchA';document.body.append(late);"
+        "assert(window.noSuchA===late,'given');late.id='renamedA';"
+        "assert(window.noSuchA===undefined&&window.renamedA===late,'renamed');"
+        "const twin=document.createElement('p');twin.id='first';document.body.append(twin);"
+        "assert(window.first===frames[0],'the child keeps its name');twin.remove();late.remove();"
+        "assert(window.renamedA===undefined,'removed');",
+        "frames door miss: names the page gives, renames and removes");
+    door_check(!strcmp(door_misses, "noSuchA|renamedA"),
+        "frames door miss: the hook heard the renamed name and the removed one, and nothing found");
+    if (strcmp(door_misses, "noSuchA|renamedA"))
+        fprintf(stderr, "frames door miss: heard %s\n", door_misses);
+    os64_dom_set_global_miss(page.binding, NULL, NULL);
+    door_close(&page);
+    door_check(settled(), "frames door miss: teardown returns every allocation");
+}
+
+/* A page's own script on its own window, which the own-realm paths answer
+ * without the access walk (d_own_realm), held to the answers the walk gives
+ * when another realm asks: an author's accessor sees the window as `this`,
+ * getter and setter, through `window.`, `self.`, `globalThis.` and a bare
+ * name; `window.x` and a bare `x` are one property both ways; a receiver
+ * that is not the window is kept; an index key and a child's name answer as
+ * they do from anywhere. */
+static const char door_own_script[] =
+    "globalThis.seen=[];"
+    "Object.defineProperty(window,'acc',{get(){seen.push(this===window&&this===self&&this===globalThis);return 5},"
+        "set(v){seen.push(this===window&&v===6)},configurable:true});"
+    "assert(window.acc===5&&self.acc===5&&globalThis.acc===5&&acc===5,'the getter answers');"
+    "window.acc=6;self.acc=6;globalThis.acc=6;acc=6;"
+    "assert(seen.length===8&&seen.every(x=>x),'an accessor sees the window: '+seen);"
+    "Object.defineProperty(window,'strictWho',{get(){'use strict';return this},"
+        "set(v){'use strict';seen.push(this)},configurable:true});"
+    "assert(window.strictWho===window&&strictWho===window,'a strict getter');"
+    "window.strictWho=1;assert(seen.pop()===window,'a strict setter');"
+    "window.wx=1;assert(wx===1&&'wx' in window&&Object.keys(window).includes('wx'),'window.x, then x');"
+    "var bx=2;assert(window.bx===2&&'bx' in window,'a var, then window.x');"
+    "window.bx=3;assert(bx===3,'window.x writes the var');"
+    "implicitX=4;assert(window.implicitX===4,'a sloppy assignment, then window.x');"
+    "let lx=5;assert(window.lx===undefined&&!('lx' in window),'a let is no property');"
+    "Object.defineProperty(window,'ro',{value:1,writable:false,configurable:true});"
+    "window.ro=2;assert(window.ro===1,'a read-only property is kept');"
+    "let refused;try{(function(){'use strict';window.ro=2})()}catch(e){refused=e.name}"
+    "assert(refused==='TypeError','strict assignment to it throws');"
+    "const other={};"
+    "Object.defineProperty(window,'who',{get(){return this},set(v){this.put=v},configurable:true});"
+    "assert(Reflect.get(window,'who',other)===other&&Reflect.get(window,'who')===window&&"
+        "Reflect.get(window,'who',window)===window,'Reflect.get keeps its receiver');"
+    "assert(Reflect.set(window,'who',7,other)&&other.put===7&&!('put' in window),'Reflect.set keeps its receiver');"
+    "assert(Reflect.set(window,'who',8)&&window.put===8,'and the window is the window');"
+    "assert(Reflect.set(window,'dataKey',9,other)&&other.dataKey===9&&!('dataKey' in window),'a data set lands on the receiver');"
+    "assert(Reflect.has(window,'wx')&&!Reflect.has(window,'nothingHere'),'has');"
+    "assert(window[0]===frames[0]&&window[1]===frames[1]&&window.length===2&&(0 in window)&&!(2 in window),'index keys');"
+    "assert(window.first===frames[0],'a child by its name');"
+    "assert(window[4294967294]===undefined&&!(4294967294 in window),'the largest index');"
+    "window[4294967295]='big';assert(window['4294967295']==='big','one past it is a name');"
+    "assert(!Reflect.set(window,'0',1)&&!Reflect.set(window,'4294967294',1),'an index is never set');"
+    "refused=undefined;try{(function(){'use strict';window[0]=1})()}catch(e){refused=e.name}"
+    "assert(refused==='TypeError','strict index assignment throws');"
+    "globalThis.readOwn=k=>window[k];"
+    "globalThis.topGet=Object.getOwnPropertyDescriptor(window,'top').get;";
+
+/* The page, a same-origin child, a cross-origin child, and the same-origin
+ * child's document replaced while a function it left behind is still held. */
+static void door_own_realm_cases(door_settled_fn settled)
+{
+    DoorPage page;
+    os64_js_outcome_t out;
+    door_check(door_open(&page, true, true) && door_root(&page), "frames door own realm: parent");
+    const os64_html_node_t *one = door_find(page.document->document, "one");
+    const os64_html_node_t *two = door_find(page.document->document, "two");
+    os64_dom_child_t first = door_child(&page, &page.a, "https://a.test/first");
+    os64_dom_child_t second = door_child(&page, &page.b, "https://b.test/second");
+    os64_dom_context_t *c1 = os64_dom_context_create(page.cluster, page.context, first.binding, one, "first", &out).context;
+    os64_dom_context_t *c2 = os64_dom_context_create(page.cluster, page.context, second.binding, two, "second", &out).context;
+    door_check(c1 && c2, "frames door own realm: two children");
+    door_run(page.realm, door_own_script, "frames door own realm: the page's own window");
+    /* An element's name read through the forward: the raw global's chain
+     * reaches the named-properties object, and its index, as a bare name
+     * does. A change marks the names it touches unknown, and the reads after
+     * it walk for them; the host build checks each answer against a walk. */
+    door_run(page.realm,
+        "let e=document.createElement('div');e.id='nx';document.body.append(e);"
+        "assert(window.nx===e&&nx===e&&('nx' in window)&&Reflect.has(window,'nx'),'a name, three ways');"
+        "assert(window.ny===undefined&&typeof ny==='undefined'&&!('ny' in window),'an absent name, three ways');"
+        "e.id='ny';"
+        "assert(window.ny===e&&ny===e&&('ny' in window),'the new name after the change');"
+        "assert(window.nx===undefined&&typeof nx==='undefined'&&!('nx' in window),'the old name after the change');"
+        "let f=document.createElement('img');f.name='ny';document.body.append(f);"
+        "assert(window.ny instanceof HTMLCollection&&window.ny.length===2&&ny.length===2&&window.ny[1]===f,'two');"
+        "f.remove();e.remove();"
+        "assert(window.ny===undefined&&typeof ny==='undefined'&&!('ny' in window),'removed');",
+        "frames door own realm: an element's name through the forward, before and after a change");
+    door_run(first.realm,
+        "assert(parent.acc===5&&parent.wx===1&&parent.bx===3&&parent.who===parent,'a sibling reads');"
+        "assert(Reflect.get(parent,'who',window)===window,'and keeps its receiver');"
+        "parent.fromChild=1;assert(parent.fromChild===1&&Reflect.has(parent,'fromChild'),'a sibling writes');"
+        "assert(parent[0]===window&&parent.first===window&&parent.length===2,'a sibling indexes');"
+        "assert(parent.readOwn('wx')===1,'the page\\'s function, called from here, reads its own window');"
+        "assert(Function.prototype.call.call(parent.topGet,parent)===parent,'its getter, through this realm\\'s call');"
+        "globalThis.childRead=k=>parent[k];"
+        "parent.leftRead=()=>window.x;parent.leftWrite=v=>{window.x=v};window.x='old';",
+        "frames door own realm: a same-origin sibling");
+    door_run(second.realm,
+        "denied(()=>parent.acc);denied(()=>parent.wx);denied(()=>{parent.wx=2});denied(()=>Reflect.has(parent,'wx'));"
+        "assert(parent.length===2&&parent[1]===window&&parent.top===parent,'the cross-origin set');",
+        "frames door own realm: a cross-origin realm");
+    door_run(page.realm,
+        "assert(seen.length===9&&seen[8]===true,'the sibling\\'s read of the accessor saw the window');"
+        "assert(wx===1&&fromChild===1,'the sibling\\'s write is the page\\'s');"
+        "assert(frames[0].childRead('wx')===1,'the sibling\\'s function, called from here');"
+        "assert(frames[0].Function.prototype.call.call(topGet,window)===window,'a getter through another realm\\'s call');"
+        "assert(frames[0].x==='old'&&leftRead()==='old','the frame\\'s window before replacement');",
+        "frames door own realm: the page after its children");
+    os64_dom_child_t next = door_child(&page, &page.a, "https://a.test/next");
+    door_check(os64_dom_context_replace(c1, 1, next.binding, &out) == OS64_JS_OK,
+        "frames door own realm: the same-origin child is replaced");
+    door_run(page.realm,
+        "denied(()=>leftRead());denied(()=>leftWrite('late'));"
+        "assert(frames[0].x===undefined&&!('x' in frames[0]),'the new document has no x');"
+        "frames[0].handed=leftRead;frames[0].handedWrite=leftWrite;",
+        "frames door own realm: a departed document's function reaches nothing");
+    door_run(next.realm,
+        "denied(()=>handed());denied(()=>handedWrite('late'));"
+        "assert(window.x===undefined&&typeof x==='undefined','and its window has none');"
+        "window.x='new';assert(x==='new'&&parent.frames[0].x==='new','the new document\\'s own window');",
+        "frames door own realm: the new document, handed the departed function");
+    door_close(&page);
+    door_check(settled(), "frames door own realm: teardown returns every allocation");
+}
+
+/* The audio constructor installs AudioBuffer and AudioContext in a cluster
+ * binding; the plain one does not; a table that breaks the standalone rules
+ * is refused and consumes nothing. */
+static void door_audio_cases(door_settled_fn settled)
+{
+    const os64_dom_web_audio_provider_t provider = {NULL, door_audio_reserve, door_audio_release};
+    const os64_dom_audio_live_t live = {door_audio_open, door_audio_close, door_audio_run, door_audio_time,
+        door_audio_reserve_source, door_audio_start, door_audio_update, door_audio_ended, door_audio_source_release};
+    DoorPage page;
+    memset(&door_audio, 0, sizeof(door_audio));
+    door_check(door_open_audio(&page, true, true, door_parent_html, &provider, &live) && door_root(&page),
+        "frames door audio: a root made with the audio constructor");
+    door_run(page.realm,
+        "assert(typeof AudioContext==='function'&&typeof AudioBuffer==='function','both exist');"
+        "const b=new AudioBuffer({length:64,sampleRate:8000,numberOfChannels:2});"
+        "assert(b.length===64&&b.numberOfChannels===2,'a buffer');"
+        "const c=new AudioContext();assert(c.state!==undefined,'a context');",
+        "frames door audio: AudioContext and AudioBuffer exist and work");
+    door_check(door_audio.reserves == 2 && door_audio.opened == 1, "frames door audio: the tables are the binding's");
+    door_close(&page);
+    door_check(door_audio.reserved == 0 && door_audio.closed == door_audio.opened,
+        "frames door audio: teardown gives the samples back and closes the context");
+    door_check(settled(), "frames door audio: teardown returns every allocation");
+
+    door_check(door_open(&page, true, true) && door_root(&page), "frames door audio: a root made without");
+    door_run(page.realm,
+        "assert(typeof AudioContext==='undefined'&&typeof AudioBuffer==='undefined','neither exists');",
+        "frames door audio: without the tables neither interface exists");
+    door_close(&page);
+    door_check(settled(), "frames door audio: plain teardown returns every allocation");
+
+    os64_js_config_t config = {.limits = {64u << 20, 256 * 1024, 64 * 1024, 1000, 100}};
+    os64_js_outcome_t out;
+    os64_js_runtime_t *runtime = NULL;
+    os64_dom_cluster_limits_t limits = {64u << 20, 16u << 20, 8u << 20, 256u << 20, 128u << 20};
+    door_check(os64_js_create_with_teardown(&config, OS64_JS_TEARDOWN_FATAL, OS64_JS_ABI_ID, &runtime, &out) == OS64_JS_OK,
+        "frames door audio: refusal runtime");
+    os64_dom_cluster_t *cluster = os64_dom_cluster_create_with_browser_jobs(runtime, &limits, &out);
+    os64_js_realm_t *realm = os64_js_primary_realm(runtime, OS64_JS_ABI_ID, &out);
+    way_origin_t a;
+    way_origin_of("https://a.test/", 0, &a);
+    const os64_dom_web_audio_provider_t half = {NULL, door_audio_reserve, NULL};
+    for (int which = 0; which < 2; ++which) {
+        DoorDocument d = door_parse(door_parent_html);
+        os64_dom_options_t options = door_options("https://a.test/parent", true);
+        os64_dom_admission_t admission = os64_dom_create_in_realm_with_origin_and_audio(cluster, realm,
+            d.document, d.state, &options, &a, which ? NULL : &half, which ? &live : NULL, &out);
+        door_check(!admission.binding && !admission.consumed && out.status == OS64_JS_BAD_ARGUMENT,
+            which ? "frames door audio: a renderer without a provider is refused, nothing consumed"
+                  : "frames door audio: a provider missing a hook is refused, nothing consumed");
+        door_unconsumed(&d, admission.consumed);
+    }
+    os64_dom_cluster_drain(cluster);
+    os64_js_destroy(runtime);
+    os64_dom_cluster_free(cluster);
+    door_check(settled(), "frames door audio: refusal teardown returns every allocation");
+}
+
+/* THE READERS WITH A HOOK (IFRAME.md, F.7.16 as built): a host that makes
+ * a frame's context only when script touches it, as B1's will, and names it
+ * by the iframe's name attribute at that moment. `length`, `frames[i]` and
+ * named access count the document tree's iframes, untouched ones included,
+ * and a touch through any of them asks the hook. */
+typedef struct {
+    DoorPage *page;
+    unsigned calls, made;
+    bool refuse;    /* make nothing: the frame is refused */
+} DoorReader;
+
+static void door_reader_wanted(void *opaque, os64_dom_t *holder, const os64_html_node_t *element)
+{
+    DoorReader *r = opaque;
+    r->calls++;
+    if (holder != r->page->binding || r->refuse) return;
+    const os64_html_attr_t *name = os64_html_attr(element, "name");
+    os64_dom_child_t child = door_child(r->page, &r->page->a, "https://a.test/framed");
+    if (child.state != OS64_DOM_CHILD_ACTIVE) return;
+    os64_js_outcome_t out;
+    if (os64_dom_context_create(r->page->cluster, r->page->context, child.binding, element,
+            name ? name->value : "", &out).context)
+        r->made++;
+}
+
+static const char door_reader_names_html[] =
+    "<!doctype html><html><head><title>names</title></head><body>"
+    "<img name=f><iframe id=one name=f></iframe><iframe id=two name=second></iframe>"
+    "<iframe id=three></iframe><iframe id=four name=far></iframe></body></html>";
+
+static void door_reader_name_cases(door_settled_fn settled)
+{
+    DoorPage page;
+    os64_js_outcome_t out;
+    door_check(door_open_showing(&page, true, true, door_reader_names_html) && door_root(&page),
+        "frames door readers, names: parent");
+    DoorReader r = {.page = &page};
+    door_check(os64_dom_frames_wanted(page.cluster, door_reader_wanted, &r, &out) == OS64_JS_OK,
+        "frames door readers, names: the hook");
+    os64_dom_child_t foreign = door_child(&page, &page.b, "https://b.test/foreign");
+    door_check(os64_dom_context_create(page.cluster, page.context, foreign.binding,
+        door_find(page.document->document, "three"), "x", &out).context != NULL,
+        "frames door readers, names: the host makes a cross-origin frame itself");
+    door_run(page.realm,
+        "assert(frames.length===4&&window.length===4,'four frames, three untouched');"
+        "assert('f' in window&&'second' in window&&'far' in window,'untouched frames are named by their attribute');"
+        "assert(!('x' in window),'a cross-origin frame is not visible by name');",
+        "frames door readers, names: length and has-checks on untouched frames");
+    door_check(r.calls == 0, "frames door readers, names: counting and has-checks make nothing");
+    door_run(foreign.realm,
+        "assert('second' in parent,'a has-check sees an untouched frame');"
+        "const w=parent.far;assert(w!==undefined&&w===parent.frames[3],'reached by name');"
+        "denied(()=>parent.nosuch);",
+        "frames door readers, names: a cross-origin reader reaches an untouched frame by name");
+    door_check(r.calls == 1 && r.made == 1,
+        "frames door readers, names: the cross-origin read asked the hook once, its has-check not at all");
+    door_run(page.realm,
+        "const one=document.getElementById('one'),img=document.querySelector('img');"
+        "const w=window.f;"
+        "assert(w!==img&&w===frames[0]&&w===one.contentWindow&&w.name==='f','the frame comes before the image');",
+        "frames door readers, names: an untouched frame's name, on the own-realm path, asks the hook");
+    door_check(r.calls == 2 && r.made == 2, "frames door readers, names: asked once for the named frame");
+    door_run(page.realm,
+        "const two=document.getElementById('two');two.setAttribute('name','g');"
+        "assert(!('second' in window)&&'g' in window,'the attribute as it reads now');"
+        "const w=window.g;assert(w===frames[1]&&w.name==='g','made under the new name');"
+        "two.setAttribute('name','second');"
+        "assert(window.g===w&&!('second' in window),'a live frame answers by its context name');",
+        "frames door readers, names: an untouched frame's name follows its attribute");
+    door_check(r.calls == 3, "frames door readers, names: asked once for the renamed frame");
+    door_close(&page);
+    door_check(settled(), "frames door readers, names: teardown returns every allocation");
+}
+
+static const char door_reader_html[] =
+    "<!doctype html><html><head><title>readers</title></head><body>"
+    "<iframe id=one name=first></iframe><iframe id=two name=second></iframe><div id=host></div></body></html>";
+
+static void door_reader_removal_cases(door_settled_fn settled)
+{
+    DoorPage page;
+    os64_js_outcome_t out;
+    door_check(door_open_showing(&page, true, true, door_reader_html) && door_root(&page),
+        "frames door readers: parent");
+    DoorReader r = {.page = &page};
+    door_check(os64_dom_frames_wanted(page.cluster, door_reader_wanted, &r, &out) == OS64_JS_OK,
+        "frames door readers: the hook");
+    door_run(page.realm,
+        "const list=document.querySelectorAll('iframe');"
+        "const w1=frames[1];assert(w1===list[1].contentWindow&&w1.name==='second','the second first');"
+        "const w0=window[0];assert(w0===list[0].contentWindow&&w0!==w1&&w0.name==='first','then the first');"
+        "assert(frames[2]===undefined&&!(2 in frames),'nothing past the end');",
+        "frames door readers: an index is tree order, whatever order the frames are made in");
+    door_check(r.calls == 2 && r.made == 2, "frames door readers: an own-realm index asks the hook");
+    door_run(page.realm,
+        "const ifr=document.getElementById('one'),w=frames[0];ifr.remove();"
+        "assert(frames.length===1,'counted no more');"
+        "assert(w.closed===true&&w.parent===null&&w.top===null&&w.length===0,'closed at once');"
+        "assert(ifr.contentWindow===null&&ifr.contentDocument===null,'the element holds no window');"
+        "assert(frames[0]===document.getElementById('two').contentWindow&&window.first===undefined,'the rest move up');",
+        "frames door readers: a removal is seen at once");
+    door_check(r.calls == 2, "frames door readers: a removed iframe asks nothing");
+    door_run(page.realm,
+        "const ifr=document.getElementById('two'),w=ifr.contentWindow;"
+        "ifr.remove();document.body.append(ifr);"
+        "const n=ifr.contentWindow;"
+        "assert(n!==null&&n!==w&&w.closed===true&&n.closed===false,'a new window; the old one stays closed');"
+        "assert(frames.length===1&&frames[0]===n&&window.second===n,'the new one is counted and named');",
+        "frames door readers: removed and put back in one task is a new frame");
+    door_check(r.calls == 3 && r.made == 3, "frames door readers: the iframe put back asked again");
+    door_run(page.realm,
+        "const s=document.getElementById('host').attachShadow({mode:'open'});"
+        "const f=document.createElement('iframe');f.name='shadowed';s.append(f);"
+        "assert(frames.length===1,'not counted');"
+        "const w=f.contentWindow;assert(w!==null&&w.parent===window,'a window through contentWindow');"
+        "assert(frames.length===1&&frames[0]!==w&&frames[1]===undefined,'not at an index');"
+        "assert(!('shadowed' in window)&&window.shadowed===undefined,'not named');",
+        "frames door readers: an iframe in a shadow tree is not one of the window's frames");
+    door_check(r.calls == 4 && r.made == 4, "frames door readers: the shadow tree's iframe was made on its touch");
+    door_close(&page);
+    door_check(settled(), "frames door readers: teardown returns every allocation");
+}
+
+/* FRAMES INSIDE A REMOVED FRAME are gone with it, as HTML destroys a removed
+ * navigable's children: the outer frame's document holds two iframes, the
+ * hook makes the first, and the outer iframe is removed. */
+typedef struct {
+    DoorPage *page;
+    unsigned calls;
+    os64_dom_t *outer;
+    os64_dom_context_t *outer_context;
+} DoorNested;
+
+static const char door_nested_child_html[] =
+    "<!doctype html><html><head><title>outer</title></head><body>"
+    "<iframe id=inner name=inner></iframe><iframe id=spare name=spare></iframe></body></html>";
+
+static void door_nested_wanted(void *opaque, os64_dom_t *holder, const os64_html_node_t *element)
+{
+    DoorNested *n = opaque;
+    n->calls++;
+    os64_js_outcome_t out;
+    if (holder == n->page->binding) {
+        os64_dom_child_t child = door_child_showing(n->page, &n->page->a, "https://a.test/outer",
+            door_nested_child_html, NULL);
+        if (child.state != OS64_DOM_CHILD_ACTIVE) return;
+        os64_dom_context_t *made = os64_dom_context_create(n->page->cluster, n->page->context, child.binding,
+            element, "outer", &out).context;
+        if (made) { n->outer = child.binding; n->outer_context = made; }
+    } else if (holder == n->outer) {
+        os64_dom_child_t child = door_child(n->page, &n->page->a, "https://a.test/inner");
+        if (child.state == OS64_DOM_CHILD_ACTIVE)
+            os64_dom_context_create(n->page->cluster, n->outer_context, child.binding, element, "inner", &out);
+    }
+}
+
+static const char door_nested_html[] =
+    "<!doctype html><html><head><title>nested</title></head><body>"
+    "<div id=box><iframe id=outer name=outer></iframe></div><ul id=list></ul></body></html>";
+
+static void door_reader_nested_cases(door_settled_fn settled)
+{
+    DoorPage page;
+    os64_js_outcome_t out;
+    door_check(door_open_showing(&page, true, true, door_nested_html) && door_root(&page),
+        "frames door readers, nested: parent");
+    DoorNested n = {.page = &page};
+    door_check(os64_dom_frames_wanted(page.cluster, door_nested_wanted, &n, &out) == OS64_JS_OK,
+        "frames door readers, nested: the hook");
+    door_run(page.realm,
+        "const outer=document.getElementById('outer'),wa=outer.contentWindow;globalThis.outer=outer;"
+        "globalThis.inner=wa.document.getElementById('inner');globalThis.spare=wa.document.getElementById('spare');"
+        "const wb=inner.contentWindow;globalThis.wa=wa;globalThis.wb=wb;"
+        "assert(wa!==null&&wb!==null&&wb.parent===wa&&wb.top===window&&wa.length===2,'a frame in a frame');",
+        "frames door readers, nested: the outer frame and its first inner frame are made");
+    door_check(n.calls == 2, "frames door readers, nested: one ask each");
+    os64_dom_context_t *inner_context = os64_dom_context_child(n.outer_context, 0);
+    uint64_t removed = os64_dom_cluster_frames_removed(page.cluster);
+    door_check(inner_context && !os64_dom_context_removed(n.outer_context) && !os64_dom_context_removed(inner_context) &&
+        !os64_dom_context_removed(NULL) && os64_dom_cluster_frames_removed(NULL) == 0,
+        "frames door readers, nested: no context reads removed before a removal");
+    door_run(page.realm,
+        "const list=document.getElementById('list');"
+        "list.innerHTML='<li>a</li><li>b</li>'+'<li>c</li>'.repeat(50);list.textContent='';"
+        "const d=document.createElement('div');d.innerHTML='<p><b>x</b></p>';d.firstChild.remove();"
+        "assert(!wa.closed&&!wb.closed&&frames.length===1&&frames[0]===wa,'removals elsewhere leave the frames');",
+        "frames door readers, nested: a drained fragment, an emptied list and a detached removal mark nothing");
+    door_check(os64_dom_cluster_frames_removed(page.cluster) == removed,
+        "frames door readers, nested: removals elsewhere leave the count");
+    door_run(page.realm,
+        "document.getElementById('box').remove();"
+        "assert(wa.closed===true&&wb.closed===true,'both windows close');"
+        "assert(wb.parent===null&&wb.top===null&&wb.length===0,'the inner window has no parent, top or frames');"
+        "assert(inner.contentWindow===null&&inner.contentDocument===null,'the inner iframe holds no window');"
+        "assert(spare.contentWindow===null,'an untouched iframe in the removed frame is offered to nobody');"
+        "assert(frames.length===0,'counted no more');",
+        "frames door readers, nested: removing the outer iframe removes the frames in it");
+    door_check(n.calls == 2, "frames door readers, nested: no iframe in the removed frame asked the hook");
+    uint64_t outer_generation = os64_dom_context_generation(n.outer_context),
+             inner_generation = os64_dom_context_generation(inner_context);
+    door_check(os64_dom_cluster_frames_removed(page.cluster) == removed + 2 &&
+        os64_dom_context_removed(n.outer_context) && os64_dom_context_removed(inner_context),
+        "frames door readers, nested: the removal marks both contexts and counts each");
+    door_check(os64_dom_context_active(n.outer_context, outer_generation) == n.outer &&
+        os64_dom_context_active(inner_context, inner_generation) != NULL,
+        "frames door readers, nested: a removed context still answers active until its discard");
+    door_check(os64_dom_context_discard(inner_context, inner_generation, &out) == OS64_JS_OK &&
+        os64_dom_context_discard(n.outer_context, outer_generation, &out) == OS64_JS_OK &&
+        os64_dom_context_removed(n.outer_context) && os64_dom_context_removed(inner_context) &&
+        !os64_dom_context_active(n.outer_context, outer_generation),
+        "frames door readers, nested: the host's discard; a discarded context still reads removed");
+    door_run(page.realm,
+        "const box=document.createElement('div');document.body.append(box);"
+        "box.append(outer);"
+        "const na=outer.contentWindow;"
+        "assert(na!==null&&na!==wa&&wa.closed&&wb.closed&&frames[0]===na,'a new outer frame; the old inner stays closed');",
+        "frames door readers, nested: the outer iframe put back is a new frame");
+    door_check(n.calls == 3, "frames door readers, nested: the outer iframe put back asked again");
+    door_check(os64_dom_cluster_frames_removed(page.cluster) == removed + 2,
+        "frames door readers, nested: a discard and a new frame leave the count");
+    door_close(&page);
+    door_check(settled(), "frames door readers, nested: teardown returns every allocation");
+}
+
+/* A FRAME WHOSE IFRAME MOVES is removed, as HTML runs an iframe's removing
+ * steps at every move: one case per verb shape whose records libhtml tells
+ * after all of its changes, with the iframe deep in what moves. A replace
+ * that takes out the iframe's ancestor tells the iframe's removal with its
+ * old parent already detached, which is what the watch must not pass over.
+ * Each verb with a live frame (the old window closes, the iframe offers a
+ * new frame) and with a refused one (the refusal is cleared, so the iframe
+ * is offered to the hook again). */
+static const char door_move_html[] =
+    "<!doctype html><html><head><title>moves</title></head><body><div id=stage></div></body></html>";
+
+static const char door_move_script[] =
+    "globalThis.build=function(){const stage=document.getElementById('stage');stage.textContent='';"
+    "const wrap=document.createElement('div'),p=document.createElement('p'),f=document.createElement('iframe'),"
+    "sib=document.createElement('div');p.append(f);wrap.append(p);stage.append(wrap,sib);"
+    "return {stage,wrap,p,f,sib};};"
+    "globalThis.verbs={"
+    "replaceChild:t=>t.stage.replaceChild(t.f,t.wrap),"
+    "replaceWith:t=>t.wrap.replaceWith(t.f),"
+    "replaceChildren:t=>t.stage.replaceChildren(t.f),"
+    "append:t=>t.sib.append(t.f),"
+    "insertBefore:t=>t.stage.insertBefore(t.f,t.wrap),"
+    "replaceSelf:t=>t.p.replaceChild(t.f,t.f),"
+    "ancestorMoved:t=>t.sib.append(t.wrap)};";
+
+static void door_reader_move_cases(door_settled_fn settled)
+{
+    static const char *const verbs[] = {"replaceChild", "replaceWith", "replaceChildren", "append",
+                                        "insertBefore", "replaceSelf", "ancestorMoved"};
+    DoorPage page;
+    os64_js_outcome_t out;
+    door_check(door_open_showing(&page, true, true, door_move_html) && door_root(&page),
+        "frames door readers, moves: parent");
+    DoorReader r = {.page = &page};
+    door_check(os64_dom_frames_wanted(page.cluster, door_reader_wanted, &r, &out) == OS64_JS_OK,
+        "frames door readers, moves: the hook");
+    door_run(page.realm, door_move_script, "frames door readers, moves: the verbs");
+    char script[768], name[128];
+    for (size_t i = 0; i < sizeof(verbs) / sizeof(verbs[0]); ++i) {
+        unsigned calls = r.calls;
+        snprintf(script, sizeof(script),
+            "const t=build(),w=t.f.contentWindow;assert(w!==null,'made');verbs.%s(t);"
+            "assert(t.f.isConnected,'the iframe is still in the document');"
+            "assert(w.closed===true,'the old window closes');"
+            "const n=t.f.contentWindow;assert(n!==null&&n!==w&&!n.closed&&frames[0]===n,'a new frame');",
+            verbs[i]);
+        snprintf(name, sizeof(name), "frames door readers, moves: %s with a live frame", verbs[i]);
+        door_run(page.realm, script, name);
+        snprintf(name, sizeof(name), "frames door readers, moves: %s asks once to make, once after", verbs[i]);
+        door_check(r.calls == calls + 2, name);
+
+        r.refuse = true;
+        snprintf(script, sizeof(script),
+            "globalThis.t=build();assert(t.f.contentWindow===null&&t.f.contentWindow===null,'refused');");
+        snprintf(name, sizeof(name), "frames door readers, moves: %s, the frame refused", verbs[i]);
+        door_run(page.realm, script, name);
+        snprintf(script, sizeof(script), "verbs.%s(t);", verbs[i]);
+        door_run(page.realm, script, name);
+        r.refuse = false;
+        door_run(page.realm, "const n=t.f.contentWindow;assert(n!==null&&!n.closed,'offered again and made');",
+            name);
+        snprintf(name, sizeof(name), "frames door readers, moves: %s clears the refusal", verbs[i]);
+        door_check(r.calls == calls + 4, name);
+    }
+    door_close(&page);
+    door_check(settled(), "frames door readers, moves: teardown returns every allocation");
+}
+
+/* ENUMERATING THE WINDOW'S KEYS. The listing asks nothing, but `for (k in
+ * window)` reads each listed key's descriptor back for its enumerable bit
+ * (the engine's JS_GPN_ENUM_ONLY), and that read asks the hook for each
+ * untouched frame, as a value read does. Pinned here as it stands; DEBTS
+ * books it with its cure. */
+static const char door_enum_html[] =
+    "<!doctype html><html><head><title>keys</title></head><body>"
+    "<iframe name=a></iframe><iframe name=b></iframe><iframe name=c></iframe></body></html>";
+
+static void door_reader_enum_cases(door_settled_fn settled)
+{
+    DoorPage page;
+    os64_js_outcome_t out;
+    door_check(door_open_showing(&page, true, true, door_enum_html) && door_root(&page),
+        "frames door readers, keys: parent");
+    DoorReader r = {.page = &page};
+    door_check(os64_dom_frames_wanted(page.cluster, door_reader_wanted, &r, &out) == OS64_JS_OK,
+        "frames door readers, keys: the hook");
+    door_run(page.realm,
+        "const keys=Reflect.ownKeys(window);assert(keys[0]==='0'&&keys[2]==='2'&&!keys.includes('3'),'three indices');",
+        "frames door readers, keys: the listing alone");
+    door_check(r.calls == 0, "frames door readers, keys: listing the keys asks nothing");
+    door_run(page.realm,
+        "const seen=[];for(const k in window)if(/^[0-9]+$/.test(k))seen.push(k);"
+        "assert(seen.join()==='0,1,2','the indices enumerate');",
+        "frames door readers, keys: for-in over the window");
+    door_check(r.calls == 3 && r.made == 3,
+        "frames door readers, keys: for-in's enumerability read asks the hook for each untouched frame (DEBTS)");
+    door_close(&page);
+    door_check(settled(), "frames door readers, keys: teardown returns every allocation");
+}
+
+/* The cluster's cap: the 65th touched frame holds no window, and reading it
+ * again does not ask again. */
+static void door_reader_cap_cases(door_settled_fn settled)
+{
+    static const char head[] = "<!doctype html><html><head><title>cap</title></head><body>";
+    static const char frame[] = "<iframe></iframe>";
+    char html[sizeof(head) + 66 * (sizeof(frame) - 1) + 32];
+    size_t at = (size_t)snprintf(html, sizeof(html), "%s", head);
+    for (unsigned i = 0; i < 66; ++i) at += (size_t)snprintf(html + at, sizeof(html) - at, "%s", frame);
+    snprintf(html + at, sizeof(html) - at, "</body></html>");
+    DoorPage page;
+    os64_js_outcome_t out;
+    door_memory_scale = 8;
+    bool opened = door_open_showing(&page, true, true, html) && door_root(&page);
+    door_memory_scale = 1;
+    door_check(opened, "frames door readers, cap: parent");
+    DoorReader r = {.page = &page};
+    door_check(os64_dom_frames_wanted(page.cluster, door_reader_wanted, &r, &out) == OS64_JS_OK,
+        "frames door readers, cap: the hook");
+    door_run(page.realm,
+        "const list=document.querySelectorAll('iframe');let made=0;"
+        "for(const f of list)if(f.contentWindow)made++;"
+        "assert(frames.length===66&&made===64,'64 children and the root fill the cluster: '+made);"
+        "assert(list[64].contentWindow===null&&frames[64]===undefined,'the 65th has none');",
+        "frames door readers, cap: frames past the cluster's cap hold no window");
+    door_check(r.calls == 66 && r.made == 64, "frames door readers, cap: each refused frame was asked once");
+    door_run(page.realm,
+        "const list=document.querySelectorAll('iframe');"
+        "assert(list[64].contentWindow===null&&list[65].contentDocument===null&&frames[65]===undefined,'still none');",
+        "frames door readers, cap: reading a refused frame again");
+    door_check(r.calls == 66, "frames door readers, cap: a refused frame is not asked for again");
+    door_close(&page);
+    door_check(settled(), "frames door readers, cap: teardown returns every allocation");
+}
+
+/* A FRAME'S OBSERVERS (IFRAME.md, F9f-2a): each binding's measurement for
+ * its own document. Every target is a 10 by 10 box at the document's
+ * origin, unclipped; RO sizes are `width` by 5 for a target in the document's
+ * own tree, and no box for one elsewhere. The parent's view is 100 by
+ * 50, the child's 200 by 100; a child that gives the implicit root gives
+ * the window as 300 by 200 with the frame at (100, 50). */
+typedef struct {
+    os64_html_document_t *document;
+    unsigned io_calls, ro_calls, implicit, explicit_null, refuse;
+    bool give_root, foreign;
+    double width, view_w, view_h;
+    double left; /* the target's left edge */
+} DoorMeasure;
+
+static bool door_io(void *opaque, os64_dom_intersection_t *items, size_t count, os64_dom_geometry_stats_t *cost)
+{
+    (void)cost;
+    DoorMeasure *m = opaque;
+    m->io_calls++;
+    if (m->refuse) {
+        m->refuse--;
+        return false;
+    }
+    for (size_t i = 0; i < count; i++) {
+        os64_dom_intersection_t *a = &items[i];
+        door_check(os64_html_node_owner(a->target) == m->document, "frames door observers: a pair goes to its target's document");
+        if (a->implicit) m->implicit++;
+        else if (a->root == NULL) m->explicit_null++;
+        a->boxed = a->contained = true;
+        a->rect[0] = m->left;
+        a->rect[1] = 0;
+        a->rect[2] = m->left + 10;
+        a->rect[3] = 10;
+        a->clip[0] = a->clip[1] = -OS64_DOM_UNCLIPPED;
+        a->clip[2] = a->clip[3] = OS64_DOM_UNCLIPPED;
+        /* The window is given to every pair, a document root's too: the
+         * binding reads it for an implicit root alone. */
+        if (m->give_root) {
+            a->root_given = true;
+            a->root_foreign = m->foreign;
+            double window[4] = {-100, -50, 200, 150}, own[4] = {0, 0, 300, 200};
+            memcpy(a->root_rect, window, sizeof(window));
+            memcpy(a->root_bounds, own, sizeof(own));
+        }
+    }
+    return true;
+}
+
+static bool door_ro(void *opaque, os64_dom_resize_t *items, size_t count, os64_dom_geometry_stats_t *cost)
+{
+    (void)cost;
+    DoorMeasure *m = opaque;
+    m->ro_calls++;
+    if (m->refuse) {
+        m->refuse--;
+        return false;
+    }
+    for (size_t i = 0; i < count; i++) {
+        const os64_html_node_t *root = items[i].target;
+        while (root->parent != NULL) root = root->parent;
+        items[i].boxed = root == m->document->document;
+        if (!items[i].boxed) continue;
+        items[i].content[0] = items[i].border[0] = items[i].device[0] = m->width;
+        items[i].content[1] = items[i].border[1] = items[i].device[1] = 5;
+    }
+    return true;
+}
+
+static void door_view(void *opaque, os64_dom_view_t *out)
+{
+    DoorMeasure *m = opaque;
+    *out = (os64_dom_view_t){.width = (int32_t)m->view_w, .height = (int32_t)m->view_h};
+}
+
+static bool door_io_step(DoorPage *page)
+{
+    os64_js_outcome_t out;
+    bool due = os64_dom_intersections_update(page->binding);
+    return due && os64_dom_intersections_fire(page->binding, &out) && out.status == OS64_JS_OK;
+}
+
+static bool door_ro_step(DoorPage *page)
+{
+    os64_js_outcome_t out;
+    return os64_dom_resizes_step(page->binding, &out) && out.status == OS64_JS_OK;
+}
+
+static void door_observer_cases(door_settled_fn settled)
+{
+    DoorPage page;
+    os64_js_outcome_t out;
+    door_check(door_open(&page, true, true) && door_root(&page), "frames door observers: parent");
+    const os64_html_node_t *one = door_find(page.document->document, "one");
+    os64_html_document_t *inner = NULL;
+    os64_dom_child_t first = door_child_showing(&page, &page.a, "https://a.test/first", door_child_html, &inner);
+    door_check(os64_dom_context_create(page.cluster, page.context, first.binding, one, "first", &out).context != NULL,
+        "frames door observers: a child in its frame");
+    DoorMeasure top = {.document = page.document, .width = 7, .view_w = 100, .view_h = 50};
+    DoorMeasure child = {.document = inner, .width = 9, .view_w = 200, .view_h = 100};
+    DoorMeasure *measures[2] = {&top, &child};
+    os64_dom_t *bindings[2] = {page.binding, first.binding};
+    for (int i = 0; i < 2; i++) {
+        os64_dom_set_intersections(bindings[i], door_io, measures[i]);
+        os64_dom_set_resizes(bindings[i], door_ro, measures[i]);
+        os64_dom_view_provider_t view = {.read = door_view, .opaque = measures[i]};
+        os64_dom_set_view(bindings[i], &view);
+    }
+    door_run(page.realm,
+        "globalThis.D=document.getElementById('one').contentDocument;globalThis.T=D.getElementById('inside');"
+        "globalThis.own=document.getElementById('plain');globalThis.rows=[];"
+        "globalThis.row=e=>rows.push([e.target.id,e.isIntersecting,e.rootBounds?[e.rootBounds.left,e.rootBounds.top,"
+        "e.rootBounds.width,e.rootBounds.height].join(','):'null'].join(':'));"
+        "globalThis.io=new IntersectionObserver(es=>es.forEach(row));io.observe(own);io.observe(T);",
+        "frames door observers: the parent observes its own element and the frame's");
+    door_check(os64_dom_frames_observing(page.binding) == 0,
+        "frames door observers: the top document's observers count nothing for the frames, its target in a frame too");
+
+    /* The implicit root's pair goes to the target's document. */
+    door_check(door_io_step(&page) && top.implicit == 1 && child.implicit == 1 && top.io_calls == 1 &&
+        child.io_calls == 1, "frames door observers: an implicit-root pair is asked of its target's document");
+    door_run(page.realm, "assert(rows.join()==='plain:true:0,0,100,50,inside:true:0,0,200,100',rows.join());rows=[];",
+        "frames door observers: with no root given, each document's own viewport (the top's numbers unchanged)");
+
+    /* A given implicit root: the window, met in the frame's coordinates
+     * and reported in its own; rootMargin grows both. */
+    child.give_root = true;
+    door_run(page.realm, "io.disconnect();globalThis.io=new IntersectionObserver(es=>es.forEach(row));io.observe(T);",
+        "frames door observers: a fresh observer on the frame's element");
+    door_check(door_io_step(&page), "frames door observers: the given root steps");
+    door_run(page.realm, "assert(rows.join()==='inside:true:0,0,300,200',rows.join());rows=[];",
+        "frames door observers: rootBounds is the window in its own coordinates");
+    child.left = 210;
+    door_run(page.realm, "io.disconnect();globalThis.io=new IntersectionObserver(es=>es.forEach(row),{rootMargin:'50px'});"
+        "io.observe(T);", "frames door observers: a margin reaching a target beside the window");
+    door_check(door_io_step(&page), "frames door observers: the margin's step");
+    door_run(page.realm, "assert(rows.join()==='inside:true:-50,-50,400,300',rows.join());rows=[];",
+        "frames door observers: rootMargin grows the given root, and rootBounds with it");
+    child.foreign = true;
+    door_run(page.realm, "io.disconnect();globalThis.io=new IntersectionObserver(es=>es.forEach(row),{rootMargin:'50px'});"
+        "io.observe(T);", "frames door observers: the same margin, the target foreign to the top document");
+    door_check(door_io_step(&page), "frames door observers: the foreign step");
+    door_run(page.realm, "assert(rows.join()==='inside:false:null',rows.join());rows=[];",
+        "frames door observers: a foreign target's rootBounds is null and rootMargin is not applied");
+    child.foreign = false;
+    child.left = 0;
+    unsigned explicit_null = child.explicit_null;
+    door_run(page.realm, "io.disconnect();globalThis.io=new IntersectionObserver(es=>es.forEach(row),{root:D});io.observe(T);",
+        "frames door observers: the frame's document as the root");
+    door_check(door_io_step(&page) && child.explicit_null == explicit_null + 1,
+        "frames door observers: a document root is asked as no implicit root");
+    door_run(page.realm, "assert(rows.join()==='inside:true:0,0,200,100',rows.join());rows=[];",
+        "frames door observers: a document root's rectangle is its own viewport, the given root unread");
+
+    /* ONE REFUSING FRAME: the whole update waits for two, then the rest
+     * are observed and its pairs stay owed until it answers. */
+    door_run(page.realm, "io.disconnect();globalThis.io=new IntersectionObserver(es=>es.forEach(row));io.observe(own);"
+        "io.observe(T);", "frames door observers: a fresh observer on both");
+    child.refuse = 10;
+    bool held = true;
+    for (int i = 0; i < 2; i++)
+        held = held && !os64_dom_intersections_update(page.binding) && os64_dom_intersections_owed(page.binding);
+    door_check(held, "frames door observers: a frame's refusal holds the update twice");
+    door_check(door_io_step(&page) && os64_dom_intersections_owed(page.binding),
+        "frames door observers: the third update observes the rest and stays owed");
+    door_run(page.realm, "assert(rows.join()==='plain:true:0,0,100,50',rows.join());rows=[];",
+        "frames door observers: the top's own target reports while its frame refuses");
+    bool quiet = true;
+    for (int i = 0; i < 20 && child.refuse > 0; i++)
+        quiet = quiet && !os64_dom_intersections_update(page.binding) && os64_dom_intersections_owed(page.binding);
+    door_check(quiet && child.refuse == 0, "frames door observers: ten refusals in a row, the pairs still owed");
+    door_check(door_io_step(&page) && !os64_dom_intersections_owed(page.binding),
+        "frames door observers: the frame answers and owes nothing more");
+    door_run(page.realm, "assert(rows.join()==='inside:true:0,0,300,200',rows.join());rows=[];",
+        "frames door observers: the passed-over target reports when its frame answers");
+    door_run(page.realm, "io.disconnect();globalThis.io=new IntersectionObserver(es=>es.forEach(row));io.observe(own);"
+        "io.observe(T);", "frames door observers: a fresh observer again");
+    child.refuse = 1;
+    door_check(!os64_dom_intersections_update(page.binding) && door_io_step(&page),
+        "frames door observers: once answered, a single refusal holds the whole update again");
+    door_run(page.realm, "assert(rows.join()==='plain:true:0,0,100,50,inside:true:0,0,300,200',rows.join());rows=[];",
+        "frames door observers: and the next reports both");
+    door_run(page.realm, "io.disconnect();globalThis.io=new IntersectionObserver(es=>es.forEach(row));io.observe(own);"
+        "io.observe(T);", "frames door observers: a fresh observer, the top refusing");
+    top.refuse = 5;
+    held = true;
+    for (int i = 0; i < 5; i++) held = held && !os64_dom_intersections_update(page.binding);
+    door_check(held && door_io_step(&page), "frames door observers: the binding's own refusal holds every update");
+    door_run(page.realm, "assert(rows.join()==='plain:true:0,0,100,50,inside:true:0,0,300,200',rows.join());rows=[];",
+        "frames door observers: both report once the top answers");
+    /* Both observed, both moved out: the passed-over pair is owed by the
+     * update's undone work alone. */
+    top.left = 200;
+    child.left = 210;
+    child.refuse = 10;
+    held = true;
+    for (int i = 0; i < 2; i++)
+        held = held && !os64_dom_intersections_update(page.binding) && os64_dom_intersections_owed(page.binding);
+    door_check(held && door_io_step(&page) && os64_dom_intersections_owed(page.binding),
+        "frames door observers: an observed pair moved in a refusing frame stays owed");
+    door_run(page.realm, "assert(rows.join()==='plain:false:0,0,100,50',rows.join());rows=[];",
+        "frames door observers: the top's own change reports while its frame refuses");
+    quiet = true;
+    for (int i = 0; i < 20 && child.refuse > 0; i++)
+        quiet = quiet && !os64_dom_intersections_update(page.binding) && os64_dom_intersections_owed(page.binding);
+    door_check(quiet && door_io_step(&page), "frames door observers: the frame answers the moved pair");
+    door_run(page.realm, "assert(rows.join()==='inside:false:0,0,300,200',rows.join());rows=[];",
+        "frames door observers: the frame's change reported once it answers");
+    top.left = child.left = 0;
+
+    /* The same for resize observations. */
+    door_run(page.realm,
+        "globalThis.sizes=[];globalThis.ro=new ResizeObserver(es=>es.forEach(e=>sizes.push(e.target.id+':'+"
+        "e.contentRect.width+'x'+e.contentRect.height)));ro.observe(own);ro.observe(T);",
+        "frames door observers: the parent's ResizeObserver on both");
+    child.refuse = 10;
+    held = true;
+    for (int i = 0; i < 2; i++)
+        held = held && !os64_dom_resizes_step(page.binding, &out) && os64_dom_resizes_owed(page.binding);
+    door_check(held, "frames door observers: a frame's refusal holds the resize step twice");
+    door_check(door_ro_step(&page) && os64_dom_resizes_owed(page.binding),
+        "frames door observers: the third step reports the rest and stays owed");
+    door_run(page.realm, "assert(sizes.join()==='plain:7x5',sizes.join());sizes=[];",
+        "frames door observers: the top's own target's size while its frame refuses");
+    quiet = true;
+    for (int i = 0; i < 20 && child.refuse > 0; i++)
+        quiet = quiet && !os64_dom_resizes_step(page.binding, &out) && os64_dom_resizes_owed(page.binding);
+    door_check(quiet && child.refuse == 0, "frames door observers: ten refused gathers, the target still owed");
+    door_check(door_ro_step(&page) && !os64_dom_resizes_owed(page.binding),
+        "frames door observers: the frame answers its target's size");
+    door_run(page.realm, "assert(sizes.join()==='inside:9x5',sizes.join());sizes=[];",
+        "frames door observers: the passed-over target's size");
+    /* Both reported, both resized: the passed-over size is owed by the
+     * step's undone work alone. */
+    top.width = 8;
+    child.width = 11;
+    child.refuse = 10;
+    held = true;
+    for (int i = 0; i < 2; i++)
+        held = held && !os64_dom_resizes_step(page.binding, &out) && os64_dom_resizes_owed(page.binding);
+    door_check(held && door_ro_step(&page) && os64_dom_resizes_owed(page.binding),
+        "frames door observers: a reported target resized in a refusing frame stays owed");
+    door_run(page.realm, "assert(sizes.join()==='plain:8x5',sizes.join());sizes=[];",
+        "frames door observers: the top's resize reports while its frame refuses");
+    quiet = true;
+    for (int i = 0; i < 20 && child.refuse > 0; i++)
+        quiet = quiet && !os64_dom_resizes_step(page.binding, &out) && os64_dom_resizes_owed(page.binding);
+    door_check(quiet && door_ro_step(&page), "frames door observers: the frame answers the new size");
+    door_run(page.realm, "assert(sizes.join()==='inside:11x5',sizes.join());sizes=[];",
+        "frames door observers: the frame's resize reported once it answers");
+    top.width = 6;
+    child.width = 12;
+    top.refuse = 5;
+    held = true;
+    for (int i = 0; i < 5; i++) held = held && !os64_dom_resizes_step(page.binding, &out);
+    door_check(held && door_ro_step(&page), "frames door observers: the binding's own refusal holds every resize step");
+    door_run(page.realm, "assert(sizes.join()==='plain:6x5,inside:12x5',sizes.join());sizes=[];",
+        "frames door observers: both sizes once the top answers");
+    top.width = 7;
+    child.width = 9;
+    child.refuse = 1;
+    door_check(!os64_dom_resizes_step(page.binding, &out) && door_ro_step(&page),
+        "frames door observers: once answered, a single refusal holds the whole resize step again");
+    door_run(page.realm, "assert(sizes.join()==='plain:7x5,inside:9x5',sizes.join());sizes=[];",
+        "frames door observers: and the next reports both sizes");
+
+    /* THE COUNT: a frame's own observers, and nothing else. */
+    door_check(os64_dom_frames_observing(page.binding) == 0, "frames door observers: the count before the frame observes");
+    door_run(first.realm, "globalThis.cio=new IntersectionObserver(()=>{});cio.observe(document.getElementById('inside'));",
+        "frames door observers: the frame's IntersectionObserver");
+    door_check(os64_dom_frames_observing(page.binding) == 1 && os64_dom_frames_observing(first.binding) == 1,
+        "frames door observers: a frame's observation is counted, read from any member");
+    door_run(first.realm, "globalThis.cro=new ResizeObserver(()=>{});cro.observe(document.body);",
+        "frames door observers: the frame's ResizeObserver");
+    door_check(os64_dom_frames_observing(page.binding) == 2, "frames door observers: both kinds are counted");
+    door_run(first.realm, "cio.unobserve(document.getElementById('inside'));", "frames door observers: unobserve");
+    door_check(os64_dom_frames_observing(page.binding) == 1, "frames door observers: unobserve counts down");
+    door_run(first.realm, "cro.disconnect();", "frames door observers: disconnect");
+    door_check(os64_dom_frames_observing(page.binding) == 0, "frames door observers: disconnect counts down");
+    door_run(first.realm, "cio.observe(document.body);cro.observe(document.body);",
+        "frames door observers: observing again");
+    door_check(os64_dom_frames_observing(page.binding) == 2, "frames door observers: counted again");
+
+    /* THE FRAME GOES (Firefox 161, captures/observer-frame-removed): the
+     * parent's ResizeObserver reports once more at 0 by 0, and its
+     * IntersectionObserver reports not intersecting. */
+    door_run(page.realm, "io.disconnect();globalThis.io=new IntersectionObserver(es=>es.forEach(row));io.observe(T);"
+        "ro.disconnect();ro.observe(T);", "frames door observers: the parent observes the frame's element alone");
+    door_check(door_io_step(&page) && door_ro_step(&page), "frames door observers: the frame's element observed");
+    door_run(page.realm, "assert(rows.join()==='inside:true:0,0,300,200'&&sizes.join()==='inside:9x5',rows.join()+sizes.join());"
+        "rows=[];sizes=[];", "frames door observers: measured while the frame is there");
+    door_check(os64_dom_depart(first.binding, &out) == OS64_JS_OK && os64_dom_depart_finish(first.binding, &out) == OS64_JS_OK,
+        "frames door observers: the frame's document departs");
+    door_check(os64_dom_frames_observing(page.binding) == 0, "frames door observers: a departed frame counts nothing");
+    door_check(door_ro_step(&page) && !door_ro_step(&page), "frames door observers: one resize report after the frame goes");
+    door_check(door_io_step(&page) && !door_io_step(&page), "frames door observers: one intersection report after the frame goes");
+    door_run(page.realm, "assert(sizes.join()==='inside:0x0'&&rows.join()==='inside:false:0,0,0,0',sizes.join()+rows.join());",
+        "frames door observers: 0 by 0, and not intersecting");
+    door_close(&page);
+    door_check(settled(), "frames door observers: teardown returns every allocation");
+}
+
+/* Two frames: whose refusals the patience counts (each member's own, and
+ * never the binding's), a frame's final report when its document goes
+ * (resize.c's gather and intersection.c's update keep the table), a target
+ * adopted into a created document; then a frame with no observed target
+ * going. */
+static void door_observer_member_cases(door_settled_fn settled, door_cut_fn cut)
+{
+    DoorPage page;
+    os64_js_outcome_t out;
+    door_check(door_open(&page, true, true) && door_root(&page), "frames door members: parent");
+    os64_html_document_t *inner_a = NULL, *inner_b = NULL;
+    os64_dom_child_t a = door_child_showing(&page, &page.a, "https://a.test/first", door_child_html, &inner_a);
+    os64_dom_child_t b = door_child_showing(&page, &page.a, "https://a.test/second", door_child_html, &inner_b);
+    door_check(os64_dom_context_create(page.cluster, page.context, a.binding, door_find(page.document->document, "one"),
+                   "first", &out).context != NULL &&
+               os64_dom_context_create(page.cluster, page.context, b.binding, door_find(page.document->document, "two"),
+                   "second", &out).context != NULL,
+        "frames door members: a child in each frame");
+    DoorMeasure top = {.document = page.document, .width = 7, .view_w = 100, .view_h = 50};
+    DoorMeasure ma = {.document = inner_a, .width = 9, .view_w = 200, .view_h = 100};
+    DoorMeasure mb = {.document = inner_b, .width = 11, .view_w = 200, .view_h = 100};
+    DoorMeasure *measures[3] = {&top, &ma, &mb};
+    os64_dom_t *bindings[3] = {page.binding, a.binding, b.binding};
+    for (int i = 0; i < 3; i++) {
+        os64_dom_set_intersections(bindings[i], door_io, measures[i]);
+        os64_dom_set_resizes(bindings[i], door_ro, measures[i]);
+        os64_dom_view_provider_t view = {.read = door_view, .opaque = measures[i]};
+        os64_dom_set_view(bindings[i], &view);
+    }
+    door_run(page.realm,
+        "globalThis.A=document.getElementById('one').contentDocument.getElementById('inside');"
+        "globalThis.B=document.getElementById('two').contentDocument.getElementById('inside');"
+        "globalThis.own=document.getElementById('plain');globalThis.rows=[];globalThis.sizes=[];"
+        "globalThis.who=t=>t.ownerDocument===A.ownerDocument?'a':t.ownerDocument===B.ownerDocument?'b':t.id;"
+        "globalThis.io=new IntersectionObserver(es=>es.forEach(e=>rows.push(who(e.target)+':'+e.isIntersecting)));"
+        "globalThis.ro=new ResizeObserver(es=>es.forEach(e=>sizes.push(who(e.target)+':'+e.contentRect.width)));"
+        "for(const t of [own,A,B]){io.observe(t);ro.observe(t)}"
+        /* Watchers of B that, once armed, observe its document's body
+         * from the callback delivering B's final report. */
+        "globalThis.fin=[];globalThis.armed=false;globalThis.tag=t=>t===B?'B':'body';"
+        "globalThis.io3=new IntersectionObserver(es=>es.forEach(e=>{fin.push('io:'+tag(e.target)+':'+e.isIntersecting);"
+        "if(armed&&e.target===B)io3.observe(B.ownerDocument.body)}));"
+        "globalThis.ro3=new ResizeObserver(es=>es.forEach(e=>{fin.push('ro:'+tag(e.target)+':'+e.contentRect.width);"
+        "if(armed&&e.target===B)ro3.observe(B.ownerDocument.body)}));io3.observe(B);ro3.observe(B);",
+        "frames door members: the parent observes its element and each frame's");
+    door_check(door_io_step(&page) && door_ro_step(&page), "frames door members: the first steps");
+    door_run(page.realm, "assert(rows.join()==='plain:true,a:true,b:true'&&sizes.join()==='plain:7,a:9,b:11',"
+        "rows.join()+' '+sizes.join());rows=[];sizes=[];", "frames door members: all three measured");
+
+    /* SCENARIO A: the binding's own document refuses twice, then a frame
+     * refuses for the first time: the frame is waited for, as it would be
+     * had the root never refused. */
+    top.left = ma.left = mb.left = 500;
+    top.width = ma.width = mb.width = 3;
+    top.refuse = 2;
+    bool held = !os64_dom_intersections_update(page.binding) && !os64_dom_intersections_update(page.binding);
+    ma.refuse = 1;
+    door_check(held && !os64_dom_intersections_update(page.binding),
+        "frames door members: after the root's own refusals, a frame's first refusal holds the update");
+    door_check(door_io_step(&page), "frames door members: and the next update observes all three");
+    door_run(page.realm, "assert(rows.join()==='plain:false,a:false,b:false',rows.join());rows=[];",
+        "frames door members: one measurement for every target");
+    top.refuse = 2;
+    held = !os64_dom_resizes_step(page.binding, &out) && !os64_dom_resizes_step(page.binding, &out);
+    ma.refuse = 1;
+    door_check(held && !os64_dom_resizes_step(page.binding, &out),
+        "frames door members: after the root's own refusals, a frame's first refusal holds the resize step");
+    door_check(door_ro_step(&page), "frames door members: and the next step reports all three");
+    door_run(page.realm, "assert(sizes.join()==='plain:3,a:3,b:3',sizes.join());sizes=[];",
+        "frames door members: every size from one gather");
+
+    /* SCENARIO B: frame A refuses for good and is passed over; frame B's
+     * first refusal is still waited for. */
+    top.left = ma.left = mb.left = 0;
+    top.width = ma.width = mb.width = 4;
+    ma.refuse = 1000;
+    held = !os64_dom_intersections_update(page.binding) && !os64_dom_intersections_update(page.binding);
+    mb.refuse = 1;
+    door_check(held && !os64_dom_intersections_update(page.binding),
+        "frames door members: with one frame passed over, another's first refusal holds the update");
+    door_check(door_io_step(&page) && os64_dom_intersections_owed(page.binding),
+        "frames door members: then the rest are observed and the refusing frame's pair is owed");
+    door_run(page.realm, "assert(rows.join()==='plain:true,b:true',rows.join());rows=[];",
+        "frames door members: the root's and the answering frame's together");
+    held = !os64_dom_resizes_step(page.binding, &out) && !os64_dom_resizes_step(page.binding, &out);
+    mb.refuse = 1;
+    door_check(held && !os64_dom_resizes_step(page.binding, &out),
+        "frames door members: with one frame passed over, another's first refusal holds the resize step");
+    door_check(door_ro_step(&page) && os64_dom_resizes_owed(page.binding),
+        "frames door members: then the rest are reported and the refusing frame's target is owed");
+    door_run(page.realm, "assert(sizes.join()==='plain:4,b:4',sizes.join());sizes=[];",
+        "frames door members: the root's and the answering frame's sizes together");
+    ma.refuse = 0;
+    door_check(door_io_step(&page) && door_ro_step(&page) && !os64_dom_intersections_owed(page.binding) &&
+        !os64_dom_resizes_owed(page.binding), "frames door members: the frame answers at last");
+    door_run(page.realm, "assert(rows.join()==='a:true'&&sizes.join()==='a:4',rows.join()+' '+sizes.join());"
+        "rows=[];sizes=[];", "frames door members: its pair and its size");
+
+    /* THE FINAL REPORT, nothing else moving: frame B's document goes. */
+    door_check(!os64_dom_intersections_owed(page.binding) && !os64_dom_resizes_owed(page.binding),
+        "frames door members: nothing owed before the frame goes");
+    door_run(page.realm, "fin=[];armed=true;", "frames door members: the watchers armed");
+    door_check(os64_dom_depart(b.binding, &out) == OS64_JS_OK && os64_dom_depart_finish(b.binding, &out) == OS64_JS_OK,
+        "frames door members: frame B's document departs");
+    door_check(os64_dom_intersections_owed(page.binding) && os64_dom_resizes_owed(page.binding),
+        "frames door members: its targets' final reports are owed, though nothing moved");
+    door_check(door_io_step(&page) && door_ro_step(&page), "frames door members: one step each delivers them");
+    /* The body, observed by the callbacks delivering B's finals: the
+     * resize step passes it over for its depth (no deeper than B's), and
+     * neither kind has reported it. Each is owed its own final. */
+    door_check(os64_dom_intersections_owed(page.binding) && os64_dom_resizes_owed(page.binding),
+        "frames door members: a target observed while the finals were delivered is owed its own");
+    door_check(door_io_step(&page) && door_ro_step(&page), "frames door members: the next steps deliver it");
+    door_run(page.realm, "assert(fin.join()==='io:B:false,ro:B:0,io:body:false,ro:body:0',fin.join());armed=false;",
+        "frames door members: B's finals, then the body's, once each");
+    door_check(!os64_dom_intersections_owed(page.binding) && !os64_dom_resizes_owed(page.binding) &&
+        !os64_dom_intersections_update(page.binding) && !os64_dom_resizes_step(page.binding, &out),
+        "frames door members: and nothing is owed or reported after");
+    door_run(page.realm, "assert(rows.join()==='b:false'&&sizes.join()==='b:0',rows.join()+' '+sizes.join());"
+        "rows=[];sizes=[];", "frames door members: not intersecting, and 0 by 0, once");
+
+    /* OUT OF SERVICE, THEN GONE: frame A's realm is retired and its
+     * departure waits; its target is left as it was until the finish. */
+    door_check(os64_dom_depart(a.binding, &out) == OS64_JS_OK, "frames door members: frame A's document departs");
+    /* A target in it observed for the first time now is owed nothing
+     * either: it waits, as the one observed before does. */
+    door_run(page.realm, "globalThis.late=[];globalThis.io2=new IntersectionObserver(es=>es.forEach(e=>late.push(e.isIntersecting)));"
+        "io2.observe(A.ownerDocument.body);", "frames door members: a new target in the departing document");
+    door_check(!os64_dom_intersections_owed(page.binding) && !os64_dom_resizes_owed(page.binding) &&
+        !os64_dom_intersections_update(page.binding) && !os64_dom_resizes_step(page.binding, &out),
+        "frames door members: out of service, its target owes and reports nothing");
+    door_run(page.realm, "assert(rows.length===0&&sizes.length===0,rows.join()+' '+sizes.join());",
+        "frames door members: its last state kept");
+    /* Two more targets make each step's batch grow, the cut's
+     * allocation: the first try fails, and the final reports wait. */
+    door_run(page.realm, "for(const id of ['x','y']){const e=document.createElement('p');e.id=id;"
+        "document.body.appendChild(e);io.observe(e);ro.observe(e)}", "frames door members: two targets more");
+    door_check(os64_dom_depart_finish(a.binding, &out) == OS64_JS_OK, "frames door members: the departure finishes");
+    door_check(os64_dom_intersections_owed(page.binding) && os64_dom_resizes_owed(page.binding),
+        "frames door members: its final reports are owed");
+    cut(1);
+    bool starved = os64_dom_intersections_update(page.binding);
+    cut(0);
+    if (starved) (void)os64_dom_intersections_fire(page.binding, &out);
+    cut(1);
+    bool ran = os64_dom_resizes_step(page.binding, &out);
+    cut(0);
+    door_check(starved && !ran, "frames door members: the steps' batches are refused");
+    door_run(page.realm, "assert(!rows.includes('a:false')&&!sizes.includes('a:0'),rows.join()+' '+sizes.join());",
+        "frames door members: no final report from a step that failed");
+    door_check(os64_dom_intersections_owed(page.binding) && os64_dom_resizes_owed(page.binding),
+        "frames door members: still owed after the failed try");
+    door_check(door_io_step(&page) && door_ro_step(&page), "frames door members: the retry");
+    door_run(page.realm, "assert(rows.filter(r=>r[0]==='a').join()==='a:false'&&sizes.filter(s=>s[0]==='a').join()==='a:0',"
+        "rows.join()+' '+sizes.join());rows=[];sizes=[];", "frames door members: the final reports, once, at the retry");
+    door_check(!os64_dom_intersections_owed(page.binding) && !os64_dom_resizes_owed(page.binding),
+        "frames door members: nothing owed after");
+
+    /* A CREATED DOCUMENT is its creating member's (its nodes are in that
+     * member's arena), so an observed element adopted into one is measured
+     * by the member's provider, which finds no box: 0 by 0, once, as
+     * outside a cluster (test_dom_resize.inc). */
+    door_run(page.realm, "document.implementation.createHTMLDocument('').body.appendChild(own);",
+        "frames door members: the parent's element adopted into a created document");
+    door_check(door_ro_step(&page) && !door_ro_step(&page), "frames door members: one report for the adopted target");
+    door_run(page.realm, "assert(sizes.join()==='plain:0',sizes.join());",
+        "frames door members: 0 by 0, as with no cluster");
+    door_close(&page);
+    door_check(settled(), "frames door members: teardown returns every allocation");
+
+    /* A FRAME WITH NO OBSERVED TARGET GOES: which intersection observers
+     * watch a target in its document is not kept, so one update is owed,
+     * finds nothing moved, reports nothing, and is owed no more; the resize
+     * observer reads its targets' last reports and owes nothing. */
+    door_check(door_open(&page, true, true) && door_root(&page), "frames door members: a second parent");
+    a = door_child_showing(&page, &page.a, "https://a.test/first", door_child_html, &inner_a);
+    door_check(os64_dom_context_create(page.cluster, page.context, a.binding, door_find(page.document->document, "one"),
+                   "first", &out).context != NULL, "frames door members: its frame");
+    top = (DoorMeasure){.document = page.document, .width = 7, .view_w = 100, .view_h = 50};
+    os64_dom_set_intersections(page.binding, door_io, &top);
+    os64_dom_set_resizes(page.binding, door_ro, &top);
+    os64_dom_view_provider_t view = {.read = door_view, .opaque = &top};
+    os64_dom_set_view(page.binding, &view);
+    door_run(page.realm, "globalThis.rows=[];globalThis.sizes=[];const own=document.getElementById('plain');"
+        "globalThis.io=new IntersectionObserver(es=>es.forEach(e=>rows.push(e.isIntersecting)));"
+        "globalThis.ro=new ResizeObserver(es=>es.forEach(e=>sizes.push(e.contentRect.width)));io.observe(own);ro.observe(own);",
+        "frames door members: the parent observes its own element alone");
+    door_check(door_io_step(&page) && door_ro_step(&page), "frames door members: its first steps");
+    door_check(os64_dom_depart(a.binding, &out) == OS64_JS_OK && os64_dom_depart_finish(a.binding, &out) == OS64_JS_OK,
+        "frames door members: the frame's document departs");
+    door_check(os64_dom_intersections_owed(page.binding) && !os64_dom_resizes_owed(page.binding),
+        "frames door members: one intersection update is owed, and no resize step");
+    door_check(!os64_dom_intersections_update(page.binding) && !os64_dom_resizes_step(page.binding, &out),
+        "frames door members: and finds nothing moved");
+    door_check(!os64_dom_intersections_owed(page.binding) && !os64_dom_resizes_owed(page.binding),
+        "frames door members: and is owed no more");
+    door_run(page.realm, "assert(rows.join()==='true'&&sizes.join()==='7',rows.join()+' '+sizes.join());",
+        "frames door members: nothing reported but the first");
+    door_close(&page);
+    door_check(settled(), "frames door members: the second parent's teardown returns every allocation");
+}
+
+void dom_frames_door_cases(door_check_fn check, door_settled_fn settled, door_cut_fn cut)
+{
+    door_check = check;
+    door_tree_cases(settled);
+    door_cluster_refusals(settled);
+    door_element_cases(settled);
+    door_child_refusals(settled);
+    door_change_cases(settled);
+    door_departure_cases(settled);
+    door_wanted_cases(settled);
+    door_classic_cases(settled);
+    door_audio_cases(settled);
+    door_large_cases(settled);
+    door_miss_cases(settled);
+    door_own_realm_cases(settled);
+    door_navigation_cases(settled);
+    door_reader_name_cases(settled);
+    door_reader_removal_cases(settled);
+    door_reader_nested_cases(settled);
+    door_reader_move_cases(settled);
+    door_reader_enum_cases(settled);
+    door_reader_cap_cases(settled);
+    door_observer_cases(settled);
+    door_observer_member_cases(settled, cut);
+}

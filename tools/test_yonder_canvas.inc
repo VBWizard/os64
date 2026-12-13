@@ -51,8 +51,52 @@ static void canvas_shadow_damage_cases(void)
         os64_free(before);os64_free(whole);probe_drop();
     }
 }
+/* Exercise size attribution through the JS binding and native renderer. */
+static void canvas_image_reading_cases(void)
+{
+    const char *html = "<canvas id=c width=240 height=180></canvas><script>"
+        "var src=document.createElement('canvas');src.width=4;src.height=4;"
+        "var brush=src.getContext('2d');brush.fillStyle='red';brush.fillRect(0,0,4,4);"
+        "var ctx=document.getElementById('c').getContext('2d');"
+        "ctx.drawImage(src,0,0,240,180);ctx.drawImage(src,40,40,50,50);"
+        "ctx.drawImage(src,2,2,4,4);ctx.drawImage(src,900,900);"
+        "ctx.drawImage(new Image(),0,0);</script>";
+    yonder_ledger_t saved = s_ledger;
+    for (unsigned enabled = 0; enabled <= 1; enabled++) {
+        s_ledger = enabled ? YONDER_LEDGER_PROFILE : YONDER_LEDGER_ON;
+        probe_page(html, true);
+        if (!g.page.diag)
+            g.page.diag = yonder_diag_new("https://fixture.test/draw", 1, 0);
+        cost_reset();
+        script_turn();
+        diag_paint_reading(&g.page, 1);
+        const char *line = yonder_diag_fact_value(g.page.diag, "canvas drawImage reading 1");
+        if (enabled) {
+            check(line && strstr(line, "1-1024 px: 1 calls") && strstr(line, "1025-16384 px: 1 calls") &&
+                  strstr(line, "over 16384 px: 1 calls, 43200 box pixels") &&
+                  strstr(line, "no coverage box: 1 calls") && strstr(line, "source unavailable: 1 calls"),
+                  "drawImage: scaled background, sprites, outside and unavailable sources counted apart");
+            const ImageDrawCost *large = &s_cost.image_draws[IMAGE_LARGE];
+            check(large->source && large->outline && large->mask && large->paint &&
+                  large->total >= large->source + large->outline + large->mask + large->paint,
+                  "drawImage: timed source, outline, raster mask and pixel loop fit within the draw");
+            cost_reset();
+            diag_paint_reading(&g.page, 2);
+            const char *empty = yonder_diag_fact_value(g.page.diag, "canvas drawImage reading 2");
+            check(empty && !strcmp(empty, "no draws") &&
+                  yonder_diag_fact_value(g.page.diag, "canvas drawImage reading 1"),
+                  "drawImage: readings reset their span and retain earlier results");
+        } else {
+            check(!line && !s_cost.image_draws[IMAGE_LARGE].calls,
+                  "drawImage: the ordinary ledger leaves the detailed probe off");
+        }
+        probe_drop();
+    }
+    s_ledger = saved;
+}
 static void canvas_window_cases(void)
 {
+    canvas_image_reading_cases();
     canvas_damage_cases();canvas_shadow_damage_cases();
     probe_page("<!doctype html><style>body{margin:0;background:white}canvas{display:block;width:400px;height:200px;border:2px solid black}</style>"
         "<canvas id=c width=200 height=100></canvas><canvas id=b width=200 height=100></canvas>"

@@ -1293,18 +1293,47 @@ static yonder_fetched_t *run_piped(const Ask *a, yonder_fetch_pipe_t **pipe)
     return out;
 }
 
-// Every unread byte, taken `step` at a time, appended to `out` (`*len`
+// Every unread byte, borrowed `step` at a time, appended to `out` (`*len`
 // so far; what passes `cap` is counted, not kept).
 static void drain(yonder_fetch_pipe_t *pipe, size_t step, char *out, size_t *len, size_t cap)
 {
-    uint8_t *bytes;
+    const uint8_t *bytes;
     size_t n;
-    while ((n = yonder_fetch_pipe_take(pipe, step, &bytes)) != 0) {
+    while ((bytes = yonder_fetch_pipe_borrow(pipe, step, &n)) != NULL) {
         if (*len + n <= cap)
             memcpy(out + *len, bytes, n);
         *len += n;
-        os64_free(bytes);
+        yonder_fetch_pipe_give_back(pipe, n);
     }
+}
+
+// `n` bytes put into the pipe as the writer does: lent space, filled, a
+// commit for each span (the ring may wrap). False when nothing was lent.
+static bool put(yonder_fetch_pipe_t *pipe, const char *bytes, size_t n)
+{
+    while (n > 0) {
+        size_t room;
+        uint8_t *at = yonder_fetch_pipe_lend(pipe, &room, NULL, NULL);
+        if (at == NULL)
+            return false;
+        size_t step = room < n ? room : n;
+        memcpy(at, bytes, step);
+        yonder_fetch_pipe_commit(pipe, step);
+        bytes += step;
+        n -= step;
+    }
+    return true;
+}
+
+// A borrow of up to `max`, copied to `out` and given back: its length.
+static size_t take(yonder_fetch_pipe_t *pipe, size_t max, char *out)
+{
+    size_t n;
+    const uint8_t *bytes = yonder_fetch_pipe_borrow(pipe, max, &n);
+    if (bytes != NULL)
+        memcpy(out, bytes, n);
+    yonder_fetch_pipe_give_back(pipe, n);
+    return n;
 }
 
 // The pipe on its own: what rings, what a take hands over, and a side
@@ -1326,29 +1355,42 @@ static void pipe_cases(void)
            !strcmp(h->url, "https://a.test/x") && h->headers_len == 6 && !strcmp(h->headers, "A: 1\r\n") &&
            h->body == NULL, NULL);
     yonder_fetch_pipe_look(p, &st);
-    expect("pipe: a piece nobody asked for does not ring", yonder_fetch_pipe_write(p, "ab", 2) && rings == 1, NULL);
+    expect("pipe: a piece nobody asked for does not ring", put(p, "ab", 2) && rings == 1, NULL);
     yonder_fetch_pipe_ask(p);
-    expect("pipe: a piece asked for rings", yonder_fetch_pipe_write(p, "cd", 2) && rings == 2, NULL);
-    expect("pipe: once until the reader looks", yonder_fetch_pipe_write(p, "ef", 2) && rings == 2, NULL);
+    expect("pipe: a piece asked for rings", put(p, "cd", 2) && rings == 2, NULL);
+    expect("pipe: once until the reader looks", put(p, "ef", 2) && rings == 2, NULL);
     yonder_fetch_pipe_look(p, &st);
     expect("pipe: the bytes wait unread", st.headed && st.unread == 6 && !st.ended, NULL);
-    uint8_t *bytes;
-    size_t n = yonder_fetch_pipe_take(p, 3, &bytes);
-    expect("pipe: a take crosses pieces", n == 3 && !memcmp(bytes, "abc", 3), NULL);
-    os64_free(bytes);
-    expect("pipe: a take clears the ask", yonder_fetch_pipe_write(p, "gh", 2) && rings == 2, NULL);
-    yonder_fetch_pipe_end(p, true);
-    expect("pipe: the end rings", rings == 3, NULL);
-    n = yonder_fetch_pipe_take(p, 100, &bytes);
-    expect("pipe: the rest, oldest first", n == 5 && !memcmp(bytes, "defgh", 5), NULL);
-    os64_free(bytes);
+    char got[128];
+    size_t n = take(p, 3, got);
+    expect("pipe: a borrow hands the oldest, at most what is asked", n == 3 && !memcmp(got, "abc", 3), NULL);
+    expect("pipe: a borrow clears the ask", put(p, "gh", 2) && rings == 2, NULL);
+    // The page asks again while it is being handed a piece (its read
+    // resolves, and it reads again, inside the task the piece runs): the
+    // ask stands after the give-back, and the next bytes ring.
     yonder_fetch_pipe_look(p, &st);
+    size_t held;
+    const uint8_t *span = yonder_fetch_pipe_borrow(p, 1, &held);
+    yonder_fetch_pipe_ask(p);
+    yonder_fetch_pipe_give_back(p, held);
+    expect("pipe: an ask made while a piece is handed stands", span != NULL && put(p, "ij", 2) && rings == 3, NULL);
+    yonder_fetch_pipe_look(p, &st);
+    yonder_fetch_pipe_end(p, true);
+    expect("pipe: the end rings", rings == 4, NULL);
+    n = take(p, 100, got);
+    expect("pipe: the rest, oldest first", n == 6 && !memcmp(got, "efghij", 6), NULL);
+    yonder_fetch_pipe_look(p, &st);
+    size_t none;
     expect("pipe: ended whole, nothing unread", st.ended && st.ok && st.unread == 0 &&
-           yonder_fetch_pipe_take(p, 100, &bytes) == 0 && bytes == NULL, NULL);
-    expect("pipe: an empty piece is no piece", yonder_fetch_pipe_write(p, "", 0), NULL);
+           yonder_fetch_pipe_borrow(p, 100, &none) == NULL && none == 0, NULL);
+    yonder_fetch_pipe_counts_t c;
+    yonder_fetch_pipe_counts(p, &c);
+    expect("pipe: counted: 10 bytes in 3 pieces, one allocation (the ring), nothing copied, nothing big",
+           c.bytes == 10 && c.pieces == 3 && c.allocations == 1 && c.copied == 0 && c.big == 0, NULL);
     yonder_fetch_pipe_release(p);
-    expect("pipe: a writer alone writes nothing", !yonder_fetch_pipe_write(p, "x", 1), NULL);
-    expect("pipe: and waits for no room", !yonder_fetch_pipe_room(p, NULL, NULL), NULL);
+    size_t room;
+    expect("pipe: a writer alone is lent nothing, and waits for no room",
+           yonder_fetch_pipe_lend(p, &room, NULL, NULL) == NULL && room == 0, NULL);
     yonder_fetch_pipe_release(p);
     expect("pipe: the last side frees it", live == base, NULL);
 }
@@ -1472,12 +1514,12 @@ static void streamed_cases(void)
     size_t at = 0;
     bool same = true;
     for (int spins = 0; spins < 100000; spins++) {
-        uint8_t *bytes;
-        size_t n = yonder_fetch_pipe_take(pipe, YONDER_FETCH_PIPE_TAKE_MAX, &bytes);
-        if (n != 0) {
+        size_t n;
+        const uint8_t *bytes = yonder_fetch_pipe_borrow(pipe, YONDER_FETCH_PIPE_CHUNK_MAX, &n);
+        if (bytes != NULL) {
             same = same && at + n <= big_len && !memcmp(bytes, big + at, n);
             at += n;
-            os64_free(bytes);
+            yonder_fetch_pipe_give_back(pipe, n);
             continue;
         }
         yonder_fetch_pipe_look(pipe, &st);

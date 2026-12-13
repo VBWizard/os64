@@ -22,6 +22,9 @@ void *os64_malloc_aligned(size_t n, size_t alignment)
     void *p = NULL;
     return posix_memalign(&p, alignment < sizeof(void *) ? sizeof(void *) : alignment, n) == 0 ? p : NULL;
 }
+/* The `_from` door the engine calls (os64/mem.h): its caller books a region
+ * on os64, and glibc has none to book. */
+void *os64_malloc_from(size_t n, const void *caller) { (void)caller; return malloc(n); }
 #endif
 
 #ifdef JSB_GLIBC_STRING

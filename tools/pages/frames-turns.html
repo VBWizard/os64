@@ -1,0 +1,65 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frames - a frame's turns</title>
+<style>
+body{margin:0;background:#efece6;color:#2f2b25;font:17px sans-serif}
+main{max-width:900px;margin:24px auto;padding:0 24px}
+h1{font-size:34px;margin:6px 0 10px}.eyebrow{color:#7a6f5c;font-size:13px;letter-spacing:3px}
+#out li{font-family:monospace}.pass{color:#2f6b3a}.fail{color:#a4302a}
+iframe{width:200px;height:60px}
+</style>
+<main>
+<p class="eyebrow">YONDER / FRAMES / A FRAME'S TURNS</p>
+<h1>Four tasks in a frame</h1>
+<p>The script arms four things in the frame's window: a timer, an
+interval that ticks three times, an animation frame and a posted message.
+Each runs in the frame's own turn of the page's loop. With
+<code>frames = on</code> in <code>yonder.conf</code> every line should read
+<code>pass</code>; with it off the frame has no window and every line
+reads <code>FAIL</code>. The lines go to the console too, so
+<code>yonder --exit-when-loaded</code> prints them, after at most two
+seconds. The frame has no <code>src</code>: a frame that loads one gets a
+new window when its document arrives or fails, and what was armed in the
+old window goes with it.</p>
+<iframe id="f" name="f"></iframe>
+<ol id="out"></ol>
+<script>
+var seen = {timer: false, interval: 0, frame: false, message: false}, said = false;
+var w = document.getElementById('f').contentWindow;
+function say() {
+    if (said) return;
+    said = true;
+    var results = [
+        ['the frame has a window', w !== null],
+        ["the frame's timer ran", seen.timer],
+        ["the frame's interval ticked three times", seen.interval === 3],
+        ["the frame's animation frame ran", seen.frame],
+        ["the frame's posted message arrived", seen.message]
+    ];
+    var out = document.getElementById('out');
+    for (var i = 0; i < results.length; i++) {
+        var item = document.createElement('li');
+        item.className = results[i][1] ? 'pass' : 'fail';
+        item.textContent = (results[i][1] ? 'pass  ' : 'FAIL  ') + results[i][0];
+        out.appendChild(item);
+        console.log(item.textContent);
+    }
+    document.title = 'frames turns ' + results.filter(function (r) { return r[1]; }).length + '/' + results.length;
+    console.log('RESULT ' + document.title);
+}
+function check() {
+    if (seen.timer && seen.interval === 3 && seen.frame && seen.message) say();
+}
+if (w !== null) {
+    w.setTimeout(function () { seen.timer = true; check(); }, 50);
+    var ticks = w.setInterval(function () {
+        if (++seen.interval === 3) w.clearInterval(ticks);
+        check();
+    }, 30);
+    w.requestAnimationFrame(function () { seen.frame = true; check(); });
+    w.onmessage = function (e) { seen.message = e.data === 'hello'; check(); };
+    w.postMessage('hello', '*');
+}
+setTimeout(say, 2000);
+</script>
+</main>

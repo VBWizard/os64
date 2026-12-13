@@ -1,0 +1,18 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frames - forms, the frame with no script</title>
+<!--
+  The third frame of frames-forms.html: a field and a box and no script at
+  all, so nothing in it can hear the person. What they type and tick is
+  kept in the frame's form state, and its parent reads it back only when
+  CHECK is pressed, which is when the frame is first given a script host.
+-->
+<style>
+html,body{margin:0;background:#f5f8ff;font:16px sans-serif}
+form{margin:8px}
+input{font:16px sans-serif;width:140px;display:block;margin:4px 0}
+</style>
+<form>
+<input id="p1" placeholder="type here">
+<label><input id="pbox" type="checkbox" style="display:inline;width:auto"> tick</label>
+</form>

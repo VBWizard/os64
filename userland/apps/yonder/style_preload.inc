@@ -44,7 +44,7 @@ static void style_job_request(Page *p, const StyleRequest *r, const char *url, y
     if (doc->charset != NULL)
         os64_strcopy(job->environment, sizeof(job->environment), doc->charset);
     job->quirks = doc->quirks == OS64_HTML_QUIRKS;
-    way_origin_of(p->way.url, p->document, &job->request.origin);
+    request_origin(p, p->document, &job->request.origin);
     job->request.mode = r->mode;
     job->request.credentials = r->credentials;
     job->request.policy = r->policy;
@@ -52,7 +52,9 @@ static void style_job_request(Page *p, const StyleRequest *r, const char *url, y
     job->hooks.jar = g.way.jar;
     job->hooks.cache = g.cache;
     os64_strcopy(job->hooks.referrer, sizeof(job->hooks.referrer), p->way.url);
-    hooks_ask(&job->hooks, p->way.url, WAY_DEST_STYLE);
+    way_origin_t from;
+    request_origin(p, 0, &from);
+    hooks_ask_from(&job->hooks, &from, WAY_DEST_STYLE);
     job->keep = s_diag.keep;
 }
 
@@ -133,8 +135,7 @@ static void preloads_tell(Page *p)
 {
     if (p->preloads == NULL || p->measuring) return;
     preloads_sync(p->preloads);
-    yonder_scripts_t *host = page_scripts(p);
-    if (host == NULL) host = scripts_for(p->serial);
+    yonder_scripts_t *host = page_host(p);
     for (int32_t i = 0; i < p->preloads->count; i++) {
         StylePreload *entry = &p->preloads->entries[i];
         if (entry->active && entry->settled && !entry->told)
@@ -264,7 +265,7 @@ static void preload_parse(Page *p, Sheet *sh, StylePreload *entry)
     style_job_request(p, &sh->request,
                       response != NULL && !entry->body_dropped ? response->url : entry->url, job);
     job->page = p->serial;
-    job->index = (int32_t)(sh - p->sheets);
+    job->index = sh->at;
     job->input_present = !entry->body_dropped;
     if (response != NULL && job->input_present) {
         job->input_fetched = response->fetched;
@@ -318,15 +319,29 @@ static void coming_show(void);
 
 static void preload_arrived(const yonder_sheet_job_t *job, yonder_sheet_t *got)
 {
-    Page *p = g.coming.active && g.coming.page.preloads != NULL &&
-              g.coming.page.preloads->document == job->page ? &g.coming.page
-            : g.page.preloads != NULL && g.page.preloads->document == job->page ? &g.page
-            : g.stream.active && g.stream.page.preloads != NULL &&
-              g.stream.page.preloads->document == job->page ? &g.stream.page : NULL;
-    if (p == NULL || p->preloads == NULL || job->index < 0 || job->index >= p->preloads->count) return;
+    // The page whose map the job names, wherever it is in the page trees.
+    PageWalk w;
+    Page *p = page_walk_first(&w);
+    while (p != NULL && (p->preloads == NULL || p->preloads->document != job->page))
+        p = page_walk_next(&w);
+    if (p == NULL || job->index < 0 || job->index >= p->preloads->count) return;
     Preloads *map = p->preloads;
     StylePreload *entry = &map->entries[job->index];
     if (entry->settled) return;
+    // Kept as the page received it, as sheet_arrived keeps a sheet, under
+    // the preload's place in its table marked as a preload's
+    // (yonder_diag_sheet_identity), before the entry takes the bytes: a
+    // replay answers the preload's own job from this line. A response
+    // that came but is not CSS is kept as failed, as a sheet's is: the line
+    // has no field for "fetched, not CSS", so its replay fires the
+    // element's `error` where `load` fired here (REPLAY.md § 8). The
+    // stylesheet that consumes the preload is fed these bytes and fetches
+    // nothing, so its arrival keeps nothing more (sheet_arrived).
+    bool came = got != NULL && got->fetched && got->usable;
+    diag_keep(p == &g.stream.page ? g.stream.diag : p->diag, YONDER_DIAG_KEPT_SHEET,
+              yonder_diag_sheet_identity(job->index, true), job->url, came ? got->url : job->url,
+              came ? got->label : "",
+              came ? (got->kept != NULL ? (const void *)got->kept : "") : NULL, came ? got->kept_len : 0);
     entry->id = 0;
     entry->settled = true;
     entry->fetched = got != NULL && got->fetched;
@@ -354,8 +369,8 @@ static void preload_arrived(const yonder_sheet_job_t *job, yonder_sheet_t *got)
         preload_refused(p, "style preload: response retention failed or exceeded document limit");
     preloads_tell(p);
     for (int32_t i = 0; i < p->nsheets; i++)
-        if (p->sheets[i].preload == job->index + 1 && p->sheets[i].waiting)
-            preload_parse(p, &p->sheets[i], entry);
+        if (p->sheets[i]->preload == job->index + 1 && p->sheets[i]->waiting)
+            preload_parse(p, p->sheets[i], entry);
     if (p == &g.coming.page && p->sheets_waiting == 0) coming_show();
 }
 

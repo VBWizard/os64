@@ -2,6 +2,10 @@
 
 int gui_event_queue_push(gui_event_queue_t *q, const input_event_t *ev)
 {
+    if (ev->type == INPUT_EVENT_ACTIVATE) {
+        q->activate_pending = true;
+        return 1;
+    }
     if (ev->type == INPUT_EVENT_WINDOW_PLACEMENT) {
         uint32_t mask = ev->placement.changed & OS64_GUI_PLACEMENT_ALL;
         if (!mask) return 1;
@@ -71,6 +75,11 @@ bool gui_event_queue_pop(gui_event_queue_t *q, input_event_t *out)
     if (q->full_screen_pending) {
         *out = (input_event_t){.type = INPUT_EVENT_WINDOW_FULL_SCREEN, .tick = q->full_screen_tick};
         q->full_screen_pending = false;
+        return true;
+    }
+    if (q->activate_pending) {
+        *out = (input_event_t){.type = INPUT_EVENT_ACTIVATE};
+        q->activate_pending = false;
         return true;
     }
     // Rotate eligible doorbell/placement/ring-loss turns: a member that stays

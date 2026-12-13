@@ -67,7 +67,7 @@ added by this milestone.
 `d_binding_global` remains the storage helper. Bootstrap reads of Symbol and
 Array remain raw storage reads. The standalone legacy Window getter and
 standalone postMessage path retain their ordinary behavior; proxy-bearing
-postMessage targets refuse before argument conversion. Frame element getters
+postMessage targets take F.5's cross-realm steps. Frame element getters
 and the production frame adapter remain outside this private integration.
 
 The binding grows from 17,488 to **17,504 bytes** with alignment; its existing

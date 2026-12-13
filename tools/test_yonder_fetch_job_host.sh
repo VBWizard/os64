@@ -20,6 +20,7 @@ host_flags=(-std=gnu11 -g -O1 -Wall -Wextra -Werror -fsanitize=address,undefined
             -I userland/libhtml/include -I userland/libpage/include -I userland/libdom/include
             -I userland/libjs/include -I abi/include -I tools)
 host_sources=(tools/test_yonder_fetch_job_host.c userland/apps/yonder/fetch_job.c userland/apps/yonder/fetch_pipe.c
+              userland/apps/yonder/fetch_ring.c userland/apps/yonder/media_bytes.c
               userland/apps/yonder/bytecode.c
               userland/libway/origin.c userland/libway/jar.c userland/libway/cache.c
               userland/libos64/url.c userland/libos64/str.c userland/libos64/fmt.c tools/host_blob_stub.c)

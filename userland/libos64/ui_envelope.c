@@ -50,7 +50,11 @@ static bool key_line(const char *key, const char *value, void *user)
     p->delivered = true;
     if (!key) { p->invalid = true; return false; }
     p->owner = ui_theme_key_owner(key);
-    if (os64_streq(key, "inherit")) {
+    if (os64_streq_nocase(key, "alert.critical")) {
+        uint32_t color;
+        p->owner = UI_ENVELOPE_ALERT;
+        if (!ui_theme_rgb(value, os64_strlen(value), &color)) p->invalid = true;
+    } else if (os64_streq(key, "inherit")) {
         p->owner = UI_ENVELOPE_INHERIT;
         if (!os64_streq(value, "startup")) p->invalid = true;
     } else if (os64_streq_nocase(key, "fonts.serial")) {
