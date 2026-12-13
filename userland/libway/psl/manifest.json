@@ -1,0 +1,10 @@
+{
+  "repository": "https://github.com/publicsuffix/list",
+  "commit": "79cdcf4501bbcdc632b0d563041d6a1612edfd06",
+  "date": "2026-12-12T19:33:14Z",
+  "licence": "MPL-2.0",
+  "files": {
+    "public_suffix_list.dat": "2350cbb4af4250979d2dced9896826afebd01d20e18e463f411d55cd06dbffe9",
+    "test_psl.txt": "8f50ad958916d6a8f79fba2363501475571acce752757f9126fe9d2f17dd920d"
+  }
+}
