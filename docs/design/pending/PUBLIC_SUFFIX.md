@@ -242,9 +242,9 @@ against this suite and `tools/test_way_origin_host.sh`.
   under its old partition (`https www.a.test`) is never asked for again
   and leaves by the cache's oldest-first sweep. A frame's requests are
   partitioned by the frame's site, not the top level's: DEBTS.
-- **Not changed here**, each with its DEBTS row: `document.domain`'s
-  setter (libdom), which does not ask the list; the SameSite filter
-  (ORIGIN.md ruling 4); the jar's `Domain` check, which is PS.3's. The
+- **Not changed here**: `document.domain`'s setter (libdom), which does
+  not ask the list, and the SameSite filter (ORIGIN.md ruling 4), each
+  with its DEBTS row; the jar's `Domain` check, PS.3's (below). The
   frame and opener policies ask same origin and same host, never same
   site.
 - **The host suites** that link `origin.c` link `suffix.c` and the table
@@ -258,3 +258,55 @@ against this suite and `tools/test_way_origin_host.sh`.
   The mutant harness gains six entries over `origin.c` (and runs the
   origin suite after the suffix suite); each is found once in its file
   and builds under `-Werror`, and none has been run.
+
+## PS.3, as built (2026-12-12, Opus)
+
+- **The rule** (RFC 6265 § 5.3 step 5, unchanged in 6265bis). `jar.c`'s
+  `public_suffix` asks `way_suffix_of` whether a `Domain`, lower-cased
+  and without its leading dot, is a public suffix: it is when its suffix
+  is the whole of it, and an IP literal, which has no suffix, never is.
+  `judged()` asks it once, before step 6: a `Domain` that is a public
+  suffix makes the cookie ignored, unless it is the setting host itself,
+  whose cookie it then is alone, kept HOST-ONLY as if no `Domain` had been
+  given. A Set-Cookie, a page's `document.cookie` and a line of the
+  cookie file are each held to `judged()`.
+- **The stand-in it replaces** refused a `Domain` of a single label that
+  was not the host, and took every `Domain` of two labels or more. What
+  the list decides differently:
+  - a listed suffix of two labels or more, from a host under it
+    (`Domain=co.uk` from `www.example.co.uk`; a hosting service's own
+    domain from a customer's name): taken as a domain cookie that reached
+    every site under the suffix, now ignored;
+  - a name a wildcard rule makes a suffix (`zz-a.ck` under `*.ck`): the
+    same, now ignored;
+  - a suffix that IS the host (`Domain=localhost` from `localhost`,
+    `Domain=co.uk` from `co.uk`): kept as a domain cookie, sent to every
+    name under it, now host-only;
+  - a single label from a host under it (`Domain=test` from `a.test`, an
+    unlisted ending being a suffix by the `*` rule): refused before and
+    after;
+  - a registrable domain from a subdomain (`Domain=example.co.uk` from
+    `www.example.co.uk`, `Domain=a.test` from `www.a.test`, an
+    exception's name such as `www.ck`): kept and sent to siblings, before
+    and after.
+- **A `__Host-` cookie** still may not carry a `Domain` at all, even one
+  step 5 makes host-only (6265bis § 4.1.3.2 says the attribute is absent):
+  `judged()` remembers whether one was given before step 5 clears it.
+- **The cookie file.** A domain line (`TRUE`) on a public suffix is
+  refused, since no Set-Cookie makes one; it was refused before for a
+  single label only. A host-only cookie on a suffix is written and read
+  back like any other, so a single label's `Domain` from that host, which
+  used to be a cookie no line could hold, is now kept across restarts.
+- **Proof.** `tools/test_way_host.sh`'s jar cases (`cookie_suffixes` in
+  `tools/test_way_jar.inc`): ignored from a host under the suffix, for
+  `co.uk`, a PRIVATE-section suffix, a wildcard's and an unlisted
+  ending's; kept host-only from the suffix itself, and replaced by the
+  same cookie set without a `Domain`; a `__Host-` cookie with such a
+  `Domain` refused; a registrable domain, a private suffix's customer, an
+  exception's name and a name under a wildcard's suffix reaching their
+  siblings and not their neighbours; the file's domain line on `co.uk`
+  refused. The private suffix, the wildcard and its exception are chosen
+  from the pinned list by the script, as the suffix suite's are. The
+  mutant harness gains six entries over `jar.c`, run against the jar's
+  suite; each is found once in its file and builds under `-Werror`, and
+  none has been run.

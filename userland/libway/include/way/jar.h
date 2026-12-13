@@ -102,10 +102,9 @@ int32_t way_jar_count(way_jar_t *jar);
 
 // The jar's cookies a file keeps — every one with an expiry not yet passed
 // at `now` whose line the reader takes back as the same cookie (so not one
-// with a byte in a field that would break its line, nor a domain cookie on
-// a single label) — as the file's text, oldest first, under three comment
-// lines that say what the file is. os64_malloc'd, `*len` its length; NULL
-// on no memory.
+// with a byte in a field that would break its line) — as the file's text,
+// oldest first, under three comment lines that say what the file is.
+// os64_malloc'd, `*len` its length; NULL on no memory.
 char *way_jar_text(way_jar_t *jar, int64_t now, size_t *len);
 
 // What way_jar_read made of a file: lines read as cookies, lines refused

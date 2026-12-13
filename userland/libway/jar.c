@@ -4,6 +4,7 @@
 // 6265bis draft differs, the browsers ship the draft, and so does this.
 
 #include "way/jar.h"
+#include "way/suffix.h"
 #include "os64/fmt.h"
 #include "os64/lock.h"
 #include "os64/mem.h"
@@ -368,6 +369,15 @@ static bool domain_match(const char *host, const char *domain)
         return os64_streq(host, domain);
     return h > d && host[h - d - 1] == '.' && os64_streq(host + h - d, domain) &&
            !ip_literal(host);
+}
+
+// §5.3 step 5's question: `domain` is a public suffix (way/suffix.h), one
+// under which names are registered by different people, so a cookie for
+// it would reach every site there. An IP literal has no suffix, so it is
+// never one.
+static bool public_suffix(const char *domain)
+{
+    return way_suffix_of(domain) == domain;
 }
 
 // The path of an address, without its query.
@@ -863,19 +873,21 @@ static bool judged(Heard *h, const char *from_host, const char *from_path, bool 
     if (h->nlen + h->vlen == 0 || h->nlen + h->vlen > WAY_COOKIE_BYTES_MAX ||
         !clean(h->name, h->nlen) || !clean(h->value, h->vlen))
         return false;
-    // §5.3 step 6: a Domain the setting host is not in is refused, and so
-    // is one naming a single label that is not the host itself — the most
-    // this jar can tell of a public suffix without the list (booked).
-    if (h->have_domain) {
-        if (ip_literal(from_host) ? !os64_streq(from_host, h->domain)
-                                  : !domain_match(from_host, h->domain))
+    // Whether a Domain attribute was given: a __Host- cookie has none
+    // (6265bis §4.1.3.2), not even one step 5 makes host-only.
+    bool domain_given = h->have_domain;
+    // §5.3 step 5: a Domain that is a public suffix is refused, unless it
+    // is the setting host itself, whose cookie it then is alone: kept
+    // host-only, as if no Domain had been given.
+    if (h->have_domain && public_suffix(h->domain)) {
+        if (!os64_streq(from_host, h->domain))
             return false;
-        bool dotted = false;
-        for (const char *p = h->domain; *p != '\0'; p++)
-            dotted |= *p == '.';
-        if (!dotted && !os64_streq(from_host, h->domain))
-            return false;
+        h->have_domain = false;
     }
+    // §5.3 step 6: a Domain the setting host is not in is refused.
+    if (h->have_domain && (ip_literal(from_host) ? !os64_streq(from_host, h->domain)
+                                                 : !domain_match(from_host, h->domain)))
+        return false;
     if (!h->have_path)
         default_path(from_path, h->path, sizeof(h->path));
     // A secure cookie comes only over an encrypted connection, and the
@@ -885,7 +897,7 @@ static bool judged(Heard *h, const char *from_host, const char *from_path, bool 
     if (h->nlen >= 9 && starts_nocase(h->name, h->nlen, "__secure-") && !(h->secure && encrypted))
         return false;
     if (h->nlen >= 7 && starts_nocase(h->name, h->nlen, "__host-") &&
-        !(h->secure && encrypted && !h->have_domain && os64_streq(h->path, "/")))
+        !(h->secure && encrypted && !domain_given && os64_streq(h->path, "/")))
         return false;
     return true;
 }
@@ -1308,8 +1320,9 @@ char *way_jar_text(way_jar_t *jar, int64_t now, size_t *len)
 
 // One line's cookie: the jar's own rules over what the line says, as if
 // the cookie were set by its domain over a connection as safe as it
-// claims. A domain cookie on a single label is refused: online only that
-// host could set one, and a file cannot say which host set it.
+// claims. A domain cookie on a public suffix is refused: no Set-Cookie
+// makes one, since §5.3 step 5 keeps such a Domain host-only from the
+// suffix itself and refuses it from anywhere else.
 typedef struct {
     Heard h;
     int64_t expiry;
@@ -1372,16 +1385,12 @@ static int line_read(char *line, int64_t now, Line *out)
     if (dlen == 0 || dlen >= sizeof(h->domain) || plen == 0 || plen >= sizeof(h->path) || field[2][0] != '/' ||
         !field_ok(domain) || !field_ok(field[2]))
         return LINE_REFUSED;
-    bool dotted = false;
     for (size_t i = 0; i < dlen; i++) {
         if (domain[i] == ' ' || domain[i] == '/' || (domain[i] == '.' && (i == 0 || domain[i - 1] == '.')))
             return LINE_REFUSED;
         h->domain[i] = lower(domain[i]);
-        dotted |= domain[i] == '.';
     }
     h->domain[dlen] = '\0';
-    if (sub && !dotted)
-        return LINE_REFUSED;
     h->have_domain = sub;
     os64_memcpy(h->path, field[2], plen + 1);
     h->have_path = true;
@@ -1397,7 +1406,9 @@ static int line_read(char *line, int64_t now, Line *out)
         return LINE_REFUSED;
     h->secure = secure;
     h->http_only = http_only;
-    if (!judged(h, h->domain, h->path, secure))
+    // judged() takes a public suffix's Domain as host-only, which is how
+    // it says a domain line names one.
+    if (!judged(h, h->domain, h->path, secure) || h->have_domain != sub)
         return LINE_REFUSED;
     out->expiry = expiry;
     out->host_only = !sub;
@@ -1406,11 +1417,11 @@ static int line_read(char *line, int64_t now, Line *out)
 
 // WHETHER A FILE KEEPS `c`: one with an expiry not yet passed at `now`
 // whose line the reader takes back as the same cookie. The writer and a
-// following ask this one question, so a cookie no line can hold (a byte
-// that would break its line, a domain cookie on a single label) is never
-// written, and is the jar's alone, as a session cookie is: no following
-// lets it go for want of a line. An expired one is no line the reader
-// takes either. `scratch` is WAY_JAR_LINE_MAX bytes.
+// following ask this one question, so a cookie no line can hold (one with
+// a byte that would break its line) is never written, and is the jar's
+// alone, as a session cookie is: no following lets it go for want of a
+// line. An expired one is no line the reader takes either. `scratch` is
+// WAY_JAR_LINE_MAX bytes.
 static bool round_trips(const Cookie *c, int64_t now, char *scratch)
 {
     if (c->expiry == INT64_MAX)

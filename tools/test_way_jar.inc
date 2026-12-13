@@ -94,9 +94,74 @@ static void cookie_scope(void)
     hear(jar, "http://localhost/", false, "l=1; Domain=localhost; Path=/", 100);
     jar_expect("domain: a single label that is the host itself", jar, "http://localhost/", false,
                100, "l=1");
+    jar_expect("domain: ...is kept host-only (an unlisted ending is a suffix)", jar,
+               "http://a.localhost/", false, 100, "");
     hear(jar, "http://10.0.2.2/", false, "i=1; Domain=0.2.2; Path=/", 100);
     hear(jar, "http://10.0.2.2/", false, "j=1; Domain=10.0.2.2; Path=/", 100);
     jar_expect("domain: an address takes only itself", jar, "http://10.0.2.2/", false, 100, "j=1");
+    way_jar_free(jar);
+}
+
+// RFC 6265 § 5.3 step 5: a Domain that is a public suffix (way/suffix.h)
+// is ignored with its cookie, unless it is the setting host, whose cookie
+// it then is alone. The private suffix, the wildcard rule and its exception
+// are the pinned list's (test_way_host.sh writes jar_suffixes.inc).
+#include "jar_suffixes.inc"
+
+static void cookie_suffixes(void)
+{
+    way_jar_t *jar = way_jar_new();
+    hear(jar, "https://www.example.co.uk/", true, "i=1; Domain=co.uk; Path=/", 100);
+    hear(jar, "https://c." JAR_PRIVATE_SUFFIX "/", true, "p=1; Domain=" JAR_PRIVATE_SUFFIX "; Path=/", 100);
+    hear(jar, "https://www.zz-a." JAR_WILDCARD_BASE "/", true,
+         "w=1; Domain=zz-a." JAR_WILDCARD_BASE "; Path=/", 100);
+    hear(jar, "https://www.a.test/", true, "u=1; Domain=test; Path=/", 100);
+    hear(jar, "https://www.example.co.uk/", true, "j=1; Domain=.CO.UK; Path=/", 100);
+    expect("suffix: a listed suffix of two labels, a private one, one a wildcard makes, an unlisted "
+           "ending, each from a host under it, are ignored",
+           way_jar_count(jar) == 0, NULL);
+    jar_expect("suffix: nothing reaches another site under co.uk", jar, "https://other.co.uk/", true, 100, "");
+    jar_expect("suffix: nor the host that set it", jar, "https://www.example.co.uk/", true, 100, "");
+    way_jar_free(jar);
+
+    jar = way_jar_new();
+    hear(jar, "https://co.uk/", true, "h=1; Domain=co.uk; Path=/", 100);
+    hear(jar, "https://" JAR_PRIVATE_SUFFIX "/", true, "q=1; Domain=" JAR_PRIVATE_SUFFIX "; Path=/", 100);
+    jar_expect("suffix: one that IS the host is kept", jar, "https://co.uk/", true, 100, "h=1");
+    jar_expect("suffix: ...host-only", jar, "https://example.co.uk/", true, 100, "");
+    jar_expect("suffix: a private one that is the host, kept", jar, "https://" JAR_PRIVATE_SUFFIX "/", true, 100,
+               "q=1");
+    jar_expect("suffix: ...host-only", jar, "https://c." JAR_PRIVATE_SUFFIX "/", true, 100, "");
+    // Host-only: set again without a Domain, it is the same cookie.
+    hear(jar, "https://co.uk/", true, "h=2; Path=/", 101);
+    expect("suffix: and is the cookie a Set-Cookie without a Domain replaces", way_jar_count(jar) == 2, NULL);
+    jar_expect("suffix: ...with its value", jar, "https://co.uk/", true, 101, "h=2");
+    hear(jar, "https://co.uk/", true, "__Host-k=1; Secure; Path=/; Domain=co.uk", 101);
+    expect("suffix: a __Host- cookie with a Domain is refused, though step 5 makes it host-only",
+           way_jar_count(jar) == 2, NULL);
+    way_jar_free(jar);
+
+    jar = way_jar_new();
+    hear(jar, "https://www.example.co.uk/", true, "r=1; Domain=example.co.uk; Path=/", 100);
+    hear(jar, "https://www.c." JAR_PRIVATE_SUFFIX "/", true, "s=1; Domain=c." JAR_PRIVATE_SUFFIX "; Path=/", 100);
+    hear(jar, "https://a." JAR_EXCEPTION "/", true, "e=1; Domain=" JAR_EXCEPTION "; Path=/", 100);
+    hear(jar, "https://www.y.zz-a." JAR_WILDCARD_BASE "/", true,
+         "v=1; Domain=y.zz-a." JAR_WILDCARD_BASE "; Path=/", 100);
+    hear(jar, "https://www.a.test/", true, "t=1; Domain=a.test; Path=/", 100);
+    jar_expect("suffix: a registrable domain from a subdomain reaches a sibling", jar, "https://shop.example.co.uk/",
+               true, 100, "r=1");
+    jar_expect("suffix: ...and the domain itself", jar, "https://example.co.uk/", true, 100, "r=1");
+    jar_expect("suffix: ...not another site under its suffix", jar, "https://other.co.uk/", true, 100, "");
+    jar_expect("suffix: a private suffix's customer, its sibling", jar, "https://api.c." JAR_PRIVATE_SUFFIX "/",
+               true, 100, "s=1");
+    jar_expect("suffix: ...not another customer", jar, "https://d." JAR_PRIVATE_SUFFIX "/", true, 100, "");
+    jar_expect("suffix: an exception's name is registrable", jar, "https://b." JAR_EXCEPTION "/", true, 100,
+               "e=1");
+    jar_expect("suffix: a name under a wildcard's suffix is registrable", jar,
+               "https://api.y.zz-a." JAR_WILDCARD_BASE "/", true, 100, "v=1");
+    jar_expect("suffix: ...not its neighbour under the wildcard", jar, "https://x.zz-a." JAR_WILDCARD_BASE "/",
+               true, 100, "");
+    jar_expect("suffix: an unlisted ending's name is registrable", jar, "https://b.a.test/", true, 100, "t=1");
     way_jar_free(jar);
 }
 
@@ -599,6 +664,7 @@ static void cookie_file_hostile(void)
         "ok.test\tFALSE\t/\tFALSE\t1234567890123456789\thuge\t1\n"
         "ok.test\tFALSE\trel\tFALSE\t5000\tpath\t1\n"
         ".com\tTRUE\t/\tFALSE\t5000\tsuffix\t1\n"                // a single label's every name
+        ".co.uk\tTRUE\t/\tFALSE\t5000\tsuffix2\t1\n"             // ...or a listed suffix's
         "\tFALSE\t/\tFALSE\t5000\tnohost\t1\n"
         "ok..test\tFALSE\t/\tFALSE\t5000\tdots\t1\n"
         ".ok.test\tTRUE\t/\tTRUE\t5000\t__Host-x\t1\n"            // a __Host- cookie with a Domain
@@ -624,7 +690,7 @@ static void cookie_file_hostile(void)
     way_jar_read_t r;
     way_jar_read(jar, text, n, 100, &r);
     expect("hostile: every malformed or refused line is skipped and counted, the rest read",
-           r.read == 4 && r.refused == 20 && !r.short_of_memory, NULL);
+           r.read == 4 && r.refused == 21 && !r.short_of_memory, NULL);
     jar_expect("hostile: what was read", jar, "https://ok.test/", true, 100, "good=1; hidden=1; last=1");
     jar_expect("hostile: a domain cookie with two labels", jar, "https://a.sub.ok.test/", true, 100, "wide=1");
     // A NUL inside a line is no line at all; the reader is handed bytes.
@@ -1762,13 +1828,16 @@ static void cookie_file_edges(void)
     way_jar_free(a);
 
     // A kept cookie no line can hold is not written, and a save does not
-    // let it go: a tab in its value, a domain cookie on a single label.
+    // let it go: a tab in its value. A single label's Domain from that
+    // host is a host-only cookie, which a line holds.
     a = way_jar_new();
     hear(a, "http://t.test/", false, "t=x\ty; Max-Age=3600", 100);
     hear(a, "http://intranet/", false, "s=1; Domain=intranet; Max-Age=3600", 100);
     file[0] = '\0';
     save_window(a, file, sizeof(file), 101);
-    expect("edges: neither is written", strstr(file, "x\ty") == NULL && strstr(file, "intranet") == NULL, file);
+    expect("edges: the tab's is not written", strstr(file, "x\ty") == NULL, file);
+    expect("edges: the single label's is written host-only", strstr(file, "\nintranet\tFALSE\t/\tFALSE\t") != NULL,
+           file);
     jar_expect("edges: the tab's lasts as long as the window", a, "http://t.test/", false, 102, "t=x\ty");
     jar_expect("edges: the single label's too", a, "http://intranet/", false, 102, "s=1");
     way_jar_free(a);
@@ -1912,6 +1981,7 @@ static void jar_cases(void)
     cookie_scripts();
     cookie_dates();
     cookie_scope();
+    cookie_suffixes();
     cookie_security();
     cookie_lifetimes();
     cookie_text();
