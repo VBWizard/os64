@@ -533,7 +533,7 @@ static uint32_t s_last_rate_flags, s_last_rx_rate_flags;
 static uint64_t s_ht_success, s_vht_success;
 // Boot-wide DEBUG_NET counters for protected unicast data from our AP.
 // Fragmented DMA buffers are counted separately before the peer is known.
-static uint64_t s_ccmp_rx[AX210_CCMP_OK + 1], s_rx_retry, s_rx_key_drop;
+static uint64_t s_ccmp_rx[AX210_CCMP_OK + 1], s_rx_retry, s_rx_retry_decoded, s_rx_key_drop;
 static uint64_t s_rx_equal_pn, s_rx_older_pn, s_rx_fragment_buffers;
 static uint64_t s_rx_crc_errors, s_rx_overrun_errors;
 
@@ -2942,8 +2942,12 @@ static void observe_protected_rx(ax210_fw_span_t payload)
     bool count = (kDebugLevel & DEBUG_NET) && !rx.group && s_wpa2_live;
     if (count) {
         __atomic_add_fetch(&s_ccmp_rx[result], 1, __ATOMIC_RELAXED);
-        if (rx.retry)
+        if (rx.retry) {
             __atomic_add_fetch(&s_rx_retry, 1, __ATOMIC_RELAXED);
+            // Match the decoded denominator before key and packet number checks.
+            if (result == AX210_CCMP_OK)
+                __atomic_add_fetch(&s_rx_retry_decoded, 1, __ATOMIC_RELAXED);
+        }
     }
     if (result != AX210_CCMP_OK)
         return;
@@ -4346,7 +4350,7 @@ size_t ax210_copy_report(char *out, size_t capacity)
         }
         snprintf(out + size, capacity - size,
                  "rx_unicast: decoded=%lu decrypt_drop=%lu fw_amsdu_drop=%lu air_amsdu_drop=%lu "
-                 "header_drop=%lu llc_drop=%lu key_drop=%lu pn_equal=%lu pn_older=%lu retry_bit=%lu\n"
+                 "header_drop=%lu llc_drop=%lu key_drop=%lu pn_equal=%lu pn_older=%lu retry_bit=%lu retry_decoded=%lu\n"
                  "rx_dma_fragment_buffers: %lu\nrx_mpdu_errors: bad_crc=%lu overrun=%lu\n",
                  (unsigned long)__atomic_load_n(&s_ccmp_rx[AX210_CCMP_OK], __ATOMIC_RELAXED),
                  (unsigned long)__atomic_load_n(&s_ccmp_rx[AX210_CCMP_DECRYPT], __ATOMIC_RELAXED),
@@ -4358,6 +4362,7 @@ size_t ax210_copy_report(char *out, size_t capacity)
                  (unsigned long)__atomic_load_n(&s_rx_equal_pn, __ATOMIC_RELAXED),
                  (unsigned long)__atomic_load_n(&s_rx_older_pn, __ATOMIC_RELAXED),
                  (unsigned long)__atomic_load_n(&s_rx_retry, __ATOMIC_RELAXED),
+                 (unsigned long)__atomic_load_n(&s_rx_retry_decoded, __ATOMIC_RELAXED),
                  (unsigned long)__atomic_load_n(&s_rx_fragment_buffers, __ATOMIC_RELAXED),
                  (unsigned long)__atomic_load_n(&s_rx_crc_errors, __ATOMIC_RELAXED),
                  (unsigned long)__atomic_load_n(&s_rx_overrun_errors, __ATOMIC_RELAXED));

@@ -7,6 +7,13 @@ network at 2.4 GHz, gets a DHCP lease and loads a page in Yonder with the
 Ethernet cable disconnected. Keep the P5's existing static Ethernet boot
 available. Os64 still has one default IPv4 uplink and can keep a static Ethernet address for management.
 
+The performance goal is sustained application throughput in the hundreds of
+Mbps. Use verified payload bytes and elapsed time on a local path with
+enough headroom. Measure the wired control first and record the endpoint,
+association, link counters and loaded latency. Use a longer transfer once
+the 4 MiB diagnostic runs become too short for stable timing. Report
+Internet measurements separately because the WAN path can limit them.
+
 ## 1. Hardware and code we can build on
 
 The running P5 enumerates an Intel AX210 at PCI `03:00.0`, vendor/device
@@ -502,14 +509,17 @@ last acknowledged RLC command in this generation. Record the generation, selecte
 each lease. Compare the boot-wide counters by subtraction across each
 transfer. `rx_unicast` covers protected data from the peer that passed the
 initial descriptor checks. Its decoded count precedes the key and packet
-number checks. The retry bit counts marked frames delivered by firmware.
+number checks. `retry_bit` includes marked frames rejected during decode.
+Use the change in `retry_decoded` divided by the change in `decoded` within
+one association to measure the share of decoded frames marked Retry.
+A marked frame may be the first copy delivered to the host.
 The CRC and overrun counters cover all reported receive frames during the
 authorized session, including traffic whose addresses cannot be trusted.
 
 On the P5, the same kernel and channel 44 BSSID carried two local 4 MiB
 downloads per association. Each completed transfer verified the byte count.
-Ethernet carried the management session. Retry counts below are deltas
-for protected unicast frames during both trials, including the partial
+Ethernet carried the management session. The historical table uses raw
+`retry_bit` deltas for protected unicast frames during both trials, including the partial
 transfer in the last row.
 
 | Negotiated profile | Generation | Downloads (Mbps) | Frames marked Retry / decoded |

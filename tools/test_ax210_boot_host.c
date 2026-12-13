@@ -1001,6 +1001,7 @@ static void check_rx_diagnostics(ax210_boot_dma_t *dma, const uint8_t sta[6], co
     p[12] &= ~0x40u; // MIC not verified.
     p = post_dhcp_reply(dma, sta, bssid, pn + 2, random_u32(), DHCP_MSG_ACK, false);
     p[3] |= 0x40; // Firmware split an A-MSDU.
+    p[64 + 1] |= 8; // Marked but rejected before decode.
     p = post_dhcp_reply(dma, sta, bssid, pn + 3, random_u32(), DHCP_MSG_ACK, false);
     p[64 + 24] |= 0x80; // QoS A-MSDU flag.
     p = post_dhcp_reply(dma, sta, bssid, pn + 4, random_u32(), DHCP_MSG_ACK, false);
@@ -1015,7 +1016,8 @@ static void check_rx_diagnostics(ax210_boot_dma_t *dma, const uint8_t sta[6], co
     post_dhcp_reply(dma, sta, bssid, pn + 8, random_u32(), DHCP_MSG_ACK, false);
     dma->rx_used[fragment].flags = 1;
     post_dhcp_reply(dma, sta, bssid, pn + 9, random_u32(), DHCP_MSG_ACK, false);
-    post_dhcp_reply(dma, sta, bssid, pn, random_u32(), DHCP_MSG_ACK, false);
+    p = post_dhcp_reply(dma, sta, bssid, pn, random_u32(), DHCP_MSG_ACK, false);
+    p[64 + 1] |= 8; // First copy seen by the host, delivered despite the Retry bit.
     p = post_dhcp_reply(dma, sta, bssid, pn, random_u32(), DHCP_MSG_ACK, false);
     p[64 + 1] |= 8; // Retry of the same PN.
     post_dhcp_reply(dma, sta, bssid, pn - 1, random_u32(), DHCP_MSG_ACK, false);
@@ -1029,7 +1031,7 @@ static void check_rx_diagnostics(ax210_boot_dma_t *dma, const uint8_t sta[6], co
     assert(debug_rx_delivered == 1);
     char expected[320];
     snprintf(expected, sizeof(expected), "rx_unicast: decoded=%lu decrypt_drop=1 fw_amsdu_drop=1 "
-             "air_amsdu_drop=1 header_drop=1 llc_drop=1 key_drop=1 pn_equal=1 pn_older=1 retry_bit=1\n"
+             "air_amsdu_drop=1 header_drop=1 llc_drop=1 key_drop=1 pn_equal=1 pn_older=1 retry_bit=3 retry_decoded=2\n"
              "rx_dma_fragment_buffers: 2\nrx_mpdu_errors: bad_crc=1 overrun=1\n", decoded + 4);
     assert(strstr(ax210_probe_report(), expected));
 
