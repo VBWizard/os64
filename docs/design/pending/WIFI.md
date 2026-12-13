@@ -630,7 +630,8 @@ uses short slots and legacy OFDM rates. The `profile_5g` line in
 [Intel channel flag definitions](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/iwl-nvm-parse.c#L130-L146) · [Intel location-aware regulatory channel initialization](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/iwl-nvm-parse.c#L439-L452)
 [Linux UHB channel map](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/iwl-nvm-parse.c#L87-L99) · [Linux station slot timing](https://github.com/torvalds/linux/blob/v6.12/net/mac80211/mlme.c#L3119-L3122)
 
-With eligible channels on both bands, up to three complete passive scans give
+Live DHCP joins recycle the receive ring across passive scan passes,
+including scans restricted to 2.4 GHz. With eligible channels on both bands, up to three complete passive scans give
 5 GHz time to appear. An unanswered authentication gets up to three rounds of
 three requests with 16 seconds between rounds. Other AP join failures get up
 to two 5 GHz station generations. A successful lease resets the preference

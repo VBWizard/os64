@@ -1516,7 +1516,7 @@ static void start_passive_scan(void)
         return;
     }
 
-    // Seed the RX window once. Dual-band scans recycle it across passes.
+    // Seed the RX window once. Live scans recycle it across passes on either band.
     if (link.scan_attempts++ == 0)
         offer_rx(AX210_RX_COUNT - AX210_FIRST_RX);
     link.expected_group = AX210_LONG_GROUP;
@@ -2931,7 +2931,7 @@ static bool service_bootstrap_rx(void)
             return false;
     }
     if ((s_wpa2_rx && s_step == AX210_AUTHORIZED) ||
-        ((link.scan_channels & ~AX210_LOW_BAND_MASK) && scan_running() &&
+        (s_wpa2_live && scan_running() &&
          link.rx_offered == AX210_RX_COUNT - AX210_FIRST_RX)) {
         start_rx_recycling();
         return false;
