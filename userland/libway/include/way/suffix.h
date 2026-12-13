@@ -5,8 +5,8 @@
 // under which people register names, `com`, `co.uk` and a hosting
 // service's own domain alike, and so where one site ends and the next
 // begins. A site's name is its REGISTRABLE DOMAIN: the public suffix and
-// one label more (the URL Standard § 3.2, a host's public suffix and
-// registrable domain).
+// one label more (the URL Standard's host public suffix and registrable
+// domain).
 //
 // The list is the one libway/psl/ pins, BOTH of its sections (ICANN and
 // PRIVATE), built into libway.so at build time as read-only data. It
@@ -18,8 +18,9 @@
 //
 // THE HOST IS AS os64's URL PARSER WRITES IT: lower-case ASCII, a label in
 // another script already its A-label (`xn--...`). The rules are compared
-// byte for byte, so a host in any other form matches only the default rule
-// below. What the answers are for shapes that parser lets through:
+// byte for byte, so a host in any other form is matched as written, which
+// is not what the list means by it. What the answers are for shapes that
+// parser lets through:
 //
 //   - one trailing dot is the root's, so `example.co.uk.` has the suffix
 //     `co.uk.` and the site `example.co.uk.` (the dot kept, as it is part
@@ -35,7 +36,8 @@
 #pragma GCC visibility push(default)
 
 // The public suffix of `host`, or NULL for a NULL or empty host, an IP
-// literal, or a host with an empty label.
+// literal, or a host with an empty label (the root's one trailing dot is
+// not one).
 const char *way_suffix_of(const char *host);
 
 // The registrable domain of `host` (the name of its site), or NULL where

@@ -4,6 +4,7 @@
   "date": "2026-12-12T19:33:14Z",
   "licence": "MPL-2.0",
   "vectors_licence": "CC0-1.0",
+  "carried_in": "license/public-suffix-list-LICENSE",
   "files": {
     "public_suffix_list.dat": "2350cbb4af4250979d2dced9896826afebd01d20e18e463f411d55cd06dbffe9",
     "test_psl.txt": "8f50ad958916d6a8f79fba2363501475571acce752757f9126fe9d2f17dd920d"

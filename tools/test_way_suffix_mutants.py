@@ -9,7 +9,7 @@ is caught by the timeout. A name is lowercase letters, digits and hyphens,
 the only names mutants_parallel.py's verdict line reads.
 
 What is broken: the comparison (its order, the end of a name), the search
-(its bounds), the walk (each rule kind ignored or misapplied, the longest
+(its bounds), a label's start, the walk (each rule kind ignored or misapplied, the longest
 match, the default rule, the exception's label), what has no answer (NULL,
 empty, IP literals, each empty label, the root's trailing dot), the site
 (none for a suffix, one label more), and the generator (A-labels, kinds,

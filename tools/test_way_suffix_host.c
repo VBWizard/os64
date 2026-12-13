@@ -29,8 +29,9 @@
 #include "suffix_table.h"
 #include "way/suffix.h"
 
-// origin.c (way_host_is_ip's home) is linked whole; nothing here
-// allocates through it, and os64_snprintf prints through nothing.
+// origin.c is linked whole for way_host_is_ip, and with it libos64's url,
+// str and fmt. The allocator and the write they name are reached by none of
+// the calls made here, and are stubbed for the link alone.
 void *os64_malloc(size_t size)
 {
     return malloc(size != 0 ? size : 1);

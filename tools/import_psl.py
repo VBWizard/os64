@@ -10,11 +10,11 @@
                                            and rewrite manifest.json for it
 
 The list is DATA, kept byte for byte as upstream wrote it
-(userland/libway/psl/README.md): nothing here edits a line. --fetch is the
-only way a file reaches the tree unchanged-by-review, so it refuses any
-commit but the manifest's and any bytes but the manifest's digests. --take
-is how a newer list is adopted: it pins what it fetched, and the diff of
-the .dat is what a reviewer reads before it is committed.
+(userland/libway/psl/README.md): nothing here edits a line. --fetch
+reproduces the pinned files, so it writes nothing unless every byte is
+what the manifest's digests say. --take is how a newer list is adopted: it
+pins what it fetched, and the diff of the .dat is what a reviewer reads
+before it is committed.
 
 The one network peer is GitHub (the list's own repository); nothing about
 the machine or its user is sent.
@@ -89,6 +89,7 @@ def take(commit):
         'date': info['commit']['committer']['date'],
         'licence': 'MPL-2.0',
         'vectors_licence': 'CC0-1.0',
+        'carried_in': 'license/public-suffix-list-LICENSE',
         'files': {name: sha256(got[upstream]) for upstream, name in FILES.items()},
     }
     MANIFEST.write_text(json.dumps(manifest, indent=2) + '\n')

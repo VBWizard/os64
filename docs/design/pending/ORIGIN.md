@@ -136,8 +136,9 @@ file; F, every row named above.
   makes to `http(s)` is cross-origin, goes out in `cors` mode with
   `Origin: null`, and is readable only when the server answers
   `Access-Control-Allow-Origin: *` or `null` (Chrome's behaviour too).
-- **"Same site"** (HTML § same site) needs the public-suffix list, which os64
-  does not have (MODERN_WEB.md Tier 1 books it). Where the standard asks
+- **"Same site"** (HTML § same site) needs the public-suffix list. libway
+  carries it (PUBLIC_SUFFIX.md), and the answers below do not consult it
+  (PUBLIC_SUFFIX.md § 8 is the slice that changes them). Where the standard asks
   "same site" (the redirect-taint, § 7; the preflight cache's partition key,
   § 5) this design answers **schemefully same HOST**: same scheme and same
   host, ports ignored. That partition is FINER than the real one (two

@@ -55,8 +55,8 @@ static size_t label_start(const char *host, size_t at)
     return at;
 }
 
-// Where the host's labels end, past one trailing dot (the root's), or 0
-// when the host has no answer: NULL, empty, an IP literal, or an empty
+// Where the host's labels end, one trailing dot (the root's) left out, or
+// 0 when the host has no answer: NULL, empty, an IP literal, or an empty
 // label anywhere else.
 static size_t labels_end(const char *host)
 {
