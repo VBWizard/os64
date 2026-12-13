@@ -520,6 +520,13 @@ bool ax210_decode_assoc_reply(ax210_fw_span_t payload, const ax210_beacon_t *pee
     return true;
 }
 
+bool ax210_peer_ends_rx_ba(ax210_fw_span_t payload, const ax210_beacon_t *peer, const uint8_t station[6])
+{
+    // DELBA from the originator for our TID-zero receive agreement.
+    const uint8_t *a = station_reply(payload, peer, station, 0xd0);
+    return a && a[0] == 3 && a[1] == 2 && (read16(a + 2) & 0xf800u) == 0x0800u;
+}
+
 bool ax210_decode_addba(ax210_fw_span_t payload, const ax210_beacon_t *peer,
                         const uint8_t station[6], ax210_addba_t *request)
 {
@@ -527,8 +534,7 @@ bool ax210_decode_addba(ax210_fw_span_t payload, const ax210_beacon_t *peer,
     if (!action || action[0] != 3 || action[1] != 0 ||
         payload.data + AX210_MPDU_DESC_BYTES + read16(payload.data) - action < 9)
         return false;
-    // Preserve the dialog token, TID and BA policy. Decline the session
-    // before the AP can send aggregates that need a reorder buffer.
+    // The default refusal echoes the dialog token, TID and BA policy.
     request->parameters = read16(action + 3);
     request->start_sequence = read16(action + 7) >> 4;
     memcpy(request->decline, (uint8_t[]){3, 1, action[2], 37, 0, action[3] & 0x3e, 0, 0, 0}, 9);

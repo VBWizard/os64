@@ -514,7 +514,7 @@ Descriptors released through a Block Ack are counted separately.
 
 For hardware comparisons, boot with `WIFIPHYTEST DEBUG_NET` and write
 `phy legacy`, `phy wmm`, `phy ht20`, `phy ht20-rx2`, `phy ht20-phy`,
-`phy ht40` or `phy auto` to `/sys/net/wifi`.
+`phy ht40`, `phy rx-ba` or `phy auto` to `/sys/net/wifi`.
 A changed profile starts a fresh association on a live station and closes
 its Wi-Fi sockets. Use wired management for the test. Legacy omits QoS and
 HT, WMM adds QoS, HT20 adds single-stream HT, and auto uses the negotiated
@@ -675,7 +675,40 @@ unicast data still showed 100% Retry.
 
 The driver disables TX A-MPDU for all TIDs when it creates the AP peer.
 Association updates the peer's width without changing those TIDs. The
-station declines incoming ADDBA requests. [Intel station setup](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/mvm/sta.c)
+default station policy declines incoming ADDBA requests. [Intel station setup](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/mvm/sta.c)
+
+The P5 sent a decline for each of two 64-slot requests on TIDs 7 and 0
+before a VHT80 control run and another for TID 0 during the run. Across
+40 MiB of checked downloads, 28,559 of 28,751 accepted unicast descriptors
+reported 80 MHz. None carried the PHY A-MPDU flag. All 28,759 decoded
+descriptors carried Retry. These are counts at the receiver. The controls
+cannot establish why the initial transmissions are absent.
+
+The diagnostic `phy rx-ba` uses the same PHY offer as automatic mode.
+On VHT it permits one immediate receive agreement on TID 0 with a
+64-slot window. TX aggregation remains disabled. The driver requires
+capability 63 and the RX_BAID_ALLOCATION_CONFIG v2 command with a v1
+reply. Queue zero serializes the allocation with group key updates.
+Only a successful allocation permits a positive response. The response
+leaves the A-MSDU-in-BA bit clear. A refusal returns to unaggregated
+traffic. Ending the authorized trial restores the automatic profile
+unless the operator has selected a different profile.
+[Intel allocation command](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/fw/api/datapath.h#L447-L527)
+and [capability selection](https://github.com/openbsd/src/blob/f133b38f0e87720f82ec740eb05264298ecab82a/sys/dev/pci/if_iwx.c#L3496-L3508).
+
+Knet copies matching receive descriptors into a 64-slot window indexed
+by the low six bits of the 12-bit sequence number. Each slot can hold
+up to eight pieces totaling 5,120 bytes. The worker checks the header
+and decryption result before inserting a frame. It checks packet numbers
+in delivery order. A complete prefix can drain immediately. A firmware
+release, a window slide or a 100 ms hole timeout can skip missing or
+incomplete frames. DELBA from the originator requests firmware removal.
+The next agreement resets the window before use. The boot-wide
+`rx_ba` counters report allocations, rejections, removals, queued and
+ignored descriptors, and explicit release notifications. Reconnect
+discards the agreement as part of firmware teardown.
+[Intel reorder fields](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/fw/api/rx.h#L236-L253)
+and [release layouts](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/fw/api/rx.h#L793-L827).
 
 The `station_data` line reports the selected mode, width and queue IDs.
 A hotspot without usable WMM keeps the legacy path. A failed QoS setup

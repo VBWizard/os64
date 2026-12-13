@@ -13,7 +13,7 @@ cc -std=gnu11 -pthread -D_POSIX_C_SOURCE=200809L -fno-builtin-strnlen -O1 -g -Wa
     -fsanitize=address,undefined -fno-sanitize-recover=all \
     -I kernel/include -I kernel/include/driver/system -I kernel/include/memory \
     -I abi/include -include tools/test_ax210_host_lock.h tools/test_ax210_boot_host.c \
-    kernel/src/driver/net/ax210.c kernel/src/driver/net/ax210_boot.c kernel/src/driver/net/ax210_scan.c \
+    kernel/src/driver/net/ax210.c kernel/src/driver/net/ax210_reorder.c kernel/src/driver/net/ax210_boot.c kernel/src/driver/net/ax210_scan.c \
     kernel/src/driver/net/ax210_fw.c kernel/src/driver/net/net_checksum.c kernel/src/driver/net/dhcp.c \
     "$work/firmware.o" -o "$work/ax210-boot"
 for scenario in p5-pnvm cold d3 pending clock-timeout early-stop shutdown bad-token unsafe-stop \
@@ -32,6 +32,10 @@ for scenario in p5-pnvm cold d3 pending clock-timeout early-stop shutdown bad-to
     wifi-dhcp-passive-client-outdoor wifi-dhcp-passive-client-tx-burst wifi-dhcp-passive-client-vht wifi-dhcp-passive-client-vht-retry \
     wifi-dhcp-passive-client-vht-zero wifi-dhcp-passive-client-vht-rank wifi-dhcp-passive-client-vht-missing wifi-dhcp-passive-client-vht-incompatible \
     wifi-dhcp-passive-client-vht-fault wifi-dhcp-passive-client-ht40 wifi-dhcp-passive-client-ht40-tx-timeout wifi-dhcp-passive-client-ht40-ba \
+    wifi-dhcp-passive-client-rx-ba wifi-dhcp-passive-client-rx-ba-reject wifi-dhcp-passive-client-rx-ba-timeout \
     wifi-dhcp-passive-client-ht40-rx-debug wifi-dhcp-passive-client-phy-test; do
     "$work/ax210-boot" "$scenario"
 done
+cc -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+    -I kernel/include -I kernel/include/memory tools/test_ax210_reorder_host.c kernel/src/driver/net/ax210_reorder.c -o "$work/reorder"
+"$work/reorder"

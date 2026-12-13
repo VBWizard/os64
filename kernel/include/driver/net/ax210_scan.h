@@ -65,6 +65,7 @@ typedef struct {
     uint16_t parameters, start_sequence;
 } ax210_addba_t;
 
+bool ax210_peer_ends_rx_ba(ax210_fw_span_t payload, const ax210_beacon_t *peer, const uint8_t station[6]);
 bool ax210_decode_addba(ax210_fw_span_t payload, const ax210_beacon_t *peer,
                         const uint8_t station[6], ax210_addba_t *request);
 bool ax210_decode_eapol_key(ax210_fw_span_t payload, const ax210_beacon_t *peer,

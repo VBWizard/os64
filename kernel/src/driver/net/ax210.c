@@ -3,6 +3,7 @@
 #include "driver/net/ax210.h"
 #include "driver/net/ax210_boot.h"
 #include "driver/net/ax210_scan.h"
+#include "driver/net/ax210_reorder.h"
 #include "driver/net/dhcp.h"
 #include "driver/net/ethernet.h"
 #include "driver/net/net_device.h"
@@ -163,6 +164,9 @@
 #define AX210_PHY_CONTEXT          0x08u
 #define AX210_RLC_CONFIG           0x08u
 #define AX210_ADD_STA              0x18u
+#define AX210_BAID_CONFIG           0x16u
+#define AX210_BAR_RELEASE           0xc2u
+#define AX210_FRAME_RELEASE         0xc3u
 #define AX210_SCD_QUEUE_CONFIG     0x17u
 #define AX210_MAC_CONTEXT          0x28u
 #define AX210_MAC_RX_CONTROL_MGMT  (1u << 1)
@@ -273,9 +277,9 @@ static struct {
     uint8_t bssid[6];
 } s_legacy_retry;
 
-typedef enum { PHY_AUTO, PHY_LEGACY, PHY_WMM, PHY_HT20, PHY_HT20_RX2, PHY_HT20_PHY, PHY_HT40 } ax210_phy_limit_t;
+typedef enum { PHY_AUTO, PHY_LEGACY, PHY_WMM, PHY_HT20, PHY_HT20_RX2, PHY_HT20_PHY, PHY_HT40, PHY_RX_BA } ax210_phy_limit_t;
 static ax210_phy_limit_t s_requested_phy;
-static const char *const phy_names[] = {"auto", "legacy", "wmm", "ht20", "ht20-rx2", "ht20-phy", "ht40"};
+static const char *const phy_names[] = {"auto", "legacy", "wmm", "ht20", "ht20-rx2", "ht20-phy", "ht40", "rx-ba"};
 
 static uint64_t s_control_phys, s_rx_phys, s_image_phys, s_pnvm_phys;
 static ax210_boot_dma_t *s_dma;
@@ -414,6 +418,10 @@ static struct {
     ax210_ap_phy_t assoc_ap;
     unsigned ba_cursor;
     uint64_t ba_deadline;
+    uint64_t ba_command_deadline;
+    ax210_addba_t ba_request;
+    uint8_t baid;
+    bool ba_active, ba_removing, ba_cancel;
     uint64_t session_deadline;
     uint16_t country, auth_status;
     uint16_t mcc_notice;
@@ -539,6 +547,10 @@ static uint32_t s_last_rate_flags, s_last_rx_rate_flags;
 static uint64_t s_ht_success, s_vht_success;
 // Boot-wide DEBUG_NET counters for protected unicast data from our AP.
 // Fragmented DMA buffers are counted separately before the peer is known.
+// Only knet accesses the payload storage. Start clears the slot metadata
+// for a fresh agreement before the new BAID can admit data.
+static ax210_reorder_t s_order;
+static uint64_t s_ba_starts, s_ba_rejects, s_ba_stops, s_ba_ordered, s_ba_ignored, s_ba_releases;
 static uint64_t s_addba_seen, s_addba_busy, s_addba_posted;
 static uint32_t s_last_addba, s_addba_tid_mask, s_rx_tid_mask;
 static uint64_t s_rx_ampdu, s_rx_legacy, s_rx_other, s_rx_mcs[2][8], s_rx_width[4];
@@ -1338,6 +1350,13 @@ static const char *qos_setup_step(void)
 
 static void begin_stop(const char *phase, const char *reason)
 {
+    // A failed live diagnostic must not repeat on each automatic reconnect.
+    // Keep a profile change requested by the operator during teardown.
+    if (link.port_opened && link.offer_limit == PHY_RX_BA) {
+        ax210_phy_limit_t trial = PHY_RX_BA;
+        __atomic_compare_exchange_n(&s_requested_phy, &trial, PHY_AUTO, false,
+                                    __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+    }
     const char *setup = qos_setup_step();
     if (setup && strcmp(phase, "failed") == 0) {
         // Keep the fallback across the DMA stop and rescan. The AP must
@@ -2220,21 +2239,8 @@ static void post_station_frame(bool associate)
         printf("ax210: association request queued on channel %u\n", link.phy_channel);
 }
 
-static void decline_block_ack(const ax210_addba_t *request)
+static void post_block_ack_response(const ax210_addba_t *request, bool accept)
 {
-    // Control traffic has its own staging area and one outstanding reply.
-    // The AP can retry a request while this slot or the rekey path is busy.
-    bool busy = link.ba_deadline || (link.live_mgmt && link.live_tx_pending);
-    if (kDebugLevel & DEBUG_NET) {
-        uint32_t tid = (request->parameters >> 2) & 15u;
-        uint32_t sample = request->parameters | (uint32_t)request->start_sequence << 16;
-        __atomic_store_n(&s_last_addba, sample, __ATOMIC_RELAXED);
-        __atomic_fetch_or(&s_addba_tid_mask, 1u << tid, __ATOMIC_RELAXED);
-        __atomic_add_fetch(&s_addba_seen, 1, __ATOMIC_RELAXED);
-        __atomic_add_fetch(busy ? &s_addba_busy : &s_addba_posted, 1, __ATOMIC_RELAXED);
-    }
-    if (busy)
-        return;
     size_t offset = data_bc_offset() + AX210_MGMT_BC_BYTES;
     unsigned sequence = link.mgmt_next++;
     unsigned basic = __builtin_ctz((unsigned)link.target->basic_rates);
@@ -2252,10 +2258,76 @@ static void decline_block_ack(const ax210_addba_t *request)
     cmd->header[22] = sequence << 4;
     cmd->header[23] = sequence >> 4;
     memcpy(cmd->body, request->decline, sizeof(request->decline));
+    if (accept) {
+        cmd->body[3] = 0;
+        // Immediate policy, TID 0, 64 slots. Keep A-MSDU within BA disabled.
+        cmd->body[5] = 2;
+        cmd->body[6] = AX210_BA_WINDOW >> 2;
+    } else if (kDebugLevel & DEBUG_NET) {
+        __atomic_add_fetch(&s_addba_posted, 1, __ATOMIC_RELAXED);
+    }
     link.ba_cursor = (uint16_t)link.mgmt_next;
     link.ba_deadline = micros_now() + 1000000;
     submit_station_tx(cmd, offset, false, link.mgmt_next, 24, 9);
 }
+
+// RX_BAID_ALLOCATION_CONFIG v2. Keep the authorized RX and TX paths
+// running while queue zero is reserved for this command. Group rekey
+// waits on its deadline independently of the DHCP/association timer.
+static void configure_baid(bool remove)
+{
+    uint32_t command[4] = {remove ? 2u : 0u, 1, 0, 0}; // Station mask 1, TID 0.
+    if (!remove)
+        command[3] = link.ba_request.start_sequence | (AX210_BA_WINDOW << 16);
+    if (!ax210_gen3_command(s_dma, s_control_phys, link.next_command, AX210_DATA_PATH_GROUP,
+                            AX210_BAID_CONFIG, 0, command, sizeof(command))) {
+        begin_stop("failed", "could not enqueue receive Block Ack configuration");
+        return;
+    }
+    link.expected_group = AX210_DATA_PATH_GROUP;
+    link.expected_opcode = AX210_BAID_CONFIG;
+    link.ba_removing = remove;
+    link.ba_command_deadline = micros_now() + 1000000;
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+    csr_write(AX210_CMD_DOORBELL, ++link.next_command);
+}
+
+static void handle_addba(const ax210_addba_t *request)
+{
+    unsigned tid = (request->parameters >> 2) & 15u;
+    bool busy = link.ba_deadline || link.ba_command_deadline || link.rekeying ||
+                (link.live_mgmt && link.live_tx_pending);
+    if (kDebugLevel & DEBUG_NET) {
+        uint32_t sample = request->parameters | (uint32_t)request->start_sequence << 16;
+        __atomic_store_n(&s_last_addba, sample, __ATOMIC_RELAXED);
+        __atomic_fetch_or(&s_addba_tid_mask, 1u << tid, __ATOMIC_RELAXED);
+        __atomic_add_fetch(&s_addba_seen, 1, __ATOMIC_RELAXED);
+        if (busy)
+            __atomic_add_fetch(&s_addba_busy, 1, __ATOMIC_RELAXED);
+    }
+    if (busy)
+        return;
+    if (!tid && link.ba_active) {
+        // Reissue a lost reply without resetting the receive window.
+        if (request->decline[2] == link.ba_request.decline[2] &&
+            request->start_sequence == link.ba_request.start_sequence &&
+            request->parameters == link.ba_request.parameters) {
+            post_block_ack_response(request, true);
+            return;
+        }
+        link.ba_cancel = true;
+    } else if (link.offer_limit == PHY_RX_BA && link.phy.mode == 2 && !tid &&
+               (request->parameters & 2u) && (request->parameters >> 6) >= AX210_BA_WINDOW &&
+               s_firmware.baid_ml &&
+               ax210_fw_command_version(&s_firmware, AX210_DATA_PATH_GROUP, AX210_BAID_CONFIG, 2, 1)) {
+        link.ba_request = *request;
+        link.ba_cancel = false;
+        configure_baid(false);
+        return;
+    }
+    post_block_ack_response(request, false);
+}
+
 
 static void finish_station_exchange(void)
 {
@@ -3093,12 +3165,104 @@ static void observe_protected_rx(ax210_fw_span_t payload)
         deliver_station_frame(&rx);
 }
 
+// The firmware correlates one BAID with station zero and TID zero.
+// Validate the MPDU before moving the receive window. Packet numbers
+// are checked by observe_protected_rx in delivery order.
+static void deliver_ordered(ax210_fw_span_t payload)
+{
+    if (s_step == AX210_AUTHORIZED || link.rekeying)
+        observe_protected_rx(payload);
+}
+
+static bool order_rx_data(ax210_fw_span_t payload)
+{
+    if (!link.ba_active || payload.length < 64)
+        return false;
+    uint32_t info;
+    memcpy(&info, payload.data + 16, sizeof(info));
+    if (((info >> 24) & 127u) != link.baid)
+        return false;
+    ax210_ccmp_rx_t rx;
+    ax210_ccmp_result_t result = ax210_decode_ccmp_rx(payload, link.target, link.mac, &rx);
+    if (result != AX210_CCMP_OK || rx.group || rx.tid != 0 || rx.key_id != 0)
+        return false;
+    unsigned sn = (info >> 12) & 4095u;
+    bool queued = sn == rx.sequence && !(info & (1u << 31)) &&
+        ax210_reorder_push(&s_order, micros_now(), sn, info & 4095u, rx.pn,
+                           rx.subframe, !rx.split || rx.last_subframe, payload);
+    __atomic_add_fetch(queued ? &s_ba_ordered : &s_ba_ignored, 1, __ATOMIC_RELAXED);
+    return true;
+}
+
+static void handle_baid_reply(const ax210_notification_t *packet)
+{
+    link.ba_command_deadline = 0;
+    if (packet->failed || packet->payload.length != 4) {
+        begin_stop("failed", "invalid receive Block Ack command reply");
+        return;
+    }
+    uint32_t id;
+    memcpy(&id, packet->payload.data, sizeof(id));
+    if (link.ba_removing) {
+        if (id != 0 && id != link.baid) {
+            begin_stop("failed", "firmware did not remove receive Block Ack session");
+            return;
+        }
+        link.ba_active = link.ba_removing = link.ba_cancel = false;
+        __atomic_add_fetch(&s_ba_stops, 1, __ATOMIC_RELAXED);
+    } else if (id >= 32) {
+        __atomic_add_fetch(&s_ba_rejects, 1, __ATOMIC_RELAXED);
+        if (!link.ba_cancel)
+            post_block_ack_response(&link.ba_request, false);
+        link.ba_cancel = false;
+    } else {
+        link.baid = id;
+        ax210_reorder_start(&s_order, link.ba_request.start_sequence, deliver_ordered);
+        link.ba_active = true;
+        __atomic_add_fetch(&s_ba_starts, 1, __ATOMIC_RELAXED);
+        if (!link.ba_cancel)
+            post_block_ack_response(&link.ba_request, true);
+    }
+}
+
+static void handle_rx_release(const ax210_notification_t *packet)
+{
+    uint32_t info;
+    if (packet->opcode == AX210_FRAME_RELEASE && packet->payload.length == 4) {
+        memcpy(&info, packet->payload.data, sizeof(info));
+        if ((info & 255u) != link.baid)
+            return;
+        info >>= 16;
+    } else if (packet->opcode == AX210_BAR_RELEASE && packet->payload.length == 8) {
+        uint32_t sta_tid;
+        memcpy(&sta_tid, packet->payload.data, sizeof(sta_tid));
+        memcpy(&info, packet->payload.data + 4, sizeof(info));
+        if ((sta_tid & 511u) || ((info >> 24) & 63u) != link.baid)
+            return;
+    } else
+        return;
+    __atomic_add_fetch(&s_ba_releases, 1, __ATOMIC_RELAXED);
+    ax210_reorder_release(&s_order, info & 4095u);
+}
+
 static void handle_packet(const ax210_notification_t *packet)
 {
     link.last_rx_group = packet->group;
     link.last_rx_opcode = packet->opcode;
     link.last_rx_queue = packet->queue;
     link.last_rx_index = packet->index;
+    if (link.ba_command_deadline && packet->group == AX210_DATA_PATH_GROUP &&
+        packet->opcode == AX210_BAID_CONFIG && packet->queue == 0 &&
+        packet->index == (uint8_t)(link.next_command - 1)) {
+        handle_baid_reply(packet);
+        return;
+    }
+    if (link.ba_active && !packet->failed && packet->group == AX210_LEGACY_GROUP &&
+        (packet->queue & AX210_RX_UNSOLICITED) &&
+        (packet->opcode == AX210_BAR_RELEASE || packet->opcode == AX210_FRAME_RELEASE)) {
+        handle_rx_release(packet);
+        return;
+    }
     if (packet->opcode == AX210_NOTIF_BA && packet->group == AX210_LEGACY_GROUP &&
         s_step == AX210_AUTHORIZED) {
         handle_ba_progress(packet);
@@ -3165,9 +3329,14 @@ static void handle_packet(const ax210_notification_t *packet)
                 station_queue_eapol(eapol);
                 return;
             }
+            if ((link.ba_active || link.ba_command_deadline) &&
+                ax210_peer_ends_rx_ba(packet->payload, link.target, link.mac)) {
+                link.ba_cancel = true;
+                return;
+            }
             ax210_addba_t request;
             if (link.phy.mode && ax210_decode_addba(packet->payload, link.target, link.mac, &request)) {
-                decline_block_ack(&request);
+                handle_addba(&request);
                 return;
             }
             ax210_beacon_t beacon;
@@ -3183,7 +3352,7 @@ static void handle_packet(const ax210_notification_t *packet)
                 }
                 link.receiving_beacons = true;
                 link.peer_seen = micros_now();
-            } else
+            } else if (!order_rx_data(packet->payload))
                 observe_protected_rx(packet->payload);
         }
         return;
@@ -3943,6 +4112,20 @@ static void service_live_link(void)
         join_failed("no beacons or protected frames from the associated AP");
         return;
     }
+    if (link.ba_command_deadline && micros_now() >= link.ba_command_deadline) {
+        begin_stop("failed", "timed out waiting for receive Block Ack configuration");
+        return;
+    }
+    if (link.ba_active) {
+        ax210_reorder_expire(&s_order, micros_now());
+        if (s_step != AX210_AUTHORIZED)
+            return;
+        if (link.ba_cancel && !link.ba_command_deadline) {
+            configure_baid(true);
+            if (s_step != AX210_AUTHORIZED)
+                return;
+        }
+    }
     if (link.ba_deadline && micros_now() >= link.ba_deadline) {
         begin_stop("failed", "timed out waiting for Block Ack response completion");
         return;
@@ -3975,7 +4158,7 @@ static void service_live_link(void)
     if (s_station.port_open && s_station.tx.length) {
         // Drain before changing keys or replying to a rekey. Hold new
         // data in the mailbox while the station service owns this turn.
-        if (link.live_tx_pending || link.ba_deadline) {
+        if (link.live_tx_pending || link.ba_deadline || link.ba_command_deadline) {
             spinlock_release_irqrestore(&s_station.lock, flags);
             return;
         }
@@ -4454,6 +4637,15 @@ size_t ax210_copy_report(char *out, size_t capacity)
                  (unsigned long)__atomic_load_n(&s_split_invalid, __ATOMIC_RELAXED),
                  (unsigned long)__atomic_load_n(&s_split_first, __ATOMIC_RELAXED),
                  (unsigned long)__atomic_load_n(&s_split_last, __ATOMIC_RELAXED));
+        size += strnlen(out + size, capacity - size - 1);
+        snprintf(out + size, capacity - size,
+                 "rx_ba: starts=%lu rejected=%lu stops=%lu ordered=%lu ignored=%lu releases=%lu\n",
+                 (unsigned long)__atomic_load_n(&s_ba_starts, __ATOMIC_RELAXED),
+                 (unsigned long)__atomic_load_n(&s_ba_rejects, __ATOMIC_RELAXED),
+                 (unsigned long)__atomic_load_n(&s_ba_stops, __ATOMIC_RELAXED),
+                 (unsigned long)__atomic_load_n(&s_ba_ordered, __ATOMIC_RELAXED),
+                 (unsigned long)__atomic_load_n(&s_ba_ignored, __ATOMIC_RELAXED),
+                 (unsigned long)__atomic_load_n(&s_ba_releases, __ATOMIC_RELAXED));
         size += strnlen(out + size, capacity - size - 1);
         uint32_t sample = __atomic_load_n(&s_last_addba, __ATOMIC_RELAXED);
         snprintf(out + size, capacity - size,

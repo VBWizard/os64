@@ -55,6 +55,7 @@ static void test_ucode(void)
     size_t length = (uintptr_t)ax210_ucode_end - (uintptr_t)ax210_ucode_start;
     assert(length == 1594276);
     assert(ax210_fw_parse(ax210_ucode_start, length, &image) == AX210_FW_OK);
+    assert(image.baid_ml && ax210_fw_command_version(&image, 5, 0x16, 2, 1));
     assert(image.api == 77 && image.build == 0xf92b5fed && image.revision == 0);
     assert(image.loader.length == 13944);
     assert(image.groups[AX210_FW_LMAC].count == 15);

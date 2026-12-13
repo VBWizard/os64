@@ -27,7 +27,7 @@ typedef struct {
 
 typedef struct {
     uint32_t api, build, revision;
-    bool fragmented_pnvm;
+    bool fragmented_pnvm, baid_ml;
     bool reduced_scan_config, mcc_11ax, ultra_high_band, concurrent_dual_band;
     ax210_fw_span_t loader, command_versions;
     ax210_fw_sections_t groups[AX210_FW_GROUP_COUNT];
