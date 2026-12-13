@@ -52,8 +52,8 @@ takes away the compiles, the serial half on the window's thread).
 ## 3. The partition — the WHOLE cache, decided up front
 
 **Every entry's key begins with the page's site**: the partition key the
-preflight cache already uses (ORIGIN.md § 5), the page's own origin's
-schemeful host, since yonder has no frames. A picture, a sheet, a classic
+preflight cache already uses (ORIGIN.md § 5, `way_partition_of`): the
+scheme and registrable domain of the document that asks. A picture, a sheet, a classic
 script and a module fetched for one site's page are kept apart from the
 same addresses fetched for another's.
 
