@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """One deliberate break at a time to the public-suffix lookup
 (userland/libway/suffix.c), the generator of its table
-(userland/tools/psl_table.py) and the origins that ask it
-(userland/libway/origin.c), against tools/test_way_suffix_host.sh and
-tools/test_way_origin_host.sh: a
-mutant is CAUGHT when a suite fails, MISSED when both pass, which means
-a test is missing and gets written. A build failure is neither: every
+(userland/tools/psl_table.py), the origins that ask it
+(userland/libway/origin.c) and the cookie jar's Domain
+(userland/libway/jar.c), against tools/test_way_suffix_host.sh and
+tools/test_way_origin_host.sh, and a jar mutant against
+tools/test_way_host.sh instead: a mutant is CAUGHT when a suite fails,
+MISSED when they pass, which means a test is missing and gets written. A build failure is neither: every
 mutant must build under the suite's -Werror. A mutant that loops forever
 is caught by the timeout. A name is lowercase letters, digits and hyphens,
 the only names mutants_parallel.py's verdict line reads.
@@ -17,7 +18,10 @@ empty, IP literals, each empty label, the root's trailing dot), the site
 (none for a suffix, one label more), the generator (A-labels, kinds,
 sorting), and the origins (a site by its host or its suffix, the scheme
 left out, nothing cross-site, the partition by host, Fetch Metadata quiet
-again for a same-site request).
+again for a same-site request), and the jar (no Domain a suffix, every
+Domain one, a suffix that is the setting host kept for its domain or
+refused, a __Host- cookie judged by the host-only flag instead of the
+Domain given, a file's domain line on a suffix read).
 
 Not broken, because no test could tell: the comparison's bytes read signed
 (every name and host is ASCII); the generator reading a line past its
@@ -45,7 +49,9 @@ args.logs.mkdir(parents=True, exist_ok=True)
 SUFFIX = 'userland/libway/suffix.c'
 TABLE = 'userland/tools/psl_table.py'
 ORIGIN = 'userland/libway/origin.c'
+JAR = 'userland/libway/jar.c'
 CASES = 'bash tools/test_way_suffix_host.sh && bash tools/test_way_origin_host.sh'
+JAR_CASES = 'bash tools/test_way_host.sh'
 
 mutants = [
     # The comparison.
@@ -106,10 +112,22 @@ mutants = [
     ('partition-by-host', ORIGIN, '"%s %s", page->scheme, host_site(page->host));', '"%s %s", page->scheme, page->host);'),
     ('metadata-quiet-when-same-site', ORIGIN, '    if (ok && trustworthy) {',
      '    if (ok && trustworthy && m->site != WAY_SITE_SAME_SITE) {'),
+    # The jar's Domain (PS.3), against the jar's own suite.
+    ('jar-suffix-never', JAR, '    return way_suffix_of(domain) == domain;', '    return (void)domain, false;', JAR_CASES),
+    ('jar-suffix-any-ending', JAR, '    return way_suffix_of(domain) == domain;',
+     '    return way_suffix_of(domain) != NULL;', JAR_CASES),
+    ('jar-suffix-host-keeps-domain', JAR, '        h->have_domain = false;\n', '', JAR_CASES),
+    ('jar-suffix-host-refused', JAR, '        if (!os64_streq(from_host, h->domain))\n            return false;',
+     '        return false;', JAR_CASES),
+    ('jar-host-prefix-by-flag', JAR, '!(h->secure && encrypted && !domain_given && os64_streq(h->path, "/"))',
+     '!(h->secure && encrypted && ((void)domain_given, !h->have_domain) && os64_streq(h->path, "/"))', JAR_CASES),
+    ('jar-file-suffix-line-kept', JAR, '    if (!judged(h, h->domain, h->path, secure) || h->have_domain != sub)',
+     '    if (!judged(h, h->domain, h->path, secure))', JAR_CASES),
 ]
 
 caught, missed, unbuilt = [], [], []
-for name, rel, old, new in mutants:
+for name, rel, old, new, *own_cases in mutants:
+    cases = own_cases[0] if own_cases else CASES
     if args.only and args.only not in name:
         continue
     path = root / rel
@@ -124,7 +142,7 @@ for name, rel, old, new in mutants:
         path.write_text(text.replace(old, new))
         with log.open('w') as out:
             try:
-                result = subprocess.run(['bash', '-c', CASES], cwd=root, stdout=out, stderr=out, timeout=300)
+                result = subprocess.run(['bash', '-c', cases], cwd=root, stdout=out, stderr=out, timeout=300)
                 code = result.returncode
             except subprocess.TimeoutExpired:
                 code = 'timeout'

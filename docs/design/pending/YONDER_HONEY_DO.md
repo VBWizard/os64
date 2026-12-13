@@ -202,8 +202,7 @@ asked to stay signed in. As built:
   SameSite has no field, so a cookie read from the file has none; the jar
   does not judge by it yet (YONDER.md's booked row). A cookie whose line
   the reader would not take back as the same cookie (a name, value,
-  domain or path holding a byte that would break its line; a domain
-  cookie on a single label, as an intranet host can set) is not written,
+  domain or path holding a byte that would break its line) is not written,
   and lasts as long as the window: the writer and a window following the
   file ask the same question (jar.c's `round_trips`), so following never
   lets go of a cookie for want of a line it could not have.
@@ -217,8 +216,8 @@ asked to stay signed in. As built:
   every rule a Set-Cookie is held to (`judged()`, shared with the
   Set-Cookie door: sizes, control bytes, the `__Host-` and `__Secure-`
   prefixes, the domain rules) refuse the line, which is skipped and
-  counted. A domain cookie on a single label is refused too: online only
-  that host could have set it, and a file cannot say which host did. The
+  counted. A domain cookie on a public suffix is refused too: no
+  Set-Cookie makes one (PUBLIC_SUFFIX.md, PS.3, as built). The
   jar's caps hold (`WAY_COOKIES_PER_DOMAIN`, `WAY_COOKIES_MAX`). A file
   Chris edits by hand is the nutty scenario; the reader is memory-safe
   under ASan with every fragment of a line and every allocation failed in
