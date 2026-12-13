@@ -40,10 +40,13 @@ struct tm *localtime_r(const time_t *timer, struct tm *tmbuf);
 // cmdline's TZ= at init and again with whatever zone bootenv.conf settles
 // (bootenv.c).
 void time_set_zone(const char *tz);
+// kwait spins on the tick with interrupts as the caller has them.
 void kwait(uint64_t msToWait);
+// wait() and waitTicks() SPIN with interrupts on and give back the caller's
+// state (wait_if.h); nap() SLEEPS (parks the thread), and comes back the
+// same way. Prefer nap() anywhere a scheduler exists and no spinlock is held
+// — see its comment in time.c.
 void wait(uint64_t msToWait);
-// nap() SLEEPS (parks the thread); wait() SPINS. Prefer nap() anywhere a
-// scheduler exists and no spinlock is held — see its comment in time.c.
 void nap(uint64_t msToSleep);
 void __attribute__((noinline))waitTicks(int TicksToWait);
 

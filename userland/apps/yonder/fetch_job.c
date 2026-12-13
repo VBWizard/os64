@@ -25,6 +25,7 @@
 
 #include "fetch_job.h"
 #include "fetch_pipe.h"
+#include "media_bytes.h"
 
 #include "dom/dom.h"
 #include "os64/date.h"
@@ -593,11 +594,11 @@ static bool keep_grow(yonder_fetched_t *got, size_t *size, size_t more, uint64_t
     return true;
 }
 
-// The body streamed: the head published, then each read off the wire
-// written down the pipe as it comes, once the reader has room for it. A
-// copy is kept for the cache while it fits under `cap`; past that, none
-// is. The pipe's end says how the body ended. False, with the reason in
-// `got`, when it did not end whole, or the head could not be published
+// The body streamed: the head published, then each read off the wire made
+// straight into the space the pipe lends, once it has room. A copy is kept
+// for the cache, from that space, while it fits under `cap`; past that,
+// none is. The pipe's end says how the body ended. False, with the reason
+// in `got`, when it did not end whole, or the head could not be published
 // (then nothing was, and the answer is a network error, whole).
 static bool stream_body(yonder_fetched_t *got, os64_fetch_t *f, const Streaming *s, uint64_t cap)
 {
@@ -610,18 +611,20 @@ static bool stream_body(yonder_fetched_t *got, os64_fetch_t *f, const Streaming 
     got->streamed = true;
     got->body = NULL;
     got->body_len = 0;
-    uint8_t *buf = os64_malloc(YONDER_FETCH_PIECE);
+    yonder_fetch_pipe_expect(s->pipe, yonder_media_content_length(got->headers, got->headers_len));
     bool keep = s->keep;
     size_t size = 0;
     char why[256] = "";
-    if (buf == NULL)
-        os64_strcopy(why, sizeof(why), "out of memory");
     while (why[0] == '\0') {
-        if (!yonder_fetch_pipe_room(s->pipe, s->cancelled, s->ctx)) {
-            os64_strcopy(why, sizeof(why), "cancelled");
+        size_t room = 0;
+        uint8_t *buf = yonder_fetch_pipe_lend(s->pipe, &room, s->cancelled, s->ctx);
+        if (buf == NULL) {
+            os64_strcopy(why, sizeof(why), s->cancelled != NULL && s->cancelled(s->ctx)
+                                               ? "cancelled"
+                                               : "no memory for the body, or the page went");
             break;
         }
-        int64_t n = os64_fetch_read(f, buf, YONDER_FETCH_PIECE);
+        int64_t n = os64_fetch_read(f, buf, room < YONDER_FETCH_PIECE ? room : YONDER_FETCH_PIECE);
         if (n <= 0) {
             if (os64_fetch_status(f) != OS64_FETCH_OK)
                 os64_snprintf(why, sizeof(why), "%s", os64_fetch_reason(f));
@@ -634,13 +637,9 @@ static bool stream_body(yonder_fetched_t *got, os64_fetch_t *f, const Streaming 
             os64_free(got->body);
             got->body = NULL;
         }
-        if (!yonder_fetch_pipe_write(s->pipe, buf, (size_t)n)) {
-            os64_strcopy(why, sizeof(why), "no memory for the body, or the page went");
-            break;
-        }
+        yonder_fetch_pipe_commit(s->pipe, (size_t)n);
         got->body_len += (size_t)n;
     }
-    os64_free(buf);
     yonder_fetch_pipe_end(s->pipe, why[0] == '\0');
     // An empty body kept is a buffer of its own, as a whole one's is.
     if (keep && got->body == NULL && why[0] == '\0')

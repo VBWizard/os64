@@ -70,7 +70,8 @@ void d_node_mark(JSRuntime *rt, JSValueConst value, JS_MarkFunc *mark)
     const DValueMore *more = entry->more;
     if (more == NULL) return;
     const DValue *const records[] = {
-        more->style, more->class_list, more->rel_list, more->for_list, more->dataset, more->attributes,
+        more->style, more->class_list, more->rel_list, more->for_list, more->sandbox_list, more->dataset,
+        more->attributes,
         more->sheet, more->validity, more->files, more->implementation, more->canvas_object,
     };
     for (size_t i = 0; i < sizeof(records) / sizeof(records[0]); i++)
@@ -96,8 +97,7 @@ JSValue d_holder_take(os64_dom_t *dom, const os64_html_node_t *node)
         uint8_t slot = os64_html_node_creation_realm(node);
         if (slot >= dom->cluster->count || dom->cluster->members[slot]->closed) return JS_UNDEFINED;
     }
-    os64_js_outcome_t access;
-    JSContext *ctx = os64_js_realm_context(dom->realm, OS64_JS_ABI_ID, &access);
+    JSContext *ctx = os64_js_query_realm_context(&dom->query, dom->realm);
     if (ctx == NULL) return JS_UNDEFINED;
     JSValue wrapper = d_wrap(dom, ctx, node);
     if (!JS_IsException(wrapper)) return wrapper;
@@ -296,8 +296,7 @@ JSValue d_wrap_constructed(os64_dom_t *dom, JSContext *ctx, const os64_html_node
         if (slot >= dom->cluster->count)
             return d_error(ctx, "InvalidStateError", "Node creation realm is unavailable");
         dom = dom->cluster->members[slot];
-        os64_js_outcome_t out;
-        ctx = os64_js_realm_context(dom->realm, OS64_JS_ABI_ID, &out);
+        ctx = os64_js_query_realm_context(&dom->query, dom->realm);
         if (!ctx) return JS_EXCEPTION;
     }
     entry = wrapper_prepare(dom, ctx, node, prototype);

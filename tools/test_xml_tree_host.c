@@ -358,6 +358,14 @@ int main(void)
         assert(!d && r.status == XML_NO_MEMORY && !live);
     }
     fail_at = 0;
+    // The iframe count: an XHTML iframe is one, an iframe in no namespace
+    // or another one is not, and freeing the document takes them all.
+    const char *frames = "<html xmlns='http://www.w3.org/1999/xhtml'><body><iframe/><iframe a='1'/>"
+                         "<x:iframe xmlns:x='urn:x'/><iframe xmlns=''/></body></html>";
+    d = parse(frames, strlen(frames), NULL, &r);
+    assert(d && os64_html_iframe_count(d) == 2);
+    os64_html_document_free(d);
+    assert(!live);
     const char *bad[] = {"", "<r>", "<r/><s/>", "<r><x></r>", "<r p:a='1'/>", "<r>abc</r>trailing"};
     for (size_t i = 0; i < sizeof(bad) / sizeof(*bad); ++i) {
         assert(!parse(bad[i], 1, NULL, &r) && r.status == XML_MALFORMED && !live);

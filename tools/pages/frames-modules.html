@@ -1,0 +1,81 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frames - a frame's modules</title>
+<style>
+body{margin:0;background:#efece6;color:#2f2b25;font:17px sans-serif}
+main{max-width:900px;margin:12px auto;padding:0 24px}
+h1{font-size:26px;margin:4px 0 6px}.eyebrow{color:#7a6f5c;font-size:13px;letter-spacing:3px;margin:0}
+#out{margin:6px 0}#out li{font-family:monospace;font-size:14px}.pass{color:#2f6b3a}.fail{color:#a4302a}
+iframe{width:440px;height:250px;border:2px solid #7a6f5c}
+</style>
+<script type="importmap">{"imports": {"engine": "./frames-modules-decoy.js"}}</script>
+<main>
+<p class="eyebrow">YONDER / FRAMES / A FRAME'S MODULES</p>
+<h1>A game made of modules, in a frame</h1>
+<ol id="out"></ol>
+<iframe id="game"></iframe>
+<p>Serve <code>tools/pages</code> with <code>tools/pages_serve.py</code> on
+port 8770 and again on 8771 (a second origin), and open this page from 8770.
+The frame comes from 8771 and is a game made of modules: its entry imports
+<code>engine</code> through the frame's own import map, while this page's map
+names <code>engine</code> to a decoy; it loads its levels with a top-level
+<code>await</code>; and it reaches its second level through
+<code>import()</code>. Click the game and steer the paddle with the arrow
+keys, or with a and d (under QEMU, whose PS/2 keyboard sends no arrow a page
+hears), to catch the falling blocks: three catches clear the first level,
+and the second arrives. The frame's own strip counts its checks, and the frame tells
+this page what it found. With <code>frames = on</code> in
+<code>yonder.conf</code> every line should read <code>pass</code> once the
+second level is reached; with it off the frame loads nothing, so its lines
+read <code>FAIL</code>. The lines go to the console too. Opened from a file
+it runs nothing and says it must be served.</p>
+</main>
+<script>
+// The page needs two origins, which a file: address cannot give it: it loads
+// no frame there, writes no pass or FAIL line, and says so.
+var served = location.protocol !== 'file:';
+if (served) {
+    document.getElementById('game').src = 'http://10.0.2.2:8771/frames-modules-game.html';
+} else {
+    var serve = document.createElement('li');
+    serve.textContent = 'This page needs two origins, so it must be served: see below.';
+    document.getElementById('out').appendChild(serve);
+    document.title = 'frames modules: serve me';
+    console.log('RESULT ' + document.title);
+}
+var lines = {}, order = [];
+function line(key, label, ok) {
+    if (!served) return;
+    if (!(key in lines)) order.push(key);
+    lines[key] = (ok ? 'pass' : 'FAIL') + '  ' + label;
+    var out = document.getElementById('out');
+    out.textContent = '';
+    var passed = 0;
+    order.forEach(function (k) {
+        var li = document.createElement('li');
+        li.textContent = lines[k];
+        li.className = lines[k].indexOf('pass') === 0 ? 'pass' : 'fail';
+        if (li.className === 'pass') passed++;
+        out.appendChild(li);
+    });
+    document.title = 'frames modules ' + passed + '/' + order.length;
+    console.log(lines[key]);
+}
+line('frame', "the frame's modules ran in its own realm (waiting for it)", false);
+line('level', 'the frame reached its second level through import() (play it)', false);
+window.addEventListener('message', function (e) {
+    var d = e.data || {};
+    if (e.origin !== 'http://10.0.2.2:8771' || d.game !== 'modules') return;
+    if (d.checks !== undefined)
+        line('frame', "the frame's modules ran in its own realm: " + d.checks + ' (' + d.said + ')', d.ok === true);
+    if (d.level === 2)
+        line('level', 'the frame reached its second level through import()', true);
+});
+</script>
+<script type="module">
+import { name } from 'engine';
+import { bump } from './frames-modules-counter.js';
+line('map', "this page's import map names engine to the decoy: " + name, name === 'decoy');
+var count = bump();
+line('counter', "this page's counter module is its own: it reads " + count, count === 1);
+</script>

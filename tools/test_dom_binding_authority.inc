@@ -84,9 +84,9 @@ static void authority_admission_cases(void)
                   os64_dom_cluster_bytes(cluster).dom_bytes==before,
                   "authority admission: invalid origin preserves ownership and charge");
         }
-        dom_fail_at=cut?dom_attempts+cut:0;
+        cut_arm(&binding_cut, cut?dom_attempts+cut:0);
         os64_dom_admission_t a=d_create_in_realm_with_origin(cluster,realm,source.document,source.state,&options,&valid,&out);
-        dom_fail_at=0;
+        cut_disarm(&binding_cut);
         if(cut<3&&cut) {
             check(!a.binding&&!a.consumed&&out.status==OS64_JS_HOST_FAILURE&&
                   os64_dom_cluster_bytes(cluster).dom_bytes==before,

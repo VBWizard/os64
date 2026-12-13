@@ -38,6 +38,7 @@ static struct {
 
 void *os64_malloc(size_t size) { ++allocations; return fail_alloc ? NULL : malloc(size); }
 void os64_free(void *p) { free(p); }
+void *os64_realloc(void *p, size_t size) { ++allocations; return fail_alloc ? NULL : realloc(p, size); }
 void os64_yield(void) { sched_yield(); }
 int64_t __wrap_os64_conf_find_read(const char *name, os64_conf_fn fn, void *user,
                                   char *path, size_t cap)
@@ -95,6 +96,15 @@ int64_t os64_close(int32_t fd)
     assert(fd >= 3 && fd < 16 && handles[fd].open);
     handles[fd].open = false;
     return 0;
+}
+// A synthetic file's size is its snapshot's, as sysfs answers a seek to the
+// end (os64_slurp asks it, then goes back to the start).
+int64_t os64_seek(int32_t fd, int64_t offset, int32_t whence)
+{
+    assert(fd >= 3 && fd < 16 && handles[fd].open && !handles[fd].writer && offset == 0);
+    assert(whence == OS64_SEEK_END || whence == OS64_SEEK_SET);
+    handles[fd].pos = whence == OS64_SEEK_END ? handles[fd].size : 0;
+    return (int64_t)handles[fd].pos;
 }
 int64_t os64_read(int32_t fd, void *buf, size_t n)
 {

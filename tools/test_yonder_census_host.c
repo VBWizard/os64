@@ -62,15 +62,33 @@ static void summary_cases(void)
     if (strcmp(line, "heap 1.26G (uncounted 732M); script 180M; layout 140M 390000 boxes; dom 48.0M"))
         printf("  %s\n", line);
 
-    // The worst case: every owner, the longest names and numbers there are.
+    // An aside: printed after its owner's own count, counted against the
+    // uncounted, and placing its owner by the two together.
+    yonder_census_owner(&s, "sheets", (uint64_t)40 << 20, 64, "sheets");
+    yonder_census_aside(&s, "sheets", "others", (uint64_t)120 << 20, 12, "parses");
+    yonder_census_aside(&s, "nobody", "others", (uint64_t)500 << 20, 1, "parses");
+    yonder_census_summary(&s, line, sizeof(line));
+    const char *aside = "heap 1.26G (uncounted 572M); script 180M; sheets 40.0M 64 sheets (others 120M 12 parses); "
+                        "layout 140M 390000 boxes; dom 48.0M";
+    check(!strcmp(line, aside), "an aside follows its owner, is counted, and places it by both");
+    if (strcmp(line, aside)) printf("  %s\n", line);
+    yonder_census_aside(&s, "sheets", "others", 0, 0, "parses");
+    yonder_census_summary(&s, line, sizeof(line));
+    check(strstr(line, "sheets 40.0M 64 sheets (others 0)") != NULL, "a second aside replaces the first");
+
+    // The worst case: every owner, the longest names and numbers there are,
+    // each with the longest aside.
     yonder_census_sheet_t w = {0};
     w.heap_known = true;
     w.heap_mapped = w.heap_live = UINT64_MAX / 2;
     static const char *const names[YONDER_CENSUS_OWNERS] = {
         "script", "pictures", "layout", "html", "dom", "cascade", "sheets", "page",
         "bodies", "canvas", "owner11", "owner12", "owner13", "owner14", "owner15", "owner16"};
-    for (int i = 0; i < YONDER_CENSUS_OWNERS + 2; i++)
+    for (int i = 0; i < YONDER_CENSUS_OWNERS + 2; i++) {
         yonder_census_owner(&w, names[i % YONDER_CENSUS_OWNERS], (uint64_t)999 << 30, UINT32_MAX, "nodes");
+        yonder_census_aside(&w, names[i % YONDER_CENSUS_OWNERS], "others", (uint64_t)999 << 30, UINT32_MAX,
+                            "parses");
+    }
     check(w.nowners == YONDER_CENSUS_OWNERS, "a sheet holds its owners and no more");
     char big[4096];
     size_t n = yonder_census_summary(&w, big, sizeof(big));

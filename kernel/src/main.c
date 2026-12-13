@@ -10,6 +10,7 @@
 #include "strcpy.h"
 #include "printd.h"
 #include "pci_lookup.h"
+#include "fb_modes.h"
 
 extern volatile struct limine_framebuffer_request framebuffer_request;
 extern volatile struct limine_memmap_request memmap_request;
@@ -134,6 +135,7 @@ void limine_boot_entry_point(void) {
 	memmap_response = memmap_request.response;
 	hhmd_response = hhmd_request.response;
 	framebuffer_response = framebuffer_request.response;
+	fb_modes_take(framebuffer_response);
 	limine_module_response = module_request.response;
 	kLimineSMPInfo = smp_request.response;
 	kernelFileResponse = kernel_file_request.response;

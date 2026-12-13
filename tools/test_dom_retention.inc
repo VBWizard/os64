@@ -11,10 +11,10 @@ static void dom_retention_cases(void)
         kept_retention_alias_case(f.realm, f.binding, recovery_host_require);
         size_t allocated = attempts, native_allocated = dom_attempts;
         int64_t now = dom_clock;
-        fail_at = allocated+1; dom_fail_at = native_allocated+1; dom_clock_step = 5000000;
+        cut_arm(&engine_cut, allocated+1); cut_arm(&binding_cut, native_allocated+1); dom_clock_step = 5000000;
         os64_dom_retention_t native = os64_dom_retention_snapshot(f.cluster, OS64_JS_ABI_ID);
         os64_js_retention_t wrapper = os64_js_retention_snapshot(f.runtime, OS64_JS_ABI_ID);
-        fail_at = dom_fail_at = 0; dom_clock_step = 0;
+        (void)cut_end(&engine_cut); (void)cut_end(&binding_cut); dom_clock_step = 0;
         check(attempts == allocated && dom_attempts == native_allocated && dom_clock == now &&
               native.status == OS64_JS_OK && wrapper.status == OS64_JS_OK,
               "retention: wrapper/native queries allocate nothing and never poll a stepping clock");

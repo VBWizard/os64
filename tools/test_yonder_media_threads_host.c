@@ -15,6 +15,9 @@
  *      after the close frees the session; and, for contrast, a helper that
  *      started and has not said it is done keeps its session until it does.
  *
+ * The live renderer is also stepped directly to check disconnect, drain and
+ * reconnect with a bounded PCM queue.
+ *
  *   tools/test_yonder_media_threads_host.sh */
 
 #include <stdarg.h>
@@ -23,6 +26,7 @@
 #include <string.h>
 
 #include "../userland/apps/yonder/media.c"
+#include "../userland/apps/yonder/live_audio.c"
 
 static int checks, failures;
 static void check(bool ok, const char *what)
@@ -40,8 +44,10 @@ void *os64_malloc(size_t n) { return malloc(n); }
 void *os64_calloc(size_t n, size_t size) { return calloc(n, size); }
 void *os64_realloc(void *p, size_t n) { return realloc(p, n); }
 void os64_free(void *p) { free(p); }
+void *os64_memset(void *d, int c, size_t n) { return memset(d, c, n); }
 void *os64_memcpy(void *d, const void *s, size_t n) { return memcpy(d, s, n); }
 void *os64_memmove(void *d, const void *s, size_t n) { return memmove(d, s, n); }
+void *os64_memset(void *d, int c, size_t n) { return memset(d, c, n); }
 int os64_memcmp(const void *a, const void *b, size_t n) { return memcmp(a, b, n); }
 size_t os64_strlen(const char *s) { return strlen(s); }
 bool os64_streq(const char *a, const char *b) { return strcmp(a, b) == 0; }
@@ -63,6 +69,7 @@ int os64_snprintf(char *out, size_t cap, const char *fmt, ...)
     va_end(ap);
     return n;
 }
+int32_t os64_vsnprintf(char *out, size_t cap, const char *fmt, va_list args) { return vsnprintf(out, cap, fmt, args); }
 int64_t os64_micros(void) { static int64_t now = 1000; return now += 1000; }
 int64_t os64_sleep(uint64_t ms) { (void)ms; return 0; }
 void os64_yield(void) {}
@@ -96,6 +103,9 @@ static bool s_refuse_player;
 static os64_media_player_config_t s_cfg;
 static int s_players;
 static int s_dummy_output, s_dummy_player;
+int os64_media_output_add(os64_media_output_t *o, os64_media_output_voice_t *v) { (void)o; (void)v; return 0; }
+void os64_media_output_ring(os64_media_output_t *o) { (void)o; }
+int64_t os64_thread_join(int32_t handle, int64_t *retval) { (void)handle; (void)retval; return 0; }
 int os64_media_output_create(os64_media_output_t **out) { *out = (os64_media_output_t *)&s_dummy_output; return 0; }
 int os64_media_output_destroy(os64_media_output_t *o) { (void)o; return 0; }
 int os64_media_player_create(const os64_media_player_config_t *cfg, os64_media_player_t **out)
@@ -107,6 +117,17 @@ int os64_media_player_create(const os64_media_player_config_t *cfg, os64_media_p
     *out = (os64_media_player_t *)&s_dummy_player;
     return 0;
 }
+/* No case opens a fed session (a MediaSource's): its fed media is refused,
+   and a close of one never comes. */
+int os64_media_fed_create(os64_media_fed_t **out) { *out = NULL; return OS64_MEDIA_NO_MEMORY; }
+void os64_media_fed_close(os64_media_fed_t *fed) { (void)fed; }
+void os64_media_fed_quota(os64_media_fed_t *fed, uint64_t picture_bytes, uint64_t sound_bytes)
+{ (void)fed; (void)picture_bytes; (void)sound_bytes; }
+void os64_media_fed_counts(os64_media_fed_t *fed, os64_media_fed_counts_t *out) { (void)fed; memset(out, 0, sizeof(*out)); }
+bool os64_media_fed_buffer_counts(os64_media_fed_t *fed, uint32_t index, os64_media_fed_buffer_counts_t *out)
+{ (void)fed; (void)index; memset(out, 0, sizeof(*out)); return false; }
+size_t yonder_census_size(uint64_t bytes, char *out, size_t cap)
+{ return (size_t)snprintf(out, cap, "%lu", (unsigned long)bytes); }
 /* A close the player carries out at once: it will never read again. */
 void os64_media_player_close(os64_media_player_t *p)
 {
@@ -161,7 +182,9 @@ void yonder_fetch_release(void *raw, void *product)
 void yonder_fetch_pipe_look(yonder_fetch_pipe_t *pipe, yonder_fetch_pipe_state_t *out) { (void)pipe; memset(out, 0, sizeof(*out)); }
 const yonder_fetched_t *yonder_fetch_pipe_headed(yonder_fetch_pipe_t *pipe) { (void)pipe; return NULL; }
 void yonder_fetch_pipe_ask(yonder_fetch_pipe_t *pipe) { (void)pipe; }
-size_t yonder_fetch_pipe_take(yonder_fetch_pipe_t *pipe, size_t max, uint8_t **out) { (void)pipe; (void)max; *out = NULL; return 0; }
+const uint8_t *yonder_fetch_pipe_borrow(yonder_fetch_pipe_t *pipe, size_t max, size_t *length)
+{ (void)pipe; (void)max; *length = 0; return NULL; }
+void yonder_fetch_pipe_give_back(yonder_fetch_pipe_t *pipe, size_t length) { (void)pipe; (void)length; }
 int64_t yonder_fetch_media_run(void *job, bool (*cancelled)(void *), void *ctx, void **out)
 { (void)job; (void)cancelled; (void)ctx; *out = NULL; return 0; }
 os64_dom_blob_t *os64_dom_blob_hold(os64_dom_blob_t *blob) { return blob; }
@@ -255,6 +278,55 @@ static void refused_helper(void)
     check(session_count() == 0, "helper started: once it is done, the reap frees the session");
 }
 
+// A zero-rate source stays scheduled across disconnect. The mixer reports
+// heard_all once the PCM submitted before disconnect has reached the ear.
+static void disconnected_source(void)
+{
+    Context c = {0};
+    Source *s = source_reserve(&c);
+    Source *other = source_reserve(&c);
+    float samples[QUANTUM] = {0.5f};
+    const float *planes[] = {samples};
+    bool ring = false;
+    check(s && other, "reserve two live sources");
+    if (!s || !other) {
+        if (s) source_release(&c, s);
+        if (other) source_release(&c, other);
+        return;
+    }
+    os64_media_queue_init(&c.queue, c.storage, QUANTUM);
+    context_run(&c, true);
+    source_start(&c, s, planes, 1, QUANTUM, OS64_AUDIO_RATE, 0, 0, 0, true);
+    service(&c, &ring);
+    check(c.voice.wants && os64_media_queue_count(&c.queue) == QUANTUM, "connected source fills the queue");
+    source_start(&c, other, planes, 1, QUANTUM, OS64_AUDIO_RATE, 0, 0, 0, true);
+    source_update(&c, s, 0, false, -1);
+    service(&c, &ring);
+    check(c.voice.wants && !os64_media_queue_ended(&c.queue), "second connected source keeps the mixer active");
+    source_update(&c, other, 0, false, -1);
+    uint64_t before = s->voice.next_frame;
+    ring = false;
+    service(&c, &ring);
+    check(os64_media_queue_ended(&c.queue) && c.voice.wants && ring, "disconnect announces the queued tail");
+    check(s->voice.next_frame > before && !s->voice.ended, "disconnected source advances with a full queue");
+    os64_media_queue_take(&c.queue, NULL, QUANTUM, NULL);
+    c.voice.heard_all = true;
+    ring = false;
+    service(&c, &ring);
+    check(!c.voice.wants && ring && !s->voice.ended, "heard tail releases output while source remains active");
+    source_update(&c, s, 0, true, -1);
+    service(&c, &ring);
+    check(c.voice.wants && !c.voice.heard_all && os64_media_queue_count(&c.queue) == QUANTUM,
+          "reconnecting resumes output");
+    source_update(&c, s, 1, false, -1);
+    c.voice.refused_device = true;
+    service(&c, &ring);
+    check(!c.voice.wants && !os64_media_queue_count(&c.queue), "disconnect drops the tail on device refusal");
+    check(s->voice.ended, "disconnected source reaches its natural end");
+    source_release(&c, other);
+    source_release(&c, s);
+}
+
 int main(void)
 {
     yonder_media_env_t env;
@@ -263,6 +335,7 @@ int main(void)
     refused_player();
     refused_loader();
     refused_helper();
+    disconnected_source();
     printf("yonder media threads host: %d checks, %d failed\n", checks, failures);
     return failures ? 1 : 0;
 }

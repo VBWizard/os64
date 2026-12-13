@@ -6,9 +6,9 @@ static JSValue window_name_cut(JSContext *ctx, void *opaque)
 {
     WindowNameCut *probe = opaque;
     size_t before = attempts;
-    fail_at = probe->cut ? attempts + probe->cut : 0;
+    cut_arm(&engine_cut, probe->cut ? attempts + probe->cut : 0);
     JSValue result = JS_Call(ctx, probe->setter, probe->receiver, 1, &probe->value);
-    fail_at = 0;
+    cut_disarm(&engine_cut);
     probe->allocations = attempts - before;
     return result;
 }

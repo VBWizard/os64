@@ -1,0 +1,48 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frames - born, touched and removed</title>
+<style>
+body{margin:0;background:#efece6;color:#2f2b25;font:17px sans-serif}
+main{max-width:900px;margin:24px auto;padding:0 24px}
+h1{font-size:34px;margin:6px 0 10px}.eyebrow{color:#7a6f5c;font-size:13px;letter-spacing:3px}
+#out li{font-family:monospace}.pass{color:#2f6b3a}.fail{color:#a4302a}
+iframe{width:200px;height:60px}
+</style>
+<main>
+<p class="eyebrow">YONDER / FRAMES / BORN, TOUCHED AND REMOVED</p>
+<h1>Three frames</h1>
+<p>Three iframes with addresses nobody loads yet. The script touches the
+first, which makes its window, and removes the second; the third stays as
+it was born. With <code>frames = on</code> in <code>yonder.conf</code> every
+line should read <code>pass</code>; with it off the window lines read
+<code>FAIL</code>, since no frame has a window then. Each line goes to the
+console too, so <code>yonder --exit-when-loaded</code> prints them.</p>
+<iframe id="one" name="one" src="https://example.test/one"></iframe>
+<iframe id="two" name="two" src="https://example.test/two"></iframe>
+<iframe id="three" name="three" src="https://example.test/three"></iframe>
+<ol id="out"></ol>
+<script>
+var results = [];
+function line(what, ok) { results.push([what, ok]); }
+var one = document.getElementById('one'), two = document.getElementById('two');
+line('three frames counted', frames.length === 3);
+var w = one.contentWindow;
+line('the first touched has a window', w !== null && w.parent === window && w.top === window);
+line('its document is about:blank', w !== null && w.document.URL === 'about:blank');
+var w2 = two.contentWindow;
+two.remove();
+line('the second, removed, is gone at once', w2 !== null && w2.closed === true && two.contentWindow === null);
+line('two frames counted after it', frames.length === 2);
+line('the first is still frames[0]', frames[0] === w);
+var out = document.getElementById('out');
+for (var i = 0; i < results.length; i++) {
+    var item = document.createElement('li');
+    item.className = results[i][1] ? 'pass' : 'fail';
+    item.textContent = (results[i][1] ? 'pass  ' : 'FAIL  ') + results[i][0];
+    out.appendChild(item);
+}
+document.title = 'frames born ' + results.filter(function (r) { return r[1]; }).length + '/' + results.length;
+for (var j = 0; j < results.length; j++) console.log((results[j][1] ? 'pass  ' : 'FAIL  ') + results[j][0]);
+console.log('RESULT ' + document.title);
+</script>
+</main>

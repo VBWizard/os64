@@ -64,6 +64,12 @@ typedef enum {
 // content, so text callers can treat it as a string without copying — the
 // terminator is not counted in *out_len.
 //
+// A CAP IS A LIMIT, NOT A SIZE. The buffer is the file's own size, asked of
+// the file once it is open, and the cap at most; a file that turns out
+// longer than it said grows it toward the cap. Only a file that cannot say
+// its size is read into a buffer of the cap. So a generous cap costs a
+// small file nothing.
+//
 // On every other status: *out is NULL and *out_len is 0. Nothing partial is
 // ever handed back, deliberately. A caller that receives a prefix cannot
 // tell it from the whole file, and the conf arc proved where that ends.

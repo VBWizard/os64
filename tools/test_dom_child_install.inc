@@ -60,6 +60,9 @@ static bool child_install_open_capped(ChildInstallFixture *f, int policy, bool m
     f->installation.timing.origin_us=1000000;
     f->installation.timing.origin_epoch_us=1234000000;
     for (unsigned i=0;i<OS64_DOM_TIMING_COUNT;++i) f->installation.timing.at[i]=OS64_DOM_TIMING_NOT_YET;
+    /* Each child is born as a host's frame is, so the native sweeps and
+     * the engine measurements include what a birth costs. */
+    f->installation.birth=(os64_dom_realm_birth_t){OS64_JS_OUTPUT_CONSOLE,1,OS64_JS_LOCALE};
     return f->binding!=NULL;
 }
 static bool child_install_open(ChildInstallFixture *f, int policy, bool modern)
@@ -76,10 +79,10 @@ static void child_install_close(ChildInstallFixture *f, int policy)
 static os64_dom_child_t child_install_attempt(ChildInstallFixture *f, os64_js_outcome_t *out)
 {
     unsigned before=f->providers;
-    if(f->cut) dom_fail_at=dom_attempts+f->cut;
+    if(f->cut) cut_arm(&binding_cut, dom_attempts+f->cut);
     os64_dom_child_t child=os64_dom_create_child(f->cluster,f->pending.document,f->pending.state,
                                                &f->options,&f->installation,out);
-    dom_fail_at=0;
+    cut_disarm(&binding_cut);
     check(f->providers==before,"child install: bootstrap never calls external providers");
     return child;
 }
@@ -177,20 +180,29 @@ static void dom_child_install_cases(void)
 }
 
 /* Each native bootstrap allocation is cut once; repeat with no modern parent
- * so newly created shared observer/reaction storage also rolls back. */
-static void dom_child_install_sweeps(bool nested)
+ * so newly created shared observer/reaction storage also rolls back. The
+ * sweep takes one teardown policy and one modern setting, or every one of
+ * either given -1, so the whole run can give each pair a part of its own. */
+static void dom_child_install_sweeps(bool nested, int sweep_policy, int sweep_modern)
 {
     /* CSS shorthand discovery allocates once per process. Warm that immutable
-     * table before measuring repeatable installation cuts. A single-cut run
-     * deliberately keeps the cold path for the isolated startup regression. */
+     * table before measuring repeatable installation cuts; that is setup
+     * (dom_setup_begin), so it counts the same however many processes run
+     * the sweep. A single-cut run deliberately keeps the cold path for the
+     * isolated startup regression. */
     if (!getenv("DOM_CHILD_NATIVE_CUT")) {
+        DomSetup setup=dom_setup_begin();
         ChildInstallFixture warm;
         if (!child_install_open(&warm,OS64_JS_TEARDOWN_FATAL,false)) abort();
         warm.pending=child_install_document(); os64_js_outcome_t out;
         os64_dom_child_t child=child_install_attempt(&warm,&out);
-        check(child.state==OS64_DOM_CHILD_ACTIVE,"child install: warm immutable CSS metadata");
+        if (child.state!=OS64_DOM_CHILD_ACTIVE) {
+            fprintf(stderr,"child install: the installation made to warm the CSS metadata was refused\n");
+            abort();
+        }
         child_install_unconsumed(&warm.pending,child);
         child_install_close(&warm,OS64_JS_TEARDOWN_FATAL);
+        dom_setup_end(setup,"child install sweep");
     }
     for (int policy=OS64_JS_TEARDOWN_FATAL;policy<=OS64_JS_TEARDOWN_RECLAIM;++policy)
     for (unsigned modern=0;modern<2;++modern) {
@@ -198,6 +210,7 @@ static void dom_child_install_sweeps(bool nested)
         const char *selected_modern=getenv("DOM_CHILD_SWEEP_MODERN");
         if ((selected_policy && atoi(selected_policy)!=policy) ||
             (selected_modern && atoi(selected_modern)!=(int)modern)) continue;
+        if ((sweep_policy>=0 && sweep_policy!=policy) || (sweep_modern>=0 && sweep_modern!=(int)modern)) continue;
         size_t count=0;
         const char *only=getenv("DOM_CHILD_NATIVE_CUT");
         if (only) count=strtoull(only,NULL,10);
@@ -338,9 +351,9 @@ static void dom_child_install_engine_cases(void)
         f.pending=child_install_document();
         /* Binding header is the first target allocation; the next allocation
          * is the fresh engine context. This is actual host OOM, not a cap. */
-        fail_at=attempts+2;
+        cut_arm(&engine_cut, attempts+2);
         child=child_install_attempt(&f,&out);
-        fail_at=0;
+        cut_disarm(&engine_cut);
         check(child.state==OS64_DOM_CHILD_RUNTIME_FAILED && !child.consumed,
               "child install: engine context host OOM preserves unconsumed backing and sticky failure");
         child_install_unconsumed(&f.pending,child);

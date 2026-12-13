@@ -10,11 +10,11 @@ static void dom_browser_jobs_cases(void)
         options.url="https://browser.test/";
         options.now_ms=p2b_now_ms; options.now_us=p2b_now_us;
         dom_attempts=0;
-        dom_fail_at=cut==0?0:cut<9?cut:allocations-(11-cut);
+        cut_arm(&binding_cut, cut==0?0:cut<9?cut:allocations-(11-cut));
         os64_js_outcome_t out;
         f.binding=os64_dom_create_with_browser_jobs(f.runtime,f.document,f.state,&options,&out);
         if(cut==0)allocations=dom_attempts;
-        dom_fail_at=0;
+        cut_disarm(&binding_cut);
         if(cut) {
             if(!f.binding)refused++;
             check((f.binding!=NULL)==(out.status==OS64_JS_OK),
@@ -46,6 +46,95 @@ static void dom_browser_jobs_cases(void)
     }
     check(refused>=8,"browser DOM: mandatory early allocations refuse construction");
     printf("Browser DOM: sampled 11 of %zu binding allocation points\n",allocations);
+}
+
+/* reads(): how many times the host's clock has been read. */
+static JSValue browser_clock_reads(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
+{
+    (void)self; (void)argc; (void)argv;
+    return JS_NewInt64(ctx, (int64_t)dom_clock_reads);
+}
+
+/* A callback reached inside a call borrows it and reads no clock
+ * (CONTRACT.md § Fast queries), whichever fast form invokes it: a listener
+ * dispatched from script, a tree walker's filter and a stream's size
+ * callback (the synchronous form), and a custom element's reaction (a
+ * scheduled callback run inside the call). Each family's hundred callbacks
+ * read the clock between the first's start and the last's: none of their
+ * own, and one at most from the engine's interrupt handler, should its
+ * 10000 polls fall due among theirs. Both ways yonder makes the binding:
+ * the job policy alone, and with the frames switch on (a cluster, the
+ * binding in its realm, a browsing context). */
+static void dom_browser_jobs_clock_case(void)
+{
+    for(int frames=0;frames<2;frames++) {
+    os64_js_config_t config=fixture_config();config.limits.memory_bytes=64u<<20;
+    DomFixture f=fixture_configured(0,0,&config);
+    os64_dom_options_t options=p2b_options("https://a.test/");
+    os64_js_outcome_t out;
+    os64_dom_cluster_t *cluster=NULL;
+    os64_js_realm_t *realm=NULL;
+    bool owned=false;
+    if(frames) {
+        const os64_dom_cluster_limits_t limits={64u<<20,16u<<20,8u<<20,256u<<20,128u<<20};
+        cluster=os64_dom_cluster_create_with_browser_jobs(f.runtime,&limits,&out);
+        realm=cluster?os64_js_primary_realm(f.runtime,OS64_JS_ABI_ID,&out):NULL;
+        way_origin_t origin;
+        way_origin_of("https://a.test/",0,&origin);
+        /* The cluster's binding owns the document and the page state. */
+        os64_dom_admission_t root=realm?os64_dom_create_in_realm_with_origin(cluster,realm,f.document,f.state,
+            &options,&origin,&out):(os64_dom_admission_t){0};
+        owned=root.binding!=NULL||root.consumed;
+        f.binding=root.binding;
+        if(f.binding&&!os64_dom_context_create(cluster,NULL,f.binding,NULL,"",&out).context)f.binding=NULL;
+    }
+    else f.binding=os64_dom_create_with_browser_jobs(f.runtime,f.document,f.state,&options,&out);
+    check(f.binding!=NULL,frames?"browser DOM clock, frames on: binding and context created":"browser DOM clock: binding created");
+    if(f.binding) {
+        JSContext *ctx=os64_js_context(f.runtime,OS64_JS_ABI_ID,&out);
+        JSValue global=JS_GetGlobalObject(ctx);
+        check(JS_SetPropertyStr(ctx,global,"reads",JS_NewCFunction(ctx,browser_clock_reads,"reads",0))>=0,
+              "browser DOM clock: counter installed");
+        JS_FreeValue(ctx,global);
+        const char *source="globalThis.marks={};function mark(k){(marks[k]=marks[k]||[]).push(reads())}"
+          "const b=document.getElementById('box');"
+          "for(let i=0;i<100;i++)b.addEventListener('x',()=>mark('listener'));b.dispatchEvent(new Event('x'));"
+          "const list=b.appendChild(document.createElement('div'));"
+          "for(let i=0;i<100;i++)list.appendChild(document.createElement('i'));"
+          "const w=document.createTreeWalker(list,NodeFilter.SHOW_ELEMENT,{acceptNode(){mark('filter');return NodeFilter.FILTER_ACCEPT}});"
+          "while(w.nextNode());"
+          "new ReadableStream({start(c){for(let i=0;i<100;i++)c.enqueue(i)}},{highWaterMark:1e9,size(){mark('stream');return 1}});"
+          "class C extends HTMLElement{connectedCallback(){mark('custom')}}customElements.define('x-clock',C);"
+          "for(let i=0;i<100;i++)document.body.appendChild(document.createElement('x-clock'));"
+          "globalThis.spans=['listener','filter','stream','custom'].map(k=>marks[k]&&marks[k].length===100?marks[k][99]-marks[k][0]:-1);";
+        os64_js_status_t ran=frames?os64_js_realm_run(realm,source,strlen(source),"browser-clock",&out)
+                                   :os64_js_run(f.runtime,source,strlen(source),"browser-clock",&out);
+        check(ran==OS64_JS_OK,"browser DOM clock: the callbacks ran");
+        const char *names[]={"listener","walker filter","stream size","custom element reaction"};
+        global=JS_GetGlobalObject(ctx);
+        JSValue spans=JS_GetPropertyStr(ctx,global,"spans");
+        for(uint32_t i=0;i<4;i++) {
+            JSValue span=JS_GetPropertyUint32(ctx,spans,i);int32_t n=-1;
+            char message[128];
+            snprintf(message,sizeof(message),"browser DOM clock%s: a borrowed %s reads the clock no times",
+                     frames?", frames on":"",names[i]);
+            check(JS_ToInt32(ctx,&n,span)==0&&n>=0&&n<=1,message);
+            JS_FreeValue(ctx,span);
+        }
+        JS_FreeValue(ctx,spans);JS_FreeValue(ctx,global);
+    }
+    if(frames) {
+        if(cluster)os64_dom_cluster_drain(cluster);
+        os64_js_destroy(f.runtime);
+        if(cluster)os64_dom_cluster_free(cluster);
+        if(!owned) {
+            os64_page_state_free(f.state);
+            os64_html_document_free(f.document);
+        }
+        check(live==0&&dom_live==0&&!dom_allocations,"browser DOM clock, frames on: teardown returns every allocation");
+    }
+    else fixture_free(&f);
+    }
 }
 
 static void dom_browser_jobs_budget_case(void)

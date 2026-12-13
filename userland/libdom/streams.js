@@ -3843,7 +3843,12 @@ function doorDisturbed(value) { return rsOf(value).disturbed; }
 function doorReadable(value) { return rsOf(value).state === 'readable'; }
 
 // Fetch's "fully read" (Streams' "read all bytes"): a reader taken and
-// never released, every chunk a Uint8Array, the bytes joined into one. A
+// never released, every chunk a Uint8Array, the bytes joined into one: a
+// new Uint8Array over a buffer of its own that nothing else holds, which
+// fetch.c hands to the page as its ArrayBuffer (THE JOIN IS HANDED OVER).
+// The promise is resolved with a holder of no prototype, `bytes` the join:
+// resolving with the join itself would look up its `then`, which a page
+// can define on Object.prototype and so be handed the join too. A
 // chunk that is not one fails the read and nothing else: the source is not
 // cancelled. A loop and not a recursion: the reads a queue answers at once
 // would otherwise nest a call per chunk queued, and a page's stream can
@@ -3879,7 +3884,9 @@ function doorReadAll(value) {
                 apply(uint8Set, all, [chunks[i], at]);
                 at += apply(typedArrayByteLength, chunks[i], []);
             }
-            resolveDeferred(d, all);
+            const held = objectCreate(null);
+            held.bytes = all;
+            resolveDeferred(d, held);
         } catch (e) {
             rejectDeferred(d, e);
         }
@@ -3901,7 +3908,7 @@ function doorReadAll(value) {
 // The body methods' read: every byte, then `convert` (libdom's, which
 // makes the text, the JSON, the Blob...) given them.
 function doorReadAllThen(value, convert) {
-    return transformPromise(doorReadAll(value), convert, undefined);
+    return transformPromise(doorReadAll(value), function (held) { return convert(held.bytes); }, undefined);
 }
 
 function doorTee(value) {

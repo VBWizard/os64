@@ -212,8 +212,22 @@ static int64_t startup_payload(const os64_ui_theme_t *theme, char *out, size_t c
         out, cap);
 }
 
+uint32_t os64_ui_alert_color(void)
+{
+    uint32_t startup = os64_ui_alert_color_startup();
+    session_lock();
+    refresh_locked(0);
+    uint32_t color = s_usable ? os64_ui_alert_color_decode(s_payload,s_length) : startup;
+    session_unlock();
+    return color;
+}
+
 int os64_ui_theme_apply(const os64_ui_theme_t *draft, uint32_t components,
                         uint64_t *published)
+{ return os64_ui_theme_apply_alert(draft, components, published, NULL); }
+
+int os64_ui_theme_apply_alert(const os64_ui_theme_t *draft, uint32_t components,
+                              uint64_t *published, const uint32_t *alert)
 {
     const uint32_t all = OS64_UI_COMPONENT_PALETTE | OS64_UI_COMPONENT_TREATMENT;
     if (!draft || !components || (components & ~all) || !os64_ui_theme_valid(draft))
@@ -242,6 +256,13 @@ int os64_ui_theme_apply(const os64_ui_theme_t *draft, uint32_t components,
                                   components, bytes + head, sizeof(bytes) - head);
         else if (!s_seen) n = startup_payload(&candidate, bytes + head, sizeof(bytes) - head);
         else os64_memcpy(bytes + head, replacement, (size_t)n);
+    }
+    if (n >= 0 && alert && (components & OS64_UI_COMPONENT_PALETTE)) {
+        char line[40];
+        int k = os64_snprintf(line,sizeof(line),"alert.critical = %06x\n",*alert & 0xffffffu);
+        n = ui_envelope_merge(bytes+head,(size_t)n,line,(size_t)k,UI_ENVELOPE_ALERT,
+                              replacement,sizeof(replacement));
+        if (n >= 0) os64_memcpy(bytes+head,replacement,(size_t)n);
     }
     if (n < 0 || n > OS64_APPEARANCE_PAYLOAD_MAX) result = OS64_UI_APPLY_INVALID;
     else result = publish_locked(bytes, head + (size_t)n, expected, published);

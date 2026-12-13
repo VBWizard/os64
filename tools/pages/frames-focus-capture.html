@@ -1,0 +1,132 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frames - focus across a frame's edge (a capture)</title>
+<!--
+  A capture page, not a test: it records what a browser fires when focus
+  crosses into and out of a frame, so yonder can be made to do the same
+  (F10_RULINGS.md, question 1). It uses nothing but the web platform, so
+  it runs as it stands in any browser.
+
+  What it logs, in one list ordered by time: every focus, blur, focusin and
+  focusout heard at this page's window, document and two iframe elements,
+  and at each frame's window, document and text field (the frames report
+  theirs by postMessage, which is why the order comes from the clock and not
+  from arrival); with each, the target, the relatedTarget, and on the side
+  that heard it, document.activeElement and document.hasFocus() at that
+  moment. 60 ms after the last event of a burst each side also logs where
+  focus settled. The list is in the textarea at the foot, to copy.
+-->
+<style>
+body{margin:0;background:#efece6;color:#2f2b25;font:16px sans-serif}
+main{max-width:980px;margin:18px auto;padding:0 20px}
+h1{font-size:26px;margin:4px 0 8px}
+ol{line-height:1.5}
+.row{display:flex;gap:16px;align-items:flex-start;margin:10px 0}
+iframe{width:300px;height:150px;border:2px solid #7a6f5c;background:#fff}
+figure{margin:0}figcaption{font-weight:bold;font-size:18px;margin-bottom:4px}
+input{font:16px sans-serif;width:150px}
+textarea{width:100%;height:340px;font:12px monospace}
+</style>
+<main>
+<h1>Focus across a frame's edge</h1>
+<p>Serve <code>tools/pages</code> twice with <code>tools/pages_serve.py</code>,
+on a port and on the port after it, and open this page from the first. The
+left frame is this page's own origin, the right one comes from the second
+port, another origin. Press <b>Clear</b>, then do the steps once for the left
+frame and once for the right one, then copy the log.</p>
+<ol>
+<li>Click this page's field A.</li>
+<li>Click the frame's empty white area (not its field).</li>
+<li>Click the frame's field.</li>
+<li>Press Tab once (focus leaves the frame).</li>
+<li>Click this page's empty background.</li>
+</ol>
+<div class="row">
+<label>A <input id="a" value="parent A"></label>
+<figure><figcaption>LEFT: same origin</figcaption><iframe id="same" title="same-origin frame"></iframe></figure>
+<label>B <input id="b" value="parent B"></label>
+<figure><figcaption>RIGHT: other origin</figcaption><iframe id="cross" title="cross-origin frame"></iframe></figure>
+<label>C <input id="c" value="parent C"></label>
+</div>
+<p><button id="clear" type="button">Clear</button> <button id="copy" type="button">Copy log</button></p>
+<textarea id="log" readonly></textarea>
+<script>
+(function () {
+    var entries = [], timer = 0, seq = 0;
+    var other = location.protocol + '//' + location.hostname + ':' + (Number(location.port || 80) + 1);
+    var self = location.protocol + '//' + location.host;
+    document.getElementById('same').src = 'frames-focus-capture-child.html?who=same';
+    document.getElementById('cross').src = other + '/frames-focus-capture-child.html?who=cross';
+
+    function now() {
+        // One clock for every document on the machine, so the frames'
+        // lines, which arrive late by postMessage, sort into place.
+        if (window.performance && performance.timeOrigin)
+            return performance.timeOrigin + performance.now();
+        return Date.now();
+    }
+    function name(node) {
+        if (node === null || node === undefined) return 'null';
+        if (node === window) return 'window';
+        if (node === document) return 'document';
+        if (node.nodeType === 1) return node.tagName.toLowerCase() + (node.id ? '#' + node.id : '');
+        return String(node);
+    }
+    function render() {
+        var sorted = entries.slice().sort(function (x, y) { return x.time - y.time || x.seq - y.seq; });
+        var t0 = sorted.length ? sorted[0].time : 0, lines = ['userAgent: ' + navigator.userAgent];
+        for (var i = 0; i < sorted.length; i++)
+            lines.push((i + 1) + '  +' + (sorted[i].time - t0).toFixed(1) + 'ms  ' + sorted[i].line);
+        document.getElementById('log').value = lines.join('\n');
+    }
+    function add(time, line) {
+        entries.push({time: time, seq: seq++, line: line});
+        render();
+    }
+    function state() {
+        return 'active=' + name(document.activeElement) + ' hasFocus=' + document.hasFocus();
+    }
+    function heard(e) {
+        add(now(), 'parent  ' + e.type + '  target=' + name(e.target) + '  related=' + name(e.relatedTarget) +
+            '  phase=' + e.eventPhase + '  | ' + state());
+        clearTimeout(timer);
+        timer = setTimeout(function () { add(now(), 'parent  settled  | ' + state()); }, 60);
+    }
+    var types = ['focus', 'blur', 'focusin', 'focusout'];
+    // The window in the capture phase hears each of them once: its own, and
+    // every one on its way to this document or any element of it, the
+    // iframe elements included (the target says which).
+    for (var i = 0; i < types.length; i++)
+        window.addEventListener(types[i], heard, true);
+    window.addEventListener('message', function (e) {
+        if (e.origin !== self && e.origin !== other) return;
+        var d = e.data;
+        if (d && typeof d.line === 'string' && typeof d.time === 'number')
+            add(d.time, d.line);
+    });
+    document.getElementById('clear').addEventListener('click', function () {
+        entries = [];
+        render();
+    });
+    // Copy log: the clipboard API where the browser offers it, else the
+    // textarea selected and copied; the button says "copied" for a second.
+    document.getElementById('copy').addEventListener('click', function () {
+        var button = this, text = document.getElementById('log');
+        function said() {
+            button.textContent = 'copied';
+            setTimeout(function () { button.textContent = 'Copy log'; }, 1000);
+        }
+        function fallback() {
+            text.focus();
+            text.select();
+            try { if (document.execCommand('copy')) said(); } catch (e) {}
+        }
+        if (navigator.clipboard && navigator.clipboard.writeText)
+            navigator.clipboard.writeText(text.value).then(said, fallback);
+        else
+            fallback();
+    });
+    render();
+})();
+</script>
+</main>

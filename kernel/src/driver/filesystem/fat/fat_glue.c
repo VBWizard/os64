@@ -189,7 +189,8 @@ DRESULT disk_ioctl (
 //
 // Why a spinlock and not something fancier: this is the allocator's own
 // irqsave idiom (spinlock.h), and it matches how file I/O actually runs
-// today — syscall bodies already execute with IF=0 (SFMASK), so holding a
+// today — syscall bodies execute with IF=0 (SFMASK, and their waits give it
+// back, wait_if.h), so holding a
 // spinlock across a FatFs call changes nothing for them. The known cost: a
 // long disk operation holds the lock (and the core's interrupts) for the
 // whole transfer, so a second core wanting the same volume spins. When the

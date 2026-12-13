@@ -11,7 +11,7 @@ static JSValue observer_arm(JSContext *ctx, JSValueConst self, int argc, JSValue
 {
     (void)ctx; (void)self; (void)argc; (void)argv;
     observer_started=attempts;
-    if(observer_cut)fail_at=attempts+observer_cut;
+    if(observer_cut)cut_arm(&engine_cut, attempts+observer_cut);
     return JS_UNDEFINED;
 }
 
@@ -96,7 +96,7 @@ static void dom_observer_settings_cases(void)
         if(ready) {
             ro_refuse=false;io_reset();io_place("one",0,0,10,10);
             io_view=(ViewFake){.view={.width=800,.height=600}};
-            os64_dom_view_provider_t view={fake_view_read,fake_view_scroll,&io_view,NULL};
+            os64_dom_view_provider_t view={fake_view_read,fake_view_scroll,&io_view,NULL,false};
             os64_dom_set_view(bindings[3],&view);
             os64_dom_set_resizes(bindings[3],ro_provider,&target_fixture);
             os64_dom_set_intersections(bindings[3],io_provider,NULL);
@@ -126,7 +126,7 @@ static void dom_observer_settings_cases(void)
                 check(os64_js_realm_task_begin(observer_realms[0],OS64_JS_ABI_ID,"observer-allocation",&out)==OS64_JS_OK,"observer settings: allocation task opened");
                 observer_cut=mode-16;
                 os64_js_realm_call(observer_realms[0],OS64_JS_ABI_ID,construct,JS_UNDEFINED,0,NULL,NULL,&out);
-                size_t measured=attempts-observer_started;fail_at=0;
+                size_t measured=attempts-observer_started;cut_disarm(&engine_cut);
                 if(observer_cut)check(measured>=observer_cut&&out.status!=OS64_JS_OK,"observer settings: engine allocation refusal reached");
                 else {
                     check(out.status==OS64_JS_OK&&measured<128,"observer settings: constructor allocation measurement");
@@ -161,9 +161,9 @@ static void dom_observer_settings_cases(void)
                 JS_RunGC(JS_GetRuntime(observer_contexts[0]));
                 realm_script(observer_realms[0],"assert(B.weak.deref()===undefined);","observer settings: finalizer releases captured callback");
             } else if(mode==11) {
-                dom_fail_at=dom_attempts+1;
+                cut_arm(&binding_cut, dom_attempts+1);
                 check(os64_js_realm_run(observer_realms[0],registration,strlen(registration),"observer-cut",&out)==OS64_JS_EXCEPTION,"observer settings: native record allocation refusal");
-                dom_fail_at=0;os64_dom_script_ended(bindings[0],"observer-cut",&out);
+                cut_disarm(&binding_cut);os64_dom_script_ended(bindings[0],"observer-cut",&out);
             } else {
                 if(mode==8)realm_script(observer_realms[1],"globalThis.pair=Proxy.revocable(C.probe,{});p=pair.proxy;","observer settings: revocable callback");
                 if(mode==9)realm_script(observer_realms[1],"p=new Proxy(new C.Function('while(true){}'),{});","observer settings: interruptible callback");

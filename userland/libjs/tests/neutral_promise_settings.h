@@ -281,4 +281,52 @@ static void browser_job_reporting_cases(void)
     }
 }
 
+/* A module's root awaits under the browser-job policy with nothing but
+ * os64_js_realm_module_run's own scope around it: the test supplies no
+ * backup, as a host running a page's module does not. The body goes on
+ * after each await, one that finishes fulfills its evaluation, and one
+ * that throws late is its module's own failure, heard once by its realm's
+ * host and never reported as an unhandled rejection. */
+static void browser_job_module_cases(void)
+{
+    for (int policy=OS64_JS_TEARDOWN_FATAL; policy<=OS64_JS_TEARDOWN_RECLAIM; policy++) {
+        NeutralPromise f;
+        if (!neutral_open(&f,policy,2,true)) { neutral_close(&f); continue; }
+        os64_js_outcome_t out;
+        RealmReports host = {.context=f.ctx[0]};
+        realm_host(f.realm[0],&host);
+        const char *done = "globalThis.steps=1;await 0;steps++;await 0;steps++";
+        const char *late = "globalThis.lateSteps=1;await 0;lateSteps++;throw Error('late module')";
+        os64_js_module_t *dm = NULL, *lm = NULL;
+        check(os64_js_realm_module_compile(f.realm[0],OS64_JS_ABI_ID,done,os64_strlen(done),"done-module",NULL,&dm,&out)==OS64_JS_OK &&
+              os64_js_realm_module_compile(f.realm[0],OS64_JS_ABI_ID,late,os64_strlen(late),"late-module",NULL,&lm,&out)==OS64_JS_OK,
+              "browser jobs: awaiting modules compiled");
+        check(os64_js_task_begin(f.runtime,OS64_JS_ABI_ID,"module-turn",&out)==OS64_JS_OK &&
+              os64_js_realm_module_run(f.realm[0],OS64_JS_ABI_ID,dm,&out)==OS64_JS_OK &&
+              os64_js_task_end(f.runtime,OS64_JS_ABI_ID,&out)==OS64_JS_OK,
+              "browser jobs: a module that awaits twice runs in its task with no failure");
+        JSValue steps = realm_property(f.ctx[0],"steps");
+        check(JS_VALUE_GET_TAG(steps)==JS_TAG_INT && JS_VALUE_GET_INT(steps)==3 &&
+              os64_js_realm_module_state(f.realm[0],dm,&out)==OS64_JS_MODULE_FULFILLED,
+              "browser jobs: a module's body goes on after each top-level await, and its evaluation fulfills");
+        JS_FreeValue(f.ctx[0],steps);
+        check(os64_js_task_begin(f.runtime,OS64_JS_ABI_ID,"late-turn",&out)==OS64_JS_OK &&
+              os64_js_realm_module_run(f.realm[0],OS64_JS_ABI_ID,lm,&out)==OS64_JS_OK,
+              "browser jobs: a module that fails late begins without failing");
+        os64_js_status_t ended = os64_js_task_end(f.runtime,OS64_JS_ABI_ID,&out);
+        check(ended==OS64_JS_EXCEPTION && os64_strcmp(out.source_name,"late-module")==0 &&
+              fixture_contains(out.message,"late module"),
+              "browser jobs: the task that ran a late module's jobs reports its failure, under its name");
+        JSValue late_steps = realm_property(f.ctx[0],"lateSteps");
+        check(JS_VALUE_GET_TAG(late_steps)==JS_TAG_INT && JS_VALUE_GET_INT(late_steps)==2 &&
+              os64_js_realm_module_state(f.realm[0],lm,&out)==OS64_JS_MODULE_REJECTED &&
+              fixture_contains(out.message,"late module"),
+              "browser jobs: a late module runs to its throw and is rejected with that throw");
+        JS_FreeValue(f.ctx[0],late_steps);
+        check(host.exceptions==1 && host.rejected==0,
+              "browser jobs: the realm's host hears a late module's failure once, never as an unhandled rejection");
+        neutral_close(&f);
+    }
+}
+
 #endif

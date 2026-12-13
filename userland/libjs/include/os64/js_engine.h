@@ -344,7 +344,9 @@ os64_js_status_t os64_js_module_requests(os64_js_runtime_t *runtime, const char 
  * Either failure goes to the script host's `exception`, never to
  * `rejected`. An evaluation still pending is watched: when it fails later,
  * the host's `exception` hears it then, and the outcome of the call whose
- * jobs surfaced it carries it (CONTRACT.md § Modules). */
+ * jobs surfaced it carries it (CONTRACT.md § Modules). With host settings
+ * on, the run's scope names the module's realm as its backup incumbent
+ * (CONTRACT.md § Opt-in host scopes). */
 os64_js_status_t os64_js_module_run(os64_js_runtime_t *runtime, const char *caller_abi,
                                     os64_js_module_t *module, os64_js_outcome_t *outcome);
 typedef enum {
@@ -396,6 +398,49 @@ os64_js_realm_t *os64_js_primary_realm(os64_js_runtime_t *runtime, const char *c
 
 os64_js_realm_t *os64_js_realm_from_context(os64_js_runtime_t *runtime, JSContext *context,
     const char *caller_abi, os64_js_outcome_t *outcome);
+
+/* THE FAST QUERIES. A binding asks a few of the questions above on every
+ * member access and every callback, and each checked answer costs a zeroed
+ * outcome and a comparison of the ABI string, neither of which can change
+ * between two calls. A PASS is made once by os64_js_query_open, which
+ * compares the ABI as the checked forms do; the fast forms take the pass in
+ * place of the ABI and an outcome. Each makes every check of its checked
+ * form whose answer can change between calls (the runtime's health, the
+ * realm's lifecycle, the settings scope, the budget), and answers NULL,
+ * false, or a status, where the checked form refuses; the checked form says
+ * why, and the callback forms (js_callbacks.h) name it through their `why`.
+ * The two that answer true or false ask a checked form's checks up to
+ * where it would resolve something, for a caller that already knows the
+ * answer it would resolve.
+ * The pass is the caller's storage and libjs's contents: a pass never
+ * opened or closed is refused, never trusted, and holds no libjs resource,
+ * so it may be freed without a close. A pass is not used after its runtime
+ * is destroyed; closing it then is harmless. See CONTRACT.md § Fast queries. */
+typedef struct os64_js_query {
+    os64_js_runtime_t *_runtime;
+    uint64_t _incarnation;
+} os64_js_query_t;
+#define OS64_JS_QUERY_INIT { NULL, 0 }
+os64_js_status_t os64_js_query_open(os64_js_runtime_t *runtime, const char *caller_abi,
+    os64_js_query_t *query, os64_js_outcome_t *outcome);
+void os64_js_query_close(os64_js_query_t *query);
+/* os64_js_realm_context's answer; NULL also for a realm of another runtime. */
+JSContext *os64_js_query_realm_context(const os64_js_query_t *query, os64_js_realm_t *realm);
+/* os64_js_realm_from_context's answer for the pass's runtime. */
+os64_js_realm_t *os64_js_query_realm_from_context(const os64_js_query_t *query, JSContext *context);
+/* Whether os64_js_query_realm_from_context would reach its membership scan:
+ * the primary realm's checks alone, with no escape noted. */
+bool os64_js_query_lendable(const os64_js_query_t *query);
+/* os64_js_settings_realm's answer for the pass's runtime. */
+os64_js_realm_t *os64_js_query_settings_realm(const os64_js_query_t *query,
+    os64_js_settings_role_t role);
+/* Whether os64_js_query_settings_realm would go on to resolve a role: its
+ * checks of the runtime and the settings scope, before the role and the
+ * realm. */
+bool os64_js_query_settings_open(const os64_js_query_t *query);
+/* os64_js_check_budget's status, BAD_ARGUMENT also for a refused pass;
+ * the limit and host error of a failure are the checked form's to report. */
+os64_js_status_t os64_js_query_budget(const os64_js_query_t *query);
 
 /* Returns no handle on failure. REALM_LIMIT is non-sticky and attempts no
  * allocation; other resource failures affect the shared runtime. */

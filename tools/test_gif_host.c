@@ -77,7 +77,10 @@ int main(int argc, char **argv)
         fail_at = 0;
         // A recognized signature makes incomplete files MALFORMED. Very
         // short prefixes remain UNKNOWN_FORMAT under libimage's contract.
-        for (size_t n = 0; n < len; n++) {
+        size_t stream_end = len;
+        while (stream_end && data[stream_end - 1] == 0)
+            stream_end--;
+        for (size_t n = 0; n < stream_end; n++) {
             attempts = 0;
             st = os64_image_decode(data, n, &img);
             assert(st == (n < 6 ? OS64_IMAGE_UNKNOWN_FORMAT : OS64_IMAGE_MALFORMED));

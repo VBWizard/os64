@@ -610,14 +610,15 @@ static JSValue hyperlink_member(JSContext *ctx, JSValueConst this_value, int arg
     return result;
 }
 
-/* ── classList and relList: DOMTokenLists over `class` and `rel` ────── */
+/* ── DOMTokenLists: classList, relList, htmlFor and an iframe's sandbox ── */
 
 typedef struct { const char *at; size_t length; } Token;
 
 /* The attribute a list's entry stands for. */
 static const char *token_attribute(const DValue *entry)
 {
-    return entry->tokens == D_TOKENS_REL ? "rel" : entry->tokens == D_TOKENS_FOR ? "for" : "class";
+    return entry->tokens == D_TOKENS_REL ? "rel" : entry->tokens == D_TOKENS_FOR ? "for"
+         : entry->tokens == D_TOKENS_SANDBOX ? "sandbox" : "class";
 }
 
 static bool space(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\f' || c == '\r'; }
@@ -715,6 +716,27 @@ static bool rel_supported(const os64_dom_t *dom, const os64_html_node_t *link, c
     return false;
 }
 
+/* An iframe's sandbox: HTML's sandboxing keywords (§ 4.8.5), ASCII case
+ * folded. What each would allow is the host's to enforce; the list says
+ * which keywords exist. */
+static bool sandbox_supported(const char *token, size_t length)
+{
+    static const char *const kKeywords[] = {
+        "allow-downloads", "allow-forms", "allow-modals", "allow-orientation-lock", "allow-pointer-lock",
+        "allow-popups", "allow-popups-to-escape-sandbox", "allow-presentation", "allow-same-origin",
+        "allow-scripts", "allow-top-navigation", "allow-top-navigation-by-user-activation",
+        "allow-top-navigation-to-custom-protocols",
+    };
+    for (size_t k = 0; k < sizeof(kKeywords) / sizeof(kKeywords[0]); k++) {
+        size_t n = 0;
+        while (n < length && kKeywords[k][n] != '\0' &&
+               (token[n] >= 'A' && token[n] <= 'Z' ? token[n] - 'A' + 'a' : token[n]) == kKeywords[k][n])
+            n++;
+        if (n == length && kKeywords[k][n] == '\0') return true;
+    }
+    return false;
+}
+
 static JSValue token_method(JSContext *ctx, JSValueConst this_value, int argc,
                             JSValueConst *argv, int magic, JSValue *data)
 {
@@ -771,8 +793,10 @@ static JSValue token_method(JSContext *ctx, JSValueConst this_value, int argc,
             /* A classList and an htmlFor have no supported tokens, which
              * is a TypeError; a form's rel names none yonder acts on, and
              * neither does a list a relList getter was called on any
-             * other element for. */
-            result = entry->tokens != D_TOKENS_REL
+             * other element for. A sandbox list answers its keywords. */
+            result = entry->tokens == D_TOKENS_SANDBOX
+                ? JS_NewBool(ctx, sandbox_supported(given[0].data, given[0].length))
+                : entry->tokens != D_TOKENS_REL
                 ? JS_ThrowTypeError(ctx, "DOMTokenList has no supported tokens")
                 : JS_NewBool(ctx, (is_html(entry->target, OS64_HTML_TAG_LINK) ||
                                    is_html(entry->target, OS64_HTML_TAG_A) ||
@@ -910,7 +934,7 @@ JSClassExoticMethods d_token_exotic = {
     .define_own_property = token_define, .delete_property = token_delete,
 };
 
-enum { VIEW_CLASS_LIST, VIEW_REL_LIST, VIEW_FOR_LIST, VIEW_DATASET };
+enum { VIEW_CLASS_LIST, VIEW_REL_LIST, VIEW_FOR_LIST, VIEW_SANDBOX_LIST, VIEW_DATASET };
 
 /* One view object per element, made the first time it is asked for. */
 static JSValue element_view(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node,
@@ -925,14 +949,16 @@ static JSValue element_view(os64_dom_t *dom, JSContext *ctx, const os64_html_nod
     DValueMore *more = d_more(dom, ctx, owner);
     if (more == NULL) return JS_EXCEPTION;
     DValue **slot = view == VIEW_CLASS_LIST ? &more->class_list : view == VIEW_REL_LIST ? &more->rel_list
-                  : view == VIEW_FOR_LIST ? &more->for_list : &more->dataset;
+                  : view == VIEW_FOR_LIST ? &more->for_list : view == VIEW_SANDBOX_LIST ? &more->sandbox_list
+                  : &more->dataset;
     if (*slot != NULL) return JS_DupValue(ctx, (*slot)->value);
     JSValue object = JS_NewObjectClass(ctx, class_id);
     DValue *entry = d_retain(dom, ctx, object);
     if (entry == NULL) return JS_EXCEPTION;
     entry->dom = dom;
     entry->target = node;
-    entry->tokens = view == VIEW_REL_LIST ? D_TOKENS_REL : view == VIEW_FOR_LIST ? D_TOKENS_FOR : D_TOKENS_CLASS;
+    entry->tokens = view == VIEW_REL_LIST ? D_TOKENS_REL : view == VIEW_FOR_LIST ? D_TOKENS_FOR
+                  : view == VIEW_SANDBOX_LIST ? D_TOKENS_SANDBOX : D_TOKENS_CLASS;
     os64_html_hold(dom->document, node);
     d_view_keep(owner, entry);
     JS_SetOpaque(object, entry);
@@ -948,6 +974,11 @@ JSValue d_class_list(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *no
 JSValue d_rel_list(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node)
 {
     return element_view(dom, ctx, node, dom->token_class, VIEW_REL_LIST);
+}
+
+JSValue d_sandbox_list(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node)
+{
+    return element_view(dom, ctx, node, dom->token_class, VIEW_SANDBOX_LIST);
 }
 
 JSValue d_for_list(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node)

@@ -47,10 +47,10 @@ static void quiescence_cases(void)
         check(os64_js_quiescent(runtime,"os64-js/4;quickjs=2026-06-04;lp64;value=16;limb=64;atomics=0",&probe)==OS64_JS_ABI_MISMATCH,
               "quiescence: incompatible header refused");
         size_t before=attempts;
-        fail_at=attempts+1;
+        cut_arm(&engine_cut, attempts+1);
         check(os64_js_quiescent(runtime,OS64_JS_ABI_ID,&probe)==OS64_JS_OK&&attempts==before,
               "quiescence: idle query succeeds with allocation forbidden");
-        fail_at=0;
+        (void)cut_end(&engine_cut);
         check(install_native(runtime,"quiescenceProbe",quiescence_probe)==1,
               "quiescence: callback installed");
         check(realm_execute(a,"quiescenceProbe();Promise.resolve().then(quiescenceProbe)",&out)==OS64_JS_OK&&
@@ -105,9 +105,9 @@ static void quiescence_cases(void)
         runtime=retirement_fixture(policy,100,&a,&b,&c);
         if(!runtime)continue;
         ctx=os64_js_realm_context(a,OS64_JS_ABI_ID,&probe);
-        fail_at=attempts+1;
+        cut_arm(&engine_cut, attempts+1);
         void *refused=js_malloc(ctx,1u<<20);
-        fail_at=0;
+        cut_disarm(&engine_cut);
         check(refused==NULL&&os64_js_quiescent(runtime,OS64_JS_ABI_ID,&probe)==OS64_JS_FAILED_RUNTIME,
               "quiescence: raw allocator failure requires root cleanup before observation");
         js_free(ctx,refused);

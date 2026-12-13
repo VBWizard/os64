@@ -88,7 +88,8 @@
 // reads on: through the old frames up to the new random access point, then
 // into the new ones. Other browsers keep the tail of the group being read
 // until the new data's next random access point, so even the cursor's own
-// next frame going does not stall them; v1 does not (DEBTS).
+// next frame going costs them nothing; v1 decodes the new group again up
+// to the position (DEBTS).
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -101,7 +102,7 @@
 #define OS64_MEDIA_NO_TIME INT64_MIN                    // unset, or no play position
 #define OS64_MEDIA_TIME_MAX INT64_MAX                   // appendWindowEnd's +Infinity
 #define OS64_MEDIA_MAX_TIMESCALE 1000000000u            // a tick no finer than a nanosecond
-#define OS64_MEDIA_QUOTA_PICTURE (150ull << 20)         // bytes of frames a picture track keeps
+#define OS64_MEDIA_QUOTA_PICTURE (150ull << 20)         // bytes of frames a picture track keeps by default
 #define OS64_MEDIA_QUOTA_SOUND (12ull << 20)            // and a sound track
 #define OS64_MEDIA_PROTECT_AHEAD_NS 10000000000ll       // eviction keeps 10 s past the play position
 
@@ -189,6 +190,7 @@ typedef struct {
     int64_t offset;                     // timestampOffset, ns
     int64_t window_start, window_end;   // appendWindowStart / End, ns (end may be OS64_MEDIA_TIME_MAX)
     int64_t group_start, group_end;     // ns; group_start is OS64_MEDIA_NO_TIME when unset
+    uint64_t quota_picture, quota_sound;    // what each kind's track may keep, given at its first init
 } os64_media_buffer_t;
 
 typedef struct {
@@ -214,6 +216,8 @@ bool os64_media_seconds_to_ns(double seconds, int64_t *ns);             // false
 double os64_media_ns_to_seconds(int64_t ns);
 
 // The SourceBuffer's half.
+// Its quotas are OS64_MEDIA_QUOTA_PICTURE and _SOUND until the caller sets
+// quota_picture and quota_sound, which a track takes at the first init.
 void os64_media_buffer_init(os64_media_buffer_t *b, const os64_media_track_memory_t *memory);
 void os64_media_buffer_destroy(os64_media_buffer_t *b);
 // MSE § 5.5.7 for the buffer: the first makes the tracks, each later one
@@ -260,6 +264,10 @@ int64_t os64_media_buffer_highest_pts(const os64_media_buffer_t *b);
 
 // A track, for a player. Each copies a value out and allocates nothing.
 uint32_t os64_media_track_ranges(const os64_media_track_t *t, os64_media_time_range_t *out, uint32_t cap);
+// The same from `from` on: the first starts no earlier than it (a range
+// holding it is cut there), with how many there are from it.
+uint32_t os64_media_track_ranges_from(const os64_media_track_t *t, int64_t from, os64_media_time_range_t *out,
+                                      uint32_t cap);
 // Whether `time` is buffered, and where its range ends.
 bool os64_media_track_ahead(const os64_media_track_t *t, int64_t time, int64_t *range_end);
 // The random access point to start a decode for `time`: FRAME (and *rap) or WAIT (not buffered).

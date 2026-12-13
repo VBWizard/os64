@@ -18,7 +18,7 @@ static bool dom_import_load(void *opaque,const char *name,const char **bytes,siz
 static JSValue dom_import_arm(JSContext *ctx,JSValueConst self,int argc,JSValueConst *argv)
 {
     (void)ctx;(void)self;(void)argc;(void)argv;
-    dom_fail_at=dom_attempts+1;return JS_UNDEFINED;
+    cut_arm(&binding_cut, dom_attempts+1);return JS_UNDEFINED;
 }
 static void dom_import_settings_cases(void)
 {
@@ -63,7 +63,7 @@ static void dom_import_settings_cases(void)
             check(os64_dom_dispatch(f.bindings[2],wa_by_id(f.documents[2]->document,"one"),&event,&prevented,&out)==OS64_JS_OK,
                   "import DOM: native event runs inline handler and queued import");
         }
-        dom_fail_at=0;
+        cut_disarm(&binding_cut);
         if(mode==6) {
             check(!dom_import_loads&&dom_import_realm==99,"import DOM: base allocation refusal never reaches loader");
             realm_script(ce_realms[2],"assert(refused==='QuotaExceededError');assert(document.baseURI==='https://c.example/initial/');",

@@ -669,16 +669,16 @@ static size_t report_sweep_run(const char *operation, const char *address, bool 
     size_t *counter = engine ? &attempts : &dom_attempts;
     size_t start = *counter;
     if (cut != 0) {
-        if (engine) fail_at = attempts + cut;
-        else dom_fail_at = dom_attempts + cut;
+        if (engine) cut_arm(&engine_cut, attempts + cut);
+        else cut_arm(&binding_cut, dom_attempts + cut);
     }
     if (listener) {
         os64_dom_event_t resize = {.type = "resize"};
         bool prevented;
         os64_dom_dispatch(f.binding, NULL, &resize, &prevented, &outcome);
     } else report_script(&f, operation, "sweep.js", address, &outcome);
-    fail_at = 0;
-    dom_fail_at = 0;
+    cut_disarm(&engine_cut);
+    cut_disarm(&binding_cut);
     size_t count = *counter - start;
     fixture_free(&f);
     return count;

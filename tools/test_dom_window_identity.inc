@@ -69,11 +69,11 @@ static void identity_failure_cases(void)
                     "identity cuts: independent raw oracle");
                 JS_FreeValue(ce_contexts[0], raw);
                 size_t before = native ? dom_attempts : attempts;
-                if (native) dom_fail_at = cut ? before + cut : 0;
-                else fail_at = cut ? before + cut : 0;
+                if (native) cut_arm(&binding_cut, cut ? before + cut : 0);
+                else cut_arm(&engine_cut, cut ? before + cut : 0);
                 int result = d_window_identity_prepare(ce_contexts[0], f.bindings[0], context);
                 size_t used = (native ? dom_attempts : attempts) - before;
-                fail_at = dom_fail_at = 0;
+                cut_disarm(&engine_cut); cut_disarm(&binding_cut);
                 if (!cut) { count = used; check(result == 0, "identity cuts: measure preparation"); }
                 else {
                     check(result < 0 && !f.bindings[0]->window_identity, "identity cuts: preparation refused");

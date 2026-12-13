@@ -1474,7 +1474,9 @@ static JSValue trampoline(JSContext *ctx, JSValueConst self, int argc, JSValueCo
     return result;
 }
 
-/* A wrapper for `original`, named and as long as it is. */
+/* A wrapper for `original`, named and as long as it is. It is the function
+ * a page holds in the member's place, so it runs in its own realm as the
+ * member does (patch 0051): its refusals are its binding's whoever calls. */
 static JSValue wrapper_for(os64_dom_t *dom, JSContext *ctx, JSValueConst original)
 {
     int32_t length = 0;
@@ -1485,7 +1487,7 @@ static JSValue wrapper_for(os64_dom_t *dom, JSContext *ctx, JSValueConst origina
     }
     JS_FreeValue(ctx, value);
     JSValue data[2] = {dom->anchor->value, original};
-    JSValue wrapper = JS_NewCFunctionData(ctx, trampoline, length, 0, 2, data);
+    JSValue wrapper = JS_NewCFunctionDataOwnRealm(ctx, trampoline, length, 0, 2, data);
     if (JS_IsException(wrapper)) return wrapper;
     JSValue name = JS_GetPropertyStr(ctx, original, "name");
     if (JS_IsException(name) || JS_DefinePropertyValueStr(ctx, wrapper, "name", name, JS_PROP_CONFIGURABLE) < 0) {

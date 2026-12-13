@@ -51,7 +51,7 @@
 #include "os64/file.h"     // OS64_CLOSE_NOT_COMMITTED — close's third answer (abi)
 #include "os64/mount.h"    // OS64_MOUNT_BAD_ARGS — namespace verbs preserve this ABI verdict
 #include "driver/net/ipv4.h"
-#include "driver/net/net_device.h"   // kNetDevices — dial needs a NIC to dial on
+#include "driver/net/net_device.h"
 #include "driver/net/net_wire.h"     // NET_IPV4_OCTETS — address logging
 #include "driver/net/loopback.h"     // kNetLoopback — where a dial to 127/8 goes
 #include "driver/net/udp_conn.h"     // the object behind HANDLE_NET_UDP
@@ -63,7 +63,9 @@
 #include "audio/audio.h"             // audio_write and the reads — the object behind HANDLE_AUDIO
 #include "audio/media_session.h"     // a media-key session — the object behind HANDLE_MEDIA_KEYS
 #include "user_copy.h"            // user_copy_in/out — the only instructions that touch user memory
+#include "user_refusal.h"         // the doors and tests a refusal is kept by
 #include "os64/audio.h"              // OS64_AUDIO_* — the answers ring 3 is given
+#include "wait_if.h"                 // the last stretch after a wait ends as the handler returns
 
 // The monotonic tick counter (kernel.h) — read by sleep()'s deadline math
 // and handed to ring 3 by ticks().
@@ -208,6 +210,12 @@ static uint64_t syscall_gui_window_get_surface(uint64_t arg0, uint64_t arg1, uin
     uint64_t arg3, uint64_t arg4, uint64_t arg5);
 static uint64_t syscall_gui_window_get_state(uint64_t arg0, uint64_t arg1, uint64_t arg2,
     uint64_t arg3, uint64_t arg4, uint64_t arg5);
+static uint64_t syscall_gui_corner_place(uint64_t h,uint64_t options,uint64_t right,
+    uint64_t top,uint64_t unused4,uint64_t unused5)
+{
+    (void)unused4; (void)unused5;
+    return gui_corner_place((int64_t)h,options,right,top);
+}
 static uint64_t syscall_gui_window_set_pinned(uint64_t a0,uint64_t a1,uint64_t a2,
     uint64_t a3,uint64_t a4,uint64_t a5)
 {
@@ -358,6 +366,7 @@ syscall_entry_t syscall_table[MAX_SYSCALLS] = {
 	SYSCALL_DEFINE(SYSCALL_GUI_SCREEN_INFO,        "gui_screen_info",        syscall_gui_screen_info,        false, 0x00),  // arg0/arg1 = uint32_t outs, EITHER may be NULL (handler validates)
 	SYSCALL_DEFINE(SYSCALL_GUI_EVENT_WAIT,         "gui_event_wait",         syscall_gui_event_wait,         false, 0x00),  // arg1 = input_event_t out OR NULL (nullable: NULL = wait, don't take — handler validates); BLOCKS (like read)
     SYSCALL_DEFINE(SYSCALL_GUI_WINDOW_SET_CONTENT_SIZE,"gui_window_set_content_size",syscall_gui_window_set_content_size,false,0),
+    SYSCALL_DEFINE(SYSCALL_GUI_CORNER_PLACE,"gui_corner_place",syscall_gui_corner_place,false,0),
     SYSCALL_DEFINE(SYSCALL_GUI_WINDOW_SET_PINNED,"gui_window_set_pinned",syscall_gui_window_set_pinned,false,0),
     SYSCALL_DEFINE(SYSCALL_GUI_WINDOW_SET_FULL_SCREEN,"gui_window_set_full_screen",syscall_gui_window_set_full_screen,false,0),
     SYSCALL_DEFINE(SYSCALL_GUI_WINDOW_FOCUS,"gui_window_focus",syscall_gui_window_focus,false,0),
@@ -658,9 +667,24 @@ uint64_t _syscall_dispatch(
 	if (path_op)
 		vfs_path_enter();
 
+	// The call a refused user copy records (thread.h syscallNow); the
+	// thread's, since a handler that parks may wake on another CPU. It is
+	// also what makes a wait inside the handler time the stretch after it
+	// (wait_if.h), whose last one ends here, as the handler returns.
+	thread_t *caller = current_thread();
+	if (caller != NULL)
+	{
+		caller->syscallNow = (int64_t)syscall_number;
+		// No stretch is inherited from outside the call, whatever path
+		// left one open.
+		caller->waitStretchUs = 0;
+	}
 	result = entry->func(
 		prepared_args[0], prepared_args[1], prepared_args[2],
 		prepared_args[3], prepared_args[4], prepared_args[5]);
+	wait_if_syscall_done(syscall_number);
+	if (caller != NULL)
+		caller->syscallNow = -1;
 
 	if (path_op)
 		vfs_path_exit();
@@ -792,6 +816,15 @@ void restore_user_cr3(void)
 //     since it was just moved to the head.
 //   - Neither → wild pointer; reject, so the syscall fails with
 //     SYSCALL_RESULT_BAD_USER_DATA instead of the kernel faulting.
+// A REFUSAL IS KEPT (user_copy_refused; /sys/memory/usercopy; one whose
+// slot another writer still holds is counted instead): which
+// test failed, the page, the entries the reachability walk read on it (the
+// walk hands back what it judged, rather than a second walk reading
+// something else), and, when the table and the mappings both said no, a
+// second walk of that page read right there, whose "reachable" is the race
+// caught. Kept in a fixed ring, with no lock and no log line, so a program
+// passing wild pointers in a loop costs a slot write each. The answer is
+// the same refusal either way.
 // WHAT IT DOES NOT PROMISE: what it reads is true AT THE CHECK and not
 // after: the page table's entries, read with no lock, and the mapping's
 // facts, copied under the task's mapLock. A sibling's unmap between the
@@ -803,21 +836,44 @@ void restore_user_cr3(void)
 // kernel's half or page zero still panics, and a supervisor page in the
 // user range (a kernel stack) does not fault in ring 0 at all, so this
 // check is the only thing that refuses it.
-static bool user_range_accessible(const void *user_ptr, size_t length, bool for_write)
+static bool user_range_accessible(const void *user_ptr, size_t length, bool for_write, uint8_t door)
 {
 	uintptr_t addr = (uintptr_t)user_ptr;
 	if (addr < PAGE_SIZE)
+	{
+		user_copy_refused(NULL, door, USER_REFUSAL_FIRST_PAGE, user_ptr, length, for_write, 0, NULL, 0,
+		                  USER_REFUSAL_SECOND_NONE);
 		return false;
+	}
 
 	// The subtraction form, so a length that would wrap addr + length past
 	// zero is refused rather than turned into a small end.
 	if (addr >= USER_CANONICAL_MAX || length > USER_CANONICAL_MAX - addr)
+	{
+		user_copy_refused(NULL, door, USER_REFUSAL_CEILING, user_ptr, length, for_write, 0, NULL, 0,
+		                  USER_REFUSAL_SECOND_NONE);
 		return false;
+	}
 
-	core_local_storage_t *cls = get_core_local_storage();
-	task_t *task = cls ? cls->task : NULL;
+	// THE TASK IS THE RUNNING THREAD'S OWN, read in ONE load (smp_core.h
+	// current_thread). Never through a stored pointer to this CPU's storage:
+	// a park can resume the thread on another CPU, and on a WAITSTI boot it
+	// runs with interrupts on after one (wait_if.h), so it can be moved
+	// between reading that pointer and reading its `task`, and
+	// would then walk the tables of whatever task the CPU it left is running.
+	// Nothing is mapped there at this task's addresses, so the check refuses,
+	// and nothing faults. The old two-load read is kept beside it as a
+	// tripwire, counting the times it would have named another task
+	// (user_copy_moved_check; /sys/memory/usercopy's `moved mid-check`).
+	thread_t *thread = current_thread();
+	task_t *task = thread != NULL ? (task_t *)thread->ownerTask : NULL;
+	user_copy_moved_check(task);
 	if (task == NULL)
+	{
+		user_copy_refused(NULL, door, USER_REFUSAL_NO_TASK, user_ptr, length, for_write, 0, NULL, 0,
+		                  USER_REFUSAL_SECOND_NONE);
 		return false;
+	}
 
 	uintptr_t end = addr + length;   // <= USER_CANONICAL_MAX: no overflow, nothing above the ceiling
 
@@ -825,7 +881,9 @@ static bool user_range_accessible(const void *user_ptr, size_t length, bool for_
 	bool ok = true;
 	for (uintptr_t page = addr & ~(uintptr_t)(PAGE_SIZE - 1); page < end; page += PAGE_SIZE)
 	{
-		if (paging_user_page_reachable((pt_entry_t *)task->pml4v, page, for_write))
+		uint64_t walk[4];
+		uint8_t walked;
+		if (paging_user_page_walk((pt_entry_t *)task->pml4v, page, for_write, walk, &walked))
 		{
 			by_table++;
 			continue;
@@ -833,12 +891,29 @@ static bool user_range_accessible(const void *user_ptr, size_t length, bool for_
 		uintptr_t leaf = paging_walk_paging_table_keep_flags((pt_entry_t *)task->pml4v, page, true);
 		if (leaf != 0xbadbadba && (leaf & PAGE_PRESENT) && !(leaf & PAGE_USER))
 		{
+			user_copy_refused(task, door, USER_REFUSAL_SUPERVISOR, user_ptr, length, for_write, page, walk, walked,
+			                  USER_REFUSAL_SECOND_NONE);
 			ok = false;
 			break;
 		}
 		vma_facts_t facts;
-		if (!vma_lookup_facts(task, page, &facts) || (for_write && !(facts.prot & PROT_WRITE)))
+		if (!vma_lookup_facts(task, page, &facts))
 		{
+			// The table and the mappings both say no: the walk read once
+			// more, here, to tell a page that is not there from one a race
+			// hid from the first read.
+			uint64_t again[4];
+			uint8_t read_again;
+			bool now = paging_user_page_walk((pt_entry_t *)task->pml4v, page, for_write, again, &read_again);
+			user_copy_refused(task, door, USER_REFUSAL_NO_MAPPING, user_ptr, length, for_write, page, walk, walked,
+			                  now ? USER_REFUSAL_SECOND_REACHABLE : USER_REFUSAL_SECOND_STILL_NO);
+			ok = false;
+			break;
+		}
+		if (for_write && !(facts.prot & PROT_WRITE))
+		{
+			user_copy_refused(task, door, USER_REFUSAL_NOT_WRITABLE, user_ptr, length, for_write, page, walk, walked,
+			                  USER_REFUSAL_SECOND_NONE);
 			ok = false;
 			break;
 		}
@@ -848,15 +923,24 @@ static bool user_range_accessible(const void *user_ptr, size_t length, bool for_
 	return ok;
 }
 
+// A NULL user pointer, refused before the check, kept as the check's own
+// refusals are.
+static void null_refused(uint8_t door, size_t length, bool for_write)
+{
+	user_copy_refused(NULL, door, USER_REFUSAL_IS_NULL, NULL, length, for_write, 0, NULL, 0, USER_REFUSAL_SECOND_NONE);
+}
+
 bool validate_and_copy_user_data(const void* user_ptr, size_t length, void* kernel_buffer)
 {
 	if (!user_ptr || !kernel_buffer || length == 0)
 	{
+		if (!user_ptr)
+			null_refused(USER_REFUSAL_NULL, length, false);
 		return false;
 	}
 
 	// The ceiling, the NULL guard and the mapping, all in one place.
-	if (!user_range_accessible(user_ptr, length, false))
+	if (!user_range_accessible(user_ptr, length, false, USER_REFUSAL_COPY_IN))
 	{
 		return false;
 	}
@@ -882,15 +966,12 @@ void log_syscall_invocation(const syscall_entry_t* entry, const uint64_t args[6]
            args[0], args[1], args[2], args[3], args[4], args[5]);
 }
 
+// This CPU's number in one load (smp_core.h current_cpu): the caller may run
+// with interrupts on, and a pointer to the storage read first could be the
+// storage of a CPU the thread has since left.
 static inline uint32_t get_current_cpu_index(void)
 {
-	core_local_storage_t *cls = get_core_local_storage();
-	if (!cls)
-	{
-		return 0;
-	}
-
-	uint64_t cpu = cls->cpu;
+	uint64_t cpu = current_cpu();
 	if (cpu >= MAX_CPUS)
 	{
 		return 0;
@@ -937,9 +1018,14 @@ static bool prepare_syscall_args(const syscall_entry_t *entry, const uint64_t in
 // with needs_cr3_switch), but user pointers only resolve under the USER CR3.
 // The copy helpers below therefore run inside a "window": open() drops back to
 // the user CR3 the dispatcher saved for this core (when there is one), and
-// close() restores whatever was loaded before.  Interrupts are masked for the
-// whole syscall (SFMASK clears IF), so the window can't be preempted while the
-// "wrong" CR3 is live.
+// close() restores whatever was loaded before. The CR3 a thread is preempted
+// on is the one it resumes on (its regs), so a preemption inside the window
+// is safe. The SAVED CR3 is the core's, though, and right only while the
+// syscall stays on the core that saved it: from entry (SFMASK clears IF)
+// until its first park, which may resume it on another core
+// (scheduler_trigger; wait_if.h gives it back IF=0, but on that core). An
+// entry with needs_cr3_switch that parks would need its saved CR3 kept on
+// the thread, not the core.
 static uint64_t user_cr3_window_open(bool *switched)
 {
         uint64_t original_cr3 = 0;
@@ -979,6 +1065,8 @@ static bool copy_user_string(const char *user_str, char *buffer, size_t buffer_l
 {
         if (!user_str || !buffer || buffer_len == 0)
         {
+                if (!user_str)
+                        null_refused(USER_REFUSAL_NULL, buffer_len, false);
                 return false;
         }
 
@@ -1029,6 +1117,7 @@ static int user_string_length(const char *user_str, size_t cap, size_t *len)
 {
         if (user_str == NULL)
         {
+                null_refused(USER_REFUSAL_NULL, cap, false);
                 return -1;
         }
 
@@ -1045,7 +1134,7 @@ static int user_string_length(const char *user_str, size_t cap, size_t *len)
                 {
                         chunk = cap - n;
                 }
-                if (!user_range_accessible((const void *)at, chunk, false))
+                if (!user_range_accessible((const void *)at, chunk, false, USER_REFUSAL_STRING))
                 {
                         verdict = -1;
                         break;
@@ -1095,6 +1184,8 @@ static bool copy_user_buffer(const void *user_src, void *kernel_dst, size_t leng
 {
         if (!user_src || !kernel_dst || length == 0)
         {
+                if (!user_src)
+                        null_refused(USER_REFUSAL_NULL, length, false);
                 return false;
         }
 
@@ -1114,10 +1205,12 @@ static bool copy_to_user_buffer(void *user_dst, const void *kernel_src, size_t l
 {
         if (!user_dst || !kernel_src || length == 0)
         {
+                if (!user_dst)
+                        null_refused(USER_REFUSAL_NULL, length, true);
                 return false;
         }
 
-        if (!user_range_accessible(user_dst, length, true))
+        if (!user_range_accessible(user_dst, length, true, USER_REFUSAL_COPY_OUT))
         {
                 return false;
         }
@@ -1138,7 +1231,8 @@ static uint64_t syscall_wifi_station(uint64_t arg0, uint64_t arg1, uint64_t arg2
     uint64_t arg3, uint64_t arg4, uint64_t arg5)
 {
 	(void)arg2; (void)arg3; (void)arg4; (void)arg5;
-	task_t *task = get_core_local_storage()->task;
+	thread_t *caller = current_thread();
+	task_t *task = caller != NULL ? (task_t *)caller->ownerTask : NULL;
 	if (!ax210_station_owns(task))
 		return SYSCALL_RESULT_INVALID;
 
@@ -1147,7 +1241,7 @@ static uint64_t syscall_wifi_station(uint64_t arg0, uint64_t arg1, uint64_t arg2
 		return ax210_station_start(task);
 	case OS64_WIFI_READ: {
 		os64_wifi_event_t event;
-		if (!user_range_accessible((void *)arg1, sizeof(event), true))
+		if (!user_range_accessible((void *)arg1, sizeof(event), true, USER_REFUSAL_COPY_OUT))
 			return SYSCALL_RESULT_INVALID;
 		int result = ax210_station_read(task, &event);
 		if (result == 1 && !copy_to_user_buffer((void *)arg1, &event, sizeof(event)))
@@ -6137,6 +6231,12 @@ static uint64_t syscall_sigreturn(uint64_t arg0, uint64_t arg1, uint64_t arg2,
 		// the stub's caller — the interrupted spin. The loop is sleep's own
 		// shape; it never logically exits, because the continuation standing
 		// here is never resumed.
+		//
+		// This call never comes back through the dispatcher, so it leaves the
+		// syscall here: from the park on, the thread runs in ring 3, and a
+		// wait it takes there (a fault's shared-object spin) must not time a
+		// stretch as though it were inside sigreturn (wait_if.h).
+		thread->syscallNow = -1;
 		for (;;)
 			signal_raise(SIGSLEEP, kTicksSinceStart, thread);
 		__builtin_unreachable();
@@ -6419,8 +6519,10 @@ static uint64_t syscall_gui_event_wait_any(uint64_t out, uint64_t a1, uint64_t a
     (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
     // Validate writable output before parking. The final copy revalidates it;
     // a concurrent unmap can still fail without retaining a waiter or event.
+    // A NULL `out` is refused by the copy, which keeps it beside the
+    // check's refusals (/sys/memory/usercopy).
     int64_t handle = 0;
-    if (!out || !copy_to_user_buffer((void *)out, &handle, sizeof(handle)))
+    if (!copy_to_user_buffer((void *)out, &handle, sizeof(handle)))
         return (uint64_t)GUI_ERR_BAD_ARGS;
     int64_t rc = gui_event_wait_any(&handle);
     if (rc == 1 && !copy_to_user_buffer((void *)out, &handle, sizeof(handle)))

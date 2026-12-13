@@ -249,3 +249,40 @@ be refused with the collector unasked (DEBTS.md). The counts gain the runs whose
 the limit itself; libjs's allocator counts each refusal. The public
 collector struct grew, so the ABI identifier is os64-js/6. Covered by the
 runtime host suite's limit case and `tools/test_collector_limit_mutants.py`.
+
+Patch 0049 makes upstream's own array-index test public as
+`JS_AtomGetArrayIndex`: an integer atom is an index, and a string atom is
+one when its characters are a canonical number below 2^32 - 1; the atom's
+own string is read in place, so the answer makes no string and allocates
+nothing. libdom's window proxy asks it to tell an index key, which names a
+child window, from a name it can forward to the window's own global. It
+adds a function and changes no structure, so the ABI identifier stays.
+Covered by the DOM host suite's window proxy cases, which read and write
+index keys and names on both sides of 2^31 through the forward.
+
+Patch 0050 lets an owned job carry a host payload inside its queue entry
+(`JS_EnqueueJobPayload`, `JSJobPayloadClass`): the entry is allocated with
+room after it for the class and the payload's bytes, its body is the
+engine's own `js_payload_job`, which calls the class's `run` and then its
+`finalize`. An entry that never runs is finalized where it ends:
+`js_discard_job` (a host's discard, libjs's teardown included) and
+`js_execute_job`'s failed-code branch, which refuses the body, each compare
+the entry's body against `js_payload_job` and call `finalize`. So a host's
+scheduled callback is one allocation, the entry, where it was the entry, a
+holder object for the capture and the holder's record. The payload's
+references are held from outside the object graph, as a job's arguments
+are, so the collector's cycle walk never lowers them and nothing marks a
+payload. An ordinary job is untouched: `JSJobEntry` and `JSJobInfo` keep
+their size, the peeks and the executed path ask nothing new, and the entry
+helper that both enqueue forms share is `force_inline`, so an ordinary
+enqueue's zero `extra` folds away and no helper symbol is left in the
+object. The peeks do not tell a payload job apart: a callback reached
+inside any job is a borrowed callback, watched by the call the drain runs
+in (CONTRACT.md § Fast queries), so no host needs to know. Every public
+structure keeps the layout it had before patch 0050, and the identifier
+is os64-js/8 all the same, because an identifier is never reused (os64-js/7
+named the `JSJobInfo` that told payload jobs apart). Covered by the runtime
+host suite's job-payload cases (a payload runs and is finalized once;
+teardown, failed code and a retired realm each finalize a queued one once,
+its body never run) and the DOM host suite's scheduled-settings cases
+(teardown with a payload job queued, and each enqueue allocation refused).

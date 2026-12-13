@@ -75,7 +75,7 @@ decoding and incremental image sequences, documented in [GIF.md](GIF.md) and
 and `image/sequence.h`.
 `gview` and `desktop` link libimage; no image symbols remain in libos64.
 
-`libpng.so` supplies non-interlaced PNG through libgzip's raw inflater.
+`libpng.so` supplies sequential and Adam7 PNG through libgzip's raw inflater.
 `libjpeg.so` supplies the bounded libjpeg-turbo decoder and photo orientation
 recorded in [JPEG.md](JPEG.md). The five formats share the image result below.
 `giftest` checks GIF decoding, animation sequences and file loading; `pngtest` checks the PNG codec;
@@ -127,7 +127,7 @@ normalized pixel plane:
   inflater;
 - scanline filter reversal;
 - supported color types and bit depths, palette expansion, and transparency;
-- Adam7 interlace when that variant enters the supported set;
+- Adam7 pass placement, packed samples and per-pass filter history;
 - rejecting unknown critical chunks while safely skipping unknown ancillary
   chunks.
 

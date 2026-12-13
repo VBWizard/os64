@@ -98,7 +98,9 @@ for needed_api in ('avformat_open_input', 'avcodec_send_packet', 'avcodec_receiv
 # and libmath's double-precision functions. A new import is a new
 # dependency somebody should have decided on.
 undefined = {l.split()[-1] for l in run('x86_64-elf-nm', '-D', '-u', SO).splitlines()}
-allowed_os64 = {'os64_malloc', 'os64_malloc_aligned', 'os64_realloc', 'os64_free', 'os64_memchr', 'os64_memcmp', 'os64_memcpy',
+allowed_os64 = {'os64_malloc', 'os64_realloc', 'os64_free', 'os64_memchr', 'os64_memcmp', 'os64_memcpy',
+                # av_malloc's door, booking the region to the FFmpeg site that asked (port/compat/stdlib.h)
+                'os64_malloc_aligned_from',
                 'os64_memmove', 'os64_memset', 'os64_strchr', 'os64_strcmp', 'os64_strlen', 'os64_strrchr',
                 'os64_snprintf', 'os64_vsnprintf', 'os64_micros', 'os64_exit',
                 # the C names the compiler emits for a copy or a fill it recognises
@@ -195,7 +197,7 @@ for path in sorted((USERLAND / 'bin').rglob('*')):
 check(callers == {'libmedia.so', 'tests/avtest', 'tests/avbench'},
       f'libav.so is loaded by {sorted(callers)}, not only libmedia.so and the fixtures')
 MEDIA = USERLAND / 'bin/libmedia.so'
-check(needed(MEDIA) == {'libav.so', 'libsound.so', 'libos64.so'}, f'libmedia.so needs {sorted(needed(MEDIA))}')
+check(needed(MEDIA) == {'libav.so', 'libsound.so', 'libmath.so', 'libos64.so'}, f'libmedia.so needs {sorted(needed(MEDIA))}')
 media_exports = {l.split()[-1] for l in run('x86_64-elf-nm', '-D', '--defined-only', MEDIA).splitlines()}
 check(media_exports and all(e.startswith('os64_media_') for e in media_exports),
       f'libmedia.so exports {sorted(e for e in media_exports if not e.startswith("os64_media_"))}')
@@ -265,9 +267,11 @@ for entry, allowed in (('os64_media_picture_release', set()),
           '(libmedia/media.c § THREADS)')
 # WHO TAKES libmedia's LOCK (libmedia/media.c § THREADS): s_lock is held
 # across an open's reads of its source, a page's across the network, so it
-# is taken by the open and the close alone, and nothing a player's audio,
-# picture or main thread calls may reach either: a release, next, decode,
-# a seek, the scaler's calls.
+# is taken by the opens (a byte source's and a fed media's) and the close,
+# and by a fed media's decoder reopened at a change of configuration, which
+# os64_media_next alone may reach (on the decoding thread). Nothing a
+# player's audio, picture or main thread calls may reach any of them: a
+# release, decode, a seek, the scaler's calls.
 lock_users = set()
 routine = None
 for line in media_disasm.splitlines():
@@ -277,8 +281,9 @@ for line in media_disasm.splitlines():
         continue
     if routine and re.search(r'<s_lock(?:\+0x[0-9a-f]+)?>', line):
         lock_users.add(routine)
-check(lock_users == {'os64_media_open_for', 'os64_media_close'},
-      f's_lock is taken by {sorted(lock_users)}, not exactly os64_media_open_for and os64_media_close '
+LOCK_TAKERS = {'open_source', 'media_open_fed', 'os64_media_close', 'fed_reopen'}
+check(lock_users == LOCK_TAKERS,
+      f's_lock is taken by {sorted(lock_users)}, not exactly {sorted(LOCK_TAKERS)} '
       '(libmedia/media.c § THREADS)')
 
 
@@ -297,6 +302,10 @@ for entry in ('os64_media_picture_release', 'os64_media_next', 'os64_media_decod
               'os64_media_scaler_convert', 'os64_media_scaler_create', 'os64_media_scaler_destroy'):
     if entry in media_calls:
         reach = media_reached(entry) & lock_users
+        if entry == 'os64_media_next':
+            reach -= {'fed_reopen'}             # the decoding thread's, at a change of configuration
+        if entry == 'os64_media_decode':
+            reach -= {'fed_reopen'}             # it refuses a fed media, so the path is never taken
         check(not reach, f'{entry} reaches {sorted(reach)}, which takes s_lock: a lock held across a source\'s '
               'reads (libmedia/media.c § THREADS)')
 

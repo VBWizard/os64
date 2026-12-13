@@ -81,7 +81,8 @@ static bool ro_step(DomFixture *f, const char *what)
  * and only the teardown's accounting is claimed for it. */
 static void ro_sweep_step(bool engine)
 {
-    size_t *tried = engine ? &attempts : &dom_attempts, *fail = engine ? &fail_at : &dom_fail_at;
+    size_t *tried = engine ? &attempts : &dom_attempts;
+    Cut *fail = engine ? &engine_cut : &binding_cut;
     size_t count = 0;
     for (size_t cut = 0; cut == 0 || cut <= count; cut++) {
         DomFixture f;
@@ -93,10 +94,10 @@ static void ro_sweep_step(bool engine)
             "if(id==='two')new ResizeObserver(es=>L.push(es.length)).observe(e);else two.observe(e)}",
             "resize sweep: setup");
         size_t start = *tried;
-        if (cut != 0) *fail = start + cut;
+        if (cut != 0) cut_arm(fail, start + cut);
         os64_js_outcome_t out;
         (void)os64_dom_resizes_step(f.binding, &out);
-        *fail = 0;
+        cut_disarm(fail);
         if (cut == 0) {
             count = *tried - start;
             printf("resize step %sallocation points: %zu\n", engine ? "engine " : "", count);
@@ -264,6 +265,21 @@ static void dom_resize_cases(void)
     size_t before = os64_dom_bytes(f.binding);
     ro_script(&f, "new ResizeObserver(()=>{});", "resize: one more");
     check(os64_dom_bytes(f.binding) < before, "resize: the next observer sweeps the dropped");
+    fixture_free(&f);
+
+    /* A target adopted into a created document is measured by its
+     * binding's provider, which finds no box: 0 by 0, once. The frames
+     * door's member cases hold a cluster to the same. */
+    ro_fixture(&f);
+    if (!fixture_ready(&f)) return;
+    ro_script(&f, "globalThis.L=[];globalThis.box=document.getElementById('box');box.setAttribute('data-w','3');"
+        "new ResizeObserver(es=>es.forEach(e=>L.push(e.contentRect.width))).observe(box);", "resize: adopted, setup");
+    ro_step(&f, "resize: adopted, the first report");
+    ro_script(&f, "assert(L.join()==='3',L.join());L=[];document.implementation.createHTMLDocument('').body.appendChild(box);",
+        "resize: adopted into a created document");
+    check(ro_step(&f, "resize: adopted, the step after") && !ro_step(&f, "resize: adopted, and the next"),
+          "resize: adopted, one report");
+    ro_script(&f, "assert(L.join()==='0',L.join());", "resize: adopted, 0 by 0");
     fixture_free(&f);
 
     ro_sweep_step(false);

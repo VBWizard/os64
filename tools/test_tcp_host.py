@@ -28,7 +28,6 @@ s='''#include <stdint.h>
 #define IPV4_PROTO_TCP 6
 typedef unsigned spinlock_t;
 typedef struct { int threadState; } thread_t;
-typedef struct { thread_t *currentThread; } core_local_storage_t;
 typedef struct { unsigned mtu; } net_device_t;
 '''
 s+=re.search(r"typedef enum\s*\{[^}]+\} ipv4_tx_t;", (r/"kernel/include/driver/net/ipv4.h").read_text()).group(0)
@@ -40,13 +39,12 @@ static net_device_t wired = {.mtu=1500};
 static uint32_t wired_ip = 0xc000020a;
 static ipv4_config_t ipv4_device_config(net_device_t *d) { return (ipv4_config_t){d == &wired ? wired_ip : kNetIPv4Address}; }
 static uint32_t random_u32(void) { return 0x12345678; }
-static core_local_storage_t cls;
 static thread_t test_thread;
 static bool interrupted;
 static unsigned sleeps;
 static uint64_t last_wake;
 static void (*sleep_hook)(uint64_t, thread_t *);
-static core_local_storage_t *get_core_local_storage(void) { return &cls; }
+static thread_t *current_thread(void) { return &test_thread; }
 static void spinlock_acquire(spinlock_t *l) { assert(!*l); *l=1; }
 static void spinlock_release(spinlock_t *l) { assert(*l); *l=0; }
 static uint64_t spinlock_acquire_irqsave(spinlock_t *l) { spinlock_acquire(l); return 0; }

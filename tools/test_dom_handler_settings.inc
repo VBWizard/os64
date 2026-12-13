@@ -52,7 +52,7 @@ static JSValue handler_inspect(JSContext *ctx, JSValueConst self, int argc, JSVa
 static JSValue handler_arm(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
 {
     (void)ctx; (void)self; (void)argc; (void)argv;
-    dom_fail_at = dom_attempts + 1; return JS_UNDEFINED;
+    cut_arm(&binding_cut, dom_attempts + 1); return JS_UNDEFINED;
 }
 
 static void dom_handler_settings_cases(void)
@@ -178,7 +178,7 @@ static void dom_handler_settings_cases(void)
                 realm_script(handler_realms[0],"assert(weak.deref()===undefined);","handler settings: engine-held handler cycle collected");
             } else if(mode==10) {
                 char code[260];snprintf(code,sizeof(code),"C.arm();try{%s}catch(e){if(e.name!=='QuotaExceededError')throw e}",assign);
-                realm_script(handler_realms[0],code,"handler settings: native slot allocation refusal");dom_fail_at=0;
+                realm_script(handler_realms[0],code,"handler settings: native slot allocation refusal");cut_disarm(&binding_cut);
                 realm_script(handler_realms[0],dispatch,"handler settings: refused slot never executes");
                 check(handler_calls==0,"handler settings: refused capture released");
             } else {

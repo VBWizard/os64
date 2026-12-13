@@ -120,7 +120,7 @@ static const fixture_t kFixtures[] = {
     { "/tests/threadtest",      NULL, 0x1B2EAD00,  0,          "threads: create, argument, join, shared address space" },
     { "/tests/maprace",         NULL, 0x3A9E0000,  0,          "threads mapping at once each get a range of their own, and the list of mappings holds while they map, fault, read it and unmap" },
     { "/tests/stackchurn",      NULL, 0x57AC0000,  0,          "thousands of threads made and joined, each stack its own while live and given back when the thread ends" },
-    { "/tests/rangecheck",      NULL, 0x3C4E0000,  0,          "a syscall's buffer: the stack and a fresh mapping taken, a kernel stack, text and the exit window refused" },
+    { "/tests/rangecheck",      NULL, 0x3C4E0000,  0,          "a syscall's buffer: the stack and a fresh mapping taken; a kernel stack, text, the exit window, a wild address and NULL refused, each kept in /sys/memory/usercopy" },
     { "/tests/handletest",      NULL, 0x4A7D0000,  0,          "the handle table grows to its ceiling, every number kept; a thread at the ceiling is refused with none made" },
     { "/tests/worktest",        NULL, 0x600C0000,  0x600C0002, "Worker pool: ownership, admission, cancellation, shutdown" },
     { "/tests/doorbelltest",    NULL, 0x600B0000,  0x600B0002, "GUI doorbell: owner, coalescing, overflow, worker wake, libui" },
@@ -131,6 +131,7 @@ static const fixture_t kFixtures[] = {
     { "/tests/resampletest",    NULL, 0x5A3E0000,  0,          "libsound's resampler: a sine at 44.1 kHz comes out the same sine at 48, and back, and mono" },
     { "/tests/playtest",        NULL, 0x91A10000,  0x91A100FE,        "/bin/play end to end at the tap: a 44.1 kHz mono WAV is the same sine at 48, a 48 kHz one arrives sample for sample, bad files are refused, an MP3 is heard whole" },
     { "/tests/playertest",      NULL, 0x91A50000,  0x91A500FE,        "libmedia's player for a sound alone, at the tap: heard whole at a gain, three threads, a loop with no seam, a refused device waited out from the first frame, the source's idle hook, a picture's loop whose kinds end apart" },
+    { "/tests/msetest",         NULL, 0xF3D00000,  0xF3D000FE,        "libmedia's fed media through its player, as a MediaSource runs it: appended pieces play to their end, a quality switch reopens the decoder once and loses no picture, a seek into what is not yet buffered lands when it arrives" },
     // gplaytest reports 0x6F1A00FE on a boot with no desktop, or with a
     // sink that can be heard: the line it prints says which.
     { "/tests/gplaytest",       NULL, 0x6F1A0000,  0x6F1A00FE,        "/bin/gplay end to end: a video plays to its end with every frame of sound accounted for, covered for the whole clip too, a silent file, a soundless one refused, a script of keys (pause, seeks, mute, resizes, the readout, the sync dial)" },

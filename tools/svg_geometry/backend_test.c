@@ -432,6 +432,38 @@ static void collapsed_curves(void)
     puts("collapsed curves: quadratic/cubic, round/square, closure, mixed subpaths and threshold "
          "checks pass");
 }
+static void pen_precision(void)
+{
+    Ledger l = {.cap = SIZE_MAX};
+    Context *c;
+    assert(start(&l, UINT64_MAX, &c) == OK);
+    Outline *out;
+    os64_geometry_stroke_t style = round_stroke;
+    os64_geometry_outline_info_t info;
+    uint8_t pixels[W * H];
+    style.width = nextafter(1.0 / 256, 0);
+    assert(api->stroke(c, line, COUNT(line), &identity, 1.0 / 64, &style, &out) == OK);
+    assert(api->outline_info(c, out, &info) == OK && !info.points && !info.contours);
+    memset(pixels, 255, sizeof(pixels));
+    assert(draw(c, out, identity, pixels, false) == OK);
+    for (size_t i = 0; i < sizeof(pixels); ++i)
+        assert(!pixels[i]);
+    assert(api->release(c, out) == OK);
+
+    const Cmd cap[] = {{OS64_GEOMETRY_MOVE, {{8, 8}}}, {OS64_GEOMETRY_LINE, {{16, 8}}},
+                       {OS64_GEOMETRY_LINE, {{16, 16}}}, {OS64_GEOMETRY_CLOSE}};
+    assert(api->stroke_with_caps(c, line, COUNT(line), cap, COUNT(cap), &identity,
+                                 1.0 / 64, &style, &out) == OK);
+    assert(draw(c, out, identity, pixels, false) == OK && pixels[10 * W + 14] == 255);
+    assert(api->release(c, out) == OK);
+
+    style.width = 1.0 / 256;
+    assert(api->stroke(c, line, COUNT(line), &identity, 1.0 / 64, &style, &out) == OK);
+    assert(api->outline_info(c, out, &info) == OK && info.points && info.contours);
+    assert(api->release(c, out) == OK);
+    close_context(&l, c);
+}
+
 static void boundaries(void)
 {
     Ledger l = {.cap = SIZE_MAX};
@@ -544,6 +576,7 @@ int main(int argc, char **argv)
            api->struct_size == sizeof(*api));
     collapsed_curves();
     allocation_bounds();
+    pen_precision();
     boundaries();
     pictures();
     contracts();

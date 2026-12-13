@@ -33,7 +33,9 @@
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 if [ "${1:-}" = --mutants ]; then
-    exec python3 -I tools/mutants_parallel.py "test_yonder_replay_mutants.py:${2:-12}"
+    # The copies take kernel/ too: yonder's plane blend compiles the
+    # kernel's own compose (plane_blend.c).
+    exec python3 -I tools/mutants_parallel.py --with kernel "test_yonder_replay_mutants.py:${2:-12}"
 fi
 work=$(mktemp -d -t os64-yonder-replay.XXXXXX)
 cleanup() {

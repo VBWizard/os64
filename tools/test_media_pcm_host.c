@@ -103,6 +103,16 @@ static void test_one_layout(media_sample_t f, int planar, uint32_t channels, int
         memcpy(roles, no_fronts, sizeof(roles));
     }
     media_pcm_in_t in = { f, planar, channels, planes, FRAMES, roles };
+    float extracted[FRAMES - 1];
+    for (uint32_t c = 0; c < channels; ++c) {
+        media_pcm_read_channel(&in, c, 1, FRAMES - 1, extracted);
+        for (uint32_t i = 1; i < FRAMES; ++i) {
+            size_t at = planar ? i : (size_t)i * channels + c;
+            float want = (float)model_value(f, planes[c] + at * w);
+            CHECK(extracted[i - 1] == want || (isnan(want) && isnan(extracted[i - 1])),
+                  "planar extraction: format %d channel %u frame %u", f, c, i);
+        }
+    }
     int16_t out[FRAMES * 2 + 2];
     out[FRAMES * 2] = 0x5A5A;
     CHECK(media_pcm_to_stereo(&in, out), "accepted %u channels", channels);

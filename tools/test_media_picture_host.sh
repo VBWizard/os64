@@ -132,6 +132,14 @@ cat > "$work/shim/os64/io.h" <<'EOF'
 static inline int64_t os64_read(int32_t h, void *out, uint64_t cap) { return read(h, out, cap); }
 static inline int64_t os64_seek(int32_t h, int64_t at, int whence) { return lseek(h, at, whence); }
 EOF
+cat > "$work/shim/os64/bell.h" <<'EOF'
+// A bell, for its type: media.c's fed path names one (media_fed_internal.h),
+// and this test opens no fed media.
+#include <stdint.h>
+typedef struct { int32_t handle; } os64_bell_t;
+static inline int64_t os64_bell_ring(os64_bell_t *b) { (void)b; return 0; }
+static inline int64_t os64_bell_wait(os64_bell_t *b, uint64_t ms) { (void)b; (void)ms; return 0; }
+EOF
 
 # The media: a picture and a sound of 4 s, made here. libx264 at a fixed GOP
 # with B pictures, so a skip of the unused ones leaves some out.
@@ -186,8 +194,11 @@ run_under() {
     local out=$work/$toolchain
     mkdir -p "$out"
     local cc=(gcc -std=c17 -g -O1 -Wall -Wextra -Werror $flags -D_GNU_SOURCE)
-    "${cc[@]}" -I "$work/shim" -I $M -I $M/include -I $S/include -I abi/include -I "$ff/include" \
-        -Wno-unused-function -c $M/media.c -o "$out/media.o"
+    # media.c and the fed media it can open (which this test does not).
+    for c in media media_fed media_fed_sound media_track media_fragment; do
+        "${cc[@]}" -I "$work/shim" -I $M -I $M/include -I $S/include -I abi/include -I "$ff/include" \
+            -Wno-unused-function -c $M/$c.c -o "$out/$c.o"
+    done
     "${cc[@]}" -I "$work/shim" -I $M -I $M/include -I "$ff/include" -c $M/media_scale.c -o "$out/media_scale.o"
     "${cc[@]}" -I $M -c $M/media_pcm.c -o "$out/media_pcm.o"
     "${cc[@]}" -I "$work/shim" -I $S/include -DOUTSIDE_SPEEX -DRANDOM_PREFIX=os64_speex -DFLOATING_POINT -DEXPORT= \

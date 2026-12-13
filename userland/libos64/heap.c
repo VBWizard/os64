@@ -28,6 +28,8 @@
 // protect that state with gLock, using the shared spin-and-yield primitive
 // in os64/lock.h. Runtime initialization precedes thread creation.
 
+// The `_from` doors are defined here, on the host as on os64 (os64/mem.h).
+#define OS64_HEAP_SOURCE
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -143,6 +145,10 @@ typedef struct heap_region
 #define HEAP_REGION_POOL       0x1u   // carved into blocks
 #define HEAP_REGION_DEDICATED  0x2u   // one big allocation, alone
 #define HEAP_REGION_KEEP       0x4u   // the primordial pool: never given back
+// A region's row (os64/heap.h, WHO MAPS) is kept in its flags above the
+// bits named here, 32 bits of it, so its give-back is booked to the row its
+// taking was without a search.
+#define HEAP_REGION_ROW_SHIFT  32
 
 // A pool region's runtime state lives right behind its ledger entry. Kept in
 // a second struct purely for readability: `heap_pool_t` is what a POOL region
@@ -173,6 +179,7 @@ _Static_assert(sizeof(heap_dedicated_t) == HEAP_DEDICATED_ALIGN &&
 // ── State (per PROCESS: libos64 links into each program privately) ──────────
 
 static heap_region_t *gRegions;      // the ledger, newest first
+static heap_region_t *gLastRegion;   // successful containment lookup, under the heap lock
 static heap_free_t   *gFreeList;     // one list, first-fit (Chris's ruling)
 // An exact maximum and an upper bound on the other free blocks. Removing
 // the maximum leaves it unresolved until a replacement meets that bound
@@ -188,6 +195,26 @@ static os64_lock_t gLock = OS64_LOCK_INIT;
 // program, and (being written before any thread exists) safe to publish once.
 static os64_heap_report_t gReport;
 static void free_list_rescan_largest(void);
+
+// WHO MAPS (os64/heap.h, OS64_HEAP_REPORT_ROWS): the rows the report names
+// by address. 512 is room for a page's load and a video's decoders together,
+// which 64 was not; a row costs 40 bytes, and only the pages holding rows
+// made are ever touched. The index finds a caller's row without a walk: a
+// slot holds row + 1 (0 empty), probed linearly from the caller's hash, and
+// has twice the rows' slots, so a probe always ends. Rows never go, so
+// neither do slots. The unrowed set holds the distinct callers booked to
+// OTHERS, as many as the report's `unrowed` counts (0 empty: no caller is
+// 0, which is the pools' sentinel and has a row). All three under the heap
+// lock, inside a report transaction.
+#define HEAP_ROWS        512u
+#define HEAP_ROW_SLOTS   1024u
+static os64_heap_caller_t gRows[HEAP_ROWS];
+static uint16_t           gRowIndex[HEAP_ROW_SLOTS];
+static uint64_t           gUnrowedSet[OS64_HEAP_UNROWED_MAX];
+_Static_assert(HEAP_ROWS < 0xFFFFu && HEAP_ROW_SLOTS >= 2 * HEAP_ROWS &&
+               (HEAP_ROW_SLOTS & (HEAP_ROW_SLOTS - 1)) == 0,
+               "the index's slots hold row + 1, outnumber the rows twice, and are a power of two");
+_Static_assert((OS64_HEAP_UNROWED_MAX & (OS64_HEAP_UNROWED_MAX - 1)) == 0, "the unrowed set's size is a power of two");
 
 // ── The lock ────────────────────────────────────────────────────────────────
 //
@@ -494,6 +521,8 @@ static void region_link(heap_region_t *r)
 static void region_unlink(heap_region_t *r)
 {
 	heap_region_t **pp = &gRegions;
+	if (gLastRegion == r)
+		gLastRegion = NULL;
 
 	while (*pp != NULL && *pp != r)
 		pp = &(*pp)->next;
@@ -504,35 +533,117 @@ static void region_unlink(heap_region_t *r)
 	gReport.bytes_mapped -= r->bytes;
 }
 
-// Which region owns this address? Walked before ANY header is dereferenced on
-// a caller-supplied pointer — so free(garbage) is diagnosed by reading only
-// our own structures, and dies with a badge instead of taking a page fault at
-// a wild address. Regions are few (a program with a dozen is unusual), so the
-// walk is cheap; the day one has hundreds, this is the line to make a tree.
+static bool region_contains(const heap_region_t *r, uintptr_t address)
+{
+	uintptr_t base = (uintptr_t)r;
+	return address > base && address - base < r->bytes;
+}
+
+// Free-list reuse and the subsequent free often look up the same pool.
+// The hint names a mapped ledger entry until region_unlink clears it.
+// Establish containment before accessing any caller-supplied block header.
 static heap_region_t *region_of(const void *p)
 {
-	uintptr_t a = (uintptr_t)p;
+	uintptr_t address = (uintptr_t)p;
+	if (gLastRegion != NULL && gLastRegion->magic == HEAP_REGION_MAGIC &&
+	    region_contains(gLastRegion, address))
+		return gLastRegion;
 
 	for (heap_region_t *r = gRegions; r != NULL; r = r->next)
 	{
-		uintptr_t base = (uintptr_t)r;
-
 		if (r->magic != HEAP_REGION_MAGIC)
 		{
 			heap_complain("region ledger corrupted", r, r->magic);
 			return NULL;
 		}
-		if (a > base && a < base + r->bytes)
+		if (region_contains(r, address))
+		{
+			gLastRegion = r;
 			return r;
+		}
 	}
 	return NULL;
 }
 
-// Take a fresh region from the kernel. `bytes` is rounded to whole pages HERE
-// rather than letting the kernel round silently, so the ledger's number is
-// exactly what exists — the difference matters when the last block's end is
-// compared against the region's end.
-static heap_region_t *region_map(uint64_t bytes, uint64_t flags)
+// Where a caller's probe starts in a table of `slots` (a power of two):
+// the high bits of a multiplicative hash, which spread addresses that
+// differ only in their low bits.
+static inline uint64_t caller_hash(uint64_t caller, uint64_t slots)
+{
+	return ((caller * 0x9E3779B97F4A7C15ULL) >> 32) & (slots - 1);
+}
+
+// `caller`'s row by the index: its row, or `rows_used` (no row yet), with
+// `*slot` the empty slot its row would take.
+static uint64_t row_find(uint64_t caller, uint64_t *slot)
+{
+	for (uint64_t s = caller_hash(caller, HEAP_ROW_SLOTS);; s = (s + 1) & (HEAP_ROW_SLOTS - 1))
+	{
+		uint16_t held = gRowIndex[s];
+		if (held == 0)
+		{
+			*slot = s;
+			return gReport.rows_used;
+		}
+		if (gRows[held - 1].caller == caller)
+			return held - 1u;
+	}
+}
+
+// A row for `caller`, made in `slot` of the index; the rows are not full.
+// Every byte of it is written before the count admits it: a row can
+// straddle a page of the array, a page untouched is not there yet (the
+// array is demand paged), and the kernel copies made rows and never faults
+// a page in, so one field left unwritten on a fresh page would make the
+// whole table unreadable.
+static uint64_t row_make(uint64_t caller, uint64_t slot)
+{
+	uint64_t row = gReport.rows_used;
+	gRows[row] = (os64_heap_caller_t){.caller = caller};
+	gRowIndex[slot] = (uint16_t)(row + 1);
+	gReport.rows_used = row + 1;
+	return row;
+}
+
+// A caller booked to OTHERS, counted once among the unrowed until the set
+// is full, when `unrowed` stays at OS64_HEAP_UNROWED_MAX: that many or more.
+static void unrowed_note(uint64_t caller)
+{
+	if (gReport.unrowed >= OS64_HEAP_UNROWED_MAX)
+		return;
+	for (uint64_t s = caller_hash(caller, OS64_HEAP_UNROWED_MAX);; s = (s + 1) & (OS64_HEAP_UNROWED_MAX - 1))
+	{
+		if (gUnrowedSet[s] == caller)
+			return;
+		if (gUnrowedSet[s] == 0)
+		{
+			gUnrowedSet[s] = caller;
+			gReport.unrowed++;
+			return;
+		}
+	}
+}
+
+// The row for `caller`, made at its first region (os64/heap.h, WHO MAPS).
+// Once the rows are all made, every new caller is OTHERS. Inside a report
+// transaction.
+static uint64_t caller_row(uint64_t caller)
+{
+	uint64_t slot = 0;
+	uint64_t row = row_find(caller, &slot);
+	if (row < gReport.rows_used)
+		return row;
+	if (gReport.rows_used < HEAP_ROWS)
+		return row_make(caller, slot);
+	unrowed_note(caller);
+	return OS64_HEAP_ROW_OTHERS;
+}
+
+// Take a fresh region from the kernel, booked to `caller`'s row. `bytes` is
+// rounded to whole pages HERE rather than letting the kernel round silently,
+// so the ledger's number is exactly what exists — the difference matters when
+// the last block's end is compared against the region's end.
+static heap_region_t *region_map(uint64_t bytes, uint64_t flags, uint64_t caller)
 {
 	bytes = align_up(bytes, HEAP_PAGE);
 	if (bytes == 0)
@@ -542,11 +653,15 @@ static heap_region_t *region_map(uint64_t bytes, uint64_t flags)
 	if (base == NULL)
 		return NULL;
 
+	uint64_t row = caller_row(caller);
+	gRows[row].taken++;
+	gRows[row].bytes_taken += bytes;
+
 	heap_region_t *r = (heap_region_t *)base;
 	r->magic = HEAP_REGION_MAGIC;
 	r->next  = NULL;
 	r->bytes = bytes;
-	r->flags = flags;
+	r->flags = flags | (row << HEAP_REGION_ROW_SHIFT);
 
 	gReport.calls_map++;
 	region_link(r);
@@ -556,6 +671,9 @@ static heap_region_t *region_map(uint64_t bytes, uint64_t flags)
 static void region_give_back(heap_region_t *r)
 {
 	uint64_t flags = r->flags;
+	os64_heap_caller_t *row = &gRows[(flags >> HEAP_REGION_ROW_SHIFT) % HEAP_ROWS];
+	row->given++;
+	row->bytes_given += r->bytes;
 
 	region_unlink(r);
 	if (flags & HEAP_REGION_POOL)
@@ -582,7 +700,7 @@ static heap_pool_t *pool_new(uint64_t need)
 	uint64_t want = sizeof(heap_pool_t) + need + sizeof(heap_block_t);
 	uint64_t bytes = (want > HEAP_POOL_BYTES) ? want : HEAP_POOL_BYTES;
 
-	heap_region_t *r = region_map(bytes, HEAP_REGION_POOL);
+	heap_region_t *r = region_map(bytes, HEAP_REGION_POOL, OS64_HEAP_CALLER_POOLS);
 	if (r == NULL)
 		return NULL;
 
@@ -735,6 +853,18 @@ void os64_heap_init(void)
 	os64_memset(&gReport, 0, sizeof(gReport));
 	gReport.magic   = OS64_HEAP_REPORT_MAGIC;
 	gReport.version = OS64_HEAP_REPORT_VERSION;
+	// The rows' array, named before the report is published and never
+	// again: the pools' row and OTHERS first, so a reader that cuts the list
+	// keeps both. OTHERS is in no slot of the index; no caller finds it.
+	gReport.extensions = OS64_HEAP_REPORT_ROWS;
+	gReport.rows_at = (uint64_t)(uintptr_t)gRows;
+	gReport.rows_cap = HEAP_ROWS;
+	uint64_t slot = 0;
+	(void)row_find(OS64_HEAP_CALLER_POOLS, &slot);
+	(void)row_make(OS64_HEAP_CALLER_POOLS, slot);
+	gRows[OS64_HEAP_ROW_OTHERS] = (os64_heap_caller_t){.caller = OS64_HEAP_CALLER_OTHERS};   // whole, as row_make
+	gReport.rows_used = 2;
+	_Static_assert(OS64_HEAP_ROW_POOLS == 0 && OS64_HEAP_ROW_OTHERS == 1, "the pools' row is made first, OTHERS second");
 
 	// HEAPCHECK=1: verify every canary in every region on every malloc and
 	// free. Slow on purpose — MALLOC_CHECK done honestly, as a bug-hunt gear
@@ -920,13 +1050,46 @@ void os64_heap_report_copy(os64_heap_report_t *out)
 	if (out == NULL)
 		return;
 	heap_lock();
-	*out = gReport;
+	os64_memcpy(out, &gReport, OS64_HEAP_REPORT_V1_BYTES);
 	heap_unlock();
+	out->extensions = 0;
+}
+
+size_t os64_heap_report_copy_sized(os64_heap_report_t *out, size_t size)
+{
+	if (out == NULL)
+		return 0;
+	if (size > sizeof(gReport))
+		size = sizeof(gReport);
+	heap_lock();
+	os64_memcpy(out, &gReport, size);
+	heap_unlock();
+	// A copy short of the extensions' fields says it carries none, when it
+	// reaches the word that says so; a copy that does not is written nowhere
+	// past its size.
+	if (size < sizeof(gReport) &&
+	    size >= offsetof(os64_heap_report_t, extensions) + sizeof(out->extensions))
+		out->extensions = 0;
+	return size;
+}
+
+uint64_t os64_heap_rows_copy(os64_heap_caller_t *out, uint64_t cap, uint64_t *unrowed)
+{
+	if (!gInited)
+		os64_heap_init();
+	heap_lock();
+	uint64_t used = gReport.rows_used;
+	if (out != NULL)
+		os64_memcpy(out, gRows, (size_t)(used < cap ? used : cap) * sizeof(*out));
+	if (unrowed != NULL)
+		*unrowed = gReport.unrowed;
+	heap_unlock();
+	return used;
 }
 
 // ── malloc ──────────────────────────────────────────────────────────────────
 
-static void *malloc_dedicated(uint64_t size)
+static void *malloc_dedicated(uint64_t size, uint64_t caller)
 {
 	uint64_t want = sizeof(heap_dedicated_t) + size;
 
@@ -940,7 +1103,7 @@ static void *malloc_dedicated(uint64_t size)
 	if (want < size)
 		return NULL;
 
-	heap_region_t *r = region_map(want, HEAP_REGION_DEDICATED);
+	heap_region_t *r = region_map(want, HEAP_REGION_DEDICATED, caller);
 	if (r == NULL)
 		return NULL;
 
@@ -1013,7 +1176,9 @@ static heap_block_t *take_block(uint64_t need, heap_pool_t **home)
 // happens inside the engine's own report transaction, and `counter == NULL`
 // means an INTERNAL allocation performed on behalf of an already-counted
 // public call (realloc's fallback) — nothing ticks, nothing needs un-ticking.
-static void *heap_alloc(size_t size, uint64_t *counter)
+// `caller` is who a region this takes is booked to (os64/heap.h, WHO MAPS):
+// the public door's own caller, or the address a `_from` door was handed.
+static void *heap_alloc(size_t size, uint64_t *counter, uint64_t caller)
 {
 	if (!gInited)
 		os64_heap_init();
@@ -1049,7 +1214,7 @@ static void *heap_alloc(size_t size, uint64_t *counter)
 
 	if (size >= HEAP_BIG_BYTES)
 	{
-		out = malloc_dedicated((uint64_t)size);
+		out = malloc_dedicated((uint64_t)size, caller);
 		if (out != NULL)
 		{
 			heap_block_t *b = payload_block(out);
@@ -1090,9 +1255,17 @@ static void *heap_alloc(size_t size, uint64_t *counter)
 	return out;
 }
 
+// Each public door books a region to its own caller, read here where it is
+// the door's return address; a `_from` door is handed it by a wrapper that
+// would otherwise be named in its caller's place (os64/mem.h).
 void *os64_malloc(size_t size)
 {
-	return heap_alloc(size, &gReport.calls_malloc);
+	return heap_alloc(size, &gReport.calls_malloc, (uint64_t)(uintptr_t)__builtin_return_address(0));
+}
+
+void *os64_malloc_from(size_t size, const void *caller)
+{
+	return heap_alloc(size, &gReport.calls_malloc, (uint64_t)(uintptr_t)caller);
 }
 
 // ── free ────────────────────────────────────────────────────────────────────
@@ -1334,7 +1507,7 @@ void os64_free(void *ptr)
 // the tail with block_split. A big one is malloc's dedicated block, already
 // HEAP_DEDICATED_ALIGN-aligned; a stricter alignment for it is refused.
 // Counted as a malloc in the report, refusals included.
-void *os64_malloc_aligned(size_t size, size_t alignment)
+static void *aligned_alloc_from(size_t size, size_t alignment, uint64_t caller)
 {
 	if (!gInited)
 		os64_heap_init();
@@ -1343,7 +1516,7 @@ void *os64_malloc_aligned(size_t size, size_t alignment)
 	                (alignment & (alignment - 1)) == 0;
 	if (shape_ok && (alignment == HEAP_ALIGN ||
 	                 (size >= HEAP_BIG_BYTES && alignment <= HEAP_DEDICATED_ALIGN)))
-		return heap_alloc(size, &gReport.calls_malloc);
+		return heap_alloc(size, &gReport.calls_malloc, caller);
 
 	heap_lock();
 	report_begin();
@@ -1418,9 +1591,19 @@ void *os64_malloc_aligned(size_t size, size_t alignment)
 	return block_payload(aligned);
 }
 
+void *os64_malloc_aligned(size_t size, size_t alignment)
+{
+	return aligned_alloc_from(size, alignment, (uint64_t)(uintptr_t)__builtin_return_address(0));
+}
+
+void *os64_malloc_aligned_from(size_t size, size_t alignment, const void *caller)
+{
+	return aligned_alloc_from(size, alignment, (uint64_t)(uintptr_t)caller);
+}
+
 // ── calloc ──────────────────────────────────────────────────────────────────
 
-void *os64_calloc(size_t count, size_t size)
+static void *calloc_from(size_t count, size_t size, uint64_t caller)
 {
 	if (!gInited)
 		os64_heap_init();
@@ -1444,7 +1627,7 @@ void *os64_calloc(size_t count, size_t size)
 	// success or failure — inside its own report transaction. No reclassify,
 	// no window where a /proc reader sees a public calloc filed under malloc
 	// (PR #26, round six: the reclassify pattern's retirement).
-	void *p = heap_alloc(total, &gReport.calls_calloc);
+	void *p = heap_alloc(total, &gReport.calls_calloc, caller);
 	if (p == NULL)
 		return NULL;
 
@@ -1488,9 +1671,19 @@ void *os64_calloc(size_t count, size_t size)
 	return p;
 }
 
+void *os64_calloc(size_t count, size_t size)
+{
+	return calloc_from(count, size, (uint64_t)(uintptr_t)__builtin_return_address(0));
+}
+
+void *os64_calloc_from(size_t count, size_t size, const void *caller)
+{
+	return calloc_from(count, size, (uint64_t)(uintptr_t)caller);
+}
+
 // ── realloc ─────────────────────────────────────────────────────────────────
 
-void *os64_realloc(void *ptr, size_t size)
+static void *realloc_from(void *ptr, size_t size, uint64_t caller)
 {
 	if (ptr == NULL)
 	{
@@ -1498,7 +1691,7 @@ void *os64_realloc(void *ptr, size_t size)
 		// public calls count as themselves (PR #26, rounds three through
 		// six): the engine tallies calls_realloc directly, in one
 		// transaction, success or failure.
-		return heap_alloc(size, &gReport.calls_realloc);
+		return heap_alloc(size, &gReport.calls_realloc, caller);
 	}
 
 	if (size == 0)
@@ -1652,7 +1845,7 @@ void *os64_realloc(void *ptr, size_t size)
 	// nobody's public calls. The un-counting shuffles this used to do (and
 	// the reader-visible windows between them) retired with the reclassify
 	// pattern (PR #26, round six).
-	void *fresh = heap_alloc(size, NULL);
+	void *fresh = heap_alloc(size, NULL, caller);
 	if (fresh == NULL)
 		return NULL;    // the original is untouched — the caller still owns it
 
@@ -1661,4 +1854,14 @@ void *os64_realloc(void *ptr, size_t size)
 	heap_release(ptr, NULL);
 
 	return fresh;
+}
+
+void *os64_realloc(void *ptr, size_t size)
+{
+	return realloc_from(ptr, size, (uint64_t)(uintptr_t)__builtin_return_address(0));
+}
+
+void *os64_realloc_from(void *ptr, size_t size, const void *caller)
+{
+	return realloc_from(ptr, size, (uint64_t)(uintptr_t)caller);
 }

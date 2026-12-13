@@ -39,9 +39,9 @@ static void binding_sweep(const char *what, const char *const *operations, size_
                      "try{%s;globalThis.refused=false}catch(e){if(e.name!=='QuotaExceededError')throw e;globalThis.refused=true}",
                      operations[op]);
             size_t target = dom_attempts + cut;
-            dom_fail_at = target;
+            cut_arm(&binding_cut, target);
             dom_script(&f, source, "sweep: an allocation cut");
-            dom_fail_at = 0;
+            cut_disarm(&binding_cut);
             dom_sweeps++;
             check(dom_attempts >= target, "sweep: the cut was reached");
             fixture_free(&f);
@@ -73,9 +73,9 @@ static int engine_sweep_run(DomFixture *f, const char *operation, size_t cut, si
         return -1;
     }
     size_t start = attempts;
-    if (cut != 0) fail_at = attempts + cut;
+    if (cut != 0) cut_arm(&engine_cut, attempts + cut);
     os64_js_call(f->runtime, OS64_JS_ABI_ID, op, JS_UNDEFINED, 0, NULL, NULL, &outcome);
-    fail_at = 0;
+    cut_disarm(&engine_cut);
     *count = attempts - start;
     os64_js_task_end(f->runtime, OS64_JS_ABI_ID, &outcome);
     JS_FreeValueRT(JS_GetRuntime(ctx), op);
@@ -765,9 +765,9 @@ static void dom_storage_allocation_cases(void)
                          "try{%s;globalThis.refused=false}catch(e){if(e.name!=='QuotaExceededError')throw e;globalThis.refused=true}",
                          kOperations[op]);
                 size_t target = dom_attempts + cut;
-                dom_fail_at = target;
+                cut_arm(&binding_cut, target);
                 int ran = dom_script(&f, source, "storage: an allocation cut");
-                dom_fail_at = 0;
+                cut_disarm(&binding_cut);
                 dom_sweeps++;
                 check(dom_attempts >= target, "storage: the cut was reached");
                 if (ran)
@@ -793,11 +793,11 @@ static void dom_storage_allocation_cases(void)
         fake_store_set(&store, "os64 storage 1\n+5 1\nother1\n");
         os64_dom_storage_settle(f.binding);         /* commits nothing: not yet due */
         size_t start = dom_attempts;
-        if (cut != 0) dom_fail_at = dom_attempts + cut;
+        if (cut != 0) cut_arm(&binding_cut, dom_attempts + cut);
         dom_script(&f, "try{globalThis.seen=Object.entries(localStorage).map(e=>e.join('=')).sort().join()}"
                    "catch(e){if(e.name!=='QuotaExceededError')throw e;globalThis.seen='refused'}",
                    "storage: a touch that reloads");
-        dom_fail_at = 0;
+        cut_disarm(&binding_cut);
         if (cut == 0) {
             reload_count = dom_attempts - start;
             printf("Storage reload allocation points: %zu\n", reload_count);
@@ -822,9 +822,9 @@ static void dom_storage_allocation_cases(void)
     dom_host_free(out);
     size_t count = dom_attempts - start;
     for (size_t cut = 1; cut <= count; cut++) {
-        dom_fail_at = dom_attempts + cut;
+        cut_arm(&binding_cut, dom_attempts + cut);
         os64_dom_storage_status_t status = os64_dom_storage_merge(NULL, 0, kChanges, sizeof(kChanges) - 1, &out, &length);
-        dom_fail_at = 0;
+        cut_disarm(&binding_cut);
         dom_sweeps++;
         check(status == OS64_DOM_STORAGE_FAILED && out == NULL, "storage: a merge out of memory is refused whole");
     }

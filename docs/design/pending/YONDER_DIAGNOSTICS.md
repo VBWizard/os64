@@ -447,6 +447,19 @@ was shown, or since its record was last written on asking:
   with no memory to sort its samples says `not written` and marks the
   record short of memory, since its samples go with the reset.
 
+- With `ledger = profile`, **`canvas drawImage reading N`** groups the
+  visible document's calls by the area of the destination paint box in bitmap
+  pixels, after transform and clipping, including any retained raster fringe.
+  A mask shared across a row still counts the painted width.
+  Each group gives calls, summed box pixels and milliseconds for source
+  acquisition, outline creation, coverage-mask allocation/clear/rasterization,
+  and pixel sampling/compositing. The remaining time includes bounds, clip
+  preparation, cleanup and source release. Shadow draws use their own path
+  and group. Unavailable sources and draws with no coverage box are counted
+  separately. Timing starts after argument validation and conversion. The
+  script ledger's `drawImage` entry also includes binding dispatch and return.
+  The numbered spans follow the paint readings.
+
 ### The load's timeline (load_timeline.h)
 
 The lines above say how much each kind of work cost over a span; none says
@@ -821,8 +834,10 @@ file `<name>.txt`:
   other line is `<n> TAB <kind> TAB` what that kind carries, numbered 1 to
   N in the order kept, a script's and a sheet's being `<url> TAB
   came|failed TAB <final> TAB <label> TAB <job>`, `<job>` the job's own
-  identity (a script's token, a sheet's place in its page's table), so a
-  replay gives two jobs of one address each its own outcome. The index
+  identity (a script's token; a stylesheet's place in its page's table, a
+  style preload's its place in the page's preloads with the top bit set,
+  `yonder_diag_sheet_identity`), so a replay gives two jobs of one address
+  each its own outcome. The index
   grows by kind (a `fetch` line, a `storage` image), and the version moves
   when a shape that exists changes (2 added `<job>`). Fonts and pictures are not
   kept, and the header says so.
@@ -895,8 +910,9 @@ and DECLINED.md's row "Kept bytes bound to their record by length" why
 no digest binds them by content).
 
 **The facts a replay rebuilds the head from**, on every page's record now:
-`final address` (written when the parse ends, so a page let go unshown
-has one too), `body` (`html`, `text` or `image`: what libway judged the
+`final address` (the response's, after its redirects; written when the
+parse ends, so a page let go unshown has one too, and never again, so a
+`pushState` in the page's `load` does not move it), `body` (`html`, `text` or `image`: what libway judged the
 body to be), and for a page from the network `content-type` and `charset`
 as the server named them (empty when it named none) and `encrypted`
 (`yes`/`no`), and its `status` (`0` when its protocol has none). And the
