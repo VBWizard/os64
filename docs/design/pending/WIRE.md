@@ -42,7 +42,7 @@ every request from that browser carries. The headers come in two kinds:
 - **Per request, the request's own.** Fetch Metadata (the standard of that
   name) is computed from facts libway already holds: `Sec-Fetch-Site`
   from the request's origin against the current URL's (`same-origin`,
-  `same-site` by `way_origin_same_site`, `cross-site`, `none` for a
+  `same-site` by `way_origin_same_site` (the public-suffix list), `cross-site`, `none` for a
   typed address), `Sec-Fetch-Mode` from the request's mode (`navigate`
   for a document, else `cors`, `no-cors`, `same-origin`),
   `Sec-Fetch-Dest` from the destination the caller names (`document`,
@@ -130,20 +130,23 @@ capture or a standard disagreed with § 1 above, the build follows them:
   (capture-26), and its preset does; Firefox adds nothing. Both send the
   entry's Referer again on Reload, which yonder does not yet
   (BROWSER_DEBTS).
-- **A site nobody can name says nothing.** Without the public-suffix list
-  two hosts that share their last two labels (a site's sibling
-  subdomains, or two sites under one public suffix) may be one site or
-  two, and calling a site's own CDN `cross-site` is what a
-  resource-isolation policy refuses. `way_origin_site` says only what is
-  certain (`same-origin`; `same-site` for one host on two ports;
-  `cross-site` for another scheme, an IP literal, or hosts whose last two
-  labels differ; the round's first ruling had another scheme on one host
-  as same-site, and was corrected, because HTML's "same site" is
-  schemeful and Fetch Metadata uses it) and a request whose site it
-  cannot know sends none of the four `Sec-Fetch-` lines, as a browser from
-  before Fetch Metadata would. In the kept corpus that is 11-21% of a pull's https scripts and
-  sheets (271 of 2420, 470 of 3375, 490 of 2326). The omission ends when
-  the public-suffix list lands (DEBTS).
+- **The site is the public-suffix list's.** `way_origin_site` answers
+  `same-origin`, `same-site` (the same scheme and registrable domain,
+  PUBLIC_SUFFIX.md; HTML's "same site" is schemeful, and Fetch Metadata
+  uses it) or `cross-site`, so a site's own subdomain is `same-site`, as
+  Chrome for Testing 159 and Firefox 161 send it (captured for PS.2,
+  2026-12-12: a fetch, an XMLHttpRequest, a preflight and its PUT, a
+  picture). They part on one row, a redirect from one sibling to a
+  second, which Chrome calls `same-site` and Firefox `cross-site`; yonder
+  says `same-site`, as Chrome and Fetch Metadata's walk over the URL list
+  do. `tools/test_way_origin_host.c`'s `captures` holds each row, with the
+  `Origin` beside it. Every request to a trustworthy URL carries the
+  `Sec-Fetch-` lines. Until
+  PS.2 (2026-12-12) two hosts sharing their last two labels could not be
+  judged without the list, and such a request sent none of the four: in
+  the kept corpus 11-21% of a pull's https scripts and sheets (271 of
+  2420, 470 of 3375, 490 of 2326). They now take the same places in the
+  header order as any request's.
 - **Fetch Metadata and the client hints go only to a potentially
   trustworthy URL** (Fetch Metadata § 3 step 1; the hints are a
   secure-context feature). A plain-http hop carries

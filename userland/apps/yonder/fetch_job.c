@@ -80,7 +80,8 @@ static bool hop_cancelled(void *ctx)
 // only when the hop's includeCredentials is true (§ 4.6). SameSite is not
 // enforced here: the jar records it and does not choose by it, so under
 // `include` a cross-site script request carries Lax and Strict cookies a
-// browser would not send (DEBTS, paid with the public-suffix list).
+// browser would not send (DEBTS; way_origin_same_site, by the public-suffix
+// list, is the test a filter would ask).
 static size_t hop_cookies(const Hop *h, const os64_url_t *to, bool encrypted, char *out, size_t cap)
 {
     static const char kCookie[] = "Cookie: ";

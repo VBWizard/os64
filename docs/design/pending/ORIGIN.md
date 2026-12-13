@@ -35,7 +35,13 @@ and a network error carries nothing at all.
    lands. The stand-in is finer than the real partition, so every answer
    it changes is the restrictive one. DEBTS.md row, trigger: a redirect
    chain between sibling subdomains of one acceptance site answers `null`
-   where Chrome answers the origin.
+   where Chrome answers the origin. **Superseded 2026-12-12
+   (PUBLIC_SUFFIX.md, PS.2):** same site is the same scheme and the same
+   registrable domain by the public-suffix list (§ 1). The trigger's
+   premise did not hold: § 7 serializes every taint but `same-origin` as
+   `null`, so the list moves a sibling chain's taint from `cross-site` to
+   `same-site` and leaves its `Origin` `null`, which is what Chrome for
+   Testing 159 and Firefox 161 send too (captured for PS.2).
 2. **The job drives the redirect loop, and the standard's credential and
    `Authorization` rule replaces libfetch's inside it.** libfetch's
    typed-origin rule never fires inside a fetch job, because each hop is
@@ -46,9 +52,11 @@ and a network error carries nothing at all.
 4. **SameSite: the jar's debt is inherited**, not filtered here: Lax and
    Strict cookies ride a cross-site script request under `include`, no more
    than a scripted `form.submit()` sends today, and the response stays
-   unreadable without the server's `Allow-Credentials`. DEBTS.md row, paid
-   with the public-suffix list. The cookie choice is one function
-   (`fetch_job.c`'s `hop_cookies`).
+   unreadable without the server's `Allow-Credentials`. DEBTS.md row, which
+   waited on the public-suffix list: the list is in libway
+   (PUBLIC_SUFFIX.md) and `way_origin_same_site` asks it, and the filter
+   is not built. The cookie choice is one function (`fetch_job.c`'s
+   `hop_cookies`).
 5. **fetch and XHR bypass the HTTP cache.** The cache keeps no response
    headers and no credentials partition, so it cannot answer a CORS
    question. DEBTS.md row, trigger: the P5 shows a page re-fetching the
@@ -136,18 +144,19 @@ file; F, every row named above.
   makes to `http(s)` is cross-origin, goes out in `cors` mode with
   `Origin: null`, and is readable only when the server answers
   `Access-Control-Allow-Origin: *` or `null` (Chrome's behaviour too).
-- **"Same site"** (HTML § same site) needs the public-suffix list. libway
-  carries it (PUBLIC_SUFFIX.md), and the answers below do not consult it
-  (PUBLIC_SUFFIX.md § 8 is the slice that changes them). Where the standard asks
-  "same site" (the redirect-taint, § 7; the preflight cache's partition key,
-  § 5) this design answers **schemefully same HOST**: same scheme and same
-  host, ports ignored. That partition is FINER than the real one (two
-  subdomains of one site count as two sites), so every answer it changes is
-  the restrictive one: more `Origin: null`, fewer cache hits. Never the other
-  way: the naive "last two labels" rule would call `evil.co.uk` and
-  `bank.co.uk` one site, and is rejected.
-  **RULED (1):** an acceptable stand-in until the PSL lands; it costs
-  compatibility only in redirect chains that hop between sibling subdomains.
+- **"Same site"** (HTML § same site) is answered by the public-suffix list
+  libway carries (PUBLIC_SUFFIX.md, `way/suffix.h`): two tuple origins are
+  same site when their schemes are the same and their hosts are the same
+  or have the same registrable domain, ports ignored; an IP literal, and a
+  host that is itself a public suffix, are each a site alone. So `www.a.test` and
+  `static.a.test` are one site, `example.co.uk` and `other.co.uk` are two,
+  and so are two names under one hosting service's listed suffix. One
+  function in `origin.c` (`host_site`) decides it, for the redirect-taint
+  (§ 7), Sec-Fetch-Site (`way_origin_site`), and the partition key of the
+  preflight cache (§ 5) and the HTTP cache, which is the page's site
+  (`way_partition_of`).
+  **RULED (1)**, the schemefully-same-host stand-in this answered with
+  before the list, is superseded (The rulings, 1).
 
 ## 2. Same origin
 
@@ -290,9 +299,9 @@ fetch, and clears the cache entries for (partition, origin, URL), § 4.1):
   origin (which is `null` for a redirect-tainted request), the hop's URL
   (byte-exact, fragment removed), a `credentials` boolean (the request was
   `include`), and the method or header name.
-  The partition key is the page's top-level site; yonder has no frames, so it
-  is the page's own origin's schemeful host (§ 1's stand-in: finer, so it only
-  costs hits).
+  The partition key is the page's top-level site; it is the site of the
+  origin of the document that asks (`way_partition_of`, § 1), which for a
+  frame's request is the frame's (DEBTS).
 - **Match** (§ 4.9): same partition, origin, URL, and (entry.credentials is
   true, or the request is not `include`); a method entry matches the method
   byte-exactly or is `*`; a header entry matches the name case-insensitively,
@@ -395,7 +404,9 @@ else if url is not same-ORIGIN with last AND O is not same-origin with last →
 `same-origin`. In words: once a request has been redirected FROM a URL that is
 not the page's own origin to a URL of another origin, the page's origin is
 written `null` from then on, in `Origin`, in the preflight, in the cache key,
-and in the CORS check's comparison. ("Same site" here is § 1's stand-in.)
+and in the CORS check's comparison. ("Same site" here is § 1's, by the
+public-suffix list; it decides whether the taint is `same-site` or
+`cross-site`, and both serialize as `null`.)
 
 ## 8. Credentials, across redirects
 
@@ -473,7 +484,7 @@ false otherwise, and always false for a preflight.
   default for unset) would not send.
   **RULED (4): (b).** The two weighed:
   (a) build the filter now, for script requests only: a hop that is
-  cross-site from the page (§ 1's stand-in: not the same scheme and host), or
+  cross-site from the page (at the ruling, § 1's stand-in: not the same scheme and host), or
   whose redirect-taint is `cross-site` (§ 3.1.3), carries only `SameSite=None`
   cookies, unset counting as Lax — a one-flag change to `way_jar_cookies`,
   but sibling-subdomain APIs with unset or Lax cookies (Chrome sends those)
@@ -638,7 +649,7 @@ potentially trustworthy; Fetch § 4.1 calls it on every hop)
 - **`libway/origin.c` + `way/origin.h`**: pure (no I/O, no libfetch types —
   only `os64/url.h` and the string helpers), so `tools/test_way_origin_host.sh`
   drives it alone under ASan/UBSan: origins and their serialization,
-  same-origin, the stand-in for same-site, the method and header predicates
+  same-origin, same-site, the method and header predicates
   (§ 3), the preflight decision, request shape and judgement (§ 4), the
   preflight cache with an injected clock (§ 5), the per-hop main-fetch
   decision and response type (§ 6), redirect-taint (§ 7), includeCredentials
@@ -714,7 +725,7 @@ answer.
 11. two opaque origins from two calls → not same origin; one opaque origin with itself → same origin.
 12. `blob:http://a.test/uuid` → origin `http://a.test`; `blob:file:///x` → opaque.
 13. the serialization never has a trailing slash and is lowercase.
-14. same-site stand-in: `http://a.test` vs `http://a.test:81` → same site; vs `https://a.test` → not; vs `http://b.a.test` → not.
+14. same site: `http://a.test` vs `http://a.test:81` → same site; vs `https://a.test` → not; vs `http://b.a.test` → same site; `www.a.test` vs `static.a.test` → same; `example.co.uk` vs `other.co.uk` → not; `co.uk` vs `example.co.uk` → not; two IPv4 literals sharing a tail → not. (Two names under a private suffix: `tools/test_way_suffix_host.c`.)
 
 ### Methods and request headers (§ 2.2.1, § 2.2.2)
 15. `GET`, `HEAD`, `POST` → safelisted; `get` before normalization → normalizes to `GET`, safelisted after.
@@ -809,6 +820,7 @@ answer.
 96. « B, A » with origin A → cross-site; serialized `null` (back to the page through another site).
 97. « B, B' » with origin A, B' same host as B on another port → same-site taint; serialized `null`.
 98. once cross-site, a later hop never lowers it.
+    Siblings (PS.2): « api, cdn » of the page's site, from `www` → `same-site` taint, serialized `null`; « cdn, www » → `same-site`; « www, cdn » from `www` → same-origin, the origin kept; « example.co.uk, other.co.uk » → `cross-site`. Chrome for Testing 159 and Firefox 161 agree (captured for PS.2): from `a.test`, the chain « api.a.test, api2.a.test » sends `Origin: https://a.test` then `null` (`captures` in `test_way_origin_host.c`).
 
 ### includeCredentials, Set-Cookie and the redirect rewrite (§ 4.5, § 4.6, § 4.7)
 99. include, any tainting → credentials included.

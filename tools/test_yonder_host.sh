@@ -38,9 +38,11 @@ host_flags=(
    -fno-builtin -fno-tree-loop-distribute-patterns -I userland/libdraw2d/include -I userland/libflow/include -I userland/libflow
    -I userland/apps/yonder -I userland/libpage/include -I userland/libgarb/include
    -I userland/libfetch/include -I userland/libgzip/include -I userland/libtls/include -I userland
-   -I userland/libway/include -I userland/libhtml/include -I userland/libos64/include
+   -I userland/libway/include -I userland/libway -I userland/libhtml/include -I userland/libos64/include
    -I abi/include -I tools -I userland/libpage/upstream/ryu)
+host_suffix_table "$work"
 host_sources=(
+   "${host_suffix_sources[@]}"
    userland/libdraw2d/paint.c userland/libdraw2d/blur.c
    tools/test_yonder_host.c userland/apps/yonder/paint.c userland/apps/yonder/paint_cache.c
    userland/apps/yonder/filter.c userland/apps/yonder/favorites.c

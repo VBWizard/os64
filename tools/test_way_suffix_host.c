@@ -6,9 +6,10 @@
 // Proved here:
 //   - every vector upstream pins beside the list (test_psl.txt), each
 //     input taken through os64's URL parser first, as a host reaches
-//     libway, and its suffix agreeing with its site;
+//     libway, its suffix agreeing with its site, and its site its own;
 //   - each rule kind (plain, wildcard, exception), the longest match, the
-//     default `*` rule, a name under a PRIVATE-section suffix, IP
+//     default `*` rule, a name under a PRIVATE-section suffix (and two
+//     such names cross-site to way/origin.h, each its own partition), IP
 //     literals, the trailing dot and every other empty label, NULL and
 //     the empty host, and the longest host the URL type holds;
 //   - every answer points into the caller's host, which is copied to a
@@ -27,6 +28,7 @@
 
 #include "os64/url.h"
 #include "suffix_table.h"
+#include "way/origin.h"
 #include "way/suffix.h"
 
 // origin.c is linked whole for way_host_is_ip, and with it libos64's url,
@@ -143,6 +145,9 @@ static void vectors(void)
         if (site != NULL) {
             const char *dot = strchr(site, '.');
             expect_answer(name, host, suffix, dot != NULL ? dot + 1 : "");
+            // A site is its own site: origin.c's host_site leans on it, so
+            // that a host with none can never equal another's.
+            expect(name, way_suffix_site(site) == site, "the site's own site is not itself");
         } else if (suffix != NULL) {
             expect_answer(name, host, suffix, host);
         }
@@ -192,6 +197,22 @@ static void private_section(void)
     expect("private: two sites", sa != NULL && sb != NULL && strcmp(sa, sb) != 0, PRIVATE_SUFFIX);
     free(a);
     free(b);
+    // And so to the origins that ask the list (way/origin.h): two names
+    // under it are cross-site, a name and its own subdomain one site, and
+    // each page its own partition.
+    way_origin_t oa, ob, owww;
+    way_origin_of("https://a." PRIVATE_SUFFIX "/", 0, &oa);
+    way_origin_of("https://b." PRIVATE_SUFFIX "/", 0, &ob);
+    way_origin_of("https://www.a." PRIVATE_SUFFIX "/", 0, &owww);
+    expect("private: two names are cross-site",
+           !way_origin_same_site(&oa, &ob) && way_origin_site(&oa, &ob) == WAY_SITE_CROSS_SITE, PRIVATE_SUFFIX);
+    expect("private: a name and its subdomain are same-site",
+           way_origin_same_site(&oa, &owww) && way_origin_site(&owww, &oa) == WAY_SITE_SAME_SITE, PRIVATE_SUFFIX);
+    char pa[WAY_PARTITION_MAX], pb[WAY_PARTITION_MAX], pwww[WAY_PARTITION_MAX];
+    way_partition_of(&oa, pa, sizeof(pa));
+    way_partition_of(&ob, pb, sizeof(pb));
+    way_partition_of(&owww, pwww, sizeof(pwww));
+    expect("private: two names, two partitions", strcmp(pa, pb) != 0 && strcmp(pa, pwww) == 0, pa);
 }
 
 static void no_answer(void)
@@ -296,7 +317,8 @@ static void table(void)
 // Every row found through the lookup itself, so no row is out of the
 // search's reach (the first, the last, and each between): a plain rule's
 // name is its own suffix, a wildcard's name and one label more is a
-// suffix, and an exception's name has the suffix its name less one label.
+// suffix, and an exception's name has the suffix its name less one label;
+// and under every rule, the site of a host two labels down is its own.
 static void every_row(void)
 {
     char host[OS64_URL_HOST_MAX + 16];
@@ -319,6 +341,10 @@ static void every_row(void)
             suffix = way_suffix_of(host);
             ok = ok && suffix == host;
         }
+        // Two labels under every rule: the site found there is its own.
+        snprintf(host, sizeof(host), "zz-a.zz-b.%s", name);
+        const char *site = way_suffix_site(host);
+        ok = ok && (site == NULL || way_suffix_site(site) == site);
         if (!ok && missed++ < 10)
             expect("every row: found by the lookup", false, name);
     }

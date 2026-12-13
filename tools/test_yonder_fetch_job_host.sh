@@ -19,7 +19,9 @@ host_flags=(-std=gnu11 -g -O1 -Wall -Wextra -Werror -fsanitize=address,undefined
             -I userland/libtls/include -I userland/libgzip/include -I userland/libos64/include
             -I userland/libhtml/include -I userland/libpage/include -I userland/libdom/include
             -I userland/libjs/include -I abi/include -I tools)
+host_suffix_table "$work"
 host_sources=(tools/test_yonder_fetch_job_host.c userland/apps/yonder/fetch_job.c userland/apps/yonder/fetch_pipe.c
+              "${host_suffix_sources[@]}"
               userland/apps/yonder/fetch_ring.c userland/apps/yonder/media_bytes.c
               userland/apps/yonder/bytecode.c userland/apps/yonder/net_record.c
               userland/libway/origin.c userland/libway/jar.c userland/libway/cache.c

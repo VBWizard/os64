@@ -28,7 +28,7 @@ yonder_host_build() {
         -fno-stack-protector -DOS64_HOST_SYSCALL_HOOK -DOS64_JS_TARGET '-DLIBDOM_AUDIO_JS="userland/libdom/audio_context.js"' '-DLIBDOM_STREAMS_JS="userland/libdom/streams.js"' '-DLIBJS_INTL_DIR="userland/libjs/intl/"'
         -Iuserland/libpng/include -Iuserland/libcanvas/include -Iuserland/libdraw2d/include -Iuserland/libxml/include -Iuserland/libsvg/include -Iuserland/libmath/include -Iuserland/libjs/port -Iuserland/libjs/include
         -Iuserland/libdom/include -Iuserland/libhtml/include -Iuserland/libpage/include
-        -Iuserland/libflow/include -Iuserland/libgarb/include -Iuserland/libway/include
+        -Iuserland/libflow/include -Iuserland/libgarb/include -Iuserland/libway/include -Iuserland/libway
         -Iuserland/libfetch/include -Iuserland/libimage/include -Iuserland/libwebp/include -Iuserland/libgzip/include
         -Iuserland/libtls/include -Iuserland/libtls/upstream/inc -Iuserland/libflow -Iuserland/apps/yonder
         -Iuserland/libpage/upstream/ryu -Iuserland/libos64/include -Iuserland/libos64
@@ -56,7 +56,8 @@ for name in text.split("LIBSVG_SRCS := ", 1)[1].splitlines()[0].split():
     print("userland/" + name)
 ')
     local objects=() source object private
-    for source in "$unit" ${YONDER_HOST_UNITS:-} tools/test_yonder_gif_host.c tools/test_js_port_calendar.c tools/test_libflow_fonts.c \
+    host_suffix_table "$work" || return 2
+    for source in "$unit" ${YONDER_HOST_UNITS:-} "${host_suffix_sources[@]}" tools/test_yonder_gif_host.c tools/test_js_port_calendar.c tools/test_libflow_fonts.c \
         userland/libjs/runtime/runtime.c userland/libjs/runtime/ledger.c userland/libjs/runtime/owner_incarnation.c userland/libjs/runtime/owner_tickets.c userland/libjs/intl/intl.c userland/libdom/{core,node,collection,content,inner_text,event,timer,window,geometry,classic,style,mixin,modern,view}.c \
         userland/libdom/{storage,performance,url,encoding,screen,base64,implementation,attr}.c \
         userland/libdom/{exception,abort,blob,blob_url,file_reader,fetch,xhr,browsing,crypto,subtle,subtle_core,report,document,frames,clone,clone_pack,message,idle,animation,webanimation,pointer,options,selection,importmap,controls,elements,tables,forms,validity,compare,sheets,rules,point,rect,intersection,resize,kept,css,svg_geometry,image_data,canvas,canvas_path,canvas_path2d,canvas_text,canvas_image,mutation,custom,observer,streams,walker,shadow,adopted,range,data_nodes,hit,audio_buffer,audio_context,media,mse,video,media_session,fullscreen}.c \

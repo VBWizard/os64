@@ -4,6 +4,7 @@
 // rule is one function; the job and libdom only ever ask these.
 
 #include "way/origin.h"
+#include "way/suffix.h"
 #include "os64/fmt.h"
 #include "os64/lock.h"
 #include "os64/mem.h"
@@ -173,15 +174,26 @@ bool way_origin_same(const way_origin_t *a, const way_origin_t *b)
     return a->port == b->port && os64_streq(a->scheme, b->scheme) && os64_streq(a->host, b->host);
 }
 
+// The host half of a tuple origin's site (HTML § obtain a site): its
+// registrable domain (way/suffix.h), or the host itself where it has none,
+// an IP literal or a host that is itself a public suffix. Two hosts are of
+// one site exactly when these are equal, which is HTML's "the same host,
+// or the same non-null registrable domain": a host with none cannot equal
+// another's registrable domain, since that domain is its own.
+static const char *host_site(const char *host)
+{
+    const char *site = way_suffix_site(host);
+    return site != NULL ? site : host;
+}
+
 bool way_origin_same_site(const way_origin_t *a, const way_origin_t *b)
 {
     // HTML § same site: two opaque origins are same site when they are the
-    // same origin. A tuple's site is its scheme and its host's registrable
-    // domain; without the public-suffix list (DEBTS) the host itself stands
-    // in for that, which only ever splits one site into several.
+    // same origin; two tuples when their schemes are the same and their
+    // hosts are of one site.
     if (a->opaque || b->opaque)
         return way_origin_same(a, b);
-    return os64_streq(a->scheme, b->scheme) && os64_streq(a->host, b->host);
+    return os64_streq(a->scheme, b->scheme) && os64_streq(host_site(a->host), host_site(b->host));
 }
 
 // An IPv6 literal (os64's URL keeps it without its brackets, so it holds a
@@ -198,29 +210,11 @@ bool way_host_is_ip(const char *host)
     return !letters && host[0] != '\0';
 }
 
-// The last two labels of a host, or the whole of a host with fewer.
-static const char *last_two_labels(const char *host)
-{
-    size_t n = os64_strlen(host);
-    int32_t dots = 0;
-    for (size_t i = n; i > 0; i--)
-        if (host[i - 1] == '.' && ++dots == 2)
-            return host + i;
-    return host;
-}
-
 way_site_t way_origin_site(const way_origin_t *a, const way_origin_t *b)
 {
     if (way_origin_same(a, b))
         return WAY_SITE_SAME_ORIGIN;
-    if (a->opaque || b->opaque || !os64_streq(a->scheme, b->scheme))
-        return WAY_SITE_CROSS_SITE;
-    if (os64_streq(a->host, b->host))
-        return WAY_SITE_SAME_SITE;
-    if (way_host_is_ip(a->host) || way_host_is_ip(b->host) ||
-        !os64_streq(last_two_labels(a->host), last_two_labels(b->host)))
-        return WAY_SITE_CROSS_SITE;
-    return WAY_SITE_UNKNOWN;
+    return way_origin_same_site(a, b) ? WAY_SITE_SAME_SITE : WAY_SITE_CROSS_SITE;
 }
 
 bool way_origin_serialize(const way_origin_t *o, char *out, size_t cap)
@@ -1261,7 +1255,7 @@ way_metadata_t way_metadata_preflight(const way_metadata_t *m)
 }
 
 // Fetch Metadata § 2.3 step 5, one URL at a time: the furthest answer so
-// far stands (same-origin, same-site, unknown, cross-site, in that order),
+// far stands (same-origin, same-site, cross-site, in that order),
 // and none stays none.
 void way_metadata_hop(way_metadata_t *m, const way_origin_t *to)
 {
@@ -1311,7 +1305,6 @@ void way_identity_h2(const way_identity_t *id, way_dest_t dest, const struct os6
         *http1 = id != NULL && id->http1;
 }
 
-// UNKNOWN has no token: a request whose site is unknown says none of it.
 static const char *site_token(way_site_t site)
 {
     switch (site) {
@@ -1319,7 +1312,6 @@ static const char *site_token(way_site_t site)
     case WAY_SITE_SAME_SITE: return "same-site";
     case WAY_SITE_CROSS_SITE: return "cross-site";
     case WAY_SITE_NONE: return "none";
-    case WAY_SITE_UNKNOWN: break;
     }
     return "cross-site";
 }
@@ -1387,9 +1379,7 @@ bool way_identity_lines(const way_identity_t *id, const way_metadata_t *m, const
     // goes; a trustworthy one is the answer it prefers.
     if (ok && way_dest_navigates(m->dest))
         ok = lines_add(out, cap, &at, "Upgrade-Insecure-Requests: 1", "\r\n");
-    // A site nobody can name yet (WAY_SITE_UNKNOWN) silences all four:
-    // the others alone would describe a request whose site is missing.
-    if (ok && trustworthy && m->site != WAY_SITE_UNKNOWN) {
+    if (ok && trustworthy) {
         ok = lines_add(out, cap, &at, "Sec-Fetch-Site: ", site_token(m->site)) &&
              lines_add(out, cap, &at, "\r\n", NULL) &&
              lines_add(out, cap, &at, "Sec-Fetch-Mode: ", mode_token(m)) &&
@@ -1743,7 +1733,7 @@ struct way_preflight {
 };
 
 // An entry's key, in three pieces, so that looking one up allocates nothing:
-// § 4.9's network partition key (the page's site, by the same-host stand-in),
+// § 4.9's network partition key (way_partition_of, the page's site),
 // the serialized request origin, and the URL.
 typedef struct {
     char partition[WAY_PARTITION_MAX];
@@ -1765,10 +1755,11 @@ static uint64_t hash_bytes(uint64_t h, const char *p, size_t n)
 
 void way_partition_of(const way_origin_t *page, char *out, size_t cap)
 {
-    if (page->opaque)
+    if (page->opaque) {
         os64_snprintf(out, cap, "opaque %lu", (unsigned long)page->id);
-    else
-        os64_snprintf(out, cap, "%s %s", page->scheme, page->host);
+        return;
+    }
+    os64_snprintf(out, cap, "%s %s", page->scheme, host_site(page->host));
 }
 
 static bool key_of(const way_request_t *r, const char *url, Key *k)

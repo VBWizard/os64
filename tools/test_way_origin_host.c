@@ -196,7 +196,17 @@ static void origins(void)
     expect_text("13 IP literal", serialized("http://10.0.0.1:8080/x"), "http://10.0.0.1:8080");
     expect("14 same site ignores ports", same_site("http://a.test", "http://a.test:81"), NULL);
     expect("14 same site keeps the scheme", !same_site("http://a.test", "https://a.test"), NULL);
-    expect("14 subdomains are two sites until the PSL", !same_site("http://a.test", "http://b.a.test"), NULL);
+    expect("14 a subdomain is of its parent's site", same_site("http://a.test", "http://b.a.test"), NULL);
+    expect("14 sibling subdomains are one site", same_site("http://www.a.test", "http://static.a.test"), NULL);
+    expect("14 two names under co.uk are two sites", !same_site("http://example.co.uk", "http://other.co.uk"),
+           NULL);
+    expect("14 two names under one co.uk name are one site",
+           same_site("http://a.example.co.uk", "http://b.example.co.uk"), NULL);
+    expect("14 a public suffix is a site alone", !same_site("http://co.uk", "http://example.co.uk"), NULL);
+    expect("14 a name inside another's tail is not its site", !same_site("http://a.test", "http://b.a.test.evil"),
+           NULL);
+    expect("14 two IPv4 literals sharing a tail are two sites", !same_site("http://10.1.2.3", "http://11.1.2.3"),
+           NULL);
     char small[8];
     way_origin_of("https://long.example.test", 0, &o);
     expect("serialize refuses a short buffer", !way_origin_serialize(&o, small, sizeof(small)), NULL);
@@ -757,6 +767,24 @@ static void cache(void)
     store(c, &pa, url, "Access-Control-Allow-Origin: https://a.test\r\nAccess-Control-Allow-Methods: PUT\r\n"
                        "Access-Control-Max-Age: 600\r\n", 0);
     expect("90 the other origin of one site misses on origin", needed(c, &pb, url, 1), NULL);
+    // The partition is the page's site: its scheme and registrable domain.
+    static const struct { const char *page, *want; } sites[] = {
+        {"https://www.a.test/p", "https a.test"},
+        {"https://static.a.test:8443/", "https a.test"},
+        {"http://www.a.test/", "http a.test"},
+        {"https://a.example.co.uk/", "https example.co.uk"},
+        {"https://co.uk/", "https co.uk"},
+        {"https://10.1.2.3/", "https 10.1.2.3"},
+        {"http://intranet/", "http intranet"},
+    };
+    for (size_t i = 0; i < sizeof(sites) / sizeof(sites[0]); i++) {
+        way_origin_t page;
+        way_origin_of(sites[i].page, 0, &page);
+        char part[WAY_PARTITION_MAX], name[96];
+        way_partition_of(&page, part, sizeof(part));
+        snprintf(name, sizeof(name), "90 partition of %s", sites[i].page);
+        expect_text(name, part, sites[i].want);
+    }
     // 91: the clock is the caller's; nothing here reads a wall clock.
     expect("91 an earlier clock is not an expiry", !needed(c, &pa, url, 0), NULL);
     way_preflight_free(c);
@@ -764,17 +792,27 @@ static void cache(void)
 
 // ── Redirect-taint (§ 2.2.5) ────────────────────────────────────────────
 
-static const char *chain(const char *const *urls, size_t n)
+// The URL list `urls` followed from a page of `page`; `*taint` (unless
+// NULL) is the redirect-taint it ends with, and the answer is the
+// serialized request origin.
+static const char *chain_from(const char *page, const char *const *urls, size_t n, way_rtaint_t *taint)
 {
     static char out[WAY_ORIGIN_TEXT_MAX];
     Req q;
-    req(&q, "http://a.test/", WAY_MODE_CORS, WAY_CREDENTIALS_SAME_ORIGIN, "GET", "", urls[0]);
+    req(&q, page, WAY_MODE_CORS, WAY_CREDENTIALS_SAME_ORIGIN, "GET", "", urls[0]);
     for (size_t i = 1; i < n; i++) {
         bool drop;
         way_redirect_follow(&q.r, 302, urls[i - 1], urls[i], &drop);
     }
     way_request_origin(&q.r, out, sizeof(out));
+    if (taint != NULL)
+        *taint = q.r.rtaint;
     return out;
+}
+
+static const char *chain(const char *const *urls, size_t n)
+{
+    return chain_from("http://a.test/", urls, n, NULL);
 }
 
 static void redirect_taint(void)
@@ -793,6 +831,23 @@ static void redirect_taint(void)
     expect_text("97 same-site taint", chain(bb, 2), "null");
     const char *bca[] = {"http://b.test/", "http://c.test/", "http://a.test/", "http://a.test/x"};
     expect_text("98 never lowered", chain(bca, 4), "null");
+
+    // Between sibling subdomains of one site the taint is same-site, not
+    // cross-site; Fetch serializes any taint but same-origin as `null`.
+    way_rtaint_t taint;
+    const char *sibs[] = {"https://api.a.test/", "https://cdn.a.test/"};
+    expect_text("97 siblings: serialized", chain_from("https://www.a.test/", sibs, 2, &taint), "null");
+    expect("97 siblings: same-site taint", taint == WAY_RTAINT_SAME_SITE, NULL);
+    const char *back[] = {"https://cdn.a.test/", "https://www.a.test/"};
+    chain_from("https://www.a.test/", back, 2, &taint);
+    expect("97 back to the page through a sibling: same-site taint", taint == WAY_RTAINT_SAME_SITE, NULL);
+    const char *own[] = {"https://www.a.test/", "https://cdn.a.test/"};
+    expect_text("94 siblings: from the page's own origin, the origin kept",
+                chain_from("https://www.a.test/", own, 2, &taint), "https://www.a.test");
+    expect("94 siblings: and the taint same-origin", taint == WAY_RTAINT_SAME_ORIGIN, NULL);
+    const char *uk[] = {"https://example.co.uk/", "https://other.co.uk/"};
+    chain_from("https://www.a.test/", uk, 2, &taint);
+    expect("95 two names under co.uk: cross-site taint", taint == WAY_RTAINT_CROSS_SITE, NULL);
 }
 
 // ── Credentials, Set-Cookie and the redirect rewrite (§ 4.5–4.7) ───────
@@ -1108,14 +1163,90 @@ static const char *line_value(const char *block, const char *name)
     return "<absent>";
 }
 
+// One request as the PS.2 captures saw it (Chrome for Testing 159 and
+// Firefox 161, 2026-12-12): a page of `page` asks with `method`, `mode` and
+// `dest`, and follows the URL list `urls` (`preflight`: the preflight for
+// its first URL instead). Each hop as "site mode dest origin", the Origin
+// "<none>" where it sends none, the hops joined by " | ".
+static const char *captured(const char *page, const char *method, way_mode_t mode, way_dest_t dest,
+                            bool preflight, const char *const *urls, size_t n)
+{
+    static char out[1024];
+    Req q;
+    way_refusal_t why;
+    req(&q, page, mode, WAY_CREDENTIALS_SAME_ORIGIN, method, "", urls[0]);
+    way_metadata_t m = request_from(page, dest, mode);
+    if (preflight)
+        m = way_metadata_preflight(&m);
+    size_t at = 0;
+    out[0] = '\0';
+    for (size_t i = 0; i < n && at < sizeof(out); i++) {
+        bool drop;
+        if (i > 0)
+            way_redirect_follow(&q.r, 302, urls[i - 1], urls[i], &drop);
+        hop(&q, urls[i], &why);
+        char lines[WAY_IDENTITY_MAX], site[64], mode_text[64], origin[WAY_ORIGIN_TEXT_MAX];
+        snprintf(lines, sizeof(lines), "%s", hop_lines(&m, NULL, urls[i], 0));
+        snprintf(site, sizeof(site), "%s", line_value(lines, "Sec-Fetch-Site"));
+        snprintf(mode_text, sizeof(mode_text), "%s", line_value(lines, "Sec-Fetch-Mode"));
+        if (!way_origin_header(&q.r, urls[i], origin, sizeof(origin)))
+            snprintf(origin, sizeof(origin), "<none>");
+        at += (size_t)snprintf(out + at, sizeof(out) - at, "%s%s %s %s %s", i > 0 ? " | " : "", site, mode_text,
+                               line_value(lines, "Sec-Fetch-Dest"), origin);
+    }
+    return out;
+}
+
+// The captures' table, row by row: page a.test, sibling api.a.test, a
+// second sibling api2.a.test, another site b.test, all https. Chrome and
+// Firefox agree on every row but the sibling-to-sibling chain's second
+// hop, where Chrome says same-site and Firefox cross-site; yonder says
+// same-site, as Chrome and Fetch Metadata's walk over the URL list do. The
+// two chains show the two tests apart: Origin is `null` once a hop is not
+// same-origin (the redirect-taint), while Sec-Fetch-Site stays same-site
+// until a hop leaves the site.
+static void captures(void)
+{
+    const char *own[] = {"https://a.test/v"};
+    expect_text("captured: fetch own origin",
+                captured("https://a.test/p", "GET", WAY_MODE_CORS, WAY_DEST_EMPTY, false, own, 1),
+                "same-origin cors empty <none>");
+    const char *sib[] = {"https://api.a.test/v"};
+    expect_text("captured: fetch sibling",
+                captured("https://a.test/p", "GET", WAY_MODE_CORS, WAY_DEST_EMPTY, false, sib, 1),
+                "same-site cors empty https://a.test");
+    expect_text("captured: preflight to sibling",
+                captured("https://a.test/p", "PUT", WAY_MODE_CORS, WAY_DEST_EMPTY, true, sib, 1),
+                "same-site cors empty https://a.test");
+    expect_text("captured: the PUT after it",
+                captured("https://a.test/p", "PUT", WAY_MODE_CORS, WAY_DEST_EMPTY, false, sib, 1),
+                "same-site cors empty https://a.test");
+    const char *pic[] = {"https://api.a.test/i.png"};
+    expect_text("captured: picture from sibling",
+                captured("https://a.test/p", "GET", WAY_MODE_NO_CORS, WAY_DEST_IMAGE, false, pic, 1),
+                "same-site no-cors image <none>");
+    const char *other[] = {"https://b.test/v"};
+    expect_text("captured: fetch other site",
+                captured("https://a.test/p", "GET", WAY_MODE_CORS, WAY_DEST_EMPTY, false, other, 1),
+                "cross-site cors empty https://a.test");
+    const char *away[] = {"https://api.a.test/1", "https://b.test/2", "https://api.a.test/3"};
+    expect_text("captured: chain sibling, other site, sibling",
+                captured("https://a.test/p", "GET", WAY_MODE_CORS, WAY_DEST_EMPTY, false, away, 3),
+                "same-site cors empty https://a.test | cross-site cors empty null | cross-site cors empty null");
+    const char *sibs[] = {"https://api.a.test/1", "https://api2.a.test/2"};
+    expect_text("captured: chain sibling, second sibling",
+                captured("https://a.test/p", "GET", WAY_MODE_CORS, WAY_DEST_EMPTY, false, sibs, 2),
+                "same-site cors empty https://a.test | same-site cors empty null");
+}
+
 static void metadata(void)
 {
     static const way_identity_t hinted = {.hints = "sec-ch-ua: \"B\";v=\"1\"\r\nsec-ch-ua-mobile: ?0\r\n",
                                           .language = "en-US,en;q=0.9"};
     way_metadata_t m;
 
-    // Sec-Fetch-Site's four answers. Same site is the same scheme and host,
-    // ports aside, until the public-suffix list lands.
+    // Sec-Fetch-Site's four answers. Same site is the same scheme and the
+    // same registrable domain, ports aside.
     m = request_from("https://a.test/p", WAY_DEST_IMAGE, WAY_MODE_NO_CORS);
     expect_text("site: same-origin", line_value(hop_lines(&m, NULL, "https://a.test/i.png", false), "Sec-Fetch-Site"),
                 "same-origin");
@@ -1327,22 +1458,29 @@ static void metadata(void)
     expect_text("priority: a preset without a table sends none",
                 line_value(hop_lines(&m, &hinted, "https://a.test/i.png", false), "Priority"), "<absent>");
 
-    // WHAT IS KNOWN OF A SITE without the public-suffix list
-    // (way_origin_site): each class, and the sibling hosts nobody can
-    // judge yet.
+    // HOW ONE ORIGIN STANDS TO ANOTHER (way_origin_site), by the
+    // public-suffix list: each class. Two names under one private suffix
+    // of the list are tools/test_way_suffix_host.c's, which picks the
+    // suffix from the list's own text.
     static const struct { const char *a, *b; way_site_t want; const char *name; } kin[] = {
         {"https://www.a.test/", "https://www.a.test/x", WAY_SITE_SAME_ORIGIN, "the same origin"},
         {"https://www.a.test/", "https://www.a.test:8443/", WAY_SITE_SAME_SITE, "the same host, another port"},
         {"https://www.a.test/", "http://www.a.test/", WAY_SITE_CROSS_SITE, "the same host, another scheme"},
-        {"https://www.a.test/", "https://www.b.test/", WAY_SITE_CROSS_SITE, "the last two labels differ"},
+        {"https://www.a.test/", "https://www.b.test/", WAY_SITE_CROSS_SITE, "two registrable domains"},
         {"https://a.test/", "https://b.a.test.evil/", WAY_SITE_CROSS_SITE, "a name inside another's tail"},
-        {"https://www.a.test/", "https://static.a.test/", WAY_SITE_UNKNOWN, "sibling subdomains"},
-        {"https://a.test/", "https://www.a.test/", WAY_SITE_UNKNOWN, "a host and its subdomain"},
-        {"https://a.github.io/", "https://b.github.io/", WAY_SITE_UNKNOWN, "two sites under one public suffix"},
-        {"https://x.a.com/", "https://y.b.a.com/", WAY_SITE_UNKNOWN, "deeper siblings"},
+        {"https://www.a.test/", "https://static.a.test/", WAY_SITE_SAME_SITE, "sibling subdomains"},
+        {"https://a.test/", "https://www.a.test/", WAY_SITE_SAME_SITE, "a host and its subdomain"},
+        {"https://x.a.test/", "https://y.b.a.test/", WAY_SITE_SAME_SITE, "deeper siblings"},
+        {"https://www.a.test/", "http://static.a.test/", WAY_SITE_CROSS_SITE, "siblings, another scheme"},
+        {"https://a.example.co.uk/", "https://b.example.co.uk/", WAY_SITE_SAME_SITE, "siblings under co.uk"},
+        {"https://example.co.uk/", "https://other.co.uk/", WAY_SITE_CROSS_SITE, "two names under co.uk"},
+        {"https://co.uk/", "https://example.co.uk/", WAY_SITE_CROSS_SITE, "a public suffix and a name under it"},
+        {"https://example.com/", "https://example.com./", WAY_SITE_CROSS_SITE, "a trailing dot is another host"},
         {"https://10.1.2.3/", "https://11.1.2.3/", WAY_SITE_CROSS_SITE, "two IPv4 literals sharing a tail"},
         {"https://10.1.2.3/", "https://www.2.3/", WAY_SITE_CROSS_SITE, "an IPv4 literal and a name"},
         {"http://intranet/", "http://other/", WAY_SITE_CROSS_SITE, "two single-label hosts"},
+        // An ending the list does not name is a public suffix of one label
+        // (its `*` rule), so a single label is a site alone.
         {"http://intranet/", "http://www.intranet/", WAY_SITE_CROSS_SITE, "a single label and a name under it"},
         {"file:///x", "https://a.test/", WAY_SITE_CROSS_SITE, "an opaque origin"},
     };
@@ -1364,25 +1502,36 @@ static void metadata(void)
     way_origin_t six_b = {.scheme = "https", .host = "::ffff:11.1.2.3", .port = 443};
     expect("site known: two IPv6 literals sharing a tail", way_origin_site(&six_a, &six_b) == WAY_SITE_CROSS_SITE,
            NULL);
-    // A request whose site is unknown says no Fetch Metadata, all four
-    // together; the browser's own lines still go.
+    // A sibling subdomain is same-site, and its request carries all of
+    // Fetch Metadata in the places any request's lines take.
     m = request_from("https://www.a.test/p", WAY_DEST_IMAGE, WAY_MODE_NO_CORS);
-    expect_text("unknown: a sibling's picture says none of it",
-                hop_lines(&m, &hinted, "https://static.a.test/i.png", false),
-                "sec-ch-ua: \"B\";v=\"1\"\r\nsec-ch-ua-mobile: ?0\r\nAccept-Language: en-US,en;q=0.9\r\n");
+    expect_text("sibling: a sibling's picture", hop_lines(&m, &hinted, "https://static.a.test/i.png", false),
+                "sec-ch-ua: \"B\";v=\"1\"\r\nsec-ch-ua-mobile: ?0\r\nSec-Fetch-Site: same-site\r\n"
+                "Sec-Fetch-Mode: no-cors\r\nSec-Fetch-Dest: image\r\nAccept-Language: en-US,en;q=0.9\r\n");
+    // Chrome's three lines for a page's cors fetch to its sibling
+    // subdomain, as captured for this slice: dest empty, mode cors,
+    // site same-site.
+    m = request_from("https://www.a.test/p", WAY_DEST_EMPTY, WAY_MODE_CORS);
+    expect_text("sibling: a cors fetch, as Chrome sends it", hop_lines(&m, NULL, "https://api.a.test/v", false),
+                "Sec-Fetch-Site: same-site\r\nSec-Fetch-Mode: cors\r\nSec-Fetch-Dest: empty\r\n");
     m = navigation_from(WAY_BY_PERSON, "https://www.a.test/p");
-    expect_text("unknown: a person's link to a sibling keeps only the upgrade",
-                hop_lines(&m, NULL, "https://static.a.test/", false), "Upgrade-Insecure-Requests: 1\r\n");
+    expect_text("sibling: a person's link to a sibling", hop_lines(&m, NULL, "https://static.a.test/", false),
+                "Upgrade-Insecure-Requests: 1\r\nSec-Fetch-Site: same-site\r\nSec-Fetch-Mode: navigate\r\n"
+                "Sec-Fetch-User: ?1\r\nSec-Fetch-Dest: document\r\n");
     m = request_from("https://www.a.test/p", WAY_DEST_SCRIPT, WAY_MODE_NO_CORS);
-    hop_lines(&m, NULL, "https://www.a.test/1", false);
-    expect_text("unknown: a hop to a sibling silences a same-origin request from there on",
-                hop_lines(&m, NULL, "https://static.a.test/2", false), "");
-    expect_text("unknown: and back on the origin it stays silent",
-                hop_lines(&m, NULL, "https://www.a.test/3", false), "");
-    expect_text("unknown: a hop that is certainly cross-site speaks again",
+    expect_text("sibling: a same-origin request starts same-origin",
+                line_value(hop_lines(&m, NULL, "https://www.a.test/1", false), "Sec-Fetch-Site"), "same-origin");
+    expect_text("sibling: a hop to a sibling is same-site",
+                line_value(hop_lines(&m, NULL, "https://static.a.test/2", false), "Sec-Fetch-Site"), "same-site");
+    expect_text("sibling: and back on the origin it stays same-site",
+                line_value(hop_lines(&m, NULL, "https://www.a.test/3", false), "Sec-Fetch-Site"), "same-site");
+    expect_text("sibling: a hop to another site is cross-site",
                 line_value(hop_lines(&m, NULL, "https://www.b.test/4", false), "Sec-Fetch-Site"), "cross-site");
+    m = request_from("https://example.co.uk/p", WAY_DEST_IMAGE, WAY_MODE_NO_CORS);
+    expect_text("sibling: two names under co.uk are cross-site",
+                line_value(hop_lines(&m, NULL, "https://other.co.uk/i.png", false), "Sec-Fetch-Site"), "cross-site");
     m = navigation_from(WAY_BY_BROWSER, "https://www.a.test/p");
-    expect_text("unknown: the browser's own navigation is none, wherever it goes",
+    expect_text("sibling: the browser's own navigation is none, wherever it goes",
                 line_value(hop_lines(&m, NULL, "https://static.a.test/", false), "Sec-Fetch-Site"), "none");
 
     // The browser's Reload: the preset's Cache-Control first, on any hop;
@@ -1774,6 +1923,7 @@ int main(void)
     response_types();
     origin_headers();
     metadata();
+    captures();
     orders();
     referrers();
     mixed_content();
