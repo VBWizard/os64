@@ -521,7 +521,7 @@ bool ax210_decode_assoc_reply(ax210_fw_span_t payload, const ax210_beacon_t *pee
 }
 
 bool ax210_decode_addba(ax210_fw_span_t payload, const ax210_beacon_t *peer,
-                        const uint8_t station[6], uint8_t response[9])
+                        const uint8_t station[6], ax210_addba_t *request)
 {
     const uint8_t *action = station_reply(payload, peer, station, 0xd0);
     if (!action || action[0] != 3 || action[1] != 0 ||
@@ -529,7 +529,9 @@ bool ax210_decode_addba(ax210_fw_span_t payload, const ax210_beacon_t *peer,
         return false;
     // Preserve the dialog token, TID and BA policy. Decline the session
     // before the AP can send aggregates that need a reorder buffer.
-    memcpy(response, (uint8_t[]){3, 1, action[2], 37, 0, action[3] & 0x3e, 0, 0, 0}, 9);
+    request->parameters = read16(action + 3);
+    request->start_sequence = read16(action + 7) >> 4;
+    memcpy(request->decline, (uint8_t[]){3, 1, action[2], 37, 0, action[3] & 0x3e, 0, 0, 0}, 9);
     return true;
 }
 

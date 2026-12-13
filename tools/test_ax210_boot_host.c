@@ -1021,11 +1021,17 @@ static void check_split_rx(ax210_boot_dma_t *dma, const uint8_t sta[6], const ui
 {
     unsigned start = debug_rx_delivered;
     post_split(dma, sta, bssid, pn + 20, 0x81); // Orphan cannot advance the PN.
-    post_split(dma, sta, bssid, pn, 0);
+    uint8_t *sample = post_split(dma, sta, bssid, pn, 0);
+    put32(sample + 36, 0x5303); // VHT80 MCS3
+    sample[5] |= 1u << 5;
     post_msix(1, 0);
     ++station_wakes;
     advance(1);
     assert(debug_rx_delivered == start + 1);
+    const char *report = ax210_probe_report();
+    assert(strstr(report, "ampdu=1 legacy=0 other=0") && strstr(report, "mhz80=1 other_width=0"));
+    assert(strstr(report, "rx_vht_mcs: 0=0 1=0 2=0 3=1 4=0 5=0 6=0 7=0\n"));
+    assert(strstr(report, "rx_ht_mcs: 0=0 1=0 2=0 3=0 4=0 5=0 6=0 7="));
 
     // A copied header may have the QoS aggregation bit cleared by hardware.
     post_split(dma, sta, bssid, pn, 1)[64 + 24] &= ~0x80u;
@@ -1118,6 +1124,7 @@ static void check_rx_diagnostics(ax210_boot_dma_t *dma, const uint8_t sta[6], co
 
     kDebugLevel = 0;
     assert(!strstr(ax210_probe_report(), "rx_unicast:"));
+    assert(!strstr(ax210_probe_report(), "rx_rates:") && !strstr(ax210_probe_report(), "rx_addba:"));
     post_dhcp_reply(dma, sta, bssid, pn + 1, random_u32(), DHCP_MSG_ACK, false);
     post_msix(1, 0);
     ++station_wakes;
@@ -1396,13 +1403,21 @@ static void run_live_dhcp(ax210_boot_dma_t *dma, const uint8_t sta[6], const uin
         memcpy(action + 68, sta, 6);
         memcpy(action + 74, bssid, 6);
         memcpy(action + 80, bssid, 6);
-        memcpy(action + 88, (uint8_t[]){3, 0, 52, 14, 16, 0, 0, 0, 0}, 9);
+        memcpy(action + 88, (uint8_t[]){3, 0, 52, 15, 16, 0, 0, 0xc0, 0xab}, 9);
+        if (rx_debug) {
+            uint8_t *again = post_packet(dma, 0, 0xc1, 0x80, 0, 64 + 33);
+            memcpy(again, action, 64 + 33);
+            ++station_wakes;
+        }
         ++station_wakes;
         advance(1);
         const ax210_command_tfd_t *mgmt = (const void *)((const uint8_t *)dma + sizeof(*dma) + PAGE_SIZE);
         const uint8_t *cmd = (const void *)(uintptr_t)(mgmt[management_next].address + kHHDMOffset);
         assert(cmd[32] == 0xd0 && cmd[3] == 1 && cmd[4] == 33);
         assert(memcmp(cmd + 56, (uint8_t[]){3, 1, 52, 37, 0, 14, 0, 0, 0}, 9) == 0);
+        if (rx_debug)
+            assert(strstr(ax210_probe_report(), "rx_addba: requests=2 declines_posted=1 busy=1 tids=0x0008 "
+                          "last_tid=3 immediate=1 amsdu=1 window=64 ssn=2748\n"));
         inject_tx_completion(dma, 1, ++management_next);
         ++station_wakes;
         rotate_group(dma, &management_next, command, sta, bssid);

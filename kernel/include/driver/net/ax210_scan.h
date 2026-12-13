@@ -60,8 +60,13 @@ ax210_station_phy_t ax210_select_phy(const ax210_ap_phy_t *ap, unsigned channel,
 size_t ax210_encode_assoc_body(const ax210_beacon_t *peer, ax210_station_phy_t phy, uint8_t body[AX210_ASSOC_BODY_MAX]);
 bool ax210_decode_assoc_reply(ax210_fw_span_t payload, const ax210_beacon_t *peer,
                               const uint8_t station[6], uint16_t *status, uint16_t *aid, ax210_ap_phy_t *phy);
+typedef struct {
+    uint8_t decline[9];
+    uint16_t parameters, start_sequence;
+} ax210_addba_t;
+
 bool ax210_decode_addba(ax210_fw_span_t payload, const ax210_beacon_t *peer,
-                        const uint8_t station[6], uint8_t response[9]);
+                        const uint8_t station[6], ax210_addba_t *request);
 bool ax210_decode_eapol_key(ax210_fw_span_t payload, const ax210_beacon_t *peer,
                             const uint8_t station[6], bool *message_one, ax210_fw_span_t *eapol_frame);
 #define AX210_RX_TID_COUNT 17u  // 16 QoS TIDs and the non-QoS data sequence.

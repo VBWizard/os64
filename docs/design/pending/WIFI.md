@@ -535,6 +535,19 @@ number checks. `retry_bit` includes marked frames rejected during decode.
 Use the change in `retry_decoded` divided by the change in `decoded` within
 one association to measure the share of decoded frames marked Retry.
 A marked frame may be the first copy delivered to the host.
+With `DEBUG_NET`, `rx_addba` counts requests handled on the authorized
+path, declines posted to the management queue and requests skipped while
+busy. The TID mask covers the boot. The remaining sample fields describe
+the latest request, including the starting sequence and requested window.
+A posted decline does not prove the AP received it. `rx_rates` counts
+accepted protected unicast descriptors. Its TID mask uses bit 16 for
+non-QoS traffic. `ampdu` reports the firmware PHY flag independently of
+Block Ack negotiation. `rx_ht_mcs` and `rx_vht_mcs` group single-stream
+MCS 0–7 by modulation. Subtract samples from the same association for a
+transfer. [Intel rate fields](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/fw/api/rs.h#L473-L525)
+and [RX PHY flags](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/fw/api/rx.h#L246-L253)
+define the reported fields.
+
 The CRC and overrun counters cover all reported receive frames during the
 authorized session, including traffic whose addresses cannot be trusted.
 
@@ -649,6 +662,16 @@ subframes individually. [Intel RX descriptor flags](https://github.com/torvalds/
 and [OpenBSD iwx receive handling](https://github.com/openbsd/src/blob/f133b38f0e87720f82ec740eb05264298ecab82a/sys/dev/pci/if_iwx.c#L5317-L5324)
 show the split indicator and the distinction between index zero and later
 subframes.
+
+On the P5 with split delivery and zero-based indices, checked VHT80
+downloads reached 6.37 and 7.28 Mbps at 4 MiB, then 6.29 and 5.62 Mbps
+at 16 MiB. The same first-generation lease survived all 40 MiB. The
+driver accepted 29,300 split subframes with 14,650 starts and ends.
+There were six equal packet numbers and six unexpected continuations.
+The two shorter runs held zero TCP segments out of order. The longer
+pair held 2,406 and dropped 393 out of order. Ten gateway echoes under
+load averaged 270 ms with a 347 ms peak, versus 4.2 ms idle. Decoded
+unicast data still showed 100% Retry.
 
 The driver disables TX A-MPDU for all TIDs when it creates the AP peer.
 Association updates the peer's width without changing those TIDs. The

@@ -539,6 +539,9 @@ static uint32_t s_last_rate_flags, s_last_rx_rate_flags;
 static uint64_t s_ht_success, s_vht_success;
 // Boot-wide DEBUG_NET counters for protected unicast data from our AP.
 // Fragmented DMA buffers are counted separately before the peer is known.
+static uint64_t s_addba_seen, s_addba_busy, s_addba_posted;
+static uint32_t s_last_addba, s_addba_tid_mask, s_rx_tid_mask;
+static uint64_t s_rx_ampdu, s_rx_legacy, s_rx_other, s_rx_mcs[2][8], s_rx_width[4];
 static uint64_t s_split_accepted, s_split_invalid, s_split_first, s_split_last;
 static uint64_t s_ccmp_rx[AX210_CCMP_OK + 1], s_rx_retry, s_rx_retry_decoded, s_rx_key_drop;
 static uint64_t s_rx_equal_pn, s_rx_older_pn, s_rx_fragment_buffers;
@@ -2217,11 +2220,20 @@ static void post_station_frame(bool associate)
         printf("ax210: association request queued on channel %u\n", link.phy_channel);
 }
 
-static void decline_block_ack(const uint8_t response[9])
+static void decline_block_ack(const ax210_addba_t *request)
 {
     // Control traffic has its own staging area and one outstanding reply.
     // The AP can retry a request while this slot or the rekey path is busy.
-    if (link.ba_deadline || (link.live_mgmt && link.live_tx_pending))
+    bool busy = link.ba_deadline || (link.live_mgmt && link.live_tx_pending);
+    if (kDebugLevel & DEBUG_NET) {
+        uint32_t tid = (request->parameters >> 2) & 15u;
+        uint32_t sample = request->parameters | (uint32_t)request->start_sequence << 16;
+        __atomic_store_n(&s_last_addba, sample, __ATOMIC_RELAXED);
+        __atomic_fetch_or(&s_addba_tid_mask, 1u << tid, __ATOMIC_RELAXED);
+        __atomic_add_fetch(&s_addba_seen, 1, __ATOMIC_RELAXED);
+        __atomic_add_fetch(busy ? &s_addba_busy : &s_addba_posted, 1, __ATOMIC_RELAXED);
+    }
+    if (busy)
         return;
     size_t offset = data_bc_offset() + AX210_MGMT_BC_BYTES;
     unsigned sequence = link.mgmt_next++;
@@ -2239,7 +2251,7 @@ static void decline_block_ack(const uint8_t response[9])
     memcpy(cmd->header + 16, link.target->bssid, 6);
     cmd->header[22] = sequence << 4;
     cmd->header[23] = sequence >> 4;
-    memcpy(cmd->body, response, 9);
+    memcpy(cmd->body, request->decline, sizeof(request->decline));
     link.ba_cursor = (uint16_t)link.mgmt_next;
     link.ba_deadline = micros_now() + 1000000;
     submit_station_tx(cmd, offset, false, link.mgmt_next, 24, 9);
@@ -2960,6 +2972,28 @@ static void deliver_station_frame(const ax210_ccmp_rx_t *rx)
     net_device_rx(&s_wifi_dev, frame, ETH_HDR_LEN + length);
 }
 
+// Sample accepted unicast descriptors, including each piece of a split
+// A-MSDU. The PHY A-MPDU flag does not imply a negotiated Block Ack session.
+static void record_unicast_rate(const uint8_t *desc, uint8_t tid)
+{
+    uint32_t rate;
+    memcpy(&rate, desc + 36, sizeof(rate)); // RX_MPDU v3 rate_n_flags.
+    __atomic_store_n(&s_last_rx_rate_flags, rate, __ATOMIC_RELAXED);
+    __atomic_fetch_or(&s_rx_tid_mask, 1u << tid, __ATOMIC_RELAXED);
+    if (desc[5] & (1u << 5))
+        __atomic_add_fetch(&s_rx_ampdu, 1, __ATOMIC_RELAXED);
+    unsigned mode = (rate >> 8) & 7u;
+    unsigned width = (rate >> 11) & 7u;
+    unsigned mcs = rate & (mode == 2 ? 7u : 15u);
+    if (mode <= 1)
+        __atomic_add_fetch(&s_rx_legacy, 1, __ATOMIC_RELAXED);
+    else if (mode <= 3 && mcs < 8 && !(rate & (1u << 4)))
+        __atomic_add_fetch(&s_rx_mcs[mode - 2][mcs], 1, __ATOMIC_RELAXED);
+    else
+        __atomic_add_fetch(&s_rx_other, 1, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&s_rx_width[width < 3 ? width : 3], 1, __ATOMIC_RELAXED);
+}
+
 static void observe_protected_rx(ax210_fw_span_t payload)
 {
     ax210_ccmp_rx_t rx;
@@ -3031,11 +3065,8 @@ static void observe_protected_rx(ax210_fw_span_t payload)
     spinlock_release_irqrestore(&s_station.lock, flags);
     // Protocol handlers can enqueue a reply and therefore take the same lock.
     if (accepted && s_wpa2_live) {
-        if (!rx.group && (kDebugLevel & DEBUG_NET)) {
-            uint32_t rx_rate;
-            memcpy(&rx_rate, payload.data + 36, sizeof(rx_rate)); // RX_MPDU v3 rate_n_flags.
-            __atomic_store_n(&s_last_rx_rate_flags, rx_rate, __ATOMIC_RELAXED);
-        }
+        if (count)
+            record_unicast_rate(payload.data, rx.tid);
         link.peer_seen = micros_now();
         if (rx.ethertype == 0x888e && !rx.group && memcmp(rx.source, link.target->bssid, 6) == 0) {
             if (rx.network.length < 4)
@@ -3134,9 +3165,9 @@ static void handle_packet(const ax210_notification_t *packet)
                 station_queue_eapol(eapol);
                 return;
             }
-            uint8_t decline[9];
-            if (link.phy.mode && ax210_decode_addba(packet->payload, link.target, link.mac, decline)) {
-                decline_block_ack(decline);
+            ax210_addba_t request;
+            if (link.phy.mode && ax210_decode_addba(packet->payload, link.target, link.mac, &request)) {
+                decline_block_ack(&request);
                 return;
             }
             ax210_beacon_t beacon;
@@ -4424,6 +4455,36 @@ size_t ax210_copy_report(char *out, size_t capacity)
                  (unsigned long)__atomic_load_n(&s_split_first, __ATOMIC_RELAXED),
                  (unsigned long)__atomic_load_n(&s_split_last, __ATOMIC_RELAXED));
         size += strnlen(out + size, capacity - size - 1);
+        uint32_t sample = __atomic_load_n(&s_last_addba, __ATOMIC_RELAXED);
+        snprintf(out + size, capacity - size,
+                 "rx_addba: requests=%lu declines_posted=%lu busy=%lu tids=0x%04x "
+                 "last_tid=%u immediate=%u amsdu=%u window=%u ssn=%u\n"
+                 "rx_rates: tids=0x%05x ampdu=%lu legacy=%lu other=%lu "
+                 "mhz20=%lu mhz40=%lu mhz80=%lu other_width=%lu\n",
+                 (unsigned long)__atomic_load_n(&s_addba_seen, __ATOMIC_RELAXED),
+                 (unsigned long)__atomic_load_n(&s_addba_posted, __ATOMIC_RELAXED),
+                 (unsigned long)__atomic_load_n(&s_addba_busy, __ATOMIC_RELAXED),
+                 __atomic_load_n(&s_addba_tid_mask, __ATOMIC_RELAXED),
+                 (sample >> 2) & 15u, (sample >> 1) & 1u, sample & 1u, (sample >> 6) & 1023u, sample >> 16,
+                 __atomic_load_n(&s_rx_tid_mask, __ATOMIC_RELAXED),
+                 (unsigned long)__atomic_load_n(&s_rx_ampdu, __ATOMIC_RELAXED),
+                 (unsigned long)__atomic_load_n(&s_rx_legacy, __ATOMIC_RELAXED),
+                 (unsigned long)__atomic_load_n(&s_rx_other, __ATOMIC_RELAXED),
+                 (unsigned long)__atomic_load_n(&s_rx_width[0], __ATOMIC_RELAXED),
+                 (unsigned long)__atomic_load_n(&s_rx_width[1], __ATOMIC_RELAXED),
+                 (unsigned long)__atomic_load_n(&s_rx_width[2], __ATOMIC_RELAXED),
+                 (unsigned long)__atomic_load_n(&s_rx_width[3], __ATOMIC_RELAXED));
+        size += strnlen(out + size, capacity - size - 1);
+        for (unsigned mode = 0; mode < 2; ++mode) {
+            snprintf(out + size, capacity - size, "rx_%s_mcs:", mode ? "vht" : "ht");
+            size += strnlen(out + size, capacity - size - 1);
+            for (unsigned mcs = 0; mcs < 8; ++mcs) {
+                snprintf(out + size, capacity - size, " %u=%lu%s", mcs,
+                         (unsigned long)__atomic_load_n(&s_rx_mcs[mode][mcs], __ATOMIC_RELAXED),
+                         mcs == 7 ? "\n" : "");
+                size += strnlen(out + size, capacity - size - 1);
+            }
+        }
         snprintf(out + size, capacity - size, "tx_feedback: reports=%lu no_ack_attempts=%lu last_rate_flags=0x%08x\ntsc_hz=%lu\n",
                  (unsigned long)__atomic_load_n(&s_feedback_reports, __ATOMIC_RELAXED),
                  (unsigned long)__atomic_load_n(&s_no_ack_attempts, __ATOMIC_RELAXED),
