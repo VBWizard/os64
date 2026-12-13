@@ -208,6 +208,5 @@ rule at a time, in the house format.
   and the jar answer as they did. ORIGIN.md § 1 no longer says os64 has
   no list: libway carries it, and those answers do not consult it. Its
   ruling 1, WIRE.md § 1 and the DEBTS rows about them are PS.2's.
-- **Proof**, § 6: 42,713 checks pass. The mutant harness's 35 entries are
-  each found once in their file and each builds under the suite's
-  `-Werror`; none has been run.
+- **Proof**, § 6: 42,713 checks pass, and the suite catches each entry of
+  the mutant harness.

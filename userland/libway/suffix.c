@@ -69,6 +69,8 @@ static size_t labels_end(const char *host)
     for (size_t i = 0; i < end; i++)
         if (host[i] == '.' && (i == 0 || host[i - 1] == '.'))
             return 0;
+    // A host that is one dot has `end` 0: tested first, so host[end - 1] is
+    // never read from before the string.
     if (end == 0 || host[end - 1] == '.')
         return 0;
     return end;

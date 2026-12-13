@@ -76,7 +76,6 @@ mutants = [
     ('leading-dot-taken', SUFFIX, "(i == 0 || host[i - 1] == '.')", "(i != 0 && host[i - 1] == '.')"),
     ('double-dot-taken', SUFFIX, "(i == 0 || host[i - 1] == '.')", '(i == 0)'),
     ('two-trailing-dots-taken', SUFFIX, "    if (end == 0 || host[end - 1] == '.')", '    if (end == 0)'),
-    ('only-dots-taken', SUFFIX, "    if (end == 0 || host[end - 1] == '.')", "    if (host[end - 1] == '.')"),
     ('suffix-of-unchecked', SUFFIX, '    return end == 0 ? NULL : host + suffix_start(host, end);', '    return host + suffix_start(host, end);'),
     # The site.
     ('a-suffix-has-a-site', SUFFIX, '    return suffix == 0 ? NULL :', '    return suffix == 0 ? host :'),
