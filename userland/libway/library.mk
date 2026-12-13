@@ -4,8 +4,12 @@
 # (the I/O half), libpage (what a page asks), libhtml (the tree a page
 # is) and libos64.
 LIBWAY_SRCS := libway/session.c libway/load.c libway/jar.c libway/cache.c libway/origin.c \
-               libway/frame_policy.c libway/opener_policy.c
-LIBWAY_OBJS := $(patsubst %,$(OBJ)/pic/%.o,$(LIBWAY_SRCS))
+               libway/frame_policy.c libway/opener_policy.c libway/suffix.c
+# The public-suffix table is generated from the pinned list at build time
+# (PUBLIC_SUFFIX.md) and never checked in, so it is an object of its own
+# beside the sources'.
+LIBWAY_SUFFIX_TABLE := $(OBJ)/pic/libway/suffix_table.c
+LIBWAY_OBJS := $(patsubst %,$(OBJ)/pic/%.o,$(LIBWAY_SRCS)) $(LIBWAY_SUFFIX_TABLE).o
 LIBWAY_SO := $(BIN)/libway.so
 LIBWAY_CFLAGS = $(LIBOS64_CFLAGS) -O2 -fvisibility=hidden -I$(CURDIR)/libway/include
 LIBWAY_BASE = $(patsubst libway.so=%,%,$(filter libway.so=%,$(LIB_BASE_PAIRS)))
@@ -24,5 +28,12 @@ $(LIBWAY_SO): $(LIBWAY_OBJS) $(LIBFETCH_SO) $(LIBPAGE_SO) $(LIBHTML_SO) $(LIBOS6
 $(OBJ)/pic/libway/%.c.o: libway/%.c libway/library.mk GNUmakefile
 	@mkdir -p "$(dir $@)"
 	$(CC) $(LIBWAY_CFLAGS) -c $< -o $@
+
+$(LIBWAY_SUFFIX_TABLE): libway/psl/public_suffix_list.dat tools/psl_table.py
+	@mkdir -p "$(@D)"
+	$(CURDIR)/tools/psl_table.py libway/psl/public_suffix_list.dat $@
+
+$(LIBWAY_SUFFIX_TABLE).o: $(LIBWAY_SUFFIX_TABLE) libway/library.mk GNUmakefile
+	$(CC) $(LIBWAY_CFLAGS) -I$(CURDIR)/libway -c $< -o $@
 
 -include $(LIBWAY_OBJS:.o=.d)
