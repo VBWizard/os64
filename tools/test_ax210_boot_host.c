@@ -49,6 +49,7 @@ static unsigned station_wakes;
 static unsigned radio_session = 1;
 static bool lifecycle, dual_band, high_absent, high_fallback, high_delayed;
 static bool tx_timeout, ba_window, rx_debug, phy_test;
+static bool retry_rank, retry_missing, retry_incompatible;
 static bool wide_join, ht40_join, retry_qos, setup_fault, tx_burst, radio_irq, radio_backstop;
 static unsigned rx_rearms;
 static void (*on_rx_delivery)(net_device_t *);
@@ -1620,6 +1621,18 @@ static void run_passive_scan(ax210_boot_dma_t *dma, const char *scenario)
     for (unsigned i = 0; !retry && i < 2; ++i) {
         uint8_t *payload = post_packet(dma, 0, 0xc1, 0x80, 0, bytes);
         memcpy(payload, beacon, bytes);
+        if (i == 1 && (retry_rank || retry_missing || retry_incompatible)) {
+            // EE fails setup. On the next scan DD can outrank it, replace
+            // it entirely, or be the sole compatible 5 GHz candidate.
+            if (radio_session == 1 || retry_rank) {
+                payload[64 + 21] = 0xdd;
+                payload[40] = payload[41] = radio_session == 1 ? 55 : 39;
+            } else if (retry_incompatible) {
+                payload[64 + 21] = 0xee;
+                payload[40] = payload[41] = 35;
+                payload[64 + 34] &= ~0x10u; // No privacy capability.
+            }
+        }
     }
     if (dual_band && !high_absent) {
         // Two radios advertise the same network. The 2.4 GHz signal is stronger.
@@ -2133,11 +2146,11 @@ static void run_passive_scan(ax210_boot_dma_t *dma, const char *scenario)
             memcpy(queue + 28, &data_ring, 8);
             check_command(dma, ++update_index, 5, 0x17, queue, sizeof(queue));
             uint8_t *assigned = post_packet(dma, 5, 0x17, 0, update_index, 8);
-            assigned[0] = retry_qos ? 1 : 2;
+            assigned[0] = retry_qos && radio_session == 1 ? 1 : 2;
             put32(assigned + 4, 65532);
             ++station_wakes;
             advance(1);
-            if (retry_qos)
+            if (retry_qos && radio_session == 1)
                 return;
         }
         // Check the v4 table as firmware sees it, including the zero aggregation fields.
@@ -2691,7 +2704,10 @@ int main(int argc, char **argv)
     wide_join = strcmp(argv[1], "wifi-dhcp-passive-client-vht") == 0;
     retry_qos = strcmp(argv[1], "wifi-dhcp-passive-client-vht-retry") == 0;
     setup_fault = strcmp(argv[1], "wifi-dhcp-passive-client-vht-fault") == 0;
-    retry_qos |= setup_fault;
+    retry_rank = strcmp(argv[1], "wifi-dhcp-passive-client-vht-rank") == 0;
+    retry_missing = strcmp(argv[1], "wifi-dhcp-passive-client-vht-missing") == 0;
+    retry_incompatible = strcmp(argv[1], "wifi-dhcp-passive-client-vht-incompatible") == 0;
+    retry_qos |= setup_fault || retry_rank || retry_missing || retry_incompatible;
     ht40_join = strcmp(argv[1], "wifi-dhcp-passive-client-ht40") == 0;
     tx_timeout = strcmp(argv[1], "wifi-dhcp-passive-client-ht40-tx-timeout") == 0;
     ba_window = strcmp(argv[1], "wifi-dhcp-passive-client-ht40-ba") == 0;
@@ -2802,7 +2818,8 @@ int main(int argc, char **argv)
         }
     }
     assert((config[4 / 4] & TEST_MASTER) == 0);
-    while ((phy_test && radio_session < 6) || ((lifecycle || retry_qos) && radio_session < 2) || (high_fallback && radio_session < 3)) {
+    while ((phy_test && radio_session < 6) || ((lifecycle || retry_qos) && radio_session < 2) ||
+           ((high_fallback || retry_missing) && radio_session < 3)) {
         assert(alloc_count == free_count && alloc_count == 4);
         assert((!live_device || !live_device->link_up) && ax210_station_owns(&station_owner));
         advance(1999999);
@@ -2811,8 +2828,11 @@ int main(int argc, char **argv)
         // driver, registered net_device, mailbox owner and DHCP client alive.
         alloc_count = free_count = irq_wakes = station_wakes = 0;
         ++radio_session;
-        if (retry_qos)
-            wide_join = false;
+        if (retry_qos) {
+            wide_join = radio_session != 2;
+            if (retry_missing || retry_incompatible)
+                ap_suffix = 0xdd;
+        }
         if (phy_test)
             wide_join = radio_session != 2;
         if (high_fallback) {

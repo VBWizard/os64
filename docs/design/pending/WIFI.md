@@ -561,8 +561,11 @@ station declines incoming ADDBA requests. [Intel station setup](https://github.c
 
 The `station_data` line reports the selected mode, width and queue IDs.
 A hotspot without usable WMM keeps the legacy path. A failed QoS setup
-gets a clean legacy association attempt on the same BSSID before consuming
-the 5 GHz retry budget. With `DEBUG_NET`, the report retains the last
+gets a clean legacy attempt on the same BSSID if it remains eligible,
+even if another AP has become stronger. If that BSSID is absent or
+ineligible, the best eligible replacement gets the legacy attempt.
+A failed legacy join uses the normal band retry budget. With
+`DEBUG_NET`, the report retains the last
 device fault’s generation, setup stage, command and available firmware
 assertion words across that retry. Hardware acceptance covers the negotiated profile,
 protected transfer and Bluetooth playback during sustained load.

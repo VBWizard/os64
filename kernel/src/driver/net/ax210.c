@@ -268,7 +268,10 @@ static ax210_dma_gate_t s_dma_gate;
 static bool s_shutdown, s_recover_link;
 static unsigned s_reconnect_delay;
 static unsigned s_high_join_failures;
-static uint8_t s_legacy_retry_bssid[6];
+static struct {
+    bool pending;
+    uint8_t bssid[6];
+} s_legacy_retry;
 
 typedef enum { PHY_AUTO, PHY_LEGACY, PHY_WMM, PHY_HT20, PHY_HT20_RX2 } ax210_phy_limit_t;
 static ax210_phy_limit_t s_requested_phy;
@@ -438,7 +441,7 @@ static struct {
     ax210_nvm_info_t nvm;
     ax210_mcc_info_t mcc;
     uint32_t scan_channels;
-    bool retry_join;
+    bool retry_join, legacy_retry;
     const char *band_reason;
 } link = { .scan_status = UINT8_MAX, .pnvm_status = UINT32_MAX };
 static const char *s_stop_phase, *s_stop_reason;
@@ -1326,13 +1329,14 @@ static void begin_stop(const char *phase, const char *reason)
 {
     const char *setup = qos_setup_step();
     if (setup && strcmp(phase, "failed") == 0) {
-        // A rejected wide join or queue gets one clean legacy attempt on
-        // this BSSID. The normal stop drains DMA before the new generation.
-        memcpy(s_legacy_retry_bssid, link.target->bssid, sizeof(s_legacy_retry_bssid));
+        // Keep the fallback across the DMA stop and rescan. The AP must
+        // still pass the new generation's channel and compatibility checks.
+        s_legacy_retry.pending = true;
+        memcpy(s_legacy_retry.bssid, link.target->bssid, sizeof(s_legacy_retry.bssid));
         link.retry_join = true;
         if (!s_reconnect_delay)
             s_reconnect_delay = 2;
-        printd(DEBUG_NET, "ax210: %s at %u MHz on channel %u: %s; retrying this AP with legacy association\n",
+        printd(DEBUG_NET, "ax210: %s at %u MHz on channel %u: %s; retrying with legacy association\n",
                setup, 20u << link.phy.width, link.phy_channel, reason);
     }
     if (s_wpa2_handshake) {
@@ -1688,6 +1692,7 @@ static void prepare_station_phy(void)
     bool target_seen = false;
     const unsigned active = s_assoc_auth ? station_tx_channels() : link.nvm.active_2g & link.mcc.active_2g;
     bool awaiting_country = false;
+    bool retry_target_found = false;
     for (unsigned i = 0; i < link.scan_count; ++i) {
         const ax210_beacon_t *bss = &link.scan_results[i];
         unsigned channel = ax210_channel_bit(bss->channel);
@@ -1710,12 +1715,17 @@ static void prepare_station_phy(void)
         bool high = bss->channel > AX210_CHANNEL_2G_COUNT;
         if (high && s_high_join_failures >= AX210_HIGH_JOIN_LIMIT)
             continue;
+        if (s_legacy_retry.pending && !memcmp(bss->bssid, s_legacy_retry.bssid, sizeof(bss->bssid))) {
+            link.target = bss;
+            retry_target_found = true;
+            break;
+        }
         bool selected_high = link.target && link.target->channel > AX210_CHANNEL_2G_COUNT;
         if (!link.target || (high && !selected_high) ||
             (high == selected_high && bss->signal_dbm > link.target->signal_dbm))
             link.target = bss;
     }
-    if (awaiting_country && (!link.target || link.target->channel <= AX210_CHANNEL_2G_COUNT) &&
+    if (!retry_target_found && awaiting_country && (!link.target || link.target->channel <= AX210_CHANNEL_2G_COUNT) &&
         s_high_join_failures < AX210_HIGH_JOIN_LIMIT && link.scan_attempts < AX210_TARGET_SCAN_LIMIT) {
         start_passive_scan();
         return;
@@ -1745,13 +1755,18 @@ static void prepare_station_phy(void)
     }
     bool high = link.target->channel > AX210_CHANNEL_2G_COUNT;
     bool high_allowed = (active & ~AX210_LOW_BAND_MASK) != 0;
-    if (!high && high_allowed && s_high_join_failures < AX210_HIGH_JOIN_LIMIT &&
+    if (!retry_target_found && !high && high_allowed && s_high_join_failures < AX210_HIGH_JOIN_LIMIT &&
         link.scan_attempts < AX210_TARGET_SCAN_LIMIT) {
         start_passive_scan();
         return;
     }
+    // If the failed AP disappeared, carry the legacy attempt to the best
+    // eligible replacement. Changing signal rank must not restart QoS setup.
+    link.legacy_retry = s_legacy_retry.pending;
+    s_legacy_retry.pending = false;
     link.phy_channel = link.target->channel;
-    link.band_reason = high ? "preferred 5 GHz" :
+    link.band_reason = retry_target_found && !high ? "legacy retry on eligible 2.4 GHz AP" :
+                       high ? "preferred 5 GHz" :
                        s_high_join_failures >= AX210_HIGH_JOIN_LIMIT ? "5 GHz join retries exhausted" :
                        high_allowed ? "no eligible 5 GHz AP after scanning" : "2.4 GHz eligible";
 
@@ -1768,7 +1783,7 @@ static bool ht20_comparison(void)
 
 static ax210_station_phy_t station_profile(const ax210_ap_phy_t *ap)
 {
-    if (!s_wpa2_live || link.offer_limit == PHY_LEGACY || memcmp(link.target->bssid, s_legacy_retry_bssid, 6) == 0 ||
+    if (!s_wpa2_live || link.offer_limit == PHY_LEGACY || link.legacy_retry ||
         (link.phy_channel > 14 && (link.mcc.geo_info & 1u)))
         return (ax210_station_phy_t){0};
     uint32_t allowed = link.mcc.mcc == link.country ? station_tx_channels() : 0;
@@ -3847,7 +3862,6 @@ static void service_live_link(void)
     if (!link.live_lease_reported && kDhcpStats.state == DHCP_BOUND) {
         link.live_lease_reported = true;
         s_high_join_failures = 0;
-        memset(s_legacy_retry_bssid, 0, sizeof(s_legacy_retry_bssid));
         s_reconnect_delay = 2;
         write_report(s_work_report, sizeof(s_work_report), "station-dhcp-bound", "Wi-Fi lease acquired");
         append_scan_results(s_work_report, sizeof(s_work_report));
