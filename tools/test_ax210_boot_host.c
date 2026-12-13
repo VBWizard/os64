@@ -48,7 +48,7 @@ static bool wpa2_probe, wpa2_handshake, wpa2_keys, wpa2_rx, wpa2_traffic, wpa2_l
 static unsigned station_wakes;
 static unsigned radio_session = 1;
 static bool lifecycle, dual_band, high_absent, high_fallback, high_delayed;
-static bool tx_timeout, ba_window, rx_debug, phy_test;
+static bool tx_timeout, ba_window, rx_debug, phy_test, zero_basic;
 static bool retry_rank, retry_missing, retry_incompatible;
 static bool wide_join, ht40_join, retry_qos, setup_fault, tx_burst, radio_irq, radio_backstop;
 static unsigned rx_rearms;
@@ -480,7 +480,14 @@ static void test_phy_advertisements(void)
     assert(ax210_decode_beacon(span, channel, &ap));
     assert(ap.phy.vht_basic_mcs == 0xfff0 && ap.phy.unsupported_vht_basic);
     assert(ax210_select_phy(&ap.phy, 44, 0xf, block, block).width == 1);
-    wire[length - 8] = 0xfc;
+    wire[length - 8] = 0xfd; // One stream requires MCS 8.
+    assert(ax210_decode_beacon(span, channel, &ap) && ap.phy.unsupported_vht_basic);
+    wire[length - 8] = wire[length - 7] = 0;
+    assert(ax210_decode_beacon(span, channel, &ap));
+    assert(ap.phy.vht_basic_mcs == 0 && !ap.phy.unsupported_vht_basic);
+    assert(ax210_select_phy(&ap.phy, 44, 0xf, block, block).width == 2);
+    ap.phy.vht_tx_mcs |= 3;
+    assert(ax210_select_phy(&ap.phy, 44, 0xf, block, block).width == 1);
     assert(ax210_decode_beacon(span, channel, &ap));
     assert(ax210_select_phy(&ap.phy, 44, 0xf, block, block ^ ax210_channel_bit(36)).width == 1);
     assert(ax210_select_phy(&ap.phy, 44, 0xf, block ^ ax210_channel_bit(48), block).width == 0);
@@ -1090,20 +1097,24 @@ static void run_live_dhcp(ax210_boot_dma_t *dma, const uint8_t sta[6], const uin
 
     assert(strstr(ax210_probe_report(), station_channel == 1 ? "band: 2.4 GHz\n" : "band: 5 GHz\n"));
     const char *profile_report = ax210_probe_report();
+    if (zero_basic)
+        assert(strstr(profile_report, "ap_vht_basic: present=1 map=0x0000 unsupported=0\n"));
     if (phy_test) {
         const char *confirmed[] = {
             "mode=HT width_mhz=40 qos_queue=2", "mode=legacy width_mhz=20 qos_queue=0",
             "mode=legacy width_mhz=20 qos_queue=2", "mode=HT width_mhz=20 qos_queue=2",
             "mode=HT width_mhz=20 qos_queue=2", "mode=HT width_mhz=20 qos_queue=2",
-            "mode=HT width_mhz=40 qos_queue=2",
+            "mode=HT width_mhz=40 qos_queue=2", "mode=HT width_mhz=40 qos_queue=2",
         };
         assert(strstr(profile_report, confirmed[radio_session - 1]));
         assert(strstr(profile_report, "ap_vht_basic: present=1 map=0xfffc unsupported=0\n"));
         if (radio_session == 6)
             assert(strstr(profile_report, "phy_test: requested=ht20-phy\n"));
+        if (radio_session == 7)
+            assert(strstr(profile_report, "phy_test: requested=ht40\n"));
         assert(strstr(profile_report, radio_session == 5 ? "rx_chain_count: 2\n" : "rx_chain_count: 1\n"));
-        if (radio_session < 7) {
-            const char *next[] = {"phy legacy", "phy wmm", "phy ht20", "phy ht20-rx2", "phy ht20-phy", "phy auto"};
+        if (radio_session < 8) {
+            const char *next[] = {"phy legacy", "phy wmm", "phy ht20", "phy ht20-rx2", "phy ht20-phy", "phy ht40", "phy auto"};
             const char *cmd = next[radio_session - 1];
             kDebugLevel = 0;
             assert(ax210_control_command(cmd, strlen(cmd)) < 0);
@@ -1623,6 +1634,8 @@ static void run_passive_scan(ax210_boot_dma_t *dma, const char *scenario)
     size_t bytes = make_beacon(beacon, false);
     if (station_channel == 44)
         bytes = add_wide_ap(beacon, bytes);
+    if (zero_basic)
+        beacon[bytes - 8] = beacon[bytes - 7] = 0;
     bool busy = strcmp(scenario, "wifi-dhcp-busy-scan") == 0;
     bool retry = busy || strcmp(scenario, "assoc-bind-retry") == 0;
     if (busy) {
@@ -2030,13 +2043,13 @@ static void run_passive_scan(ax210_boot_dma_t *dma, const char *scenario)
     }
     if (wpa2_live && station_channel == 44 && !((retry_qos || phy_test) && radio_session == 2)) {
         uint8_t ht[28] = {45, 26, 0, 0, 0, 0xff, [17] = 1};
-        bool allow_wide = !phy_test || radio_session == 1 || radio_session == 7;
+        bool allow_wide = !phy_test || radio_session == 1 || radio_session >= 7;
         ht[2] = wide_join && allow_wide ? 2 : 0;
         if (!phy_test || radio_session != 3) {
             memcpy(expected_body + body_bytes, ht, sizeof(ht));
             body_bytes += sizeof(ht);
         }
-        if (wide_join && allow_wide) {
+        if (wide_join && allow_wide && !(phy_test && radio_session == 7)) {
             const uint8_t vht[] = {191, 12, 0, 0, 0, 0, 0xfc, 0xff, 0, 0, 0xfc, 0xff, 0, 0};
             memcpy(expected_body + body_bytes, vht, sizeof(vht));
             body_bytes += sizeof(vht);
@@ -2068,6 +2081,10 @@ static void run_passive_scan(ax210_boot_dma_t *dma, const char *scenario)
     reply = post_packet(dma, 0, 0xc1, 0xc0, 0, 64 + response_bytes);
     reply[0] = response_bytes;
     memcpy(reply + 64 + 30, wide_ies, reply_ies);
+    if (zero_basic) {
+        assert(reply_ies == sizeof(wide_ies));
+        reply[64 + response_bytes - 2] = reply[64 + response_bytes - 1] = 0;
+    }
     reply[12] = 3;
     reply[42] = station_channel;
     frame = reply + 64;
@@ -2526,7 +2543,7 @@ static void run_firmware(const char *scenario)
             assert(strstr(report, "umac=0x00000051/81") != NULL);
         } else if (tx_timeout) {
             assert(strstr(report, "timed out waiting for Wi-Fi TX completion"));
-        } else if (phy_test && radio_session < 7) {
+        } else if (phy_test && radio_session < 8) {
             assert(strstr(report, "phase: reconnecting") && strstr(report, "changing the diagnostic association profile"));
         } else if (phy_test) {
             assert(strstr(report, "Wi-Fi DHCP lease expired"));
@@ -2720,7 +2737,8 @@ int main(int argc, char **argv)
     passive_client = strncmp(argv[1], "wifi-dhcp-passive-client", 24) == 0;
     radio_irq = strcmp(argv[1], "wifi-dhcp-rfkill-irq") == 0;
     radio_backstop = strcmp(argv[1], "wifi-dhcp-rfkill-backstop") == 0;
-    wide_join = strcmp(argv[1], "wifi-dhcp-passive-client-vht") == 0;
+    zero_basic = strcmp(argv[1], "wifi-dhcp-passive-client-vht-zero") == 0;
+    wide_join = zero_basic || strcmp(argv[1], "wifi-dhcp-passive-client-vht") == 0;
     retry_qos = strcmp(argv[1], "wifi-dhcp-passive-client-vht-retry") == 0;
     setup_fault = strcmp(argv[1], "wifi-dhcp-passive-client-vht-fault") == 0;
     retry_rank = strcmp(argv[1], "wifi-dhcp-passive-client-vht-rank") == 0;
@@ -2837,7 +2855,7 @@ int main(int argc, char **argv)
         }
     }
     assert((config[4 / 4] & TEST_MASTER) == 0);
-    while ((phy_test && radio_session < 7) || ((lifecycle || retry_qos) && radio_session < 2) ||
+    while ((phy_test && radio_session < 8) || ((lifecycle || retry_qos) && radio_session < 2) ||
            ((high_fallback || retry_missing) && radio_session < 3)) {
         assert(alloc_count == free_count && alloc_count == 4);
         assert((!live_device || !live_device->link_up) && ax210_station_owns(&station_owner));
