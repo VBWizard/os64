@@ -408,6 +408,46 @@ mutants = [
     ('kept-going-replay-not', RUNNER,
      '    if(to==NULL && going==NULL) return true;',
      '    if(going==NULL) return true;', PROOF),
+    # § 5: a replay is one window alone. A page whose window was opened by
+    # another, or whose windows block counts a window asked for, or lacks
+    # a count, is unjudged; a block that counts nothing is judged.
+    ('window-opened-judged', RUNNER,
+     '    if(rp_is(key,klen,"windows") && rp_starts(v,n,"opened by ")) return RP_WINDOWS_OPENED;',
+     '    if(false) return RP_WINDOWS_OPENED;', PROOF),
+    ('window-asked-judged', RUNNER,
+     '                      count!=0 ? RP_WINDOWS_ASKED : RP_WINDOWS_QUIET;',
+     '                      count!=0 ? RP_WINDOWS_QUIET : RP_WINDOWS_QUIET;', PROOF),
+    ('window-quiet-unjudged', RUNNER,
+     '                      count!=0 ? RP_WINDOWS_ASKED : RP_WINDOWS_QUIET;',
+     '                      count!=0 ? RP_WINDOWS_ASKED : RP_WINDOWS_ASKED;', PROOF),
+    ('window-unread-judged', RUNNER,
+     '        RpWindows one=!rp_window_count(v,n,kWindowCounts[i].words,&count) ? RP_WINDOWS_UNREAD :',
+     '        RpWindows one=!rp_window_count(v,n,kWindowCounts[i].words,&count) ? RP_WINDOWS_QUIET :', PROOF),
+    ('window-short-judged', RUNNER,
+     '    if(block_lines!=0 && block_lines!=RP_WINDOWS_LINES && r->windows<RP_WINDOWS_UNREAD) r->windows=RP_WINDOWS_UNREAD;',
+     '    if(false && block_lines!=0 && block_lines!=RP_WINDOWS_LINES && r->windows<RP_WINDOWS_UNREAD) r->windows=RP_WINDOWS_UNREAD;', PROOF),
+    ('window-last-line-stands', RUNNER,
+     '            if(w>r->windows) r->windows=w;',
+     '            r->windows=w;', PROOF),
+    ('window-not-unjudged', RUNNER,
+     '    if((unjudged=rp_windows_why(r.windows))!=NULL) goto judge;',
+     '    if(false && (unjudged=rp_windows_why(r.windows))!=NULL) goto judge;', PROOF),
+    ('window-kept-with-the-rest', RUNNER,
+     'const char *to=apart!=NULL ? apart_dir :',
+     'const char *to=apart!=NULL ? kept :', PROOF),
+    # The self-test's keeper loads every fixture in one process, as one
+    # window would: what a page leaves in it the next page must not find.
+    ('leave-keeps-window-table', RUNNER,
+     '    if(s_links!=NULL) {\n        links_counts_t c;',
+     '    if(false) {\n        links_counts_t c;', PROOF),
+    # § 4: no run answers a module's fetch, so a fixture whose module
+    # imports a file never arrives, and is no kept page to replay.
+    ('module-fetch-unseen', RUNNER,
+     '    if(j->kind==YONDER_JOB_FETCH && ((const yonder_fetch_job_t *)work->job)->module) rp_module_asked=true;\n',
+     '', PROOF),
+    ('keeper-console-kept-full', RUNNER,
+     '                output_len=0;\n',
+     '', PROOF),
 ]
 
 caught, missed, unbuilt = [], [], []

@@ -552,6 +552,15 @@ frame no page at all, so no sandboxed context calls `open`.
   address, a name, a message's contents or a cookie; cookies told and heard
   are WO.4's counts, a port's lanes and records WO.6's. Read it first when
   a sign-in goes nowhere.
+- **A replay** (REPLAY.md § 5) is one window alone: it is opened by no
+  window, opens none and answers no question, and `popups` is none of its
+  inputs. It reads a kept record's `windows:` block, and a page whose
+  window was opened by another, or whose block counts any window asked
+  for (opened, found, unlinked, a question, a refusal, a `_blank` read in
+  place), is unjudged for it, by name, and never compared. A block that
+  counts nothing is judged as no block is. The counts are the window's
+  since it first asked, so the later pages of a window that asked are
+  unjudged too.
 
 ## 9. Not built, each a DEBTS.md row
 
