@@ -496,8 +496,8 @@ Descriptors released through a Block Ack are counted separately.
 [AX210 rate table v4](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/fw/api/rs.h#L159-L188) · [Gen3 transmit flags](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/fw/api/tx.h#L69-L87)
 
 For hardware comparisons, boot with `WIFIPHYTEST DEBUG_NET` and write
-`phy legacy`, `phy wmm`, `phy ht20`, `phy ht20-rx2`, `phy ht20-phy` or
-`phy auto` to `/sys/net/wifi`.
+`phy legacy`, `phy wmm`, `phy ht20`, `phy ht20-rx2`, `phy ht20-phy`,
+`phy ht40` or `phy auto` to `/sys/net/wifi`.
 A changed profile starts a fresh association on a live station and closes
 its Wi-Fi sockets. Use wired management for the test. Legacy omits QoS and
 HT, WMM adds QoS, HT20 adds single-stream HT, and auto uses the negotiated
@@ -506,8 +506,10 @@ same association request and firmware rate table. Each issues an RLC v2
 update before the peer update. The rx2 arm requests two idle and active
 receive chains when the NVM permits MIMO and lists at least two receive
 antennas. The ht20-phy arm keeps one chain and issues a same-width
-PHY_CONTEXT modify before RLC. `rx_chain_count` under `DEBUG_NET`
-shows the count from the last acknowledged RLC command in this generation.
+PHY_CONTEXT modify before RLC. The ht40 ceiling permits HT40 while
+withholding the 80 MHz offer for a same-boot comparison. `rx_chain_count`
+under `DEBUG_NET` shows the count from the last acknowledged RLC command
+in this generation.
 Record the generation, selected BSSID and `station_data` after
 each lease. Compare the boot-wide counters by subtraction across each
 transfer. `rx_unicast` covers protected data from the peer that passed the
@@ -557,10 +559,30 @@ two equal packet numbers. A second receive chain did not improve these
 transfers. Each transition timed out once waiting for WPA2 message 1.
 Generation 9 restored automatic HT40 and obtained a lease.
 
-The channel masks allowed 80 MHz, but the beacon failed the station’s
-single-stream VHT basic MCS check. Under `DEBUG_NET`, `ap_vht_basic`
-reports the VHT Operation element’s basic map and the compatibility
-decision. Interpret the map only when `present=1`.
+A second comparison used checked 4 MiB TCP streams to the same AP
+with SSH confined to the wired management connection. Two 32 MiB wired
+controls reached 875 and 943 Mbps. The HT20 profiles used one chain.
+
+| Negotiated profile | Generation | Downloads (Mbps) | Decoded frames marked Retry |
+| --- | ---: | --- | ---: |
+| Automatic HT40 | 1 | 5.37 / 5.40 | 5,754 / 5,756 |
+| HT20 | 3 | 8.78 / 7.86 | 3,133 / 5,757 |
+| HT20 with PHY_CONTEXT modify | 5 | 5.20 / 5.60 | 5,440 / 5,758 |
+| HT20 | 7 | 5.41 / 5.38 | 5,497 / 5,824 |
+| WMM | 9 | 17.68 / 17.90 | 456 / 5,756 |
+
+Reissuing PHY_CONTEXT showed no gain. The restored control also slowed,
+so these measurements cannot attribute the difference to the command.
+
+The channel masks allowed 80 MHz. The P5 saw a VHT Operation basic
+MCS map of `0x0000`. Taken literally this requires MCS 0–7 on up to
+eight spatial streams, inconsistent with the AP’s four-stream capability
+maps. [Linux mac80211 documents this interoperability problem](https://github.com/torvalds/linux/blob/v6.15/net/mac80211/mlme.c#L379-L390).
+Os64 treats zero as an unspecified basic set. Nonzero requirements still
+have to fit the single-stream MCS 0–7 offer. The separate AP RX and TX
+capability maps, association response, channel geometry and regulatory
+limits still apply. Under `DEBUG_NET`, `ap_vht_basic` reports the raw map
+and compatibility decision. Interpret the map only when `present=1`.
 
 The selected AP’s scan snapshot in `/sys/net/wifi` lists WMM parameter availability,
 HT and VHT capability presence and the channel width reported by its

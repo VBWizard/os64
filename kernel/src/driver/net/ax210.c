@@ -273,9 +273,9 @@ static struct {
     uint8_t bssid[6];
 } s_legacy_retry;
 
-typedef enum { PHY_AUTO, PHY_LEGACY, PHY_WMM, PHY_HT20, PHY_HT20_RX2, PHY_HT20_PHY } ax210_phy_limit_t;
+typedef enum { PHY_AUTO, PHY_LEGACY, PHY_WMM, PHY_HT20, PHY_HT20_RX2, PHY_HT20_PHY, PHY_HT40 } ax210_phy_limit_t;
 static ax210_phy_limit_t s_requested_phy;
-static const char *const phy_names[] = {"auto", "legacy", "wmm", "ht20", "ht20-rx2", "ht20-phy"};
+static const char *const phy_names[] = {"auto", "legacy", "wmm", "ht20", "ht20-rx2", "ht20-phy", "ht40"};
 
 static uint64_t s_control_phys, s_rx_phys, s_image_phys, s_pnvm_phys;
 static ax210_boot_dma_t *s_dma;
@@ -1800,6 +1800,8 @@ static ax210_station_phy_t station_profile(const ax210_ap_phy_t *ap)
                       allowed & link.nvm.wide_5g.mhz80 & link.mcc.wide_5g.mhz80 : 0;
     // Apply the same ceiling to the offer, the association reply and later beacons.
     unsigned sku = link.offer_limit == PHY_WMM ? 0 : link.nvm.sku_flags;
+    if (link.offer_limit == PHY_HT40)
+        wide80 = 0;
     return ax210_select_phy(ap, link.phy_channel, sku, ht20_comparison() ? 0 : wide40, wide80);
 }
 

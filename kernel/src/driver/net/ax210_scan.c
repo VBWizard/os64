@@ -240,7 +240,11 @@ static void decode_phy_ie(ax210_ap_phy_t *phy, unsigned id, const uint8_t *p, si
     } else {
         uint16_t basic = read16(p + 3);
         phy->vht_basic_mcs = basic;
-        phy->unsupported_vht_basic = (basic & 0xfffcu) != 0xfffcu || (basic & 3u) == 1 || (basic & 3u) == 2;
+        // Some APs leave this map zero even though that would require
+        // eight streams (Linux mac80211 mlme.c, VHT basic MCS check).
+        // For nonzero maps our single stream covers MCS 0-7 or no
+        // requirement. The separate RX and TX capability maps still apply.
+        phy->unsupported_vht_basic = basic != 0 && basic != 0xfffc && basic != 0xffff;
         phy->vht_width = p[0];
         phy->center0 = p[1];
         phy->center1 = p[2];
