@@ -307,4 +307,4 @@ against this suite and `tools/test_way_origin_host.sh`.
   refused. The private suffix, the wildcard and its exception are chosen
   from the pinned list by the script, as the suffix suite's are. The
   mutant harness gains six entries over `jar.c`, run against the jar's
-  suite; each is found once in its file and builds under `-Werror`.
+  suite, which catches each.
