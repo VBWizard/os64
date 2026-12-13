@@ -245,7 +245,8 @@ static const char *const kFacts[F_N]={"status","final address","body","content-t
  * of its window, by its lines (rp_windows_of): NONE, no block; QUIET, a
  * block whose every count of a window asked for, refused, opened or found
  * (kWindowCounts) is there and 0; ASKED, one of them is more; UNREAD, one
- * of them is not there; OPENED, the window was opened by another; each
+ * of them is not there, its line gone or the count gone from its line;
+ * OPENED, the window was opened by another; each
  * saying more than those before it, and the most any line says stands. A
  * record of any but NONE and QUIET is unjudged (rp_windows_why). The
  * block counts since the window's link table was made, so a page whose
@@ -689,6 +690,15 @@ static RpWindows rp_windows_of(const char *key, size_t klen, const char *v, size
     }
     return said;
 }
+/* Which of the block's count-bearing lines a plain fact is, as a bit: a
+ * block is whole when its record holds each (RP_WINDOWS_LINES), and one
+ * that holds some and not the rest does not count what its window asked
+ * for (rp_record_read). 0 for any other fact. */
+enum { RP_WINDOWS_LINES=7 };
+static unsigned rp_windows_line(const char *key, size_t klen) {
+    return rp_is(key,klen,"windows") ? 1u : rp_is(key,klen,"questions") ? 2u :
+           rp_is(key,klen,"windows refused") ? 4u : 0u;
+}
 /* Why a record's window makes it a page no replay can judge, or NULL. */
 static const char kWindowAsked[]="its window asked for a window, and a replay is one window alone";
 static const char kWindowUnread[]="its `windows` block does not count what its window asked for, "
@@ -717,7 +727,7 @@ static const char *rp_record_read(const char *text, size_t size, RpRecord *r) {
     if(size<9 || memcmp(text,"address: ",9)!=0) return "it is not a page file: its first line is not `address: `";
     if(!rp_utf8((const unsigned char *)text,size)) return "it is not a page file: it is not UTF-8";
     uint32_t want_missing=0, want_failed=0;
-    unsigned line_no=0;
+    unsigned line_no=0, block_lines=0;
     const char *why=NULL;
     static char said[160];
     for(size_t at=0; at<size && why==NULL; line_no++) {
@@ -773,6 +783,7 @@ static const char *rp_record_read(const char *text, size_t size, RpRecord *r) {
              * standing. */
             RpWindows w=rp_windows_of(l.a,l.alen,l.b,l.blen);
             if(w>r->windows) r->windows=w;
+            block_lines|=rp_windows_line(l.a,l.alen);
         } else if(!strcmp(l.kind,"REFUSED")) {
             snprintf(said,sizeof(said),"it is not a whole page file: %s",l.why);
             why=said;
@@ -783,6 +794,9 @@ static const char *rp_record_read(const char *text, size_t size, RpRecord *r) {
         }
     }
     if(why==NULL && line_no<2) why="it is not a whole page file: its second line is not a verdict";
+    /* A block with one of its count-bearing lines gone counts no more
+     * than one with a count gone from a line. */
+    if(block_lines!=0 && block_lines!=RP_WINDOWS_LINES && r->windows<RP_WINDOWS_UNREAD) r->windows=RP_WINDOWS_UNREAD;
     static char counts[160];
     if(why==NULL && (r->missing!=want_missing || r->failed!=want_failed)) {
         snprintf(counts,sizeof(counts),"it is not a whole page file: its verdict counts %u MISSING and %u FAILED "
@@ -2575,13 +2589,15 @@ typedef enum { RP_COPY, RP_DROP_SCRIPT_LINE, RP_BAD_NUMBER, RP_NO_MEMORY, RP_FUL
                RP_SWAP_NUMBERS, RP_BIG_LINES, RP_JUNK_BYTES, RP_V1, RP_V3, RP_EMPTY_INDEX, RP_NO_VERSION,
                RP_CR, RP_INDEX_CONTROL, RP_SECOND_ADDRESS, RP_LEADING_ZERO, RP_NOT_UTF8, RP_PAST_END,
                RP_SECOND_VERDICT, RP_PLACEHOLDER, RP_FEWER_LINES, RP_ESCAPED_NOT_UTF8, RP_SECOND_KEPT,
-               RP_SECOND_VERSION, RP_BLOCK_QUIET, RP_BLOCK_ASKED, RP_BLOCK_UNREAD, RP_BLOCK_OPENED } RpEdit;
+               RP_SECOND_VERSION, RP_BLOCK_QUIET, RP_BLOCK_ASKED, RP_BLOCK_UNREAD, RP_BLOCK_SHORT,
+               RP_BLOCK_OPENED } RpEdit;
 /* The fact RP_DROP_FACT takes out of the record. */
 static const char *rp_drop_fact;
 /* A WINDOWS BLOCK as diag_windows (yonder.c) writes one, put in a record
  * for each RP_BLOCK_ edit: every count 0 (QUIET); one question asked
  * and withdrawn (ASKED); the refusals' line without its last count
- * (UNREAD); and a window a script opened, which counts nothing (OPENED).
+ * (UNREAD); the block without its refusals' line (SHORT, which is UNREAD
+ * too); and a window a script opened, which counts nothing (OPENED).
  * Each differs from QUIET on one line, so one rule alone can tell it. */
 #define RP_WINDOWS_ROLE(role) "windows: " role ", popups ask, live 0 of 8; opened 0, found 0, unlinked 0; " \
     "policy switches 0, severed by policy 0; another version 0\n"
@@ -2594,6 +2610,7 @@ static const char *rp_windows_block(RpEdit edit) {
     case RP_BLOCK_QUIET: return RP_WINDOWS_ROLE("an opener") RP_WINDOWS_ASKS("0","0") RP_WINDOWS_REFUSED ", spawn failed 0\n";
     case RP_BLOCK_ASKED: return RP_WINDOWS_ROLE("an opener") RP_WINDOWS_ASKS("1","1") RP_WINDOWS_REFUSED ", spawn failed 0\n";
     case RP_BLOCK_UNREAD: return RP_WINDOWS_ROLE("an opener") RP_WINDOWS_ASKS("0","0") RP_WINDOWS_REFUSED "\n";
+    case RP_BLOCK_SHORT: return RP_WINDOWS_ROLE("an opener") RP_WINDOWS_ASKS("0","0");
     case RP_BLOCK_OPENED: return RP_WINDOWS_ROLE("opened by a script") RP_WINDOWS_ASKS("0","0") RP_WINDOWS_REFUSED
                                    ", spawn failed 0\n";
     default: return NULL;
@@ -2894,8 +2911,9 @@ static unsigned rp_corpus_cases(const char *work, const char *kept, const char *
      * whose bytes are not UTF-8, a line past `end`, a second verdict, the
      * claim's placeholder never replaced, a `kept lines` one short of its
      * index, an agent escaped to a byte that is no part of UTF-8, and a
-     * windows block counting a question asked, one missing a count, and
-     * one of a window a script opened (rp_windows_block): none
+     * windows block counting a question asked, one missing a count, one
+     * missing a line of counts, and one of a window a script opened
+     * (rp_windows_block): none
      * is judged, each says why on a record of its own, and
      * each makes the answer 2. */
     static const struct { const char *dir; RpEdit edit; const char *why; } kRefused[]={
@@ -2930,6 +2948,7 @@ static unsigned rp_corpus_cases(const char *work, const char *kept, const char *
         {"/escapednotutf8",RP_ESCAPED_NOT_UTF8,"it is not a whole page file: a field that escapes to bytes that are not UTF-8"},
         {"/windowasked",RP_BLOCK_ASKED,kWindowAsked},
         {"/windowunread",RP_BLOCK_UNREAD,kWindowUnread},
+        {"/windowshort",RP_BLOCK_SHORT,kWindowUnread},
         {"/windowopened",RP_BLOCK_OPENED,kWindowOpened}};
     for(size_t i=0;i<sizeof(kRefused)/sizeof(kRefused[0]);i++) {
         dir=rp_cat(work,kRefused[i].dir,"");
