@@ -1559,6 +1559,21 @@ static void run_wpa2_station(ax210_boot_dma_t *dma, unsigned index, unsigned com
     }
 }
 
+// Keep the target absent on the first pass. Traffic across the two passes
+// consumes more than a bootstrap window before the target finally appears.
+static void busy_scan_pass(ax210_boot_dma_t *dma, const uint8_t *beacon, size_t bytes)
+{
+    for (unsigned i = 0; i < AX210_RX_COUNT / 2; ++i) {
+        uint8_t *p = post_packet(dma, 0, 0xc1, 0x80, 0, bytes);
+        memcpy(p, beacon, bytes);
+        p[64 + 21] = 1 + (i % 16);
+        p[64 + 36 + 2] = 'X'; // Different SSID.
+        ++station_wakes;
+        advance(3000);
+        assert(!ax210_shutdown_waiting());
+    }
+}
+
 static void run_passive_scan(ax210_boot_dma_t *dma, const char *scenario)
 {
     const ax210_command_tfd_t *tfd = &dma->command_ring[6];
@@ -1575,7 +1590,7 @@ static void run_passive_scan(ax210_boot_dma_t *dma, const char *scenario)
         assert(scan[60] == high_channel && scan[61] == 0 && scan[62] == 1);
     for (size_t i = 596; i < AX210_SCAN_REQUEST_BYTES; ++i)
         assert(scan[i] == 0);
-    assert(registers[0x460 / 4] == 7 && registers[0x1c80 / 4] == (dual_band ? 0 : AX210_RX_COUNT - 8));
+    assert(registers[0x460 / 4] == 7 && registers[0x1c80 / 4] == (wpa2_live ? 0 : AX210_RX_COUNT - 8));
 
     post_packet(dma, 1, 0x0d, 0, 6, 0);
     advance(1);
@@ -1593,7 +1608,12 @@ static void run_passive_scan(ax210_boot_dma_t *dma, const char *scenario)
     size_t bytes = make_beacon(beacon, false);
     if (station_channel == 44)
         bytes = add_wide_ap(beacon, bytes);
-    bool retry = strcmp(scenario, "assoc-bind-retry") == 0;
+    bool busy = strcmp(scenario, "wifi-dhcp-busy-scan") == 0;
+    bool retry = busy || strcmp(scenario, "assoc-bind-retry") == 0;
+    if (busy) {
+        busy_scan_pass(dma, beacon, bytes);
+        station_wakes += 2; // Retry adds three notifications and sends one fewer target beacon.
+    }
     bool missing = strcmp(scenario, "assoc-bind-missing") == 0;
     for (unsigned i = 0; !retry && i < 2; ++i) {
         uint8_t *payload = post_packet(dma, 0, 0xc1, 0x80, 0, bytes);
@@ -1674,6 +1694,8 @@ static void run_passive_scan(ax210_boot_dma_t *dma, const char *scenario)
         post_packet(dma, 1, 0x0d, 0, index++, 0);
         advance(10000);
         assert(!ax210_shutdown_waiting() && registers[0x460 / 4] == index);
+        if (busy)
+            busy_scan_pass(dma, beacon, bytes);
         if (retry) {
             uint8_t *payload = post_packet(dma, 0, 0xc1, 0x80, 0, bytes);
             memcpy(payload, beacon, bytes);
@@ -2482,6 +2504,10 @@ static void run_firmware(const char *scenario)
             assert(strstr(report, "lost associated AP beacons"));
         } else {
             assert(strstr(report, "Wi-Fi DHCP lease expired") != NULL);
+        }
+        if (strcmp(scenario, "wifi-dhcp-busy-scan") == 0) {
+            assert(strstr(report, "scan_attempts: 2\n"));
+            assert(strstr(report, "wraps=1 unicast="));
         }
         assert(strstr(report, retry_qos && radio_session == 1 ? "unicast=0 group=0" : wide_join ? "group=2" : "group=3"));
         if (high_delayed || strcmp(scenario, "wifi-dhcp-auth-retry") == 0) {
