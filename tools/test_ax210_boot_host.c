@@ -1224,7 +1224,9 @@ static void check_rx_ba(ax210_boot_dma_t *dma, const uint8_t sta[6], const uint8
     put32(post_packet(dma, 5, 0x16, 0, *command - 1, 4), 4);
     ++station_wakes;
     advance(1);
-    assert(strstr(ax210_probe_report(), "rx_policy: ack_merge=0"));
+    const char *before_alloc = auto_reconnect && radio_session == 2 ?
+                               "rx_policy: ack_merge=0 ba_starts=1" : "rx_policy: ack_merge=0 ba_starts=0";
+    assert(strstr(ax210_probe_report(), before_alloc));
     if (timeout_rx_ba || auto_timeout) {
         advance(1000001);
         if (rx_ba)
@@ -1341,7 +1343,10 @@ static void run_live_dhcp(ax210_boot_dma_t *dma, const uint8_t sta[6], const uin
     if (auto_reconnect) {
         assert(!kDebugLevel && !kWifiPhyTest);
         assert(strstr(profile_report, "rx_policy: ack_merge=0"));
-        assert(strstr(profile_report, large_ampdu ? "rx_two=1 ampdu_64k=1" : "rx_two=0 ampdu_64k=0"));
+        const char *stats = strstr(profile_report, "station_rx: completed=");
+        assert(stats && !strstr(stats + 1, "station_rx:"));
+        assert(strstr(profile_report, large_ampdu ? "rx_profile: rx_two=1 ampdu_64k=1" :
+                                                  "rx_profile: rx_two=0 ampdu_64k=0"));
         if (large_ampdu) {
             const ax210_command_tfd_t *ring = (const void *)((const uint8_t *)dma + sizeof(*dma) +
                                                            PAGE_SIZE + 256 * 256 + 17 * PAGE_SIZE);

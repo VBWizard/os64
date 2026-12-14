@@ -528,7 +528,7 @@ diagnostic profiles still work. A failed or timed-out automatic Block Ack
 command or response completion also selects this fallback on reconnect
 for the rest of the boot. A clean disconnect triggers fresh negotiation.
 
-On a bound link, `station_rx` in `/sys/net/wifi` shows whether the receive
+On a bound link, `rx_profile` in `/sys/net/wifi` shows whether the receive
 profile allows two streams and the larger aggregate. These capabilities
 do not measure actual rates. `rx_policy` shows the current ACK merge switch
 and boot-wide counts of agreements started and descriptors queued for

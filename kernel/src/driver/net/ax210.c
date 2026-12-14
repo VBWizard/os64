@@ -778,7 +778,7 @@ static void append_scan_results(char *report, size_t capacity)
         const ax210_ap_phy_t *phy = &link.target->phy;
         int wrote = snprintf(report + used, capacity - used,
                              "station_data: mode=%s width_mhz=%u qos_queue=%u management_queue=%u\n"
-                             "station_rx: rx_two=%u ampdu_64k=%u\n"
+                             "rx_profile: rx_two=%u ampdu_64k=%u\n"
                              "ap_advertised: wmm_params=%u ht=%u vht=%u width_mhz=%s invalid=0x%02x\n",
                              link.assoc_mac_ack ? (link.phy.mode == 2 ? "VHT" : link.phy.mode ? "HT" : "legacy") : "pending",
                              link.assoc_mac_ack ? 20u << link.phy.width : 0, link.data_queue, link.mgmt_queue,
