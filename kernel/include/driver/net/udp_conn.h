@@ -34,7 +34,7 @@
 
 // In-band sentinels for udp_conn_read (the pipe.c convention).
 #define UDP_CONN_ERR_INTERRUPTED (-3L)   // a signal ended the wait (signal_park_must_end); the boundary kills or answers INTERRUPTED
-#define UDP_CONN_ERR_TIMEOUT     (-4L)   // caller's read deadline expired with no datagram
+#define UDP_CONN_ERR_TIMEOUT     (-4L)   // read or datagram submission timed out
 #define UDP_CONN_ERR_CLOSED      (-5L)   // the handle was closed under the wait (a sibling thread's close)
 
 typedef struct udp_conn

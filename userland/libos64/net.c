@@ -197,6 +197,7 @@ const char *os64_dial_reason(int64_t err)
 {
 	switch (err)
 	{
+		case OS64_NET_ERR_DNS_SEND:     return "could not send DNS query";
 		case OS64_NET_ERR_REFUSED:      return "connection refused — is the server running?";
 		case OS64_NET_ERR_TIMEOUT:      return "timed out — is the host reachable?";
 		case OS64_NET_ERR_NO_NIC:       return "no network interface on this boot";

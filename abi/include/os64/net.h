@@ -72,7 +72,7 @@ typedef struct os64_netdest
 // for its own readability.
 #define OS64_NET_ERR_TIMEOUT       OS64_ERR_TIMEOUT
 
-// The RESOLVER's two verdicts (libos64/resolve.c, 2026-08-22 — the day a
+// The RESOLVER's verdicts (libos64/resolve.c, 2026-08-22 — the day a
 // dial string learned to carry a name). Library codes like -3..-5: the
 // kernel never sees a name. They are distinct from BAD_ADDRESS on purpose —
 // "that is not an address" and "that is a perfectly good name nobody
@@ -91,6 +91,8 @@ typedef struct os64_netdest
                                          //  listener already answers that
                                          //  port, or a dialed connection
                                          //  holds it
+
+#define OS64_NET_ERR_DNS_SEND      (-14) // resolver could not transmit its DNS query
 
 // ── Announce: the inbound door (NETWORK.md ruling #3, SERVERS.md) ──────
 // announce(local) takes the SAME struct as dial and reads it as WHERE I

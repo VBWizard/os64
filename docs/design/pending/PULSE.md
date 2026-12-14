@@ -31,8 +31,9 @@ keeps the previous settings and font. The installed face is
 
 Network units are B/s, KiB/s, MiB/s, bit/s, kbit/s and Mbit/s. Byte multiples
 are binary; bit multiples are decimal. MiB/s is the default. The refresh
-interval defaults to 1000 ms and accepts 250–10000 ms. A specific interface
-name can replace `all`; `all` excludes `lo`. Disk selection is a mount point,
+interval defaults to 1000 ms and accepts 250–10000 ms. The Network interface menu lists adapters by name when Settings opens.
+All interfaces combines their rates and excludes `lo`. A saved adapter stays
+selected if disconnected. Disk selection is a mount point,
 not an arbitrary path or a physical drive's I/O rate.
 
 Unavailable data is labelled rather than represented as zero. CPU and network

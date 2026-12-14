@@ -105,7 +105,7 @@ typedef struct {
 // Whether we may begin a walk of our own (bt_avdtp_may_begin).
 typedef enum {
     BT_AVDTP_WALK_OPEN,       // we may, once this signalling channel, unless we already have
-    BT_AVDTP_WALK_LATER,      // their sinks were all in use: again once begin_after passes
+    BT_AVDTP_WALK_LATER,      // an unqueried sink was busy: again once begin_after passes
     BT_AVDTP_WALK_NEVER,      // no sink, or no settings in common: not until the link drops
 } bt_avdtp_walk_t;
 
@@ -224,7 +224,7 @@ bool bt_avdtp_sent(bt_avdtp_t *a, uint32_t serial, uint64_t now);
 
 // May we begin a walk of our own now? CONNECTED, no command of ours
 // outstanding, and: not yet tried on this signalling channel; or, when our
-// last walk found their sinks all in use, BT_AVDTP_BUSY_MS after it did.
+// last walk found a busy sink and no compatible free sink, BT_AVDTP_BUSY_MS after it did.
 // After "no sink endpoint" or "no settings in common", never again until
 // the link drops: asking again would get the same answer. Their own Set
 // Configuration is judged on its merits whatever this says.

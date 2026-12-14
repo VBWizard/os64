@@ -33,7 +33,7 @@
 #define ICMP_CONN_QUEUE_SLOTS  4
 
 #define ICMP_CONN_ERR_INTERRUPTED (-3L)
-#define ICMP_CONN_ERR_TIMEOUT     (-4L)   // read deadline expired; the reply is not coming
+#define ICMP_CONN_ERR_TIMEOUT     (-4L)   // read or datagram submission timed out
 #define ICMP_CONN_ERR_CLOSED      (-5L)   // the handle was closed under the wait (a sibling thread's close)
 
 typedef struct icmp_conn
@@ -95,7 +95,7 @@ void icmp_conn_release(icmp_conn_t* c);
 // whose identifier matches, or nowhere, and wakes a parked reader on
 // arrival. Thread context (knet, or a test at the seam) — it takes the
 // scheduler's queue lock, which an ISR may not.
-void icmp_conn_deliver(uint32_t src_ip, uint16_t identifier,
+void icmp_conn_deliver(net_device_t *dev, uint32_t src_ip, uint16_t identifier,
                        const void* payload, uint16_t length);
 
 // Level-triggered wake sweep, beside its UDP and TCP siblings: the backstop

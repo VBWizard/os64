@@ -1,7 +1,7 @@
 // arp.c — RFC 826: the question, the answer, and the memory of answers.
 //
 // Three moving parts, none big:
-//   the CACHE     — ip→mac with a freshness stamp, spinlock-guarded because
+//   the CACHE     — (interface, ip)→mac with a freshness stamp, spinlock-guarded because
 //                   RX context inserts while task context looks up
 //   the RESPONDER — someone broadcast "who has OUR ip?"; we answer, because
 //                   an unanswerable machine is an unreachable machine
@@ -25,12 +25,13 @@
 #include "driver/net/net_wire.h"
 #include "driver/net/ethernet.h"
 #include "driver/net/arp.h"
-#include "driver/net/ipv4.h"   // kNetIPv4Address — the "is that us?" test
+#include "driver/net/ipv4.h"   // the receiving interface owns the target address
 
 arp_stats_t kArpStats;
 
 typedef struct arp_entry
 {
+	net_device_t *dev;
 	uint32_t ip;                  // host order, 0 = slot empty
 	uint8_t  mac[NET_MAC_LEN];
 	uint64_t stamp;               // kTicksSinceStart at learn time
@@ -43,7 +44,7 @@ static arp_entry_t s_cache[ARP_CACHE_SIZE];
 static spinlock_t s_cache_lock;
 
 // ── The cache ───────────────────────────────────────────────────────────────
-static void arp_cache_insert(uint32_t ip, const uint8_t mac[NET_MAC_LEN])
+static void arp_cache_insert(net_device_t *dev, uint32_t ip, const uint8_t mac[NET_MAC_LEN])
 {
 	uint64_t irqflags = spinlock_acquire_irqsave(&s_cache_lock);
 
@@ -54,7 +55,7 @@ static void arp_cache_insert(uint32_t ip, const uint8_t mac[NET_MAC_LEN])
 	arp_entry_t* oldest = &s_cache[0];
 	for (int i = 0; i < ARP_CACHE_SIZE; i++)
 	{
-		if (s_cache[i].ip == ip) { target = &s_cache[i]; break; }
+		if (s_cache[i].dev == dev && s_cache[i].ip == ip) { target = &s_cache[i]; break; }
 		if (s_cache[i].ip == 0 && target == NULL) target = &s_cache[i];
 		if (s_cache[i].stamp < oldest->stamp) oldest = &s_cache[i];
 	}
@@ -64,6 +65,7 @@ static void arp_cache_insert(uint32_t ip, const uint8_t mac[NET_MAC_LEN])
 		kArpStats.evicted++;
 	}
 
+	target->dev = dev;
 	target->ip = ip;
 	memcpy(target->mac, (void*)mac, NET_MAC_LEN);
 	target->stamp = kTicksSinceStart;
@@ -72,21 +74,21 @@ static void arp_cache_insert(uint32_t ip, const uint8_t mac[NET_MAC_LEN])
 	spinlock_release_irqrestore(&s_cache_lock, irqflags);
 }
 
-void arp_cache_flush(void)
+void arp_cache_flush(net_device_t *dev)
 {
 	uint64_t irqflags = spinlock_acquire_irqsave(&s_cache_lock);
 	for (int i = 0; i < ARP_CACHE_SIZE; i++)
-		s_cache[i].ip = 0;   // same "slot empty" convention expiry uses
+		if (s_cache[i].dev == dev) s_cache[i].ip = 0;   // same "slot empty" convention expiry uses
 	spinlock_release_irqrestore(&s_cache_lock, irqflags);
 }
 
-bool arp_lookup(uint32_t ip, uint8_t mac_out[NET_MAC_LEN])
+bool arp_lookup(net_device_t *dev, uint32_t ip, uint8_t mac_out[NET_MAC_LEN])
 {
 	bool hit = false;
 	uint64_t irqflags = spinlock_acquire_irqsave(&s_cache_lock);
 	for (int i = 0; i < ARP_CACHE_SIZE; i++)
 	{
-		if (s_cache[i].ip != ip)
+		if (!ip || s_cache[i].dev != dev || s_cache[i].ip != ip)
 			continue;
 		// Expiry is lazy — checked at lookup, no sweeper task. A stale
 		// entry costs nothing sitting there; it only matters the moment
@@ -117,7 +119,7 @@ static void arp_build(uint8_t pkt[ARP_PKT_LEN], net_device_t* dev, uint16_t oper
 	pkt[5] = 4;                           // plen
 	net_write16(pkt + 6, oper);
 	memcpy(pkt + 8, dev->mac, NET_MAC_LEN);          // sender: always us
-	net_write32(pkt + 14, kNetIPv4Address);
+	net_write32(pkt + 14, ipv4_device_config(dev).address);
 	memcpy(pkt + 18, (void*)target_mac, NET_MAC_LEN);
 	net_write32(pkt + 24, target_ip);
 }
@@ -161,7 +163,7 @@ void arp_input(net_device_t* dev, const void* pkt, uint16_t length)
 	// asking about an address while claiming none. Nothing to learn there.
 	if (sender_ip != 0)
 	{
-		arp_cache_insert(sender_ip, smac);
+		arp_cache_insert(dev, sender_ip, smac);
 		// And release anything IPv4 was holding for this neighbor. Placed
 		// HERE rather than only in the reply path because any frame that
 		// teaches us a MAC is good enough — a neighbor broadcasting its
@@ -172,7 +174,7 @@ void arp_input(net_device_t* dev, const void* pkt, uint16_t length)
 
 	if (oper == ARP_OPER_REQUEST)
 	{
-		if (target_ip != kNetIPv4Address)
+		if (target_ip != ipv4_device_config(dev).address)
 			return;   // someone else's question; we learned the asker, done
 
 		// The responder half: answer with our MAC, unicast back to the

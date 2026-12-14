@@ -345,8 +345,8 @@ endpoint free" and "no settings in common" return to `CONNECTED` with the
 reason kept and shown. Their own Set Configuration is still judged on its
 merits there, so headphones that would rather configure us can. We walk
 again only after "no sink endpoint free", thirty seconds later and for as
-long as it stays so (headphones whose sink a phone is holding); after the
-other two, not on this link.
+long as a busy audio endpoint remains unqueried, including when another
+endpoint offers an incompatible codec. The other outcomes last for this link.
 
 From any state from `CONFIGURED` on:
 

@@ -40,12 +40,7 @@
 #define IPV4_PROTO_UDP   17   // Phase 3
 
 // ── Configuration ───────────────────────────────────────────────────────────
-// Host-order addresses (see net_wire.h for why host-order). Static config,
-// parsed by ipv4_config_init from the IP=/GW=/MASK= cmdline tokens; the
-// defaults are the 10.0.2.x NAT convention BOTH QEMU slirp and VirtualBox
-// NAT use, so every hypervisor boot is network-live with zero setup. DHCP
-// (Phase 3, UDP's first customer) will supersede all three — real hardware
-// on a real LAN wants a leased address, not a hand-typed one.
+// Host-order configuration of the default uplink.
 extern uint32_t kNetIPv4Address;
 extern uint32_t kNetIPv4Gateway;
 extern uint32_t kNetIPv4Netmask;
@@ -84,6 +79,15 @@ extern ipv4_stats_t kIPv4Stats;
 // Parse IP=/GW=/MASK= (or take the NAT-convention defaults). Called by
 // init_net_stack before any NIC exists.
 void ipv4_config_init(void);
+typedef struct {
+	uint32_t address, netmask, gateway;
+} ipv4_config_t;
+
+void ipv4_configure_wired(net_device_t *dev);
+net_device_t *ipv4_static_wired(void);
+ipv4_config_t ipv4_device_config(net_device_t *dev);
+net_device_t *ipv4_route(uint32_t destination);
+void ipv4_discard_pending(net_device_t *dev);
 
 // Inbound IPv4 packet, ethernet header already stripped. RX-handler
 // context: quick, no sleeping.
@@ -103,11 +107,7 @@ void ipv4_arp_resolved(net_device_t* dev, uint32_t ip);
 int32_t ipv4_send(net_device_t* dev, uint32_t dst_ip, uint8_t protocol,
                   const void* payload, uint16_t length);
 
-// Same, with an explicit SOURCE address. Exists for exactly one honest
-// customer: DHCP, which must speak from 0.0.0.0 before it owns an address
-// (RFC 2131 requires it — a client claiming an address it hasn't leased
-// would be lying to the wire). Everyone else uses ipv4_send, which fills
-// in kNetIPv4Address.
+// Explicit source for TCP endpoints and for DHCP before the lease.
 int32_t ipv4_send_from(net_device_t* dev, uint32_t src_ip, uint32_t dst_ip,
                        uint8_t protocol, const void* payload, uint16_t length);
 

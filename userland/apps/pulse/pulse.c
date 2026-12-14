@@ -54,10 +54,14 @@ static struct {
     os64_ui_settings_t settings;
     os64_ui_menu_session_t *settings_menu;
     os64_ui_checkbox_t show[PULSE_METERS], stay_on_top;
-    os64_ui_dropdown_t units;
+    os64_ui_dropdown_t units, interface;
+    // Freeze the menu while Settings is open. Reserve an entry for a saved
+    // interface that is currently absent, so applying another setting preserves it.
+    char interface_names[PULSE_MAX_INTERFACES+2][sizeof(((pulse_config_t *)0)->interface)];
+    size_t interface_count;
     os64_ui_widget_t labels[8];
-    os64_ui_textfield_t mount, interface, refresh, font_size;
-    char mount_text[256], interface_text[64], refresh_text[16], font_size_text[16];
+    os64_ui_textfield_t mount, refresh, font_size;
+    char mount_text[256], refresh_text[16], font_size_text[16];
 } g;
 enum { PULSE_NOTIFY_SAMPLE=1, PULSE_NOTIFY_HOVER=2 };
 static void cancel_details(void)
@@ -578,6 +582,33 @@ static bool settings_arrange(os64_ui_settings_t *d,os64_gui_rect_t b,int32_t row
         place(&g.labels[i],(os64_gui_rect_t){b.x,b.y+(int32_t)(i+5)*row,b.w,row},stage);
     return true;
 }
+static const char *interface_label(size_t index,void *user)
+{
+    (void)user;
+    if(index==0) return "All interfaces";
+    return index<g.interface_count ? g.interface_names[index] : "";
+}
+
+static void build_interface_menu(void)
+{
+    g.interface_count=1;
+    os64_strcopy(g.interface_names[0],sizeof(g.interface_names[0]),"all");
+    int selected=os64_streq(g.config.interface,"all") ? 0 : -1;
+    const os64_monitor_io_snapshot_t *net=g.sampler.last_network;
+    for(size_t i=0;net && i<net->interface_count && i<PULSE_MAX_INTERFACES;++i){
+        const os64_monitor_interface_t *nic=&net->interfaces[i];
+        if(!nic->status.available) continue;
+        size_t index=g.interface_count++;
+        os64_strcopy(g.interface_names[index],sizeof(g.interface_names[index]),nic->name);
+        if(os64_streq(nic->name,g.config.interface)) selected=(int)index;
+    }
+    if(selected<0){
+        selected=(int)g.interface_count++;
+        os64_strcopy(g.interface_names[selected],sizeof(g.interface_names[selected]),g.config.interface);
+    }
+    os64_ui_dropdown(&g.interface,g.interface_count,interface_label,NULL,NULL);
+    os64_ui_dropdown_set(&g.settings.ui,&g.interface,g.interface_count,selected);
+}
 static void settings_apply(os64_ui_settings_t *d,bool save)
 {
     pulse_config_t c=g.config;
@@ -591,12 +622,12 @@ static void settings_apply(os64_ui_settings_t *d,bool save)
     c.font_size=(unsigned)size;
     if(g.view.selected<0 || g.view.selected>=PULSE_VIEWS){os64_ui_settings_report(d,"Choose a view.");return;}
     c.view=(unsigned)g.view.selected;c.instruments_compact=g.compact.checked;
-    if(g.mount.buf[0]!='/' || !g.interface.buf[0] || g.units.selected<0 || g.units.selected>=PULSE_UNITS){
+    if(g.mount.buf[0]!='/' || g.interface.selected<0 || (size_t)g.interface.selected>=g.interface_count || g.units.selected<0 || g.units.selected>=PULSE_UNITS){
         os64_ui_settings_report(d,"Choose units, an absolute mount path, and an interface or all.");return;
     }
     c.refresh_ms=(unsigned)interval;c.units=(unsigned)g.units.selected;
     os64_strcopy(c.mount,sizeof(c.mount),g.mount.buf);
-    os64_strcopy(c.interface,sizeof(c.interface),g.interface.buf);
+    os64_strcopy(c.interface,sizeof(c.interface),g.interface_names[g.interface.selected]);
     for(unsigned i=0;i<PULSE_METERS;++i)c.show[i]=g.show[i].checked;
     bool source_changed=!os64_streq(c.interface,g.config.interface);
     if(!change_view(&c)){os64_ui_settings_report(d,transition_failure());return;}
@@ -646,21 +677,20 @@ static void build_settings_widgets(void)
     os64_ui_checkbox(&g.stay_on_top,"Stay on top",g.config.stay_on_top,pin_changed,NULL);
     os64_ui_add_child(&g.settings.body,&g.stay_on_top.w);
     const char *labels[]={"Network units","Disk mount","Network interface","Refresh (milliseconds)","Text size (pixels)",
-        "Use all to combine network interfaces.","A mount such as / selects its filesystem space.",
+        "All interfaces combines traffic across adapters.","A mount such as / selects its filesystem space.",
         "Hide meters here; resize the panel to your liking."};
     for(unsigned i=0;i<8;++i){os64_ui_label(&g.labels[i],labels[i]);os64_ui_add_child(&g.settings.body,&g.labels[i]);}
     os64_ui_dropdown(&g.units,PULSE_UNITS,unit_label,NULL,NULL);
     os64_ui_add_child(&g.settings.body,&g.units.w);
     os64_ui_dropdown_set(&g.settings.ui,&g.units,PULSE_UNITS,(int)g.config.units);
     os64_ui_textfield(&g.mount,g.mount_text,sizeof(g.mount_text),NULL,NULL,NULL);
-    os64_ui_textfield(&g.interface,g.interface_text,sizeof(g.interface_text),NULL,NULL,NULL);
+    build_interface_menu();
     os64_ui_textfield(&g.refresh,g.refresh_text,sizeof(g.refresh_text),NULL,NULL,NULL);
     os64_ui_textfield(&g.font_size,g.font_size_text,sizeof(g.font_size_text),NULL,NULL,NULL);
     os64_ui_add_child(&g.settings.body,&g.font_size.w);
     os64_ui_add_child(&g.settings.body,&g.mount.w);os64_ui_add_child(&g.settings.body,&g.interface.w);
     os64_ui_add_child(&g.settings.body,&g.refresh.w);
     os64_ui_textfield_set(&g.settings.ui,&g.mount,g.config.mount);
-    os64_ui_textfield_set(&g.settings.ui,&g.interface,g.config.interface);
     char value[16];os64_snprintf(value,sizeof(value),"%u",g.config.refresh_ms);
     os64_ui_textfield_set(&g.settings.ui,&g.refresh,value);
     os64_snprintf(value,sizeof(value),"%u",g.config.font_size);
