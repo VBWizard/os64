@@ -87,6 +87,12 @@ bool ax210_reorder_push(ax210_reorder_t *w, uint64_t now, unsigned sn, unsigned 
     return true;
 }
 
+void ax210_reorder_flush(ax210_reorder_t *w)
+{
+    // All pending slots lie within one window, including across sequence wrap.
+    slide(w, w->head + AX210_BA_WINDOW);
+}
+
 void ax210_reorder_expire(ax210_reorder_t *w, uint64_t now)
 {
     if (!w->pending)

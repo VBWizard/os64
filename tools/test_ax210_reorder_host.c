@@ -64,5 +64,19 @@ int main(void)
     assert(!ax210_reorder_push(&window, 0, 138, 139, 9, 1, true, (ax210_fw_span_t){large, sizeof(large)}));
     ax210_reorder_expire(&window, AX210_BA_HOLE_US);
     assert(delivered == 71 && window.pending == 0);
+    // Stop across wrap with a hole, an incomplete MPDU, a complete split
+    // MPDU and a frame at the upper edge of the window.
+    ax210_reorder_start(&window, 4093, collect);
+    assert(push(60, 4093, 5, 0, true, 75));
+    assert(push(0, 4093, 4, 0, false, 73));
+    assert(push(0, 4093, 4, 1, true, 74));
+    assert(push(4095, 4093, 3, 0, false, 99));
+    assert(push(4094, 4093, 2, 0, true, 72));
+    assert(delivered == 71 && window.pending == 4);
+    ax210_reorder_flush(&window);
+    assert(delivered == 75 && window.pending == 0);
+    assert(memcmp(received + 71, (uint8_t[]){72, 73, 74, 75}, 4) == 0);
+    ax210_reorder_expire(&window, AX210_BA_HOLE_US + 7);
+    assert(delivered == 75);
     puts("AX210 receive ordering passed");
 }

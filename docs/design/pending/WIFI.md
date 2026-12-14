@@ -727,7 +727,9 @@ and decryption result before inserting a frame. It checks packet numbers
 in delivery order. A complete prefix can drain immediately. A firmware
 release, a window slide or a 100 ms hole timeout can skip missing or
 incomplete frames. DELBA from the originator requests firmware removal.
-The next agreement resets the window before use. The boot-wide
+On successful removal the worker delivers buffered complete frames in
+sequence, skipping holes and incomplete split frames before returning to
+direct receive. The next agreement resets the window before use. The boot-wide
 `rx_ba` counters report allocations, rejections, removals, queued and
 ignored descriptors, and explicit release notifications. Reconnect
 discards the agreement as part of firmware teardown.

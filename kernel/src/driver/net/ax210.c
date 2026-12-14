@@ -3320,6 +3320,9 @@ static void handle_baid_reply(const ax210_notification_t *packet)
             fail_rx_ba("firmware did not remove receive Block Ack session");
             return;
         }
+        // The link stays authorized on DELBA. Firmware has stopped releasing
+        // this BAID, so deliver its buffered frames before resuming direct RX.
+        ax210_reorder_flush(&s_order);
         set_rx_ba_active(false);
         link.ba_removing = link.ba_cancel = false;
         __atomic_add_fetch(&s_ba_stops, 1, __ATOMIC_RELAXED);

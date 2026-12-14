@@ -28,6 +28,8 @@ void ax210_reorder_start(ax210_reorder_t *w, unsigned ssn, void (*deliver)(ax210
 bool ax210_reorder_push(ax210_reorder_t *w, uint64_t now, unsigned sn, unsigned nssn,
                         uint64_t pn, unsigned index, bool last, ax210_fw_span_t frame);
 void ax210_reorder_release(ax210_reorder_t *w, unsigned nssn);
+// End a live agreement by delivering complete MPDUs across any remaining gaps.
+void ax210_reorder_flush(ax210_reorder_t *w);
 void ax210_reorder_expire(ax210_reorder_t *w, uint64_t now);
 
 #endif

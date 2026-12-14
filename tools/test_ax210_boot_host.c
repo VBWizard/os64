@@ -1281,17 +1281,25 @@ static void check_rx_ba(ax210_boot_dma_t *dma, const uint8_t sta[6], const uint8
         assert(strstr(ax210_probe_report(), "ampdu_runs=2 ampdu_desc=5"));
     if (rx_ba && two_stream)
         assert(strstr(ax210_probe_report(), "rx_trial: nss2=4 "));
-    on_rx_delivery = NULL;
+    // SN 5 is missing. SN 6 must wait until firmware retires the agreement.
+    post_ordered_ack(dma, sta, peer, 7, 6, 5);
+    advance(1);
+    assert(debug_rx_delivered == start + 4);
     post_ba_action(dma, sta, peer, true);
     advance(1);
     const uint32_t remove[] = {2, 1, 0, 0};
     check_command(dma, *command, 5, 0x16, remove, sizeof(remove));
+    assert(debug_rx_delivered == start + 4);
     put32(post_packet(dma, 5, 0x16, 0, (*command)++, 4), 0);
     ++station_wakes;
     advance(1);
+    assert(debug_rx_delivered == start + 5);
+    advance(100001);
+    assert(debug_rx_delivered == start + 5);
+    on_rx_delivery = NULL;
     assert(strstr(ax210_probe_report(), "rx_policy: ack_merge=0"));
     if (!auto_reconnect)
-        assert(strstr(ax210_probe_report(), "rx_ba: starts=1 rejected=0 stops=1 ordered=4 ignored=1 releases=1"));
+        assert(strstr(ax210_probe_report(), "rx_ba: starts=1 rejected=0 stops=1 ordered=5 ignored=1 releases=1"));
 }
 
 static void announce_channel_change(ax210_boot_dma_t *dma)
