@@ -259,7 +259,7 @@ typedef enum {
 char kWifiMode[AX210_MODE_SIZE];
 char kWifiSSID[AX210_SSID_MAX + 2];
 char kWifiCountry[4];
-bool kWifiIndoor, kWifiPhyTest;
+bool kWifiIndoor, kWifiCompat, kWifiPhyTest;
 static ax210_fw_image_t s_firmware;
 static const pci_device_t *s_board;
 static volatile uint32_t *s_mmio;
@@ -280,6 +280,9 @@ static struct {
 
 typedef enum { PHY_AUTO, PHY_LEGACY, PHY_WMM, PHY_HT20, PHY_HT20_RX2, PHY_HT20_PHY, PHY_HT40, PHY_RX_BA, PHY_RX_BA2, PHY_RX_64K } ax210_phy_limit_t;
 static ax210_phy_limit_t s_requested_phy;
+// knet keeps this across reconnects so a failed BA command cannot cause a retry loop.
+static bool s_auto_ba_failed;
+
 static bool ba_trial(ax210_phy_limit_t profile)
 {
     return profile == PHY_RX_BA || profile == PHY_RX_BA2 || profile == PHY_RX_64K;
@@ -775,9 +778,11 @@ static void append_scan_results(char *report, size_t capacity)
         const ax210_ap_phy_t *phy = &link.target->phy;
         int wrote = snprintf(report + used, capacity - used,
                              "station_data: mode=%s width_mhz=%u qos_queue=%u management_queue=%u\n"
+                             "station_rx: rx_two=%u ampdu_64k=%u\n"
                              "ap_advertised: wmm_params=%u ht=%u vht=%u width_mhz=%s invalid=0x%02x\n",
                              link.assoc_mac_ack ? (link.phy.mode == 2 ? "VHT" : link.phy.mode ? "HT" : "legacy") : "pending",
                              link.assoc_mac_ack ? 20u << link.phy.width : 0, link.data_queue, link.mgmt_queue,
+                             link.phy.rx_two, link.phy.ampdu_64k,
                              !!(phy->present & AX210_AP_WMM), !!(phy->present & AX210_AP_HT_CAP),
                              !!(phy->present & AX210_AP_VHT_CAP), ax210_ap_width(link.target), phy->invalid);
 
@@ -959,6 +964,7 @@ static void station_end_locked(void)
 {
     s_station.ended = true;
     s_station.port_open = false;
+    s_station.merge_acks = false;
     if (s_wpa2_live) {
         __atomic_store_n(&s_wifi_dev.link_up, false, __ATOMIC_RELEASE);
         s_live_tx_count = 0;
@@ -1424,7 +1430,6 @@ static void begin_stop(const char *phase, const char *reason)
     if (s_wpa2_handshake) {
         uint64_t flags = spinlock_acquire_irqsave(&s_station.lock);
         station_end_locked();
-        s_station.merge_acks = false;
         spinlock_release_irqrestore(&s_station.lock, flags);
     }
     s_stop_phase = phase;
@@ -1865,6 +1870,17 @@ static bool ht20_comparison(void)
            link.offer_limit == PHY_HT20_PHY;
 }
 
+static bool firmware_rx_ba(void)
+{
+    return s_firmware.baid_ml &&
+           ax210_fw_command_version(&s_firmware, AX210_DATA_PATH_GROUP, AX210_BAID_CONFIG, 2, 1);
+}
+
+static bool automatic_rx_ba(void)
+{
+    return link.offer_limit == PHY_AUTO && link.phy.ampdu_64k;
+}
+
 static ax210_station_phy_t station_profile(const ax210_ap_phy_t *ap)
 {
     if (!s_wpa2_live || link.offer_limit == PHY_LEGACY || link.legacy_retry ||
@@ -1883,10 +1899,12 @@ static ax210_station_phy_t station_profile(const ax210_ap_phy_t *ap)
         wide80 = 0;
     ax210_station_phy_t profile = ax210_select_phy(ap, link.phy_channel, sku, ht20_comparison() ? 0 : wide40, wide80);
     unsigned antennas = link.nvm.rx_chains;
-    profile.ampdu_64k = link.offer_limit == PHY_RX_64K && profile.mode == 2;
-    profile.rx_two = (link.offer_limit == PHY_RX_BA2 || profile.ampdu_64k) && profile.mode == 2 &&
-                     !(sku & (1u << 5)) && (antennas & (antennas - 1)) &&
-                     ((ap->vht_tx_mcs >> 2) & 3u) != 3;
+    bool can_two = profile.mode == 2 && !(sku & (1u << 5)) &&
+                   (antennas & (antennas - 1)) && ((ap->vht_tx_mcs >> 2) & 3u) != 3;
+    bool automatic = link.offer_limit == PHY_AUTO && !kWifiCompat && !s_auto_ba_failed &&
+                     can_two && firmware_rx_ba();
+    profile.ampdu_64k = automatic || (link.offer_limit == PHY_RX_64K && profile.mode == 2);
+    profile.rx_two = can_two && (link.offer_limit == PHY_RX_BA2 || profile.ampdu_64k);
     return profile;
 }
 
@@ -1905,6 +1923,7 @@ static void confirm_station_profile(void)
     }
     // The AP has seen the receive capability even if its reply narrows the width.
     confirmed.rx_two = link.phy.rx_two && confirmed.mode;
+    confirmed.ampdu_64k = link.phy.ampdu_64k && confirmed.mode == 2;
     confirmed.qos &= link.phy.qos;
     printd(DEBUG_NET, "ax210: association channel=%u offered_mhz=%u confirmed_mhz=%u "
            "beacon_ies=0x%02x reply_ies=0x%02x beacon_vht_basic_unsupported=%u reply_vht_basic_unsupported=%u\n",
@@ -1939,7 +1958,7 @@ static unsigned associated_rx_chains(void)
 
 static void configure_station_rx(ax210_step_t wait)
 {
-    // RLC v2 has separate idle and active chain counts. Keep them equal during the comparison.
+    // Use one chain during setup and the selected count for both idle and active receive after association.
     unsigned count = wait == AX210_WAIT_ASSOC_RLC ? associated_rx_chains() : 1;
     const uint32_t rlc[] = { 0, (link.nvm.rx_chains << 1) | (count << 10) | (count << 12), 0, 0, 0, 0, 0, 0 };
     send_command(wait, AX210_DATA_PATH_GROUP, AX210_RLC_CONFIG, 2, rlc, sizeof(rlc));
@@ -2334,6 +2353,13 @@ static void post_block_ack_response(const ax210_addba_t *request, bool accept)
     submit_station_tx(cmd, offset, false, link.mgmt_next, 24, 9);
 }
 
+static void fail_rx_ba(const char *reason)
+{
+    if (automatic_rx_ba())
+        s_auto_ba_failed = true;
+    begin_stop("failed", reason);
+}
+
 // RX_BAID_ALLOCATION_CONFIG v2. Keep the authorized RX and TX paths
 // running while queue zero is reserved for this command. Group rekey
 // waits on its deadline independently of the DHCP/association timer.
@@ -2344,7 +2370,7 @@ static void configure_baid(bool remove)
         command[3] = link.ba_request.start_sequence | (AX210_BA_WINDOW << 16);
     if (!ax210_gen3_command(s_dma, s_control_phys, link.next_command, AX210_DATA_PATH_GROUP,
                             AX210_BAID_CONFIG, 0, command, sizeof(command))) {
-        begin_stop("failed", "could not enqueue receive Block Ack configuration");
+        fail_rx_ba("could not enqueue receive Block Ack configuration");
         return;
     }
     link.expected_group = AX210_DATA_PATH_GROUP;
@@ -2379,10 +2405,9 @@ static void handle_addba(const ax210_addba_t *request)
             return;
         }
         link.ba_cancel = true;
-    } else if (ba_trial(link.offer_limit) && link.phy.mode == 2 && !tid &&
+    } else if ((automatic_rx_ba() || ba_trial(link.offer_limit)) && link.phy.mode == 2 && !tid &&
                (request->parameters & 2u) && (request->parameters >> 6) >= AX210_BA_WINDOW &&
-               s_firmware.baid_ml &&
-               ax210_fw_command_version(&s_firmware, AX210_DATA_PATH_GROUP, AX210_BAID_CONFIG, 2, 1)) {
+               firmware_rx_ba()) {
         link.ba_request = *request;
         link.ba_cancel = false;
         configure_baid(false);
@@ -2404,8 +2429,8 @@ static void finish_station_exchange(void)
     } else if (s_step == AX210_WAIT_ASSOC && link.assoc_tx_seen && link.assoc_seen) {
         printf("ax210: AP accepted association, AID %u\n", link.assoc_aid);
         confirm_station_profile();
-        // The same-width experiment replays PHY_CONTEXT before the usual
-        // single-chain RLC update. Keep the control on the direct RLC path.
+        // Program the channel geometry before the receive chains. The HT20
+        // diagnostic can request a PHY_CONTEXT replay at unchanged width.
         if (link.phy.width || (link.offer_limit == PHY_HT20_PHY && link.phy.mode == 1)) {
             unsigned band = link.phy_channel > 14 ? 0 : 1;
             unsigned geometry = band | link.phy.width << 8 | link.phy.control_position << 16;
@@ -2548,7 +2573,7 @@ static bool handle_auth_packet(const ax210_notification_t *packet)
         memcpy(&cursor, p + 44, sizeof(cursor));
         if ((p[36] | (uint16_t)p[37] << 8) == link.mgmt_queue && cursor == link.ba_cursor) {
             if (packet->failed || p[0] != 1)
-                begin_stop("failed", "invalid Block Ack response completion");
+                fail_rx_ba("invalid Block Ack response completion");
             else
                 link.ba_deadline = 0;
             return true;
@@ -3269,21 +3294,34 @@ static bool order_rx_data(ax210_fw_span_t payload)
     return true;
 }
 
+// knet owns the reorder window. The transmit mailbox reads its ACK policy
+// under the station lock. Diagnostic trials leave that policy to the operator.
+static void set_rx_ba_active(bool active)
+{
+    link.ba_active = active;
+    if (automatic_rx_ba()) {
+        uint64_t flags = spinlock_acquire_irqsave(&s_station.lock);
+        s_station.merge_acks = active && !link.ba_cancel && s_station.port_open;
+        spinlock_release_irqrestore(&s_station.lock, flags);
+    }
+}
+
 static void handle_baid_reply(const ax210_notification_t *packet)
 {
     link.ba_command_deadline = 0;
     if (packet->failed || packet->payload.length != 4) {
-        begin_stop("failed", "invalid receive Block Ack command reply");
+        fail_rx_ba("invalid receive Block Ack command reply");
         return;
     }
     uint32_t id;
     memcpy(&id, packet->payload.data, sizeof(id));
     if (link.ba_removing) {
         if (id != 0 && id != link.baid) {
-            begin_stop("failed", "firmware did not remove receive Block Ack session");
+            fail_rx_ba("firmware did not remove receive Block Ack session");
             return;
         }
-        link.ba_active = link.ba_removing = link.ba_cancel = false;
+        set_rx_ba_active(false);
+        link.ba_removing = link.ba_cancel = false;
         __atomic_add_fetch(&s_ba_stops, 1, __ATOMIC_RELAXED);
     } else if (id >= 32) {
         __atomic_add_fetch(&s_ba_rejects, 1, __ATOMIC_RELAXED);
@@ -3294,7 +3332,7 @@ static void handle_baid_reply(const ax210_notification_t *packet)
         link.baid = id;
         link.ampdu_seen = false;
         ax210_reorder_start(&s_order, link.ba_request.start_sequence, deliver_ordered);
-        link.ba_active = true;
+        set_rx_ba_active(true);
         __atomic_add_fetch(&s_ba_starts, 1, __ATOMIC_RELAXED);
         if (!link.ba_cancel)
             post_block_ack_response(&link.ba_request, true);
@@ -4189,7 +4227,7 @@ static void service_live_link(void)
         return;
     }
     if (link.ba_command_deadline && micros_now() >= link.ba_command_deadline) {
-        begin_stop("failed", "timed out waiting for receive Block Ack configuration");
+        fail_rx_ba("timed out waiting for receive Block Ack configuration");
         return;
     }
     if (link.ba_active) {
@@ -4203,7 +4241,7 @@ static void service_live_link(void)
         }
     }
     if (link.ba_deadline && micros_now() >= link.ba_deadline) {
-        begin_stop("failed", "timed out waiting for Block Ack response completion");
+        fail_rx_ba("timed out waiting for Block Ack response completion");
         return;
     }
     unsigned oldest = (live_cursor() - link.live_tx_pending) % AX210_LIVE_TX_WINDOW;
@@ -4681,8 +4719,13 @@ size_t ax210_copy_report(char *out, size_t capacity)
     if (s_wpa2_live && size < capacity - 1) {
         flags = spinlock_acquire_irqsave(&s_station.lock);
         uint64_t wakes = s_station.tx_wake_requests, coalesced = s_station.tx_coalesced;
+        bool merge = s_station.merge_acks;
         spinlock_release_irqrestore(&s_station.lock, flags);
-        snprintf(out + size, capacity - size, "live_tx: mailbox_full=%lu radio_failed=%lu wake_requests=%lu coalesced=%lu\n",
+        snprintf(out + size, capacity - size,
+                 "rx_policy: ack_merge=%u ba_starts=%lu ordered=%lu\n"
+                 "live_tx: mailbox_full=%lu radio_failed=%lu wake_requests=%lu coalesced=%lu\n",
+                 merge, (unsigned long)__atomic_load_n(&s_ba_starts, __ATOMIC_RELAXED),
+                 (unsigned long)__atomic_load_n(&s_ba_ordered, __ATOMIC_RELAXED),
                  (unsigned long)__atomic_load_n(&s_live_tx_full, __ATOMIC_RELAXED),
                  (unsigned long)__atomic_load_n(&s_live_tx_radio_errors, __ATOMIC_RELAXED),
                  (unsigned long)wakes, (unsigned long)coalesced);

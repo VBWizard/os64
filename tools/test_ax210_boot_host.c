@@ -48,6 +48,7 @@ static bool wpa2_probe, wpa2_handshake, wpa2_keys, wpa2_rx, wpa2_traffic, wpa2_l
 static unsigned station_wakes;
 static unsigned radio_session = 1;
 static bool lifecycle, dual_band, high_absent, high_fallback, high_delayed;
+static bool auto_reconnect, auto_timeout, single_stream_ap;
 static bool rx_ba, reject_rx_ba, timeout_rx_ba, two_stream, large_ampdu;
 static bool tx_timeout, ba_window, rx_debug, phy_test, zero_basic;
 static bool retry_rank, retry_missing, retry_incompatible;
@@ -452,6 +453,8 @@ static size_t add_wide_ap(uint8_t *frame, size_t length)
     memmove(frame + length - 6 + sizeof(wide_ies), frame + length - 6, 6);
     memcpy(frame + length - 6, wide_ies, sizeof(wide_ies));
     size_t bytes = length + sizeof(wide_ies);
+    if (single_stream_ap)
+        frame[bytes - 6 - 7 - 4] = 0xfd; // Disable stream 2 in the beacon VHT TX map.
     frame[0] = bytes - 64;
     frame[1] = (bytes - 64) >> 8;
     return bytes;
@@ -1169,9 +1172,50 @@ static void post_ordered_ack(ax210_boot_dma_t *dma, const uint8_t sta[6], const 
     ++station_wakes;
 }
 
-static void check_rx_ba(ax210_boot_dma_t *dma, const uint8_t sta[6], const uint8_t peer[6],
-                        unsigned *cursor, unsigned *command)
+static void check_ack_merge(ax210_boot_dma_t *dma, unsigned *index, const ax210_command_tfd_t *ring)
 {
+    uint8_t frame[60] = {2};
+    memcpy(frame + 6, live_device->mac, 6);
+    net_write16(frame + 12, 0x0800);
+    frame[14] = 0x45;
+    net_write16(frame + 16, 40);
+    frame[23] = 6;
+    frame[46] = 0x50;
+    frame[47] = 0x10;
+    frame[48] = 0x80;
+    if (rx_ba)
+        assert(ax210_control_command("ack merge", 9) == 0);
+    for (unsigned i = 1; i <= 16; ++i) {
+        net_write32(frame + 42, i == 9 ? 8 : i);
+        frame[35] = i == 11 ? 1 : 0; // Different source port.
+        frame[47] = i == 12 ? 0x11 : 0x10;
+        frame[48] = i == 13 ? 0 : 0x80;
+        frame[17] = i == 14 ? 41 : 40;
+        frame[46] = i == 15 ? 0x60 : 0x50;
+        if (rx_ba && i == 16)
+            assert(ax210_control_command("ack normal", 10) == 0);
+        assert(live_device->ops->transmit(live_device, frame, sizeof(frame)) == 0);
+    }
+    ++station_wakes;
+    advance(1);
+    const unsigned expected[] = {1, 2, 3, 7, 8, 8, 10, 11, 12, 13, 14, 15, 16};
+    unsigned frames = sizeof(expected) / sizeof(expected[0]);
+    assert(registers[0x460 / 4] == (0x20000u | (uint16_t)(*index + frames)));
+    for (unsigned i = 0; i < frames; ++i) {
+        const uint8_t *cmd = (const void *)(uintptr_t)(ring[(*index + i) % 256].address + kHHDMOffset);
+        assert(net_read32(cmd + 96) == expected[i]);
+    }
+    *index += frames;
+    inject_tx_completion(dma, 2, *index);
+    ++station_wakes;
+    if (rx_ba)
+        assert(strstr(ax210_probe_report(), "ack_merge=0 acks_replaced=3"));
+}
+
+static void check_rx_ba(ax210_boot_dma_t *dma, const uint8_t sta[6], const uint8_t peer[6],
+                        unsigned *cursor, unsigned *command, unsigned *index, const ax210_command_tfd_t *ring)
+{
+    assert(strstr(ax210_probe_report(), "rx_policy: ack_merge=0"));
     advance(1);
     post_ba_action(dma, sta, peer, false);
     advance(1);
@@ -1180,10 +1224,11 @@ static void check_rx_ba(ax210_boot_dma_t *dma, const uint8_t sta[6], const uint8
     put32(post_packet(dma, 5, 0x16, 0, *command - 1, 4), 4);
     ++station_wakes;
     advance(1);
-    assert(strstr(ax210_probe_report(), "rx_ba: starts=0"));
-    if (timeout_rx_ba) {
+    assert(strstr(ax210_probe_report(), "rx_policy: ack_merge=0"));
+    if (timeout_rx_ba || auto_timeout) {
         advance(1000001);
-        assert(strstr(ax210_probe_report(), "phy_test: requested=auto"));
+        if (rx_ba)
+            assert(strstr(ax210_probe_report(), "phy_test: requested=auto"));
         return;
     }
     put32(post_packet(dma, 5, 0x16, 0, (*command)++, 4), reject_rx_ba ? UINT32_MAX : 4);
@@ -1198,7 +1243,15 @@ static void check_rx_ba(ax210_boot_dma_t *dma, const uint8_t sta[6], const uint8
     advance(1);
     if (reject_rx_ba) {
         assert(strstr(ax210_probe_report(), "rx_ba: starts=0 rejected=1"));
+        assert(strstr(ax210_probe_report(), "rx_policy: ack_merge=0"));
         return;
+    }
+    if (!rx_ba) {
+        assert(strstr(ax210_probe_report(), "rx_policy: ack_merge=1"));
+        check_ack_merge(dma, index, ring);
+        advance(1);
+        if (auto_reconnect && radio_session == 1)
+            return; // Leave the agreement active across the simulated channel change.
     }
     on_rx_delivery = count_debug_rx;
     unsigned start = debug_rx_delivered;
@@ -1222,8 +1275,9 @@ static void check_rx_ba(ax210_boot_dma_t *dma, const uint8_t sta[6], const uint8
     advance(1);
     advance(100001);
     assert(debug_rx_delivered == start + 4);
-    assert(strstr(ax210_probe_report(), "ampdu_runs=2 ampdu_desc=5"));
-    if (two_stream)
+    if (rx_ba)
+        assert(strstr(ax210_probe_report(), "ampdu_runs=2 ampdu_desc=5"));
+    if (rx_ba && two_stream)
         assert(strstr(ax210_probe_report(), "rx_trial: nss2=4 "));
     on_rx_delivery = NULL;
     post_ba_action(dma, sta, peer, true);
@@ -1233,45 +1287,21 @@ static void check_rx_ba(ax210_boot_dma_t *dma, const uint8_t sta[6], const uint8
     put32(post_packet(dma, 5, 0x16, 0, (*command)++, 4), 0);
     ++station_wakes;
     advance(1);
-    assert(strstr(ax210_probe_report(), "rx_ba: starts=1 rejected=0 stops=1 ordered=4 ignored=1 releases=1"));
+    assert(strstr(ax210_probe_report(), "rx_policy: ack_merge=0"));
+    if (!auto_reconnect)
+        assert(strstr(ax210_probe_report(), "rx_ba: starts=1 rejected=0 stops=1 ordered=4 ignored=1 releases=1"));
 }
 
-static void check_ack_merge(ax210_boot_dma_t *dma, unsigned *index, const ax210_command_tfd_t *ring)
+static void announce_channel_change(ax210_boot_dma_t *dma)
 {
-    uint8_t frame[60] = {2};
-    memcpy(frame + 6, live_device->mac, 6);
-    net_write16(frame + 12, 0x0800);
-    frame[14] = 0x45;
-    net_write16(frame + 16, 40);
-    frame[23] = 6;
-    frame[46] = 0x50;
-    frame[47] = 0x10;
-    frame[48] = 0x80;
-    assert(ax210_control_command("ack merge", 9) == 0);
-    for (unsigned i = 1; i <= 16; ++i) {
-        net_write32(frame + 42, i == 9 ? 8 : i);
-        frame[35] = i == 11 ? 1 : 0; // Different source port.
-        frame[47] = i == 12 ? 0x11 : 0x10;
-        frame[48] = i == 13 ? 0 : 0x80;
-        frame[17] = i == 14 ? 41 : 40;
-        frame[46] = i == 15 ? 0x60 : 0x50;
-        if (i == 16)
-            assert(ax210_control_command("ack normal", 10) == 0);
-        assert(live_device->ops->transmit(live_device, frame, sizeof(frame)) == 0);
-    }
+    // The selected AP announces a move to DFS channel 52.
+    uint8_t beacon[192];
+    size_t bytes = make_beacon(beacon, false);
+    memcpy(beacon + bytes, (uint8_t[]){37, 3, 1, 52, 1}, 5);
+    beacon[0] += 5;
+    memcpy(post_packet(dma, 0, 0xc1, 0x80, 0, bytes + 5), beacon, bytes + 5);
     ++station_wakes;
     advance(1);
-    const unsigned expected[] = {1, 2, 3, 7, 8, 8, 10, 11, 12, 13, 14, 15, 16};
-    unsigned frames = sizeof(expected) / sizeof(expected[0]);
-    assert(registers[0x460 / 4] == (0x20000u | (uint16_t)(*index + frames)));
-    for (unsigned i = 0; i < frames; ++i) {
-        const uint8_t *cmd = (const void *)(uintptr_t)(ring[(*index + i) % 256].address + kHHDMOffset);
-        assert(net_read32(cmd + 96) == expected[i]);
-    }
-    *index += frames;
-    inject_tx_completion(dma, 2, *index);
-    ++station_wakes;
-    assert(strstr(ax210_probe_report(), "ack_merge=0 acks_replaced=3"));
 }
 
 static void run_live_dhcp(ax210_boot_dma_t *dma, const uint8_t sta[6], const uint8_t bssid[6],
@@ -1308,6 +1338,21 @@ static void run_live_dhcp(ax210_boot_dma_t *dma, const uint8_t sta[6], const uin
 
     assert(strstr(ax210_probe_report(), station_channel == 1 ? "band: 2.4 GHz\n" : "band: 5 GHz\n"));
     const char *profile_report = ax210_probe_report();
+    if (auto_reconnect) {
+        assert(!kDebugLevel && !kWifiPhyTest);
+        assert(strstr(profile_report, "rx_policy: ack_merge=0"));
+        assert(strstr(profile_report, large_ampdu ? "rx_two=1 ampdu_64k=1" : "rx_two=0 ampdu_64k=0"));
+        if (large_ampdu) {
+            const ax210_command_tfd_t *ring = (const void *)((const uint8_t *)dma + sizeof(*dma) +
+                                                           PAGE_SIZE + 256 * 256 + 17 * PAGE_SIZE);
+            check_rx_ba(dma, sta, bssid, &management_next, &command, &index, ring);
+            if (auto_timeout)
+                return;
+        }
+        announce_channel_change(dma);
+        assert(!live_device->link_up && strstr(ax210_probe_report(), "rx_policy: ack_merge=0"));
+        return;
+    }
     if (zero_basic)
         assert(strstr(profile_report, "ap_vht_basic: present=1 map=0x0000 unsupported=0\n"));
     if (phy_test) {
@@ -1323,7 +1368,7 @@ static void run_live_dhcp(ax210_boot_dma_t *dma, const uint8_t sta[6], const uin
             assert(strstr(profile_report, "phy_test: requested=ht20-phy\n"));
         if (radio_session == 7)
             assert(strstr(profile_report, "phy_test: requested=ht40\n"));
-        assert(strstr(profile_report, radio_session == 5 ? "rx_chain_count: 2\n" : "rx_chain_count: 1\n"));
+        assert(strstr(profile_report, (two_stream || radio_session == 5) ? "rx_chain_count: 2\n" : "rx_chain_count: 1\n"));
         if (radio_session < 8) {
             const char *next[] = {"phy legacy", "phy wmm", "phy ht20", "phy ht20-rx2", "phy ht20-phy", "phy ht40", "phy auto"};
             const char *cmd = next[radio_session - 1];
@@ -1530,7 +1575,7 @@ static void run_live_dhcp(ax210_boot_dma_t *dma, const uint8_t sta[6], const uin
         feedback = strstr(ax210_probe_report(), "tx_feedback:");
         assert(feedback && strcmp(feedback, debug_snapshot) == 0);
     }
-    if (two_stream) {
+    if (two_stream && rx_ba) {
         assert(strstr(ax210_probe_report(), "rx_chain_count: 2"));
         check_ack_merge(dma, &index, data_ring);
     } else if (!rx_ba)
@@ -1563,8 +1608,22 @@ static void run_live_dhcp(ax210_boot_dma_t *dma, const uint8_t sta[6], const uin
                           "last_tid=3 immediate=1 amsdu=1 window=64 ssn=2748\n"));
         inject_tx_completion(dma, 1, ++management_next);
         ++station_wakes;
-        if (rx_ba)
-            check_rx_ba(dma, sta, bssid, &management_next, &command);
+        if (rx_ba || (large_ampdu && !ht40_join)) {
+            check_rx_ba(dma, sta, bssid, &management_next, &command, &index, data_ring);
+        } else {
+            // A VHT reply cannot upgrade a single-stream offer. An HT reply
+            // retains the offered receive chains without the VHT agreement.
+            assert(strstr(ax210_probe_report(), ht40_join ? "rx_two=1 ampdu_64k=0" : "rx_two=0 ampdu_64k=0"));
+            advance(1);
+            post_ba_action(dma, sta, bssid, false);
+            advance(1);
+            cmd = (const void *)(uintptr_t)(mgmt[management_next].address + kHHDMOffset);
+            assert(memcmp(cmd + 56, (uint8_t[]){3, 1, 27, 37, 0, 2, 0, 0, 0}, 9) == 0);
+            inject_tx_completion(dma, 1, ++management_next);
+            ++station_wakes;
+            advance(1);
+            assert(strstr(ax210_probe_report(), "rx_policy: ack_merge=0 ba_starts=0"));
+        }
         if (timeout_rx_ba)
             return;
         rotate_group(dma, &management_next, command, sta, bssid);
@@ -1616,14 +1675,7 @@ static void run_live_dhcp(ax210_boot_dma_t *dma, const uint8_t sta[6], const uin
                  "last_ignored_queue=1 last_ignored_cursor=%u ba_notices=1 rx_since_post=2 rx_backlog=0", first, next, next);
         assert(strstr(tx_timeout_log, expected));
     } else if (country_refresh) {
-        // The selected AP announces a move to DFS channel 52.
-        uint8_t beacon[192];
-        size_t bytes = make_beacon(beacon, false);
-        memcpy(beacon + bytes, (uint8_t[]){37, 3, 1, 52, 1}, 5);
-        beacon[0] += 5;
-        memcpy(post_packet(dma, 0, 0xc1, 0x80, 0, bytes + 5), beacon, bytes + 5);
-        ++station_wakes;
-        advance(1);
+        announce_channel_change(dma);
     } else if (radio_irq || radio_backstop) {
         // A benign edge samples the enabled level and starts a fresh backstop.
         post_msix(0, 1u << 7);
@@ -2777,7 +2829,7 @@ static void run_firmware(const char *scenario)
             assert(strstr(report, "umac=0x00000051/81") != NULL);
         } else if (tx_timeout) {
             assert(strstr(report, "timed out waiting for Wi-Fi TX completion"));
-        } else if (timeout_rx_ba) {
+        } else if (timeout_rx_ba || (auto_timeout && radio_session == 1)) {
             assert(strstr(report, "timed out waiting for receive Block Ack configuration"));
         } else if (phy_test && radio_session < 8) {
             assert(strstr(report, "phase: reconnecting") && strstr(report, "changing the diagnostic association profile"));
@@ -2796,7 +2848,8 @@ static void run_firmware(const char *scenario)
             assert(strstr(report, "scan_attempts: 2\n"));
             assert(strstr(report, "wraps=1 unicast="));
         }
-        assert(strstr(report, retry_qos && radio_session == 1 ? "unicast=0 group=0" : wide_join ? "group=2" : "group=3"));
+        if (!auto_reconnect)
+            assert(strstr(report, retry_qos && radio_session == 1 ? "unicast=0 group=0" : wide_join ? "group=2" : "group=3"));
         if (high_delayed || strcmp(scenario, "wifi-dhcp-auth-retry") == 0) {
             assert(strstr(report, "auth_round: 2\n") != NULL);
             assert(strstr(report, "station_auth_rx: attempts=4 auth_mpdus=2 unmatched=1") != NULL);
@@ -2991,10 +3044,18 @@ int main(int argc, char **argv)
     large_ampdu = strcmp(argv[1], "wifi-dhcp-passive-client-rx-64k") == 0;
     two_stream = large_ampdu || strcmp(argv[1], "wifi-dhcp-passive-client-rx-ba2") == 0;
     rx_ba = two_stream || timeout_rx_ba || reject_rx_ba || strcmp(argv[1], "wifi-dhcp-passive-client-rx-ba") == 0;
-    wide_join |= rx_ba;
+    auto_timeout = strcmp(argv[1], "wifi-dhcp-passive-client-vht-timeout") == 0;
+    auto_reconnect = auto_timeout || strcmp(argv[1], "wifi-dhcp-passive-client-vht-reconnect") == 0;
+    single_stream_ap = strcmp(argv[1], "wifi-dhcp-passive-client-vht-single") == 0;
+    kWifiCompat = strcmp(argv[1], "wifi-dhcp-passive-client-vht-compat") == 0;
+    reject_rx_ba |= strcmp(argv[1], "wifi-dhcp-passive-client-vht-reject") == 0;
+    wide_join |= rx_ba || auto_reconnect || single_stream_ap || kWifiCompat || reject_rx_ba;
     kWifiPhyTest = phy_test || rx_ba;
     ht40_join |= tx_timeout || ba_window || rx_debug || phy_test;
     wide_join |= retry_qos || ht40_join;
+    // The HT40 fixtures advertise VHT80 in the beacon and narrow it in the reply.
+    if (wide_join && !rx_ba && !single_stream_ap && !kWifiCompat)
+        two_stream = large_ampdu = true;
     tx_burst = strcmp(argv[1], "wifi-dhcp-passive-client-tx-burst") == 0;
     no_20mhz = strcmp(argv[1], "wifi-dhcp-passive-client-no-width") == 0;
     late_country = strcmp(argv[1], "wifi-dhcp-passive-client-late-country") == 0;
@@ -3043,6 +3104,8 @@ int main(int argc, char **argv)
     if (assoc_auth)
         strcpy(kWifiCountry, "US");
 
+    if (auto_reconnect)
+        kDebugLevel = 0;
     ax210_probe();
     if (rx_ba) {
         const char *profile = large_ampdu ? "phy rx-64k" : two_stream ? "phy rx-ba2" : "phy rx-ba";
@@ -3102,7 +3165,7 @@ int main(int argc, char **argv)
         }
     }
     assert((config[4 / 4] & TEST_MASTER) == 0);
-    while ((phy_test && radio_session < 8) || ((lifecycle || retry_qos) && radio_session < 2) ||
+    while ((phy_test && radio_session < 8) || ((lifecycle || retry_qos || auto_reconnect) && radio_session < 2) ||
            ((high_fallback || retry_missing) && radio_session < 3)) {
         assert(alloc_count == free_count && alloc_count == 4);
         assert((!live_device || !live_device->link_up) && ax210_station_owns(&station_owner));
@@ -3112,13 +3175,17 @@ int main(int argc, char **argv)
         // driver, registered net_device, mailbox owner and DHCP client alive.
         alloc_count = free_count = irq_wakes = station_wakes = 0;
         ++radio_session;
+        if (auto_timeout)
+            two_stream = large_ampdu = false;
         if (retry_qos) {
             wide_join = radio_session != 2;
             if (retry_missing || retry_incompatible)
                 ap_suffix = 0xdd;
         }
-        if (phy_test)
+        if (phy_test) {
             wide_join = radio_session != 2;
+            two_stream = large_ampdu = radio_session == 8; // Back to automatic selection.
+        }
         if (high_fallback) {
             station_channel = radio_session == 2 ? 1 : 149;
             ap_suffix = radio_session == 2 ? 0xec : 0xee;
@@ -3135,7 +3202,7 @@ int main(int argc, char **argv)
         run_firmware(argv[1]);
         assert(kDhcpStats.state == DHCP_IDLE && tcp_disconnects == radio_session - (unsigned)(high_fallback || retry_qos));
     }
-    if (lifecycle || high_fallback || retry_qos || phy_test) {
+    if (lifecycle || high_fallback || retry_qos || phy_test || auto_reconnect) {
         ax210_shutdown_begin();
         advance(32000000);
         assert(ax210_shutdown_safe() && free_count == alloc_count);

@@ -30,6 +30,7 @@ for scenario in p5-pnvm cold d3 pending clock-timeout early-stop shutdown bad-to
     wifi-dhcp-5g wifi-dhcp-5g-absent wifi-dhcp-5g-fallback wifi-dhcp-5g-indoor-denied wifi-dhcp-5g-refresh \
     wifi-dhcp-passive-client wifi-dhcp-passive-client-late-country wifi-dhcp-passive-client-no-width \
     wifi-dhcp-passive-client-outdoor wifi-dhcp-passive-client-tx-burst wifi-dhcp-passive-client-vht wifi-dhcp-passive-client-vht-retry \
+    wifi-dhcp-passive-client-vht-reconnect wifi-dhcp-passive-client-vht-timeout wifi-dhcp-passive-client-vht-compat wifi-dhcp-passive-client-vht-reject wifi-dhcp-passive-client-vht-single \
     wifi-dhcp-passive-client-vht-zero wifi-dhcp-passive-client-vht-rank wifi-dhcp-passive-client-vht-missing wifi-dhcp-passive-client-vht-incompatible \
     wifi-dhcp-passive-client-vht-fault wifi-dhcp-passive-client-ht40 wifi-dhcp-passive-client-ht40-tx-timeout wifi-dhcp-passive-client-ht40-ba \
     wifi-dhcp-passive-client-rx-ba wifi-dhcp-passive-client-rx-ba2 wifi-dhcp-passive-client-rx-64k wifi-dhcp-passive-client-rx-ba-reject wifi-dhcp-passive-client-rx-ba-timeout \

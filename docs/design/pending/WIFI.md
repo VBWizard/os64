@@ -512,6 +512,28 @@ contributes one rate sample even when its cursor releases multiple frames.
 Descriptors released through a Block Ack are counted separately.
 [AX210 rate table v4](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/fw/api/rs.h#L159-L188) · [Gen3 transmit flags](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/fw/api/tx.h#L69-L87)
 
+With `WIFI=dhcp`, the driver selects receive capabilities on each association.
+A VHT80 offer includes two receive streams and a 65,535-byte A-MPDU limit
+when the AP advertises two transmit streams, the NVM permits MIMO with
+two receive antennas and firmware supports the receive Block Ack command
+and reply below. The driver keeps the advertised receive chains if the AP
+narrows the reply to HT, but requires confirmed VHT80 for a Block Ack
+agreement. The transmit table stays single-stream. This requires no
+diagnostic flags or writes to `/sys/net/wifi`.
+
+To troubleshoot, add `WIFICOMPAT` to the kernel command line for a boot.
+Automatic selection then keeps the negotiated channel width with one
+receive stream, declines Block Ack and leaves ACK merging off. Explicit
+diagnostic profiles still work. A failed or timed-out automatic Block Ack
+command or response completion also selects this fallback on reconnect
+for the rest of the boot. A clean disconnect triggers fresh negotiation.
+
+On a bound link, `station_rx` in `/sys/net/wifi` shows whether the receive
+profile allows two streams and the larger aggregate. These capabilities
+do not measure actual rates. `rx_policy` shows the current ACK merge switch
+and boot-wide counts of agreements started and descriptors queued for
+ordering. The router can request an agreement after traffic starts.
+
 For hardware comparisons, boot with `WIFIPHYTEST DEBUG_NET` and write
 `phy legacy`, `phy wmm`, `phy ht20`, `phy ht20-rx2`, `phy ht20-phy`,
 `phy ht40`, `phy rx-ba`, `phy rx-ba2`, `phy rx-64k` or `phy auto` to `/sys/net/wifi`.
@@ -635,7 +657,7 @@ beacon operation elements. With `DEBUG_NET`, the snapshot also gives center
 channels, MCS maps, and the separate NVM and country-profile 40 and 80 MHz
 bits on valid non-DFS 5 GHz channels. [Intel channel flags](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/iwl-nvm-parse.c#L130-L163)
 
-By default the live station offers WMM best effort and one spatial stream
+The live station offers WMM best effort and transmits on one spatial stream
 at MCS 0–7 when the AP capabilities permit it. Authentication starts on
 the primary channel at 20 MHz. The offer and association response bound
 the operating profile. A 40 MHz pair or 80 MHz block requires permission
@@ -676,7 +698,7 @@ unicast data still showed 100% Retry.
 
 The driver disables TX A-MPDU for all TIDs when it creates the AP peer.
 Association updates the peer's width without changing those TIDs. The
-default station policy declines incoming ADDBA requests. [Intel station setup](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/mvm/sta.c)
+station declines requests outside the supported receive agreement. [Intel station setup](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/mvm/sta.c)
 
 The P5 sent a decline for each of two 64-slot requests on TIDs 7 and 0
 before a VHT80 control run and another for TID 0 during the run. Across
@@ -685,9 +707,10 @@ reported 80 MHz. None carried the PHY A-MPDU flag. All 28,759 decoded
 descriptors carried Retry. These are counts at the receiver. The controls
 cannot establish why the initial transmissions are absent.
 
-The diagnostic `phy rx-ba` uses the same PHY offer as automatic mode.
-On VHT it permits one immediate receive agreement on TID 0 with a
-64-slot window. TX aggregation remains disabled. The driver requires
+The diagnostic `phy rx-ba` uses the single-stream offer. On VHT it
+permits the same agreement as the automatic two-stream profile.
+The AP must request immediate Block Ack on TID 0 with at least 64 slots.
+The station accepts a 64-slot window. TX aggregation remains disabled. The driver requires
 capability 63 and the RX_BAID_ALLOCATION_CONFIG v2 command with a v1
 reply. Queue zero serializes the allocation with group key updates.
 Only a successful allocation permits a positive response. The response
@@ -718,7 +741,7 @@ Generation 3 acquired a lease and firmware allocated one session.
 
 | Profile | MiB per transfer | Verified Mbps | TCP held out of order | TX mailbox full |
 | --- | ---: | --- | ---: | ---: |
-| Auto | 4 | 8.10 / 7.37 | 0 | 0 |
+| Single-stream control | 4 | 8.10 / 7.37 | 0 | 0 |
 | rx-ba | 4 | 49.11 / 51.77 | 0 | 119 |
 | rx-ba | 16 | 49.03 / 55.81 | 0 | 6,887 |
 | rx-ba | 64 | 56.09 / 55.35 | 0 | 46,467 |
@@ -736,8 +759,10 @@ and idle chains. The transmit offer and rate table stay single-stream.
 [HT and VHT capability fields](https://github.com/torvalds/linux/blob/v6.12/include/linux/ieee80211.h#L1661-L1707)
 and [VHT MCS map values](https://github.com/torvalds/linux/blob/v6.12/include/linux/ieee80211.h#L1871-L1888).
 
-On the receive agreement profiles, `ack merge` and `ack normal` toggle
-a transmit mailbox experiment without reassociation. Normal is the default.
+Automatic selection enables cumulative TCP ACK replacement when firmware
+allocates the receive agreement. Removal or teardown clears it. On explicit
+receive trials the switch starts off and `ack merge` and `ack normal`
+toggle it without reassociation.
 With at least four entries queued, the driver can replace the tail up to
 three times when consecutive bare IPv4 TCP ACKs advance for the same flow
 and sequence. The previous entry must show that the tail also advanced.
@@ -788,7 +813,7 @@ The two 128 MiB downloads reached 117.06 and 115.97 Mbps individually.
 Across these ten transfers, the TCP counters recorded zero segments
 held or dropped out of order. Ten gateway echoes under the 128 MiB
 load averaged 24.73 ms and peaked at 46.50 ms. The tests used a local
-sender with separate wired management. The faster profiles remain opt-in.
+sender with separate wired management.
 
 On the same rx-64k lease with ACK merging, the sender measured a single
 64 MiB download, two simultaneous pairs and a final single download.

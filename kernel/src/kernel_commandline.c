@@ -374,6 +374,7 @@ static cmdopt_t cmdopts[] = {
     {"NONET", OPT_BOOL, &kEnableNet, false, 0},
     {"WIFI", OPT_STRING, kWifiMode, 0, AX210_MODE_SIZE},
     {"WIFISSID", OPT_STRING, kWifiSSID, 0, sizeof(kWifiSSID)},
+    {"WIFICOMPAT", OPT_BOOL, &kWifiCompat, true, 0},
     {"WIFIPHYTEST", OPT_BOOL, &kWifiPhyTest, true, 0},
     {"WIFIINDOOR", OPT_BOOL, &kWifiIndoor, true, 0},
     {"WIFICOUNTRY", OPT_STRING, kWifiCountry, 0, sizeof(kWifiCountry)},

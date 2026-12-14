@@ -11,7 +11,7 @@
 extern char kWifiMode[AX210_MODE_SIZE];
 extern char kWifiSSID[AX210_SSID_MAX + 2];
 extern char kWifiCountry[4];
-extern bool kWifiIndoor, kWifiPhyTest;
+extern bool kWifiIndoor, kWifiCompat, kWifiPhyTest;
 
 // Validate the image and map the boot-time PCI function.
 void ax210_probe(void);
