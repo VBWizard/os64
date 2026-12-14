@@ -840,6 +840,17 @@ page's measurement interval was unknown. During the complete observation
 including upload traffic the driver counted 80,544 full mailbox events
 and 71,358 ACK replacements. The same receive agreement stayed active.
 
+On a subsequent P5 boot with automatic selection and diagnostic flags off,
+the first association used VHT80 on channel 44, two receive streams and
+the larger aggregate limit. Firmware allocated one receive agreement.
+ACK replacement was active. Two verified 64 MiB downloads on this lease
+reached 124.01 and 98.47 Mbps. The driver queued 46,012 and 46,005
+descriptors for ordering and recorded 599 and 2,519 full transmit mailbox
+events. Neither transfer recorded a receive error, radio TX failure or
+TCP segment held or dropped out of order. A separate playback test using
+the same receive settings ran fullscreen 1080p video with Bluetooth audio
+for 18 minutes without reported stalls.
+
 The `station_data` line reports the selected mode, width and queue IDs.
 A hotspot without usable WMM keeps the legacy path. A failed QoS setup
 gets a clean legacy attempt on the same BSSID if it remains eligible,
