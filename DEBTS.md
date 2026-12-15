@@ -1115,6 +1115,13 @@ how a worklist fills with things nobody intends to do.
 | **The folder is as private as the browsing was, and readable as any file.** It holds Cookie and Set-Cookie headers, session keys in headers and bodies, and what a form sent; os64 has no file modes to write it closed with, as with the kept corpus's `cookies:` line. The setting is off by default, the record's `network:` line says what the folder holds, and docs/yonder.md says to share it as a password | Privacy | S | the day the filesystem has modes: the folder is made readable by its owner only | diag.c `yonder_diag_keep_net` |
 | **The folder is written on the window's thread.** Each record write, and the messages' turn at most once a second while messages end or are not kept, renders and writes every message that changed since the last write, and the index whole, so a page of many requests under way pauses the window for those writes. A diagnostics setting, off by default | Performance | S | browsing with `diagnostics_network = on` on the P5 visibly hitching while a page's requests are out | yonder.c `diag_net` / `net_record.c` `yonder_net_flush` |
 
+## The Chrome agent (CHROME_LIKE.md, CL.3, 2026-12-15 — booked the day it was built)
+
+| Debt | Class | Size | Trigger | Where |
+|---|---|---|---|---|
+| **Under the Chrome agent yonder says it shows PDFs, and it does not.** `pdfViewerEnabled` is true and `navigator.plugins` holds HTML's five PDF viewer plugins, because Chrome's do and a page that asks is deciding whether this is Chrome. A PDF a page links to is offered to save, as under any agent, and one a page puts in an `<iframe>` or `<embed>`, believing the claim, shows nothing there | Fidelity | L | the first page under the Chrome agent whose PDF the person expected to read in the page | libdom `chrome.c` (`pdf_show`); yonder's handling of a PDF response |
+| **The PDF plugins' entries are data properties, and a page can delete them.** A platform object's indexed and named properties are the object's answer to every lookup; here they are properties defined on the lists, so `delete navigator.plugins[0]` succeeds and the entry is gone until the agent is set again. And a plugin's MIME types are made once, where Chrome makes a new one each time a plugin is indexed, so `navigator.plugins[0][0] === navigator.plugins[0][0]` is true here and false in Chrome | Fidelity | S | a page that deletes an entry or compares two reads of one | libdom `chrome.c` (`entry`, `pdf_make`) |
+
 ## A page's sound (AUDIO_YONDER.md, Y.2.1, 2026-11-14 — booked the day it was built)
 
 YAUDIO_TRACKER.csv holds what has a slice already (the mixer); these have none.

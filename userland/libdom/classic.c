@@ -429,9 +429,10 @@ static JSValue classic(JSContext *ctx, JSValueConst self, int argc,
         case C_HARDWARE_CONCURRENCY: return JS_NewInt32(ctx, 4);
         /* Pointer Events: a mouse, no touch screen. */
         case C_MAX_TOUCH_POINTS: return JS_NewInt32(ctx, 0);
-        /* There is no PDF viewer, so HTML's plugin and MIME type lists are
-         * empty (§ 8.9.1.6). */
-        case C_PDF_VIEWER: case C_JAVA_ENABLED: return JS_FALSE;
+        /* HTML's "PDF viewer supported" (§ 8.9.1.6), which yonder claims
+         * under the Chrome agent alone (chrome.c). */
+        case C_PDF_VIEWER: return JS_NewBool(ctx, dom->pdf_shown);
+        case C_JAVA_ENABLED: return JS_FALSE;
         /* WebDriver's NavigatorAutomationInformation: true while a remote
          * end drives the browser, and nothing here can drive it. A page reads
          * an absent attribute as one somebody removed. */

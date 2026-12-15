@@ -1211,17 +1211,24 @@ the network went away, `cookieEnabled` (false with no cookie provider,
 else the provider's `enabled`, true when it has none), `hardwareConcurrency` 4,
 `maxTouchPoints` 0, `webdriver` false (WebDriver's
 NavigatorAutomationInformation: nothing can drive yonder remotely, and a
-page reads the attribute's absence as one somebody removed), and, there
-being no PDF viewer, `pdfViewerEnabled`
-and `javaEnabled()` false and `plugins` and `mimeTypes` an empty
-`PluginArray` and `MimeTypeArray`, each the same object every read.
-Under the Chrome agent Navigator.prototype has what Chrome's has and the
-other browsers' do not (`chrome.c`, docs/design/pending/CHROME_LIKE.md):
+page reads the attribute's absence as one somebody removed),
+`javaEnabled()` false, and `plugins` and `mimeTypes`, a `PluginArray` and
+a `MimeTypeArray`, each the same object every read, with `Plugin` and
+`MimeType` the interfaces of what they can hold. yonder has no PDF viewer,
+so for every agent but Chrome's `pdfViewerEnabled` is false and both lists
+are empty.
+Under the Chrome agent the page is shown what Chrome shows it
+(`chrome.c`, docs/design/pending/CHROME_LIKE.md): Navigator.prototype has
 `deviceMemory`, the host's `options.memory` approximated as Chrome does
 (the nearer power of two in GiB, the lower when halfway, held between 2
-and 32; 2 when the host says nothing), and `doNotTrack` null. The host
+and 32; 2 when the host says nothing), and `doNotTrack` null; and
+`pdfViewerEnabled` is true and the lists hold HTML's PDF viewer plugins
+as Chrome lists them (five `Plugin`s of one description and file name,
+each with its own `application/pdf` and `text/pdf` `MimeType`s, and
+`mimeTypes` the first plugin's two), entries at their indices and,
+unenumerable, by their names, as data properties of the lists. The host
 sets its agent after the binding is made (`os64_dom_set_user_agent`), so
-they are put in place then and taken away when an agent that is not
+these are put in place then and taken away when an agent that is not
 Chrome's is set; without the switch there is no Navigator interface and
 none of them.
 An element's own scroll is a row of its own (CSSOM View § 7, `view.c`'s

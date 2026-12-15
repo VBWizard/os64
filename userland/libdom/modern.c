@@ -76,7 +76,8 @@ static const DModernRow kModern[] = {
      d_history_install},
     /* 0f's P7: location, history and navigator as their interfaces', after
      * the history row, whose members History.prototype takes. */
-    {(const char *const[]){"Location", "History", "Navigator", "PluginArray", "MimeTypeArray", NULL},
+    {(const char *const[]){"Location", "History", "Navigator", "PluginArray", "MimeTypeArray", "Plugin",
+                           "MimeType", NULL},
      d_window_objects_install},
     /* AUDIO_YONDER.md § Y.6: navigator.mediaSession, after the row above,
      * whose Navigator.prototype it joins. */

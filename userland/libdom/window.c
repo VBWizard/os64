@@ -1518,8 +1518,9 @@ int d_history_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
  * Symbol.toPrimitive (HTML's "Location object setup"), and its prototype
  * holds no member. Each interface object is an Illegal constructor. The
  * row also makes what three of Navigator's members answer: `languages`,
- * and the two empty lists `plugins` and `mimeTypes` with their interfaces,
- * PluginArray and MimeTypeArray. */
+ * and the two lists `plugins` and `mimeTypes` with their interfaces,
+ * PluginArray and MimeTypeArray, and the interfaces of what the lists can
+ * hold, Plugin and MimeType (chrome.c). */
 
 /* WebIDL's names for a member's functions: an operation's its own, an
  * attribute's accessors "get href" and "set href" (WebIDL's operations and
@@ -1661,10 +1662,11 @@ enum { L_LENGTH, L_ITEM, L_NAMED_ITEM, L_REFRESH };
 
 /* PluginArray and MimeTypeArray (HTML § 8.9.1.6): navigator.plugins and
  * navigator.mimeTypes. HTML fills them with its five PDF viewer entries
- * when the browser has one; there is none here, so both are empty for
- * good: length 0, item() and namedItem() null once their argument is
- * converted, refresh() nothing, and no Plugin or MimeType ever made. */
-static JSValue empty_list(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
+ * when the browser has one, which yonder claims under the Chrome agent
+ * alone (chrome.c): then they hold those, and otherwise they are empty,
+ * length 0 and item() and namedItem() null once their argument is
+ * converted. refresh() does nothing. */
+static JSValue pdf_list(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
                           JSValue *data)
 {
     os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);
@@ -1674,25 +1676,26 @@ static JSValue empty_list(JSContext *ctx, JSValueConst self, int argc, JSValueCo
     DValue *list = plugins ? dom->plugins : dom->mime_types;
     if (!JS_IsObject(self) || JS_VALUE_GET_PTR(self) != JS_VALUE_GET_PTR(list->value))
         return JS_ThrowTypeError(ctx, plugins ? "Expected the PluginArray" : "Expected the MimeTypeArray");
-    if (magic == L_LENGTH) return JS_NewInt32(ctx, 0);
+    if (magic == L_LENGTH) return JS_NewUint32(ctx, d_pdf_list_length(dom, plugins));
     if (magic == L_REFRESH) return JS_UNDEFINED;
     if (argc < 1) return JS_ThrowTypeError(ctx, "Missing argument");
     if (magic == L_ITEM) {
         uint32_t index;
         if (JS_ToUint32(ctx, &index, argv[0]) < 0) return JS_EXCEPTION;
-    } else {
-        const char *name = JS_ToCString(ctx, argv[0]);
-        if (name == NULL) return JS_EXCEPTION;
-        JS_FreeCString(ctx, name);
+        return d_pdf_list_item(dom, ctx, plugins, index);
     }
-    return JS_NULL;
+    const char *name = JS_ToCString(ctx, argv[0]);
+    if (name == NULL) return JS_EXCEPTION;
+    JSValue found = d_pdf_list_named(dom, ctx, plugins, name);
+    JS_FreeCString(ctx, name);
+    return found;
 }
 
 /* One of the two lists and its interface: the members made on the list and
  * moved to its prototype, as the navigator's are, so each is named and
  * placed as WebIDL places it; iterable as an indexed list is. */
-static int empty_list_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global, const char *name, bool plugins,
-                              DValue **out)
+static int pdf_list_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global, const char *name, bool plugins,
+                            DValue **out)
 {
     JSValue prototype = JS_NewObject(ctx);
     if (JS_IsException(prototype)) return -1;
@@ -1700,10 +1703,10 @@ static int empty_list_install(os64_dom_t *dom, JSContext *ctx, JSValueConst glob
     int flag = plugins ? L_PLUGINS : 0;
     JSValueConst list = *out != NULL ? (*out)->value : JS_UNDEFINED;
     int result = *out == NULL ||
-        d_accessor(dom, ctx, list, "length", empty_list, L_LENGTH | flag, false) < 0 ||
-        d_method(dom, ctx, list, "item", empty_list, 1, L_ITEM | flag) < 0 ||
-        d_method(dom, ctx, list, "namedItem", empty_list, 1, L_NAMED_ITEM | flag) < 0 ||
-        (plugins && d_method(dom, ctx, list, "refresh", empty_list, 0, L_REFRESH | flag) < 0) ||
+        d_accessor(dom, ctx, list, "length", pdf_list, L_LENGTH | flag, false) < 0 ||
+        d_method(dom, ctx, list, "item", pdf_list, 1, L_ITEM | flag) < 0 ||
+        d_method(dom, ctx, list, "namedItem", pdf_list, 1, L_NAMED_ITEM | flag) < 0 ||
+        (plugins && d_method(dom, ctx, list, "refresh", pdf_list, 0, L_REFRESH | flag) < 0) ||
         move_members(ctx, list, prototype) < 0 || d_iterable(ctx, prototype, false) < 0 ? -1 : 0;
     if (result == 0) result = interface_over(ctx, global, name, JS_DupValue(ctx, prototype));
     JS_FreeValue(ctx, prototype);
@@ -1777,8 +1780,9 @@ int d_window_objects_install(os64_dom_t *dom, JSContext *ctx, JSValueConst globa
         JS_FreeValue(ctx, prototype);
     }
     if (result == 0 && (languages_install(dom, ctx) < 0 ||
-                        empty_list_install(dom, ctx, global, "PluginArray", true, &dom->plugins) < 0 ||
-                        empty_list_install(dom, ctx, global, "MimeTypeArray", false, &dom->mime_types) < 0))
+                        pdf_list_install(dom, ctx, global, "PluginArray", true, &dom->plugins) < 0 ||
+                        pdf_list_install(dom, ctx, global, "MimeTypeArray", false, &dom->mime_types) < 0 ||
+                        d_pdf_interfaces_install(dom, ctx, global) < 0))
         result = -1;
     return result;
 }

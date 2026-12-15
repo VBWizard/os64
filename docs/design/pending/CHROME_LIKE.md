@@ -136,3 +136,35 @@ descriptors, the rounding at and around each halfway point and both
 bounds, and the members' coming and going as the agent is set to Chrome,
 to Firefox, Safari and yonder's own, and unset. No WPT directory in the
 ledger covers Device Memory, and its suites run under yonder's own agent.
+
+### CL.3 The PDF viewer's plugins (Chrome agent)
+
+HTML's "PDF viewer supported" (§ 8.9.1.6) is true under the Chrome agent
+and false under every other: `pdfViewerEnabled` says it, and
+`navigator.plugins` and `navigator.mimeTypes` hold the PDF viewer plugins
+as Chrome lists them (checked against
+`third_party/blink/renderer/modules/plugins/dom_plugin_array.cc`,
+`dom_plugin.cc`, `dom_mime_type.cc` and `dom_mime_type_array.cc`): five
+plugins, "PDF Viewer", "Chrome PDF Viewer", "Chromium PDF Viewer",
+"Microsoft Edge PDF Viewer" and "WebKit built-in PDF" (the reference's
+`pluginNames`), each described "Portable Document Format" with file name
+"internal-pdf-viewer" and two MIME types of its own, `application/pdf` and
+`text/pdf`, suffixes "pdf"; `mimeTypes` is the first plugin's two, and a
+MIME type's `enabledPlugin` is the plugin it belongs to. `Plugin` and
+`MimeType` are interfaces for every agent with the Modern Web's switch,
+their prototypes holding the reference's members (`interfaces.Plugin`,
+`interfaces.MimeType`), Plugin's iterable.
+
+The lists keep their entries as data properties defined while the agent
+is Chrome's and deleted when it stops being: at their indices enumerable,
+by their names not ([LegacyUnenumerableNamedProperties]), neither
+writable. Two differences from Chrome follow, booked in DEBTS.md § The
+Chrome agent with the claim itself: yonder has no PDF viewer, and offers
+a PDF it is sent to save.
+
+`tools/test_dom_chrome.inc` holds the names, counts and fields, the
+objects' identities across the lists, the descriptors, iteration, the
+prototypes' members, and the lists empty again under any other agent.
+The `html/dom` idlharness lines of the WPT ledger that name `Plugin` and
+`MimeType` move with this change (the interfaces now exist), under
+yonder's own agent, whose lists stay empty.

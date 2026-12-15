@@ -14,6 +14,9 @@
 #include "quickjs.h"
 
 #define D_BUCKETS 256
+/* HTML's PDF viewer plugins, and the MIME types each has (chrome.c). */
+#define D_PDF_PLUGINS 5
+#define D_PDF_TYPES 2
 #define D_SET 0x1000
 /* Function-data magic is signed 16-bit; member policy occupies positive bits. */
 #define D_WINDOW_MEMBER 0x4000
@@ -776,6 +779,12 @@ struct os64_dom {
      * (way_chrome_major), 0 for any other agent: whether the Chrome
      * agent's own members are installed (chrome.c). */
     unsigned chrome_major;
+    /* HTML's PDF viewer plugins and their MIME types (chrome.c), made the
+     * first time they are shown, NULL before; pdf_shown is
+     * whether navigator.plugins and mimeTypes hold them now, which is
+     * HTML's "PDF viewer supported" (pdfViewerEnabled). */
+    DValue *pdf_plugins[D_PDF_PLUGINS], *pdf_types[D_PDF_PLUGINS][D_PDF_TYPES];
+    bool pdf_shown;
     os64_dom_cookies_t cookies;
     DValue *prototypes[D_PROTO_COUNT];
     DValue *buckets[D_BUCKETS];
@@ -1957,6 +1966,15 @@ int d_crypto_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
  * place or taken away as the agent set for the binding becomes Chrome's or
  * stops being it. */
 void d_chrome_agent(os64_dom_t *dom);
+/* HTML's Plugin and MimeType interfaces, every agent's with the Modern
+ * Web's window objects row (chrome.c). */
+int d_pdf_interfaces_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
+/* What navigator.plugins (`plugins`) or navigator.mimeTypes holds while
+ * the PDF viewer is shown: its length, its entry at `index` and the one
+ * named `name` (a new reference, or null). */
+uint32_t d_pdf_list_length(const os64_dom_t *dom, bool plugins);
+JSValue d_pdf_list_item(os64_dom_t *dom, JSContext *ctx, bool plugins, uint32_t index);
+JSValue d_pdf_list_named(os64_dom_t *dom, JSContext *ctx, bool plugins, const char *name);
 void d_audio_contexts_reap(os64_dom_t *dom);
 bool d_audio_decode_poll(os64_dom_t *);
 bool d_audio_decode_due(const os64_dom_t *);
