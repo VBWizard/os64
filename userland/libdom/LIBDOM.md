@@ -1229,7 +1229,10 @@ each with its own `application/pdf` and `text/pdf` `MimeType`s, and
 unenumerable, by their names, as data properties of the lists; and
 `window.chrome` holds Chrome's `loadTimes()` and `csi()`, which read the
 navigation's timing as `performance` does, and the `app` object Chrome
-gives a page that is no installed app. The host
+gives a page that is no installed app; and `NavigatorUAData` is an
+interface, with `navigator.userAgentData` on a secure page, its brands the
+ones `sec-ch-ua` sends (`way_chrome_brands`) and the rest what Chrome 158
+on Windows reports. The host
 sets its agent after the binding is made (`os64_dom_set_user_agent`), so
 these are put in place then and taken away when an agent that is not
 Chrome's is set; without the switch there is no Navigator interface and

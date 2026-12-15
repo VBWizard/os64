@@ -128,6 +128,75 @@ static void dom_chrome_window_cases(void)
     fixture_free(&f);
 }
 
+/* navigator.userAgentData as Chrome 158 on Windows has it: the
+ * reference's uaData (brands, mobile, platform, the prototype's own names
+ * and tag, and the high-entropy values it gave for every hint), with
+ * Blink's behaviour from navigator_ua_data.cc: a [SecureContext] member,
+ * the hints answered in a task, keyed by name, and a bad argument a
+ * rejection. */
+#define CHROME_BRANDS "[{\"brand\":\"Chromium\",\"version\":\"158\"},{\"brand\":\"Not.A/Brand\",\"version\":\"24\"}," \
+                      "{\"brand\":\"Google Chrome\",\"version\":\"158\"}]"
+static void dom_chrome_ua_cases(void)
+{
+    os64_dom_options_t options = os64_dom_default_options();
+    options.url = "https://example.test/";
+    DomFixture f = fixture_new(&options);
+    if (!fixture_ready(&f)) return;
+    chrome_agent = CHROME_UA;
+    os64_dom_set_user_agent(f.binding, chrome_agent_of, NULL);
+    dom_script(&f, CHROME_ASSERT CHROME_GETTER
+        "getter('userAgentData');var u=navigator.userAgentData;"
+        "assert(u===navigator.userAgentData&&u instanceof NavigatorUAData,'one instance');"
+        "assert(Object.prototype.toString.call(u)==='[object NavigatorUAData]','its tag');"
+        "assert(Object.getOwnPropertyNames(NavigatorUAData.prototype).sort().join()==="
+        "'brands,constructor,getHighEntropyValues,mobile,platform,toJSON','the prototype');"
+        "var e;try{new NavigatorUAData()}catch(x){e=x.name}assert(e==='TypeError','Illegal constructor');"
+        "assert(JSON.stringify(u.brands)===" "'" CHROME_BRANDS "'" ",JSON.stringify(u.brands));"
+        "assert(u.brands===u.brands&&Object.isFrozen(u.brands),'one frozen list');"
+        "assert(u.mobile===false&&u.platform==='Windows','not mobile, Windows');"
+        "var j=u.toJSON();assert(Object.keys(j).join()==='brands,mobile,platform'&&j.brands!==u.brands&&"
+        "!Object.isFrozen(j.brands)&&JSON.stringify(j.brands)===JSON.stringify(u.brands),'toJSON');"
+        "assert(u.toJSON()!==j&&JSON.stringify(u)===JSON.stringify(j),'a new one each call');"
+        "e=null;try{Object.getOwnPropertyDescriptor(NavigatorUAData.prototype,'platform').get.call(navigator)}"
+        "catch(x){e=x.name}assert(e==='TypeError','a getter refuses another this');"
+        "window.high=window.low=window.rejected=null;"
+        "u.getHighEntropyValues(['wow64','architecture','bitness','formFactors','fullVersionList','model',"
+        "'platformVersion','uaFullVersion','nonsense']).then(function(v){high=v});"
+        "u.getHighEntropyValues([]).then(function(v){low=v});"
+        "var p=u.getHighEntropyValues();assert(p instanceof Promise,'a bad call still answers a promise');"
+        "p.catch(function(x){rejected=x.name});"
+        "u.getHighEntropyValues.call({},[]).catch(function(x){window.wrongThis=x.name});",
+        "chrome-ua");
+    dom_script(&f, CHROME_ASSERT "assert(high===null&&low===null&&rejected==='TypeError'&&wrongThis==='TypeError',"
+               "'answered in a task, refused at once');", "chrome-ua-later");
+    for (int i = 0; i < 2; i++) {
+        os64_js_outcome_t outcome;
+        check(os64_dom_timer_fire(f.binding, os64_dom_timer_next(f.binding), &outcome) && outcome.status == OS64_JS_OK,
+              "chrome: getHighEntropyValues answers in a task");
+    }
+    dom_script(&f, CHROME_ASSERT
+        "assert(JSON.stringify(high)==='{\"architecture\":\"x86\",\"bitness\":\"64\",\"brands\":" CHROME_BRANDS ","
+        "\"formFactors\":[\"Desktop\"],\"fullVersionList\":[{\"brand\":\"Chromium\",\"version\":\"158.0.8127.108\"},"
+        "{\"brand\":\"Not.A/Brand\",\"version\":\"24.0.0.0\"},{\"brand\":\"Google Chrome\",\"version\":\"158.0.8127.108\"}],"
+        "\"mobile\":false,\"model\":\"\",\"platform\":\"Windows\",\"platformVersion\":\"10.0.0\","
+        "\"uaFullVersion\":\"158.0.8127.108\",\"wow64\":false}',JSON.stringify(high));"
+        "assert(Object.keys(low).join()==='brands,mobile,platform'&&low.brands!==navigator.userAgentData.brands,"
+        "'the three it always gives');",
+        "chrome-ua-high");
+    fixture_free(&f);
+
+    /* A page that is no secure context: the interface, not the member. */
+    options = os64_dom_default_options();
+    options.url = "http://example.test/";
+    f = fixture_new(&options);
+    if (!fixture_ready(&f)) return;
+    os64_dom_set_user_agent(f.binding, chrome_agent_of, NULL);
+    dom_script(&f, CHROME_ASSERT "assert(typeof NavigatorUAData==='function'&&!('userAgentData' in navigator)&&"
+               "!Navigator.prototype.hasOwnProperty('userAgentData'),'[SecureContext]');", "chrome-ua-insecure");
+    fixture_free(&f);
+}
+#undef CHROME_BRANDS
+
 static void dom_chrome_cases(void)
 {
     /* Device Memory as Chrome approximates it, from what the host says
@@ -215,6 +284,7 @@ static void dom_chrome_cases(void)
         "chrome-plugins");
     /* Setting the same agent again leaves them as they are. */
     dom_script(&f, CHROME_ASSERT "window.kept=Object.getOwnPropertyDescriptor(Navigator.prototype,'deviceMemory').get;"
+               "window.uaData=navigator.userAgentData;window.uaInterface=NavigatorUAData;"
                "window.firstPlugin=navigator.plugins[0];",
                "chrome-members-kept");
     os64_dom_set_user_agent(f.binding, chrome_agent_of, NULL);
@@ -235,14 +305,17 @@ static void dom_chrome_cases(void)
             "navigator.mimeTypes.namedItem('application/pdf')===null&&Object.keys(navigator.plugins).length===0,"
             "'no PDF viewer under another agent');"
             "assert(typeof Plugin==='function'&&typeof MimeType==='function','the interfaces stay');"
-            "assert(!('chrome' in window),'no window.chrome under another agent');",
+            "assert(!('chrome' in window),'no window.chrome under another agent');"
+            "assert(!('userAgentData' in navigator)&&!('NavigatorUAData' in window),'no userAgentData under another agent');",
             "chrome-none-other");
         chrome_agent = CHROME_UA;
         os64_dom_set_user_agent(f.binding, chrome_agent_of, NULL);
         dom_script(&f, CHROME_ASSERT "assert(navigator.deviceMemory===8&&navigator.plugins.length===5&&"
                    "navigator.plugins[0]===window.firstPlugin&&navigator.mimeTypes[1]===window.firstPlugin[1],"
                    "'back again, the same objects');"
-                   "assert(typeof chrome.loadTimes==='function','window.chrome back again');", "chrome-back");
+                   "assert(typeof chrome.loadTimes==='function','window.chrome back again');"
+                   "assert(navigator.userAgentData===window.uaData&&NavigatorUAData===window.uaInterface,'userAgentData back');",
+                   "chrome-back");
     }
     os64_dom_set_user_agent(f.binding, NULL, NULL);
     dom_script(&f, CHROME_ASSERT "assert(!('deviceMemory' in navigator),'with the agent unset');",
@@ -262,6 +335,7 @@ static void dom_chrome_cases(void)
                "chrome-no-switch");
     fixture_free(&f);
     dom_chrome_window_cases();
+    dom_chrome_ua_cases();
 }
 
 #undef CHROME_ASSERT

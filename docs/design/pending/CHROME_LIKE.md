@@ -230,3 +230,46 @@ The members sit in the reference's order.
 functions' numbers on three pages (an https navigation, an http reload, a
 traversal to about:blank), the app's answers and its refusals, and the
 installState task.
+
+### CL.5 `navigator.userAgentData` (Chrome agent)
+
+`NavigatorUAData` and `navigator.userAgentData` as Blink has them
+(`third_party/blink/renderer/core/frame/navigator_ua_data.idl`,
+`navigator_ua.idl` and `navigator_ua_data.cc`). The interface is there
+under the Chrome agent on every page. The member is `[SecureContext]`, so
+it is there only on a secure page. The prototype holds the reference's
+members (`uaData.protoOwn`) and its tag.
+
+- `brands`: the brands `sec-ch-ua` sends. Both come from
+  `way_chrome_brands` for the agent's major version (CL.1), so the header
+  and the script cannot disagree. It is one frozen list of
+  `NavigatorUABrandVersion` dictionaries, the same object at every read,
+  as WebIDL's FrozenArray is.
+- `mobile` and `platform`: false and `"Windows"`.
+- `toJSON()`: a new `{brands, mobile, platform}` each call, its brands
+  new objects.
+- `getHighEntropyValues(hints)`: brands, mobile and platform, plus each
+  hint asked for and known, keyed by name as a WebIDL dictionary is
+  converted. It resolves in a task of its own, as Blink posts the
+  resolution. A `hints` that is no sequence of strings, or a `this` that
+  is no NavigatorUAData, rejects the promise; it does not throw.
+  ch-ua-high-entropy-values' permissions policy allows every frame by
+  default, and yonder has no policy that refuses it.
+
+The high-entropy values are the reference's: architecture `"x86"`,
+bitness `"64"`, formFactors `["Desktop"]`, model `""`, platformVersion
+`"10.0.0"`, wow64 false, and the browser's own full version,
+`158.0.8127.108`. That version is uaFullVersion and the two Chrome brands'
+fullVersionList entries; the made-up brand's entry is `"24.0.0.0"`.
+Another major version reads `<major>.0.0.0`, since only 158's build is
+known (`kChromeBuilds`). Every value but the version describes a desktop
+x64 Windows system as the agent string claims one. platformVersion is a
+release of Windows, not a part of the machine; it is the one value here
+that goes past what the agent string says.
+
+All of it says Windows whatever the Chrome agent names. That is booked in
+DEBTS.md § The Chrome agent: yonder presents one Chrome, on Windows.
+
+`tools/test_dom_chrome.inc` holds the reference's values for every hint,
+the descriptors, the frozen list, the task, the rejections, and a page
+that is no secure context.

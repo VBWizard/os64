@@ -1,17 +1,19 @@
 #include "internal.h"
+#include "os64/fmt.h"
 
 /* THE CHROME AGENT'S OWN MEMBERS (CHROME_LIKE.md § 4): what a script is
- * shown under Chrome's agent alone, made to match Chrome's: members other
- * browsers lack, and a PDF viewer's plugins, which yonder claims only
- * where it must look like Chrome, having no viewer to show. They are
+ * shown under Chrome's agent alone, made to match Chrome's: the objects
+ * and members other browsers lack, and a PDF viewer's plugins, which
+ * yonder claims only where it must look like Chrome, having no viewer to
+ * show. They are
  * there while the agent the host sets is Chrome's (way_chrome_major) and
  * the Modern Web's window objects row has made Navigator an interface,
  * and absent otherwise. The host sets its agent after the binding is made
  * (os64_dom_set_user_agent), so they are put in place then, and taken
  * away when an agent that is not Chrome's is set. */
 
-enum { CH_DEVICE_MEMORY, CH_DO_NOT_TRACK, CH_NAVIGATOR };
-static const char *const kNavigator[CH_NAVIGATOR] = {"deviceMemory", "doNotTrack"};
+enum { CH_DEVICE_MEMORY, CH_DO_NOT_TRACK, CH_USER_AGENT_DATA, CH_NAVIGATOR };
+static const char *const kNavigator[CH_NAVIGATOR] = {"deviceMemory", "doNotTrack", "userAgentData"};
 
 /* Device Memory's approximation as Chrome makes it: the machine's memory in
  * whole MiB to the nearer power of two, the lower when it is halfway, in
@@ -41,6 +43,7 @@ static JSValue chrome_member(JSContext *ctx, JSValueConst self, int argc, JSValu
         return JS_ThrowTypeError(ctx, "Navigator member requires navigator");
     switch (magic) {
     case CH_DEVICE_MEMORY: return JS_NewInt32(ctx, device_memory(dom->options.memory));
+    case CH_USER_AGENT_DATA: return JS_DupValue(ctx, dom->ua_data->value);
     /* Do Not Track: null while the person has not asked sites not to
      * track them, which nothing here can ask. */
     default: return JS_NULL;
@@ -391,6 +394,224 @@ failed:
     return JS_EXCEPTION;
 }
 
+/* NAVIGATOR.USERAGENTDATA (User-Agent Client Hints; CHROME_LIKE.md § 5,
+ * CL.5): Chrome's NavigatorUAData, a [SecureContext] member of Navigator,
+ * so a page that is no secure context has the interface and not the
+ * member, as in Chrome. Its brands are the ones sec-ch-ua names
+ * (way_chrome_brands, from the agent's major version), so the header and
+ * the script cannot disagree; `brands` is one frozen list for the
+ * binding's life, while toJSON() and getHighEntropyValues() make theirs
+ * anew each call. What it says of the platform is what Chrome 158 on
+ * Windows says, the one Chrome yonder presents: not mobile, "Windows", and
+ * the high-entropy values the reference capture gives for an x64 Windows
+ * desktop not under WOW64, with the browser's own full version.
+ * getHighEntropyValues() answers in a task of its own, the requested hints
+ * beside the three it always gives, keyed in a dictionary's order (by
+ * name); a hints argument that is no sequence of strings rejects. */
+static JSClassID ua_data_slot;
+enum { U_BRANDS, U_MOBILE, U_PLATFORM, U_HIGH_ENTROPY, U_TO_JSON };
+
+/* The full version of each Chrome release whose build the reference
+ * capture names; another major version reads "<major>.0.0.0". */
+static const struct { unsigned major; const char *build; } kChromeBuilds[] = {{158, "8127.108"}};
+
+/* The hints getHighEntropyValues() knows, in the order a dictionary's
+ * members are converted: by name. brands, mobile and platform are always
+ * given. */
+enum { H_ARCHITECTURE, H_BITNESS, H_BRANDS, H_FORM_FACTORS, H_FULL_VERSION_LIST, H_MOBILE, H_MODEL, H_PLATFORM,
+       H_PLATFORM_VERSION, H_UA_FULL_VERSION, H_WOW64, H_COUNT };
+static const char *const kHints[H_COUNT] = {"architecture", "bitness", "brands", "formFactors", "fullVersionList",
+                                            "mobile", "model", "platform", "platformVersion", "uaFullVersion",
+                                            "wow64"};
+
+static void full_version(unsigned major, char *out, size_t cap)
+{
+    for (size_t i = 0; i < sizeof(kChromeBuilds) / sizeof(kChromeBuilds[0]); i++)
+        if (kChromeBuilds[i].major == major) {
+            os64_snprintf(out, cap, "%u.0.%s", major, kChromeBuilds[i].build);
+            return;
+        }
+    os64_snprintf(out, cap, "%u.0.0.0", major);
+}
+
+/* The brands as NavigatorUABrandVersion dictionaries, new objects in a new
+ * array, frozen when `frozen`: their major versions, or with `full` the
+ * full version list's, Chrome's two brands at the browser's full version
+ * and the made-up one at "<version>.0.0.0". */
+static JSValue brand_list(JSContext *ctx, unsigned major, bool full, bool frozen)
+{
+    way_brand_t brands[WAY_CHROME_BRANDS];
+    way_chrome_brands(major, brands);
+    JSValue entries[WAY_CHROME_BRANDS];
+    size_t made = 0;
+    JSValue list = JS_EXCEPTION;
+    for (; made < WAY_CHROME_BRANDS; made++) {
+        char version[32];
+        bool chrome = os64_streq(brands[made].brand, "Chromium") || os64_streq(brands[made].brand, "Google Chrome");
+        if (full && chrome) full_version(major, version, sizeof(version));
+        else os64_snprintf(version, sizeof(version), full ? "%u.0.0.0" : "%u", brands[made].version);
+        entries[made] = JS_NewObject(ctx);
+        if (JS_IsException(entries[made]) || put(ctx, entries[made], "brand", JS_NewString(ctx, brands[made].brand)) < 0 ||
+            put(ctx, entries[made], "version", JS_NewString(ctx, version)) < 0) {
+            made++;
+            goto done;
+        }
+    }
+    if (frozen) list = d_frozen_array(ctx, entries, made);
+    else {
+        list = JS_NewArray(ctx);
+        for (size_t i = 0; i < made && !JS_IsException(list); i++)
+            if (JS_DefinePropertyValueUint32(ctx, list, (uint32_t)i, JS_DupValue(ctx, entries[i]), JS_PROP_C_W_E) < 0) {
+                JS_FreeValue(ctx, list);
+                list = JS_EXCEPTION;
+            }
+    }
+done:
+    for (size_t i = 0; i < made; i++) JS_FreeValue(ctx, entries[i]);
+    return list;
+}
+
+/* One hint's value, a new reference. */
+static JSValue hint_value(os64_dom_t *dom, JSContext *ctx, int hint)
+{
+    char version[32];
+    switch (hint) {
+    case H_ARCHITECTURE: return JS_NewString(ctx, "x86");
+    case H_BITNESS: return JS_NewString(ctx, "64");
+    case H_BRANDS: return brand_list(ctx, dom->chrome_major, false, false);
+    case H_FORM_FACTORS: {
+        JSValue list = JS_NewArray(ctx);
+        if (!JS_IsException(list) &&
+            JS_DefinePropertyValueUint32(ctx, list, 0, JS_NewString(ctx, "Desktop"), JS_PROP_C_W_E) < 0) {
+            JS_FreeValue(ctx, list);
+            return JS_EXCEPTION;
+        }
+        return list;
+    }
+    case H_FULL_VERSION_LIST: return brand_list(ctx, dom->chrome_major, true, false);
+    case H_MOBILE: return JS_FALSE;
+    case H_MODEL: return JS_NewString(ctx, "");
+    case H_PLATFORM: return JS_NewString(ctx, "Windows");
+    case H_PLATFORM_VERSION: return JS_NewString(ctx, "10.0.0");
+    case H_UA_FULL_VERSION:
+        full_version(dom->chrome_major, version, sizeof(version));
+        return JS_NewString(ctx, version);
+    default: return JS_FALSE;
+    }
+}
+
+/* The UADataValues dictionary for the hints marked in `wanted`, or toJSON's
+ * three. */
+static JSValue ua_values(os64_dom_t *dom, JSContext *ctx, const bool wanted[H_COUNT])
+{
+    JSValue values = JS_NewObject(ctx);
+    for (int h = 0; h < H_COUNT && !JS_IsException(values); h++)
+        if (wanted[h] && put(ctx, values, kHints[h], hint_value(dom, ctx, h)) < 0) {
+            JS_FreeValue(ctx, values);
+            return JS_EXCEPTION;
+        }
+    return values;
+}
+
+static JSValue ua_resolve(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic, JSValue *data)
+{
+    (void)self; (void)argc; (void)argv; (void)magic;
+    return JS_Call(ctx, data[0], JS_UNDEFINED, 1, (JSValueConst *)&data[1]);
+}
+
+/* The hints asked for: `hints` converted as sequence<DOMString> and each
+ * known name marked. -1 with an exception pending. */
+static int hints_read(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *argv, bool wanted[H_COUNT])
+{
+    if (argc < 1) {
+        JS_ThrowTypeError(ctx, "getHighEntropyValues needs its hints");
+        return -1;
+    }
+    JSValue *items;
+    size_t count;
+    if (d_sequence(dom, ctx, argv[0], D_SEQUENCE_MAX, &items, &count) < 0) return -1;
+    int result = 0;
+    for (size_t i = 0; i < count && result == 0; i++) {
+        const char *name = JS_ToCString(ctx, items[i]);
+        if (name == NULL) {
+            result = -1;
+            break;
+        }
+        for (int h = 0; h < H_COUNT; h++)
+            if (os64_streq(name, kHints[h])) wanted[h] = true;
+        JS_FreeCString(ctx, name);
+    }
+    d_sequence_free(ctx, items, count);
+    return result;
+}
+
+static JSValue high_entropy_values(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *argv)
+{
+    bool wanted[H_COUNT] = {0};
+    wanted[H_BRANDS] = wanted[H_MOBILE] = wanted[H_PLATFORM] = true;
+    if (hints_read(dom, ctx, argc, argv, wanted) < 0) return d_promise_settled(ctx, JS_EXCEPTION);
+    JSValue resolving[2];
+    JSValue promise = JS_NewPromiseCapability(ctx, resolving);
+    if (JS_IsException(promise)) return promise;
+    JSValue data[2] = {resolving[0], ua_values(dom, ctx, wanted)};
+    JSValue answer = JS_IsException(data[1]) ? JS_EXCEPTION : JS_NewCFunctionData(ctx, ua_resolve, 0, 0, 2, data);
+    JS_FreeValue(ctx, resolving[0]);
+    JS_FreeValue(ctx, resolving[1]);
+    JS_FreeValue(ctx, data[1]);
+    if (JS_IsException(answer) || d_timer_add(dom, ctx, answer, 0) == 0) {
+        JS_FreeValue(ctx, promise);
+        return JS_EXCEPTION;
+    }
+    return promise;
+}
+
+static JSValue ua_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic, JSValue *data)
+{
+    os64_dom_t *dom = d_member_callback(ctx, self, &magic, data, OS64_JS_ABI_ID);
+    if (dom == NULL) return JS_EXCEPTION;
+    if (JS_GetOpaque(self, os64_js_class_id(&ua_data_slot)) == NULL)
+        return magic == U_HIGH_ENTROPY ? d_promise_settled(ctx, JS_ThrowTypeError(ctx, "Expected a NavigatorUAData"))
+                                       : JS_ThrowTypeError(ctx, "Expected a NavigatorUAData");
+    bool wanted[H_COUNT] = {0};
+    switch (magic) {
+    case U_BRANDS: return JS_DupValue(ctx, dom->ua_brands->value);
+    case U_MOBILE: return JS_FALSE;
+    case U_PLATFORM: return JS_NewString(ctx, "Windows");
+    case U_HIGH_ENTROPY: return high_entropy_values(dom, ctx, argc, argv);
+    default:
+        wanted[H_BRANDS] = wanted[H_MOBILE] = wanted[H_PLATFORM] = true;
+        return ua_values(dom, ctx, wanted);
+    }
+}
+
+/* NavigatorUAData's interface and the navigator's one instance, made the
+ * first time they are shown; the interface object is put back on the
+ * global each time after. */
+static int ua_show(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
+{
+    static const JSClassDef ua_class = {.class_name = "NavigatorUAData"};
+    if (dom->ua_interface != NULL)
+        return JS_DefinePropertyValueStr(ctx, global, "NavigatorUAData", JS_DupValue(ctx, dom->ua_interface->value),
+                                         JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0 ? -1 : 0;
+    static const char *const kAttributes[] = {"brands", "mobile", "platform"};
+    JSValue prototype;
+    if (d_interface_class(dom, ctx, global, os64_js_class_id(&ua_data_slot), &ua_class, &prototype) < 0) return -1;
+    for (int i = 0; i < 3; i++)
+        if (d_accessor(dom, ctx, prototype, kAttributes[i], ua_member, U_BRANDS + i, false) < 0) return -1;
+    if (d_method(dom, ctx, prototype, "getHighEntropyValues", ua_member, 1, U_HIGH_ENTROPY) < 0 ||
+        d_method(dom, ctx, prototype, "toJSON", ua_member, 0, U_TO_JSON) < 0 || d_idl_members(ctx, prototype) < 0)
+        return -1;
+    if (dom->ua_brands == NULL &&
+        (dom->ua_brands = d_retain(dom, ctx, brand_list(ctx, dom->chrome_major, false, true))) == NULL)
+        return -1;
+    if (dom->ua_data == NULL) {
+        JSValue data = JS_NewObjectClass(ctx, (int)os64_js_class_id(&ua_data_slot));
+        if ((dom->ua_data = d_retain(dom, ctx, data)) == NULL) return -1;
+        JS_SetOpaque(data, dom);
+    }
+    return (dom->ua_interface = d_retain(dom, ctx, JS_GetPropertyStr(ctx, global, "NavigatorUAData"))) == NULL ? -1 : 0;
+}
+
 static void take_away(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype)
 {
     for (int i = 0; i < CH_NAVIGATOR; i++) {
@@ -403,8 +624,10 @@ static void take_away(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype)
     for (int p = 0; p < D_PDF_PLUGINS; p++) entry_gone(ctx, dom->plugins->value, (uint32_t)p, kPdfPlugins[p]);
     for (int t = 0; t < D_PDF_TYPES; t++) entry_gone(ctx, dom->mime_types->value, (uint32_t)t, kPdfTypes[t]);
     JSValue global = d_binding_global(dom, ctx);
-    JSAtom atom = JS_NewAtom(ctx, "chrome");
-    if (atom != JS_ATOM_NULL) {
+    static const char *const kGlobals[] = {"chrome", "NavigatorUAData"};
+    for (int i = 0; i < 2; i++) {
+        JSAtom atom = JS_NewAtom(ctx, kGlobals[i]);
+        if (atom == JS_ATOM_NULL) continue;
         JS_DeleteProperty(ctx, global, atom, 0);
         JS_FreeAtom(ctx, atom);
     }
@@ -413,11 +636,14 @@ static void take_away(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype)
 
 static int put_in_place(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype)
 {
-    for (int i = 0; i < CH_NAVIGATOR; i++)
-        if (d_accessor(dom, ctx, prototype, kNavigator[i], chrome_member, i, false) < 0) return -1;
-    if (d_idl_members(ctx, prototype) < 0 || pdf_show(dom, ctx) < 0) return -1;
     JSValue global = d_binding_global(dom, ctx);
-    int placed = put(ctx, global, "chrome", chrome_object(dom, ctx));
+    int placed = ua_show(dom, ctx, global);
+    for (int i = 0; i < CH_NAVIGATOR && placed == 0; i++)
+        if ((i != CH_USER_AGENT_DATA || d_secure_context(dom)) &&
+            d_accessor(dom, ctx, prototype, kNavigator[i], chrome_member, i, false) < 0)
+            placed = -1;
+    if (placed == 0 && (d_idl_members(ctx, prototype) < 0 || pdf_show(dom, ctx) < 0)) placed = -1;
+    if (placed == 0) placed = put(ctx, global, "chrome", chrome_object(dom, ctx));
     JS_FreeValue(ctx, global);
     return placed;
 }

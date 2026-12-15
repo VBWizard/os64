@@ -785,6 +785,10 @@ struct os64_dom {
      * HTML's "PDF viewer supported" (pdfViewerEnabled). */
     DValue *pdf_plugins[D_PDF_PLUGINS], *pdf_types[D_PDF_PLUGINS][D_PDF_TYPES];
     bool pdf_shown;
+    /* navigator.userAgentData under the Chrome agent (chrome.c): the
+     * NavigatorUAData interface object, the one instance and its frozen
+     * brands, made the first time they are shown, NULL before. */
+    DValue *ua_interface, *ua_data, *ua_brands;
     os64_dom_cookies_t cookies;
     DValue *prototypes[D_PROTO_COUNT];
     DValue *buckets[D_BUCKETS];
