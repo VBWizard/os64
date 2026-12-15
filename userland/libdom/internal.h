@@ -3014,6 +3014,12 @@ int d_message_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 double d_performance_now(const os64_dom_t *dom);
 /* performance.now() at `at_us` on the host's microsecond clock. */
 double d_performance_at(const os64_dom_t *dom, uint64_t at_us);
+/* The navigation's timing as performance has it: timeOrigin, each
+ * milestone in milliseconds after it (0 for one that has not happened, as
+ * the navigation entry reads it), performance.now(), and how the
+ * navigation came about. */
+void d_performance_milestones(os64_dom_t *dom, double *origin, double at[OS64_DOM_TIMING_COUNT], double *now,
+                              os64_dom_navigation_type_t *type);
 /* The instant a frame the host names is sampled at: `frame_us` on the
  * host's microsecond clock, or the clock now if that is earlier
  * (OS64_DOM_FRAME_NOW is always later), so a frame's time never passes

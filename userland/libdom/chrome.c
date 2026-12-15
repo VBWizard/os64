@@ -210,6 +210,187 @@ JSValue d_pdf_list_named(os64_dom_t *dom, JSContext *ctx, bool plugins, const ch
     return JS_NULL;
 }
 
+/* WINDOW.CHROME (CHROME_LIKE.md § 5, CL.4): the object Chrome gives every
+ * page, a plain object on the global with three members.
+ *
+ * loadTimes() and csi() are Chrome's old page-timing calls: unnamed
+ * functions that can be constructed and so carry a prototype, each call
+ * answering a new object of the navigation's timing, read from what
+ * performance reads:
+ * loadTimes() in seconds since the epoch, csi() in milliseconds, each time
+ * cut to the whole millisecond and a milestone not yet reached 0. A paint
+ * is not recorded here (performance has no paint entries), so the first
+ * paint reads 0. A navigation that was no reload or traversal is Chrome's
+ * "Other", as one from a typed address is: the host's timing does not
+ * tell a link from an address. What they say of the connection is what
+ * nextHopProtocol says: HTTP/1.1, by ALPN where the page came over TLS.
+ *
+ * app is what Chrome's extension system gives a page that is no installed
+ * app: isInstalled false, getIsInstalled() false, getDetails() null,
+ * runningState() "cannot_run", installState(callback) "not_installed" to
+ * the callback in a task of its own, and the two enumerations. Its methods
+ * are named, of length 0 and no constructors; a call with
+ * arguments their signature does not take is refused as Chrome refuses
+ * it. */
+enum { W_LOAD_TIMES, W_CSI, A_GET_DETAILS, A_GET_IS_INSTALLED, A_INSTALL_STATE, A_RUNNING_STATE };
+static const char *const kAppMethods[] = {"getDetails", "getIsInstalled", "installState", "runningState"};
+static const char *const kAppSignatures[] = {"", "", "function callback", ""};
+
+/* A data property as V8 makes one: writable, enumerable, configurable.
+ * `value` is taken, an exception included; 0, or -1 with an exception
+ * pending. */
+static int put(JSContext *ctx, JSValueConst object, const char *name, JSValue value)
+{
+    if (JS_IsException(value)) return -1;
+    return JS_DefinePropertyValueStr(ctx, object, name, value, JS_PROP_C_W_E) < 0 ? -1 : 0;
+}
+
+static bool page_is(const os64_dom_t *dom, const char *scheme)
+{
+    size_t length = os64_strlen(scheme);
+    return dom->url != NULL && os64_strlen(dom->url) >= length && os64_memcmp(dom->url, scheme, length) == 0;
+}
+
+static JSValue load_times(os64_dom_t *dom, JSContext *ctx, bool csi)
+{
+    double origin, at[OS64_DOM_TIMING_COUNT], now;
+    os64_dom_navigation_type_t type;
+    d_performance_milestones(dom, &origin, at, &now, &type);
+    int64_t start = (int64_t)origin;
+    /* A milestone as Chrome's timings cut it: whole milliseconds since the
+     * epoch, 0 for one not reached. */
+#define EPOCH_MS(i) (at[i] > 0 ? (double)(int64_t)(origin + at[i]) : 0.0)
+    JSValue object = JS_NewObject(ctx);
+    if (JS_IsException(object)) return object;
+    int failed;
+    if (csi) {
+        int transition = type == OS64_DOM_NAVIGATE_RELOADED ? 16 : type == OS64_DOM_NAVIGATE_TRAVERSED ? 6 : 15;
+        failed = put(ctx, object, "startE", JS_NewFloat64(ctx, (double)start)) |
+                 put(ctx, object, "onloadT", JS_NewFloat64(ctx, EPOCH_MS(OS64_DOM_TIMING_DOM_CONTENT_LOADED_END))) |
+                 put(ctx, object, "pageT", JS_NewFloat64(ctx, now)) |
+                 put(ctx, object, "tran", JS_NewInt32(ctx, transition));
+    } else {
+        bool tls = page_is(dom, "https:"), http = tls || page_is(dom, "http:");
+        const char *navigation = type == OS64_DOM_NAVIGATE_RELOADED ? "Reload"
+                                 : type == OS64_DOM_NAVIGATE_TRAVERSED ? "BackForward" : "Other";
+        failed = put(ctx, object, "requestTime", JS_NewFloat64(ctx, (double)start / 1000)) |
+                 put(ctx, object, "startLoadTime", JS_NewFloat64(ctx, (double)start / 1000)) |
+                 put(ctx, object, "commitLoadTime", JS_NewFloat64(ctx, EPOCH_MS(OS64_DOM_TIMING_RESPONSE_START) / 1000)) |
+                 put(ctx, object, "finishDocumentLoadTime",
+                     JS_NewFloat64(ctx, EPOCH_MS(OS64_DOM_TIMING_DOM_CONTENT_LOADED_END) / 1000)) |
+                 put(ctx, object, "finishLoadTime", JS_NewFloat64(ctx, EPOCH_MS(OS64_DOM_TIMING_LOAD_END) / 1000)) |
+                 put(ctx, object, "firstPaintTime", JS_NewFloat64(ctx, 0)) |
+                 put(ctx, object, "firstPaintAfterLoadTime", JS_NewFloat64(ctx, 0)) |
+                 put(ctx, object, "navigationType", JS_NewString(ctx, navigation)) |
+                 put(ctx, object, "wasFetchedViaSpdy", JS_FALSE) |
+                 put(ctx, object, "wasNpnNegotiated", JS_NewBool(ctx, tls)) |
+                 put(ctx, object, "npnNegotiatedProtocol", JS_NewString(ctx, tls ? "http/1.1" : "unknown")) |
+                 put(ctx, object, "wasAlternateProtocolAvailable", JS_FALSE) |
+                 put(ctx, object, "connectionInfo", JS_NewString(ctx, http ? "http/1.1" : "unknown"));
+    }
+#undef EPOCH_MS
+    if (failed) {
+        JS_FreeValue(ctx, object);
+        return JS_EXCEPTION;
+    }
+    return object;
+}
+
+static JSValue install_state_answer(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
+                                    JSValue *data)
+{
+    (void)self; (void)argc; (void)argv; (void)magic;
+    JSValue state = JS_NewString(ctx, "not_installed");
+    if (JS_IsException(state)) return state;
+    JSValue result = JS_Call(ctx, data[0], JS_UNDEFINED, 1, (JSValueConst *)&state);
+    JS_FreeValue(ctx, state);
+    return result;
+}
+
+static JSValue chrome_call(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
+                           JSValue *data)
+{
+    os64_dom_t *dom = d_member_callback(ctx, self, &magic, data, OS64_JS_ABI_ID);
+    if (dom == NULL) return JS_EXCEPTION;
+    if (magic == W_LOAD_TIMES || magic == W_CSI) return load_times(dom, ctx, magic == W_CSI);
+    int method = magic - A_GET_DETAILS;
+    bool callback = magic == A_INSTALL_STATE;
+    if (argc > (callback ? 1 : 0) || (callback && (argc < 1 || !JS_IsFunction(ctx, argv[0]))))
+        return JS_ThrowTypeError(ctx, "Error in invocation of app.%s(%s): No matching signature.",
+                                 kAppMethods[method], kAppSignatures[method]);
+    switch (magic) {
+    case A_GET_DETAILS: return JS_NULL;
+    case A_GET_IS_INSTALLED: return JS_FALSE;
+    case A_RUNNING_STATE: return JS_NewString(ctx, "cannot_run");
+    }
+    JSValue answer = JS_NewCFunctionData(ctx, install_state_answer, 0, 0, 1, (JSValueConst *)argv);
+    if (JS_IsException(answer) || d_timer_add(dom, ctx, answer, 0) == 0) return JS_EXCEPTION;
+    return JS_UNDEFINED;
+}
+
+/* A function of window.chrome's: loadTimes and csi unnamed, with a
+ * prototype; app's named and no constructor. */
+static JSValue chrome_function(os64_dom_t *dom, JSContext *ctx, int magic, const char *name)
+{
+    JSValue function = JS_NewCFunctionDataOwnRealm(ctx, chrome_call, 0, magic, 1, &dom->anchor->value);
+    if (JS_IsException(function)) return function;
+    if (name != NULL) {
+        if (JS_DefinePropertyValueStr(ctx, function, "name", JS_NewString(ctx, name), JS_PROP_CONFIGURABLE) < 0)
+            goto failed;
+        return function;
+    }
+    JSValue prototype = JS_NewObject(ctx);
+    if (JS_IsException(prototype)) goto failed;
+    JS_SetConstructorBit(ctx, function, 1);
+    if (JS_DefinePropertyValueStr(ctx, prototype, "constructor", JS_DupValue(ctx, function),
+                                  JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0 ||
+        JS_DefinePropertyValueStr(ctx, function, "prototype", prototype, JS_PROP_WRITABLE) < 0)
+        goto failed;
+    return function;
+failed:
+    JS_FreeValue(ctx, function);
+    return JS_EXCEPTION;
+}
+
+static JSValue enumeration(JSContext *ctx, const char *const *keys, const char *const *values)
+{
+    JSValue object = JS_NewObject(ctx);
+    for (int i = 0; i < 3 && !JS_IsException(object); i++)
+        if (put(ctx, object, keys[i], JS_NewString(ctx, values[i])) < 0) {
+            JS_FreeValue(ctx, object);
+            return JS_EXCEPTION;
+        }
+    return object;
+}
+
+static JSValue chrome_object(os64_dom_t *dom, JSContext *ctx)
+{
+    static const char *const kInstallKeys[] = {"DISABLED", "INSTALLED", "NOT_INSTALLED"};
+    static const char *const kInstallValues[] = {"disabled", "installed", "not_installed"};
+    static const char *const kRunningKeys[] = {"CANNOT_RUN", "READY_TO_RUN", "RUNNING"};
+    static const char *const kRunningValues[] = {"cannot_run", "ready_to_run", "running"};
+    JSValue chrome = JS_NewObject(ctx), app = JS_NewObject(ctx);
+    if (JS_IsException(chrome) || JS_IsException(app) ||
+        put(ctx, chrome, "loadTimes", chrome_function(dom, ctx, W_LOAD_TIMES, NULL)) < 0 ||
+        put(ctx, chrome, "csi", chrome_function(dom, ctx, W_CSI, NULL)) < 0 ||
+        put(ctx, app, "isInstalled", JS_FALSE) < 0)
+        goto failed;
+    for (int i = 0; i < 4; i++)
+        if (put(ctx, app, kAppMethods[i], chrome_function(dom, ctx, A_GET_DETAILS + i, kAppMethods[i])) < 0) goto failed;
+    if (put(ctx, app, "InstallState", enumeration(ctx, kInstallKeys, kInstallValues)) < 0 ||
+        put(ctx, app, "RunningState", enumeration(ctx, kRunningKeys, kRunningValues)) < 0)
+        goto failed;
+    if (put(ctx, chrome, "app", app) < 0) {
+        JS_FreeValue(ctx, chrome);
+        return JS_EXCEPTION;
+    }
+    return chrome;
+failed:
+    JS_FreeValue(ctx, app);
+    JS_FreeValue(ctx, chrome);
+    return JS_EXCEPTION;
+}
+
 static void take_away(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype)
 {
     for (int i = 0; i < CH_NAVIGATOR; i++) {
@@ -221,13 +402,24 @@ static void take_away(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype)
     dom->pdf_shown = false;
     for (int p = 0; p < D_PDF_PLUGINS; p++) entry_gone(ctx, dom->plugins->value, (uint32_t)p, kPdfPlugins[p]);
     for (int t = 0; t < D_PDF_TYPES; t++) entry_gone(ctx, dom->mime_types->value, (uint32_t)t, kPdfTypes[t]);
+    JSValue global = d_binding_global(dom, ctx);
+    JSAtom atom = JS_NewAtom(ctx, "chrome");
+    if (atom != JS_ATOM_NULL) {
+        JS_DeleteProperty(ctx, global, atom, 0);
+        JS_FreeAtom(ctx, atom);
+    }
+    JS_FreeValue(ctx, global);
 }
 
 static int put_in_place(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype)
 {
     for (int i = 0; i < CH_NAVIGATOR; i++)
         if (d_accessor(dom, ctx, prototype, kNavigator[i], chrome_member, i, false) < 0) return -1;
-    return d_idl_members(ctx, prototype) < 0 ? -1 : pdf_show(dom, ctx);
+    if (d_idl_members(ctx, prototype) < 0 || pdf_show(dom, ctx) < 0) return -1;
+    JSValue global = d_binding_global(dom, ctx);
+    int placed = put(ctx, global, "chrome", chrome_object(dom, ctx));
+    JS_FreeValue(ctx, global);
+    return placed;
 }
 
 void d_chrome_agent(os64_dom_t *dom)

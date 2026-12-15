@@ -1226,7 +1226,10 @@ and 32; 2 when the host says nothing), and `doNotTrack` null; and
 as Chrome lists them (five `Plugin`s of one description and file name,
 each with its own `application/pdf` and `text/pdf` `MimeType`s, and
 `mimeTypes` the first plugin's two), entries at their indices and,
-unenumerable, by their names, as data properties of the lists. The host
+unenumerable, by their names, as data properties of the lists; and
+`window.chrome` holds Chrome's `loadTimes()` and `csi()`, which read the
+navigation's timing as `performance` does, and the `app` object Chrome
+gives a page that is no installed app. The host
 sets its agent after the binding is made (`os64_dom_set_user_agent`), so
 these are put in place then and taken away when an agent that is not
 Chrome's is set; without the switch there is no Navigator interface and

@@ -25,6 +25,109 @@ static const char *chrome_agent_of(void *opaque)
     "assert(!navigator.hasOwnProperty(n),n+': the prototype\\'s, not the navigator\\'s');" \
     "var r;try{d.get.call({})}catch(e){r=e.name}assert(r==='TypeError',n+': refuses another this');}"
 
+/* The host's timing for window.chrome's cases: an origin, the response
+ * at 2.5 ms and DOMContentLoaded's end at 40.25 ms, the load not reached,
+ * and the clock at 100 ms. */
+static os64_dom_timing_t chrome_timing;
+static uint64_t chrome_now;
+static void chrome_timing_of(void *opaque, os64_dom_timing_t *out) { (void)opaque; *out = chrome_timing; }
+static uint64_t chrome_now_of(void *opaque) { (void)opaque; return chrome_now; }
+
+/* window.chrome as Chrome 158 has it (the reference's `chrome` shape), its
+ * values as Chromium's loadtimes_bindings.cc and app_hooks_delegate.cc
+ * make them for a page that is no installed app. */
+static void dom_chrome_window_cases(void)
+{
+    chrome_timing = (os64_dom_timing_t){.origin_us = 1000000, .origin_epoch_us = 1700000000123456};
+    for (int i = 0; i < OS64_DOM_TIMING_COUNT; i++) chrome_timing.at[i] = OS64_DOM_TIMING_NOT_YET;
+    chrome_timing.at[OS64_DOM_TIMING_FETCH_START] = 0;
+    chrome_timing.at[OS64_DOM_TIMING_RESPONSE_START] = 2500;
+    chrome_timing.at[OS64_DOM_TIMING_DOM_CONTENT_LOADED_END] = 40250;
+    chrome_now = 1000000 + 100000;
+    static const struct { const char *url; os64_dom_navigation_type_t type; const char *script; } kPages[] = {
+        {"https://example.test/a", OS64_DOM_NAVIGATE,
+         "assert(t.navigationType==='Other'&&c.tran===15,'a navigation');"
+         "assert(t.wasNpnNegotiated===true&&t.npnNegotiatedProtocol==='http/1.1'&&t.connectionInfo==='http/1.1','tls');"},
+        {"http://example.test/b", OS64_DOM_NAVIGATE_RELOADED,
+         "assert(t.navigationType==='Reload'&&c.tran===16,'a reload');"
+         "assert(t.wasNpnNegotiated===false&&t.npnNegotiatedProtocol==='unknown'&&t.connectionInfo==='http/1.1','http');"},
+        {"about:blank", OS64_DOM_NAVIGATE_TRAVERSED,
+         "assert(t.navigationType==='BackForward'&&c.tran===6,'a traversal');"
+         "assert(t.wasNpnNegotiated===false&&t.npnNegotiatedProtocol==='unknown'&&t.connectionInfo==='unknown','no wire');"},
+    };
+    for (size_t i = 0; i < sizeof(kPages) / sizeof(kPages[0]); i++) {
+        chrome_timing.type = kPages[i].type;
+        os64_dom_options_t options = os64_dom_default_options();
+        options.url = kPages[i].url;
+        options.timing = chrome_timing_of;
+        options.now_us = chrome_now_of;
+        DomFixture f = fixture_new(&options);
+        if (!fixture_ready(&f)) return;
+        chrome_agent = CHROME_UA;
+        os64_dom_set_user_agent(f.binding, chrome_agent_of, NULL);
+        char source[4096];
+        snprintf(source, sizeof(source), CHROME_ASSERT
+            "var t=chrome.loadTimes(),c=chrome.csi();"
+            "assert(Object.keys(t).join()==='requestTime,startLoadTime,commitLoadTime,finishDocumentLoadTime,"
+            "finishLoadTime,firstPaintTime,firstPaintAfterLoadTime,navigationType,wasFetchedViaSpdy,"
+            "wasNpnNegotiated,npnNegotiatedProtocol,wasAlternateProtocolAvailable,connectionInfo',Object.keys(t).join());"
+            "assert(t.requestTime===1700000000.123&&t.startLoadTime===t.requestTime,'seconds: '+t.requestTime);"
+            "assert(t.commitLoadTime===1700000000.125&&t.finishDocumentLoadTime===1700000000.163,'milestones');"
+            "assert(t.finishLoadTime===0&&t.firstPaintTime===0&&t.firstPaintAfterLoadTime===0,'not reached');"
+            "assert(t.wasFetchedViaSpdy===false&&t.wasAlternateProtocolAvailable===false,'no spdy');"
+            "assert(Object.keys(c).join()==='startE,onloadT,pageT,tran',Object.keys(c).join());"
+            "assert(c.startE===1700000000123&&c.onloadT===1700000000163&&c.pageT===100,'csi '+JSON.stringify(c));"
+            "assert(chrome.loadTimes()!==t&&chrome.csi()!==c,'a new object each call');"
+            "%s", kPages[i].script);
+        dom_script(&f, source, "chrome-load-times");
+        fixture_free(&f);
+    }
+
+    os64_dom_options_t options = os64_dom_default_options();
+    options.url = "https://example.test/";
+    DomFixture f = fixture_new(&options);
+    if (!fixture_ready(&f)) return;
+    chrome_agent = CHROME_UA;
+    os64_dom_set_user_agent(f.binding, chrome_agent_of, NULL);
+    dom_script(&f, CHROME_ASSERT
+        "var d=Object.getOwnPropertyDescriptor(window,'chrome');"
+        "assert(d&&d.writable&&d.enumerable&&d.configurable&&typeof d.value==='object','window.chrome, a data property');"
+        "assert(Object.getPrototypeOf(chrome)===Object.prototype&&Object.keys(chrome).join()==='loadTimes,csi,app',"
+        "Object.keys(chrome).join());"
+        "['loadTimes','csi'].forEach(function(n){var f=chrome[n];"
+        "assert(f.name===''&&f.length===0,n+': unnamed');"
+        "var p=Object.getOwnPropertyDescriptor(f,'prototype');"
+        "assert(p&&p.writable&&!p.enumerable&&!p.configurable&&p.value.constructor===f,n+': its prototype');"
+        "assert(!Object.getOwnPropertyDescriptor(p.value,'constructor').enumerable,n+': constructor hidden');"
+        "assert(typeof new f()==='object',n+': a constructor');});"
+        "var a=chrome.app;"
+        "assert(Object.keys(a).join()==='isInstalled,getDetails,getIsInstalled,installState,runningState,"
+        "InstallState,RunningState',Object.keys(a).join());"
+        "assert(a.isInstalled===false&&a.getIsInstalled()===false&&a.getDetails()===null&&"
+        "a.runningState()==='cannot_run','not an app');"
+        "assert(JSON.stringify(a.InstallState)==='{\"DISABLED\":\"disabled\",\"INSTALLED\":\"installed\","
+        "\"NOT_INSTALLED\":\"not_installed\"}','InstallState');"
+        "assert(JSON.stringify(a.RunningState)==='{\"CANNOT_RUN\":\"cannot_run\",\"READY_TO_RUN\":\"ready_to_run\","
+        "\"RUNNING\":\"running\"}','RunningState');"
+        "['getDetails','getIsInstalled','installState','runningState'].forEach(function(n){var f=a[n];"
+        "assert(f.name===n&&f.length===0&&!('prototype' in f),n+': named, no prototype');"
+        "var e;try{new f()}catch(x){e=x.name}assert(e==='TypeError',n+': no constructor');});"
+        "var m;try{a.getIsInstalled(1)}catch(x){m=x}"
+        "assert(m instanceof TypeError&&m.message==='Error in invocation of app.getIsInstalled(): No matching signature.',"
+        "String(m));m=null;"
+        "try{a.installState()}catch(x){m=x}"
+        "assert(m instanceof TypeError&&m.message==='Error in invocation of app.installState(function callback): "
+        "No matching signature.',String(m));"
+        "window.states=[];assert(a.installState(function(s){states.push(s)})===undefined,'installState answers later');"
+        "assert(states.length===0,'not at once');",
+        "chrome-window");
+    os64_js_outcome_t outcome;
+    check(os64_dom_timer_fire(f.binding, os64_dom_timer_next(f.binding), &outcome) && outcome.status == OS64_JS_OK,
+          "chrome: installState's answer is a task");
+    dom_script(&f, CHROME_ASSERT "assert(states.join()==='not_installed',states.join());", "chrome-install-state");
+    fixture_free(&f);
+}
+
 static void dom_chrome_cases(void)
 {
     /* Device Memory as Chrome approximates it, from what the host says
@@ -65,6 +168,7 @@ static void dom_chrome_cases(void)
         "['deviceMemory','doNotTrack'].forEach(function(n){assert(!(n in navigator),n+' with no agent')});"
         "assert(navigator.pdfViewerEnabled===false&&navigator.plugins.length===0,'no PDF viewer with no agent');",
         "chrome-none-unset");
+    dom_script(&f, CHROME_ASSERT "assert(!('chrome' in window),'no window.chrome with no agent');", "chrome-none-unset-window");
     chrome_agent = CHROME_UA;
     os64_dom_set_user_agent(f.binding, chrome_agent_of, NULL);
     dom_script(&f, CHROME_ASSERT CHROME_GETTER
@@ -130,13 +234,15 @@ static void dom_chrome_cases(void)
             "navigator.plugins[0]===undefined&&!('PDF Viewer' in navigator.plugins)&&navigator.plugins.item(0)===null&&"
             "navigator.mimeTypes.namedItem('application/pdf')===null&&Object.keys(navigator.plugins).length===0,"
             "'no PDF viewer under another agent');"
-            "assert(typeof Plugin==='function'&&typeof MimeType==='function','the interfaces stay');",
+            "assert(typeof Plugin==='function'&&typeof MimeType==='function','the interfaces stay');"
+            "assert(!('chrome' in window),'no window.chrome under another agent');",
             "chrome-none-other");
         chrome_agent = CHROME_UA;
         os64_dom_set_user_agent(f.binding, chrome_agent_of, NULL);
         dom_script(&f, CHROME_ASSERT "assert(navigator.deviceMemory===8&&navigator.plugins.length===5&&"
                    "navigator.plugins[0]===window.firstPlugin&&navigator.mimeTypes[1]===window.firstPlugin[1],"
-                   "'back again, the same objects');", "chrome-back");
+                   "'back again, the same objects');"
+                   "assert(typeof chrome.loadTimes==='function','window.chrome back again');", "chrome-back");
     }
     os64_dom_set_user_agent(f.binding, NULL, NULL);
     dom_script(&f, CHROME_ASSERT "assert(!('deviceMemory' in navigator),'with the agent unset');",
@@ -151,9 +257,11 @@ static void dom_chrome_cases(void)
     if (!fixture_ready(&f)) return;
     chrome_agent = CHROME_UA;
     os64_dom_set_user_agent(f.binding, chrome_agent_of, NULL);
-    dom_script(&f, CHROME_ASSERT "assert(!('deviceMemory' in navigator)&&typeof Plugin==='undefined','no switch');",
+    dom_script(&f, CHROME_ASSERT "assert(!('deviceMemory' in navigator)&&typeof Plugin==='undefined'&&"
+               "!('chrome' in window),'no switch');",
                "chrome-no-switch");
     fixture_free(&f);
+    dom_chrome_window_cases();
 }
 
 #undef CHROME_ASSERT

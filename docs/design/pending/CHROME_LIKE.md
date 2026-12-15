@@ -168,3 +168,65 @@ prototypes' members, and the lists empty again under any other agent.
 The `html/dom` idlharness lines of the WPT ledger that name `Plugin` and
 `MimeType` move with this change (the interfaces now exist), under
 yonder's own agent, whose lists stay empty.
+
+### CL.4 `window.chrome` (Chrome agent)
+
+`window.chrome` is a plain object on the global, a writable, enumerable,
+configurable data property as `content::GetOrCreateChromeObject` makes it
+(`content/public/renderer/chrome_object_extensions_utils.cc`), with
+`loadTimes`, `csi` and `app` in the reference's order.
+
+`loadTimes()` and `csi()` are what `chrome/renderer/loadtimes_bindings.cc`
+installs: functions made by `v8::Function::New`, so unnamed, of length 0,
+with a `prototype` whose `constructor` is the function (the reference's
+`prototype.constructor`), each call a new object. Their numbers come from
+`blink::WebPerformanceTimings`
+(`third_party/blink/public/web/web_performance_timings.h`): the time origin
+and the navigation entry's `responseStart`, `domContentLoadedEventEnd` and
+`loadEventEnd`, each cut to a whole millisecond since the epoch, 0 when not
+reached; `loadTimes()` gives them in seconds, `csi()` in milliseconds with
+`pageT` as `performance.now()`. yonder reads them from what `performance`
+reads (`d_performance_milestones`). Two values are yonder's nearest:
+
+- `firstPaintTime` is 0, as Chrome's is before a first paint: yonder records
+  no paint entries.
+- `navigationType` and `tran` say `Reload` (16) and `BackForward` (6) as
+  Chrome does, and `Other` (15) for every other navigation. yonder's timing
+  does not tell a link from a typed address, and Chrome's `Other` is what a
+  typed address gets.
+
+The connection fields follow `nextHopProtocol`'s answer: `connectionInfo`
+is `http/1.1` for an http or https page and `unknown` otherwise.
+`npnNegotiatedProtocol` is `http/1.1` with `wasNpnNegotiated` true over TLS,
+where yonder always offers ALPN, and `unknown` and false otherwise (the
+names `net::HttpConnectionInfoToString` and the response head's default
+give). `wasFetchedViaSpdy` and `wasAlternateProtocolAvailable` are false.
+Chrome makes each field a native data property with an empty setter, so a
+write is ignored; yonder's are plain data properties, and a write sticks.
+That difference is booked in DEBTS.md § The Chrome agent.
+
+`app` is the extension system's `app` API for a page that is no installed
+app, read from `chrome/renderer/extensions/api/app_hooks_delegate.cc`,
+`chrome/common/extensions/api/app.json` and
+`extensions/renderer/bindings/api_binding.cc`. It has these members:
+
+- `isInstalled`: false.
+- `getDetails()`: null.
+- `getIsInstalled()`: false.
+- `installState(callback)`: the callback gets `"not_installed"` in a task
+  of its own, where Chrome's answer comes back from the browser process.
+- `runningState()`: `"cannot_run"`.
+- The `InstallState` and `RunningState` enumerations. Their keys are
+  `GetJSEnumEntryName`'s and in its set's order.
+
+The methods are made from a `FunctionTemplate` of length 0 with
+`ConstructorBehavior::kThrow`, so they are named, have no prototype and
+cannot be constructed. A call with arguments its signature does not take
+throws a TypeError in `api_invocation_errors.cc`'s words, for example
+`Error in invocation of app.getIsInstalled(): No matching signature.`.
+The members sit in the reference's order.
+
+`tools/test_dom_chrome.inc` holds the shape, the descriptors, both
+functions' numbers on three pages (an https navigation, an http reload, a
+traversal to about:blank), the app's answers and its refusals, and the
+installState task.
