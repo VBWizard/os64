@@ -330,11 +330,12 @@ static JSValue agent_member(os64_dom_t *dom, JSContext *ctx, int magic)
         break;
     case C_PRODUCT_SUB:
         /* HTML's compatibility mode follows the browser identity the host
-         * supplies: Chrome, WebKit, or the Gecko-shaped fallback. */
-        text = contains(agent,"Chrome/") || contains(agent,"Safari/") ? "20030107" : "20100101";
+         * supplies: Chrome (way_chrome_major, the one question), WebKit,
+         * or the Gecko-shaped fallback. */
+        text = way_chrome_major(agent) != 0 || contains(agent,"Safari/") ? "20030107" : "20100101";
         break;
     case C_VENDOR:
-        text = contains(agent,"Chrome/") ? "Google Inc." : contains(agent,"Safari/") ? "Apple Computer, Inc." : "";
+        text = way_chrome_major(agent) != 0 ? "Google Inc." : contains(agent,"Safari/") ? "Apple Computer, Inc." : "";
         break;
     }
     JSValue result = JS_NewString(ctx, text);

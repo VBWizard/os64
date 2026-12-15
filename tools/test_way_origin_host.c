@@ -1634,6 +1634,61 @@ static void orders(void)
     way_identity_h2(&h2, WAY_DEST_IMAGE, NULL, NULL, NULL, NULL);       // any out may be NULL
 }
 
+// THE CHROME AGENT: which agents are Chrome's, and the brand list each
+// major version gives, as three Chromes sent it: 156 (WIRE.md's W1
+// captures), 157 (HTTP2.md's capture C1) and 158 (navigator.userAgentData
+// in CHROME_LIKE.md's reference capture).
+static void chrome_agent(void)
+{
+    static const struct { const char *agent; unsigned major; } agents[] = {
+        {"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+         "Chrome/158.0.0.0 Safari/537.36", 158},
+        {"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/9 Safari/537.36", 9},
+        {"Chrome/120", 120},
+        {"Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:158.0) Gecko/20100101 Firefox/158.0", 0},
+        {"Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 "
+         "(KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1", 0},
+        {"yonder/1.0 (os64)", 0}, {"Chrome/", 0}, {"Chrome/x.0", 0}, {"Chrome/0.1", 0}, {"Chrome/123456.0", 0},
+        {"Chrome/12a", 0}, {"NotChrome/ Chrome/77.1", 77}, {"", 0}, {NULL, 0},
+    };
+    for (size_t i = 0; i < sizeof(agents) / sizeof(agents[0]); i++)
+        expect("chrome: the major version, or 0 for another agent",
+               way_chrome_major(agents[i].agent) == agents[i].major, agents[i].agent);
+    static const struct { unsigned major; const char *list; } lists[] = {
+        {156, "\"Not:A-Brand\";v=\"8\", \"Chromium\";v=\"156\", \"Google Chrome\";v=\"156\""},
+        {157, "\"Not-A.Brand\";v=\"99\", \"Google Chrome\";v=\"157\", \"Chromium\";v=\"157\""},
+        {158, "\"Chromium\";v=\"158\", \"Not.A/Brand\";v=\"24\", \"Google Chrome\";v=\"158\""},
+    };
+    for (size_t i = 0; i < sizeof(lists) / sizeof(lists[0]); i++) {
+        char list[96];
+        size_t n = way_chrome_brand_list(lists[i].major, list, sizeof(list));
+        expect_text("chrome: the brand list Chrome sent", list, lists[i].list);
+        expect("chrome: its length", n == strlen(lists[i].list), list);
+        expect("chrome: exactly enough room", way_chrome_brand_list(lists[i].major, list, n + 1) == n, NULL);
+        expect("chrome: a byte short is refused whole",
+               way_chrome_brand_list(lists[i].major, list, n) == 0 && list[0] == '\0', NULL);
+    }
+    // Every major version names each brand once, the made-up one beside
+    // Chrome's two at their version.
+    for (unsigned major = 1; major < 400; major++) {
+        way_brand_t b[WAY_CHROME_BRANDS];
+        way_chrome_brands(major, b);
+        unsigned chromium = 0, chrome = 0, made = 0;
+        for (int i = 0; i < WAY_CHROME_BRANDS; i++) {
+            chromium += strcmp(b[i].brand, "Chromium") == 0 && b[i].version == major;
+            chrome += strcmp(b[i].brand, "Google Chrome") == 0 && b[i].version == major;
+            made += strncmp(b[i].brand, "Not", 3) == 0 && strcmp(b[i].brand + 6, "Brand") == 0 &&
+                    b[i].brand[4] == 'A' && (b[i].version == 8 || b[i].version == 99 || b[i].version == 24);
+        }
+        if (chromium != 1 || chrome != 1 || made != 1) {
+            expect("chrome: each brand once", false, NULL);
+            break;
+        }
+    }
+    char none[1] = {'x'};
+    expect("chrome: no room, nothing", way_chrome_brand_list(158, none, 0) == 0 && none[0] == 'x', NULL);
+}
+
 static void referrers(void)
 {
     struct { way_policy_t p; const char *from, *to, *want; } cases[] = {
@@ -1925,6 +1980,7 @@ int main(void)
     metadata();
     captures();
     orders();
+    chrome_agent();
     referrers();
     mixed_content();
     bounds();

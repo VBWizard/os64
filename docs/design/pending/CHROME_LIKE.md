@@ -46,7 +46,23 @@ expected values from the reference, then one run of the sign-in bench
 (a made-up address that belongs to nobody, a clean cookie jar), so that
 the first item that changes the page's verdict is known.
 
-## 4. As built
+## 4. The Chrome agent: one question
+
+"Under the Chrome agent" is asked in one place, libway's
+`way_chrome_major` (`way/origin.h`): an agent is Chrome's when it names
+`Chrome/` and a major version, and the answer is that version, 0 for any
+other agent. What only Chrome has asks it, in libdom and in yonder alike,
+the members that were Chrome's before this arc (navigator's `productSub`
+and `vendor`) among them.
+
+The major version is also all Chrome needs to name itself to a script and
+on the wire. Chromium derives the brand list (`sec-ch-ua`'s value,
+`navigator.userAgentData.brands`) from it: a made-up brand beside
+Chromium and Google Chrome, its name and version and the list's order
+picked by the version (§ 5, CL.1). So yonder's preset holds one number
+and the header is written from it.
+
+## 5. As built
 
 ### CL.0 `navigator.webdriver` (every agent)
 
@@ -59,3 +75,33 @@ enumerable and configurable, with the brand check every navigator member
 has (`classic.c`, `C_WEBDRIVER`); the reference's `navigatorShape` gives
 the same descriptor. No WPT directory in the ledger tests it (the html
 idlharness does not read WebDriver's IDL).
+
+### CL.1 The Chrome preset says 158
+
+yonder's Chrome preset (`apps/yonder/agent.c`) holds Chrome's major
+version once, `YONDER_CHROME_MAJOR`: its User-Agent is
+`Chrome/<major>.0.0.0` as Chrome 158 on Windows reports itself (the
+reference's `userAgent`), and its client hints are capture C1's three
+lines with `sec-ch-ua`'s brand list written by `way_chrome_brand_list`
+the first time a preset is asked for. The 157 string joins 154 and 156 as
+an alias: a default saved as an earlier yonder's Chrome is today's.
+
+The brand list is Chromium's (checked against
+`components/embedder_support/user_agent_utils.cc`,
+`GenerateBrandVersionList`, `GetGreasedUserAgentBrandVersion` and
+`ShuffleBrandList`), seeded by the major version `m`:
+
+- the made-up brand is `Not`, `c[m % 11]`, `A`, `c[(m + 1) % 11]`,
+  `Brand`, over the GREASE characters `c` = `` (:-./);=?_`` (a space
+  first), at version `[8, 99, 24][m % 3]`;
+- the list `[made-up, Chromium, Google Chrome]` is placed by the
+  `m % 6`-th of the six orders of three (`{0,1,2}`, `{0,2,1}`, `{1,0,2}`,
+  `{1,2,0}`, `{2,0,1}`, `{2,1,0}`), entry `i` going to place `order[i]`.
+
+Three Chromes hold it to what they sent: 156 (`"Not:A-Brand";v="8",
+"Chromium";v="156", "Google Chrome";v="156"`, WIRE.md's captures), 157
+(`"Not-A.Brand";v="99", "Google Chrome";v="157", "Chromium";v="157"`,
+HTTP2.md's capture C1) and 158 (`"Chromium";v="158", "Not.A/Brand";v="24",
+"Google Chrome";v="158"`, the reference's `userAgentData.brands`), in
+`tools/test_way_origin_host.c`'s `chrome_agent`. yonder's host suite holds
+the preset's lines byte for byte.
