@@ -302,7 +302,7 @@ enum { C_IMAGES, C_FORMS, C_ELEMENTS, C_STYLE, C_TITLE, C_NAME, C_SRC, C_WIDTH, 
        C_CAPTURE, C_IMAGE, C_NAVIGATOR, C_USER_AGENT, C_APP_NAME, C_APP_VERSION, C_PLATFORM,
        C_APP_CODE_NAME, C_PRODUCT, C_PRODUCT_SUB, C_VENDOR, C_VENDOR_SUB, C_LANGUAGE, C_LANGUAGES, C_ON_LINE,
        C_COOKIE_ENABLED, C_HARDWARE_CONCURRENCY, C_MAX_TOUCH_POINTS, C_PDF_VIEWER, C_PLUGINS, C_MIME_TYPES,
-       C_JAVA_ENABLED, C_CURRENT_EVENT, C_LEGACY_ARGUMENTS, C_COOKIE };
+       C_WEBDRIVER, C_JAVA_ENABLED, C_CURRENT_EVENT, C_LEGACY_ARGUMENTS, C_COOKIE };
 
 /* The room a document.cookie read starts with, doubled until the whole
  * answer fits: a page's cookies are rarely more, and a jar may hold far more
@@ -431,6 +431,10 @@ static JSValue classic(JSContext *ctx, JSValueConst self, int argc,
         /* There is no PDF viewer, so HTML's plugin and MIME type lists are
          * empty (§ 8.9.1.6). */
         case C_PDF_VIEWER: case C_JAVA_ENABLED: return JS_FALSE;
+        /* WebDriver's NavigatorAutomationInformation: true while a remote
+         * end drives the browser, and nothing here can drive it. A page reads
+         * an absent attribute as one somebody removed. */
+        case C_WEBDRIVER: return JS_FALSE;
         case C_PLUGINS: return JS_DupValue(ctx, dom->plugins->value);
         default: return JS_DupValue(ctx, dom->mime_types->value);
         }
@@ -869,7 +873,7 @@ int d_classic_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     if (dom->options.modern) {
         static const char *const kModern[] = {"appCodeName", "product", "productSub", "vendor", "vendorSub",
             "language", "languages", "onLine", "cookieEnabled", "hardwareConcurrency", "maxTouchPoints",
-            "pdfViewerEnabled", "plugins", "mimeTypes"};
+            "pdfViewerEnabled", "plugins", "mimeTypes", "webdriver"};
         _Static_assert(sizeof(kModern) / sizeof(kModern[0]) == C_JAVA_ENABLED - C_APP_CODE_NAME,
                        "a name for each Modern Web navigator attribute");
         for (unsigned i = 0; i < sizeof(kModern) / sizeof(kModern[0]); i++)

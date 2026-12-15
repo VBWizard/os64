@@ -1208,7 +1208,10 @@ them: Chrome's, WebKit's for Safari, else Gecko's), `language` and
 agent's Accept-Language sends), `onLine` true, since nothing tells a page
 the network went away, `cookieEnabled` (false with no cookie provider,
 else the provider's `enabled`, true when it has none), `hardwareConcurrency` 4,
-`maxTouchPoints` 0, and, there being no PDF viewer, `pdfViewerEnabled`
+`maxTouchPoints` 0, `webdriver` false (WebDriver's
+NavigatorAutomationInformation: nothing can drive yonder remotely, and a
+page reads the attribute's absence as one somebody removed), and, there
+being no PDF viewer, `pdfViewerEnabled`
 and `javaEnabled()` false and `plugins` and `mimeTypes` an empty
 `PluginArray` and `MimeTypeArray`, each the same object every read.
 An element's own scroll is a row of its own (CSSOM View § 7, `view.c`'s
