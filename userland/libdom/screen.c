@@ -8,9 +8,12 @@
  * 1920-pixel display is 1536 wide and devicePixelRatio is 1.25. The
  * orientation is the display's shape; it never changes here, so its
  * `change` event never fires, and lock() is refused, as a desktop browser
- * refuses it. window's screen and devicePixelRatio are [Replaceable]: a
- * page may assign over them. Zoom-dependent reads refuse inactive document
- * services; stored color depth and orientation remain ordinary data. */
+ * refuses it. Where the window's area begins, Chrome's availLeft and
+ * availTop, is a place and not a length, so it may be negative. Under
+ * Chrome's agent Screen also has isExtended (chrome.c). window's screen
+ * and devicePixelRatio are [Replaceable]: a page may assign over them.
+ * Zoom-dependent reads refuse inactive document services; stored color
+ * depth and orientation remain ordinary data. */
 
 static JSClassID screen_slot, orientation_slot;
 static int screen_mark;
@@ -30,6 +33,13 @@ static int32_t css(uint32_t zoom, int32_t device)
     return device > 0 ? (int32_t)((int64_t)device * 1000 / zoom) : 0;
 }
 
+/* A device coordinate at the page's zoom, in whole CSS pixels: a place on
+ * the display, which may be left of or above its origin. */
+static int32_t at(uint32_t zoom, int32_t device)
+{
+    return (int32_t)((int64_t)device * 1000 / zoom);
+}
+
 bool d_screen_media(os64_dom_t *dom, double *width, double *height, double *ratio)
 {
     uint32_t zoom;
@@ -42,7 +52,8 @@ bool d_screen_media(os64_dom_t *dom, double *width, double *height, double *rati
 }
 
 enum {
-    W_SCREEN, W_RATIO, S_WIDTH, S_HEIGHT, S_AVAIL_WIDTH, S_AVAIL_HEIGHT, S_COLOR_DEPTH, S_ORIENTATION,
+    W_SCREEN, W_RATIO, S_WIDTH, S_HEIGHT, S_AVAIL_WIDTH, S_AVAIL_HEIGHT, S_AVAIL_LEFT, S_AVAIL_TOP, S_COLOR_DEPTH,
+    S_ORIENTATION,
     O_TYPE, O_ANGLE, O_LOCK, O_UNLOCK
 };
 
@@ -106,13 +117,15 @@ static JSValue screen_member(JSContext *ctx, JSValueConst self, int argc, JSValu
         if (JS_GetOpaque(self, os64_js_class_id(&screen_slot)) == NULL)
             return JS_ThrowTypeError(ctx, "Expected a Screen");
         uint32_t zoom = 1000;
-        if (magic >= S_WIDTH && magic <= S_AVAIL_HEIGHT && !zoom_read(dom, &zoom))
+        if (magic >= S_WIDTH && magic <= S_AVAIL_TOP && !zoom_read(dom, &zoom))
             return d_error(ctx, "InvalidStateError", "The document's zoom service is inactive");
         switch (magic) {
         case S_WIDTH: return JS_NewInt32(ctx, css(zoom, s->width));
         case S_HEIGHT: return JS_NewInt32(ctx, css(zoom, s->height));
         case S_AVAIL_WIDTH: return JS_NewInt32(ctx, css(zoom, s->avail_width));
         case S_AVAIL_HEIGHT: return JS_NewInt32(ctx, css(zoom, s->avail_height));
+        case S_AVAIL_LEFT: return JS_NewInt32(ctx, at(zoom, s->avail_left));
+        case S_AVAIL_TOP: return JS_NewInt32(ctx, at(zoom, s->avail_top));
         case S_COLOR_DEPTH: return JS_NewUint32(ctx, s->color_depth);
         default: return JS_DupValue(ctx, dom->orientation->value);
         }
@@ -160,6 +173,7 @@ int d_screen_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     static const struct { const char *name; int magic; } kScreen[] = {
         {"width", S_WIDTH}, {"height", S_HEIGHT}, {"availWidth", S_AVAIL_WIDTH},
         {"availHeight", S_AVAIL_HEIGHT}, {"colorDepth", S_COLOR_DEPTH}, {"pixelDepth", S_COLOR_DEPTH},
+        {"availLeft", S_AVAIL_LEFT}, {"availTop", S_AVAIL_TOP},
         {"orientation", S_ORIENTATION},
     };
     for (size_t i = 0; i < sizeof(kScreen) / sizeof(kScreen[0]); i++)

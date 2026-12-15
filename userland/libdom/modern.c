@@ -63,7 +63,8 @@ static const DModernRow kModern[] = {
      * createProcessingInstruction (data_nodes.c). */
     {(const char *const[]){"CDATASection", "ProcessingInstruction", NULL}, d_data_install},
     {(const char *const[]){"scrollX", "pageXOffset", "scrollY", "pageYOffset", "innerWidth",
-                           "innerHeight", "outerWidth", "outerHeight", "scroll", "scrollTo",
+                           "innerHeight", "screenX", "screenLeft", "screenY", "screenTop", "outerWidth",
+                           "outerHeight", "scroll", "scrollTo",
                            "scrollBy", "onscroll", "onresize", "focus", "blur", NULL},
      d_view_install},
     /* CSSOM View § 7: an element's scroll, members of Element's prototype

@@ -183,6 +183,22 @@ static void dom_chrome_ua_cases(void)
         "assert(Object.keys(low).join()==='brands,mobile,platform'&&low.brands!==navigator.userAgentData.brands,"
         "'the three it always gives');",
         "chrome-ua-high");
+    /* Window Management's screen.isExtended, [SecureContext]: false, os64
+     * showing its desktop on one display; Screen's last member, as Chrome
+     * 159 lists it; gone again under another agent. */
+    dom_script(&f, CHROME_ASSERT CHROME_GETTER
+        "assert(screen.isExtended===false,'one display');"
+        "var p=Screen.prototype,d=Object.getOwnPropertyDescriptor(p,'isExtended');"
+        "assert(d&&d.get.name==='get isExtended'&&d.set===undefined&&d.enumerable&&d.configurable,'an attribute');"
+        "var k=Object.keys(p);assert(k[k.length-1]==='isExtended','Screen\\'s last: '+k.join());"
+        "var e;try{d.get.call({})}catch(x){e=x}assert(e instanceof TypeError,'on a screen only');",
+        "chrome-screen-extended");
+    chrome_agent = FIREFOX_UA;
+    os64_dom_set_user_agent(f.binding, chrome_agent_of, NULL);
+    dom_script(&f, CHROME_ASSERT "assert(!('isExtended' in screen),'Chrome\\'s alone');", "chrome-screen-extended-away");
+    chrome_agent = CHROME_UA;
+    os64_dom_set_user_agent(f.binding, chrome_agent_of, NULL);
+    dom_script(&f, CHROME_ASSERT "assert(screen.isExtended===false,'back');", "chrome-screen-extended-back");
     fixture_free(&f);
 
     /* A page that is no secure context: the interface, not the member. */
@@ -193,6 +209,7 @@ static void dom_chrome_ua_cases(void)
     os64_dom_set_user_agent(f.binding, chrome_agent_of, NULL);
     dom_script(&f, CHROME_ASSERT "assert(typeof NavigatorUAData==='function'&&!('userAgentData' in navigator)&&"
                "!Navigator.prototype.hasOwnProperty('userAgentData'),'[SecureContext]');", "chrome-ua-insecure");
+    dom_script(&f, CHROME_ASSERT "assert(!('isExtended' in screen),'[SecureContext]');", "chrome-screen-extended-insecure");
     fixture_free(&f);
 }
 #undef CHROME_BRANDS

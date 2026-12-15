@@ -85,12 +85,12 @@ void os64_dom_set_view(os64_dom_t *dom, const os64_dom_view_provider_t *view)
  * replaces with a property of its own ([Replaceable]). */
 enum {
     V_SCROLL_X, V_PAGE_X_OFFSET, V_SCROLL_Y, V_PAGE_Y_OFFSET, V_INNER_WIDTH, V_INNER_HEIGHT,
-    V_OUTER_WIDTH, V_OUTER_HEIGHT, V_ACCESSORS,
+    V_SCREEN_X, V_SCREEN_LEFT, V_SCREEN_Y, V_SCREEN_TOP, V_OUTER_WIDTH, V_OUTER_HEIGHT, V_ACCESSORS,
     V_SCROLL_TO = V_ACCESSORS, V_SCROLL_BY, V_SCROLLING_ELEMENT, V_FOCUS
 };
 static const char *const kViewNames[V_ACCESSORS] = {
     "scrollX", "pageXOffset", "scrollY", "pageYOffset", "innerWidth", "innerHeight",
-    "outerWidth", "outerHeight"
+    "screenX", "screenLeft", "screenY", "screenTop", "outerWidth", "outerHeight"
 };
 
 // An unrestricted double as CSSOM View normalises one: NaN and the
@@ -1084,6 +1084,18 @@ static JSValue view_member(JSContext *ctx, JSValueConst self, int argc, JSValueC
         return JS_NULL;
     }
     if (!d_require_active(dom, ctx)) return JS_EXCEPTION;
+    if (magic >= V_SCREEN_X && magic <= V_SCREEN_TOP) {
+        // The window's place, asked of the host at each read: it is not
+        // part of the view (view_now), which a page may read many times a
+        // frame, and it costs the host a question of its own.
+        int32_t x = 0, y = 0;
+        if (dom->view.position != NULL && d_provider_enter(dom)) {
+            dom->view.position(dom->view.opaque, &x, &y);
+            d_provider_leave(dom);
+        }
+        if (!d_require_active(dom, ctx)) return JS_EXCEPTION;
+        return JS_NewInt32(ctx, magic <= V_SCREEN_LEFT ? x : y);
+    }
     os64_dom_view_t v = view_now(dom);
     if (!d_require_active(dom, ctx)) return JS_EXCEPTION;
     switch (magic) {

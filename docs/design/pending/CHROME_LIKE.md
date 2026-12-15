@@ -452,3 +452,47 @@ page's parse begins, so of a leaving page it is its frames that ask.
 each state: the page being parsed, its script after a fetch, its
 `DOMContentLoaded`, a timer while it waits for its sheet, and `load`, with
 the page on screen answering false while another is parsed or waits.
+
+
+### CL.28 Where the window is (every agent; `isExtended` Chrome's)
+
+CSSOM View gives a window its place on the screen, `screenX` and
+`screenY` with their old names `screenLeft` and `screenTop`, and Chrome's
+Screen adds where the area a window may take begins, `availLeft` and
+`availTop`, beside `availWidth` and `availHeight`. yonder had none of
+them, so a page read `undefined` where every desktop browser has a
+number.
+
+`screenX` and `screenY` are the yonder window's frame origin on os64's
+desktop, the corner its chrome starts at, which
+`os64_gui_window_get_state` reports: the place `outerWidth` and
+`outerHeight` measure from, in the same device pixels (Chromium's
+`LocalDOMWindow::screenX` reads the root window's rectangle as
+`outerWidth` does). The host reads them each time a script asks, through
+the view's `position` door, a call into the kernel of its own, so a
+window a person dragged answers where it is now. A drag comes to the
+window as a placement event, but a maximize, a restore or a fit to the
+screen comes as none, so a kept value could be wrong; the question is one
+system call, and a page asks it rarely. A frame
+answers its top-level window's place, as it answers its `outerWidth`.
+The four are `[Replaceable]`, as Chrome's `window.idl` has them.
+
+yonder tells a page its window may take the whole display (`screen`'s
+`availWidth` is its `width`), so the area begins at the display's corner
+and `availLeft` and `availTop` are 0, in CSS pixels at the page's zoom as
+`availWidth` is.
+
+`screen.isExtended` is Window Management's, `[SecureContext]` in
+Chromium's `screen.idl`: Chrome has it, Firefox does not, so it is there
+under the Chrome agent alone and only in a secure context, and answers
+false: os64 shows its desktop on one display. Chrome's `screen.onchange`,
+which goes with it, is not made (the Screen here is no event target).
+
+Tests: `tools/test_dom_view.inc` (`dom_view_position_cases`: no door
+reads 0, each read asks the door, a move between reads, the accessor's
+shape and order, `[Replaceable]`), `tools/test_dom_platform.inc` (an area
+away from the corner and left of it, at a zoom of 1.25),
+`tools/test_dom_chrome.inc` (`isExtended` under the Chrome agent, gone
+under Firefox's and in an insecure page), and
+`tools/test_yonder_document.inc` (`document_window_place_case`: yonder's
+door, the window moved between two reads, a refused read).

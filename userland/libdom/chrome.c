@@ -741,6 +741,42 @@ static void to_string_gone(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     JS_FreeValue(ctx, prototype);
 }
 
+/* Window Management's screen.isExtended, [SecureContext] in Chrome:
+ * false, since os64 shows its desktop on one display. */
+static JSValue extended_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
+                               JSValue *data)
+{
+    (void)argc;
+    (void)argv;
+    os64_dom_t *dom = d_member_callback(ctx, self, &magic, data, OS64_JS_ABI_ID);
+    if (dom == NULL) return JS_EXCEPTION;
+    if (dom->screen == NULL || !JS_IsObject(self) || JS_VALUE_GET_PTR(self) != JS_VALUE_GET_PTR(dom->screen->value))
+        return JS_ThrowTypeError(ctx, "Screen member requires screen");
+    return JS_FALSE;
+}
+
+/* Screen.prototype gains isExtended (`show`) or loses it; a binding with
+ * no Screen has nothing to change. */
+static int screen_extended(os64_dom_t *dom, JSContext *ctx, bool show)
+{
+    if (dom->screen == NULL) return 0;
+    JSValue prototype = JS_GetPrototype(ctx, dom->screen->value);
+    if (JS_IsException(prototype)) return -1;
+    int done = 0;
+    if (show) {
+        done = d_accessor(dom, ctx, prototype, "isExtended", extended_member, 0, false) < 0 ||
+               d_idl_members(ctx, prototype) < 0 ? -1 : 0;
+    } else {
+        JSAtom atom = JS_NewAtom(ctx, "isExtended");
+        if (atom != JS_ATOM_NULL) {
+            JS_DeleteProperty(ctx, prototype, atom, 0);
+            JS_FreeAtom(ctx, atom);
+        }
+    }
+    JS_FreeValue(ctx, prototype);
+    return done;
+}
+
 static void take_away(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype)
 {
     for (int i = 0; i < CH_NAVIGATOR; i++) {
@@ -762,6 +798,7 @@ static void take_away(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype)
     }
     to_string_gone(dom, ctx, global);
     JS_FreeValue(ctx, global);
+    (void)screen_extended(dom, ctx, false);
 }
 
 static int put_in_place(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype)
@@ -773,6 +810,7 @@ static int put_in_place(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype)
             d_accessor(dom, ctx, prototype, kNavigator[i], chrome_member, i, false) < 0)
             placed = -1;
     if (placed == 0 && (d_idl_members(ctx, prototype) < 0 || pdf_show(dom, ctx) < 0)) placed = -1;
+    if (placed == 0 && d_secure_context(dom)) placed = screen_extended(dom, ctx, true);
     if (placed == 0) placed = put(ctx, global, "chrome", chrome_object(dom, ctx));
     if (placed == 0) placed = to_string_show(dom, ctx, global);
     JS_FreeValue(ctx, global);

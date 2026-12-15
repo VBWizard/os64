@@ -23,11 +23,13 @@ typedef struct os64_dom os64_dom_t;
 #define OS64_DOM_TIMERS_MAX 4096
 
 /* The screen a page is told it is on (CSSOM View § The Screen interface),
- * in device pixels: the whole display, and what of it a window may take.
- * A page reads them in CSS pixels at its zoom. */
+ * in device pixels: the whole display, and what of it a window may take,
+ * its size and where it begins on the display (Chrome's availLeft and
+ * availTop). A page reads them in CSS pixels at its zoom. */
 typedef struct {
     int32_t width, height, avail_width, avail_height;
     uint32_t color_depth;
+    int32_t avail_left, avail_top;
 } os64_dom_screen_t;
 
 /* A page's navigation timing (Navigation Timing; performance.timing and the
@@ -909,6 +911,11 @@ typedef struct {
      * frame's first answers may come before its box is known, and its
      * view is its box in its parent's current layout. */
     bool told_by_reads;
+    /* Where the window is on the display: its frame's corner, in the
+     * device pixels outerWidth is in, which screenX and screenY (and
+     * their old names screenLeft and screenTop) read. Asked at each read,
+     * so a window moved since answers where it is now. NULL: 0 and 0. */
+    void (*position)(void *opaque, int32_t *x, int32_t *y);
 } os64_dom_view_provider_t;
 /* Copied; NULL removes it, after which the view reads as zeros and a
  * scroll moves nothing. The callbacks are owner-thread and must not enter

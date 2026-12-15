@@ -536,6 +536,10 @@ idlharness.html	Window interface: window must inherit property "pageYOffset" wit
 idlharness.html	Window interface: window must inherit property "resizeBy(long, long)" with the proper type
 idlharness.html	Window interface: window must inherit property "resizeTo(long, long)" with the proper type
 idlharness.html	Window interface: window must inherit property "screen" with the proper type
+idlharness.html	Window interface: window must inherit property "screenLeft" with the proper type
+idlharness.html	Window interface: window must inherit property "screenTop" with the proper type
+idlharness.html	Window interface: window must inherit property "screenX" with the proper type
+idlharness.html	Window interface: window must inherit property "screenY" with the proper type
 idlharness.html	Window interface: window must inherit property "scroll(optional ScrollToOptions)" with the proper type
 idlharness.html	Window interface: window must inherit property "scroll(unrestricted double, unrestricted double)" with the proper type
 idlharness.html	Window interface: window must inherit property "scrollBy(optional ScrollToOptions)" with the proper type

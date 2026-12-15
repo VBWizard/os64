@@ -11,6 +11,18 @@ static int64_t pointer_host_rect(int64_t handle, os64_gui_rect_t *rect)
     (void)handle; *rect = (os64_gui_rect_t){60,80,800,600}; return 0;
 }
 #define os64_gui_window_get_content_rect pointer_host_rect
+/* Where the window is, hosted: refused, as the syscall stub refuses it,
+ * until a case places the window (host_window_placed, the state it gives
+ * host_window_state_now). A refusal writes zeros, which no caller reads. */
+static bool host_window_placed;
+static os64_gui_window_state_t host_window_state_now;
+static int64_t host_window_state(int64_t handle, os64_gui_window_state_t *st)
+{
+    (void)handle;
+    *st = host_window_placed ? host_window_state_now : (os64_gui_window_state_t){0};
+    return host_window_placed ? 0 : -1;
+}
+#define os64_gui_window_get_state host_window_state
 /* The display's frames, hosted: a request is counted and answered by no
  * compositor; a case opens a frame itself (host_frame, below). */
 static unsigned host_frame_requests;
@@ -7188,7 +7200,7 @@ static void loop_view_media_device(void) {
           flow_box_for(g.page.tree,probe_id("d"))==NULL,
         "media device: with no screen read, the default's, as screen reports it");
     loop_drop();
-    s_screen=(os64_dom_screen_t){1920,1080,1920,1040,24};
+    s_screen=(os64_dom_screen_t){1920,1080,1920,1040,24,0,0};
     loop_page(page);
     bool shown=loop_settle() && view_turns() && probe_text_is("out","1920:true:true:false") &&
                flow_box_for(g.page.tree,probe_id("d"))!=NULL;

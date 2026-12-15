@@ -28,3 +28,4 @@ CL.24,"An inner frame's window: the same as the top's",,todo,,"Worklist: inner f
 CL.25,"The clock's steps",,todo,,"Worklist: clock"
 CL.26,"isTrusted an own, unforgeable accessor of every event, its getter one per realm (every agent)",,review,,"Batch 2a item A. CHROME_LIKE.md § 5 CL.26"
 CL.27,"document.hasFocus() true from an arriving page's first script; the page it replaces false (every agent)",,review,,"Batch 2a item B. CHROME_LIKE.md § 5 CL.27; tools/pages/focus-arriving.html"
+CL.28,"screenX, screenY, screenLeft, screenTop from the window's place; screen.availLeft and availTop; screen.isExtended false (Chrome agent, secure)",,review,,"Batch 2a item C. CHROME_LIKE.md § 5 CL.28"

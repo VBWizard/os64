@@ -149,6 +149,31 @@ static void document_focus_case(void) {
  * the arriving page is the window's document from its first script, at
  * DOMContentLoaded and while it waits for its sheets; the page on screen
  * it replaces is not. */
+/* screenX, screenY and their old names are where the window's frame is,
+ * asked of the compositor at each read: a window moved between two reads
+ * answers where it is, and a refused read answers 0. */
+static bool document_place_reads(const char *want) {
+    const os64_html_node_t *out=probe_id("out");
+    os64_dom_event_t click={.type="click",.bubbles=true};
+    os64_js_outcome_t outcome;
+    yonder_scripts_dispatch(g.page.scripts,out,&click,NULL,&outcome);
+    return outcome.status==OS64_JS_OK && script_rebuild() && document_out_is(want);
+}
+
+static void document_window_place_case(void) {
+    loop_page("<p id=out onclick=\"this.textContent=[screenX,screenY,screenLeft,screenTop].join()\">x</p>");
+    check(loop_settle() && g.page.tree!=NULL,"document: the placed page arrives");
+    host_window_placed=true;
+    host_window_state_now=(os64_gui_window_state_t){240,-30,1024,768,0};
+    check(document_place_reads("240,-30,240,-30"),"document: screenX and screenY are the window's frame corner");
+    host_window_state_now.x=600;
+    host_window_state_now.y=12;
+    check(document_place_reads("600,12,600,12"),"document: moved, the window answers where it is now");
+    host_window_placed=false;
+    check(document_place_reads("0,0,0,0"),"document: a refused read answers 0 and 0");
+    loop_drop();
+}
+
 static void document_focus_arriving_case(void) {
     const os64_html_node_t *focused;
     loop_final="http://fixture.test/a";
@@ -223,6 +248,7 @@ static void document_cases(void) {
     document_current_script_case();
     document_focus_case();
     document_focus_arriving_case();
+    document_window_place_case();
     document_title_case();
     document_custom_event_case();
 }

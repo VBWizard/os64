@@ -1268,7 +1268,9 @@ hash setter asks whatever it is given, and history deltas do not add up
 
 **The view** (`os64_dom_set_view`) is read, never cached: `scrollX`/
 `pageXOffset`, `scrollY`/`pageYOffset`, `innerWidth`/`innerHeight` and
-`outerWidth`/`outerHeight` ask it at every read, and `scroll`, `scrollTo`
+`outerWidth`/`outerHeight` ask it at every read, `screenX`/`screenLeft` and
+`screenY`/`screenTop` ask its `position` door at every read (0 with none),
+and `scroll`, `scrollTo`
 and `scrollBy` ask it to scroll (smoothly asked is done at once), adding
 what its layout cost to the geometry counts. With no view they read zeros
 and move nothing. `document.scrollingElement` is CSSOM View's: the root
@@ -1524,8 +1526,11 @@ windows-1252 and its aliases, UTF-16 of either order), with `fatal`,
 
 **`screen`, `devicePixelRatio`** (`screen.c`): the display the host gives
 (`options.screen`, device pixels) in CSS pixels at the page's zoom
-(`options.zoom`), which is also `devicePixelRatio`; `screen.orientation`
-never changes, and its `lock()` rejects.
+(`options.zoom`), which is also `devicePixelRatio`, the area a window may
+take placed by `availLeft` and `availTop`, Chrome's, which may be negative;
+`screen.orientation` never changes, and its `lock()` rejects. Under the
+Chrome agent, in a secure context, Screen has Window Management's
+`isExtended` too, false (`chrome.c`).
 
 **`btoa`, `atob`** (`base64.c`): HTML § 8.3, forgiving-base64, a string of
 bytes either way, `InvalidCharacterError` before any work.
