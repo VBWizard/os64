@@ -1181,6 +1181,13 @@ struct os64_dom {
     JSAtom handle_symbols[3];
     void (*global_miss)(void *opaque, const char *name);
     void *global_miss_opaque;
+    /* The member census (os64_dom_set_member_miss): its hook, and the
+     * objects it watches with the interface each is heard as, sorted by
+     * address (DCensus, classic.c). */
+    void (*member_miss)(void *opaque, const char *interface, const char *name, bool statics);
+    void *member_miss_opaque;
+    struct DCensus *census;
+    uint32_t census_count;
     /* The Window's name index (window_index.inc), NULL until a named lookup
      * made once the binding is installed (window_index_open, set by
      * install_binding as it finishes). */
@@ -1287,6 +1294,8 @@ JSValue d_window_proxy(JSContext *, DBrowsingContext *);
  * when a hook is listening and the name is a string; -1 with an exception
  * pending when the text cannot be made. */
 int d_global_miss_heard(os64_dom_t *, JSContext *, JSAtom name);
+/* The member census's table, given back (binding_free; no engine call). */
+void d_member_census_free(os64_dom_t *);
 void d_window_proxy_drain(os64_dom_t *);
 os64_dom_t *d_window_proxy_target(JSValueConst);
 JSValue d_window_identity(os64_dom_t *, JSContext *);

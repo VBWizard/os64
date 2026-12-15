@@ -1513,6 +1513,7 @@ static void departure_detach(os64_dom_t *dom)
     dom->intersections_provider = NULL; dom->intersections_opaque = NULL;
     dom->resizes_provider = NULL; dom->resizes_opaque = NULL;
     os64_dom_set_global_miss(dom, NULL, NULL);
+    os64_dom_set_member_miss(dom, NULL, NULL);
 }
 
 static bool child_runtime_failed(os64_js_status_t status)
@@ -1877,6 +1878,7 @@ static void binding_free(os64_dom_t *dom)
     d_frame_list_free(dom);
     if (dom->body_context != NULL) os64_html_release(dom->document, dom->body_context);
     d_performance_free(dom);
+    d_member_census_free(dom);
     d_free(dom, dom->binding_origin);
     d_kept_free_all(dom);
     for (DValue *entry = dom->values; entry != NULL;) {

@@ -839,6 +839,22 @@ bool os64_dom_storage_walk(const void *bytes, size_t length,
 void os64_dom_set_global_miss(os64_dom_t *dom, void (*heard)(void *opaque, const char *name),
                               void *opaque);
 
+/* The same census for members (YONDER_DIAGNOSTICS.md): `heard` is told each
+ * name a lookup did not find on navigator, screen, performance, history,
+ * location or the document, or on a constructor of the window or its
+ * prototype, with the name of the interface (`Navigator`, the constructor's
+ * name on window) and whether the object was the constructor itself
+ * (`statics`). The objects are those there when it is installed, which is
+ * before a page's scripts; a page's own objects, elements and any object
+ * whose prototype chain merely passes through one of these are not heard.
+ * The answer the page gets is unchanged; the names are borrowed for the
+ * call, and `heard` must not enter JS. It is heard only while a global-miss
+ * hook is set (os64_dom_set_global_miss). NULL stops it. Install outside
+ * callbacks, after the global-miss hook. */
+void os64_dom_set_member_miss(os64_dom_t *dom,
+                              void (*heard)(void *opaque, const char *interface, const char *name, bool statics),
+                              void *opaque);
+
 /* Install/replace the native provider outside script callbacks. A provider
  * ensures a current layout, copies a snapshot and records attempted layouts
  * and elapsed work even on refusal. It must not enter JS or pump events.

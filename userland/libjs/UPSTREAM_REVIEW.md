@@ -286,3 +286,16 @@ host suite's job-payload cases (a payload runs and is finalized once;
 teardown, failed code and a retired realm each finalize a queued one once,
 its body never run) and the DOM host suite's scheduled-settings cases
 (teardown with a payload job queued, and each enqueue allocation refused).
+
+Patch 0052 widens 0008's census to a host's own objects. A host marks an
+object with `JS_SetMemberMissHeard`, a bit in the second flags byte of
+`JSObject`, which had five spare, so the object keeps its size; the one
+place objects are made, `JS_NewObjectFromShape`, clears it.
+`js_hear_global_miss`, reached from 0008's two ends of a lookup behind its
+test of `global_miss`, now also hands a marked object's miss to the
+handler `JS_SetMemberMissHandler` installed, with the object; an unmarked
+object, or no member handler, returns at the first comparison, as a
+non-global object always did. `JSContext` gains the handler and its opaque
+pointer. No public structure changes, so the ABI identifier stays. Covered
+by the DOM host suite's member-miss cases and pinned by
+`tools/test_js_prepare.py`.

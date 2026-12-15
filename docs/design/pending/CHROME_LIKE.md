@@ -496,3 +496,37 @@ away from the corner and left of it, at a zoom of 1.25),
 under Firefox's and in an insecure page), and
 `tools/test_yonder_document.inc` (`document_window_place_case`: yonder's
 door, the window moved between two reads, a refused read).
+
+### CL.29 A census of the members a page asks for (diagnostics, every agent)
+
+A diagnostic, off unless yonder's diagnostics are on. yonder's page record
+listed every global a page reached for and the window lacked (`MISSING
+global <name>`), and nothing for the members of the platform's own
+objects, so no record could say that a page read `navigator.webdriver`
+before yonder had it. It now lists those too: `MISSING member
+Navigator.connection` for a member of an instance or a prototype, and
+`MISSING member Notification::permission` for one of a constructor itself.
+
+The engine hears it (libjs patch 0052, after 0008's global census): libdom
+marks the objects it watches, and a lookup that runs off the end of a
+marked object's own chain is handed to libdom with the object, behind the
+global census's one test on the lookup path, so with diagnostics off a
+lookup costs what it did, and libdom installs nothing. libdom's table says
+what each marked object is heard as: every constructor on `window` and its
+`prototype` when the census is installed, before the page runs (the
+platform's interfaces and the language's constructors), and `navigator`,
+`screen`, `performance`, `history`, `location` and the document. Elements,
+events, every other object, and the page's own constructors are not
+watched. yonder leaves out a name a page plainly made up (one with `_` or
+`$` outside an UPPER_CASE constant, or past 64 characters) and puts the
+line together on the stack, so a name heard before allocates nothing.
+YONDER_DIAGNOSTICS.md's paragraph on the member census says what is
+counted and what is not.
+
+It changes no answer: the page gets what the engine always gave, `in`,
+`hasOwnProperty` and a descriptor query are not lookups and are not heard,
+and nothing of a page's script is read. Tests: the DOM host's
+`member-miss` part (each watched object, a prototype, a constructor, the
+language's, and what is not heard), yonder's diag case (the record's
+lines and counts, made-up names left out), and `tools/test_js_prepare.py`
+(0052's placement).

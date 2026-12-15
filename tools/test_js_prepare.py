@@ -48,6 +48,11 @@ class PrepareTests(unittest.TestCase):
                       'JSValue JS_GetPropertyInternal(', source)
         self.assertIn('js_hear_global_miss(ctx, obj, atom);    \\\n                            val = JS_UNDEFINED;',
                       source)
+        # 0052 hears a marked object's miss inside 0008's hearing, behind
+        # 0008's one test, and an object is made unmarked.
+        self.assertIn('    if (p != JS_VALUE_GET_OBJ(ctx->global_obj) && (!p->member_miss_heard || ctx->member_miss == NULL))\n'
+                      '        return;\n', source)
+        self.assertIn('    p->script_record_is_module = 0;\n    p->member_miss_heard = 0;\n', source)
         # 0009 names the method only at the call the record was made for.
         self.assertIn('                if (unlikely(ctx->nc_atom != JS_ATOM_NULL) &&\n'
                       '                    !JS_IsFunction(ctx, call_argv[-1])) {', source)

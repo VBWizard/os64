@@ -571,6 +571,177 @@ void os64_dom_set_global_miss(os64_dom_t *dom, void (*heard)(void *opaque, const
     }
 }
 
+/* THE MEMBER CENSUS (os64_dom_set_member_miss). The engine hears a miss
+ * on an object libdom marked (JS_SetMemberMissHeard, libjs patch 0052) and
+ * gives the object back; this table says which interface it is heard as.
+ * It is made when the hook is installed and holds no reference: an entry
+ * whose object the page let go is never asked for, since an object made
+ * where it was starts unmarked, and a new table replaces the whole of the
+ * old one. */
+typedef struct DCensus {
+    const void *object;
+    char *name;
+    bool statics;
+} DCensus;
+
+void d_member_census_free(os64_dom_t *dom)
+{
+    for (uint32_t i = 0; i < dom->census_count; i++) d_free(dom, dom->census[i].name);
+    d_free(dom, dom->census);
+    dom->census = NULL;
+    dom->census_count = 0;
+}
+
+static void member_miss(void *opaque, JSValueConst object, const char *name)
+{
+    os64_dom_t *dom = opaque;
+    const void *at = JS_VALUE_GET_PTR(object);
+    uint32_t low = 0, high = dom->census_count;
+    while (low < high) {
+        uint32_t mid = low + (high - low) / 2;
+        if ((uintptr_t)dom->census[mid].object < (uintptr_t)at) low = mid + 1;
+        else high = mid;
+    }
+    if (low == dom->census_count || dom->census[low].object != at) return;
+    if (dom->member_miss != NULL && d_provider_enter(dom)) {
+        dom->member_miss(dom->member_miss_opaque, dom->census[low].name, name, dom->census[low].statics);
+        d_provider_leave(dom);
+    }
+}
+
+/* `object` into the table at `*n` as `name`, and marked. False on no
+ * memory. */
+static bool census_add(os64_dom_t *dom, DCensus *table, uint32_t *n, JSValueConst object, const char *name,
+                       bool statics)
+{
+    size_t length = os64_strlen(name);
+    char *copy = d_alloc(dom, length + 1);
+    if (copy == NULL) return false;
+    os64_memcpy(copy, name, length + 1);
+    table[(*n)++] = (DCensus){JS_VALUE_GET_PTR(object), copy, statics};
+    JS_SetMemberMissHeard(object, true);
+    return true;
+}
+
+/* Each constructor on window (a data property whose value is a
+ * constructor: the platform's interfaces and the language's own, as there
+ * are no others before a page runs) and its prototype, then those of the
+ * six objects a page asks most of that window has. -1 on no memory or a
+ * failed read of window's names. */
+static int census_make(os64_dom_t *dom, JSContext *ctx)
+{
+    static const char *const kObjects[] = {"Navigator", "Screen", "Performance", "History", "Location", "Document"};
+    JSAtom prototype = JS_NewAtom(ctx, "prototype");
+    if (prototype == JS_ATOM_NULL) return -1;
+    JSValue global = JS_GetGlobalObject(ctx);
+    JSPropertyEnum *own = NULL;
+    uint32_t own_count = 0;
+    if (JS_GetOwnPropertyNames(ctx, &own, &own_count, global, JS_GPN_STRING_MASK) < 0) {
+        JS_FreeValue(ctx, global);
+        JS_FreeAtom(ctx, prototype);
+        return -1;
+    }
+    size_t room = (size_t)own_count * 2 + sizeof(kObjects) / sizeof(kObjects[0]);
+    DCensus *table = d_alloc(dom, room * sizeof(*table));
+    uint32_t n = 0;
+    bool fine = table != NULL;
+    for (uint32_t i = 0; fine && i < own_count; i++) {
+        JSPropertyDescriptor desc;
+        int found = JS_GetOwnProperty(ctx, &desc, global, own[i].atom);
+        if (found < 0) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+            continue;
+        }
+        if (found == 0) continue;
+        JSValue constructor = (desc.flags & JS_PROP_GETSET) == 0 ? desc.value : JS_UNDEFINED;
+        JS_FreeValue(ctx, desc.getter);
+        JS_FreeValue(ctx, desc.setter);
+        if (JS_IsConstructor(ctx, constructor)) {
+            const char *name = JS_AtomToCString(ctx, own[i].atom);
+            JSPropertyDescriptor proto;
+            int has = name != NULL ? JS_GetOwnProperty(ctx, &proto, constructor, prototype) : -1;
+            if (has < 0) JS_FreeValue(ctx, JS_GetException(ctx));
+            if (name != NULL) fine = census_add(dom, table, &n, constructor, name, true);
+            if (has > 0) {
+                if (fine && (proto.flags & JS_PROP_GETSET) == 0 && JS_IsObject(proto.value))
+                    fine = census_add(dom, table, &n, proto.value, name, false);
+                JS_FreeValue(ctx, proto.value);
+                JS_FreeValue(ctx, proto.getter);
+                JS_FreeValue(ctx, proto.setter);
+            }
+            JS_FreeCString(ctx, name);
+        }
+        JS_FreeValue(ctx, constructor);
+    }
+    JS_FreePropertyEnum(ctx, own, own_count);
+    JS_FreeValue(ctx, global);
+    /* The six are the binding's own, the objects window's getters answer,
+     * taken where it keeps them and not through the getters: a framed
+     * window's members answer only inside a settings scope, and a read
+     * that missed would be the global census's to hear. A classic window
+     * has no screen and no performance. */
+    const DValue *held[] = {dom->navigator, dom->screen, dom->performance, dom->history, dom->location};
+    for (size_t i = 0; fine && i < sizeof(held) / sizeof(held[0]); i++)
+        if (held[i] != NULL && JS_IsObject(held[i]->value))
+            fine = census_add(dom, table, &n, held[i]->value, kObjects[i], false);
+    if (fine && dom->document != NULL) {
+        JSValue document = d_wrap(dom, ctx, dom->document->document);
+        if (JS_IsException(document)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+            fine = false;
+        }
+        else if (JS_IsObject(document)) fine = census_add(dom, table, &n, document, kObjects[5], false);
+        JS_FreeValue(ctx, document);
+    }
+    JS_FreeAtom(ctx, prototype);
+    /* By address, for member_miss's search, an insertion sort, which keeps
+     * the order names were met in: an object window names twice (an
+     * alias, `webkitURL` beside `URL`) keeps the first. */
+    for (uint32_t i = 1; fine && i < n; i++) {
+        DCensus entry = table[i];
+        uint32_t k = i;
+        for (; k > 0 && (uintptr_t)table[k - 1].object > (uintptr_t)entry.object; k--) table[k] = table[k - 1];
+        table[k] = entry;
+    }
+    uint32_t kept = 0;
+    for (uint32_t i = 0; fine && i < n; i++) {
+        if (kept != 0 && table[kept - 1].object == table[i].object) d_free(dom, table[i].name);
+        else table[kept++] = table[i];
+    }
+    if (fine) n = kept;
+    if (!fine) {
+        for (uint32_t i = 0; i < n; i++) d_free(dom, table[i].name);
+        d_free(dom, table);
+        return -1;
+    }
+    dom->census = table;
+    dom->census_count = n;
+    return 0;
+}
+
+void os64_dom_set_member_miss(os64_dom_t *dom,
+                              void (*heard)(void *opaque, const char *interface, const char *name, bool statics),
+                              void *opaque)
+{
+    if (dom == NULL || dom->closed || (heard != NULL && !d_delivery_active(dom))) return;
+    /* As the global hook's: the native route is cleared before the context
+     * is asked for, which a failed realm cannot lend. */
+    if (heard == NULL) {
+        dom->member_miss = NULL;
+        dom->member_miss_opaque = NULL;
+    }
+    os64_js_outcome_t outcome;
+    JSContext *ctx = os64_js_realm_context(dom->realm, OS64_JS_ABI_ID, &outcome);
+    if (ctx == NULL) return;
+    JS_SetMemberMissHandler(ctx, NULL, NULL);
+    d_member_census_free(dom);
+    if (heard == NULL) return;
+    if (census_make(dom, ctx) < 0) return;
+    dom->member_miss = heard;
+    dom->member_miss_opaque = opaque;
+    JS_SetMemberMissHandler(ctx, member_miss, dom);
+}
+
 /* An interface object: there to be named, never to be called. */
 static JSValue illegal_constructor(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
 {

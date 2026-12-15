@@ -333,6 +333,11 @@
       "path": "patches/0051-own-realm-data-functions.patch",
       "sha256": "5d7e49e64c42db6561d16ad5160bdecc0c3551af944a135284d7d4d3b33cf7fa",
       "reason": "A data function may be made with JS_NewCFunctionDataOwnRealm, whose body is handed the context that made it, as a plain C function's is, instead of the incoming one, so a host binding's member makes, throws and queues in its own realm whoever calls it. NATIVE_CALLER and CURRENT, the function realm, job ownership, budget charging and installation tagging are unchanged; the record keeps its 24 bytes (0021's flag and the new one are a byte each, asserted at build), and every other data function's body still gets the incoming context."
+    },
+    {
+      "path": "patches/0052-browser-member-miss-handler.patch",
+      "sha256": "58ea652bf066b6661729c176d037bb86b0950bf4c5ec3357b3f41a0213d4f771",
+      "reason": "Let a browser host mark its own objects (JS_SetMemberMissHeard) and hear, with the object, each string name a lookup on one of them misses (JS_SetMemberMissHandler), at 0008's two ends of a lookup and behind 0008's one test, so the lookup path costs nothing more; the answer is unchanged, the name is in a stack buffer, and the mark is a spare bit of the object's flags byte, cleared when an object is made."
     }
   ],
   "configuration_scope": "Atomics-disabled, stack-checked target engine and complete standalone embedding interface; slice review/merge and runner integration are tracked in JAVASCRIPT_TASKS.md"

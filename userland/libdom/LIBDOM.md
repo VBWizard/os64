@@ -1169,6 +1169,24 @@ what it always saw. It must not enter JS. The engine side is libjs patch
 0008. Yonder's page file is the consumer
 ([YONDER_DIAGNOSTICS.md](../../../docs/design/pending/YONDER_DIAGNOSTICS.md)).
 
+## The member census
+
+`os64_dom_set_member_miss` tells an owner-thread hook each name a lookup
+did not find on one of the platform's own objects: `navigator`, `screen`,
+`performance`, `history`, `location` and the document, and every
+constructor on `window` and its `prototype`, the objects there when the
+hook is installed (before a page runs, so the platform's and the
+language's, and none of the page's). The hook hears the interface's name
+(`Navigator`, the constructor's name on window), the member's, and
+whether the object was the constructor itself. A lookup on any other
+object is not heard, an element's, an event's, or one whose chain passes
+through a watched object, and neither are `in`, `hasOwnProperty` and a
+descriptor ask. The answer is unchanged, the hook must not enter JS, and it
+is heard only while the global-miss hook is set. libdom marks each watched
+object for the engine (libjs patch 0052) and keeps a table, sorted by
+address, of what each is heard as (`DCensus`, classic.c); installing the
+hook again makes a new table, and the binding's end frees it.
+
 ## D11 classic consumers
 
 The bounded widget surface is specified in

@@ -10301,6 +10301,22 @@ static void diag_page_cases(void) {
     check(!strcmp(g.badge_text,"MISSING 1") && !g.badge.hidden,"diag: the badge shows the file's own token and count");
     loop_drop();
 
+    /* navigator.noSuchMember and its kin: `member:` lines, counted once a
+     * name, the page's path unchanged; a name a page made up, an element's
+     * and a found member are not lines. */
+    loop_page("<p id=out>x</p><script>var a=[navigator.noSuchMember,navigator.noSuchMember,Navigator.noSuchStatic,"
+        "screen.MAX_THING,navigator._mine,navigator.$x,navigator.my_flag,document.body.noSuchMember,navigator.userAgent];"
+        "document.getElementById('out').textContent=String('noSuchMember' in navigator)+' '+typeof a[0]</script>");
+    check(loop_settle() && probe_text_is("out","false undefined"),
+        "diag: the page that asks navigator for noSuchMember sees what it always saw");
+    yonder_diag_file_name(g.page.diag,name,sizeof(name)); text=diag_file("/tmp/diag",name);
+    bool members=has(text,"\nverdict: 3 MISSING\n") && has(text,"\nMISSING member Navigator.noSuchMember (2)\n") &&
+          has(text,"\nMISSING member Navigator::noSuchStatic (1)\n") && has(text,"\nMISSING member Screen.MAX_THING (1)\n") &&
+          !has(text,"_mine") && !has(text,"$x") && !has(text,"my_flag") && !has(text,"HTML");
+    check(members,"diag: a member the platform's object lacks is a member: line, a made-up name and an element's are none");
+    if(!members) fprintf(stderr,"%s\n",text);
+    loop_drop();
+
     /* A dying script, and a timer that dies after the page arrived. */
     loop_page("<p id=out>x</p><script>nothere();</script>"
         "<script>setTimeout(function(){null.x},50)</script>");
