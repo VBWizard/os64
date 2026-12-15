@@ -1361,7 +1361,11 @@ Patch 0052 exports `JS_SetMemberMissHandler(ctx, handler, opaque)` and
 `JS_SetMemberMissHeard(obj, heard)`. A host marks the objects whose
 members it wants counted; while a member handler AND a global-miss handler
 are installed, the member handler hears each string name that a lookup on
-a marked object itself runs out of prototype chain for, with that object.
+a marked object itself runs out of prototype chain for, with that object,
+when the object is also the lookup's receiver. A lookup that starts at a
+prototype for another receiver (a proxy's or an exotic object's forward,
+`super`, `Reflect.get` with a receiver) is the miss of the object it
+started from, not of that prototype, and is not heard.
 It is heard at the global-miss handler's two places and behind its one
 test, so a context with no global-miss handler hears nothing and pays
 nothing new on the lookup path. A lookup on an unmarked object whose chain

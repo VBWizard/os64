@@ -140,8 +140,8 @@ the language's own, the only constructors there before a page runs), and
 `navigator`, `screen`, `performance`, `history`, `location` and the
 document, as `Navigator`, `Screen`, `Performance`, `History`, `Location`
 and `Document`, those of them the window has (a classic page's has no
-`screen` and no `performance`). A lookup that runs off the end of a watched object's chain
-is heard with the object, at the same two ends of a lookup as a global
+`screen` and no `performance`). A lookup on a watched object itself that
+runs off the end of its chain is heard with the object, at the same two ends of a lookup as a global
 miss and behind the same one test, so with diagnostics off the lookup path
 costs what it did. The line is `MISSING member Navigator.connection` for
 an instance or a prototype and `MISSING member Notification::permission`
@@ -153,11 +153,13 @@ What is counted and what is not:
 - Counted: a name read on one of those objects itself, by `.name`,
   `['name']`, `typeof`, or an optional call, that none of its chain has.
 - Not counted: elements, events, and every other object, including one
-  whose chain passes through a watched one (`Object.create(navigator)`)
-  and a page's own constructors (made after the census began, as is an
-  interface a later change of agent adds); a found
-  member, a symbol, an index; `in`, `hasOwnProperty` and a descriptor
-  query, which are feature tests and no lookups.
+  whose chain passes through a watched one (`Object.create(navigator)`), a
+  lookup that starts at a watched prototype on another object's behalf (a
+  window proxy's or another exotic object's forward, `super`,
+  `Reflect.get` with another receiver), and a page's own constructors
+  (made after the census began, as is an interface a later change of agent
+  adds); a found member, a symbol, an index; `in`, `hasOwnProperty` and a
+  descriptor query, which are feature tests and no lookups.
 - A name a page plainly made up for itself is left out: one that does not
   start with a letter, one holding anything but letters and digits (except
   an UPPER_CASE constant's underscores, `DOM_DELTA_LINE`), and one longer

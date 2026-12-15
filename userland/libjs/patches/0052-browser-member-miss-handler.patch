@@ -1,6 +1,7 @@
 # Tell a browser host each string name a lookup on one of its own marked
-# objects did not find, with the object, under the global census's switch and
-# terms, without changing the answer (YONDER_DIAGNOSTICS.md).
+# objects, for that object itself, did not find, with the object, under the
+# global census's switch and terms, without changing the answer
+# (YONDER_DIAGNOSTICS.md).
 --- a/quickjs.c
 +++ b/quickjs.c
 @@ -614,6 +614,11 @@
@@ -63,29 +64,37 @@
      p->weakref_count = 0;
      p->u.opaque = NULL;
      p->shape = sh;
-@@ -9265,17 +9297,25 @@
+@@ -9264,18 +9296,31 @@
+     return 0;
  }
  
- /* os64: a lookup that ran off the end of `obj`'s prototype chain. When
+-/* os64: a lookup that ran off the end of `obj`'s prototype chain. When
 -   `obj` is the global object and a handler asked, it hears the name. A
 -   symbol or an index is not a name a page reached for. The lookup has two
 -   ends that say "not found": JS_GetPropertyInternal's, and the inline
 -   field read in JS_CallInternal (GET_FIELD_INLINE), which never calls it
 -   when the chain is plain. Both come here. */
-+   `obj` is the global object and a handler asked, it hears the name; when
-+   `obj` is marked (JS_SetMemberMissHeard) and a member handler asked, that
-+   one hears it with the object. A symbol or an index is not a name a page
+-static void js_hear_global_miss(JSContext *ctx, JSValueConst obj, JSAtom prop)
++/* os64: a lookup that ran off the end of `obj`'s prototype chain, for
++   `receiver`. When `obj` is the global object and a handler asked, it hears
++   the name; when `obj` is marked (JS_SetMemberMissHeard), is the receiver
++   itself, and a member handler asked, that one hears it with the object. A
++   lookup that starts at a prototype for another receiver is a forward (a
++   proxy's, an exotic object's, `super`'s), the miss of the object it began
++   on and not of the prototype. A symbol or an index is not a name a page
 +   reached for. The lookup has two ends that say "not found":
 +   JS_GetPropertyInternal's, and the inline field read in JS_CallInternal
 +   (GET_FIELD_INLINE), which never calls it when the chain is plain. Both
 +   come here. */
- static void js_hear_global_miss(JSContext *ctx, JSValueConst obj, JSAtom prop)
++static void js_hear_global_miss(JSContext *ctx, JSValueConst obj, JSValueConst receiver, JSAtom prop)
  {
      char buf[ATOM_GET_STR_BUF_SIZE];
 -    if (JS_VALUE_GET_OBJ(obj) != JS_VALUE_GET_OBJ(ctx->global_obj) ||
 -        __JS_AtomIsTaggedInt(prop) || JS_AtomGetKind(ctx, prop) != JS_ATOM_KIND_STRING)
 +    JSObject *p = JS_VALUE_GET_OBJ(obj);
-+    if (p != JS_VALUE_GET_OBJ(ctx->global_obj) && (!p->member_miss_heard || ctx->member_miss == NULL))
++    if (p != JS_VALUE_GET_OBJ(ctx->global_obj) &&
++        (!p->member_miss_heard || ctx->member_miss == NULL ||
++         JS_VALUE_GET_TAG(receiver) != JS_TAG_OBJECT || JS_VALUE_GET_OBJ(receiver) != p))
 +        return;
 +    if (__JS_AtomIsTaggedInt(prop) || JS_AtomGetKind(ctx, prop) != JS_ATOM_KIND_STRING)
          return;
@@ -96,6 +105,24 @@
      JS_ENGINE_CALLBACK_VOID(ctx->rt, ctx->global_miss(ctx->global_miss_opaque, JS_AtomGetStr(ctx, buf, sizeof(buf), prop)));
  }
  
+@@ -9429,7 +9474,7 @@
+             break;
+     }
+     if (unlikely(ctx->global_miss != NULL) && tag == JS_TAG_OBJECT)
+-        js_hear_global_miss(ctx, obj, prop);
++        js_hear_global_miss(ctx, obj, this_obj, prop);
+     if (unlikely(throw_ref_error)) {
+         return JS_ThrowReferenceErrorNotDefined(ctx, prop);
+     } else {
+@@ -20560,7 +20605,7 @@
+                         p = p->shape->proto;                            \
+                         if (!p) {                                       \
+                             if (unlikely(ctx->global_miss != NULL))     \
+-                                js_hear_global_miss(ctx, obj, atom);    \
++                                js_hear_global_miss(ctx, obj, obj, atom); \
+                             val = JS_UNDEFINED;                         \
+                             break;                                      \
+                         }                                               \
 --- a/quickjs.h
 +++ b/quickjs.h
 @@ -1062,6 +1062,13 @@

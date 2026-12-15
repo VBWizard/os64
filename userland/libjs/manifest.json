@@ -336,8 +336,8 @@
     },
     {
       "path": "patches/0052-browser-member-miss-handler.patch",
-      "sha256": "58ea652bf066b6661729c176d037bb86b0950bf4c5ec3357b3f41a0213d4f771",
-      "reason": "Let a browser host mark its own objects (JS_SetMemberMissHeard) and hear, with the object, each string name a lookup on one of them misses (JS_SetMemberMissHandler), at 0008's two ends of a lookup and behind 0008's one test, so the lookup path costs nothing more; the answer is unchanged, the name is in a stack buffer, and the mark is a spare bit of the object's flags byte, cleared when an object is made."
+      "sha256": "d3c31dcb93db96eb01b661fa679e63ab935ff863c19e5d6d5f44b016f0e10df6",
+      "reason": "Let a browser host mark its own objects (JS_SetMemberMissHeard) and hear, with the object, each string name a lookup on one of them, for that object itself, misses (JS_SetMemberMissHandler), at 0008's two ends of a lookup and behind 0008's one test, so the lookup path costs nothing more; the answer is unchanged, the name is in a stack buffer, and the mark is a spare bit of the object's flags byte, cleared when an object is made."
     }
   ],
   "configuration_scope": "Atomics-disabled, stack-checked target engine and complete standalone embedding interface; slice review/merge and runner integration are tracked in JAVASCRIPT_TASKS.md"

@@ -1180,8 +1180,9 @@ language's, and none of the page's). The hook hears the interface's name
 (`Navigator`, the constructor's name on window), the member's, and
 whether the object was the constructor itself. A lookup on any other
 object is not heard, an element's, an event's, or one whose chain passes
-through a watched object, and neither are `in`, `hasOwnProperty` and a
-descriptor ask. The answer is unchanged, the hook must not enter JS, and it
+through a watched object, nor is a lookup that starts at a watched object
+for another receiver (a proxy's or an exotic object's forward, `super`),
+and neither are `in`, `hasOwnProperty` and a descriptor ask. The answer is unchanged, the hook must not enter JS, and it
 is heard only while the global-miss hook is set. libdom marks each watched
 object for the engine (libjs patch 0052) and keeps a table, sorted by
 address, of what each is heard as (`DCensus`, classic.c); installing the

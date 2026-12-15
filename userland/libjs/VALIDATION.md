@@ -760,13 +760,15 @@ the inline-field hunk. The consumer is yonder's page file
 Patch 0052 adds the member census beside 0008's:
 `JS_SetMemberMissHandler` and `JS_SetMemberMissHeard`, the engine's two
 new exports (230 `JS_` symbols in `libjs.so`'s dynamic table after it).
-libdom's host part `member-miss` passes 37 checks on both the target-core
+libdom's host part `member-miss` passes 39 checks on both the target-core
 and sanitized-core profiles: with no global handler nothing is heard; a
 miss on `navigator` (by name and computed), `screen`, `performance`,
 `history`, `location` and the document is heard as its interface; a
 prototype's miss as the interface and a constructor's own as a static,
 the language's constructors as theirs; an element, an event, a plain
-object and an object made from a watched prototype are not heard; a found
+object and an object made from a watched prototype are not heard; a
+lookup on a prototype for another receiver (`Reflect.get` with one,
+`super`) is not heard, while `Reflect.get` with none is; a found
 name, a symbol, an index, `in`, `hasOwnProperty` and a descriptor query
 are not; a page's own constructor is not watched; a NULL handler stops it;
 and on a classic window, which has no `screen` and no `performance`,

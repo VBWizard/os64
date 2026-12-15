@@ -508,8 +508,9 @@ Navigator.connection` for a member of an instance or a prototype, and
 `MISSING member Notification::permission` for one of a constructor itself.
 
 The engine hears it (libjs patch 0052, after 0008's global census): libdom
-marks the objects it watches, and a lookup that runs off the end of a
-marked object's own chain is handed to libdom with the object, behind the
+marks the objects it watches, and a lookup on a marked object itself (its
+receiver, not a forward from another object) that runs off the end of its
+chain is handed to libdom with the object, behind the
 global census's one test on the lookup path, so with diagnostics off a
 lookup costs what it did, and libdom installs nothing. libdom's table says
 what each marked object is heard as: every constructor on `window` and its
@@ -527,6 +528,6 @@ It changes no answer: the page gets what the engine always gave, `in`,
 `hasOwnProperty` and a descriptor query are not lookups and are not heard,
 and nothing of a page's script is read. Tests: the DOM host's
 `member-miss` part (each watched object, a prototype, a constructor, the
-language's, and what is not heard), yonder's diag case (the record's
+language's, and what is not heard, a forwarded lookup among them), yonder's diag case (the record's
 lines and counts, made-up names left out), and `tools/test_js_prepare.py`
 (0052's placement).

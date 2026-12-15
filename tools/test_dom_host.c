@@ -728,6 +728,10 @@ static void dom_member_miss_cases(void)
     miss_form(&f,&m,"var p=document.createElement('p');p.noSuchMember;new Event('x').noSuchMember;"
               "({}).noSuchMember;Object.create(navigator).noSuchMember;",
               "","member miss: an element, an event, a plain object and an object over navigator are not heard");
+    miss_form(&f,&m,"Reflect.get(Navigator.prototype,'noSuchMember',navigator);"
+              "({m(){return super.noSuchMember;}}).m();"
+              "assert(Reflect.get(Object.prototype,'noSuchMember')===undefined);",
+              "Object.noSuchMember|","member miss: a lookup on a prototype for another receiver is a forward, not heard");
     miss_form(&f,&m,"assert(navigator.userAgent.length>0&&screen.width>=0);"
               "assert(navigator[Symbol.iterator]===undefined&&navigator[3]===undefined);"
               "assert(!('noSuchMember' in navigator)&&!navigator.hasOwnProperty('noSuchMember'));"

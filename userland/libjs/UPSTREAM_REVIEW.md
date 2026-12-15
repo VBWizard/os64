@@ -293,9 +293,13 @@ object with `JS_SetMemberMissHeard`, a bit in the second flags byte of
 place objects are made, `JS_NewObjectFromShape`, clears it.
 `js_hear_global_miss`, reached from 0008's two ends of a lookup behind its
 test of `global_miss`, now also hands a marked object's miss to the
-handler `JS_SetMemberMissHandler` installed, with the object; an unmarked
-object, or no member handler, returns at the first comparison, as a
-non-global object always did. `JSContext` gains the handler and its opaque
+handler `JS_SetMemberMissHandler` installed, with the object, when the
+object is the lookup's receiver; an unmarked object, no member handler, or
+a lookup forwarded to it for another receiver returns at the first
+comparison, as a non-global object always did. The function gains the
+receiver for that, so 0008's two calls pass it: `JS_GetPropertyInternal`'s
+`this_obj`, and at the inline read's end the object itself, which is the
+receiver there (a chain with an exotic object leaves for the slow path). `JSContext` gains the handler and its opaque
 pointer. No public structure changes, so the ABI identifier stays. Covered
 by the DOM host suite's member-miss cases and pinned by
 `tools/test_js_prepare.py`.
