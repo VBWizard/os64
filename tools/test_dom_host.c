@@ -309,6 +309,7 @@ static void dom_warm_process(const char *family)
 #include "test_dom_classic.inc"
 #include "test_dom_modern.inc"
 #include "test_dom_chrome.inc"
+#include "test_dom_names.inc"
 #include "test_dom_storage.inc"
 #include "test_dom_text.inc"
 #include "test_dom_canvas.inc"
@@ -942,6 +943,7 @@ int main(int argc, char **argv)
     if(dom_part("classic")){dom_classic_cases();}
     if(dom_part("modern")){dom_modern_cases();}
     if(dom_part("chrome")){dom_chrome_cases();}
+    if(dom_part("names")){dom_names_cases();}
     if(dom_part("pointer")){dom_pointer_cases();}
     if(dom_part("custom")){dom_custom_cases();}
     if(dom_part("observer")){dom_observer_cases();}

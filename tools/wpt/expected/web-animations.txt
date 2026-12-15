@@ -2006,6 +2006,17 @@ animation-model/keyframe-effects/keyframe-exceptions.html	Offsets must be loosel
 animation-model/keyframe-effects/keyframe-exceptions.html	Offsets must be null or in the range [0,1]
 idlharness.window.html	Animation interface object length
 idlharness.window.html	Animation interface object name
+idlharness.window.html	Animation interface: attribute currentTime
+idlharness.window.html	Animation interface: attribute effect
+idlharness.window.html	Animation interface: attribute id
+idlharness.window.html	Animation interface: attribute oncancel
+idlharness.window.html	Animation interface: attribute onfinish
+idlharness.window.html	Animation interface: attribute onremove
+idlharness.window.html	Animation interface: attribute pending
+idlharness.window.html	Animation interface: attribute playState
+idlharness.window.html	Animation interface: attribute playbackRate
+idlharness.window.html	Animation interface: attribute replaceState
+idlharness.window.html	Animation interface: attribute startTime
 idlharness.window.html	Animation interface: calling updatePlaybackRate(double) on new Animation() with too few arguments must throw TypeError
 idlharness.window.html	Animation interface: existence and properties of interface object
 idlharness.window.html	Animation interface: existence and properties of interface prototype object
@@ -2053,6 +2064,7 @@ idlharness.window.html	AnimationPlaybackEvent interface: existence and propertie
 idlharness.window.html	AnimationPlaybackEvent must be primary interface of new AnimationPlaybackEvent("cancel")
 idlharness.window.html	AnimationTimeline interface object length
 idlharness.window.html	AnimationTimeline interface object name
+idlharness.window.html	AnimationTimeline interface: attribute currentTime
 idlharness.window.html	AnimationTimeline interface: existence and properties of interface object
 idlharness.window.html	AnimationTimeline interface: existence and properties of interface prototype object
 idlharness.window.html	AnimationTimeline interface: existence and properties of interface prototype object's "constructor" property
@@ -2062,6 +2074,7 @@ idlharness.window.html	Document includes GlobalEventHandlers: member names are u
 idlharness.window.html	Document includes NonElementParentNode: member names are unique
 idlharness.window.html	Document includes ParentNode: member names are unique
 idlharness.window.html	Document includes XPathEvaluatorBase: member names are unique
+idlharness.window.html	Document interface: attribute timeline
 idlharness.window.html	Document interface: document must inherit property "getAnimations()" with the proper type
 idlharness.window.html	Document interface: document must inherit property "timeline" with the proper type
 idlharness.window.html	DocumentFragment includes NonElementParentNode: member names are unique
@@ -2080,6 +2093,10 @@ idlharness.window.html	Element includes ParentNode: member names are unique
 idlharness.window.html	Element includes Slottable: member names are unique
 idlharness.window.html	KeyframeEffect interface object length
 idlharness.window.html	KeyframeEffect interface object name
+idlharness.window.html	KeyframeEffect interface: attribute composite
+idlharness.window.html	KeyframeEffect interface: attribute iterationComposite
+idlharness.window.html	KeyframeEffect interface: attribute pseudoElement
+idlharness.window.html	KeyframeEffect interface: attribute target
 idlharness.window.html	KeyframeEffect interface: calling setKeyframes(object?) on new KeyframeEffect(null, null) with too few arguments must throw TypeError
 idlharness.window.html	KeyframeEffect interface: existence and properties of interface object
 idlharness.window.html	KeyframeEffect interface: existence and properties of interface prototype object

@@ -273,3 +273,53 @@ DEBTS.md § The Chrome agent: yonder presents one Chrome, on Windows.
 `tools/test_dom_chrome.inc` holds the reference's values for every hint,
 the descriptors, the frozen list, the task, the rejections, and a page
 that is no secure context.
+
+### CL.6 Every function's name and length (every agent)
+
+WebIDL § 3.7 names an operation's function by its identifier, an
+attribute's getter and setter "get x" and "set x", and an interface object
+by its interface. It makes an operation's `length` the number of required
+arguments of its shortest overload. Chrome does both. libdom's makers
+left most functions with the engine's empty name.
+
+The fix is at the makers. `d_method` and `d_accessor` name every function
+they make, and `d_method_named`, which differed from `d_method` only by
+naming, is gone. A function made another way is named by
+`d_function_name`: `top`'s getter, the getters `d_held_getter` makes,
+`window`'s getter in a binding with an origin, the event handler
+attributes (`onload` and the rest), `MessagePort`'s `onmessage` setter,
+the scroll setters, an iterator's `next`, and the `Event` and `Image`
+constructors. HTML's cross-origin functions keep the names HTML gives
+them, which the cross-origin descriptors already did. Chrome leaves
+`chrome.loadTimes` and `chrome.csi` unnamed (CL.4), and so does libdom.
+
+Lengths were checked two ways. The reference capture gives the
+Navigator's members and the functions in `fnPrint`. Chrome for Testing
+159's lengths for every function reachable from the global (about 10,000)
+were then compared with libdom's under the same sweep. Fifteen differed,
+and fourteen now match: `setTimeout` and `setInterval` 1, `clearTimeout`,
+`clearInterval`, `alert`, `confirm`, `prompt`, `Image`,
+`document.write`, `writeln`, `captureEvents` and `releaseEvents` 0,
+`initEvent` and `createImageData` 1. The fifteenth is
+`IntersectionObserverEntry`: its constructor's length is 1 in the spec and
+libdom, 0 in Chrome, which does not let a page construct one. libdom keeps
+the spec's.
+
+The engine pads a call's arguments with undefined up to the function's
+length and hands the body the caller's count. So lowering a length is safe
+only where the body checks the count before it reads an argument past the
+new length. Every body whose length dropped was read for that, and each
+checks.
+
+`tools/test_dom_names.inc` (the DOM host's `names` part) is the proof.
+It walks every function a page reaches from the global on a secure page:
+the global's own members, each interface object's statics and prototype,
+the window's prototype chain, the objects the global holds, and the
+document. It does this under no agent and under Chrome's. It fails on a
+misnamed function, and on a length that differs from the reference's or
+from Chrome 159's for the members above. ECMAScript's own globals are the
+engine's and are passed over.
+
+WPT's idlharness pages check the same names, so 481 of their subtests in
+fifteen directories pass now and are in the ledger, nearly all of them an
+attribute's or an operation's checks.

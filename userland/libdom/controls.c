@@ -634,8 +634,8 @@ int d_controls_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
                 return -1;
     }
     JSValueConst input = dom->prototypes[D_PROTO_INPUT]->value;
-    if (d_method_named(dom, ctx, input, "stepUp", control_member, 0, M_STEP_UP) < 0 ||
-        d_method_named(dom, ctx, input, "stepDown", control_member, 0, M_STEP_DOWN) < 0)
+    if (d_method(dom, ctx, input, "stepUp", control_member, 0, M_STEP_UP) < 0 ||
+        d_method(dom, ctx, input, "stepDown", control_member, 0, M_STEP_DOWN) < 0)
         return -1;
     return 0;
 }

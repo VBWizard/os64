@@ -339,6 +339,5 @@ static void dom_chrome_cases(void)
 }
 
 #undef CHROME_ASSERT
-#undef CHROME_UA
 #undef FIREFOX_UA
 #undef CHROME_GETTER

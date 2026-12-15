@@ -183,7 +183,7 @@ int d_canvas_paths_install(os64_dom_t *dom,JSContext *ctx,JSValueConst prototype
         {"setTransform",P_SET_TRANSFORM,0},{"resetTransform",P_RESET_TRANSFORM,0},
         {"setLineDash",P_DASH_SET,1},{"getLineDash",P_DASH_GET,0}};
     for(size_t i=0;i<sizeof(methods)/sizeof(*methods);++i)
-        if(d_method_named(dom,ctx,prototype,methods[i].name,member,methods[i].length,methods[i].id)<0)return -1;
+        if(d_method(dom,ctx,prototype,methods[i].name,member,methods[i].length,methods[i].id)<0)return -1;
     const struct {const char *name;int id;} accessors[]={
         {"lineWidth",P_WIDTH},{"lineCap",P_CAP},{"lineJoin",P_JOIN},{"miterLimit",P_MITER},
         {"lineDashOffset",P_DASH_OFFSET},{"globalCompositeOperation",P_COMPOSITE}};

@@ -900,8 +900,8 @@ int d_observers_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         {"observe", M_OBSERVE, 1}, {"disconnect", M_DISCONNECT, 0}, {"takeRecords", M_TAKE, 0},
     };
     for (size_t i = 0; i < sizeof(kMethods) / sizeof(kMethods[0]); i++)
-        if (d_method_named(dom, ctx, observer->value, kMethods[i].name, observer_member, kMethods[i].argc,
-                           kMethods[i].magic) < 0)
+        if (d_method(dom, ctx, observer->value, kMethods[i].name, observer_member, kMethods[i].argc,
+                     kMethods[i].magic) < 0)
             return -1;
     static const char *const kFields[] = {"type", "target", "addedNodes", "removedNodes", "previousSibling",
                                           "nextSibling", "attributeName", "attributeNamespace", "oldValue"};

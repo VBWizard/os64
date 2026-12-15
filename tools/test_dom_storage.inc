@@ -838,6 +838,7 @@ static void dom_storage_engine_cases(void)
         "sessionStorage.setItem('\\ud800','x');delete sessionStorage['\\ud800'];sessionStorage.length",
         "var k=Symbol();localStorage[k]=1;localStorage.clear();localStorage.key(0)",
     };
+    dom_warm_process("storage engine sweep");
     engine_sweep("storage", kEngine, sizeof(kEngine) / sizeof(kEngine[0]), NULL);
 }
 

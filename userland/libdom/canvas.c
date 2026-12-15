@@ -308,9 +308,9 @@ static int gradients_install(os64_dom_t *dom,JSContext *ctx,JSValueConst global,
     JS_SetClassProto(ctx,dom->gradient_class,JS_DupValue(ctx,proto));
     JSValue constructor=d_interface_new(ctx,"CanvasGradient",0,NULL,proto,JS_UNDEFINED);
     if(JS_IsException(constructor)||JS_DefinePropertyValueStr(ctx,global,"CanvasGradient",constructor,JS_PROP_WRITABLE|JS_PROP_CONFIGURABLE)<0)return -1;
-    if(d_method_named(dom,ctx,proto,"addColorStop",gradient_method,2,3)<0)return -1;
+    if(d_method(dom,ctx,proto,"addColorStop",gradient_method,2,3)<0)return -1;
     const char *names[]={"createLinearGradient","createRadialGradient","createConicGradient"};
-    for(unsigned i=0;i<3;++i)if(d_method_named(dom,ctx,context,names[i],gradient_method,i==0?4:i==1?6:3,i)<0)return -1;
+    for(unsigned i=0;i<3;++i)if(d_method(dom,ctx,context,names[i],gradient_method,i==0?4:i==1?6:3,i)<0)return -1;
     return 0;
 }
 enum { C_CANVAS, C_FILL, C_ALPHA, C_SAVE, C_RESTORE, C_FILL_RECT, C_CLEAR_RECT,
@@ -487,13 +487,13 @@ int d_canvas_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         d_canvas_text_install(dom,ctx,global,prototype) < 0) return -1;
     const struct { const char *name; int magic, length; } methods[] = {
         {"save", C_SAVE, 0}, {"restore", C_RESTORE, 0}, {"fillRect", C_FILL_RECT, 4},
-        {"clearRect", C_CLEAR_RECT, 4}, {"createImageData", C_CREATE_IMAGE, 2},
+        {"clearRect", C_CLEAR_RECT, 4}, {"createImageData", C_CREATE_IMAGE, 1},
         {"getImageData", C_GET_IMAGE, 4}, {"putImageData", C_PUT_IMAGE, 3},
         {"isContextLost", C_LOST, 0}, {"reset", C_RESET, 0}};
     for (unsigned i = 0; i < sizeof(methods)/sizeof(*methods); ++i)
-        if (d_method_named(dom, ctx, prototype, methods[i].name, member, methods[i].length, methods[i].magic) < 0)
+        if (d_method(dom, ctx, prototype, methods[i].name, member, methods[i].length, methods[i].magic) < 0)
             return -1;
-    if (d_method_named(dom, ctx, dom->prototypes[D_PROTO_CANVAS]->value, "getContext", get_context, 1, 0) < 0)
+    if (d_method(dom, ctx, dom->prototypes[D_PROTO_CANVAS]->value, "getContext", get_context, 1, 0) < 0)
         return -1;
     d_mutation_register(dom, &dom->canvas_mutations, changed);
     return 0;

@@ -322,10 +322,10 @@ static JSValue member(JSContext *ctx, JSValueConst self, int argc, JSValueConst 
 }
 int d_canvas_images_install(os64_dom_t *dom,JSContext *ctx,JSValueConst prototype)
 {
-    if(d_method_named(dom,ctx,prototype,"drawImage",member,3,I_DRAW)<0||
+    if(d_method(dom,ctx,prototype,"drawImage",member,3,I_DRAW)<0||
        d_accessor(dom,ctx,prototype,"imageSmoothingEnabled",member,I_SMOOTH,true)<0||
        d_accessor(dom,ctx,prototype,"imageSmoothingQuality",member,I_QUALITY,true)<0||
-       d_method_named(dom,ctx,dom->prototypes[D_PROTO_CANVAS]->value,"toDataURL",exported,0,I_EXPORT)<0)return -1;
+       d_method(dom,ctx,dom->prototypes[D_PROTO_CANVAS]->value,"toDataURL",exported,0,I_EXPORT)<0)return -1;
     JSValueConst image=dom->prototypes[D_PROTO_IMAGE]->value;
     return d_accessor(dom,ctx,image,"naturalWidth",image_member,I_WIDTH,false)<0||
         d_accessor(dom,ctx,image,"naturalHeight",image_member,I_HEIGHT,false)<0||

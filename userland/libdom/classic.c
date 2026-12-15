@@ -900,16 +900,19 @@ int d_classic_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         d_accessor(dom,ctx,image,"src",classic,C_SRC,true) < 0 ||
         d_accessor(dom,ctx,image,"width",classic,C_WIDTH,true) < 0 ||
         d_accessor(dom,ctx,image,"height",classic,C_HEIGHT,true) < 0 ||
-        d_method(dom,ctx,doc,"captureEvents",classic,1,C_CAPTURE) < 0 ||
-        d_method(dom,ctx,doc,"releaseEvents",classic,1,C_CAPTURE) < 0 ||
+        d_method(dom,ctx,doc,"captureEvents",classic,0,C_CAPTURE) < 0 ||
+        d_method(dom,ctx,doc,"releaseEvents",classic,0,C_CAPTURE) < 0 ||
         d_implementation_classic(dom,ctx) < 0 || d_attr_classic(dom,ctx) < 0) return -1;
     const unsigned named_kinds[] = {D_PROTO_IMAGE,D_PROTO_FORM,D_PROTO_INPUT,
         D_PROTO_TEXTAREA,D_PROTO_SELECT,D_PROTO_BUTTON};
     for (unsigned i = 0; i < sizeof(named_kinds)/sizeof(named_kinds[0]); i++)
         if (d_accessor(dom,ctx,dom->prototypes[named_kinds[i]]->value,
                        "name",classic,C_NAME,true) < 0) return -1;
-    JSValue constructor = JS_NewCFunctionDataOwnRealm(ctx,classic,2,C_IMAGE,1,&dom->anchor->value);
+    JSValue constructor = JS_NewCFunctionDataOwnRealm(ctx,classic,0,C_IMAGE,1,&dom->anchor->value);
     if (JS_IsException(constructor)) return -1;
+    if (d_function_name(ctx,constructor,"","Image") < 0) {
+        JS_FreeValue(ctx,constructor);return -1;
+    }
     if (!JS_SetConstructorBit(ctx,constructor,true) || JS_SetConstructor(ctx,constructor,image) < 0) {
         JS_FreeValue(ctx,constructor);return -1;
     }

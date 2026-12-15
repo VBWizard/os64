@@ -1474,8 +1474,8 @@ int d_mse_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         {"appendBuffer", B_APPEND, 1}, {"abort", B_ABORT, 0}, {"changeType", B_CHANGE_TYPE, 1}, {"remove", B_REMOVE, 2},
     };
     for (size_t i = 0; i < sizeof(kBufferMethods) / sizeof(kBufferMethods[0]); i++)
-        if (d_method_named(dom, ctx, buffer_proto, kBufferMethods[i].name, buffer_member, kBufferMethods[i].argc,
-                           kBufferMethods[i].magic) < 0)
+        if (d_method(dom, ctx, buffer_proto, kBufferMethods[i].name, buffer_member, kBufferMethods[i].argc,
+                     kBufferMethods[i].magic) < 0)
             return -1;
 
     /* MediaSource: constructible, as FileReader is. */
@@ -1504,12 +1504,12 @@ int d_mse_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         {"setLiveSeekableRange", S_LIVE_SET, 2}, {"clearLiveSeekableRange", S_LIVE_CLEAR, 0},
     };
     for (size_t i = 0; i < sizeof(kSourceMethods) / sizeof(kSourceMethods[0]); i++)
-        if (d_method_named(dom, ctx, proto->value, kSourceMethods[i].name, source_member, kSourceMethods[i].argc,
-                           kSourceMethods[i].magic) < 0)
+        if (d_method(dom, ctx, proto->value, kSourceMethods[i].name, source_member, kSourceMethods[i].argc,
+                     kSourceMethods[i].magic) < 0)
             return -1;
     JSValue interface = d_interface_new(ctx, "MediaSource", 0, source_constructor, proto->value, JS_UNDEFINED);
     if (JS_IsException(interface)) return -1;
-    if (d_method_named(dom, ctx, interface, "isTypeSupported", source_member, 1, S_IS_TYPE_SUPPORTED) < 0 ||
+    if (d_method(dom, ctx, interface, "isTypeSupported", source_member, 1, S_IS_TYPE_SUPPORTED) < 0 ||
         d_accessor(dom, ctx, interface, "canConstructInDedicatedWorker", source_member, S_WORKER, false) < 0) {
         JS_FreeValue(ctx, interface);
         return -1;

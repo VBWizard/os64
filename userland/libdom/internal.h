@@ -1437,9 +1437,20 @@ bool d_same_object(JSValueConst value, const DValue *held);
  * so what a frame's member makes, throws and measures for its parent is
  * the frame's, as WebIDL's operations and attributes run in their own
  * realm. NATIVE_CALLER is still the realm current before the call, for
- * the checks that ask (member_access). */
+ * the checks that ask (member_access). Each is named as WebIDL names
+ * it: an operation `name`, an attribute's functions "get name" and "set
+ * name"; `argc` is an operation's `length`, its count of required
+ * arguments. The engine pads a call's arguments with undefined up to the
+ * length and hands the body the caller's own count, so a body reads an
+ * argument at or past the length only after checking that count. */
 int d_method(os64_dom_t *dom, JSContext *ctx, JSValueConst target,
              const char *name, JSCFunctionData *fn, int argc, int magic);
+/* `function`'s name made `prefix` and `name` together, as WebIDL names a
+ * member's function (§ 3.7): "" and an operation's or an interface's
+ * identifier, "get " or "set " and an attribute's. A function the engine
+ * makes has the empty name until it is given one. 0, or -1 with an
+ * exception pending. */
+int d_function_name(JSContext *ctx, JSValueConst function, const char *prefix, const char *name);
 int d_accessor(os64_dom_t *dom, JSContext *ctx, JSValueConst target,
                const char *name, JSCFunctionData *fn, int magic, bool writable);
 /* A getter-only accessor `name` on `target`, with `flags`, answering
@@ -1448,10 +1459,6 @@ int d_accessor(os64_dom_t *dom, JSContext *ctx, JSValueConst target,
  * (core.c). */
 int d_held_getter(os64_dom_t *dom, JSContext *ctx, JSValueConst target, const char *name, JSValueConst held,
                   int flags);
-/* d_method whose function's `name` is its own, as WebIDL names an
- * operation; the Modern Web's rows make theirs so. */
-int d_method_named(os64_dom_t *dom, JSContext *ctx, JSValueConst target,
-                   const char *name, JSCFunctionData *fn, int argc, int magic);
 JSValue d_wrap(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node);
 /* d_wrap for an interface's constructor: a node with no wrapper yet gets
  * one whose prototype is `prototype` when that is an object (new.target's,
@@ -2265,8 +2272,9 @@ JSValue d_blob_url_member(JSContext *ctx, JSValueConst self, int argc, JSValueCo
 os64_dom_blob_t *d_blob_url_take(os64_dom_t *dom, const char *url);
 /* WebIDL's shape for an interface's members, in place on its prototype
  * (window.c): each own operation enumerable, as d_method makes none, and
- * each attribute's functions named "get x" and "set x", as d_accessor makes
- * them nameless. `constructor` and symbol-keyed properties keep theirs. */
+ * each attribute's functions named "get x" and "set x", which a member
+ * made some other way than d_accessor may not be. `constructor` and
+ * symbol-keyed properties keep theirs. */
 int d_idl_members(JSContext *ctx, JSValueConst prototype);
 /* crypto.subtle, SubtleCrypto and CryptoKey on `crypto_prototype`
  * (subtle.c); crypto.c calls it on a secure page only. */

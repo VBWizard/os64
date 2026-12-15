@@ -26,6 +26,14 @@ context membership and retain their defining binding. Receiver operations
 resolve the node's current document separately, including after conversions
 that can run script. Nested calls share the enclosing runtime task budget.
 
+Every function the binding installs is named as WebIDL names it: an
+operation and an interface by their identifiers, an attribute's accessors
+"get x" and "set x" (`d_method`, `d_accessor`, and `d_function_name` for a
+function made another way). An operation's `length` is its count of
+required arguments, Chrome's where Chrome has the member. The DOM host's
+`names` part sweeps everything a page can reach from the global for both
+(`tools/test_dom_names.inc`).
+
 The cluster wrapper cache maps a native node to one strongly retained JS
 object. Native creation metadata selects its prototype realm even when its
 first wrapper is made after adoption. Moving nodes preserves wrapper identity,

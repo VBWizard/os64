@@ -796,9 +796,9 @@ int d_resizes_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     JS_SetClassProto(ctx, s->observer_class, JS_DupValue(ctx, observer->value));
     JS_SetClassProto(ctx, s->entry_class, JS_DupValue(ctx, s->entry_prototype->value));
     JS_SetClassProto(ctx, s->size_class, JS_DupValue(ctx, s->size_prototype->value));
-    if (d_method_named(dom, ctx, observer->value, "observe", observer_member, 1, M_OBSERVE) < 0 ||
-        d_method_named(dom, ctx, observer->value, "unobserve", observer_member, 1, M_UNOBSERVE) < 0 ||
-        d_method_named(dom, ctx, observer->value, "disconnect", observer_member, 0, M_DISCONNECT) < 0)
+    if (d_method(dom, ctx, observer->value, "observe", observer_member, 1, M_OBSERVE) < 0 ||
+        d_method(dom, ctx, observer->value, "unobserve", observer_member, 1, M_UNOBSERVE) < 0 ||
+        d_method(dom, ctx, observer->value, "disconnect", observer_member, 0, M_DISCONNECT) < 0)
         return -1;
     for (int i = 0; i < RE_FIELDS; i++)
         if (d_accessor(dom, ctx, s->entry_prototype->value, kEntryFields[i], entry_member, i, false) < 0) return -1;

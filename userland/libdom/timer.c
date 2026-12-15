@@ -298,10 +298,10 @@ void d_timer_cancel(os64_dom_t *dom, uint32_t id)
 
 int d_timer_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
 {
-    if (d_method(dom, ctx, global, "setTimeout", timer_method, 2, T_TIMEOUT) < 0 ||
-        d_method(dom, ctx, global, "setInterval", timer_method, 2, T_INTERVAL) < 0 ||
-        d_method(dom, ctx, global, "clearTimeout", timer_method, 1, T_CLEAR) < 0) return -1;
-    return d_method(dom, ctx, global, "clearInterval", timer_method, 1, T_CLEAR);
+    if (d_method(dom, ctx, global, "setTimeout", timer_method, 1, T_TIMEOUT) < 0 ||
+        d_method(dom, ctx, global, "setInterval", timer_method, 1, T_INTERVAL) < 0 ||
+        d_method(dom, ctx, global, "clearTimeout", timer_method, 0, T_CLEAR) < 0) return -1;
+    return d_method(dom, ctx, global, "clearInterval", timer_method, 0, T_CLEAR);
 }
 
 /* Custom element reactions owed between tasks are due now, ahead of any

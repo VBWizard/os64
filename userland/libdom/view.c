@@ -820,7 +820,7 @@ int d_computed_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     if (d_accessor(dom, ctx, dom->prototypes[D_PROTO_DOCUMENT]->value, "defaultView", default_view, 0, false) < 0 ||
         expose(ctx, global, "CSSStyleDeclaration", 0, NULL, dom->style_prototype->value, JS_UNDEFINED) < 0)
         return -1;
-    return d_method_named(dom, ctx, global, "getComputedStyle", get_computed_style, 1, 0);
+    return d_method(dom, ctx, global, "getComputedStyle", get_computed_style, 1, 0);
 }
 
 // ── scrollingElement ────────────────────────────────────────────────────
@@ -1027,6 +1027,10 @@ int d_element_scroll_install(os64_dom_t *dom, JSContext *ctx, JSValueConst globa
         JS_FreeValue(ctx, desc.setter);
         JSValue setter = JS_NewCFunctionDataOwnRealm(ctx, element_scroll_member, 1, kSetters[i].magic | D_SET, 1,
                                                      &dom->anchor->value);
+        if (!JS_IsException(setter) && d_function_name(ctx, setter, "set ", kSetters[i].name) < 0) {
+            JS_FreeValue(ctx, setter);
+            setter = JS_EXCEPTION;
+        }
         int status = JS_IsException(setter) ? -1
             : JS_DefinePropertyGetSet(ctx, element, atom, desc.getter, setter,
                                       JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
@@ -1036,9 +1040,9 @@ int d_element_scroll_install(os64_dom_t *dom, JSContext *ctx, JSValueConst globa
     }
     if (d_accessor(dom, ctx, element, "scrollWidth", element_scroll_member, E_WIDTH, false) < 0 ||
         d_accessor(dom, ctx, element, "scrollHeight", element_scroll_member, E_HEIGHT, false) < 0 ||
-        d_method_named(dom, ctx, element, "scroll", element_scroll_member, 0, E_SCROLL) < 0 ||
-        d_method_named(dom, ctx, element, "scrollTo", element_scroll_member, 0, E_SCROLL) < 0 ||
-        d_method_named(dom, ctx, element, "scrollBy", element_scroll_member, 0, E_SCROLL_BY) < 0)
+        d_method(dom, ctx, element, "scroll", element_scroll_member, 0, E_SCROLL) < 0 ||
+        d_method(dom, ctx, element, "scrollTo", element_scroll_member, 0, E_SCROLL) < 0 ||
+        d_method(dom, ctx, element, "scrollBy", element_scroll_member, 0, E_SCROLL_BY) < 0)
         return -1;
     return 0;
 }
@@ -1103,11 +1107,11 @@ int d_view_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         if (d_accessor(dom, ctx, global, kViewNames[i], view_member, i, true) < 0) return -1;
     JSValueConst document = dom->prototypes[D_PROTO_DOCUMENT]->value;
     JSValueConst element = dom->prototypes[D_PROTO_ELEMENT]->value;
-    if (d_method_named(dom, ctx, global, "scroll", view_member, 0, V_SCROLL_TO) < 0 ||
-        d_method_named(dom, ctx, global, "scrollTo", view_member, 0, V_SCROLL_TO) < 0 ||
-        d_method_named(dom, ctx, global, "scrollBy", view_member, 0, V_SCROLL_BY) < 0 ||
-        d_method_named(dom, ctx, global, "focus", view_member, 0, V_FOCUS) < 0 ||
-        d_method_named(dom, ctx, global, "blur", view_member, 0, V_FOCUS) < 0 ||
+    if (d_method(dom, ctx, global, "scroll", view_member, 0, V_SCROLL_TO) < 0 ||
+        d_method(dom, ctx, global, "scrollTo", view_member, 0, V_SCROLL_TO) < 0 ||
+        d_method(dom, ctx, global, "scrollBy", view_member, 0, V_SCROLL_BY) < 0 ||
+        d_method(dom, ctx, global, "focus", view_member, 0, V_FOCUS) < 0 ||
+        d_method(dom, ctx, global, "blur", view_member, 0, V_FOCUS) < 0 ||
         d_accessor(dom, ctx, document, "scrollingElement", view_member, V_SCROLLING_ELEMENT, false) < 0)
         return -1;
     // onscroll and onresize are every element's, the document's and
@@ -1390,8 +1394,8 @@ int d_media_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     JS_SetClassProto(ctx, dom->media_class, JS_DupValue(ctx, prototype));
     if (d_accessor(dom, ctx, prototype, "media", media_member, M_MEDIA, false) < 0 ||
         d_accessor(dom, ctx, prototype, "matches", media_member, M_MATCHES, false) < 0 ||
-        d_method_named(dom, ctx, prototype, "addListener", media_member, 1, M_ADD_LISTENER) < 0 ||
-        d_method_named(dom, ctx, prototype, "removeListener", media_member, 1, M_REMOVE_LISTENER) < 0 ||
+        d_method(dom, ctx, prototype, "addListener", media_member, 1, M_ADD_LISTENER) < 0 ||
+        d_method(dom, ctx, prototype, "removeListener", media_member, 1, M_REMOVE_LISTENER) < 0 ||
         d_event_handler(dom, ctx, prototype, D_EVENT_CHANGE) < 0 ||
         d_event_target(dom, ctx, prototype, dom->media_class, media_entry) < 0 ||
         expose(ctx, global, "MediaQueryList", 0, NULL, prototype, JS_UNDEFINED) < 0)
@@ -1406,7 +1410,7 @@ int d_media_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     int made = expose(ctx, global, "MediaQueryListEvent", 1, media_event_construct, own, event);
     JS_FreeValue(ctx, event);
     if (made < 0) return -1;
-    return d_method_named(dom, ctx, global, "matchMedia", media_member, 1, M_MATCH_MEDIA);
+    return d_method(dom, ctx, global, "matchMedia", media_member, 1, M_MATCH_MEDIA);
 }
 
 // ── The view's events ───────────────────────────────────────────────────

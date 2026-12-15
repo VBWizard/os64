@@ -445,10 +445,10 @@ int d_media_session_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global
         return -1;
     if (d_accessor(dom, ctx, session_prototype, "metadata", session_member, S_METADATA, true) < 0 ||
         d_accessor(dom, ctx, session_prototype, "playbackState", session_member, S_PLAYBACK, true) < 0 ||
-        d_method_named(dom, ctx, session_prototype, "setActionHandler", session_member, 2, S_SET_ACTION) < 0 ||
-        d_method_named(dom, ctx, session_prototype, "setPositionState", session_member, 0, S_SET_POSITION) < 0 ||
-        d_method_named(dom, ctx, session_prototype, "setMicrophoneActive", session_member, 1, S_MICROPHONE) < 0 ||
-        d_method_named(dom, ctx, session_prototype, "setCameraActive", session_member, 1, S_CAMERA) < 0)
+        d_method(dom, ctx, session_prototype, "setActionHandler", session_member, 2, S_SET_ACTION) < 0 ||
+        d_method(dom, ctx, session_prototype, "setPositionState", session_member, 0, S_SET_POSITION) < 0 ||
+        d_method(dom, ctx, session_prototype, "setMicrophoneActive", session_member, 1, S_MICROPHONE) < 0 ||
+        d_method(dom, ctx, session_prototype, "setCameraActive", session_member, 1, S_CAMERA) < 0)
         return -1;
     JSValue session = JS_NewObjectClass(ctx, (int)session_id);
     ms->object = d_retain(dom, ctx, session);

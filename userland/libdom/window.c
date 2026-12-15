@@ -914,8 +914,8 @@ int d_window_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
                       JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE) < 0 ||
         d_accessor(dom, ctx, global, "status", window_member, W_STATUS, true) < 0 ||
         d_accessor(dom, ctx, global, "defaultStatus", window_member, W_DEFAULT_STATUS, true) < 0 ||
-        d_method(dom, ctx, document_prototype, "write", window_member, 1, W_WRITE) < 0 ||
-        d_method(dom, ctx, document_prototype, "writeln", window_member, 1, W_WRITELN) < 0 ||
+        d_method(dom, ctx, document_prototype, "write", window_member, 0, W_WRITE) < 0 ||
+        d_method(dom, ctx, document_prototype, "writeln", window_member, 0, W_WRITELN) < 0 ||
         d_method(dom, ctx, document_prototype, "open", window_member, 0, W_OPEN) < 0 ||
         d_method(dom, ctx, document_prototype, "close", window_member, 0, W_CLOSE) < 0 ||
         d_method(dom, ctx, element_prototype, "click", element_method, 0, A_CLICK) < 0 ||
@@ -1478,8 +1478,8 @@ int d_history_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     JS_FreeValue(ctx, plain);
     JS_FreeValue(ctx, array);
     JSValueConst history = dom->history->value;
-    if (d_method_named(dom, ctx, history, "pushState", history_member, 2, HS_PUSH) < 0 ||
-        d_method_named(dom, ctx, history, "replaceState", history_member, 2, HS_REPLACE) < 0 ||
+    if (d_method(dom, ctx, history, "pushState", history_member, 2, HS_PUSH) < 0 ||
+        d_method(dom, ctx, history, "replaceState", history_member, 2, HS_REPLACE) < 0 ||
         d_accessor(dom, ctx, history, "state", history_member, HS_STATE, false) < 0 ||
         d_accessor(dom, ctx, history, "scrollRestoration", history_member, HS_RESTORATION, true) < 0 ||
         d_event_handler(dom, ctx, global, D_EVENT_POPSTATE) < 0 ||
@@ -1524,8 +1524,9 @@ int d_history_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
 
 /* WebIDL's names for a member's functions: an operation's its own, an
  * attribute's accessors "get href" and "set href" (WebIDL's operations and
- * attributes). The binding makes most of them nameless, and one it named
- * is named again the same; a symbol-keyed property keeps what it has. */
+ * attributes). d_method and d_accessor name what they make, so this names
+ * what was made some other way, and names the rest again the same; a
+ * symbol-keyed property keeps what it has. */
 static int name_accessors(JSContext *ctx, JSAtom atom, const JSPropertyDescriptor *desc)
 {
     if (!(desc->flags & JS_PROP_GETSET) && !JS_IsFunction(ctx, desc->value)) return 0;

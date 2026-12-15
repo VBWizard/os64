@@ -572,9 +572,9 @@ DValue *d_intrinsic(os64_dom_t *dom, JSContext *ctx, JSValueConst from, const ch
 }
 
 /* HOST FUNCTION NAMES, for the JS ledger's callee rows (os64_dom_host_
- * function_name): each function d_method, d_method_named and d_accessor
- * make, by the C function and magic it is made with (the ledger's key), as
- * its member's name. Kept only while a host asked (os64_dom_name_host_
+ * function_name): each function d_method and d_accessor make, by the C
+ * function and magic it is made with (the ledger's key), as its member's
+ * name. Kept only while a host asked (os64_dom_name_host_
  * functions), so ordinary browsing pays nothing; names are copied, since a
  * caller's may be a buffer. One table for every binding, written on the
  * owner thread as bindings install; a member a full table cannot hold, or a
@@ -624,6 +624,15 @@ const char *os64_dom_host_function_name(const void *function, int magic)
     return NULL;
 }
 
+int d_function_name(JSContext *ctx, JSValueConst function, const char *prefix, const char *name)
+{
+    char spelled[96];
+    os64_snprintf(spelled, sizeof(spelled), "%s%s", prefix, name);
+    JSValue text = JS_NewString(ctx, spelled);
+    if (JS_IsException(text)) return -1;
+    return JS_DefinePropertyValueStr(ctx, function, "name", text, JS_PROP_CONFIGURABLE) < 0 ? -1 : 0;
+}
+
 int d_method(os64_dom_t *dom, JSContext *ctx, JSValueConst target,
              const char *name, JSCFunctionData *fn, int argc, int magic)
 {
@@ -631,19 +640,7 @@ int d_method(os64_dom_t *dom, JSContext *ctx, JSValueConst target,
     JSValue function = JS_NewCFunctionDataOwnRealm(ctx, fn, argc, magic, 1, &dom->anchor->value);
     if (JS_IsException(function)) return -1;
     name_host_function((const void *)fn, magic, "", name);
-    return JS_DefinePropertyValueStr(ctx, target, name, function, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
-}
-
-int d_method_named(os64_dom_t *dom, JSContext *ctx, JSValueConst target,
-                   const char *name, JSCFunctionData *fn, int argc, int magic)
-{
-    magic = d_window_member_magic(dom, ctx, target, name, magic, 0);
-    JSValue function = JS_NewCFunctionDataOwnRealm(ctx, fn, argc, magic, 1, &dom->anchor->value);
-    if (JS_IsException(function)) return -1;
-    name_host_function((const void *)fn, magic, "", name);
-    JSValue text = JS_NewString(ctx, name);
-    if (JS_IsException(text) ||
-        JS_DefinePropertyValueStr(ctx, function, "name", text, JS_PROP_CONFIGURABLE) < 0) {
+    if (d_function_name(ctx, function, "", name) < 0) {
         JS_FreeValue(ctx, function);
         return -1;
     }
@@ -663,7 +660,8 @@ int d_accessor(os64_dom_t *dom, JSContext *ctx, JSValueConst target,
         set_magic = d_window_member_magic(dom, ctx, target, name, magic | D_SET, 2);
         set = JS_NewCFunctionDataOwnRealm(ctx, fn, 1, set_magic, 1, &dom->anchor->value);
     }
-    if (JS_IsException(get) || JS_IsException(set)) {
+    if (JS_IsException(get) || JS_IsException(set) || d_function_name(ctx, get, "get ", name) < 0 ||
+        (writable && d_function_name(ctx, set, "set ", name) < 0)) {
         JS_FreeValue(ctx, get);
         JS_FreeValue(ctx, set);
         JS_FreeAtom(ctx, atom);
@@ -750,6 +748,10 @@ static int unforgeable_window(os64_dom_t *dom, JSContext *ctx, JSValueConst glob
     JSValue get = dom->binding_origin
         ? JS_NewCFunctionDataOwnRealm(ctx, window_alias, 0, D_WINDOW_MEMBER | D_WINDOW_CROSS, 1, &dom->anchor->value)
         : JS_NewCFunction2(ctx, window_get, "get window", 0, JS_CFUNC_generic, 0);
+    if (!JS_IsException(get) && dom->binding_origin && d_function_name(ctx, get, "get ", "window") < 0) {
+        JS_FreeValue(ctx, get);
+        get = JS_EXCEPTION;
+    }
     int result = JS_IsException(get)
         ? -1 : JS_DefinePropertyGetSet(ctx, global, atom, get, JS_UNDEFINED, JS_PROP_ENUMERABLE);
     JS_FreeAtom(ctx, atom);
@@ -801,6 +803,10 @@ int d_held_getter(os64_dom_t *dom, JSContext *ctx, JSValueConst target, const ch
         magic |= member;
     }
     JSValue get = JS_NewCFunctionDataOwnRealm(ctx, held_get, 0, magic, 2, data);
+    if (!JS_IsException(get) && d_function_name(ctx, get, "get ", name) < 0) {
+        JS_FreeValue(ctx, get);
+        get = JS_EXCEPTION;
+    }
     int result = JS_IsException(get) ? -1 : JS_DefinePropertyGetSet(ctx, target, atom, get, JS_UNDEFINED, flags);
     JS_FreeAtom(ctx, atom);
     return result;
@@ -1273,9 +1279,9 @@ static int install_binding(os64_dom_t *dom, JSContext *ctx)
         ? d_accessor(dom, ctx, global, "frames", window_alias, 2, true)
         : JS_DefinePropertyValueStr(ctx, global, "frames", JS_DupValue(ctx, global), JS_PROP_C_W_E);
     if (installed >= 0) installed = d_browsing_classic(dom, ctx, global);
-    if (installed >= 0) installed = d_method(dom, ctx, global, "alert", dialog, 1, 0);
-    if (installed >= 0) installed = d_method(dom, ctx, global, "confirm", dialog, 1, 1);
-    if (installed >= 0) installed = d_method(dom, ctx, global, "prompt", dialog, 2, 2);
+    if (installed >= 0) installed = d_method(dom, ctx, global, "alert", dialog, 0, 0);
+    if (installed >= 0) installed = d_method(dom, ctx, global, "confirm", dialog, 0, 1);
+    if (installed >= 0) installed = d_method(dom, ctx, global, "prompt", dialog, 0, 2);
     if (installed >= 0) installed = d_event_install(dom, ctx, global);
     if (installed >= 0) installed = d_timer_install(dom, ctx, global);
     if (installed >= 0) installed = d_window_install(dom, ctx, global);

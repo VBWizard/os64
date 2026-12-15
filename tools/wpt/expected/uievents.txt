@@ -173,6 +173,7 @@ historical.html	WheelEvent#initWebKitWheelEvent
 historical.html	WheelEvent#initWheelEvent
 idlharness.window.html	CompositionEvent interface object length
 idlharness.window.html	CompositionEvent interface object name
+idlharness.window.html	CompositionEvent interface: attribute data
 idlharness.window.html	CompositionEvent interface: calling initCompositionEvent(DOMString, optional boolean, optional boolean, optional WindowProxy?, optional DOMString) on new CompositionEvent("event") with too few arguments must throw TypeError
 idlharness.window.html	CompositionEvent interface: existence and properties of interface object
 idlharness.window.html	CompositionEvent interface: existence and properties of interface prototype object
@@ -183,6 +184,7 @@ idlharness.window.html	CompositionEvent interface: new CompositionEvent("event")
 idlharness.window.html	CompositionEvent must be primary interface of new CompositionEvent("event")
 idlharness.window.html	FocusEvent interface object length
 idlharness.window.html	FocusEvent interface object name
+idlharness.window.html	FocusEvent interface: attribute relatedTarget
 idlharness.window.html	FocusEvent interface: existence and properties of interface object
 idlharness.window.html	FocusEvent interface: existence and properties of interface prototype object
 idlharness.window.html	FocusEvent interface: existence and properties of interface prototype object's "constructor" property
@@ -191,6 +193,9 @@ idlharness.window.html	FocusEvent interface: new FocusEvent("event") must inheri
 idlharness.window.html	FocusEvent must be primary interface of new FocusEvent("event")
 idlharness.window.html	InputEvent interface object length
 idlharness.window.html	InputEvent interface object name
+idlharness.window.html	InputEvent interface: attribute data
+idlharness.window.html	InputEvent interface: attribute inputType
+idlharness.window.html	InputEvent interface: attribute isComposing
 idlharness.window.html	InputEvent interface: existence and properties of interface object
 idlharness.window.html	InputEvent interface: existence and properties of interface prototype object
 idlharness.window.html	InputEvent interface: existence and properties of interface prototype object's "constructor" property
@@ -201,6 +206,17 @@ idlharness.window.html	InputEvent interface: new InputEvent("event") must inheri
 idlharness.window.html	InputEvent must be primary interface of new InputEvent("event")
 idlharness.window.html	KeyboardEvent interface object length
 idlharness.window.html	KeyboardEvent interface object name
+idlharness.window.html	KeyboardEvent interface: attribute altKey
+idlharness.window.html	KeyboardEvent interface: attribute charCode
+idlharness.window.html	KeyboardEvent interface: attribute code
+idlharness.window.html	KeyboardEvent interface: attribute ctrlKey
+idlharness.window.html	KeyboardEvent interface: attribute isComposing
+idlharness.window.html	KeyboardEvent interface: attribute key
+idlharness.window.html	KeyboardEvent interface: attribute keyCode
+idlharness.window.html	KeyboardEvent interface: attribute location
+idlharness.window.html	KeyboardEvent interface: attribute metaKey
+idlharness.window.html	KeyboardEvent interface: attribute repeat
+idlharness.window.html	KeyboardEvent interface: attribute shiftKey
 idlharness.window.html	KeyboardEvent interface: calling getModifierState(DOMString) on new KeyboardEvent("event") with too few arguments must throw TypeError
 idlharness.window.html	KeyboardEvent interface: calling initKeyboardEvent(DOMString, optional boolean, optional boolean, optional Window?, optional DOMString, optional unsigned long, optional boolean, optional boolean, optional boolean, optional boolean) on new KeyboardEvent("event") with too few arguments must throw TypeError
 idlharness.window.html	KeyboardEvent interface: constant DOM_KEY_LOCATION_LEFT on interface object
@@ -255,6 +271,9 @@ idlharness.window.html	Stringification of new KeyboardEvent("event")
 idlharness.window.html	Stringification of new UIEvent("event")
 idlharness.window.html	UIEvent interface object length
 idlharness.window.html	UIEvent interface object name
+idlharness.window.html	UIEvent interface: attribute detail
+idlharness.window.html	UIEvent interface: attribute view
+idlharness.window.html	UIEvent interface: attribute which
 idlharness.window.html	UIEvent interface: calling initUIEvent(DOMString, optional boolean, optional boolean, optional Window?, optional long) on new CompositionEvent("event") with too few arguments must throw TypeError
 idlharness.window.html	UIEvent interface: calling initUIEvent(DOMString, optional boolean, optional boolean, optional Window?, optional long) on new FocusEvent("event") with too few arguments must throw TypeError
 idlharness.window.html	UIEvent interface: calling initUIEvent(DOMString, optional boolean, optional boolean, optional Window?, optional long) on new InputEvent("event") with too few arguments must throw TypeError

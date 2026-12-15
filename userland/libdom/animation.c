@@ -130,6 +130,6 @@ void d_animation_drain(os64_dom_t *dom)
 
 int d_animation_install(os64_dom_t *dom,JSContext *ctx,JSValueConst global)
 {
-    if(d_method_named(dom,ctx,global,"requestAnimationFrame",animation_method,1,0)<0)return -1;
-    return d_method_named(dom,ctx,global,"cancelAnimationFrame",animation_method,1,1);
+    if(d_method(dom,ctx,global,"requestAnimationFrame",animation_method,1,0)<0)return -1;
+    return d_method(dom,ctx,global,"cancelAnimationFrame",animation_method,1,1);
 }
