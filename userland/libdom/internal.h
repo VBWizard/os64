@@ -789,6 +789,14 @@ struct os64_dom {
      * NavigatorUAData interface object, the one instance and its frozen
      * brands, made the first time they are shown, NULL before. */
     DValue *ua_interface, *ua_data, *ua_brands;
+    /* Function.prototype.toString under the Chrome agent (chrome.c): the
+     * one it replaced, its own, and Function.prototype.bind and Proxy as
+     * they were when it was first put in place, all NULL before; with
+     * which a bound function's class and a proxy's are learned at its
+     * first call (fn_classes). */
+    DValue *to_string_engine, *to_string_chrome, *fn_bind, *fn_proxy;
+    JSClassID bound_class, proxy_class;
+    bool fn_classes;
     os64_dom_cookies_t cookies;
     DValue *prototypes[D_PROTO_COUNT];
     DValue *buckets[D_BUCKETS];

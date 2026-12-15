@@ -6,7 +6,7 @@ CL.3,"Plugins under the Chrome agent: pdfViewerEnabled, the five PDF plugins and
 CL.4,"window.chrome under the Chrome agent: loadTimes(), csi(), app",CL.1,review,,"Batch 1. CHROME_LIKE.md § 5 CL.4"
 CL.5,"navigator.userAgentData under the Chrome agent, from the same brand list as the sec-ch-ua header",CL.1,review,,"Batch 1. CHROME_LIKE.md § 5 CL.5. [SecureContext]"
 CL.6,"Every function libdom installs carries its Web IDL name and length (every agent)",,review,,"Batch 1. CHROME_LIKE.md § 5 CL.6. A sweep test over every global and interface prototype"
-CL.7,"A native function prints on one line as V8 prints it (Chrome agent)",CL.1,todo,,"Batch 1. At libdom's seam, not by patching the engine"
+CL.7,"A native function prints on one line as V8 prints it (Chrome agent)",CL.1,review,,"Batch 1. CHROME_LIKE.md § 5 CL.7. At libdom's seam, not by patching the engine"
 
 CL.8,"navigator.globalPrivacyControl",,todo,,"Worklist: identity"
 CL.9,"navigator.hardwareConcurrency",,todo,,"Worklist: identity. Left alone in batch 1: the reference's count is its machine's"

@@ -197,6 +197,63 @@ static void dom_chrome_ua_cases(void)
 }
 #undef CHROME_BRANDS
 
+/* How a function prints under the Chrome agent: the reference's fnPrint,
+ * text for text, and the engine's own three lines under another agent,
+ * with the toString put in place and taken away as the agent changes. */
+#define CHROME_NATIVE(name) "'function " name "() { [native code] }'"
+static void dom_chrome_to_string_cases(void)
+{
+    os64_dom_options_t options = os64_dom_default_options();
+    options.url = "https://example.test/";
+    DomFixture f = fixture_new(&options);
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, CHROME_ASSERT "window.engineToString=Function.prototype.toString;"
+               "assert([].push.toString()==='function push() {\\n    [native code]\\n}','the engine prints three lines');",
+               "chrome-to-string-before");
+    chrome_agent = CHROME_UA;
+    os64_dom_set_user_agent(f.binding, chrome_agent_of, NULL);
+    dom_script(&f, CHROME_ASSERT
+        "function is(f,text){var t=Function.prototype.toString.call(f);assert(t===text,JSON.stringify(t)+' not '+text);}"
+        "is([].push," CHROME_NATIVE("push") ");is(Function.prototype.toString," CHROME_NATIVE("toString") ");"
+        "is(eval," CHROME_NATIVE("eval") ");assert(eval.toString().length===33,'eval prints in 33');"
+        "is(setTimeout," CHROME_NATIVE("setTimeout") ");is(fetch," CHROME_NATIVE("fetch") ");"
+        "is(document.createElement," CHROME_NATIVE("createElement") ");"
+        "is(Object.getOwnPropertyDescriptor(Navigator.prototype,'userAgent').get," CHROME_NATIVE("get userAgent") ");"
+        "is(Object.getOwnPropertyDescriptor(Navigator.prototype,'webdriver').get," CHROME_NATIVE("get webdriver") ");"
+        "is(HTMLElement," CHROME_NATIVE("HTMLElement") ");is(Navigator," CHROME_NATIVE("Navigator") ");"
+        "is(Object.defineProperty," CHROME_NATIVE("defineProperty") ");"
+        "function a(){}is(a.bind(null),'function () { [native code] }');"
+        "function p(){}var proxied=new Proxy(p,{});is(proxied,'function () { [native code] }');"
+        "assert(proxied.name==='p','a proxy keeps its target\\'s name');"
+        "is(class A { m() {} },'class A { m() {} }');is((x) => x + 1,'(x) => x + 1');"
+        "is(async function f() {},'async function f() {}');"
+        "var weird={['x']:function(){ /* [native code] */ }};is(weird.x,'function(){ /* [native code] */ }');"
+        "var d=Object.getOwnPropertyDescriptor(Function.prototype,'toString');"
+        "assert(d.writable&&d.configurable&&!d.enumerable,'toString\\'s descriptor');"
+        "assert(d.value.name==='toString'&&d.value.length===0&&!('prototype' in d.value),'toString is named, of length 0');"
+        "assert(d.value!==engineToString,'Chrome\\'s toString is put in place');"
+        "var e;try{Function.prototype.toString.call({})}catch(x){e=x}"
+        "assert(e instanceof TypeError&&e.message===\"Function.prototype.toString requires that 'this' be a Function\","
+        "String(e));window.chromeToString=d.value;",
+        "chrome-to-string");
+    chrome_agent = FIREFOX_UA;
+    os64_dom_set_user_agent(f.binding, chrome_agent_of, NULL);
+    dom_script(&f, CHROME_ASSERT "assert(Function.prototype.toString===engineToString,'the engine\\'s is back');"
+               "assert([].push.toString()==='function push() {\\n    [native code]\\n}','three lines again');",
+               "chrome-to-string-away");
+    chrome_agent = CHROME_UA;
+    os64_dom_set_user_agent(f.binding, chrome_agent_of, NULL);
+    dom_script(&f, CHROME_ASSERT "assert(Function.prototype.toString===chromeToString,'the same one again');"
+               "Function.prototype.toString=function mine(){return 'mine'};",
+               "chrome-to-string-back");
+    chrome_agent = FIREFOX_UA;
+    os64_dom_set_user_agent(f.binding, chrome_agent_of, NULL);
+    dom_script(&f, CHROME_ASSERT "assert(Function.prototype.toString.name==='mine','a page\\'s own is kept');",
+               "chrome-to-string-page");
+    fixture_free(&f);
+}
+#undef CHROME_NATIVE
+
 static void dom_chrome_cases(void)
 {
     /* Device Memory as Chrome approximates it, from what the host says
@@ -336,6 +393,7 @@ static void dom_chrome_cases(void)
     fixture_free(&f);
     dom_chrome_window_cases();
     dom_chrome_ua_cases();
+    dom_chrome_to_string_cases();
 }
 
 #undef CHROME_ASSERT

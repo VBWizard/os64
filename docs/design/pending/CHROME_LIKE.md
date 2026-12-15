@@ -323,3 +323,44 @@ engine's and are passed over.
 WPT's idlharness pages check the same names, so 481 of their subtests in
 fifteen directories pass now and are in the ledger, nearly all of them an
 attribute's or an operation's checks.
+
+### CL.7 How a native function prints (Chrome agent)
+
+V8 prints a function with no source of its own as
+`function <name>() { [native code] }`, on one line
+(`NativeCodeFunctionSourceString` in `src/objects/js-function.cc`).
+`FunctionPrototypeToString` (`src/builtins/builtins-function.cc`) prints a
+bound function the same way with no name, and any other callable object,
+a proxy among them, as `function () { [native code] }`. On a receiver that
+is not callable it throws `kNotGeneric` (`src/common/message-template.h`):
+"Function.prototype.toString requires that 'this' be a Function". QuickJS
+prints a native function on three lines, as Firefox and Safari do.
+
+QuickJS is pinned and not patched for this. Under the Chrome agent the
+facet puts a `toString` of its own over the realm's
+`Function.prototype.toString`. It is made by `d_method`, so it is native:
+named `toString`, of length 0, writable and configurable. It throws V8's
+TypeError for a receiver that is no function. It prints a bound function
+or a proxy as V8 does. It tells those two by their engine classes, learned
+once from one of each, made at its first call with the `bind` and `Proxy`
+it took when it was put in place. For everything else it asks the engine's
+`toString` and changes only the native form's ending, from
+`() {\n    [native code]\n}` to `() { [native code] }`. No source the engine
+accepts ends that way, so a script's function, a class, an arrow and an
+async function print exactly as the engine gives them. That holds even for
+a function whose body is a comment saying `[native code]`.
+
+Under another agent the engine's own is put back, unless the page has put
+one of its own over Chrome's, which is kept. One difference is left: V8
+names a native function by the name it was made with, and QuickJS by its
+`name` property as it stands, so a page that redefines a native function's
+`name` sees the new name printed.
+
+`tools/test_dom_chrome.inc` (`dom_chrome_to_string_cases`) holds the
+reference's `fnPrint` text for text. That covers `push`, `toString`
+itself, `eval` (33 characters), `setTimeout`, `fetch`, `createElement`,
+the `userAgent` and `webdriver` getters, `HTMLElement`, `Navigator`,
+`defineProperty`, a bound function, a proxy, a class, an arrow and an
+async function. The test also covers the TypeError, the descriptor, the
+three lines under another agent, the same function when Chrome's agent
+returns, and a page's own `toString` kept.

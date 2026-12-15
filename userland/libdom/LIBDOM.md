@@ -1240,7 +1240,10 @@ navigation's timing as `performance` does, and the `app` object Chrome
 gives a page that is no installed app; and `NavigatorUAData` is an
 interface, with `navigator.userAgentData` on a secure page, its brands the
 ones `sec-ch-ua` sends (`way_chrome_brands`) and the rest what Chrome 158
-on Windows reports. The host
+on Windows reports; and `Function.prototype.toString` prints a native
+function on one line as V8 does (`function push() { [native code] }`, a
+bound function and a proxy with no name), over the engine's own, which
+prints a script's function and every other one. The host
 sets its agent after the binding is made (`os64_dom_set_user_agent`), so
 these are put in place then and taken away when an agent that is not
 Chrome's is set; without the switch there is no Navigator interface and

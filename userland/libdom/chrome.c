@@ -3,14 +3,14 @@
 
 /* THE CHROME AGENT'S OWN MEMBERS (CHROME_LIKE.md § 4): what a script is
  * shown under Chrome's agent alone, made to match Chrome's: the objects
- * and members other browsers lack, and a PDF viewer's plugins, which
- * yonder claims only where it must look like Chrome, having no viewer to
- * show. They are
- * there while the agent the host sets is Chrome's (way_chrome_major) and
- * the Modern Web's window objects row has made Navigator an interface,
- * and absent otherwise. The host sets its agent after the binding is made
- * (os64_dom_set_user_agent), so they are put in place then, and taken
- * away when an agent that is not Chrome's is set. */
+ * and members other browsers lack, a PDF viewer's plugins, which yonder
+ * claims only where it must look like Chrome, having no viewer to show,
+ * and how a native function prints. They are there while the agent the
+ * host sets is Chrome's (way_chrome_major) and the Modern Web's window
+ * objects row has made Navigator an interface, and absent otherwise. The
+ * host sets its agent after the binding is made (os64_dom_set_user_agent),
+ * so they are put in place then, and taken away when an agent that is not
+ * Chrome's is set. */
 
 enum { CH_DEVICE_MEMORY, CH_DO_NOT_TRACK, CH_USER_AGENT_DATA, CH_NAVIGATOR };
 static const char *const kNavigator[CH_NAVIGATOR] = {"deviceMemory", "doNotTrack", "userAgentData"};
@@ -612,6 +612,135 @@ static int ua_show(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     return (dom->ua_interface = d_retain(dom, ctx, JS_GetPropertyStr(ctx, global, "NavigatorUAData"))) == NULL ? -1 : 0;
 }
 
+/* FUNCTION.PROTOTYPE.TOSTRING AS V8 PRINTS (CHROME_LIKE.md § 5, CL.7): a
+ * native function on one line, "function push() { [native code] }", where
+ * the engine prints three; a bound function and a proxy as "function () {
+ * [native code] }", with no name; anything else, a script's function above
+ * all, exactly as the engine prints it. The engine's own toString does the
+ * printing and this one changes only the native form's ending, so a
+ * script's source text is never touched: no source the engine accepts
+ * ends as that form does. It is put over the realm's
+ * Function.prototype.toString and is native itself: named toString, of
+ * length 0, writable and configurable as the engine's is. A bound
+ * function and a proxy are told by their classes, learned once from one of
+ * each made at the first call, since the engine's class numbers are its
+ * own. */
+static const char kEngineNative[] = "() {\n    [native code]\n}";
+static const char kChromeNative[] = "() { [native code] }";
+
+static int learn_function_classes(os64_dom_t *dom, JSContext *ctx)
+{
+    if (dom->fn_classes) return 0;
+    JSValueConst target = dom->to_string_chrome->value;
+    JSValue bound = JS_Call(ctx, dom->fn_bind->value, target, 0, NULL);
+    if (JS_IsException(bound)) return -1;
+    JSValue handler = JS_NewObject(ctx);
+    JSValue proxy = JS_EXCEPTION;
+    if (!JS_IsException(handler)) {
+        JSValueConst args[2] = {target, handler};
+        proxy = JS_CallConstructor(ctx, dom->fn_proxy->value, 2, args);
+        JS_FreeValue(ctx, handler);
+    }
+    if (JS_IsException(proxy)) {
+        JS_FreeValue(ctx, bound);
+        return -1;
+    }
+    dom->bound_class = JS_GetClassID(bound);
+    dom->proxy_class = JS_GetClassID(proxy);
+    dom->fn_classes = true;
+    JS_FreeValue(ctx, bound);
+    JS_FreeValue(ctx, proxy);
+    return 0;
+}
+
+static JSValue to_string(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic, JSValue *data)
+{
+    (void)argc;
+    (void)argv;
+    os64_dom_t *dom = d_member_callback(ctx, self, &magic, data, OS64_JS_ABI_ID);
+    if (dom == NULL) return JS_EXCEPTION;
+    if (!JS_IsFunction(ctx, self))
+        return JS_ThrowTypeError(ctx, "Function.prototype.toString requires that 'this' be a Function");
+    if (learn_function_classes(dom, ctx) < 0) return JS_EXCEPTION;
+    JSClassID id = JS_GetClassID(self);
+    if (id == dom->bound_class || id == dom->proxy_class) return JS_NewString(ctx, "function () { [native code] }");
+    JSValue text = JS_Call(ctx, dom->to_string_engine->value, self, 0, NULL);
+    if (JS_IsException(text)) return text;
+    size_t length;
+    const char *printed = JS_ToCStringLen(ctx, &length, text);
+    if (printed == NULL) {
+        JS_FreeValue(ctx, text);
+        return JS_EXCEPTION;
+    }
+    size_t tail = sizeof(kEngineNative) - 1;
+    if (length < tail || os64_memcmp(printed + length - tail, kEngineNative, tail) != 0) {
+        JS_FreeCString(ctx, printed);
+        return text;
+    }
+    size_t head = length - tail;
+    JS_FreeValue(ctx, text);
+    char *line = js_malloc(ctx, head + sizeof(kChromeNative));
+    if (line != NULL) {
+        os64_memcpy(line, printed, head);
+        os64_memcpy(line + head, kChromeNative, sizeof(kChromeNative));
+        text = JS_NewStringLen(ctx, line, head + sizeof(kChromeNative) - 1);
+        js_free(ctx, line);
+    } else text = JS_EXCEPTION;
+    JS_FreeCString(ctx, printed);
+    return text;
+}
+
+static JSValue function_prototype(JSContext *ctx, JSValueConst global)
+{
+    JSValue function = JS_GetPropertyStr(ctx, global, "Function");
+    if (JS_IsException(function)) return function;
+    JSValue prototype = JS_GetPropertyStr(ctx, function, "prototype");
+    JS_FreeValue(ctx, function);
+    return prototype;
+}
+
+/* Chrome's toString over the engine's, made and its intrinsics taken the
+ * first time. */
+static int to_string_show(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
+{
+    JSValue prototype = function_prototype(ctx, global);
+    if (JS_IsException(prototype)) return -1;
+    int shown = 0;
+    if (dom->to_string_chrome == NULL) {
+        if ((dom->to_string_engine == NULL &&
+             (dom->to_string_engine = d_intrinsic(dom, ctx, prototype, "toString")) == NULL) ||
+            (dom->fn_bind == NULL && (dom->fn_bind = d_intrinsic(dom, ctx, prototype, "bind")) == NULL) ||
+            (dom->fn_proxy == NULL && (dom->fn_proxy = d_intrinsic(dom, ctx, global, "Proxy")) == NULL) ||
+            d_method(dom, ctx, prototype, "toString", to_string, 0, 0) < 0 ||
+            (dom->to_string_chrome = d_retain(dom, ctx, JS_GetPropertyStr(ctx, prototype, "toString"))) == NULL)
+            shown = -1;
+    } else if (JS_DefinePropertyValueStr(ctx, prototype, "toString", JS_DupValue(ctx, dom->to_string_chrome->value),
+                                         JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0)
+        shown = -1;
+    JS_FreeValue(ctx, prototype);
+    return shown;
+}
+
+/* The engine's toString back, unless the page has put another of its own
+ * over Chrome's. */
+static void to_string_gone(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
+{
+    if (dom->to_string_engine == NULL) return;
+    JSValue prototype = function_prototype(ctx, global);
+    if (JS_IsException(prototype)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return;
+    }
+    JSValue now = JS_GetPropertyStr(ctx, prototype, "toString");
+    if (JS_IsException(now)) JS_FreeValue(ctx, JS_GetException(ctx));
+    else if ((dom->to_string_chrome == NULL || d_same_object(now, dom->to_string_chrome)) &&
+             JS_DefinePropertyValueStr(ctx, prototype, "toString", JS_DupValue(ctx, dom->to_string_engine->value),
+                                       JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0)
+        JS_FreeValue(ctx, JS_GetException(ctx));
+    JS_FreeValue(ctx, now);
+    JS_FreeValue(ctx, prototype);
+}
+
 static void take_away(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype)
 {
     for (int i = 0; i < CH_NAVIGATOR; i++) {
@@ -631,6 +760,7 @@ static void take_away(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype)
         JS_DeleteProperty(ctx, global, atom, 0);
         JS_FreeAtom(ctx, atom);
     }
+    to_string_gone(dom, ctx, global);
     JS_FreeValue(ctx, global);
 }
 
@@ -644,6 +774,7 @@ static int put_in_place(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype)
             placed = -1;
     if (placed == 0 && (d_idl_members(ctx, prototype) < 0 || pdf_show(dom, ctx) < 0)) placed = -1;
     if (placed == 0) placed = put(ctx, global, "chrome", chrome_object(dom, ctx));
+    if (placed == 0) placed = to_string_show(dom, ctx, global);
     JS_FreeValue(ctx, global);
     return placed;
 }
