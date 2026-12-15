@@ -11041,11 +11041,16 @@ static const char *starting_agent(void)
 }
 
 // An agent applied from the Settings window: every fetch from now on sends
-// it and its preset's lines, and the page's standing line says so.
+// it and its preset's lines, every live page's scripts see it from now on
+// (the page on screen, the one waiting for its sheets and the arriving
+// one, with their frames), and the page's standing line says so.
 static void agent_use(const char *agent)
 {
     g.way.agent = agent;
     g.way.identity = yonder_agent_identity(agent);
+    yonder_scripts_agent_changed(g.page.scripts);
+    yonder_scripts_agent_changed(g.stream.scripts);
+    yonder_scripts_agent_changed(g.coming.page.scripts);
     // The connections kept under the last identity go now. One still in use
     // is left to its fetches, and no fetch under the new identity is given
     // it (libfetch matches an HTTP/2 connection to who is asking).

@@ -695,8 +695,11 @@ os64_dom_cluster_limits_t os64_dom_cluster_bytes(const os64_dom_cluster_t *);
 os64_js_status_t os64_dom_depart(os64_dom_t *, os64_js_outcome_t *);
 os64_js_status_t os64_dom_depart_finish(os64_dom_t *, os64_js_outcome_t *);
 
-/* Owner-thread browser identity provider, borrowed text for the getter call.
- * NULL restores the native Yonder identity; install/replace outside callbacks. */
+/* Owner-thread browser identity provider: read once by this call and its
+ * text copied, which is the binding's agent until the next call. Call it
+ * again whenever the agent the provider answers changes, and every member
+ * that follows the agent changes with it. NULL restores the native Yonder
+ * identity; install/replace outside callbacks. */
 void os64_dom_set_user_agent(os64_dom_t *dom, const char *(*provider)(void *opaque), void *opaque);
 
 /* Owner-thread cookie provider for document.cookie (HTML § Cookies): `get`

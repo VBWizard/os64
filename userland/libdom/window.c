@@ -1783,7 +1783,7 @@ int d_window_objects_install(os64_dom_t *dom, JSContext *ctx, JSValueConst globa
     if (result == 0 && (languages_install(dom, ctx) < 0 ||
                         pdf_list_install(dom, ctx, global, "PluginArray", true, &dom->plugins) < 0 ||
                         pdf_list_install(dom, ctx, global, "MimeTypeArray", false, &dom->mime_types) < 0 ||
-                        d_pdf_interfaces_install(dom, ctx, global) < 0))
+                        d_chrome_install(dom, ctx, global) < 0))
         result = -1;
     return result;
 }

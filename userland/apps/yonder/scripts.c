@@ -4513,6 +4513,15 @@ void yonder_scripts_set_user_agent(yonder_scripts_t *s, const char *(*provider)(
     os64_dom_set_user_agent(s->dom, provider, opaque);
 }
 
+void yonder_scripts_agent_changed(yonder_scripts_t *s)
+{
+    if (s == NULL || member_refused(s)) return;
+    if (s->dom != NULL) os64_dom_set_user_agent(s->dom, s->user_agent, s->user_agent_opaque);
+    for (yonder_frame_t *f = s->frames; f != NULL; f = f->next)
+        if (f->state == FRAME_LIVE && f->own != NULL && f->own->dom != NULL)
+            os64_dom_set_user_agent(f->own->dom, f->own->user_agent, f->own->user_agent_opaque);
+}
+
 void yonder_scripts_mark(yonder_scripts_t *s, os64_dom_milestone_t which, uint64_t now_us)
 {
     if (s == NULL || (unsigned)which >= OS64_DOM_TIMING_COUNT)

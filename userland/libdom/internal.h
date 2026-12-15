@@ -775,9 +775,13 @@ struct os64_dom {
     DValue *languages, *plugins, *mime_types;
     const char *(*user_agent)(void *opaque);
     void *user_agent_opaque;
-    /* The agent's Chrome major version as it was last set
-     * (way_chrome_major), 0 for any other agent: whether the Chrome
-     * agent's own members are installed (chrome.c). */
+    /* The binding's agent (CHROME_LIKE.md § 4): the text the provider gave
+     * when the host last set it (d_agent_changed), copied, which every
+     * member that says the agent reads; NULL for yonder's own. */
+    char *agent;
+    /* The Chrome major whose members are installed now (chrome.c), 0 while
+     * none are: set once all of them are in place, cleared once they are
+     * gone. */
     unsigned chrome_major;
     /* HTML's PDF viewer plugins and their MIME types (chrome.c), made the
      * first time they are shown, NULL before; pdf_shown is
@@ -787,14 +791,17 @@ struct os64_dom {
     bool pdf_shown;
     /* navigator.userAgentData under the Chrome agent (chrome.c): the
      * NavigatorUAData interface object, the one instance and its frozen
-     * brands, made the first time they are shown, NULL before. */
+     * brands, made the first time they are shown, NULL before; the brands
+     * are remade when they are shown for another major (ua_brands_major). */
     DValue *ua_interface, *ua_data, *ua_brands;
-    /* Function.prototype.toString under the Chrome agent (chrome.c): the
-     * one it replaced, its own, and Function.prototype.bind and Proxy as
-     * they were when it was first put in place, all NULL before; with
+    unsigned ua_brands_major;
+    /* Function.prototype.toString under the Chrome agent (chrome.c):
+     * Function.prototype, the engine's toString, bind and Proxy, taken at
+     * the binding's install (d_chrome_install), before any page ran, and
+     * Chrome's own toString, made the first time it is put in place; with
      * which a bound function's class and a proxy's are learned at its
-     * first call (fn_classes). */
-    DValue *to_string_engine, *to_string_chrome, *fn_bind, *fn_proxy;
+     * first call (fn_classes). NULL without the Modern Web's switch. */
+    DValue *fn_prototype, *to_string_engine, *to_string_chrome, *fn_bind, *fn_proxy;
     JSClassID bound_class, proxy_class;
     bool fn_classes;
     os64_dom_cookies_t cookies;
@@ -1996,13 +2003,17 @@ bool d_secure_context(const os64_dom_t *context);
 int d_bars_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 int d_external_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 int d_crypto_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
-/* The Chrome agent's own members (chrome.c, CHROME_LIKE.md § 4): put in
- * place or taken away as the agent set for the binding becomes Chrome's or
- * stops being it. */
+/* The binding's agent changed (classic.c, CHROME_LIKE.md § 4): the
+ * provider is read once and its text copied (dom->agent), and everything
+ * that follows the agent is brought to it here. */
+void d_agent_changed(os64_dom_t *dom);
+/* The Chrome agent's own members (chrome.c): put in place, taken away, or
+ * taken away and put back for another major, to match dom->agent. */
 void d_chrome_agent(os64_dom_t *dom);
-/* HTML's Plugin and MimeType interfaces, every agent's with the Modern
- * Web's window objects row (chrome.c). */
-int d_pdf_interfaces_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
+/* What the Modern Web's window objects row installs for the Chrome agent
+ * whatever the agent (chrome.c): HTML's Plugin and MimeType interfaces,
+ * and the intrinsics Chrome's toString uses, taken before any page runs. */
+int d_chrome_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 /* What navigator.plugins (`plugins`) or navigator.mimeTypes holds while
  * the PDF viewer is shown: its length, its entry at `index` and the one
  * named `name` (a new reference, or null). */

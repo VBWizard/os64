@@ -16020,6 +16020,36 @@ static void frames_child_cases(void) {
           "frames child: and touched, it is refused a window");
     probe_drop();
 
+    /* The agent changed in Settings reaches the page and its live frame at
+     * once, and a frame admitted after it is given the same (CHROME_LIKE.md
+     * § 4). */
+    const char *chrome = NULL;
+    for (size_t i = 0; i < yonder_agent_npresets(); i++)
+        if (way_chrome_major(yonder_agent_preset(i)->agent) != 0) chrome = yonder_agent_preset(i)->agent;
+    const char *was = g.way.agent;
+    probe_page("<p id=out>-</p><iframe id=a></iframe><iframe id=b></iframe>",true);
+    frames_turn();
+    static const char kAgents[] =
+        "var a=document.getElementById('a').contentWindow;"
+        "document.getElementById('out').textContent=[navigator.vendor,a.navigator.vendor,typeof window.chrome,"
+        "typeof a.chrome%s].join(',')";
+    char said[512];
+    snprintf(said,sizeof(said),kAgents,"");
+    check(chrome!=NULL && frames_js(said) && probe_text_is("out",",,undefined,undefined"),
+          "frames child: yonder's own agent, in the page and its frame");
+    agent_use(chrome);
+    check(frames_js(said) && probe_text_is("out","Google Inc.,Google Inc.,object,object"),
+          "frames child: the Chrome agent set in Settings reaches the page and its live frame");
+    snprintf(said,sizeof(said),kAgents,",document.getElementById('b').contentWindow.navigator.vendor");
+    check(frames_js(said) && probe_text_is("out","Google Inc.,Google Inc.,object,object,Google Inc."),
+          "frames child: and a frame admitted after it");
+    agent_use(YONDER_AGENT);
+    check(frames_js(said) && probe_text_is("out",",,undefined,undefined,"),
+          "frames child: and back, every one of them");
+    probe_drop();
+    g.way.agent = was;
+    g.way.identity = yonder_agent_identity(was);
+
     /* Birth by script and by a timer with no relayout, then the touch. */
     probe_page("<p id=out>-</p><script>"
         "var f=document.createElement('iframe');f.id='s';document.body.appendChild(f);"

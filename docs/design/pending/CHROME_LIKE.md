@@ -46,22 +46,59 @@ expected values from the reference, then one run of the sign-in bench
 (a made-up address that belongs to nobody, a clean cookie jar), so that
 the first item that changes the page's verdict is known.
 
-## 4. The Chrome agent: one question
+## 4. The Chrome agent: one state
 
-"Under the Chrome agent" is asked in one place, libway's
-`way_chrome_major` (`way/origin.h`): an agent is Chrome's when it names
-`Chrome/` and a major version, and the answer is that version, 0 for any
-other agent. What only Chrome has asks it, in libdom and in yonder alike,
-the members that were Chrome's before this arc (navigator's `productSub`
-and `vendor`) among them.
+Whether an agent is Chrome's is libway's `way_chrome_major` (`way/origin.h`):
+an agent is Chrome's when it names `Chrome/` and a major version, and the
+answer is that version, 0 for any other agent. libdom asks it of a
+binding's agent, for Chrome's own members and for the members that were
+Chrome's before this arc (navigator's `productSub` and `vendor`). yonder's
+Chrome preset does not ask: it holds its major as a number (CL.1).
 
-What only Chrome has is put on the page by libdom's `chrome.c` once the
-host has said which agent it is (`os64_dom_set_user_agent`, which comes
-after the binding is made, so nothing at install time knows the agent),
-and taken away again if the host then sets another: a page under Firefox's
-agent does not have `navigator.deviceMemory`, as Firefox's does not. These
-members live on the interfaces the Modern Web's switch makes, so without
-the switch there are none of them.
+**A binding's agent is one state, and it can change under a live page.**
+The host gives a binding its agent with `os64_dom_set_user_agent`, after
+the binding is made (so nothing at install time knows the agent), and
+again each time its agent changes. Each call reads the host's provider
+once and keeps a copy of the text (`d_agent_changed`, `classic.c`).
+`userAgent` and every member derived from it (`appVersion`, `platform`,
+`productSub`, `vendor`) read that copy. In the same call `chrome.c` puts
+Chrome's own members in place, or takes them away, to match it.
+`d_agent_changed` is the one place an agent change lands, and whatever
+else follows the agent joins it there.
+
+yonder's Settings tell every live binding: the page's, the arriving
+page's, and each of their frames' (`yonder_scripts_agent_changed`). A
+frame made later is given the agent then in force when it is bound, so a
+top window and its frames agree whichever came first. After the change no
+read answers for the agent before, unless the binding's realm could not be
+entered (the table's row for it).
+
+What only Chrome has lives on the interfaces the Modern Web's switch
+makes, so without the switch there are none of them. The binding keeps
+`chrome_major`: the Chrome major whose members are INSTALLED, set once
+all of them are in place and cleared once they are gone. A change compares
+the agent's major with it, so Chrome 158 to Chrome 120 is a change. Chrome's
+`toString` needs `Function.prototype`, its `toString` and `bind`, and
+`Proxy`. The binding takes them at its install (`d_chrome_install`), before
+any page runs, so a page that replaces them beforehand changes nothing.
+
+| The binding's agent | `userAgent`, `vendor`, `productSub` | Chrome's members | `userAgentData.brands`, the high-entropy lists | How a native function prints | `chrome_major` |
+|---|---|---|---|---|---|
+| Made, none set yet | yonder's own, `""`, `20100101` | none | none | the engine's three lines | 0 |
+| Set to an agent X that is not Chrome's | X's | none | none | the engine's | 0 |
+| Not Chrome's to Chrome N | Chrome N's, `"Google Inc."`, `20030107` | put in place | N's | V8's one line | N, once all are in place |
+| Chrome N to Chrome M | Chrome M's | taken away and put back: a new `window.chrome`; the same plugins, MIME types and `NavigatorUAData` | M's: `brands` is a new frozen list, the others are made from M at each call | V8's | 0 between, then M |
+| Chrome N to X | X's | taken away | none | the engine's | 0 once they are gone |
+| Installing them fails part way (memory spent) | the agent's | taken away: none rather than some | none | the engine's | 0, so setting the agent again tries again |
+| The realm cannot be entered | the agent's | as they were | as they were | as it was | unchanged: what is installed |
+| The Modern Web's switch off | the agent's | none (no Navigator interface) | none | the engine's | 0 |
+
+A member of Chrome's that a page kept hold of follows the same state.
+`window.chrome`'s functions, the Navigator getters, `screen.isExtended`'s
+getter and a kept `NavigatorUAData` refuse with a TypeError while Chrome's
+members are not installed (a promise rejects). Chrome's `toString`, if a
+page kept it, prints as the engine's. A `toString` a page put on
+`Function.prototype` itself is kept whichever way the agent changes.
 
 The major version is also all Chrome needs to name itself to a script and
 on the wire. Chromium derives the brand list (`sec-ch-ua`'s value,
@@ -343,7 +380,8 @@ named `toString`, of length 0, writable and configurable. It throws V8's
 TypeError for a receiver that is no function. It prints a bound function
 or a proxy as V8 does. It tells those two by their engine classes, learned
 once from one of each, made at its first call with the `bind` and `Proxy`
-it took when it was put in place. For everything else it asks the engine's
+taken when the binding's window objects were installed, before any page
+ran (§ 4). For everything else it asks the engine's
 `toString` and changes only the native form's ending, from
 `() {\n    [native code]\n}` to `() { [native code] }`. No source the engine
 accepts ends that way, so a script's function, a class, an arrow and an
@@ -351,7 +389,10 @@ async function print exactly as the engine gives them. That holds even for
 a function whose body is a comment saying `[native code]`.
 
 Under another agent the engine's own is put back, unless the page has put
-one of its own over Chrome's, which is kept. One difference is left: V8
+one of its own over Chrome's, which is kept; and one a page put over the
+engine's under another agent is kept when the Chrome agent comes. A
+Chrome `toString` the page kept hold of prints as the engine's while
+Chrome's members are not installed. One difference is left: V8
 names a native function by the name it was made with, and QuickJS by its
 `name` property as it stands, so a page that redefines a native function's
 `name` sees the new name printed.

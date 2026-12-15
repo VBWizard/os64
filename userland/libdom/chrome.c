@@ -5,12 +5,14 @@
  * shown under Chrome's agent alone, made to match Chrome's: the objects
  * and members other browsers lack, a PDF viewer's plugins, which yonder
  * claims only where it must look like Chrome, having no viewer to show,
- * and how a native function prints. They are there while the agent the
- * host sets is Chrome's (way_chrome_major) and the Modern Web's window
- * objects row has made Navigator an interface, and absent otherwise. The
- * host sets its agent after the binding is made (os64_dom_set_user_agent),
- * so they are put in place then, and taken away when an agent that is not
- * Chrome's is set. */
+ * and how a native function prints. They are there while the binding's
+ * agent (dom->agent) is Chrome's (way_chrome_major) and the Modern Web's
+ * window objects row has made Navigator an interface, and absent
+ * otherwise. The host sets its agent after the binding is made and again
+ * whenever it changes (d_agent_changed), and each time they are put in
+ * place, taken away, or taken away and put back for another major, so
+ * chrome_major always names the major whose members are installed. A
+ * member a page kept hold of answers only while they are (chrome_shown). */
 
 enum { CH_DEVICE_MEMORY, CH_DO_NOT_TRACK, CH_USER_AGENT_DATA, CH_NAVIGATOR };
 static const char *const kNavigator[CH_NAVIGATOR] = {"deviceMemory", "doNotTrack", "userAgentData"};
@@ -32,13 +34,23 @@ static int32_t device_memory(uint64_t bytes)
     return (int32_t)(nearer / 1024);
 }
 
+/* Whether Chrome's members are installed: a member of theirs a page kept
+ * hold of refuses as Blink refuses a member called on what is not its
+ * object, since under another agent there is none. */
+static bool chrome_shown(const os64_dom_t *dom, JSContext *ctx)
+{
+    if (dom->chrome_major != 0) return true;
+    JS_ThrowTypeError(ctx, "Illegal invocation");
+    return false;
+}
+
 static JSValue chrome_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
                              JSValue *data)
 {
     (void)argc;
     (void)argv;
     os64_dom_t *dom = d_member_callback(ctx, self, &magic, data, OS64_JS_ABI_ID);
-    if (dom == NULL) return JS_EXCEPTION;
+    if (dom == NULL || !chrome_shown(dom, ctx)) return JS_EXCEPTION;
     if (!JS_IsObject(self) || JS_VALUE_GET_PTR(self) != JS_VALUE_GET_PTR(dom->navigator->value))
         return JS_ThrowTypeError(ctx, "Navigator member requires navigator");
     switch (magic) {
@@ -119,7 +131,7 @@ static JSValue pdf_member(JSContext *ctx, JSValueConst self, int argc, JSValueCo
     return found != NULL ? JS_DupValue(ctx, found->value) : JS_NULL;
 }
 
-int d_pdf_interfaces_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
+static int pdf_interfaces_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
 {
     static const JSClassDef plugin_class = {.class_name = "Plugin"}, mime_type_class = {.class_name = "MimeType"};
     static const char *const kPluginAttributes[] = {"name", "description", "filename", "length"};
@@ -314,7 +326,7 @@ static JSValue chrome_call(JSContext *ctx, JSValueConst self, int argc, JSValueC
                            JSValue *data)
 {
     os64_dom_t *dom = d_member_callback(ctx, self, &magic, data, OS64_JS_ABI_ID);
-    if (dom == NULL) return JS_EXCEPTION;
+    if (dom == NULL || !chrome_shown(dom, ctx)) return JS_EXCEPTION;
     if (magic == W_LOAD_TIMES || magic == W_CSI) return load_times(dom, ctx, magic == W_CSI);
     int method = magic - A_GET_DETAILS;
     bool callback = magic == A_INSTALL_STATE;
@@ -397,14 +409,14 @@ failed:
 /* NAVIGATOR.USERAGENTDATA (User-Agent Client Hints; CHROME_LIKE.md § 5,
  * CL.5): Chrome's NavigatorUAData, a [SecureContext] member of Navigator,
  * so a page that is no secure context has the interface and not the
- * member, as in Chrome. Its brands are the ones sec-ch-ua names
- * (way_chrome_brands, from the agent's major version), so the header and
- * the script cannot disagree; `brands` is one frozen list for the
- * binding's life, while toJSON() and getHighEntropyValues() make theirs
+ * member, as in Chrome. Its brands are Chromium's list for the agent's
+ * major version (way_chrome_brands), the list the Chrome preset's
+ * sec-ch-ua sends; `brands` is one frozen list while the agent's major
+ * stays the same, while toJSON() and getHighEntropyValues() make theirs
  * anew each call. What it says of the platform is what Chrome 158 on
- * Windows says, the one Chrome yonder presents: not mobile, "Windows", and
- * the high-entropy values the reference capture gives for an x64 Windows
- * desktop not under WOW64, with the browser's own full version.
+ * Windows says, the one Chrome yonder presents: not mobile, "Windows",
+ * and the high-entropy values the reference capture gives for an x64
+ * Windows desktop not under WOW64, with the browser's own full version.
  * getHighEntropyValues() answers in a task of its own, the requested hints
  * beside the three it always gives, keyed in a dictionary's order (by
  * name); a hints argument that is no sequence of strings rejects. */
@@ -569,6 +581,8 @@ static JSValue ua_member(JSContext *ctx, JSValueConst self, int argc, JSValueCon
 {
     os64_dom_t *dom = d_member_callback(ctx, self, &magic, data, OS64_JS_ABI_ID);
     if (dom == NULL) return JS_EXCEPTION;
+    if (!chrome_shown(dom, ctx))
+        return magic == U_HIGH_ENTROPY ? d_promise_settled(ctx, JS_EXCEPTION) : JS_EXCEPTION;
     if (JS_GetOpaque(self, os64_js_class_id(&ua_data_slot)) == NULL)
         return magic == U_HIGH_ENTROPY ? d_promise_settled(ctx, JS_ThrowTypeError(ctx, "Expected a NavigatorUAData"))
                                        : JS_ThrowTypeError(ctx, "Expected a NavigatorUAData");
@@ -584,12 +598,31 @@ static JSValue ua_member(JSContext *ctx, JSValueConst self, int argc, JSValueCon
     }
 }
 
+/* The frozen brands for Chrome `major`: made the first time they are
+ * shown, and made again when they were made for another major. */
+static int ua_brands_for(os64_dom_t *dom, JSContext *ctx, unsigned major)
+{
+    if (dom->ua_brands != NULL && dom->ua_brands_major == major) return 0;
+    JSValue list = brand_list(ctx, major, false, true);
+    if (JS_IsException(list)) return -1;
+    if (dom->ua_brands == NULL) {
+        if ((dom->ua_brands = d_retain(dom, ctx, list)) == NULL) return -1;
+    } else {
+        JSValue old = dom->ua_brands->value;
+        dom->ua_brands->value = list;
+        JS_FreeValue(ctx, old);
+    }
+    dom->ua_brands_major = major;
+    return 0;
+}
+
 /* NavigatorUAData's interface and the navigator's one instance, made the
  * first time they are shown; the interface object is put back on the
  * global each time after. */
-static int ua_show(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
+static int ua_show(os64_dom_t *dom, JSContext *ctx, JSValueConst global, unsigned major)
 {
     static const JSClassDef ua_class = {.class_name = "NavigatorUAData"};
+    if (ua_brands_for(dom, ctx, major) < 0) return -1;
     if (dom->ua_interface != NULL)
         return JS_DefinePropertyValueStr(ctx, global, "NavigatorUAData", JS_DupValue(ctx, dom->ua_interface->value),
                                          JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0 ? -1 : 0;
@@ -600,9 +633,6 @@ static int ua_show(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         if (d_accessor(dom, ctx, prototype, kAttributes[i], ua_member, U_BRANDS + i, false) < 0) return -1;
     if (d_method(dom, ctx, prototype, "getHighEntropyValues", ua_member, 1, U_HIGH_ENTROPY) < 0 ||
         d_method(dom, ctx, prototype, "toJSON", ua_member, 0, U_TO_JSON) < 0 || d_idl_members(ctx, prototype) < 0)
-        return -1;
-    if (dom->ua_brands == NULL &&
-        (dom->ua_brands = d_retain(dom, ctx, brand_list(ctx, dom->chrome_major, false, true))) == NULL)
         return -1;
     if (dom->ua_data == NULL) {
         JSValue data = JS_NewObjectClass(ctx, (int)os64_js_class_id(&ua_data_slot));
@@ -621,7 +651,8 @@ static int ua_show(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
  * script's source text is never touched: no source the engine accepts
  * ends as that form does. It is put over the realm's
  * Function.prototype.toString and is native itself: named toString, of
- * length 0, writable and configurable as the engine's is. A bound
+ * length 0, writable and configurable as the engine's is; while Chrome's
+ * members are not installed it prints as the engine's does. A bound
  * function and a proxy are told by their classes, learned once from one of
  * each made at the first call, since the engine's class numbers are its
  * own. */
@@ -659,6 +690,7 @@ static JSValue to_string(JSContext *ctx, JSValueConst self, int argc, JSValueCon
     (void)argv;
     os64_dom_t *dom = d_member_callback(ctx, self, &magic, data, OS64_JS_ABI_ID);
     if (dom == NULL) return JS_EXCEPTION;
+    if (dom->chrome_major == 0) return JS_Call(ctx, dom->to_string_engine->value, self, 0, NULL);
     if (!JS_IsFunction(ctx, self))
         return JS_ThrowTypeError(ctx, "Function.prototype.toString requires that 'this' be a Function");
     if (learn_function_classes(dom, ctx) < 0) return JS_EXCEPTION;
@@ -690,55 +722,50 @@ static JSValue to_string(JSContext *ctx, JSValueConst self, int argc, JSValueCon
     return text;
 }
 
-static JSValue function_prototype(JSContext *ctx, JSValueConst global)
+/* Whether Function.prototype's own toString is, as a data property, the
+ * function `held` holds. Read without a getter, so no page's code runs
+ * while the agent changes. */
+static bool to_string_is(os64_dom_t *dom, JSContext *ctx, const DValue *held)
 {
-    JSValue function = JS_GetPropertyStr(ctx, global, "Function");
-    if (JS_IsException(function)) return function;
-    JSValue prototype = JS_GetPropertyStr(ctx, function, "prototype");
-    JS_FreeValue(ctx, function);
-    return prototype;
+    JSAtom atom = JS_NewAtom(ctx, "toString");
+    if (atom == JS_ATOM_NULL) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return false;
+    }
+    JSPropertyDescriptor desc;
+    int found = JS_GetOwnProperty(ctx, &desc, dom->fn_prototype->value, atom);
+    JS_FreeAtom(ctx, atom);
+    if (found < 0) JS_FreeValue(ctx, JS_GetException(ctx));
+    if (found <= 0) return false;
+    bool is = (desc.flags & JS_PROP_GETSET) == 0 && d_same_object(desc.value, held);
+    JS_FreeValue(ctx, desc.value);
+    JS_FreeValue(ctx, desc.getter);
+    JS_FreeValue(ctx, desc.setter);
+    return is;
 }
 
-/* Chrome's toString over the engine's, made and its intrinsics taken the
- * first time. */
-static int to_string_show(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
+/* Chrome's toString over the engine's, made the first time. One a page
+ * put there in the engine's place is left. */
+static int to_string_show(os64_dom_t *dom, JSContext *ctx)
 {
-    JSValue prototype = function_prototype(ctx, global);
-    if (JS_IsException(prototype)) return -1;
-    int shown = 0;
-    if (dom->to_string_chrome == NULL) {
-        if ((dom->to_string_engine == NULL &&
-             (dom->to_string_engine = d_intrinsic(dom, ctx, prototype, "toString")) == NULL) ||
-            (dom->fn_bind == NULL && (dom->fn_bind = d_intrinsic(dom, ctx, prototype, "bind")) == NULL) ||
-            (dom->fn_proxy == NULL && (dom->fn_proxy = d_intrinsic(dom, ctx, global, "Proxy")) == NULL) ||
-            d_method(dom, ctx, prototype, "toString", to_string, 0, 0) < 0 ||
-            (dom->to_string_chrome = d_retain(dom, ctx, JS_GetPropertyStr(ctx, prototype, "toString"))) == NULL)
-            shown = -1;
-    } else if (JS_DefinePropertyValueStr(ctx, prototype, "toString", JS_DupValue(ctx, dom->to_string_chrome->value),
-                                         JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0)
-        shown = -1;
-    JS_FreeValue(ctx, prototype);
-    return shown;
+    if (!to_string_is(dom, ctx, dom->to_string_engine)) return 0;
+    JSValueConst prototype = dom->fn_prototype->value;
+    if (dom->to_string_chrome != NULL)
+        return JS_DefinePropertyValueStr(ctx, prototype, "toString", JS_DupValue(ctx, dom->to_string_chrome->value),
+                                         JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0 ? -1 : 0;
+    if (d_method(dom, ctx, prototype, "toString", to_string, 0, 0) < 0) return -1;
+    return (dom->to_string_chrome = d_retain(dom, ctx, JS_GetPropertyStr(ctx, prototype, "toString"))) == NULL ? -1 : 0;
 }
 
 /* The engine's toString back, unless the page has put another of its own
  * over Chrome's. */
-static void to_string_gone(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
+static void to_string_gone(os64_dom_t *dom, JSContext *ctx)
 {
-    if (dom->to_string_engine == NULL) return;
-    JSValue prototype = function_prototype(ctx, global);
-    if (JS_IsException(prototype)) {
+    if (dom->to_string_chrome == NULL || !to_string_is(dom, ctx, dom->to_string_chrome)) return;
+    if (JS_DefinePropertyValueStr(ctx, dom->fn_prototype->value, "toString",
+                                  JS_DupValue(ctx, dom->to_string_engine->value),
+                                  JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0)
         JS_FreeValue(ctx, JS_GetException(ctx));
-        return;
-    }
-    JSValue now = JS_GetPropertyStr(ctx, prototype, "toString");
-    if (JS_IsException(now)) JS_FreeValue(ctx, JS_GetException(ctx));
-    else if ((dom->to_string_chrome == NULL || d_same_object(now, dom->to_string_chrome)) &&
-             JS_DefinePropertyValueStr(ctx, prototype, "toString", JS_DupValue(ctx, dom->to_string_engine->value),
-                                       JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0)
-        JS_FreeValue(ctx, JS_GetException(ctx));
-    JS_FreeValue(ctx, now);
-    JS_FreeValue(ctx, prototype);
 }
 
 /* Window Management's screen.isExtended, [SecureContext] in Chrome:
@@ -749,7 +776,7 @@ static JSValue extended_member(JSContext *ctx, JSValueConst self, int argc, JSVa
     (void)argc;
     (void)argv;
     os64_dom_t *dom = d_member_callback(ctx, self, &magic, data, OS64_JS_ABI_ID);
-    if (dom == NULL) return JS_EXCEPTION;
+    if (dom == NULL || !chrome_shown(dom, ctx)) return JS_EXCEPTION;
     if (dom->screen == NULL || !JS_IsObject(self) || JS_VALUE_GET_PTR(self) != JS_VALUE_GET_PTR(dom->screen->value))
         return JS_ThrowTypeError(ctx, "Screen member requires screen");
     return JS_FALSE;
@@ -777,6 +804,7 @@ static int screen_extended(os64_dom_t *dom, JSContext *ctx, bool show)
     return done;
 }
 
+/* Every one of Chrome's members away, whichever of them are there. */
 static void take_away(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype)
 {
     for (int i = 0; i < CH_NAVIGATOR; i++) {
@@ -796,15 +824,17 @@ static void take_away(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype)
         JS_DeleteProperty(ctx, global, atom, 0);
         JS_FreeAtom(ctx, atom);
     }
-    to_string_gone(dom, ctx, global);
     JS_FreeValue(ctx, global);
+    to_string_gone(dom, ctx);
     (void)screen_extended(dom, ctx, false);
 }
 
-static int put_in_place(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype)
+/* All of Chrome `major`'s members in place; -1, with an exception
+ * pending, when one could not be. */
+static int put_in_place(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype, unsigned major)
 {
     JSValue global = d_binding_global(dom, ctx);
-    int placed = ua_show(dom, ctx, global);
+    int placed = ua_show(dom, ctx, global, major);
     for (int i = 0; i < CH_NAVIGATOR && placed == 0; i++)
         if ((i != CH_USER_AGENT_DATA || d_secure_context(dom)) &&
             d_accessor(dom, ctx, prototype, kNavigator[i], chrome_member, i, false) < 0)
@@ -812,21 +842,19 @@ static int put_in_place(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype)
     if (placed == 0 && (d_idl_members(ctx, prototype) < 0 || pdf_show(dom, ctx) < 0)) placed = -1;
     if (placed == 0 && d_secure_context(dom)) placed = screen_extended(dom, ctx, true);
     if (placed == 0) placed = put(ctx, global, "chrome", chrome_object(dom, ctx));
-    if (placed == 0) placed = to_string_show(dom, ctx, global);
+    if (placed == 0) placed = to_string_show(dom, ctx);
     JS_FreeValue(ctx, global);
     return placed;
 }
 
+/* The binding's members brought to its agent (d_agent_changed). A change
+ * is the agent's major against the one installed, so one Chrome to
+ * another is a change: the old major's members go before the new one's
+ * come. chrome_major is written only once the members match it. */
 void d_chrome_agent(os64_dom_t *dom)
 {
-    unsigned major = 0;
-    if (dom->user_agent != NULL && d_provider_enter(dom)) {
-        major = way_chrome_major(dom->user_agent(dom->user_agent_opaque));
-        d_provider_leave(dom);
-    }
-    bool was = dom->chrome_major != 0;
-    dom->chrome_major = major;
-    if ((major != 0) == was || dom->plugins == NULL) return;
+    unsigned major = way_chrome_major(dom->agent);
+    if (major == dom->chrome_major || dom->plugins == NULL) return;
     os64_js_outcome_t outcome;
     JSContext *ctx = os64_js_realm_context(dom->realm, OS64_JS_ABI_ID, &outcome);
     if (ctx == NULL) return;
@@ -835,11 +863,38 @@ void d_chrome_agent(os64_dom_t *dom)
         JS_FreeValue(ctx, JS_GetException(ctx));
         return;
     }
+    if (dom->chrome_major != 0) {
+        take_away(dom, ctx, prototype);
+        dom->chrome_major = 0;
+    }
     /* A binding that cannot make them (its memory spent) has none of
      * them, rather than some. */
-    if (major == 0 || put_in_place(dom, ctx, prototype) < 0) {
-        JS_FreeValue(ctx, JS_GetException(ctx));
-        take_away(dom, ctx, prototype);
+    if (major != 0) {
+        if (put_in_place(dom, ctx, prototype, major) == 0) dom->chrome_major = major;
+        else {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+            take_away(dom, ctx, prototype);
+        }
     }
     JS_FreeValue(ctx, prototype);
+}
+
+/* What the Modern Web's window objects row installs for the Chrome agent,
+ * whatever the agent: HTML's Plugin and MimeType interfaces, every
+ * agent's; and Function.prototype, its toString and bind, and Proxy, taken
+ * here, before any page runs, so Chrome's toString finds the engine's own
+ * whatever a page has put in their places by the time the agent is set. */
+int d_chrome_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
+{
+    if (pdf_interfaces_install(dom, ctx, global) < 0) return -1;
+    JSValue function = JS_GetPropertyStr(ctx, global, "Function");
+    if (JS_IsException(function)) return -1;
+    dom->fn_prototype = d_retain(dom, ctx, JS_GetPropertyStr(ctx, function, "prototype"));
+    JS_FreeValue(ctx, function);
+    if (dom->fn_prototype == NULL ||
+        (dom->to_string_engine = d_intrinsic(dom, ctx, dom->fn_prototype->value, "toString")) == NULL ||
+        (dom->fn_bind = d_intrinsic(dom, ctx, dom->fn_prototype->value, "bind")) == NULL ||
+        (dom->fn_proxy = d_intrinsic(dom, ctx, global, "Proxy")) == NULL)
+        return -1;
+    return 0;
 }

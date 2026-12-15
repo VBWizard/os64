@@ -372,6 +372,7 @@ static void dom_warm_process(const char *family)
 #include "test_dom_own_realm.inc"
 #include "test_dom_fullscreen_frame.inc"
 #include "test_dom_mse_frame.inc"
+#include "test_dom_chrome_frame.inc"
 #include "test_dom_recovery.inc"
 #include "test_dom_recovery_host.inc"
 #include "test_dom_retention.inc"
@@ -1008,7 +1009,7 @@ int main(int argc, char **argv)
     if(dom_part("frame-birth-engine-sweep")){dom_frame_birth_engine_sweep();}
     if(dom_part("classic")){dom_classic_cases();}
     if(dom_part("modern")){dom_modern_cases();}
-    if(dom_part("chrome")){dom_chrome_cases();}
+    if(dom_part("chrome")){dom_chrome_cases();dom_chrome_frame_cases();}
     if(dom_part("names")){dom_names_cases();}
     if(dom_part("pointer")){dom_pointer_cases();}
     if(dom_part("custom")){dom_custom_cases();}

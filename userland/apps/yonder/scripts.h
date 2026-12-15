@@ -878,7 +878,13 @@ uint64_t yonder_scripts_tasks(const yonder_scripts_t *scripts);
 // How many bytes the last task handed to document.write: the audit's too.
 uint64_t yonder_scripts_written(const yonder_scripts_t *scripts);
 
+// The page's agent: the provider every binding of this page reads it from
+// (os64_dom_set_user_agent), its own now and each frame's as it is bound.
 void yonder_scripts_set_user_agent(yonder_scripts_t *scripts, const char *(*provider)(void *), void *opaque);
+// The agent the provider answers changed (CHROME_LIKE.md § 4): every live
+// binding of this page, its own and each frame's, reads it again now. A
+// root's call; a frame's host is refused.
+void yonder_scripts_agent_changed(yonder_scripts_t *scripts);
 // document.cookie's provider (os64_dom_set_cookies), copied, for the
 // binding made now or later. NULL: the document is cookie-averse.
 void yonder_scripts_set_cookies(yonder_scripts_t *scripts, const os64_dom_cookies_t *cookies);

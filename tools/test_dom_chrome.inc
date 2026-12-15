@@ -271,6 +271,107 @@ static void dom_chrome_to_string_cases(void)
 }
 #undef CHROME_NATIVE
 
+/* THE AGENT CHANGES UNDER A LIVE PAGE (CHROME_LIKE.md § 4's table): every
+ * read follows the agent last set, together, and nothing answers for the
+ * one before. The page replaces bind, Proxy and window.Function before
+ * Chrome's agent first arrives, which Chrome's toString never sees. */
+#define CHROME_120_UA "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) " \
+                      "Chrome/120.0.0.0 Safari/537.36"
+#define CHROME_ENGINE_PUSH "'function push() {\\n    [native code]\\n}'"
+#define CHROME_V8_PUSH "'function push() { [native code] }'"
+/* What a page sees of its agent, one line: the agent, vendor, productSub,
+ * window.chrome, the plugins, how push prints, userAgentData; and a
+ * brand list's real brands, the made-up one left out. */
+#define CHROME_SIG "function sig(){return [navigator.userAgent,navigator.vendor,navigator.productSub,typeof window.chrome," \
+    "navigator.plugins.length,String(Array.prototype.push),'userAgentData' in navigator].join('|')}" \
+    "function versions(b){return b.filter(function(x){return x.brand.indexOf('Not')!==0})" \
+    ".map(function(x){return x.brand+'/'+x.version}).sort().join()}"
+static void chrome_agent_now(DomFixture *f, const char *agent)
+{
+    chrome_agent = agent;
+    os64_dom_set_user_agent(f->binding, chrome_agent_of, NULL);
+}
+static void dom_chrome_agent_change_cases(void)
+{
+    os64_dom_options_t options = os64_dom_default_options();
+    options.url = "https://example.test/";
+    DomFixture f = fixture_new(&options);
+    if (!fixture_ready(&f)) return;
+    chrome_agent_now(&f, FIREFOX_UA);
+    dom_script(&f, CHROME_ASSERT CHROME_SIG
+        "assert(sig()==='" FIREFOX_UA "||20100101|undefined|0|'+" CHROME_ENGINE_PUSH "+'|false',sig());"
+        "window.engineToString=Function.prototype.toString;window.realBind=Function.prototype.bind;"
+        "window.RealProxy=Proxy;window.RealFunction=Function;"
+        "Function.prototype.bind=function(){throw Error('the page\\'s bind')};"
+        "window.Proxy=function(){throw Error('the page\\'s Proxy')};window.Function=function Function(){};",
+        "chrome-change-firefox");
+    chrome_agent_now(&f, CHROME_UA);
+    dom_script(&f, CHROME_ASSERT CHROME_SIG
+        "assert(sig()==='" CHROME_UA "|Google Inc.|20030107|object|5|'+" CHROME_V8_PUSH "+'|true',sig());"
+        "assert(String(realBind.call(function a(){},null))==='function () { [native code] }','a bound function');"
+        "assert(String(new RealProxy(function p(){},{}))==='function () { [native code] }','a proxy');"
+        "var t=Object.getOwnPropertyDescriptor(RealFunction.prototype,'toString').value;"
+        "assert(t!==engineToString&&t.name==='toString','Chrome\\'s, on the realm\\'s Function.prototype');"
+        "assert(!Function.prototype.hasOwnProperty('toString'),'not on the page\\'s Function');"
+        "window.ua=navigator.userAgentData;window.brands158=ua.brands;window.chrome158=window.chrome;"
+        "window.chromeToString=t;window.firstPlugin=navigator.plugins[0];"
+        "window.memory=Object.getOwnPropertyDescriptor(Navigator.prototype,'deviceMemory').get;"
+        "assert(versions(ua.brands)==='Chromium/158,Google Chrome/158',versions(ua.brands));",
+        "chrome-change-158");
+    /* A typed Chrome agent of another major is a change. */
+    chrome_agent_now(&f, CHROME_120_UA);
+    dom_script(&f, CHROME_ASSERT CHROME_SIG
+        "assert(sig()==='" CHROME_120_UA "|Google Inc.|20030107|object|5|'+" CHROME_V8_PUSH "+'|true',sig());"
+        "assert(navigator.userAgentData===ua&&ua.brands!==brands158&&Object.isFrozen(ua.brands)&&ua.brands===ua.brands,"
+        "'the same NavigatorUAData, a new frozen list');"
+        "assert(versions(ua.brands)==='Chromium/120,Google Chrome/120',versions(ua.brands));"
+        "assert(versions(ua.toJSON().brands)==='Chromium/120,Google Chrome/120','toJSON');"
+        "assert(window.chrome!==chrome158&&typeof chrome.loadTimes==='function','a new window.chrome');"
+        "assert(navigator.plugins[0]===firstPlugin&&RealFunction.prototype.toString===chromeToString,'the same objects');"
+        "window.high=null;ua.getHighEntropyValues(['uaFullVersion','fullVersionList']).then(function(v){high=v});",
+        "chrome-change-120");
+    os64_js_outcome_t outcome;
+    check(os64_dom_timer_fire(f.binding, os64_dom_timer_next(f.binding), &outcome) && outcome.status == OS64_JS_OK,
+          "chrome: the hints answer in a task");
+    dom_script(&f, CHROME_ASSERT CHROME_SIG
+        "assert(high&&high.uaFullVersion==='120.0.0.0'&&versions(high.fullVersionList)==="
+        "'Chromium/120.0.0.0,Google Chrome/120.0.0.0',JSON.stringify(high));",
+        "chrome-change-120-hints");
+    /* Back to another agent: nothing a page kept answers for Chrome. */
+    chrome_agent_now(&f, FIREFOX_UA);
+    dom_script(&f, CHROME_ASSERT CHROME_SIG
+        "assert(sig()==='" FIREFOX_UA "||20100101|undefined|0|'+" CHROME_ENGINE_PUSH "+'|false',sig());"
+        "assert(RealFunction.prototype.toString===engineToString,'the engine\\'s is back');"
+        "assert(chromeToString.call([].push)===" CHROME_ENGINE_PUSH ",'a kept Chrome toString prints as the engine');"
+        "function refused(f){try{f()}catch(e){return e instanceof TypeError}return false}"
+        "assert(refused(function(){return ua.brands})&&refused(function(){return ua.toJSON()}),'a kept NavigatorUAData');"
+        "assert(refused(function(){return memory.call(navigator)}),'a kept getter');"
+        "assert(refused(function(){return chrome158.loadTimes()})&&refused(function(){return chrome158.app.getDetails()}),"
+        "'a kept window.chrome');"
+        "window.rejected=null;ua.getHighEntropyValues([]).catch(function(e){rejected=e.name});",
+        "chrome-change-back");
+    dom_script(&f, CHROME_ASSERT "assert(rejected==='TypeError','a kept getHighEntropyValues rejects');",
+               "chrome-change-back-rejected");
+    /* Chrome 158 again, another agent, then Chrome 120: the brands are
+     * 120's, whatever major they were last made for. */
+    chrome_agent_now(&f, CHROME_UA);
+    chrome_agent_now(&f, FIREFOX_UA);
+    chrome_agent_now(&f, CHROME_120_UA);
+    dom_script(&f, CHROME_ASSERT CHROME_SIG
+        "assert(versions(navigator.userAgentData.brands)==='Chromium/120,Google Chrome/120',"
+        "versions(navigator.userAgentData.brands));",
+        "chrome-change-158-away-120");
+    /* A toString the page puts there under another agent is kept when
+     * Chrome's agent comes. */
+    chrome_agent_now(&f, FIREFOX_UA);
+    dom_script(&f, CHROME_ASSERT "RealFunction.prototype.toString=function mine(){return 'mine'};", "chrome-change-mine");
+    chrome_agent_now(&f, CHROME_UA);
+    dom_script(&f, CHROME_ASSERT "assert(RealFunction.prototype.toString.name==='mine','a page\\'s own is kept');"
+               "assert(navigator.vendor==='Google Inc.'&&typeof chrome==='object','the rest arrived');",
+               "chrome-change-mine-kept");
+    fixture_free(&f);
+}
+
 static void dom_chrome_cases(void)
 {
     /* Device Memory as Chrome approximates it, from what the host says
@@ -411,8 +512,7 @@ static void dom_chrome_cases(void)
     dom_chrome_window_cases();
     dom_chrome_ua_cases();
     dom_chrome_to_string_cases();
+    dom_chrome_agent_change_cases();
 }
 
-#undef CHROME_ASSERT
-#undef FIREFOX_UA
 #undef CHROME_GETTER

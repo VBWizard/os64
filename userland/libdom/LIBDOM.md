@@ -1265,10 +1265,12 @@ on Windows reports; and `Function.prototype.toString` prints a native
 function on one line as V8 does (`function push() { [native code] }`, a
 bound function and a proxy with no name), over the engine's own, which
 prints a script's function and every other one. The host
-sets its agent after the binding is made (`os64_dom_set_user_agent`), so
-these are put in place then and taken away when an agent that is not
-Chrome's is set; without the switch there is no Navigator interface and
-none of them.
+sets its agent after the binding is made (`os64_dom_set_user_agent`) and
+again whenever it changes. The binding copies the agent each time
+(`d_agent_changed`), every member that says the agent reads that copy, and
+in the same call these are put in place, taken away, or taken away and put
+back for another Chrome major (CHROME_LIKE.md § 4 is the table). Without
+the switch there is no Navigator interface and none of them.
 An element's own scroll is a row of its own (CSSOM View § 7, `view.c`'s
 `d_element_scroll_install`): setters beside the classic `scrollLeft` and
 `scrollTop` getters, `scrollWidth` and `scrollHeight`, and `scroll`,

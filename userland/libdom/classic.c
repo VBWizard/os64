@@ -310,13 +310,13 @@ enum { C_IMAGES, C_FORMS, C_ELEMENTS, C_STYLE, C_TITLE, C_NAME, C_SRC, C_WIDTH, 
  * own allocation budget bounds. */
 #define COOKIE_READ_FIRST (16 * 1024)
 
-/* Agent-derived members borrow the provider's text through interpretation
- * and copying. Constant Navigator members need no identity-provider call. */
+/* The members that say the agent read the binding's copy of it
+ * (d_agent_changed), refused, as the host's services are, once the
+ * document's are inactive. Constant Navigator members read nothing. */
 static JSValue agent_member(os64_dom_t *dom, JSContext *ctx, int magic)
 {
-    if (!d_provider_begin(dom, ctx)) return JS_EXCEPTION;
-    const char *agent = dom->user_agent != NULL ? dom->user_agent(dom->user_agent_opaque) : NULL;
-    if (agent == NULL) agent = "yonder/1.0 (os64)";
+    if (!d_delivery_active(dom)) return d_error(ctx, "InvalidStateError", "The document's host service is inactive");
+    const char *agent = dom->agent != NULL ? dom->agent : "yonder/1.0 (os64)";
     const char *text = agent;
     switch (magic) {
     case C_APP_VERSION: {
@@ -330,17 +330,15 @@ static JSValue agent_member(os64_dom_t *dom, JSContext *ctx, int magic)
         break;
     case C_PRODUCT_SUB:
         /* HTML's compatibility mode follows the browser identity the host
-         * supplies: Chrome (way_chrome_major, the one question), WebKit,
-         * or the Gecko-shaped fallback. */
+         * supplies: Chrome (way_chrome_major), WebKit, or the Gecko-shaped
+         * fallback. */
         text = way_chrome_major(agent) != 0 || contains(agent,"Safari/") ? "20030107" : "20100101";
         break;
     case C_VENDOR:
         text = way_chrome_major(agent) != 0 ? "Google Inc." : contains(agent,"Safari/") ? "Apple Computer, Inc." : "";
         break;
     }
-    JSValue result = JS_NewString(ctx, text);
-    d_provider_leave(dom);
-    return result;
+    return JS_NewString(ctx, text);
 }
 
 static JSValue classic(JSContext *ctx, JSValueConst self, int argc,
@@ -516,6 +514,28 @@ void os64_dom_set_user_agent(os64_dom_t *dom, const char *(*provider)(void *), v
     if (dom == NULL || dom->closed || dom->departure_finishing || dom->departure_finished) return;
     dom->user_agent = provider;
     dom->user_agent_opaque = opaque;
+    d_agent_changed(dom);
+}
+
+/* THE BINDING'S AGENT (CHROME_LIKE.md § 4) is one state: the provider's
+ * text when the host last set it, copied here, which every member that
+ * says the agent reads, and everything else that follows the agent is
+ * brought to it in this call, so no read answers for the agent before
+ * (Chrome's members stay as they were only when the realm cannot be
+ * entered, d_chrome_agent). A provider that cannot be asked (the
+ * document's services inactive), or a copy the binding's budget refuses,
+ * leaves yonder's own. */
+void d_agent_changed(os64_dom_t *dom)
+{
+    char *copy = NULL;
+    if (dom->user_agent != NULL && d_provider_enter(dom)) {
+        const char *agent = dom->user_agent(dom->user_agent_opaque);
+        size_t length = agent != NULL ? os64_strlen(agent) : 0;
+        if (agent != NULL && (copy = d_alloc(dom, length + 1)) != NULL) os64_memcpy(copy, agent, length + 1);
+        d_provider_leave(dom);
+    }
+    d_free(dom, dom->agent);
+    dom->agent = copy;
     d_chrome_agent(dom);
 }
 

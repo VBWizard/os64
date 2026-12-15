@@ -1880,6 +1880,7 @@ static void binding_free(os64_dom_t *dom)
     d_performance_free(dom);
     d_member_census_free(dom);
     d_free(dom, dom->binding_origin);
+    d_free(dom, dom->agent);
     d_kept_free_all(dom);
     for (DValue *entry = dom->values; entry != NULL;) {
         DValue *next = entry->next;
