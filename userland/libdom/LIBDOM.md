@@ -1202,7 +1202,8 @@ navigator has the rest of HTML's Navigator, beside the classic
 `userAgent`, `appName`, `appVersion` and `platform`: NavigatorID's
 constants (`appCodeName`, `product`, `vendorSub`, and `productSub` and
 `vendor` as the navigator compatibility mode of the agent's browser has
-them: Chrome's, WebKit's for Safari, else Gecko's), `language` and
+them: Chrome's (libway's `way_chrome_major`), WebKit's for Safari, else
+Gecko's), `language` and
 `languages` (libjs's `OS64_JS_LOCALE`, the locale Intl is to format in;
 `languages` one frozen array of it and its language alone, the tags every
 agent's Accept-Language sends), `onLine` true, since nothing tells a page
@@ -1214,6 +1215,15 @@ page reads the attribute's absence as one somebody removed), and, there
 being no PDF viewer, `pdfViewerEnabled`
 and `javaEnabled()` false and `plugins` and `mimeTypes` an empty
 `PluginArray` and `MimeTypeArray`, each the same object every read.
+Under the Chrome agent Navigator.prototype has what Chrome's has and the
+other browsers' do not (`chrome.c`, docs/design/pending/CHROME_LIKE.md):
+`deviceMemory`, the host's `options.memory` approximated as Chrome does
+(the nearer power of two in GiB, the lower when halfway, held between 2
+and 32; 2 when the host says nothing), and `doNotTrack` null. The host
+sets its agent after the binding is made (`os64_dom_set_user_agent`), so
+they are put in place then and taken away when an agent that is not
+Chrome's is set; without the switch there is no Navigator interface and
+none of them.
 An element's own scroll is a row of its own (CSSOM View § 7, `view.c`'s
 `d_element_scroll_install`): setters beside the classic `scrollLeft` and
 `scrollTop` getters, `scrollWidth` and `scrollHeight`, and `scroll`,

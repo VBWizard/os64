@@ -267,6 +267,9 @@ typedef struct {
     // (devicePixelRatio), given `opaque`; NULL is 1000.
     os64_dom_screen_t screen;
     uint32_t (*zoom)(void *opaque);
+    // The machine's installed memory in bytes, for navigator.deviceMemory
+    // under the Chrome agent (os64_dom_options_t's memory); 0, not known.
+    uint64_t memory;
     // A script's requests, fetch() and XMLHttpRequest's (dom.h § A
     // SCRIPT'S REQUESTS), given `opaque`. `request` submits the page
     // `serial`'s request `token` and answers its job id (cancelled through

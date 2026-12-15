@@ -213,6 +213,10 @@ typedef struct {
     void (*timing)(void *opaque, os64_dom_timing_t *out);
     /* What `screen` reports, copied at creation. */
     os64_dom_screen_t screen;
+    /* The machine's installed memory in bytes, which navigator.deviceMemory
+     * approximates under the Chrome agent (chrome.c); 0, not known, answers
+     * the least Chrome reports. */
+    uint64_t memory;
     /* The page's zoom in thousandths, asked when devicePixelRatio is read:
      * a page zoomed to 125% is told 1.25, as Chrome tells it. NULL is
      * 1000. It must not enter JS. */

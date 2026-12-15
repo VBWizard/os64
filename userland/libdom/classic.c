@@ -515,6 +515,7 @@ void os64_dom_set_user_agent(os64_dom_t *dom, const char *(*provider)(void *), v
     if (dom == NULL || dom->closed || dom->departure_finishing || dom->departure_finished) return;
     dom->user_agent = provider;
     dom->user_agent_opaque = opaque;
+    d_chrome_agent(dom);
 }
 
 void os64_dom_set_cookies(os64_dom_t *dom, const os64_dom_cookies_t *cookies)

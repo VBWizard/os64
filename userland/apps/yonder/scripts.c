@@ -1313,6 +1313,7 @@ static void binding_options(yonder_scripts_t *s, os64_dom_options_t *options)
     options->timing = timing;
     if (s->options.screen.width > 0 && s->options.screen.height > 0)
         options->screen = s->options.screen;
+    options->memory = s->options.memory;
     options->zoom = zoom;
     options->broken = broken;
     options->refused = refused;

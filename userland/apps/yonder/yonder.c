@@ -157,6 +157,9 @@ static uint64_t ledger_sample_ticks(void)
 static yonder_storage_t *s_storage;
 static char s_storage_said[OS64_PATH_MAX + 96];
 static os64_dom_screen_t s_screen;
+// The machine's installed memory, for navigator.deviceMemory; 0 when the
+// kernel would not say.
+static uint64_t s_memory;
 
 // THE COOKIE FILE (cookies.h): the jar kept in the profile folder, by
 // yonder.conf's `cookies`; NULL keeps the jar for the window's life alone.
@@ -23954,7 +23957,7 @@ static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state
         .fed = {(void *)(uintptr_t)serial, fed_open, fed_close, fed_add, fed_remove_buffer, fed_evict, fed_take,
                 fed_parse, fed_poll, fed_reset, fed_remove, fed_set, fed_ranges, fed_duration, fed_end,
                 fed_type_supported, fed_can_retype, fed_retype},
-        .storage = s_storage, .timing = &g.stream.timing, .screen = s_screen, .zoom = script_zoom,
+        .storage = s_storage, .timing = &g.stream.timing, .screen = s_screen, .memory = s_memory, .zoom = script_zoom,
         .request = script_request, .run = script_run, .release = script_release, .more = script_more,
         .referrer = referrer, .last_modified = modified, .focus = script_focus,
         .ledger = s_ledger != YONDER_LEDGER_OFF, .ledger_profile = s_ledger == YONDER_LEDGER_PROFILE,
@@ -37377,11 +37380,15 @@ int main(int argc, char **argv)
     s_bells = true;
     os64_strcopy(s_title_worn, sizeof(s_title_worn), title);
     // The display, for `screen`: what a window may take of it is not known
-    // here, so it is all of it.
+    // here, so it is all of it. And the machine's memory, for
+    // navigator.deviceMemory.
     {
         uint32_t sw = 0, sh = 0;
         if (os64_gui_screen_info(&sw, &sh) == 0 && sw > 0 && sh > 0 && sw <= INT32_MAX && sh <= INT32_MAX)
             s_screen = (os64_dom_screen_t){(int32_t)sw, (int32_t)sh, (int32_t)sw, (int32_t)sh, 24};
+        os64_memory_t mem = {0};
+        if (os64_memory(&mem) == 0)
+            s_memory = mem.total;
     }
     g.hover_link = g.pressed_link = -1;
     s_env.replaced_size = replaced_size;

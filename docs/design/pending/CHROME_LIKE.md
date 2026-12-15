@@ -55,6 +55,14 @@ other agent. What only Chrome has asks it, in libdom and in yonder alike,
 the members that were Chrome's before this arc (navigator's `productSub`
 and `vendor`) among them.
 
+What only Chrome has is put on the page by libdom's `chrome.c` once the
+host has said which agent it is (`os64_dom_set_user_agent`, which comes
+after the binding is made, so nothing at install time knows the agent),
+and taken away again if the host then sets another: a page under Firefox's
+agent does not have `navigator.deviceMemory`, as Firefox's does not. These
+members live on the interfaces the Modern Web's switch makes, so without
+the switch there are none of them.
+
 The major version is also all Chrome needs to name itself to a script and
 on the wire. Chromium derives the brand list (`sec-ch-ua`'s value,
 `navigator.userAgentData.brands`) from it: a made-up brand beside
@@ -105,3 +113,26 @@ HTTP2.md's capture C1) and 158 (`"Chromium";v="158", "Not.A/Brand";v="24",
 "Google Chrome";v="158"`, the reference's `userAgentData.brands`), in
 `tools/test_way_origin_host.c`'s `chrome_agent`. yonder's host suite holds
 the preset's lines byte for byte.
+
+### CL.2 `navigator.deviceMemory` and `navigator.doNotTrack` (Chrome agent)
+
+Two getters on Navigator.prototype under the Chrome agent, with the
+reference's descriptors (enumerable, configurable, `get deviceMemory` and
+`get doNotTrack`, length 0, no setter), absent under any other agent.
+
+`deviceMemory` approximates the machine's memory as Chrome does (checked
+against `third_party/blink/common/device_memory/approximated_device_memory.cc`,
+`CalculateAndSetApproximatedDeviceMemory`): the installed memory in whole
+MiB goes to the nearer power of two, the lower when it is exactly
+halfway, is given in GiB, and is held between 2 and 32, Chrome's bounds
+off Android (the Device Memory spec leaves the bounds to the browser). The
+memory is the host's: yonder passes the kernel's `total`
+(`os64_memory`) as `os64_dom_options_t`'s `memory`, and a host that says
+nothing gets the floor. `doNotTrack` is null, Chrome's answer while the
+person has not asked sites not to track them.
+
+`tools/test_dom_chrome.inc` (the DOM host suite's `chrome` part) holds the
+descriptors, the rounding at and around each halfway point and both
+bounds, and the members' coming and going as the agent is set to Chrome,
+to Firefox, Safari and yonder's own, and unset. No WPT directory in the
+ledger covers Device Memory, and its suites run under yonder's own agent.

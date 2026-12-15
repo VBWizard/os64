@@ -772,6 +772,10 @@ struct os64_dom {
     DValue *languages, *plugins, *mime_types;
     const char *(*user_agent)(void *opaque);
     void *user_agent_opaque;
+    /* The agent's Chrome major version as it was last set
+     * (way_chrome_major), 0 for any other agent: whether the Chrome
+     * agent's own members are installed (chrome.c). */
+    unsigned chrome_major;
     os64_dom_cookies_t cookies;
     DValue *prototypes[D_PROTO_COUNT];
     DValue *buckets[D_BUCKETS];
@@ -1949,6 +1953,10 @@ bool d_secure_context(const os64_dom_t *context);
 int d_bars_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 int d_external_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 int d_crypto_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
+/* The Chrome agent's own members (chrome.c, CHROME_LIKE.md § 4): put in
+ * place or taken away as the agent set for the binding becomes Chrome's or
+ * stops being it. */
+void d_chrome_agent(os64_dom_t *dom);
 void d_audio_contexts_reap(os64_dom_t *dom);
 bool d_audio_decode_poll(os64_dom_t *);
 bool d_audio_decode_due(const os64_dom_t *);

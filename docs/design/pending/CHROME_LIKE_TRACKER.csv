@@ -1,7 +1,7 @@
 id,task,depends_on,status,done_in,notes
 CL.0,"navigator.webdriver: false, every agent (WebDriver's NavigatorAutomationInformation)",,review,,"Batch 1. CHROME_LIKE.md § 5 CL.0"
 CL.1,"The Chrome preset says 158; sec-ch-ua's brand list derived from the major version as Chromium's grease does",,review,,"Batch 1. CHROME_LIKE.md § 5 CL.1. The old 157 string is an alias"
-CL.2,"navigator.deviceMemory and navigator.doNotTrack under the Chrome agent",CL.1,todo,,"Batch 1. hardwareConcurrency is left alone"
+CL.2,"navigator.deviceMemory and navigator.doNotTrack under the Chrome agent",CL.1,review,,"Batch 1. CHROME_LIKE.md § 5 CL.2. hardwareConcurrency is left alone"
 CL.3,"Plugins under the Chrome agent: pdfViewerEnabled, the five PDF plugins and two MIME types, Plugin and MimeType",CL.1,todo,,"Batch 1. Claims a viewer yonder does not have: a DEBTS row"
 CL.4,"window.chrome under the Chrome agent: loadTimes(), csi(), app",CL.1,todo,,"Batch 1"
 CL.5,"navigator.userAgentData under the Chrome agent, from the same brand list as the sec-ch-ua header",CL.1,todo,,"Batch 1. [SecureContext]"
