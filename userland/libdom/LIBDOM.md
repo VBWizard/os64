@@ -438,7 +438,9 @@ interface names (§ P1-Da's rows), and with it off makes a plain Event
 whatever it is asked. An event reads `type`, `target`, `srcElement`, `currentTarget`,
 `eventPhase`, `bubbles`, `cancelable`, `defaultPrevented`, `timeStamp` (the
 host's clock), `isTrusted`, and the writable old spellings `returnValue` and
-`cancelBubble`. With the switch off, host events also carry the mouse
+`cancelBubble`. `isTrusted` is [LegacyUnforgeable], so it is no member of
+`Event.prototype`: each event holds it as an own accessor, enumerable and
+not configurable, its getter one function per realm (`d_event_new_proto`). With the switch off, host events also carry the mouse
 fields (`clientX/Y`, `pageX/Y`, `screenX/Y`, `button`, `which`,
 `relatedTarget`) or the key fields (`key`, `keyCode`, `charCode`, `which`)
 and the modifier flags, as data; with it on, each is the UI event its kind

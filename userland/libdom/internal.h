@@ -823,6 +823,10 @@ struct os64_dom {
      * d_event_install): levels of the chain with the Modern Web surface on
      * or off; its row names them. */
     DValue *event_target_prototype, *window_prototype;
+    /* isTrusted's getter, "get isTrusted", made once at d_event_install and
+     * shared by every event of this realm: isTrusted is [LegacyUnforgeable],
+     * so each event holds it as an own accessor (d_event_new_proto). */
+    DValue *event_trusted_get;
     bool sweep_pending;
     DListener *invoking;
     /* THE TURN'S OWN LISTS, so a check the loop makes every turn, or after
@@ -1684,7 +1688,9 @@ JSValue d_event_new(os64_dom_t *dom, JSContext *ctx, const char *type, bool bubb
  * fires so (a checkbox's input). */
 void d_event_set_composed(os64_dom_t *dom, JSValueConst event);
 /* d_event_new with the event's prototype `prototype` when it is an object
- * (an Event interface's own, PopStateEvent's and the rest), else Event's. */
+ * (an Event interface's own, PopStateEvent's and the rest), else Event's.
+ * Every event libdom makes, the host's and a script's, is made here, and
+ * given its own isTrusted here. */
 JSValue d_event_new_proto(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype, const char *type,
                           bool bubbles, bool cancelable, bool trusted);
 /* `new Event(type, {bubbles, cancelable})`'s steps, the event's prototype

@@ -364,3 +364,41 @@ the `userAgent` and `webdriver` getters, `HTMLElement`, `Navigator`,
 async function. The test also covers the TypeError, the descriptor, the
 three lines under another agent, the same function when Chrome's agent
 returns, and a page's own `toString` kept.
+
+### CL.26 `isTrusted` on every event (every agent)
+
+DOM declares `isTrusted` `[LegacyUnforgeable]` (Chromium's
+`third_party/blink/renderer/core/dom/events/event.idl` says the same), and
+Web IDL defines an unforgeable attribute on the instance, not the
+prototype: an own accessor property, enumerable, not configurable, with a
+getter and no setter. So `Object.getOwnPropertyDescriptor(event,
+'isTrusted')` is a descriptor in every other browser, and a page that asks
+for it is asking whether a person made the event. libdom had it on
+`Event.prototype`, where that answer was `undefined`.
+
+Every event libdom makes, the host's input and a script's `new Event`,
+`document.createEvent` and every subclass alike, is made by
+`d_event_new_proto`, which now defines `isTrusted` on it. The getter is one
+function per realm, `get isTrusted`, made at `d_event_install` by
+`d_accessor` and kept on the binding; `Event.prototype` no longer has the
+member. Web IDL takes the property from the declaring interface's
+unforgeables object, so every event of a realm shares Event's getter.
+Chrome 159, measured headless, makes one getter per interface per realm: a
+`MouseEvent`'s and a `KeyboardEvent`'s differ, and `createEvent('MouseEvent')`
+shares `MouseEvent`'s. libdom follows Web IDL here; a page would have to
+compare two events' getters to see it.
+
+What an event costs: one property defined on a new object, whose shape the
+engine shares across events, and an atom looked up. Measured on the host
+(a million events in a script, cycles counted around it, one CPU,
+optimized build): `new Event` went from about 1,840 to 2,310 cycles, and
+`document.createEvent` from about 6,000 to 6,600. Nothing is allocated for
+the property beyond its slot.
+
+`tools/test_dom_events.inc` (`dom_event_trusted_cases`) holds the
+reference capture's `dom.eventCtors` rows for each interface libdom has
+(`isTrusted=false own=isTrusted`), Chrome's descriptor, the getter's name
+and length, its absence from `Event.prototype`, that it cannot be deleted,
+set or redefined, that `for-in` reaches it first, and a host key event
+that is trusted with the same getter and stops being trusted after
+`initEvent`.
