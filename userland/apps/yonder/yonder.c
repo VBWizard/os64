@@ -23527,10 +23527,11 @@ static bool history_fragment(void *opaque, const char *url, bool replace);
 static uint32_t history_length(void *opaque);
 
 // document.activeElement's and hasFocus()'s answer for the page whose
-// document is `opaque`: the focus chain's (focus_chain_answer), so the page
-// on screen and the frames holding the focus say they have it, and no page
-// off screen does. Whether the window itself has the person's focus is not
-// followed (DEBTS.md), so the page on screen always says it has.
+// document is `opaque` (focus_chain_answer): the page arriving says it has
+// the focus, from its first script; with none arriving, the page on screen
+// and the frames holding the focus say they have it; no other page does.
+// Whether the window itself has the person's focus is not followed
+// (DEBTS.md), so the window's current page always says it has.
 static bool focus_chain_answer(const void *opaque, const os64_html_node_t **focused);
 static bool script_focus(void *opaque, const os64_html_node_t **focused)
 {

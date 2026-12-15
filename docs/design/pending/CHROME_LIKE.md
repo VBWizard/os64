@@ -402,3 +402,53 @@ and length, its absence from `Event.prototype`, that it cannot be deleted,
 set or redefined, that `for-in` reaches it first, and a host key event
 that is trusted with the same getter and stops being trusted after
 `initEvent`.
+
+### CL.27 `document.hasFocus()` while a page arrives (every agent)
+
+HTML's "has focus steps" ask whether the document is the top-level
+traversable's, and on the chain to its focused area. A navigation makes
+the new document the navigable's active document when it commits, before
+the parser has run a line, and the document it replaces is unloaded then.
+So in other browsers every script an arriving page runs, inline, at
+`DOMContentLoaded` and at `load`, is told the document has the focus, and
+the page being replaced is gone.
+
+yonder brings a page in differently: the page on screen stays on screen,
+and live, while the next one is parsed (`g.stream`), runs its
+`DOMContentLoaded` (`g.finishing`), and waits for its style sheets
+(`g.coming`), and only then is it swapped in. The focus chain answered for
+the page on screen alone, so an arriving page heard `false`.
+
+The rule: the window's current root is the newest of these that has a
+document: the stream's, then the one finishing, then the one waiting for
+its sheets, then the page on screen. That root's chain has the focus.
+
+| page | state | `hasFocus()` | `activeElement` |
+|---|---|---|---|
+| top-level | arriving (parsed, finishing, waiting for sheets) | true | the body |
+| top-level | on screen, nothing arriving | true | the focused control, the frame holding the focus, else the body |
+| top-level | on screen while another arrives (leaving) | false | the body |
+| frame | of an arriving page | false | the body |
+| frame | of the page on screen, on the focus chain | true | the focused control, a frame below, else the body |
+| frame | of the page on screen, off the chain | false | the body |
+| frame | of a leaving page | false | the body |
+
+`activeElement` is the body (else the document element) whenever nothing
+in the document is focused, focus or not, which libdom already did; an
+inline script in the head, before the body is parsed, reads the document
+element, as HTML has it. Chrome answers `null` there (it gives the body or
+nothing), which is not followed. A script's `focus()` in an arriving page
+is carried out once the page is shown, which is the DEBTS row on `focus()`
+taking effect after the task that asked. A page whose arrival is abandoned
+(a download, a failure, another navigation) leaves the page on screen the
+current root again. The leaving page's own scripts depart as the next
+page's parse begins, so of a leaving page it is its frames that ask.
+
+`tools/pages/focus-arriving.html` writes what an inline script, a
+`DOMContentLoaded` listener and a `load` listener hear; headless Chrome
+159 answers true at all three (once in three runs false at
+`DOMContentLoaded`, headless giving its window the focus late).
+`tools/test_yonder_document.inc` (`document_focus_arriving_case`) holds
+each state: the page being parsed, its script after a fetch, its
+`DOMContentLoaded`, a timer while it waits for its sheet, and `load`, with
+the page on screen answering false while another is parsed or waits.
