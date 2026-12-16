@@ -443,6 +443,11 @@ static void dom_chrome_agent_change_cases(void)
         "assert(words(function(){return Navigator.prototype.userAgent})==='TypeError: Illegal invocation',"
         "words(function(){return Navigator.prototype.userAgent}));"
         "assert(words(function(){return memory.call({})})==='TypeError: Illegal invocation','Chrome\\'s own member');"
+"window.borrowed=function(){var g=function(n,k){return Object.getOwnPropertyDescriptor(window[n].prototype,k).get};"
+        "return [['Navigator','userAgent'],['Screen','width'],['PluginArray','length'],['MimeTypeArray','length']]"
+        ".map(function(m){return words(function(){return g(m[0],m[1]).call({})})}).join('|')};"
+        "assert(borrowed()==='TypeError: Illegal invocation|TypeError: Illegal invocation|TypeError: Illegal invocation|"
+        "TypeError: Illegal invocation',borrowed());"
         "assert(words(function(){new 5})==='TypeError: 5 is not a constructor','V8\\'s words');",
         "chrome-change-158");
     /* A typed Chrome agent of another major is a change. */
@@ -479,8 +484,10 @@ static void dom_chrome_agent_change_cases(void)
         "'a kept captureStackTrace');"
         "assert(new Error('x').stack.indexOf('Error: x')!==0,'QuickJS\\'s stack again');"
         "assert(words(function(){new Navigator()})==='TypeError: Illegal constructor'&&"
-        "words(function(){return Navigator.prototype.userAgent})==='TypeError: Navigator member requires navigator'&&"
+        "words(function(){return Navigator.prototype.userAgent})==='TypeError: Expected a Navigator'&&"
         "words(function(){new 5})==='TypeError: not a function','the binding\\'s and QuickJS\\'s words again');"
+        "assert(borrowed()==='TypeError: Expected a Navigator|TypeError: Expected a Screen|TypeError: Expected a PluginArray|"
+        "TypeError: Expected a MimeTypeArray',borrowed());"
         "window.rejected=null;ua.getHighEntropyValues([]).catch(function(e){rejected=e.name});",
         "chrome-change-back");
     dom_script(&f, CHROME_ASSERT "assert(rejected==='TypeError','a kept getHighEntropyValues rejects');",

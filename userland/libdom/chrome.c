@@ -82,9 +82,10 @@ static JSValue chrome_member(JSContext *ctx, JSValueConst self, int argc, JSValu
     (void)argc;
     (void)argv;
     os64_dom_t *dom = d_member_callback(ctx, self, &magic, data, OS64_JS_ABI_ID);
+    /* The navigator it is called on answers, from its own window, while
+     * that window has Chrome's members. */
+    if (dom != NULL) dom = d_receiver_binding(dom, ctx, self, D_RECEIVER_NAVIGATOR);
     if (dom == NULL || !chrome_shown(dom, ctx)) return JS_EXCEPTION;
-    if (!JS_IsObject(self) || JS_VALUE_GET_PTR(self) != JS_VALUE_GET_PTR(dom->navigator->value))
-        return d_throw_receiver(ctx, "Navigator member requires navigator");
     switch (magic) {
     case CH_DEVICE_MEMORY: return JS_NewInt32(ctx, device_memory(dom->options.memory));
     case CH_USER_AGENT_DATA: return JS_DupValue(ctx, dom->ua_data->value);
@@ -809,9 +810,10 @@ static JSValue extended_member(JSContext *ctx, JSValueConst self, int argc, JSVa
     (void)argc;
     (void)argv;
     os64_dom_t *dom = d_member_callback(ctx, self, &magic, data, OS64_JS_ABI_ID);
+    /* The screen it is called on answers, as a navigator does
+     * (chrome_member). */
+    if (dom != NULL) dom = d_receiver_binding(dom, ctx, self, D_RECEIVER_SCREEN);
     if (dom == NULL || !chrome_shown(dom, ctx)) return JS_EXCEPTION;
-    if (dom->screen == NULL || !JS_IsObject(self) || JS_VALUE_GET_PTR(self) != JS_VALUE_GET_PTR(dom->screen->value))
-        return d_throw_receiver(ctx, "Screen member requires screen");
     return JS_FALSE;
 }
 

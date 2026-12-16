@@ -1674,9 +1674,9 @@ static JSValue pdf_list(JSContext *ctx, JSValueConst self, int argc, JSValueCons
     if (dom == NULL) return JS_EXCEPTION;
     bool plugins = (magic & L_PLUGINS) != 0;
     magic &= ~L_PLUGINS;
-    DValue *list = plugins ? dom->plugins : dom->mime_types;
-    if (!JS_IsObject(self) || JS_VALUE_GET_PTR(self) != JS_VALUE_GET_PTR(list->value))
-        return JS_ThrowTypeError(ctx, plugins ? "Expected the PluginArray" : "Expected the MimeTypeArray");
+    /* The list it is called on answers, with its own window's entries. */
+    dom = d_receiver_binding(dom, ctx, self, plugins ? D_RECEIVER_PLUGINS : D_RECEIVER_MIME_TYPES);
+    if (dom == NULL) return JS_EXCEPTION;
     if (magic == L_LENGTH) return JS_NewUint32(ctx, d_pdf_list_length(dom, plugins));
     if (magic == L_REFRESH) return JS_UNDEFINED;
     if (argc < 1) return JS_ThrowTypeError(ctx, "Missing argument");

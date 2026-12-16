@@ -564,6 +564,37 @@ bool d_same_object(JSValueConst value, const DValue *held)
     return held != NULL && JS_IsObject(value) && JS_VALUE_GET_PTR(value) == JS_VALUE_GET_PTR(held->value);
 }
 
+/* A binding's own object of a kind d_receiver_binding serves; NULL where
+ * it has none. */
+static const DValue *receiver_object(const os64_dom_t *dom, DReceiver kind)
+{
+    switch (kind) {
+    case D_RECEIVER_SCREEN: return dom->screen;
+    case D_RECEIVER_PLUGINS: return dom->plugins;
+    case D_RECEIVER_MIME_TYPES: return dom->mime_types;
+    default: return dom->navigator;
+    }
+}
+
+os64_dom_t *d_receiver_binding(os64_dom_t *dom, JSContext *ctx, JSValueConst self, DReceiver kind)
+{
+    static const char *const kExpected[] = {
+        [D_RECEIVER_NAVIGATOR] = "Expected a Navigator", [D_RECEIVER_SCREEN] = "Expected a Screen",
+        [D_RECEIVER_PLUGINS] = "Expected a PluginArray", [D_RECEIVER_MIME_TYPES] = "Expected a MimeTypeArray"};
+    if (d_same_object(self, receiver_object(dom, kind))) return dom;
+    os64_dom_t *owner = NULL;
+    for (size_t i = 0; dom->cluster && i < dom->cluster->count; ++i) {
+        os64_dom_t *member = dom->cluster->members[i];
+        /* A binding made without the Modern Web's objects holds little of
+         * what a member of one made with them answers with: the two's
+         * objects are not each other's kind. */
+        if (member->options.modern == dom->options.modern && d_same_object(self, receiver_object(member, kind)))
+            owner = member;
+    }
+    if (owner == NULL) d_throw_receiver(ctx, kExpected[kind]);
+    return owner;
+}
+
 DValue *d_intrinsic(os64_dom_t *dom, JSContext *ctx, JSValueConst from, const char *name)
 {
     JSValue value = JS_GetPropertyStr(ctx, from, name);
