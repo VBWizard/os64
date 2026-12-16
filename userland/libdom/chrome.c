@@ -811,7 +811,7 @@ static JSValue extended_member(JSContext *ctx, JSValueConst self, int argc, JSVa
     os64_dom_t *dom = d_member_callback(ctx, self, &magic, data, OS64_JS_ABI_ID);
     if (dom == NULL || !chrome_shown(dom, ctx)) return JS_EXCEPTION;
     if (dom->screen == NULL || !JS_IsObject(self) || JS_VALUE_GET_PTR(self) != JS_VALUE_GET_PTR(dom->screen->value))
-        return JS_ThrowTypeError(ctx, "Screen member requires screen");
+        return d_throw_receiver(ctx, "Screen member requires screen");
     return JS_FALSE;
 }
 

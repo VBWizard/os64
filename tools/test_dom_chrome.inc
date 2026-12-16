@@ -223,7 +223,7 @@ static void dom_chrome_ua_cases(void)
         "var p=Screen.prototype,d=Object.getOwnPropertyDescriptor(p,'isExtended');"
         "assert(d&&d.get.name==='get isExtended'&&d.set===undefined&&d.enumerable&&d.configurable,'an attribute');"
         "var k=Object.keys(p);assert(k[k.length-1]==='isExtended','Screen\\'s last: '+k.join());"
-        "var e;try{d.get.call({})}catch(x){e=x}assert(e instanceof TypeError,'on a screen only');",
+        "var e;try{d.get.call({})}catch(x){e=x}assert(e instanceof TypeError&&e.message==='Illegal invocation','on a screen only');",
         "chrome-screen-extended");
     chrome_agent = FIREFOX_UA;
     os64_dom_set_user_agent(f.binding, chrome_agent_of, NULL);
@@ -376,17 +376,22 @@ static int chrome_error_members(JSContext *ctx)
     JS_FreeValue(ctx, global);
     return held < 0 ? -1 : held == 2 ? 1 : held == 0 ? 0 : -1;
 }
-static void chrome_agent_now(DomFixture *f, const char *agent)
+/* The agent set, Chrome's members expected in or not (`shown`): the
+ * engine's error dialect is V8's exactly while they are in. */
+static void chrome_agent_shown(DomFixture *f, const char *agent, bool shown)
 {
     chrome_agent = agent;
     os64_dom_set_user_agent(f->binding, chrome_agent_of, NULL);
-    /* The engine's error dialect is V8's while Chrome's members are in. */
     os64_js_outcome_t outcome;
     JSContext *ctx = os64_js_context(f->runtime, OS64_JS_ABI_ID, &outcome);
-    JSErrorDialect expected = strstr(agent, "Chrome/") != NULL ? JS_ERROR_DIALECT_V8 : JS_ERROR_DIALECT_DEFAULT;
+    JSErrorDialect expected = shown ? JS_ERROR_DIALECT_V8 : JS_ERROR_DIALECT_DEFAULT;
     check(ctx != NULL && JS_GetErrorDialect(ctx) == expected, "chrome: the error dialect follows the agent");
-    check(ctx != NULL && chrome_error_members(ctx) == (expected == JS_ERROR_DIALECT_V8),
+    check(ctx != NULL && chrome_error_members(ctx) == shown,
           "chrome: Error holds captureStackTrace and stackTraceLimit exactly under V8's dialect");
+}
+static void chrome_agent_now(DomFixture *f, const char *agent)
+{
+    chrome_agent_shown(f, agent, strstr(agent, "Chrome/") != NULL);
 }
 static void dom_chrome_agent_change_cases(void)
 {
@@ -559,7 +564,7 @@ static void dom_chrome_agent_page_property_cases(void)
         dom_script(&f, source, "chrome-page-property-held");
         const char *expected = i == 0 ? kAll : kNone;
         for (int set = 0; set < 2; set++) {
-            chrome_agent_now(&f, CHROME_UA);
+            chrome_agent_shown(&f, CHROME_UA, i == 0);
             snprintf(source, sizeof(source), CHROME_ASSERT "%s"
                      "assert(navigator.userAgent==='" CHROME_UA "','the agent');"
                      "assert(members()==='%s','case %zu, set %d: '+members());assert(%s,'the page\\'s own stays');",

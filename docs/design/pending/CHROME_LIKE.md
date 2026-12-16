@@ -537,8 +537,8 @@ dialect takes it away while it is still the realm's own, and setting the
 default gives it back, not enumerable, where the global has none.
 
 **The binding's words.** A member of `Navigator.prototype` asked of
-anything but the navigator is refused with `TypeError: Illegal
-invocation`, and `new` of an interface with no constructor with
+anything but the navigator, and `screen.isExtended` of anything but the
+screen, is refused with `TypeError: Illegal invocation`, and `new` of an interface with no constructor with
 `TypeError: Failed to construct 'Navigator': Illegal constructor`. The
 name is the interface's own, held as the function's data, whatever the
 new target or the page's `name` is now; a call without `new` is plain
