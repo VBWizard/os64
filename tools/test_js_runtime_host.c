@@ -2164,8 +2164,8 @@ static void intl_first_sweep(const os64_js_config_t *config, const char *setup, 
 }
 
 /* INTL'S OWN MATCHES ARE NOT THE PAGE'S (libjs patch 0058, INTL.md):
- * after a match of the page's, every Intl operation that matches with a
- * regular expression of intl.js's own, and a spread of the others, leave
+ * after a match of the page's, Intl operations that match with a regular
+ * expression of intl.js's own, and a spread of the others, leave
  * RegExp.$1, lastMatch and input as the page's match left them; a match
  * the page makes in an argument's toString during one is recorded. Chrome
  * 159's answers are the kit's chrome-like/d5/chrome_r3_intl.txt. */

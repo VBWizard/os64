@@ -381,7 +381,7 @@
     },
     {
       "path": "patches/0061-error-frames-at-first-throw.patch",
-      "sha256": "8642db07453313b487b7d1545709e5dc7c404ace97da86ce6f573ad2418a5daf",
+      "sha256": "1034c9024a6afb83af5f357c69aea3c1bf7b4de82e7453831631e5187fb58c86",
       "reason": "Where script throws an Error that holds no frames and needs no backtrace (a host made it with a `stack` of its own, as a structured clone's reader does), take that throw's frames onto it for the host (JS_GetErrorFrames), under either dialect: nothing laid out, `stack` untouched, a refused allocation leaving the error and the pending exception as they were; a later throw finds them held. An Error that already holds frames costs one more load at each frame the exception passes, and allocates nothing."
     }
   ],

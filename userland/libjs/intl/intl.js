@@ -145,9 +145,9 @@ const pad = (s, n) => apply(s_padStart, s, [n, '0']);
 const zeros = n => n > 0 ? pad('', n) : '';      // n zeros, written natively (n may be large)
 const join = (a, sep) => apply(a_join, a, [sep]);
 const sortStrings = a => apply(a_sort, a, [(x, y) => x < y ? -1 : x > y ? 1 : 0]);
-// Every match of intl.js's own is made here: on one of its own literals,
-// with a string, under a hold of the realm's legacy RegExp statics (the C
-// half's exec), so the page's last match is left as it was.
+// intl.js makes its own matches here: on one of its own literals, with a
+// string, under a hold of the realm's legacy RegExp statics (the C half's
+// exec), so the page's last match is left as it was.
 const exec = (re, s) => heldExec(r_exec, re, s);
 // split and a character swap written out: String.prototype.split and
 // replace ask the separator or pattern for Symbol.split or Symbol.replace,

@@ -987,16 +987,19 @@ Each group asked Chrome 159 first, from pages in the kit's
   one only rejected. With the branch disabled, six runtime checks and
   three DOM checks a profile fail. The other ways an Error-class object is
   made without frames keep their paths: an Error with no `stack` at all
-  (`JS_NewError` in libdom's `core.c`, `Promise.any`'s `AggregateError`)
-  is laid out and captured where script throws it, as before; the
-  out-of-memory Error is born with the empty `stack` and is captured at
-  the label when memory allows; a `DOMException` is a class of libdom's,
-  no Error to the engine. Chrome places every uncaught error at its throw,
+  (`JS_NewError` in libdom's `core.c`, `Promise.any`'s `AggregateError`,
+  the engine's out-of-memory Error, which is made with none) is laid out
+  and captured where script throws it, as before; a `DOMException` is a
+  class of libdom's, no Error to the engine. Chrome places every uncaught error at its throw,
   and yonder places one where it got its frames (DEBTS.md).
 
 The gates, once, on the final tree (both groups): `tools/test_js_prepare.py`
 passes; the runtime host 43,879 and 144,651 checks, 0 failures, 0 live
-allocations; the contract-header, port, realms (21,305), engine and
+allocations (the first is under the second round's though 38 checks were
+added: intl.js changed, so what each first construction allocates moved,
+and a refusal sweep of 400 allocations or more takes every other one
+past the 64th, which a first `NumberFormat`'s 411 now is); the
+contract-header, port, realms (21,305), engine and
 support (43,862) gates pass; test262 under the default dialect 11,379 of
 11,697, failure for failure as in the second round; the DOM host's 155
 parts 707,478 and 1,249,241 checks, 0 failed; yonder's scripted-page
