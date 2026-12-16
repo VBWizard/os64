@@ -1152,6 +1152,67 @@ static void v8_edge_cases(void)
     os64_js_destroy(runtime);
 }
 
+/* A ROPE IS A STRING (libjs patches 0053 to 0055): a page that joins a
+ * piece longer than 512 units to another makes a rope, which JS_IsString
+ * calls a string and which is laid out unlike one. An error's name and
+ * message, a function's name, a constructor's name and a Symbol.toStringTag
+ * that are ropes are written whole, and say what the same text made flat
+ * says; so does a rope made deep by a loop of joins. Each answer is
+ * compared with the flat text's, and its head is read, so a rope written as
+ * no name fails as surely as one read as a JSString. */
+static void rope_cases(void)
+{
+    static const struct { const char *rope, *flat, *head; } kTexts[] = {
+        {"'R'+big", "('R'+big).slice(0)", "Rxxx"},
+        {"deep()", "deep().slice(0)", "dXXX"},
+    };
+    /* each returns what the text in `n` gives, with `h` its head */
+    static const struct { const char *body, *what; bool v8_only; } kSites[] = {
+        {"var e=new Error('m');e.message=n;return e.stack.split('\\n')[0]",
+         "an Error's message that is a rope, through its stack", true},
+        {"var e=new Error('m');e.name=n;return e.stack.split('\\n')[0]",
+         "an Error's name that is a rope, through its stack", true},
+        {"var o={name:n,message:n};Error.captureStackTrace(o);return o.stack.split('\\n')[0]",
+         "a name and a message that are ropes, through captureStackTrace", true},
+        {"var e=new Error('m');e.message=n;try{new e}catch(x){return x.message}",
+         "an engine TypeError writing an Error whose message is a rope", true},
+        {"function C(){}Object.defineProperty(C,'name',{value:n});try{new(new C)}catch(x){return x.message}",
+         "an engine TypeError writing an object whose constructor's name is a rope", true},
+        {"var o={toString:function(){return 'z'}};o[Symbol.toStringTag]=n;try{new o}catch(x){return x.message}",
+         "an engine TypeError writing an object whose Symbol.toStringTag is a rope", true},
+        {"var f=function(){return new Error('m').stack};Object.defineProperty(f,'name',{value:n});"
+         "return f().split('\\n').filter(function(l){return l.indexOf('    at '+h)==0})[0]",
+         "a frame whose function's name is a rope", false},
+        {"try{new(Object.defineProperty(()=>1,'name',{value:n}))}catch(x){return x.message}",
+         "an engine TypeError naming a function whose name is a rope", false},
+    };
+    os64_js_config_t config = fixture_config();
+    os64_js_outcome_t outcome;
+    os64_js_runtime_t *runtime = create_fixture(&config);
+    if (!runtime) return;
+    JSContext *context = os64_js_context(runtime, OS64_JS_ABI_ID, &outcome);
+    check(execute_fixture(runtime,
+          "globalThis.big='x'.repeat(600);"
+          "globalThis.deep=function(){var s='d';for(var i=0;i<200;i++)s=s+(i%2?big:big.toUpperCase());return s};",
+          &outcome) == OS64_JS_OK, "the ropes' fixture");
+    for (int dialect = 0; dialect < 2; dialect++) {
+        check(JS_SetErrorDialect(context, dialect ? JS_ERROR_DIALECT_V8 : JS_ERROR_DIALECT_DEFAULT) == 0,
+              "a rope's dialect");
+        for (size_t s = 0; s < sizeof(kSites) / sizeof(kSites[0]); s++) {
+            if (kSites[s].v8_only && !dialect) continue;
+            for (size_t t = 0; t < sizeof(kTexts) / sizeof(kTexts[0]); t++) {
+                char source[1024];
+                snprintf(source, sizeof(source),
+                         "var h='%s';function at(n){%s}var r=at(%s),f=at(%s);"
+                         "return [typeof r=='string'&&r===f,typeof r=='string'&&r.indexOf(h)>=0]",
+                         kTexts[t].head, kSites[s].body, kTexts[t].rope, kTexts[t].flat);
+                check(dialect_says(runtime, source, "true,true"), kSites[s].what);
+            }
+        }
+    }
+    os64_js_destroy(runtime);
+}
+
 /* WHAT AN UNREAD ERROR COSTS (libjs patch 0054, CHROME_LIKE.md § 5 CL.12):
  * errors of one class made the same way share their shapes in either
  * dialect, and under v8 an error never read holds Error.stackTraceLimit's
@@ -4784,6 +4845,7 @@ int main(int argc, char **argv)
     numeric_name_cases();
     error_cost_cases();
     v8_edge_cases();
+    rope_cases();
     error_wording_cases();
     symbol_dispose_cases();
     legacy_caller_cases();

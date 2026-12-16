@@ -121,7 +121,7 @@
      JS_FreeContext(js_autoinit_get_realm(pr));
  }
  
-@@ -8680,12 +8734,25 @@
+@@ -8684,12 +8738,25 @@
      return capture->count;
  }
  
@@ -147,8 +147,8 @@
      ctx->error_dialect = dialect;
      return 0;
  }
-@@ -8765,16 +8832,264 @@
-         dbuf_put_jsstring(dbuf, str);
+@@ -8782,16 +8849,264 @@
+         dbuf_put_jsstring(dbuf, JS_MKPTR(JS_TAG_STRING, (JSString *)str));
  }
  
 +/* os64: what a v8 stack's first line may name, found without running
@@ -185,22 +185,22 @@
 +
 +/* os64: V8's first line (ErrorUtils::ToString): "name: message", the name
 +   alone when the message is empty and the message alone when the name is;
-+   a missing name is "Error". `name` and `message` are strings, or
-+   undefined for none. */
++   a missing name is "Error". `name` and `message` are strings or ropes,
++   each written whole, or undefined for none. */
 +static void js_error_header_put(DynBuf *dbuf, JSValueConst name, JSValueConst message)
 +{
 +    BOOL has_name, has_message;
 +
-+    has_name = !JS_IsString(name) || JS_VALUE_GET_STRING(name)->len != 0;
-+    has_message = JS_IsString(message) && JS_VALUE_GET_STRING(message)->len != 0;
++    has_name = !JS_IsString(name) || string_rope_get_len(name) != 0;
++    has_message = JS_IsString(message) && string_rope_get_len(message) != 0;
 +    if (!JS_IsString(name))
 +        dbuf_putstr(dbuf, "Error");
 +    else
-+        dbuf_put_jsstring(dbuf, JS_VALUE_GET_STRING(name));
++        dbuf_put_jsstring(dbuf, name);
 +    if (has_name && has_message)
 +        dbuf_putstr(dbuf, ": ");
 +    if (has_message)
-+        dbuf_put_jsstring(dbuf, JS_VALUE_GET_STRING(message));
++        dbuf_put_jsstring(dbuf, message);
 +}
 +
 +/* os64: that line with the name and message that are strings, where
@@ -250,14 +250,14 @@
 +                                JSValueConst name, JSObject *p,
 +                                JSFunctionBytecode *b, int line, int col)
 +{
-+    BOOL named = JS_IsString(name) && JS_VALUE_GET_STRING(name)->len != 0 &&
++    BOOL named = JS_IsString(name) && string_rope_get_len(name) != 0 &&
 +        !(b && b->func_name == JS_ATOM__eval_);
 +    BOOL native = !b || b->is_host_implementation;
 +    const JSString *file;
 +
 +    dbuf_putstr(dbuf, "\n    at ");
 +    if (named) {
-+        dbuf_put_jsstring(dbuf, JS_VALUE_GET_STRING(name));
++        dbuf_put_jsstring(dbuf, name);
 +        dbuf_putstr(dbuf, " (");
 +    }
 +    if (native || !b->has_debug) {
@@ -305,7 +305,7 @@
 +        parts[i] = JS_ToString(ctx, part);
 +        if (JS_IsException(parts[i]))
 +            goto done;
-+        size += 3 * (size_t)JS_VALUE_GET_STRING(parts[i])->len;
++        size += 3 * (size_t)string_rope_get_len(parts[i]);
 +    }
 +    js_dbuf_init(ctx, &dbuf);
 +    dbuf_claim(&dbuf, size);
@@ -416,7 +416,7 @@
  {
      JSStackFrame *sf;
      JSValue str;
-@@ -8783,25 +9098,51 @@
+@@ -8800,25 +9115,51 @@
      JSObject *p;
      JSValue held_error;
      JSErrorCapture *capture;
@@ -471,7 +471,7 @@
      }
      capture = js_malloc(ctx, sizeof(*capture) + count * sizeof(capture->frames[0]));
      if (!capture)
-@@ -8809,7 +9150,9 @@
+@@ -8826,7 +9167,9 @@
      capture->count = 0;
      /* A frame's line is written in pieces; room for a few dozen typical
         lines up front keeps the buffer from being regrown for each. */
@@ -482,7 +482,7 @@
      if (filename) {
          const char *address;
          n = capture->count;
-@@ -8821,108 +9164,232 @@
+@@ -8838,108 +9181,232 @@
          capture->frames[n].line = line_num != -1 ? line_num : 0;
          capture->frames[n].column = line_num != -1 ? col_num : 0;
          capture->count++;
@@ -549,11 +549,11 @@
          capture->frames[n].line = 0;
          capture->frames[n].column = 0;
 -        dbuf_putstr(&dbuf, "    at ");
--        if (JS_IsUndefined(name) || JS_VALUE_GET_STRING(name)->len == 0 ||
--            string_get(JS_VALUE_GET_STRING(name), 0) == 0)
+-        if (JS_IsUndefined(name) || string_rope_get_len(name) == 0 ||
+-            string_rope_get(name, 0) == 0)
 -            dbuf_putstr(&dbuf, "<anonymous>");
 -        else
--            dbuf_put_jsstring(&dbuf, JS_VALUE_GET_STRING(name));
+-            dbuf_put_jsstring(&dbuf, name);
 -
          p = JS_VALUE_GET_OBJ(sf->cur_func);
          if (js_class_has_bytecode(p->class_id)) {
@@ -592,11 +592,11 @@
 +            continue;
 +        }
 +        dbuf_putstr(&dbuf, "    at ");
-+        if (JS_IsUndefined(name) || JS_VALUE_GET_STRING(name)->len == 0 ||
-+            string_get(JS_VALUE_GET_STRING(name), 0) == 0)
++        if (JS_IsUndefined(name) || string_rope_get_len(name) == 0 ||
++            string_rope_get(name, 0) == 0)
 +            dbuf_putstr(&dbuf, "<anonymous>");
 +        else
-+            dbuf_put_jsstring(&dbuf, JS_VALUE_GET_STRING(name));
++            dbuf_put_jsstring(&dbuf, name);
 +        if (!b) {
              dbuf_printf(&dbuf, " (native)");
 +        } else if (b->has_debug) {
@@ -763,7 +763,7 @@
          return FALSE;
      return TRUE;
  }
-@@ -8945,6 +9412,7 @@
+@@ -8962,6 +9429,7 @@
          /* out of memory: throw JS_NULL to avoid recursing */
          obj = JS_NULL;
      } else {
@@ -771,7 +771,7 @@
          JS_DefinePropertyValue(ctx, obj, JS_ATOM_message,
                                 JS_NewString(ctx, buf),
                                 JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
-@@ -9462,6 +9930,7 @@
+@@ -9479,6 +9947,7 @@
      js_instantiate_prototype, /* JS_AUTOINIT_ID_PROTOTYPE */
      js_module_ns_autoinit, /* JS_AUTOINIT_ID_MODULE_NS */
      JS_InstantiateFunctionListItem2, /* JS_AUTOINIT_ID_PROP */
@@ -779,7 +779,7 @@
  };
  
  /* warning: 'prs' is reallocated after it */
-@@ -43587,6 +44056,7 @@
+@@ -43604,6 +44073,7 @@
      JS_FreeValue(ctx, proto);
      if (JS_IsException(obj))
          return obj;
@@ -787,7 +787,7 @@
      arg_index = (magic == JS_AGGREGATE_ERROR);
  
      message = argv[arg_index++];
-@@ -58633,7 +59103,7 @@
+@@ -58650,7 +59120,7 @@
              return -1;
          }
      }

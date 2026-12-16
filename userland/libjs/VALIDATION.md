@@ -951,6 +951,21 @@ profiles (43,350 and 144,161 checks, 0 failures, 0 live allocations). test262's
 patch (654 of 654). `tools/test_js_prepare.py` pins the three-argument
 compensation.
 
+## The outside review's first round validation
+
+An outside review of patches 0053 to 0060 found three things; each fix is
+held by a case that fails without it.
+
+- A rope is a string: the runtime host's `rope_cases` give an Error's
+  message and name, a name and message given to `captureStackTrace`, an
+  Error's message, a constructor's name and a `Symbol.toStringTag` in an
+  engine TypeError, a function's name in its frame and in "is not a
+  constructor", each as a rope of 601 units and as a rope made deep by 200
+  joins, in each dialect the path runs in, and compare every answer with
+  the same text made flat. With one site put back to reading a rope as a
+  `JSString` (the constructor's name in `js_v8_value_text`), the sanitized
+  probe stops on a heap overflow in `string_get`.
+
 ## The second cold read's fixes validation
 
 A cold read of patches 0053 to 0060 and their binding found seven

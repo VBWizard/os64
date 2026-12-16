@@ -16,7 +16,7 @@
 +typedef struct JSRegExpLegacy {
 +    BOOL enabled;
 +    BOOL held; /* a host's own matching: nothing is recorded (JS_HoldRegExpLegacy) */
-+    JSValue subject; /* the string last matched, or JS_UNDEFINED */
++    JSValue subject; /* the string last matched (a JSString, never a rope), or JS_UNDEFINED */
 +    JSValue input; /* RegExp.input: the subject, or what was assigned since */
 +    int count; /* the last match's groups, the whole match included */
 +    int32_t pairs[2 * 10]; /* start and end of the match and $1..$9; -1 unmatched */
@@ -61,7 +61,7 @@
      JS_FreeValue(ctx, ctx->error_ctor);
      JS_FreeValue(ctx, ctx->internal_error_ctor);
      JS_FreeValue(ctx, ctx->function_ctor);
-@@ -51171,6 +51191,45 @@
+@@ -51302,6 +51322,45 @@
      return 0;
  }
  
@@ -80,11 +80,11 @@
 +    if (!l->enabled || l->held)
 +        return;
 +    subject = JS_MKPTR(JS_TAG_STRING, str);
-+    if (!JS_IsString(l->subject) || JS_VALUE_GET_STRING(l->subject) != str) {
++    if (JS_VALUE_GET_TAG(l->subject) != JS_TAG_STRING || JS_VALUE_GET_STRING(l->subject) != str) {
 +        JS_FreeValue(ctx, l->subject);
 +        l->subject = JS_DupValue(ctx, subject);
 +    }
-+    if (!JS_IsString(l->input) || JS_VALUE_GET_STRING(l->input) != str) {
++    if (JS_VALUE_GET_TAG(l->input) != JS_TAG_STRING || JS_VALUE_GET_STRING(l->input) != str) {
 +        JS_FreeValue(ctx, l->input);
 +        l->input = JS_DupValue(ctx, subject);
 +    }
@@ -107,7 +107,7 @@
  static JSValue js_regexp_exec(JSContext *ctx, JSValueConst this_val,
                                int argc, JSValueConst *argv)
  {
-@@ -51244,6 +51303,7 @@
+@@ -51375,6 +51434,7 @@
          int prop_flags;
          JSProperty props[4];
          
@@ -115,7 +115,7 @@
          if (re_flags & (LRE_FLAG_GLOBAL | LRE_FLAG_STICKY)) {
              if (js_regexp_set_lastIndex(ctx, this_val,
                                          (capture[1] - str_buf) >> shift) < 0)
-@@ -51468,6 +51528,7 @@
+@@ -51599,6 +51659,7 @@
              }
              break;
          }
@@ -123,7 +123,7 @@
          start = (capture[0] - str_buf) >> shift;
          end = (capture[1] - str_buf) >> shift;
          last_index = end;
-@@ -52292,6 +52353,146 @@
+@@ -52423,6 +52484,146 @@
      return A;
  }
  
@@ -140,7 +140,7 @@
 +    if (magic == 0)
 +        return JS_IsString(l->input) ? JS_DupValue(ctx, l->input) :
 +            JS_AtomToString(ctx, JS_ATOM_empty_string);
-+    if (!JS_IsString(l->subject))
++    if (JS_VALUE_GET_TAG(l->subject) != JS_TAG_STRING)
 +        return JS_AtomToString(ctx, JS_ATOM_empty_string);
 +    str = JS_VALUE_GET_STRING(l->subject);
 +    switch(magic) {

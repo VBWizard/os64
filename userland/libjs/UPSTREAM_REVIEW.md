@@ -323,9 +323,14 @@ gives for its compiled name, asked only of a plain ASCII name, which
 `JS_AtomGetStrRT` answers with the atom's own text; and a function the
 host prepared as its own implementation (`JS_PrepareHostImplementation`)
 is laid out as a native frame. With no handler and no host implementation
-the text is byte for byte what it was. `get_prop_string` keeps its
-behaviour on top of a new `get_prop_string_value` that borrows the value
-instead of copying its text. `JSContext` gains the dialect byte and the
+the text is byte for byte what it was. `get_prop_string` sits on top of a
+new `get_prop_string_value`, which borrows the value instead of copying
+its text and answers a rope (the string a page makes by joining a piece
+longer than 512 units) as the string it is, where upstream passed one over
+as no string: a function whose name is a rope is named in its frame and in
+"is not a constructor". A rope is never read as a `JSString`, whose layout
+it does not share: `dbuf_put_jsstring` writes either kind from its pieces,
+with nothing allocated. `JSContext` gains the dialect byte and the
 handler with its opaque pointer. The public structures add
 `JSErrorFrame` and two enums and change none, so the ABI identifier
 stays. Covered by the runtime host suite's error-stack cases and the DOM
@@ -340,8 +345,8 @@ with `js_backtrace_put_v8` instead of QuickJS's form; the frames' text becomes t
 autoinit kind, `JS_AUTOINIT_ID_ERROR_STACK`, whose function writes the
 first line (`js_error_header_part` reads `name` and `message` as data
 properties only, a string or a primitive `JS_ToString` writes without
-running anything, and `js_error_header_put` writes the line) at the
-first read, and whose free frees
+running anything, and `js_error_header_put` writes the line, a rope
+whole) at the first read, and whose free frees
 the text. `js_autoinit_free` gains that free. Under `v8` an Error that
 already holds a capture is not laid out again where it is thrown
 (`is_backtrace_needed`). `js_error_stack_first` adds `stack`, holding
@@ -371,7 +376,8 @@ templates are `JS_V8_*` macros beside QuickJS's own strings, and each
 throwing site tests `js_v8` and chooses, so the default's text is the
 upstream text. New helpers write a value or a key as V8 does with nothing
 run (`js_v8_value_text`, `js_v8_atom_text`, over `js_data_lookup`, which
-reads data properties only), name a read-only write's receiver
+reads data properties only; a string that is a rope is written from its
+pieces, as the same text flat is), name a read-only write's receiver
 (`JS_ThrowTypeErrorReadOnlyOf`), and refuse a BigInt mixed with another
 type once both are numeric and before either is converted to a double
 (`js_v8_bigint_mix`). `call_setter` gains

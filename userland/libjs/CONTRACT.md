@@ -1395,8 +1395,9 @@ frames (a plain object, a proxy, an Error whose capture was refused). A
 frame is its kind (`JS_ERROR_FRAME_SCRIPT`, `NATIVE`, or `COMPILE`, the
 place a script that did not compile stopped), the script's name as it was
 compiled (an atom, `JS_ATOM_NULL` for a native frame or a function with no
-debug information), the function's name (a string, `JS_UNDEFINED` for a
-compile frame), and the 1-based line and column (0 when not known). Everything is borrowed
+debug information), the function's name (a string, which may be a rope,
+so it is read through the engine's string calls and never as a
+`JSString`; `JS_UNDEFINED` for a compile frame), and the 1-based line and column (0 when not known). Everything is borrowed
 from the Error and valid while the caller holds it; nothing is allocated
 and no script runs. A script that writes, deletes or redefines `stack`
 changes none of it.

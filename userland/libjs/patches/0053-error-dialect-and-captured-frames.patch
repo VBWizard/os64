@@ -35,7 +35,7 @@
      { JS_ATOM_Number, js_object_data_finalizer, js_object_data_mark }, /* JS_CLASS_NUMBER */
      { JS_ATOM_String, js_object_data_finalizer, js_object_data_mark }, /* JS_CLASS_STRING */
      { JS_ATOM_Boolean, js_object_data_finalizer, js_object_data_mark }, /* JS_CLASS_BOOLEAN */
-@@ -8573,9 +8580,9 @@
+@@ -8573,9 +8580,12 @@
      return TRUE;
  }
  
@@ -43,12 +43,15 @@
 -   when dumping the stack trace or in debug print). */
 -static const char *get_prop_string(JSContext *ctx, JSValueConst obj, JSAtom prop)
 +/* os64: a string property, borrowed, without executing arbitrary JS code
-+   or allocating; JS_UNDEFINED when there is none. */
++   or allocating; JS_UNDEFINED when there is none. A string a page made by
++   concatenation may be a rope, which keeps its text: read it with
++   dbuf_put_jsstring, string_rope_get_len and string_rope_get, never as a
++   JSString. */
 +static JSValueConst get_prop_string_value(JSValueConst obj, JSAtom prop)
  {
      JSObject *p;
      JSProperty *pr;
-@@ -8583,7 +8590,7 @@
+@@ -8583,7 +8593,7 @@
      JSValueConst val;
  
      if (JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT)
@@ -57,7 +60,7 @@
      p = JS_VALUE_GET_OBJ(obj);
      prs = find_own_property(&pr, p, prop);
      if (!prs) {
-@@ -8591,24 +8598,180 @@
+@@ -8591,24 +8601,194 @@
             field of the Error objects */
          p = p->shape->proto;
          if (!p)
@@ -74,7 +77,9 @@
 -        return NULL;
 +        return JS_UNDEFINED;
      val = pr->u.value;
-     if (JS_VALUE_GET_TAG(val) != JS_TAG_STRING)
+-    if (JS_VALUE_GET_TAG(val) != JS_TAG_STRING)
++    if (JS_VALUE_GET_TAG(val) != JS_TAG_STRING &&
++        JS_VALUE_GET_TAG(val) != JS_TAG_STRING_ROPE)
 +        return JS_UNDEFINED;
 +    return val;
 +}
@@ -170,31 +175,44 @@
 +    ctx->script_address_opaque = handler ? opaque : NULL;
 +}
 +
-+/* os64: a string as JS_ToCString encodes it and "%s" prints it: UTF-8,
-+   a surrogate pair joined, a lone surrogate kept, up to the first NUL.
-+   Written straight into the buffer, so a name costs no copy. */
-+static void dbuf_put_jsstring(DynBuf *dbuf, const JSString *str)
++/* os64: a string or a rope (JS_IsString's two kinds) as JS_ToCString
++   encodes it and "%s" prints it: UTF-8, a surrogate pair joined, also
++   across two of a rope's pieces, a lone surrogate kept, up to the first
++   NUL. Written straight into the buffer from the pieces, so a name costs
++   no copy. */
++static void dbuf_put_jsstring(DynBuf *dbuf, JSValueConst val)
 +{
 +    uint8_t buf[UTF8_CHAR_LEN_MAX];
-+    uint32_t c, c1;
-+    int pos = 0;
-+    while (pos < str->len) {
-+        c = string_get(str, pos++);
-+        if (c == 0)
-+            break;
-+        if (c < 0x80) {
-+            dbuf_putc(dbuf, c);
-+            continue;
-+        }
-+        if (is_hi_surrogate(c) && pos < str->len) {
-+            c1 = string_get(str, pos);
-+            if (is_lo_surrogate(c1)) {
-+                pos++;
-+                c = from_surrogate(c, c1);
++    JSStringRopeIter iter;
++    const JSString *str;
++    uint32_t c, hi = 0;
++    uint32_t pos;
++
++    string_rope_iter_init(&iter, val);
++    while ((str = string_rope_iter_next(&iter)) != NULL) {
++        for(pos = 0; pos < str->len; pos++) {
++            c = string_get(str, pos);
++            if (hi) {
++                if (is_lo_surrogate(c)) {
++                    dbuf_put(dbuf, buf, unicode_to_utf8(buf, from_surrogate(hi, c)));
++                    hi = 0;
++                    continue;
++                }
++                dbuf_put(dbuf, buf, unicode_to_utf8(buf, hi));
++                hi = 0;
 +            }
++            if (c == 0)
++                return;
++            if (c < 0x80)
++                dbuf_putc(dbuf, c);
++            else if (is_hi_surrogate(c))
++                hi = c;
++            else
++                dbuf_put(dbuf, buf, unicode_to_utf8(buf, c));
 +        }
-+        dbuf_put(dbuf, buf, unicode_to_utf8(buf, c));
 +    }
++    if (hi)
++        dbuf_put(dbuf, buf, unicode_to_utf8(buf, hi));
 +}
 +
 +/* os64: the address `realm`'s host gives the script compiled as `name`
@@ -229,7 +247,7 @@
 +    if (address)
 +        dbuf_putstr(dbuf, address);
 +    else
-+        dbuf_put_jsstring(dbuf, str);
++        dbuf_put_jsstring(dbuf, JS_MKPTR(JS_TAG_STRING, (JSString *)str));
 +}
 +
  /* if filename != NULL, an additional level is added with the filename
@@ -243,7 +261,7 @@
  static void build_backtrace(JSContext *ctx, JSValueConst error_obj,
                              const char *filename, int line_num, int col_num,
                              int backtrace_flags)
-@@ -8616,10 +8779,11 @@
+@@ -8616,10 +8796,11 @@
      JSStackFrame *sf;
      JSValue str;
      DynBuf dbuf;
@@ -257,7 +275,7 @@
  
      if (!JS_IsObject(error_obj))
          return; /* protection in the out of memory case */
-@@ -8628,12 +8792,43 @@
+@@ -8628,12 +8809,43 @@
         the borrowed error while its backtrace is still being assembled. */
      held_error = JS_DupValue(ctx, error_obj);
      js_dbuf_init(ctx, &dbuf);
@@ -303,7 +321,7 @@
          if (JS_IsException(str))
              goto fail;
          /* Note: SpiderMonkey does that, could update once there is a standard */
-@@ -8653,33 +8848,44 @@
+@@ -8653,33 +8865,44 @@
              backtrace_flags &= ~JS_BACKTRACE_FLAG_SKIP_FIRST_LEVEL;
              continue;
          }
@@ -317,14 +335,14 @@
 +        capture->frames[n].line = 0;
 +        capture->frames[n].column = 0;
 +        dbuf_putstr(&dbuf, "    at ");
-+        if (JS_IsUndefined(name) || JS_VALUE_GET_STRING(name)->len == 0 ||
-+            string_get(JS_VALUE_GET_STRING(name), 0) == 0)
++        if (JS_IsUndefined(name) || string_rope_get_len(name) == 0 ||
++            string_rope_get(name, 0) == 0)
 +            dbuf_putstr(&dbuf, "<anonymous>");
          else
 -            str1 = func_name_str;
 -        dbuf_printf(&dbuf, "    at %s", str1);
 -        JS_FreeCString(ctx, func_name_str);
-+            dbuf_put_jsstring(&dbuf, JS_VALUE_GET_STRING(name));
++            dbuf_put_jsstring(&dbuf, name);
  
          p = JS_VALUE_GET_OBJ(sf->cur_func);
          if (js_class_has_bytecode(p->class_id)) {
@@ -362,7 +380,7 @@
              dbuf_printf(&dbuf, " (native)");
          }
          dbuf_putc(&dbuf, '\n');
-@@ -8692,9 +8898,17 @@
+@@ -8692,9 +8915,17 @@
      dbuf_free(&dbuf);
      JS_DefinePropertyValue(ctx, error_obj, JS_ATOM_stack, str,
                             JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
@@ -382,7 +400,7 @@
  }
 --- a/quickjs.h
 +++ b/quickjs.h
-@@ -1069,6 +1069,44 @@
+@@ -1069,6 +1069,45 @@
                               void *opaque);
  /* os64: mark `obj` (or unmark it) for the member-miss handler. */
  void JS_SetMemberMissHeard(JSValueConst obj, JS_BOOL heard);
@@ -413,7 +431,8 @@
 +typedef struct JSErrorFrame {
 +    JSErrorFrameKind kind;
 +    JSAtom file;           /* the name the script was compiled under */
-+    JSValueConst name;     /* the function's name, a string, or undefined */
++    JSValueConst name;     /* the function's name, a string (JS_IsString:
++                              possibly a rope), or undefined */
 +    int line;              /* 0 when unknown, and then column too */
 +    int column;
 +} JSErrorFrame;
