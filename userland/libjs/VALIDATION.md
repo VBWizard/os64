@@ -961,9 +961,9 @@ Each group asked Chrome 159 first, from pages in the kit's
   object and on an Error, and in a frame's function name, every unit is
   kept and the frames follow. yonder cut each at the NUL. The runtime
   host holds 11 of them under `v8`; with the first line written with its
-  NULs ending it, the nine of the first line fail. Chrome's words for an engine error naming
-  such a value keep the NUL too; yonder's still end it (DEBTS.md).
-
+  NULs ending it, the nine of the first line fail. Chrome's words for an
+  engine error naming such a value keep the NUL too; yonder's still end
+  it (DEBTS.md).
 - A match is recorded in the realm of the `exec` that ran it
   (`r2_regexp.html`, `chrome_r2_regexp.txt`, an iframe and 40 cases:
   each matching method of one realm called on the other's regular
@@ -983,7 +983,18 @@ Each group asked Chrome 159 first, from pages in the kit's
   intrinsics, and functions called through `os64_js_realm_call`). The DOM
   host's own-realm part holds both refusals with the two windows under
   `v8` and the frame alone on the default; with the plain form put back,
-  six checks fail.
+  six checks fail. Chrome's words for an HTML element's interface called
+  without `new` are another sentence (DEBTS.md).
+
+The gates, once, after the three: the runtime host 43,990 and 144,530
+checks, 0 failures, 0 live allocations; the contract-header, port,
+realms (21,269), engine and support (43,862) gates pass; test262 under
+the default dialect 11,379 of 11,697, the 0054 baseline and the eight
+`Symbol` tests, failure for failure; the DOM host's 155 parts 707,414 and
+1,249,223 checks, 0 failed; yonder's scripted-page host 58,091 with
+frames and 29,096 without, 0 failed; the root make and
+`tools/test_js_image.py` pass; `tools/stale_refs.sh`, the tracker check
+and `git diff --check` are clean.
 
 ## The outside review's first round validation
 

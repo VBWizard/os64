@@ -567,10 +567,10 @@ are `Expected a Navigator` and the like), and `new` of an interface with no cons
 `TypeError: Failed to construct 'Navigator': Illegal constructor`. The
 name is the interface's own, held as the function's data, whatever the
 new target or the page's `name` is now; a call without `new` is plain
-`Illegal constructor`, as Chrome's is for an interface that is no HTML
-element's (an HTML element's, called, Chrome refuses in other words:
-DEBTS.md § The Chrome agent) (`d_throw_receiver` and
-`d_throw_illegal_constructor`, chrome.c). An interface object with no
+`Illegal constructor` (`d_throw_receiver` and
+`d_throw_illegal_constructor`, chrome.c), as Chrome's is for an
+interface that is no HTML element's; an HTML element's, called, Chrome
+refuses in other words (DEBTS.md § The Chrome agent). An interface object with no
 constructor is a function with data for this, made in its own realm
 (`JS_NewCFunctionDataOwnRealm`), so another window that constructs or
 calls it gets its window's `TypeError` in its window's words, as from
