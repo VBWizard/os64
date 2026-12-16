@@ -8,14 +8,18 @@
  * and how a native function prints. They are there while the binding's
  * agent (dom->agent) is Chrome's (way_chrome_major) and the Modern Web's
  * window objects row has made Navigator an interface, and absent
- * otherwise. The host sets its agent after the binding is made and again
- * whenever it changes (d_agent_changed), and each time they are put in
- * place, taken away, or taken away and put back for another major, so
- * chrome_major always names the major whose members are installed. A
+ * otherwise; the ones Chrome gives a secure context alone are there on a
+ * secure page alone. The host sets its agent after the binding is made
+ * and again whenever it changes (d_agent_changed), and each time they are
+ * put in place, taken away, or taken away and put back for another major,
+ * so chrome_major always names the major whose members are installed. A
  * member a page kept hold of answers only while they are (chrome_shown). */
 
 enum { CH_DEVICE_MEMORY, CH_DO_NOT_TRACK, CH_USER_AGENT_DATA, CH_NAVIGATOR };
 static const char *const kNavigator[CH_NAVIGATOR] = {"deviceMemory", "doNotTrack", "userAgentData"};
+/* The ones Chrome gives a secure context alone ([SecureContext] in Device
+ * Memory and in User-Agent Client Hints): a page that is none has neither. */
+static const bool kNavigatorSecure[CH_NAVIGATOR] = {true, false, true};
 
 /* Device Memory's approximation as Chrome makes it: the machine's memory in
  * whole MiB to the nearer power of two, the lower when it is halfway, in
@@ -59,6 +63,19 @@ static bool chrome_shown(const os64_dom_t *dom, JSContext *ctx)
     return false;
 }
 
+/* What a definition answered, as putting Chrome's members in place takes
+ * it. Where a property cannot be replaced the engine refuses a definition
+ * and throws nothing, and a page can bring that about under another
+ * agent, by defining one of their names for itself or freezing an object
+ * they go on. The install fails by a refusal as by a throw, or the page
+ * would be left with some of them. 0, or -1 with an exception pending. */
+static int defined(JSContext *ctx, int answer)
+{
+    if (answer > 0) return 0;
+    if (answer == 0) JS_ThrowTypeError(ctx, "Cannot redefine property");
+    return -1;
+}
+
 static JSValue chrome_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
                              JSValue *data)
 {
@@ -93,11 +110,13 @@ static const char *const kPdfPlugins[D_PDF_PLUGINS] = {
 static const char *const kPdfTypes[D_PDF_TYPES] = {"application/pdf", "text/pdf"};
 #define PDF_DESCRIPTION "Portable Document Format"
 
+/* Each object's opaque is the entry its binding holds it by (pdf_make),
+ * which names that binding. A member answers for the object it is called
+ * on, from that object's own binding: the member may be another window's,
+ * borrowed from its interface, and the plugin or MIME type it answers
+ * with must be the receiver's window's. An entry is freed with its
+ * binding, after the engine is gone, so no script meets a stale one. */
 static JSClassID plugin_slot, mime_type_slot;
-/* Each object's opaque is its mark: which plugin, or which plugin's which
- * MIME type. */
-static const char kPluginMarks[D_PDF_PLUGINS];
-static const char kTypeMarks[D_PDF_PLUGINS][D_PDF_TYPES];
 
 enum { P_NAME, P_DESCRIPTION, P_FILENAME, P_LENGTH, P_ITEM, P_NAMED_ITEM,
        M_TYPE, M_DESCRIPTION, M_SUFFIXES, M_ENABLED_PLUGIN };
@@ -105,42 +124,41 @@ enum { P_NAME, P_DESCRIPTION, P_FILENAME, P_LENGTH, P_ITEM, P_NAMED_ITEM,
 static JSValue pdf_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
                           JSValue *data)
 {
-    os64_dom_t *dom = d_member_callback(ctx, self, &magic, data, OS64_JS_ABI_ID);
-    if (dom == NULL) return JS_EXCEPTION;
-    if (magic >= M_TYPE) {
-        const char *mark = JS_GetOpaque(self, os64_js_class_id(&mime_type_slot));
-        if (mark == NULL) return JS_ThrowTypeError(ctx, "Expected a MimeType");
-        size_t at = (size_t)(mark - &kTypeMarks[0][0]);
-        switch (magic) {
-        case M_TYPE: return JS_NewString(ctx, kPdfTypes[at % D_PDF_TYPES]);
-        case M_DESCRIPTION: return JS_NewString(ctx, PDF_DESCRIPTION);
-        case M_SUFFIXES: return JS_NewString(ctx, "pdf");
-        default: {
-            DValue *plugin = dom->pdf_plugins[at / D_PDF_TYPES];
-            return plugin != NULL ? JS_DupValue(ctx, plugin->value) : JS_NULL;
-        }
-        }
+    if (d_member_callback(ctx, self, &magic, data, OS64_JS_ABI_ID) == NULL) return JS_EXCEPTION;
+    bool of_type = magic >= M_TYPE;
+    const DValue *held = JS_GetOpaque(self, os64_js_class_id(of_type ? &mime_type_slot : &plugin_slot));
+    if (held == NULL) return JS_ThrowTypeError(ctx, of_type ? "Expected a MimeType" : "Expected a Plugin");
+    const os64_dom_t *owner = held->dom;
+    size_t plugin = 0, type = 0;
+    for (size_t p = 0; p < D_PDF_PLUGINS; p++) {
+        if (owner->pdf_plugins[p] == held) plugin = p;
+        for (size_t t = 0; t < D_PDF_TYPES; t++)
+            if (owner->pdf_types[p][t] == held) {
+                plugin = p;
+                type = t;
+            }
     }
-    const char *mark = JS_GetOpaque(self, os64_js_class_id(&plugin_slot));
-    if (mark == NULL) return JS_ThrowTypeError(ctx, "Expected a Plugin");
-    size_t plugin = (size_t)(mark - kPluginMarks);
     switch (magic) {
+    case M_TYPE: return JS_NewString(ctx, kPdfTypes[type]);
+    case M_DESCRIPTION: return JS_NewString(ctx, PDF_DESCRIPTION);
+    case M_SUFFIXES: return JS_NewString(ctx, "pdf");
+    case M_ENABLED_PLUGIN: return JS_DupValue(ctx, owner->pdf_plugins[plugin]->value);
     case P_NAME: return JS_NewString(ctx, kPdfPlugins[plugin]);
     case P_DESCRIPTION: return JS_NewString(ctx, PDF_DESCRIPTION);
     case P_FILENAME: return JS_NewString(ctx, "internal-pdf-viewer");
     case P_LENGTH: return JS_NewInt32(ctx, D_PDF_TYPES);
     }
     if (argc < 1) return JS_ThrowTypeError(ctx, "Missing argument");
-    DValue *found = NULL;
+    const DValue *found = NULL;
     if (magic == P_ITEM) {
         uint32_t index;
         if (JS_ToUint32(ctx, &index, argv[0]) < 0) return JS_EXCEPTION;
-        if (index < D_PDF_TYPES) found = dom->pdf_types[plugin][index];
+        if (index < D_PDF_TYPES) found = owner->pdf_types[plugin][index];
     } else {
         const char *name = JS_ToCString(ctx, argv[0]);
         if (name == NULL) return JS_EXCEPTION;
         for (int t = 0; t < D_PDF_TYPES; t++)
-            if (os64_streq(name, kPdfTypes[t])) found = dom->pdf_types[plugin][t];
+            if (os64_streq(name, kPdfTypes[t])) found = owner->pdf_types[plugin][t];
         JS_FreeCString(ctx, name);
     }
     return found != NULL ? JS_DupValue(ctx, found->value) : JS_NULL;
@@ -168,10 +186,10 @@ static int pdf_interfaces_install(os64_dom_t *dom, JSContext *ctx, JSValueConst 
 
 static int entry(JSContext *ctx, JSValueConst list, uint32_t index, const char *name, JSValueConst value)
 {
-    if (JS_DefinePropertyValueUint32(ctx, list, index, JS_DupValue(ctx, value),
-                                     JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE) < 0)
+    if (defined(ctx, JS_DefinePropertyValueUint32(ctx, list, index, JS_DupValue(ctx, value),
+                                                  JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE)) < 0)
         return -1;
-    return JS_DefinePropertyValueStr(ctx, list, name, JS_DupValue(ctx, value), JS_PROP_CONFIGURABLE);
+    return defined(ctx, JS_DefinePropertyValueStr(ctx, list, name, JS_DupValue(ctx, value), JS_PROP_CONFIGURABLE));
 }
 
 static void entry_gone(JSContext *ctx, JSValueConst list, uint32_t index, const char *name)
@@ -195,14 +213,14 @@ static int pdf_make(os64_dom_t *dom, JSContext *ctx)
             JSValue plugin = JS_NewObjectClass(ctx, plugin_id);
             dom->pdf_plugins[p] = d_retain(dom, ctx, plugin);
             if (dom->pdf_plugins[p] == NULL) return -1;
-            JS_SetOpaque(plugin, (void *)&kPluginMarks[p]);
+            JS_SetOpaque(plugin, dom->pdf_plugins[p]);
         }
         for (int t = 0; t < D_PDF_TYPES; t++) {
             if (dom->pdf_types[p][t] == NULL) {
                 JSValue type = JS_NewObjectClass(ctx, type_id);
                 dom->pdf_types[p][t] = d_retain(dom, ctx, type);
                 if (dom->pdf_types[p][t] == NULL) return -1;
-                JS_SetOpaque(type, (void *)&kTypeMarks[p][t]);
+                JS_SetOpaque(type, dom->pdf_types[p][t]);
             }
             if (entry(ctx, dom->pdf_plugins[p]->value, (uint32_t)t, kPdfTypes[t], dom->pdf_types[p][t]->value) < 0)
                 return -1;
@@ -262,8 +280,9 @@ JSValue d_pdf_list_named(os64_dom_t *dom, JSContext *ctx, bool plugins, const ch
  * app is what Chrome's extension system gives a page that is no installed
  * app: isInstalled false, getIsInstalled() false, getDetails() null,
  * runningState() "cannot_run", installState(callback) "not_installed" to
- * the callback in a task of its own, and the two enumerations. Its methods
- * are named, of length 0 and no constructors; a call with
+ * the callback in a task of its own, the window its `this`, called as a
+ * timeout the page had set is (d_timer_page), and the two enumerations.
+ * Its methods are named, of length 0 and no constructors; a call with
  * arguments their signature does not take is refused as Chrome refuses
  * it. */
 enum { W_LOAD_TIMES, W_CSI, A_GET_DETAILS, A_GET_IS_INSTALLED, A_INSTALL_STATE, A_RUNNING_STATE };
@@ -276,7 +295,7 @@ static const char *const kAppSignatures[] = {"", "", "function callback", ""};
 static int put(JSContext *ctx, JSValueConst object, const char *name, JSValue value)
 {
     if (JS_IsException(value)) return -1;
-    return JS_DefinePropertyValueStr(ctx, object, name, value, JS_PROP_C_W_E) < 0 ? -1 : 0;
+    return defined(ctx, JS_DefinePropertyValueStr(ctx, object, name, value, JS_PROP_C_W_E));
 }
 
 static bool page_is(const os64_dom_t *dom, const char *scheme)
@@ -293,7 +312,7 @@ static JSValue load_times(os64_dom_t *dom, JSContext *ctx, bool csi)
     int64_t start = (int64_t)origin;
     /* A milestone as Chrome's timings cut it: whole milliseconds since the
      * epoch, 0 for one not reached. */
-#define EPOCH_MS(i) (at[i] > 0 ? (double)(int64_t)(origin + at[i]) : 0.0)
+#define EPOCH_MS(i) (at[i] >= 0 ? (double)(int64_t)(origin + at[i]) : 0.0)
     /* Defined one at a time, in the order Chrome's object lists them,
      * stopping at the first that fails. */
     JSValue object = JS_NewObject(ctx);
@@ -333,17 +352,6 @@ failed:
 }
 #undef EPOCH_MS
 
-static JSValue install_state_answer(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
-                                    JSValue *data)
-{
-    (void)self; (void)argc; (void)argv; (void)magic;
-    JSValue state = JS_NewString(ctx, "not_installed");
-    if (JS_IsException(state)) return state;
-    JSValue result = JS_Call(ctx, data[0], JS_UNDEFINED, 1, (JSValueConst *)&state);
-    JS_FreeValue(ctx, state);
-    return result;
-}
-
 static JSValue chrome_call(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
                            JSValue *data)
 {
@@ -360,9 +368,10 @@ static JSValue chrome_call(JSContext *ctx, JSValueConst self, int argc, JSValueC
     case A_GET_IS_INSTALLED: return JS_FALSE;
     case A_RUNNING_STATE: return JS_NewString(ctx, "cannot_run");
     }
-    JSValue answer = JS_NewCFunctionData(ctx, install_state_answer, 0, 0, 1, (JSValueConst *)argv);
-    if (JS_IsException(answer) || d_timer_add(dom, ctx, answer, 0) == 0) return JS_EXCEPTION;
-    return JS_UNDEFINED;
+    JSValue state = JS_NewString(ctx, "not_installed");
+    int queued = JS_IsException(state) ? -1 : d_timer_page(dom, ctx, argv[0], state);
+    JS_FreeValue(ctx, state);
+    return queued < 0 ? JS_EXCEPTION : JS_UNDEFINED;
 }
 
 /* A function of window.chrome's: loadTimes and csi unnamed, with a
@@ -581,7 +590,10 @@ static int hints_read(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *a
     return result;
 }
 
-static JSValue high_entropy_values(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *argv)
+/* getHighEntropyValues called through `dom`'s function on `owner`'s
+ * object: the values are the object's window's, the promise and the task
+ * that settles it the function's. */
+static JSValue high_entropy_values(os64_dom_t *dom, os64_dom_t *owner, JSContext *ctx, int argc, JSValueConst *argv)
 {
     bool wanted[H_COUNT] = {0};
     wanted[H_BRANDS] = wanted[H_MOBILE] = wanted[H_PLATFORM] = true;
@@ -589,7 +601,7 @@ static JSValue high_entropy_values(os64_dom_t *dom, JSContext *ctx, int argc, JS
     JSValue resolving[2];
     JSValue promise = JS_NewPromiseCapability(ctx, resolving);
     if (JS_IsException(promise)) return promise;
-    JSValue data[2] = {resolving[0], ua_values(dom, ctx, wanted)};
+    JSValue data[2] = {resolving[0], ua_values(owner, ctx, wanted)};
     JSValue answer = JS_IsException(data[1]) ? JS_EXCEPTION : JS_NewCFunctionData(ctx, ua_resolve, 0, 0, 2, data);
     JS_FreeValue(ctx, resolving[0]);
     JS_FreeValue(ctx, resolving[1]);
@@ -605,20 +617,24 @@ static JSValue ua_member(JSContext *ctx, JSValueConst self, int argc, JSValueCon
 {
     os64_dom_t *dom = d_member_callback(ctx, self, &magic, data, OS64_JS_ABI_ID);
     if (dom == NULL) return JS_EXCEPTION;
-    if (!chrome_shown(dom, ctx))
+    /* The object's opaque is the binding whose navigator's it is
+     * (ua_show). A member answers for the object it is called on, from
+     * that binding: the member may be another window's, borrowed from its
+     * interface, and each window's brands are a list of its own. */
+    os64_dom_t *owner = JS_GetOpaque(self, os64_js_class_id(&ua_data_slot));
+    if (owner == NULL || !chrome_shown(owner, ctx)) {
+        if (owner == NULL) JS_ThrowTypeError(ctx, "Expected a NavigatorUAData");
         return magic == U_HIGH_ENTROPY ? d_promise_settled(ctx, JS_EXCEPTION) : JS_EXCEPTION;
-    if (JS_GetOpaque(self, os64_js_class_id(&ua_data_slot)) == NULL)
-        return magic == U_HIGH_ENTROPY ? d_promise_settled(ctx, JS_ThrowTypeError(ctx, "Expected a NavigatorUAData"))
-                                       : JS_ThrowTypeError(ctx, "Expected a NavigatorUAData");
+    }
     bool wanted[H_COUNT] = {0};
     switch (magic) {
-    case U_BRANDS: return JS_DupValue(ctx, dom->ua_brands->value);
+    case U_BRANDS: return JS_DupValue(ctx, owner->ua_brands->value);
     case U_MOBILE: return JS_FALSE;
     case U_PLATFORM: return JS_NewString(ctx, "Windows");
-    case U_HIGH_ENTROPY: return high_entropy_values(dom, ctx, argc, argv);
+    case U_HIGH_ENTROPY: return high_entropy_values(dom, owner, ctx, argc, argv);
     default:
         wanted[H_BRANDS] = wanted[H_MOBILE] = wanted[H_PLATFORM] = true;
-        return ua_values(dom, ctx, wanted);
+        return ua_values(owner, ctx, wanted);
     }
 }
 
@@ -641,29 +657,38 @@ static int ua_brands_for(os64_dom_t *dom, JSContext *ctx, unsigned major)
 }
 
 /* NavigatorUAData's interface and the navigator's one instance, made the
- * first time they are shown; the interface object is put back on the
- * global each time after. */
+ * first time they are shown; the interface object is put on the global
+ * each time. The two are kept together or not at all, the instance being
+ * made over the prototype its interface answers with: an attempt that
+ * fails keeps neither, and the next makes both again. */
 static int ua_show(os64_dom_t *dom, JSContext *ctx, JSValueConst global, unsigned major)
 {
     static const JSClassDef ua_class = {.class_name = "NavigatorUAData"};
     if (ua_brands_for(dom, ctx, major) < 0) return -1;
-    if (dom->ua_interface != NULL)
-        return JS_DefinePropertyValueStr(ctx, global, "NavigatorUAData", JS_DupValue(ctx, dom->ua_interface->value),
-                                         JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0 ? -1 : 0;
-    static const char *const kAttributes[] = {"brands", "mobile", "platform"};
-    JSValue prototype;
-    if (d_interface_class(dom, ctx, global, os64_js_class_id(&ua_data_slot), &ua_class, &prototype) < 0) return -1;
-    for (int i = 0; i < 3; i++)
-        if (d_accessor(dom, ctx, prototype, kAttributes[i], ua_member, U_BRANDS + i, false) < 0) return -1;
-    if (d_method(dom, ctx, prototype, "getHighEntropyValues", ua_member, 1, U_HIGH_ENTROPY) < 0 ||
-        d_method(dom, ctx, prototype, "toJSON", ua_member, 0, U_TO_JSON) < 0 || d_idl_members(ctx, prototype) < 0)
-        return -1;
-    if (dom->ua_data == NULL) {
-        JSValue data = JS_NewObjectClass(ctx, (int)os64_js_class_id(&ua_data_slot));
-        if ((dom->ua_data = d_retain(dom, ctx, data)) == NULL) return -1;
-        JS_SetOpaque(data, dom);
+    if (dom->ua_interface == NULL) {
+        static const char *const kAttributes[] = {"brands", "mobile", "platform"};
+        JSValue prototype;
+        JSValue made = d_interface_made(dom, ctx, os64_js_class_id(&ua_data_slot), &ua_class, &prototype);
+        bool whole = !JS_IsException(made);
+        for (int i = 0; i < 3 && whole; i++)
+            whole = d_accessor(dom, ctx, prototype, kAttributes[i], ua_member, U_BRANDS + i, false) >= 0;
+        whole = whole && d_method(dom, ctx, prototype, "getHighEntropyValues", ua_member, 1, U_HIGH_ENTROPY) >= 0 &&
+                d_method(dom, ctx, prototype, "toJSON", ua_member, 0, U_TO_JSON) >= 0 &&
+                d_idl_members(ctx, prototype) >= 0;
+        DValue *data = whole ? d_retain(dom, ctx, JS_NewObjectClass(ctx, (int)os64_js_class_id(&ua_data_slot))) : NULL;
+        if (data == NULL) {
+            JS_FreeValue(ctx, made);
+            return -1;
+        }
+        JS_SetOpaque(data->value, dom);
+        DValue *interface = d_retain(dom, ctx, made);
+        if (interface == NULL) return -1;
+        dom->ua_data = data;
+        dom->ua_interface = interface;
     }
-    return (dom->ua_interface = d_retain(dom, ctx, JS_GetPropertyStr(ctx, global, "NavigatorUAData"))) == NULL ? -1 : 0;
+    return defined(ctx, JS_DefinePropertyValueStr(ctx, global, "NavigatorUAData",
+                                                  JS_DupValue(ctx, dom->ua_interface->value),
+                                                  JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE));
 }
 
 /* FUNCTION.PROTOTYPE.TOSTRING AS V8 PRINTS (CHROME_LIKE.md § 5, CL.7): a
@@ -757,9 +782,11 @@ static int to_string_show(os64_dom_t *dom, JSContext *ctx)
     if (!to_string_is(dom, ctx, dom->to_string_engine)) return 0;
     JSValueConst prototype = dom->fn_prototype->value;
     if (dom->to_string_chrome != NULL)
-        return JS_DefinePropertyValueStr(ctx, prototype, "toString", JS_DupValue(ctx, dom->to_string_chrome->value),
-                                         JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0 ? -1 : 0;
-    if (d_method_held(dom, ctx, prototype, "toString", to_string, 0, 0, dom->to_string_engine->value) < 0) return -1;
+        return defined(ctx, JS_DefinePropertyValueStr(ctx, prototype, "toString",
+                                                      JS_DupValue(ctx, dom->to_string_chrome->value),
+                                                      JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE));
+    if (defined(ctx, d_method_held(dom, ctx, prototype, "toString", to_string, 0, 0, dom->to_string_engine->value)) < 0)
+        return -1;
     return (dom->to_string_chrome = d_retain(dom, ctx, JS_GetPropertyStr(ctx, prototype, "toString"))) == NULL ? -1 : 0;
 }
 
@@ -797,8 +824,7 @@ static int screen_extended(os64_dom_t *dom, JSContext *ctx, bool show)
     if (JS_IsException(prototype)) return -1;
     int done = 0;
     if (show) {
-        done = d_accessor(dom, ctx, prototype, "isExtended", extended_member, 0, false) < 0 ||
-               d_idl_members(ctx, prototype) < 0 ? -1 : 0;
+        done = defined(ctx, d_accessor(dom, ctx, prototype, "isExtended", extended_member, 0, false));
     } else {
         JSAtom atom = JS_NewAtom(ctx, "isExtended");
         if (atom != JS_ATOM_NULL) {
@@ -839,16 +865,17 @@ static void take_away(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype)
 
 /* All of Chrome `major`'s members in place, the engine's error dialect
  * V8's last (CHROME_LIKE.md § 4); -1, with an exception pending, when one
- * could not be. */
+ * could not be. Each member on a prototype a page can reach is made as
+ * WebIDL has an attribute, named and placed, by the call that defines it,
+ * so what a page keeps on that prototype is not touched. */
 static int put_in_place(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype, unsigned major)
 {
     JSValue global = d_binding_global(dom, ctx);
     int placed = ua_show(dom, ctx, global, major);
     for (int i = 0; i < CH_NAVIGATOR && placed == 0; i++)
-        if ((i != CH_USER_AGENT_DATA || d_secure_context(dom)) &&
-            d_accessor(dom, ctx, prototype, kNavigator[i], chrome_member, i, false) < 0)
-            placed = -1;
-    if (placed == 0 && (d_idl_members(ctx, prototype) < 0 || pdf_show(dom, ctx) < 0)) placed = -1;
+        if (!kNavigatorSecure[i] || d_secure_context(dom))
+            placed = defined(ctx, d_accessor(dom, ctx, prototype, kNavigator[i], chrome_member, i, false));
+    if (placed == 0) placed = pdf_show(dom, ctx);
     if (placed == 0 && d_secure_context(dom)) placed = screen_extended(dom, ctx, true);
     if (placed == 0) placed = put(ctx, global, "chrome", chrome_object(dom, ctx));
     if (placed == 0) placed = to_string_show(dom, ctx);
@@ -878,8 +905,9 @@ void d_chrome_agent(os64_dom_t *dom)
         dom->chrome_major = 0;
     }
     /* A binding that cannot put them all in place (its memory spent, or
-     * one of their names held by a property of the page's that cannot be
-     * replaced) has none of them, rather than some. */
+     * a definition refused: one of their names held by a property of the
+     * page's that cannot be replaced, or an object they go on frozen) has
+     * none of them, rather than some. */
     if (major != 0) {
         if (put_in_place(dom, ctx, prototype, major) == 0) dom->chrome_major = major;
         else {

@@ -427,9 +427,10 @@ struct DTimer {
      * D_TIMER_SITE_PAST past it, 0 for none. */
     uint16_t site;
     bool interval;
-    /* One the binding set for itself (d_timer_add), which clearTimeout and
-     * clearInterval cannot reach: its id is drawn from the page's count,
-     * so a page could name it. */
+    /* One the binding set, for itself (d_timer_add) or for a page's
+     * function (d_timer_page), which clearTimeout and clearInterval cannot
+     * reach: its id is drawn from the page's count, so a page could name
+     * it. */
     bool binding;
     JSValue callback;
     /* In settings mode callback aliases captured.value; captured owns it. */
@@ -1641,6 +1642,13 @@ void d_timer_free(os64_dom_t *dom);
  * nothing. */
 uint32_t d_timer_add(os64_dom_t *dom, JSContext *ctx, JSValue callback, uint64_t delay);
 void d_timer_cancel(os64_dom_t *dom, uint32_t id);
+/* A page's function called once with `argument`, in a task of its own: a
+ * timeout of no delay made by setTimeout's own steps, so what those do
+ * for a handler the page set they do for this one (its settings captured,
+ * its script recorded, the window its `this`, no call once the settings
+ * it was captured under have retired). The page cannot clear it. 0, or -1
+ * with an exception pending. */
+int d_timer_page(os64_dom_t *dom, JSContext *ctx, JSValueConst function, JSValueConst argument);
 void d_window_free(os64_dom_t *dom);
 int d_event_kind(const char *type);
 /* A handler slot noticed in a content attribute must keep its place among
@@ -2303,6 +2311,9 @@ bool d_dom_exception_fields(JSValueConst value, const char **name, const char **
  * window. `*out` borrows the prototype from the entry that holds it. */
 int d_interface_class(os64_dom_t *dom, JSContext *ctx, JSValueConst global, JSClassID id,
                       const JSClassDef *definition, JSValue *out);
+/* The same interface made and not named: its interface object, for a
+ * caller that names it on window itself, or an exception. */
+JSValue d_interface_made(os64_dom_t *dom, JSContext *ctx, JSClassID id, const JSClassDef *definition, JSValue *out);
 /* WebIDL's ArrayBufferView (encoding.c): the kind of typed array `value`
  * is (a JSTypedArrayEnum), D_VIEW_DATA_VIEW for a DataView, -1 for
  * anything else, and -2 with an exception pending when the engine's
@@ -3090,8 +3101,8 @@ double d_performance_now(const os64_dom_t *dom);
 /* performance.now() at `at_us` on the host's microsecond clock. */
 double d_performance_at(const os64_dom_t *dom, uint64_t at_us);
 /* The navigation's timing as performance has it: timeOrigin, each
- * milestone in milliseconds after it (0 for one that has not happened, as
- * the navigation entry reads it), performance.now(), and how the
+ * milestone in milliseconds after it (-1 for one that has not happened,
+ * since one reached at the origin is 0), performance.now(), and how the
  * navigation came about. */
 void d_performance_milestones(os64_dom_t *dom, double *origin, double at[OS64_DOM_TIMING_COUNT], double *now,
                               os64_dom_navigation_type_t *type);

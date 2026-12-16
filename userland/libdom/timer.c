@@ -169,19 +169,11 @@ static bool capture_live(JSContext *ctx, const os64_js_callback_t *record,
     return true;
 }
 
-static JSValue timer_method(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv,
-                            int magic, JSValue *data)
+/* setTimeout's steps (T_TIMEOUT) or setInterval's over `argv`, the handler
+ * first: the timer's id, or an exception. `binding` makes it one the
+ * binding set for a page's function (d_timer_page). */
+static JSValue timer_set(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *argv, int magic, bool binding)
 {
-    (void)self;
-    os64_dom_t *dom = d_member_callback(ctx, self, &magic, data, OS64_JS_ABI_ID);
-    if (dom == NULL) return JS_EXCEPTION;
-    if (magic == T_CLEAR) {
-        uint32_t id = 0;
-        if (argc > 0 && JS_ToUint32(ctx, &id, argv[0]) < 0) return JS_EXCEPTION;
-        DTimer *timer = id != 0 ? unlink_id(dom, id, false) : NULL;
-        if (timer != NULL) timer_free(dom, timer);
-        return JS_UNDEFINED;
-    }
     /* Capture the callable at its WebIDL conversion, before delay.valueOf
      * can reenter or retire a realm. String conversion has the same argument
      * order; quota admission follows both conversions and counts nested work. */
@@ -245,6 +237,7 @@ static JSValue timer_method(JSContext *ctx, JSValueConst self, int argc, JSValue
     timer->id = ++dom->timer_id;
     timer->site = site_of(dom, ctx);
     timer->interval = magic == T_INTERVAL;
+    timer->binding = binding;
     timer->nesting = dom->timer_nesting + 1;
     timer->delay = clamp((uint64_t)delay, timer->nesting);
     timer->due = now_ms(dom) + timer->delay;
@@ -259,6 +252,28 @@ fail:
     clear_capture(dom, &captured);
     d_free(dom, source.data);
     return JS_EXCEPTION;
+}
+
+static JSValue timer_method(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv,
+                            int magic, JSValue *data)
+{
+    (void)self;
+    os64_dom_t *dom = d_member_callback(ctx, self, &magic, data, OS64_JS_ABI_ID);
+    if (dom == NULL) return JS_EXCEPTION;
+    if (magic == T_CLEAR) {
+        uint32_t id = 0;
+        if (argc > 0 && JS_ToUint32(ctx, &id, argv[0]) < 0) return JS_EXCEPTION;
+        DTimer *timer = id != 0 ? unlink_id(dom, id, false) : NULL;
+        if (timer != NULL) timer_free(dom, timer);
+        return JS_UNDEFINED;
+    }
+    return timer_set(dom, ctx, argc, argv, magic, false);
+}
+
+int d_timer_page(os64_dom_t *dom, JSContext *ctx, JSValueConst function, JSValueConst argument)
+{
+    JSValueConst argv[3] = {function, JS_UNDEFINED, argument};
+    return JS_IsException(timer_set(dom, ctx, 3, argv, T_TIMEOUT, true)) ? -1 : 0;
 }
 
 uint32_t d_timer_add(os64_dom_t *dom, JSContext *ctx, JSValue callback, uint64_t delay)
