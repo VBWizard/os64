@@ -1463,6 +1463,15 @@ and given back, not enumerable, where the global has none when the default
 returns. Under the default every message is QuickJS's (CHROME_LIKE.md § 5
 CL.11).
 
+### Well-known symbols of explicit resource management
+
+Patch 0056 adds no export. `Symbol.dispose` and `Symbol.asyncDispose` are
+well-known symbols in every context, non-writable, non-enumerable and
+non-configurable, described as `Symbol.dispose` and `Symbol.asyncDispose`,
+and not in the registry. Nothing of the proposal that names them comes with
+them: no `using`, no `DisposableStack`, and no built-in has a
+`[Symbol.dispose]` method (CHROME_LIKE.md § 5 CL.31).
+
 ### Named "not a function"
 
 Patch 0009 adds no export. When a call's method was fetched (`obj.m(...)`)

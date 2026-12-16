@@ -86,6 +86,10 @@ class PrepareTests(unittest.TestCase):
         self.assertIn('                    JS_ThrowTypeError(caller_ctx, js_v8(caller_ctx) ? JS_V8_DERIVED_RETURN :\n',
                       source)
         self.assertIn('    js_internal_error_global(ctx, FALSE);\n', source)
+        # 0056 defines Symbol.dispose and Symbol.asyncDispose beside the
+        # other well-known symbols.
+        self.assertIn('    JS_PROP_ATOM_DEF("dispose", JS_ATOM_Symbol_dispose, 0),\n'
+                      '    JS_PROP_ATOM_DEF("asyncDispose", JS_ATOM_Symbol_asyncDispose, 0),\n', source)
         # 0009 names the method only at the call the record was made for.
         self.assertIn('                if (unlikely(ctx->nc_atom != JS_ATOM_NULL) &&\n'
                       '                    !JS_IsFunction(ctx, call_argv[-1])) {', source)

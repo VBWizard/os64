@@ -1051,6 +1051,22 @@ static void error_dialect_cases(void)
  * does not try, each in QuickJS's words under the default and V8's under
  * v8 (the report's where it has one). undefCall's callee expression is
  * V8's to print and yonder names the method (DEBTS.md). */
+/* Symbol.dispose and Symbol.asyncDispose (libjs patch 0056, CHROME_LIKE.md
+ * § 5 CL.31): well-known symbols as Chrome has them, in either dialect. */
+static void symbol_dispose_cases(void)
+{
+    os64_js_config_t config = fixture_config();
+    os64_js_runtime_t *runtime = create_fixture(&config);
+    if (!runtime) return;
+    check(dialect_says(runtime,
+                       "return ['dispose','asyncDispose'].map(function(k){var d=Object.getOwnPropertyDescriptor(Symbol,k);"
+                       "return typeof d.value+' '+d.value.description+' '+d.writable+d.enumerable+d.configurable"
+                       "+' '+(Symbol.for(d.value.description)!==d.value)}).join('|')",
+                       "symbol Symbol.dispose falsefalsefalse true|symbol Symbol.asyncDispose falsefalsefalse true"),
+          "Symbol.dispose and Symbol.asyncDispose are well-known symbols");
+    os64_js_destroy(runtime);
+}
+
 static void error_wording_cases(void)
 {
     static const struct { const char *body, *quickjs, *v8; } kWords[] = {
@@ -4338,6 +4354,7 @@ int main(int argc, char **argv)
     error_stack_cases();
     error_dialect_cases();
     error_wording_cases();
+    symbol_dispose_cases();
     intl_cases();
     native_job_failure_cases();
     host_promise_failure_cases();

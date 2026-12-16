@@ -375,3 +375,8 @@ back the global `InternalError` as `JS_SetErrorDialect` changes the
 dialect. No public structure changes, so the ABI identifier stays. Covered
 by the runtime host suite's wording cases and the DOM host suite's Chrome
 cases, and pinned by `tools/test_js_prepare.py`.
+
+Patch 0056 adds the atoms `Symbol.dispose` and `Symbol.asyncDispose` among
+the well-known symbols and defines them on `Symbol` beside the others. No
+public structure changes, so the ABI identifier stays. Covered by the
+runtime host suite and pinned by `tools/test_js_prepare.py`.

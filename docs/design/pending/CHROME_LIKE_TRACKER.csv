@@ -31,3 +31,4 @@ CL.27,"document.hasFocus() true from an arriving page's first script; the page i
 CL.28,"screenX, screenY, screenLeft, screenTop from the window's place; screen.availLeft and availTop; screen.isExtended false (Chrome agent, secure)",,review,,"Batch 2a item C. CHROME_LIKE.md § 5 CL.28"
 CL.29,"A census of members a page asks the platform's own objects for and does not find (diagnostics, every agent)",,review,,"Batch 2a item D. CHROME_LIKE.md § 5 CL.29; libjs patch 0052"
 CL.30,"The error dialect per realm, V8's while Chrome's members are in; an error's frames kept where no page can reach them; every agent's stack names scripts by address",,review,,"Batch 2b items D1 and D2. CHROME_LIKE.md § 5 CL.30; libjs patch 0053"
+CL.31,"Symbol.dispose and Symbol.asyncDispose (every agent)",,review,,"Batch 2b item D5. CHROME_LIKE.md § 5 CL.31; libjs patch 0056"

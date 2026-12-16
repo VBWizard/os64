@@ -874,6 +874,15 @@ support suites pass. `tools/test_js_prepare.py` pins the stack overflow's
 RangeError, a derived constructor's return and the `InternalError` global's
 removal.
 
+## Explicit resource management's symbols validation
+
+Patch 0056 adds `Symbol.dispose` and `Symbol.asyncDispose`. The runtime
+host's `symbol_dispose_cases` check, in both dialects, that each is a
+symbol, non-writable, non-enumerable and non-configurable, described by
+its name and not the registry's. The suite passes in both of its profiles
+(43,515 and 144,054 checks, 0 failures, 0 live allocations).
+`tools/test_js_prepare.py` pins the two definitions.
+
 ## Named "not a function" validation
 
 Patch 0009, after 0008, names the method in a call's "not a function". The

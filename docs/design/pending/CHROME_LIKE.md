@@ -907,3 +907,20 @@ the object and its properties with it, went from 19 to 10. The address is
 a borrowed string, and a function's name is written into the buffer
 straight from the engine's string, where it used to be copied out first
 when it was not plain ASCII.
+
+### CL.31 `Symbol.dispose` and `Symbol.asyncDispose` (every agent)
+
+`Symbol` gains the two well-known symbols of explicit resource
+management, as Chrome has them (the reference report's
+`interfaces.Symbol.own` and `engine.wellKnown`): non-writable,
+non-enumerable and non-configurable, described as `Symbol.dispose` and
+`Symbol.asyncDispose`, and not in the registry (libjs patch 0056). The
+rest of the proposal, which Chrome 159 also has (`DisposableStack`,
+`AsyncDisposableStack` and `SuppressedError` in the reference report,
+`using` and `await using` declarations and the iterators'
+`[Symbol.dispose]` in the kit's `chrome-like/d5/using.html`), does not
+come with them (DEBTS.md). A page that tests for the symbols and then
+uses the rest meets a ReferenceError or a SyntaxError, as it would in a
+browser without it.
+
+**What it costs.** Two atoms and two properties a realm.
