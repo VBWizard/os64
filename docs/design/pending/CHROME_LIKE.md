@@ -1163,4 +1163,3 @@ bytes in the target engine, 7,840 in the sanitized one), the nineteen
 statics' 38 accessor functions. That figure is inferred: it is the tip's
 install less the one measured before this item, CL.13 and CL.14 adding
 nothing measurable to it.
-
