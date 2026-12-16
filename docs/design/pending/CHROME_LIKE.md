@@ -658,9 +658,14 @@ below its nearest call, and if it is not on the stack there are none: a
 a proxy (V8 takes a `JSObject` alone, which a proxy is not), is refused
 with `TypeError: invalid_argument`. A non-extensible one is
 refused with `TypeError: Cannot define property stack, object is not
-extensible`, and a non-configurable `stack` with `Cannot redefine
-property: stack`. A configurable `stack` already there is replaced where
-it stands. V8 makes `stack` an accessor pair; yonder's is the lazy data
+extensible` (even when it holds a configurable `stack`), and a
+non-configurable `stack` with `Cannot redefine property: stack`. The
+refusals come in that order, before anything is captured, and are the
+same whatever `Error.stackTraceLimit` holds and with or without
+`constructorOpt`, as V8 decides them before it captures (the kit's
+`chrome-like/d5/chrome_batch2b_r1.txt`). A configurable `stack` already
+there is replaced where it stands, and reads `undefined` when the limit
+is not a number. V8 makes `stack` an accessor pair; yonder's is the lazy data
 property above (DEBTS.md). An `Error` target keeps the new frames as its
 block. A `captureStackTrace` a page kept after the dialect went back to
 the default refuses with `TypeError: Illegal invocation`.

@@ -364,7 +364,11 @@ data property with nothing run (`js_stack_trace_limit`).
 `js_error_dialect_members` adds or takes away `captureStackTrace` and
 `stackTraceLimit` as `JS_SetErrorDialect` changes the dialect, and
 `js_error_capture_stack_trace` is V8's `ErrorCaptureStackTrace`, which
-refuses a proxy as V8 refuses anything not a `JSObject`. New atoms:
+refuses a proxy as V8 refuses anything not a `JSObject`, then an object
+that is not extensible, then an own `stack` that is not configurable,
+before it captures and whatever the limit and `constructorOpt`; the
+capture's `JS_BACKTRACE_FLAG_CAPTURE` makes any other refused define
+throw. New atoms:
 `stackTraceLimit`, `captureStackTrace`, and `isError`, which the orders
 name. No public structure
 changes, so the ABI identifier stays. Covered by the runtime host suite's

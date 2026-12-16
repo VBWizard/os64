@@ -965,6 +965,16 @@ held by a case that fails without it.
   the same text made flat. With one site put back to reading a rope as a
   `JSString` (the constructor's name in `js_v8_value_text`), the sanitized
   probe stops on a heap overflow in `string_get`.
+- `captureStackTrace`'s refusals do not depend on the limit: the runtime
+  host's `capture_refusal_cases` give nine targets (frozen, not
+  extensible with and without a `stack`, three kinds of non-configurable
+  `stack`, a proxy, a plain object, an Error) to it under a limit of 10,
+  a deleted limit and a string, with `constructorOpt` absent, on the
+  stack and not, and hold each refusal and what `stack` reads after to
+  Chrome 159's answers (the kit's `chrome-like/d5/chrome_batch2b_r1.txt`).
+  With the non-configurable test taken out, the 18 cases of a deleted or
+  string limit and a non-configurable `stack` answer the engine's own
+  `property is not configurable`.
 
 ## The second cold read's fixes validation
 

@@ -1152,6 +1152,65 @@ static void v8_edge_cases(void)
     os64_js_destroy(runtime);
 }
 
+/* CAPTURESTACKTRACE'S REFUSALS (libjs patch 0054, CHROME_LIKE.md § 5
+ * CL.12), in Chrome 159's words (the kit's chrome-like/d5/
+ * chrome_batch2b_r1.txt): the same for an Error.stackTraceLimit that is a
+ * number, deleted or a string, and with constructorOpt absent, on the
+ * stack or not: a proxy, an object that is not extensible, then an own
+ * `stack` that is not configurable. One taken is a `stack` that is not
+ * enumerable and is configurable, and reads undefined when the limit is no
+ * number. (Chrome's is an accessor and ours a data property: DEBTS.md.) */
+static void capture_refusal_cases(void)
+{
+    static const char *const kLimits[] = {"10", "'deleted'", "'3'"};
+    static const char *const kOpts[] = {"'none'", "'on'", "'off'"};
+    static const struct { const char *target, *numbered, *unnumbered; } kTargets[] = {
+        {"Object.freeze({})",
+         "TypeError: Cannot define property stack, object is not extensible ; none ; undefined", NULL},
+        {"Object.preventExtensions({stack:1})",
+         "TypeError: Cannot define property stack, object is not extensible ; true/true ; 1", NULL},
+        {"Object.preventExtensions(Object.defineProperty({},'stack',{value:1,writable:true}))",
+         "TypeError: Cannot define property stack, object is not extensible ; false/false ; 1", NULL},
+        {"Object.defineProperty({},'stack',{value:1})",
+         "TypeError: Cannot redefine property: stack ; false/false ; 1", NULL},
+        {"Object.defineProperty({},'stack',{value:1,writable:true})",
+         "TypeError: Cannot redefine property: stack ; false/false ; 1", NULL},
+        {"Object.defineProperty({},'stack',{get:function(){return 'g'}})",
+         "TypeError: Cannot redefine property: stack ; false/false ; g", NULL},
+        {"new Proxy({},{})", "TypeError: invalid_argument ; none ; undefined", NULL},
+        {"{}", "ok ; false/true ; Error", "ok ; false/true ; undefined"},
+        {"new Error('e')", "ok ; false/true ; Error: e", "ok ; false/true ; undefined"},
+    };
+    os64_js_config_t config = fixture_config();
+    os64_js_outcome_t outcome;
+    os64_js_runtime_t *runtime = create_fixture(&config);
+    if (!runtime) return;
+    JSContext *context = os64_js_context(runtime, OS64_JS_ABI_ID, &outcome);
+    check(JS_SetErrorDialect(context, JS_ERROR_DIALECT_V8) == 0, "the v8 dialect for captureStackTrace's refusals");
+    check(execute_fixture(runtime,
+          "globalThis.cst=function(limit,opt,target){var save=Error.stackTraceLimit,o=target(),r;"
+          "if(limit==='deleted')delete Error.stackTraceLimit;else Error.stackTraceLimit=limit;"
+          "try{Error.captureStackTrace(o,opt==='none'?undefined:opt==='on'?cstRun:Math.max);r='ok'}"
+          "catch(e){r=e.name+': '+e.message}Error.stackTraceLimit=save;"
+          "var d=Object.getOwnPropertyDescriptor(o,'stack');"
+          "return r+' ; '+(d?d.enumerable+'/'+d.configurable:'none')+' ; '+"
+          "(typeof o.stack=='string'?o.stack.split('\\n')[0]:String(o.stack))};"
+          "globalThis.cstRun=function(l,o,t){return cst(l,o,t)};",
+          &outcome) == OS64_JS_OK, "captureStackTrace's refusals' fixture");
+    for (size_t l = 0; l < sizeof(kLimits) / sizeof(kLimits[0]); l++)
+        for (size_t o = 0; o < sizeof(kOpts) / sizeof(kOpts[0]); o++)
+            for (size_t t = 0; t < sizeof(kTargets) / sizeof(kTargets[0]); t++) {
+                char source[512];
+                snprintf(source, sizeof(source), "return cstRun(%s,%s,function(){return %s})",
+                         kLimits[l], kOpts[o], kTargets[t].target);
+                check(dialect_says(runtime, source,
+                                   l == 0 || !kTargets[t].unnumbered ? kTargets[t].numbered
+                                                                     : kTargets[t].unnumbered),
+                      "v8: captureStackTrace refuses alike whatever the limit and constructorOpt, as Chrome");
+            }
+    os64_js_destroy(runtime);
+}
+
 /* A ROPE IS A STRING (libjs patches 0053 to 0055): a page that joins a
  * piece longer than 512 units to another makes a rope, which JS_IsString
  * calls a string and which is laid out unlike one. An error's name and
@@ -4845,6 +4904,7 @@ int main(int argc, char **argv)
     numeric_name_cases();
     error_cost_cases();
     v8_edge_cases();
+    capture_refusal_cases();
     rope_cases();
     error_wording_cases();
     symbol_dispose_cases();
