@@ -471,7 +471,23 @@ static JSValue data(JSContext *ctx, JSValueConst this_value, int argc, JSValueCo
     return completion(ctx, &s_data);
 }
 
+/* exec(f, re, s): f, RegExp.prototype.exec as intl.js captured it, called
+ * on intl.js's own regular expression `re` with the string `s`. The match
+ * is Intl's own, so it leaves the realm's legacy RegExp statics as the
+ * page's last match left them, as a browser's Intl does; the hold is given
+ * back whatever the call did. intl.js's literals and strings run no page
+ * code under the hold. */
+static JSValue intl_exec(JSContext *ctx, JSValueConst this_value, int argc, JSValueConst *argv)
+{
+    (void)this_value; (void)argc;
+    JS_BOOL held = JS_HoldRegExpLegacy(ctx, true);
+    JSValue found = JS_Call(ctx, argv[0], argv[1], 1, &argv[2]);
+    JS_HoldRegExpLegacy(ctx, held);
+    return found;
+}
+
 static const JSCFunctionListEntry kDoor[] = {
+    JS_CFUNC_DEF("exec", 3, intl_exec),
     JS_CFUNC_DEF("data", 0, data),
     JS_CFUNC_DEF("zoneCanonical", 1, zone_canonical),
     JS_CFUNC_DEF("zoneOffset", 2, zone_offset),

@@ -2093,6 +2093,61 @@ static void intl_first_sweep(const os64_js_config_t *config, const char *setup, 
     }
 }
 
+/* INTL'S OWN MATCHES ARE NOT THE PAGE'S (libjs patch 0058, INTL.md):
+ * after a match of the page's, every Intl operation that matches with a
+ * regular expression of intl.js's own, and a spread of the others, leave
+ * RegExp.$1, lastMatch and input as the page's match left them; a match
+ * the page makes in an argument's toString during one is recorded. Chrome
+ * 159's answers are the kit's chrome-like/d5/chrome_r3_intl.txt. */
+static void intl_statics_cases(const os64_js_config_t *config)
+{
+    static const struct { const char *body, *expected; } kCases[] = {
+        {"return new Intl.NumberFormat('en-US').format('123.45')", "[\"keep\",\"keep\",\"keep me\"]"},
+        {"return new Intl.NumberFormat('en-US').formatToParts('123.45').length", "[\"keep\",\"keep\",\"keep me\"]"},
+        {"return new Intl.NumberFormat('en-US').format('1.5e3')", "[\"keep\",\"keep\",\"keep me\"]"},
+        {"return new Intl.NumberFormat('en-US').format('0x10')", "[\"keep\",\"keep\",\"keep me\"]"},
+        {"return new Intl.DateTimeFormat('en-US',{timeZone:'+05:30'}).resolvedOptions().timeZone",
+         "[\"keep\",\"keep\",\"keep me\"]"},
+        {"return new Intl.DateTimeFormat('en-US',{timeZone:'-0800',hour:'numeric'}).format(0)",
+         "[\"keep\",\"keep\",\"keep me\"]"},
+        {"return new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(1)",
+         "[\"keep\",\"keep\",\"keep me\"]"},
+        {"return new Intl.NumberFormat('en-US',{style:'currency',currency:'EUR',currencyDisplay:'code'}).format(1)",
+         "[\"keep\",\"keep\",\"keep me\"]"},
+        {"return new Intl.NumberFormat('en-US',{notation:'compact'}).format(12345)", "[\"keep\",\"keep\",\"keep me\"]"},
+        {"return new Intl.PluralRules('en-US').select(1)", "[\"keep\",\"keep\",\"keep me\"]"},
+        {"return new Intl.Collator('en').compare('a','b')", "[\"keep\",\"keep\",\"keep me\"]"},
+        {"return new Intl.ListFormat('en').format(['a','b'])", "[\"keep\",\"keep\",\"keep me\"]"},
+        {"return new Intl.RelativeTimeFormat('en').format(-1,'day')", "[\"keep\",\"keep\",\"keep me\"]"},
+        {"return [...new Intl.Segmenter('en',{granularity:'word'}).segment('a b')].length",
+         "[\"keep\",\"keep\",\"keep me\"]"},
+        {"return (1234.5).toLocaleString('en-US')", "[\"keep\",\"keep\",\"keep me\"]"},
+        {"return (12345n).toLocaleString('en-US')", "[\"keep\",\"keep\",\"keep me\"]"},
+        {"return new Date(0).toLocaleString('en-US',{timeZone:'UTC'})", "[\"keep\",\"keep\",\"keep me\"]"},
+        {"return 'a'.localeCompare('b')", "[\"keep\",\"keep\",\"keep me\"]"},
+        {"return new Intl.NumberFormat('en-US').format({toString:function(){/(inner)/.exec('inner x');return '7'}})",
+         "[\"inner\",\"inner\",\"inner x\"]"},
+        {"return new Intl.DateTimeFormat('en-US',{timeZone:{toString:function(){/(zone)/.exec('zone y');"
+         "return '+01:00'}}}).resolvedOptions().timeZone", "[\"zone\",\"zone\",\"zone y\"]"},
+    };
+    os64_js_outcome_t outcome;
+    os64_js_runtime_t *runtime = intl_fixture(config, NULL);
+    check(runtime != NULL, "Intl installs beside the statics");
+    if (runtime == NULL) return;
+    JSContext *context = os64_js_context(runtime, OS64_JS_ABI_ID, &outcome);
+    check(JS_InstallLegacyRegExpStatics(context) == 0, "the statics beside Intl");
+    for (size_t c = 0; c < sizeof(kCases) / sizeof(kCases[0]); c++) {
+        char source[512];
+        snprintf(source, sizeof(source),
+                 "/(keep)/.exec('keep me');(function(){%s})();"
+                 "return JSON.stringify([RegExp.$1,RegExp.lastMatch,RegExp.input])", kCases[c].body);
+        bool same = dialect_says(runtime, source, kCases[c].expected);
+        if (!same) fprintf(stderr, "intl statics: %s\n", kCases[c].body);
+        check(same, "Intl leaves the page's last match as Chrome's does");
+    }
+    os64_js_destroy(runtime);
+}
+
 static void intl_cases(void)
 {
     os64_js_config_t config = fixture_config();
@@ -2323,6 +2378,7 @@ static void intl_cases(void)
                      "a first ListFormat");
     intl_first_sweep(&config, "", "function first() { new Intl.Collator('en-US', {numeric: true}).compare('a10', 'a9') }",
                      "a first Collator");
+    intl_statics_cases(&config);
 }
 
 /* Host tasks (CONTRACT.md § Host tasks): a function value called under one

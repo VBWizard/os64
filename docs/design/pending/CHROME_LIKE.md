@@ -1168,7 +1168,13 @@ answers each in the same words.
   submit, leaves the page's statics as the page's last match left them,
   as Chrome's does. libdom holds the statics around that match
   (`JS_HoldRegExpLegacy`) and gives the hold back whatever the match
-  did.
+  did. Intl's own matches record nothing either (a decimal string's
+  grammar in `NumberFormat`'s `format`, an offset time zone, a
+  currency's text): intl.js makes each through one helper, which its C
+  half runs under the same hold, around that match alone, so a match
+  the page makes during an Intl operation, in an argument's `toString`,
+  is recorded (the kit's `chrome-like/d5/chrome_r3_intl.txt`, 21
+  operations).
 - **What Chrome does, where the proposal differs.** The TC39 proposal
   (legacy RegExp features) would have a subclass's match leave the
   statics empty and a getter refuse any receiver but `RegExp` itself.
