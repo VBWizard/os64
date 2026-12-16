@@ -828,9 +828,9 @@ dialect as on 0053, test for test, in `built-ins/Error`, `NativeErrors`,
 and `language/expressions/in`, `addition` and `unsigned-right-shift` and
 `language/statements/for-of` (7,712 runs, 7,450 pass with both; the
 runner linked against a stand-in `os64_malloc_from`, the gap the
-port-target gate also stops on). Counted with an engine that counts its
-allocations, `new Error('x')` three frames deep makes 9 under `v8` and 10
-under the default, and the first read of a v8 `stack` 2 more. libdom's
+port-target gate also stops on). What an error costs is counted in
+CHROME_LIKE.md's CL.12, and its tests are the second cold read's fixes
+below. libdom's
 `chrome` part checks that `Error` holds the two members exactly while the
 dialect is V8's, also when the install is cut short at each allocation,
 and that a page under the Chrome agent sees V8's `stack`, own-key order,
@@ -950,6 +950,48 @@ profiles (43,350 and 144,161 checks, 0 failures, 0 live allocations). test262's
 `built-ins/Math` runs the same in the default dialect as before the
 patch (654 of 654). `tools/test_js_prepare.py` pins the three-argument
 compensation.
+
+## The second cold read's fixes validation
+
+A cold read of patches 0053 to 0060 and their binding found seven
+things; the fixes are each held by a case that fails without them.
+
+- A script compiled under a number (`123`, `0`) names its frames without
+  reading past the engine's atoms: the runtime host's `numeric_name_cases`,
+  both dialects (the sanitized probe stopped on a SEGV in
+  `js_backtrace_put_file` before).
+- A place is read from the engine's frames, never from text a page wrote:
+  the runtime host's forged names (a function named with a line break and
+  an imitated place), libdom's `report` part (the error event's `lineno`
+  and `colno` for that name, and for a native frame whose name fills the
+  text past its cap), and the yonder host's record of the same page.
+- A control's `pattern` leaves the page's RegExp statics alone: libdom's
+  `classic` part (`checkValidity`, `validity.valid` and a form's
+  `checkValidity` between two page matches, and at the stack's edge), and
+  a sweep refusing each engine allocation of `checkValidity`, after which
+  the hold is given back.
+- What an unread Error costs under `v8`: the runtime host's
+  `error_cost_cases` check that 1,000 errors of each kind made the same
+  way add fewer than eight shapes in either dialect, and that an unread
+  error at a limit of 3 holds the same 60 deep as 3 deep, and at a limit
+  of 60 no more than the frames' own text and records. CL.12's table is
+  the counted numbers.
+- V8's edges: the runtime host's `v8_edge_cases` (twelve JSON texts that
+  begin with a literal and go on, eleven names and two messages that are
+  not strings, two proxies given to `captureStackTrace`), each in Chrome
+  159's words (the kit's `chrome-like/d5/chrome_batch2b_g5.txt`), and two
+  Intl zone cases for a TZ rule no zone keeps, which names the offset in
+  force at the instant.
+
+The runtime host passes in both of its profiles (43,673 and 144,213 checks, 0
+failures, 0 live allocations); libdom's host passes every part (707,403
+target-core and 1,249,212 sanitized-core checks, 0 failed); the yonder
+scripted-page host passes with frames on (58,091 checks) and off (29,096), 0
+failed. test262 at the pinned commit runs the same in the default dialect
+as on 0054 apart from the eight `Symbol.dispose` and `Symbol.asyncDispose`
+tests 0056 makes pass (11,697 runs, 11,379 pass; 11,371 on 0054). The realms, port-host, contract-header,
+engine and support suites pass. `tools/test_js_prepare.py` pins the
+statics' hold.
 
 ## Named "not a function" validation
 

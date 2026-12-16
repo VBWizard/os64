@@ -684,7 +684,9 @@ default takes the two members away and puts QuickJS's order back.
 **What it costs.** Counted with a host build of the engine whose
 allocator counts the allocations, the bytes asked for and the bytes still
 held when the error is made (the kit's `chrome-like/cost/zcost.c`, the
-whole engine with every patch, under ASan so each block is the host's):
+whole engine with every patch, under ASan so each block is the host's;
+each case counted after one made the same way, so its shapes and atoms
+already exist):
 
 | Made | Default: allocations, bytes, held | `v8`: allocations, bytes, held |
 |---|---|---|

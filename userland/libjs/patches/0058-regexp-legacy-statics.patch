@@ -2,7 +2,8 @@
 # JS_InstallLegacyRegExpStatics, which gives the realm's RegExp the legacy
 # statics ($1-$9, input, lastMatch, lastParen, leftContext, rightContext
 # and their aliases) as V8 has them (CHROME_LIKE.md § 5, CL.33). A realm
-# that does not install them keeps nothing.
+# that does not install them keeps nothing. JS_HoldRegExpLegacy lets a host
+# make a match of its own that records nothing.
 --- a/quickjs.c
 +++ b/quickjs.c
 @@ -559,6 +559,19 @@
