@@ -147,7 +147,7 @@
      ctx->error_dialect = dialect;
      return 0;
  }
-@@ -8758,16 +8825,209 @@
+@@ -8765,16 +8832,211 @@
          dbuf_put_jsstring(dbuf, str);
  }
  
@@ -249,8 +249,10 @@
 +    if (native || !b->has_debug) {
 +        dbuf_putstr(dbuf, "<anonymous>");
 +    } else {
-+        file = ctx->rt->atom_array[b->debug.filename];
-+        if (file->len != 0 && string_get(file, 0) == '<')
++        /* an integer name ("123") is a tagged atom, with no string here */
++        file = __JS_AtomIsTaggedInt(b->debug.filename) ? NULL
++            : ctx->rt->atom_array[b->debug.filename];
++        if (file != NULL && file->len != 0 && string_get(file, 0) == '<')
 +            dbuf_putstr(dbuf, "<anonymous>");
 +        else
 +            js_backtrace_put_file(b->realm, dbuf, b->debug.filename);
@@ -361,7 +363,7 @@
  {
      JSStackFrame *sf;
      JSValue str;
-@@ -8776,17 +9036,26 @@
+@@ -8783,17 +9045,26 @@
      JSObject *p;
      JSValue held_error;
      JSErrorCapture *capture;
@@ -391,7 +393,7 @@
      for(sf = ctx->rt->current_stack_frame; sf != NULL; sf = sf->prev_frame) {
          if (sf->js_mode & JS_MODE_BACKTRACE_BARRIER)
              break;
-@@ -8794,6 +9063,10 @@
+@@ -8801,6 +9072,10 @@
              flags &= ~JS_BACKTRACE_FLAG_SKIP_FIRST_LEVEL;
              continue;
          }
@@ -402,7 +404,7 @@
          count++;
      }
      capture = js_malloc(ctx, sizeof(*capture) + count * sizeof(capture->frames[0]));
-@@ -8814,99 +9087,211 @@
+@@ -8821,99 +9096,211 @@
          capture->frames[n].line = line_num != -1 ? line_num : 0;
          capture->frames[n].column = line_num != -1 ? col_num : 0;
          capture->count++;
@@ -661,7 +663,7 @@
  static BOOL is_backtrace_needed(JSContext *ctx, JSValueConst obj)
  {
      JSObject *p;
-@@ -8917,6 +9302,8 @@
+@@ -8924,6 +9311,8 @@
          return FALSE;
      if (find_own_property1(p, JS_ATOM_stack))
          return FALSE;
@@ -670,7 +672,7 @@
      return TRUE;
  }
  
-@@ -9455,6 +9842,7 @@
+@@ -9462,6 +9851,7 @@
      js_instantiate_prototype, /* JS_AUTOINIT_ID_PROTOTYPE */
      js_module_ns_autoinit, /* JS_AUTOINIT_ID_MODULE_NS */
      JS_InstantiateFunctionListItem2, /* JS_AUTOINIT_ID_PROP */
@@ -678,7 +680,7 @@
  };
  
  /* warning: 'prs' is reallocated after it */
-@@ -58626,7 +59014,7 @@
+@@ -58633,7 +59023,7 @@
              return -1;
          }
      }

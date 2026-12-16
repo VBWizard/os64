@@ -57,7 +57,7 @@
      p = JS_VALUE_GET_OBJ(obj);
      prs = find_own_property(&pr, p, prop);
      if (!prs) {
-@@ -8591,24 +8598,173 @@
+@@ -8591,24 +8598,180 @@
             field of the Error objects */
          p = p->shape->proto;
          if (!p)
@@ -209,16 +209,23 @@
 +
 +/* os64: a frame's script as the page's stack names it: by the address
 +   the frame's realm gives for the compiled name, else as compiled. Only
-+   a plain ASCII name is asked about, which JS_AtomGetStrRT answers with
-+   the atom's own whole text; any other is no name a host gave. */
++   a name whose whole text JS_AtomGetStrRT gives is asked about: a plain
++   ASCII one, answered with the atom's own text, or an integer one ("123"),
++   which is a tagged atom with no string in atom_array and is answered in
++   `buf`. Any other is no name a host gave. */
 +static void js_backtrace_put_file(JSContext *realm, DynBuf *dbuf, JSAtom file)
 +{
 +    char buf[ATOM_GET_STR_BUF_SIZE];
-+    const JSString *str = realm->rt->atom_array[file];
 +    const char *text = JS_AtomGetStrRT(realm->rt, buf, sizeof(buf), file);
-+    const char *address = NULL;
-+    if (text == (const char *)str->u.str8)
++    const char *address;
++    const JSString *str;
++    if (__JS_AtomIsTaggedInt(file)) {
 +        address = js_script_address(realm, text);
++        dbuf_putstr(dbuf, address ? address : text);
++        return;
++    }
++    str = realm->rt->atom_array[file];
++    address = text == (const char *)str->u.str8 ? js_script_address(realm, text) : NULL;
 +    if (address)
 +        dbuf_putstr(dbuf, address);
 +    else
@@ -236,7 +243,7 @@
  static void build_backtrace(JSContext *ctx, JSValueConst error_obj,
                              const char *filename, int line_num, int col_num,
                              int backtrace_flags)
-@@ -8616,10 +8772,11 @@
+@@ -8616,10 +8779,11 @@
      JSStackFrame *sf;
      JSValue str;
      DynBuf dbuf;
@@ -250,7 +257,7 @@
  
      if (!JS_IsObject(error_obj))
          return; /* protection in the out of memory case */
-@@ -8628,12 +8785,43 @@
+@@ -8628,12 +8792,43 @@
         the borrowed error while its backtrace is still being assembled. */
      held_error = JS_DupValue(ctx, error_obj);
      js_dbuf_init(ctx, &dbuf);
@@ -296,7 +303,7 @@
          if (JS_IsException(str))
              goto fail;
          /* Note: SpiderMonkey does that, could update once there is a standard */
-@@ -8653,33 +8841,44 @@
+@@ -8653,33 +8848,44 @@
              backtrace_flags &= ~JS_BACKTRACE_FLAG_SKIP_FIRST_LEVEL;
              continue;
          }
@@ -355,7 +362,7 @@
              dbuf_printf(&dbuf, " (native)");
          }
          dbuf_putc(&dbuf, '\n');
-@@ -8692,9 +8891,17 @@
+@@ -8692,9 +8898,17 @@
      dbuf_free(&dbuf);
      JS_DefinePropertyValue(ctx, error_obj, JS_ATOM_stack, str,
                             JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);

@@ -1046,6 +1046,38 @@ static void error_dialect_cases(void)
     os64_js_destroy(runtime);
 }
 
+/* A SCRIPT COMPILED UNDER A NUMBER (`js 1` compiles a file named 1 under
+ * its name): the engine keeps an integer name as a tagged atom, which has
+ * no string of its own, and an Error's stack, its frames and the outcome
+ * name the script by the number in either dialect. */
+static void numeric_name_cases(void)
+{
+    static const char *const kNames[] = {"123", "0"};
+    os64_js_config_t config = fixture_config();
+    os64_js_outcome_t outcome;
+    os64_js_runtime_t *runtime = create_fixture(&config);
+    if (!runtime) return;
+    JSContext *context = os64_js_context(runtime, OS64_JS_ABI_ID, &outcome);
+    JS_SetScriptAddressHandler(context, error_stack_address, NULL);
+    for (int dialect = 0; dialect < 2; dialect++) {
+        check(JS_SetErrorDialect(context, dialect ? JS_ERROR_DIALECT_V8 : JS_ERROR_DIALECT_DEFAULT) == 0,
+              "a numeric name's dialect");
+        for (size_t i = 0; i < sizeof(kNames) / sizeof(kNames[0]); i++) {
+            char source[256], place[32];
+            snprintf(place, sizeof(place), "(%s:3:", kNames[i]);
+            snprintf(source, sizeof(source),
+                     "function f(){return new Error('x').stack}\n var s=f();"
+                     "if(s.indexOf('%s:2:')<0)throw Error('stack: '+s);\nnull.x", kNames[i]);
+            check(os64_js_run(runtime, source, strlen(source), kNames[i], &outcome) == OS64_JS_EXCEPTION &&
+                  strstr(outcome.message, "stack:") == NULL && strstr(outcome.stack_trace, place) != NULL &&
+                  strcmp(outcome.source_name, kNames[i]) == 0,
+                  "a script compiled under a number: its stack, then an engine error, name the number");
+        }
+    }
+    JS_SetScriptAddressHandler(context, NULL, NULL);
+    os64_js_destroy(runtime);
+}
+
 /* THE V8 DIALECT'S WORDS (libjs patch 0055, CHROME_LIKE.md § 5 CL.11): the
  * reference report's engine.errors probes, and three families the report
  * does not try, each in QuickJS's words under the default and V8's under
@@ -4594,6 +4626,7 @@ int main(int argc, char **argv)
     module_bytecode_cases();
     error_stack_cases();
     error_dialect_cases();
+    numeric_name_cases();
     error_wording_cases();
     symbol_dispose_cases();
     legacy_caller_cases();
