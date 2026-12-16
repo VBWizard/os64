@@ -150,7 +150,7 @@ void d_performance_milestones(os64_dom_t *dom, double *origin, double at[OS64_DO
     timing_read(dom, &t);
     *origin = coarse(dom->time_origin_epoch_us);
     for (int i = 0; i < OS64_DOM_TIMING_COUNT; i++)
-        at[i] = t.at[i] == OS64_DOM_TIMING_NOT_YET ? 0 : coarse((int64_t)t.at[i]);
+        at[i] = t.at[i] == OS64_DOM_TIMING_NOT_YET ? -1 : coarse((int64_t)t.at[i]);
     *now = d_performance_now(dom);
     *type = t.type;
 }

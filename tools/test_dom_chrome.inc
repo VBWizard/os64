@@ -83,7 +83,29 @@ static void dom_chrome_window_cases(void)
         fixture_free(&f);
     }
 
+    /* A milestone reached at the origin, or so soon after that its time
+     * cut to performance's grain is the origin's, is reached: it reads the
+     * origin's time, where one not reached reads 0. */
+    chrome_timing.at[OS64_DOM_TIMING_RESPONSE_START] = 40;
+    chrome_timing.at[OS64_DOM_TIMING_DOM_CONTENT_LOADED_END] = 0;
     os64_dom_options_t options = os64_dom_default_options();
+    options.url = "https://example.test/";
+    options.timing = chrome_timing_of;
+    options.now_us = chrome_now_of;
+    DomFixture early = fixture_new(&options);
+    if (!fixture_ready(&early)) return;
+    chrome_agent = CHROME_UA;
+    os64_dom_set_user_agent(early.binding, chrome_agent_of, NULL);
+    dom_script(&early, CHROME_ASSERT
+        "var t=chrome.loadTimes(),c=chrome.csi();"
+        "assert(t.commitLoadTime===1700000000.123&&t.finishDocumentLoadTime===1700000000.123,"
+        "'reached at the origin: '+t.commitLoadTime+' '+t.finishDocumentLoadTime);"
+        "assert(c.onloadT===1700000000123,'csi: '+c.onloadT);"
+        "assert(t.finishLoadTime===0,'the load is not reached');",
+        "chrome-load-times-at-origin");
+    fixture_free(&early);
+
+    options = os64_dom_default_options();
     options.url = "https://example.test/";
     DomFixture f = fixture_new(&options);
     if (!fixture_ready(&f)) return;
@@ -118,13 +140,23 @@ static void dom_chrome_window_cases(void)
         "try{a.installState()}catch(x){m=x}"
         "assert(m instanceof TypeError&&m.message==='Error in invocation of app.installState(function callback): "
         "No matching signature.',String(m));"
-        "window.states=[];assert(a.installState(function(s){states.push(s)})===undefined,'installState answers later');"
+        /* The callback is called as Chrome 159 calls it (CHROME_LIKE.md
+         * CL.4): later, after a timeout of no delay set before it, with
+         * the one argument and the window as `this` even for a strict
+         * function. The ids a page can guess clear nothing of it. */
+        "window.states=[];var id=setTimeout(function(){states.push('timeout')},0);"
+        "assert(a.installState(function(s){'use strict';states.push(s,this===window,arguments.length)})===undefined,"
+        "'installState answers later');"
+        "clearTimeout(id+1);clearInterval(id+1);"
         "assert(states.length===0,'not at once');",
         "chrome-window");
     os64_js_outcome_t outcome;
-    check(os64_dom_timer_fire(f.binding, os64_dom_timer_next(f.binding), &outcome) && outcome.status == OS64_JS_OK,
-          "chrome: installState's answer is a task");
-    dom_script(&f, CHROME_ASSERT "assert(states.join()==='not_installed',states.join());", "chrome-install-state");
+    for (int fired = 0; fired < 2; fired++)
+        check(os64_dom_timer_fire(f.binding, os64_dom_timer_next(f.binding), &outcome) && outcome.status == OS64_JS_OK,
+              "chrome: installState's answer is a task");
+    check(os64_dom_timer_next(f.binding) == UINT64_MAX, "chrome: installState's answer is one task");
+    dom_script(&f, CHROME_ASSERT "assert(states.join()==='timeout,not_installed,true,1',states.join());",
+               "chrome-install-state");
     fixture_free(&f);
 }
 
@@ -392,14 +424,88 @@ static void dom_chrome_agent_change_cases(void)
         "versions(navigator.userAgentData.brands));",
         "chrome-change-158-away-120");
     /* A toString the page puts there under another agent is kept when
-     * Chrome's agent comes. */
+     * Chrome's agent comes, and so is what the page keeps on the
+     * prototypes Chrome's members go on: a helper stays hidden and keeps
+     * its name, a getter keeps its own. */
     chrome_agent_now(&f, FIREFOX_UA);
-    dom_script(&f, CHROME_ASSERT "RealFunction.prototype.toString=function mine(){return 'mine'};", "chrome-change-mine");
+    dom_script(&f, CHROME_ASSERT "RealFunction.prototype.toString=function mine(){return 'mine'};"
+               "[Navigator.prototype,Screen.prototype].forEach(function(p){"
+               "Object.defineProperty(p,'helper',{value:function named(){},writable:true,configurable:true});"
+               "Object.defineProperty(p,'peek',{get:function looked(){return 1},configurable:true});});",
+               "chrome-change-mine");
     chrome_agent_now(&f, CHROME_UA);
     dom_script(&f, CHROME_ASSERT "assert(RealFunction.prototype.toString.name==='mine','a page\\'s own is kept');"
-               "assert(navigator.vendor==='Google Inc.'&&typeof chrome==='object','the rest arrived');",
+               "assert(navigator.vendor==='Google Inc.'&&typeof chrome==='object','the rest arrived');"
+               "assert('deviceMemory' in navigator&&'isExtended' in screen,'on both prototypes');"
+               "[Navigator.prototype,Screen.prototype].forEach(function(p){"
+               "var h=Object.getOwnPropertyDescriptor(p,'helper'),k=Object.getOwnPropertyDescriptor(p,'peek');"
+               "assert(!h.enumerable&&h.writable&&h.configurable&&h.value.name==='named',"
+               "'the page\\'s helper as it was: '+h.enumerable+' '+h.value.name);"
+               "assert(!k.enumerable&&k.get.name==='looked','the page\\'s getter as it was: '+k.get.name);});",
                "chrome-change-mine-kept");
     fixture_free(&f);
+}
+
+/* A PAGE'S OWN PROPERTY THAT CANNOT BE REPLACED, in the way of one of
+ * Chrome's members when Chrome's agent comes (CHROME_LIKE.md § 4's row):
+ * the page is left with none of them rather than some, its property
+ * stays, and setting the agent again ends the same way. The first case
+ * puts nothing in the way and is the control; each of the rest puts a
+ * property that cannot be replaced, or a frozen object, in the way of one
+ * definition the install makes. */
+static void dom_chrome_agent_page_property_cases(void)
+{
+    /* Which of Chrome's members are there, each told by what is Chrome's
+     * about it, so a page's property under the same name does not count. */
+    static const char kMembers[] =
+        "function members(){var d=Object.getOwnPropertyDescriptor;"
+        "function getter(o,k){var x=d(o,k);return !!(x&&x.get&&x.get.name==='get '+k)}"
+        "var c=d(window,'chrome'),u=d(window,'NavigatorUAData');"
+        "return [getter(Navigator.prototype,'deviceMemory'),getter(Navigator.prototype,'doNotTrack'),"
+        "getter(Navigator.prototype,'userAgentData'),!!(c&&c.value&&typeof c.value.loadTimes==='function'),"
+        "navigator.plugins.length===5,navigator.mimeTypes.length===2,navigator.pdfViewerEnabled,"
+        "!!(u&&typeof u.value==='function'),getter(Screen.prototype,'isExtended'),"
+        "String(Array.prototype.push)===" CHROME_V8_PUSH "].join()}";
+    static const char kAll[] = "true,true,true,true,true,true,true,true,true,true";
+    static const char kNone[] = "false,false,false,false,false,false,false,false,false,false";
+    static const struct { const char *holds, *kept; } kCases[] = {
+        {"", "true"},
+        {"Object.defineProperty(window,'chrome',{value:1});", "window.chrome===1"},
+        {"Object.defineProperty(window,'NavigatorUAData',{value:1});", "NavigatorUAData===1"},
+        {"Object.defineProperty(Navigator.prototype,'deviceMemory',{value:1});", "navigator.deviceMemory===1"},
+        {"Object.defineProperty(Navigator.prototype,'userAgentData',{get:function mine(){return 2}});",
+         "navigator.userAgentData===2"},
+        {"Object.defineProperty(Screen.prototype,'isExtended',{value:1});", "screen.isExtended===1"},
+        {"Object.defineProperty(navigator.plugins,'0',{value:1});", "navigator.plugins[0]===1"},
+        {"Object.defineProperty(navigator.mimeTypes,'application/pdf',{value:1});",
+         "navigator.mimeTypes['application/pdf']===1"},
+        {"Object.freeze(Function.prototype);", "Object.isFrozen(Function.prototype)"},
+    };
+    for (size_t i = 0; i < sizeof(kCases) / sizeof(kCases[0]); i++) {
+        os64_dom_options_t options = os64_dom_default_options();
+        options.url = "https://example.test/";
+        DomFixture f = fixture_new(&options);
+        if (!fixture_ready(&f)) return;
+        chrome_agent_now(&f, FIREFOX_UA);
+        char source[4096];
+        snprintf(source, sizeof(source), CHROME_ASSERT "%s%sassert(members()==='%s',members());", kMembers,
+                 kCases[i].holds, kNone);
+        dom_script(&f, source, "chrome-page-property-held");
+        const char *expected = i == 0 ? kAll : kNone;
+        for (int set = 0; set < 2; set++) {
+            chrome_agent_now(&f, CHROME_UA);
+            snprintf(source, sizeof(source), CHROME_ASSERT "%s"
+                     "assert(navigator.userAgent==='" CHROME_UA "','the agent');"
+                     "assert(members()==='%s','case %zu, set %d: '+members());assert(%s,'the page\\'s own stays');",
+                     kMembers, expected, i, set, kCases[i].kept);
+            dom_script(&f, source, "chrome-page-property-chrome");
+        }
+        chrome_agent_now(&f, FIREFOX_UA);
+        snprintf(source, sizeof(source), CHROME_ASSERT "%sassert(members()==='%s',members());"
+                 "assert(%s,'still the page\\'s');", kMembers, kNone, kCases[i].kept);
+        dom_script(&f, source, "chrome-page-property-back");
+        fixture_free(&f);
+    }
 }
 
 /* Every engine allocation of setting the Chrome agent refused in turn.
@@ -430,16 +536,18 @@ static void dom_chrome_agent_sweep_cases(void)
 }
 
 /* Which of § 4's states a page sees: 'a' all of Chrome's members under
- * Chrome's agent, 'n' Chrome's agent and none of them, 'o' yonder's own
- * agent and none of them, '?' anything else (printed). The script says it
- * by what it throws. */
+ * Chrome's agent, userAgentData an instance of the interface shown, 'n'
+ * Chrome's agent and none of them, 'o' yonder's own agent and none of
+ * them, '?' anything else (printed). The script says it by what it
+ * throws. */
 static char chrome_agent_state(DomFixture *f)
 {
     static const char source[] = CHROME_SIG
-        "var s=[sig(),'isExtended' in screen,typeof NavigatorUAData].join('|'),"
-        "own='||20100101|undefined|0|'+" CHROME_ENGINE_PUSH "+'|false|false|undefined';"
-        "throw Error(s==='" CHROME_UA "|Google Inc.|20030107|object|5|'+" CHROME_V8_PUSH "+'|true|true|function'?'state:a':"
-        "s==='" CHROME_UA "|Google Inc.|20030107|undefined|0|'+" CHROME_ENGINE_PUSH "+'|false|false|undefined'?'state:n':"
+        "var s=[sig(),'isExtended' in screen,typeof NavigatorUAData,"
+        "typeof NavigatorUAData==='function'&&navigator.userAgentData instanceof NavigatorUAData].join('|'),"
+        "own='||20100101|undefined|0|'+" CHROME_ENGINE_PUSH "+'|false|false|undefined|false';"
+        "throw Error(s==='" CHROME_UA "|Google Inc.|20030107|object|5|'+" CHROME_V8_PUSH "+'|true|true|function|true'?'state:a':"
+        "s==='" CHROME_UA "|Google Inc.|20030107|undefined|0|'+" CHROME_ENGINE_PUSH "+'|false|false|undefined|false'?'state:n':"
         "s.indexOf('Chrome/')<0&&s.slice(-own.length)===own?'state:o':'state:? '+s);";
     os64_js_outcome_t outcome;
     (void)os64_js_run(f->runtime, source, sizeof(source) - 1, "chrome-agent-state", &outcome);
@@ -639,6 +747,7 @@ static void dom_chrome_cases(void)
     dom_chrome_agent_sweep_cases();
     dom_chrome_agent_refused_cases();
     dom_chrome_agent_change_cases();
+    dom_chrome_agent_page_property_cases();
 }
 
 #undef CHROME_GETTER

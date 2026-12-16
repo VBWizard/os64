@@ -91,7 +91,7 @@ any page runs, so a page that replaces them beforehand changes nothing.
 | Chrome N to Chrome M | Chrome M's | taken away and put back: a new `window.chrome`; the same plugins, MIME types and `NavigatorUAData` | M's: `brands` is a new frozen list, the others are made from M at each call | V8's | 0 between, then M |
 | Chrome N to X | X's | taken away | none | the engine's | 0 once they are gone |
 | Installing them fails part way (the binding's memory spent) | the agent's | taken away: none rather than some | none | the engine's | 0, so setting the agent again tries again |
-| Installing them fails part way (the page holds one of their names with a property that cannot be replaced) | the agent's | taken away: none rather than some, and the page's property stays | none | the engine's | 0; setting the agent again fails the same way while the property stands |
+| Installing them fails part way (the page holds one of their names with a property that cannot be replaced, or has frozen an object they go on) | the agent's | taken away: none rather than some, and the page's property stays | none | the engine's | 0; setting the agent again fails the same way while the property stands |
 | The agent cannot be read (the document's services inactive) or its copy is refused (the binding's memory spent) | yonder's own, `""`, `20100101` | taken away | none | the engine's | 0, until the host sets the agent again |
 | The realm cannot be entered | the agent's | as they were | as they were | as it was | unchanged: what is installed |
 | The Modern Web's switch off | the agent's | none (no Navigator interface) | none | the engine's | 0 |
@@ -101,9 +101,21 @@ copy that is refused) are held by `tools/test_dom_chrome.inc`
 (`dom_chrome_agent_refused_cases`): each of the binding's allocations is
 refused in turn, the page must see all of Chrome's members or none, and
 setting the agent again must put them all in place. The row for a page's
-own property is a DEBTS.md row: it needs an agent changed under a live
-page that had defined, say, `navigator.userAgentData` for itself with a
-property that cannot be reconfigured, and a reload clears it.
+own property is held there too (`dom_chrome_agent_page_property_cases`):
+a page under another agent defines one of their names for itself with a
+property that cannot be reconfigured, on the window, on `Navigator`'s or
+`Screen`'s prototype or in a plugin list, or freezes `Function.prototype`,
+and the agent then becomes Chrome's. The engine refuses a definition over
+such a property without throwing, so each definition's answer is read for
+the refusal as for a throw (`defined`, `chrome.c`). That a page can keep
+Chrome's members out this way until it is read again is booked in
+DEBTS.md § The Chrome agent.
+
+Putting them in place changes nothing else on the prototypes they go on.
+Each member is made named and placed as WebIDL has an attribute by the
+call that defines it, so a property a page keeps on `Navigator.prototype`
+or `Screen.prototype` keeps its descriptor and its function's name through
+a change of agent.
 
 A member of Chrome's that a page kept hold of follows the same state.
 `window.chrome`'s functions, the Navigator getters, `screen.isExtended`'s
@@ -202,7 +214,10 @@ plugins, "PDF Viewer", "Chrome PDF Viewer", "Chromium PDF Viewer",
 MIME type's `enabledPlugin` is the plugin it belongs to. `Plugin` and
 `MimeType` are interfaces for every agent with the Modern Web's switch,
 their prototypes holding the reference's members (`interfaces.Plugin`,
-`interfaces.MimeType`), Plugin's iterable.
+`interfaces.MimeType`), Plugin's iterable. A member answers for the
+object it is called on and from that object's own window: a getter taken
+from a frame's `MimeType.prototype` and called on the top window's MIME
+type gives the top window's plugin.
 
 The lists keep their entries as data properties defined while the agent
 is Chrome's and deleted when it stops being: at their indices enumerable,
@@ -219,7 +234,8 @@ PDF it is sent to save.
 objects' identities across the lists, the descriptors, iteration, the
 prototypes' members, the lists empty again under any other agent, and a
 plugin's MIME type a page deleted hung on it again when the agent
-changes. The `html/dom` idlharness lines of the WPT ledger that name `Plugin` and
+changes; `tools/test_dom_chrome_frame.inc` holds a member borrowed
+between a window and its frame, each way. The `html/dom` idlharness lines of the WPT ledger that name `Plugin` and
 `MimeType` move with this change (the interfaces now exist), under
 yonder's own agent, whose lists stay empty.
 
@@ -238,7 +254,9 @@ with a `prototype` whose `constructor` is the function (the reference's
 (`third_party/blink/public/web/web_performance_timings.h`): the time origin
 and the navigation entry's `responseStart`, `domContentLoadedEventEnd` and
 `loadEventEnd`, each cut to a whole millisecond since the epoch, 0 when not
-reached; `loadTimes()` gives them in seconds, `csi()` in milliseconds with
+reached (one reached within `performance`'s grain of the time origin is
+reached, and reads the origin's time); `loadTimes()` gives them in
+seconds, `csi()` in milliseconds with
 `pageT` as `performance.now()`. yonder reads them from what `performance`
 reads (`d_performance_milestones`). Two values are yonder's nearest:
 
@@ -271,6 +289,12 @@ app, read from `chrome/renderer/extensions/api/app_hooks_delegate.cc`,
 - `getIsInstalled()`: false.
 - `installState(callback)`: the callback gets `"not_installed"` in a task
   of its own, where Chrome's answer comes back from the browser process.
+  Chrome 159 calls it with that one argument and the window as `this`,
+  after a timeout of no delay set before the call (read in headless
+  Chrome). libdom queues it as such a timeout by `setTimeout`'s own steps
+  (`d_timer_page`), so the function is captured and called as a handler
+  the page set is, and one whose window has gone is not called; the page
+  has no id to clear it by.
 - `runningState()`: `"cannot_run"`.
 - The `InstallState` and `RunningState` enumerations. Their keys are
   `GetJSEnumEntryName`'s and in its set's order.
@@ -284,8 +308,11 @@ The members sit in the reference's order.
 
 `tools/test_dom_chrome.inc` holds the shape, the descriptors, both
 functions' numbers on three pages (an https navigation, an http reload, a
-traversal to about:blank), the app's answers and its refusals, and the
-installState task.
+traversal to about:blank), a milestone reached at the origin, the app's
+answers and its refusals, and the installState task: its order, its
+argument and its `this`. `tools/test_dom_timer_settings.inc` holds that
+the callback is not called once the window that asked, the window asked
+or the function's own has gone.
 
 ### CL.5 `navigator.userAgentData` (Chrome agent)
 
