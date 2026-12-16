@@ -987,7 +987,12 @@ held by a case that fails without it.
   natives of the platform's passed over, and `NodeList`'s and
   `DOMTokenList`'s `forEach` answering `null`. With the walk passing over
   a frame of a native's (`continue` for the `return JS_NULL` at a function
-  with no bytecode), that test alone fails, the ten answering `below`.
+  with no bytecode), that test fails, the ten answering `below`. The
+  platform's constructors were asked after, with the kit's
+  `chrome-like/d5/caller_ctor.html` (25 cases; in yonder as a case of the
+  DOM host's classic part, taken out after): Chrome 159 passes every one
+  over, and yonder answers `null` under 20 of them, every constructor
+  tried but `Event`'s and `Image`'s, booked in the same DEBTS.md row.
 
 The gates, once after the three: the runtime host 43,884 checks (probe)
 and 144,424 (sanitized-probe), 0 failures; the contract headers, port,

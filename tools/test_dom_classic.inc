@@ -229,12 +229,14 @@ static void dom_classic_cases(void)
         "assert(d.set.call(inner,5)===undefined);"
         "var threw=0;[function(){'use strict'},()=>1,Math.max,function*(){},class{}].forEach(function(x){try{x.caller}catch(e){threw+=e instanceof TypeError}});assert(threw===5);",
         "classic-legacy-function-caller");
-    /* A native of the platform's between a function and its caller is
-     * passed over, as Chrome passes over Blink's natives, and NodeList's
-     * and DOMTokenList's forEach, which are Array's, answer null as
-     * Array's built-ins do in Chrome: the answers Chrome 159 gave to the
-     * kit's chrome-like/d5/caller_native.html (chrome_caller_native.txt,
-     * beside yonder's own, yonder_caller_native.txt). */
+    /* A method or an accessor of the platform's between a function and its
+     * caller is passed over, and so is Event's constructor, as Chrome
+     * passes over Blink's natives (the constructors that end the search
+     * are DEBTS.md's), and NodeList's and DOMTokenList's forEach, which
+     * are Array's, answer null as Array's built-ins do in Chrome: the
+     * answers Chrome 159 gave to the kit's chrome-like/d5/caller_native.html
+     * (chrome_caller_native.txt, beside yonder's own,
+     * yonder_caller_native.txt). */
     dom_script(&f,CLASSIC_ASSERT
         "var got,run;function f(){got=f.caller;return 0}function outer(){return run()}"
         "function said(fn){got='not called';run=fn;outer();return got===run?'below':got===null?'null':String(got)}"

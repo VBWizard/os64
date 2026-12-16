@@ -1493,10 +1493,12 @@ function's innermost active frame, or null when it is not running. The
 search passes over an eval's and a script's top level and ends at a native
 frame, and a strict caller, a caller of another realm and a host caller are
 answered as null. A function that links no frame of its own (one made
-with `JS_NewCFunctionData` or `JS_NewCFunctionDataOwnRealm`, as libdom's
-methods and accessors are, or a bound function) is not on the stack the
-search walks, so the search passes it and answers the function below it,
-as V8 passes over Blink's natives. Every other function kind is refused
+with `JS_NewCFunctionData` or `JS_NewCFunctionDataOwnRealm`, or a bound
+function) is not on the stack the search walks, so the search passes it
+and answers the function below it, as V8 passes over Blink's natives; a
+host's ordinary C function (`JS_NewCFunction2` and its kin) links a
+frame, which ends the search as an engine built-in's does. Every other
+function kind is refused
 with a TypeError, in V8's words under the `v8` dialect, as
 `JS_GetLegacyFunctionArguments`'s refusals are (CHROME_LIKE.md § 5 CL.32). Nothing is allocated.
 
