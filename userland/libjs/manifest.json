@@ -373,6 +373,11 @@
       "path": "patches/0059-date-zone-name.patch",
       "sha256": "78095192424a3483a9ab976098392c9202de349ba2ab1beb24ba736fc0260d22",
       "reason": "Export JS_SetDateZoneName: a function the realm's Date local text (toString, toTimeString, Date()) asks for the zone's name at the instant, written after the offset in parentheses as V8 writes it. With none set, or set back to undefined, the text is QuickJS's."
+    },
+    {
+      "path": "patches/0060-v8-hypot.patch",
+      "sha256": "05e36627b02c440f4d77c3992ed6b5499890918f4d0fc9d5928144e452c967da",
+      "reason": "Math.hypot as V8's MathHypot computes it, for every realm, so its last digit is V8's: every argument converted first, in order; an infinity wins over a NaN; up to three scaled by the largest and summed, the third less the first two's rounding error; more summed with Kahan's compensation."
     }
   ],
   "configuration_scope": "Atomics-disabled, stack-checked target engine and complete standalone embedding interface; slice review/merge and runner integration are tracked in JAVASCRIPT_TASKS.md"

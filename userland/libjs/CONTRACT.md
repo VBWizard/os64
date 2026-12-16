@@ -1510,6 +1510,11 @@ what is not a string. `JS_UNDEFINED` takes it away,
 and with none set the text is QuickJS's. libjs's Intl install sets it to
 Intl's own name for the machine's zone (CHROME_LIKE.md § 5 CL.14).
 
+### Math.hypot as V8 computes it
+
+Patch 0060 computes `Math.hypot` as V8 does, in every context and dialect,
+so its last digit is V8's (CHROME_LIKE.md § 5 CL.13). It adds no export.
+
 ### Named "not a function"
 
 Patch 0009 adds no export. When a call's method was fetched (`obj.m(...)`)

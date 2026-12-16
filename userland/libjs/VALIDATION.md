@@ -933,6 +933,20 @@ failures, 0 live allocations; the first profile's Intl sweeps step by the
 allocation inventory, which a longer intl.js grows). `tools/test_js_prepare.py`
 pins the text's call of the hook.
 
+## V8's Math.hypot validation
+
+Patch 0060 computes `Math.hypot` as V8 does. The runtime host's
+`math_hypot_cases` check, in both dialects, the fifteen `Math.hypot`
+values Chrome 159 gave for the kit's `chrome-like/d5/math.html`
+(`chrome_math.txt`), bit for bit, and the special cases: none, one
+negative, an infinity over a NaN, a NaN, negative zeros, twenty
+arguments (the allocated path), and a conversion that throws after one
+that ran and before one that does not. The suite passes in both of its
+profiles (43,350 and 144,161 checks, 0 failures, 0 live allocations). test262's
+`built-ins/Math` runs the same in the default dialect as before the
+patch (654 of 654). `tools/test_js_prepare.py` pins the three-argument
+compensation.
+
 ## Named "not a function" validation
 
 Patch 0009, after 0008, names the method in a call's "not a function". The

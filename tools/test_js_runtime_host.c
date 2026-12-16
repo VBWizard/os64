@@ -1218,6 +1218,49 @@ static void regexp_legacy_cases(void)
     os64_js_destroy(runtime);
 }
 
+/* Math.hypot as V8 computes it (libjs patch 0060, CHROME_LIKE.md § 5
+ * CL.13): the arguments' bits and the answer's, as Chrome 159 gave them
+ * (the kit's chrome-like/d5/chrome_math.txt), and its special cases. */
+static void math_hypot_cases(void)
+{
+    static const struct { const char *arguments, *answer; } kRows[] = {
+        {"3ff0000000000000,4000000000000000", "4001e3779b97f4a8"},
+        {"4008000000000000,4010000000000000", "4014000000000000"},
+        {"3ff0000000000000,4000000000000000,4008000000000000", "400deeea11683f48"},
+        {"3fb999999999999a,3fc999999999999a,3fd3333333333333", "3fd7f254dab9cc3b"},
+        {"7e37e43c8800759c,7e37e43c8800759c", "7e40e4d50f99b211"},
+        {"01a56e1fc2f8f359,01a56e1fc2f8f359,01a56e1fc2f8f359", "01b28f1f70999505"},
+        {"4014000000000000,4028000000000000,4055000000000000", "4055400000000000"},
+        {"3ff0000000000000,3ff0000000000000,3ff0000000000000,3ff0000000000000", "4000000000000000"},
+        {"4000000000000000,4008000000000000,4018000000000000", "401c000000000000"},
+        {"3ff8000000000000,4004000000000000,400c000000000000,4012000000000000", "40199ccc999fff01"},
+        {"4202a05f20000000,3ff0000000000000,3ddb7cdfd9d7bdbb", "4202a05f20000000"},
+        {"3fd3333333333333,3fd999999999999a", "3fe0000000000000"},
+        {"401c000000000000,4038000000000000,0000000000000000", "4039000000000000"},
+        {"3ff0000000000000,4000000000000000,4008000000000000,4010000000000000,4014000000000000", "401daa2fefaae1d8"},
+        {"405edd2f1a9fbe77,4088a8189374bc6a", "4088f4e59fc8ba4f"},
+    };
+    os64_js_config_t config = fixture_config();
+    os64_js_runtime_t *runtime = create_fixture(&config);
+    if (!runtime) return;
+    for (size_t i = 0; i < sizeof(kRows) / sizeof(kRows[0]); i++) {
+        char source[800];
+        snprintf(source, sizeof(source),
+                 "var b=new Float64Array(1),u=new BigUint64Array(b.buffer);"
+                 "var a='%s'.split(',').map(function(h){u[0]=BigInt('0x'+h);return b[0]});"
+                 "b[0]=Math.hypot.apply(null,a);return u[0].toString(16).padStart(16,'0')", kRows[i].arguments);
+        check(dialect_says(runtime, source, kRows[i].answer), "Math.hypot's last digit is V8's");
+    }
+    check(dialect_says(runtime,
+                       "var n=0,e;try{Math.hypot(1,{valueOf(){n++;return 2}},{valueOf(){throw 7}},{valueOf(){n++}})}catch(x){e=x}"
+                       "var many=[];for(var i=0;i<20;i++)many.push(NaN);many[19]=-Infinity;"
+                       "return [Math.hypot(),Math.hypot(-3),Math.hypot(NaN,Infinity),Math.hypot(NaN,1),Math.hypot(-0,-0),"
+                       "Math.hypot.apply(null,many),e,n].join()",
+                       "0,3,Infinity,NaN,0,Infinity,7,1"),
+          "Math.hypot converts in order, an infinity wins over a NaN, and more than eight arguments are taken");
+    os64_js_destroy(runtime);
+}
+
 static void error_wording_cases(void)
 {
     static const struct { const char *body, *quickjs, *v8; } kWords[] = {
@@ -4534,6 +4577,7 @@ int main(int argc, char **argv)
     symbol_dispose_cases();
     legacy_caller_cases();
     regexp_legacy_cases();
+    math_hypot_cases();
     intl_cases();
     native_job_failure_cases();
     host_promise_failure_cases();

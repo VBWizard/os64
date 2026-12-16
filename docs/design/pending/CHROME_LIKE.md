@@ -664,6 +664,39 @@ differ from V8's where the line agrees), and an inline script's line
 numbers counted from the document's start (libhtml keeps no source line
 on a node, so a line is counted from the start of the script).
 
+### CL.13 Math's last digits (every agent)
+
+**Why they differ.** V8 takes nearly every `Math` function from LLVM's
+libc (`src/base/ieee754.cc` calls `LIBC_NAMESPACE::shared::`), whose
+`expm1` and `log1p`, among others, are correctly rounded; `atanh` is
+fdlibm's formula over that `log1p`, and `Math.hypot` is V8's own
+(`MathHypot` in `src/builtins/math.tq`). libjs takes them from libmath,
+which is musl's and not always the nearest; and QuickJS's
+`Math.hypot` folds the arguments through `hypot()`, two at a time.
+
+The kit's `chrome-like/d5/math.html` asks Chrome 159 for 141 values of
+the four (`chrome_math.txt`). Before this item libjs differed in the
+last digit in 12 of them; with V8's `Math.hypot` (libjs patch 0060) it
+differs in 8:
+
+| Function | Rows | Differ before | Differ after | Why |
+|---|---|---|---|---|
+| `Math.hypot` | 15 | 4 | 0 | V8's algorithm, below |
+| `Math.expm1` | 42 | 3 | 3 | musl's is not correctly rounded |
+| `Math.log1p` | 42 | 1 | 1 | the same |
+| `Math.atanh` | 42 | 4 | 4 | fdlibm's formula, the same as V8's, over musl's `log1p` |
+
+**`Math.hypot` as V8 computes it**, for every agent: every argument is
+converted first, in order; an infinity wins over a NaN; with two or
+three each is divided by the largest and squared, the third less the
+first two's rounding error, and the square root of the sum is multiplied
+back; with more, the squares are summed with Kahan's compensation. One
+or none is the argument's magnitude or zero.
+
+The other eight need correctly rounded `expm1` and `log1p`, which is a
+third-party import (LLVM's libc is one) and a decision of its own
+(DEBTS.md).
+
 ### CL.14 The zone's name in a Date's text (every agent)
 
 `Date.prototype.toString`, `toTimeString` and `Date()` end with the local

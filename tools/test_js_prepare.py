@@ -107,6 +107,9 @@ class PrepareTests(unittest.TestCase):
         # 0059 asks the realm's zone-name function for Date's local text.
         self.assertIn('            if (JS_IsFunction(ctx, ctx->date_zone_name))\n'
                       '                return js_date_string_zone_name(ctx, this_val, buf, pos);\n', source)
+        # 0060 is V8's MathHypot: three arguments with one compensation.
+        self.assertIn('        double error = (a + b) - a - b;\n'
+                      '        double c = (v[2] / max) * (v[2] / max) - error;\n', source)
         # 0009 names the method only at the call the record was made for.
         self.assertIn('                if (unlikely(ctx->nc_atom != JS_ATOM_NULL) &&\n'
                       '                    !JS_IsFunction(ctx, call_argv[-1])) {', source)

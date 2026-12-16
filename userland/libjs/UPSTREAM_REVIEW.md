@@ -410,3 +410,9 @@ and `get_date_string`'s local text with an offset calls
 sets it. No public structure changes, so the ABI identifier stays. Covered
 by the runtime host suite's Intl zone cases and pinned by
 `tools/test_js_prepare.py`.
+
+Patch 0060 replaces `js_math_hypot` with V8's `MathHypot`: the arguments
+converted into a stack array of eight, or an allocated one above that, then
+the fast path for up to three and Kahan's summation for more. No public
+structure changes, so the ABI identifier stays. Covered by the runtime host
+suite's hypot cases and pinned by `tools/test_js_prepare.py`.
