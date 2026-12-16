@@ -956,6 +956,14 @@ compensation.
 Each group asked Chrome 159 first, from pages in the kit's
 `chrome-like/d5/` served on 127.0.0.1.
 
+- A v8 `stack` keeps a NUL (`r2_nul.html`, `chrome_r2_nul.txt`): in the
+  message, the name, both, alone, through `captureStackTrace` on a plain
+  object and on an Error, and in a frame's function name, every unit is
+  kept and the frames follow. yonder cut each at the NUL. The runtime
+  host holds 11 of them under `v8`; with the first line written with its
+  NULs ending it, the nine of the first line fail. Chrome's words for an engine error naming
+  such a value keep the NUL too; yonder's still end it (DEBTS.md).
+
 - A match is recorded in the realm of the `exec` that ran it
   (`r2_regexp.html`, `chrome_r2_regexp.txt`, an iframe and 40 cases:
   each matching method of one realm called on the other's regular

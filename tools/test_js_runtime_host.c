@@ -1272,6 +1272,56 @@ static void rope_cases(void)
     os64_js_destroy(runtime);
 }
 
+/* A NUL IS A UNIT LIKE ANY OTHER (libjs patch 0054, CHROME_LIKE.md § 5
+ * CL.12): under v8 the first line of `stack` holds an error's name and
+ * message whole, a NUL included, through the property and through
+ * captureStackTrace, and a frame's function name is written whole too;
+ * the frames still follow the first line. Each answer is the first line as
+ * JSON, its length, and whether every later line is a frame, from Chrome
+ * 159's (the kit's chrome-like/d5/chrome_r2_nul.txt). */
+static void nul_cases(void)
+{
+    static const struct { const char *body, *expected, *what; } kCases[] = {
+        {"return J(new Error('a\\0b').stack)", "\"Error: a\\u0000b\" 10 true",
+         "a message holding a NUL"},
+        {"var e=new Error('m');e.name='N\\0x';return J(e.stack)", "\"N\\u0000x: m\" 6 true",
+         "a name holding a NUL"},
+        {"var e=new Error('a\\0b');e.name='N\\0x';return J(e.stack)", "\"N\\u0000x: a\\u0000b\" 8 true",
+         "a name and a message holding a NUL"},
+        {"return J(new TypeError('\\0').stack)", "\"TypeError: \\u0000\" 12 true",
+         "a message that is a NUL alone"},
+        {"var e=new Error('');e.name='\\0';return J(e.stack)", "\"\\u0000\" 1 true",
+         "a name that is a NUL alone, the message empty"},
+        {"var o={name:'N\\0x',message:'a\\0b'};Error.captureStackTrace(o);return J(o.stack)",
+         "\"N\\u0000x: a\\u0000b\" 8 true", "both through captureStackTrace"},
+        {"var o={message:'a\\0b'};Error.captureStackTrace(o);return J(o.stack)",
+         "\"Error: a\\u0000b\" 10 true", "a message through captureStackTrace"},
+        {"var o={name:'N\\0x'};Error.captureStackTrace(o);return J(o.stack)",
+         "\"N\\u0000x\" 3 true", "a name through captureStackTrace"},
+        {"var o=new Error('a\\0b');Error.captureStackTrace(o);return J(o.stack)",
+         "\"Error: a\\u0000b\" 10 true", "an Error through captureStackTrace"},
+        {"var h={['f\\0g']:function(){return new Error('e').stack}};"
+         "return JSON.stringify(h['f\\0g']().split('\\n')[1].replace(/ \\(.*\\)$/,''))",
+         "\"    at f\\u0000g\"", "a frame whose function's name holds a NUL"},
+        {"var h={['f\\0g']:function(){return inner()}};function inner(){return new Error('e').stack}"
+         "var l=h['f\\0g']().split('\\n');return l.length>3&&JSON.stringify(l[2].replace(/ \\(.*\\)$/,''))",
+         "\"    at f\\u0000g\"", "a frame holding a NUL, and the frame below it"},
+    };
+    os64_js_config_t config = fixture_config();
+    os64_js_outcome_t outcome;
+    os64_js_runtime_t *runtime = create_fixture(&config);
+    if (!runtime) return;
+    JSContext *context = os64_js_context(runtime, OS64_JS_ABI_ID, &outcome);
+    check(execute_fixture(runtime,
+          "globalThis.J=function(s){var l=s.split('\\n');return JSON.stringify(l[0])+' '+l[0].length+' '+"
+          "(l.length>1&&l.slice(1).every(function(x){return x.indexOf('    at ')==0}))};",
+          &outcome) == OS64_JS_OK, "the NULs' fixture");
+    check(JS_SetErrorDialect(context, JS_ERROR_DIALECT_V8) == 0, "the NULs' dialect");
+    for (size_t c = 0; c < sizeof(kCases) / sizeof(kCases[0]); c++)
+        check(dialect_says(runtime, kCases[c].body, kCases[c].expected), kCases[c].what);
+    os64_js_destroy(runtime);
+}
+
 /* WHAT AN UNREAD ERROR COSTS (libjs patch 0054, CHROME_LIKE.md § 5 CL.12):
  * errors of one class made the same way share their shapes in either
  * dialect, and under v8 an error never read holds Error.stackTraceLimit's
@@ -4964,6 +5014,7 @@ int main(int argc, char **argv)
     v8_edge_cases();
     capture_refusal_cases();
     rope_cases();
+    nul_cases();
     error_wording_cases();
     symbol_dispose_cases();
     legacy_caller_cases();

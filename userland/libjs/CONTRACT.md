@@ -1411,7 +1411,8 @@ held frames; `out` is "" when it held none, and `truncated` says whether
 a frame did not fit or a name could not be read. It runs no script. A
 function's name is the page's, so its form holds whatever the page named
 a function: every frame is one line ended by a newline, a byte below
-0x20 or 0x7F in a name or file is written as `?`, and a name never ends a
+0x20 or 0x7F in a name or file is written as `?` (the text is a C string,
+so a name or file holding a NUL is written up to it), and a name never ends a
 line, so the place a reader takes from a line's end is the frame's own
 (js_engine.h says the same beside the declaration). The runtime's outcome
 and a rejection's record read it, so neither can be moved by what a page

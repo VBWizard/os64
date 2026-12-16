@@ -620,7 +620,13 @@ name. Both are read without running anything (own or inherited data
 properties; an accessor, a proxy, a symbol or an object counts as none),
 so where V8 runs a getter or an object's `toString` yonder writes `Error`
 (DEBTS.md). A number, a boolean, `null` or a BigInt is written as V8's
-`ToString` writes it (`5: m`, `null: m`), which runs nothing either.
+`ToString` writes it (`5: m`, `null: m`), which runs nothing either. The
+name and the message are written whole, every unit of them, a NUL too, as
+Chrome 159 keeps them (the kit's `chrome-like/d5/chrome_r2_nul.txt`), and
+so is a frame's function name: the frames' text waits as a C string with
+each NUL as the two bytes `C0 80`, which UTF-8 never writes otherwise,
+and the first read makes them a NUL again. The words of an engine error
+naming such a value still end it at the NUL (DEBTS.md).
 
 **It is laid out at the first read, as V8 does.** The frames are taken
 and written out when the error is made. V8 keeps its call sites and

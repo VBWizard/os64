@@ -157,10 +157,55 @@
      ctx->error_dialect = dialect;
      return 0;
  }
-@@ -8782,16 +8852,265 @@
-         dbuf_put_jsstring(dbuf, JS_MKPTR(JS_TAG_STRING, (JSString *)str));
+@@ -8707,12 +8777,19 @@
+     ctx->script_address_opaque = handler ? opaque : NULL;
  }
  
++/* os64: how dbuf_put_jsstring writes a NUL. A v8 `stack` holds every unit
++   of the names it shows, a NUL too, as V8's does, while its text waits as
++   a C string for the property's first read; there a NUL is the two bytes
++   C0 80, which UTF-8 never writes otherwise (Java's modified UTF-8), and
++   js_error_stack_autoinit makes them a NUL again. */
++#define JS_NUL_ENDS 0 /* the text ends there, as "%s" prints it */
++#define JS_NUL_ESCAPED 1 /* C0 80 */
++
+ /* os64: a string or a rope (JS_IsString's two kinds) as JS_ToCString
+-   encodes it and "%s" prints it: UTF-8, a surrogate pair joined, also
+-   across two of a rope's pieces, a lone surrogate kept, up to the first
+-   NUL. Written straight into the buffer from the pieces, so a name costs
+-   no copy. */
+-static void dbuf_put_jsstring(DynBuf *dbuf, JSValueConst val)
++   encodes it: UTF-8, a surrogate pair joined, also across two of a rope's
++   pieces, a lone surrogate kept, and a NUL as `nul` says. Written
++   straight into the buffer from the pieces, so a name costs no copy. */
++static void dbuf_put_jsstring(DynBuf *dbuf, JSValueConst val, int nul)
+ {
+     uint8_t buf[UTF8_CHAR_LEN_MAX];
+     JSStringRopeIter iter;
+@@ -8733,9 +8810,12 @@
+                 dbuf_put(dbuf, buf, unicode_to_utf8(buf, hi));
+                 hi = 0;
+             }
+-            if (c == 0)
+-                return;
+-            if (c < 0x80)
++            if (c == 0) {
++                if (nul == JS_NUL_ENDS)
++                    return;
++                dbuf_putc(dbuf, 0xc0);
++                dbuf_putc(dbuf, 0x80);
++            } else if (c < 0x80)
+                 dbuf_putc(dbuf, c);
+             else if (is_hi_surrogate(c))
+                 hi = c;
+@@ -8779,7 +8859,260 @@
+     if (address)
+         dbuf_putstr(dbuf, address);
+     else
+-        dbuf_put_jsstring(dbuf, JS_MKPTR(JS_TAG_STRING, (JSString *)str));
++        dbuf_put_jsstring(dbuf, JS_MKPTR(JS_TAG_STRING, (JSString *)str), JS_NUL_ENDS);
++}
++
 +/* os64: what a v8 stack's first line may name, found without running
 +   anything: an own or inherited data property of ordinary objects, the
 +   walk stopping at an accessor, an exotic object or a few levels. A
@@ -196,8 +241,9 @@
 +/* os64: V8's first line (ErrorUtils::ToString): "name: message", the name
 +   alone when the message is empty and the message alone when the name is;
 +   a missing name is "Error". `name` and `message` are strings or ropes,
-+   each written whole, or undefined for none. */
-+static void js_error_header_put(DynBuf *dbuf, JSValueConst name, JSValueConst message)
++   each written whole, a NUL as `nul` says, or undefined for none. */
++static void js_error_header_put(DynBuf *dbuf, JSValueConst name, JSValueConst message,
++                                int nul)
 +{
 +    BOOL has_name, has_message;
 +
@@ -206,22 +252,23 @@
 +    if (!JS_IsString(name))
 +        dbuf_putstr(dbuf, "Error");
 +    else
-+        dbuf_put_jsstring(dbuf, name);
++        dbuf_put_jsstring(dbuf, name, nul);
 +    if (has_name && has_message)
 +        dbuf_putstr(dbuf, ": ");
 +    if (has_message)
-+        dbuf_put_jsstring(dbuf, message);
++        dbuf_put_jsstring(dbuf, message, nul);
 +}
 +
 +/* os64: that line with the name and message that are strings, where
-+   nothing may be made */
++   nothing may be made, as a C string for an error's words: a NUL ends it
++   (DEBTS.md) */
 +static void js_error_header(DynBuf *dbuf, JSValueConst error_obj)
 +{
 +    JSValueConst name = js_error_header_part(error_obj, JS_ATOM_name);
 +    JSValueConst message = js_error_header_part(error_obj, JS_ATOM_message);
 +
 +    js_error_header_put(dbuf, JS_IsString(name) ? name : JS_UNDEFINED,
-+                        JS_IsString(message) ? message : JS_UNDEFINED);
++                        JS_IsString(message) ? message : JS_UNDEFINED, JS_NUL_ENDS);
 +}
 +
 +/* os64: Error.stackTraceLimit as V8 reads it (Isolate::GetStackTraceLimit):
@@ -267,7 +314,7 @@
 +
 +    dbuf_putstr(dbuf, "\n    at ");
 +    if (named) {
-+        dbuf_put_jsstring(dbuf, name);
++        dbuf_put_jsstring(dbuf, name, JS_NUL_ESCAPED);
 +        dbuf_putstr(dbuf, " (");
 +    }
 +    if (native || !b->has_debug) {
@@ -290,7 +337,8 @@
 +/* os64: a v8 `stack` at its first read: the first line names the error
 +   as it is then, as V8 lays it out at its first read, before the frames'
 +   text taken at capture (none while the property is the one an Error is
-+   born with, js_error_stack_first). */
++   born with, js_error_stack_first). Every unit of the name, the message
++   and the frames' function names is kept, a NUL too, as V8 keeps them. */
 +static JSValue js_error_stack_autoinit(JSContext *ctx, JSObject *p, JSAtom atom,
 +                                       void *opaque)
 +{
@@ -319,13 +367,24 @@
 +    }
 +    js_dbuf_init(ctx, &dbuf);
 +    dbuf_claim(&dbuf, size);
-+    js_error_header_put(&dbuf, parts[0], parts[1]);
++    js_error_header_put(&dbuf, parts[0], parts[1], JS_NUL_ESCAPED);
 +    dbuf_putstr(&dbuf, (const char *)opaque);
-+    dbuf_putc(&dbuf, '\0');
-+    if (dbuf_error(&dbuf))
++    if (dbuf_error(&dbuf)) {
 +        str = JS_ThrowOutOfMemory(ctx);
-+    else
-+        str = JS_NewString(ctx, (char *)dbuf.buf);
++    } else {
++        /* each escaped NUL (JS_NUL_ESCAPED) made a NUL again, in place */
++        size_t from, to;
++        for(from = to = 0; from < dbuf.size; from++, to++) {
++            if (dbuf.buf[from] == 0xc0 && from + 1 < dbuf.size &&
++                dbuf.buf[from + 1] == 0x80) {
++                dbuf.buf[to] = 0;
++                from++;
++            } else {
++                dbuf.buf[to] = dbuf.buf[from];
++            }
++        }
++        str = JS_NewStringLen(ctx, (char *)dbuf.buf, to);
++    }
 +    dbuf_free(&dbuf);
 + done:
 +    JS_FreeValue(ctx, parts[0]);
@@ -398,11 +457,10 @@
 +    }
 +    pr->u.init.realm_and_id = (uintptr_t)JS_DupContext(ctx) | JS_AUTOINIT_ID_ERROR_STACK;
 +    pr->u.init.opaque = NULL;
-+}
-+
+ }
+ 
  /* if filename != NULL, an additional level is added with the filename
-    and line number information (used for parse error).
-    os64: the frames are taken first into one block (JSErrorCapture), and
+@@ -8788,10 +9121,20 @@
     `stack` is laid out as they are taken, each script named by its address
     (js_backtrace_put_file); a frame of the host's own implementation
     (JS_PrepareHostImplementation) is laid out as a native one, keeping its
@@ -427,7 +485,7 @@
  {
      JSStackFrame *sf;
      JSValue str;
-@@ -8800,25 +9119,51 @@
+@@ -8800,25 +9143,51 @@
      JSObject *p;
      JSValue held_error;
      JSErrorCapture *capture;
@@ -482,7 +540,7 @@
      }
      capture = js_malloc(ctx, sizeof(*capture) + count * sizeof(capture->frames[0]));
      if (!capture)
-@@ -8826,7 +9171,9 @@
+@@ -8826,7 +9195,9 @@
      capture->count = 0;
      /* A frame's line is written in pieces; room for a few dozen typical
         lines up front keeps the buffer from being regrown for each. */
@@ -493,7 +551,7 @@
      if (filename) {
          const char *address;
          n = capture->count;
-@@ -8838,108 +9185,242 @@
+@@ -8838,108 +9209,242 @@
          capture->frames[n].line = line_num != -1 ? line_num : 0;
          capture->frames[n].column = line_num != -1 ? col_num : 0;
          capture->count++;
@@ -607,7 +665,7 @@
 +            string_rope_get(name, 0) == 0)
 +            dbuf_putstr(&dbuf, "<anonymous>");
 +        else
-+            dbuf_put_jsstring(&dbuf, name);
++            dbuf_put_jsstring(&dbuf, name, JS_NUL_ENDS);
 +        if (!b) {
              dbuf_printf(&dbuf, " (native)");
 +        } else if (b->has_debug) {
@@ -667,9 +725,8 @@
      dbuf_free(&dbuf);
      JS_FreeValue(ctx, held_error);
 +    return 0;
- }
- 
--/* Note: it is important that no exception is returned by this function */
++}
++
 +static void build_backtrace(JSContext *ctx, JSValueConst error_obj,
 +                            const char *filename, int line_num, int col_num,
 +                            int backtrace_flags)
@@ -711,8 +768,9 @@
 +    if (build_backtrace_until(ctx, target, NULL, 0, 0, flags, until) < 0)
 +        return JS_EXCEPTION;
 +    return JS_UNDEFINED;
-+}
-+
+ }
+ 
+-/* Note: it is important that no exception is returned by this function */
 +/* os64: the v8 dialect's members of the realm's own Error, put in place
 +   or taken away, and Error's and Error.prototype's own keys in the order
 +   of the dialect (V8's: bootstrapper.cc, InstallError). Putting them in
@@ -784,7 +842,7 @@
          return FALSE;
      return TRUE;
  }
-@@ -8962,6 +9443,7 @@
+@@ -8962,6 +9467,7 @@
          /* out of memory: throw JS_NULL to avoid recursing */
          obj = JS_NULL;
      } else {
@@ -792,7 +850,7 @@
          JS_DefinePropertyValue(ctx, obj, JS_ATOM_message,
                                 JS_NewString(ctx, buf),
                                 JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
-@@ -9479,6 +9961,7 @@
+@@ -9479,6 +9985,7 @@
      js_instantiate_prototype, /* JS_AUTOINIT_ID_PROTOTYPE */
      js_module_ns_autoinit, /* JS_AUTOINIT_ID_MODULE_NS */
      JS_InstantiateFunctionListItem2, /* JS_AUTOINIT_ID_PROP */
@@ -800,7 +858,7 @@
  };
  
  /* warning: 'prs' is reallocated after it */
-@@ -43604,6 +44087,7 @@
+@@ -43604,6 +44111,7 @@
      JS_FreeValue(ctx, proto);
      if (JS_IsException(obj))
          return obj;
@@ -808,7 +866,7 @@
      arg_index = (magic == JS_AGGREGATE_ERROR);
  
      message = argv[arg_index++];
-@@ -58650,7 +59134,7 @@
+@@ -58650,7 +59158,7 @@
              return -1;
          }
      }
