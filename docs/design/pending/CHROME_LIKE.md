@@ -1027,8 +1027,9 @@ apart (libjs patch 0053).
 **The engine keeps what it captured where no page can reach it.** When it
 makes an error's `stack` it first takes the frames into one block hung on
 the error: for each, the script's name as compiled, the line, the column
-and the function's name, or that the frame is native, or that it is the
-place a compile failed. The block lives and dies with the error, and a
+and the function's name (a host implementation's frame marked as one), or
+that the frame is native, or that it is the place a compile failed. The
+block lives and dies with the error, and a
 page can neither see it nor change it. The host reads it with
 `JS_GetErrorFrames`, and libdom's error event takes its place from the
 frames themselves (`error_location`: the first frame of a script with a
