@@ -577,8 +577,8 @@ a constructor is read as a construction.
 where none is. Measured on the DOM host, a window's install grows by
 about 12 KiB with it (12,256 bytes in the target engine, 13,072 in the
 sanitized one), which is what its change to an install comes to: every
-interface object with no constructor is now a function holding its name
-as its data.
+interface object with no constructor is a function holding its name as
+its data.
 
 **Out of reach, booked in DEBTS.md:** naming the call expression where V8
 names it (`o.nope is not a function`, where yonder says `nope is not a

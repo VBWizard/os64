@@ -1493,7 +1493,7 @@ search passes over an eval's and a script's top level and ends at a native
 frame, and a strict caller, a caller of another realm and a host caller are
 answered as null. Every other function kind is refused with a TypeError, in
 V8's words under the `v8` dialect, as `JS_GetLegacyFunctionArguments`'s
-refusals now are too (CHROME_LIKE.md § 5 CL.32). Nothing is allocated.
+refusals are (CHROME_LIKE.md § 5 CL.32). Nothing is allocated.
 
 ### Explicit browser RegExp legacy statics
 
