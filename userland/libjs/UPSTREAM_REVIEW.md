@@ -409,9 +409,12 @@ frame and then outward to the caller, passing over an eval's and a script's
 top level (frames whose function is the engine's `_eval_`), answering null
 at a frame whose function is no bytecode function
 (`js_class_has_bytecode`), and censoring a strict or foreign-realm caller
-to null. `js_legacy_refuse` gives both
-helpers their refusals, V8's poison-pill message under the `v8` dialect.
-No public structure changes, so the ABI identifier stays. Covered by the
+to null. A `JS_NewCFunctionData` function and a bound function link no
+frame (`js_c_function_data_call`, `js_call_bound_function`), so the walk
+never meets one and passes it, as V8 passes over Blink's natives.
+`js_legacy_refuse` gives both helpers their refusals, V8's poison-pill
+message under the `v8` dialect. No public structure changes, so the ABI
+identifier stays. Covered by the
 runtime host suite's caller cases and the DOM host suite's classic cases,
 and pinned by `tools/test_js_prepare.py`.
 

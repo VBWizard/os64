@@ -985,7 +985,20 @@ held by a case that fails without it.
   answers `null` where Chrome passes the built-in over. The DOM host's
   `classic-legacy-caller-past-natives` holds ten that agree: eight
   natives of the platform's passed over, and `NodeList`'s and
-  `DOMTokenList`'s `forEach` answering `null`.
+  `DOMTokenList`'s `forEach` answering `null`. With the walk passing over
+  a frame of a native's (`continue` for the `return JS_NULL` at a function
+  with no bytecode), that test alone fails, the ten answering `below`.
+
+The gates, once after the three: the runtime host 43,884 checks (probe)
+and 144,424 (sanitized-probe), 0 failures; the contract headers, port,
+realms (21,269), engine and support (43,862) hosts pass; test262 under
+the default dialect 11,379 of 11,697, the same failures as the 0054
+baseline but the eight `Symbol.dispose` and `asyncDispose` tests, which
+pass; the
+whole DOM host 707,404 and 1,249,213 checks, 0 failed; yonder's
+scripted-page host 29,096 checks with frames off and 58,091 with frames
+on, 0 failed; the root make and `tools/test_js_image.py` pass;
+`tools/stale_refs.sh`, the tracker and `git diff --check` are clean.
 
 ## The second cold read's fixes validation
 
