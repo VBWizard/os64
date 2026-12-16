@@ -1426,6 +1426,27 @@ the dialect stays. A realm is born in the default. libdom's Chrome agent
 sets V8's as the last of Chrome's members goes in and the default as the
 first is taken away (CHROME_LIKE.md § 4).
 
+Patch 0054 gives the `v8` dialect V8's `stack` and adds no export. Under
+it an error's `stack` is laid out as V8 lays it out (`Name: message`, then
+`    at name (address:line:column)`, `    at address:line:column` or
+`    at name (<anonymous>)` a frame), the frames written when the error is
+made and the first line at the first read of `stack`; it is a lazy data
+property the engine keeps (`JS_PROP_AUTOINIT`), and every read, write,
+descriptor query or delete sees an ordinary one. The realm's `Error` gains
+`Error.captureStackTrace(target[, constructorOpt])` and
+`Error.stackTraceLimit` (10; a number limits the frames laid out, and
+anything else, or none, lays out no `stack`). A SyntaxError made under
+`v8` has no `fileName`, `lineNumber` or `columnNumber`, and an error made
+under `v8`
+has `stack` before `message`; `Error`'s and `Error.prototype`'s own keys
+take V8's order. Setting the default takes the two members away and puts
+QuickJS's orders back, and a `captureStackTrace` a page kept refuses with
+`TypeError: Illegal invocation` while the dialect is the default. The
+block `JS_GetErrorFrames` reads holds every frame whatever the limit, and
+`os64_js_error_stack` lays it out in the classic text in both dialects.
+The runtime's console prints a `stack` that is a string alone under `v8`,
+since it begins with the error's head (CHROME_LIKE.md § 5 CL.12).
+
 ### Named "not a function"
 
 Patch 0009 adds no export. When a call's method was fetched (`obj.m(...)`)

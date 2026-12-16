@@ -101,7 +101,10 @@ libjs patch 0053, CL.30): how the engine words an error and lays out a
 stack. `v8` is set as the last of Chrome's members goes in, and `default`
 as the first thing taken away, so the dialect is V8's exactly while the
 rest of Chrome's members are in place. A frame's realm is told the agent
-as its window is, so it follows its own row of this table.
+as its window is, so it follows its own row of this table. The dialect's
+own members, `Error.captureStackTrace` and `Error.stackTraceLimit`, come
+and go with it (CL.12), and a `captureStackTrace` a page kept refuses with
+`TypeError: Illegal invocation` while the dialect is the default.
 
 The rows a spent budget brings about (an install that fails part way, a
 copy that is refused) are held by `tools/test_dom_chrome.inc`
@@ -448,6 +451,111 @@ returns, and a page's own `toString` kept;
 `dom_chrome_to_string_held_cases` a `name` getter that prints a function
 and the engine's answer once the binding is closed.
 
+### CL.12 V8's `stack`, `Error.captureStackTrace` and `Error.stackTraceLimit` (Chrome agent)
+
+Under the `v8` error dialect (CL.30, the Chrome agent's) the engine lays
+out `stack` as V8 does, and the realm's `Error` carries V8's two members
+(libjs patch 0054). Everything here is the dialect's; the `default`
+dialect is unchanged byte for byte.
+
+**V8's source is the reference** (V8 main, the files read for this):
+`src/objects/call-site-info.cc` (`SerializeJSStackFrame`,
+`AppendFileLocation`, `AppendMethodCall`: a frame's forms),
+`src/execution/messages.cc` (`ErrorUtils::FormatStackTrace`: the first
+line is `ErrorUtils::ToString` of the error, then `\n    at ` and a frame
+for each; `ErrorUtils::Construct`: an error's own properties;
+`ErrorUtils::CaptureStackTrace`), `src/builtins/builtins-error.cc`
+(`ErrorCaptureStackTrace`), `src/execution/isolate.cc`
+(`GetStackTraceLimit`, the frame skipping), `src/init/bootstrapper.cc`
+(`InstallError`, `InstallSpecialObjects`: what `Error` and
+`Error.prototype` hold and in which order) and
+`src/common/message-template.h` (the two refusals' words). The reference
+report's `engine` section holds what Chrome answered.
+
+**The first line** is `Name: message`, the name alone when the message is
+empty, the message alone when the name is, and `Error` when there is no
+name. Both are read without running anything (own or inherited data
+properties, strings; an accessor, a proxy or any other value counts as
+none), so where V8 runs a getter yonder writes `Error` (DEBTS.md).
+
+**It is laid out at the first read, as V8 does.** The frames are taken
+and written out when the error is made. V8 keeps its call sites and
+writes them at the first read, so a function renamed in between is named
+differently (DEBTS.md). The first line is written at the first read of
+`stack`, so a constructor that sets `this.name` after `super()` names its
+class, as in Chrome. The property is an engine-internal lazy one
+(`JS_PROP_AUTOINIT`): every read, a descriptor query and a write make it
+an ordinary data property first, and a delete takes it away.
+
+**A frame** is one of V8's forms:
+
+| The frame | V8's form | yonder under `v8` |
+|---|---|---|
+| A named function | `    at name (address:line:column)` | the same |
+| A function with no name, or a script's own top level | `    at address:line:column` | the same |
+| A native function (a built-in, or the binding's own implementation) | `    at name (<anonymous>)` | the same |
+| Code `eval` compiled | `    at name (eval at caller (address:line:column), <anonymous>:line:column)` | the file is `<anonymous>`, with no `eval at` (DEBTS.md) |
+| A method call | `    at Type.name [as key] (...)` | no `Type.` and no `[as key]` (DEBTS.md: the engine's frame keeps no receiver) |
+| A constructor | `    at new Name (...)` | no `new ` (DEBTS.md: the same) |
+| An async function resumed | `    at async name (...)` | as a plain frame (DEBTS.md) |
+| The place a compile failed | none: V8 shows only the frames that asked for the compile | none in the text; the block keeps it for libdom (CL.30) |
+
+**`Error.stackTraceLimit`** is 10, an ordinary data property of the
+realm's own `Error` (writable, enumerable, configurable, as in V8). It is
+read as V8 reads it: as a data property of that `Error`, never through a
+getter. A number limits the frames laid out (a negative one to none). If
+it is not a number, or it is gone, nothing is laid out and `stack` is
+`undefined`, as V8's `GetStackTraceLimit` captures nothing then. The
+block always holds every frame, so libdom's readers are not limited by
+it.
+
+**`Error.captureStackTrace(target[, constructorOpt])`** (length 2, a
+native function, on `Error` only) gives `target` a `stack` laid out from
+its caller's frame. When `constructorOpt` is a function, the frames start
+below its nearest call, and if it is not on the stack there are none: a
+`stack` of the first line alone. A target that is not an object is
+refused with `TypeError: invalid_argument`. A non-extensible one is
+refused with `TypeError: Cannot define property stack, object is not
+extensible`, and a non-configurable `stack` with `Cannot redefine
+property: stack`. A configurable `stack` already there is replaced where
+it stands. V8 makes `stack` an accessor pair; yonder's is the lazy data
+property above (DEBTS.md). An `Error` target keeps the new frames as its
+block. A `captureStackTrace` a page kept after the dialect went back to
+the default refuses with `TypeError: Illegal invocation`.
+
+**Own properties in V8's order.** An error made under `v8` has `stack`
+first, then `message`, then `cause`, as V8's map puts them. `Error`'s own
+keys are `length`, `name`, `prototype`, `captureStackTrace`, `isError`,
+`stackTraceLimit`, and `Error.prototype`'s are `constructor`, `name`,
+`message`, `toString` (the report's `errorCtorOwn` and `errorProtoOwn`).
+The engine reorders an object's own properties in place
+(`js_object_order_props`: the shape's entries are moved and its hash
+chains rebuilt, so nothing is allocated once the shape is the object's
+own). Going back to the default takes the two members away and puts
+QuickJS's order back.
+
+**What it costs.** Counted with a host build of the engine that counts
+its allocations, `new Error('x')` three frames deep makes 9 under `v8`
+where it makes 10 under the default: the frames' text is written at the
+making, and the string is not. The first read of `stack` makes 2 more, a
+buffer claimed once at its full length and the string; an error whose
+`stack` is never read pays neither. The `default` dialect pays a test of
+the dialect.
+
+**A console prints a v8 `stack` alone.** libjs's console writes an Error
+as its head and then its `stack`; a v8 `stack` already begins with the
+head, so under `v8` a `stack` that is a string is printed alone, as
+Chrome's console prints it (`write_error`, runtime.c).
+
+**Out of reach, booked in DEBTS.md:** `Error.prepareStackTrace` (V8 calls
+a page's function to lay out every stack; yonder never calls one), the
+method, constructor, async and eval-origin forms above, a getter's `name`
+or `message` in the first line, `stack` as an accessor pair, a frame's
+column (QuickJS marks its own character of the call, so a column can
+differ from V8's where the line agrees), and an inline script's line
+numbers counted from the document's start (libhtml keeps no source line
+on a node, so a line is counted from the start of the script).
+
 ### CL.26 `isTrusted` on every event (every agent)
 
 DOM declares `isTrusted` `[LegacyUnforgeable]` (Chromium's
@@ -677,8 +785,9 @@ properties, and a frame whose name is no string has none.
 
 Under the `v8` dialect the same block is laid out in V8's form (CL.12): a
 first line naming the error, V8's frame forms, at most
-`Error.stackTraceLimit` frames. The block always holds every frame, so
-the readers are the same under both dialects.
+`Error.stackTraceLimit` frames, and a SyntaxError gains no `fileName`,
+`lineNumber` or `columnNumber`, which V8's never has. The block always
+holds every frame, so the readers are the same under both dialects.
 
 **What one error costs.** Laying out the stack of a `new Error('x')` three
 frames deep took 12 engine allocations, measured with a host build of the

@@ -331,3 +331,28 @@ handler with its opaque pointer. The public structures add
 stays. Covered by the runtime host suite's error-stack cases and the DOM
 host suite's report and Chrome cases, and pinned by
 `tools/test_js_prepare.py`.
+
+Patch 0054 lays out `stack` in V8's form under the `v8` dialect and
+leaves the default's text alone. `build_backtrace` becomes a wrapper of
+`build_backtrace_until`, which also serves `captureStackTrace`'s
+`constructorOpt`, reads the realm's limit under `v8` and writes each frame
+with `js_backtrace_put_v8` instead of QuickJS's form; the frames' text becomes the opaque of a new
+autoinit kind, `JS_AUTOINIT_ID_ERROR_STACK`, whose function writes the
+first line (`js_error_header`, which reads `name` and `message` as data
+properties only and runs nothing) at the first read, and whose free frees
+the text. `js_autoinit_free` gains that free. Under `v8` an Error that
+already holds a capture is not laid out again where it is thrown
+(`is_backtrace_needed`). `js_object_order_props` moves an object's own
+shape entries into a given order and rebuilds the hash chains; a new
+error's `stack` and `message` and the dialect's members use it for V8's
+orders. `ctx->error_ctor`
+remembers the realm's `Error`, whose own `stackTraceLimit` is read as a
+data property with nothing run (`js_stack_trace_limit`).
+`js_error_dialect_members` adds or takes away `captureStackTrace` and
+`stackTraceLimit` as `JS_SetErrorDialect` changes the dialect, and
+`js_error_capture_stack_trace` is V8's `ErrorCaptureStackTrace`. New atoms:
+`stackTraceLimit`, `captureStackTrace`, and `isError`, which the orders
+name. No public structure
+changes, so the ABI identifier stays. Covered by the runtime host suite's
+dialect cases and the DOM host suite's Chrome cases, and pinned by
+`tools/test_js_prepare.py`.

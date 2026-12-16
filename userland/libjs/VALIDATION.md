@@ -808,6 +808,40 @@ without this patch. `tools/test_js_prepare.py` pins the class definition, where 
 capture is attached, the native branch for a host implementation, and
 the realm whose handler names a frame's file.
 
+## V8's stack layout validation
+
+Patch 0054 lays out `stack` in V8's form under the `v8` dialect. The
+runtime host's `error_dialect_cases` check, in both dialects: `Error`'s,
+`Error.prototype`'s and a new error's own keys against the reference
+report's (and QuickJS's under the default); `captureStackTrace` and
+`stackTraceLimit` as V8 defines them; a stack three deep with a nameless
+frame, a native `map` frame, an engine error's frame, the first line taken
+at the first read (a class that names itself after `super()`), the limit
+at 2, 0, negative and not a number, `captureStackTrace` with and without
+`constructorOpt` and its refusals, and the console printing a v8 `stack`
+alone. They pass in both of its profiles (43,454 and 143,922 checks, 0 failures, 0
+live allocations). A frame's column is the engine's own (DEBTS.md). Under
+the default the text of `stack` is byte for byte 0053's on the probe
+cases, and test262 at the pinned commit runs the same in the default
+dialect as on 0053, test for test, in `built-ins/Error`, `NativeErrors`,
+`JSON`, `RegExp`, `Proxy`, `BigInt`, `Symbol` and `Function/prototype`
+and `language/expressions/in`, `addition` and `unsigned-right-shift` and
+`language/statements/for-of` (7,712 runs, 7,450 pass with both; the
+runner linked against a stand-in `os64_malloc_from`, the gap the
+port-target gate also stops on). Counted with an engine that counts its
+allocations, `new Error('x')` three frames deep makes 9 under `v8` and 10
+under the default, and the first read of a v8 `stack` 2 more. libdom's
+`chrome` part checks that `Error` holds the two members exactly while the
+dialect is V8's, also when the install is cut short at each allocation,
+and that a page under the Chrome agent sees V8's `stack`, own-key order,
+members and a SyntaxError with no `fileName`, and after it a kept
+`captureStackTrace` refused (632 target-core and 3,386 sanitized-core
+checks, 0 failed). The yonder scripted-page host
+passes with frames on (57,842 checks) and off (29,088), 0 failed. The realms,
+port-host, contract-header, engine and support suites pass.
+`tools/test_js_prepare.py` pins the lazy property's kind and its free, the
+v8 frame, the throw that lays out nothing again, and the realm's `Error`.
+
 ## Named "not a function" validation
 
 Patch 0009, after 0008, names the method in a call's "not a function". The

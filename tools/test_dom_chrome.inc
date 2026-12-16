@@ -316,6 +316,25 @@ static void dom_chrome_to_string_held_cases(void)
     "navigator.plugins.length,String(Array.prototype.push),'userAgentData' in navigator].join('|')}" \
     "function versions(b){return b.filter(function(x){return x.brand.indexOf('Not')!==0})" \
     ".map(function(x){return x.brand+'/'+x.version}).sort().join()}"
+/* 1 when the realm's Error holds both of V8's members, 0 when it holds
+ * neither, -1 otherwise: the two come and go with the dialect (CL.12). */
+static int chrome_error_members(JSContext *ctx)
+{
+    static const char *const names[] = { "captureStackTrace", "stackTraceLimit" };
+    JSValue global = JS_GetGlobalObject(ctx);
+    JSValue error = JS_GetPropertyStr(ctx, global, "Error");
+    int held = 0;
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        JSAtom name = JS_NewAtom(ctx, names[i]);
+        int has = name == JS_ATOM_NULL ? -1 : JS_GetOwnProperty(ctx, NULL, error, name);
+        JS_FreeAtom(ctx, name);
+        if (has < 0) held = -1;
+        else if (held >= 0) held += has;
+    }
+    JS_FreeValue(ctx, error);
+    JS_FreeValue(ctx, global);
+    return held < 0 ? -1 : held == 2 ? 1 : held == 0 ? 0 : -1;
+}
 static void chrome_agent_now(DomFixture *f, const char *agent)
 {
     chrome_agent = agent;
@@ -325,6 +344,8 @@ static void chrome_agent_now(DomFixture *f, const char *agent)
     JSContext *ctx = os64_js_context(f->runtime, OS64_JS_ABI_ID, &outcome);
     JSErrorDialect expected = strstr(agent, "Chrome/") != NULL ? JS_ERROR_DIALECT_V8 : JS_ERROR_DIALECT_DEFAULT;
     check(ctx != NULL && JS_GetErrorDialect(ctx) == expected, "chrome: the error dialect follows the agent");
+    check(ctx != NULL && chrome_error_members(ctx) == (expected == JS_ERROR_DIALECT_V8),
+          "chrome: Error holds captureStackTrace and stackTraceLimit exactly under V8's dialect");
 }
 static void dom_chrome_agent_change_cases(void)
 {
@@ -351,7 +372,17 @@ static void dom_chrome_agent_change_cases(void)
         "window.ua=navigator.userAgentData;window.brands158=ua.brands;window.chrome158=window.chrome;"
         "window.chromeToString=t;window.firstPlugin=navigator.plugins[0];"
         "window.memory=Object.getOwnPropertyDescriptor(Navigator.prototype,'deviceMemory').get;"
-        "assert(versions(ua.brands)==='Chromium/158,Google Chrome/158',versions(ua.brands));",
+        "assert(versions(ua.brands)==='Chromium/158,Google Chrome/158',versions(ua.brands));"
+        /* V8's stack, its two members on Error and its own-key orders. */
+        "function made(){return new Error('x')}var st=made().stack.split('\\n');"
+        "assert(st[0]==='Error: x'&&/^    at made \\(chrome-change-158:1:\\d+\\)$/.test(st[1]),st.join('|'));"
+        "assert(Object.getOwnPropertyNames(made()).join()==='stack,message',Object.getOwnPropertyNames(made()).join());"
+        "assert(Error.stackTraceLimit===10&&Error.captureStackTrace.length===2,'Error\\'s members');"
+        "var held={};Error.captureStackTrace(held);assert(/^Error\\n    at /.test(held.stack),held.stack);"
+        "var bad=null;try{RealFunction('(')}catch(e){bad=e}"
+        "assert(bad instanceof SyntaxError&&!bad.hasOwnProperty('fileName')&&!bad.hasOwnProperty('lineNumber'),"
+        "'a SyntaxError has no fileName or lineNumber');"
+        "window.keptCapture=Error.captureStackTrace;",
         "chrome-change-158");
     /* A typed Chrome agent of another major is a change. */
     chrome_agent_now(&f, CHROME_120_UA);
@@ -383,6 +414,9 @@ static void dom_chrome_agent_change_cases(void)
         "assert(refused(function(){return memory.call(navigator)}),'a kept getter');"
         "assert(refused(function(){return chrome158.loadTimes()})&&refused(function(){return chrome158.app.getDetails()}),"
         "'a kept window.chrome');"
+        "assert(!('captureStackTrace' in Error)&&!('stackTraceLimit' in Error)&&refused(function(){keptCapture({})}),"
+        "'a kept captureStackTrace');"
+        "assert(new Error('x').stack.indexOf('Error: x')!==0,'QuickJS\\'s stack again');"
         "window.rejected=null;ua.getHighEntropyValues([]).catch(function(e){rejected=e.name});",
         "chrome-change-back");
     dom_script(&f, CHROME_ASSERT "assert(rejected==='TypeError','a kept getHighEntropyValues rejects');",
@@ -439,6 +473,8 @@ static void dom_chrome_agent_sweep_cases(void)
         check(installed >= 0 && (cut != 0 || installed == 1) &&
               (JS_GetErrorDialect(ctx) == JS_ERROR_DIALECT_V8) == (installed == 1),
               "chrome agent sweep: the error dialect is V8's only when every member went in");
+        check(ctx != NULL && chrome_error_members(ctx) == (JS_GetErrorDialect(ctx) == JS_ERROR_DIALECT_V8),
+              "chrome agent sweep: Error holds V8's two members exactly under V8's dialect");
         if (cut == 0) {
             count = attempts - start;
             check(count > 0, "chrome agent sweep: setting the agent allocates");

@@ -4258,8 +4258,11 @@ static int sink_string(ErrorSink *sink, JSContext *context, JSValue field)
  * when there is one, each a string the Error holds or, failing that, its
  * prototype does when that is an ordinary object (a Proxy's traps would be
  * page code: DEBTS.md); then its own stack on the lines after, less one
- * line break at its end. -1 with the exception pending when the engine
- * cannot allocate. */
+ * line break at its end. Under the v8 error dialect a `stack` that is a
+ * string is printed alone, less that line break, as Chrome's console
+ * prints it: V8 lays the head out at its start, and one the page wrote is
+ * shown as written. -1 with the exception pending when the engine cannot
+ * allocate. */
 static int write_error(ErrorSink *sink, JSContext *context, JSValueConst error)
 {
     JSValue fields[3] = {JS_UNDEFINED, JS_UNDEFINED, JS_UNDEFINED};
@@ -4276,6 +4279,17 @@ static int write_error(ErrorSink *sink, JSContext *context, JSValueConst error)
     }
     JS_FreeValue(context, prototype);
     JS_FreeValue(context, plain);
+    if (status == 0 && JS_IsString(fields[2]) && JS_GetErrorDialect(context) == JS_ERROR_DIALECT_V8) {
+        size_t length;
+        const char *text = JS_ToCStringLen(context, &length, fields[2]);
+        if (text == NULL) status = -1;
+        else {
+            error_sink(sink, text, length != 0 && text[length - 1] == '\n' ? length - 1 : length);
+            JS_FreeCString(context, text);
+        }
+        for (int i = 0; i < 3; i++) JS_FreeValue(context, fields[i]);
+        return status;
+    }
     if (status == 0 && JS_IsUndefined(fields[0])) error_sink(sink, "Error", 5);
     if (status == 0) status = sink_string(sink, context, fields[0]);
     else JS_FreeValue(context, fields[0]);

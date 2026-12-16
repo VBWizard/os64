@@ -810,6 +810,25 @@ static void console_error_cases(void)
           "concatenated message and stack whole, a NUL kept, an accessor name not called");
     check(output_len >= 9 && memcmp(output + output_len - 9, "Error: z\n", 9) == 0,
           "a Proxy prototype is not asked");
+    /* Under the v8 dialect a stack begins with the head, so it is printed
+     * alone, as Chrome's console prints it; one the page wrote is too. */
+    JSContext *context = os64_js_context(runtime, OS64_JS_ABI_ID, &outcome);
+    check(context != NULL && JS_SetErrorDialect(context, JS_ERROR_DIALECT_V8) == 0, "the v8 dialect for printing");
+    reset_io("");
+    check(execute_fixture(runtime,
+          "function v8thrower(){throw new TypeError('boom')}"
+          "let v;try{v8thrower()}catch(x){v=x}"
+          "console.group('g');console.log(v);console.groupEnd();"
+          "const w=new Error('w');w.stack='mine\\n';print(w);",
+          &outcome) == OS64_JS_OK, "Errors printed under the v8 dialect");
+    char fourth[1024] = {0};
+    memcpy(fourth, output, output_len < sizeof(fourth) - 1 ? output_len : sizeof(fourth) - 1);
+    const char *head = strstr(fourth, "TypeError: boom");
+    check(strncmp(fourth, "g\n  TypeError: boom\n      at v8thrower (", 40) == 0 &&
+          head != NULL && strstr(head + 1, "TypeError: boom") == NULL &&
+          output_len >= 5 && memcmp(output + output_len - 5, "mine\n", 5) == 0 &&
+          strstr(fourth, "Error: w") == NULL,
+          "v8: a stack printed alone, its head written once, a page's stack as written");
     os64_js_destroy(runtime);
 }
 
@@ -893,6 +912,136 @@ static void error_stack_cases(void)
           strstr(outcome.stack_trace, "nowhere") == NULL &&
           strstr(outcome.stack_trace, "    at <eval> (runtime-fixture.js:1:") == outcome.stack_trace,
           "a rejection's frames are the capture too");
+    JS_SetScriptAddressHandler(context, NULL, NULL);
+    os64_js_destroy(runtime);
+}
+
+
+/* THE V8 DIALECT (libjs patch 0054, CHROME_LIKE.md § 5 CL.12): `stack` in
+ * V8's form, Error's two members and the own keys in V8's order, from the
+ * reference report and V8's source; and all of it gone again under the
+ * default. A frame's column is the engine's own (DEBTS.md). */
+static bool dialect_says(os64_js_runtime_t *runtime, const char *source, const char *expected)
+{
+    os64_js_outcome_t outcome;
+    char script[1024];
+    snprintf(script, sizeof(script), "globalThis.said=String((function(){%s})());", source);
+    if (execute_fixture(runtime, script, &outcome) != OS64_JS_OK) return false;
+    JSContext *context = os64_js_context(runtime, OS64_JS_ABI_ID, &outcome);
+    JSValue object = JS_GetGlobalObject(context);
+    JSValue value = JS_GetPropertyStr(context, object, "said");
+    const char *text = JS_ToCString(context, value);
+    bool same = text != NULL && strcmp(text, expected) == 0;
+    if (!same) fprintf(stderr, "dialect: %s\n  said     %s\n  expected %s\n", source, text ? text : "(none)", expected);
+    JS_FreeCString(context, text);
+    JS_FreeValue(context, value);
+    JS_FreeValue(context, object);
+    return same;
+}
+
+static void error_dialect_cases(void)
+{
+    os64_js_config_t config = fixture_config();
+    os64_js_outcome_t outcome;
+    os64_js_runtime_t *runtime = create_fixture(&config);
+    if (!runtime) return;
+    JSContext *context = os64_js_context(runtime, OS64_JS_ABI_ID, &outcome);
+    JS_SetScriptAddressHandler(context, error_stack_address, NULL);
+    check(execute_fixture(runtime,
+          "globalThis.kept=null;"
+          "globalThis.keys=function(o){return Object.getOwnPropertyNames(o).join()};",
+          &outcome) == OS64_JS_OK, "the dialect's fixture");
+    check(dialect_says(runtime, "return keys(Error)+'|'+keys(Error.prototype)+'|'+keys(new Error('x'))",
+                       "length,name,isError,prototype|toString,name,message,constructor|message,stack"),
+          "the default: QuickJS's members and order");
+    check(JS_SetErrorDialect(context, JS_ERROR_DIALECT_V8) == 0, "the v8 dialect is set");
+    /* The reference report's errorCtorOwn, errorProtoOwn and errorOwn. */
+    check(dialect_says(runtime, "return keys(Error)+'|'+keys(Error.prototype)+'|'+keys(new Error('x'))+'|'+"
+                                "keys(new Error('x',{cause:1}))",
+                       "length,name,prototype,captureStackTrace,isError,stackTraceLimit|"
+                       "constructor,name,message,toString|stack,message|stack,message,cause"),
+          "v8: Error's members and every order as Chrome's");
+    check(dialect_says(runtime, "var f=Error.captureStackTrace,d=Object.getOwnPropertyDescriptor(Error,'stackTraceLimit');"
+                                "kept=f;return [typeof f,f.length,f.name,Error.stackTraceLimit,d.writable,d.enumerable,"
+                                "d.configurable,Object.getOwnPropertyDescriptor(Error,'captureStackTrace').enumerable,"
+                                "Function.prototype.toString.call(f).indexOf('[native code]')>0]",
+                       "function,2,captureStackTrace,10,true,true,true,false,true"),
+          "captureStackTrace is a native function of length 2; stackTraceLimit is 10, writable, enumerable");
+    /* The reference report's stack: two named frames, a nameless one placed
+     * alone, then the frame that called it. */
+    check(dialect_says(runtime, "function inner(){return new Error('probe')}\n"
+                                "function outer(){return inner()}\n"
+                                "function tryv(f){return f()}\n"
+                                "return tryv(function(){return outer()}).stack",
+                       "Error: probe\n"
+                       "    at inner (https://example.test/fixture.js:1:69)\n"
+                       "    at outer (https://example.test/fixture.js:2:18)\n"
+                       "    at https://example.test/fixture.js:4:24\n"
+                       "    at tryv (https://example.test/fixture.js:3:18)\n"
+                       "    at https://example.test/fixture.js:4:12\n"
+                       "    at https://example.test/fixture.js:4:48"),
+          "v8: the first line, then V8's named and nameless frames");
+    check(dialect_says(runtime, "try{[1].map(function m(){throw new RangeError('r')})}catch(e){return e.stack}",
+                       "RangeError: r\n"
+                       "    at m (https://example.test/fixture.js:1:81)\n"
+                       "    at map (<anonymous>)\n"
+                       "    at https://example.test/fixture.js:1:47\n"
+                       "    at https://example.test/fixture.js:1:115"),
+          "v8: a native frame is placed at <anonymous>");
+    check(dialect_says(runtime, "var e=new TypeError('');return e.stack.split('\\n')[0]+'|'+"
+                                "new Error().stack.split('\\n')[0]+'|'+"
+                                "(function(){var o={name:'',message:'only'};Error.captureStackTrace(o);"
+                                "return o.stack.split('\\n')[0]})()",
+                       "TypeError|Error|only"),
+          "v8: an empty message, no message, and an empty name");
+    check(dialect_says(runtime, "class NE extends Error{constructor(m){super(m);this.name='NE'}}"
+                                "var e=new NE('late');e.message='later';return e.stack.split('\\n')[0]",
+                       "NE: later"),
+          "v8: the first line is written at the first read");
+    check(dialect_says(runtime, "var e=new Error('w');e.stack='mine';var d=new Error('d');delete d.stack;"
+                                "return e.stack+'|'+d.stack+'|'+keys(d)",
+                       "mine|undefined|message"),
+          "v8: a stack the page writes or deletes is the page's");
+    check(dialect_says(runtime, "try{null.x}catch(e){return e.stack.split('\\n').slice(1).join('|')}",
+                       "    at https://example.test/fixture.js:1:44|    at https://example.test/fixture.js:1:104"),
+          "v8: a thrown error's frames");
+    check(dialect_says(runtime, "var e=new Error('once');try{throw e}catch(x){};"
+                                "delete e.stack;try{throw e}catch(x){return String(x.stack)}",
+                       "undefined"),
+          "v8: an error is not laid out again where it is thrown");
+    check(dialect_says(runtime, "Error.stackTraceLimit=1;var a=new Error('one').stack;"
+                                "Error.stackTraceLimit=0;var b=new Error('none').stack;"
+                                "Error.stackTraceLimit=-5;var c=new Error('neg').stack;"
+                                "Error.stackTraceLimit='3';var d=new Error('str').stack;"
+                                "delete Error.stackTraceLimit;var f=new Error('gone').stack;"
+                                "Error.stackTraceLimit=10;return [a.split('\\n').length,b,c,d,f].map(String).join('|')",
+                       "2|Error: none|Error: neg|undefined|undefined"),
+          "v8: stackTraceLimit limits the frames; a value not a number lays out none");
+    check(dialect_says(runtime, "var o={};(function f(){Error.captureStackTrace(o)})();"
+                                "var p={};function C(){Error.captureStackTrace(p,C)}(function g(){C()})();"
+                                "var q={name:'N',message:'m'};Error.captureStackTrace(q,Math.max);"
+                                "return [o.stack.split('\\n').slice(0,2).join('|'),p.stack.split('\\n').slice(0,2).join('|'),"
+                                "q.stack,Object.getOwnPropertyDescriptor(o,'stack').enumerable,"
+                                "Error.captureStackTrace(o)].join(' ; ')",
+                       "Error|    at f (https://example.test/fixture.js:1:82) ; "
+                       "Error|    at g (https://example.test/fixture.js:1:156) ; N: m ; false ; "),
+          "v8: captureStackTrace from its caller, below constructorOpt, and none when it is not on the stack");
+    check(dialect_says(runtime, "var out=[];[5,undefined,Object.freeze({})].forEach(function(t){"
+                                "try{Error.captureStackTrace(t);out.push('no')}catch(e){out.push(e.name+': '+e.message)}});"
+                                "var o={};Object.defineProperty(o,'stack',{value:1});"
+                                "try{Error.captureStackTrace(o)}catch(e){out.push(e.message)}"
+                                "var r={stack:1,after:2};Error.captureStackTrace(r);out.push(keys(r));return out.join('|')",
+                       "TypeError: invalid_argument|TypeError: invalid_argument|"
+                       "TypeError: Cannot define property stack, object is not extensible|"
+                       "Cannot redefine property: stack|stack,after"),
+          "v8: captureStackTrace's refusals, and a stack replaced where it stands");
+    check(JS_SetErrorDialect(context, JS_ERROR_DIALECT_DEFAULT) == 0, "back to the default");
+    check(dialect_says(runtime, "var out=[keys(Error),keys(Error.prototype),keys(new Error('x')),"
+                                "new Error('d').stack.split('\\n')[0]];"
+                                "try{kept({})}catch(e){out.push(e.message)}return out.join('|')",
+                       "length,name,isError,prototype|toString,name,message,constructor|message,stack|"
+                       "    at <anonymous> (https://example.test/fixture.js:1:109)|Illegal invocation"),
+          "the default again: QuickJS's members, order and stack; a kept captureStackTrace refuses");
     JS_SetScriptAddressHandler(context, NULL, NULL);
     os64_js_destroy(runtime);
 }
@@ -4084,6 +4233,7 @@ int main(int argc, char **argv)
     bytecode_cases();
     module_bytecode_cases();
     error_stack_cases();
+    error_dialect_cases();
     intl_cases();
     native_job_failure_cases();
     host_promise_failure_cases();
