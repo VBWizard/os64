@@ -426,7 +426,11 @@ once until
 `JS_InstallLegacyRegExpStatics` enables it, and while `JS_HoldRegExpLegacy`
 holds it for a match the host makes for itself; `js_regexp_legacy_get` and
 `js_regexp_legacy_set` are the accessors that install defines, a substring
-cut when it is read. No public structure changes, so the ABI identifier
+cut when it is read. `js_is_standard_regexp`, which lets
+`Symbol.replace` take `js_regexp_replace`'s fast path, also asks that the
+regular expression's `exec` be the calling realm's own, since the fast
+path records in that realm and V8 records in the realm of the `exec`
+that ran. No public structure changes, so the ABI identifier
 stays. Covered by the runtime host suite's statics cases and the DOM host
 suite's classic cases, and pinned by `tools/test_js_prepare.py`.
 

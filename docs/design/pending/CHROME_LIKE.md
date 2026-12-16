@@ -1133,12 +1133,18 @@ questions about them (`chrome_regexp.txt` holds the answers), and yonder
 answers each in the same words.
 
 - **Per realm.** Each realm keeps its own last match, as V8 keeps one
-  per native context. A match is the realm's whose built-ins made it,
-  whoever called them: another window's regular expression records in
-  that window, and this window's `replace` called by another window's
-  `String.prototype.replace` records here (the kit's
-  `chrome-like/d5/chrome_regexp_realm.txt`, from an iframe). A realm
-  that never installs them keeps nothing.
+  per native context. A match is recorded in the realm of the `exec`
+  that ran it, whoever called it: another window's regular expression
+  records in that window whichever window's `replace`, `match`, `test`
+  or `split` asks it, since each of those calls the regular expression's
+  own `exec`, and another window's `exec` called on this window's
+  regular expression records there. A method that finds no callable
+  `exec` matches by itself and records in its own realm, and so does a
+  `String` method given a pattern as a string, which makes the regular
+  expression in its own realm (the kit's
+  `chrome-like/d5/chrome_regexp_realm.txt` and `chrome_r2_regexp.txt`,
+  from an iframe, 44 cases). A realm that never installs them keeps
+  nothing.
 - **A failed match changes nothing**; `exec`, `test`, `replace`,
   `match`, `matchAll`, `split` and `search` each record their last
   success, a `u` pattern's places counted in UTF-16 code units.

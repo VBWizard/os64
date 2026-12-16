@@ -366,8 +366,8 @@
     },
     {
       "path": "patches/0058-regexp-legacy-statics.patch",
-      "sha256": "9735885959419f3e338db8cd4439e16c0e96357b042dfd9c885782cb409874e4",
-      "reason": "Keep each realm's last successful match (the subject, ten capture pairs and the last group's, with nothing allocated) once the realm asks for it, and export JS_InstallLegacyRegExpStatics, which gives the realm's RegExp the legacy statics as V8 has them: accessor pairs in V8's order ahead of escape, a subclass's match recorded, any receiver answered, and only input and $_ storing what is assigned."
+      "sha256": "6da027fbc06359b16347831e9a8d0e83e9a435100434a9c4ef67968f41542727",
+      "reason": "Keep each realm's last successful match (the subject, ten capture pairs and the last group's, with nothing allocated) once the realm asks for it, and export JS_InstallLegacyRegExpStatics, which gives the realm's RegExp the legacy statics as V8 has them: accessor pairs in V8's order ahead of escape, a match recorded in the realm of the exec that ran it, a subclass's match recorded, any receiver answered, and only input and $_ storing what is assigned."
     },
     {
       "path": "patches/0059-date-zone-name.patch",

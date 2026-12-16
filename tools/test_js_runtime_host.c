@@ -1507,6 +1507,64 @@ static void regexp_legacy_cases(void)
         "after replace with other-realm regexp: [\"a\",\"k\"]\n"
         "after other-realm replace with own regexp: [\"m\",\"k\"]"),
               "each realm keeps the matches of its own regular expressions");
+        /* A match is recorded in the realm of the exec that ran it, and a
+         * method finding no callable exec matches in its own realm: which of
+         * this realm's statics and the other's ("local", "frame") each match
+         * wrote, as Chrome 159 answered with F an iframe (the kit's
+         * chrome-like/d5/chrome_r2_regexp.txt). */
+        static const struct { const char *call, *writes; } kWhose[] = {
+            {"FP.exec.call(/(x)/,'x')", "frame"},
+            {"FP.test.call(/(x)/,'x')", "local"},
+            {"FP[Symbol.replace].call(/(x)/,'x','')", "local"},
+            {"FP[Symbol.replace].call(/(x)/,'x','$1')", "local"},
+            {"FP[Symbol.replace].call(/(x)/,'x',function(){return ''})", "local"},
+            {"FP[Symbol.replace].call(/(x)/g,'x','')", "local"},
+            {"FP[Symbol.match].call(/(x)/,'x')", "local"},
+            {"FP[Symbol.match].call(/(x)/g,'x')", "local"},
+            {"var it=FP[Symbol.matchAll].call(/(x)/g,'x');while(!it.next().done){}", "local"},
+            {"FP[Symbol.search].call(/(x)/,'x')", "local"},
+            {"FP[Symbol.split].call(/(x)/,'x')", "local"},
+            {"F.String.prototype.replace.call('x',/(x)/,'')", "local"},
+            {"F.String.prototype.replaceAll.call('x',/(x)/g,'')", "local"},
+            {"F.String.prototype.match.call('x',/(x)/)", "local"},
+            {"F.String.prototype.search.call('x',/(x)/)", "local"},
+            {"F.String.prototype.split.call('x',/(x)/)", "local"},
+            {"LP.exec.call(FR(),'x')", "local"},
+            {"LP.test.call(FR(),'x')", "frame"},
+            {"LP[Symbol.replace].call(FR(),'x','')", "frame"},
+            {"LP[Symbol.replace].call(FR(),'x',function(){return ''})", "frame"},
+            {"LP[Symbol.match].call(FR(),'x')", "frame"},
+            {"LP[Symbol.match].call(FR('g'),'x')", "frame"},
+            {"var it=LP[Symbol.matchAll].call(FR('g'),'x');while(!it.next().done){}", "frame"},
+            {"LP[Symbol.search].call(FR(),'x')", "frame"},
+            {"LP[Symbol.split].call(FR(),'x')", "frame"},
+            {"'x'.replace(FR(),'')", "frame"},
+            {"'x'.match(FR())", "frame"},
+            {"'x'.replace(/(x)/,'')", "local"},
+            {"FP[Symbol.replace].call(FR(),'x','')", "frame"},
+            {"var r=FR();r.exec=LP.exec;FP[Symbol.replace].call(r,'x','')", "local"},
+            {"var r=/(x)/;r.exec=FP.exec;LP[Symbol.replace].call(r,'x','')", "frame"},
+            {"var r=/(x)/;r.exec=5;FP[Symbol.match].call(r,'x')", "frame"},
+            {"var r=/(x)/;r.exec=5;FP[Symbol.replace].call(r,'x','')", "frame"},
+            {"var r=/(x)/;r.exec=5;FP.test.call(r,'x')", "frame"},
+            {"var r=FR();r.exec=5;LP[Symbol.match].call(r,'x')", "local"},
+            {"var r=FR();r.exec=5;LP[Symbol.replace].call(r,'x','')", "local"},
+            {"F.String.prototype.match.call('x','(x)')", "frame"},
+            {"F.String.prototype.search.call('x','(x)')", "frame"},
+            {"var it=F.String.prototype.matchAll.call('x','(x)');while(!it.next().done){}", "frame"},
+            {"'x'.match('(x)')", "local"},
+        };
+        for (size_t i = 0; i < sizeof(kWhose) / sizeof(kWhose[0]); i++) {
+            char source[1024];
+            snprintf(source, sizeof(source),
+                     "/(r)/.exec('r');F.eval(\"/(s)/.exec('s')\");"
+                     "var FP=F.RegExp.prototype,LP=RegExp.prototype;"
+                     "function FR(f){return new F.RegExp('(x)',f||'')}%s;"
+                     "var a=RegExp.$1==='x',b=F.RegExp.$1==='x';"
+                     "return a&&b?'both':a?'local':b?'frame':'neither'", kWhose[i].call);
+            check(dialect_says(runtime, source, kWhose[i].writes),
+                  "a match is recorded in the realm Chrome records it in");
+        }
     }
     JS_FreeValue(context, global);
     os64_js_destroy(runtime);

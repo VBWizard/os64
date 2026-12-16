@@ -61,7 +61,7 @@
      JS_FreeValue(ctx, ctx->error_ctor);
      JS_FreeValue(ctx, ctx->internal_error_ctor);
      JS_FreeValue(ctx, ctx->function_ctor);
-@@ -51302,6 +51322,45 @@
+@@ -51319,6 +51339,45 @@
      return 0;
  }
  
@@ -107,7 +107,7 @@
  static JSValue js_regexp_exec(JSContext *ctx, JSValueConst this_val,
                                int argc, JSValueConst *argv)
  {
-@@ -51375,6 +51434,7 @@
+@@ -51392,6 +51451,7 @@
          int prop_flags;
          JSProperty props[4];
          
@@ -115,7 +115,7 @@
          if (re_flags & (LRE_FLAG_GLOBAL | LRE_FLAG_STICKY)) {
              if (js_regexp_set_lastIndex(ctx, this_val,
                                          (capture[1] - str_buf) >> shift) < 0)
-@@ -51599,6 +51659,7 @@
+@@ -51616,6 +51676,7 @@
              }
              break;
          }
@@ -123,7 +123,20 @@
          start = (capture[0] - str_buf) >> shift;
          end = (capture[1] - str_buf) >> shift;
          last_index = end;
-@@ -52423,6 +52484,146 @@
+@@ -52047,6 +52108,12 @@
+         return FALSE;
+     if (!JS_IsCFunction(ctx, pr->u.value, js_regexp_exec, 0))
+         return FALSE;
++    /* os64: the fast path records its match in `ctx`, so it is taken only
++       for an `exec` of `ctx`'s own; another realm's is called, and records
++       in its realm, as V8 records a match in the realm of the exec that ran
++       it. */
++    if (JS_VALUE_GET_OBJ(pr->u.value)->u.cfunc.realm != ctx)
++        return FALSE;
+     /* check the flag getters */
+     ft.getter = js_regexp_get_flags;
+     if (!check_regexp_getter(ctx, p, JS_ATOM_flags, ft.generic, 0))
+@@ -52440,6 +52507,146 @@
      return A;
  }
  

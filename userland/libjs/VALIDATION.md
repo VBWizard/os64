@@ -951,6 +951,21 @@ profiles (43,350 and 144,161 checks, 0 failures, 0 live allocations). test262's
 patch (654 of 654). `tools/test_js_prepare.py` pins the three-argument
 compensation.
 
+## The outside review's second round validation
+
+Each group asked Chrome 159 first, from pages in the kit's
+`chrome-like/d5/` served on 127.0.0.1.
+
+- A match is recorded in the realm of the `exec` that ran it
+  (`r2_regexp.html`, `chrome_r2_regexp.txt`, an iframe and 40 cases:
+  each matching method of one realm called on the other's regular
+  expression, an `exec` borrowed across, an `exec` that is no function
+  and a `String` method given a string). Before the fix, the six whose
+  `Symbol.replace` takes the fast path with a string replacement differed
+  (`js_is_standard_regexp` found `js_regexp_exec` of either realm); now
+  all 40 agree. The runtime host holds each of the 40; with the realm
+  test taken out of `js_is_standard_regexp`, six fail.
+
 ## The outside review's first round validation
 
 An outside review of patches 0053 to 0060 found three things; each fix is
