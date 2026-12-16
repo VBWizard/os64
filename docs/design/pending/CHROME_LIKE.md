@@ -201,8 +201,9 @@ a PDF it is sent to save.
 
 `tools/test_dom_chrome.inc` holds the names, counts and fields, the
 objects' identities across the lists, the descriptors, iteration, the
-prototypes' members, and the lists empty again under any other agent.
-The `html/dom` idlharness lines of the WPT ledger that name `Plugin` and
+prototypes' members, the lists empty again under any other agent, and a
+plugin's MIME type a page deleted hung on it again when the agent
+changes. The `html/dom` idlharness lines of the WPT ledger that name `Plugin` and
 `MimeType` move with this change (the interfaces now exist), under
 yonder's own agent, whose lists stay empty.
 

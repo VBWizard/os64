@@ -170,7 +170,8 @@ static void entry_gone(JSContext *ctx, JSValueConst list, uint32_t index, const 
 }
 
 /* The plugins and their MIME types, each made once: a slot a failed
- * attempt left empty is made by the next. */
+ * attempt left empty is made by the next, and each type is hung on its
+ * plugin every time, so one a failed attempt left unhung is too. */
 static int pdf_make(os64_dom_t *dom, JSContext *ctx)
 {
     int plugin_id = (int)os64_js_class_id(&plugin_slot), type_id = (int)os64_js_class_id(&mime_type_slot);
@@ -182,12 +183,14 @@ static int pdf_make(os64_dom_t *dom, JSContext *ctx)
             JS_SetOpaque(plugin, (void *)&kPluginMarks[p]);
         }
         for (int t = 0; t < D_PDF_TYPES; t++) {
-            if (dom->pdf_types[p][t] != NULL) continue;
-            JSValue type = JS_NewObjectClass(ctx, type_id);
-            dom->pdf_types[p][t] = d_retain(dom, ctx, type);
-            if (dom->pdf_types[p][t] == NULL) return -1;
-            JS_SetOpaque(type, (void *)&kTypeMarks[p][t]);
-            if (entry(ctx, dom->pdf_plugins[p]->value, (uint32_t)t, kPdfTypes[t], type) < 0) return -1;
+            if (dom->pdf_types[p][t] == NULL) {
+                JSValue type = JS_NewObjectClass(ctx, type_id);
+                dom->pdf_types[p][t] = d_retain(dom, ctx, type);
+                if (dom->pdf_types[p][t] == NULL) return -1;
+                JS_SetOpaque(type, (void *)&kTypeMarks[p][t]);
+            }
+            if (entry(ctx, dom->pdf_plugins[p]->value, (uint32_t)t, kPdfTypes[t], dom->pdf_types[p][t]->value) < 0)
+                return -1;
         }
     }
     return 0;
@@ -275,41 +278,43 @@ static JSValue load_times(os64_dom_t *dom, JSContext *ctx, bool csi)
     /* A milestone as Chrome's timings cut it: whole milliseconds since the
      * epoch, 0 for one not reached. */
 #define EPOCH_MS(i) (at[i] > 0 ? (double)(int64_t)(origin + at[i]) : 0.0)
+    /* Defined one at a time, in the order Chrome's object lists them,
+     * stopping at the first that fails. */
     JSValue object = JS_NewObject(ctx);
     if (JS_IsException(object)) return object;
-    int failed;
     if (csi) {
         int transition = type == OS64_DOM_NAVIGATE_RELOADED ? 16 : type == OS64_DOM_NAVIGATE_TRAVERSED ? 6 : 15;
-        failed = put(ctx, object, "startE", JS_NewFloat64(ctx, (double)start)) |
-                 put(ctx, object, "onloadT", JS_NewFloat64(ctx, EPOCH_MS(OS64_DOM_TIMING_DOM_CONTENT_LOADED_END))) |
-                 put(ctx, object, "pageT", JS_NewFloat64(ctx, now)) |
-                 put(ctx, object, "tran", JS_NewInt32(ctx, transition));
-    } else {
-        bool tls = page_is(dom, "https:"), http = tls || page_is(dom, "http:");
-        const char *navigation = type == OS64_DOM_NAVIGATE_RELOADED ? "Reload"
-                                 : type == OS64_DOM_NAVIGATE_TRAVERSED ? "BackForward" : "Other";
-        failed = put(ctx, object, "requestTime", JS_NewFloat64(ctx, (double)start / 1000)) |
-                 put(ctx, object, "startLoadTime", JS_NewFloat64(ctx, (double)start / 1000)) |
-                 put(ctx, object, "commitLoadTime", JS_NewFloat64(ctx, EPOCH_MS(OS64_DOM_TIMING_RESPONSE_START) / 1000)) |
-                 put(ctx, object, "finishDocumentLoadTime",
-                     JS_NewFloat64(ctx, EPOCH_MS(OS64_DOM_TIMING_DOM_CONTENT_LOADED_END) / 1000)) |
-                 put(ctx, object, "finishLoadTime", JS_NewFloat64(ctx, EPOCH_MS(OS64_DOM_TIMING_LOAD_END) / 1000)) |
-                 put(ctx, object, "firstPaintTime", JS_NewFloat64(ctx, 0)) |
-                 put(ctx, object, "firstPaintAfterLoadTime", JS_NewFloat64(ctx, 0)) |
-                 put(ctx, object, "navigationType", JS_NewString(ctx, navigation)) |
-                 put(ctx, object, "wasFetchedViaSpdy", JS_FALSE) |
-                 put(ctx, object, "wasNpnNegotiated", JS_NewBool(ctx, tls)) |
-                 put(ctx, object, "npnNegotiatedProtocol", JS_NewString(ctx, tls ? "http/1.1" : "unknown")) |
-                 put(ctx, object, "wasAlternateProtocolAvailable", JS_FALSE) |
-                 put(ctx, object, "connectionInfo", JS_NewString(ctx, http ? "http/1.1" : "unknown"));
+        if (put(ctx, object, "startE", JS_NewFloat64(ctx, (double)start)) < 0 ||
+            put(ctx, object, "onloadT", JS_NewFloat64(ctx, EPOCH_MS(OS64_DOM_TIMING_DOM_CONTENT_LOADED_END))) < 0 ||
+            put(ctx, object, "pageT", JS_NewFloat64(ctx, now)) < 0 ||
+            put(ctx, object, "tran", JS_NewInt32(ctx, transition)) < 0)
+            goto failed;
+        return object;
     }
-#undef EPOCH_MS
-    if (failed) {
-        JS_FreeValue(ctx, object);
-        return JS_EXCEPTION;
-    }
+    bool tls = page_is(dom, "https:"), http = tls || page_is(dom, "http:");
+    const char *navigation = type == OS64_DOM_NAVIGATE_RELOADED ? "Reload"
+                             : type == OS64_DOM_NAVIGATE_TRAVERSED ? "BackForward" : "Other";
+    if (put(ctx, object, "requestTime", JS_NewFloat64(ctx, (double)start / 1000)) < 0 ||
+        put(ctx, object, "startLoadTime", JS_NewFloat64(ctx, (double)start / 1000)) < 0 ||
+        put(ctx, object, "commitLoadTime", JS_NewFloat64(ctx, EPOCH_MS(OS64_DOM_TIMING_RESPONSE_START) / 1000)) < 0 ||
+        put(ctx, object, "finishDocumentLoadTime",
+            JS_NewFloat64(ctx, EPOCH_MS(OS64_DOM_TIMING_DOM_CONTENT_LOADED_END) / 1000)) < 0 ||
+        put(ctx, object, "finishLoadTime", JS_NewFloat64(ctx, EPOCH_MS(OS64_DOM_TIMING_LOAD_END) / 1000)) < 0 ||
+        put(ctx, object, "firstPaintTime", JS_NewFloat64(ctx, 0)) < 0 ||
+        put(ctx, object, "firstPaintAfterLoadTime", JS_NewFloat64(ctx, 0)) < 0 ||
+        put(ctx, object, "navigationType", JS_NewString(ctx, navigation)) < 0 ||
+        put(ctx, object, "wasFetchedViaSpdy", JS_FALSE) < 0 ||
+        put(ctx, object, "wasNpnNegotiated", JS_NewBool(ctx, tls)) < 0 ||
+        put(ctx, object, "npnNegotiatedProtocol", JS_NewString(ctx, tls ? "http/1.1" : "unknown")) < 0 ||
+        put(ctx, object, "wasAlternateProtocolAvailable", JS_FALSE) < 0 ||
+        put(ctx, object, "connectionInfo", JS_NewString(ctx, http ? "http/1.1" : "unknown")) < 0)
+        goto failed;
     return object;
+failed:
+    JS_FreeValue(ctx, object);
+    return JS_EXCEPTION;
 }
+#undef EPOCH_MS
 
 static JSValue install_state_answer(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
                                     JSValue *data)
@@ -358,9 +363,12 @@ static JSValue chrome_function(os64_dom_t *dom, JSContext *ctx, int magic, const
     if (JS_IsException(prototype)) goto failed;
     JS_SetConstructorBit(ctx, function, 1);
     if (JS_DefinePropertyValueStr(ctx, prototype, "constructor", JS_DupValue(ctx, function),
-                                  JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0 ||
-        JS_DefinePropertyValueStr(ctx, function, "prototype", prototype, JS_PROP_WRITABLE) < 0)
+                                  JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0) {
+        JS_FreeValue(ctx, prototype);
         goto failed;
+    }
+    /* Taken by the definition, which frees it if it fails. */
+    if (JS_DefinePropertyValueStr(ctx, function, "prototype", prototype, JS_PROP_WRITABLE) < 0) goto failed;
     return function;
 failed:
     JS_FreeValue(ctx, function);

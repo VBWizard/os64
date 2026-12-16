@@ -401,6 +401,33 @@ static void dom_chrome_agent_change_cases(void)
     fixture_free(&f);
 }
 
+/* Every engine allocation of setting the Chrome agent refused in turn.
+ * A refusal fails the runtime, so the page runs no more scripts, and what
+ * is claimed is the teardown's accounting: whatever the refusal stopped
+ * half made is given back, under the fixture's fatal teardown. */
+static void dom_chrome_agent_sweep_cases(void)
+{
+    size_t count = 0;
+    for (size_t cut = 0; cut == 0 || cut <= count; cut++) {
+        os64_dom_options_t options = os64_dom_default_options();
+        options.url = "https://example.test/";
+        DomFixture f = fixture_new(&options);
+        if (!fixture_ready(&f)) return;
+        chrome_agent = CHROME_UA;
+        size_t start = attempts;
+        if (cut != 0) cut_arm(&engine_cut, start + cut);
+        os64_dom_set_user_agent(f.binding, chrome_agent_of, NULL);
+        cut_disarm(&engine_cut);
+        if (cut == 0) {
+            count = attempts - start;
+            check(count > 0, "chrome agent sweep: setting the agent allocates");
+        } else {
+            dom_sweeps++;
+        }
+        fixture_free(&f);
+    }
+}
+
 static void dom_chrome_cases(void)
 {
     /* Device Memory as Chrome approximates it, from what the host says
@@ -498,6 +525,11 @@ static void dom_chrome_cases(void)
     static const char *const kOthers[] = {FIREFOX_UA, "yonder/1.0 (os64)",
         "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 "
         "(KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1"};
+    /* A plugin's MIME types a page deleted are hung on it again when the
+     * agent changes, as the lists' entries are. */
+    dom_script(&f, CHROME_ASSERT "var p=navigator.plugins[2];assert(delete p[0]&&delete p['application/pdf']&&"
+               "p[0]===undefined&&p.namedItem('application/pdf')!==undefined,'a plugin type deleted');",
+               "chrome-plugin-type-deleted");
     for (size_t i = 0; i < sizeof(kOthers) / sizeof(kOthers[0]); i++) {
         chrome_agent = kOthers[i];
         os64_dom_set_user_agent(f.binding, chrome_agent_of, NULL);
@@ -518,7 +550,9 @@ static void dom_chrome_cases(void)
                    "navigator.plugins[0]===window.firstPlugin&&navigator.mimeTypes[1]===window.firstPlugin[1],"
                    "'back again, the same objects');"
                    "assert(typeof chrome.loadTimes==='function','window.chrome back again');"
-                   "assert(navigator.userAgentData===window.uaData&&NavigatorUAData===window.uaInterface,'userAgentData back');",
+                   "assert(navigator.userAgentData===window.uaData&&NavigatorUAData===window.uaInterface,'userAgentData back');"
+                   "var p=navigator.plugins[2];assert(p[0]===navigator.plugins[2].namedItem('application/pdf')&&"
+                   "p['application/pdf']===p[0]&&p[0].type==='application/pdf','the plugin type hung again');",
                    "chrome-back");
     }
     os64_dom_set_user_agent(f.binding, NULL, NULL);
@@ -542,6 +576,7 @@ static void dom_chrome_cases(void)
     dom_chrome_ua_cases();
     dom_chrome_to_string_cases();
     dom_chrome_to_string_held_cases();
+    dom_chrome_agent_sweep_cases();
     dom_chrome_agent_change_cases();
 }
 
