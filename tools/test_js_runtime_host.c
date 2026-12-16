@@ -813,6 +813,90 @@ static void console_error_cases(void)
     os64_js_destroy(runtime);
 }
 
+/* WHERE AN ERROR WAS MADE (libjs patch 0053, CHROME_LIKE.md § 5): the
+ * frames the engine captured, under the scripts' compiled names, whatever
+ * the page wrote in `stack` or whatever address a host names them by. */
+static const char *error_stack_address(void *opaque, const char *name)
+{
+    (void)opaque;
+    return strcmp(name, "runtime-fixture.js") == 0 ? "https://example.test/fixture.js" : NULL;
+}
+
+static bool error_stack_of(os64_js_runtime_t *runtime, const char *global, char *out, size_t cap, bool *truncated)
+{
+    os64_js_outcome_t outcome;
+    JSContext *context = os64_js_context(runtime, OS64_JS_ABI_ID, &outcome);
+    JSValue object = JS_GetGlobalObject(context);
+    JSValue value = JS_GetPropertyStr(context, object, global);
+    bool held = os64_js_error_stack(context, value, out, cap, truncated);
+    JS_FreeValue(context, value);
+    JS_FreeValue(context, object);
+    return held;
+}
+
+static void error_stack_cases(void)
+{
+    os64_js_config_t config = fixture_config();
+    os64_js_outcome_t outcome;
+    os64_js_runtime_t *runtime = create_fixture(&config);
+    if (!runtime) return;
+    JSContext *context = os64_js_context(runtime, OS64_JS_ABI_ID, &outcome);
+    check(JS_GetErrorDialect(context) == JS_ERROR_DIALECT_DEFAULT, "a realm is born in the default dialect");
+    check(JS_SetErrorDialect(context, JS_ERROR_DIALECT_V8) == 0 && JS_GetErrorDialect(context) == JS_ERROR_DIALECT_V8 &&
+          JS_SetErrorDialect(context, JS_ERROR_DIALECT_DEFAULT) == 0, "the dialect is set and read back");
+    check(JS_SetErrorDialect(context, (JSErrorDialect)7) < 0 && JS_GetErrorDialect(context) == JS_ERROR_DIALECT_DEFAULT,
+          "an unknown dialect is refused, and the dialect is as it was");
+    JS_FreeValue(context, JS_GetException(context));
+    check(execute_fixture(runtime,
+          "function inner(){return new Error('made')}\n"
+          "function outer(){return inner()}\n"
+          "globalThis.made=outer();globalThis.plain={};globalThis.mapped=[1].map(function cb(){return new Error('m')})[0];"
+          "globalThis.written=new Error('w');written.stack='    at f (elsewhere.js:99:7)\\n';"
+          "globalThis.removed=new TypeError('r');delete removed.stack;",
+          &outcome) == OS64_JS_OK, "errors made");
+    char text[512];
+    bool truncated = true;
+    check(error_stack_of(runtime, "made", text, sizeof(text), &truncated) && !truncated &&
+          strcmp(text, "    at inner (runtime-fixture.js:1:34)\n    at outer (runtime-fixture.js:2:18)\n"
+                       "    at <eval> (runtime-fixture.js:3:22)\n") == 0,
+          "each frame: its function, the compiled name, the line and column");
+    check(error_stack_of(runtime, "mapped", text, sizeof(text), &truncated) &&
+          strcmp(text, "    at cb (runtime-fixture.js:3:101)\n    at map (native)\n"
+                       "    at <eval> (runtime-fixture.js:3:70)\n") == 0,
+          "a native frame is named and placed nowhere");
+    check(error_stack_of(runtime, "written", text, sizeof(text), &truncated) &&
+          strstr(text, "elsewhere") == NULL && strstr(text, "runtime-fixture.js:3:") != NULL,
+          "a stack the script wrote is not the frames");
+    check(error_stack_of(runtime, "removed", text, sizeof(text), &truncated) &&
+          strstr(text, "runtime-fixture.js:3:") != NULL, "nor is one it deleted");
+    check(!error_stack_of(runtime, "plain", text, sizeof(text), &truncated) && text[0] == '\0' && !truncated,
+          "a value that is no Error holds no frames");
+    check(error_stack_of(runtime, "made", text, 20, &truncated) && truncated && strlen(text) < 20,
+          "frames past the space are cut, and said to be");
+
+    /* An address for the page's text; the frames keep the compiled name. */
+    JS_SetScriptAddressHandler(context, error_stack_address, NULL);
+    check(execute_fixture(runtime,
+          "function where(){return new Error('here')}\nglobalThis.named=where();"
+          "if(named.stack.indexOf('    at where (https://example.test/fixture.js:1:34)')!==0)throw Error(named.stack);"
+          "\nthrow named;",
+          &outcome) == OS64_JS_EXCEPTION, "a script names its frames by address, then throws");
+    check(strstr(outcome.stack_trace, "    at where (runtime-fixture.js:1:34)") == outcome.stack_trace,
+          "the outcome's frames are under the compiled name");
+    check(execute_fixture(runtime, "\n var = 1", &outcome) == OS64_JS_EXCEPTION &&
+          strstr(outcome.stack_trace, "    at runtime-fixture.js:2:6") == outcome.stack_trace,
+          "a script that did not compile: its place, under the compiled name");
+    check(execute_fixture(runtime,
+          "globalThis.lost=null;Promise.reject(new RangeError('later')).catch(function(){});"
+          "globalThis.reason=new Error('why');reason.stack='nowhere';Promise.reject(reason);",
+          &outcome) == OS64_JS_UNHANDLED_REJECTION &&
+          strstr(outcome.stack_trace, "nowhere") == NULL &&
+          strstr(outcome.stack_trace, "    at <eval> (runtime-fixture.js:1:") == outcome.stack_trace,
+          "a rejection's frames are the capture too");
+    JS_SetScriptAddressHandler(context, NULL, NULL);
+    os64_js_destroy(runtime);
+}
+
 static void output_cases(void)
 {
     os64_js_config_t config = fixture_config();
@@ -3999,6 +4083,7 @@ int main(int argc, char **argv)
     module_watch_sweep_cases();
     bytecode_cases();
     module_bytecode_cases();
+    error_stack_cases();
     intl_cases();
     native_job_failure_cases();
     host_promise_failure_cases();

@@ -792,10 +792,65 @@ static void dom_report_frame_cases(void)
     fixture_free(&f);
 }
 
+/* AN ERROR'S STACK IS THE PAGE'S (CHROME_LIKE.md § 5, CL.30): it names
+ * each script by its address, while where an error was made, and the
+ * frames the record keeps, come from what the engine captured, which no
+ * page can write. */
+static void dom_report_stack_cases(void)
+{
+    os64_dom_options_t options = report_options(true);
+    DomFixture f = fixture_new(&options);
+    if (!fixture_ready(&f)) return;
+    os64_js_outcome_t outcome;
+    dom_script(&f, "globalThis.log=[];globalThis.first=function(e){return e.stack.split('\\n')[0]};"
+               "addEventListener('error',function(e){log.push([e.filename,e.lineno,e.colno].join(' '))});",
+               "stack: the page listens");
+    check(report_script(&f, "function inner(){return new Error('probe')}\nlog.push(first(inner()))",
+                        "page.html#inline-1", NULL, &outcome) == OS64_JS_OK, "stack: an inline script");
+    report_log_is(&f, "'    at inner (" REPORT_URL ":1:34)'", "stack: names the document's address");
+    check(report_script(&f, "function lib(){return new Error('lib')}", "lib.js", "https://example.test/js/lib.js",
+                        &outcome) == OS64_JS_OK, "stack: a script from a file");
+    check(report_script(&f, "function theirs(){return new Error('theirs')}", "other.js", "https://other.test/other.js",
+                        &outcome) == OS64_JS_OK, "stack: a script from another site");
+    check(report_script(&f, "log.push(lib().stack, first(theirs()))", "page.html#inline-2", NULL, &outcome) ==
+          OS64_JS_OK, "stack: the page calls both");
+    report_log_is(&f, "'    at lib (https://example.test/js/lib.js:1:32)\\n    at <eval> (" REPORT_URL ":1:13)\\n"
+                  "|    at theirs (https://other.test/other.js:1:35)'",
+                  "stack: each frame names its own script, another site's in full");
+    /* The engine's own name for eval'd source and JSON text is no script's. */
+    check(report_script(&f, "try{JSON.parse('{')}catch(e){log.push(first(e))}"
+                        "try{eval('1 +')}catch(e){log.push(first(e),e.fileName)}",
+                        "page.html#inline-3", NULL, &outcome) == OS64_JS_OK, "stack: JSON and eval refuse");
+    report_log_is(&f, "'    at <input>:1:2|    at <input>:1:4|<input>'", "stack: <input> stays as compiled");
+    /* A thrown error: the page's stack names the address, the record the
+     * compiled name, and the place is where it was thrown. */
+    check(report_script(&f, "\nfunction thrower(){throw new TypeError('t')}\nthrower()", "page.html#inline-4", NULL,
+                        &outcome) == OS64_JS_EXCEPTION, "stack: an inline script throws");
+    check(strstr(outcome.stack_trace, "    at thrower (os64-script:0:2:") == outcome.stack_trace,
+          "stack: the record's frames are under the compiled name");
+    report_log_is(&f, "'" REPORT_URL " 2 39'", "stack: and the event's place is the throw's");
+    /* A stack the page wrote moves neither the place nor the record. */
+    check(report_script(&f, "\nvar e=new Error('written');e.stack='    at f (os64-script:0:99:7)\\n';throw e",
+                        "page.html#inline-5", NULL, &outcome) == OS64_JS_EXCEPTION, "stack: a written stack");
+    check(strstr(outcome.stack_trace, ":99:") == NULL && strstr(outcome.stack_trace, "os64-script:0:2:") != NULL,
+          "stack: the record keeps where it was made");
+    report_log_is(&f, "'" REPORT_URL " 2 16'", "stack: and so does the event");
+    /* The page's own script failing to compile names its address too. */
+    dom_script(&f, "onerror=function(m,s,l,c,e){"
+               "log.push(first(e),e.fileName,l)};", "stack: the page hears a compile error");
+    check(report_script(&f, "\n\n  var = 1", "page.html#inline-6", NULL, &outcome) == OS64_JS_EXCEPTION &&
+          strstr(outcome.stack_trace, "    at os64-script:0:3:") == outcome.stack_trace,
+          "stack: a compile error's record names the compiled name");
+    report_log_is(&f, "'" REPORT_URL " 3 7|    at " REPORT_URL ":3:7|" REPORT_URL "|3'",
+                  "stack: and the page's error its address");
+    fixture_free(&f);
+}
+
 static void dom_report_cases(void)
 {
     dom_report_frame_cases();
     dom_report_error_cases();
+    dom_report_stack_cases();
     dom_report_muting_cases();
     dom_report_nested_cases();
     dom_report_task_cases();

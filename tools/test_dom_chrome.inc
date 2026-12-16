@@ -318,6 +318,11 @@ static void chrome_agent_now(DomFixture *f, const char *agent)
 {
     chrome_agent = agent;
     os64_dom_set_user_agent(f->binding, chrome_agent_of, NULL);
+    /* The engine's error dialect is V8's while Chrome's members are in. */
+    os64_js_outcome_t outcome;
+    JSContext *ctx = os64_js_context(f->runtime, OS64_JS_ABI_ID, &outcome);
+    JSErrorDialect expected = strstr(agent, "Chrome/") != NULL ? JS_ERROR_DIALECT_V8 : JS_ERROR_DIALECT_DEFAULT;
+    check(ctx != NULL && JS_GetErrorDialect(ctx) == expected, "chrome: the error dialect follows the agent");
 }
 static void dom_chrome_agent_change_cases(void)
 {
@@ -413,10 +418,25 @@ static void dom_chrome_agent_sweep_cases(void)
         DomFixture f = fixture_new(&options);
         if (!fixture_ready(&f)) return;
         chrome_agent = CHROME_UA;
+        os64_js_outcome_t outcome;
+        JSContext *ctx = os64_js_context(f.runtime, OS64_JS_ABI_ID, &outcome);
         size_t start = attempts;
         if (cut != 0) cut_arm(&engine_cut, start + cut);
         os64_dom_set_user_agent(f.binding, chrome_agent_of, NULL);
         cut_disarm(&engine_cut);
+        /* None rather than some: the dialect is V8's exactly when every
+         * member went in, which a refusal after the members is no bar to. */
+        int installed = -1;
+        if (ctx != NULL) {
+            JSValue global = JS_GetGlobalObject(ctx);
+            JSAtom name = JS_NewAtom(ctx, "chrome");
+            installed = name == JS_ATOM_NULL ? -1 : JS_HasProperty(ctx, global, name);
+            JS_FreeAtom(ctx, name);
+            JS_FreeValue(ctx, global);
+        }
+        check(installed >= 0 && (cut != 0 || installed == 1) &&
+              (JS_GetErrorDialect(ctx) == JS_ERROR_DIALECT_V8) == (installed == 1),
+              "chrome agent sweep: the error dialect is V8's only when every member went in");
         if (cut == 0) {
             count = attempts - start;
             check(count > 0, "chrome agent sweep: setting the agent allocates");

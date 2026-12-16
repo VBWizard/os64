@@ -579,4 +579,14 @@ os64_js_status_t os64_js_realm_install_intl(os64_js_realm_t *realm, const char *
 os64_js_status_t os64_js_set_rejection_router(os64_js_runtime_t *runtime, const char *caller_abi,
     const os64_js_rejection_router_t *router,
     os64_js_outcome_t *outcome);
+
+/* WHERE AN ERROR WAS MADE, as the engine took it (JS_GetErrorFrames,
+ * patch 0053) and no script can change: the frames written as QuickJS
+ * writes a stack, a frame a line, "    at f (file:line:col)", each script
+ * under the name it was compiled under. An Error's `stack` is the page's
+ * and names scripts by address; this text is the host's. False, with
+ * `out` empty, for a value holding no frames. *truncated (may be NULL)
+ * when the text did not fit, or stopped where the engine could not
+ * allocate a name's text, whose exception is discarded. No script runs. */
+bool os64_js_error_stack(JSContext *context, JSValue error, char *out, size_t cap, bool *truncated);
 #endif

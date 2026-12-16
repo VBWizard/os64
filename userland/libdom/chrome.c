@@ -793,9 +793,11 @@ static int screen_extended(os64_dom_t *dom, JSContext *ctx, bool show)
     return done;
 }
 
-/* Every one of Chrome's members away, whichever of them are there. */
+/* Every one of Chrome's members away, whichever of them are there, the
+ * engine's error dialect its default first. */
 static void take_away(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype)
 {
+    (void)JS_SetErrorDialect(ctx, JS_ERROR_DIALECT_DEFAULT);
     for (int i = 0; i < CH_NAVIGATOR; i++) {
         JSAtom atom = JS_NewAtom(ctx, kNavigator[i]);
         if (atom == JS_ATOM_NULL) continue;
@@ -818,8 +820,9 @@ static void take_away(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype)
     (void)screen_extended(dom, ctx, false);
 }
 
-/* All of Chrome `major`'s members in place; -1, with an exception
- * pending, when one could not be. */
+/* All of Chrome `major`'s members in place, the engine's error dialect
+ * V8's last (CHROME_LIKE.md § 4); -1, with an exception pending, when one
+ * could not be. */
 static int put_in_place(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype, unsigned major)
 {
     JSValue global = d_binding_global(dom, ctx);
@@ -832,6 +835,7 @@ static int put_in_place(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype,
     if (placed == 0 && d_secure_context(dom)) placed = screen_extended(dom, ctx, true);
     if (placed == 0) placed = put(ctx, global, "chrome", chrome_object(dom, ctx));
     if (placed == 0) placed = to_string_show(dom, ctx);
+    if (placed == 0) placed = JS_SetErrorDialect(ctx, JS_ERROR_DIALECT_V8);
     JS_FreeValue(ctx, global);
     return placed;
 }

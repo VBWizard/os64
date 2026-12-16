@@ -303,3 +303,27 @@ receiver there (a chain with an exotic object leaves for the slow path). `JSCont
 pointer. No public structure changes, so the ABI identifier stays. Covered
 by the DOM host suite's member-miss cases and pinned by
 `tools/test_js_prepare.py`.
+
+Patch 0053 changes how `build_backtrace` gathers a stack. It counts the
+frames first, takes one block for them (`JSErrorCapture`: each frame's
+kind, its script's compiled-name atom, its function's name string, line
+and column), claims the text buffer once, and then lays out `stack` as
+it walks, so a stack costs three allocations (the block, the buffer, the
+string) where the buffer used to be regrown frame by frame. The block
+hangs on the Error's `u.opaque`, which `JS_CLASS_ERROR` never used, and a
+new finalizer for the class frees it; a second layout for the same Error
+replaces it, and a value of another class gets no block. `stack` itself
+is laid out as before but for two things: a script is named by the
+address the frame's own realm's handler (`JS_SetScriptAddressHandler`)
+gives for its compiled name, asked only of a plain ASCII name, which
+`JS_AtomGetStrRT` answers with the atom's own text; and a function the
+host prepared as its own implementation (`JS_PrepareHostImplementation`)
+is laid out as a native frame. With no handler and no host implementation
+the text is byte for byte what it was. `get_prop_string` keeps its
+behaviour on top of a new `get_prop_string_value` that borrows the value
+instead of copying its text. `JSContext` gains the dialect byte and the
+handler with its opaque pointer. The public structures add
+`JSErrorFrame` and two enums and change none, so the ABI identifier
+stays. Covered by the runtime host suite's error-stack cases and the DOM
+host suite's report and Chrome cases, and pinned by
+`tools/test_js_prepare.py`.

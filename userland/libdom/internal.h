@@ -2268,10 +2268,14 @@ JSValue d_rejection_event_new(os64_dom_t *dom, JSContext *ctx, const char *type,
  * message, a primitive's own spelling, and for any other object a fixed
  * phrase. */
 void d_error_text(os64_dom_t *dom, JSContext *ctx, JSValueConst value, char *out, size_t cap);
-/* An Error's own `stack` into `out` (an outcome's stack_trace), read as a
- * data property so no page code runs, "" for anything else; true when it
- * was cut short. */
+/* The frames the engine captured when the Error was made, written into
+ * `out` (an outcome's stack_trace) under the scripts' compiled names
+ * (os64_js_error_stack), "" for a value that holds none; true when it was
+ * cut short. The page's `stack` is never read. */
 bool d_error_stack(JSContext *ctx, JSValueConst error, char *out, size_t cap);
+/* Name each script by its address in the stacks the binding's realm lays
+ * out (JS_SetScriptAddressHandler), once the binding is installed. */
+void d_report_addresses(os64_dom_t *dom, JSContext *ctx);
 /* The DOMException's own name and message (exception.c), borrowed; false
  * for a value that is not one. */
 bool d_dom_exception_fields(JSValueConst value, const char **name, const char **message);

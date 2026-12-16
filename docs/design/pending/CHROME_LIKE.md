@@ -82,16 +82,23 @@ the agent's major with it, so Chrome 158 to Chrome 120 is a change. Chrome's
 `Proxy`. The binding takes them at its install (`d_chrome_install`), before
 any page runs, so a page that replaces them beforehand changes nothing.
 
-| The binding's agent | `userAgent`, `vendor`, `productSub` | Chrome's members | `userAgentData.brands`, the high-entropy lists | How a native function prints | `chrome_major` |
-|---|---|---|---|---|---|
-| Made, none set yet | yonder's own, `""`, `20100101` | none | none | the engine's three lines | 0 |
-| Set to an agent X that is not Chrome's | X's | none | none | the engine's | 0 |
-| Not Chrome's to Chrome N | Chrome N's, `"Google Inc."`, `20030107` | put in place | N's | V8's one line | N, once all are in place |
-| Chrome N to Chrome M | Chrome M's | taken away and put back: a new `window.chrome`; the same plugins, MIME types and `NavigatorUAData` | M's: `brands` is a new frozen list, the others are made from M at each call | V8's | 0 between, then M |
-| Chrome N to X | X's | taken away | none | the engine's | 0 once they are gone |
-| Installing them fails part way (memory spent) | the agent's | taken away: none rather than some | none | the engine's | 0, so setting the agent again tries again |
-| The realm cannot be entered | the agent's | as they were | as they were | as it was | unchanged: what is installed |
-| The Modern Web's switch off | the agent's | none (no Navigator interface) | none | the engine's | 0 |
+| The binding's agent | `userAgent`, `vendor`, `productSub` | Chrome's members | `userAgentData.brands`, the high-entropy lists | How a native function prints | The error dialect | `chrome_major` |
+|---|---|---|---|---|---|---|
+| Made, none set yet | yonder's own, `""`, `20100101` | none | none | the engine's three lines | default | 0 |
+| Set to an agent X that is not Chrome's | X's | none | none | the engine's | default | 0 |
+| Not Chrome's to Chrome N | Chrome N's, `"Google Inc."`, `20030107` | put in place | N's | V8's one line | v8, once all are in place | N, once all are in place |
+| Chrome N to Chrome M | Chrome M's | taken away and put back: a new `window.chrome`; the same plugins, MIME types and `NavigatorUAData` | M's: `brands` is a new frozen list, the others are made from M at each call | V8's | default between, then v8 | 0 between, then M |
+| Chrome N to X | X's | taken away | none | the engine's | default, before they go | 0 once they are gone |
+| Installing them fails part way (memory spent) | the agent's | taken away: none rather than some | none | the engine's | default | 0, so setting the agent again tries again |
+| The realm cannot be entered | the agent's | as they were | as they were | as it was | as it was | unchanged: what is installed |
+| The Modern Web's switch off | the agent's | none (no Navigator interface) | none | the engine's | default | 0 |
+
+The error dialect is the engine's, one per realm (`JS_SetErrorDialect`,
+libjs patch 0053, CL.30): how the engine words an error and lays out a
+stack. `v8` is set as the last of Chrome's members goes in, and `default`
+as the first thing taken away, so the dialect is V8's exactly while the
+rest of Chrome's members are in place. A frame's realm is told the agent
+as its window is, so it follows its own row of this table.
 
 A member of Chrome's that a page kept hold of follows the same state.
 `window.chrome`'s functions, the Navigator getters, `screen.isExtended`'s
@@ -592,3 +599,67 @@ and nothing of a page's script is read. Tests: the DOM host's
 language's, and what is not heard, a forwarded lookup among them), yonder's diag case (the record's
 lines and counts, made-up names left out), and `tools/test_js_prepare.py`
 (0052's placement).
+
+### CL.30 The error dialect, and where an error was made (every agent; the dialect Chrome's)
+
+An error's `stack` is the page's to read and to write. libdom read it too,
+to say where an error was made (the error event's `lineno` and `colno`)
+and to keep the frames in the person's record, so the text had to name
+each script by the binding's own name for it, `os64-script:<n>` (report.c
+§ THE SCRIPTS' NAMES), and a stack the page wrote was believed. Chrome's
+`stack` names each script by its address. The two needs are now kept
+apart (libjs patch 0053).
+
+**The engine keeps what it captured where no page can reach it.** When it
+makes an error's `stack` it first takes the frames into one block hung on
+the error: for each, the script's name as compiled, the line, the column
+and the function's name, or that the frame is native, or that it is the
+place a compile failed. The block lives and dies with the error, and a
+page can neither see it nor change it. The host reads it with
+`JS_GetErrorFrames`. libjs's `os64_js_error_stack` writes those frames as
+the engine always wrote a stack, under the compiled names, and that text
+is what libdom's readers and an outcome's `stack_trace` read: the error
+event's place (`error_location`, which `os64_dom_stack_frame` parses),
+`d_error_stack`, and the runtime's diagnostic. A `stack` the page wrote is
+the page's own text and no longer moves an error's place.
+
+**The text the page sees is laid out from the block**, under the
+context's dialect, naming each script by its address. The engine asks one
+host callback per realm (`JS_SetScriptAddressHandler`), the realm the
+frame's function belongs to, for the address of a compiled name. libdom
+answers from its script records: a classic script's address, the
+document's address for the page's own inline scripts, and nothing for any
+other name, which is then printed as compiled. A script of another site
+is named by its full address, as Chrome names it; muting (report.c
+§ MUTED ERRORS) is about what the error event tells, and is unchanged. A
+frame of the binding's own implementation (the Streams standard, prepared
+with `JS_PrepareHostImplementation`) is laid out as a native frame: the
+page sees no script of the browser's. Nothing the page wrote runs while
+the block is taken or the text laid out: names are read as data
+properties, and a frame whose name is no string has none.
+
+| The error | What the block holds | `stack`, dialect `default` | libdom's readers |
+|---|---|---|---|
+| Made by `new Error()` in a page's script | Every frame from the caller of the constructor out to the task's first | As QuickJS writes it, each script named by its address | The first frame that names a place in a script; the frames under their compiled names |
+| One the engine throws (`null.x`) | The frames where it was thrown, the throwing function first | The same | The same |
+| A SyntaxError at compile | A compile frame first (the file as compiled, the line and column of the fault), then the frames that asked for the compile (`eval`, `Function`) | `    at <address>:<line>:<col>` first; `fileName` is the address too | The compile frame's place, unless its file is one the engine or the binding names in angle brackets (JSON, `eval`'s source): that frame is passed over, as before |
+| Made in `eval`'d code | Frames in the engine's `<input>`, then the caller's | `<input>` is no script's, so it stays as compiled | As before |
+| Made in a script libdom runs itself | Its frames under its compiled name (`os64-streams`) | A Streams frame as a native one; another such script's name as compiled | As before: yonder marks a throw in the Streams script by that name |
+| From a script whose record could not be made (the binding's memory spent) | The name the binding fell back to: the page's, or the cross-site placeholder | The page's is the document's address; the placeholder has no address and stays as compiled | As before |
+| Crossing a realm | Each frame's compiled name | Each frame's script named by its own realm's records; laid out in the dialect of the realm that made the error | Read against the reporting binding's records, as before (DEBTS.md) |
+
+Under the `v8` dialect the same block is laid out in V8's form (CL.12): a
+first line naming the error, V8's frame forms, at most
+`Error.stackTraceLimit` frames. The block always holds every frame, so
+the readers are the same under both dialects.
+
+**What one error costs.** Laying out the stack of a `new Error('x')` three
+frames deep took 12 engine allocations, measured with a host build of the
+engine that counts them, most of them the stack's buffer grown a piece at
+a time; a thrown error two frames deep took 10. Each takes three now: the
+block, sized by a first walk of the frames; the buffer, claimed once with
+room for a typical line a frame; and the string. The whole `new Error('x')`,
+the object and its properties with it, went from 19 to 10. The address is
+a borrowed string, and a function's name is written into the buffer
+straight from the engine's string, where it used to be copied out first
+when it was not plain ASCII.

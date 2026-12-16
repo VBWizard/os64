@@ -57,6 +57,16 @@ class PrepareTests(unittest.TestCase):
                       '        return;\n', source)
         self.assertIn('        js_hear_global_miss(ctx, obj, this_obj, prop);\n', source)
         self.assertIn('    p->script_record_is_module = 0;\n    p->member_miss_heard = 0;\n', source)
+        # 0053 keeps the frames on an Error, freed by the class's finalizer,
+        # asks the frame's own realm for a script's address, and lays out a
+        # host's own implementation as native.
+        self.assertIn('    { JS_ATOM_Error, js_error_finalizer, NULL }, /* JS_CLASS_ERROR */', source)
+        self.assertIn('    if (p->class_id == JS_CLASS_ERROR) {\n'
+                      '        js_error_capture_free(ctx->rt, p->u.opaque);\n'
+                      '        p->u.opaque = capture;\n', source)
+        self.assertIn('                if (b->is_host_implementation) {\n'
+                      '                    dbuf_printf(&dbuf, " (native)");\n', source)
+        self.assertIn('                    js_backtrace_put_file(b->realm, &dbuf, b->debug.filename);\n', source)
         # 0009 names the method only at the call the record was made for.
         self.assertIn('                if (unlikely(ctx->nc_atom != JS_ATOM_NULL) &&\n'
                       '                    !JS_IsFunction(ctx, call_argv[-1])) {', source)

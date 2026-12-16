@@ -338,6 +338,11 @@
       "path": "patches/0052-browser-member-miss-handler.patch",
       "sha256": "d3c31dcb93db96eb01b661fa679e63ab935ff863c19e5d6d5f44b016f0e10df6",
       "reason": "Let a browser host mark its own objects (JS_SetMemberMissHeard) and hear, with the object, each string name a lookup on one of them, for that object itself, misses (JS_SetMemberMissHandler), at 0008's two ends of a lookup and behind 0008's one test, so the lookup path costs nothing more; the answer is unchanged, the name is in a stack buffer, and the mark is a spare bit of the object's flags byte, cleared when an object is made."
+    },
+    {
+      "path": "patches/0053-error-dialect-and-captured-frames.patch",
+      "sha256": "3d960b095428f8731821e0c3898e5b367d8e3a8233a49f1686ffd59e3490528f",
+      "reason": "Keep the frames an error's stack is laid out from in one block on the error (u.opaque, freed by a finalizer the Error class gains), where no script can reach them, and let the host read them (JS_GetErrorFrames), so where an error was made is never read back out of `stack`, which the page may write; lay `stack` out from them as QuickJS always has, except that each script is named by the address its realm's host gives for the compiled name (JS_SetScriptAddressHandler, unset in a standalone context) and a host implementation's frame reads as native; the buffer is claimed once, so laying out a stack allocates less than before; and keep a per-realm error dialect (JS_SetErrorDialect), stored here for the patches that lay out and word errors in V8's form."
     }
   ],
   "configuration_scope": "Atomics-disabled, stack-checked target engine and complete standalone embedding interface; slice review/merge and runner integration are tracked in JAVASCRIPT_TASKS.md"

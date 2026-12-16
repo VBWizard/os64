@@ -1377,6 +1377,49 @@ a bit of the object, cleared when any object is made, so it dies with the
 object and is never inherited from a freed one. libdom's
 `os64_dom_set_member_miss` is the browser's door to it.
 
+### Where an error was made, and the error dialect
+
+Patch 0053 keeps the frames an Error's `stack` is laid out from on the
+Error itself, where no script can reach them, and exports four calls.
+
+`JS_GetErrorFrames(ctx, error, first, out, cap)` copies up to `cap` of
+those frames, from the `first`th, into `out` and answers how many the
+Error holds, or -1 for a value that is no Error made by this engine with
+frames (a plain object, a proxy, an Error whose capture was refused). A
+frame is its kind (`JS_ERROR_FRAME_SCRIPT`, `NATIVE`, or `COMPILE`, the
+place a script that did not compile stopped), the script's name as it was
+compiled (an atom, `JS_ATOM_NULL` for a native frame or a function with no
+debug information), the function's name (a string, `JS_UNDEFINED` for a
+compile frame), and the 1-based line and column (0 when not known). Everything is borrowed
+from the Error and valid while the caller holds it; nothing is allocated
+and no script runs. A script that writes, deletes or redefines `stack`
+changes none of it.
+
+`os64_js_error_stack(ctx, error, out, cap, &truncated)` writes those
+frames as the classic text, one `    at name (file:line:column)` a line
+(`    at file:line:column` for a compile frame, `    at name (native)` for
+a native one), under the compiled names, and answers whether the value
+held frames; `out` is "" when it held none, and `truncated` says whether
+a frame did not fit or a name could not be read. It runs no script. The
+runtime's outcome and a rejection's record read it, so neither can be
+moved by what a page wrote in `stack`; a value with no frames is read as
+it always was.
+
+`JS_SetScriptAddressHandler(ctx, handler, opaque)` names scripts in the
+page-visible `stack` (and a SyntaxError's `fileName`): when the engine
+lays out a frame of a function from that realm, it asks the handler for
+the script's name as compiled and prints the answer, or the compiled name
+when it answers NULL or the name is not ASCII. The handler runs during a
+throw: it must not enter the engine, and the engine copies its answer at
+once. NULL removes it.
+
+`JS_SetErrorDialect(ctx, dialect)` / `JS_GetErrorDialect(ctx)` keep a
+per-realm dialect, `JS_ERROR_DIALECT_DEFAULT` (QuickJS's forms) or
+`JS_ERROR_DIALECT_V8`. An unknown value is refused with a TypeError and
+the dialect stays. A realm is born in the default. libdom's Chrome agent
+sets V8's as the last of Chrome's members goes in and the default as the
+first is taken away (CHROME_LIKE.md § 4).
+
 ### Named "not a function"
 
 Patch 0009 adds no export. When a call's method was fetched (`obj.m(...)`)

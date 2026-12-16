@@ -257,6 +257,25 @@ const char *os64_dom_script_address(const os64_dom_t *dom, const char *name)
     return script != D_NO_SCRIPT ? dom->script_names[script].address : NULL;
 }
 
+/* The address a stack the engine lays out names a script by
+ * (JS_SetScriptAddressHandler, libjs patch 0053): a classic script's own,
+ * the document's for the page's inline scripts, and none for any other
+ * name, the cross-site placeholder's among them, which the engine then
+ * prints as compiled. A closed binding names none. */
+static const char *stack_address(void *opaque, const char *name)
+{
+    const os64_dom_t *dom = opaque;
+    if (dom->closed) return NULL;
+    uint32_t script = script_named(dom, name);
+    if (script == D_SCRIPT_PAGE) return dom->url != NULL ? dom->url : "about:blank";
+    return script != D_NO_SCRIPT ? dom->script_names[script].address : NULL;
+}
+
+void d_report_addresses(os64_dom_t *dom, JSContext *ctx)
+{
+    JS_SetScriptAddressHandler(ctx, stack_address, dom);
+}
+
 const char *os64_dom_frame_script(const os64_dom_t *dom, const os64_dom_frame_t *frame, bool *page)
 {
     if (page != NULL) *page = false;
@@ -780,57 +799,31 @@ bool os64_dom_stack_frame(const char *stack, os64_dom_frame_t *frame)
     return false;
 }
 
-/* An Error's own `stack`, as the engine wrote it, read as a data property
- * so no page code runs; a stack the page wrote there is read the same way
- * and believed: it is the page's own error. NULL for anything else; the
- * caller frees the text. */
-static const char *own_stack(JSContext *ctx, JSValueConst error)
-{
-    if (!JS_IsError(ctx, error)) return NULL;
-    JSAtom atom = JS_NewAtom(ctx, "stack");
-    if (atom == JS_ATOM_NULL) { discard(ctx); return NULL; }
-    JSPropertyDescriptor descriptor;
-    int present = JS_GetOwnProperty(ctx, &descriptor, error, atom);
-    JS_FreeAtom(ctx, atom);
-    if (present < 0) { discard(ctx); return NULL; }
-    if (present == 0) return NULL;
-    const char *text = !(descriptor.flags & JS_PROP_GETSET) && JS_IsString(descriptor.value)
-        ? JS_ToCString(ctx, descriptor.value) : NULL;
-    if (JS_IsString(descriptor.value) && text == NULL) discard(ctx);
-    JS_FreeValue(ctx, descriptor.value);
-    JS_FreeValue(ctx, descriptor.getter);
-    JS_FreeValue(ctx, descriptor.setter);
-    return text;
-}
-
 bool d_error_stack(JSContext *ctx, JSValueConst error, char *out, size_t cap)
 {
-    if (cap != 0) out[0] = '\0';
-    const char *text = own_stack(ctx, error);
-    if (text == NULL) return false;
-    bool truncated = os64_strcopy(out, cap, text) >= cap;
-    JS_FreeCString(ctx, text);
+    bool truncated = false;
+    (void)os64_js_error_stack(ctx, error, out, cap, &truncated);
     return truncated;
 }
 
-/* Where an error was made, its line and column: its own stack's first
- * frame that names a place (os64_dom_stack_frame). It says where, never
- * whose: that is the script's name's (running_script), which no text
- * decides. */
+/* Where an error was made, its line and column: the first frame the
+ * engine captured that names a place (os64_dom_stack_frame, over the
+ * frames as os64_js_error_stack writes them). Never the page's `stack`,
+ * which the page may write. It says where, never whose: that is the
+ * script's name's (running_script), which no text decides. */
 static void error_location(JSContext *ctx, JSValueConst error, uint32_t *line, uint32_t *col)
 {
     *line = *col = 0;
-    const char *text = own_stack(ctx, error);
-    if (text == NULL) return;
+    char text[OS64_JS_STACK_TRACE_CAP];
     os64_dom_frame_t frame;
+    (void)d_error_stack(ctx, error, text, sizeof(text));
     if (os64_dom_stack_frame(text, &frame)) {
         *line = frame.line;
         *col = frame.column;
     }
-    JS_FreeCString(ctx, text);
 }
 
-/* Where the running script is, for a value thrown with no stack of its own:
+/* Where the running script is, for a value thrown with no frames of its own:
  * the place an Error made now says it was made, which is the nearest
  * script frame (the engine leaves out the constructor's own, and a
  * binding's native function has none). */

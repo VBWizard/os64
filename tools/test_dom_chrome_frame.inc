@@ -21,6 +21,11 @@ static void chrome_frame_says(os64_js_realm_t *realm, const char *expected, cons
     char source[2048];
     snprintf(source, sizeof(source), CHROME_ASSERT CHROME_SIG "assert(sig()===%s,sig());", expected);
     realm_script(realm, source, name);
+    /* Each realm's error dialect follows its own binding's agent. */
+    os64_js_outcome_t outcome;
+    JSContext *ctx = os64_js_realm_context(realm, OS64_JS_ABI_ID, &outcome);
+    JSErrorDialect dialect = strstr(expected, "Chrome/") != NULL ? JS_ERROR_DIALECT_V8 : JS_ERROR_DIALECT_DEFAULT;
+    check(ctx != NULL && JS_GetErrorDialect(ctx) == dialect, name);
 }
 
 static void dom_chrome_frame_cases(void)

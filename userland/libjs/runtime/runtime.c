@@ -878,6 +878,56 @@ static void discard_exception(JSContext *context)
     JS_FreeValue(context, secondary);
 }
 
+/* Appends each of `parts` (NULL ends them) at *at; false once one did
+ * not fit, leaving what did. */
+static bool stack_put(char *out, size_t cap, size_t *at, const char *const *parts)
+{
+    for (; *parts != NULL; parts++)
+        for (const char *p = *parts; *p != 0; p++) {
+            if (*at + 1 >= cap) return false;
+            out[(*at)++] = *p;
+            out[*at] = 0;
+        }
+    return true;
+}
+
+bool os64_js_error_stack(JSContext *context, JSValue error, char *out, size_t cap, bool *truncated)
+{
+    if (truncated != NULL) *truncated = false;
+    if (out == NULL || cap == 0) return false;
+    out[0] = 0;
+    int count = context != NULL ? JS_GetErrorFrames(context, error, 0, NULL, 0) : -1;
+    if (count < 0) return false;
+    size_t at = 0;
+    bool whole = true;
+    for (int i = 0; i < count && whole; i++) {
+        JSErrorFrame frame;
+        JS_GetErrorFrames(context, error, i, &frame, 1);
+        const char *file = frame.file != JS_ATOM_NULL ? JS_AtomToCString(context, frame.file) : NULL;
+        const char *name = JS_IsString(frame.name) ? JS_ToCString(context, frame.name) : NULL;
+        if ((frame.file != JS_ATOM_NULL && file == NULL) || (JS_IsString(frame.name) && name == NULL)) {
+            discard_exception(context);
+            whole = false;
+        }
+        char place[32] = "";
+        if (frame.line != 0)
+            os64_snprintf(place, sizeof(place), ":%d:%d", frame.line, frame.column);
+        const char *shown = name != NULL && name[0] != 0 ? name : "<anonymous>";
+        if (whole && frame.kind == JS_ERROR_FRAME_COMPILE)
+            whole = stack_put(out, cap, &at, (const char *const[]){"    at ", file, place, "\n", NULL});
+        else if (whole && frame.kind == JS_ERROR_FRAME_NATIVE)
+            whole = stack_put(out, cap, &at, (const char *const[]){"    at ", shown, " (native)\n", NULL});
+        else if (whole && file != NULL)
+            whole = stack_put(out, cap, &at, (const char *const[]){"    at ", shown, " (", file, place, ")\n", NULL});
+        else if (whole)
+            whole = stack_put(out, cap, &at, (const char *const[]){"    at ", shown, "\n", NULL});
+        if (file != NULL) JS_FreeCString(context, file);
+        if (name != NULL) JS_FreeCString(context, name);
+    }
+    if (truncated != NULL) *truncated = !whole;
+    return true;
+}
+
 /* Conversion and property access can execute script. Keep the original turn
  * armed and the public entry guard held while extracting diagnostics. */
 static void diagnostic(os64_js_runtime_t *runtime, JSContext *context, JSValueConst value,
@@ -893,6 +943,14 @@ static void diagnostic(os64_js_runtime_t *runtime, JSContext *context, JSValueCo
         discard_exception(context);
     }
     if (!JS_IsObject(value) || observe(runtime)) return;
+    /* An Error's frames are the engine's capture, which no script can
+     * change; its `stack` is the page's and names scripts by address. A
+     * value with no capture is read as it always was. */
+    bool cut = false;
+    if (os64_js_error_stack(context, value, out->stack_trace, sizeof(out->stack_trace), &cut)) {
+        out->diagnostic_truncated |= cut;
+        return;
+    }
     JSValue stack = JS_GetPropertyStr(context, value, "stack");
     if (JS_IsException(stack)) {
         discard_exception(context);
@@ -909,8 +967,10 @@ static void diagnostic(os64_js_runtime_t *runtime, JSContext *context, JSValueCo
 }
 
 /* A checkpoint must not create more jobs by calling a rejection reason's
- * toString. Read string data on a real Error, or render a primitive; other
- * objects keep the fixed fallback. Error proxies do not pass JS_IsError. */
+ * toString. Read string data on a real Error (its frames are the engine's
+ * capture when it has one, os64_js_error_stack, else its own `stack`), or
+ * render a primitive; other objects keep the fixed fallback. Error proxies
+ * do not pass JS_IsError. */
 static void rejection_diagnostic(os64_js_runtime_t *runtime, JSContext *context, JSValueConst value,
                                  os64_js_outcome_t *out)
 {
@@ -924,6 +984,11 @@ static void rejection_diagnostic(os64_js_runtime_t *runtime, JSContext *context,
     char *fields[] = {out->message, out->stack_trace};
     const size_t sizes[] = {sizeof(out->message), sizeof(out->stack_trace)};
     for (size_t i = 0; i < 2 && !observe(runtime); i++) {
+        bool cut = false;
+        if (i == 1 && os64_js_error_stack(context, value, out->stack_trace, sizeof(out->stack_trace), &cut)) {
+            out->diagnostic_truncated |= cut;
+            break;
+        }
         JSAtom name = JS_NewAtom(context, names[i]);
         if (name == JS_ATOM_NULL) { discard_exception(context); break; }
         JSPropertyDescriptor descriptor = {0};

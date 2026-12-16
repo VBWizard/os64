@@ -777,6 +777,36 @@ framed binding's table, frames on.
 The full DOM host passes. `tools/test_js_prepare.py` pins the lookup test
 and the cleared bit.
 
+## Error dialect and captured frames validation
+
+Patch 0053 keeps an error's frames in one block on the error and adds
+four exports: `JS_GetErrorFrames`, `JS_SetScriptAddressHandler`,
+`JS_SetErrorDialect` and `JS_GetErrorDialect`. The runtime host's
+`error_stack_cases` lay out `os64_js_error_stack` for a new error three
+deep, an error thrown through a native `map`, a compile error and a
+rejection, from the frames and not from `stack`. They pass in both of its
+profiles (43,407 and 143,871 checks, 0 failures, 0 live allocations).
+With no address handler, the text of `stack` is byte for byte the base's
+for twelve probe cases: named, anonymous, eval, compile, JSON, a native
+frame, deleted and rethrown, deep recursion, written by the page, `new
+Function`, a non-ASCII name, and a callback in `map`. Laying out a new
+error three deep makes 3 allocations, where it made 12; a thrown error
+two deep makes 3, where it made 10. The probes run clean under ASan and
+UBSan. libdom's `report` part covers addresses in `stack` (the page's
+own script, another script and a compile error), an error's place taken
+from the frames after the page has written `stack`, and the place of an
+error a handler throws. The `chrome` part checks that the dialect follows
+the agent in every realm, and that an install cut short leaves it V8's
+exactly when Chrome's members went in. The full DOM host passes in both
+profiles (its `chrome` part run again after its sweep's check was
+corrected), as does yonder's scripted-page host with frames on and off.
+The realms, port-host, contract-header, engine and support suites pass;
+the port-target gate stops on `os64_malloc_from`, which the port's
+allocator calls and the gate's list of services does not name, with or
+without this patch. `tools/test_js_prepare.py` pins the class definition, where a
+capture is attached, the native branch for a host implementation, and
+the realm whose handler names a frame's file.
+
 ## Named "not a function" validation
 
 Patch 0009, after 0008, names the method in a call's "not a function". The
