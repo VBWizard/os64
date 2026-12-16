@@ -5,7 +5,7 @@
 # that does not install them keeps nothing.
 --- a/quickjs.c
 +++ b/quickjs.c
-@@ -559,6 +559,18 @@
+@@ -559,6 +559,19 @@
     enough to call the interrupt callback often. */
  #define JS_INTERRUPT_COUNTER_INIT 10000
  
@@ -14,6 +14,7 @@
 +   strings: a getter cuts its substring when it is read. */
 +typedef struct JSRegExpLegacy {
 +    BOOL enabled;
++    BOOL held; /* a host's own matching: nothing is recorded (JS_HoldRegExpLegacy) */
 +    JSValue subject; /* the string last matched, or JS_UNDEFINED */
 +    JSValue input; /* RegExp.input: the subject, or what was assigned since */
 +    int count; /* the last match's groups, the whole match included */
@@ -24,7 +25,7 @@
  struct JSContext {
      JSGCObjectHeader header; /* must come first */
      uint64_t creation_id;
-@@ -580,6 +592,7 @@
+@@ -580,6 +593,7 @@
      JSValue function_ctor;
      JSValue array_ctor;
      JSValue regexp_ctor;
@@ -32,7 +33,7 @@
      JSValue promise_ctor;
      JSValue error_ctor; /* os64: the realm's own Error, whose stackTraceLimit the v8 dialect reads */
      JSValue internal_error_ctor; /* os64: the global InternalError the v8 dialect takes away */
-@@ -3241,6 +3254,8 @@
+@@ -3241,6 +3255,8 @@
      ctx->array_ctor = JS_NULL;
      ctx->iterator_ctor = JS_NULL;
      ctx->regexp_ctor = JS_NULL;
@@ -41,7 +42,7 @@
      ctx->promise_ctor = JS_NULL;
      ctx->error_ctor = JS_NULL;
      ctx->internal_error_ctor = JS_NULL;
-@@ -3411,6 +3426,8 @@
+@@ -3411,6 +3427,8 @@
      JS_MarkValue(rt, ctx->promise_ctor, mark_func);
      JS_MarkValue(rt, ctx->array_ctor, mark_func);
      JS_MarkValue(rt, ctx->regexp_ctor, mark_func);
@@ -50,7 +51,7 @@
      JS_MarkValue(rt, ctx->error_ctor, mark_func);
      JS_MarkValue(rt, ctx->internal_error_ctor, mark_func);
      JS_MarkValue(rt, ctx->function_ctor, mark_func);
-@@ -3492,6 +3509,8 @@
+@@ -3492,6 +3510,8 @@
      JS_FreeValue(ctx, ctx->promise_ctor);
      JS_FreeValue(ctx, ctx->array_ctor);
      JS_FreeValue(ctx, ctx->regexp_ctor);
@@ -59,7 +60,7 @@
      JS_FreeValue(ctx, ctx->error_ctor);
      JS_FreeValue(ctx, ctx->internal_error_ctor);
      JS_FreeValue(ctx, ctx->function_ctor);
-@@ -51162,6 +51181,45 @@
+@@ -51171,6 +51191,45 @@
      return 0;
  }
  
@@ -75,7 +76,7 @@
 +    JSValue subject;
 +    int i, last;
 +
-+    if (!l->enabled)
++    if (!l->enabled || l->held)
 +        return;
 +    subject = JS_MKPTR(JS_TAG_STRING, str);
 +    if (!JS_IsString(l->subject) || JS_VALUE_GET_STRING(l->subject) != str) {
@@ -105,7 +106,7 @@
  static JSValue js_regexp_exec(JSContext *ctx, JSValueConst this_val,
                                int argc, JSValueConst *argv)
  {
-@@ -51235,6 +51293,7 @@
+@@ -51244,6 +51303,7 @@
          int prop_flags;
          JSProperty props[4];
          
@@ -113,7 +114,7 @@
          if (re_flags & (LRE_FLAG_GLOBAL | LRE_FLAG_STICKY)) {
              if (js_regexp_set_lastIndex(ctx, this_val,
                                          (capture[1] - str_buf) >> shift) < 0)
-@@ -51459,6 +51518,7 @@
+@@ -51468,6 +51528,7 @@
              }
              break;
          }
@@ -121,7 +122,7 @@
          start = (capture[0] - str_buf) >> shift;
          end = (capture[1] - str_buf) >> shift;
          last_index = end;
-@@ -52283,6 +52343,135 @@
+@@ -52292,6 +52353,146 @@
      return A;
  }
  
@@ -210,6 +211,17 @@
 +/* os64: puts the legacy statics on the realm's RegExp, ahead of `escape`
 +   as V8 has them, and starts keeping its matches. It completes or leaves
 +   none of them. */
++/* os64: a match the host makes for itself (a form control's pattern)
++   records nothing while held, as a browser's own matching leaves the
++   page's statics alone. Returns whether it was held, which the caller
++   gives back when its match is done, whatever the match did. */
++JS_BOOL JS_HoldRegExpLegacy(JSContext *ctx, JS_BOOL hold)
++{
++    BOOL was = ctx->regexp_legacy.held;
++    ctx->regexp_legacy.held = hold != 0;
++    return was;
++}
++
 +int JS_InstallLegacyRegExpStatics(JSContext *ctx)
 +{
 +    JSAtom order[3 + countof(js_regexp_legacy_funcs) + 1];
@@ -259,8 +271,14 @@
      JS_CGETSET_DEF("[Symbol.species]", js_get_this, NULL ),
 --- a/quickjs.h
 +++ b/quickjs.h
-@@ -1060,6 +1060,8 @@
+@@ -1058,8 +1058,14 @@
+ JS_BOOL JS_SetGlobalThis(JSContext *ctx, JSValueConst value);
+ /* Browser-only legacy accessor helper; install explicitly in that context. */
  JSValue JS_GetLegacyFunctionArguments(JSContext *ctx, JSValueConst function);
++/* Browser-only (os64): while held, a match records nothing into the
++   legacy RegExp statics (JS_InstallLegacyRegExpStatics); returns whether
++   it was held, to be given back after. */
++JS_BOOL JS_HoldRegExpLegacy(JSContext *ctx, JS_BOOL hold);
  /* Browser-only legacy accessor helper (os64): the caller V8 would give. */
  JSValue JS_GetLegacyFunctionCaller(JSContext *ctx, JSValueConst function);
 +/* Browser-only (os64): the realm's RegExp gains V8's legacy statics. */

@@ -366,7 +366,7 @@
     },
     {
       "path": "patches/0058-regexp-legacy-statics.patch",
-      "sha256": "da194894bc4bc4c38892c435fcbfba71a94cb4900f3da16f8790b9826a4892be",
+      "sha256": "11a48371b7fb6670adfe58d7a002860613966f3e11a3b7c60130b361f532be0f",
       "reason": "Keep each realm's last successful match (the subject, ten capture pairs and the last group's, with nothing allocated) once the realm asks for it, and export JS_InstallLegacyRegExpStatics, which gives the realm's RegExp the legacy statics as V8 has them: accessor pairs in V8's order ahead of escape, a subclass's match recorded, any receiver answered, and only input and $_ storing what is assigned."
     },
     {

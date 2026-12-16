@@ -101,9 +101,10 @@ class PrepareTests(unittest.TestCase):
                       '        if (bytecode->func_name != JS_ATOM__eval_)\n'
                       '            break;\n', source)
         # 0058 records a realm's last match where a match is found, and
-        # nothing until the realm installs the legacy statics.
+        # nothing until the realm installs the legacy statics, nor while
+        # the host holds them for a match of its own.
         self.assertIn('        js_regexp_legacy_record(ctx, str, capture, capture_count, str_buf, shift);\n', source)
-        self.assertIn('    if (!l->enabled)\n        return;\n', source)
+        self.assertIn('    if (!l->enabled || l->held)\n        return;\n', source)
         # 0059 asks the realm's zone namer for Date's local text, into the
         # text's own buffer.
         self.assertIn('                named = ctx->date_zone_namer(time, (int)fields[8], buf + pos + 2,\n'

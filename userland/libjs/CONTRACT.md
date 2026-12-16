@@ -1506,6 +1506,12 @@ receiver, and only `input` and `$_` store what is assigned. A second
 install changes nothing; a context that does not install them keeps no
 match (CHROME_LIKE.md § 5 CL.33).
 
+`JS_HoldRegExpLegacy(ctx, hold)` holds them for a match the host makes
+for itself: while held, the context's matches record nothing. It returns
+whether they were held before, which the host gives back once its match
+is done, whatever the match did. libdom holds them around a control's
+`pattern`.
+
 ### Explicit browser Date zone name
 
 Patch 0059 exports `JS_SetDateZoneNamer(ctx, namer)`. Once set, the

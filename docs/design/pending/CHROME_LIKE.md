@@ -1098,6 +1098,12 @@ answers each in the same words.
 - **A failed match changes nothing**; `exec`, `test`, `replace`,
   `match`, `matchAll`, `split` and `search` each record their last
   success, a `u` pattern's places counted in UTF-16 code units.
+- **A match the browser makes for itself records nothing**: a form
+  control's `pattern`, tested by `checkValidity()`, `validity` or a
+  submit, leaves the page's statics as the page's last match left them,
+  as Chrome's does. libdom holds the statics around that match
+  (`JS_HoldRegExpLegacy`) and gives the hold back whatever the match
+  did.
 - **What Chrome does, where the proposal differs.** The TC39 proposal
   (legacy RegExp features) would have a subclass's match leave the
   statics empty and a getter refuse any receiver but `RegExp` itself.

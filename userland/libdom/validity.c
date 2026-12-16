@@ -97,8 +97,13 @@ static int match(void *opaque, const char *pattern, const char *value, size_t le
     int result = -1;
     if (!JS_IsException(re)) {
         JSValue text = JS_NewStringLen(ctx, value, len);
+        /* The binding's own match leaves the page's RegExp statics as the
+         * page's last match left them, as a browser's does; the hold is
+         * given back whatever the match did. */
+        JS_BOOL held = JS_HoldRegExpLegacy(ctx, true);
         JSValue found = JS_IsException(text) ? JS_EXCEPTION
             : JS_Call(ctx, m->dom->regexp_exec->value, re, 1, (JSValueConst *)&text);
+        JS_HoldRegExpLegacy(ctx, held);
         JS_FreeValue(ctx, text);
         if (!JS_IsException(found)) result = JS_IsNull(found) ? 0 : 1;
         JS_FreeValue(ctx, found);

@@ -2390,7 +2390,8 @@ submission's validation asks too, so a control no page holds is judged.
 The binding matches its `pattern` with the engine: compiled alone with
 the `v` flag first, then `^(?:pattern)$`, by the RegExp constructor and
 `exec` taken before any page ran, a pattern that does not compile being
-no constraint. A ValidityState is made once an element and read live;
+no constraint, with RegExp's legacy statics held so that the match leaves
+the page's last match where it was. A ValidityState is made once an element and read live;
 `willValidate`, `validity`, `validationMessage`, `checkValidity`,
 `reportValidity` and `setCustomValidity` are on input, select, textarea,
 button, fieldset and output, and a form's `checkValidity` and

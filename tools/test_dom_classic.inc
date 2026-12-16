@@ -237,7 +237,55 @@ static void dom_classic_cases(void)
         "RegExp.input=5;assert(RegExp.input==='5'&&RegExp.$_==='5');"
         "var names=Object.getOwnPropertyNames(RegExp);assert(names.indexOf('input')<names.indexOf('$9')&&names.indexOf('$9')<names.indexOf('escape'));",
         "classic-regexp-legacy-statics");
+    /* The binding's own matching (a control's pattern) leaves the page's
+     * statics alone, as Chrome's does, and recording is on again after a
+     * match that threw (a stack overflow as the recursion unwinds, met by
+     * checkValidity at whatever depth it is). */
+    dom_script(&f,CLASSIC_ASSERT
+        "/(a)/.exec('a');var input=document.createElement('input');input.pattern='(b)';input.value='b';"
+        "assert(input.checkValidity()&&input.validity.valid);"
+        "var form=document.createElement('form');form.appendChild(input);assert(form.checkValidity());"
+        "assert(RegExp.$1==='a'&&RegExp.lastMatch==='a'&&RegExp.input==='a','the statics are the page\\'s match');"
+        "function deep(n){try{deep(n+1)}catch(e){input.checkValidity()}}deep(0);"
+        "/(c)/.exec('c');assert(RegExp.$1==='c','recording is on after a match that threw');",
+        "classic-regexp-statics-validity");
     fixture_free(&f);
+}
+
+/* An engine allocation refused at each point of the binding's own match:
+ * whatever it did, the hold is given back, and where the runtime lives on
+ * the page's next match records. */
+static size_t classic_statics_sweep_run(size_t cut)
+{
+    DomFixture f=fixture_new(NULL);
+    if(!fixture_ready(&f)) return 0;
+    dom_script(&f,"globalThis.input=document.createElement('input');input.pattern='(b)';input.value='b';",
+        "statics sweep: an input with a pattern");
+    os64_js_outcome_t outcome;
+    /* Taken before the cut: a refusal may fail the runtime, which then
+     * lends no context, and the hold is the context's to say. */
+    JSContext *ctx=os64_js_context(f.runtime,OS64_JS_ABI_ID,&outcome);
+    size_t start=attempts;
+    if(cut!=0) cut_arm(&engine_cut,attempts+cut);
+    (void)os64_js_run(f.runtime,"input.checkValidity()",strlen("input.checkValidity()"),"statics-sweep.js",&outcome);
+    cut_disarm(&engine_cut);
+    size_t count=attempts-start;
+    check(ctx!=NULL&&!JS_HoldRegExpLegacy(ctx,false),"statics sweep: the binding's hold is given back after a refusal");
+    if(os64_js_run(f.runtime,"1",1,"statics-after.js",&outcome)!=OS64_JS_FAILED_RUNTIME)
+        dom_script(&f,CLASSIC_ASSERT "/(c)/.exec('c');assert(RegExp.$1==='c')",
+            "statics sweep: the page's match records after a refusal in the binding's");
+    fixture_free(&f);
+    return count;
+}
+
+static void dom_classic_statics_sweep(void)
+{
+    size_t count=classic_statics_sweep_run(0);
+    printf("classic statics sweep allocation points: %zu\n",count);
+    for(size_t cut=1;cut<=count;cut++){
+        classic_statics_sweep_run(cut);
+        dom_sweeps++;
+    }
 }
 
 #undef CLASSIC_ASSERT
