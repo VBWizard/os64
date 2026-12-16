@@ -1448,9 +1448,12 @@ under `v8`
 has `stack` before `message`; `Error`'s and `Error.prototype`'s own keys
 take V8's order. Setting the default takes the two members away and puts
 QuickJS's orders back, and a `captureStackTrace` a page kept refuses with
-`TypeError: Illegal invocation` while the dialect is the default. The
-block `JS_GetErrorFrames` reads holds every frame whatever the limit, and
-`os64_js_error_stack` lays it out in the classic text in both dialects.
+`TypeError: Illegal invocation` while the dialect is the default. Under
+`v8` the block `JS_GetErrorFrames` reads holds the frames the limit takes
+and on past them to the first frame of a script with debug data, so a
+host still finds where the error was made; under the default it holds
+every frame. `os64_js_error_stack` lays it out in the classic text in
+both dialects.
 The runtime's console prints a `stack` that is a string alone under `v8`,
 since it begins with the error's head (CHROME_LIKE.md § 5 CL.12).
 

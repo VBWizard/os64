@@ -342,10 +342,16 @@ first line (`js_error_header`, which reads `name` and `message` as data
 properties only and runs nothing) at the first read, and whose free frees
 the text. `js_autoinit_free` gains that free. Under `v8` an Error that
 already holds a capture is not laid out again where it is thrown
-(`is_backtrace_needed`). `js_object_order_props` moves an object's own
-shape entries into a given order and rebuilds the hash chains; a new
-error's `stack` and `message` and the dialect's members use it for V8's
-orders. `ctx->error_ctor`
+(`is_backtrace_needed`). `js_error_stack_first` adds `stack`, holding
+no frames, to an Error the engine makes under `v8` before its `message`,
+so Errors made the same way share a shape; `is_backtrace_needed` reads
+that property as no stack yet, and `js_error_stack_define` fills it where
+it stands. `build_backtrace_until` takes under `v8` the frames the limit
+takes and on to the first with debug data, claims the text's buffer for
+those, and shrinks it to what was written before the property keeps it.
+`js_object_order_props` moves an object's own shape entries into a given
+order and rebuilds the hash chains; an error whose `stack` came after
+its `message` and the dialect's members use it for V8's orders. `ctx->error_ctor`
 remembers the realm's `Error`, whose own `stackTraceLimit` is read as a
 data property with nothing run (`js_stack_trace_limit`).
 `js_error_dialect_members` adds or takes away `captureStackTrace` and

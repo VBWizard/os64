@@ -1094,6 +1094,74 @@ static void numeric_name_cases(void)
     os64_js_destroy(runtime);
 }
 
+/* WHAT AN UNREAD ERROR COSTS (libjs patch 0054, CHROME_LIKE.md § 5 CL.12):
+ * errors of one class made the same way share their shapes in either
+ * dialect, and under v8 an error never read holds Error.stackTraceLimit's
+ * frames, whatever the stack's depth, in a buffer no larger than what was
+ * written. The text written for a frame is shorter than the room a frame
+ * is claimed, so a buffer kept at its claim holds more than the frames'
+ * own text and their records. */
+static size_t shape_count(JSContext *context)
+{
+    JSMemoryUsage usage;
+    JS_ComputeMemoryUsage(JS_GetRuntime(context), &usage);
+    return (size_t)usage.shape_count;
+}
+
+static size_t unread_error_bytes(os64_js_runtime_t *runtime, JSContext *context, int limit, int depth)
+{
+    os64_js_outcome_t outcome;
+    char source[160];
+    check(execute_fixture(runtime, "kept.length=0", &outcome) == OS64_JS_OK, "the kept errors let go");
+    JS_RunGC(JS_GetRuntime(context));
+    size_t before = os64_js_heap_bytes(runtime);
+    snprintf(source, sizeof(source), "Error.stackTraceLimit=%d;for(var i=0;i<1000;i++)kept.push(deep(%d))", limit, depth);
+    check(execute_fixture(runtime, source, &outcome) == OS64_JS_OK, "a thousand errors made and kept");
+    JS_RunGC(JS_GetRuntime(context));
+    return (os64_js_heap_bytes(runtime) - before) / 1000;
+}
+
+static void error_cost_cases(void)
+{
+    os64_js_config_t config = fixture_config();
+    os64_js_outcome_t outcome;
+    os64_js_runtime_t *runtime = create_fixture(&config);
+    if (!runtime) return;
+    JSContext *context = os64_js_context(runtime, OS64_JS_ABI_ID, &outcome);
+    check(execute_fixture(runtime, "globalThis.kept=new Array(2000).fill(0);kept.length=0;"
+                                   "globalThis.deep=function(n){return n?deep(n-1):new Error('x')}", &outcome) == OS64_JS_OK,
+          "the cost fixture");
+    for (int v8 = 0; v8 < 2; v8++) {
+        check(JS_SetErrorDialect(context, v8 ? JS_ERROR_DIALECT_V8 : JS_ERROR_DIALECT_DEFAULT) == 0, "the cost's dialect");
+        check(execute_fixture(runtime, "kept.push(new Error('x'));try{null.x}catch(e){kept.push(e)}", &outcome) == OS64_JS_OK,
+              "the first of each kind");
+        size_t shapes = shape_count(context);
+        check(execute_fixture(runtime, "for(var i=0;i<1000;i++){kept.push(new Error('x'));try{null.x}catch(e){kept.push(e)}}",
+                              &outcome) == OS64_JS_OK, "a thousand of each kind");
+        size_t grown = shape_count(context) - shapes;
+        if (grown >= 8) fprintf(stderr, "error cost: %zu more shapes under %s\n", grown, v8 ? "v8" : "the default");
+        check(grown < 8, "errors made the same way share their shapes");
+    }
+    /* The text 57 more frames write, from errors read for it. */
+    check(execute_fixture(runtime, "Error.stackTraceLimit=60;var w=deep(60).stack.length;"
+                                   "Error.stackTraceLimit=3;globalThis.wrote=w-deep(60).stack.length", &outcome) == OS64_JS_OK,
+          "the frames' text measured");
+    JSValue global = JS_GetGlobalObject(context), wrote_value = JS_GetPropertyStr(context, global, "wrote");
+    int32_t wrote = 0;
+    check(JS_ToInt32(context, &wrote, wrote_value) == 0 && wrote > 57 * 30, "57 frames write their text");
+    JS_FreeValue(context, wrote_value);
+    JS_FreeValue(context, global);
+    size_t shallow = unread_error_bytes(runtime, context, 3, 3), deeper = unread_error_bytes(runtime, context, 3, 60);
+    size_t wide = unread_error_bytes(runtime, context, 60, 60);
+    /* a frame's record is a JSErrorFrame, at most 48 bytes */
+    bool bounded = deeper <= shallow + 16 && wide <= deeper + (size_t)wrote + 57 * 48;
+    if (!bounded)
+        fprintf(stderr, "error cost: %zu bytes an error 3 deep, %zu 60 deep, %zu 60 deep at a limit of 60 (its text %d more)\n",
+                shallow, deeper, wide, wrote);
+    check(bounded, "under v8 an unread error holds the limit's frames, whatever the depth, and no more than was written");
+    os64_js_destroy(runtime);
+}
+
 /* THE V8 DIALECT'S WORDS (libjs patch 0055, CHROME_LIKE.md § 5 CL.11): the
  * reference report's engine.errors probes, and three families the report
  * does not try, each in QuickJS's words under the default and V8's under
@@ -4643,6 +4711,7 @@ int main(int argc, char **argv)
     error_stack_cases();
     error_dialect_cases();
     numeric_name_cases();
+    error_cost_cases();
     error_wording_cases();
     symbol_dispose_cases();
     legacy_caller_cases();

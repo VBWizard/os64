@@ -639,8 +639,10 @@ read as V8 reads it: as a data property of that `Error`, never through a
 getter. A number limits the frames laid out (a negative one to none). If
 it is not a number, or it is gone, nothing is laid out and `stack` is
 `undefined`, as V8's `GetStackTraceLimit` captures nothing then. The
-block always holds every frame, so libdom's readers are not limited by
-it.
+block holds the frames the limit takes, as V8 keeps only those, and on
+past them to the first frame of a script with a place, which is where
+libdom reads an error was made; under the default dialect it holds every
+frame.
 
 **`Error.captureStackTrace(target[, constructorOpt])`** (length 2, a
 native function, on `Error` only) gives `target` a `stack` laid out from
@@ -661,19 +663,39 @@ first, then `message`, then `cause`, as V8's map puts them. `Error`'s own
 keys are `length`, `name`, `prototype`, `captureStackTrace`, `isError`,
 `stackTraceLimit`, and `Error.prototype`'s are `constructor`, `name`,
 `message`, `toString` (the report's `errorCtorOwn` and `errorProtoOwn`).
-The engine reorders an object's own properties in place
+An Error the engine makes, by a constructor or by a throw of its own, is
+born with `stack` before `message` is made, holding no frames until its
+stack is laid out where it stands, so every Error made the same way
+shares one shape (`js_error_stack_first`). Where `stack` comes later (an
+Error a host made, or one that property could not be added to), the
+engine reorders the object's own properties in place
 (`js_object_order_props`: the shape's entries are moved and its hash
 chains rebuilt, so nothing is allocated once the shape is the object's
-own). Going back to the default takes the two members away and puts
-QuickJS's order back.
+own), which gives that object a shape of its own. Going back to the
+default takes the two members away and puts QuickJS's order back.
 
-**What it costs.** Counted with a host build of the engine that counts
-its allocations, `new Error('x')` three frames deep makes 9 under `v8`
-where it makes 10 under the default: the frames' text is written at the
-making, and the string is not. The first read of `stack` makes 2 more, a
-buffer claimed once at its full length and the string; an error whose
-`stack` is never read pays neither. The `default` dialect pays a test of
-the dialect.
+**What it costs.** Counted with a host build of the engine whose
+allocator counts the allocations, the bytes asked for and the bytes still
+held when the error is made (the kit's `chrome-like/cost/zcost.c`, the
+whole engine with every patch, under ASan so each block is the host's):
+
+| Made | Default: allocations, bytes, held | `v8`: allocations, bytes, held |
+|---|---|---|
+| `new Error('x')`, 3 deep | 6, 945, 553 | 6, 919, 527 |
+| `new Error('x')`, 60 deep | 6, 7,956, 3,916 | 6, 1,541, 829 |
+| An engine TypeError, 3 deep | 7, 998, 606 | 7, 984, 592 |
+| 1,000 unread errors, 3 deep, each | 474 | 448 |
+| 1,000 unread errors, 60 deep, each | 3,837 | 750 |
+| Shapes those 1,000 add | 1 | 1 |
+
+Under `v8` the frames' text is written at the making for the frames the
+limit takes, in a buffer claimed for those frames and shrunk to what was
+written before it is kept, and the string is not made: the first read of
+`stack` makes 2 more allocations, a buffer claimed once at its full
+length and the string, and an error whose `stack` is never read pays
+neither. What an unread error holds therefore grows with the limit and
+not with the stack's depth. The default dialect makes QuickJS's whole
+text at once, as it always has.
 
 **A console prints a v8 `stack` alone.** libjs's console writes an Error
 as its head and then its `stack`; a v8 `stack` already begins with the
@@ -1015,8 +1037,10 @@ properties, and a frame whose name is no string has none.
 Under the `v8` dialect the same block is laid out in V8's form (CL.12): a
 first line naming the error, V8's frame forms, at most
 `Error.stackTraceLimit` frames, and a SyntaxError gains no `fileName`,
-`lineNumber` or `columnNumber`, which V8's never has. The block always
-holds every frame, so the readers are the same under both dialects.
+`lineNumber` or `columnNumber`, which V8's never has. The block holds
+the frames the limit takes and on to the first frame of a script with a
+place (CL.12), so the place the readers take is the same under both
+dialects.
 
 **What one error costs.** Laying out the stack of a `new Error('x')` three
 frames deep took 12 engine allocations, measured with a host build of the
