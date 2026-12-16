@@ -145,10 +145,6 @@ static void document_focus_case(void) {
     loop_drop();
 }
 
-/* HTML's has focus steps while a page arrives (CHROME_LIKE.md § 5, CL.27):
- * the arriving page is the window's document from its first script, at
- * DOMContentLoaded and while it waits for its sheets; the page on screen
- * it replaces is not. */
 /* screenX, screenY and their old names are where the window's frame is,
  * asked of the compositor at each read: a window moved between two reads
  * answers where it is, and a refused read answers 0. */
@@ -174,6 +170,10 @@ static void document_window_place_case(void) {
     loop_drop();
 }
 
+/* HTML's has focus steps while a page arrives (CHROME_LIKE.md § 5, CL.27):
+ * the arriving page is the window's document from its first script, at
+ * DOMContentLoaded and while it waits for its sheets; the page on screen
+ * it replaces is not. */
 static void document_focus_arriving_case(void) {
     const os64_html_node_t *focused;
     loop_final="http://fixture.test/a";

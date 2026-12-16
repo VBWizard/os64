@@ -299,8 +299,12 @@ a lookup forwarded to it for another receiver returns at the first
 comparison, as a non-global object always did. The function gains the
 receiver for that, so 0008's two calls pass it: `JS_GetPropertyInternal`'s
 `this_obj`, and at the inline read's end the object itself, which is the
-receiver there (a chain with an exotic object leaves for the slow path). `JSContext` gains the handler and its opaque
-pointer. No public structure changes, so the ABI identifier stays. Covered
+receiver there. A chain with an exotic object leaves the inline read for
+the slow path at that object, with the object the read began on as its
+receiver. When the exotic object is a prototype, a miss from there is a
+forward's and is not heard, where the same name read with a computed key
+starts at the object and is heard. `JSContext` gains the handler and its
+opaque pointer. No public structure changes, so the ABI identifier stays. Covered
 by the DOM host suite's member-miss cases and pinned by
 `tools/test_js_prepare.py`.
 

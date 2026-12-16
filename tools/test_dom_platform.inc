@@ -55,8 +55,10 @@ static void dom_screen_cases(void)
                "screen: the zoom is read when asked");
     view_zoom = 1000;
     fixture_free(&f);
-    /* An area that begins away from the display's corner (a panel along
-     * its top and its left), and one left of it: a place, not a length. */
+    /* An area that begins away from the display's corner: past a panel
+     * along the left of a display above the origin's, then below a panel
+     * along the top of a display left of it. A place, not a length, so
+     * either may be negative. */
     options.screen = (os64_dom_screen_t){1920, 1080, 1880, 1040, 24, 40, -1920};
     view_zoom = 1250;
     f = fixture_new(&options);
@@ -69,6 +71,15 @@ static void dom_screen_cases(void)
         "k.indexOf('availLeft')+1===k.indexOf('availTop'),'after pixelDepth, as Chrome lists them: '+k.join());"
         "assert(!('isExtended' in screen),'isExtended is the Chrome agent\\'s');",
         "screen: where the area a window may take begins");
+    view_zoom = 1000;
+    fixture_free(&f);
+    options.screen = (os64_dom_screen_t){1920, 1080, 1920, 1040, 24, -1920, 40};
+    view_zoom = 1250;
+    f = fixture_new(&options);
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, STORAGE_ASSERT
+        "assert(screen.availLeft===-1536&&screen.availTop===32,'at the zoom: '+[screen.availLeft,screen.availTop]);",
+        "screen: an area that begins left of the origin");
     view_zoom = 1000;
     fixture_free(&f);
     options.screen = (os64_dom_screen_t){768, 1024, 768, 1024, 24, 0, 0};

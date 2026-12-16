@@ -849,9 +849,9 @@ void os64_dom_set_global_miss(os64_dom_t *dom, void (*heard)(void *opaque, const
  * name on window) and whether the object was the constructor itself
  * (`statics`). The objects are those there when it is installed, which is
  * before a page's scripts; a page's own objects, elements, any object whose
- * prototype chain merely passes through one of these, and a lookup that
- * starts at one of them for another receiver (a forward, `super`) are not
- * heard.
+ * prototype chain merely passes through one of these, a lookup that starts
+ * at one of them for another receiver (a forward, `super`), and a lookup
+ * made by another window's script are not heard.
  * The answer the page gets is unchanged; the names are borrowed for the
  * call, and `heard` must not enter JS. It is heard only while a global-miss
  * hook is set (os64_dom_set_global_miss). NULL stops it. Install outside

@@ -269,9 +269,11 @@ static void dom_chrome_to_string_cases(void)
     fixture_free(&f);
 }
 
-/* Chrome's toString reads nothing a page can change: a `name` getter on
- * it that prints a function ends, before its first call as after; and
- * once the binding is closed it answers as the engine's does. */
+/* A `name` getter a page puts on Chrome's toString, which prints a
+ * function, ends, at the toString's first call as later: learning the
+ * two classes runs none of a page's code, and the getter's answer is the
+ * name printed, as the engine prints any native function's. Once the
+ * binding is closed it answers as the engine's does. */
 static void dom_chrome_to_string_held_cases(void)
 {
     os64_dom_options_t options = os64_dom_default_options();
@@ -447,6 +449,64 @@ static void dom_chrome_agent_sweep_cases(void)
     }
 }
 
+/* Which of § 4's states a page sees: 'a' all of Chrome's members under
+ * Chrome's agent, 'n' Chrome's agent and none of them, 'o' yonder's own
+ * agent and none of them, '?' anything else (printed). The script says it
+ * by what it throws. */
+static char chrome_agent_state(DomFixture *f)
+{
+    static const char source[] = CHROME_SIG
+        "var s=[sig(),'isExtended' in screen,typeof NavigatorUAData].join('|'),"
+        "own='||20100101|undefined|0|'+" CHROME_ENGINE_PUSH "+'|false|false|undefined';"
+        "throw Error(s==='" CHROME_UA "|Google Inc.|20030107|object|5|'+" CHROME_V8_PUSH "+'|true|true|function'?'state:a':"
+        "s==='" CHROME_UA "|Google Inc.|20030107|undefined|0|'+" CHROME_ENGINE_PUSH "+'|false|false|undefined'?'state:n':"
+        "s.indexOf('Chrome/')<0&&s.slice(-own.length)===own?'state:o':'state:? '+s);";
+    os64_js_outcome_t outcome;
+    (void)os64_js_run(f->runtime, source, sizeof(source) - 1, "chrome-agent-state", &outcome);
+    const char *at = strstr(outcome.message, "state:");
+    if (at == NULL || at[6] == '?') fprintf(stderr, "chrome agent state: %s\n", outcome.message);
+    return at != NULL ? at[6] : '?';
+}
+
+/* Every allocation of the binding's own refused in turn while the Chrome
+ * agent is set (CHROME_LIKE.md § 4: the agent that could not be copied,
+ * the install that failed part way). The page runs on with all of
+ * Chrome's members or none of them, and setting the agent again, with
+ * memory to give, puts all of them in place. */
+static void dom_chrome_agent_refused_cases(void)
+{
+    size_t count = 0;
+    unsigned none = 0, own = 0, whole = 0, other = 0, retried = 0;
+    for (size_t cut = 0; cut == 0 || cut <= count; cut++) {
+        os64_dom_options_t options = os64_dom_default_options();
+        options.url = "https://example.test/";
+        DomFixture f = fixture_new(&options);
+        if (!fixture_ready(&f)) return;
+        chrome_agent = CHROME_UA;
+        size_t start = dom_attempts;
+        if (cut != 0) cut_arm(&binding_cut, start + cut);
+        os64_dom_set_user_agent(f.binding, chrome_agent_of, NULL);
+        cut_disarm(&binding_cut);
+        if (cut == 0) count = dom_attempts - start;
+        else {
+            char state = chrome_agent_state(&f);
+            if (state == 'n') none++;
+            else if (state == 'o') own++;
+            else if (state == 'a') whole++;
+            else other++;
+            os64_dom_set_user_agent(f.binding, chrome_agent_of, NULL);
+            if (chrome_agent_state(&f) == 'a') retried++;
+        }
+        fixture_free(&f);
+    }
+    if (other != 0 || retried != count)
+        fprintf(stderr, "chrome agent refused: %zu cuts, none %u, own %u, whole %u, other %u, retried %u\n", count, none,
+                own, whole, other, retried);
+    check(count > 1 && none > 0 && own > 0, "chrome agent refused: the agent's copy and the install are both refused");
+    check(other == 0, "chrome agent refused: all of Chrome's members or none, never some");
+    check(retried == count, "chrome agent refused: setting the agent again puts all of them in place");
+}
+
 static void dom_chrome_cases(void)
 {
     /* Device Memory as Chrome approximates it, from what the host says
@@ -597,6 +657,7 @@ static void dom_chrome_cases(void)
     dom_chrome_to_string_cases();
     dom_chrome_to_string_held_cases();
     dom_chrome_agent_sweep_cases();
+    dom_chrome_agent_refused_cases();
     dom_chrome_agent_change_cases();
 }
 

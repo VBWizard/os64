@@ -19,7 +19,7 @@ CL.15,"Intl: more locales, DisplayNames, DurationFormat",,todo,,"Worklist: scrip
 CL.16,"Language features: WebAssembly, Atomics, Temporal, Array.fromAsync, using and DisposableStack",,todo,,"Worklist: language features"
 CL.17,"Interface prototypes' members and symbol order (Document, Element, HTMLElement and the rest)",,todo,,"Worklist: interfaces"
 CL.18,"The globals Chrome has and yonder lacks",,todo,,"Worklist: globals"
-CL.19,"Document, screen, window geometry, CSS.supports, computed style, element interfaces, event constructors",,todo,,"Worklist: document, screen, style"
+CL.19,"Document, screen, window geometry, CSS.supports, computed style, element interfaces, event constructors",,todo,,"Worklist: document, screen, style. Window geometry includes the unit of the window's rectangle against the screen's at a zoom (DEBTS.md § The Chrome agent), settled from a capture of Chrome zoomed"
 CL.20,"Fonts",,todo,,"Worklist: fonts"
 CL.21,"Canvas: the picture, toDataURL's JPEG and WebP, the other contexts",,todo,,"Worklist: canvas"
 CL.22,"WebGL",,todo,,"Worklist: WebGL"
