@@ -1499,6 +1499,17 @@ receiver, and only `input` and `$_` store what is assigned. A second
 install changes nothing; a context that does not install them keeps no
 match (CHROME_LIKE.md § 5 CL.33).
 
+### Explicit browser Date zone name
+
+Patch 0059 exports `JS_SetDateZoneName(ctx, function)`. Once set, the
+context's local Date text (`toString`, `toTimeString` and `Date()` called
+as a function) calls the function with the instant's time value and writes
+the string it returns in parentheses after the offset, as V8 writes it.
+The text throws what the function throws, and a TypeError if it returns
+what is not a string. `JS_UNDEFINED` takes it away,
+and with none set the text is QuickJS's. libjs's Intl install sets it to
+Intl's own name for the machine's zone (CHROME_LIKE.md § 5 CL.14).
+
 ### Named "not a function"
 
 Patch 0009 adds no export. When a call's method was fetched (`obj.m(...)`)

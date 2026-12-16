@@ -14,7 +14,7 @@ CL.10,"Navigator.prototype's other members and their order (52 of Chrome's 73 mi
 CL.11,"Error messages in V8's words; the binding's Illegal invocation and Failed to construct in Blink's",CL.30,review,,"Batch 2b item D4. CHROME_LIKE.md § 5 CL.11; libjs patch 0055"
 CL.12,"Error.stack in V8's form, Error.captureStackTrace and stackTraceLimit, Error's own-key order",CL.30,review,,"Batch 2b item D3. CHROME_LIKE.md § 5 CL.12; libjs patch 0054"
 CL.13,"Math's last digits as V8's fdlibm port gives them",,todo,,"Worklist: script engine (math)"
-CL.14,"Date's zone name and the local time zone",,todo,,"Worklist: script engine (date)"
+CL.14,"Date's text names the local zone as V8 does",,review,,"Batch 2b item D5. CHROME_LIKE.md § 5 CL.14; libjs patch 0059. The zone-dependent engine.date rows are the machines' zones (§ 5 CL.14)"
 CL.15,"Intl: more locales, DisplayNames, DurationFormat",,todo,,"Worklist: script engine (intl)"
 CL.16,"Language features: WebAssembly, Atomics, Temporal, Array.fromAsync, using and DisposableStack",,todo,,"Worklist: language features"
 CL.17,"Interface prototypes' members and symbol order (Document, Element, HTMLElement and the rest)",,todo,,"Worklist: interfaces"

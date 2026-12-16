@@ -403,3 +403,10 @@ once until
 cut when it is read. No public structure changes, so the ABI identifier
 stays. Covered by the runtime host suite's statics cases and the DOM host
 suite's classic cases, and pinned by `tools/test_js_prepare.py`.
+
+Patch 0059 adds `date_zone_name` to the context, marked and freed with it,
+and `get_date_string`'s local text with an offset calls
+`js_date_string_zone_name` when it holds a function. `JS_SetDateZoneName`
+sets it. No public structure changes, so the ABI identifier stays. Covered
+by the runtime host suite's Intl zone cases and pinned by
+`tools/test_js_prepare.py`.

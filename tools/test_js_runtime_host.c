@@ -1712,12 +1712,31 @@ static void intl_cases(void)
     /* The machine's zone: a rule names the zone that keeps it, by its
      * text or by the same times; a rule no zone keeps, and the kernel's
      * offset with no TZ, are offset zones; no offset is UTC. Each is held
-     * by its name and by what it formats (January 1970, standard time). */
-    static const struct { const char *tz, *zone, *offset; } zones[] = {
-        {"EST5EDT,M3.2.0,M11.1.0", "America/New_York", "GMT-05:00"},
-        {"CET-1CEST,M3.5.0,M10.5.0/3", "Europe/Paris", "GMT+01:00"},
-        {"PST8PDT", "America/Los_Angeles", "GMT-08:00"}, {"JST-9", "Asia/Tokyo", "GMT+09:00"},
-        {"UTC0", "UTC", "GMT+00:00"}, {"XST-4:15", "+04:15", "GMT+04:15"}, {NULL, "+05:30", "GMT+05:30"},
+     * by its name and by what it formats (January 1970, standard time),
+     * and by a Date's text in January 1970 and July 2023: Chrome 159's in
+     * the zone the rule names (the kit's chrome-like/d5/
+     * chrome_datezone.txt); an offset zone's name is its offset, in the
+     * form Chrome gives a zone ICU has no name for. */
+    static const struct { const char *tz, *zone, *offset, *january, *july; } zones[] = {
+        {"EST5EDT,M3.2.0,M11.1.0", "America/New_York", "GMT-05:00",
+         "Wed Dec 31 1969 19:00:00 GMT-0500 (Eastern Standard Time)",
+         "Mon Jul 10 2023 10:40:00 GMT-0400 (Eastern Daylight Time)"},
+        {"CET-1CEST,M3.5.0,M10.5.0/3", "Europe/Paris", "GMT+01:00",
+         "Thu Jan 01 1970 01:00:00 GMT+0100 (Central European Standard Time)",
+         "Mon Jul 10 2023 16:40:00 GMT+0200 (Central European Summer Time)"},
+        {"PST8PDT", "America/Los_Angeles", "GMT-08:00",
+         "Wed Dec 31 1969 16:00:00 GMT-0800 (Pacific Standard Time)",
+         "Mon Jul 10 2023 07:40:00 GMT-0700 (Pacific Daylight Time)"},
+        {"JST-9", "Asia/Tokyo", "GMT+09:00",
+         "Thu Jan 01 1970 09:00:00 GMT+0900 (Japan Standard Time)",
+         "Mon Jul 10 2023 23:40:00 GMT+0900 (Japan Standard Time)"},
+        {"UTC0", "UTC", "GMT+00:00",
+         "Thu Jan 01 1970 00:00:00 GMT+0000 (Coordinated Universal Time)",
+         "Mon Jul 10 2023 14:40:00 GMT+0000 (Coordinated Universal Time)"},
+        {"XST-4:15", "+04:15", "GMT+04:15",
+         "Thu Jan 01 1970 04:15:00 GMT+0415 (GMT+04:15)", "Mon Jul 10 2023 18:55:00 GMT+0415 (GMT+04:15)"},
+        {NULL, "+05:30", "GMT+05:30",
+         "Thu Jan 01 1970 05:30:00 GMT+0530 (GMT+05:30)", "Mon Jul 10 2023 20:10:00 GMT+0530 (GMT+05:30)"},
     };
     for (size_t i = 0; i < sizeof(zones) / sizeof(zones[0]); i++) {
         runtime = intl_fixture(&config, zones[i].tz);
@@ -1729,6 +1748,13 @@ static void intl_cases(void)
                  "const f = new Intl.DateTimeFormat('en-US', {timeZoneName: 'longOffset'}).format(0);"
                  "if (!f.endsWith(' %s')) throw new Error(f);", zones[i].zone, zones[i].offset);
         check(intl_eval(runtime, source), "the host zone follows TZ as Date does");
+        char text[1024];
+        snprintf(text, sizeof(text),
+                 "if (String(new Date(0)) !== '%s') throw new Error(String(new Date(0)));"
+                 "if (new Date(1689000000000).toString() !== '%s') throw new Error(new Date(1689000000000).toString());"
+                 "if (new Date(0).toTimeString() !== '%s') throw new Error(new Date(0).toTimeString());",
+                 zones[i].january, zones[i].july, strchr(zones[i].january, ':') - 2);
+        check(intl_eval(runtime, text), "a Date's text names the zone as Chrome does");
         os64_js_destroy(runtime);
     }
     unsetenv("TZ");

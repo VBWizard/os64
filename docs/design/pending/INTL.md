@@ -315,6 +315,11 @@ The hard part, because pages pass zone names and read them back:
   keeps one: a realm's first `(1234.5).toLocaleString()` costs 1.3 ms,
   its first `new Date().toLocaleString()` 5 ms (the field patterns' table
   A1 builds at its first field bag), and later calls the format alone.
+- **A Date's text (CHROME_LIKE.md § 5 CL.14, 2026-12-15).** Date's local
+  text names the machine's zone from the data, so a realm's first
+  `toString` of a Date loads it as a first construction does, and each
+  text formats the name again; DEBTS.md books keeping the zone's names
+  once a process. Not measured on its own.
 - **The page's bytecode cache.** A kept blob is keyed by the engine's
   build identity, a hash over upstream and the libjs patch series
   (BYTECODE_CACHE.md). Intl's script is not among those sources, and a

@@ -17,6 +17,11 @@
  *                    uint32 each: its end in UTF-16 code units times two,
  *                    plus one when it is word-like (segment.c)
  *
+ * and the file leaves one member on `I` for the door to take:
+ *
+ *   I.dateZoneName   (epoch ms) → the machine's zone's long name at that
+ *                    instant, which the door gives Date's local text
+ *
  * Because it runs before any page script, every built-in it touches is
  * the realm's own: the ones it calls while formatting are captured here,
  * at load, so a page that replaces Array.prototype.push or
@@ -3937,6 +3942,19 @@ method(StringProto, 'localeCompare', methodOf(function (that, locales, options) 
     const s = ToString(this), t = ToString(that);
     return compareStrings(collatorSlots(locales, options), s, t);
 }), 1);
+// Date's local text (JS_SetDateZoneName, intl.c) names the machine's zone
+// as Chrome does: CLDR's long name for its standard or daylight time at
+// the instant, or the GMT offset for a zone CLDR names nothing
+// (CHROME_LIKE.md § 5 CL.14). Each text asks again, and the first loads
+// the data, so a realm's first Date text costs what its first Intl
+// construction does.
+defineProperty(I, 'dateZoneName', {__proto__: null, value: function (x) {
+    loadData();
+    const s = {__proto__: null, timeZone: zoneHost(), offsetMinutes: undefined};
+    const offset = parseOffsetZone(s.timeZone);
+    if (offset !== null) { s.offsetMinutes = offset.minutes; s.timeZone = offset.name; }
+    return specificName(s, localFields(s, x), true);
+}});
 method(Array_.prototype, 'toLocaleString', methodOf(arrayToLocaleString), 0);
 // toLocaleUpperCase and toLocaleLowerCase (§ 19.1.2-3): the locales are
 // validated, and every locale the data holds cases as the engine's

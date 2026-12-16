@@ -4773,6 +4773,8 @@ static os64_js_status_t install_intl(os64_js_realm_t *realm, const char *locale,
         JS_FreeValue(context, global);
     }
     JS_FreeValue(context, intl);
+    /* An install that defines no Intl leaves Date's text unnamed too. */
+    if (installed < 0 || observe(runtime)) (void)JS_SetDateZoneName(context, JS_UNDEFINED);
     if (installed < 0) setup_exception(realm, outcome);
     else if (!observe(runtime)) realm->intl_installed = true;
     return setup_leave(&call);

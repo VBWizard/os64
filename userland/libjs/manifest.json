@@ -368,6 +368,11 @@
       "path": "patches/0058-regexp-legacy-statics.patch",
       "sha256": "da194894bc4bc4c38892c435fcbfba71a94cb4900f3da16f8790b9826a4892be",
       "reason": "Keep each realm's last successful match (the subject, ten capture pairs and the last group's, with nothing allocated) once the realm asks for it, and export JS_InstallLegacyRegExpStatics, which gives the realm's RegExp the legacy statics as V8 has them: accessor pairs in V8's order ahead of escape, a subclass's match recorded, any receiver answered, and only input and $_ storing what is assigned."
+    },
+    {
+      "path": "patches/0059-date-zone-name.patch",
+      "sha256": "78095192424a3483a9ab976098392c9202de349ba2ab1beb24ba736fc0260d22",
+      "reason": "Export JS_SetDateZoneName: a function the realm's Date local text (toString, toTimeString, Date()) asks for the zone's name at the instant, written after the offset in parentheses as V8 writes it. With none set, or set back to undefined, the text is QuickJS's."
     }
   ],
   "configuration_scope": "Atomics-disabled, stack-checked target engine and complete standalone embedding interface; slice review/merge and runner integration are tracked in JAVASCRIPT_TASKS.md"

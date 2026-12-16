@@ -104,6 +104,9 @@ class PrepareTests(unittest.TestCase):
         # nothing until the realm installs the legacy statics.
         self.assertIn('        js_regexp_legacy_record(ctx, str, capture, capture_count, str_buf, shift);\n', source)
         self.assertIn('    if (!l->enabled)\n        return;\n', source)
+        # 0059 asks the realm's zone-name function for Date's local text.
+        self.assertIn('            if (JS_IsFunction(ctx, ctx->date_zone_name))\n'
+                      '                return js_date_string_zone_name(ctx, this_val, buf, pos);\n', source)
         # 0009 names the method only at the call the record was made for.
         self.assertIn('                if (unlikely(ctx->nc_atom != JS_ATOM_NULL) &&\n'
                       '                    !JS_IsFunction(ctx, call_argv[-1])) {', source)

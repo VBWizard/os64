@@ -664,6 +664,37 @@ differ from V8's where the line agrees), and an inline script's line
 numbers counted from the document's start (libhtml keeps no source line
 on a node, so a line is counted from the start of the script).
 
+### CL.14 The zone's name in a Date's text (every agent)
+
+`Date.prototype.toString`, `toTimeString` and `Date()` end with the local
+zone's name in parentheses, as V8 writes them (`ToDateString` in V8's
+`src/date/date.cc`, which asks ICU for the zone's long name at the
+instant): `Mon Jul 10 2023 16:40:00 GMT+0200 (Central European Summer Time)`.
+The name is CLDR's long specific name for the machine's zone, standard
+or daylight time at that instant, which libjs's Intl already makes for
+`timeZoneName: 'long'` (INTL.md): the engine asks the realm's Intl for it
+(libjs patch 0059, `JS_SetDateZoneName`, set by intl.c when Intl is
+installed). A zone CLDR has no name for, and an offset zone, are named by
+their offset (`GMT+05:30`). Before Intl is installed, or in a realm
+without it, the text ends at the offset, as QuickJS's does.
+
+libos64's time has the zone's rules and its POSIX abbreviations (`EST`),
+not CLDR's names, so the name comes from Intl's data, not from it. The
+kit's `chrome-like/d5/chrome_datezone.txt` holds what Chrome 159 wrote
+in seven zones, and `chrome_datezone_posix.txt` the form it gives a zone
+it cannot name; the runtime host's zone cases hold five of the first and
+two offset zones in the second's form.
+
+**What it costs.** The first Date text a realm writes loads Intl's data,
+as the first `Intl` construction does (INTL.md § 9.3 measured that at
+about 0.8 ms and 690 KiB a realm); a realm that writes none pays nothing.
+Each text after that formats the name again (DEBTS.md).
+
+The machine's zone itself is the environment's: a page reading
+`getTimezoneOffset()` sees the zone the machine runs in, so the
+reference report's `engine.date` rows that depend on the zone differ
+wherever the two machines' zones do, and are not this item's.
+
 ### CL.26 `isTrusted` on every event (every agent)
 
 DOM declares `isTrusted` `[LegacyUnforgeable]` (Chromium's

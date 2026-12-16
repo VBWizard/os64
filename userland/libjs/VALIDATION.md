@@ -919,6 +919,20 @@ and `frame-birth`, whose allocation sweeps reach the install in every
 window, it passes 5,194 target-core and 7,573 sanitized-core checks, 0
 failed. `tools/test_js_prepare.py` pins the record and its gate.
 
+## Date zone name validation
+
+Patch 0059 exports `JS_SetDateZoneName`, and libjs's Intl install sets it.
+The runtime host's Intl zone cases check, for each zone they run under,
+a Date's `toString` in January 1970 and July 2023 and its
+`toTimeString`: five of the zones as Chrome 159 wrote them (the kit's
+`chrome-like/d5/chrome_datezone.txt`: New York, Paris, Los Angeles, Tokyo
+and UTC, standard and daylight names both) and two offset zones in the
+form Chrome gives a zone it cannot name (`chrome_datezone_posix.txt`).
+The suite passes in both of its profiles (43,317 and 144,128 checks, 0
+failures, 0 live allocations; the first profile's Intl sweeps step by the
+allocation inventory, which a longer intl.js grows). `tools/test_js_prepare.py`
+pins the text's call of the hook.
+
 ## Named "not a function" validation
 
 Patch 0009, after 0008, names the method in a call's "not a function". The

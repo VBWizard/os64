@@ -1,0 +1,110 @@
+# Export JS_SetDateZoneName: a function Date's local text asks for the
+# zone's name at an instant, written after the offset in parentheses as V8
+# writes it (CHROME_LIKE.md § 5, CL.14). With none set the text is
+# QuickJS's.
+--- a/quickjs.c
++++ b/quickjs.c
+@@ -593,6 +593,7 @@
+     JSValue array_ctor;
+     JSValue regexp_ctor;
+     JSRegExpLegacy regexp_legacy;
++    JSValue date_zone_name; /* os64: names the local zone in Date's text, or JS_UNDEFINED */
+     JSValue promise_ctor;
+     JSValue error_ctor; /* os64: the realm's own Error, whose stackTraceLimit the v8 dialect reads */
+     JSValue internal_error_ctor; /* os64: the global InternalError the v8 dialect takes away */
+@@ -3256,6 +3257,7 @@
+     ctx->regexp_ctor = JS_NULL;
+     ctx->regexp_legacy.subject = JS_UNDEFINED;
+     ctx->regexp_legacy.input = JS_UNDEFINED;
++    ctx->date_zone_name = JS_UNDEFINED;
+     ctx->promise_ctor = JS_NULL;
+     ctx->error_ctor = JS_NULL;
+     ctx->internal_error_ctor = JS_NULL;
+@@ -3428,6 +3430,7 @@
+     JS_MarkValue(rt, ctx->regexp_ctor, mark_func);
+     JS_MarkValue(rt, ctx->regexp_legacy.subject, mark_func);
+     JS_MarkValue(rt, ctx->regexp_legacy.input, mark_func);
++    JS_MarkValue(rt, ctx->date_zone_name, mark_func);
+     JS_MarkValue(rt, ctx->error_ctor, mark_func);
+     JS_MarkValue(rt, ctx->internal_error_ctor, mark_func);
+     JS_MarkValue(rt, ctx->function_ctor, mark_func);
+@@ -3511,6 +3514,7 @@
+     JS_FreeValue(ctx, ctx->regexp_ctor);
+     JS_FreeValue(ctx, ctx->regexp_legacy.subject);
+     JS_FreeValue(ctx, ctx->regexp_legacy.input);
++    JS_FreeValue(ctx, ctx->date_zone_name);
+     JS_FreeValue(ctx, ctx->error_ctor);
+     JS_FreeValue(ctx, ctx->internal_error_ctor);
+     JS_FreeValue(ctx, ctx->function_ctor);
+@@ -58728,6 +58732,50 @@
+    part: 1=date, 2=time 3=all
+    XXX: should use a variant of strftime().
+  */
++/* os64: the local zone's name after the offset, in parentheses, as V8
++   writes it (date.cc, ToDateString); the realm's host names it for the
++   instant, and the name must be a string. */
++static JSValue js_date_string_zone_name(JSContext *ctx, JSValueConst this_val,
++                                        const char *buf, int len)
++{
++    StringBuffer b_s, *b = &b_s;
++    JSValue arg, name;
++    double v;
++
++    if (JS_ThisTimeValue(ctx, &v, this_val))
++        return JS_EXCEPTION;
++    arg = JS_NewFloat64(ctx, v);
++    name = JS_Call(ctx, ctx->date_zone_name, JS_UNDEFINED, 1, (JSValueConst *)&arg);
++    if (JS_IsException(name))
++        return name;
++    if (!JS_IsString(name)) {
++        JS_FreeValue(ctx, name);
++        return JS_ThrowTypeError(ctx, "zone name is not a string");
++    }
++    string_buffer_init(ctx, b, len + 3 + JS_VALUE_GET_STRING(name)->len);
++    if (string_buffer_write8(b, (const uint8_t *)buf, len) ||
++        string_buffer_puts8(b, " (") ||
++        string_buffer_concat_value_free(b, name) ||
++        string_buffer_putc8(b, ')')) {
++        string_buffer_free(b);
++        return JS_EXCEPTION;
++    }
++    return string_buffer_end(b);
++}
++
++/* os64: the function Date's local text asks for the zone's name at an
++   instant (epoch milliseconds); undefined takes it away. */
++int JS_SetDateZoneName(JSContext *ctx, JSValueConst func)
++{
++    if (!JS_IsUndefined(func) && !JS_IsFunction(ctx, func)) {
++        JS_ThrowTypeError(ctx, "not a function");
++        return -1;
++    }
++    JS_FreeValue(ctx, ctx->date_zone_name);
++    ctx->date_zone_name = JS_DupValue(ctx, func);
++    return 0;
++}
++
+ static JSValue get_date_string(JSContext *ctx, JSValueConst this_val,
+                                int argc, JSValueConst *argv, int magic)
+ {
+@@ -58818,7 +58866,8 @@
+             /* tz is >= 0, can use % */
+             pos += snprintf(buf + pos, sizeof(buf) - pos,
+                             "%02d%02d", tz / 60, tz % 60);
+-            /* XXX: tack the time zone code? */
++            if (JS_IsFunction(ctx, ctx->date_zone_name))
++                return js_date_string_zone_name(ctx, this_val, buf, pos);
+             break;
+         case 2:
+             pos += snprintf(buf + pos, sizeof(buf) - pos,
+--- a/quickjs.h
++++ b/quickjs.h
+@@ -1062,6 +1062,8 @@
+ JSValue JS_GetLegacyFunctionCaller(JSContext *ctx, JSValueConst function);
+ /* Browser-only (os64): the realm's RegExp gains V8's legacy statics. */
+ int JS_InstallLegacyRegExpStatics(JSContext *ctx);
++/* os64: Date's local text asks `func` (epoch ms) for the zone's name. */
++int JS_SetDateZoneName(JSContext *ctx, JSValueConst func);
+ /* os64: hear each string name a global-object lookup misses; NULL stops. */
+ void JS_SetGlobalMissHandler(JSContext *ctx,
+                              void (*handler)(void *opaque, const char *name),

@@ -377,6 +377,16 @@ JSValue js_intl_build(JSContext *ctx, const char *locale)
         JSValue args[1] = {host};
         result = JS_Call(ctx, factory, JS_UNDEFINED, 1, args);
     }
+    /* Date's local text names the zone with what intl.js left on the host
+     * (dateZoneName), as V8 names it from ICU (CHROME_LIKE.md § 5 CL.14). */
+    if (!JS_IsException(result)) {
+        JSValue name = JS_GetPropertyStr(ctx, host, "dateZoneName");
+        if (JS_IsException(name) || JS_SetDateZoneName(ctx, name) < 0) {
+            JS_FreeValue(ctx, result);
+            result = JS_EXCEPTION;
+        }
+        JS_FreeValue(ctx, name);
+    }
     JS_FreeValue(ctx, host);
     JS_FreeValue(ctx, factory);
     return result;
