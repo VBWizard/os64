@@ -160,7 +160,7 @@ static void dom_view_scroll_cases(void)
         "view: without a provider");
     ViewFake v = {.view = {.width = 800, .height = 600, .outer_width = 820, .outer_height = 700,
                            .scroll_x = 3, .scroll_y = 40.5}};
-    os64_dom_view_provider_t provider = {fake_view_read, fake_view_scroll, &v, NULL, false};
+    os64_dom_view_provider_t provider = {fake_view_read, fake_view_scroll, &v, NULL, false, NULL};
     os64_dom_set_view(f.binding, &provider);
     dom_script(&f, VIEW_ASSERT
         "assert(scrollX===3&&pageXOffset===3&&scrollY===40.5&&pageYOffset===40.5,'the scroll');"
@@ -276,7 +276,7 @@ static void dom_view_event_cases(void)
     os64_js_outcome_t outcome;
     check(!os64_dom_view_step(f.binding, &outcome), "view step: nothing owed without a view");
     ViewFake v = {.view = {.width = 800, .height = 600}};
-    os64_dom_view_provider_t provider = {fake_view_read, fake_view_scroll, &v, NULL, false};
+    os64_dom_view_provider_t provider = {fake_view_read, fake_view_scroll, &v, NULL, false, NULL};
     os64_dom_set_view(f.binding, &provider);
     check(!view_step(&f, "view step: unmoved"), "view step: a view that has not moved owes nothing");
     v.view.scroll_y = 10;
@@ -686,7 +686,7 @@ static void dom_view_off_cases(void)
     DomFixture f = view_fixture(false, "http://view.test/page.html");
     if (!fixture_ready(&f)) return;
     ViewFake v = {.view = {.width = 800, .height = 600}};
-    os64_dom_view_provider_t provider = {fake_view_read, fake_view_scroll, &v, NULL, false};
+    os64_dom_view_provider_t provider = {fake_view_read, fake_view_scroll, &v, NULL, false, NULL};
     os64_dom_set_view(f.binding, &provider);
     HistoryFake h = {.length = 3};
     os64_dom_history_t host = {fake_history_update, fake_history_fragment, fake_history_length, &h};
@@ -859,7 +859,7 @@ static DomFixture host_op_fixture(int op, ViewFake *v, os64_dom_view_provider_t 
     DomFixture f = view_fixture(true, "http://view.test/page.html");
     if (!fixture_ready(&f)) return f;
     *v = (ViewFake){.view = {.width = 400, .height = 300}};
-    *provider = (os64_dom_view_provider_t){fake_view_read, fake_view_scroll, v, NULL, false};
+    *provider = (os64_dom_view_provider_t){fake_view_read, fake_view_scroll, v, NULL, false, NULL};
     os64_dom_set_view(f.binding, provider);
     dom_script(&f, "globalThis.heard=[];"
         "addEventListener('popstate',e=>heard.push('pop:'+JSON.stringify(e.state)));"
@@ -967,7 +967,7 @@ static void dom_view_edge_cases(void)
     DomFixture f = view_fixture(true, "http://view.test/page.html");
     if (!fixture_ready(&f)) return;
     ViewFake v = {.view = {.width = 800, .height = 600}};
-    os64_dom_view_provider_t provider = {fake_view_read, fake_view_scroll, &v, NULL, false};
+    os64_dom_view_provider_t provider = {fake_view_read, fake_view_scroll, &v, NULL, false, NULL};
     os64_dom_set_view(f.binding, &provider);
     ComputedFake c = {.document = f.document};
     os64_dom_set_computed(f.binding, fake_computed, &c);
@@ -1005,7 +1005,7 @@ static void dom_view_told_cases(void)
     DomFixture f = view_fixture(true, "http://view.test/page.html");
     if (!fixture_ready(&f)) return;
     ViewFake v = {.view = {.width = 200, .height = 100}};
-    os64_dom_view_provider_t provider = {fake_view_read, fake_view_scroll, &v, NULL, true};
+    os64_dom_view_provider_t provider = {fake_view_read, fake_view_scroll, &v, NULL, true, NULL};
     os64_dom_set_view(f.binding, &provider);
     dom_script(&f, "var heard=[];addEventListener('resize',()=>heard.push(innerWidth));var w0=innerWidth;",
                "told: a read before the first step");
@@ -1019,9 +1019,58 @@ static void dom_view_told_cases(void)
     fixture_free(&f);
 }
 
+/* The window's place on the display (CSSOM View's screenX and screenY,
+ * with their old names screenLeft and screenTop): the host's position
+ * door, asked at every read, so a window moved between two reads answers
+ * where it is; 0 and 0 with no door. */
+static int32_t view_at_x, view_at_y;
+static unsigned view_at_asks;
+static void fake_view_position(void *opaque, int32_t *x, int32_t *y)
+{
+    (void)opaque;
+    view_at_asks++;
+    *x = view_at_x;
+    *y = view_at_y;
+}
+
+static void dom_view_position_cases(void)
+{
+    DomFixture f = view_fixture(true, "http://view.test/page.html");
+    if (!fixture_ready(&f)) return;
+    ViewFake v = {.view = {.width = 800, .height = 600, .outer_width = 820, .outer_height = 700}};
+    os64_dom_view_provider_t provider = {fake_view_read, fake_view_scroll, &v, NULL, false, NULL};
+    os64_dom_set_view(f.binding, &provider);
+    dom_script(&f, VIEW_ASSERT "assert(screenX===0&&screenY===0&&screenLeft===0&&screenTop===0,'no door reads 0');",
+               "view: the window's place without a door");
+    provider.position = fake_view_position;
+    os64_dom_set_view(f.binding, &provider);
+    view_at_x = 140;
+    view_at_y = -12;
+    view_at_asks = 0;
+    unsigned reads = v.reads;
+    dom_script(&f, VIEW_ASSERT
+        "assert(screenX===140&&screenLeft===140&&screenY===-12&&screenTop===-12,'the place');"
+        "var d=Object.getOwnPropertyDescriptor(window,'screenX');"
+        "assert(d&&d.get.name==='get screenX'&&d.get.length===0&&d.enumerable&&d.configurable&&typeof d.set==='function',"
+        "'an accessor on window, [Replaceable]');"
+        "var names=Object.keys(window);"
+        "assert(names.indexOf('innerHeight')<names.indexOf('screenX')&&names.indexOf('screenTop')<names.indexOf('outerWidth'),"
+        "'CSSOM View order');",
+        "view: the window's place, read from the host");
+    check(view_at_asks == 4 && v.reads == reads, "view: each read asks the position door, and not the view");
+    view_at_x = 300;
+    view_at_y = 25;
+    dom_script(&f, VIEW_ASSERT "assert(screenX===300&&screenY===25&&screenLeft===300&&screenTop===25,'moved');",
+               "view: a window moved since answers where it is");
+    dom_script(&f, VIEW_ASSERT "screenX=7;assert(screenX===7&&screenY===25,'[Replaceable]');",
+               "view: a page may assign over screenX");
+    fixture_free(&f);
+}
+
 static void dom_view_cases(void)
 {
     dom_view_scroll_cases();
+    dom_view_position_cases();
     dom_view_scrolling_element_cases();
     dom_view_event_cases();
     dom_view_told_cases();

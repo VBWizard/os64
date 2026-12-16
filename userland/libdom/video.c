@@ -101,7 +101,7 @@ int d_video_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     static const JSClassDef quality_class = {.class_name = "VideoPlaybackQuality", .finalizer = quality_free};
     JSValue quality_proto;
     if (dom->options.media_source &&
-        (d_method_named(dom, ctx, video, "getVideoPlaybackQuality", video_member, 0, V_QUALITY) < 0 ||
+        (d_method(dom, ctx, video, "getVideoPlaybackQuality", video_member, 0, V_QUALITY) < 0 ||
          d_interface_class(dom, ctx, global, os64_js_class_id(&video_quality_slot), &quality_class, &quality_proto) < 0 ||
         d_accessor(dom, ctx, quality_proto, "creationTime", quality_member, Q_CREATION, false) < 0 ||
         d_accessor(dom, ctx, quality_proto, "droppedVideoFrames", quality_member, Q_DROPPED, false) < 0 ||

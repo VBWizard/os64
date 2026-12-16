@@ -1,0 +1,141 @@
+# Tell a browser host each string name a lookup on one of its own marked
+# objects, for that object itself, did not find, with the object, under the
+# global census's switch and terms, without changing the answer
+# (YONDER_DIAGNOSTICS.md).
+--- a/quickjs.c
++++ b/quickjs.c
+@@ -614,6 +614,11 @@
+        (JS_SetGlobalMissHandler); NULL when nobody asked. */
+     void (*global_miss)(void *opaque, const char *name);
+     void *global_miss_opaque;
++    /* os64: told each string name a lookup on an object marked with
++       JS_SetMemberMissHeard did not find (JS_SetMemberMissHandler); heard
++       only while global_miss is set too. NULL when nobody asked. */
++    void (*member_miss)(void *opaque, JSValueConst obj, const char *name);
++    void *member_miss_opaque;
+     /* os64: the last method a call fetched (OP_get_field2) and found not
+        callable: its name (a duplicated atom), the frame, stack slot and
+        value it was pushed as, and where the fetch's bytecode ends. A call
+@@ -1089,6 +1094,7 @@
+     uint8_t is_HTMLDDA : 1; /* specific annex B IsHtmlDDA behavior */
+     uint8_t has_script_provenance : 1; /* bytecode closure has ScriptOrModule */
+     uint8_t script_record_is_module : 1; /* tag for the retained closure pointer */
++    uint8_t member_miss_heard : 1; /* os64: JS_SetMemberMissHeard */
+     uint16_t class_id; /* see JS_CLASS_x */
+     /* count the number of weak references to this object. The object
+        structure is freed only if header.ref_count = 0 and
+@@ -3283,6 +3289,31 @@
+     ctx->global_miss_opaque = opaque;
+ }
+ 
++/* os64: the same census for the members of a host's own objects. The
++   handler hears the name a lookup on an object the host marked
++   (JS_SetMemberMissHeard) did not find, with that object, in the global
++   handler's place and on its terms: before the answer, which is unchanged,
++   from a stack buffer, never entering the engine. It is asked only while a
++   global-miss handler is set, so the lookup path keeps the one test the
++   global census costs. */
++void JS_SetMemberMissHandler(JSContext *ctx,
++                             void (*handler)(void *opaque, JSValueConst obj, const char *name),
++                             void *opaque)
++{
++    ctx->member_miss = handler;
++    ctx->member_miss_opaque = opaque;
++}
++
++/* os64: whether a miss on `obj` itself is the member handler's to hear.
++   The mark is the object's own and dies with it: an object made where a
++   marked one was freed starts unmarked. A miss on an object whose chain
++   merely passes through a marked one is not heard. */
++void JS_SetMemberMissHeard(JSValueConst obj, JS_BOOL heard)
++{
++    if (JS_VALUE_GET_TAG(obj) == JS_TAG_OBJECT)
++        JS_VALUE_GET_OBJ(obj)->member_miss_heard = heard != 0;
++}
++
+ /* set the new value and free the old value after (freeing the value
+    can reallocate the object data) */
+ static inline void set_value(JSContext *ctx, JSValue *pval, JSValue new_val)
+@@ -6407,6 +6438,7 @@
+     p->is_HTMLDDA = 0;
+     p->has_script_provenance = 0;
+     p->script_record_is_module = 0;
++    p->member_miss_heard = 0;
+     p->weakref_count = 0;
+     p->u.opaque = NULL;
+     p->shape = sh;
+@@ -9264,18 +9296,31 @@
+     return 0;
+ }
+ 
+-/* os64: a lookup that ran off the end of `obj`'s prototype chain. When
+-   `obj` is the global object and a handler asked, it hears the name. A
+-   symbol or an index is not a name a page reached for. The lookup has two
+-   ends that say "not found": JS_GetPropertyInternal's, and the inline
+-   field read in JS_CallInternal (GET_FIELD_INLINE), which never calls it
+-   when the chain is plain. Both come here. */
+-static void js_hear_global_miss(JSContext *ctx, JSValueConst obj, JSAtom prop)
++/* os64: a lookup that ran off the end of `obj`'s prototype chain, for
++   `receiver`. When `obj` is the global object and a handler asked, it hears
++   the name; when `obj` is marked (JS_SetMemberMissHeard), is the receiver
++   itself, and a member handler asked, that one hears it with the object. A
++   lookup that starts at a prototype for another receiver is a forward (a
++   proxy's, an exotic object's, `super`'s), the miss of the object it began
++   on and not of the prototype. A symbol or an index is not a name a page
++   reached for. The lookup has two ends that say "not found":
++   JS_GetPropertyInternal's, and the inline field read in JS_CallInternal
++   (GET_FIELD_INLINE), which never calls it when the chain is plain. Both
++   come here. */
++static void js_hear_global_miss(JSContext *ctx, JSValueConst obj, JSValueConst receiver, JSAtom prop)
+ {
+     char buf[ATOM_GET_STR_BUF_SIZE];
+-    if (JS_VALUE_GET_OBJ(obj) != JS_VALUE_GET_OBJ(ctx->global_obj) ||
+-        __JS_AtomIsTaggedInt(prop) || JS_AtomGetKind(ctx, prop) != JS_ATOM_KIND_STRING)
++    JSObject *p = JS_VALUE_GET_OBJ(obj);
++    if (p != JS_VALUE_GET_OBJ(ctx->global_obj) &&
++        (!p->member_miss_heard || ctx->member_miss == NULL ||
++         JS_VALUE_GET_TAG(receiver) != JS_TAG_OBJECT || JS_VALUE_GET_OBJ(receiver) != p))
++        return;
++    if (__JS_AtomIsTaggedInt(prop) || JS_AtomGetKind(ctx, prop) != JS_ATOM_KIND_STRING)
+         return;
++    if (p != JS_VALUE_GET_OBJ(ctx->global_obj)) {
++        JS_ENGINE_CALLBACK_VOID(ctx->rt, ctx->member_miss(ctx->member_miss_opaque, obj, JS_AtomGetStr(ctx, buf, sizeof(buf), prop)));
++        return;
++    }
+     JS_ENGINE_CALLBACK_VOID(ctx->rt, ctx->global_miss(ctx->global_miss_opaque, JS_AtomGetStr(ctx, buf, sizeof(buf), prop)));
+ }
+ 
+@@ -9429,7 +9474,7 @@
+             break;
+     }
+     if (unlikely(ctx->global_miss != NULL) && tag == JS_TAG_OBJECT)
+-        js_hear_global_miss(ctx, obj, prop);
++        js_hear_global_miss(ctx, obj, this_obj, prop);
+     if (unlikely(throw_ref_error)) {
+         return JS_ThrowReferenceErrorNotDefined(ctx, prop);
+     } else {
+@@ -20560,7 +20605,7 @@
+                         p = p->shape->proto;                            \
+                         if (!p) {                                       \
+                             if (unlikely(ctx->global_miss != NULL))     \
+-                                js_hear_global_miss(ctx, obj, atom);    \
++                                js_hear_global_miss(ctx, obj, obj, atom); \
+                             val = JS_UNDEFINED;                         \
+                             break;                                      \
+                         }                                               \
+--- a/quickjs.h
++++ b/quickjs.h
+@@ -1062,6 +1062,13 @@
+ void JS_SetGlobalMissHandler(JSContext *ctx,
+                              void (*handler)(void *opaque, const char *name),
+                              void *opaque);
++/* os64: hear each string name a lookup on a marked object misses, with the
++   object, while a global-miss handler is set too; NULL stops. */
++void JS_SetMemberMissHandler(JSContext *ctx,
++                             void (*handler)(void *opaque, JSValueConst obj, const char *name),
++                             void *opaque);
++/* os64: mark `obj` (or unmark it) for the member-miss handler. */
++void JS_SetMemberMissHeard(JSValueConst obj, JS_BOOL heard);
+ int JS_IsInstanceOf(JSContext *ctx, JSValueConst val, JSValueConst obj);
+ int JS_DefineProperty(JSContext *ctx, JSValueConst this_obj,
+                       JSAtom prop, JSValueConst val,

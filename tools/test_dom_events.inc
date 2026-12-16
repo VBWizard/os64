@@ -383,7 +383,9 @@ static void dom_ui_host_cases(void)
     check(dispatched, "ui host: every kind dispatches");
     dom_script(&f, DOM_ASSERT
         "const [m,k,fo,i,s,c]=seen;assert(seen.length===6,'six');"
-        "for(const e of seen)assert(Object.keys(e).length===0&&e.isTrusted,e.type+': no own properties, trusted');"
+        "const get=Object.getOwnPropertyDescriptor(new Event('x'),'isTrusted').get;"
+        "for(const e of seen)assert(Object.keys(e).join()==='isTrusted'&&e.isTrusted&&"
+        "Object.getOwnPropertyDescriptor(e,'isTrusted').get===get,e.type+': isTrusted its one own property, trusted');"
         "assert(m.constructor===MouseEvent&&m.view===window&&m.detail===1&&m.clientX===3&&m.clientY===4&&"
         "m.x===3&&m.y===4&&m.pageX===13&&m.pageY===104&&m.screenX===30&&m.screenY===40&&m.button===2&&"
         "m.buttons===2&&m.which===3&&m.ctrlKey&&!m.shiftKey&&m.getModifierState('Control')&&"
@@ -427,9 +429,60 @@ static void dom_ui_host_cases(void)
         "assert(m.hasOwnProperty('clientX')&&m.clientX===3&&m.which===3&&m.ctrlKey&&!('detail' in m)&&"
         "!('buttons' in m)&&!('view' in m),'mouse: its fields as data, as before');"
         "assert(k.hasOwnProperty('key')&&k.keyCode===97&&!('code' in k),'key: its fields as data');"
-        "for(const e of [fo,i,s])assert(Object.keys(e).length===0&&!('relatedTarget' in e)&&!('submitter' in e),"
+        "for(const e of [fo,i,s])assert(Object.keys(e).join()==='isTrusted'&&!('relatedTarget' in e)&&!('submitter' in e),"
         "e.type+': a plain Event');",
         "ui-host-off.js");
+    fixture_free(&f);
+}
+
+/* isTrusted is [LegacyUnforgeable]: every event holds it as an own
+ * accessor, enumerable and not configurable, with the realm's one getter,
+ * and Event.prototype does not. The rows are the reference capture's
+ * dom.eventCtors for the interfaces libdom has, and the descriptor is
+ * Chrome 159's. */
+static void dom_event_trusted_cases(void)
+{
+    DomFixture f = event_fixture("<!doctype html><body><p id=p>trusted</p></body>", "https://example.test/t.html");
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, DOM_ASSERT
+        "function row(e){return 'isTrusted='+e.isTrusted+' own='+Object.getOwnPropertyNames(e).join()}"
+        "for(const C of [Event,MouseEvent,KeyboardEvent,PointerEvent,WheelEvent,InputEvent,FocusEvent,"
+        "CompositionEvent,UIEvent,CustomEvent])"
+        "assert(row(new C('x'))==='isTrusted=false own=isTrusted',C.name+': '+row(new C('x')));"
+        "const d=Object.getOwnPropertyDescriptor(new Event('x'),'isTrusted');"
+        "assert(d.enumerable&&!d.configurable&&d.set===undefined&&!('value' in d),'the descriptor');"
+        "assert(d.get.name==='get isTrusted'&&d.get.length===0&&!('prototype' in d.get),'the getter');"
+        "assert(Object.getOwnPropertyDescriptor(Event.prototype,'isTrusted')===undefined&&"
+        "!Event.prototype.hasOwnProperty('isTrusted'),'not on Event.prototype');"
+        "function same(e,what){assert(Object.getOwnPropertyDescriptor(e,'isTrusted').get===d.get,what)}"
+        "same(new Event('y'),'one getter for every event');same(new KeyboardEvent('k'),'and every interface');"
+        "same(document.createEvent('Event'),'createEvent');same(document.createEvent('MouseEvent'),'createEvent MouseEvent');"
+        "class Mine extends Event{};same(new Mine('m'),'a script\\'s subclass');"
+        "assert(d.get.call(new Event('z'))===false,'the getter answers for another event');"
+        "let threw=false;try{d.get.call({})}catch(e){threw=e instanceof TypeError}assert(threw,'and throws for a non-event');"
+        "const e=new Event('s');"
+        "assert((function(){'use strict';try{delete e.isTrusted;return false}catch(x){return x instanceof TypeError}})(),"
+        "'it cannot be deleted');"
+        "assert((function(){'use strict';try{e.isTrusted=true;return false}catch(x){return x instanceof TypeError}})()&&"
+        "e.isTrusted===false,'or set');"
+        "assert(!Reflect.defineProperty(e,'isTrusted',{value:true}),'or redefined');"
+        "const keys=[];for(const k in new Event('f'))keys.push(k);assert(keys[0]==='isTrusted'&&keys[1]==='type',"
+        "'for-in reaches it first: '+keys.slice(0,2));",
+        "trusted: an own accessor on every event");
+    os64_js_outcome_t outcome;
+    bool prevented = false;
+    os64_dom_event_t key = plain_event("keydown", true, true);
+    key.kind = OS64_DOM_EVENT_KEY;
+    key.key = "a";
+    dom_script(&f, "globalThis.heard=null;document.onkeydown=e=>{heard=e}", "trusted-setup.js");
+    check(os64_dom_dispatch(f.binding, native_id(f.document->document, "p"), &key, &prevented, &outcome) == OS64_JS_OK,
+          "trusted: the host's key dispatches");
+    dom_script(&f, DOM_ASSERT
+        "const own=Object.getOwnPropertyDescriptor(heard,'isTrusted');"
+        "assert(heard.isTrusted===true&&own.enumerable&&!own.configurable&&"
+        "own.get===Object.getOwnPropertyDescriptor(new Event('x'),'isTrusted').get,'the host\\'s event, trusted');"
+        "heard.initEvent('again',true,true);assert(heard.isTrusted===false,'initEvent untrusts it');",
+        "trusted: the host's event");
     fixture_free(&f);
 }
 
@@ -1026,6 +1079,7 @@ static void dom_event_cases(void)
     dom_event_window_order_cases();
     dom_event_listens_cases();
     dom_ui_host_cases();
+    dom_event_trusted_cases();
     dom_event_reentry_cases();
     dom_timer_cases();
     dom_timer_site_cases();

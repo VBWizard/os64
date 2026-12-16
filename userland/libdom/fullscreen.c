@@ -570,11 +570,11 @@ int d_fullscreen_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         {"webkitFullscreenEnabled", F_ENABLED}, {"webkitIsFullScreen", F_FULLSCREEN},
     };
     for (size_t i = 0; i < sizeof(kElement) / sizeof(kElement[0]); i++)
-        if (d_method_named(dom, ctx, element, kElement[i].name, fs_member, 0, kElement[i].magic) < 0)
+        if (d_method(dom, ctx, element, kElement[i].name, fs_member, 0, kElement[i].magic) < 0)
             return -1;
     for (size_t i = 0; i < sizeof(kDocumentMethods) / sizeof(kDocumentMethods[0]); i++)
-        if (d_method_named(dom, ctx, document, kDocumentMethods[i].name, fs_member, 0,
-                           kDocumentMethods[i].magic) < 0)
+        if (d_method(dom, ctx, document, kDocumentMethods[i].name, fs_member, 0,
+                     kDocumentMethods[i].magic) < 0)
             return -1;
     for (size_t i = 0; i < sizeof(kDocumentReads) / sizeof(kDocumentReads[0]); i++)
         if (d_accessor(dom, ctx, document, kDocumentReads[i].name, fs_member, kDocumentReads[i].magic, false) < 0)

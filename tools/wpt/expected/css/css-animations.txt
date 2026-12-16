@@ -226,11 +226,28 @@ idlharness.html	AnimationEvent interface: existence and properties of interface 
 idlharness.html	AnimationEvent interface: existence and properties of interface prototype object's "constructor" property
 idlharness.html	AnimationEvent interface: existence and properties of interface prototype object's @@unscopables property
 idlharness.html	AnimationEvent must be primary interface of new AnimationEvent("animationstart")
+idlharness.html	CSSKeyframesRule interface object length
+idlharness.html	CSSKeyframesRule interface object name
+idlharness.html	CSSKeyframesRule interface: existence and properties of interface object
+idlharness.html	CSSKeyframesRule interface: existence and properties of interface prototype object
+idlharness.html	CSSKeyframesRule interface: existence and properties of interface prototype object's "constructor" property
+idlharness.html	CSSKeyframesRule interface: existence and properties of interface prototype object's @@unscopables property
+idlharness.html	CSSKeyframesRule must be primary interface of keyframes
+idlharness.html	CSSRule interface: constant KEYFRAMES_RULE on interface object
+idlharness.html	CSSRule interface: constant KEYFRAMES_RULE on interface prototype object
+idlharness.html	CSSRule interface: constant KEYFRAME_RULE on interface object
+idlharness.html	CSSRule interface: constant KEYFRAME_RULE on interface prototype object
+idlharness.html	CSSRule interface: keyframes must inherit property "KEYFRAMES_RULE" with the proper type
+idlharness.html	CSSRule interface: keyframes must inherit property "KEYFRAME_RULE" with the proper type
 idlharness.html	Document includes DocumentOrShadowRoot: member names are unique
 idlharness.html	Document includes GlobalEventHandlers: member names are unique
 idlharness.html	Document includes NonElementParentNode: member names are unique
 idlharness.html	Document includes ParentNode: member names are unique
 idlharness.html	Document includes XPathEvaluatorBase: member names are unique
+idlharness.html	Document interface: attribute onanimationcancel
+idlharness.html	Document interface: attribute onanimationend
+idlharness.html	Document interface: attribute onanimationiteration
+idlharness.html	Document interface: attribute onanimationstart
 idlharness.html	Element includes ChildNode: member names are unique
 idlharness.html	Element includes NonDocumentTypeChildNode: member names are unique
 idlharness.html	Element includes ParentNode: member names are unique
@@ -247,6 +264,7 @@ idlharness.html	Partial interface Element: member names are unique
 idlharness.html	Partial interface Window: member names are unique
 idlharness.html	Partial interface mixin GlobalEventHandlers: member names are unique
 idlharness.html	Partial interface mixin GlobalEventHandlers: original interface mixin defined
+idlharness.html	Stringification of keyframes
 idlharness.html	Stringification of new AnimationEvent("animationstart")
 idlharness.html	Window includes AnimationFrameProvider: member names are unique
 idlharness.html	Window includes GlobalEventHandlers: member names are unique
@@ -254,6 +272,10 @@ idlharness.html	Window includes WindowEventHandlers: member names are unique
 idlharness.html	Window includes WindowLocalStorage: member names are unique
 idlharness.html	Window includes WindowOrWorkerGlobalScope: member names are unique
 idlharness.html	Window includes WindowSessionStorage: member names are unique
+idlharness.html	Window interface: attribute onanimationcancel
+idlharness.html	Window interface: attribute onanimationend
+idlharness.html	Window interface: attribute onanimationiteration
+idlharness.html	Window interface: attribute onanimationstart
 idlharness.html	idl_test setup
 idlharness.html	idl_test validation
 inheritance.html	Property animation-delay does not inherit

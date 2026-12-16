@@ -40,7 +40,7 @@ localized() {
     "$@" && objcopy --localize-symbol=memcpy --localize-symbol=memmove --localize-symbol=memset \
         --localize-symbol=memcmp "$object" "$object-local"
 }
-for name in core node collection content inner_text event timer window geometry classic style mixin modern view \
+for name in core node collection content inner_text event timer window geometry classic chrome style mixin modern view \
     storage performance url encoding screen base64 implementation attr exception abort blob fetch xhr \
     browsing crypto subtle subtle_core report document frames clone clone_pack message idle animation webanimation pointer options selection importmap controls elements tables \
     forms validity compare custom observer streams \
@@ -137,7 +137,7 @@ objects+=("$work/frames-door.o")
 # Source-local interception counts binding allocations without attributing
 # engine or tree allocations to the binding's own failure sweep. The private
 # allocator name is distinct because these DSOs share one host executable.
-for name in core node collection content inner_text event timer window geometry classic style mixin modern view \
+for name in core node collection content inner_text event timer window geometry classic chrome style mixin modern view \
     storage performance url encoding screen base64 implementation attr exception abort blob fetch xhr \
     browsing crypto subtle subtle_core report document frames clone clone_pack message idle animation webanimation pointer options selection importmap controls elements tables \
     forms validity compare custom observer streams \

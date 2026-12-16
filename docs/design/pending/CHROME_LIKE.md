@@ -1,0 +1,676 @@
+# CHROME_LIKE.md — what a script sees, under the Chrome agent
+
+*Modern Web arc. The brief is Fable's (batch 1); this note is the design
+and, per item, the record of what was built. The state of every row,
+inside the batch and past it, is `CHROME_LIKE_TRACKER.csv` beside this
+file (`tools/TRACKERS.md` is its format).*
+
+## 1. Why
+
+A sign-in page that had taken yonder began refusing it, with yonder's
+code unchanged, from any network and under any of its agents. Chris ruled
+on 2026-12-15: **under the Chrome agent, yonder behaves like Chrome in
+whatever a script can see.** A page told "Chrome" by the User-Agent
+line, and by the client hints beside it, that then finds a navigator, a
+set of functions and a window no Chrome has is right not to believe it;
+this arc removes the differences, one at a time, in the order a script is
+likely to meet them.
+
+## 2. The two lines
+
+1. **A site's check runs untouched.** Nothing here recognises a site's
+   script, feeds it answers, changes what it computes, or takes its token
+   apart, and no site's script is read to find out what it asks.
+2. **Nothing site-specific.** Everything added is what Chrome itself does,
+   keyed on yonder's agent, for every site. No host name appears in code,
+   comments, commits, documents or test pages.
+
+## 3. The method
+
+The kit's `probe.html` is one page that asks a browser everything a
+script can see of it and reports it as JSON. The reference is a capture of
+Chrome 158 on Windows; yonder under its Chrome agent is captured the same
+way, in QEMU, and `compare.py` lists where the two differ. That list is the
+worklist; each row of the tracker is one of its sections.
+
+Values come from the reference capture, never from memory, and only the
+browser's own constants are taken from it: plugin names, brand lists, the
+shapes of objects, the text a function prints. What the capture says about
+the machine it ran on (its screen, GPU, fonts, core count, memory) is that
+machine's, and none of it is copied here. Where the capture cannot say
+(what a function returns, an exact algorithm), Chromium's own source is
+read, and each item below names the file it was checked against.
+
+A batch runs one item at a time: one commit, with its own host test whose
+expected values come from the reference. The sign-in bench (a made-up
+address that belongs to nobody, a clean cookie jar) is run after an item
+or after a group of them, so that a change in the page's verdict is
+traced to the few commits since the run before.
+
+## 4. The Chrome agent: one state
+
+Whether an agent is Chrome's is libway's `way_chrome_major` (`way/origin.h`):
+an agent is Chrome's when it names `Chrome/` and a major version, and the
+answer is that version, 0 for any other agent. libdom asks it of a
+binding's agent, for Chrome's own members and for the members that were
+Chrome's before this arc (navigator's `productSub` and `vendor`). yonder's
+Chrome preset does not ask: it holds its major as a number (CL.1).
+
+**A binding's agent is one state, and it can change under a live page.**
+The host gives a binding its agent with `os64_dom_set_user_agent`, after
+the binding is made (so nothing at install time knows the agent), and
+again each time its agent changes. Each call reads the host's provider
+once and keeps a copy of the text (`d_agent_changed`, `classic.c`).
+`userAgent` and every member derived from it (`appVersion`, `platform`,
+`productSub`, `vendor`) read that copy. In the same call `chrome.c` puts
+Chrome's own members in place, or takes them away, to match it.
+`d_agent_changed` is the one place an agent change lands, and whatever
+else follows the agent joins it there.
+
+yonder's Settings tell every live binding: the page's, the arriving
+page's, and each of their frames' (`yonder_scripts_agent_changed`). A
+frame made later is given the agent then in force when it is bound, so a
+top window and its frames agree whichever came first. After the change no
+read answers for the agent before, unless the binding's realm could not be
+entered (the table's row for it).
+
+What only Chrome has lives on the interfaces the Modern Web's switch
+makes, so without the switch there are none of them. The binding keeps
+`chrome_major`: the Chrome major whose members are INSTALLED, set once
+all of them are in place and cleared once they are gone. A change compares
+the agent's major with it, so Chrome 158 to Chrome 120 is a change. Chrome's
+`toString` needs `Function.prototype`, its `toString` and `bind`, and
+`Proxy`. The binding takes them at its install (`d_chrome_install`), before
+any page runs, so a page that replaces them beforehand changes nothing.
+
+| The binding's agent | `userAgent`, `vendor`, `productSub` | Chrome's members | `userAgentData.brands`, the high-entropy lists | How a native function prints | `chrome_major` |
+|---|---|---|---|---|---|
+| Made, none set yet | yonder's own, `""`, `20100101` | none | none | the engine's three lines | 0 |
+| Set to an agent X that is not Chrome's | X's | none | none | the engine's | 0 |
+| Not Chrome's to Chrome N | Chrome N's, `"Google Inc."`, `20030107` | put in place | N's | V8's one line | N, once all are in place |
+| Chrome N to Chrome M | Chrome M's | taken away and put back: a new `window.chrome`; the same plugins, MIME types and `NavigatorUAData` | M's: `brands` is a new frozen list, the others are made from M at each call | V8's | 0 between, then M |
+| Chrome N to X | X's | taken away | none | the engine's | 0 once they are gone |
+| Installing them fails part way (the binding's memory spent) | the agent's | taken away: none rather than some | none | the engine's | 0, so setting the agent again tries again |
+| Installing them fails part way (the page holds one of their names with a property that cannot be replaced, or has frozen an object they go on) | the agent's | taken away: none rather than some, and the page's property stays | none | the engine's | 0; setting the agent again fails the same way while the property stands |
+| The agent cannot be read (the document's services inactive) or its copy is refused (the binding's memory spent) | yonder's own, `""`, `20100101` | taken away | none | the engine's | 0, until the host sets the agent again |
+| The realm cannot be entered | the agent's | as they were | as they were | as it was | unchanged: what is installed |
+| The Modern Web's switch off | the agent's | none (no Navigator interface) | none | the engine's | 0 |
+
+The rows a spent budget brings about (an install that fails part way, a
+copy that is refused) are held by `tools/test_dom_chrome.inc`
+(`dom_chrome_agent_refused_cases`): each of the binding's allocations is
+refused in turn, the page must see all of Chrome's members or none, and
+setting the agent again must put them all in place. The row for a page's
+own property is held there too (`dom_chrome_agent_page_property_cases`):
+a page under another agent defines one of their names for itself with a
+property that cannot be reconfigured, on the window, on `Navigator`'s or
+`Screen`'s prototype or in a plugin list, or freezes `Function.prototype`,
+and the agent then becomes Chrome's. The engine refuses a definition over
+such a property without throwing, so each definition's answer is read for
+the refusal as for a throw (`defined`, `chrome.c`). That a page can keep
+Chrome's members out this way until it is read again is booked in
+DEBTS.md § The Chrome agent.
+
+Putting them in place changes nothing else on the prototypes they go on.
+Each member is made named and placed as WebIDL has an attribute by the
+call that defines it, so a property a page keeps on `Navigator.prototype`
+or `Screen.prototype` keeps its descriptor and its function's name through
+a change of agent.
+
+A page that is no secure context gets what Chrome gives one. Chrome 159
+on an http page (read in headless Chrome) has `window.chrome`, the
+plugins, `doNotTrack`, the `NavigatorUAData` interface and V8's printing,
+and lacks `deviceMemory`, `userAgentData` and `screen.isExtended`, which
+their specifications mark `[SecureContext]`. libdom places the same, by
+`d_secure_context`'s answer for the page.
+
+A member of Chrome's that a page kept hold of follows the same state.
+`window.chrome`'s functions, the Navigator getters, `screen.isExtended`'s
+getter and a kept `NavigatorUAData` refuse with a TypeError while Chrome's
+members are not installed (a promise rejects). Chrome's `toString`, if a
+page kept it, prints as the engine's. A `toString` a page put on
+`Function.prototype` itself is kept whichever way the agent changes.
+
+A member answers for the window of the object it is called on. A page
+can take a member from one window's interface and call it on another
+window's object, a same-origin frame's, and that is one way to a getter
+nothing on the page has replaced. In Chrome 159 (read in headless Chrome)
+every member of `Navigator`, `Screen`, `PluginArray` and `MimeTypeArray`
+then answers as the receiver's own member does. libdom does the same
+under every agent: `d_receiver_binding` finds the binding whose object
+the receiver is, the function's own or another of its cluster, and the
+member answers from it, with that window's lists, session, zoom and
+orientation, and by that window's state where the member is Chrome's. A
+plugin's, a MIME type's and `NavigatorUAData`'s members reach their
+window through the object itself. What is no such object is refused with
+a TypeError. `history`, a selection, `crypto.subtle` and `performance`
+answer otherwise, which DEBTS books (The Chrome agent).
+
+The major version is also all Chrome needs to name itself to a script and
+on the wire. Chromium derives the brand list (`sec-ch-ua`'s value,
+`navigator.userAgentData.brands`) from it: a made-up brand beside
+Chromium and Google Chrome, its name and version and the list's order
+picked by the version (§ 5, CL.1). So yonder's preset holds one number
+and the header is written from it.
+
+## 5. As built
+
+### CL.0 `navigator.webdriver` (every agent)
+
+WebDriver's NavigatorAutomationInformation: `webdriver` is true while a
+remote end drives the browser. Nothing can drive yonder remotely, so it is
+false, for every agent, as every other browser says when no one drives it.
+Before this the attribute did not exist, which a page reads as one
+somebody removed. A getter on Navigator.prototype, named `get webdriver`,
+enumerable and configurable, with the brand check every navigator member
+has (`classic.c`, `C_WEBDRIVER`); the reference's `navigatorShape` gives
+the same descriptor. No WPT directory in the ledger tests it (the html
+idlharness does not read WebDriver's IDL).
+
+### CL.1 The Chrome preset says 158
+
+yonder's Chrome preset (`apps/yonder/agent.c`) holds Chrome's major
+version once, `YONDER_CHROME_MAJOR`: its User-Agent is
+`Chrome/<major>.0.0.0` as Chrome 158 on Windows reports itself (the
+reference's `userAgent`), and its client hints are capture C1's three
+lines with `sec-ch-ua`'s brand list written by `way_chrome_brand_list`
+the first time a preset is asked for. The 157 string joins 154 and 156 as
+an alias: a default saved as an earlier yonder's Chrome is today's.
+
+The brand list is Chromium's (checked against
+`components/embedder_support/user_agent_utils.cc`,
+`GenerateBrandVersionList`, `GetGreasedUserAgentBrandVersion` and
+`ShuffleBrandList`), seeded by the major version `m`:
+
+- the made-up brand is `Not`, `c[m % 11]`, `A`, `c[(m + 1) % 11]`,
+  `Brand`, over the GREASE characters `c` = `` (:-./);=?_`` (a space
+  first), at version `[8, 99, 24][m % 3]`;
+- the list `[made-up, Chromium, Google Chrome]` is placed by the
+  `m % 6`-th of the six orders of three (`{0,1,2}`, `{0,2,1}`, `{1,0,2}`,
+  `{1,2,0}`, `{2,0,1}`, `{2,1,0}`), entry `i` going to place `order[i]`.
+
+Three Chromes hold it to what they sent: 156 (`"Not:A-Brand";v="8",
+"Chromium";v="156", "Google Chrome";v="156"`, WIRE.md's captures), 157
+(`"Not-A.Brand";v="99", "Google Chrome";v="157", "Chromium";v="157"`,
+HTTP2.md's capture C1) and 158 (`"Chromium";v="158", "Not.A/Brand";v="24",
+"Google Chrome";v="158"`, the reference's `userAgentData.brands`), in
+`tools/test_way_origin_host.c`'s `chrome_agent`. yonder's host suite holds
+the preset's lines byte for byte.
+
+### CL.2 `navigator.deviceMemory` and `navigator.doNotTrack` (Chrome agent)
+
+Two getters on Navigator.prototype under the Chrome agent, with the
+reference's descriptors (enumerable, configurable, `get deviceMemory` and
+`get doNotTrack`, length 0, no setter), absent under any other agent.
+`deviceMemory` is there on a secure page only, as Device Memory has it;
+`doNotTrack` is there on every page.
+
+`deviceMemory` approximates the machine's memory as Chrome does (checked
+against `third_party/blink/common/device_memory/approximated_device_memory.cc`,
+`CalculateAndSetApproximatedDeviceMemory`): the installed memory in whole
+MiB goes to the nearer power of two, the lower when it is exactly
+halfway, is given in GiB, and is held between 2 and 32, Chrome's bounds
+off Android (the Device Memory spec leaves the bounds to the browser). The
+memory is the host's: yonder passes the kernel's `total`
+(`os64_memory`) as `os64_dom_options_t`'s `memory`, and a host that says
+nothing gets the floor. `doNotTrack` is null, Chrome's answer while the
+person has not asked sites not to track them.
+
+`tools/test_dom_chrome.inc` (the DOM host suite's `chrome` part) holds the
+descriptors, the rounding at and around each halfway point and both
+bounds, and the members' coming and going as the agent is set to Chrome,
+to Firefox, Safari and yonder's own, and unset. No WPT directory in the
+ledger covers Device Memory, and its suites run under yonder's own agent.
+
+### CL.3 The PDF viewer's plugins (Chrome agent)
+
+HTML's "PDF viewer supported" (§ 8.9.1.6) is true under the Chrome agent
+and false under every other: `pdfViewerEnabled` says it, and
+`navigator.plugins` and `navigator.mimeTypes` hold the PDF viewer plugins
+as Chrome lists them (checked against
+`third_party/blink/renderer/modules/plugins/dom_plugin_array.cc`,
+`dom_plugin.cc`, `dom_mime_type.cc` and `dom_mime_type_array.cc`): five
+plugins, "PDF Viewer", "Chrome PDF Viewer", "Chromium PDF Viewer",
+"Microsoft Edge PDF Viewer" and "WebKit built-in PDF" (the reference's
+`pluginNames`), each described "Portable Document Format" with file name
+"internal-pdf-viewer" and two MIME types of its own, `application/pdf` and
+`text/pdf`, suffixes "pdf"; `mimeTypes` is the first plugin's two, and a
+MIME type's `enabledPlugin` is the plugin it belongs to. `Plugin` and
+`MimeType` are interfaces for every agent with the Modern Web's switch,
+their prototypes holding the reference's members (`interfaces.Plugin`,
+`interfaces.MimeType`), Plugin's iterable. A member answers for the
+object it is called on and from that object's own window: a getter taken
+from a frame's `MimeType.prototype` and called on the top window's MIME
+type gives the top window's plugin.
+
+The lists keep their entries as data properties defined while the agent
+is Chrome's and deleted when it stops being: at their indices enumerable,
+by their names not ([LegacyUnenumerableNamedProperties]), neither
+writable. Two differences from Chrome are left, booked in DEBTS.md
+§ The Chrome agent: a page can delete an entry, which a change of agent
+puts back, where Chrome's lists answer every lookup
+themselves; and a plugin's MIME types are made once, so two reads of one
+are the same object, where Chrome makes a new one at each read. The
+claim itself is booked there too: yonder has no PDF viewer, and offers a
+PDF it is sent to save.
+
+`tools/test_dom_chrome.inc` holds the names, counts and fields, the
+objects' identities across the lists, the descriptors, iteration, the
+prototypes' members, the lists empty again under any other agent, and a
+plugin's MIME type a page deleted hung on it again when the agent
+changes; `tools/test_dom_chrome_frame.inc` holds a member borrowed
+between a window and its frame, each way: a plugin's, a MIME type's,
+`NavigatorUAData`'s, and every member of the navigator, the screen and
+the two lists, with a departed frame's kept navigator and screen. The `html/dom` idlharness lines of the WPT ledger that name `Plugin` and
+`MimeType` move with this change (the interfaces now exist), under
+yonder's own agent, whose lists stay empty.
+
+### CL.4 `window.chrome` (Chrome agent)
+
+`window.chrome` is a plain object on the global, a writable, enumerable,
+configurable data property as `content::GetOrCreateChromeObject` makes it
+(`content/public/renderer/chrome_object_extensions_utils.cc`), with
+`loadTimes`, `csi` and `app` in the reference's order.
+
+`loadTimes()` and `csi()` are what `chrome/renderer/loadtimes_bindings.cc`
+installs: functions made by `v8::Function::New`, so unnamed, of length 0,
+with a `prototype` whose `constructor` is the function (the reference's
+`prototype.constructor`), each call a new object. Their numbers come from
+`blink::WebPerformanceTimings`
+(`third_party/blink/public/web/web_performance_timings.h`): the time origin
+and the navigation entry's `responseStart`, `domContentLoadedEventEnd` and
+`loadEventEnd`, each cut to a whole millisecond since the epoch, 0 when not
+reached (one reached within `performance`'s grain of the time origin is
+reached, and reads the origin's time); `loadTimes()` gives them in
+seconds, `csi()` in milliseconds with
+`pageT` as `performance.now()`. yonder reads them from what `performance`
+reads (`d_performance_milestones`). Two values are yonder's nearest:
+
+- `firstPaintTime` is 0, as Chrome's is before a first paint: yonder records
+  no paint entries.
+- `navigationType` and `tran` say `Reload` (16) and `BackForward` (6) as
+  Chrome does, and `Other` (15) for every other navigation. yonder's timing
+  does not tell a link from a typed address, and Chrome's `Other` is what a
+  typed address gets.
+
+The connection fields follow `nextHopProtocol`'s answer, which both ask
+of one function (`d_next_hop_protocol`, `performance.c`): `connectionInfo`
+is that protocol, `http/1.1` for an http or https page, and `unknown` where
+there is none. `npnNegotiatedProtocol` is the protocol with
+`wasNpnNegotiated` true over TLS,
+where yonder always offers ALPN, and `unknown` and false otherwise (the
+names `net::HttpConnectionInfoToString` and the response head's default
+give). `wasFetchedViaSpdy` and `wasAlternateProtocolAvailable` are false.
+Chrome makes each field a native data property with an empty setter, so a
+write is ignored; yonder's are plain data properties, and a write sticks.
+That difference is booked in DEBTS.md § The Chrome agent.
+
+`app` is the extension system's `app` API for a page that is no installed
+app, read from `chrome/renderer/extensions/api/app_hooks_delegate.cc`,
+`chrome/common/extensions/api/app.json` and
+`extensions/renderer/bindings/api_binding.cc`. It has these members:
+
+- `isInstalled`: false.
+- `getDetails()`: null.
+- `getIsInstalled()`: false.
+- `installState(callback)`: the callback gets `"not_installed"` in a task
+  of its own, where Chrome's answer comes back from the browser process.
+  Chrome 159 calls it with that one argument and the window as `this`,
+  after a timeout of no delay set before the call (read in headless
+  Chrome). libdom queues it as such a timeout by `setTimeout`'s own steps
+  (`d_timer_page`), so the function is captured and called as a handler
+  the page set is, and one whose window has gone is not called; the page
+  has no id to clear it by.
+- `runningState()`: `"cannot_run"`.
+- The `InstallState` and `RunningState` enumerations. Their keys are
+  `GetJSEnumEntryName`'s and in its set's order.
+
+The methods are made from a `FunctionTemplate` of length 0 with
+`ConstructorBehavior::kThrow`, so they are named, have no prototype and
+cannot be constructed. A call with arguments its signature does not take
+throws a TypeError in `api_invocation_errors.cc`'s words, for example
+`Error in invocation of app.getIsInstalled(): No matching signature.`.
+The members sit in the reference's order.
+
+`tools/test_dom_chrome.inc` holds the shape, the descriptors, both
+functions' numbers on three pages (an https navigation, an http reload, a
+traversal to about:blank), a milestone reached at the origin, the app's
+answers and its refusals, and the installState task: its order, its
+argument and its `this`. `tools/test_dom_timer_settings.inc` holds that
+the callback is not called once the window that asked, the window asked
+or the function's own has gone.
+
+### CL.5 `navigator.userAgentData` (Chrome agent)
+
+`NavigatorUAData` and `navigator.userAgentData` as Blink has them
+(`third_party/blink/renderer/core/frame/navigator_ua_data.idl`,
+`navigator_ua.idl` and `navigator_ua_data.cc`). The interface is there
+under the Chrome agent on every page. The member is `[SecureContext]`, so
+it is there only on a secure page. The prototype holds the reference's
+members (`uaData.protoOwn`) and its tag.
+
+- `brands`: Chromium's list for the agent's major version
+  (`way_chrome_brands`, CL.1), the list the Chrome preset's `sec-ch-ua`
+  sends, so under the preset the header and the script agree. An agent
+  typed in Settings that names a Chrome major sends no client-hint lines
+  while its pages have `userAgentData`; that is booked in DEBTS.md § The
+  Chrome agent. It is one frozen list of
+  `NavigatorUABrandVersion` dictionaries, the same object at every read,
+  as WebIDL's FrozenArray is. Chrome 159 makes a new list at every read,
+  and a new `NavigatorUAData` at every read of `navigator.userAgentData`
+  (read in headless Chrome); that difference is booked there too.
+- `mobile` and `platform`: false and `"Windows"`.
+- `toJSON()`: a new `{brands, mobile, platform}` each call, its brands
+  new objects.
+- `getHighEntropyValues(hints)`: brands, mobile and platform, plus each
+  hint asked for and known, keyed by name as a WebIDL dictionary is
+  converted. It resolves in a task of its own, as Blink posts the
+  resolution. A `hints` that is no sequence of strings, or a `this` that
+  is no NavigatorUAData, rejects the promise; it does not throw.
+  ch-ua-high-entropy-values' permissions policy allows every frame by
+  default, and yonder has no policy that refuses it.
+
+The high-entropy values are the reference's: architecture `"x86"`,
+bitness `"64"`, formFactors `["Desktop"]`, model `""`, platformVersion
+`"10.0.0"`, wow64 false, and the browser's own full version,
+`158.0.8127.108`. That version is uaFullVersion and the two Chrome brands'
+fullVersionList entries; the made-up brand's entry is `"24.0.0.0"`.
+Another major version reads `<major>.0.0.0`, since only 158's build is
+known (`kChromeBuilds`). Every value but the version describes a desktop
+x64 Windows system as the agent string claims one. platformVersion is a
+release of Windows, not a part of the machine; it is the one value here
+that goes past what the agent string says.
+
+All of it says Windows whatever the Chrome agent names. That is booked in
+DEBTS.md § The Chrome agent: yonder presents one Chrome, on Windows.
+
+`tools/test_dom_chrome.inc` holds the reference's values for every hint,
+the descriptors, the frozen list, the task, the rejections, and a page
+that is no secure context.
+
+### CL.6 Every function's name and length (every agent)
+
+WebIDL § 3.7 names an operation's function by its identifier, an
+attribute's getter and setter "get x" and "set x", and an interface object
+by its interface. It makes an operation's `length` the number of required
+arguments of its shortest overload. Chrome does both. libdom's makers
+left most functions with the engine's empty name.
+
+The fix is at the makers. `d_method` and `d_accessor` name every function
+they make, and `d_method_named`, which differed from `d_method` only by
+naming, is gone. A function made another way is named by
+`d_function_name`: `top`'s getter, the getters `d_held_getter` makes,
+`window`'s getter in a binding with an origin, the event handler
+attributes (`onload` and the rest), `MessagePort`'s `onmessage` setter,
+the scroll setters, an iterator's `next`, and the `Event` and `Image`
+constructors. HTML's cross-origin functions keep the names HTML gives
+them, which the cross-origin descriptors already did. Chrome leaves
+`chrome.loadTimes` and `chrome.csi` unnamed (CL.4), and so does libdom.
+
+Lengths were checked two ways. The reference capture gives the
+Navigator's members and the functions in `fnPrint`. Chrome for Testing
+159's lengths for every function reachable from the global (about 10,000)
+were then compared with libdom's under the same sweep. Fifteen differed,
+and fourteen now match: `setTimeout` and `setInterval` 1, `clearTimeout`,
+`clearInterval`, `alert`, `confirm`, `prompt`, `Image`,
+`document.write`, `writeln`, `captureEvents` and `releaseEvents` 0,
+`initEvent` and `createImageData` 1. The fifteenth is
+`IntersectionObserverEntry`: its constructor's length is 1 in the spec and
+libdom, 0 in Chrome, which does not let a page construct one. libdom keeps
+the spec's.
+
+The engine pads a call's arguments with undefined up to the function's
+length and hands the body the caller's count. So lowering a length is safe
+only where the body checks the count before it reads an argument past the
+new length. Every body whose length dropped was read for that, and each
+checks.
+
+`tools/test_dom_names.inc` (the DOM host's `names` part) is the proof.
+It walks every function a page reaches from the global on a secure page:
+the global's own members, each interface object's statics and prototype,
+the window's prototype chain, the objects the global holds, and the
+document. It does this under no agent and under Chrome's. It fails on a
+misnamed function, and on a length that differs from the reference's or
+from Chrome 159's for the members above. ECMAScript's own globals are the
+engine's and are passed over.
+
+WPT's idlharness pages check the same names, so 481 of their subtests in
+fifteen directories pass now and are in the ledger, nearly all of them an
+attribute's or an operation's checks.
+
+### CL.7 How a native function prints (Chrome agent)
+
+V8 prints a function with no source of its own as
+`function <name>() { [native code] }`, on one line
+(`NativeCodeFunctionSourceString` in `src/objects/js-function.cc`).
+`FunctionPrototypeToString` (`src/builtins/builtins-function.cc`) prints a
+bound function the same way with no name, and any other callable object,
+a proxy among them, as `function () { [native code] }`. On a receiver that
+is not callable it throws `kNotGeneric` (`src/common/message-template.h`):
+"Function.prototype.toString requires that 'this' be a Function". QuickJS
+prints a native function on three lines, as Firefox and Safari do.
+
+QuickJS is pinned and not patched for this. Under the Chrome agent the
+facet puts a `toString` of its own over the realm's
+`Function.prototype.toString`. It is made by `d_method_held`, so it is
+native: named `toString`, of length 0, writable and configurable. It throws
+V8's TypeError for a receiver that is no function. It prints a bound
+function or a proxy as V8 does. It tells those two by their engine classes,
+learned at its first call from one of each made of a function no page can
+reach, with the `bind` and `Proxy` taken when the binding's window objects
+are installed, before any page runs (§ 4). Not at the install itself: an
+engine call there whose allocation the engine refused would fail the
+runtime, where a refused binding must leave it usable (`clone.c` learns
+its classes at the first clone for the same reason). Learning them runs
+none of a page's code: the bound function and the proxy are made from a
+function no page can reach, so a `name` getter a page puts on Chrome's
+`toString` that itself prints a function ends, at the first print as at a
+later one. For everything else it asks the engine's `toString`, which
+reads the printed function's `name` as the page left it (the difference
+from V8 below), and changes only the native form's ending, from
+`() {\n    [native code]\n}` to `() { [native code] }`. No source the engine
+accepts ends that way, so a script's function, a class, an arrow and an
+async function print exactly as the engine gives them. That holds even for
+a function whose body is a comment saying `[native code]`.
+
+Under another agent the engine's own is put back, unless the page has put
+one of its own over Chrome's, which is kept; and one a page put over the
+engine's under another agent is kept when the Chrome agent comes. A
+Chrome `toString` the page kept hold of prints as the engine's while
+Chrome's members are not installed, and once the binding is closed: it is
+a built-in of the language, which answers whatever the binding's state.
+One difference is left, a DEBTS.md row: V8
+names a native function by the name it was made with, and QuickJS by its
+`name` property as it stands, read through a getter if the page put one
+there, so a page that redefines a native function's `name` sees the new
+name printed.
+
+`tools/test_dom_chrome.inc` (`dom_chrome_to_string_cases`) holds the
+reference's `fnPrint` text for text. That covers `push`, `toString`
+itself, `eval` (33 characters), `setTimeout`, `fetch`, `createElement`,
+the `userAgent` and `webdriver` getters, `HTMLElement`, `Navigator`,
+`defineProperty`, a bound function, a proxy, a class, an arrow and an
+async function. The test also covers the TypeError, the descriptor, the
+three lines under another agent, the same function when Chrome's agent
+returns, and a page's own `toString` kept;
+`dom_chrome_to_string_held_cases` a `name` getter that prints a function
+and the engine's answer once the binding is closed.
+
+### CL.26 `isTrusted` on every event (every agent)
+
+DOM declares `isTrusted` `[LegacyUnforgeable]` (Chromium's
+`third_party/blink/renderer/core/dom/events/event.idl` says the same), and
+Web IDL defines an unforgeable attribute on the instance, not the
+prototype: an own accessor property, enumerable, not configurable, with a
+getter and no setter. So `Object.getOwnPropertyDescriptor(event,
+'isTrusted')` is a descriptor in every other browser, and a page that asks
+for it is asking whether a person made the event. libdom had it on
+`Event.prototype`, where that answer was `undefined`.
+
+Every event libdom makes, the host's input and a script's `new Event`,
+`document.createEvent` and every subclass alike, is made by
+`d_event_new_proto`, which now defines `isTrusted` on it. The getter is one
+function per realm, `get isTrusted`, made at `d_event_install` by
+`d_accessor` and kept on the binding; `Event.prototype` no longer has the
+member. Web IDL takes the property from the declaring interface's
+unforgeables object, so every event of a realm shares Event's getter.
+Chrome 159, measured headless, makes one getter per interface per realm: a
+`MouseEvent`'s and a `KeyboardEvent`'s differ, and `createEvent('MouseEvent')`
+shares `MouseEvent`'s. libdom follows Web IDL here; a page would have to
+compare two events' getters to see it.
+
+What an event costs: one property defined on a new object, whose shape the
+engine shares across events, and an atom looked up. Measured on the host
+(a million events in a script, cycles counted around it, one CPU,
+optimized build): `new Event` went from about 1,840 to 2,310 cycles, and
+`document.createEvent` from about 6,000 to 6,600. Nothing is allocated for
+the property beyond its slot.
+
+`tools/test_dom_events.inc` (`dom_event_trusted_cases`) holds the
+reference capture's `dom.eventCtors` rows for each interface libdom has
+(`isTrusted=false own=isTrusted`), Chrome's descriptor, the getter's name
+and length, its absence from `Event.prototype`, that it cannot be deleted,
+set or redefined, that `for-in` reaches it first, and a host key event
+that is trusted with the same getter and stops being trusted after
+`initEvent`.
+
+### CL.27 `document.hasFocus()` while a page arrives (every agent)
+
+HTML's "has focus steps" ask whether the document is the top-level
+traversable's, and on the chain to its focused area. A navigation makes
+the new document the navigable's active document when it commits, before
+the parser has run a line, and the document it replaces is unloaded then.
+So in other browsers every script an arriving page runs, inline, at
+`DOMContentLoaded` and at `load`, is told the document has the focus, and
+the page being replaced is gone.
+
+yonder brings a page in differently: the page on screen stays on screen,
+and live, while the next one is parsed (`g.stream`), runs its
+`DOMContentLoaded` (`g.finishing`), and waits for its style sheets
+(`g.coming`), and only then is it swapped in. The focus chain answered for
+the page on screen alone, so an arriving page heard `false`.
+
+The rule: the window's current root is the newest of these that has a
+document: the stream's, then the one finishing, then the one waiting for
+its sheets, then the page on screen. That root's chain has the focus.
+
+| page | state | `hasFocus()` | `activeElement` |
+|---|---|---|---|
+| top-level | arriving (parsed, finishing, waiting for sheets) | true | the body |
+| top-level | on screen, nothing arriving | true | the focused control, the frame holding the focus, else the body |
+| top-level | on screen while another arrives (leaving) | false | the body |
+| frame | of an arriving page | false | the body |
+| frame | of the page on screen, on the focus chain | true | the focused control, a frame below, else the body |
+| frame | of the page on screen, off the chain | false | the body |
+| frame | of a leaving page | false | the body |
+
+`activeElement` is the body (else the document element) whenever nothing
+in the document is focused, focus or not, which libdom already did; an
+inline script in the head, before the body is parsed, reads the document
+element, as HTML has it. Chrome answers `null` there (it gives the body or
+nothing), which is not followed. A script's `focus()` in an arriving page
+is carried out once the page is shown, which is the DEBTS row on `focus()`
+taking effect after the task that asked. A page whose arrival is abandoned
+(a download, a failure, another navigation) leaves the page on screen the
+current root again. The leaving page's own scripts depart as the next
+page's parse begins, so of a leaving page it is its frames that ask.
+
+`tools/pages/focus-arriving.html` writes what an inline script, a
+`DOMContentLoaded` listener and a `load` listener hear; headless Chrome
+159 answers true at all three (once in three runs false at
+`DOMContentLoaded`, headless giving its window the focus late).
+`tools/test_yonder_document.inc` (`document_focus_arriving_case`) holds
+each state: the page being parsed, its script after a fetch, its
+`DOMContentLoaded`, a timer while it waits for its sheet, and `load`, with
+the page on screen answering false while another is parsed or waits.
+
+
+### CL.28 Where the window is (every agent; `isExtended` Chrome's)
+
+CSSOM View gives a window its place on the screen, `screenX` and
+`screenY` with their old names `screenLeft` and `screenTop`, and Chrome's
+Screen adds where the area a window may take begins, `availLeft` and
+`availTop`, beside `availWidth` and `availHeight`. yonder had none of
+them, so a page read `undefined` where every desktop browser has a
+number.
+
+`screenX` and `screenY` are the yonder window's frame origin on os64's
+desktop, the corner its chrome starts at, which
+`os64_gui_window_get_state` reports: the place `outerWidth` and
+`outerHeight` measure from, in the same device pixels (Chromium's
+`LocalDOMWindow::screenX` reads the root window's rectangle as
+`outerWidth` does). That is not the unit `screen`'s members are in here:
+`screen.width` and `availLeft` are CSS pixels at the page's zoom, where
+Chrome gives the window's rectangle and the screen's in one unit. So at a
+zoom other than 1 the four, like `outerWidth` and `outerHeight` before
+them, do not add up with `screen`'s: a DEBTS.md row for all six. The host
+reads them each time a script asks, through
+the view's `position` door, a call into the kernel of its own, so a
+window a person dragged answers where it is now. A drag comes to the
+window as a placement event, but a maximize, a restore or a fit to the
+screen comes as none, so a kept value could be wrong; the question is one
+system call, and a page asks it rarely. A frame
+answers its top-level window's place, as it answers its `outerWidth`.
+The four are `[Replaceable]`, as Chrome's `window.idl` has them.
+
+yonder tells a page its window may take the whole display (`screen`'s
+`availWidth` is its `width`), so the area begins at the display's corner
+and `availLeft` and `availTop` are 0, in CSS pixels at the page's zoom as
+`availWidth` is.
+
+`screen.isExtended` is Window Management's, `[SecureContext]` in
+Chromium's `screen.idl`: Chrome has it, Firefox does not, so it is there
+under the Chrome agent alone and only in a secure context, and answers
+false: os64 shows its desktop on one display. Chrome's `screen.onchange`,
+which goes with it, is not made (the Screen here is no event target).
+
+Tests: `tools/test_dom_view.inc` (`dom_view_position_cases`: no door
+reads 0, each read asks the door, a move between reads, the accessor's
+shape and order, `[Replaceable]`), `tools/test_dom_platform.inc` (an area
+away from the corner, above the origin and then left of it, at a zoom of
+1.25),
+`tools/test_dom_chrome.inc` (`isExtended` under the Chrome agent, gone
+under Firefox's and in an insecure page), and
+`tools/test_yonder_document.inc` (`document_window_place_case`: yonder's
+door, the window moved between two reads, a refused read).
+
+### CL.29 A census of the members a page asks for (diagnostics, every agent)
+
+A diagnostic, off unless yonder's diagnostics are on. yonder's page record
+listed every global a page reached for and the window lacked (`MISSING
+global <name>`), and nothing for the members of the platform's own
+objects, so no record could say that a page read `navigator.webdriver`
+before yonder had it. It now lists those too: `MISSING member
+Navigator.connection` for a member of an instance or a prototype, and
+`MISSING member Notification::permission` for one of a constructor itself.
+
+The engine hears it (libjs patch 0052, after 0008's global census): libdom
+marks the objects it watches, and a lookup on a marked object itself (its
+receiver, not a forward from another object) that runs off the end of its
+chain is handed to libdom with the object, behind the
+global census's one test on the lookup path, so with diagnostics off a
+lookup costs what it did, and libdom installs nothing. libdom's table says
+what each marked object is heard as: every constructor on `window` and its
+`prototype` when the census is installed, before the page runs (the
+platform's interfaces and the language's constructors), and `navigator`,
+`screen`, `performance`, `history`, `location` and the document. Elements,
+events, every other object, and the page's own constructors are not
+watched. A framed page's `location` forwards its lookups to the object
+behind it, which the engine hears nothing for, so the forward tells its
+own miss. The engine's own reads are lookups like a page's
+(`JSON.stringify` asking for `toJSON`, a promise asking for `then`), so a
+line says a name was asked for and not found; whether Chrome has it is the
+comparison's to say. yonder leaves out a name a page plainly made up (one with `_` or
+`$` outside an UPPER_CASE constant, or past 64 characters) and puts the
+line together on the stack, so a name heard before allocates nothing.
+YONDER_DIAGNOSTICS.md's paragraph on the member census says what is
+counted and what is not.
+
+It changes no answer: the page gets what the engine always gave, `in`,
+`hasOwnProperty` and a descriptor query are not lookups and are not heard,
+and nothing of a page's script is read. Tests: the DOM host's
+`member-miss` part (each watched object, a prototype, a constructor, the
+language's, and what is not heard, a forwarded lookup among them),
+yonder's diag case (the record's lines and counts, made-up names left out,
+and a framed page's `location`), and `tools/test_js_prepare.py` (0052's
+placement).

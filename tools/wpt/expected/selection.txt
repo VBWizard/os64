@@ -30892,6 +30892,14 @@ idlharness.window.html	Partial interface mixin GlobalEventHandlers: member names
 idlharness.window.html	Partial interface mixin GlobalEventHandlers: original interface mixin defined
 idlharness.window.html	Selection interface object length
 idlharness.window.html	Selection interface object name
+idlharness.window.html	Selection interface: attribute anchorNode
+idlharness.window.html	Selection interface: attribute anchorOffset
+idlharness.window.html	Selection interface: attribute direction
+idlharness.window.html	Selection interface: attribute focusNode
+idlharness.window.html	Selection interface: attribute focusOffset
+idlharness.window.html	Selection interface: attribute isCollapsed
+idlharness.window.html	Selection interface: attribute rangeCount
+idlharness.window.html	Selection interface: attribute type
 idlharness.window.html	Selection interface: calling addRange(Range) on getSelection() with too few arguments must throw TypeError
 idlharness.window.html	Selection interface: calling collapse(Node?, optional unsigned long) on getSelection() with too few arguments must throw TypeError
 idlharness.window.html	Selection interface: calling containsNode(Node, optional boolean) on getSelection() with too few arguments must throw TypeError

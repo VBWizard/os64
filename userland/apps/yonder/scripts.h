@@ -267,6 +267,9 @@ typedef struct {
     // (devicePixelRatio), given `opaque`; NULL is 1000.
     os64_dom_screen_t screen;
     uint32_t (*zoom)(void *opaque);
+    // The machine's installed memory in bytes, for navigator.deviceMemory
+    // under the Chrome agent (os64_dom_options_t's memory); 0, not known.
+    uint64_t memory;
     // A script's requests, fetch() and XMLHttpRequest's (dom.h § A
     // SCRIPT'S REQUESTS), given `opaque`. `request` submits the page
     // `serial`'s request `token` and answers its job id (cancelled through
@@ -875,7 +878,13 @@ uint64_t yonder_scripts_tasks(const yonder_scripts_t *scripts);
 // How many bytes the last task handed to document.write: the audit's too.
 uint64_t yonder_scripts_written(const yonder_scripts_t *scripts);
 
+// The page's agent: the provider every binding of this page reads it from
+// (os64_dom_set_user_agent), its own now and each frame's as it is bound.
 void yonder_scripts_set_user_agent(yonder_scripts_t *scripts, const char *(*provider)(void *), void *opaque);
+// The agent the provider answers changed (CHROME_LIKE.md § 4): every live
+// binding of this page, its own and each frame's, reads it again now. A
+// root's call; a frame's host is refused.
+void yonder_scripts_agent_changed(yonder_scripts_t *scripts);
 // document.cookie's provider (os64_dom_set_cookies), copied, for the
 // binding made now or later. NULL: the document is cookie-averse.
 void yonder_scripts_set_cookies(yonder_scripts_t *scripts, const os64_dom_cookies_t *cookies);

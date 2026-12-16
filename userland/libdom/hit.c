@@ -119,8 +119,8 @@ int d_hit_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
                                dom->shadow_root_proto != NULL ? dom->shadow_root_proto->value : JS_UNDEFINED};
     for (int i = 0; i < 2; i++)
         if (JS_IsObject(targets[i]) &&
-            (d_method_named(dom, ctx, targets[i], "elementFromPoint", from_point, 2, H_ONE) < 0 ||
-             d_method_named(dom, ctx, targets[i], "elementsFromPoint", from_point, 2, H_ALL) < 0))
+            (d_method(dom, ctx, targets[i], "elementFromPoint", from_point, 2, H_ONE) < 0 ||
+             d_method(dom, ctx, targets[i], "elementsFromPoint", from_point, 2, H_ALL) < 0))
             return -1;
     return 0;
 }

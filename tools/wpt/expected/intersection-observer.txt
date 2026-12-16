@@ -29,6 +29,12 @@ idlharness.window.html	Element includes ParentNode: member names are unique
 idlharness.window.html	Element includes Slottable: member names are unique
 idlharness.window.html	IntersectionObserver interface object length
 idlharness.window.html	IntersectionObserver interface object name
+idlharness.window.html	IntersectionObserver interface: attribute delay
+idlharness.window.html	IntersectionObserver interface: attribute root
+idlharness.window.html	IntersectionObserver interface: attribute rootMargin
+idlharness.window.html	IntersectionObserver interface: attribute scrollMargin
+idlharness.window.html	IntersectionObserver interface: attribute thresholds
+idlharness.window.html	IntersectionObserver interface: attribute trackVisibility
 idlharness.window.html	IntersectionObserver interface: calling observe(Element) on observer with too few arguments must throw TypeError
 idlharness.window.html	IntersectionObserver interface: calling unobserve(Element) on observer with too few arguments must throw TypeError
 idlharness.window.html	IntersectionObserver interface: existence and properties of interface object
@@ -48,6 +54,14 @@ idlharness.window.html	IntersectionObserver interface: observer must inherit pro
 idlharness.window.html	IntersectionObserver must be primary interface of observer
 idlharness.window.html	IntersectionObserverEntry interface object length
 idlharness.window.html	IntersectionObserverEntry interface object name
+idlharness.window.html	IntersectionObserverEntry interface: attribute boundingClientRect
+idlharness.window.html	IntersectionObserverEntry interface: attribute intersectionRatio
+idlharness.window.html	IntersectionObserverEntry interface: attribute intersectionRect
+idlharness.window.html	IntersectionObserverEntry interface: attribute isIntersecting
+idlharness.window.html	IntersectionObserverEntry interface: attribute isVisible
+idlharness.window.html	IntersectionObserverEntry interface: attribute rootBounds
+idlharness.window.html	IntersectionObserverEntry interface: attribute target
+idlharness.window.html	IntersectionObserverEntry interface: attribute time
 idlharness.window.html	IntersectionObserverEntry interface: existence and properties of interface object
 idlharness.window.html	IntersectionObserverEntry interface: existence and properties of interface prototype object
 idlharness.window.html	IntersectionObserverEntry interface: existence and properties of interface prototype object's "constructor" property

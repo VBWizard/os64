@@ -477,6 +477,32 @@ void way_identity_h2(const way_identity_t *id, way_dest_t dest, const struct os6
 bool way_identity_lines(const way_identity_t *id, const way_metadata_t *m, const way_origin_t *to,
                         unsigned given, char *out, size_t cap);
 
+// ── The Chrome agent ────────────────────────────────────────────────────
+//
+// THE ONE QUESTION "is this the Chrome agent?" (CHROME_LIKE.md § 4): an
+// agent is Chrome's when it holds `Chrome/` followed by a major version
+// (one to five digits, not zero, ending at a dot, a space or the string's
+// end), and that version is the answer, 0 for any other agent. The brands
+// Chrome sends beside its User-Agent follow from this answer alone.
+unsigned way_chrome_major(const char *agent);
+
+// The brands Chrome names itself by at `major` (UA Client Hints' "create
+// arbitrary brands"; the order and the GREASE brand as Chromium derives
+// them from the major version): Chromium, Google Chrome, and a
+// made-up brand at a low version, in an order that changes with `major`.
+// Both Chrome's brands carry `major`.
+#define WAY_CHROME_BRANDS 3
+typedef struct {
+    char brand[16];
+    unsigned version;
+} way_brand_t;
+void way_chrome_brands(unsigned major, way_brand_t out[WAY_CHROME_BRANDS]);
+
+// sec-ch-ua's value for `major` (`"Chromium";v="158", ...`, a Structured
+// Field list), written NUL-terminated into `out`: its length, or 0 when it
+// does not fit in `cap`, with `out` empty.
+size_t way_chrome_brand_list(unsigned major, char *out, size_t cap);
+
 // ── A response's headers, for the judgements ────────────────────────────
 
 // What came back. `headers` is a header block in wire order. `omitted`

@@ -416,9 +416,9 @@ int d_idle_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     static const JSClassDef deadline_class = {.class_name = "IdleDeadline", .finalizer = deadline_finalizer};
     JSValue prototype;
     if (d_interface_class(dom, ctx, global, os64_js_class_id(&deadline_slot), &deadline_class, &prototype) < 0 ||
-        d_method_named(dom, ctx, prototype, "timeRemaining", idle_member, 0, I_TIME_REMAINING) < 0 ||
+        d_method(dom, ctx, prototype, "timeRemaining", idle_member, 0, I_TIME_REMAINING) < 0 ||
         d_accessor(dom, ctx, prototype, "didTimeout", idle_member, I_DID_TIMEOUT, false) < 0 ||
-        d_method_named(dom, ctx, global, "requestIdleCallback", idle_member, 1, I_REQUEST) < 0)
+        d_method(dom, ctx, global, "requestIdleCallback", idle_member, 1, I_REQUEST) < 0)
         return -1;
-    return d_method_named(dom, ctx, global, "cancelIdleCallback", idle_member, 1, I_CANCEL);
+    return d_method(dom, ctx, global, "cancelIdleCallback", idle_member, 1, I_CANCEL);
 }

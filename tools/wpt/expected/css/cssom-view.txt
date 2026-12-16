@@ -324,6 +324,7 @@ idlharness.html	Document includes GlobalEventHandlers: member names are unique
 idlharness.html	Document includes NonElementParentNode: member names are unique
 idlharness.html	Document includes ParentNode: member names are unique
 idlharness.html	Document includes XPathEvaluatorBase: member names are unique
+idlharness.html	Document interface: attribute scrollingElement
 idlharness.html	Document interface: calling elementFromPoint(double, double) on document with too few arguments must throw TypeError
 idlharness.html	Document interface: calling elementsFromPoint(double, double) on document with too few arguments must throw TypeError
 idlharness.html	Document interface: document must inherit property "elementFromPoint(double, double)" with the proper type
@@ -334,6 +335,14 @@ idlharness.html	Element includes GeometryUtils: member names are unique
 idlharness.html	Element includes NonDocumentTypeChildNode: member names are unique
 idlharness.html	Element includes ParentNode: member names are unique
 idlharness.html	Element includes Slottable: member names are unique
+idlharness.html	Element interface: attribute clientHeight
+idlharness.html	Element interface: attribute clientLeft
+idlharness.html	Element interface: attribute clientTop
+idlharness.html	Element interface: attribute clientWidth
+idlharness.html	Element interface: attribute scrollHeight
+idlharness.html	Element interface: attribute scrollLeft
+idlharness.html	Element interface: attribute scrollTop
+idlharness.html	Element interface: attribute scrollWidth
 idlharness.html	Element interface: calling scroll(optional ScrollToOptions) on document.createElement("div") with too few arguments must throw TypeError
 idlharness.html	Element interface: calling scroll(optional ScrollToOptions) on document.createElement("img") with too few arguments must throw TypeError
 idlharness.html	Element interface: calling scroll(optional ScrollToOptions) on document.createElementNS("x", "y") with too few arguments must throw TypeError
@@ -416,6 +425,9 @@ idlharness.html	HTMLElement interface: document.createElement("img") must inheri
 idlharness.html	HTMLElement interface: document.createElement("img") must inherit property "offsetWidth" with the proper type
 idlharness.html	MediaQueryList interface object length
 idlharness.html	MediaQueryList interface object name
+idlharness.html	MediaQueryList interface: attribute matches
+idlharness.html	MediaQueryList interface: attribute media
+idlharness.html	MediaQueryList interface: attribute onchange
 idlharness.html	MediaQueryList interface: existence and properties of interface object
 idlharness.html	MediaQueryList interface: existence and properties of interface prototype object
 idlharness.html	MediaQueryList interface: existence and properties of interface prototype object's "constructor" property
@@ -433,6 +445,10 @@ idlharness.html	MediaQueryListEvent interface: existence and properties of inter
 idlharness.html	MediaQueryListEvent interface: existence and properties of interface prototype object's "constructor" property
 idlharness.html	MediaQueryListEvent interface: existence and properties of interface prototype object's @@unscopables property
 idlharness.html	MediaQueryListEvent must be primary interface of new MediaQueryListEvent("change")
+idlharness.html	MouseEvent interface: attribute pageX
+idlharness.html	MouseEvent interface: attribute pageY
+idlharness.html	MouseEvent interface: attribute x
+idlharness.html	MouseEvent interface: attribute y
 idlharness.html	MouseEvent interface: new MouseEvent("foo") must inherit property "pageX" with the proper type
 idlharness.html	MouseEvent interface: new MouseEvent("foo") must inherit property "pageY" with the proper type
 idlharness.html	MouseEvent interface: new MouseEvent("foo") must inherit property "x" with the proper type
@@ -468,6 +484,12 @@ idlharness.html	Range interface: new Range() must inherit property "getBoundingC
 idlharness.html	Range interface: new Range() must inherit property "getClientRects()" with the proper type
 idlharness.html	Screen interface object length
 idlharness.html	Screen interface object name
+idlharness.html	Screen interface: attribute availHeight
+idlharness.html	Screen interface: attribute availWidth
+idlharness.html	Screen interface: attribute colorDepth
+idlharness.html	Screen interface: attribute height
+idlharness.html	Screen interface: attribute pixelDepth
+idlharness.html	Screen interface: attribute width
 idlharness.html	Screen interface: existence and properties of interface object
 idlharness.html	Screen interface: existence and properties of interface prototype object
 idlharness.html	Screen interface: existence and properties of interface prototype object's "constructor" property
@@ -514,6 +536,10 @@ idlharness.html	Window interface: window must inherit property "pageYOffset" wit
 idlharness.html	Window interface: window must inherit property "resizeBy(long, long)" with the proper type
 idlharness.html	Window interface: window must inherit property "resizeTo(long, long)" with the proper type
 idlharness.html	Window interface: window must inherit property "screen" with the proper type
+idlharness.html	Window interface: window must inherit property "screenLeft" with the proper type
+idlharness.html	Window interface: window must inherit property "screenTop" with the proper type
+idlharness.html	Window interface: window must inherit property "screenX" with the proper type
+idlharness.html	Window interface: window must inherit property "screenY" with the proper type
 idlharness.html	Window interface: window must inherit property "scroll(optional ScrollToOptions)" with the proper type
 idlharness.html	Window interface: window must inherit property "scroll(unrestricted double, unrestricted double)" with the proper type
 idlharness.html	Window interface: window must inherit property "scrollBy(optional ScrollToOptions)" with the proper type

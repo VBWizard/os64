@@ -209,6 +209,20 @@ JSValue d_event_new_proto(os64_dom_t *dom, JSContext *ctx, JSValueConst prototyp
                       .detail = {JS_UNDEFINED, JS_UNDEFINED, JS_UNDEFINED, JS_UNDEFINED, JS_UNDEFINED},
                       .custom_detail = JS_NULL};
     JS_SetOpaque(object, event);
+    /* isTrusted is [LegacyUnforgeable] (DOM § 2.2), so Web IDL puts it on
+     * the event itself: an own accessor, enumerable and not configurable,
+     * its getter the realm's one function. The property is all an event
+     * costs over its fields; the shape it makes is the engine's, shared by
+     * every event that follows. */
+    JSAtom name = JS_NewAtom(ctx, "isTrusted");
+    if (name == JS_ATOM_NULL ||
+        JS_DefinePropertyGetSet(ctx, object, name, JS_DupValue(ctx, dom->event_trusted_get->value), JS_UNDEFINED,
+                                JS_PROP_ENUMERABLE) < 0) {
+        JS_FreeAtom(ctx, name);
+        JS_FreeValue(ctx, object);
+        return JS_EXCEPTION;
+    }
+    JS_FreeAtom(ctx, name);
     return object;
 }
 
@@ -2399,6 +2413,33 @@ static int define_constants(JSContext *ctx, JSValueConst target)
     return 0;
 }
 
+/* isTrusted's getter, made by d_accessor on an object of its own so it is
+ * named and called as every attribute's is, then taken off it: events hold
+ * it themselves (d_event_new_proto), and Event.prototype does not. */
+static int trusted_getter(os64_dom_t *dom, JSContext *ctx)
+{
+    JSValue holder = JS_NewObject(ctx);
+    if (JS_IsException(holder)) return -1;
+    JSValue get = JS_UNDEFINED;
+    if (d_accessor(dom, ctx, holder, "isTrusted", event_member, E_TRUSTED, false) >= 0) {
+        JSPropertyDescriptor descriptor;
+        JSAtom name = JS_NewAtom(ctx, "isTrusted");
+        if (name != JS_ATOM_NULL && JS_GetOwnProperty(ctx, &descriptor, holder, name) == 1) {
+            get = descriptor.getter;
+            JS_FreeValue(ctx, descriptor.setter);
+            JS_FreeValue(ctx, descriptor.value);
+        }
+        JS_FreeAtom(ctx, name);
+    }
+    JS_FreeValue(ctx, holder);
+    if (!JS_IsFunction(ctx, get)) {
+        JS_FreeValue(ctx, get);
+        return -1;
+    }
+    dom->event_trusted_get = d_retain(dom, ctx, get);
+    return dom->event_trusted_get == NULL ? -1 : 0;
+}
+
 int d_event_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
 {
     dom->event_class = os64_js_class_id(&event_slot);
@@ -2411,19 +2452,24 @@ int d_event_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         {"currentTarget", E_CURRENT, false}, {"eventPhase", E_PHASE, false},
         {"bubbles", E_BUBBLES, false}, {"cancelable", E_CANCELABLE, false},
         {"defaultPrevented", E_PREVENTED, false}, {"returnValue", E_RETURN_VALUE, true},
-        {"cancelBubble", E_CANCEL_BUBBLE, true}, {"timeStamp", E_TIME, false}, {"isTrusted", E_TRUSTED, false}
+        {"cancelBubble", E_CANCEL_BUBBLE, true}, {"timeStamp", E_TIME, false}
     };
     static const struct { const char *name; int magic, argc; } methods[] = {
         {"preventDefault", E_PREVENT, 0}, {"stopPropagation", E_STOP, 0},
-        {"stopImmediatePropagation", E_STOP_NOW, 0}, {"initEvent", E_INIT, 3}
+        {"stopImmediatePropagation", E_STOP_NOW, 0}, {"initEvent", E_INIT, 1}
     };
     int result = define_constants(ctx, prototype);
     for (size_t i = 0; result >= 0 && i < sizeof(members) / sizeof(members[0]); i++)
         result = d_accessor(dom, ctx, prototype, members[i].name, event_member, members[i].magic, members[i].writable);
     for (size_t i = 0; result >= 0 && i < sizeof(methods) / sizeof(methods[0]); i++)
         result = d_method(dom, ctx, prototype, methods[i].name, event_member, methods[i].argc, methods[i].magic);
+    if (result >= 0) result = trusted_getter(dom, ctx);
     JSValue constructor = result >= 0 ? JS_NewCFunctionDataOwnRealm(ctx, event_construct, 1, 0, 1, &dom->anchor->value)
                                       : JS_EXCEPTION;
+    if (!JS_IsException(constructor) && d_function_name(ctx, constructor, "", "Event") < 0) {
+        JS_FreeValue(ctx, constructor);
+        constructor = JS_EXCEPTION;
+    }
     if (JS_IsException(constructor)) {
         JS_FreeValue(ctx, prototype);
         return -1;
@@ -2516,7 +2562,7 @@ int d_custom_event_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     if (dom->custom_prototype == NULL) return -1;
     JSValueConst prototype = dom->custom_prototype->value;
     if (d_accessor(dom, ctx, prototype, "detail", event_member, E_DETAIL, false) < 0 ||
-        d_method_named(dom, ctx, prototype, "initCustomEvent", event_member, 1, E_INIT_CUSTOM) < 0)
+        d_method(dom, ctx, prototype, "initCustomEvent", event_member, 1, E_INIT_CUSTOM) < 0)
         return -1;
     JSValue event_interface = JS_GetPropertyStr(ctx, global, "Event");
     if (JS_IsException(event_interface)) return -1;
@@ -2773,6 +2819,11 @@ int d_event_handler_named(os64_dom_t *dom, JSContext *ctx, JSValueConst prototyp
                                       : JS_NewCFunctionDataOwnRealm(ctx, named_handler_property, 1, D_SET, 2, data);
     JS_FreeValue(ctx, data[0]);
     JS_FreeValue(ctx, data[1]);
+    if (!JS_IsException(set) &&
+        (d_function_name(ctx, get, "get ", name) < 0 || d_function_name(ctx, set, "set ", name) < 0)) {
+        JS_FreeValue(ctx, set);
+        set = JS_EXCEPTION;
+    }
     if (JS_IsException(set)) {
         JS_FreeValue(ctx, get);
         if (atom != JS_ATOM_NULL) JS_FreeAtom(ctx, atom);
@@ -3334,7 +3385,7 @@ int d_message_event_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global
     static const char *const names[] = {"data", "origin", "lastEventId", "source", "ports"};
     for (int i = 0; i < 5; i++)
         if (d_accessor(dom, ctx, prototype, names[i], message_event_member, i, false) < 0) return -1;
-    if (d_method_named(dom, ctx, prototype, "initMessageEvent", message_event_member, 1, G_INIT) < 0) return -1;
+    if (d_method(dom, ctx, prototype, "initMessageEvent", message_event_member, 1, G_INIT) < 0) return -1;
     JSValue event_interface = JS_GetPropertyStr(ctx, global, "Event");
     if (JS_IsException(event_interface)) return -1;
     JSValue interface = d_interface_new(ctx, "MessageEvent", 1, message_event_constructor, prototype,
@@ -4071,7 +4122,7 @@ int d_ui_events_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         int magic = kMembers[i].kind << 8 | kMembers[i].member;
         int result = kMembers[i].argc < 0
             ? d_accessor(dom, ctx, prototype, kMembers[i].name, ui_member, magic, false)
-            : d_method_named(dom, ctx, prototype, kMembers[i].name, ui_member, kMembers[i].argc, magic);
+            : d_method(dom, ctx, prototype, kMembers[i].name, ui_member, kMembers[i].argc, magic);
         if (result < 0) return -1;
     }
     /* interfaces[D_UI_NONE] is Event's, which UIEvent and SubmitEvent

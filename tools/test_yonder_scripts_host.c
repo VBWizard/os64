@@ -11,6 +11,18 @@ static int64_t pointer_host_rect(int64_t handle, os64_gui_rect_t *rect)
     (void)handle; *rect = (os64_gui_rect_t){60,80,800,600}; return 0;
 }
 #define os64_gui_window_get_content_rect pointer_host_rect
+/* Where the window is, hosted: refused, as the syscall stub refuses it,
+ * until a case places the window (host_window_placed, the state it gives
+ * host_window_state_now). A refusal writes zeros, which no caller reads. */
+static bool host_window_placed;
+static os64_gui_window_state_t host_window_state_now;
+static int64_t host_window_state(int64_t handle, os64_gui_window_state_t *st)
+{
+    (void)handle;
+    *st = host_window_placed ? host_window_state_now : (os64_gui_window_state_t){0};
+    return host_window_placed ? 0 : -1;
+}
+#define os64_gui_window_get_state host_window_state
 /* The display's frames, hosted: a request is counted and answered by no
  * compositor; a case opens a frame itself (host_frame, below). */
 static unsigned host_frame_requests;
@@ -1768,7 +1780,7 @@ static void switch_cases(void) {
     strcpy(saved_agent,"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
                        "Chrome/154.0.0.0 Safari/537.36");
     const char *started=starting_agent();
-    check(started!=NULL && strstr(started,"Chrome/157.0.0.0")!=NULL && yonder_agent_identity(started)!=NULL,
+    check(started!=NULL && strstr(started,"Chrome/158.0.0.0")!=NULL && yonder_agent_identity(started)!=NULL,
           "agent: a saved Chrome 154 preset starts as today's Chrome preset, its lines with it");
     strcpy(saved_agent,"Mozilla/3.0 (compatible)");
     started=starting_agent();
@@ -7188,7 +7200,7 @@ static void loop_view_media_device(void) {
           flow_box_for(g.page.tree,probe_id("d"))==NULL,
         "media device: with no screen read, the default's, as screen reports it");
     loop_drop();
-    s_screen=(os64_dom_screen_t){1920,1080,1920,1040,24};
+    s_screen=(os64_dom_screen_t){1920,1080,1920,1040,24,0,0};
     loop_page(page);
     bool shown=loop_settle() && view_turns() && probe_text_is("out","1920:true:true:false") &&
                flow_box_for(g.page.tree,probe_id("d"))!=NULL;
@@ -10287,6 +10299,28 @@ static void diag_page_cases(void) {
     check(has(text,"\nverdict: 1 MISSING\nMISSING global noSuchGlobal (3)\n") && !has(text,"global self"),
         "diag: `typeof noSuchGlobal`, `window.noSuchGlobal` and `self.noSuchGlobal` are one MISSING line counting all three asks");
     check(!strcmp(g.badge_text,"MISSING 1") && !g.badge.hidden,"diag: the badge shows the file's own token and count");
+    loop_drop();
+
+    /* navigator.noSuchMember and its kin: `member:` lines, counted once a
+     * name, the page's path unchanged; a name a page made up, an element's
+     * and a found member are not lines. With the frames' switch on, the
+     * page's location is an object that forwards its lookups; either way
+     * it is heard for itself and not for an object made over it, a symbol
+     * or an index. */
+    loop_page("<p id=out>x</p><script>var a=[navigator.noSuchMember,navigator.noSuchMember,Navigator.noSuchStatic,"
+        "screen.MAX_THING,navigator._mine,navigator.$x,navigator.my_flag,document.body.noSuchMember,navigator.userAgent,"
+        "location.noSuchPlace,location['noSuchPlace'],Object.create(location).noSuchOther,location[Symbol.iterator],"
+        "location[7],location.href,String(location)];"
+        "document.getElementById('out').textContent=String('noSuchMember' in navigator)+' '+typeof a[0]+' '+typeof a[9]</script>");
+    check(loop_settle() && probe_text_is("out","false undefined undefined"),
+        "diag: the page that asks navigator and its location for what they lack sees what it always saw");
+    yonder_diag_file_name(g.page.diag,name,sizeof(name)); text=diag_file("/tmp/diag",name);
+    bool members=has(text,"\nverdict: 4 MISSING\n") && has(text,"\nMISSING member Navigator.noSuchMember (2)\n") &&
+          has(text,"\nMISSING member Navigator::noSuchStatic (1)\n") && has(text,"\nMISSING member Screen.MAX_THING (1)\n") &&
+          has(text,"\nMISSING member Location.noSuchPlace (2)\n") && !has(text,"noSuchOther") &&
+          !has(text,"_mine") && !has(text,"$x") && !has(text,"my_flag") && !has(text,"HTML");
+    check(members,"diag: a member the platform's object lacks is a member: line, a made-up name and an element's are none");
+    if(!members) fprintf(stderr,"%s\n",text);
     loop_drop();
 
     /* A dying script, and a timer that dies after the page arrived. */
@@ -15991,6 +16025,36 @@ static void frames_child_cases(void) {
           probe_text_is("out","true,true") && frames_children(&g.page)==1,
           "frames child: and touched, it is refused a window");
     probe_drop();
+
+    /* The agent changed in Settings reaches the page and its live frame at
+     * once, and a frame admitted after it is given the same (CHROME_LIKE.md
+     * § 4). */
+    const char *chrome = NULL;
+    for (size_t i = 0; i < yonder_agent_npresets(); i++)
+        if (way_chrome_major(yonder_agent_preset(i)->agent) != 0) chrome = yonder_agent_preset(i)->agent;
+    const char *was = g.way.agent;
+    probe_page("<p id=out>-</p><iframe id=a></iframe><iframe id=b></iframe>",true);
+    frames_turn();
+    static const char kAgents[] =
+        "var a=document.getElementById('a').contentWindow;"
+        "document.getElementById('out').textContent=[navigator.vendor,a.navigator.vendor,typeof window.chrome,"
+        "typeof a.chrome%s].join(',')";
+    char said[512];
+    snprintf(said,sizeof(said),kAgents,"");
+    check(chrome!=NULL && frames_js(said) && probe_text_is("out",",,undefined,undefined"),
+          "frames child: yonder's own agent, in the page and its frame");
+    agent_use(chrome);
+    check(frames_js(said) && probe_text_is("out","Google Inc.,Google Inc.,object,object"),
+          "frames child: the Chrome agent set in Settings reaches the page and its live frame");
+    snprintf(said,sizeof(said),kAgents,",document.getElementById('b').contentWindow.navigator.vendor");
+    check(frames_js(said) && probe_text_is("out","Google Inc.,Google Inc.,object,object,Google Inc."),
+          "frames child: and a frame admitted after it");
+    agent_use(YONDER_AGENT);
+    check(frames_js(said) && probe_text_is("out",",,undefined,undefined,"),
+          "frames child: and back, every one of them");
+    probe_drop();
+    g.way.agent = was;
+    g.way.identity = yonder_agent_identity(was);
 
     /* Birth by script and by a timer with no relayout, then the touch. */
     probe_page("<p id=out>-</p><script>"

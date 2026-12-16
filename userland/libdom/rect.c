@@ -259,8 +259,8 @@ int d_rect_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
             if (d_accessor(dom, ctx, proto, kNames[j], member, readonly ? j : j | R_WRITABLE_ONLY,
                            !readonly && j < R_TOP) < 0)
                 return -1;
-        if (d_method_named(dom, ctx, constructor, "fromRect", from_rect, 0, readonly) < 0) return -1;
-        if (readonly && d_method_named(dom, ctx, proto, "toJSON", member, 0, R_JSON) < 0) return -1;
+        if (d_method(dom, ctx, constructor, "fromRect", from_rect, 0, readonly) < 0) return -1;
+        if (readonly && d_method(dom, ctx, proto, "toJSON", member, 0, R_JSON) < 0) return -1;
         parent = constructor;
         parent_proto = proto;
     }

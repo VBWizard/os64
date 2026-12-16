@@ -14,6 +14,9 @@
 #include "quickjs.h"
 
 #define D_BUCKETS 256
+/* HTML's PDF viewer plugins, and the MIME types each has (chrome.c). */
+#define D_PDF_PLUGINS 5
+#define D_PDF_TYPES 2
 #define D_SET 0x1000
 /* Function-data magic is signed 16-bit; member policy occupies positive bits. */
 #define D_WINDOW_MEMBER 0x4000
@@ -424,9 +427,10 @@ struct DTimer {
      * D_TIMER_SITE_PAST past it, 0 for none. */
     uint16_t site;
     bool interval;
-    /* One the binding set for itself (d_timer_add), which clearTimeout and
-     * clearInterval cannot reach: its id is drawn from the page's count,
-     * so a page could name it. */
+    /* One the binding set, for itself (d_timer_add) or for a page's
+     * function (d_timer_page), which clearTimeout and clearInterval cannot
+     * reach: its id is drawn from the page's count, so a page could name
+     * it. */
     bool binding;
     JSValue callback;
     /* In settings mode callback aliases captured.value; captured owns it. */
@@ -772,6 +776,38 @@ struct os64_dom {
     DValue *languages, *plugins, *mime_types;
     const char *(*user_agent)(void *opaque);
     void *user_agent_opaque;
+    /* The binding's agent (CHROME_LIKE.md § 4): the text the provider gave
+     * when the host last set it (d_agent_changed), copied, which every
+     * member that says the agent reads; NULL for yonder's own. */
+    char *agent;
+    /* The Chrome major whose members are installed now (chrome.c), 0 while
+     * none are: set once all of them are in place, cleared once they are
+     * taken away. Taking them away cannot delete a property a page made
+     * non-configurable: that name stays, with the page's own value or with
+     * a getter of Chrome's, which refuses as one a page kept does. */
+    unsigned chrome_major;
+    /* HTML's PDF viewer plugins and their MIME types (chrome.c), made the
+     * first time they are shown, NULL before; pdf_shown is
+     * whether navigator.plugins and mimeTypes hold them now, which is
+     * HTML's "PDF viewer supported" (pdfViewerEnabled). */
+    DValue *pdf_plugins[D_PDF_PLUGINS], *pdf_types[D_PDF_PLUGINS][D_PDF_TYPES];
+    bool pdf_shown;
+    /* navigator.userAgentData under the Chrome agent (chrome.c): the
+     * NavigatorUAData interface object, the one instance and its frozen
+     * brands, made the first time they are shown, NULL before; the brands
+     * are remade when they are shown for another major (ua_brands_major). */
+    DValue *ua_interface, *ua_data, *ua_brands;
+    unsigned ua_brands_major;
+    /* Function.prototype.toString under the Chrome agent (chrome.c):
+     * Function.prototype, the engine's toString, bind and Proxy, taken at
+     * the binding's install (d_chrome_install), before any page ran, and
+     * Chrome's own toString, made the first time it is put in place; NULL
+     * without the Modern Web's switch. A bound function's class and a
+     * proxy's are learned at Chrome's toString's first call (fn_classes),
+     * with that bind and Proxy, from a function no page can reach. */
+    DValue *fn_prototype, *to_string_engine, *to_string_chrome, *fn_bind, *fn_proxy;
+    JSClassID bound_class, proxy_class;
+    bool fn_classes;
     os64_dom_cookies_t cookies;
     DValue *prototypes[D_PROTO_COUNT];
     DValue *buckets[D_BUCKETS];
@@ -798,6 +834,10 @@ struct os64_dom {
      * d_event_install): levels of the chain with the Modern Web surface on
      * or off; its row names them. */
     DValue *event_target_prototype, *window_prototype;
+    /* isTrusted's getter, "get isTrusted", made once at d_event_install and
+     * shared by every event of this realm: isTrusted is [LegacyUnforgeable],
+     * so each event holds it as an own accessor (d_event_new_proto). */
+    DValue *event_trusted_get;
     bool sweep_pending;
     DListener *invoking;
     /* THE TURN'S OWN LISTS, so a check the loop makes every turn, or after
@@ -1152,6 +1192,13 @@ struct os64_dom {
     JSAtom handle_symbols[3];
     void (*global_miss)(void *opaque, const char *name);
     void *global_miss_opaque;
+    /* The member census (os64_dom_set_member_miss): its hook, and the
+     * objects it watches with the interface each is heard as, sorted by
+     * address (DCensus, classic.c). */
+    void (*member_miss)(void *opaque, const char *interface, const char *name, bool statics);
+    void *member_miss_opaque;
+    struct DCensus *census;
+    uint32_t census_count;
     /* The Window's name index (window_index.inc), NULL until a named lookup
      * made once the binding is installed (window_index_open, set by
      * install_binding as it finishes). */
@@ -1258,6 +1305,15 @@ JSValue d_window_proxy(JSContext *, DBrowsingContext *);
  * when a hook is listening and the name is a string; -1 with an exception
  * pending when the text cannot be made. */
 int d_global_miss_heard(os64_dom_t *, JSContext *, JSAtom name);
+/* The same for the member census (os64_dom_set_member_miss): a name a
+ * lookup on `object` did not find, told as the engine tells a miss on a
+ * marked object, for an object whose lookups the engine cannot hear end
+ * (one that forwards them to another). Nothing while either census is
+ * off, for an object the census does not watch, or for a symbol or an
+ * index; -1 with an exception pending when the text cannot be made. */
+int d_member_miss_heard(os64_dom_t *, JSContext *, JSValueConst object, JSAtom name);
+/* The member census's table, given back (binding_free; no engine call). */
+void d_member_census_free(os64_dom_t *);
 void d_window_proxy_drain(os64_dom_t *);
 os64_dom_t *d_window_proxy_target(JSValueConst);
 JSValue d_window_identity(os64_dom_t *, JSContext *);
@@ -1309,6 +1365,9 @@ DBrowsingContext *d_frame_child(const DBrowsingContext *parent, const os64_html_
 int d_frame_ask(os64_dom_t *holder, const os64_html_node_t *element);
 void d_frame_list_free(os64_dom_t *dom);
 void d_navigation_authority_free(os64_dom_cluster_t *);
+/* Whether the binding is closed, or its cluster poisoned or drained: what
+ * d_context refuses first, for a member that answers without it. */
+bool d_closed(const os64_dom_t *dom);
 bool d_context(os64_dom_t *dom, JSContext *ctx, const char *abi);
 /* Scheduling eligibility is separate from retained-object usability. */
 bool d_activity_eligible(const os64_dom_t *dom);
@@ -1415,14 +1474,41 @@ DValue *d_intrinsic(os64_dom_t *dom, JSContext *ctx, JSValueConst from, const ch
 /* Whether `value` is the very object `held` holds (false for NULL): the
  * brand check of a member of an object the binding makes one of. */
 bool d_same_object(JSValueConst value, const DValue *held);
+/* THE RECEIVER'S BINDING, for a member of an object each window has one
+ * of. A page can take such a member from one window's interface and call
+ * it on another window's object, and other browsers answer for the window
+ * of the object it is called on. This is that window's binding: `dom`
+ * when `self` is its own object of `kind`, else the binding of its cluster
+ * whose object it is and that was made with the Modern Web's objects or
+ * without them as `dom` was. NULL, with a TypeError pending, when there
+ * is none. The binding found is not asked at d_context's door: a
+ * cluster's members close together, and one whose install failed holds no
+ * object to be found by. What its member reads through a provider is
+ * refused there once its document has departed, as for its own member. */
+typedef enum { D_RECEIVER_NAVIGATOR, D_RECEIVER_SCREEN, D_RECEIVER_PLUGINS, D_RECEIVER_MIME_TYPES } DReceiver;
+os64_dom_t *d_receiver_binding(os64_dom_t *dom, JSContext *ctx, JSValueConst self, DReceiver kind);
 /* A member's function is made with JS_NewCFunctionDataOwnRealm (patch
  * 0051): its body is handed the context it was made in, whoever calls it,
  * so what a frame's member makes, throws and measures for its parent is
  * the frame's, as WebIDL's operations and attributes run in their own
  * realm. NATIVE_CALLER is still the realm current before the call, for
- * the checks that ask (member_access). */
+ * the checks that ask (member_access). Each is named as WebIDL names
+ * it: an operation `name`, an attribute's functions "get name" and "set
+ * name"; `argc` is an operation's `length`, its count of required
+ * arguments. The engine pads a call's arguments with undefined up to the
+ * length and hands the body the caller's own count, so a body reads an
+ * argument at or past the length only after checking that count. */
 int d_method(os64_dom_t *dom, JSContext *ctx, JSValueConst target,
              const char *name, JSCFunctionData *fn, int argc, int magic);
+/* d_method whose function also holds `held`, its data[1]. */
+int d_method_held(os64_dom_t *dom, JSContext *ctx, JSValueConst target, const char *name, JSCFunctionData *fn,
+                  int argc, int magic, JSValueConst held);
+/* `function`'s name made `prefix` and `name` together, as WebIDL names a
+ * member's function (§ 3.7): "" and an operation's or an interface's
+ * identifier, "get " or "set " and an attribute's. A function the engine
+ * makes has the empty name until it is given one. 0, or -1 with an
+ * exception pending. */
+int d_function_name(JSContext *ctx, JSValueConst function, const char *prefix, const char *name);
 int d_accessor(os64_dom_t *dom, JSContext *ctx, JSValueConst target,
                const char *name, JSCFunctionData *fn, int magic, bool writable);
 /* A getter-only accessor `name` on `target`, with `flags`, answering
@@ -1431,10 +1517,6 @@ int d_accessor(os64_dom_t *dom, JSContext *ctx, JSValueConst target,
  * (core.c). */
 int d_held_getter(os64_dom_t *dom, JSContext *ctx, JSValueConst target, const char *name, JSValueConst held,
                   int flags);
-/* d_method whose function's `name` is its own, as WebIDL names an
- * operation; the Modern Web's rows make theirs so. */
-int d_method_named(os64_dom_t *dom, JSContext *ctx, JSValueConst target,
-                   const char *name, JSCFunctionData *fn, int argc, int magic);
 JSValue d_wrap(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node);
 /* d_wrap for an interface's constructor: a node with no wrapper yet gets
  * one whose prototype is `prototype` when that is an object (new.target's,
@@ -1573,6 +1655,13 @@ void d_timer_free(os64_dom_t *dom);
  * nothing. */
 uint32_t d_timer_add(os64_dom_t *dom, JSContext *ctx, JSValue callback, uint64_t delay);
 void d_timer_cancel(os64_dom_t *dom, uint32_t id);
+/* A page's function called once with `argument`, in a task of its own: a
+ * timeout of no delay made by setTimeout's own steps, so what those do
+ * for a handler the page set they do for this one (its settings captured,
+ * its script recorded, the window its `this`, no call once the settings
+ * it was captured under have retired). The page cannot clear it. 0, or -1
+ * with an exception pending. */
+int d_timer_page(os64_dom_t *dom, JSContext *ctx, JSValueConst function, JSValueConst argument);
 void d_window_free(os64_dom_t *dom);
 int d_event_kind(const char *type);
 /* A handler slot noticed in a content attribute must keep its place among
@@ -1652,7 +1741,9 @@ JSValue d_event_new(os64_dom_t *dom, JSContext *ctx, const char *type, bool bubb
  * fires so (a checkbox's input). */
 void d_event_set_composed(os64_dom_t *dom, JSValueConst event);
 /* d_event_new with the event's prototype `prototype` when it is an object
- * (an Event interface's own, PopStateEvent's and the rest), else Event's. */
+ * (an Event interface's own, PopStateEvent's and the rest), else Event's.
+ * Every event libdom makes, the host's and a script's, is made here, and
+ * given its own isTrusted here. */
 JSValue d_event_new_proto(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype, const char *type,
                           bool bubbles, bool cancelable, bool trusted);
 /* `new Event(type, {bubbles, cancelable})`'s steps, the event's prototype
@@ -1949,6 +2040,23 @@ bool d_secure_context(const os64_dom_t *context);
 int d_bars_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 int d_external_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 int d_crypto_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
+/* The binding's agent changed (classic.c, CHROME_LIKE.md § 4): the
+ * provider is read once and its text copied (dom->agent), and everything
+ * that follows the agent is brought to it here. */
+void d_agent_changed(os64_dom_t *dom);
+/* The Chrome agent's own members (chrome.c): put in place, taken away, or
+ * taken away and put back for another major, to match dom->agent. */
+void d_chrome_agent(os64_dom_t *dom);
+/* What the Modern Web's window objects row installs for the Chrome agent
+ * whatever the agent (chrome.c): HTML's Plugin and MimeType interfaces,
+ * and the intrinsics Chrome's toString uses, taken before any page runs. */
+int d_chrome_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
+/* What navigator.plugins (`plugins`) or navigator.mimeTypes holds while
+ * the PDF viewer is shown: its length, its entry at `index` and the one
+ * named `name` (a new reference, or null). */
+uint32_t d_pdf_list_length(const os64_dom_t *dom, bool plugins);
+JSValue d_pdf_list_item(os64_dom_t *dom, JSContext *ctx, bool plugins, uint32_t index);
+JSValue d_pdf_list_named(os64_dom_t *dom, JSContext *ctx, bool plugins, const char *name);
 void d_audio_contexts_reap(os64_dom_t *dom);
 bool d_audio_decode_poll(os64_dom_t *);
 bool d_audio_decode_due(const os64_dom_t *);
@@ -2203,6 +2311,9 @@ bool d_dom_exception_fields(JSValueConst value, const char **name, const char **
  * window. `*out` borrows the prototype from the entry that holds it. */
 int d_interface_class(os64_dom_t *dom, JSContext *ctx, JSValueConst global, JSClassID id,
                       const JSClassDef *definition, JSValue *out);
+/* The same interface made and not named: its interface object, for a
+ * caller that names it on window itself, or an exception. */
+JSValue d_interface_made(os64_dom_t *dom, JSContext *ctx, JSClassID id, const JSClassDef *definition, JSValue *out);
 /* WebIDL's ArrayBufferView (encoding.c): the kind of typed array `value`
  * is (a JSTypedArrayEnum), D_VIEW_DATA_VIEW for a DataView, -1 for
  * anything else, and -2 with an exception pending when the engine's
@@ -2235,8 +2346,9 @@ JSValue d_blob_url_member(JSContext *ctx, JSValueConst self, int argc, JSValueCo
 os64_dom_blob_t *d_blob_url_take(os64_dom_t *dom, const char *url);
 /* WebIDL's shape for an interface's members, in place on its prototype
  * (window.c): each own operation enumerable, as d_method makes none, and
- * each attribute's functions named "get x" and "set x", as d_accessor makes
- * them nameless. `constructor` and symbol-keyed properties keep theirs. */
+ * each attribute's functions named "get x" and "set x", which a member
+ * made some other way than d_accessor may not be. `constructor` and
+ * symbol-keyed properties keep theirs. */
 int d_idl_members(JSContext *ctx, JSValueConst prototype);
 /* crypto.subtle, SubtleCrypto and CryptoKey on `crypto_prototype`
  * (subtle.c); crypto.c calls it on a secure page only. */
@@ -2988,6 +3100,15 @@ int d_message_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 double d_performance_now(const os64_dom_t *dom);
 /* performance.now() at `at_us` on the host's microsecond clock. */
 double d_performance_at(const os64_dom_t *dom, uint64_t at_us);
+/* The navigation's timing as performance has it: timeOrigin, each
+ * milestone in milliseconds after it (-1 for one that has not happened,
+ * since one reached at the origin is 0), performance.now(), and how the
+ * navigation came about. */
+void d_performance_milestones(os64_dom_t *dom, double *origin, double at[OS64_DOM_TIMING_COUNT], double *now,
+                              os64_dom_navigation_type_t *type);
+/* The navigation entry's nextHopProtocol, which chrome.loadTimes()'s
+ * connection fields follow (performance.c). */
+const char *d_next_hop_protocol(const os64_dom_t *dom);
 /* The instant a frame the host names is sampled at: `frame_us` on the
  * host's microsecond clock, or the clock now if that is earlier
  * (OS64_DOM_FRAME_NOW is always later), so a frame's time never passes

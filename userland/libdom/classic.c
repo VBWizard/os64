@@ -302,7 +302,7 @@ enum { C_IMAGES, C_FORMS, C_ELEMENTS, C_STYLE, C_TITLE, C_NAME, C_SRC, C_WIDTH, 
        C_CAPTURE, C_IMAGE, C_NAVIGATOR, C_USER_AGENT, C_APP_NAME, C_APP_VERSION, C_PLATFORM,
        C_APP_CODE_NAME, C_PRODUCT, C_PRODUCT_SUB, C_VENDOR, C_VENDOR_SUB, C_LANGUAGE, C_LANGUAGES, C_ON_LINE,
        C_COOKIE_ENABLED, C_HARDWARE_CONCURRENCY, C_MAX_TOUCH_POINTS, C_PDF_VIEWER, C_PLUGINS, C_MIME_TYPES,
-       C_JAVA_ENABLED, C_CURRENT_EVENT, C_LEGACY_ARGUMENTS, C_COOKIE };
+       C_WEBDRIVER, C_JAVA_ENABLED, C_CURRENT_EVENT, C_LEGACY_ARGUMENTS, C_COOKIE };
 
 /* The room a document.cookie read starts with, doubled until the whole
  * answer fits: a page's cookies are rarely more, and a jar may hold far more
@@ -310,13 +310,13 @@ enum { C_IMAGES, C_FORMS, C_ELEMENTS, C_STYLE, C_TITLE, C_NAME, C_SRC, C_WIDTH, 
  * own allocation budget bounds. */
 #define COOKIE_READ_FIRST (16 * 1024)
 
-/* Agent-derived members borrow the provider's text through interpretation
- * and copying. Constant Navigator members need no identity-provider call. */
+/* The members that say the agent read the binding's copy of it
+ * (d_agent_changed), refused, as the host's services are, once the
+ * document's are inactive. Constant Navigator members read nothing. */
 static JSValue agent_member(os64_dom_t *dom, JSContext *ctx, int magic)
 {
-    if (!d_provider_begin(dom, ctx)) return JS_EXCEPTION;
-    const char *agent = dom->user_agent != NULL ? dom->user_agent(dom->user_agent_opaque) : NULL;
-    if (agent == NULL) agent = "yonder/1.0 (os64)";
+    if (!d_delivery_active(dom)) return d_error(ctx, "InvalidStateError", "The document's host service is inactive");
+    const char *agent = dom->agent != NULL ? dom->agent : "yonder/1.0 (os64)";
     const char *text = agent;
     switch (magic) {
     case C_APP_VERSION: {
@@ -330,16 +330,15 @@ static JSValue agent_member(os64_dom_t *dom, JSContext *ctx, int magic)
         break;
     case C_PRODUCT_SUB:
         /* HTML's compatibility mode follows the browser identity the host
-         * supplies: Chrome, WebKit, or the Gecko-shaped fallback. */
-        text = contains(agent,"Chrome/") || contains(agent,"Safari/") ? "20030107" : "20100101";
+         * supplies: Chrome (way_chrome_major), WebKit, or the Gecko-shaped
+         * fallback. */
+        text = way_chrome_major(agent) != 0 || contains(agent,"Safari/") ? "20030107" : "20100101";
         break;
     case C_VENDOR:
-        text = contains(agent,"Chrome/") ? "Google Inc." : contains(agent,"Safari/") ? "Apple Computer, Inc." : "";
+        text = way_chrome_major(agent) != 0 ? "Google Inc." : contains(agent,"Safari/") ? "Apple Computer, Inc." : "";
         break;
     }
-    JSValue result = JS_NewString(ctx, text);
-    d_provider_leave(dom);
-    return result;
+    return JS_NewString(ctx, text);
 }
 
 static JSValue classic(JSContext *ctx, JSValueConst self, int argc,
@@ -402,8 +401,9 @@ static JSValue classic(JSContext *ctx, JSValueConst self, int argc,
     }
     if (magic == C_CURRENT_EVENT) return dom->current_event != NULL ? JS_DupValue(ctx,dom->current_event->value) : JS_UNDEFINED;
     if (magic >= C_USER_AGENT && magic <= C_JAVA_ENABLED) {
-        if (!JS_IsObject(self) || JS_VALUE_GET_PTR(self) != JS_VALUE_GET_PTR(dom->navigator->value))
-            return JS_ThrowTypeError(ctx, "Navigator member requires navigator");
+        /* The navigator it is called on answers, from its own window. */
+        dom = d_receiver_binding(dom, ctx, self, D_RECEIVER_NAVIGATOR);
+        if (dom == NULL) return JS_EXCEPTION;
         switch (magic) {
         case C_USER_AGENT: case C_APP_VERSION: case C_PLATFORM: case C_PRODUCT_SUB: case C_VENDOR:
             return agent_member(dom, ctx, magic);
@@ -428,9 +428,14 @@ static JSValue classic(JSContext *ctx, JSValueConst self, int argc,
         case C_HARDWARE_CONCURRENCY: return JS_NewInt32(ctx, 4);
         /* Pointer Events: a mouse, no touch screen. */
         case C_MAX_TOUCH_POINTS: return JS_NewInt32(ctx, 0);
-        /* There is no PDF viewer, so HTML's plugin and MIME type lists are
-         * empty (§ 8.9.1.6). */
-        case C_PDF_VIEWER: case C_JAVA_ENABLED: return JS_FALSE;
+        /* HTML's "PDF viewer supported" (§ 8.9.1.6), which yonder claims
+         * under the Chrome agent alone (chrome.c). */
+        case C_PDF_VIEWER: return JS_NewBool(ctx, dom->pdf_shown);
+        case C_JAVA_ENABLED: return JS_FALSE;
+        /* WebDriver's NavigatorAutomationInformation: true while a remote
+         * end drives the browser, and nothing here can drive it. A page reads
+         * an absent attribute as one somebody removed. */
+        case C_WEBDRIVER: return JS_FALSE;
         case C_PLUGINS: return JS_DupValue(ctx, dom->plugins->value);
         default: return JS_DupValue(ctx, dom->mime_types->value);
         }
@@ -510,6 +515,29 @@ void os64_dom_set_user_agent(os64_dom_t *dom, const char *(*provider)(void *), v
     if (dom == NULL || dom->closed || dom->departure_finishing || dom->departure_finished) return;
     dom->user_agent = provider;
     dom->user_agent_opaque = opaque;
+    d_agent_changed(dom);
+}
+
+/* THE BINDING'S AGENT (CHROME_LIKE.md § 4) is one state: the provider's
+ * text when the host last set it, copied here, which every member that
+ * says the agent reads, and everything else that follows the agent is
+ * brought to it in this call, so no read answers for the agent before
+ * (Chrome's members stay as they were only when the realm cannot be
+ * entered, d_chrome_agent). A provider that cannot be asked (the
+ * document's services inactive), or a copy the binding's budget refuses,
+ * leaves yonder's own. */
+void d_agent_changed(os64_dom_t *dom)
+{
+    char *copy = NULL;
+    if (dom->user_agent != NULL && d_provider_enter(dom)) {
+        const char *agent = dom->user_agent(dom->user_agent_opaque);
+        size_t length = agent != NULL ? os64_strlen(agent) : 0;
+        if (agent != NULL && (copy = d_alloc(dom, length + 1)) != NULL) os64_memcpy(copy, agent, length + 1);
+        d_provider_leave(dom);
+    }
+    d_free(dom, dom->agent);
+    dom->agent = copy;
+    d_chrome_agent(dom);
 }
 
 void os64_dom_set_cookies(os64_dom_t *dom, const os64_dom_cookies_t *cookies)
@@ -562,6 +590,204 @@ void os64_dom_set_global_miss(os64_dom_t *dom, void (*heard)(void *opaque, const
         dom->global_miss_opaque = heard != NULL ? opaque : NULL;
         JS_SetGlobalMissHandler(ctx, heard != NULL ? global_miss : NULL, heard != NULL ? dom : NULL);
     }
+}
+
+/* THE MEMBER CENSUS (os64_dom_set_member_miss). The engine hears a miss
+ * on an object libdom marked (JS_SetMemberMissHeard, libjs patch 0052) and
+ * gives the object back; this table says which interface it is heard as.
+ * It is made when the hook is installed and holds no reference. An entry
+ * whose object the page let go is asked for only if an object made at its
+ * address is marked: one starts unmarked, this binding marks only as it
+ * makes a new table, which replaces the whole of the old one, and another
+ * binding of the same runtime can (a DEBTS.md row). The table asked is
+ * the running script's binding's, so a script reading another window's
+ * objects is heard for none of them. */
+typedef struct DCensus {
+    const void *object;
+    char *name;
+    bool statics;
+} DCensus;
+
+void d_member_census_free(os64_dom_t *dom)
+{
+    for (uint32_t i = 0; i < dom->census_count; i++) d_free(dom, dom->census[i].name);
+    d_free(dom, dom->census);
+    dom->census = NULL;
+    dom->census_count = 0;
+}
+
+static void member_miss(void *opaque, JSValueConst object, const char *name)
+{
+    os64_dom_t *dom = opaque;
+    const void *at = JS_VALUE_GET_PTR(object);
+    uint32_t low = 0, high = dom->census_count;
+    while (low < high) {
+        uint32_t mid = low + (high - low) / 2;
+        if ((uintptr_t)dom->census[mid].object < (uintptr_t)at) low = mid + 1;
+        else high = mid;
+    }
+    if (low == dom->census_count || dom->census[low].object != at) return;
+    if (dom->member_miss != NULL && d_provider_enter(dom)) {
+        dom->member_miss(dom->member_miss_opaque, dom->census[low].name, name, dom->census[low].statics);
+        d_provider_leave(dom);
+    }
+}
+
+int d_member_miss_heard(os64_dom_t *dom, JSContext *ctx, JSValueConst object, JSAtom name)
+{
+    if (dom->member_miss == NULL || dom->global_miss == NULL) return 0;
+    JSValue value = JS_AtomToValue(ctx, name);
+    if (JS_IsException(value)) return -1;
+    int result = 0;
+    if (JS_IsString(value)) {
+        const char *text = JS_ToCString(ctx, value);
+        if (text == NULL) result = -1;
+        else {
+            /* A name of digits alone is taken for an index, which the
+             * engine does not hear. */
+            const char *at = text;
+            while (*at >= '0' && *at <= '9') at++;
+            if (*at != '\0' || at == text) member_miss(dom, object, text);
+        }
+        JS_FreeCString(ctx, text);
+    }
+    JS_FreeValue(ctx, value);
+    return result;
+}
+
+/* `object` into the table at `*n` as `name`, and marked. False on no
+ * memory. */
+static bool census_add(os64_dom_t *dom, DCensus *table, uint32_t *n, JSValueConst object, const char *name,
+                       bool statics)
+{
+    size_t length = os64_strlen(name);
+    char *copy = d_alloc(dom, length + 1);
+    if (copy == NULL) return false;
+    os64_memcpy(copy, name, length + 1);
+    table[(*n)++] = (DCensus){JS_VALUE_GET_PTR(object), copy, statics};
+    JS_SetMemberMissHeard(object, true);
+    return true;
+}
+
+/* Each constructor on window (a data property whose value is a
+ * constructor: the platform's interfaces and the language's own, as there
+ * are no others before a page runs) and its prototype, then those of the
+ * six objects a page asks most of that window has. -1 on no memory or a
+ * failed read of window's names. */
+static int census_make(os64_dom_t *dom, JSContext *ctx)
+{
+    static const char *const kObjects[] = {"Navigator", "Screen", "Performance", "History", "Location", "Document"};
+    JSAtom prototype = JS_NewAtom(ctx, "prototype");
+    if (prototype == JS_ATOM_NULL) return -1;
+    JSValue global = JS_GetGlobalObject(ctx);
+    JSPropertyEnum *own = NULL;
+    uint32_t own_count = 0;
+    if (JS_GetOwnPropertyNames(ctx, &own, &own_count, global, JS_GPN_STRING_MASK) < 0) {
+        JS_FreeValue(ctx, global);
+        JS_FreeAtom(ctx, prototype);
+        return -1;
+    }
+    size_t room = (size_t)own_count * 2 + sizeof(kObjects) / sizeof(kObjects[0]);
+    DCensus *table = d_alloc(dom, room * sizeof(*table));
+    uint32_t n = 0;
+    bool fine = table != NULL;
+    for (uint32_t i = 0; fine && i < own_count; i++) {
+        JSPropertyDescriptor desc;
+        int found = JS_GetOwnProperty(ctx, &desc, global, own[i].atom);
+        if (found < 0) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+            continue;
+        }
+        if (found == 0) continue;
+        JSValue constructor = (desc.flags & JS_PROP_GETSET) == 0 ? desc.value : JS_UNDEFINED;
+        JS_FreeValue(ctx, desc.getter);
+        JS_FreeValue(ctx, desc.setter);
+        if (JS_IsConstructor(ctx, constructor)) {
+            const char *name = JS_AtomToCString(ctx, own[i].atom);
+            JSPropertyDescriptor proto;
+            int has = name != NULL ? JS_GetOwnProperty(ctx, &proto, constructor, prototype) : -1;
+            if (has < 0) JS_FreeValue(ctx, JS_GetException(ctx));
+            if (name != NULL) fine = census_add(dom, table, &n, constructor, name, true);
+            if (has > 0) {
+                if (fine && (proto.flags & JS_PROP_GETSET) == 0 && JS_IsObject(proto.value))
+                    fine = census_add(dom, table, &n, proto.value, name, false);
+                JS_FreeValue(ctx, proto.value);
+                JS_FreeValue(ctx, proto.getter);
+                JS_FreeValue(ctx, proto.setter);
+            }
+            JS_FreeCString(ctx, name);
+        }
+        JS_FreeValue(ctx, constructor);
+    }
+    JS_FreePropertyEnum(ctx, own, own_count);
+    JS_FreeValue(ctx, global);
+    /* The six are the binding's own, the objects window's getters answer,
+     * taken where it keeps them and not through the getters: a framed
+     * window's members answer only inside a settings scope, and a read
+     * that missed would be the global census's to hear. A classic window
+     * has no screen and no performance. A framed window's location is an
+     * object that forwards its lookups, which the engine hears nothing
+     * for: its entry is the one its own forward asks (location_get). */
+    const DValue *held[] = {dom->navigator, dom->screen, dom->performance, dom->history, dom->location};
+    for (size_t i = 0; fine && i < sizeof(held) / sizeof(held[0]); i++)
+        if (held[i] != NULL && JS_IsObject(held[i]->value))
+            fine = census_add(dom, table, &n, held[i]->value, kObjects[i], false);
+    if (fine && dom->document != NULL) {
+        JSValue document = d_wrap(dom, ctx, dom->document->document);
+        if (JS_IsException(document)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+            fine = false;
+        }
+        else if (JS_IsObject(document)) fine = census_add(dom, table, &n, document, kObjects[5], false);
+        JS_FreeValue(ctx, document);
+    }
+    JS_FreeAtom(ctx, prototype);
+    /* By address, for member_miss's search, an insertion sort, which keeps
+     * the order names were met in: an object window names twice (an
+     * alias, `webkitURL` beside `URL`) keeps the first. */
+    for (uint32_t i = 1; fine && i < n; i++) {
+        DCensus entry = table[i];
+        uint32_t k = i;
+        for (; k > 0 && (uintptr_t)table[k - 1].object > (uintptr_t)entry.object; k--) table[k] = table[k - 1];
+        table[k] = entry;
+    }
+    uint32_t kept = 0;
+    for (uint32_t i = 0; fine && i < n; i++) {
+        if (kept != 0 && table[kept - 1].object == table[i].object) d_free(dom, table[i].name);
+        else table[kept++] = table[i];
+    }
+    if (fine) n = kept;
+    if (!fine) {
+        for (uint32_t i = 0; i < n; i++) d_free(dom, table[i].name);
+        d_free(dom, table);
+        return -1;
+    }
+    dom->census = table;
+    dom->census_count = n;
+    return 0;
+}
+
+void os64_dom_set_member_miss(os64_dom_t *dom,
+                              void (*heard)(void *opaque, const char *interface, const char *name, bool statics),
+                              void *opaque)
+{
+    if (dom == NULL || dom->closed || (heard != NULL && !d_delivery_active(dom))) return;
+    /* As the global hook's: the native route is cleared before the context
+     * is asked for, which a failed realm cannot lend. */
+    if (heard == NULL) {
+        dom->member_miss = NULL;
+        dom->member_miss_opaque = NULL;
+    }
+    os64_js_outcome_t outcome;
+    JSContext *ctx = os64_js_realm_context(dom->realm, OS64_JS_ABI_ID, &outcome);
+    if (ctx == NULL) return;
+    JS_SetMemberMissHandler(ctx, NULL, NULL);
+    d_member_census_free(dom);
+    if (heard == NULL) return;
+    if (census_make(dom, ctx) < 0) return;
+    dom->member_miss = heard;
+    dom->member_miss_opaque = opaque;
+    JS_SetMemberMissHandler(ctx, member_miss, dom);
 }
 
 /* An interface object: there to be named, never to be called. */
@@ -833,19 +1059,24 @@ JSValue d_interface_new(JSContext *ctx, const char *name, int length, JSCFunctio
     return JS_EXCEPTION;
 }
 
+JSValue d_interface_made(os64_dom_t *dom, JSContext *ctx, JSClassID id, const JSClassDef *definition, JSValue *out)
+{
+    if (!JS_IsRegisteredClass(dom->engine, id) && JS_NewClass(dom->engine, id, definition) < 0) return JS_EXCEPTION;
+    JSValue prototype = JS_NewObject(ctx);
+    DValue *held = d_retain(dom, ctx, prototype);
+    if (held == NULL) return JS_EXCEPTION;
+    JS_SetClassProto(ctx, id, JS_DupValue(ctx, prototype));
+    *out = held->value;
+    return d_interface_new(ctx, definition->class_name, 0, NULL, prototype, JS_UNDEFINED);
+}
+
 int d_interface_class(os64_dom_t *dom, JSContext *ctx, JSValueConst global, JSClassID id,
                       const JSClassDef *definition, JSValue *out)
 {
-    if (!JS_IsRegisteredClass(dom->engine, id) && JS_NewClass(dom->engine, id, definition) < 0) return -1;
-    JSValue prototype = JS_NewObject(ctx);
-    DValue *held = d_retain(dom, ctx, prototype);
-    if (held == NULL) return -1;
-    JS_SetClassProto(ctx, id, JS_DupValue(ctx, prototype));
-    JSValue f = d_interface_new(ctx, definition->class_name, 0, NULL, prototype, JS_UNDEFINED);
+    JSValue f = d_interface_made(dom, ctx, id, definition, out);
     if (JS_IsException(f) ||
         JS_DefinePropertyValueStr(ctx, global, definition->class_name, f, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0)
         return -1;
-    *out = held->value;
     return 0;
 }
 
@@ -869,7 +1100,7 @@ int d_classic_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     if (dom->options.modern) {
         static const char *const kModern[] = {"appCodeName", "product", "productSub", "vendor", "vendorSub",
             "language", "languages", "onLine", "cookieEnabled", "hardwareConcurrency", "maxTouchPoints",
-            "pdfViewerEnabled", "plugins", "mimeTypes"};
+            "pdfViewerEnabled", "plugins", "mimeTypes", "webdriver"};
         _Static_assert(sizeof(kModern) / sizeof(kModern[0]) == C_JAVA_ENABLED - C_APP_CODE_NAME,
                        "a name for each Modern Web navigator attribute");
         for (unsigned i = 0; i < sizeof(kModern) / sizeof(kModern[0]); i++)
@@ -893,16 +1124,19 @@ int d_classic_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         d_accessor(dom,ctx,image,"src",classic,C_SRC,true) < 0 ||
         d_accessor(dom,ctx,image,"width",classic,C_WIDTH,true) < 0 ||
         d_accessor(dom,ctx,image,"height",classic,C_HEIGHT,true) < 0 ||
-        d_method(dom,ctx,doc,"captureEvents",classic,1,C_CAPTURE) < 0 ||
-        d_method(dom,ctx,doc,"releaseEvents",classic,1,C_CAPTURE) < 0 ||
+        d_method(dom,ctx,doc,"captureEvents",classic,0,C_CAPTURE) < 0 ||
+        d_method(dom,ctx,doc,"releaseEvents",classic,0,C_CAPTURE) < 0 ||
         d_implementation_classic(dom,ctx) < 0 || d_attr_classic(dom,ctx) < 0) return -1;
     const unsigned named_kinds[] = {D_PROTO_IMAGE,D_PROTO_FORM,D_PROTO_INPUT,
         D_PROTO_TEXTAREA,D_PROTO_SELECT,D_PROTO_BUTTON};
     for (unsigned i = 0; i < sizeof(named_kinds)/sizeof(named_kinds[0]); i++)
         if (d_accessor(dom,ctx,dom->prototypes[named_kinds[i]]->value,
                        "name",classic,C_NAME,true) < 0) return -1;
-    JSValue constructor = JS_NewCFunctionDataOwnRealm(ctx,classic,2,C_IMAGE,1,&dom->anchor->value);
+    JSValue constructor = JS_NewCFunctionDataOwnRealm(ctx,classic,0,C_IMAGE,1,&dom->anchor->value);
     if (JS_IsException(constructor)) return -1;
+    if (d_function_name(ctx,constructor,"","Image") < 0) {
+        JS_FreeValue(ctx,constructor);return -1;
+    }
     if (!JS_SetConstructorBit(ctx,constructor,true) || JS_SetConstructor(ctx,constructor,image) < 0) {
         JS_FreeValue(ctx,constructor);return -1;
     }

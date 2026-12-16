@@ -317,17 +317,17 @@ static JSValue session_member(JSContext *ctx, JSValueConst self, int argc, JSVal
 {
     os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);
     if (dom == NULL) return JS_EXCEPTION;
-    struct DMediaSession *ms = dom->media_session;
     bool set = (magic & D_SET) != 0;
     magic &= ~D_SET;
     if (magic == S_NAVIGATOR) {
-        if (!JS_IsObject(self) || JS_VALUE_GET_PTR(self) != JS_VALUE_GET_PTR(dom->navigator->value))
-            return JS_ThrowTypeError(ctx, "Expected a Navigator");
-        return JS_DupValue(ctx, ms->object->value);
+        /* The session of the window whose navigator it is called on. */
+        dom = d_receiver_binding(dom, ctx, self, D_RECEIVER_NAVIGATOR);
+        if (dom == NULL) return JS_EXCEPTION;
+        return JS_DupValue(ctx, dom->media_session->object->value);
     }
     /* The receiver's session, which a method borrowed from another
      * window's prototype must act on, not its own binding's. */
-    ms = JS_GetOpaque(self, os64_js_class_id(&session_slot));
+    struct DMediaSession *ms = JS_GetOpaque(self, os64_js_class_id(&session_slot));
     if (ms == NULL) return JS_ThrowTypeError(ctx, "Expected a MediaSession");
     dom = ms->dom;
     switch (magic) {
@@ -445,10 +445,10 @@ int d_media_session_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global
         return -1;
     if (d_accessor(dom, ctx, session_prototype, "metadata", session_member, S_METADATA, true) < 0 ||
         d_accessor(dom, ctx, session_prototype, "playbackState", session_member, S_PLAYBACK, true) < 0 ||
-        d_method_named(dom, ctx, session_prototype, "setActionHandler", session_member, 2, S_SET_ACTION) < 0 ||
-        d_method_named(dom, ctx, session_prototype, "setPositionState", session_member, 0, S_SET_POSITION) < 0 ||
-        d_method_named(dom, ctx, session_prototype, "setMicrophoneActive", session_member, 1, S_MICROPHONE) < 0 ||
-        d_method_named(dom, ctx, session_prototype, "setCameraActive", session_member, 1, S_CAMERA) < 0)
+        d_method(dom, ctx, session_prototype, "setActionHandler", session_member, 2, S_SET_ACTION) < 0 ||
+        d_method(dom, ctx, session_prototype, "setPositionState", session_member, 0, S_SET_POSITION) < 0 ||
+        d_method(dom, ctx, session_prototype, "setMicrophoneActive", session_member, 1, S_MICROPHONE) < 0 ||
+        d_method(dom, ctx, session_prototype, "setCameraActive", session_member, 1, S_CAMERA) < 0)
         return -1;
     JSValue session = JS_NewObjectClass(ctx, (int)session_id);
     ms->object = d_retain(dom, ctx, session);

@@ -344,6 +344,6 @@ int d_canvas_text_install(os64_dom_t *dom,JSContext *ctx,JSValueConst global,JSV
     const char *styles[]={"font","textAlign","textBaseline","direction"};
     for(unsigned i=0;i<4;++i)if(d_accessor(dom,ctx,prototype,styles[i],style_member,i,true)<0)return -1;
     const char *methods[]={"measureText","fillText","strokeText"};
-    for(unsigned i=0;i<3;++i)if(d_method_named(dom,ctx,prototype,methods[i],text_method,i?3:1,i)<0)return -1;
+    for(unsigned i=0;i<3;++i)if(d_method(dom,ctx,prototype,methods[i],text_method,i?3:1,i)<0)return -1;
     return 0;
 }

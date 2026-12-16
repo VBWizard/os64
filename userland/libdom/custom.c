@@ -1693,8 +1693,8 @@ int d_custom_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         {"whenDefined", M_WHEN_DEFINED, 1}, {"upgrade", M_UPGRADE, 1},
     };
     for (size_t i = 0; i < sizeof(kMembers) / sizeof(kMembers[0]); i++)
-        if (d_method_named(dom, ctx, prototype, kMembers[i].name, registry_member, kMembers[i].argc,
-                           kMembers[i].magic) < 0)
+        if (d_method(dom, ctx, prototype, kMembers[i].name, registry_member, kMembers[i].argc,
+                     kMembers[i].magic) < 0)
             return -1;
     JSValue registry = JS_NewObjectClass(ctx, (int)s->class_id);
     s->registry = d_retain(dom, ctx, registry);

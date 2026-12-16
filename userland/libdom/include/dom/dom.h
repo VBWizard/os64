@@ -23,11 +23,13 @@ typedef struct os64_dom os64_dom_t;
 #define OS64_DOM_TIMERS_MAX 4096
 
 /* The screen a page is told it is on (CSSOM View § The Screen interface),
- * in device pixels: the whole display, and what of it a window may take.
- * A page reads them in CSS pixels at its zoom. */
+ * in device pixels: the whole display, and what of it a window may take,
+ * its size and where it begins on the display (Chrome's availLeft and
+ * availTop). A page reads them in CSS pixels at its zoom. */
 typedef struct {
     int32_t width, height, avail_width, avail_height;
     uint32_t color_depth;
+    int32_t avail_left, avail_top;
 } os64_dom_screen_t;
 
 /* A page's navigation timing (Navigation Timing; performance.timing and the
@@ -213,6 +215,10 @@ typedef struct {
     void (*timing)(void *opaque, os64_dom_timing_t *out);
     /* What `screen` reports, copied at creation. */
     os64_dom_screen_t screen;
+    /* The machine's installed memory in bytes, which navigator.deviceMemory
+     * approximates under the Chrome agent (chrome.c); 0, not known, answers
+     * the least Chrome reports. */
+    uint64_t memory;
     /* The page's zoom in thousandths, asked when devicePixelRatio is read:
      * a page zoomed to 125% is told 1.25, as Chrome tells it. NULL is
      * 1000. It must not enter JS. */
@@ -689,8 +695,11 @@ os64_dom_cluster_limits_t os64_dom_cluster_bytes(const os64_dom_cluster_t *);
 os64_js_status_t os64_dom_depart(os64_dom_t *, os64_js_outcome_t *);
 os64_js_status_t os64_dom_depart_finish(os64_dom_t *, os64_js_outcome_t *);
 
-/* Owner-thread browser identity provider, borrowed text for the getter call.
- * NULL restores the native Yonder identity; install/replace outside callbacks. */
+/* Owner-thread browser identity provider: read once by this call and its
+ * text copied, which is the binding's agent until the next call. Call it
+ * again whenever the agent the provider answers changes, and every member
+ * that follows the agent changes with it. NULL restores the native Yonder
+ * identity; install/replace outside callbacks. */
 void os64_dom_set_user_agent(os64_dom_t *dom, const char *(*provider)(void *opaque), void *opaque);
 
 /* Owner-thread cookie provider for document.cookie (HTML § Cookies): `get`
@@ -833,6 +842,24 @@ bool os64_dom_storage_walk(const void *bytes, size_t length,
 void os64_dom_set_global_miss(os64_dom_t *dom, void (*heard)(void *opaque, const char *name),
                               void *opaque);
 
+/* The same census for members (YONDER_DIAGNOSTICS.md): `heard` is told each
+ * name a lookup did not find on navigator, screen, performance, history,
+ * location or the document, or on a constructor of the window or its
+ * prototype, with the name of the interface (`Navigator`, the constructor's
+ * name on window) and whether the object was the constructor itself
+ * (`statics`). The objects are those there when it is installed, which is
+ * before a page's scripts; a page's own objects, elements, any object whose
+ * prototype chain merely passes through one of these, a lookup that starts
+ * at one of them for another receiver (a forward, `super`), and a lookup
+ * made by another window's script are not heard.
+ * The answer the page gets is unchanged; the names are borrowed for the
+ * call, and `heard` must not enter JS. It is heard only while a global-miss
+ * hook is set (os64_dom_set_global_miss). NULL stops it. Install outside
+ * callbacks, after the global-miss hook. */
+void os64_dom_set_member_miss(os64_dom_t *dom,
+                              void (*heard)(void *opaque, const char *interface, const char *name, bool statics),
+                              void *opaque);
+
 /* Install/replace the native provider outside script callbacks. A provider
  * ensures a current layout, copies a snapshot and records attempted layouts
  * and elapsed work even on refusal. It must not enter JS or pump events.
@@ -905,6 +932,11 @@ typedef struct {
      * frame's first answers may come before its box is known, and its
      * view is its box in its parent's current layout. */
     bool told_by_reads;
+    /* Where the window is on the display: its frame's corner, in the
+     * device pixels outerWidth is in, which screenX and screenY (and
+     * their old names screenLeft and screenTop) read. Asked at each read,
+     * so a window moved since answers where it is now. NULL: 0 and 0. */
+    void (*position)(void *opaque, int32_t *x, int32_t *y);
 } os64_dom_view_provider_t;
 /* Copied; NULL removes it, after which the view reads as zeros and a
  * scroll moves nothing. The callbacks are owner-thread and must not enter

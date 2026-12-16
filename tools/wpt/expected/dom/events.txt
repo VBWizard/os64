@@ -435,6 +435,7 @@ Event-initEvent.html	Properties of initEvent(type, false, true)
 Event-initEvent.html	Properties of initEvent(type, true, false)
 Event-initEvent.html	Properties of initEvent(type, true, true)
 Event-initEvent.html	Tests initEvent's default parameter values.
+Event-isTrusted.any.html	Event-isTrusted
 Event-propagation.html	After cancelBubble=true
 Event-propagation.html	After stopImmediatePropagation()
 Event-propagation.html	After stopPropagation()
@@ -488,6 +489,12 @@ Event-subclasses-constructors.html	UIEvent constructor (no argument)
 Event-subclasses-constructors.html	UIEvent constructor (null argument)
 Event-subclasses-constructors.html	UIEvent constructor (undefined argument)
 Event-subclasses-constructors.html	UIEvent constructor (view argument with wrong type)
+Event-subclasses-constructors.html	WheelEvent constructor (argument with default values)
+Event-subclasses-constructors.html	WheelEvent constructor (argument with non-default values)
+Event-subclasses-constructors.html	WheelEvent constructor (empty argument)
+Event-subclasses-constructors.html	WheelEvent constructor (no argument)
+Event-subclasses-constructors.html	WheelEvent constructor (null argument)
+Event-subclasses-constructors.html	WheelEvent constructor (undefined argument)
 Event-type-empty.html	Constructor
 Event-type-empty.html	initEvent
 Event-type.html	Event.type should be initialized by initEvent
@@ -568,11 +575,13 @@ label-default-action.html	Label default action should not trigger when clicked b
 legacy-pre-activation-behavior.window.html	Use NONE phase during legacy-pre-activation behavior
 non-cancelable-when-passive/generic-events-stay-cancelable.html	A generic event with only passive listeners remains cancelable
 non-cancelable-when-passive/synthetic-events-cancelable.html	Synthetic mousewheel event with interface Event is not cancelable
+non-cancelable-when-passive/synthetic-events-cancelable.html	Synthetic mousewheel event with interface WheelEvent is not cancelable
 non-cancelable-when-passive/synthetic-events-cancelable.html	Synthetic touchcancel event with interface Event is not cancelable
 non-cancelable-when-passive/synthetic-events-cancelable.html	Synthetic touchend event with interface Event is not cancelable
 non-cancelable-when-passive/synthetic-events-cancelable.html	Synthetic touchmove event with interface Event is not cancelable
 non-cancelable-when-passive/synthetic-events-cancelable.html	Synthetic touchstart event with interface Event is not cancelable
 non-cancelable-when-passive/synthetic-events-cancelable.html	Synthetic wheel event with interface Event is not cancelable
+non-cancelable-when-passive/synthetic-events-cancelable.html	Synthetic wheel event with interface WheelEvent is not cancelable
 passive-by-default-non-node.html	wheel listeners on EventTarget are not passive by default
 passive-by-default-non-node.html	wheel listeners on Performance are not passive by default
 passive-by-default.html	mousewheel listener is non-passive by default for HTMLDivElement

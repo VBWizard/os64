@@ -1088,6 +1088,10 @@ static int port_onmessage(os64_dom_t *dom, JSContext *ctx, JSValueConst prototyp
     }
     JSValue wrap_data[2] = {dom->anchor->value, desc.setter};
     JSValue set = JS_NewCFunctionDataOwnRealm(ctx, port_onmessage_set, 1, 0, 2, wrap_data);
+    if (!JS_IsException(set) && d_function_name(ctx, set, "set ", "onmessage") < 0) {
+        JS_FreeValue(ctx, set);
+        set = JS_EXCEPTION;
+    }
     JS_FreeValue(ctx, desc.setter);
     JS_FreeValue(ctx, desc.value);
     int result = JS_IsException(set) ? -1
@@ -1181,9 +1185,9 @@ static int channel_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     JS_SetClassProto(ctx, port_id, JS_DupValue(ctx, port->value));
     JS_SetClassProto(ctx, channel_id, JS_DupValue(ctx, channel->value));
     if (d_event_target(dom, ctx, port->value, port_id, NULL) < 0 ||
-        d_method_named(dom, ctx, port->value, "postMessage", port_member, 1, P_POST) < 0 ||
-        d_method_named(dom, ctx, port->value, "start", port_member, 0, P_START) < 0 ||
-        d_method_named(dom, ctx, port->value, "close", port_member, 0, P_CLOSE) < 0 ||
+        d_method(dom, ctx, port->value, "postMessage", port_member, 1, P_POST) < 0 ||
+        d_method(dom, ctx, port->value, "start", port_member, 0, P_START) < 0 ||
+        d_method(dom, ctx, port->value, "close", port_member, 0, P_CLOSE) < 0 ||
         port_onmessage(dom, ctx, port->value) < 0 ||
         d_event_handler_named(dom, ctx, port->value, "messageerror") < 0 ||
         d_accessor(dom, ctx, channel->value, "port1", channel_member, 0, false) < 0 ||
@@ -1203,7 +1207,7 @@ static int channel_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
 int d_message_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
 {
     if (d_clone_setup(dom, ctx, global) < 0 || d_message_event_install(dom, ctx, global) < 0 ||
-        d_method_named(dom, ctx, global, "postMessage", post_message, 1, 0) < 0 ||
+        d_method(dom, ctx, global, "postMessage", post_message, 1, 0) < 0 ||
         channel_install(dom, ctx, global) < 0)
         return -1;
     return d_event_handler(dom, ctx, global, D_EVENT_MESSAGE) < 0 ||

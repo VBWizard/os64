@@ -244,7 +244,7 @@ int d_shadow_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     JSValueConst text = dom->prototypes[D_PROTO_TEXT]->value;
     JSValueConst root = dom->shadow_root_proto->value, slot = dom->slot_proto->value;
     if (d_adopted_install(dom, ctx, global, dom->sheet_prototype->value, root) < 0 ||
-        d_method_named(dom, ctx, element, "attachShadow", shadow_member, 1, S_ATTACH) < 0 ||
+        d_method(dom, ctx, element, "attachShadow", shadow_member, 1, S_ATTACH) < 0 ||
         d_accessor(dom, ctx, element, "shadowRoot", shadow_member, S_SHADOW_ROOT, false) < 0 ||
         d_accessor(dom, ctx, element, "slot", shadow_member, S_SLOT, true) < 0 ||
         d_accessor(dom, ctx, element, "assignedSlot", shadow_member, S_ASSIGNED_SLOT, false) < 0 ||
@@ -264,9 +264,9 @@ int d_shadow_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         d_event_handler(dom, ctx, global, D_EVENT_SLOTCHANGE) < 0 || d_event_composed_install(dom, ctx) < 0 ||
         d_accessor(dom, ctx, root, "innerHTML", shadow_member, S_INNER_HTML, true) < 0 ||
         d_accessor(dom, ctx, slot, "name", shadow_member, S_NAME, true) < 0 ||
-        d_method_named(dom, ctx, slot, "assignedNodes", shadow_member, 0, S_ASSIGNED_NODES) < 0 ||
-        d_method_named(dom, ctx, slot, "assignedElements", shadow_member, 0, S_ASSIGNED_ELEMENTS) < 0 ||
-        d_method_named(dom, ctx, slot, "assign", shadow_member, 0, S_ASSIGN) < 0)
+        d_method(dom, ctx, slot, "assignedNodes", shadow_member, 0, S_ASSIGNED_NODES) < 0 ||
+        d_method(dom, ctx, slot, "assignedElements", shadow_member, 0, S_ASSIGNED_ELEMENTS) < 0 ||
+        d_method(dom, ctx, slot, "assign", shadow_member, 0, S_ASSIGN) < 0)
         return -1;
     static const struct { const char *name, *parent; int which; } kInterfaces[] = {
         {"ShadowRoot", "DocumentFragment", 0}, {"HTMLSlotElement", "HTMLElement", 1}};

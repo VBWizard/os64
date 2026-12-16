@@ -2848,6 +2848,10 @@ int d_iterator_next(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype, JSC
 {
     JSValue function = JS_NewCFunctionDataOwnRealm(ctx, fn, 0, magic, 1, &dom->anchor->value);
     if (JS_IsException(function)) return -1;
+    if (d_function_name(ctx, function, "", "next") < 0) {
+        JS_FreeValue(ctx, function);
+        return -1;
+    }
     return JS_DefinePropertyValueStr(ctx, prototype, "next", function, JS_PROP_C_W_E);
 }
 
