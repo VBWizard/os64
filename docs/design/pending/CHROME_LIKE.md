@@ -1055,16 +1055,16 @@ the frames the limit takes and on to the first frame of a script with a
 place (CL.12), so the place the readers take is the same under both
 dialects.
 
-**What one error costs.** Laying out the stack of a `new Error('x')` three
-frames deep took 12 engine allocations, measured with a host build of the
-engine that counts them, most of them the stack's buffer grown a piece at
-a time; a thrown error two frames deep took 10. Each takes three now: the
-block, sized by a first walk of the frames; the buffer, claimed once with
-room for a typical line a frame; and the string. The whole `new Error('x')`,
-the object and its properties with it, went from 19 to 10. The address is
-a borrowed string, and a function's name is written into the buffer
-straight from the engine's string, where it used to be copied out first
-when it was not plain ASCII.
+**What one error costs.** Under the default dialect, laying out a stack
+takes three engine allocations: the block, sized by a first walk of the
+frames; the buffer, claimed once with room for a typical line a frame; and
+the string. Before the block it took 12 for a `new Error('x')` three
+frames deep and 10 for a thrown error two frames deep, measured with a
+host build of the engine that counts them, most of them the stack's
+buffer grown a piece at a time. The address is a borrowed string, and a
+function's name is written into the buffer straight from the engine's
+string. CL.12's table has what a whole error costs in each dialect, and
+what the `v8` dialect's layout does instead.
 
 ### CL.31 `Symbol.dispose` and `Symbol.asyncDispose` (every agent)
 
