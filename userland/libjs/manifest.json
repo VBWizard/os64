@@ -351,7 +351,7 @@
     },
     {
       "path": "patches/0055-v8-error-words.patch",
-      "sha256": "43c7ffd3170e7316ed29c20ffc3284b23716cedee8bb7105d36d04e3ab585ae9",
+      "sha256": "5374bb5a9b65be1329319f54c7eaba8851188e2321d40a43c3f67f6720d4f888",
       "reason": "Under a realm's v8 error dialect, word the errors a page meets most in V8's words (message-template.h), each template defined once and each site choosing by a test of the dialect: a read or write on null or undefined, a call of a value that is no function and `new` of one that is no constructor (the value written with nothing run, as V8's NoSideEffectsToString writes it), a name not defined or read before its initialization, `this` before super() and a primitive returned from a derived constructor, a constant assigned, a read-only or getter-only property written in strict code, iteration of what is not iterable, `in` on a primitive, BigInt and Symbol conversions, a revoked proxy, array lengths and digit and radix ranges, a stack that ran out (a RangeError, as in V8), JSON's errors with V8's position, line and column, and a regular expression's refusals; and take the global InternalError away while the dialect lasts, giving it back only where the global has none. Under the default dialect every message is QuickJS's."
     },
     {

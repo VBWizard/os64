@@ -373,7 +373,8 @@ upstream text. New helpers write a value or a key as V8 does with nothing
 run (`js_v8_value_text`, `js_v8_atom_text`, over `js_data_lookup`, which
 reads data properties only), name a read-only write's receiver
 (`JS_ThrowTypeErrorReadOnlyOf`), and refuse a BigInt mixed with another
-type before either is converted (`js_v8_bigint_mix`). `call_setter` gains
+type once both are numeric and before either is converted to a double
+(`js_v8_bigint_mix`). `call_setter` gains
 the key, to name it when there is no setter. JSON's parser counts V8's
 position, line and column in UTF-16 units (`js_json_v8_place`) and names an
 unexpected token as V8 does (`js_json_v8_unexpected`), reading a word

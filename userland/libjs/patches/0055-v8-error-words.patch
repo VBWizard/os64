@@ -7,7 +7,10 @@
 # regular expressions; and take the global InternalError away while the
 # dialect lasts (CHROME_LIKE.md § 5, CL.11). Under the default dialect
 # nothing changes.
-# The words are V8's (license/v8-LICENSE).
+# The words are V8's, a value is written into them as V8's
+# NoSideEffectsToString writes it (src/objects/objects.cc), and a JSON
+# error's place is counted and its token named as V8's json-parser.cc does
+# (license/v8-LICENSE).
 --- a/quickjs.c
 +++ b/quickjs.c
 @@ -582,6 +582,7 @@
@@ -148,9 +151,9 @@
 +    return tag == JS_TAG_BIG_INT || tag == JS_TAG_SHORT_BIG_INT;
 +}
 +
-+/* os64: V8 refuses an operator mixing a BigInt with any other type
-+   before either is converted, in its own words. Under v8 it frees both
-+   operands and throws; otherwise it leaves them to the conversion. */
++/* os64: once ToNumeric has made both operands numeric, V8 refuses a
++   BigInt beside a Number in its own words. Under v8 this frees both and
++   throws; otherwise it leaves them to the conversion that follows. */
 +static int js_v8_bigint_mix(JSContext *ctx, JSValue op1, JSValue op2)
 +{
 +    if (!js_v8(ctx) ||

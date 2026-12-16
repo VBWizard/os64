@@ -91,7 +91,7 @@ any page runs, so a page that replaces them beforehand changes nothing.
 | Chrome N to Chrome M | Chrome M's | taken away and put back: a new `window.chrome`; the same plugins, MIME types and `NavigatorUAData` | M's: `brands` is a new frozen list, the others are made from M at each call | V8's | default between, then v8 | 0 between, then M |
 | Chrome N to X | X's | taken away | none | the engine's | default, before they go | 0 once they are gone |
 | Installing them fails part way (the binding's memory spent) | the agent's | taken away: none rather than some | none | the engine's | default | 0, so setting the agent again tries again |
-| Installing them fails part way (the page holds one of their names with a property that cannot be replaced, or has frozen an object they go on) | the agent's | taken away: none rather than some, and the page's property stays | none | the engine's | default | 0; setting the agent again fails the same way while the property stands |
+| Installing them fails part way (the page holds one of their names with a property that cannot be replaced, or has frozen an object they go on; among them are `Error.stackTraceLimit` and `Error.captureStackTrace`, which the error dialect puts on `Error`) | the agent's | taken away: none rather than some, and the page's property stays | none | the engine's | default | 0; setting the agent again fails the same way while the property stands |
 | The agent cannot be read (the document's services inactive) or its copy is refused (the binding's memory spent) | yonder's own, `""`, `20100101` | taken away | none | the engine's | default | 0, until the host sets the agent again |
 | The realm cannot be entered | the agent's | as they were | as they were | as it was | as it was | unchanged: what is installed |
 | The Modern Web's switch off | the agent's | none (no Navigator interface) | none | the engine's | default | 0 |
@@ -104,7 +104,11 @@ rest of Chrome's members are in place. A frame's realm is told the agent
 as its window is, so it follows its own row of this table. The dialect's
 own members, `Error.captureStackTrace` and `Error.stackTraceLimit`, come
 and go with it (CL.12), and a `captureStackTrace` a page kept refuses with
-`TypeError: Illegal invocation` while the dialect is the default.
+`TypeError: Illegal invocation` while the dialect is the default. They
+come over what the page made of them (a `stackTraceLimit` it set is 10
+again) and go whoever wrote them last, a `captureStackTrace` the page
+wrote for itself included: booked in DEBTS.md § The Chrome agent, since
+Chrome never changes its agent under a page.
 
 The rows a spent budget brings about (an install that fails part way, a
 copy that is refused) are held by `tools/test_dom_chrome.inc`
