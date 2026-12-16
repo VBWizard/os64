@@ -4,7 +4,7 @@
 # Kahan's compensation.
 --- a/quickjs.c
 +++ b/quickjs.c
-@@ -50059,27 +50059,67 @@
+@@ -50057,27 +50057,67 @@
      return u.d;
  }
  

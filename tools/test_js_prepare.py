@@ -104,9 +104,10 @@ class PrepareTests(unittest.TestCase):
         # nothing until the realm installs the legacy statics.
         self.assertIn('        js_regexp_legacy_record(ctx, str, capture, capture_count, str_buf, shift);\n', source)
         self.assertIn('    if (!l->enabled)\n        return;\n', source)
-        # 0059 asks the realm's zone-name function for Date's local text.
-        self.assertIn('            if (JS_IsFunction(ctx, ctx->date_zone_name))\n'
-                      '                return js_date_string_zone_name(ctx, this_val, buf, pos);\n', source)
+        # 0059 asks the realm's zone namer for Date's local text, into the
+        # text's own buffer.
+        self.assertIn('                named = ctx->date_zone_namer(time, (int)fields[8], buf + pos + 2,\n'
+                      '                                             sizeof(buf) - pos - 3);\n', source)
         # 0060 is V8's MathHypot: three arguments with one compensation.
         self.assertIn('        double error = (a + b) - a - b;\n'
                       '        double c = (v[2] / max) * (v[2] / max) - error;\n', source)

@@ -1501,14 +1501,16 @@ match (CHROME_LIKE.md § 5 CL.33).
 
 ### Explicit browser Date zone name
 
-Patch 0059 exports `JS_SetDateZoneName(ctx, function)`. Once set, the
+Patch 0059 exports `JS_SetDateZoneNamer(ctx, namer)`. Once set, the
 context's local Date text (`toString`, `toTimeString` and `Date()` called
-as a function) calls the function with the instant's time value and writes
-the string it returns in parentheses after the offset, as V8 writes it.
-The text throws what the function throws, and a TypeError if it returns
-what is not a string. `JS_UNDEFINED` takes it away,
-and with none set the text is QuickJS's. libjs's Intl install sets it to
-Intl's own name for the machine's zone (CHROME_LIKE.md § 5 CL.14).
+as a function) asks the namer, a C function, for the zone's name at the
+instant, giving it the time value and the offset the text shows (minutes
+east) and a buffer of the text's own; the name it writes follows the
+offset in parentheses, as V8 writes it, and a namer that writes nothing
+leaves the text at the offset. No script runs and nothing is allocated
+for it beyond the text's string. `NULL` takes it away, and with none set
+the text is QuickJS's. libjs's Intl install sets it to the namer of the
+machine's zone (intl.c; CHROME_LIKE.md § 5 CL.14).
 
 ### Math.hypot as V8 computes it
 

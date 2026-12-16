@@ -404,12 +404,12 @@ cut when it is read. No public structure changes, so the ABI identifier
 stays. Covered by the runtime host suite's statics cases and the DOM host
 suite's classic cases, and pinned by `tools/test_js_prepare.py`.
 
-Patch 0059 adds `date_zone_name` to the context, marked and freed with it,
-and `get_date_string`'s local text with an offset calls
-`js_date_string_zone_name` when it holds a function. `JS_SetDateZoneName`
-sets it. No public structure changes, so the ABI identifier stays. Covered
-by the runtime host suite's Intl zone cases and pinned by
-`tools/test_js_prepare.py`.
+Patch 0059 adds `date_zone_namer`, a C function pointer, to the context,
+and grows `get_date_string`'s buffer from 64 bytes to 160 so the local text
+with an offset can take the name the namer writes into it, in parentheses.
+`JS_SetDateZoneNamer` sets it. No public structure changes, so the ABI
+identifier stays. Covered by the runtime host suite's Intl zone cases and
+pinned by `tools/test_js_prepare.py`.
 
 Patch 0060 replaces `js_math_hypot` with V8's `MathHypot`: the arguments
 converted into a stack array of eight, or an allocated one above that, then

@@ -722,27 +722,52 @@ third-party import (LLVM's libc is one) and a decision of its own
 
 `Date.prototype.toString`, `toTimeString` and `Date()` end with the local
 zone's name in parentheses, as V8 writes them (`ToDateString` in V8's
-`src/date/date.cc`, which asks ICU for the zone's long name at the
-instant): `Mon Jul 10 2023 16:40:00 GMT+0200 (Central European Summer Time)`.
-The name is CLDR's long specific name for the machine's zone, standard
-or daylight time at that instant, which libjs's Intl already makes for
-`timeZoneName: 'long'` (INTL.md): the engine asks the realm's Intl for it
-(libjs patch 0059, `JS_SetDateZoneName`, set by intl.c when Intl is
-installed). A zone CLDR has no name for, and an offset zone, are named by
-their offset (`GMT+05:30`). Before Intl is installed, or in a realm
-without it, the text ends at the offset, as QuickJS's does.
+`src/date/date.cc`): `Mon Jul 10 2023 16:40:00 GMT+0200 (Central European
+Summer Time)`. V8 keeps two names, the zone's standard and daylight ones,
+each filled at its first use and dropped when the zone changes, and
+chooses between them only by whether daylight time is in force at the
+instant (`ICUTimezoneCache::LocalTimezone` in
+`src/objects/intl-objects.cc`; the cache is the isolate's `DateCache`).
+ICU answers that question with the zone's names of TODAY
+(`TimeZone::getDisplayName` asks for the metazone at `Calendar::getNow()`),
+so a date from a year the zone was named otherwise still carries today's
+name: Chrome 159 writes Lisbon's January 1993, when Lisbon kept Central
+European time, as `GMT+0100 (Western European Standard Time)`, where
+`Intl.DateTimeFormat` names the same instant `Central European Standard
+Time` (the kit's `chrome-like/d5/chrome_datezone_history.txt`).
+
+libjs does the same (libjs patch 0059, `JS_SetDateZoneNamer`, set by
+intl.c when Intl is installed). The names are CLDR's en long names, the
+zone's own else its current metazone's, which are what Intl's
+`timeZoneName: 'long'` gives today; they come from a C table generated
+from the same CLDR input as Intl's data (`tools/intl_cldr.py
+--zone-names`, `intl/zone_names.inc`), so a Date's text calls no script
+and loads none of Intl's data. The process keeps the machine's zone's two
+names, keyed by what decides the zone (TZ's text, or with no TZ the
+offset), and finds them again when that changes. A zone CLDR has no name
+for, and an offset zone, are named by their offset (`GMT+05:30`), ICU's
+fallback. Before Intl is installed, or in a realm without it, the text
+ends at the offset, as QuickJS's does.
 
 libos64's time has the zone's rules and its POSIX abbreviations (`EST`),
-not CLDR's names, so the name comes from Intl's data, not from it. The
-kit's `chrome-like/d5/chrome_datezone.txt` holds what Chrome 159 wrote
-in seven zones, and `chrome_datezone_posix.txt` the form it gives a zone
-it cannot name; the runtime host's zone cases hold five of the first and
-two offset zones in the second's form.
+not CLDR's names, which is why the table exists. The kit's
+`chrome-like/d5/chrome_datezone.txt` holds what Chrome 159 wrote in
+seven zones, and `chrome_datezone_posix.txt` the form it gives a zone it
+cannot name; the runtime host's zone cases hold five of the first, two
+offset zones in the second's form, and the Lisbon names above.
 
-**What it costs.** The first Date text a realm writes loads Intl's data,
-as the first `Intl` construction does (INTL.md § 9.3 measured that at
-about 0.8 ms and 690 KiB a realm); a realm that writes none pays nothing.
-Each text after that formats the name again (DEBTS.md).
+**What it costs.** Nothing a realm: a text copies one name out of the
+process's two into its own buffer, and allocates only its string, as
+QuickJS's text did. Measured on the host with a counting allocator (the
+engine built so every allocation reaches it), `toString` of a Date in
+New York's zone, when the name came from Intl's script: a realm's first
+text 197,024 allocations and 11.5 MB requested (the process's first
+realm, which also compiled Intl's data) or 9,482 and 939 KB (a later
+realm's), and every later text 63 and 5,267 bytes. With the table: one
+allocation of 78 bytes, the text's string, for the first text and every
+later one. The two give the same text for each of the zone table's 93
+rules, six TZ strings outside it (one of them not a rule at all) and no TZ at
+all, at eleven instants each.
 
 The machine's zone itself is the environment's: a page reading
 `getTimezoneOffset()` sees the zone the machine runs in, so the

@@ -371,12 +371,12 @@
     },
     {
       "path": "patches/0059-date-zone-name.patch",
-      "sha256": "78095192424a3483a9ab976098392c9202de349ba2ab1beb24ba736fc0260d22",
-      "reason": "Export JS_SetDateZoneName: a function the realm's Date local text (toString, toTimeString, Date()) asks for the zone's name at the instant, written after the offset in parentheses as V8 writes it. With none set, or set back to undefined, the text is QuickJS's."
+      "sha256": "db3958ddb0ba990cfc20be84a1f04772e4cf5553440ad5a78ca5917e3a4edda3",
+      "reason": "Export JS_SetDateZoneNamer: a C function the realm's Date local text (toString, toTimeString, Date()) asks for the zone's name at the instant and the offset the text shows, written after the offset in parentheses as V8 writes it; the text calls no script and allocates nothing beyond its own string. With none set, or set back to NULL, the text is QuickJS's."
     },
     {
       "path": "patches/0060-v8-hypot.patch",
-      "sha256": "05e36627b02c440f4d77c3992ed6b5499890918f4d0fc9d5928144e452c967da",
+      "sha256": "08e64f0af5180e8eab505bef7dfe57667928671b25fa10bd4db16ea8a7936697",
       "reason": "Math.hypot as V8's MathHypot computes it, for every realm, so its last digit is V8's: every argument converted first, in order; an infinity wins over a NaN; up to three scaled by the largest and summed, the third less the first two's rounding error; more summed with Kahan's compensation."
     }
   ],

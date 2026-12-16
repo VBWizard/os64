@@ -15,7 +15,8 @@
  * zone's current rule (zones.inc), so where the machine's TZ is a zone's
  * rule, Date and Intl agree about its offsets. A TZ no zone keeps is an
  * offset zone at its standard offset, which does not follow its daylight
- * changes (DEBTS). */
+ * changes (DEBTS). Date's local text names the machine's zone from a table
+ * of its own (zone_names.inc), so a Date loads none of Intl's data. */
 
 #ifndef LIBJS_INTL_DIR
 #define LIBJS_INTL_DIR "libjs/intl/"
@@ -159,31 +160,151 @@ static JSValue offset_zone(JSContext *ctx, int32_t minutes)
     return JS_NewString(ctx, text);
 }
 
-/* zoneHost(): the machine's zone, by the policy Date's local time follows
- * (os64/date.h). A TZ that is a rule names the zone whose rule it is (the
- * table's preferred zone for that rule, kRulePreferred): the same text
- * first, then the same times under other names ("EST5EDT" is
- * "EST5EDT,M3.2.0,M11.1.0"). A rule no zone keeps is its standard offset
- * as an offset zone, and so is the kernel's offset when there is no TZ
- * or one that does not parse (Date's policy too); no offset at all is UTC. */
+/* The machine's zone, by the policy Date's local time follows
+ * (os64/date.h), as far as TZ decides it: a TZ that is a rule names the
+ * zone whose rule it is (the table's preferred zone for that rule,
+ * kRulePreferred), the same text first, then the same times under other
+ * names ("EST5EDT" is "EST5EDT,M3.2.0,M11.1.0"). The zone's index in
+ * kZoneNames; TZ_UNKEPT for a rule no zone keeps, which is its standard
+ * offset as an offset zone; TZ_NONE for no TZ or one that does not parse,
+ * where the kernel's offset is the zone. `tz` holds the parsed rule. */
+enum { TZ_UNKEPT = -1, TZ_NONE = -2 };
+static int32_t tz_zone(const char *text, os64_tz_t *tz)
+{
+    if (text == NULL || os64_tz_parse(text, tz) != 0) return TZ_NONE;
+    for (size_t r = 0; r < ZONE_RULES; r++)
+        if (os64_strcmp(kZoneRules[r], text) == 0) return kRulePreferred[r];
+    for (size_t r = 0; r < ZONE_RULES; r++) {
+        os64_tz_t candidate;
+        if (os64_tz_parse(kZoneRules[r], &candidate) == 0 && same_time(tz, &candidate)) return kRulePreferred[r];
+    }
+    return TZ_UNKEPT;
+}
+
+/* zoneHost(): the machine's zone (tz_zone), an offset zone at the kernel's
+ * offset when TZ does not decide it, and UTC for no offset at all. */
 static JSValue zone_host(JSContext *ctx, JSValueConst this_value, int argc, JSValueConst *argv)
 {
     (void)this_value; (void)argc; (void)argv;
-    const char *text = os64_getenv("TZ");
     os64_tz_t tz;
-    if (text != NULL && os64_tz_parse(text, &tz) == 0) {
-        for (size_t r = 0; r < ZONE_RULES; r++)
-            if (os64_strcmp(kZoneRules[r], text) == 0) return JS_NewString(ctx, kZoneNames[kRulePreferred[r]].name);
-        for (size_t r = 0; r < ZONE_RULES; r++) {
-            os64_tz_t candidate;
-            if (os64_tz_parse(kZoneRules[r], &candidate) == 0 && same_time(&tz, &candidate))
-                return JS_NewString(ctx, kZoneNames[kRulePreferred[r]].name);
-        }
-        return tz.std_offset_min == 0 ? JS_NewString(ctx, "UTC") : offset_zone(ctx, tz.std_offset_min);
+    int32_t at = tz_zone(os64_getenv("TZ"), &tz), minutes = 0;
+    if (at >= 0) return JS_NewString(ctx, kZoneNames[at].name);
+    if (at == TZ_UNKEPT) minutes = tz.std_offset_min;
+    else {
+        os64_time_t now;
+        if (os64_time(&now) == 0) minutes = now.tz_offset_minutes;
     }
-    os64_time_t now;
-    if (os64_time(&now) != 0 || now.tz_offset_minutes == 0) return JS_NewString(ctx, "UTC");
-    return offset_zone(ctx, now.tz_offset_minutes);
+    return minutes == 0 ? JS_NewString(ctx, "UTC") : offset_zone(ctx, minutes);
+}
+
+/* ── Date's zone name (CHROME_LIKE.md § 5 CL.14) ──────────────────────── */
+/* Date's local text ends with the zone's long name, as V8 writes it: one
+ * of two names a zone has, the standard and the daylight one, chosen by
+ * whether daylight time is in force at the instant (V8's
+ * ICUTimezoneCache::LocalTimezone), so a date from a year the zone was
+ * named otherwise still carries today's name. The names are CLDR's en
+ * ones, Intl's (the zone's own, else its current metazone's), from a table
+ * generated beside Intl's data; a zone with no name of the kind is its
+ * offset in the GMT form ("GMT+05:30"), as ICU falls back. */
+typedef struct {
+    const char *zone;
+    int16_t standard, daylight; /* kZoneLongText's, or -1 */
+} IntlZoneLongNames;
+#include "zone_names.inc"
+
+#define ZONE_LONG_NAMES (sizeof(kZoneLongNames) / sizeof(kZoneLongNames[0]))
+
+/* The process's names, found again when the zone changes: the zone is
+ * keyed by what decides it, TZ's text, or the offset the text shows when
+ * there is no TZ (the kernel's, Date's policy). A spin lock guards it, as
+ * runtime.c's guards the class table: held for a compare and a copy, and
+ * for the tables' search when the zone has changed. */
+typedef struct {
+    char key[64];           /* TZ's text, "" for none */
+    int32_t key_minutes;    /* the offset, with no TZ */
+    bool filled, rule;      /* rule: `tz` says when daylight time is in force */
+    os64_tz_t tz;
+    const char *names[2];   /* standard, daylight; NULL: the GMT form */
+    int32_t minutes[2];     /* the offset each GMT form writes */
+} DateZone;
+static DateZone s_date_zone;
+static uint32_t s_date_zone_lock;
+
+static const char *zone_long_name(const char *zone, int daylight)
+{
+    size_t low = 0, high = ZONE_LONG_NAMES;
+    while (low < high) {
+        size_t mid = low + (high - low) / 2;
+        int order = os64_strcmp(kZoneLongNames[mid].zone, zone);
+        if (order == 0) {
+            int16_t at = daylight ? kZoneLongNames[mid].daylight : kZoneLongNames[mid].standard;
+            return at < 0 ? NULL : kZoneLongText[at];
+        }
+        if (order < 0) low = mid + 1;
+        else high = mid;
+    }
+    return NULL;
+}
+
+static void date_zone_fill(DateZone *z, const char *text, int32_t minutes)
+{
+    int32_t at = tz_zone(text, &z->tz);
+    z->rule = at >= 0 && z->tz.has_dst;
+    const char *zone = at >= 0 ? kZoneNames[at].name : NULL;
+    if (at >= 0) {
+        z->minutes[0] = z->tz.std_offset_min;
+        z->minutes[1] = z->tz.has_dst ? z->tz.dst_offset_min : z->tz.std_offset_min;
+    } else {
+        if (at == TZ_UNKEPT) minutes = z->tz.std_offset_min;
+        z->minutes[0] = z->minutes[1] = minutes;
+        if (minutes == 0) zone = "UTC";
+    }
+    if (zone != NULL && os64_strcmp(zone, "UTC") == 0) zone = "Etc/UTC";
+    for (int k = 0; k < 2; k++) z->names[k] = zone != NULL ? zone_long_name(zone, k) : NULL;
+}
+
+/* JSDateZoneNamer: the name for instant `ms`, whose text shows offset
+ * `minutes` east. No allocation: the names are the table's, and the cache
+ * is static. */
+static size_t date_zone_name(double ms, int minutes, char *out, size_t size)
+{
+    const char *text = os64_getenv("TZ");
+    size_t length = text != NULL ? os64_strlen(text) : 0;
+    DateZone z;
+    while (__atomic_exchange_n(&s_date_zone_lock, 1, __ATOMIC_ACQUIRE))
+        __asm__ volatile("pause");
+    DateZone *cache = &s_date_zone;
+    bool same = cache->filled && (text != NULL ? os64_strcmp(cache->key, text) == 0
+                                               : cache->key[0] == '\0' && cache->key_minutes == minutes);
+    if (!same && length < sizeof(cache->key)) {
+        date_zone_fill(cache, text, minutes);
+        os64_memcpy(cache->key, text != NULL ? text : "", length + 1);
+        cache->key_minutes = minutes;
+        cache->filled = true;
+        same = true;
+    }
+    if (same) z = *cache;
+    __atomic_store_n(&s_date_zone_lock, 0, __ATOMIC_RELEASE);
+    if (!same) date_zone_fill(&z, text, minutes); /* a TZ too long to key */
+    int daylight = z.rule && os64_tz_dst_at(&z.tz, epoch_second(ms)) ? 1 : 0;
+    const char *name = z.names[daylight];
+    if (name != NULL) {
+        size_t n = os64_strlen(name);
+        if (n > size) return 0;
+        os64_memcpy(out, name, n);
+        return n;
+    }
+    /* "GMT+HH:MM", the GMT form's long width */
+    int32_t m = z.minutes[daylight], a = m < 0 ? -m : m;
+    if (size < 9) return 0;
+    os64_memcpy(out, "GMT", 3);
+    out[3] = m < 0 ? '-' : '+';
+    out[4] = (char)('0' + a / 600 % 10);
+    out[5] = (char)('0' + a / 60 % 10);
+    out[6] = ':';
+    out[7] = (char)('0' + a % 60 / 10);
+    out[8] = (char)('0' + a % 10);
+    return 9;
 }
 
 /* zoneList(): every canonical zone name the table holds, in its order (a
@@ -377,16 +498,8 @@ JSValue js_intl_build(JSContext *ctx, const char *locale)
         JSValue args[1] = {host};
         result = JS_Call(ctx, factory, JS_UNDEFINED, 1, args);
     }
-    /* Date's local text names the zone with what intl.js left on the host
-     * (dateZoneName), as V8 names it from ICU (CHROME_LIKE.md § 5 CL.14). */
-    if (!JS_IsException(result)) {
-        JSValue name = JS_GetPropertyStr(ctx, host, "dateZoneName");
-        if (JS_IsException(name) || JS_SetDateZoneName(ctx, name) < 0) {
-            JS_FreeValue(ctx, result);
-            result = JS_EXCEPTION;
-        }
-        JS_FreeValue(ctx, name);
-    }
+    /* A realm with Intl names the zone in Date's local text. */
+    if (!JS_IsException(result)) JS_SetDateZoneNamer(ctx, date_zone_name);
     JS_FreeValue(ctx, host);
     JS_FreeValue(ctx, factory);
     return result;

@@ -921,17 +921,21 @@ failed. `tools/test_js_prepare.py` pins the record and its gate.
 
 ## Date zone name validation
 
-Patch 0059 exports `JS_SetDateZoneName`, and libjs's Intl install sets it.
-The runtime host's Intl zone cases check, for each zone they run under,
+Patch 0059 exports `JS_SetDateZoneNamer`, and libjs's Intl install sets
+it. The runtime host's Intl zone cases check, for each zone they run under,
 a Date's `toString` in January 1970 and July 2023 and its
 `toTimeString`: five of the zones as Chrome 159 wrote them (the kit's
 `chrome-like/d5/chrome_datezone.txt`: New York, Paris, Los Angeles, Tokyo
 and UTC, standard and daylight names both) and two offset zones in the
 form Chrome gives a zone it cannot name (`chrome_datezone_posix.txt`).
-The suite passes in both of its profiles (43,317 and 144,128 checks, 0
-failures, 0 live allocations; the first profile's Intl sweeps step by the
-allocation inventory, which a longer intl.js grows). `tools/test_js_prepare.py`
-pins the text's call of the hook.
+A case of its own checks that a realm's first Date text in New York's
+zone charges the runtime under 64 KiB (it loads none of Intl's data), and
+that a change of TZ to Lisbon's rule is followed, with today's names in
+1993 as Chrome wrote them (`chrome_datezone_history.txt`); breaking the
+cache's key or its choice of the daylight name fails it. The suite
+passes in both of its profiles (43,578 and 144,118 checks, 0 failures, 0
+live allocations). `tools/test_js_prepare.py` pins the text's call of the
+namer.
 
 ## V8's Math.hypot validation
 

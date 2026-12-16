@@ -1800,6 +1800,27 @@ static void intl_cases(void)
         check(intl_eval(runtime, text), "a Date's text names the zone as Chrome does");
         os64_js_destroy(runtime);
     }
+    /* A Date's text takes the zone's standard or daylight name, the names
+     * of today whatever the year: Chrome 159 names Lisbon's January 1993,
+     * when Lisbon kept Central European time, "Western European Standard
+     * Time" (the kit's chrome-like/d5/chrome_datezone_history.txt). The
+     * names are found again when TZ changes under a running realm, and a
+     * text loads none of Intl's data, which a realm's first Intl
+     * construction costs hundreds of KiB. */
+    runtime = intl_fixture(&config, "EST5EDT,M3.2.0,M11.1.0");
+    if (runtime != NULL) {
+        size_t before = os64_js_heap_bytes(runtime);
+        check(intl_eval(runtime, "globalThis.t = String(new Date(0));"
+                                 "if (!t.endsWith(' (Eastern Standard Time)')) throw new Error(t);"),
+              "a Date's text names the zone");
+        check(os64_js_heap_bytes(runtime) - before < 64 * 1024, "a Date's text loads none of Intl's data");
+        setenv("TZ", "WET0WEST,M3.5.0/1,M10.5.0", 1);
+        check(intl_eval(runtime, "let s = new Date(727099200000).toString(), d = new Date(742737600000).toString();"
+                                 "if (!s.endsWith(' (Western European Standard Time)')) throw new Error(s);"
+                                 "if (!d.endsWith(' (Western European Summer Time)')) throw new Error(d);"),
+              "a Date's text follows a change of zone, with today's names in any year");
+        os64_js_destroy(runtime);
+    }
     unsetenv("TZ");
 
     /* Every allocation of an install refused in turn, on the path every
