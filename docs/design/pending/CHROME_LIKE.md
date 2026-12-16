@@ -41,10 +41,11 @@ machine's, and none of it is copied here. Where the capture cannot say
 (what a function returns, an exact algorithm), Chromium's own source is
 read, and each item below names the file it was checked against.
 
-A batch runs one item at a time: one commit, its own host test with the
-expected values from the reference, then one run of the sign-in bench
-(a made-up address that belongs to nobody, a clean cookie jar), so that
-the first item that changes the page's verdict is known.
+A batch runs one item at a time: one commit, with its own host test whose
+expected values come from the reference. The sign-in bench (a made-up
+address that belongs to nobody, a clean cookie jar) is run after an item
+or after a group of them, so that a change in the page's verdict is
+traced to the few commits since the run before.
 
 ## 4. The Chrome agent: one state
 
