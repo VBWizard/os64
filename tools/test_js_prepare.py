@@ -78,6 +78,14 @@ class PrepareTests(unittest.TestCase):
         self.assertIn('    if (ctx->error_dialect == JS_ERROR_DIALECT_V8 && p->u.opaque)\n'
                       '        return FALSE;\n', source)
         self.assertIn('    ctx->error_ctor = obj;\n', source)
+        # 0055 words errors in V8's words under the v8 dialect, a stack
+        # that ran out included, and takes the global InternalError away.
+        self.assertIn('    if (js_v8(ctx))\n'
+                      '        return JS_ThrowRangeError(ctx, JS_V8_STACK_OVERFLOW);\n'
+                      '    return JS_ThrowInternalError(ctx, "stack overflow");\n', source)
+        self.assertIn('                    JS_ThrowTypeError(caller_ctx, js_v8(caller_ctx) ? JS_V8_DERIVED_RETURN :\n',
+                      source)
+        self.assertIn('    js_internal_error_global(ctx, FALSE);\n', source)
         # 0009 names the method only at the call the record was made for.
         self.assertIn('                if (unlikely(ctx->nc_atom != JS_ATOM_NULL) &&\n'
                       '                    !JS_IsFunction(ctx, call_argv[-1])) {', source)

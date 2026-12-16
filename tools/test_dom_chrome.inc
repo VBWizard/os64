@@ -382,7 +382,22 @@ static void dom_chrome_agent_change_cases(void)
         "var bad=null;try{RealFunction('(')}catch(e){bad=e}"
         "assert(bad instanceof SyntaxError&&!bad.hasOwnProperty('fileName')&&!bad.hasOwnProperty('lineNumber'),"
         "'a SyntaxError has no fileName or lineNumber');"
-        "window.keptCapture=Error.captureStackTrace;",
+        "window.keptCapture=Error.captureStackTrace;"
+        /* V8's and Blink's words (the reference report's fnPrint, and the
+         * kit's chrome_ctor.txt for what the report does not try). */
+        "window.words=function(f){try{f()}catch(e){return e.name+': '+e.message}return 'none'};"
+        "var ill=\"TypeError: Failed to construct 'Navigator': Illegal constructor\";"
+        "assert(words(function(){new Navigator()})===ill,words(function(){new Navigator()}));"
+        "assert(words(function(){Reflect.construct(Navigator,[],Object)})===ill,'the interface\\'s own name');"
+        "Object.defineProperty(Navigator,'name',{value:'X',configurable:true});"
+        "assert(words(function(){new Navigator()})===ill,'whatever the page made of its name');"
+        "assert(words(function(){Navigator()})==='TypeError: Illegal constructor','a call');"
+        "assert(words(function(){new HTMLElement()})===\"TypeError: Failed to construct 'HTMLElement': Illegal constructor\","
+        "words(function(){new HTMLElement()}));"
+        "assert(words(function(){return Navigator.prototype.userAgent})==='TypeError: Illegal invocation',"
+        "words(function(){return Navigator.prototype.userAgent}));"
+        "assert(words(function(){return memory.call({})})==='TypeError: Illegal invocation','Chrome\\'s own member');"
+        "assert(words(function(){new 5})==='TypeError: 5 is not a constructor','V8\\'s words');",
         "chrome-change-158");
     /* A typed Chrome agent of another major is a change. */
     chrome_agent_now(&f, CHROME_120_UA);
@@ -417,6 +432,9 @@ static void dom_chrome_agent_change_cases(void)
         "assert(!('captureStackTrace' in Error)&&!('stackTraceLimit' in Error)&&refused(function(){keptCapture({})}),"
         "'a kept captureStackTrace');"
         "assert(new Error('x').stack.indexOf('Error: x')!==0,'QuickJS\\'s stack again');"
+        "assert(words(function(){new Navigator()})==='TypeError: Illegal constructor'&&"
+        "words(function(){return Navigator.prototype.userAgent})==='TypeError: Navigator member requires navigator'&&"
+        "words(function(){new 5})==='TypeError: not a function','the binding\\'s and QuickJS\\'s words again');"
         "window.rejected=null;ua.getHighEntropyValues([]).catch(function(e){rejected=e.name});",
         "chrome-change-back");
     dom_script(&f, CHROME_ASSERT "assert(rejected==='TypeError','a kept getHighEntropyValues rejects');",

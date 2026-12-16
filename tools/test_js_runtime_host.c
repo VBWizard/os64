@@ -1046,6 +1046,109 @@ static void error_dialect_cases(void)
     os64_js_destroy(runtime);
 }
 
+/* THE V8 DIALECT'S WORDS (libjs patch 0055, CHROME_LIKE.md § 5 CL.11): the
+ * reference report's engine.errors probes, and three families the report
+ * does not try, each in QuickJS's words under the default and V8's under
+ * v8 (the report's where it has one). undefCall's callee expression is
+ * V8's to print and yonder names the method (DEBTS.md). */
+static void error_wording_cases(void)
+{
+    static const struct { const char *body, *quickjs, *v8; } kWords[] = {
+        /* nullProp */ {"return null.x;",
+         "TypeError: cannot read property 'x' of null",
+         "TypeError: Cannot read properties of null (reading 'x')"},
+        /* undefProp */ {"var u; return u.foo;",
+         "TypeError: cannot read property 'foo' of undefined",
+         "TypeError: Cannot read properties of undefined (reading 'foo')"},
+        /* undefCall */ {"var o = {}; return o.nope();",
+         "TypeError: 'nope' is not a function",
+         "TypeError: nope is not a function"},
+        /* notDefined */ {"return someNameThatIsNotDefinedAnywhere;",
+         "ReferenceError: 'someNameThatIsNotDefinedAnywhere' is not defined",
+         "ReferenceError: someNameThatIsNotDefinedAnywhere is not defined"},
+        /* notCtor */ {"return new (function () {}.bind())().x.y;",
+         "TypeError: cannot read property 'y' of undefined",
+         "TypeError: Cannot read properties of undefined (reading 'y')"},
+        /* badArray */ {"return new Array(-1);",
+         "RangeError: invalid array length",
+         "RangeError: Invalid array length"},
+        /* json */ {"return JSON.parse('{');",
+         "SyntaxError: expecting property name",
+         "SyntaxError: Expected property name or '}' in JSON at position 1 (line 1 column 2)"},
+        /* jsonTok */ {"return JSON.parse('{\"a\":x}');",
+         "SyntaxError: unexpected token: 'x'",
+         "SyntaxError: Unexpected token 'x', \"{\"a\":x}\" is not valid JSON"},
+        /* toFixed */ {"return (1).toFixed(200);",
+         "RangeError: invalid number of digits",
+         "RangeError: toFixed() digits argument must be between 0 and 100"},
+        /* recursion */ {"function r() { return r() + 1; } return r();",
+         "InternalError: stack overflow",
+         "RangeError: Maximum call stack size exceeded"},
+        /* constAssign */ {"return (new Function('\"use strict\"; const a = 1; a = 2;'))();",
+         "TypeError: 'a' is read-only",
+         "TypeError: Assignment to constant variable."},
+        /* symbolStr */ {"return '' + Symbol('s');",
+         "TypeError: cannot convert symbol to string",
+         "TypeError: Cannot convert a Symbol value to a string"},
+        /* bigMix */ {"return (new Function('return 1n + 1'))();",
+         "TypeError: cannot convert bigint to number",
+         "TypeError: Cannot mix BigInt and other types, use explicit conversions"},
+        /* inOp */ {"return 'a' in 1;",
+         "TypeError: invalid 'in' operand",
+         "TypeError: Cannot use 'in' operator to search for 'a' in 1"},
+        /* iter */ {"return (new Function('var [x] = 5; return x;'))();",
+         "TypeError: value is not iterable",
+         "TypeError: 5 is not iterable"},
+        /* regex */ {"return new RegExp('(');",
+         "SyntaxError: expecting ')'",
+         "SyntaxError: Invalid regular expression: /(/: Unterminated group"},
+        /* proxyRevoked */ {"var r = Proxy.revocable({}, {}); r.revoke(); return r.proxy.x;",
+         "TypeError: revoked proxy",
+         "TypeError: Cannot perform 'get' on a proxy that has been revoked"},
+        /* setterOnly */ {"return (new Function('\"use strict\"; var o = { get a() { return 1; } }; o.a = 2;'))();",
+         "TypeError: no setter for property",
+         "TypeError: Cannot set property a of #<Object> which has only a getter"},
+        /* frozen */ {"return (new Function('\"use strict\"; var o = Object.freeze({a:1}); o.a = 2;'))();",
+         "TypeError: 'a' is read-only",
+         "TypeError: Cannot assign to read only property 'a' of object '#<Object>'"},
+        /* deepClass */ {"return (new Function('class A { constructor() { this.x; } } class B extends A { constructor() { this.y = 1; super(); } } return new B();'))();",
+         "ReferenceError: this is not initialized",
+         "ReferenceError: Must call super constructor in derived class before accessing 'this' or returning from derived constructor"},
+        /* tdz */ {"x; let x;",
+         "ReferenceError: x is not initialized",
+         "ReferenceError: Cannot access 'x' before initialization"},
+        /* derivedReturn */ {"return (new Function('class A{} class B extends A{constructor(){super();return 1}} return new B()'))();",
+         "TypeError: derived class constructor must return an object or undefined",
+         "TypeError: Derived constructors may only return object or undefined"},
+        /* newPrimitive */ {"return new 5;",
+         "TypeError: not a function",
+         "TypeError: 5 is not a constructor"},
+    };
+    os64_js_config_t config = fixture_config();
+    os64_js_outcome_t outcome;
+    os64_js_runtime_t *runtime = create_fixture(&config);
+    if (!runtime) return;
+    JSContext *context = os64_js_context(runtime, OS64_JS_ABI_ID, &outcome);
+    for (int v8 = 0; v8 < 2; v8++) {
+        if (v8) check(JS_SetErrorDialect(context, JS_ERROR_DIALECT_V8) == 0, "the v8 dialect for its words");
+        for (size_t i = 0; i < sizeof(kWords) / sizeof(kWords[0]); i++) {
+            char source[512];
+            snprintf(source, sizeof(source),
+                     "try{(function(){%s})();return 'no error'}catch(e){return e.name+': '+e.message}",
+                     kWords[i].body);
+            check(dialect_says(runtime, source, v8 ? kWords[i].v8 : kWords[i].quickjs),
+                  v8 ? "v8: V8's words" : "the default: QuickJS's words");
+        }
+        check(dialect_says(runtime, "return typeof InternalError", v8 ? "undefined" : "function"),
+              v8 ? "v8: no global InternalError" : "the default: QuickJS's global InternalError");
+    }
+    check(JS_SetErrorDialect(context, JS_ERROR_DIALECT_DEFAULT) == 0 &&
+          dialect_says(runtime, "return typeof InternalError+'|'+Object.keys(globalThis).indexOf('InternalError')",
+                       "function|-1"),
+          "the default again: InternalError is back and not enumerable");
+    os64_js_destroy(runtime);
+}
+
 static void output_cases(void)
 {
     os64_js_config_t config = fixture_config();
@@ -4234,6 +4337,7 @@ int main(int argc, char **argv)
     module_bytecode_cases();
     error_stack_cases();
     error_dialect_cases();
+    error_wording_cases();
     intl_cases();
     native_job_failure_cases();
     host_promise_failure_cases();

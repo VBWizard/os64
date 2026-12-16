@@ -2030,6 +2030,15 @@ void d_chrome_agent(os64_dom_t *dom);
  * whatever the agent (chrome.c): HTML's Plugin and MimeType interfaces,
  * and the intrinsics Chrome's toString uses, taken before any page runs. */
 int d_chrome_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
+/* A member's receiver refused (chrome.c): Blink's "Illegal invocation"
+ * while the realm's error dialect is V8's, `own` otherwise. Throws and
+ * returns JS_EXCEPTION. */
+JSValue d_throw_receiver(JSContext *ctx, const char *own);
+/* A construction of an interface that has no constructor (chrome.c):
+ * Blink's "Failed to construct 'name': Illegal constructor" while the
+ * realm's error dialect is V8's, "Illegal constructor" otherwise. Throws
+ * and returns JS_EXCEPTION. */
+JSValue d_throw_illegal_constructor(JSContext *ctx, const char *name);
 /* What navigator.plugins (`plugins`) or navigator.mimeTypes holds while
  * the PDF viewer is shown: its length, its entry at `index` and the one
  * named `name` (a new reference, or null). */

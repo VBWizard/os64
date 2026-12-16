@@ -402,7 +402,7 @@ static JSValue classic(JSContext *ctx, JSValueConst self, int argc,
     if (magic == C_CURRENT_EVENT) return dom->current_event != NULL ? JS_DupValue(ctx,dom->current_event->value) : JS_UNDEFINED;
     if (magic >= C_USER_AGENT && magic <= C_JAVA_ENABLED) {
         if (!JS_IsObject(self) || JS_VALUE_GET_PTR(self) != JS_VALUE_GET_PTR(dom->navigator->value))
-            return JS_ThrowTypeError(ctx, "Navigator member requires navigator");
+            return d_throw_receiver(ctx, "Navigator member requires navigator");
         switch (magic) {
         case C_USER_AGENT: case C_APP_VERSION: case C_PLATFORM: case C_PRODUCT_SUB: case C_VENDOR:
             return agent_member(dom, ctx, magic);
@@ -789,11 +789,39 @@ void os64_dom_set_member_miss(os64_dom_t *dom,
     JS_SetMemberMissHandler(ctx, member_miss, dom);
 }
 
-/* An interface object: there to be named, never to be called. */
-static JSValue illegal_constructor(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
+/* An interface object: there to be named, never to be called. Under V8's
+ * error dialect a construction names the interface, as Blink's binding
+ * does: its own name, held as the function's data, whatever the new
+ * target is or the page has made `name` since. A call is plain "Illegal
+ * constructor", in Blink too; the engine passes a construction's new
+ * target as `self`, so a call whose receiver is a constructor is read as
+ * one. */
+static JSValue illegal_constructor(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
+                                   JSValue *data)
 {
-    (void)self; (void)argc; (void)argv;
-    return JS_ThrowTypeError(ctx, "Illegal constructor");
+    (void)argc; (void)argv; (void)magic;
+    if (JS_GetErrorDialect(ctx) != JS_ERROR_DIALECT_V8 || !JS_IsConstructor(ctx, self))
+        return JS_ThrowTypeError(ctx, "Illegal constructor");
+    const char *name = JS_ToCString(ctx, data[0]);
+    if (name == NULL) return JS_EXCEPTION;
+    d_throw_illegal_constructor(ctx, name);
+    JS_FreeCString(ctx, name);
+    return JS_EXCEPTION;
+}
+
+static JSValue illegal_interface(JSContext *ctx, const char *name)
+{
+    JSValue held = JS_NewString(ctx, name);
+    if (JS_IsException(held)) return held;
+    JSValue f = JS_NewCFunctionData(ctx, illegal_constructor, 0, 0, 1, (JSValueConst *)&held);
+    if (!JS_IsException(f) &&
+        (!JS_SetConstructorBit(ctx, f, true) ||
+         JS_DefinePropertyValueStr(ctx, f, "name", JS_DupValue(ctx, held), JS_PROP_CONFIGURABLE) < 0)) {
+        JS_FreeValue(ctx, f);
+        f = JS_EXCEPTION;
+    }
+    JS_FreeValue(ctx, held);
+    return f;
 }
 
 /* `new DocumentFragment()` (DOM § 4.7): an empty fragment of the window's
@@ -995,7 +1023,7 @@ int d_interfaces_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
             : proto == D_PROTO_TEXT || proto == D_PROTO_COMMENT
             ? JS_NewCFunctionMagic(ctx, character_constructor, kInterfaces[i].name, 0, JS_CFUNC_constructor_magic,
                                    (int)proto)
-            : JS_NewCFunction2(ctx, illegal_constructor, kInterfaces[i].name, 0, JS_CFUNC_constructor_or_func, 0);
+            : illegal_interface(ctx, kInterfaces[i].name);
         if (JS_IsException(f)) break;
         if (JS_SetConstructor(ctx, f, prototype) < 0 ||
             string_tag(ctx, prototype, tag, kInterfaces[i].name) < 0 ||
@@ -1046,7 +1074,7 @@ JSValue d_interface_new(JSContext *ctx, const char *name, int length, JSCFunctio
 {
     JSValue f = constructor != NULL
         ? JS_NewCFunction2(ctx, constructor, name, length, JS_CFUNC_constructor, 0)
-        : JS_NewCFunction2(ctx, illegal_constructor, name, 0, JS_CFUNC_constructor_or_func, 0);
+        : illegal_interface(ctx, name);
     if (JS_IsException(f)) return f;
     JSAtom tag = string_tag_key(ctx);
     bool made = tag != JS_ATOM_NULL && JS_SetConstructor(ctx, f, prototype) >= 0 &&

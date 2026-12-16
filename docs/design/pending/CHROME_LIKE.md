@@ -451,6 +451,78 @@ returns, and a page's own `toString` kept;
 `dom_chrome_to_string_held_cases` a `name` getter that prints a function
 and the engine's answer once the binding is closed.
 
+### CL.11 Errors in V8's words, and the binding's in Blink's (Chrome agent)
+
+Under the `v8` error dialect (CL.30, the Chrome agent's) the engine words
+the errors a page meets most as V8 does (libjs patch 0055), and libdom
+words its two commonest refusals as Blink does. The `default` dialect's
+words are unchanged byte for byte.
+
+**V8's source is the reference** (V8 main): `src/common/message-template.h`
+for every message's words, `src/objects/objects.cc`
+(`NoSideEffectsToString`: how a value is written inside a message),
+`src/json/json-parser.cc` (the JSON errors and their places) and
+`src/regexp/regexp-error.h` (a pattern's refusals). Blink's are
+`third_party/blink/renderer/platform/bindings/exception_messages.cc`
+(`FailedToConstruct`) and the generated bindings, which refuse a
+receiver with `Illegal invocation`. The reference report's
+`engine.errors` and `fnPrint` hold what Chrome answered, and
+`chrome-like/d5/chrome_ctor.txt` in the kit what it answers for the
+constructions and calls the report does not try.
+
+**One table.** Each message is one of V8's templates, defined once beside
+the engine's own words (`JS_V8_*`), and each site tests the dialect
+(`js_v8`) and chooses. The families:
+
+| What a page did | V8's words |
+|---|---|
+| Read or write a property of null or undefined | `Cannot read properties of null (reading 'x')`, `Cannot set properties of undefined (setting 'x')` |
+| Call what is no function | `x is not a function` (the value, written as V8 writes one) |
+| `new` what is no constructor | `x is not a constructor` |
+| Read a name no scope has | `x is not defined` |
+| Read a `let`, `const` or class before its declaration ran | `Cannot access 'x' before initialization` |
+| Use `this` before `super()` in a derived constructor | `Must call super constructor in derived class before accessing 'this' or returning from derived constructor` |
+| Return a primitive from a derived constructor | `Derived constructors may only return object or undefined` |
+| Assign a `const` | `Assignment to constant variable.` |
+| Write a read-only property in strict code | `Cannot assign to read only property 'a' of object '#<Object>'` |
+| Write a property that has only a getter | `Cannot set property a of #<Object> which has only a getter` |
+| Iterate what is not iterable | `5 is not iterable` |
+| `in` on a primitive | `Cannot use 'in' operator to search for 'a' in 1` |
+| Mix a BigInt with another type; `>>>` on BigInts; a BigInt as a number | V8's three |
+| A Symbol as a string or a number | V8's two |
+| Anything on a revoked proxy | `Cannot perform 'get' on a proxy that has been revoked` |
+| A length or a digits argument out of range | `Invalid array length`, `toFixed() digits argument must be between 0 and 100` and its siblings |
+| The stack runs out | `RangeError: Maximum call stack size exceeded` (QuickJS's is an `InternalError`) |
+| JSON that does not parse | V8's words, with V8's position, line and column |
+| A pattern that does not compile | `Invalid regular expression: /(/: Unterminated group` |
+
+`InternalError` is no global under `v8`, as V8 has none: setting the
+dialect takes it away while it is still the realm's own, and setting the
+default gives it back, not enumerable, where the global has none.
+
+**The binding's words.** A member of `Navigator.prototype` asked of
+anything but the navigator is refused with `TypeError: Illegal
+invocation`, and `new` of an interface with no constructor with
+`TypeError: Failed to construct 'Navigator': Illegal constructor`. The
+name is the interface's own, held as the function's data, whatever the
+new target or the page's `name` is now; a call without `new` is plain
+`Illegal constructor`, in Chrome too (`d_throw_receiver` and
+`d_throw_illegal_constructor`, chrome.c). An interface object with no
+constructor is a function with data for this; the engine passes a
+construction's new target as `this`, so a call whose receiver is itself
+a constructor is read as a construction.
+
+**What it costs.** A test of the dialect where an error is made; nothing
+where none is.
+
+**Out of reach, booked in DEBTS.md:** naming the call expression where V8
+names it (`o.nope is not a function`, where yonder says `nope is not a
+function`, and `Object.getOwnPropertyDescriptor(...).get is not a
+constructor`); a SyntaxError's words from the script parser, which are
+QuickJS's; Blink's `Failed to execute 'appendChild' on 'Node': ...`
+prefixes and its other receiver checks; and the messages no reference row
+shows.
+
 ### CL.12 V8's `stack`, `Error.captureStackTrace` and `Error.stackTraceLimit` (Chrome agent)
 
 Under the `v8` error dialect (CL.30, the Chrome agent's) the engine lays

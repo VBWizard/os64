@@ -842,6 +842,38 @@ port-host, contract-header, engine and support suites pass.
 `tools/test_js_prepare.py` pins the lazy property's kind and its free, the
 v8 frame, the throw that lays out nothing again, and the realm's `Error`.
 
+## V8's error words validation
+
+Patch 0055 words errors in V8's words under the `v8` dialect. The runtime
+host's `error_wording_cases` run every probe of the reference report's
+`engine.errors` and three more (a name read before its initialization, a
+primitive returned from a derived constructor, `new` of a number) in both
+dialects, each against V8's text under `v8` and QuickJS's under the
+default, and check that the global `InternalError` is absent under `v8` and
+given back, not enumerable, when the default returns. They pass in both of
+its profiles (43,554 and 144,022 checks, 0 failures, 0 live allocations).
+Nineteen of the twenty probes are V8's byte for byte; a call of an
+undefined name gives the value's text where V8 names the expression
+(DEBTS.md). Under the default every probe's text is 0054's. test262 at the
+pinned commit runs the same in the default dialect as on 0054, test for
+test and message for message, in `built-ins/Error`, `NativeErrors`, `JSON`,
+`RegExp`, `Proxy`, `BigInt`, `Symbol`, `Function`, `Math` and `Date`, and
+`language/statements/let`, `const`, `class/subclass` and `for-of` and
+`language/expressions/new`, `call`, `super`, `in`, `addition` and
+`unsigned-right-shift` (11,697 runs, 11,371 pass with both; the runner
+linked against a stand-in `os64_malloc_from`, as for 0054). libdom's
+`chrome` part checks the binding's words under the Chrome agent, `Illegal
+constructor`, `Failed to construct` and `Illegal invocation`, and libdom's
+own words without it; with the parts that refuse a receiver or a
+constructor (`classic`, `modern`, `custom`, `shadow`, `names`, `report`,
+`member-miss`, `screen`, `location-exotic`, `child-install`, `frame-birth`)
+it passes 5,738 target-core and 10,242 sanitized-core checks, 0 failed. The
+yonder scripted-page host passes with frames on (57,935 checks) and off
+(29,116), 0 failed. The realms, port-host, contract-header, engine and
+support suites pass. `tools/test_js_prepare.py` pins the stack overflow's
+RangeError, a derived constructor's return and the `InternalError` global's
+removal.
+
 ## Named "not a function" validation
 
 Patch 0009, after 0008, names the method in a call's "not a function". The

@@ -34,6 +34,21 @@ static int32_t device_memory(uint64_t bytes)
     return (int32_t)(nearer / 1024);
 }
 
+/* THE BINDING'S OWN WORDS UNDER THE CHROME AGENT (CHROME_LIKE.md § 5,
+ * CL.11): Blink's for a member's refused receiver and for an interface
+ * with no constructor, keyed on the realm's error dialect, which follows
+ * the agent. */
+JSValue d_throw_receiver(JSContext *ctx, const char *own)
+{
+    return JS_ThrowTypeError(ctx, "%s", JS_GetErrorDialect(ctx) == JS_ERROR_DIALECT_V8 ? "Illegal invocation" : own);
+}
+
+JSValue d_throw_illegal_constructor(JSContext *ctx, const char *name)
+{
+    if (JS_GetErrorDialect(ctx) != JS_ERROR_DIALECT_V8) return JS_ThrowTypeError(ctx, "Illegal constructor");
+    return JS_ThrowTypeError(ctx, "Failed to construct '%s': Illegal constructor", name);
+}
+
 /* Whether Chrome's members are installed: a member of theirs a page kept
  * hold of refuses as Blink refuses a member called on what is not its
  * object, since under another agent there is none. */
@@ -52,7 +67,7 @@ static JSValue chrome_member(JSContext *ctx, JSValueConst self, int argc, JSValu
     os64_dom_t *dom = d_member_callback(ctx, self, &magic, data, OS64_JS_ABI_ID);
     if (dom == NULL || !chrome_shown(dom, ctx)) return JS_EXCEPTION;
     if (!JS_IsObject(self) || JS_VALUE_GET_PTR(self) != JS_VALUE_GET_PTR(dom->navigator->value))
-        return JS_ThrowTypeError(ctx, "Navigator member requires navigator");
+        return d_throw_receiver(ctx, "Navigator member requires navigator");
     switch (magic) {
     case CH_DEVICE_MEMORY: return JS_NewInt32(ctx, device_memory(dom->options.memory));
     case CH_USER_AGENT_DATA: return JS_DupValue(ctx, dom->ua_data->value);

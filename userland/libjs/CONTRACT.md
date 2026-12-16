@@ -1447,6 +1447,22 @@ block `JS_GetErrorFrames` reads holds every frame whatever the limit, and
 The runtime's console prints a `stack` that is a string alone under `v8`,
 since it begins with the error's head (CHROME_LIKE.md § 5 CL.12).
 
+Patch 0055 gives the `v8` dialect V8's words for the errors a page meets
+most and adds no export: a read or write on null or undefined, a call of
+what is no function and `new` of what is no constructor (the value written
+as V8 writes one, with nothing run), a name not defined or read before its
+initialization, `this` before `super()` and a primitive returned from a
+derived constructor, a constant assigned, a read-only or getter-only
+property written in strict code, iteration of what is not iterable, `in`
+on a primitive, BigInt and Symbol conversions, a revoked proxy, lengths and
+digit and radix ranges, JSON's errors with V8's position, line and column,
+and a regular expression's refusals. A stack that runs out is a
+`RangeError: Maximum call stack size exceeded`. The global `InternalError`
+is taken away while the dialect is `v8`, if it is still the realm's own,
+and given back, not enumerable, where the global has none when the default
+returns. Under the default every message is QuickJS's (CHROME_LIKE.md § 5
+CL.11).
+
 ### Named "not a function"
 
 Patch 0009 adds no export. When a call's method was fetched (`obj.m(...)`)

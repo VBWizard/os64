@@ -356,3 +356,22 @@ name. No public structure
 changes, so the ABI identifier stays. Covered by the runtime host suite's
 dialect cases and the DOM host suite's Chrome cases, and pinned by
 `tools/test_js_prepare.py`.
+
+Patch 0055 words errors in V8's words under the `v8` dialect. The
+templates are `JS_V8_*` macros beside QuickJS's own strings, and each
+throwing site tests `js_v8` and chooses, so the default's text is the
+upstream text. New helpers write a value or a key as V8 does with nothing
+run (`js_v8_value_text`, `js_v8_atom_text`, over `js_data_lookup`, which
+reads data properties only), name a read-only write's receiver
+(`JS_ThrowTypeErrorReadOnlyOf`), and refuse a BigInt mixed with another
+type before either is converted (`js_v8_bigint_mix`). `call_setter` gains
+the key, to name it when there is no setter. JSON's parser counts V8's
+position, line and column in UTF-16 units (`js_json_v8_place`) and names an
+unexpected token as V8 does (`js_json_v8_unexpected`); a regular
+expression's refusal is translated where libregexp's reason and V8's name
+one fault (`js_v8_regexp_reason`). `JS_ThrowStackOverflow` throws a
+RangeError under `v8`, and `js_internal_error_global` takes away or gives
+back the global `InternalError` as `JS_SetErrorDialect` changes the
+dialect. No public structure changes, so the ABI identifier stays. Covered
+by the runtime host suite's wording cases and the DOM host suite's Chrome
+cases, and pinned by `tools/test_js_prepare.py`.
