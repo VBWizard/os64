@@ -40,7 +40,10 @@ class PrepareTests(unittest.TestCase):
         result = self.prepare()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         source = (self.root / 'prepared/quickjs.c').read_text()
-        self.assertIn('return JS_EXCEPTION;\n}\n\n/* Browser compatibility:', source)
+        # 0007's arguments helper follows 0057's caller helper, which
+        # follows the function 0007 was placed after.
+        self.assertIn('return JS_EXCEPTION;\n}\n\n/* os64: the refusal of a function\'s legacy', source)
+        self.assertIn('return JS_DupValue(ctx, frame->cur_func);\n}\n\n/* Browser compatibility:', source)
         self.assertIn('return JS_NULL;\n}\n\n#define GLOBAL_VAR_OFFSET', source)
         # 0008 hears a global miss at both ends of a lookup; 0029 tracks
         # the native hook without changing its placement.
@@ -57,6 +60,75 @@ class PrepareTests(unittest.TestCase):
                       '        return;\n', source)
         self.assertIn('        js_hear_global_miss(ctx, obj, this_obj, prop);\n', source)
         self.assertIn('    p->script_record_is_module = 0;\n    p->member_miss_heard = 0;\n', source)
+        # 0053 keeps the frames on an Error, freed by the class's finalizer
+        # (0054: only once its `stack` is in place), asks the frame's own
+        # realm for a script's address, and lays out a host's own
+        # implementation as native.
+        self.assertIn('    { JS_ATOM_Error, js_error_finalizer, NULL }, /* JS_CLASS_ERROR */', source)
+        self.assertIn('    if (p->class_id == JS_CLASS_ERROR && ret == 0) {\n'
+                      '        js_error_capture_free(ctx->rt, p->u.opaque);\n'
+                      '        p->u.opaque = capture;\n', source)
+        self.assertIn('            if (b->is_host_implementation) {\n'
+                      '                dbuf_printf(&dbuf, " (native)");\n', source)
+        self.assertIn('                js_backtrace_put_file(b->realm, &dbuf, b->debug.filename, JS_TEXT_CSTRING);\n',
+                      source)
+        # 0054 lays out a v8 stack's frames when they are taken and its
+        # first line at the first read, frees the frames' text with the lazy
+        # property, and never lays an error out again where it is thrown.
+        # The text that waits is escaped, the host's address too, and read
+        # back whole.
+        self.assertIn('            js_backtrace_put_file(b->realm, dbuf, b->debug.filename, JS_TEXT_ESCAPED);\n',
+                      source)
+        self.assertIn('    js_error_stack_autoinit, /* JS_AUTOINIT_ID_ERROR_STACK */\n', source)
+        self.assertIn('    if (js_autoinit_get_id(pr) == JS_AUTOINIT_ID_ERROR_STACK)\n'
+                      '        js_free_rt(rt, pr->u.init.opaque);\n', source)
+        self.assertIn('                js_backtrace_put_v8(ctx, &dbuf, name, p, b, line_num1, col_num1);\n', source)
+        self.assertIn('    if (ctx->error_dialect == JS_ERROR_DIALECT_V8 && p->u.opaque)\n'
+                      '        return FALSE;\n', source)
+        self.assertIn('    ctx->error_ctor = obj;\n', source)
+        # 0055 words errors in V8's words under the v8 dialect, a stack
+        # that ran out included, and takes the global InternalError away.
+        self.assertIn('    if (js_v8(ctx))\n'
+                      '        return JS_ThrowRangeError(ctx, JS_V8_STACK_OVERFLOW);\n'
+                      '    return JS_ThrowInternalError(ctx, "stack overflow");\n', source)
+        self.assertIn('                    JS_ThrowTypeError(caller_ctx, js_v8(caller_ctx) ? JS_V8_DERIVED_RETURN :\n',
+                      source)
+        self.assertIn('    js_internal_error_global(ctx, FALSE);\n', source)
+        # 0056 defines Symbol.dispose and Symbol.asyncDispose beside the
+        # other well-known symbols.
+        self.assertIn('    JS_PROP_ATOM_DEF("dispose", JS_ATOM_Symbol_dispose, 0),\n'
+                      '    JS_PROP_ATOM_DEF("asyncDispose", JS_ATOM_Symbol_asyncDispose, 0),\n', source)
+        # 0057 finds a sloppy function's caller past an eval's and a
+        # script's top level, a host or native frame ending the search.
+        self.assertIn('        if (!js_class_has_bytecode(caller->class_id))\n'
+                      '            return JS_NULL;\n'
+                      '        bytecode = caller->u.func.function_bytecode;\n'
+                      '        if (bytecode->func_name != JS_ATOM__eval_)\n'
+                      '            break;\n', source)
+        # 0058 records a realm's last match where a match is found, and
+        # nothing until the realm installs the legacy statics, nor while
+        # the host holds them for a match of its own.
+        self.assertIn('        js_regexp_legacy_record(ctx, str, capture, capture_count, str_buf, shift);\n', source)
+        self.assertIn('    if (!l->enabled || l->held)\n        return;\n', source)
+        # 0059 asks the realm's zone namer for Date's local text, into the
+        # text's own buffer.
+        self.assertIn('                named = ctx->date_zone_namer(time, (int)fields[8], buf + pos + 2,\n'
+                      '                                             sizeof(buf) - pos - 3);\n', source)
+        # 0060 is V8's MathHypot: three arguments with one compensation.
+        self.assertIn('        double error = (a + b) - a - b;\n'
+                      '        double c = (v[2] / max) * (v[2] / max) - error;\n', source)
+        # 0061 gives an Error that holds no frames its first throw's.
+        self.assertIn('    } else if (is_capture_needed(rt->current_exception)) {\n'
+                      '        sf->cur_pc = pc;\n'
+                      '        build_backtrace(ctx, rt->current_exception, NULL, 0, 0,\n'
+                      '                        JS_BACKTRACE_FLAG_FRAMES_ONLY);\n', source)
+        # 0062 gives a host implementation's frame a kind of its own, and
+        # the frames taken past v8's limit no place in one.
+        self.assertIn('            capture->frames[n].kind = b->is_host_implementation ?\n'
+                      '                JS_ERROR_FRAME_HOST : JS_ERROR_FRAME_SCRIPT;\n', source)
+        self.assertIn('        if (js_class_has_bytecode(f->class_id) && f->u.func.function_bytecode->has_debug &&\n'
+                      '            !f->u.func.function_bytecode->is_host_implementation)\n'
+                      '            placed = TRUE;\n', source)
         # 0009 names the method only at the call the record was made for.
         self.assertIn('                if (unlikely(ctx->nc_atom != JS_ATOM_NULL) &&\n'
                       '                    !JS_IsFunction(ctx, call_argv[-1])) {', source)

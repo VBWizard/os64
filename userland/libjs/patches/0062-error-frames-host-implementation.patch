@@ -1,0 +1,58 @@
+# A frame of a host implementation's function is a kind of its own in the
+# frames an error holds (CHROME_LIKE.md § 5, CL.30): its file and place are
+# kept for the host's own record, and a host finding where an error was made
+# passes over it, as `stack` lays it out as a native's. Under the v8 dialect
+# the frames taken past Error.stackTraceLimit run on to a script that is not
+# a host implementation's.
+--- a/quickjs.c
++++ b/quickjs.c
+@@ -9236,13 +9236,16 @@
+         }
+         /* Under v8 the frames taken are the limit's, as V8 takes them, and
+            on past it to the first frame of a script with a place, which
+-           the host reads where an error was made from (JS_GetErrorFrames) */
++           the host reads where an error was made from (JS_GetErrorFrames).
++           A host implementation's frame is laid out as a native's and is
++           no such place. */
+         if (v8 && lines >= max_int(limit, 0) && placed)
+             break;
+         count++;
+         lines++;
+         f = JS_VALUE_GET_OBJ(sf->cur_func);
+-        if (js_class_has_bytecode(f->class_id) && f->u.func.function_bytecode->has_debug)
++        if (js_class_has_bytecode(f->class_id) && f->u.func.function_bytecode->has_debug &&
++            !f->u.func.function_bytecode->is_host_implementation)
+             placed = TRUE;
+     }
+     if (backtrace_flags & JS_BACKTRACE_FLAG_FRAMES_ONLY) {
+@@ -9321,7 +9324,8 @@
+         p = JS_VALUE_GET_OBJ(sf->cur_func);
+         if (js_class_has_bytecode(p->class_id)) {
+             b = p->u.func.function_bytecode;
+-            capture->frames[n].kind = JS_ERROR_FRAME_SCRIPT;
++            capture->frames[n].kind = b->is_host_implementation ?
++                JS_ERROR_FRAME_HOST : JS_ERROR_FRAME_SCRIPT;
+             if (b->has_debug) {
+                 line_num1 = find_line_num(ctx, b,
+                                           sf->cur_pc - b->byte_code_buf - 1, &col_num1);
+--- a/quickjs.h
++++ b/quickjs.h
+@@ -1105,12 +1105,16 @@
+    frames (a host's, with a `stack` of its own) takes those of its first
+    throw from script, and its `stack` stays as it was. Under the v8 dialect
+    they are Error.stackTraceLimit's, as V8 takes them, and on past the
+-   limit to the first frame of a script with debug data, so a host still
+-   has where the error was made. */
++   limit to the first frame of a script with debug data that is no host
++   implementation's, so a host still has where the error was made. */
+ typedef enum JSErrorFrameKind {
+     JS_ERROR_FRAME_SCRIPT,  /* a script's function; file JS_ATOM_NULL without debug data */
+     JS_ERROR_FRAME_NATIVE,  /* a native function: no file */
+     JS_ERROR_FRAME_COMPILE, /* where a compile failed: the file, line and column */
++    JS_ERROR_FRAME_HOST,    /* a function of a host implementation
++                               (JS_PrepareHostImplementation): its file and
++                               place as a script's, laid out in `stack` as a
++                               native's, so no place of the page's */
+ } JSErrorFrameKind;
+ typedef struct JSErrorFrame {
+     JSErrorFrameKind kind;

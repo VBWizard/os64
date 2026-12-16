@@ -1759,11 +1759,14 @@ bool os64_dom_script_name(os64_dom_t *dom, const char *address, char *out, size_
  * classic script resolves against it (HTML's referencing script's base
  * URL). */
 const char *os64_dom_script_address(const os64_dom_t *dom, const char *name);
-/* The first frame of an engine stack text (an Error's `stack`, an
- * outcome's stack_trace) that names a place in a script, as the engine
- * writes a frame a line, ending it with a newline: "    at f
+/* The first frame of an engine stack text (an outcome's stack_trace, the
+ * frames os64_js_error_stack writes) that names a place in a script, as
+ * the engine writes a frame a line, ending it with a newline: "    at f
  * (file:line:col)", or "    at file:line:col" for a script that did not
- * compile. A native frame names no place, nor does the second form in a
+ * compile. The place is read from the line's end, and the writer never
+ * ends a line with a function's name or lets one break a line
+ * (os64_js_error_stack's form), so a name the page gave a function cannot
+ * move it. A native frame names no place, nor does the second form in a
  * file the engine or the binding names in angle brackets (JSON text, or
  * eval'd source, that did not parse), and a last line with no newline was
  * cut short: each is passed over. `file` and

@@ -83,18 +83,32 @@ the agent's major with it, so Chrome 158 to Chrome 120 is a change. Chrome's
 `Proxy`. The binding takes them at its install (`d_chrome_install`), before
 any page runs, so a page that replaces them beforehand changes nothing.
 
-| The binding's agent | `userAgent`, `vendor`, `productSub` | Chrome's members | `userAgentData.brands`, the high-entropy lists | How a native function prints | `chrome_major` |
-|---|---|---|---|---|---|
-| Made, none set yet | yonder's own, `""`, `20100101` | none | none | the engine's three lines | 0 |
-| Set to an agent X that is not Chrome's | X's | none | none | the engine's | 0 |
-| Not Chrome's to Chrome N | Chrome N's, `"Google Inc."`, `20030107` | put in place | N's | V8's one line | N, once all are in place |
-| Chrome N to Chrome M | Chrome M's | taken away and put back: a new `window.chrome`; the same plugins, MIME types and `NavigatorUAData` | M's: `brands` is a new frozen list, the others are made from M at each call | V8's | 0 between, then M |
-| Chrome N to X | X's | taken away | none | the engine's | 0 once they are gone |
-| Installing them fails part way (the binding's memory spent) | the agent's | taken away: none rather than some | none | the engine's | 0, so setting the agent again tries again |
-| Installing them fails part way (the page holds one of their names with a property that cannot be replaced, or has frozen an object they go on) | the agent's | taken away: none rather than some, and the page's property stays | none | the engine's | 0; setting the agent again fails the same way while the property stands |
-| The agent cannot be read (the document's services inactive) or its copy is refused (the binding's memory spent) | yonder's own, `""`, `20100101` | taken away | none | the engine's | 0, until the host sets the agent again |
-| The realm cannot be entered | the agent's | as they were | as they were | as it was | unchanged: what is installed |
-| The Modern Web's switch off | the agent's | none (no Navigator interface) | none | the engine's | 0 |
+| The binding's agent | `userAgent`, `vendor`, `productSub` | Chrome's members | `userAgentData.brands`, the high-entropy lists | How a native function prints | The error dialect | `chrome_major` |
+|---|---|---|---|---|---|---|
+| Made, none set yet | yonder's own, `""`, `20100101` | none | none | the engine's three lines | default | 0 |
+| Set to an agent X that is not Chrome's | X's | none | none | the engine's | default | 0 |
+| Not Chrome's to Chrome N | Chrome N's, `"Google Inc."`, `20030107` | put in place | N's | V8's one line | v8, once all are in place | N, once all are in place |
+| Chrome N to Chrome M | Chrome M's | taken away and put back: a new `window.chrome`; the same plugins, MIME types and `NavigatorUAData` | M's: `brands` is a new frozen list, the others are made from M at each call | V8's | default between, then v8 | 0 between, then M |
+| Chrome N to X | X's | taken away | none | the engine's | default, before they go | 0 once they are gone |
+| Installing them fails part way (the binding's memory spent) | the agent's | taken away: none rather than some | none | the engine's | default | 0, so setting the agent again tries again |
+| Installing them fails part way (the page holds one of their names with a property that cannot be replaced, or has frozen an object they go on; among them are `Error.stackTraceLimit` and `Error.captureStackTrace`, which the error dialect puts on `Error`) | the agent's | taken away: none rather than some, and the page's property stays | none | the engine's | default | 0; setting the agent again fails the same way while the property stands |
+| The agent cannot be read (the document's services inactive) or its copy is refused (the binding's memory spent) | yonder's own, `""`, `20100101` | taken away | none | the engine's | default | 0, until the host sets the agent again |
+| The realm cannot be entered | the agent's | as they were | as they were | as it was | as it was | unchanged: what is installed |
+| The Modern Web's switch off | the agent's | none (no Navigator interface) | none | the engine's | default | 0 |
+
+The error dialect is the engine's, one per realm (`JS_SetErrorDialect`,
+libjs patch 0053, CL.30): how the engine words an error and lays out a
+stack. `v8` is set as the last of Chrome's members goes in, and `default`
+as the first thing taken away, so the dialect is V8's exactly while the
+rest of Chrome's members are in place. A frame's realm is told the agent
+as its window is, so it follows its own row of this table. The dialect's
+own members, `Error.captureStackTrace` and `Error.stackTraceLimit`, come
+and go with it (CL.12), and a `captureStackTrace` a page kept refuses with
+`TypeError: Illegal invocation` while the dialect is the default. They
+come over what the page made of them (a `stackTraceLimit` it set is 10
+again) and go whoever wrote them last, a `captureStackTrace` the page
+wrote for itself included: booked in DEBTS.md § The Chrome agent, since
+Chrome never changes its agent under a page.
 
 The rows a spent budget brings about (an install that fails part way, a
 copy that is refused) are held by `tools/test_dom_chrome.inc`
@@ -496,6 +510,331 @@ returns, and a page's own `toString` kept;
 `dom_chrome_to_string_held_cases` a `name` getter that prints a function
 and the engine's answer once the binding is closed.
 
+### CL.11 Errors in V8's words, and the binding's in Blink's (Chrome agent)
+
+Under the `v8` error dialect (CL.30, the Chrome agent's) the engine words
+the errors a page meets most as V8 does (libjs patch 0055), and libdom
+words its two commonest refusals as Blink does. The `default` dialect's
+words are unchanged byte for byte.
+
+**V8's source is the reference** (V8 main): `src/common/message-template.h`
+for every message's words, `src/objects/objects.cc`
+(`NoSideEffectsToString`: how a value is written inside a message),
+`src/json/json-parser.cc` (the JSON errors and their places) and
+`src/regexp/regexp-error.h` (a pattern's refusals). Blink's are
+`third_party/blink/renderer/platform/bindings/exception_messages.cc`
+(`FailedToConstruct`) and the generated bindings, which refuse a
+receiver with `Illegal invocation`. The reference report's
+`engine.errors` and `fnPrint` hold what Chrome answered, and
+`chrome-like/d5/chrome_ctor.txt` in the kit what it answers for the
+constructions and calls the report does not try.
+
+**One table.** Each message is one of V8's templates, defined once beside
+the engine's own words (`JS_V8_*`), and each site tests the dialect
+(`js_v8`) and chooses. The families:
+
+| What a page did | V8's words |
+|---|---|
+| Read or write a property of null or undefined | `Cannot read properties of null (reading 'x')`, `Cannot set properties of undefined (setting 'x')` |
+| Call what is no function | `x is not a function` (the value, written as V8 writes one) |
+| `new` what is no constructor | `x is not a constructor` |
+| Read a name no scope has | `x is not defined` |
+| Read a `let`, `const` or class before its declaration ran | `Cannot access 'x' before initialization` |
+| Use `this` before `super()` in a derived constructor | `Must call super constructor in derived class before accessing 'this' or returning from derived constructor` |
+| Return a primitive from a derived constructor | `Derived constructors may only return object or undefined` |
+| Assign a `const` | `Assignment to constant variable.` |
+| Write a read-only property in strict code | `Cannot assign to read only property 'a' of object '#<Object>'` |
+| Write a property that has only a getter | `Cannot set property a of #<Object> which has only a getter` |
+| Iterate what is not iterable | `5 is not iterable` |
+| `in` on a primitive | `Cannot use 'in' operator to search for 'a' in 1` |
+| Mix a BigInt with another type; `>>>` on BigInts; a BigInt as a number | V8's three |
+| A Symbol as a string or a number | V8's two |
+| Anything on a revoked proxy | `Cannot perform 'get' on a proxy that has been revoked` |
+| A length or a digits argument out of range | `Invalid array length`, `toFixed() digits argument must be between 0 and 100` and its siblings |
+| The stack runs out | `RangeError: Maximum call stack size exceeded` (QuickJS's is an `InternalError`) |
+| JSON that does not parse | V8's words, with V8's position, line and column; a word that begins `true`, `false` or `null` is that literal and what follows it the next token (`truex`: `Unexpected non-whitespace character after JSON at position 4`), as V8's `ScanLiteral` reads it |
+| A pattern that does not compile | `Invalid regular expression: /(/: Unterminated group` |
+
+`InternalError` is no global under `v8`, as V8 has none: setting the
+dialect takes it away while it is still the realm's own, and setting the
+default gives it back, not enumerable, where the global has none.
+
+**The binding's words.** A member of `Navigator`, `Screen`,
+`PluginArray` or `MimeTypeArray` asked of an object that is no window's
+navigator, screen or list is refused with `TypeError: Illegal
+invocation` (`d_receiver_binding`, whose own words under another agent
+are `Expected a Navigator` and the like), and `new` of an interface with no constructor with
+`TypeError: Failed to construct 'Navigator': Illegal constructor`. The
+name is the interface's own, held as the function's data, whatever the
+new target or the page's `name` is now; a call without `new` is plain
+`Illegal constructor` (`d_throw_receiver` and
+`d_throw_illegal_constructor`, chrome.c), as Chrome's is for an
+interface that has no constructor there. One that has a constructor,
+which in Chrome an HTML element's interface does, Chrome refuses, called,
+in other words, and yonder does not say them (DEBTS.md § The Chrome
+agent; the kit's `chrome-like/d5/chrome_r2_call.txt`). An interface object with no
+constructor is a function with data for this, made in its own realm
+(`JS_NewCFunctionDataOwnRealm`), so another window that constructs or
+calls it gets its window's `TypeError` in its window's words, as from
+Chrome (the kit's `chrome-like/d5/chrome_r2_realm.txt`); the engine passes a
+construction's new target as `this`, so a call whose receiver is itself
+a constructor is read as a construction.
+
+**What it costs.** A test of the dialect where an error is made; nothing
+where none is. Measured on the DOM host, a window's install grows by
+about 12 KiB with it (12,256 bytes in the target engine, 13,072 in the
+sanitized one), which is what its change to an install comes to: every
+interface object with no constructor is a function holding its name as
+its data.
+
+**Out of reach, booked in DEBTS.md:** naming the call expression where V8
+names it (`o.nope is not a function`, where yonder says `nope is not a
+function`, and `Object.getOwnPropertyDescriptor(...).get is not a
+constructor`); a SyntaxError's words from the script parser, which are
+QuickJS's; Blink's `Failed to execute 'appendChild' on 'Node': ...`
+prefixes and its other receiver checks; and the messages no reference row
+shows.
+
+### CL.12 V8's `stack`, `Error.captureStackTrace` and `Error.stackTraceLimit` (Chrome agent)
+
+Under the `v8` error dialect (CL.30, the Chrome agent's) the engine lays
+out `stack` as V8 does, and the realm's `Error` carries V8's two members
+(libjs patch 0054). Everything here is the dialect's; the `default`
+dialect is unchanged byte for byte.
+
+**V8's source is the reference** (V8 main, the files read for this):
+`src/objects/call-site-info.cc` (`SerializeJSStackFrame`,
+`AppendFileLocation`, `AppendMethodCall`: a frame's forms),
+`src/execution/messages.cc` (`ErrorUtils::FormatStackTrace`: the first
+line is `ErrorUtils::ToString` of the error, then `\n    at ` and a frame
+for each; `ErrorUtils::Construct`: an error's own properties;
+`ErrorUtils::CaptureStackTrace`), `src/builtins/builtins-error.cc`
+(`ErrorCaptureStackTrace`), `src/execution/isolate.cc`
+(`GetStackTraceLimit`, the frame skipping), `src/init/bootstrapper.cc`
+(`InstallError`, `InstallSpecialObjects`: what `Error` and
+`Error.prototype` hold and in which order) and
+`src/common/message-template.h` (the two refusals' words). The reference
+report's `engine` section holds what Chrome answered.
+
+**The first line** is `Name: message`, the name alone when the message is
+empty, the message alone when the name is, and `Error` when there is no
+name. Both are read without running anything (own or inherited data
+properties; an accessor, a proxy, a symbol or an object counts as none),
+so where V8 runs a getter or an object's `toString` yonder writes `Error`
+(DEBTS.md). A number, a boolean, `null` or a BigInt is written as V8's
+`ToString` writes it (`5: m`, `null: m`), which runs nothing either. The
+name and the message are written whole, every unit of them, a NUL too, as
+Chrome 159 keeps them (the kit's `chrome-like/d5/chrome_r2_nul.txt`), and
+so is a frame's function name: the frames' text waits as a C string in
+which the byte `C0` is an escape (`C0 80` a NUL, `C0 81` a `C0`; the
+engine's UTF-8 never holds a `C0`, a host's script address may), and the
+first read reads every escape back, so the name, the message, the
+frames' names and a host's address are what was written. The words of an engine error
+naming such a value still end it at the NUL (DEBTS.md).
+
+**It is laid out at the first read, as V8 does.** The frames are taken
+and written out when the error is made. V8 keeps its call sites and
+writes them at the first read, so a function renamed in between is named
+differently (DEBTS.md). The first line is written at the first read of
+`stack`, so a constructor that sets `this.name` after `super()` names its
+class, as in Chrome. The property is an engine-internal lazy one
+(`JS_PROP_AUTOINIT`): every read, a descriptor query and a write make it
+an ordinary data property first, and a delete takes it away.
+
+**A frame** is one of V8's forms:
+
+| The frame | V8's form | yonder under `v8` |
+|---|---|---|
+| A named function | `    at name (address:line:column)` | the same |
+| A function with no name, or a script's own top level | `    at address:line:column` | the same |
+| A native function (a built-in, or the binding's own implementation) | `    at name (<anonymous>)` | the same |
+| Code `eval` compiled | `    at name (eval at caller (address:line:column), <anonymous>:line:column)` | the file is `<anonymous>`, with no `eval at` (DEBTS.md) |
+| A method call | `    at Type.name [as key] (...)` | no `Type.` and no `[as key]` (DEBTS.md: the engine's frame keeps no receiver) |
+| A constructor | `    at new Name (...)` | no `new ` (DEBTS.md: the same) |
+| An async function resumed | `    at async name (...)` | as a plain frame (DEBTS.md) |
+| The place a compile failed | none: V8 shows only the frames that asked for the compile | none in the text; the block keeps it for libdom (CL.30) |
+
+**`Error.stackTraceLimit`** is 10, an ordinary data property of the
+realm's own `Error` (writable, enumerable, configurable, as in V8). It is
+read as V8 reads it: as a data property of that `Error`, never through a
+getter. A number limits the frames laid out (a negative one to none). If
+it is not a number, or it is gone, nothing is laid out and `stack` is
+`undefined`, as V8's `GetStackTraceLimit` captures nothing then. The
+block holds the frames the limit takes, as V8 keeps only those, and on
+past them to the first frame of a script with a place that is no host
+implementation's, which is where libdom reads an error was made; under
+the default dialect it holds every frame.
+
+**`Error.captureStackTrace(target[, constructorOpt])`** (length 2, a
+native function, on `Error` only) gives `target` a `stack` laid out from
+its caller's frame. When `constructorOpt` is a function, the frames start
+below its nearest call, and if it is not on the stack there are none: a
+`stack` of the first line alone. A target that is not an object, or is
+a proxy (V8 takes a `JSObject` alone, which a proxy is not), is refused
+with `TypeError: invalid_argument`. A non-extensible one is
+refused with `TypeError: Cannot define property stack, object is not
+extensible` (even when it holds a configurable `stack`), and a
+non-configurable `stack` with `Cannot redefine property: stack`. The
+refusals come in that order, before anything is captured, and are the
+same whatever `Error.stackTraceLimit` holds and with or without
+`constructorOpt`, as V8 decides them before it captures (the kit's
+`chrome-like/d5/chrome_batch2b_r1.txt`). A configurable `stack` already
+there is replaced where it stands, and reads `undefined` when the limit
+is not a number. V8 makes `stack` an accessor pair; yonder's is the lazy data
+property above (DEBTS.md). An `Error` target keeps the new frames as its
+block. A `captureStackTrace` a page kept after the dialect went back to
+the default refuses with `TypeError: Illegal invocation`.
+
+**Own properties in V8's order.** An error made under `v8` has `stack`
+first, then `message`, then `cause`, as V8's map puts them. `Error`'s own
+keys are `length`, `name`, `prototype`, `captureStackTrace`, `isError`,
+`stackTraceLimit`, and `Error.prototype`'s are `constructor`, `name`,
+`message`, `toString` (the report's `errorCtorOwn` and `errorProtoOwn`).
+An Error the engine makes, by a constructor or by a throw of its own, is
+born with `stack` before `message` is made, holding no frames until its
+stack is laid out where it stands, so every Error made the same way
+shares one shape (`js_error_stack_first`). Where `stack` comes later (an
+Error a host made, or one that property could not be added to), the
+engine reorders the object's own properties in place
+(`js_object_order_props`: the shape's entries are moved and its hash
+chains rebuilt, so nothing is allocated once the shape is the object's
+own), which gives that object a shape of its own. Going back to the
+default takes the two members away and puts QuickJS's order back.
+
+**What it costs.** Counted with a host build of the engine whose
+allocator counts the allocations, the bytes asked for and the bytes still
+held when the error is made (the kit's `chrome-like/cost/zcost.c`, the
+whole engine with every patch, under ASan so each block is the host's;
+each case counted after one made the same way, so its shapes and atoms
+already exist):
+
+| Made | Default: allocations, bytes, held | `v8`: allocations, bytes, held |
+|---|---|---|
+| `new Error('x')`, 3 deep | 6, 945, 553 | 6, 919, 527 |
+| `new Error('x')`, 60 deep | 6, 7,956, 3,916 | 6, 1,541, 829 |
+| An engine TypeError, 3 deep | 7, 998, 606 | 7, 984, 592 |
+| 1,000 unread errors, 3 deep, each | 474 | 448 |
+| 1,000 unread errors, 60 deep, each | 3,837 | 750 |
+| Shapes those 1,000 add | 1 | 1 |
+
+Under `v8` the frames' text is written at the making for the frames the
+limit takes, in a buffer claimed for those frames and shrunk to what was
+written before it is kept, and the string is not made: the first read of
+`stack` makes 2 more allocations, a buffer claimed once at its full
+length and the string, and an error whose `stack` is never read pays
+neither. What an unread error holds therefore grows with the limit and
+not with the stack's depth. The default dialect makes QuickJS's whole
+text at once, as it always has.
+
+**A console prints a v8 `stack` alone.** libjs's console writes an Error
+as its head and then its `stack`; a v8 `stack` already begins with the
+head, so under `v8` a `stack` that is a string is printed alone, as
+Chrome's console prints it (`write_error`, runtime.c).
+
+**Out of reach, booked in DEBTS.md:** `Error.prepareStackTrace` (V8 calls
+a page's function to lay out every stack; yonder never calls one), the
+method, constructor, async and eval-origin forms above, a getter's or an
+object's `name` or `message` in the first line, `Error.stackTraceLimit`
+read through `Error`'s prototype chain, a Storage's or a `dataset`'s
+refusal of a captured `stack`, `stack` as an accessor pair, a frame's
+column (QuickJS marks its own character of the call, so a column can
+differ from V8's where the line agrees), and an inline script's line
+numbers counted from the document's start (libhtml keeps no source line
+on a node, so a line is counted from the start of the script).
+
+### CL.13 Math's last digits (every agent)
+
+**Why they differ.** V8 takes nearly every `Math` function from LLVM's
+libc (`src/base/ieee754.cc` calls `LIBC_NAMESPACE::shared::`), whose
+`expm1` and `log1p`, among others, are correctly rounded; `atanh` is
+fdlibm's formula over that `log1p`, and `Math.hypot` is V8's own
+(`MathHypot` in `src/builtins/math.tq`). libjs takes them from libmath,
+which is musl's and not always the nearest; and QuickJS's
+`Math.hypot` folds the arguments through `hypot()`, two at a time.
+
+The kit's `chrome-like/d5/math.html` asks Chrome 159 for 141 values of
+the four (`chrome_math.txt`). Before this item libjs differed in the
+last digit in 12 of them; with V8's `Math.hypot` (libjs patch 0060) it
+differs in 8:
+
+| Function | Rows | Differ before | Differ after | Why |
+|---|---|---|---|---|
+| `Math.hypot` | 15 | 4 | 0 | V8's algorithm, below |
+| `Math.expm1` | 42 | 3 | 3 | musl's is not correctly rounded |
+| `Math.log1p` | 42 | 1 | 1 | the same |
+| `Math.atanh` | 42 | 4 | 4 | fdlibm's formula, the same as V8's, over musl's `log1p` |
+
+**`Math.hypot` as V8 computes it**, for every agent: every argument is
+converted first, in order; an infinity wins over a NaN; with two or
+three each is divided by the largest and squared, the third less the
+first two's rounding error, and the square root of the sum is multiplied
+back; with more, the squares are summed with Kahan's compensation. One
+or none is the argument's magnitude or zero.
+The code is translated from V8's, so V8's notice ships with it
+(THIRD_PARTY.md, `license/v8-LICENSE`).
+
+The other eight need correctly rounded `expm1` and `log1p`, which is a
+third-party import (LLVM's libc is one) and a decision of its own
+(DEBTS.md).
+
+### CL.14 The zone's name in a Date's text (every agent)
+
+`Date.prototype.toString`, `toTimeString` and `Date()` end with the local
+zone's name in parentheses, as V8 writes them (`ToDateString` in V8's
+`src/date/date.cc`): `Mon Jul 10 2023 16:40:00 GMT+0200 (Central European
+Summer Time)`. V8 keeps two names, the zone's standard and daylight ones,
+each filled at its first use and dropped when the zone changes, and
+chooses between them only by whether daylight time is in force at the
+instant (`ICUTimezoneCache::LocalTimezone` in
+`src/objects/intl-objects.cc`; the cache is the isolate's `DateCache`).
+ICU answers that question with the zone's names of TODAY
+(`TimeZone::getDisplayName` asks for the metazone at `Calendar::getNow()`),
+so a date from a year the zone was named otherwise still carries today's
+name: Chrome 159 writes Lisbon's January 1993, when Lisbon kept Central
+European time, as `GMT+0100 (Western European Standard Time)`, where
+`Intl.DateTimeFormat` names the same instant `Central European Standard
+Time` (the kit's `chrome-like/d5/chrome_datezone_history.txt`).
+
+libjs does the same (libjs patch 0059, `JS_SetDateZoneNamer`, set by
+intl.c when Intl is installed). The names are CLDR's en long names, the
+zone's own else its current metazone's, which are what Intl's
+`timeZoneName: 'long'` gives today; they come from a C table generated
+from the same CLDR input as Intl's data (`tools/intl_cldr.py
+--zone-names`, `intl/zone_names.inc`), so a Date's text calls no script
+and loads none of Intl's data. The process keeps the machine's zone's two
+names, keyed by what decides the zone (TZ's text, or with no TZ the
+offset), and finds them again when that changes. A zone CLDR has no name
+for, and an offset zone, are named by their offset (`GMT+05:30`), ICU's
+fallback; for a TZ rule no zone keeps that is the offset in force at the
+instant, so a rule with daylight time reads `GMT-0400 (GMT-04:00)` in its
+summer. Before Intl is installed, or in a realm without it, the text
+ends at the offset, as QuickJS's does.
+
+libos64's time has the zone's rules and its POSIX abbreviations (`EST`),
+not CLDR's names, which is why the table exists. The kit's
+`chrome-like/d5/chrome_datezone.txt` holds what Chrome 159 wrote in
+seven zones, and `chrome_datezone_posix.txt` the form it gives a zone it
+cannot name; the runtime host's zone cases hold five of the first, two
+offset zones in the second's form, and the Lisbon names above.
+
+**What it costs.** Nothing a realm: a text copies one name out of the
+process's two into its own buffer, and allocates only its string, as
+QuickJS's text did. Measured on the host with a counting allocator (the
+engine built so every allocation reaches it), `toString` of a Date in
+New York's zone, when the name came from Intl's script: a realm's first
+text 197,024 allocations and 11.5 MB requested (the process's first
+realm, which also compiled Intl's data) or 9,482 and 939 KB (a later
+realm's), and every later text 63 and 5,267 bytes. With the table: one
+allocation of 78 bytes, the text's string, for the first text and every
+later one. The two give the same text for each of the zone table's 93
+rules, six TZ strings outside it (one of them not a rule at all) and no TZ at
+all, at eleven instants each.
+
+The machine's zone itself is the environment's: a page reading
+`getTimezoneOffset()` sees the zone the machine runs in, so the
+reference report's `engine.date` rows that depend on the zone differ
+wherever the two machines' zones do, and are not this item's.
+
 ### CL.26 `isTrusted` on every event (every agent)
 
 DOM declares `isTrusted` `[LegacyUnforgeable]` (Chromium's
@@ -674,3 +1013,190 @@ language's, and what is not heard, a forwarded lookup among them),
 yonder's diag case (the record's lines and counts, made-up names left out,
 and a framed page's `location`), and `tools/test_js_prepare.py` (0052's
 placement).
+
+### CL.30 The error dialect, and where an error was made (every agent; the dialect Chrome's)
+
+An error's `stack` is the page's to read and to write. libdom read it too,
+to say where an error was made (the error event's `lineno` and `colno`)
+and to keep the frames in the person's record, so the text had to name
+each script by the binding's own name for it, `os64-script:<n>` (report.c
+§ THE SCRIPTS' NAMES), and a stack the page wrote was believed. Chrome's
+`stack` names each script by its address. The two needs are now kept
+apart (libjs patch 0053).
+
+**The engine keeps what it captured where no page can reach it.** When it
+makes an error's `stack` it first takes the frames into one block hung on
+the error: for each, the script's name as compiled, the line, the column
+and the function's name (a host implementation's frame marked as one), or
+that the frame is native, or that it is the place a compile failed. The
+block lives and dies with the error, and a
+page can neither see it nor change it. The host reads it with
+`JS_GetErrorFrames`, and libdom's error event takes its place from the
+frames themselves (`error_location`: the first frame of a script with a
+place, passing over a host implementation's, which `stack` shows as
+native). libjs's `os64_js_error_stack` writes those frames as the engine
+always wrote a stack, under the compiled names, and that text is an
+outcome's `stack_trace` (the runtime's diagnostic, `d_error_stack`),
+which a host parses with `os64_dom_stack_frame`. A function's name is the
+page's to write, so the text keeps a form no name can break: one frame a
+line, a control character in a name written as `?`, and a name never the
+end of a line, where the place is read from. A `stack` the page wrote is
+the page's own text and moves nothing, and neither does a name; a value
+holding no frames gives the outcome no `stack_trace` at all.
+
+**The text the page sees is laid out from the block**, under the
+context's dialect, naming each script by its address. The engine asks one
+host callback per realm (`JS_SetScriptAddressHandler`), the realm the
+frame's function belongs to, for the address of a compiled name. libdom
+answers from its script records: a classic script's address, the
+document's address for the page's own inline scripts, and nothing for any
+other name, which is then printed as compiled. A script of another site
+is named by its full address, as Chrome names it; muting (report.c
+§ MUTED ERRORS) is about what the error event tells, and is unchanged. A
+frame of the binding's own implementation (the Streams standard, prepared
+with `JS_PrepareHostImplementation`) is laid out as a native frame: the
+page sees no script of the browser's. Nothing the page wrote runs while
+the block is taken or the text laid out: names are read as data
+properties, and a frame whose name is no string has none.
+
+| The error | What the block holds | `stack`, dialect `default` | libdom's readers |
+|---|---|---|---|
+| Made by `new Error()` in a page's script | Every frame from the caller of the constructor out to the task's first | As QuickJS writes it, each script named by its address | The first frame that names a place in a script; the frames under their compiled names |
+| One the engine throws (`null.x`) | The frames where it was thrown, the throwing function first | The same | The same |
+| Made with a `stack` of its own and no frames (a structured clone, which `postMessage` makes too), then thrown | Nothing until its first throw from script, then that throw's frames (libjs patch 0061); a later throw changes nothing, and one rejected and never thrown holds none | The original's text, untouched, as Chrome keeps it (the kit's `chrome-like/d5/chrome_r3_throw.txt`) | The first throw's place: the error event's `lineno` and `colno`, Chrome's for a clone thrown once; the record's frames from it |
+| A SyntaxError at compile | A compile frame first (the file as compiled, the line and column of the fault), then the frames that asked for the compile (`eval`, `Function`) | `    at <address>:<line>:<col>` first; `fileName` is the address too | The compile frame's place, unless its file is one the engine or the binding names in angle brackets (JSON, `eval`'s source): that frame is passed over, as before |
+| Made in `eval`'d code | Frames in the engine's `<input>`, then the caller's | `<input>` is no script's, so it stays as compiled | As before |
+| Made in a script libdom runs itself | Its frames under its compiled name (`os64-streams`); a frame of a host implementation (the Streams script, prepared in a binding with the composed callback settings) is a kind of its own, `JS_ERROR_FRAME_HOST` (libjs patch 0062) | A Streams frame as a native one; another such script's name as compiled | The place passes over a host implementation's frames to the page's call, where Chrome places an error the browser's own code throws (the kit's `chrome-like/d5/chrome_r4_own_code.txt`); the frames of libdom's other scripts, and of the Streams script where it is not prepared, are still taken (DEBTS.md). The record keeps every frame, and yonder marks a throw in the Streams script by that name |
+| From a script whose record could not be made (the binding's memory spent) | The name the binding fell back to: the page's, or the cross-site placeholder | The page's is the document's address; the placeholder has no address and stays as compiled | As before |
+| Crossing a realm | Each frame's compiled name | Each frame's script named by its own realm's records; laid out in the dialect of the realm that made the error | Read against the reporting binding's records, as before (DEBTS.md) |
+
+Under the `v8` dialect the same block is laid out in V8's form (CL.12): a
+first line naming the error, V8's frame forms, at most
+`Error.stackTraceLimit` frames, and a SyntaxError gains no `fileName`,
+`lineNumber` or `columnNumber`, which V8's never has. The block holds
+the frames the limit takes and on to the first frame of a script with a
+place that is no host implementation's (CL.12), so the place the readers
+take is the same under both dialects.
+
+**What one error costs.** Under the default dialect, laying out a stack
+takes three engine allocations: the block, sized by a first walk of the
+frames; the buffer, claimed once with room for a typical line a frame; and
+the string. Before the block it took 12 for a `new Error('x')` three
+frames deep and 10 for a thrown error two frames deep, measured with a
+host build of the engine that counts them, most of them the stack's
+buffer grown a piece at a time. The address is a borrowed string, and a
+function's name is written into the buffer straight from the engine's
+string. CL.12's table has what a whole error costs in each dialect, and
+what the `v8` dialect's layout does instead.
+
+### CL.31 `Symbol.dispose` and `Symbol.asyncDispose` (every agent)
+
+`Symbol` gains the two well-known symbols of explicit resource
+management, as Chrome has them (the reference report's
+`interfaces.Symbol.own` and `engine.wellKnown`): non-writable,
+non-enumerable and non-configurable, described as `Symbol.dispose` and
+`Symbol.asyncDispose`, and not in the registry (libjs patch 0056). The
+rest of the proposal, which Chrome 159 also has (`DisposableStack`,
+`AsyncDisposableStack` and `SuppressedError` in the reference report,
+`using` and `await using` declarations and the iterators'
+`[Symbol.dispose]` in the kit's `chrome-like/d5/using.html`), does not
+come with them (DEBTS.md). A page that tests for the symbols and then
+uses the rest meets a ReferenceError or a SyntaxError, as it would in a
+browser without it.
+
+**What it costs.** Two atoms and two properties a realm.
+
+### CL.32 A function's `caller`, and its `arguments` as an accessor pair (every agent)
+
+A sloppy function's `caller` is the function that called its innermost
+active frame, as in V8 (libjs patch 0057; `Accessors::FunctionCaller`
+and `FindCaller` in V8's `src/builtins/accessors.cc` are the reference,
+and the kit's `chrome-like/d5/chrome_caller*.txt` hold what Chrome 159
+answered):
+
+| The function | Its `caller` |
+|---|---|
+| Not running | `null` |
+| Called from a script's top level, or from `eval`'s | `null`; an `eval` between it and a function is passed over |
+| Called by a sloppy function, a sloppy generator or a sloppy getter | that function |
+| Called by a strict function or a class's method | `null` |
+| Called by a built-in: an Array method (`[1].map(f)`, and `NodeList`'s and `DOMTokenList`'s `forEach`, which are Array's), `String.prototype.replace`, `String()`, a `Promise` executor, `Map.prototype.forEach`, a proxy's `ownKeys` trap under `Object.keys` | `null`, as in Chrome (the kit's `chrome-like/d5/chrome_caller_native.txt`). yonder also answers `null` under `Function.prototype.call` and `apply`, `Reflect.apply` and `construct`, and JSON's reviver, replacer and `toJSON`, which Chrome passes over (DEBTS.md) |
+| Called by a method or an accessor of the platform's: a listener or `handleEvent` that `dispatchEvent` or `click()` runs, an event handler, an argument's `toString`, a tree walker's filter, `URLSearchParams`' `forEach`, a getter `structuredClone` reads | the function that called the native, as Chrome passes over Blink's natives: libdom makes a method and an accessor with `JS_NewCFunctionDataOwnRealm` (`d_method`, `d_accessor`), which links no frame of its own. A bound function between them is passed over too |
+| Called by one of the platform's constructors: a dictionary's getter that `new CustomEvent('x', d)` reads, an argument's `toString` in `new URL(o)`, a stream's `start` | `null`, where Chrome passes the constructor over (DEBTS.md; the kit's `chrome-like/d5/chrome_caller_ctor.txt` beside `yonder_caller_ctor.txt`): an interface's constructor is an ordinary C function, whose frame ends the search, or the binding's own script. `Event`'s and `Image`'s are made as the methods are, and are passed over as in Chrome |
+| Called by a function of another realm, or the binding's own implementation | `null` |
+| Strict, an arrow, a method, a class, a generator, an async function, bound or built-in | a `TypeError` |
+
+`Function.prototype` keeps both `caller` and `arguments` as accessor
+pairs (libdom `classic.c`): the getters `get caller` and `get arguments`,
+length 0, and setters `set caller` and `set arguments`, length 1, which
+refuse what the getter refuses and change nothing for a sloppy function,
+as Chrome's do. No function has `caller` or `arguments` as an own
+property, as in Chrome. Under the `v8` error dialect a refusal is V8's
+`TypeError: 'caller', 'callee', and 'arguments' properties may not be
+accessed on strict mode functions or the arguments objects for calls to
+them`; under the default it is libjs's own.
+
+**What it costs.** A read walks the engine's frames from the newest to
+the function's, then back to its caller; nothing is allocated.
+
+
+### CL.33 RegExp's legacy statics (every agent)
+
+`RegExp.$1` to `$9`, `input` (`$_`), `lastMatch` (`$&`), `lastParen`
+(`$+`), `leftContext` (``$` ``) and `rightContext` (`$'`) read the last
+successful match of the realm's regular expressions, as every browser
+keeps them (libjs patch 0058, installed in every window's realm by
+libdom). The kit's `chrome-like/d5/regexp.html` asks Chrome 159 22
+questions about them (`chrome_regexp.txt` holds the answers), and yonder
+answers each in the same words.
+
+- **Per realm.** Each realm keeps its own last match, as V8 keeps one
+  per native context. A match is recorded in the realm of the `exec`
+  that ran it, whoever called it: another window's regular expression
+  records in that window whichever window's `replace`, `match`, `test`
+  or `split` asks it, since each of those calls the regular expression's
+  own `exec`, and another window's `exec` called on this window's
+  regular expression records there. A method that finds no callable
+  `exec` matches by itself and records in its own realm, and so does a
+  `String` method given a pattern as a string, which makes the regular
+  expression in its own realm (the kit's
+  `chrome-like/d5/chrome_regexp_realm.txt` and `chrome_r2_regexp.txt`,
+  from an iframe, 44 cases). A realm that never installs them keeps
+  nothing.
+- **A failed match changes nothing**; `exec`, `test`, `replace`,
+  `match`, `matchAll`, `split` and `search` each record their last
+  success, a `u` pattern's places counted in UTF-16 code units.
+- **A match the browser makes for itself records nothing**: a form
+  control's `pattern`, tested by `checkValidity()`, `validity` or a
+  submit, leaves the page's statics as the page's last match left them,
+  as Chrome's does. libdom holds the statics around that match
+  (`JS_HoldRegExpLegacy`) and gives the hold back whatever the match
+  did. Intl's own matches record nothing either (a decimal string's
+  grammar in `NumberFormat`'s `format`, an offset time zone, a
+  currency's text): intl.js makes each through one helper, which its C
+  half runs under the same hold, around that match alone, so a match
+  the page makes during an Intl operation, in an argument's `toString`,
+  is recorded (the kit's `chrome-like/d5/chrome_r3_intl.txt`, 21
+  operations).
+- **What Chrome does, where the proposal differs.** The TC39 proposal
+  (legacy RegExp features) would have a subclass's match leave the
+  statics empty and a getter refuse any receiver but `RegExp` itself.
+  Neither Chrome 159 nor Firefox 161 does either, and yonder follows
+  Chrome: a subclass records, and a getter answers whatever `this` it is
+  called on.
+- **The descriptors are V8's**: each an accessor pair, configurable and
+  not enumerable, its getter named `get lastMatch` and the like. Only
+  the setters of `input` and `$_` store (the value made a string); the
+  others take an assignment and keep nothing, so a strict assignment
+  does not throw.
+  `RegExp`'s own keys are `length`, `name`, `prototype`, then the
+  statics in V8's order, then `escape`.
+
+**What it costs.** A successful match keeps the subject and the
+capture's offsets (ten pairs and the last group's) in the realm; nothing
+is allocated, and the strings are made when a static is read. Measured
+on the DOM host, a window's install grows by about 9 KiB with it (9,472
+bytes in the target engine, 7,840 in the sanitized one), the nineteen
+statics' 38 accessor functions. That figure is inferred: it is the tip's
+install less the one measured before this item, CL.13 and CL.14 adding
+nothing measurable to it.

@@ -10515,6 +10515,25 @@ static void diag_long_source_case(void) {
     loop_drop();
 }
 
+/* A function's name is the page's to write, and one that breaks the line
+ * and imitates a place moves neither the record's place nor the event's:
+ * both are the frame's own (os64_js_error_stack's form). */
+static void diag_forged_name_case(void) {
+    loop_page("<p id=out>-</p><script>addEventListener('error',function(e){"
+        "document.getElementById('out').textContent=e.lineno+' '+e.colno})</script>"
+        "<script>\nfunction f(){throw new Error('x')}"
+        "Object.defineProperty(f,'name',{value:'g (os64-script:0:99:7)\\n    at h'});f()</script>");
+    check(loop_settle() && probe_text_is("out","2 29"),"diag forged name: the error event's place is the throw's");
+    char text[4096]; yonder_diag_render(g.page.diag,text,sizeof(text));
+    bool named=has(text,"#inline-2: Error: x, at g (os64-script:0:99:7)?    at h inline:2:29");
+    if(!named) {
+        const char *at=strstr(text,"#inline-2");
+        printf("diag forged name: the record says %.200s\n",at!=NULL ? at : text);
+    }
+    check(named,"diag forged name: and the record's is too, the name's line break written as '?'");
+    loop_drop();
+}
+
 /* THE SCRIPT LINE'S TIME (MODERN_WEB.md slice 7's instrument): the engine's
  * evaluation of a script, on the harness's clock, which a forced layout
  * moves by geometry_layout_delay and nothing else moves here. */
@@ -13930,6 +13949,7 @@ static void diag_cases(void) {
     diag_picture_moves_case();
     diag_long_source_case();
     diag_script_time_case();
+    diag_forged_name_case();
     diag_tokens_exclusive();
     diag_keep_cases();
     /* Setting absent: no file, while the badge still counts. */

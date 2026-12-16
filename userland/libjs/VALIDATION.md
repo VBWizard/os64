@@ -778,6 +778,443 @@ forwards its lookups and tells its own misses.
 The full DOM host passes. `tools/test_js_prepare.py` pins the lookup test
 and the cleared bit.
 
+## Error dialect and captured frames validation
+
+Patch 0053 keeps an error's frames in one block on the error and adds
+four exports: `JS_GetErrorFrames`, `JS_SetScriptAddressHandler`,
+`JS_SetErrorDialect` and `JS_GetErrorDialect`. The runtime host's
+`error_stack_cases` lay out `os64_js_error_stack` for a new error three
+deep, an error thrown through a native `map`, a compile error and a
+rejection, from the frames and not from `stack`. They pass in both of its
+profiles (43,407 and 143,871 checks, 0 failures, 0 live allocations).
+With no address handler, the text of `stack` is byte for byte the base's
+for twelve probe cases: named, anonymous, eval, compile, JSON, a native
+frame, deleted and rethrown, deep recursion, written by the page, `new
+Function`, a non-ASCII name, and a callback in `map`. Laying out a new
+error three deep makes 3 allocations, where it made 12; a thrown error
+two deep makes 3, where it made 10. The probes run clean under ASan and
+UBSan. libdom's `report` part covers addresses in `stack` (the page's
+own script, another script and a compile error), an error's place taken
+from the frames after the page has written `stack`, and the place of an
+error a handler throws. The `chrome` part checks that the dialect follows
+the agent in every realm, and that an install cut short leaves it V8's
+exactly when Chrome's members went in. The full DOM host passes in both
+profiles (its `chrome` part run again after its sweep's check was
+corrected), as does yonder's scripted-page host with frames on and off.
+The realms, port-host, contract-header, engine and support suites pass;
+the port-target gate stops on `os64_malloc_from`, which the port's
+allocator calls and the gate's list of services does not name, with or
+without this patch. `tools/test_js_prepare.py` pins the class definition, where a
+capture is attached, the native branch for a host implementation, and
+the realm whose handler names a frame's file.
+
+## V8's stack layout validation
+
+Patch 0054 lays out `stack` in V8's form under the `v8` dialect. The
+runtime host's `error_dialect_cases` check, in both dialects: `Error`'s,
+`Error.prototype`'s and a new error's own keys against the reference
+report's (and QuickJS's under the default); `captureStackTrace` and
+`stackTraceLimit` as V8 defines them; a stack three deep with a nameless
+frame, a native `map` frame, an engine error's frame, the first line taken
+at the first read (a class that names itself after `super()`), the limit
+at 2, 0, negative and not a number, `captureStackTrace` with and without
+`constructorOpt` and its refusals, and the console printing a v8 `stack`
+alone. They pass in both of its profiles (43,454 and 143,922 checks, 0 failures, 0
+live allocations). A frame's column is the engine's own (DEBTS.md). Under
+the default the text of `stack` is byte for byte 0053's on the probe
+cases, and test262 at the pinned commit runs the same in the default
+dialect as on 0053, test for test, in `built-ins/Error`, `NativeErrors`,
+`JSON`, `RegExp`, `Proxy`, `BigInt`, `Symbol` and `Function/prototype`
+and `language/expressions/in`, `addition` and `unsigned-right-shift` and
+`language/statements/for-of` (7,712 runs, 7,450 pass with both; the
+runner linked against a stand-in `os64_malloc_from`, the gap the
+port-target gate also stops on). What an error costs is counted in
+CHROME_LIKE.md's CL.12, and its tests are the second cold read's fixes
+below. libdom's
+`chrome` part checks that `Error` holds the two members exactly while the
+dialect is V8's, also when the install is cut short at each allocation,
+and that a page under the Chrome agent sees V8's `stack`, own-key order,
+members and a SyntaxError with no `fileName`, and after it a kept
+`captureStackTrace` refused (632 target-core and 3,386 sanitized-core
+checks, 0 failed). The yonder scripted-page host
+passes with frames on (57,842 checks) and off (29,088), 0 failed. The realms,
+port-host, contract-header, engine and support suites pass.
+`tools/test_js_prepare.py` pins the lazy property's kind and its free, the
+v8 frame, the throw that lays out nothing again, and the realm's `Error`.
+
+## V8's error words validation
+
+Patch 0055 words errors in V8's words under the `v8` dialect. The runtime
+host's `error_wording_cases` run every probe of the reference report's
+`engine.errors` and three more (a name read before its initialization, a
+primitive returned from a derived constructor, `new` of a number) in both
+dialects, each against V8's text under `v8` and QuickJS's under the
+default, and check that the global `InternalError` is absent under `v8` and
+given back, not enumerable, when the default returns. They pass in both of
+its profiles (43,554 and 144,022 checks, 0 failures, 0 live allocations).
+Nineteen of the twenty probes are V8's byte for byte; a call of an
+undefined name gives the value's text where V8 names the expression
+(DEBTS.md). Under the default every probe's text is 0054's. test262 at the
+pinned commit runs the same in the default dialect as on 0054, test for
+test and message for message, in `built-ins/Error`, `NativeErrors`, `JSON`,
+`RegExp`, `Proxy`, `BigInt`, `Symbol`, `Function`, `Math` and `Date`, and
+`language/statements/let`, `const`, `class/subclass` and `for-of` and
+`language/expressions/new`, `call`, `super`, `in`, `addition` and
+`unsigned-right-shift` (11,697 runs, 11,371 pass with both; the runner
+linked against a stand-in `os64_malloc_from`, as for 0054). libdom's
+`chrome` part checks the binding's words under the Chrome agent, `Illegal
+constructor`, `Failed to construct` and `Illegal invocation`, and libdom's
+own words without it; with the parts that refuse a receiver or a
+constructor (`classic`, `modern`, `custom`, `shadow`, `names`, `report`,
+`member-miss`, `screen`, `location-exotic`, `child-install`, `frame-birth`)
+it passes 5,738 target-core and 10,242 sanitized-core checks, 0 failed. The
+yonder scripted-page host passes with frames on (57,935 checks) and off
+(29,116), 0 failed. The realms, port-host, contract-header, engine and
+support suites pass. `tools/test_js_prepare.py` pins the stack overflow's
+RangeError, a derived constructor's return and the `InternalError` global's
+removal.
+
+## Explicit resource management's symbols validation
+
+Patch 0056 adds `Symbol.dispose` and `Symbol.asyncDispose`. The runtime
+host's `symbol_dispose_cases` check, in both dialects, that each is a
+symbol, non-writable, non-enumerable and non-configurable, described by
+its name and not the registry's. The suite passes in both of its profiles
+(43,515 and 144,054 checks, 0 failures, 0 live allocations).
+`tools/test_js_prepare.py` pins the two definitions.
+
+## Legacy caller validation
+
+Patch 0057 exports `JS_GetLegacyFunctionCaller`. The runtime host's
+`legacy_caller_cases` check, in both dialects, the callers Chrome 159
+gave (the kit's `chrome-like/d5/chrome_caller*.txt`): a sloppy caller, one
+through `map`, through `eval`, a generator, a getter, a strict caller and
+a class method (null), a native caller (null), and a function not running
+(null); and the refusals of a strict function, an arrow, a built-in, a
+generator, a method, a class and a bound function, in libjs's words under
+the default and V8's under `v8`. The suite passes in both of its profiles
+(43,524 and 144,063 checks, 0 failures, 0 live allocations). libdom's
+`classic` part checks `Function.prototype`'s `caller` and `arguments`
+accessor pairs, their names and lengths, a setter that changes nothing,
+and the refusals; with `chrome` and `modern` it passes 917 target-core and
+3,356 sanitized-core checks, 0 failed. `tools/test_js_prepare.py` pins the
+caller walk and the helpers' placement.
+
+## RegExp legacy statics validation
+
+Patch 0058 keeps a realm's last match and exports
+`JS_InstallLegacyRegExpStatics`. The runtime host's
+`regexp_legacy_cases` check that a context that did not install them has
+none, that a second install changes nothing, that the kit's
+`chrome-like/d5/regexp.html` (22 questions: the descriptors, a match, a
+failed match, `input` assigned, a subclass, another receiver, `replace`,
+`test`, `match`, `split`, a `u` pattern, eleven groups and `RegExp`'s own
+keys) answers byte for byte as Chrome 159 answered it, and, with a second
+realm, that each realm keeps the matches its own built-ins make (the
+kit's `chrome_regexp_realm.txt`). The suite passes in both of its
+profiles (43,534 and 144,074 checks, 0 failures, 0 live allocations).
+libdom's `classic` part checks the statics in a window; with `chrome`,
+`modern`, `realms`, `frames-door`, `child-install`, `child-install-engine`
+and `frame-birth`, whose allocation sweeps reach the install in every
+window, it passes 5,194 target-core and 7,573 sanitized-core checks, 0
+failed. `tools/test_js_prepare.py` pins the record and its gate.
+
+## Date zone name validation
+
+Patch 0059 exports `JS_SetDateZoneNamer`, and libjs's Intl install sets
+it. The runtime host's Intl zone cases check, for each zone they run under,
+a Date's `toString` in January 1970 and July 2023 and its
+`toTimeString`: five of the zones as Chrome 159 wrote them (the kit's
+`chrome-like/d5/chrome_datezone.txt`: New York, Paris, Los Angeles, Tokyo
+and UTC, standard and daylight names both) and two offset zones in the
+form Chrome gives a zone it cannot name (`chrome_datezone_posix.txt`).
+A case of its own checks that a realm's first Date text in New York's
+zone charges the runtime under 64 KiB (it loads none of Intl's data), and
+that a change of TZ to Lisbon's rule is followed, with today's names in
+1993 as Chrome wrote them (`chrome_datezone_history.txt`); breaking the
+cache's key or its choice of the daylight name fails it. The suite
+passes in both of its profiles (43,578 and 144,118 checks, 0 failures, 0
+live allocations). `tools/test_js_prepare.py` pins the text's call of the
+namer.
+
+## V8's Math.hypot validation
+
+Patch 0060 computes `Math.hypot` as V8 does. The runtime host's
+`math_hypot_cases` check, in both dialects, the fifteen `Math.hypot`
+values Chrome 159 gave for the kit's `chrome-like/d5/math.html`
+(`chrome_math.txt`), bit for bit, and the special cases: none, one
+negative, an infinity over a NaN, a NaN, negative zeros, twenty
+arguments (the allocated path), and a conversion that throws after one
+that ran and before one that does not. The suite passes in both of its
+profiles (43,350 and 144,161 checks, 0 failures, 0 live allocations). test262's
+`built-ins/Math` runs the same in the default dialect as before the
+patch (654 of 654). `tools/test_js_prepare.py` pins the three-argument
+compensation.
+
+## The outside review's fourth round validation
+
+Chrome 159 was asked first, from pages in the kit's `chrome-like/d5/`
+served on 127.0.0.1 (`r4_own_code.html` and `r4_own_code_b.html`, the
+answers in `chrome_r4_own_code.txt` and `chrome_r4_own_code_b.txt`,
+yonder's beside them in `yonder_r4_own_code.txt`). An error the
+platform's own code throws is placed on the page statement's line: two
+bad stream strategies, a bad stream type, a second `getReader`, two Intl
+constructors, `OfflineAudioContext(0, 0, 0)`, `adoptedStyleSheets = [1]`,
+`createElement('')`, three Web Audio members, and a Streams throw under
+`Error.stackTraceLimit` 0 and 1; a page function the platform calls (a
+`start` that throws) is placed in the page function.
+
+- An error a host implementation throws is placed at the page's call
+  (patch 0062). Before, the capture labelled a frame of the Streams
+  script, prepared with `JS_PrepareHostImplementation`, a script frame,
+  and the error event took it: a bad `highWaterMark` on the page's line
+  3 was placed at 292:54 and a second `getReader` at 970:61. Now such a
+  frame is `JS_ERROR_FRAME_HOST`, with its name and place kept, which
+  `error_location` passes over as it passes a native frame, so the two
+  are placed at 3:21 and 3:15; the record still starts in
+  `os64-streams`. Under `v8` the frames taken past the limit run on to
+  the first frame that is no host implementation's. The runtime host
+  prepares a script and throws from it in both dialects (its frame is
+  `HOST` with its name, file and line, the record's text is a script
+  frame's, and a limit of 0 still reaches the page's frame); the DOM
+  host's report part places both Streams cases on the page's line in a
+  binding with the composed callback settings. Three hand mutants: the
+  place-finder taking `HOST` fails two DOM checks a profile; the capture
+  labelling the frame a script's again fails three runtime checks and
+  two DOM checks a profile; the walk past the limit stopping at a host
+  implementation's frame fails the limit-0 check.
+- The class, measured and booked, not prepared here (DEBTS.md): the
+  Streams script is a host implementation only in a binding with the
+  composed callback settings, and `<intl>`, `[Web Audio]` and the
+  `adoptedStyleSheets` factory are none, so an error each throws is
+  still placed inside it (the Streams script unprepared at the same
+  places as before, Intl at 2761:83 and 1413:59, Web Audio at 60:61 and
+  125:77, the factory at 1:1549), where Chrome places it on the page's
+  line. The Streams generator is never called, so no frame of it is
+  taken.
+
+The gates, once, on the final tree: `tools/test_js_prepare.py` passes;
+the runtime host 43,895 and 144,667 checks, 0 failures, 0 live
+allocations (the third round's counts and the host frame cases); the
+contract-header, port, realms (21,305), engine and support (43,862)
+gates pass; test262 under the default dialect 11,379 of 11,697, failure
+for failure as in the third round; the DOM host's 155 parts 707,496 and
+1,249,259 checks, 0 failed; yonder's scripted-page host 57,996 with
+frames and 29,092 without, 0 failed; the root make and
+`tools/test_js_image.py` pass; `tools/stale_refs.sh`, the tracker check
+and `git diff --check` are clean.
+
+## The outside review's third round validation
+
+Each group asked Chrome 159 first, from pages in the kit's
+`chrome-like/d5/` served on 127.0.0.1.
+
+- Intl's own matches leave the page's RegExp statics alone
+  (`r3_intl.html`, `chrome_r3_intl.txt`): after a match of the page's,
+  21 operations (`NumberFormat`'s `format` and `formatToParts` of a
+  decimal string, an exponent and `0x10`, an offset time zone, currency,
+  code and compact formats, `PluralRules`, `Collator`, `ListFormat`,
+  `RelativeTimeFormat`, `Segmenter`, `DisplayNames`, `toLocaleString` of
+  a number, a BigInt and a date, `localeCompare`) leave `RegExp.$1`,
+  `lastMatch` and `input` as they were, and a match the page makes in an
+  argument's `toString` during `format` or a time zone's conversion is
+  recorded. yonder's `format('123.45')` overwrote them. The runtime host
+  holds 20 of them with Intl and the statics both installed
+  (`DisplayNames` is not built, INTL.md); with the hold taken out of the
+  C half's `exec`, nine fail: the seven whose own match succeeds and the
+  two whose page match Intl's later one overwrote. intl.js and
+  intl_data.js make no other match, libdom's own scripts make none, and
+  libdom's `pattern` check already held the statics.
+- A thrown Error that holds no frames takes its first throw's
+  (`r3_throw.html`, `chrome_r3_throw.txt`, yonder's answers beside it in
+  `yonder_r3_throw.txt`): Chrome places `window.onerror` at the throw for
+  `throw structuredClone(new Error('x'))` and keeps the original's
+  `stack`; yonder said line 0, column 0, and its record held no frames.
+  Now patch 0061 gives the clone the throw's frames: the DOM host's
+  `throw` of a clone is placed at 2:3, its record's first frame is
+  there, and its `stack` still names the original's place; one rejected
+  and never thrown holds none, its `stack` the original's. The runtime
+  host makes such an Error (`JS_NewError` and a `stack`) and throws it in
+  both dialects: the throw's frames, the first throw's kept when it is
+  thrown again, `stack` unchanged, an uncaught throw's outcome, none for
+  one only rejected. With the branch disabled, six runtime checks and
+  three DOM checks a profile fail. The other ways an Error-class object is
+  made without frames keep their paths: an Error with no `stack` at all
+  (`JS_NewError` in libdom's `core.c`, `Promise.any`'s `AggregateError`,
+  the engine's out-of-memory Error, which is made with none) is laid out
+  and captured where script throws it, as before; a `DOMException` is a
+  class of libdom's, no Error to the engine. Chrome places every uncaught error at its throw,
+  and yonder places one where it got its frames (DEBTS.md).
+
+The gates, once, on the final tree (both groups): `tools/test_js_prepare.py`
+passes; the runtime host 43,879 and 144,651 checks, 0 failures, 0 live
+allocations (the first is under the second round's though 38 checks were
+added: intl.js changed, so what each first construction allocates moved,
+and a refusal sweep of 400 allocations or more takes every other one
+past the 64th, which a first `NumberFormat`'s 411 now is); the
+contract-header, port, realms (21,305), engine and
+support (43,862) gates pass; test262 under the default dialect 11,379 of
+11,697, failure for failure as in the second round; the DOM host's 155
+parts 707,478 and 1,249,241 checks, 0 failed; yonder's scripted-page
+host 57,996 with frames and 29,092 without, 0 failed; the root make and
+`tools/test_js_image.py` pass; `tools/stale_refs.sh` from the round's
+base, the tracker check and `git diff --check` are clean.
+
+## The outside review's second round validation
+
+Each group asked Chrome 159 first, from pages in the kit's
+`chrome-like/d5/` served on 127.0.0.1.
+
+- A v8 `stack` keeps a NUL (`r2_nul.html`, `chrome_r2_nul.txt`): in the
+  message, the name, both, alone, through `captureStackTrace` on a plain
+  object and on an Error, and in a frame's function name, every unit is
+  kept and the frames follow. yonder cut each at the NUL. The runtime
+  host holds 11 of them under `v8`; with the first line written with its
+  NULs ending it, the nine of the first line fail. Chrome's words for an
+  engine error naming such a value keep the NUL too; yonder's still end
+  it (DEBTS.md): Chrome's `Reflect.construct(new Error('a\0b'), [])` is
+  `Error: a\u0000b is not a constructor`, yonder's under `v8` is
+  `Error: a is not a constructor`.
+- The frames' text that waits for the first read is read back as
+  written, a host's script address included: the runtime host answers
+  three addresses holding `C0 80`, a lone `C0`, and `C0 C0 81 C0`, and
+  under `v8` a frame's place is the text the default dialect shows for
+  it. With the host's `C0` written unescaped, all three fail: the first
+  read made `C0 80` a NUL, took the byte after a lone `C0` with it, and
+  broke the third's frame line.
+- A match is recorded in the realm of the `exec` that ran it
+  (`r2_regexp.html`, `chrome_r2_regexp.txt`, an iframe and 40 cases:
+  each matching method of one realm called on the other's regular
+  expression, an `exec` borrowed across, an `exec` that is no function
+  and a `String` method given a string). Before the fix, the six whose
+  `Symbol.replace` takes the fast path with a string replacement differed
+  (`js_is_standard_regexp` found `js_regexp_exec` of either realm); now
+  all 40 agree. The runtime host holds each of the 40; with the realm
+  test taken out of `js_is_standard_regexp`, six fail.
+- An interface with no constructor refuses in its own realm
+  (`r2_realm.html`, `chrome_r2_realm.txt`): for each of 14 interfaces,
+  `new`, `Reflect.construct`, a call and a call through `call` of the
+  frame's from the parent throw the frame's `TypeError`, and the parent's
+  own `new Node` the parent's. libdom's `illegal_interface` is made with
+  `JS_NewCFunctionDataOwnRealm`; of libdom's other plain data functions,
+  none can be held by a page (timers, callbacks given to captured
+  intrinsics, and functions called through `os64_js_realm_call`). The DOM
+  host's own-realm part holds both refusals with the two windows under
+  `v8` and the frame alone on the default; with the plain form put back,
+  six checks fail. Chrome's words for an interface with a constructor
+  called without `new`, which an HTML element's interface is there, are
+  not yonder's (`r2_call.html`, `chrome_r2_call.txt` and
+  `yonder_r2_call.txt`: 33 interfaces, the five with no constructor in
+  either agree; DEBTS.md).
+
+The gates, once, on the final tree (the three groups and the follow-up
+on the host's address): `tools/test_js_prepare.py` passes; the runtime
+host 44,017 and 144,557 checks, 0 failures, 0 live allocations; the
+contract-header, port, realms (21,269), engine and support (43,862)
+gates pass; test262 under
+the default dialect 11,379 of 11,697, the 0054 baseline and the eight
+`Symbol` tests, failure for failure; the DOM host's 155 parts 707,414 and
+1,249,223 checks, 0 failed; yonder's scripted-page host 58,091 with
+frames and 29,096 without, 0 failed; the root make and
+`tools/test_js_image.py` pass; `tools/stale_refs.sh`, the tracker check
+and `git diff --check` are clean.
+
+## The outside review's first round validation
+
+An outside review of patches 0053 to 0060 found three things; each fix is
+held by a case that fails without it.
+
+- A rope is a string: the runtime host's `rope_cases` give an Error's
+  message and name, a name and message given to `captureStackTrace`, an
+  Error's message, a constructor's name and a `Symbol.toStringTag` in an
+  engine TypeError, a function's name in its frame and in "is not a
+  constructor", each as a rope of 601 units and as a rope made deep by 200
+  joins, in each dialect the path runs in, and compare every answer with
+  the same text made flat. With one site put back to reading a rope as a
+  `JSString` (the constructor's name in `js_v8_value_text`), the sanitized
+  probe stops on a heap overflow in `string_get`.
+- `captureStackTrace`'s refusals do not depend on the limit: the runtime
+  host's `capture_refusal_cases` give nine targets (frozen, not
+  extensible with and without a `stack`, three kinds of non-configurable
+  `stack`, a proxy, a plain object, an Error) to it under a limit of 10,
+  a deleted limit and a string, with `constructorOpt` absent, on the
+  stack and not, and hold each refusal and what `stack` reads after to
+  Chrome 159's answers (the kit's `chrome-like/d5/chrome_batch2b_r1.txt`).
+  With the non-configurable test taken out, the 18 cases of a deleted or
+  string limit and a non-configurable `stack` answer the engine's own
+  `property is not configurable`.
+- A function's `caller` past the platform's natives: the kit's
+  `chrome-like/d5/caller_native.html` was run in yonder's scripted-page
+  host (a probe page in `tools/test_yonder_scripts_host.c`, taken out
+  after) and its 45 answers kept as `yonder_caller_native.txt` beside
+  Chrome 159's. They differ at eight, booked in DEBTS.md § The Chrome
+  agent: under `call`, `apply` (and `call` through `call`),
+  `Reflect.apply`, `Reflect.construct` and JSON's three callbacks yonder
+  answers `null` where Chrome passes the built-in over. The DOM host's
+  `classic-legacy-caller-past-natives` holds ten that agree: eight
+  natives of the platform's passed over, and `NodeList`'s and
+  `DOMTokenList`'s `forEach` answering `null`. With the walk passing over
+  a frame of a native's (`continue` for the `return JS_NULL` at a function
+  with no bytecode), that test fails, the ten answering `below`. The
+  platform's constructors were asked after, with the kit's
+  `chrome-like/d5/caller_ctor.html` (25 cases; in yonder as a case of the
+  DOM host's classic part, taken out after): Chrome 159 passes every one
+  over, and yonder answers `null` under 20 of them, every constructor
+  tried but `Event`'s and `Image`'s, booked in the same DEBTS.md row.
+
+The gates, once after the three: the runtime host 43,884 checks (probe)
+and 144,424 (sanitized-probe), 0 failures; the contract headers, port,
+realms (21,269), engine and support (43,862) hosts pass; test262 under
+the default dialect 11,379 of 11,697, the same failures as the 0054
+baseline but the eight `Symbol.dispose` and `asyncDispose` tests, which
+pass; the
+whole DOM host 707,404 and 1,249,213 checks, 0 failed; yonder's
+scripted-page host 29,096 checks with frames off and 58,091 with frames
+on, 0 failed; the root make and `tools/test_js_image.py` pass;
+`tools/stale_refs.sh`, the tracker and `git diff --check` are clean.
+
+## The second cold read's fixes validation
+
+A cold read of patches 0053 to 0060 and their binding found seven
+things; the fixes are each held by a case that fails without them.
+
+- A script compiled under a number (`123`, `0`) names its frames without
+  reading past the engine's atoms: the runtime host's `numeric_name_cases`,
+  both dialects (the sanitized probe stopped on a SEGV in
+  `js_backtrace_put_file` before).
+- A place is read from the engine's frames, never from text a page wrote:
+  the runtime host's forged names (a function named with a line break and
+  an imitated place), libdom's `report` part (the error event's `lineno`
+  and `colno` for that name, and for a native frame whose name fills the
+  text past its cap), and the yonder host's record of the same page.
+- A control's `pattern` leaves the page's RegExp statics alone: libdom's
+  `classic` part (`checkValidity`, `validity.valid` and a form's
+  `checkValidity` between two page matches, and at the stack's edge), and
+  a sweep refusing each engine allocation of `checkValidity`, after which
+  the hold is given back.
+- What an unread Error costs under `v8`: the runtime host's
+  `error_cost_cases` check that 1,000 errors of each kind made the same
+  way add fewer than eight shapes in either dialect, and that an unread
+  error at a limit of 3 holds the same 60 deep as 3 deep, and at a limit
+  of 60 no more than the frames' own text and records. CL.12's table is
+  the counted numbers.
+- V8's edges: the runtime host's `v8_edge_cases` (twelve JSON texts that
+  begin with a literal and go on, eleven names and two messages that are
+  not strings, two proxies given to `captureStackTrace`), each in Chrome
+  159's words (the kit's `chrome-like/d5/chrome_batch2b_g5.txt`), and two
+  Intl zone cases for a TZ rule no zone keeps, which names the offset in
+  force at the instant.
+
+The runtime host passes in both of its profiles (43,673 and 144,213 checks, 0
+failures, 0 live allocations); libdom's host passes every part (707,403
+target-core and 1,249,212 sanitized-core checks, 0 failed); the yonder
+scripted-page host passes with frames on (58,091 checks) and off (29,096), 0
+failed. test262 at the pinned commit runs the same in the default dialect
+as on 0054 apart from the eight `Symbol.dispose` and `Symbol.asyncDispose`
+tests 0056 makes pass (11,697 runs, 11,379 pass; 11,371 on 0054). The realms, port-host, contract-header,
+engine and support suites pass. `tools/test_js_prepare.py` pins the
+statics' hold.
+
 ## Named "not a function" validation
 
 Patch 0009, after 0008, names the method in a call's "not a function". The

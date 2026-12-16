@@ -810,6 +810,1137 @@ static void console_error_cases(void)
           "concatenated message and stack whole, a NUL kept, an accessor name not called");
     check(output_len >= 9 && memcmp(output + output_len - 9, "Error: z\n", 9) == 0,
           "a Proxy prototype is not asked");
+    /* Under the v8 dialect a stack begins with the head, so it is printed
+     * alone, as Chrome's console prints it; one the page wrote is too. */
+    JSContext *context = os64_js_context(runtime, OS64_JS_ABI_ID, &outcome);
+    check(context != NULL && JS_SetErrorDialect(context, JS_ERROR_DIALECT_V8) == 0, "the v8 dialect for printing");
+    reset_io("");
+    check(execute_fixture(runtime,
+          "function v8thrower(){throw new TypeError('boom')}"
+          "let v;try{v8thrower()}catch(x){v=x}"
+          "console.group('g');console.log(v);console.groupEnd();"
+          "const w=new Error('w');w.stack='mine\\n';print(w);",
+          &outcome) == OS64_JS_OK, "Errors printed under the v8 dialect");
+    char fourth[1024] = {0};
+    memcpy(fourth, output, output_len < sizeof(fourth) - 1 ? output_len : sizeof(fourth) - 1);
+    const char *head = strstr(fourth, "TypeError: boom");
+    check(strncmp(fourth, "g\n  TypeError: boom\n      at v8thrower (", 40) == 0 &&
+          head != NULL && strstr(head + 1, "TypeError: boom") == NULL &&
+          output_len >= 5 && memcmp(output + output_len - 5, "mine\n", 5) == 0 &&
+          strstr(fourth, "Error: w") == NULL,
+          "v8: a stack printed alone, its head written once, a page's stack as written");
+    os64_js_destroy(runtime);
+}
+
+/* WHERE AN ERROR WAS MADE (libjs patch 0053, CHROME_LIKE.md § 5): the
+ * frames the engine captured, under the scripts' compiled names, whatever
+ * the page wrote in `stack` or whatever address a host names them by. */
+static const char *error_stack_address(void *opaque, const char *name)
+{
+    (void)opaque;
+    return strcmp(name, "runtime-fixture.js") == 0 ? "https://example.test/fixture.js" : NULL;
+}
+
+static bool error_stack_of(os64_js_runtime_t *runtime, const char *global, char *out, size_t cap, bool *truncated)
+{
+    os64_js_outcome_t outcome;
+    JSContext *context = os64_js_context(runtime, OS64_JS_ABI_ID, &outcome);
+    JSValue object = JS_GetGlobalObject(context);
+    JSValue value = JS_GetPropertyStr(context, object, global);
+    bool held = os64_js_error_stack(context, value, out, cap, truncated);
+    JS_FreeValue(context, value);
+    JS_FreeValue(context, object);
+    return held;
+}
+
+static void error_stack_cases(void)
+{
+    os64_js_config_t config = fixture_config();
+    os64_js_outcome_t outcome;
+    os64_js_runtime_t *runtime = create_fixture(&config);
+    if (!runtime) return;
+    JSContext *context = os64_js_context(runtime, OS64_JS_ABI_ID, &outcome);
+    check(JS_GetErrorDialect(context) == JS_ERROR_DIALECT_DEFAULT, "a realm is born in the default dialect");
+    check(JS_SetErrorDialect(context, JS_ERROR_DIALECT_V8) == 0 && JS_GetErrorDialect(context) == JS_ERROR_DIALECT_V8 &&
+          JS_SetErrorDialect(context, JS_ERROR_DIALECT_DEFAULT) == 0, "the dialect is set and read back");
+    check(JS_SetErrorDialect(context, (JSErrorDialect)7) < 0 && JS_GetErrorDialect(context) == JS_ERROR_DIALECT_DEFAULT,
+          "an unknown dialect is refused, and the dialect is as it was");
+    JS_FreeValue(context, JS_GetException(context));
+    check(execute_fixture(runtime,
+          "function inner(){return new Error('made')}\n"
+          "function outer(){return inner()}\n"
+          "globalThis.made=outer();globalThis.plain={};globalThis.mapped=[1].map(function cb(){return new Error('m')})[0];"
+          "globalThis.written=new Error('w');written.stack='    at f (elsewhere.js:99:7)\\n';"
+          "globalThis.removed=new TypeError('r');delete removed.stack;",
+          &outcome) == OS64_JS_OK, "errors made");
+    char text[512];
+    bool truncated = true;
+    check(error_stack_of(runtime, "made", text, sizeof(text), &truncated) && !truncated &&
+          strcmp(text, "    at inner (runtime-fixture.js:1:34)\n    at outer (runtime-fixture.js:2:18)\n"
+                       "    at <eval> (runtime-fixture.js:3:22)\n") == 0,
+          "each frame: its function, the compiled name, the line and column");
+    check(error_stack_of(runtime, "mapped", text, sizeof(text), &truncated) &&
+          strcmp(text, "    at cb (runtime-fixture.js:3:101)\n    at map (native)\n"
+                       "    at <eval> (runtime-fixture.js:3:70)\n") == 0,
+          "a native frame is named and placed nowhere");
+    check(error_stack_of(runtime, "written", text, sizeof(text), &truncated) &&
+          strstr(text, "elsewhere") == NULL && strstr(text, "runtime-fixture.js:3:") != NULL,
+          "a stack the script wrote is not the frames");
+    check(error_stack_of(runtime, "removed", text, sizeof(text), &truncated) &&
+          strstr(text, "runtime-fixture.js:3:") != NULL, "nor is one it deleted");
+    check(!error_stack_of(runtime, "plain", text, sizeof(text), &truncated) && text[0] == '\0' && !truncated,
+          "a value that is no Error holds no frames");
+    check(error_stack_of(runtime, "made", text, 20, &truncated) && truncated && strlen(text) < 20,
+          "frames past the space are cut, and said to be");
+    /* A function's name is the page's to write: one that breaks the line
+     * or imitates a place is written so that each frame is still one line
+     * and its place is the frame's own. */
+    check(execute_fixture(runtime,
+          "function f(){return new Error('forged')}\n"
+          "Object.defineProperty(f,'name',{value:'x (forged.js:9:9)\\n    at y'});\n"
+          "function g(){return f()}Object.defineProperty(g,'name',{value:'forged.js:8:8\\r'});\n"
+          "globalThis.forged=g();",
+          &outcome) == OS64_JS_OK, "an error made under forged names");
+    static const char kForged[] = "    at x (forged.js:9:9)?    at y (runtime-fixture.js:1:30)\n"
+                                  "    at forged.js:8:8? (runtime-fixture.js:3:14)\n"
+                                  "    at <eval> (runtime-fixture.js:4:20)\n";
+    bool forged = error_stack_of(runtime, "forged", text, sizeof(text), &truncated) && strcmp(text, kForged) == 0;
+    if (!forged) fprintf(stderr, "forged names: said\n%s", text);
+    check(forged,
+          "a name's line breaks are written as '?', so a frame is one line ending in its own place");
+
+    /* An address for the page's text; the frames keep the compiled name. */
+    JS_SetScriptAddressHandler(context, error_stack_address, NULL);
+    check(execute_fixture(runtime,
+          "function where(){return new Error('here')}\nglobalThis.named=where();"
+          "if(named.stack.indexOf('    at where (https://example.test/fixture.js:1:34)')!==0)throw Error(named.stack);"
+          "\nthrow named;",
+          &outcome) == OS64_JS_EXCEPTION, "a script names its frames by address, then throws");
+    check(strstr(outcome.stack_trace, "    at where (runtime-fixture.js:1:34)") == outcome.stack_trace,
+          "the outcome's frames are under the compiled name");
+    check(execute_fixture(runtime, "\n var = 1", &outcome) == OS64_JS_EXCEPTION &&
+          strstr(outcome.stack_trace, "    at runtime-fixture.js:2:6") == outcome.stack_trace,
+          "a script that did not compile: its place, under the compiled name");
+    check(execute_fixture(runtime,
+          "globalThis.lost=null;Promise.reject(new RangeError('later')).catch(function(){});"
+          "globalThis.reason=new Error('why');reason.stack='nowhere';Promise.reject(reason);",
+          &outcome) == OS64_JS_UNHANDLED_REJECTION &&
+          strstr(outcome.stack_trace, "nowhere") == NULL &&
+          strstr(outcome.stack_trace, "    at <eval> (runtime-fixture.js:1:") == outcome.stack_trace,
+          "a rejection's frames are the capture too");
+    JS_SetScriptAddressHandler(context, NULL, NULL);
+    os64_js_destroy(runtime);
+}
+
+/* AN ERROR MADE WITH NO FRAMES TAKES ITS FIRST THROW'S (libjs patch 0061,
+ * CHROME_LIKE.md CL.30): an Error a host makes with a `stack` of its own,
+ * as libdom's structured clone reader does, holds no frames until script
+ * throws it; then it holds the throw's, keeps them when thrown again, and
+ * its `stack` stays as it was, in both dialects. One never thrown holds
+ * none. */
+static const char kFramelessStack[] = "Error: kept\n    at original (elsewhere.js:9:9)";
+
+static JSValue frameless_error(JSContext *ctx, JSValueConst this_value, int argc, JSValueConst *argv)
+{
+    (void)this_value; (void)argc; (void)argv;
+    JSValue error = JS_NewError(ctx);
+    if (JS_IsException(error)) return error;
+    if (JS_DefinePropertyValueStr(ctx, error, "message", JS_NewString(ctx, "kept"),
+                                  JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0 ||
+        JS_DefinePropertyValueStr(ctx, error, "stack", JS_NewString(ctx, kFramelessStack),
+                                  JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0) {
+        JS_FreeValue(ctx, error);
+        return JS_EXCEPTION;
+    }
+    return error;
+}
+
+static void error_frameless_throw_cases(void)
+{
+    for (int v8 = 0; v8 < 2; v8++) {
+        os64_js_config_t config = fixture_config();
+        os64_js_outcome_t outcome;
+        os64_js_runtime_t *runtime = create_fixture(&config);
+        if (!runtime) return;
+        JSContext *context = os64_js_context(runtime, OS64_JS_ABI_ID, &outcome);
+        check(JS_SetErrorDialect(context, v8 ? JS_ERROR_DIALECT_V8 : JS_ERROR_DIALECT_DEFAULT) == 0,
+              "frameless: the dialect");
+        JSValue global = JS_GetGlobalObject(context);
+        check(JS_SetPropertyStr(context, global, "frameless",
+                                JS_NewCFunction(context, frameless_error, "frameless", 0)) >= 0,
+              "frameless: the maker is installed");
+        JS_FreeValue(context, global);
+        char text[512];
+        bool truncated = false;
+        check(execute_fixture(runtime, "globalThis.idle=frameless();", &outcome) == OS64_JS_OK &&
+              !error_stack_of(runtime, "idle", text, sizeof(text), &truncated) && text[0] == '\0',
+              "frameless: an Error made with a stack of its own holds no frames");
+        check(execute_fixture(runtime,
+              "function thrower(){\n  throw frameless()}\n"
+              "try{thrower()}catch(e){globalThis.first=e}\n"
+              "if(first.stack!==" "'Error: kept\\n    at original (elsewhere.js:9:9)'" ")throw Error(first.stack);",
+              &outcome) == OS64_JS_OK, "frameless: thrown and caught, its stack as it was");
+        bool thrown = error_stack_of(runtime, "first", text, sizeof(text), &truncated) &&
+                      strcmp(text, "    at thrower (runtime-fixture.js:2:3)\n"
+                                   "    at <eval> (runtime-fixture.js:3:12)\n") == 0;
+        if (!thrown) fprintf(stderr, "frameless thrown (%s): said\n%s", v8 ? "v8" : "default", text);
+        check(thrown, "frameless: it holds the frames of its throw");
+        check(execute_fixture(runtime,
+              "try{(function again(){\n\n throw first})()}catch(e){}\n"
+              "if(first.stack!==" "'Error: kept\\n    at original (elsewhere.js:9:9)'" ")throw Error(first.stack);",
+              &outcome) == OS64_JS_OK &&
+              error_stack_of(runtime, "first", text, sizeof(text), &truncated) &&
+              strcmp(text, "    at thrower (runtime-fixture.js:2:3)\n"
+                           "    at <eval> (runtime-fixture.js:3:12)\n") == 0,
+              "frameless: thrown again, it keeps its first throw's");
+        check(execute_fixture(runtime, "\n throw frameless()", &outcome) == OS64_JS_EXCEPTION &&
+              strcmp(outcome.stack_trace, "    at <eval> (runtime-fixture.js:2:2)\n") == 0,
+              "frameless: an uncaught throw's outcome has the throw's frames");
+        check(execute_fixture(runtime, "Promise.reject(frameless())", &outcome) == OS64_JS_UNHANDLED_REJECTION &&
+              outcome.stack_trace[0] == '\0', "frameless: one rejected and never thrown holds none");
+        os64_js_destroy(runtime);
+    }
+}
+
+/* A HOST IMPLEMENTATION'S FRAME (libjs patch 0062, CHROME_LIKE.md § 5,
+ * CL.30): a function of a script prepared as a host implementation, as
+ * libdom's Streams script is, is captured as JS_ERROR_FRAME_HOST with its
+ * name, file and place, and the host's record writes it as it writes a
+ * script's. Under v8, a limit that stops inside the implementation still
+ * takes the frames on to the page's. */
+static bool frame_kinds_are(os64_js_runtime_t *runtime, const char *global, const JSErrorFrameKind *kinds, int count,
+                            const char *first_name, const char *first_file, int first_line)
+{
+    os64_js_outcome_t outcome;
+    JSContext *context = os64_js_context(runtime, OS64_JS_ABI_ID, &outcome);
+    JSValue object = JS_GetGlobalObject(context);
+    JSValue value = JS_GetPropertyStr(context, object, global);
+    bool same = JS_GetErrorFrames(context, value, 0, NULL, 0) == count;
+    for (int i = 0; same && i < count; i++) {
+        JSErrorFrame frame;
+        same = JS_GetErrorFrames(context, value, i, &frame, 1) == count && frame.kind == kinds[i];
+        if (same && i == 0) {
+            const char *name = JS_ToCString(context, frame.name);
+            const char *file = JS_AtomToCString(context, frame.file);
+            same = name != NULL && file != NULL && strcmp(name, first_name) == 0 && strcmp(file, first_file) == 0 &&
+                   frame.line == first_line && frame.column > 0;
+            JS_FreeCString(context, name);
+            JS_FreeCString(context, file);
+        }
+    }
+    JS_FreeValue(context, value);
+    JS_FreeValue(context, object);
+    return same;
+}
+
+static void error_host_frame_cases(void)
+{
+    static const char kHost[] = "globalThis.hostThrow = function hostThrow() {\n"
+                                "  throw new RangeError('host');\n"
+                                "};\n";
+    for (int v8 = 0; v8 < 2; v8++) {
+        os64_js_config_t config = fixture_config();
+        os64_js_outcome_t outcome;
+        os64_js_runtime_t *runtime = create_fixture(&config);
+        if (!runtime) return;
+        JSContext *context = os64_js_context(runtime, OS64_JS_ABI_ID, &outcome);
+        check(JS_SetErrorDialect(context, v8 ? JS_ERROR_DIALECT_V8 : JS_ERROR_DIALECT_DEFAULT) == 0,
+              "host frame: the dialect");
+        JSValue code = JS_Eval(context, kHost, sizeof(kHost) - 1, "host-impl.js",
+                               JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_COMPILE_ONLY);
+        bool prepared = !JS_IsException(code) && JS_PrepareHostImplementation(context, code);
+        check(prepared, "host frame: the implementation is prepared");
+        if (!prepared) {
+            JS_FreeValue(context, code);
+            os64_js_destroy(runtime);
+            return;
+        }
+        JSValue ran = JS_EvalFunction(context, code);
+        check(!JS_IsException(ran), "host frame: the implementation runs");
+        JS_FreeValue(context, ran);
+        static const JSErrorFrameKind kKinds[] = {JS_ERROR_FRAME_HOST, JS_ERROR_FRAME_SCRIPT};
+        char text[512];
+        bool truncated = false;
+        check(execute_fixture(runtime, "\ntry{hostThrow()}catch(e){globalThis.caught=e}", &outcome) == OS64_JS_OK &&
+              frame_kinds_are(runtime, "caught", kKinds, 2, "hostThrow", "host-impl.js", 2),
+              "host frame: the implementation's frame is HOST, with its name, file and line");
+        bool written = error_stack_of(runtime, "caught", text, sizeof(text), &truncated) &&
+                       strcmp(text, "    at hostThrow (host-impl.js:2:23)\n"
+                                    "    at <eval> (runtime-fixture.js:2:14)\n") == 0;
+        if (!written) fprintf(stderr, "host frame (%s): the record said\n%s", v8 ? "v8" : "default", text);
+        check(written, "host frame: the host's record writes it as a script's frame");
+        if (v8) {
+            check(execute_fixture(runtime, "Error.stackTraceLimit=0;\ntry{hostThrow()}catch(e){globalThis.limited=e}"
+                                           "Error.stackTraceLimit=10;", &outcome) == OS64_JS_OK &&
+                  frame_kinds_are(runtime, "limited", kKinds, 2, "hostThrow", "host-impl.js", 2),
+                  "host frame: under a limit of 0 the frames run on to the page's");
+        }
+        os64_js_destroy(runtime);
+    }
+}
+
+/* THE V8 DIALECT (libjs patch 0054, CHROME_LIKE.md § 5 CL.12): `stack` in
+ * V8's form, Error's two members and the own keys in V8's order, from the
+ * reference report and V8's source; and all of it gone again under the
+ * default. A frame's column is the engine's own (DEBTS.md). */
+static bool dialect_says(os64_js_runtime_t *runtime, const char *source, const char *expected)
+{
+    os64_js_outcome_t outcome;
+    char script[1024];
+    snprintf(script, sizeof(script), "globalThis.said=String((function(){%s})());", source);
+    if (execute_fixture(runtime, script, &outcome) != OS64_JS_OK) return false;
+    JSContext *context = os64_js_context(runtime, OS64_JS_ABI_ID, &outcome);
+    JSValue object = JS_GetGlobalObject(context);
+    JSValue value = JS_GetPropertyStr(context, object, "said");
+    const char *text = JS_ToCString(context, value);
+    bool same = text != NULL && strcmp(text, expected) == 0;
+    if (!same) fprintf(stderr, "dialect: %s\n  said     %s\n  expected %s\n", source, text ? text : "(none)", expected);
+    JS_FreeCString(context, text);
+    JS_FreeValue(context, value);
+    JS_FreeValue(context, object);
+    return same;
+}
+
+static void error_dialect_cases(void)
+{
+    os64_js_config_t config = fixture_config();
+    os64_js_outcome_t outcome;
+    os64_js_runtime_t *runtime = create_fixture(&config);
+    if (!runtime) return;
+    JSContext *context = os64_js_context(runtime, OS64_JS_ABI_ID, &outcome);
+    JS_SetScriptAddressHandler(context, error_stack_address, NULL);
+    check(execute_fixture(runtime,
+          "globalThis.kept=null;"
+          "globalThis.keys=function(o){return Object.getOwnPropertyNames(o).join()};",
+          &outcome) == OS64_JS_OK, "the dialect's fixture");
+    check(dialect_says(runtime, "return keys(Error)+'|'+keys(Error.prototype)+'|'+keys(new Error('x'))",
+                       "length,name,isError,prototype|toString,name,message,constructor|message,stack"),
+          "the default: QuickJS's members and order");
+    check(JS_SetErrorDialect(context, JS_ERROR_DIALECT_V8) == 0, "the v8 dialect is set");
+    /* The reference report's errorCtorOwn, errorProtoOwn and errorOwn. */
+    check(dialect_says(runtime, "return keys(Error)+'|'+keys(Error.prototype)+'|'+keys(new Error('x'))+'|'+"
+                                "keys(new Error('x',{cause:1}))",
+                       "length,name,prototype,captureStackTrace,isError,stackTraceLimit|"
+                       "constructor,name,message,toString|stack,message|stack,message,cause"),
+          "v8: Error's members and every order as Chrome's");
+    check(dialect_says(runtime, "var f=Error.captureStackTrace,d=Object.getOwnPropertyDescriptor(Error,'stackTraceLimit');"
+                                "kept=f;return [typeof f,f.length,f.name,Error.stackTraceLimit,d.writable,d.enumerable,"
+                                "d.configurable,Object.getOwnPropertyDescriptor(Error,'captureStackTrace').enumerable,"
+                                "Function.prototype.toString.call(f).indexOf('[native code]')>0]",
+                       "function,2,captureStackTrace,10,true,true,true,false,true"),
+          "captureStackTrace is a native function of length 2; stackTraceLimit is 10, writable, enumerable");
+    /* The reference report's stack: two named frames, a nameless one placed
+     * alone, then the frame that called it. */
+    check(dialect_says(runtime, "function inner(){return new Error('probe')}\n"
+                                "function outer(){return inner()}\n"
+                                "function tryv(f){return f()}\n"
+                                "return tryv(function(){return outer()}).stack",
+                       "Error: probe\n"
+                       "    at inner (https://example.test/fixture.js:1:69)\n"
+                       "    at outer (https://example.test/fixture.js:2:18)\n"
+                       "    at https://example.test/fixture.js:4:24\n"
+                       "    at tryv (https://example.test/fixture.js:3:18)\n"
+                       "    at https://example.test/fixture.js:4:12\n"
+                       "    at https://example.test/fixture.js:4:48"),
+          "v8: the first line, then V8's named and nameless frames");
+    check(dialect_says(runtime, "try{[1].map(function m(){throw new RangeError('r')})}catch(e){return e.stack}",
+                       "RangeError: r\n"
+                       "    at m (https://example.test/fixture.js:1:81)\n"
+                       "    at map (<anonymous>)\n"
+                       "    at https://example.test/fixture.js:1:47\n"
+                       "    at https://example.test/fixture.js:1:115"),
+          "v8: a native frame is placed at <anonymous>");
+    check(dialect_says(runtime, "var e=new TypeError('');return e.stack.split('\\n')[0]+'|'+"
+                                "new Error().stack.split('\\n')[0]+'|'+"
+                                "(function(){var o={name:'',message:'only'};Error.captureStackTrace(o);"
+                                "return o.stack.split('\\n')[0]})()",
+                       "TypeError|Error|only"),
+          "v8: an empty message, no message, and an empty name");
+    check(dialect_says(runtime, "class NE extends Error{constructor(m){super(m);this.name='NE'}}"
+                                "var e=new NE('late');e.message='later';return e.stack.split('\\n')[0]",
+                       "NE: later"),
+          "v8: the first line is written at the first read");
+    check(dialect_says(runtime, "var e=new Error('w');e.stack='mine';var d=new Error('d');delete d.stack;"
+                                "return e.stack+'|'+d.stack+'|'+keys(d)",
+                       "mine|undefined|message"),
+          "v8: a stack the page writes or deletes is the page's");
+    check(dialect_says(runtime, "try{null.x}catch(e){return e.stack.split('\\n').slice(1).join('|')}",
+                       "    at https://example.test/fixture.js:1:44|    at https://example.test/fixture.js:1:104"),
+          "v8: a thrown error's frames");
+    check(dialect_says(runtime, "var e=new Error('once');try{throw e}catch(x){};"
+                                "delete e.stack;try{throw e}catch(x){return String(x.stack)}",
+                       "undefined"),
+          "v8: an error is not laid out again where it is thrown");
+    check(dialect_says(runtime, "Error.stackTraceLimit=1;var a=new Error('one').stack;"
+                                "Error.stackTraceLimit=0;var b=new Error('none').stack;"
+                                "Error.stackTraceLimit=-5;var c=new Error('neg').stack;"
+                                "Error.stackTraceLimit='3';var d=new Error('str').stack;"
+                                "delete Error.stackTraceLimit;var f=new Error('gone').stack;"
+                                "Error.stackTraceLimit=10;return [a.split('\\n').length,b,c,d,f].map(String).join('|')",
+                       "2|Error: none|Error: neg|undefined|undefined"),
+          "v8: stackTraceLimit limits the frames; a value not a number lays out none");
+    check(dialect_says(runtime, "var o={};(function f(){Error.captureStackTrace(o)})();"
+                                "var p={};function C(){Error.captureStackTrace(p,C)}(function g(){C()})();"
+                                "var q={name:'N',message:'m'};Error.captureStackTrace(q,Math.max);"
+                                "return [o.stack.split('\\n').slice(0,2).join('|'),p.stack.split('\\n').slice(0,2).join('|'),"
+                                "q.stack,Object.getOwnPropertyDescriptor(o,'stack').enumerable,"
+                                "Error.captureStackTrace(o)].join(' ; ')",
+                       "Error|    at f (https://example.test/fixture.js:1:82) ; "
+                       "Error|    at g (https://example.test/fixture.js:1:156) ; N: m ; false ; "),
+          "v8: captureStackTrace from its caller, below constructorOpt, and none when it is not on the stack");
+    check(dialect_says(runtime, "var out=[];[5,undefined,Object.freeze({})].forEach(function(t){"
+                                "try{Error.captureStackTrace(t);out.push('no')}catch(e){out.push(e.name+': '+e.message)}});"
+                                "var o={};Object.defineProperty(o,'stack',{value:1});"
+                                "try{Error.captureStackTrace(o)}catch(e){out.push(e.message)}"
+                                "var r={stack:1,after:2};Error.captureStackTrace(r);out.push(keys(r));return out.join('|')",
+                       "TypeError: invalid_argument|TypeError: invalid_argument|"
+                       "TypeError: Cannot define property stack, object is not extensible|"
+                       "Cannot redefine property: stack|stack,after"),
+          "v8: captureStackTrace's refusals, and a stack replaced where it stands");
+    check(JS_SetErrorDialect(context, JS_ERROR_DIALECT_DEFAULT) == 0, "back to the default");
+    check(dialect_says(runtime, "var out=[keys(Error),keys(Error.prototype),keys(new Error('x')),"
+                                "new Error('d').stack.split('\\n')[0]];"
+                                "try{kept({})}catch(e){out.push(e.message)}return out.join('|')",
+                       "length,name,isError,prototype|toString,name,message,constructor|message,stack|"
+                       "    at <anonymous> (https://example.test/fixture.js:1:109)|Illegal invocation"),
+          "the default again: QuickJS's members, order and stack; a kept captureStackTrace refuses");
+    JS_SetScriptAddressHandler(context, NULL, NULL);
+    os64_js_destroy(runtime);
+}
+
+/* A SCRIPT COMPILED UNDER A NUMBER (`js 1` compiles a file named 1 under
+ * its name): the engine keeps an integer name as a tagged atom, which has
+ * no string of its own, and an Error's stack, its frames and the outcome
+ * name the script by the number in either dialect. */
+static void numeric_name_cases(void)
+{
+    static const char *const kNames[] = {"123", "0"};
+    os64_js_config_t config = fixture_config();
+    os64_js_outcome_t outcome;
+    os64_js_runtime_t *runtime = create_fixture(&config);
+    if (!runtime) return;
+    JSContext *context = os64_js_context(runtime, OS64_JS_ABI_ID, &outcome);
+    JS_SetScriptAddressHandler(context, error_stack_address, NULL);
+    for (int dialect = 0; dialect < 2; dialect++) {
+        check(JS_SetErrorDialect(context, dialect ? JS_ERROR_DIALECT_V8 : JS_ERROR_DIALECT_DEFAULT) == 0,
+              "a numeric name's dialect");
+        for (size_t i = 0; i < sizeof(kNames) / sizeof(kNames[0]); i++) {
+            char source[256], place[32];
+            snprintf(place, sizeof(place), "(%s:3:", kNames[i]);
+            snprintf(source, sizeof(source),
+                     "function f(){return new Error('x').stack}\n var s=f();"
+                     "if(s.indexOf('%s:2:')<0)throw Error('stack: '+s);\nnull.x", kNames[i]);
+            check(os64_js_run(runtime, source, strlen(source), kNames[i], &outcome) == OS64_JS_EXCEPTION &&
+                  strstr(outcome.message, "stack:") == NULL && strstr(outcome.stack_trace, place) != NULL &&
+                  strcmp(outcome.source_name, kNames[i]) == 0,
+                  "a script compiled under a number: its stack, then an engine error, name the number");
+        }
+    }
+    JS_SetScriptAddressHandler(context, NULL, NULL);
+    os64_js_destroy(runtime);
+}
+
+/* V8'S EDGES (libjs patches 0054 and 0055, CHROME_LIKE.md § 5 CL.11 and
+ * CL.12), each in Chrome 159's words (the kit's
+ * chrome-like/d5/chrome_batch2b_g5.txt): JSON that begins with a literal
+ * and goes on, a first line whose name or message is a primitive that is
+ * not a string, and captureStackTrace given a proxy. */
+static void v8_edge_cases(void)
+{
+    static const struct { const char *json, *said; } kJson[] = {
+        {"truex", "SyntaxError: Unexpected non-whitespace character after JSON at position 4 (line 1 column 5)"},
+        {"[truex]", "SyntaxError: Expected ',' or ']' after array element in JSON at position 5 (line 1 column 6)"},
+        {" \\n truex", "SyntaxError: Unexpected non-whitespace character after JSON at position 7 (line 2 column 6)"},
+        {"nullx", "SyntaxError: Unexpected non-whitespace character after JSON at position 4 (line 1 column 5)"},
+        {"falsey", "SyntaxError: Unexpected non-whitespace character after JSON at position 5 (line 1 column 6)"},
+        {"{\"a\":truex}", "SyntaxError: Expected ',' or '}' after property value in JSON at position 9 (line 1 column 10)"},
+        {"true1", "SyntaxError: Unexpected non-whitespace character after JSON at position 4 (line 1 column 5)"},
+        {"truefalse", "SyntaxError: Unexpected non-whitespace character after JSON at position 4 (line 1 column 5)"},
+        {"[1,truex]", "SyntaxError: Expected ',' or ']' after array element in JSON at position 7 (line 1 column 8)"},
+        {"tru", "SyntaxError: Unexpected end of JSON input"},
+        {"trux", "SyntaxError: Unexpected token 'x', \"trux\" is not valid JSON"},
+        {"[trux]", "SyntaxError: Unexpected token 'x', \"[trux]\" is not valid JSON"},
+    };
+    static const struct { const char *name, *said; } kNames[] = {
+        {"5", "5: m"}, {"true", "true: m"}, {"false", "false: m"}, {"null", "null: m"},
+        {"undefined", "Error: m"}, {"-0", "0: m"}, {"1.5", "1.5: m"}, {"NaN", "NaN: m"},
+        {"1n", "1: m"}, {"''", "m"},
+        /* an object's text only its own code gives: the fallback, DEBTS.md */
+        {"{toString(){return 'TS'}}", "Error: m"},
+    };
+    os64_js_config_t config = fixture_config();
+    os64_js_outcome_t outcome;
+    os64_js_runtime_t *runtime = create_fixture(&config);
+    if (!runtime) return;
+    JSContext *context = os64_js_context(runtime, OS64_JS_ABI_ID, &outcome);
+    check(JS_SetErrorDialect(context, JS_ERROR_DIALECT_V8) == 0, "the v8 dialect for its edges");
+    for (size_t i = 0; i < sizeof(kJson) / sizeof(kJson[0]); i++) {
+        char source[256];
+        snprintf(source, sizeof(source), "try{JSON.parse('%s');return 'parsed'}catch(e){return e.name+': '+e.message}",
+                 kJson[i].json);
+        check(dialect_says(runtime, source, kJson[i].said), "v8: JSON's words where a literal goes on, as Chrome's");
+    }
+    for (size_t i = 0; i < sizeof(kNames) / sizeof(kNames[0]); i++) {
+        char source[256];
+        snprintf(source, sizeof(source), "var e=new Error('m');e.name=%s;return e.stack.split('\\n')[0]", kNames[i].name);
+        check(dialect_says(runtime, source, kNames[i].said), "v8: a primitive name is the first line's text, as Chrome's");
+    }
+    check(dialect_says(runtime, "var e={name:'N',message:5};Error.captureStackTrace(e);"
+                                "var f={name:'N',message:true};Error.captureStackTrace(f);"
+                                "return e.stack.split('\\n')[0]+'|'+f.stack.split('\\n')[0]",
+                       "N: 5|N: true"),
+          "v8: so is a primitive message");
+    check(dialect_says(runtime, "var r=[];[new Proxy({},{}),new Proxy(function(){},{})].forEach(function(p){"
+                                "try{Error.captureStackTrace(p);r.push('defined')}catch(e){r.push(e.name+': '+e.message)}"
+                                "r.push('stack' in p)});return r.join()",
+                       "TypeError: invalid_argument,false,TypeError: invalid_argument,false"),
+          "v8: captureStackTrace refuses a proxy, as V8 takes a JSObject alone");
+    os64_js_destroy(runtime);
+}
+
+/* CAPTURESTACKTRACE'S REFUSALS (libjs patch 0054, CHROME_LIKE.md § 5
+ * CL.12), in Chrome 159's words (the kit's chrome-like/d5/
+ * chrome_batch2b_r1.txt): the same for an Error.stackTraceLimit that is a
+ * number, deleted or a string, and with constructorOpt absent, on the
+ * stack or not: a proxy, an object that is not extensible, then an own
+ * `stack` that is not configurable. One taken is a `stack` that is not
+ * enumerable and is configurable, and reads undefined when the limit is no
+ * number. (Chrome's is an accessor and ours a data property: DEBTS.md.) */
+static void capture_refusal_cases(void)
+{
+    static const char *const kLimits[] = {"10", "'deleted'", "'3'"};
+    static const char *const kOpts[] = {"'none'", "'on'", "'off'"};
+    static const struct { const char *target, *numbered, *unnumbered; } kTargets[] = {
+        {"Object.freeze({})",
+         "TypeError: Cannot define property stack, object is not extensible ; none ; undefined", NULL},
+        {"Object.preventExtensions({stack:1})",
+         "TypeError: Cannot define property stack, object is not extensible ; true/true ; 1", NULL},
+        {"Object.preventExtensions(Object.defineProperty({},'stack',{value:1,writable:true}))",
+         "TypeError: Cannot define property stack, object is not extensible ; false/false ; 1", NULL},
+        {"Object.defineProperty({},'stack',{value:1})",
+         "TypeError: Cannot redefine property: stack ; false/false ; 1", NULL},
+        {"Object.defineProperty({},'stack',{value:1,writable:true})",
+         "TypeError: Cannot redefine property: stack ; false/false ; 1", NULL},
+        {"Object.defineProperty({},'stack',{get:function(){return 'g'}})",
+         "TypeError: Cannot redefine property: stack ; false/false ; g", NULL},
+        {"new Proxy({},{})", "TypeError: invalid_argument ; none ; undefined", NULL},
+        {"{}", "ok ; false/true ; Error", "ok ; false/true ; undefined"},
+        {"new Error('e')", "ok ; false/true ; Error: e", "ok ; false/true ; undefined"},
+    };
+    os64_js_config_t config = fixture_config();
+    os64_js_outcome_t outcome;
+    os64_js_runtime_t *runtime = create_fixture(&config);
+    if (!runtime) return;
+    JSContext *context = os64_js_context(runtime, OS64_JS_ABI_ID, &outcome);
+    check(JS_SetErrorDialect(context, JS_ERROR_DIALECT_V8) == 0, "the v8 dialect for captureStackTrace's refusals");
+    check(execute_fixture(runtime,
+          "globalThis.cst=function(limit,opt,target){var save=Error.stackTraceLimit,o=target(),r;"
+          "if(limit==='deleted')delete Error.stackTraceLimit;else Error.stackTraceLimit=limit;"
+          "try{Error.captureStackTrace(o,opt==='none'?undefined:opt==='on'?cstRun:Math.max);r='ok'}"
+          "catch(e){r=e.name+': '+e.message}Error.stackTraceLimit=save;"
+          "var d=Object.getOwnPropertyDescriptor(o,'stack');"
+          "return r+' ; '+(d?d.enumerable+'/'+d.configurable:'none')+' ; '+"
+          "(typeof o.stack=='string'?o.stack.split('\\n')[0]:String(o.stack))};"
+          "globalThis.cstRun=function(l,o,t){return cst(l,o,t)};",
+          &outcome) == OS64_JS_OK, "captureStackTrace's refusals' fixture");
+    for (size_t l = 0; l < sizeof(kLimits) / sizeof(kLimits[0]); l++)
+        for (size_t o = 0; o < sizeof(kOpts) / sizeof(kOpts[0]); o++)
+            for (size_t t = 0; t < sizeof(kTargets) / sizeof(kTargets[0]); t++) {
+                char source[512];
+                snprintf(source, sizeof(source), "return cstRun(%s,%s,function(){return %s})",
+                         kLimits[l], kOpts[o], kTargets[t].target);
+                check(dialect_says(runtime, source,
+                                   l == 0 || !kTargets[t].unnumbered ? kTargets[t].numbered
+                                                                     : kTargets[t].unnumbered),
+                      "v8: captureStackTrace refuses alike whatever the limit and constructorOpt, as Chrome");
+            }
+    os64_js_destroy(runtime);
+}
+
+/* A ROPE IS A STRING (libjs patches 0053 to 0055): a page that joins a
+ * piece longer than 512 units to another makes a rope, which JS_IsString
+ * calls a string and which is laid out unlike one. An error's name and
+ * message, a function's name, a constructor's name and a Symbol.toStringTag
+ * that are ropes are written whole, and say what the same text made flat
+ * says; so does a rope made deep by a loop of joins. Each answer is
+ * compared with the flat text's, and its head is read, so a rope written as
+ * no name fails as surely as one read as a JSString. */
+static void rope_cases(void)
+{
+    static const struct { const char *rope, *flat, *head; } kTexts[] = {
+        {"'R'+big", "('R'+big).slice(0)", "Rxxx"},
+        {"deep()", "deep().slice(0)", "dXXX"},
+    };
+    /* each returns what the text in `n` gives, with `h` its head */
+    static const struct { const char *body, *what; bool v8_only; } kSites[] = {
+        {"var e=new Error('m');e.message=n;return e.stack.split('\\n')[0]",
+         "an Error's message that is a rope, through its stack", true},
+        {"var e=new Error('m');e.name=n;return e.stack.split('\\n')[0]",
+         "an Error's name that is a rope, through its stack", true},
+        {"var o={name:n,message:n};Error.captureStackTrace(o);return o.stack.split('\\n')[0]",
+         "a name and a message that are ropes, through captureStackTrace", true},
+        {"var e=new Error('m');e.message=n;try{new e}catch(x){return x.message}",
+         "an engine TypeError writing an Error whose message is a rope", true},
+        {"function C(){}Object.defineProperty(C,'name',{value:n});try{new(new C)}catch(x){return x.message}",
+         "an engine TypeError writing an object whose constructor's name is a rope", true},
+        {"var o={toString:function(){return 'z'}};o[Symbol.toStringTag]=n;try{new o}catch(x){return x.message}",
+         "an engine TypeError writing an object whose Symbol.toStringTag is a rope", true},
+        {"var f=function(){return new Error('m').stack};Object.defineProperty(f,'name',{value:n});"
+         "return f().split('\\n').filter(function(l){return l.indexOf('    at '+h)==0})[0]",
+         "a frame whose function's name is a rope", false},
+        {"try{new(Object.defineProperty(()=>1,'name',{value:n}))}catch(x){return x.message}",
+         "an engine TypeError naming a function whose name is a rope", false},
+    };
+    os64_js_config_t config = fixture_config();
+    os64_js_outcome_t outcome;
+    os64_js_runtime_t *runtime = create_fixture(&config);
+    if (!runtime) return;
+    JSContext *context = os64_js_context(runtime, OS64_JS_ABI_ID, &outcome);
+    check(execute_fixture(runtime,
+          "globalThis.big='x'.repeat(600);"
+          "globalThis.deep=function(){var s='d';for(var i=0;i<200;i++)s=s+(i%2?big:big.toUpperCase());return s};",
+          &outcome) == OS64_JS_OK, "the ropes' fixture");
+    for (int dialect = 0; dialect < 2; dialect++) {
+        check(JS_SetErrorDialect(context, dialect ? JS_ERROR_DIALECT_V8 : JS_ERROR_DIALECT_DEFAULT) == 0,
+              "a rope's dialect");
+        for (size_t s = 0; s < sizeof(kSites) / sizeof(kSites[0]); s++) {
+            if (kSites[s].v8_only && !dialect) continue;
+            for (size_t t = 0; t < sizeof(kTexts) / sizeof(kTexts[0]); t++) {
+                char source[1024];
+                snprintf(source, sizeof(source),
+                         "var h='%s';function at(n){%s}var r=at(%s),f=at(%s);"
+                         "return [typeof r=='string'&&r===f,typeof r=='string'&&r.indexOf(h)>=0]",
+                         kTexts[t].head, kSites[s].body, kTexts[t].rope, kTexts[t].flat);
+                check(dialect_says(runtime, source, "true,true"), kSites[s].what);
+            }
+        }
+    }
+    os64_js_destroy(runtime);
+}
+
+/* A NUL IS A UNIT LIKE ANY OTHER (libjs patch 0054, CHROME_LIKE.md § 5
+ * CL.12): under v8 the first line of `stack` holds an error's name and
+ * message whole, a NUL included, through the property and through
+ * captureStackTrace, and a frame's function name is written whole too;
+ * the frames still follow the first line. Each answer is the first line as
+ * JSON, its length, and whether every later line is a frame, from Chrome
+ * 159's (the kit's chrome-like/d5/chrome_r2_nul.txt). */
+static void nul_cases(void)
+{
+    static const struct { const char *body, *expected, *what; } kCases[] = {
+        {"return J(new Error('a\\0b').stack)", "\"Error: a\\u0000b\" 10 true",
+         "a message holding a NUL"},
+        {"var e=new Error('m');e.name='N\\0x';return J(e.stack)", "\"N\\u0000x: m\" 6 true",
+         "a name holding a NUL"},
+        {"var e=new Error('a\\0b');e.name='N\\0x';return J(e.stack)", "\"N\\u0000x: a\\u0000b\" 8 true",
+         "a name and a message holding a NUL"},
+        {"return J(new TypeError('\\0').stack)", "\"TypeError: \\u0000\" 12 true",
+         "a message that is a NUL alone"},
+        {"var e=new Error('');e.name='\\0';return J(e.stack)", "\"\\u0000\" 1 true",
+         "a name that is a NUL alone, the message empty"},
+        {"var o={name:'N\\0x',message:'a\\0b'};Error.captureStackTrace(o);return J(o.stack)",
+         "\"N\\u0000x: a\\u0000b\" 8 true", "both through captureStackTrace"},
+        {"var o={message:'a\\0b'};Error.captureStackTrace(o);return J(o.stack)",
+         "\"Error: a\\u0000b\" 10 true", "a message through captureStackTrace"},
+        {"var o={name:'N\\0x'};Error.captureStackTrace(o);return J(o.stack)",
+         "\"N\\u0000x\" 3 true", "a name through captureStackTrace"},
+        {"var o=new Error('a\\0b');Error.captureStackTrace(o);return J(o.stack)",
+         "\"Error: a\\u0000b\" 10 true", "an Error through captureStackTrace"},
+        {"var h={['f\\0g']:function(){return new Error('e').stack}};"
+         "return JSON.stringify(h['f\\0g']().split('\\n')[1].replace(/ \\(.*\\)$/,''))",
+         "\"    at f\\u0000g\"", "a frame whose function's name holds a NUL"},
+        {"var h={['f\\0g']:function(){return inner()}};function inner(){return new Error('e').stack}"
+         "var l=h['f\\0g']().split('\\n');return l.length>3&&JSON.stringify(l[2].replace(/ \\(.*\\)$/,''))",
+         "\"    at f\\u0000g\"", "a frame holding a NUL, and the frame below it"},
+    };
+    os64_js_config_t config = fixture_config();
+    os64_js_outcome_t outcome;
+    os64_js_runtime_t *runtime = create_fixture(&config);
+    if (!runtime) return;
+    JSContext *context = os64_js_context(runtime, OS64_JS_ABI_ID, &outcome);
+    check(execute_fixture(runtime,
+          "globalThis.J=function(s){var l=s.split('\\n');return JSON.stringify(l[0])+' '+l[0].length+' '+"
+          "(l.length>1&&l.slice(1).every(function(x){return x.indexOf('    at ')==0}))};",
+          &outcome) == OS64_JS_OK, "the NULs' fixture");
+    check(JS_SetErrorDialect(context, JS_ERROR_DIALECT_V8) == 0, "the NULs' dialect");
+    for (size_t c = 0; c < sizeof(kCases) / sizeof(kCases[0]); c++)
+        check(dialect_says(runtime, kCases[c].body, kCases[c].expected), kCases[c].what);
+    os64_js_destroy(runtime);
+}
+
+/* THE HOST'S ADDRESS IS READ BACK AS GIVEN (libjs patch 0054): a v8
+ * stack's frames wait for the first read in an escaped form, in which a
+ * C0 is an escape, so an address holding the bytes C0 80, or a lone C0,
+ * is still the host's bytes at the read: a frame's place under v8 is the
+ * text the default dialect shows for it. */
+static const char *escape_address(void *opaque, const char *name)
+{
+    return strcmp(name, "runtime-fixture.js") == 0 ? (const char *)opaque : NULL;
+}
+
+static void address_escape_cases(void)
+{
+    static const char *const kAddresses[] = {"https://a.test/x\xc0\x80y.js", "https://a.test/x\xc0y.js",
+                                             "https://a.test/\xc0\xc0\x81\xc0"};
+    os64_js_config_t config = fixture_config();
+    os64_js_outcome_t outcome;
+    os64_js_runtime_t *runtime = create_fixture(&config);
+    if (!runtime) return;
+    JSContext *context = os64_js_context(runtime, OS64_JS_ABI_ID, &outcome);
+    check(execute_fixture(runtime,
+          "globalThis.place=function(){var l=(function f(){return new Error('e')})().stack.split('\\n');"
+          "for(var i=0;i<l.length;i++){var m=/^    at f \\((.*):\\d+:\\d+\\)$/.exec(l[i]);if(m)return m[1]}return 'none'};",
+          &outcome) == OS64_JS_OK, "the addresses' fixture");
+    for (size_t a = 0; a < sizeof(kAddresses) / sizeof(kAddresses[0]); a++) {
+        JS_SetScriptAddressHandler(context, escape_address, (void *)kAddresses[a]);
+        check(JS_SetErrorDialect(context, JS_ERROR_DIALECT_DEFAULT) == 0, "the address's default dialect");
+        check(execute_fixture(runtime, "globalThis.shown=place()", &outcome) == OS64_JS_OK, "the default's place");
+        check(dialect_says(runtime, "return shown!=='none'&&shown.indexOf('https://a.test/')==0", "true"),
+              "the default dialect shows the host's address");
+        check(JS_SetErrorDialect(context, JS_ERROR_DIALECT_V8) == 0, "the address's v8 dialect");
+        check(dialect_says(runtime, "var p=place();return p===shown||JSON.stringify([p,shown])", "true"),
+              "under v8 a frame's place is the host's address as the default shows it");
+    }
+    JS_SetScriptAddressHandler(context, NULL, NULL);
+    os64_js_destroy(runtime);
+}
+
+/* WHAT AN UNREAD ERROR COSTS (libjs patch 0054, CHROME_LIKE.md § 5 CL.12):
+ * errors of one class made the same way share their shapes in either
+ * dialect, and under v8 an error never read holds Error.stackTraceLimit's
+ * frames, whatever the stack's depth, in a buffer no larger than what was
+ * written. The text written for a frame is shorter than the room a frame
+ * is claimed, so a buffer kept at its claim holds more than the frames'
+ * own text and their records. */
+static size_t shape_count(JSContext *context)
+{
+    JSMemoryUsage usage;
+    JS_ComputeMemoryUsage(JS_GetRuntime(context), &usage);
+    return (size_t)usage.shape_count;
+}
+
+static size_t unread_error_bytes(os64_js_runtime_t *runtime, JSContext *context, int limit, int depth)
+{
+    os64_js_outcome_t outcome;
+    char source[160];
+    check(execute_fixture(runtime, "kept.length=0", &outcome) == OS64_JS_OK, "the kept errors let go");
+    JS_RunGC(JS_GetRuntime(context));
+    size_t before = os64_js_heap_bytes(runtime);
+    snprintf(source, sizeof(source), "Error.stackTraceLimit=%d;for(var i=0;i<1000;i++)kept.push(deep(%d))", limit, depth);
+    check(execute_fixture(runtime, source, &outcome) == OS64_JS_OK, "a thousand errors made and kept");
+    JS_RunGC(JS_GetRuntime(context));
+    return (os64_js_heap_bytes(runtime) - before) / 1000;
+}
+
+static void error_cost_cases(void)
+{
+    os64_js_config_t config = fixture_config();
+    os64_js_outcome_t outcome;
+    os64_js_runtime_t *runtime = create_fixture(&config);
+    if (!runtime) return;
+    JSContext *context = os64_js_context(runtime, OS64_JS_ABI_ID, &outcome);
+    check(execute_fixture(runtime, "globalThis.kept=new Array(2000).fill(0);kept.length=0;"
+                                   "globalThis.deep=function(n){return n?deep(n-1):new Error('x')}", &outcome) == OS64_JS_OK,
+          "the cost fixture");
+    for (int v8 = 0; v8 < 2; v8++) {
+        check(JS_SetErrorDialect(context, v8 ? JS_ERROR_DIALECT_V8 : JS_ERROR_DIALECT_DEFAULT) == 0, "the cost's dialect");
+        check(execute_fixture(runtime, "kept.push(new Error('x'));try{null.x}catch(e){kept.push(e)}", &outcome) == OS64_JS_OK,
+              "the first of each kind");
+        size_t shapes = shape_count(context);
+        check(execute_fixture(runtime, "for(var i=0;i<1000;i++){kept.push(new Error('x'));try{null.x}catch(e){kept.push(e)}}",
+                              &outcome) == OS64_JS_OK, "a thousand of each kind");
+        size_t grown = shape_count(context) - shapes;
+        if (grown >= 8) fprintf(stderr, "error cost: %zu more shapes under %s\n", grown, v8 ? "v8" : "the default");
+        check(grown < 8, "errors made the same way share their shapes");
+    }
+    /* The text 57 more frames write, from errors read for it. */
+    check(execute_fixture(runtime, "Error.stackTraceLimit=60;var w=deep(60).stack.length;"
+                                   "Error.stackTraceLimit=3;globalThis.wrote=w-deep(60).stack.length", &outcome) == OS64_JS_OK,
+          "the frames' text measured");
+    JSValue global = JS_GetGlobalObject(context), wrote_value = JS_GetPropertyStr(context, global, "wrote");
+    int32_t wrote = 0;
+    check(JS_ToInt32(context, &wrote, wrote_value) == 0 && wrote > 57 * 30, "57 frames write their text");
+    JS_FreeValue(context, wrote_value);
+    JS_FreeValue(context, global);
+    size_t shallow = unread_error_bytes(runtime, context, 3, 3), deeper = unread_error_bytes(runtime, context, 3, 60);
+    size_t wide = unread_error_bytes(runtime, context, 60, 60);
+    /* a frame's record is a JSErrorFrame, at most 48 bytes */
+    bool bounded = deeper <= shallow + 16 && wide <= deeper + (size_t)wrote + 57 * 48;
+    if (!bounded)
+        fprintf(stderr, "error cost: %zu bytes an error 3 deep, %zu 60 deep, %zu 60 deep at a limit of 60 (its text %d more)\n",
+                shallow, deeper, wide, wrote);
+    check(bounded, "under v8 an unread error holds the limit's frames, whatever the depth, and no more than was written");
+    os64_js_destroy(runtime);
+}
+
+/* THE V8 DIALECT'S WORDS (libjs patch 0055, CHROME_LIKE.md § 5 CL.11): the
+ * reference report's engine.errors probes, and three families the report
+ * does not try, each in QuickJS's words under the default and V8's under
+ * v8 (the report's where it has one). undefCall's callee expression is
+ * V8's to print and yonder names the method (DEBTS.md). */
+/* Symbol.dispose and Symbol.asyncDispose (libjs patch 0056, CHROME_LIKE.md
+ * § 5 CL.31): well-known symbols as Chrome has them, in either dialect. */
+static void symbol_dispose_cases(void)
+{
+    os64_js_config_t config = fixture_config();
+    os64_js_runtime_t *runtime = create_fixture(&config);
+    if (!runtime) return;
+    check(dialect_says(runtime,
+                       "return ['dispose','asyncDispose'].map(function(k){var d=Object.getOwnPropertyDescriptor(Symbol,k);"
+                       "return typeof d.value+' '+d.value.description+' '+d.writable+d.enumerable+d.configurable"
+                       "+' '+(Symbol.for(d.value.description)!==d.value)}).join('|')",
+                       "symbol Symbol.dispose falsefalsefalse true|symbol Symbol.asyncDispose falsefalsefalse true"),
+          "Symbol.dispose and Symbol.asyncDispose are well-known symbols");
+    os64_js_destroy(runtime);
+}
+
+static JSValue legacy_caller_of(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
+{
+    (void)self; (void)argc;
+    return JS_GetLegacyFunctionCaller(ctx, argv[0]);
+}
+
+/* A sloppy function's caller (libjs patch 0057, CHROME_LIKE.md § 5 CL.32),
+ * against what Chrome 159 answered (the kit's chrome-like/d5/
+ * chrome_caller*.txt); the refusal in each dialect's words. */
+static void legacy_caller_cases(void)
+{
+    os64_js_config_t config = fixture_config();
+    os64_js_outcome_t outcome;
+    os64_js_runtime_t *runtime = create_fixture(&config);
+    if (!runtime) return;
+    JSContext *context = os64_js_context(runtime, OS64_JS_ABI_ID, &outcome);
+    JSValue global = JS_GetGlobalObject(context);
+    check(JS_SetPropertyStr(context, global, "callerOf", JS_NewCFunction(context, legacy_caller_of, "callerOf", 1)) >= 0,
+          "the caller probe is installed");
+    JS_FreeValue(context, global);
+    static const char kCallers[] =
+        "function f(){return callerOf(f)}"
+        "function g2(){return f()}"
+        "function g3(){'use strict';return f()}"
+        "function g5(){return eval('f()')}"
+        "function* g8(){yield f()}"
+        "class C{m(){return f()}}"
+        "var o={get x(){return f()}};"
+        "return [typeof f(), g2()===g2, g3()===null, [1].map(function m(){return f()})[0].name,"
+        "g5()===g5, callerOf(f)===null, [1].map(f)[0]===null, g8().next().value===g8, o.x===Object.getOwnPropertyDescriptor(o,'x').get,"
+        "new C().m()===null, callerOf(Function('return 1'))===null].join()";
+    check(dialect_says(runtime, kCallers, "function,true,true,m,true,true,true,true,true,true,true"),
+          "a function's caller is the one V8 finds");
+    static const char kRefused[] =
+        "return [function(){'use strict'}, ()=>1, Math.max, function*(){}, ({m(){}}).m, class{}, function(){}.bind()]"
+        ".map(function(x){try{callerOf(x);return 'none'}catch(e){return e.name+': '+e.message}}).join('|')";
+    check(dialect_says(runtime, kRefused,
+                       "TypeError: legacy caller is unavailable for this function|"
+                       "TypeError: legacy caller is unavailable for this function|"
+                       "TypeError: legacy caller requires an ordinary function|"
+                       "TypeError: legacy caller requires an ordinary function|"
+                       "TypeError: legacy caller is unavailable for this function|"
+                       "TypeError: legacy caller is unavailable for this function|"
+                       "TypeError: legacy caller requires an ordinary function"),
+          "the default: what has no caller is refused in libjs's words");
+    check(JS_SetErrorDialect(context, JS_ERROR_DIALECT_V8) == 0, "the v8 dialect for the refusal");
+    {
+        char expected[1200] = "";
+        static const char kPill[] = "TypeError: 'caller', 'callee', and 'arguments' properties may not be accessed on "
+                                    "strict mode functions or the arguments objects for calls to them";
+        for (int i = 0; i < 7; i++) {
+            strcat(expected, kPill);
+            if (i < 6) strcat(expected, "|");
+        }
+        check(dialect_says(runtime, kRefused, expected), "v8: what has no caller is refused in V8's words");
+    }
+    os64_js_destroy(runtime);
+}
+
+/* RegExp's legacy statics (libjs patch 0058, CHROME_LIKE.md § 5 CL.33):
+ * the kit's chrome-like/d5/regexp.html, answered as Chrome 159 answered it
+ * (chrome_regexp.txt), in a realm that installed them; one that did not
+ * has none, and each realm keeps its own. */
+static void regexp_legacy_cases(void)
+{
+    static const char kProbe[] =
+        "var out=[];function t(n,f){try{out.push(n+' = '+JSON.stringify(f()))}catch(e){out.push(n+' ! '+e.nam"
+        "e+': '+e.message)}}\nt('initial',function(){return [RegExp.$1,RegExp.input,RegExp.lastMatch,RegExp.l"
+        "astParen,RegExp.leftContext,RegExp.rightContext]});\nt('desc lastMatch',function(){var d=Object.getO"
+        "wnPropertyDescriptor(RegExp,'lastMatch');return [typeof d.get,typeof d.set,d.enumerable,d.configurab"
+        "le,d.get.name,d.set&&d.set.name,d.get.length]});\nt('desc input',function(){var d=Object.getOwnPrope"
+        "rtyDescriptor(RegExp,'input');return [typeof d.get,typeof d.set,d.get.name,d.set.name,d.get===Object"
+        ".getOwnPropertyDescriptor(RegExp,'$_').get]});\nt('desc $1',function(){var d=Object.getOwnPropertyDe"
+        "scriptor(RegExp,'$1');return [d.get.name,typeof d.set,d.set&&d.set.name]});\nt('match',function(){/("
+        "a)(b)?(c)/.exec('xxacyy');return [RegExp.$1,RegExp.$2,RegExp.$3,RegExp.$4,RegExp.lastMatch,RegExp.la"
+        "stParen,RegExp.leftContext,RegExp.rightContext,RegExp.input,RegExp['$_'],RegExp['$&'],RegExp['$+'],R"
+        "egExp['$`'],RegExp[\"$'\"]]});\nt('fail keeps',function(){/zzz/.exec('abc');return [RegExp.$1,RegExp"
+        ".input]});\nt('set input',function(){RegExp.input=5;return [RegExp.input,typeof RegExp.input,RegExp."
+        "leftContext]});\nt('set lastMatch',function(){RegExp.lastMatch='q';return RegExp.lastMatch});\nt('st"
+        "rict set lastMatch',function(){'use strict';RegExp.lastMatch='q';return RegExp.lastMatch});\nt('subc"
+        "lass',function(){class R extends RegExp{};new R('(q)').exec('q');return [RegExp.$1,RegExp.input]});\n"
+        "t('after subclass, plain',function(){/(w)/.exec('w');return RegExp.$1});\nt('getter on other this',f"
+        "unction(){return Object.getOwnPropertyDescriptor(RegExp,'$1').get.call({})});\nt('inherited',functio"
+        "n(){var C=function(){};Object.setPrototypeOf(C,RegExp);return C.$1});\nt('subclass static',function("
+        "){class R2 extends RegExp{};return R2.$1});\nt('replace',function(){'abcabc'.replace(/(b)(c)/g,'x');"
+        "return [RegExp.$1,RegExp.$2,RegExp.leftContext,RegExp.rightContext,RegExp.lastMatch]});\nt('test',fu"
+        "nction(){/(t)e/.test('xtest');return [RegExp.$1,RegExp.rightContext]});\nt('str match g',function(){"
+        "'a1b2'.match(/\\d/g);return [RegExp.lastMatch,RegExp.leftContext]});\nt('split',function(){'a,b'.spl"
+        "it(/(,)/);return [RegExp.$1,RegExp.input]});\nt('many groups',function(){/(a)(b)(c)(d)(e)(f)(g)(h)(i"
+        ")(j)(k)/.exec('abcdefghijk');return [RegExp.$9,RegExp.lastParen]});\nt('unicode',function(){/(é)/u.e"
+        "xec('xéy');return [RegExp.$1,RegExp.leftContext]});\nt('compile subclass',function(){class R3 extend"
+        "s RegExp{};var r=new R3('a');r.compile('b');return r.source});\nt('keys',function(){return Object.ge"
+        "tOwnPropertyNames(RegExp).join()});\nglobalThis.said=out.join('\\n');";
+    static const char kChrome[] =
+        "initial = [\"\",\"\",\"\",\"\",\"\",\"\"]\ndesc lastMatch = [\"function\",\"function\",false,true,\""
+        "get lastMatch\",\"set lastMatch\",0]\ndesc input = [\"function\",\"function\",\"get input\",\"set in"
+        "put\",false]\ndesc $1 = [\"get $1\",\"function\",\"set $1\"]\nmatch = [\"a\",\"\",\"c\",\"\",\"ac\","
+        "\"c\",\"xx\",\"yy\",\"xxacyy\",\"xxacyy\",\"ac\",\"c\",\"xx\",\"yy\"]\nfail keeps = [\"a\",\"xxacyy\""
+        "]\nset input = [\"5\",\"string\",\"xx\"]\nset lastMatch = \"ac\"\nstrict set lastMatch = \"ac\"\nsub"
+        "class = [\"q\",\"q\"]\nafter subclass, plain = \"w\"\ngetter on other this = \"w\"\ninherited = \"w\""
+        "\nsubclass static = \"w\"\nreplace = [\"b\",\"c\",\"abca\",\"\",\"bc\"]\ntest = [\"t\",\"st\"]\nstr "
+        "match g = [\"2\",\"a1b\"]\nsplit = [\",\",\"a,b\"]\nmany groups = [\"i\",\"k\"]\nunicode = [\"é\",\""
+        "x\"]\ncompile subclass = \"b\"\nkeys = \"length,name,prototype,input,$_,lastMatch,$&,lastParen,$+,le"
+        "ftContext,$`,rightContext,$',$1,$2,$3,$4,$5,$6,$7,$8,$9,escape\"";
+    os64_js_config_t config = fixture_config();
+    os64_js_outcome_t outcome;
+    os64_js_runtime_t *runtime = create_fixture(&config);
+    if (!runtime) return;
+    JSContext *context = os64_js_context(runtime, OS64_JS_ABI_ID, &outcome);
+    check(dialect_says(runtime, "return typeof Object.getOwnPropertyDescriptor(RegExp,'$1')", "undefined"),
+          "a realm that did not install the statics has none");
+    check(JS_InstallLegacyRegExpStatics(context) == 0 && JS_InstallLegacyRegExpStatics(context) == 0,
+          "the statics install, and a second install changes nothing");
+    check(execute_fixture(runtime, kProbe, &outcome) == OS64_JS_OK, "the statics probe runs");
+    JSValue global = JS_GetGlobalObject(context);
+    JSValue said = JS_GetPropertyStr(context, global, "said");
+    const char *text = JS_ToCString(context, said);
+    check(text != NULL && strcmp(text, kChrome) == 0, "the statics answer as Chrome's do");
+    if (text != NULL && strcmp(text, kChrome) != 0) fprintf(stderr, "statics said:\n%s\n", text);
+    JS_FreeCString(context, text);
+    JS_FreeValue(context, said);
+    /* Another realm's regular expression records in its own realm, whoever
+     * calls it (the kit's chrome_regexp_realm.txt, from an iframe). */
+    os64_js_realm_t *other = NULL;
+    JSContext *other_context = NULL;
+    if (os64_js_realm_create(runtime, OS64_JS_ABI_ID, &other, &outcome) == OS64_JS_OK)
+        other_context = os64_js_realm_context(other, OS64_JS_ABI_ID, &outcome);
+    check(other_context != NULL && JS_InstallLegacyRegExpStatics(other_context) == 0, "a second realm installs its statics");
+    if (other_context != NULL) {
+        JSValue other_global = JS_GetGlobalObject(other_context);
+        check(JS_SetPropertyStr(context, global, "F", other_global) >= 0, "the second realm is reachable");
+        check(dialect_says(runtime,
+                           "var out=[];/(a)/.exec('a');new F.RegExp('(z)').exec('z');"
+                           "out.push('after other-realm exec: '+JSON.stringify([RegExp.$1,F.RegExp.$1]));"
+                           "F.eval(\"/(q)/.exec('q')\");"
+                           "out.push('after frame-script exec: '+JSON.stringify([RegExp.$1,F.RegExp.$1]));"
+                           "'k'.replace(new F.RegExp('(k)'),'');"
+                           "out.push('after replace with other-realm regexp: '+JSON.stringify([RegExp.$1,F.RegExp.$1]));"
+                           "F.String.prototype.replace.call('m',/(m)/,'');"
+                           "out.push('after other-realm replace with own regexp: '+JSON.stringify([RegExp.$1,F.RegExp.$1]));"
+                           "return out.join('\\n')",
+                           "after other-realm exec: [\"a\",\"z\"]\n"
+        "after frame-script exec: [\"a\",\"q\"]\n"
+        "after replace with other-realm regexp: [\"a\",\"k\"]\n"
+        "after other-realm replace with own regexp: [\"m\",\"k\"]"),
+              "each realm keeps the matches of its own regular expressions");
+        /* A match is recorded in the realm of the exec that ran it, and a
+         * method finding no callable exec matches in its own realm: which of
+         * this realm's statics and the other's ("local", "frame") each match
+         * wrote, as Chrome 159 answered with F an iframe (the kit's
+         * chrome-like/d5/chrome_r2_regexp.txt). */
+        static const struct { const char *call, *writes; } kWhose[] = {
+            {"FP.exec.call(/(x)/,'x')", "frame"},
+            {"FP.test.call(/(x)/,'x')", "local"},
+            {"FP[Symbol.replace].call(/(x)/,'x','')", "local"},
+            {"FP[Symbol.replace].call(/(x)/,'x','$1')", "local"},
+            {"FP[Symbol.replace].call(/(x)/,'x',function(){return ''})", "local"},
+            {"FP[Symbol.replace].call(/(x)/g,'x','')", "local"},
+            {"FP[Symbol.match].call(/(x)/,'x')", "local"},
+            {"FP[Symbol.match].call(/(x)/g,'x')", "local"},
+            {"var it=FP[Symbol.matchAll].call(/(x)/g,'x');while(!it.next().done){}", "local"},
+            {"FP[Symbol.search].call(/(x)/,'x')", "local"},
+            {"FP[Symbol.split].call(/(x)/,'x')", "local"},
+            {"F.String.prototype.replace.call('x',/(x)/,'')", "local"},
+            {"F.String.prototype.replaceAll.call('x',/(x)/g,'')", "local"},
+            {"F.String.prototype.match.call('x',/(x)/)", "local"},
+            {"F.String.prototype.search.call('x',/(x)/)", "local"},
+            {"F.String.prototype.split.call('x',/(x)/)", "local"},
+            {"LP.exec.call(FR(),'x')", "local"},
+            {"LP.test.call(FR(),'x')", "frame"},
+            {"LP[Symbol.replace].call(FR(),'x','')", "frame"},
+            {"LP[Symbol.replace].call(FR(),'x',function(){return ''})", "frame"},
+            {"LP[Symbol.match].call(FR(),'x')", "frame"},
+            {"LP[Symbol.match].call(FR('g'),'x')", "frame"},
+            {"var it=LP[Symbol.matchAll].call(FR('g'),'x');while(!it.next().done){}", "frame"},
+            {"LP[Symbol.search].call(FR(),'x')", "frame"},
+            {"LP[Symbol.split].call(FR(),'x')", "frame"},
+            {"'x'.replace(FR(),'')", "frame"},
+            {"'x'.match(FR())", "frame"},
+            {"'x'.replace(/(x)/,'')", "local"},
+            {"FP[Symbol.replace].call(FR(),'x','')", "frame"},
+            {"var r=FR();r.exec=LP.exec;FP[Symbol.replace].call(r,'x','')", "local"},
+            {"var r=/(x)/;r.exec=FP.exec;LP[Symbol.replace].call(r,'x','')", "frame"},
+            {"var r=/(x)/;r.exec=5;FP[Symbol.match].call(r,'x')", "frame"},
+            {"var r=/(x)/;r.exec=5;FP[Symbol.replace].call(r,'x','')", "frame"},
+            {"var r=/(x)/;r.exec=5;FP.test.call(r,'x')", "frame"},
+            {"var r=FR();r.exec=5;LP[Symbol.match].call(r,'x')", "local"},
+            {"var r=FR();r.exec=5;LP[Symbol.replace].call(r,'x','')", "local"},
+            {"F.String.prototype.match.call('x','(x)')", "frame"},
+            {"F.String.prototype.search.call('x','(x)')", "frame"},
+            {"var it=F.String.prototype.matchAll.call('x','(x)');while(!it.next().done){}", "frame"},
+            {"'x'.match('(x)')", "local"},
+        };
+        for (size_t i = 0; i < sizeof(kWhose) / sizeof(kWhose[0]); i++) {
+            char source[1024];
+            snprintf(source, sizeof(source),
+                     "/(r)/.exec('r');F.eval(\"/(s)/.exec('s')\");"
+                     "var FP=F.RegExp.prototype,LP=RegExp.prototype;"
+                     "function FR(f){return new F.RegExp('(x)',f||'')}%s;"
+                     "var a=RegExp.$1==='x',b=F.RegExp.$1==='x';"
+                     "return a&&b?'both':a?'local':b?'frame':'neither'", kWhose[i].call);
+            check(dialect_says(runtime, source, kWhose[i].writes),
+                  "a match is recorded in the realm Chrome records it in");
+        }
+    }
+    JS_FreeValue(context, global);
+    os64_js_destroy(runtime);
+}
+
+/* Math.hypot as V8 computes it (libjs patch 0060, CHROME_LIKE.md § 5
+ * CL.13): the arguments' bits and the answer's, as Chrome 159 gave them
+ * (the kit's chrome-like/d5/chrome_math.txt), and its special cases. */
+static void math_hypot_cases(void)
+{
+    static const struct { const char *arguments, *answer; } kRows[] = {
+        {"3ff0000000000000,4000000000000000", "4001e3779b97f4a8"},
+        {"4008000000000000,4010000000000000", "4014000000000000"},
+        {"3ff0000000000000,4000000000000000,4008000000000000", "400deeea11683f48"},
+        {"3fb999999999999a,3fc999999999999a,3fd3333333333333", "3fd7f254dab9cc3b"},
+        {"7e37e43c8800759c,7e37e43c8800759c", "7e40e4d50f99b211"},
+        {"01a56e1fc2f8f359,01a56e1fc2f8f359,01a56e1fc2f8f359", "01b28f1f70999505"},
+        {"4014000000000000,4028000000000000,4055000000000000", "4055400000000000"},
+        {"3ff0000000000000,3ff0000000000000,3ff0000000000000,3ff0000000000000", "4000000000000000"},
+        {"4000000000000000,4008000000000000,4018000000000000", "401c000000000000"},
+        {"3ff8000000000000,4004000000000000,400c000000000000,4012000000000000", "40199ccc999fff01"},
+        {"4202a05f20000000,3ff0000000000000,3ddb7cdfd9d7bdbb", "4202a05f20000000"},
+        {"3fd3333333333333,3fd999999999999a", "3fe0000000000000"},
+        {"401c000000000000,4038000000000000,0000000000000000", "4039000000000000"},
+        {"3ff0000000000000,4000000000000000,4008000000000000,4010000000000000,4014000000000000", "401daa2fefaae1d8"},
+        {"405edd2f1a9fbe77,4088a8189374bc6a", "4088f4e59fc8ba4f"},
+    };
+    os64_js_config_t config = fixture_config();
+    os64_js_runtime_t *runtime = create_fixture(&config);
+    if (!runtime) return;
+    for (size_t i = 0; i < sizeof(kRows) / sizeof(kRows[0]); i++) {
+        char source[800];
+        snprintf(source, sizeof(source),
+                 "var b=new Float64Array(1),u=new BigUint64Array(b.buffer);"
+                 "var a='%s'.split(',').map(function(h){u[0]=BigInt('0x'+h);return b[0]});"
+                 "b[0]=Math.hypot.apply(null,a);return u[0].toString(16).padStart(16,'0')", kRows[i].arguments);
+        check(dialect_says(runtime, source, kRows[i].answer), "Math.hypot's last digit is V8's");
+    }
+    check(dialect_says(runtime,
+                       "var n=0,e;try{Math.hypot(1,{valueOf(){n++;return 2}},{valueOf(){throw 7}},{valueOf(){n++}})}catch(x){e=x}"
+                       "var many=[];for(var i=0;i<20;i++)many.push(NaN);many[19]=-Infinity;"
+                       "return [Math.hypot(),Math.hypot(-3),Math.hypot(NaN,Infinity),Math.hypot(NaN,1),Math.hypot(-0,-0),"
+                       "Math.hypot.apply(null,many),e,n].join()",
+                       "0,3,Infinity,NaN,0,Infinity,7,1"),
+          "Math.hypot converts in order, an infinity wins over a NaN, and more than eight arguments are taken");
+    os64_js_destroy(runtime);
+}
+
+static void error_wording_cases(void)
+{
+    static const struct { const char *body, *quickjs, *v8; } kWords[] = {
+        /* nullProp */ {"return null.x;",
+         "TypeError: cannot read property 'x' of null",
+         "TypeError: Cannot read properties of null (reading 'x')"},
+        /* undefProp */ {"var u; return u.foo;",
+         "TypeError: cannot read property 'foo' of undefined",
+         "TypeError: Cannot read properties of undefined (reading 'foo')"},
+        /* undefCall */ {"var o = {}; return o.nope();",
+         "TypeError: 'nope' is not a function",
+         "TypeError: nope is not a function"},
+        /* notDefined */ {"return someNameThatIsNotDefinedAnywhere;",
+         "ReferenceError: 'someNameThatIsNotDefinedAnywhere' is not defined",
+         "ReferenceError: someNameThatIsNotDefinedAnywhere is not defined"},
+        /* notCtor */ {"return new (function () {}.bind())().x.y;",
+         "TypeError: cannot read property 'y' of undefined",
+         "TypeError: Cannot read properties of undefined (reading 'y')"},
+        /* badArray */ {"return new Array(-1);",
+         "RangeError: invalid array length",
+         "RangeError: Invalid array length"},
+        /* json */ {"return JSON.parse('{');",
+         "SyntaxError: expecting property name",
+         "SyntaxError: Expected property name or '}' in JSON at position 1 (line 1 column 2)"},
+        /* jsonTok */ {"return JSON.parse('{\"a\":x}');",
+         "SyntaxError: unexpected token: 'x'",
+         "SyntaxError: Unexpected token 'x', \"{\"a\":x}\" is not valid JSON"},
+        /* toFixed */ {"return (1).toFixed(200);",
+         "RangeError: invalid number of digits",
+         "RangeError: toFixed() digits argument must be between 0 and 100"},
+        /* recursion */ {"function r() { return r() + 1; } return r();",
+         "InternalError: stack overflow",
+         "RangeError: Maximum call stack size exceeded"},
+        /* constAssign */ {"return (new Function('\"use strict\"; const a = 1; a = 2;'))();",
+         "TypeError: 'a' is read-only",
+         "TypeError: Assignment to constant variable."},
+        /* symbolStr */ {"return '' + Symbol('s');",
+         "TypeError: cannot convert symbol to string",
+         "TypeError: Cannot convert a Symbol value to a string"},
+        /* bigMix */ {"return (new Function('return 1n + 1'))();",
+         "TypeError: cannot convert bigint to number",
+         "TypeError: Cannot mix BigInt and other types, use explicit conversions"},
+        /* inOp */ {"return 'a' in 1;",
+         "TypeError: invalid 'in' operand",
+         "TypeError: Cannot use 'in' operator to search for 'a' in 1"},
+        /* iter */ {"return (new Function('var [x] = 5; return x;'))();",
+         "TypeError: value is not iterable",
+         "TypeError: 5 is not iterable"},
+        /* regex */ {"return new RegExp('(');",
+         "SyntaxError: expecting ')'",
+         "SyntaxError: Invalid regular expression: /(/: Unterminated group"},
+        /* proxyRevoked */ {"var r = Proxy.revocable({}, {}); r.revoke(); return r.proxy.x;",
+         "TypeError: revoked proxy",
+         "TypeError: Cannot perform 'get' on a proxy that has been revoked"},
+        /* setterOnly */ {"return (new Function('\"use strict\"; var o = { get a() { return 1; } }; o.a = 2;'))();",
+         "TypeError: no setter for property",
+         "TypeError: Cannot set property a of #<Object> which has only a getter"},
+        /* frozen */ {"return (new Function('\"use strict\"; var o = Object.freeze({a:1}); o.a = 2;'))();",
+         "TypeError: 'a' is read-only",
+         "TypeError: Cannot assign to read only property 'a' of object '#<Object>'"},
+        /* deepClass */ {"return (new Function('class A { constructor() { this.x; } } class B extends A { constructor() { this.y = 1; super(); } } return new B();'))();",
+         "ReferenceError: this is not initialized",
+         "ReferenceError: Must call super constructor in derived class before accessing 'this' or returning from derived constructor"},
+        /* tdz */ {"x; let x;",
+         "ReferenceError: x is not initialized",
+         "ReferenceError: Cannot access 'x' before initialization"},
+        /* derivedReturn */ {"return (new Function('class A{} class B extends A{constructor(){super();return 1}} return new B()'))();",
+         "TypeError: derived class constructor must return an object or undefined",
+         "TypeError: Derived constructors may only return object or undefined"},
+        /* newPrimitive */ {"return new 5;",
+         "TypeError: not a function",
+         "TypeError: 5 is not a constructor"},
+    };
+    os64_js_config_t config = fixture_config();
+    os64_js_outcome_t outcome;
+    os64_js_runtime_t *runtime = create_fixture(&config);
+    if (!runtime) return;
+    JSContext *context = os64_js_context(runtime, OS64_JS_ABI_ID, &outcome);
+    for (int v8 = 0; v8 < 2; v8++) {
+        if (v8) check(JS_SetErrorDialect(context, JS_ERROR_DIALECT_V8) == 0, "the v8 dialect for its words");
+        for (size_t i = 0; i < sizeof(kWords) / sizeof(kWords[0]); i++) {
+            char source[512];
+            snprintf(source, sizeof(source),
+                     "try{(function(){%s})();return 'no error'}catch(e){return e.name+': '+e.message}",
+                     kWords[i].body);
+            check(dialect_says(runtime, source, v8 ? kWords[i].v8 : kWords[i].quickjs),
+                  v8 ? "v8: V8's words" : "the default: QuickJS's words");
+        }
+        check(dialect_says(runtime, "return typeof InternalError", v8 ? "undefined" : "function"),
+              v8 ? "v8: no global InternalError" : "the default: QuickJS's global InternalError");
+    }
+    check(JS_SetErrorDialect(context, JS_ERROR_DIALECT_DEFAULT) == 0 &&
+          dialect_says(runtime, "return typeof InternalError+'|'+Object.keys(globalThis).indexOf('InternalError')",
+                       "function|-1"),
+          "the default again: InternalError is back and not enumerable");
     os64_js_destroy(runtime);
 }
 
@@ -1108,6 +2239,61 @@ static void intl_first_sweep(const os64_js_config_t *config, const char *setup, 
     }
 }
 
+/* INTL'S OWN MATCHES ARE NOT THE PAGE'S (libjs patch 0058, INTL.md):
+ * after a match of the page's, Intl operations that match with a regular
+ * expression of intl.js's own, and a spread of the others, leave
+ * RegExp.$1, lastMatch and input as the page's match left them; a match
+ * the page makes in an argument's toString during one is recorded. Chrome
+ * 159's answers are the kit's chrome-like/d5/chrome_r3_intl.txt. */
+static void intl_statics_cases(const os64_js_config_t *config)
+{
+    static const struct { const char *body, *expected; } kCases[] = {
+        {"return new Intl.NumberFormat('en-US').format('123.45')", "[\"keep\",\"keep\",\"keep me\"]"},
+        {"return new Intl.NumberFormat('en-US').formatToParts('123.45').length", "[\"keep\",\"keep\",\"keep me\"]"},
+        {"return new Intl.NumberFormat('en-US').format('1.5e3')", "[\"keep\",\"keep\",\"keep me\"]"},
+        {"return new Intl.NumberFormat('en-US').format('0x10')", "[\"keep\",\"keep\",\"keep me\"]"},
+        {"return new Intl.DateTimeFormat('en-US',{timeZone:'+05:30'}).resolvedOptions().timeZone",
+         "[\"keep\",\"keep\",\"keep me\"]"},
+        {"return new Intl.DateTimeFormat('en-US',{timeZone:'-0800',hour:'numeric'}).format(0)",
+         "[\"keep\",\"keep\",\"keep me\"]"},
+        {"return new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(1)",
+         "[\"keep\",\"keep\",\"keep me\"]"},
+        {"return new Intl.NumberFormat('en-US',{style:'currency',currency:'EUR',currencyDisplay:'code'}).format(1)",
+         "[\"keep\",\"keep\",\"keep me\"]"},
+        {"return new Intl.NumberFormat('en-US',{notation:'compact'}).format(12345)", "[\"keep\",\"keep\",\"keep me\"]"},
+        {"return new Intl.PluralRules('en-US').select(1)", "[\"keep\",\"keep\",\"keep me\"]"},
+        {"return new Intl.Collator('en').compare('a','b')", "[\"keep\",\"keep\",\"keep me\"]"},
+        {"return new Intl.ListFormat('en').format(['a','b'])", "[\"keep\",\"keep\",\"keep me\"]"},
+        {"return new Intl.RelativeTimeFormat('en').format(-1,'day')", "[\"keep\",\"keep\",\"keep me\"]"},
+        {"return [...new Intl.Segmenter('en',{granularity:'word'}).segment('a b')].length",
+         "[\"keep\",\"keep\",\"keep me\"]"},
+        {"return (1234.5).toLocaleString('en-US')", "[\"keep\",\"keep\",\"keep me\"]"},
+        {"return (12345n).toLocaleString('en-US')", "[\"keep\",\"keep\",\"keep me\"]"},
+        {"return new Date(0).toLocaleString('en-US',{timeZone:'UTC'})", "[\"keep\",\"keep\",\"keep me\"]"},
+        {"return 'a'.localeCompare('b')", "[\"keep\",\"keep\",\"keep me\"]"},
+        {"return new Intl.NumberFormat('en-US').format({toString:function(){/(inner)/.exec('inner x');return '7'}})",
+         "[\"inner\",\"inner\",\"inner x\"]"},
+        {"return new Intl.DateTimeFormat('en-US',{timeZone:{toString:function(){/(zone)/.exec('zone y');"
+         "return '+01:00'}}}).resolvedOptions().timeZone", "[\"zone\",\"zone\",\"zone y\"]"},
+    };
+    os64_js_outcome_t outcome;
+    os64_js_runtime_t *runtime = intl_fixture(config, NULL);
+    check(runtime != NULL, "Intl installs beside the statics");
+    if (runtime == NULL) return;
+    JSContext *context = os64_js_context(runtime, OS64_JS_ABI_ID, &outcome);
+    check(JS_InstallLegacyRegExpStatics(context) == 0, "the statics beside Intl");
+    for (size_t c = 0; c < sizeof(kCases) / sizeof(kCases[0]); c++) {
+        char source[512];
+        snprintf(source, sizeof(source),
+                 "/(keep)/.exec('keep me');(function(){%s})();"
+                 "return JSON.stringify([RegExp.$1,RegExp.lastMatch,RegExp.input])", kCases[c].body);
+        bool same = dialect_says(runtime, source, kCases[c].expected);
+        if (!same) fprintf(stderr, "intl statics: %s\n", kCases[c].body);
+        check(same, "Intl leaves the page's last match as Chrome's does");
+    }
+    os64_js_destroy(runtime);
+}
+
 static void intl_cases(void)
 {
     os64_js_config_t config = fixture_config();
@@ -1209,12 +2395,31 @@ static void intl_cases(void)
     /* The machine's zone: a rule names the zone that keeps it, by its
      * text or by the same times; a rule no zone keeps, and the kernel's
      * offset with no TZ, are offset zones; no offset is UTC. Each is held
-     * by its name and by what it formats (January 1970, standard time). */
-    static const struct { const char *tz, *zone, *offset; } zones[] = {
-        {"EST5EDT,M3.2.0,M11.1.0", "America/New_York", "GMT-05:00"},
-        {"CET-1CEST,M3.5.0,M10.5.0/3", "Europe/Paris", "GMT+01:00"},
-        {"PST8PDT", "America/Los_Angeles", "GMT-08:00"}, {"JST-9", "Asia/Tokyo", "GMT+09:00"},
-        {"UTC0", "UTC", "GMT+00:00"}, {"XST-4:15", "+04:15", "GMT+04:15"}, {NULL, "+05:30", "GMT+05:30"},
+     * by its name and by what it formats (January 1970, standard time),
+     * and by a Date's text in January 1970 and July 2023: Chrome 159's in
+     * the zone the rule names (the kit's chrome-like/d5/
+     * chrome_datezone.txt); an offset zone's name is its offset, in the
+     * form Chrome gives a zone ICU has no name for. */
+    static const struct { const char *tz, *zone, *offset, *january, *july; } zones[] = {
+        {"EST5EDT,M3.2.0,M11.1.0", "America/New_York", "GMT-05:00",
+         "Wed Dec 31 1969 19:00:00 GMT-0500 (Eastern Standard Time)",
+         "Mon Jul 10 2023 10:40:00 GMT-0400 (Eastern Daylight Time)"},
+        {"CET-1CEST,M3.5.0,M10.5.0/3", "Europe/Paris", "GMT+01:00",
+         "Thu Jan 01 1970 01:00:00 GMT+0100 (Central European Standard Time)",
+         "Mon Jul 10 2023 16:40:00 GMT+0200 (Central European Summer Time)"},
+        {"PST8PDT", "America/Los_Angeles", "GMT-08:00",
+         "Wed Dec 31 1969 16:00:00 GMT-0800 (Pacific Standard Time)",
+         "Mon Jul 10 2023 07:40:00 GMT-0700 (Pacific Daylight Time)"},
+        {"JST-9", "Asia/Tokyo", "GMT+09:00",
+         "Thu Jan 01 1970 09:00:00 GMT+0900 (Japan Standard Time)",
+         "Mon Jul 10 2023 23:40:00 GMT+0900 (Japan Standard Time)"},
+        {"UTC0", "UTC", "GMT+00:00",
+         "Thu Jan 01 1970 00:00:00 GMT+0000 (Coordinated Universal Time)",
+         "Mon Jul 10 2023 14:40:00 GMT+0000 (Coordinated Universal Time)"},
+        {"XST-4:15", "+04:15", "GMT+04:15",
+         "Thu Jan 01 1970 04:15:00 GMT+0415 (GMT+04:15)", "Mon Jul 10 2023 18:55:00 GMT+0415 (GMT+04:15)"},
+        {NULL, "+05:30", "GMT+05:30",
+         "Thu Jan 01 1970 05:30:00 GMT+0530 (GMT+05:30)", "Mon Jul 10 2023 20:10:00 GMT+0530 (GMT+05:30)"},
     };
     for (size_t i = 0; i < sizeof(zones) / sizeof(zones[0]); i++) {
         runtime = intl_fixture(&config, zones[i].tz);
@@ -1226,6 +2431,47 @@ static void intl_cases(void)
                  "const f = new Intl.DateTimeFormat('en-US', {timeZoneName: 'longOffset'}).format(0);"
                  "if (!f.endsWith(' %s')) throw new Error(f);", zones[i].zone, zones[i].offset);
         check(intl_eval(runtime, source), "the host zone follows TZ as Date does");
+        char text[1024];
+        snprintf(text, sizeof(text),
+                 "if (String(new Date(0)) !== '%s') throw new Error(String(new Date(0)));"
+                 "if (new Date(1689000000000).toString() !== '%s') throw new Error(new Date(1689000000000).toString());"
+                 "if (new Date(0).toTimeString() !== '%s') throw new Error(new Date(0).toTimeString());",
+                 zones[i].january, zones[i].july, strchr(zones[i].january, ':') - 2);
+        check(intl_eval(runtime, text), "a Date's text names the zone as Chrome does");
+        os64_js_destroy(runtime);
+    }
+    /* A Date's text takes the zone's standard or daylight name, the names
+     * of today whatever the year: Chrome 159 names Lisbon's January 1993,
+     * when Lisbon kept Central European time, "Western European Standard
+     * Time" (the kit's chrome-like/d5/chrome_datezone_history.txt). The
+     * names are found again when TZ changes under a running realm, and a
+     * text loads none of Intl's data, which a realm's first Intl
+     * construction costs hundreds of KiB. */
+    runtime = intl_fixture(&config, "EST5EDT,M3.2.0,M11.1.0");
+    if (runtime != NULL) {
+        size_t before = os64_js_heap_bytes(runtime);
+        check(intl_eval(runtime, "globalThis.t = String(new Date(0));"
+                                 "if (!t.endsWith(' (Eastern Standard Time)')) throw new Error(t);"),
+              "a Date's text names the zone");
+        check(os64_js_heap_bytes(runtime) - before < 64 * 1024, "a Date's text loads none of Intl's data");
+        setenv("TZ", "WET0WEST,M3.5.0/1,M10.5.0", 1);
+        check(intl_eval(runtime, "let s = new Date(727099200000).toString(), d = new Date(742737600000).toString();"
+                                 "if (!s.endsWith(' (Western European Standard Time)')) throw new Error(s);"
+                                 "if (!d.endsWith(' (Western European Summer Time)')) throw new Error(d);"),
+              "a Date's text follows a change of zone, with today's names in any year");
+        /* A rule no zone keeps has no name, and its GMT form is the offset
+         * in force at the instant, the one the text shows; at no offset
+         * with daylight time to leave for it is no UTC. */
+        setenv("TZ", "XST5XDT,M3.3.0,M11.3.0", 1);
+        check(intl_eval(runtime, "{ let w = new Date(0).toString(), u = new Date(1689000000000).toString();"
+                                 "if (w !== 'Wed Dec 31 1969 19:00:00 GMT-0500 (GMT-05:00)') throw new Error(w);"
+                                 "if (u !== 'Mon Jul 10 2023 10:40:00 GMT-0400 (GMT-04:00)') throw new Error(u); }"),
+              "a rule no zone keeps names the offset in force, daylight or not");
+        setenv("TZ", "XST0XDT,M3.3.0,M11.3.0", 1);
+        check(intl_eval(runtime, "{ let w = new Date(0).toString(), u = new Date(1689000000000).toString();"
+                                 "if (w !== 'Thu Jan 01 1970 00:00:00 GMT+0000 (GMT+00:00)') throw new Error(w);"
+                                 "if (u !== 'Mon Jul 10 2023 15:40:00 GMT+0100 (GMT+01:00)') throw new Error(u); }"),
+              "and one at no offset with daylight time is not UTC");
         os64_js_destroy(runtime);
     }
     unsetenv("TZ");
@@ -1278,6 +2524,7 @@ static void intl_cases(void)
                      "a first ListFormat");
     intl_first_sweep(&config, "", "function first() { new Intl.Collator('en-US', {numeric: true}).compare('a10', 'a9') }",
                      "a first Collator");
+    intl_statics_cases(&config);
 }
 
 /* Host tasks (CONTRACT.md § Host tasks): a function value called under one
@@ -3999,6 +5246,22 @@ int main(int argc, char **argv)
     module_watch_sweep_cases();
     bytecode_cases();
     module_bytecode_cases();
+    error_stack_cases();
+    error_frameless_throw_cases();
+    error_host_frame_cases();
+    error_dialect_cases();
+    numeric_name_cases();
+    error_cost_cases();
+    v8_edge_cases();
+    capture_refusal_cases();
+    rope_cases();
+    nul_cases();
+    address_escape_cases();
+    error_wording_cases();
+    symbol_dispose_cases();
+    legacy_caller_cases();
+    regexp_legacy_cases();
+    math_hypot_cases();
     intl_cases();
     native_job_failure_cases();
     host_promise_failure_cases();

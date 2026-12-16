@@ -591,7 +591,7 @@ os64_dom_t *d_receiver_binding(os64_dom_t *dom, JSContext *ctx, JSValueConst sel
         if (member->options.modern == dom->options.modern && d_same_object(self, receiver_object(member, kind)))
             owner = member;
     }
-    if (owner == NULL) JS_ThrowTypeError(ctx, "%s", kExpected[kind]);
+    if (owner == NULL) d_throw_receiver(ctx, kExpected[kind]);
     return owner;
 }
 
@@ -1333,12 +1333,14 @@ static int install_binding(os64_dom_t *dom, JSContext *ctx)
     if (installed >= 0) installed = d_window_open_install(dom, ctx, global);
     JS_FreeValue(ctx, global);
     if (installed < 0 || !d_report_host(dom)) goto fail;
-    /* Publish the base provider after fallible installation: a failed standalone
-     * binding can free its shell before the engine. Successful shells stay alive
-     * until engine destruction, and closed/retired bindings refuse the callback. */
+    /* Publish the base provider and the stacks' addresses after fallible
+     * installation: a failed standalone binding can free its shell before the
+     * engine. Successful shells stay alive until engine destruction, and
+     * closed/retired bindings refuse the callbacks. */
     os64_js_outcome_t out;
     if (os64_js_realm_set_import_base(dom->realm, OS64_JS_ABI_ID, import_base, dom, &out) != OS64_JS_OK)
         goto fail;
+    d_report_addresses(dom, ctx);
     /* From here a named lookup is the page's, and may build the name index. */
     dom->window_index_open = true;
     return 0;
