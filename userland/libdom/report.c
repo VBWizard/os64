@@ -812,11 +812,14 @@ bool d_error_stack(JSContext *ctx, JSValueConst error, char *out, size_t cap)
 /* Where an error was made, its line and column: the first frame the
  * engine captured (JS_GetErrorFrames) that names a place in a script, read
  * from the frames themselves, so no text a page chose (its `stack`, its
- * functions' names) is parsed for it. A native frame has no place, and a
- * compile that failed in a file the engine or the binding names in angle
- * brackets (JSON text, eval'd source) is no script's: each is passed over.
- * It says where, never whose: that is the script's name's
- * (running_script), which no text decides. */
+ * functions' names) is parsed for it. A native frame has no place; a host
+ * implementation's frame (the Streams script's, where the binding prepares
+ * it as one) is laid out in `stack` as a native one, and an error it
+ * throws is placed at the page's call, as Chrome places it; a compile that
+ * failed in a file the engine or the binding names in angle brackets (JSON
+ * text, eval'd source) is no script's: each is passed over. It says where,
+ * never whose: that is the script's name's (running_script), which no text
+ * decides. */
 static void error_location(JSContext *ctx, JSValueConst error, uint32_t *line, uint32_t *col)
 {
     *line = *col = 0;
@@ -824,7 +827,9 @@ static void error_location(JSContext *ctx, JSValueConst error, uint32_t *line, u
     for (int i = 0; i < count; i++) {
         JSErrorFrame frame;
         JS_GetErrorFrames(ctx, error, i, &frame, 1);
-        if (frame.kind == JS_ERROR_FRAME_NATIVE || frame.file == JS_ATOM_NULL || frame.line <= 0) continue;
+        if (frame.kind == JS_ERROR_FRAME_NATIVE || frame.kind == JS_ERROR_FRAME_HOST || frame.file == JS_ATOM_NULL ||
+            frame.line <= 0)
+            continue;
         if (frame.kind == JS_ERROR_FRAME_COMPILE) {
             const char *file = JS_AtomToCString(ctx, frame.file);
             if (file == NULL) { discard(ctx); continue; }

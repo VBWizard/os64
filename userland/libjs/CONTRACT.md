@@ -1397,8 +1397,12 @@ clone reader does, holds none until script throws it; patch 0061 then
 takes the frames of that first throw onto it, under either dialect,
 leaving `stack` as it was, and a later throw changes nothing. One that is
 rejected and never thrown still holds none. A frame is its kind
-(`JS_ERROR_FRAME_SCRIPT`, `NATIVE`, or `COMPILE`, the place a script
-that did not compile stopped), the script's name as it was compiled (an
+(`JS_ERROR_FRAME_SCRIPT`, `NATIVE`, `COMPILE`, the place a script
+that did not compile stopped, or `HOST`, patch 0062's: a function of a
+script prepared with `JS_PrepareHostImplementation`, with its file and
+place as a script frame has them, which `stack` lays out as a native
+frame, so a host finding where a page's error was made passes over it),
+the script's name as it was compiled (an
 atom, `JS_ATOM_NULL` for a native frame or a function with no debug
 information), the function's name (a string, which may be a rope,
 so it is read through the engine's string calls and never as a
@@ -1457,8 +1461,9 @@ take V8's order. Setting the default takes the two members away and puts
 QuickJS's orders back, and a `captureStackTrace` a page kept refuses with
 `TypeError: Illegal invocation` while the dialect is the default. Under
 `v8` the block `JS_GetErrorFrames` reads holds the frames the limit takes
-and on past them to the first frame of a script with debug data, so a
-host still finds where the error was made; under the default it holds
+and on past them to the first frame of a script with debug data that is
+no host implementation's (patch 0062), so a host still finds where the
+error was made; under the default it holds
 every frame. `os64_js_error_stack` lays it out in the classic text in
 both dialects.
 The runtime's console prints a `stack` that is a string alone under `v8`,

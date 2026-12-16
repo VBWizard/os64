@@ -590,7 +590,8 @@ os64_js_status_t os64_js_set_rejection_router(os64_js_runtime_t *runtime, const 
  * functions: every frame is one line, ended by a newline, and a byte below
  * 0x20 or 0x7F in a name or file is written as '?' (the text is a C
  * string, so a name or file holding a NUL is written up to it). A
- * script's frame is
+ * script's frame, a host implementation's among them (which a page's
+ * `stack` shows as native), is
  * "    at f (file:line:col)", or "    at f (file)" with no line known,
  * and "    at f (<anonymous>)" with no script known; a native one
  * "    at f (native)"; where a compile failed, "    at file:line:col",

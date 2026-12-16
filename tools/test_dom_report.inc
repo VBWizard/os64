@@ -896,12 +896,48 @@ static void dom_report_clone_cases(void)
     fixture_free(&f);
 }
 
+/* AN ERROR THE BROWSER'S OWN IMPLEMENTATION THROWS (libjs patch 0062,
+ * CHROME_LIKE.md CL.30): Chrome places one at the page's call (the kit's
+ * chrome-like/d5/chrome_r4_own_code.txt), so the error event passes over the
+ * Streams script's frames, which `stack` shows as native, and takes the
+ * page's line; the column is the engine's for the call. The record keeps
+ * the Streams script's frame first, under its compiled name, which yonder's
+ * FAILED line marks a Streams throw by. The script is a host implementation
+ * in a binding with the composed callback settings (streams.c), so this one
+ * is made with them. */
+static void dom_report_host_cases(void)
+{
+    os64_dom_options_t options = report_options(true);
+    DomFixture f = fixture_base(0, 0, 0);
+    os64_js_outcome_t outcome;
+    if (f.runtime && f.state)
+        f.binding = os64_dom_create_with_browser_jobs(f.runtime, f.document, f.state, &options, &outcome);
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, "globalThis.log=[];onerror=function(m,s,l,c){log.push([m,l,c].join(' '))};",
+               "own code: the page listens");
+    static const char kFirst[] = "    at extractHighWaterMark (" OS64_DOM_STREAMS_SCRIPT ":";
+    check(report_script(&f, "\n\n  new ReadableStream({}, {highWaterMark: -1})", "page.html#inline-1", NULL, &outcome) ==
+          OS64_JS_EXCEPTION && strncmp(outcome.stack_trace, kFirst, sizeof(kFirst) - 1) == 0,
+          "own code: a bad highWaterMark's record starts in the Streams script");
+    report_log_is(&f, "'Uncaught RangeError: Invalid highWaterMark 3 21'",
+                  "own code: a bad highWaterMark is placed on the page's line");
+    check(report_script(&f, "\n  var rs = new ReadableStream({}); rs.getReader();\n  rs.getReader()", "page.html#inline-2",
+                        NULL, &outcome) == OS64_JS_EXCEPTION &&
+          strstr(outcome.stack_trace, "(" OS64_DOM_STREAMS_SCRIPT ":") != NULL &&
+          strstr(outcome.stack_trace, "(" OS64_DOM_STREAMS_SCRIPT ":") < strstr(outcome.stack_trace, "(os64-script:"),
+          "own code: a second getReader's record starts in the Streams script");
+    report_log_is(&f, "'Uncaught TypeError: The stream is locked 3 15'",
+                  "own code: a second getReader is placed on the page's line");
+    fixture_free(&f);
+}
+
 static void dom_report_cases(void)
 {
     dom_report_frame_cases();
     dom_report_error_cases();
     dom_report_stack_cases();
     dom_report_clone_cases();
+    dom_report_host_cases();
     dom_report_muting_cases();
     dom_report_nested_cases();
     dom_report_task_cases();

@@ -383,6 +383,11 @@
       "path": "patches/0061-error-frames-at-first-throw.patch",
       "sha256": "1034c9024a6afb83af5f357c69aea3c1bf7b4de82e7453831631e5187fb58c86",
       "reason": "Where script throws an Error that holds no frames and needs no backtrace (a host made it with a `stack` of its own, as a structured clone's reader does), take that throw's frames onto it for the host (JS_GetErrorFrames), under either dialect: nothing laid out, `stack` untouched, a refused allocation leaving the error and the pending exception as they were; a later throw finds them held. An Error that already holds frames costs one more load at each frame the exception passes, and allocates nothing."
+    },
+    {
+      "path": "patches/0062-error-frames-host-implementation.patch",
+      "sha256": "4d9d3607a3ff32abdc1064c8917f3e7586abd32d510ef36382fbe5050473bada",
+      "reason": "Give a frame of a host implementation's function (JS_PrepareHostImplementation) a kind of its own, JS_ERROR_FRAME_HOST, added after the others so their values stand, with its file and place kept: the host keeps it in its own record, and finding where an error was made passes over it, since `stack` lays it out as a native's, so an error the browser's own implementation throws is placed at the page's call, as Chrome places it. Under the v8 dialect the frames taken past Error.stackTraceLimit run on to the first script frame that is not a host implementation's."
     }
   ],
   "configuration_scope": "Atomics-disabled, stack-checked target engine and complete standalone embedding interface; slice review/merge and runner integration are tracked in JAVASCRIPT_TASKS.md"

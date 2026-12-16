@@ -922,7 +922,9 @@ JS_PUBLIC bool os64_js_error_stack(JSContext *context, JSValue error, char *out,
         const char *shown = name != NULL && name[0] != 0 ? name : "<anonymous>";
         /* A frame with a function and no script is "f (<anonymous>)", as
          * V8 writes it, so that a name is never the last thing on a line,
-         * where a reader takes the place from. */
+         * where a reader takes the place from. A host implementation's
+         * frame is written as a script's: the record is the host's, and
+         * keeps the place a page's `stack` does not show. */
         if (whole && frame.kind == JS_ERROR_FRAME_COMPILE)
             whole = stack_put(out, cap, &at, (const char *const[]){"    at ", file, place, NULL});
         else if (whole && frame.kind == JS_ERROR_FRAME_NATIVE)

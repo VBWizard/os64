@@ -661,9 +661,9 @@ getter. A number limits the frames laid out (a negative one to none). If
 it is not a number, or it is gone, nothing is laid out and `stack` is
 `undefined`, as V8's `GetStackTraceLimit` captures nothing then. The
 block holds the frames the limit takes, as V8 keeps only those, and on
-past them to the first frame of a script with a place, which is where
-libdom reads an error was made; under the default dialect it holds every
-frame.
+past them to the first frame of a script with a place that is no host
+implementation's, which is where libdom reads an error was made; under
+the default dialect it holds every frame.
 
 **`Error.captureStackTrace(target[, constructorOpt])`** (length 2, a
 native function, on `Error` only) gives `target` a `stack` laid out from
@@ -1032,7 +1032,8 @@ place a compile failed. The block lives and dies with the error, and a
 page can neither see it nor change it. The host reads it with
 `JS_GetErrorFrames`, and libdom's error event takes its place from the
 frames themselves (`error_location`: the first frame of a script with a
-place). libjs's `os64_js_error_stack` writes those frames as the engine
+place, passing over a host implementation's, which `stack` shows as
+native). libjs's `os64_js_error_stack` writes those frames as the engine
 always wrote a stack, under the compiled names, and that text is an
 outcome's `stack_trace` (the runtime's diagnostic, `d_error_stack`),
 which a host parses with `os64_dom_stack_frame`. A function's name is the
@@ -1064,7 +1065,7 @@ properties, and a frame whose name is no string has none.
 | Made with a `stack` of its own and no frames (a structured clone, which `postMessage` makes too), then thrown | Nothing until its first throw from script, then that throw's frames (libjs patch 0061); a later throw changes nothing, and one rejected and never thrown holds none | The original's text, untouched, as Chrome keeps it (the kit's `chrome-like/d5/chrome_r3_throw.txt`) | The first throw's place: the error event's `lineno` and `colno`, Chrome's for a clone thrown once; the record's frames from it |
 | A SyntaxError at compile | A compile frame first (the file as compiled, the line and column of the fault), then the frames that asked for the compile (`eval`, `Function`) | `    at <address>:<line>:<col>` first; `fileName` is the address too | The compile frame's place, unless its file is one the engine or the binding names in angle brackets (JSON, `eval`'s source): that frame is passed over, as before |
 | Made in `eval`'d code | Frames in the engine's `<input>`, then the caller's | `<input>` is no script's, so it stays as compiled | As before |
-| Made in a script libdom runs itself | Its frames under its compiled name (`os64-streams`) | A Streams frame as a native one; another such script's name as compiled | As before: yonder marks a throw in the Streams script by that name |
+| Made in a script libdom runs itself | Its frames under its compiled name (`os64-streams`); a frame of a host implementation (the Streams script, prepared in a binding with the composed callback settings) is a kind of its own, `JS_ERROR_FRAME_HOST` (libjs patch 0062) | A Streams frame as a native one; another such script's name as compiled | The place passes over a host implementation's frames to the page's call, where Chrome places an error the browser's own code throws (the kit's `chrome-like/d5/chrome_r4_own_code.txt`); the frames of libdom's other scripts, and of the Streams script where it is not prepared, are still taken (DEBTS.md). The record keeps every frame, and yonder marks a throw in the Streams script by that name |
 | From a script whose record could not be made (the binding's memory spent) | The name the binding fell back to: the page's, or the cross-site placeholder | The page's is the document's address; the placeholder has no address and stays as compiled | As before |
 | Crossing a realm | Each frame's compiled name | Each frame's script named by its own realm's records; laid out in the dialect of the realm that made the error | Read against the reporting binding's records, as before (DEBTS.md) |
 
@@ -1073,8 +1074,8 @@ first line naming the error, V8's frame forms, at most
 `Error.stackTraceLimit` frames, and a SyntaxError gains no `fileName`,
 `lineNumber` or `columnNumber`, which V8's never has. The block holds
 the frames the limit takes and on to the first frame of a script with a
-place (CL.12), so the place the readers take is the same under both
-dialects.
+place that is no host implementation's (CL.12), so the place the readers
+take is the same under both dialects.
 
 **What one error costs.** Under the default dialect, laying out a stack
 takes three engine allocations: the block, sized by a first walk of the

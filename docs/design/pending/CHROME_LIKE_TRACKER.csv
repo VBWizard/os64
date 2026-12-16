@@ -30,7 +30,7 @@ CL.26,"isTrusted an own, unforgeable accessor of every event, its getter one per
 CL.27,"document.hasFocus() true from an arriving page's first script; the page it replaces false (every agent)",,review,,"Batch 2a item B. CHROME_LIKE.md § 5 CL.27; tools/pages/focus-arriving.html"
 CL.28,"screenX, screenY, screenLeft, screenTop from the window's place; screen.availLeft and availTop; screen.isExtended false (Chrome agent, secure)",,review,,"Batch 2a item C. CHROME_LIKE.md § 5 CL.28"
 CL.29,"A census of members a page asks the platform's own objects for and does not find (diagnostics, every agent)",,review,,"Batch 2a item D. CHROME_LIKE.md § 5 CL.29; libjs patch 0052"
-CL.30,"The error dialect per realm, V8's while Chrome's members are in; an error's frames kept where no page can reach them; every agent's stack names scripts by address",,review,,"Batch 2b items D1 and D2. CHROME_LIKE.md § 5 CL.30; libjs patches 0053 and 0061"
+CL.30,"The error dialect per realm, V8's while Chrome's members are in; an error's frames kept where no page can reach them; every agent's stack names scripts by address",,review,,"Batch 2b items D1 and D2. CHROME_LIKE.md § 5 CL.30; libjs patches 0053, 0061 and 0062"
 CL.31,"Symbol.dispose and Symbol.asyncDispose (every agent)",,review,,"Batch 2b item D5. CHROME_LIKE.md § 5 CL.31; libjs patch 0056"
 CL.32,"Function.prototype.caller for a sloppy function, an accessor pair with arguments' (every agent)",,review,,"Batch 2b item D5. CHROME_LIKE.md § 5 CL.32; libjs patch 0057"
 CL.33,"RegExp's legacy statics, per realm (every agent)",,review,,"Batch 2b item D5. CHROME_LIKE.md § 5 CL.33; libjs patch 0058"

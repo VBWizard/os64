@@ -471,3 +471,18 @@ costs one more load at each frame the exception passes. No public
 structure changes, so the ABI identifier stays. Covered by the runtime
 host suite's frameless cases and the DOM host suite's clone report cases,
 and pinned by `tools/test_js_prepare.py`.
+
+Patch 0062 gives a captured frame of a host implementation's function
+(`is_host_implementation`, which `JS_PrepareHostImplementation` sets) the
+kind `JS_ERROR_FRAME_HOST`, appended to 0053's enum so the other kinds keep
+their values; its file, line and column are taken as a script frame's.
+The laid-out `stack` already writes such a frame as a native one, and a
+host finding where a page's error was made passes over it, so an error
+the browser's own implementation throws is placed at the page's call, as
+Chrome places it. Under `v8`, 0054's walk past `Error.stackTraceLimit`
+stops at the first frame with debug data that is not a host
+implementation's, so a limit that ends inside the implementation still
+takes the page's frame. One enum value is added and no structure
+changes, so the ABI identifier stays. Covered by the runtime host suite's
+host frame cases and the DOM host suite's own-code report cases, and
+pinned by `tools/test_js_prepare.py`.

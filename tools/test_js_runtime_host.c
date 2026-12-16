@@ -1002,6 +1002,82 @@ static void error_frameless_throw_cases(void)
     }
 }
 
+/* A HOST IMPLEMENTATION'S FRAME (libjs patch 0062, CHROME_LIKE.md § 5,
+ * CL.30): a function of a script prepared as a host implementation, as
+ * libdom's Streams script is, is captured as JS_ERROR_FRAME_HOST with its
+ * name, file and place, and the host's record writes it as it writes a
+ * script's. Under v8, a limit that stops inside the implementation still
+ * takes the frames on to the page's. */
+static bool frame_kinds_are(os64_js_runtime_t *runtime, const char *global, const JSErrorFrameKind *kinds, int count,
+                            const char *first_name, const char *first_file, int first_line)
+{
+    os64_js_outcome_t outcome;
+    JSContext *context = os64_js_context(runtime, OS64_JS_ABI_ID, &outcome);
+    JSValue object = JS_GetGlobalObject(context);
+    JSValue value = JS_GetPropertyStr(context, object, global);
+    bool same = JS_GetErrorFrames(context, value, 0, NULL, 0) == count;
+    for (int i = 0; same && i < count; i++) {
+        JSErrorFrame frame;
+        same = JS_GetErrorFrames(context, value, i, &frame, 1) == count && frame.kind == kinds[i];
+        if (same && i == 0) {
+            const char *name = JS_ToCString(context, frame.name);
+            const char *file = JS_AtomToCString(context, frame.file);
+            same = name != NULL && file != NULL && strcmp(name, first_name) == 0 && strcmp(file, first_file) == 0 &&
+                   frame.line == first_line && frame.column > 0;
+            JS_FreeCString(context, name);
+            JS_FreeCString(context, file);
+        }
+    }
+    JS_FreeValue(context, value);
+    JS_FreeValue(context, object);
+    return same;
+}
+
+static void error_host_frame_cases(void)
+{
+    static const char kHost[] = "globalThis.hostThrow = function hostThrow() {\n"
+                                "  throw new RangeError('host');\n"
+                                "};\n";
+    for (int v8 = 0; v8 < 2; v8++) {
+        os64_js_config_t config = fixture_config();
+        os64_js_outcome_t outcome;
+        os64_js_runtime_t *runtime = create_fixture(&config);
+        if (!runtime) return;
+        JSContext *context = os64_js_context(runtime, OS64_JS_ABI_ID, &outcome);
+        check(JS_SetErrorDialect(context, v8 ? JS_ERROR_DIALECT_V8 : JS_ERROR_DIALECT_DEFAULT) == 0,
+              "host frame: the dialect");
+        JSValue code = JS_Eval(context, kHost, sizeof(kHost) - 1, "host-impl.js",
+                               JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_COMPILE_ONLY);
+        bool prepared = !JS_IsException(code) && JS_PrepareHostImplementation(context, code);
+        check(prepared, "host frame: the implementation is prepared");
+        if (!prepared) {
+            JS_FreeValue(context, code);
+            os64_js_destroy(runtime);
+            return;
+        }
+        JSValue ran = JS_EvalFunction(context, code);
+        check(!JS_IsException(ran), "host frame: the implementation runs");
+        JS_FreeValue(context, ran);
+        static const JSErrorFrameKind kKinds[] = {JS_ERROR_FRAME_HOST, JS_ERROR_FRAME_SCRIPT};
+        char text[512];
+        bool truncated = false;
+        check(execute_fixture(runtime, "\ntry{hostThrow()}catch(e){globalThis.caught=e}", &outcome) == OS64_JS_OK &&
+              frame_kinds_are(runtime, "caught", kKinds, 2, "hostThrow", "host-impl.js", 2),
+              "host frame: the implementation's frame is HOST, with its name, file and line");
+        bool written = error_stack_of(runtime, "caught", text, sizeof(text), &truncated) &&
+                       strcmp(text, "    at hostThrow (host-impl.js:2:23)\n"
+                                    "    at <eval> (runtime-fixture.js:2:14)\n") == 0;
+        if (!written) fprintf(stderr, "host frame (%s): the record said\n%s", v8 ? "v8" : "default", text);
+        check(written, "host frame: the host's record writes it as a script's frame");
+        if (v8) {
+            check(execute_fixture(runtime, "Error.stackTraceLimit=0;\ntry{hostThrow()}catch(e){globalThis.limited=e}"
+                                           "Error.stackTraceLimit=10;", &outcome) == OS64_JS_OK &&
+                  frame_kinds_are(runtime, "limited", kKinds, 2, "hostThrow", "host-impl.js", 2),
+                  "host frame: under a limit of 0 the frames run on to the page's");
+        }
+        os64_js_destroy(runtime);
+    }
+}
 
 /* THE V8 DIALECT (libjs patch 0054, CHROME_LIKE.md § 5 CL.12): `stack` in
  * V8's form, Error's two members and the own keys in V8's order, from the
@@ -5172,6 +5248,7 @@ int main(int argc, char **argv)
     module_bytecode_cases();
     error_stack_cases();
     error_frameless_throw_cases();
+    error_host_frame_cases();
     error_dialect_cases();
     numeric_name_cases();
     error_cost_cases();

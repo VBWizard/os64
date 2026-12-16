@@ -122,6 +122,13 @@ class PrepareTests(unittest.TestCase):
                       '        sf->cur_pc = pc;\n'
                       '        build_backtrace(ctx, rt->current_exception, NULL, 0, 0,\n'
                       '                        JS_BACKTRACE_FLAG_FRAMES_ONLY);\n', source)
+        # 0062 gives a host implementation's frame a kind of its own, and
+        # the frames taken past v8's limit no place in one.
+        self.assertIn('            capture->frames[n].kind = b->is_host_implementation ?\n'
+                      '                JS_ERROR_FRAME_HOST : JS_ERROR_FRAME_SCRIPT;\n', source)
+        self.assertIn('        if (js_class_has_bytecode(f->class_id) && f->u.func.function_bytecode->has_debug &&\n'
+                      '            !f->u.func.function_bytecode->is_host_implementation)\n'
+                      '            placed = TRUE;\n', source)
         # 0009 names the method only at the call the record was made for.
         self.assertIn('                if (unlikely(ctx->nc_atom != JS_ATOM_NULL) &&\n'
                       '                    !JS_IsFunction(ctx, call_argv[-1])) {', source)
