@@ -6,7 +6,7 @@
 # The walk's steps and the refusal's words are V8's (license/v8-LICENSE).
 --- a/quickjs.c
 +++ b/quickjs.c
-@@ -18313,6 +18313,57 @@
+@@ -18442,6 +18442,60 @@
      return JS_EXCEPTION;
  }
  
@@ -22,9 +22,12 @@
 +/* Browser compatibility (os64): the function that called the innermost
 + * active frame of an ordinary non-strict function, as V8's
 + * Accessors::FunctionCaller finds it: a script's or eval's top level is
-+ * passed over, a native caller ends the search with null, and a caller
-+ * that is strict, the host's own implementation or of another realm is
-+ * censored to null. A generator or async function may be the caller. */
++ * passed over, a native caller's frame ends the search with null, and a
++ * caller that is strict, the host's own implementation or of another realm
++ * is censored to null. A host function that links no frame (a
++ * JS_NewCFunctionData function, a bound function) is not on the stack
++ * walked, so it is passed over, as V8 passes over Blink's natives. A
++ * generator or async function may be the caller. */
 +JSValue JS_GetLegacyFunctionCaller(JSContext *ctx, JSValueConst function)
 +{
 +    JSObject *object, *caller;
@@ -64,7 +67,7 @@
  /* Browser compatibility: a detached, unmapped snapshot of the innermost
   * active ordinary non-strict function's arguments. No stack storage escapes. */
  JSValue JS_GetLegacyFunctionArguments(JSContext *ctx, JSValueConst function)
-@@ -18321,14 +18372,14 @@
+@@ -18450,14 +18504,14 @@
      JSFunctionBytecode *bytecode;
      JSStackFrame *frame;
      if (!JS_IsObject(function))

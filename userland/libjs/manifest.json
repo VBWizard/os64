@@ -361,7 +361,7 @@
     },
     {
       "path": "patches/0057-legacy-caller.patch",
-      "sha256": "964e46da1788d935876064d0318bc027a47e0f7b7e952e3f9d5b333f5d796520",
+      "sha256": "4926495521be048bb55a2320f1e6c058ee6b5b9db04f3b1c2ab803cf31ccbe08",
       "reason": "Export JS_GetLegacyFunctionCaller, a browser's Function.prototype.caller: for an ordinary sloppy function of the realm, the function that called its innermost active frame, as V8's FindCaller finds it (an eval's or a script's top level passed over, a native caller ending the search, a strict, host or foreign-realm caller censored to null), null when it is not running, and a TypeError for any other function. Under the v8 error dialect it and JS_GetLegacyFunctionArguments refuse in V8's words."
     },
     {

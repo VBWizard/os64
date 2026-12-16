@@ -975,6 +975,17 @@ held by a case that fails without it.
   With the non-configurable test taken out, the 18 cases of a deleted or
   string limit and a non-configurable `stack` answer the engine's own
   `property is not configurable`.
+- A function's `caller` past the platform's natives: the kit's
+  `chrome-like/d5/caller_native.html` was run in yonder's scripted-page
+  host (a probe page in `tools/test_yonder_scripts_host.c`, taken out
+  after) and its 45 answers kept as `yonder_caller_native.txt` beside
+  Chrome 159's. They differ at eight, booked in DEBTS.md § The Chrome
+  agent: under `call`, `apply` (and `call` through `call`),
+  `Reflect.apply`, `Reflect.construct` and JSON's three callbacks yonder
+  answers `null` where Chrome passes the built-in over. The DOM host's
+  `classic-legacy-caller-past-natives` holds ten that agree: eight
+  natives of the platform's passed over, and `NodeList`'s and
+  `DOMTokenList`'s `forEach` answering `null`.
 
 ## The second cold read's fixes validation
 

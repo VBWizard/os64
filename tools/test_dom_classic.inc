@@ -229,6 +229,29 @@ static void dom_classic_cases(void)
         "assert(d.set.call(inner,5)===undefined);"
         "var threw=0;[function(){'use strict'},()=>1,Math.max,function*(){},class{}].forEach(function(x){try{x.caller}catch(e){threw+=e instanceof TypeError}});assert(threw===5);",
         "classic-legacy-function-caller");
+    /* A native of the platform's between a function and its caller is
+     * passed over, as Chrome passes over Blink's natives, and NodeList's
+     * and DOMTokenList's forEach, which are Array's, answer null as
+     * Array's built-ins do in Chrome: the answers Chrome 159 gave to the
+     * kit's chrome-like/d5/caller_native.html (chrome_caller_native.txt,
+     * beside yonder's own, yonder_caller_native.txt). */
+    dom_script(&f,CLASSIC_ASSERT
+        "var got,run;function f(){got=f.caller;return 0}function outer(){return run()}"
+        "function said(fn){got='not called';run=fn;outer();return got===run?'below':got===null?'null':String(got)}"
+        "var d=document.createElement('div');d.appendChild(document.createElement('span'));document.body.appendChild(d);"
+        "var out=[said(function(){d.addEventListener('x',f,{once:true});d.dispatchEvent(new Event('x'))}),"
+        "said(function(){d.addEventListener('y',{handleEvent:f},{once:true});d.dispatchEvent(new Event('y'))}),"
+        "said(function(){d.addEventListener('click',f,{once:true});d.click()}),"
+        "said(function(){d.onclick=f;d.click();d.onclick=null}),"
+        "said(function(){var o={};Object.defineProperty(o,'bubbles',{get:f});new Event('z',o)}),"
+        "said(function(){document.createTextNode({toString:f})}),"
+        "said(function(){document.createTreeWalker(d,1,f).nextNode()}),"
+        "said(function(){new URLSearchParams('a=1').forEach(f)}),"
+        "said(function(){d.childNodes.forEach(f)}),"
+        "said(function(){d.className='a';d.classList.forEach(f)})];"
+        "assert(out.join()==='below,below,below,below,below,below,below,below,null,null',out.join());"
+        "d.remove();",
+        "classic-legacy-caller-past-natives");
     dom_script(&f,CLASSIC_ASSERT
         "var d=Object.getOwnPropertyDescriptor(RegExp,'$1');assert(d&&!d.enumerable&&d.configurable&&d.get.name==='get $1');"
         "/(a)(b)?(c)/.exec('xxacyy');"

@@ -1492,7 +1492,10 @@ function of the calling context it answers the function that called the
 function's innermost active frame, or null when it is not running. The
 search passes over an eval's and a script's top level and ends at a native
 frame, and a strict caller, a caller of another realm and a host caller are
-answered as null. Every other function kind is refused with a TypeError, in
+answered as null. A host function that links no frame of its own (one made
+with `JS_NewCFunctionData`, as libdom's methods are, or a bound
+function) is not on the stack the search walks, so the search passes it
+and answers the function below it, as V8 passes over Blink's. Every other function kind is refused with a TypeError, in
 V8's words under the `v8` dialect, as `JS_GetLegacyFunctionArguments`'s
 refusals are (CHROME_LIKE.md § 5 CL.32). Nothing is allocated.
 

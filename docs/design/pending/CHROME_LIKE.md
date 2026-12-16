@@ -1102,7 +1102,8 @@ answered):
 | Called from a script's top level, or from `eval`'s | `null`; an `eval` between it and a function is passed over |
 | Called by a sloppy function, a sloppy generator or a sloppy getter | that function |
 | Called by a strict function or a class's method | `null` |
-| Called by a built-in (`[1].map(f)`) | `null` |
+| Called by a built-in: an Array method (`[1].map(f)`, and `NodeList`'s and `DOMTokenList`'s `forEach`, which are Array's), `String.prototype.replace`, `String()`, a `Promise` executor, `Map.prototype.forEach`, a proxy's `ownKeys` trap under `Object.keys` | `null`, as in Chrome (the kit's `chrome-like/d5/chrome_caller_native.txt`). yonder also answers `null` under `Function.prototype.call` and `apply`, `Reflect.apply` and `construct`, and JSON's reviver, replacer and `toJSON`, which Chrome passes over (DEBTS.md) |
+| Called by a native of the platform's: a listener or `handleEvent` that `dispatchEvent` or `click()` runs, an event handler, a dictionary's getter, an argument's `toString`, a tree walker's filter, `URLSearchParams`' `forEach`, a getter `structuredClone` reads | the function that called the native, as Chrome passes over Blink's natives: libdom's methods and accessors link no frame of their own. A bound function between them is passed over too |
 | Called by a function of another realm, or the binding's own implementation | `null` |
 | Strict, an arrow, a method, a class, a generator, an async function, bound or built-in | a `TypeError` |
 
