@@ -773,7 +773,8 @@ name, a symbol, an index, `in`, `hasOwnProperty` and a descriptor query
 are not; a page's own constructor is not watched; a NULL handler stops it;
 and on a classic window, which has no `screen` and no `performance`,
 making the table is no global miss. yonder's scripted-page host proves a
-framed binding's table, frames on.
+framed binding's table, frames on, and its `location`, an object that
+forwards its lookups and tells its own misses.
 The full DOM host passes. `tools/test_js_prepare.py` pins the lookup test
 and the cleared bit.
 

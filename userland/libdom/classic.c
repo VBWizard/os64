@@ -594,10 +594,13 @@ void os64_dom_set_global_miss(os64_dom_t *dom, void (*heard)(void *opaque, const
 /* THE MEMBER CENSUS (os64_dom_set_member_miss). The engine hears a miss
  * on an object libdom marked (JS_SetMemberMissHeard, libjs patch 0052) and
  * gives the object back; this table says which interface it is heard as.
- * It is made when the hook is installed and holds no reference: an entry
- * whose object the page let go is never asked for, since an object made
- * where it was starts unmarked, and a new table replaces the whole of the
- * old one. */
+ * It is made when the hook is installed and holds no reference. An entry
+ * whose object the page let go is asked for only if an object made at its
+ * address is marked: one starts unmarked, this binding marks only as it
+ * makes a new table, which replaces the whole of the old one, and another
+ * binding of the same runtime can (a DEBTS.md row). The table asked is
+ * the running script's binding's, so a script reading another window's
+ * objects is heard for none of them. */
 typedef struct DCensus {
     const void *object;
     char *name;
@@ -627,6 +630,28 @@ static void member_miss(void *opaque, JSValueConst object, const char *name)
         dom->member_miss(dom->member_miss_opaque, dom->census[low].name, name, dom->census[low].statics);
         d_provider_leave(dom);
     }
+}
+
+int d_member_miss_heard(os64_dom_t *dom, JSContext *ctx, JSValueConst object, JSAtom name)
+{
+    if (dom->member_miss == NULL || dom->global_miss == NULL) return 0;
+    JSValue value = JS_AtomToValue(ctx, name);
+    if (JS_IsException(value)) return -1;
+    int result = 0;
+    if (JS_IsString(value)) {
+        const char *text = JS_ToCString(ctx, value);
+        if (text == NULL) result = -1;
+        else {
+            /* A name of digits alone is taken for an index, which the
+             * engine does not hear. */
+            const char *at = text;
+            while (*at >= '0' && *at <= '9') at++;
+            if (*at != '\0' || at == text) member_miss(dom, object, text);
+        }
+        JS_FreeCString(ctx, text);
+    }
+    JS_FreeValue(ctx, value);
+    return result;
 }
 
 /* `object` into the table at `*n` as `name`, and marked. False on no
@@ -699,7 +724,9 @@ static int census_make(os64_dom_t *dom, JSContext *ctx)
      * taken where it keeps them and not through the getters: a framed
      * window's members answer only inside a settings scope, and a read
      * that missed would be the global census's to hear. A classic window
-     * has no screen and no performance. */
+     * has no screen and no performance. A framed window's location is an
+     * object that forwards its lookups, which the engine hears nothing
+     * for: its entry is the one its own forward asks (location_get). */
     const DValue *held[] = {dom->navigator, dom->screen, dom->performance, dom->history, dom->location};
     for (size_t i = 0; fine && i < sizeof(held) / sizeof(held[0]); i++)
         if (held[i] != NULL && JS_IsObject(held[i]->value))

@@ -781,7 +781,9 @@ struct os64_dom {
     char *agent;
     /* The Chrome major whose members are installed now (chrome.c), 0 while
      * none are: set once all of them are in place, cleared once they are
-     * gone. */
+     * taken away. Taking them away cannot delete a property a page made
+     * non-configurable: that name stays, with the page's own value or with
+     * a getter of Chrome's, which refuses as one a page kept does. */
     unsigned chrome_major;
     /* HTML's PDF viewer plugins and their MIME types (chrome.c), made the
      * first time they are shown, NULL before; pdf_shown is
@@ -1302,6 +1304,13 @@ JSValue d_window_proxy(JSContext *, DBrowsingContext *);
  * when a hook is listening and the name is a string; -1 with an exception
  * pending when the text cannot be made. */
 int d_global_miss_heard(os64_dom_t *, JSContext *, JSAtom name);
+/* The same for the member census (os64_dom_set_member_miss): a name a
+ * lookup on `object` did not find, told as the engine tells a miss on a
+ * marked object, for an object whose lookups the engine cannot hear end
+ * (one that forwards them to another). Nothing while either census is
+ * off, for an object the census does not watch, or for a symbol or an
+ * index; -1 with an exception pending when the text cannot be made. */
+int d_member_miss_heard(os64_dom_t *, JSContext *, JSValueConst object, JSAtom name);
 /* The member census's table, given back (binding_free; no engine call). */
 void d_member_census_free(os64_dom_t *);
 void d_window_proxy_drain(os64_dom_t *);

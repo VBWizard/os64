@@ -1365,7 +1365,13 @@ a marked object itself runs out of prototype chain for, with that object,
 when the object is also the lookup's receiver. A lookup that starts at a
 prototype for another receiver (a proxy's or an exotic object's forward,
 `super`, `Reflect.get` with a receiver) is the miss of the object it
-started from, not of that prototype, and is not heard.
+started from, not of that prototype, and is not heard. That includes a
+marked object's own `o.x` when an exotic object is in its prototype
+chain: the field read hands the lookup to that object for `o`, so it is
+not heard, while `o['x']` is. A marked object whose class reads its
+properties through a hook of its own (`get_property`) answers there and
+is not heard by the engine; its host tells such a miss itself if it wants
+it counted.
 It is heard at the global-miss handler's two places and behind its one
 test, so a context with no global-miss handler hears nothing and pays
 nothing new on the lookup path. A lookup on an unmarked object whose chain

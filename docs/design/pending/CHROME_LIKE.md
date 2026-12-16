@@ -90,9 +90,20 @@ any page runs, so a page that replaces them beforehand changes nothing.
 | Not Chrome's to Chrome N | Chrome N's, `"Google Inc."`, `20030107` | put in place | N's | V8's one line | N, once all are in place |
 | Chrome N to Chrome M | Chrome M's | taken away and put back: a new `window.chrome`; the same plugins, MIME types and `NavigatorUAData` | M's: `brands` is a new frozen list, the others are made from M at each call | V8's | 0 between, then M |
 | Chrome N to X | X's | taken away | none | the engine's | 0 once they are gone |
-| Installing them fails part way (memory spent) | the agent's | taken away: none rather than some | none | the engine's | 0, so setting the agent again tries again |
+| Installing them fails part way (the binding's memory spent) | the agent's | taken away: none rather than some | none | the engine's | 0, so setting the agent again tries again |
+| Installing them fails part way (the page holds one of their names with a property that cannot be replaced) | the agent's | taken away: none rather than some, and the page's property stays | none | the engine's | 0; setting the agent again fails the same way while the property stands |
+| The agent cannot be read (the document's services inactive) or its copy is refused (the binding's memory spent) | yonder's own, `""`, `20100101` | taken away | none | the engine's | 0, until the host sets the agent again |
 | The realm cannot be entered | the agent's | as they were | as they were | as it was | unchanged: what is installed |
 | The Modern Web's switch off | the agent's | none (no Navigator interface) | none | the engine's | 0 |
+
+The rows a spent budget brings about (an install that fails part way, a
+copy that is refused) are held by `tools/test_dom_chrome.inc`
+(`dom_chrome_agent_refused_cases`): each of the binding's allocations is
+refused in turn, the page must see all of Chrome's members or none, and
+setting the agent again must put them all in place. The row for a page's
+own property is a DEBTS.md row: it needs an agent changed under a live
+page that had defined, say, `navigator.userAgentData` for itself with a
+property that cannot be reconfigured, and a reload clears it.
 
 A member of Chrome's that a page kept hold of follows the same state.
 `window.chrome`'s functions, the Navigator getters, `screen.isExtended`'s
@@ -395,11 +406,13 @@ reach, with the `bind` and `Proxy` taken when the binding's window objects
 are installed, before any page runs (§ 4). Not at the install itself: an
 engine call there whose allocation the engine refused would fail the
 runtime, where a refused binding must leave it usable (`clone.c` learns
-its classes at the first clone for the same reason). It reads nothing a
-page can change when it is called, so a page that puts a getter on its
-`name` that prints a function sees that print end. For everything
-else it asks the engine's
-`toString` and changes only the native form's ending, from
+its classes at the first clone for the same reason). Learning them runs
+none of a page's code: the bound function and the proxy are made from a
+function no page can reach, so a `name` getter a page puts on Chrome's
+`toString` that itself prints a function ends, at the first print as at a
+later one. For everything else it asks the engine's `toString`, which
+reads the printed function's `name` as the page left it (the difference
+from V8 below), and changes only the native form's ending, from
 `() {\n    [native code]\n}` to `() { [native code] }`. No source the engine
 accepts ends that way, so a script's function, a class, an arrow and an
 async function print exactly as the engine gives them. That holds even for
@@ -411,10 +424,11 @@ engine's under another agent is kept when the Chrome agent comes. A
 Chrome `toString` the page kept hold of prints as the engine's while
 Chrome's members are not installed, and once the binding is closed: it is
 a built-in of the language, which answers whatever the binding's state.
-One difference is left: V8
+One difference is left, a DEBTS.md row: V8
 names a native function by the name it was made with, and QuickJS by its
-`name` property as it stands, so a page that redefines a native function's
-`name` sees the new name printed.
+`name` property as it stands, read through a getter if the page put one
+there, so a page that redefines a native function's `name` sees the new
+name printed.
 
 `tools/test_dom_chrome.inc` (`dom_chrome_to_string_cases`) holds the
 reference's `fnPrint` text for text. That covers `push`, `toString`
@@ -530,7 +544,12 @@ desktop, the corner its chrome starts at, which
 `os64_gui_window_get_state` reports: the place `outerWidth` and
 `outerHeight` measure from, in the same device pixels (Chromium's
 `LocalDOMWindow::screenX` reads the root window's rectangle as
-`outerWidth` does). The host reads them each time a script asks, through
+`outerWidth` does). That is not the unit `screen`'s members are in here:
+`screen.width` and `availLeft` are CSS pixels at the page's zoom, where
+Chrome gives the window's rectangle and the screen's in one unit. So at a
+zoom other than 1 the four, like `outerWidth` and `outerHeight` before
+them, do not add up with `screen`'s: a DEBTS.md row for all six. The host
+reads them each time a script asks, through
 the view's `position` door, a call into the kernel of its own, so a
 window a person dragged answers where it is now. A drag comes to the
 window as a placement event, but a maximize, a restore or a fit to the
@@ -553,7 +572,8 @@ which goes with it, is not made (the Screen here is no event target).
 Tests: `tools/test_dom_view.inc` (`dom_view_position_cases`: no door
 reads 0, each read asks the door, a move between reads, the accessor's
 shape and order, `[Replaceable]`), `tools/test_dom_platform.inc` (an area
-away from the corner and left of it, at a zoom of 1.25),
+away from the corner, above the origin and then left of it, at a zoom of
+1.25),
 `tools/test_dom_chrome.inc` (`isExtended` under the Chrome agent, gone
 under Firefox's and in an insecure page), and
 `tools/test_yonder_document.inc` (`document_window_place_case`: yonder's
@@ -580,7 +600,12 @@ what each marked object is heard as: every constructor on `window` and its
 platform's interfaces and the language's constructors), and `navigator`,
 `screen`, `performance`, `history`, `location` and the document. Elements,
 events, every other object, and the page's own constructors are not
-watched. yonder leaves out a name a page plainly made up (one with `_` or
+watched. A framed page's `location` forwards its lookups to the object
+behind it, which the engine hears nothing for, so the forward tells its
+own miss. The engine's own reads are lookups like a page's
+(`JSON.stringify` asking for `toJSON`, a promise asking for `then`), so a
+line says a name was asked for and not found; whether Chrome has it is the
+comparison's to say. yonder leaves out a name a page plainly made up (one with `_` or
 `$` outside an UPPER_CASE constant, or past 64 characters) and puts the
 line together on the stack, so a name heard before allocates nothing.
 YONDER_DIAGNOSTICS.md's paragraph on the member census says what is
@@ -590,6 +615,7 @@ It changes no answer: the page gets what the engine always gave, `in`,
 `hasOwnProperty` and a descriptor query are not lookups and are not heard,
 and nothing of a page's script is read. Tests: the DOM host's
 `member-miss` part (each watched object, a prototype, a constructor, the
-language's, and what is not heard, a forwarded lookup among them), yonder's diag case (the record's
-lines and counts, made-up names left out), and `tools/test_js_prepare.py`
-(0052's placement).
+language's, and what is not heard, a forwarded lookup among them),
+yonder's diag case (the record's lines and counts, made-up names left out,
+and a framed page's `location`), and `tools/test_js_prepare.py` (0052's
+placement).

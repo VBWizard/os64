@@ -664,9 +664,11 @@ static int ua_show(os64_dom_t *dom, JSContext *ctx, JSValueConst global, unsigne
  * engine's (data[1]) and prints as it does while Chrome's members are not
  * installed, and once the binding is closed: it is an ECMAScript built-in,
  * which answers whatever state the binding is in, so it never asks the
- * binding's door (d_context) and reads only what the binding holds. A
- * bound function and a proxy are told by their classes, since the
- * engine's class numbers are its own (learn_function_classes). */
+ * binding's door (d_context) and of the binding reads only what it holds.
+ * The engine's toString it calls reads the printed function's `name` as
+ * the page left it, through a getter if the page put one there. A bound
+ * function and a proxy are told by their classes, since the engine's
+ * class numbers are its own (learn_function_classes). */
 static const char kEngineNative[] = "() {\n    [native code]\n}";
 static const char kChromeNative[] = "() { [native code] }";
 
@@ -856,8 +858,9 @@ void d_chrome_agent(os64_dom_t *dom)
         take_away(dom, ctx, prototype);
         dom->chrome_major = 0;
     }
-    /* A binding that cannot make them (its memory spent) has none of
-     * them, rather than some. */
+    /* A binding that cannot put them all in place (its memory spent, or
+     * one of their names held by a property of the page's that cannot be
+     * replaced) has none of them, rather than some. */
     if (major != 0) {
         if (put_in_place(dom, ctx, prototype, major) == 0) dom->chrome_major = major;
         else {

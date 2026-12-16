@@ -10303,15 +10303,21 @@ static void diag_page_cases(void) {
 
     /* navigator.noSuchMember and its kin: `member:` lines, counted once a
      * name, the page's path unchanged; a name a page made up, an element's
-     * and a found member are not lines. */
+     * and a found member are not lines. With the frames' switch on, the
+     * page's location is an object that forwards its lookups; either way
+     * it is heard for itself and not for an object made over it, a symbol
+     * or an index. */
     loop_page("<p id=out>x</p><script>var a=[navigator.noSuchMember,navigator.noSuchMember,Navigator.noSuchStatic,"
-        "screen.MAX_THING,navigator._mine,navigator.$x,navigator.my_flag,document.body.noSuchMember,navigator.userAgent];"
-        "document.getElementById('out').textContent=String('noSuchMember' in navigator)+' '+typeof a[0]</script>");
-    check(loop_settle() && probe_text_is("out","false undefined"),
-        "diag: the page that asks navigator for noSuchMember sees what it always saw");
+        "screen.MAX_THING,navigator._mine,navigator.$x,navigator.my_flag,document.body.noSuchMember,navigator.userAgent,"
+        "location.noSuchPlace,location['noSuchPlace'],Object.create(location).noSuchOther,location[Symbol.iterator],"
+        "location[7],location.href,String(location)];"
+        "document.getElementById('out').textContent=String('noSuchMember' in navigator)+' '+typeof a[0]+' '+typeof a[9]</script>");
+    check(loop_settle() && probe_text_is("out","false undefined undefined"),
+        "diag: the page that asks navigator and its location for what they lack sees what it always saw");
     yonder_diag_file_name(g.page.diag,name,sizeof(name)); text=diag_file("/tmp/diag",name);
-    bool members=has(text,"\nverdict: 3 MISSING\n") && has(text,"\nMISSING member Navigator.noSuchMember (2)\n") &&
+    bool members=has(text,"\nverdict: 4 MISSING\n") && has(text,"\nMISSING member Navigator.noSuchMember (2)\n") &&
           has(text,"\nMISSING member Navigator::noSuchStatic (1)\n") && has(text,"\nMISSING member Screen.MAX_THING (1)\n") &&
+          has(text,"\nMISSING member Location.noSuchPlace (2)\n") && !has(text,"noSuchOther") &&
           !has(text,"_mine") && !has(text,"$x") && !has(text,"my_flag") && !has(text,"HTML");
     check(members,"diag: a member the platform's object lacks is a member: line, a made-up name and an element's are none");
     if(!members) fprintf(stderr,"%s\n",text);

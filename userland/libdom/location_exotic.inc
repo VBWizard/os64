@@ -123,8 +123,23 @@ static JSValue location_get(JSContext *ctx, JSValueConst object, JSAtom key, JSV
     os64_dom_t *source;
     DLocationExotic *e = location_exotic(ctx, object, &source);
     if (!e) return JS_EXCEPTION;
-    if (location_same_origin(e, source))
-        return JS_GetPropertyInternal(ctx, e->backing->value, key, receiver, false);
+    if (location_same_origin(e, source)) {
+        JSValue result = JS_GetPropertyInternal(ctx, e->backing->value, key, receiver, false);
+        /* The engine hears a member's miss on the object a lookup began
+         * at, and this one began at the location and ran out on the object
+         * behind it: a page reading its own location for a name nothing
+         * has is told to the host here, as a window proxy tells a global's
+         * (window_proxy_get). Asked only of an undefined answer, for the
+         * location itself and no object made over it, while the host
+         * listens; a has-check that throws or a name that cannot be copied
+         * throws here. */
+        int has = 1;
+        if (JS_IsUndefined(result) && source == e->dom && source->member_miss != NULL && source->global_miss != NULL &&
+            JS_VALUE_GET_TAG(receiver) == JS_TAG_OBJECT && JS_VALUE_GET_PTR(receiver) == JS_VALUE_GET_PTR(object))
+            has = JS_HasProperty(ctx, e->backing->value, key);
+        if (has == 0 && d_member_miss_heard(source, ctx, object, key) < 0) has = -1;
+        return has < 0 ? JS_EXCEPTION : result;
+    }
     JSPropertyDescriptor desc;
     if (location_cross_descriptor(e, ctx, source, &desc, key) < 0) return JS_EXCEPTION;
     if (!(desc.flags & JS_PROP_GETSET)) return desc.value;
