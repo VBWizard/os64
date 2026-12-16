@@ -55,9 +55,11 @@ GEOMETRY = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=geometry bash tools/test_yonder_
 
 OWN = 'JS_NewCFunctionDataOwnRealm('
 PLAIN = 'JS_NewCFunctionData('
-# d_method's maker, which every method is made by.
-METHOD = ('magic = d_window_member_magic(dom, ctx, target, name, magic, 0);\n    JSValue function = {}ctx, fn, argc, '
-          'magic, 1, &dom->anchor->value);\n    if (JS_IsException(function)) return -1;\n'
+# d_method_held's maker, which d_method's methods are made by too.
+METHOD = ('magic = d_window_member_magic(dom, ctx, target, name, magic, 0);\n'
+          '    JSValueConst data[2] = {{dom->anchor->value, held}};\n'
+          '    JSValue function = {}ctx, fn, argc, magic, JS_IsUndefined(held) ? 1 : 2, data);\n'
+          '    if (JS_IsException(function)) return -1;\n'
           '    name_host_function((const void *)fn, magic, "", name);\n    if (d_function_name')
 METHOD_OWN = METHOD.format(OWN)
 METHOD_PLAIN = METHOD.format(PLAIN)
