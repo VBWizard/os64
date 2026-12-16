@@ -570,7 +570,11 @@ construction's new target as `this`, so a call whose receiver is itself
 a constructor is read as a construction.
 
 **What it costs.** A test of the dialect where an error is made; nothing
-where none is.
+where none is. Measured on the DOM host, a window's install grows by
+about 12 KiB with it (12,256 bytes in the target engine, 13,072 in the
+sanitized one), which is what its change to an install comes to: every
+interface object with no constructor is now a function holding its name
+as its data.
 
 **Out of reach, booked in DEBTS.md:** naming the call expression where V8
 names it (`o.nope is not a function`, where yonder says `nope is not a
@@ -1105,5 +1109,10 @@ answers each in the same words.
 
 **What it costs.** A successful match keeps the subject and the
 capture's offsets (ten pairs and the last group's) in the realm; nothing
-is allocated, and the strings are made when a static is read.
+is allocated, and the strings are made when a static is read. Measured
+on the DOM host, a window's install grows by about 9 KiB with it (9,472
+bytes in the target engine, 7,840 in the sanitized one), the nineteen
+statics' 38 accessor functions. That figure is inferred: it is the tip's
+install less the one measured before this item, CL.13 and CL.14 adding
+nothing measurable to it.
 
