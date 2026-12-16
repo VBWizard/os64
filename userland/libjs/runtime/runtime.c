@@ -891,7 +891,7 @@ static bool stack_put(char *out, size_t cap, size_t *at, const char *const *part
     return true;
 }
 
-bool os64_js_error_stack(JSContext *context, JSValue error, char *out, size_t cap, bool *truncated)
+JS_PUBLIC bool os64_js_error_stack(JSContext *context, JSValue error, char *out, size_t cap, bool *truncated)
 {
     if (truncated != NULL) *truncated = false;
     if (out == NULL || cap == 0) return false;
