@@ -240,8 +240,9 @@ JSValue d_pdf_list_named(os64_dom_t *dom, JSContext *ctx, bool plugins, const ch
  * is not recorded here (performance has no paint entries), so the first
  * paint reads 0. A navigation that was no reload or traversal is Chrome's
  * "Other", as one from a typed address is: the host's timing does not
- * tell a link from an address. What they say of the connection is what
- * nextHopProtocol says: HTTP/1.1, by ALPN where the page came over TLS.
+ * tell a link from an address. What they say of the connection is
+ * nextHopProtocol's answer (d_next_hop_protocol), negotiated by ALPN where
+ * the page came over TLS.
  *
  * app is what Chrome's extension system gives a page that is no installed
  * app: isInstalled false, getIsInstalled() false, getDetails() null,
@@ -291,7 +292,8 @@ static JSValue load_times(os64_dom_t *dom, JSContext *ctx, bool csi)
             goto failed;
         return object;
     }
-    bool tls = page_is(dom, "https:"), http = tls || page_is(dom, "http:");
+    const char *protocol = d_next_hop_protocol(dom), *named = *protocol != '\0' ? protocol : "unknown";
+    bool tls = page_is(dom, "https:");
     const char *navigation = type == OS64_DOM_NAVIGATE_RELOADED ? "Reload"
                              : type == OS64_DOM_NAVIGATE_TRAVERSED ? "BackForward" : "Other";
     if (put(ctx, object, "requestTime", JS_NewFloat64(ctx, (double)start / 1000)) < 0 ||
@@ -305,9 +307,9 @@ static JSValue load_times(os64_dom_t *dom, JSContext *ctx, bool csi)
         put(ctx, object, "navigationType", JS_NewString(ctx, navigation)) < 0 ||
         put(ctx, object, "wasFetchedViaSpdy", JS_FALSE) < 0 ||
         put(ctx, object, "wasNpnNegotiated", JS_NewBool(ctx, tls)) < 0 ||
-        put(ctx, object, "npnNegotiatedProtocol", JS_NewString(ctx, tls ? "http/1.1" : "unknown")) < 0 ||
+        put(ctx, object, "npnNegotiatedProtocol", JS_NewString(ctx, tls ? named : "unknown")) < 0 ||
         put(ctx, object, "wasAlternateProtocolAvailable", JS_FALSE) < 0 ||
-        put(ctx, object, "connectionInfo", JS_NewString(ctx, http ? "http/1.1" : "unknown")) < 0)
+        put(ctx, object, "connectionInfo", JS_NewString(ctx, named)) < 0)
         goto failed;
     return object;
 failed:
@@ -355,8 +357,7 @@ static JSValue chrome_function(os64_dom_t *dom, JSContext *ctx, int magic, const
     JSValue function = JS_NewCFunctionDataOwnRealm(ctx, chrome_call, 0, magic, 1, &dom->anchor->value);
     if (JS_IsException(function)) return function;
     if (name != NULL) {
-        if (JS_DefinePropertyValueStr(ctx, function, "name", JS_NewString(ctx, name), JS_PROP_CONFIGURABLE) < 0)
-            goto failed;
+        if (d_function_name(ctx, function, "", name) < 0) goto failed;
         return function;
     }
     JSValue prototype = JS_NewObject(ctx);

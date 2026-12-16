@@ -90,6 +90,14 @@ static bool page_is(const os64_dom_t *dom, const char *prefix)
     return dom->url != NULL && os64_strlen(dom->url) >= length && os64_memcmp(dom->url, prefix, length) == 0;
 }
 
+/* "http/1.1" for a document that came over http or https, whichever
+ * protocol carried it, since the host does not say (DEBTS.md § The Chrome
+ * agent); "" for one that came over neither. */
+const char *d_next_hop_protocol(const os64_dom_t *dom)
+{
+    return page_is(dom, "http:") || page_is(dom, "https:") ? "http/1.1" : "";
+}
+
 /* ── The clock ───────────────────────────────────────────────────────── */
 
 static uint64_t now_us(const os64_dom_t *dom)
@@ -981,7 +989,7 @@ static JSValue performance_member(JSContext *ctx, JSValueConst self, int argc, J
         case E_TO_JSON: return entry_json(ctx, self, entry);
         case R_INITIATOR: return JS_NewString(ctx, "navigation");
         case R_PROTOCOL:
-            return JS_NewString(ctx, page_is(dom, "http:") || page_is(dom, "https:") ? "http/1.1" : "");
+            return JS_NewString(ctx, d_next_hop_protocol(dom));
         case R_SERVER_TIMING: return frozen_empty_array(ctx);
         case R_NAV_TYPE: return JS_NewString(ctx, kTypeNames[t.type <= 2 ? t.type : 0]);
         case R_NAV_REDIRECTS: return JS_NewUint32(ctx, t.redirects);

@@ -3073,6 +3073,9 @@ double d_performance_at(const os64_dom_t *dom, uint64_t at_us);
  * navigation came about. */
 void d_performance_milestones(os64_dom_t *dom, double *origin, double at[OS64_DOM_TIMING_COUNT], double *now,
                               os64_dom_navigation_type_t *type);
+/* The navigation entry's nextHopProtocol, which chrome.loadTimes()'s
+ * connection fields follow (performance.c). */
+const char *d_next_hop_protocol(const os64_dom_t *dom);
 /* The instant a frame the host names is sampled at: `frame_us` on the
  * host's microsecond clock, or the clock now if that is earlier
  * (OS64_DOM_FRAME_NOW is always later), so a frame's time never passes

@@ -30,8 +30,13 @@ Every function the binding installs is named as WebIDL names it: an
 operation and an interface by their identifiers, an attribute's accessors
 "get x" and "set x" (`d_method`, `d_accessor`, and `d_function_name` for a
 function made another way). An operation's `length` is its count of
-required arguments, Chrome's where Chrome has the member. The DOM host's
-`names` part sweeps everything a page can reach from the global for both
+required arguments. That matched Chrome 159's for every function both
+had when the two were compared, except `IntersectionObserverEntry`, whose
+constructor keeps the spec's 1 where Chrome's is 0 (CHROME_LIKE.md CL.6).
+The DOM host's `names` part sweeps every function a page can reach from
+the global for its name, and checks the lengths of those it lists:
+Chrome's for the Navigator's members and the functions the reference
+prints, and Chrome 159's for the ones libdom had wrong
 (`tools/test_dom_names.inc`).
 
 The cluster wrapper cache maps a native node to one strongly retained JS

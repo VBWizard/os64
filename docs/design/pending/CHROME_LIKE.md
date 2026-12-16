@@ -7,14 +7,14 @@ file (`tools/TRACKERS.md` is its format).*
 
 ## 1. Why
 
-A sign-in page that had taken yonder began refusing it with "This browser
-or app may not be secure", with yonder's code unchanged, from any network
-and under any of its agents. Chris ruled on 2026-12-15: **under the Chrome
-agent, yonder behaves like Chrome in whatever a script can see.** A page
-told "Chrome" by the User-Agent line, and by the client hints beside it,
-that then finds a navigator, a set of functions and a window no Chrome has
-is right not to believe it; this arc removes the differences, one at a
-time, in the order a script is likely to meet them.
+A sign-in page that had taken yonder began refusing it, with yonder's
+code unchanged, from any network and under any of its agents. Chris ruled
+on 2026-12-15: **under the Chrome agent, yonder behaves like Chrome in
+whatever a script can see.** A page told "Chrome" by the User-Agent
+line, and by the client hints beside it, that then finds a navigator, a
+set of functions and a window no Chrome has is right not to believe it;
+this arc removes the differences, one at a time, in the order a script is
+likely to meet them.
 
 ## 2. The two lines
 
@@ -195,9 +195,13 @@ their prototypes holding the reference's members (`interfaces.Plugin`,
 The lists keep their entries as data properties defined while the agent
 is Chrome's and deleted when it stops being: at their indices enumerable,
 by their names not ([LegacyUnenumerableNamedProperties]), neither
-writable. Two differences from Chrome follow, booked in DEBTS.md § The
-Chrome agent with the claim itself: yonder has no PDF viewer, and offers
-a PDF it is sent to save.
+writable. Two differences from Chrome are left, booked in DEBTS.md
+§ The Chrome agent: a page can delete an entry, which a change of agent
+puts back, where Chrome's lists answer every lookup
+themselves; and a plugin's MIME types are made once, so two reads of one
+are the same object, where Chrome makes a new one at each read. The
+claim itself is booked there too: yonder has no PDF viewer, and offers a
+PDF it is sent to save.
 
 `tools/test_dom_chrome.inc` holds the names, counts and fields, the
 objects' identities across the lists, the descriptors, iteration, the
@@ -233,9 +237,11 @@ reads (`d_performance_milestones`). Two values are yonder's nearest:
   does not tell a link from a typed address, and Chrome's `Other` is what a
   typed address gets.
 
-The connection fields follow `nextHopProtocol`'s answer: `connectionInfo`
-is `http/1.1` for an http or https page and `unknown` otherwise.
-`npnNegotiatedProtocol` is `http/1.1` with `wasNpnNegotiated` true over TLS,
+The connection fields follow `nextHopProtocol`'s answer, which both ask
+of one function (`d_next_hop_protocol`, `performance.c`): `connectionInfo`
+is that protocol, `http/1.1` for an http or https page, and `unknown` where
+there is none. `npnNegotiatedProtocol` is the protocol with
+`wasNpnNegotiated` true over TLS,
 where yonder always offers ALPN, and `unknown` and false otherwise (the
 names `net::HttpConnectionInfoToString` and the response head's default
 give). `wasFetchedViaSpdy` and `wasAlternateProtocolAvailable` are false.
@@ -278,9 +284,12 @@ under the Chrome agent on every page. The member is `[SecureContext]`, so
 it is there only on a secure page. The prototype holds the reference's
 members (`uaData.protoOwn`) and its tag.
 
-- `brands`: the brands `sec-ch-ua` sends. Both come from
-  `way_chrome_brands` for the agent's major version (CL.1), so the header
-  and the script cannot disagree. It is one frozen list of
+- `brands`: Chromium's list for the agent's major version
+  (`way_chrome_brands`, CL.1), the list the Chrome preset's `sec-ch-ua`
+  sends, so under the preset the header and the script agree. An agent
+  typed in Settings that names a Chrome major sends no client-hint lines
+  while its pages have `userAgentData`; that is booked in DEBTS.md § The
+  Chrome agent. It is one frozen list of
   `NavigatorUABrandVersion` dictionaries, the same object at every read,
   as WebIDL's FrozenArray is.
 - `mobile` and `platform`: false and `"Windows"`.

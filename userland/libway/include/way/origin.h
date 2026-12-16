@@ -481,9 +481,9 @@ bool way_identity_lines(const way_identity_t *id, const way_metadata_t *m, const
 //
 // THE ONE QUESTION "is this the Chrome agent?" (CHROME_LIKE.md § 4): an
 // agent is Chrome's when it holds `Chrome/` followed by a major version
-// (digits, not zero, ending at a dot, a space or the string's end), and
-// that version is the answer, 0 for any other agent. The brands Chrome
-// sends beside its User-Agent follow from this answer alone.
+// (one to five digits, not zero, ending at a dot, a space or the string's
+// end), and that version is the answer, 0 for any other agent. The brands
+// Chrome sends beside its User-Agent follow from this answer alone.
 unsigned way_chrome_major(const char *agent);
 
 // The brands Chrome names itself by at `major` (UA Client Hints' "create

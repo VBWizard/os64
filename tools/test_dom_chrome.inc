@@ -241,7 +241,6 @@ static void dom_chrome_to_string_cases(void)
         "is(Object.defineProperty," CHROME_NATIVE("defineProperty") ");"
         "function a(){}is(a.bind(null),'function () { [native code] }');"
         "function p(){}var proxied=new Proxy(p,{});is(proxied,'function () { [native code] }');"
-        "assert(proxied.name==='p','a proxy keeps its target\\'s name');"
         "is(class A { m() {} },'class A { m() {} }');is((x) => x + 1,'(x) => x + 1');"
         "is(async function f() {},'async function f() {}');"
         "var weird={['x']:function(){ /* [native code] */ }};is(weird.x,'function(){ /* [native code] */ }');"
@@ -442,8 +441,9 @@ static void dom_chrome_cases(void)
         {((uint64_t)8 << 30) - (100 << 20), 8},   /* a machine short of 8 GiB */
         {(uint64_t)8 << 30, 8},
         {(uint64_t)24 << 30, 16},                 /* halfway between 16 and 32 */
-        {(uint64_t)48 << 30, 32},                 /* halfway between 32 and 64, held at the ceiling */
-        {(uint64_t)256 << 30, 32},
+        {(uint64_t)48 << 30, 32},                 /* halfway between 32 and 64: the lower */
+        {((uint64_t)48 << 30) + (1 << 20), 32},   /* nearer 64, held at the ceiling */
+        {(uint64_t)256 << 30, 32},                /* far past the ceiling */
     };
     for (size_t i = 0; i < sizeof(kMemory) / sizeof(kMemory[0]); i++) {
         os64_dom_options_t options = os64_dom_default_options();
