@@ -40,7 +40,10 @@ class PrepareTests(unittest.TestCase):
         result = self.prepare()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         source = (self.root / 'prepared/quickjs.c').read_text()
-        self.assertIn('return JS_EXCEPTION;\n}\n\n/* Browser compatibility:', source)
+        # 0007's arguments helper follows 0057's caller helper, which
+        # follows the function 0007 was placed after.
+        self.assertIn('return JS_EXCEPTION;\n}\n\n/* os64: the refusal of a function\'s legacy', source)
+        self.assertIn('return JS_DupValue(ctx, frame->cur_func);\n}\n\n/* Browser compatibility:', source)
         self.assertIn('return JS_NULL;\n}\n\n#define GLOBAL_VAR_OFFSET', source)
         # 0008 hears a global miss at both ends of a lookup; 0029 tracks
         # the native hook without changing its placement.
@@ -90,6 +93,13 @@ class PrepareTests(unittest.TestCase):
         # other well-known symbols.
         self.assertIn('    JS_PROP_ATOM_DEF("dispose", JS_ATOM_Symbol_dispose, 0),\n'
                       '    JS_PROP_ATOM_DEF("asyncDispose", JS_ATOM_Symbol_asyncDispose, 0),\n', source)
+        # 0057 finds a sloppy function's caller past an eval's and a
+        # script's top level, a host or native frame ending the search.
+        self.assertIn('        if (!js_class_has_bytecode(caller->class_id))\n'
+                      '            return JS_NULL;\n'
+                      '        bytecode = caller->u.func.function_bytecode;\n'
+                      '        if (bytecode->func_name != JS_ATOM__eval_)\n'
+                      '            break;\n', source)
         # 0009 names the method only at the call the record was made for.
         self.assertIn('                if (unlikely(ctx->nc_atom != JS_ATOM_NULL) &&\n'
                       '                    !JS_IsFunction(ctx, call_argv[-1])) {', source)

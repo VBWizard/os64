@@ -883,6 +883,23 @@ its name and not the registry's. The suite passes in both of its profiles
 (43,515 and 144,054 checks, 0 failures, 0 live allocations).
 `tools/test_js_prepare.py` pins the two definitions.
 
+## Legacy caller validation
+
+Patch 0057 exports `JS_GetLegacyFunctionCaller`. The runtime host's
+`legacy_caller_cases` check, in both dialects, the callers Chrome 159
+gave (the kit's `chrome-like/d5/chrome_caller*.txt`): a sloppy caller, one
+through `map`, through `eval`, a generator, a getter, a strict caller and
+a class method (null), a native caller (null), and a function not running
+(null); and the refusals of a strict function, an arrow, a built-in, a
+generator, a method, a class and a bound function, in libjs's words under
+the default and V8's under `v8`. The suite passes in both of its profiles
+(43,524 and 144,063 checks, 0 failures, 0 live allocations). libdom's
+`classic` part checks `Function.prototype`'s `caller` and `arguments`
+accessor pairs, their names and lengths, a setter that changes nothing,
+and the refusals; with `chrome` and `modern` it passes 917 target-core and
+3,356 sanitized-core checks, 0 failed. `tools/test_js_prepare.py` pins the
+caller walk and the helpers' placement.
+
 ## Named "not a function" validation
 
 Patch 0009, after 0008, names the method in a call's "not a function". The

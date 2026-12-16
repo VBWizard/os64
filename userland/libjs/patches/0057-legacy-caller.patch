@@ -1,0 +1,94 @@
+# Export JS_GetLegacyFunctionCaller: a sloppy function's caller as V8's
+# FindCaller finds it (an eval's or a script's top level passed over, a
+# strict, foreign-realm or host caller censored to null), for a browser's
+# Function.prototype.caller. Under the v8 error dialect this and the legacy
+# `arguments` refuse in V8's words (CHROME_LIKE.md § 5, CL.32).
+--- a/quickjs.c
++++ b/quickjs.c
+@@ -18313,6 +18313,57 @@
+     return JS_EXCEPTION;
+ }
+ 
++/* os64: the refusal of a function's legacy `caller` or `arguments`: V8's
++   words (its StrictPoisonPill) under the v8 error dialect, ours under the
++   default. */
++#define JS_V8_STRICT_POISON_PILL "'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them"
++static JSValue js_legacy_refuse(JSContext *ctx, const char *own)
++{
++    return JS_ThrowTypeError(ctx, "%s", js_v8(ctx) ? JS_V8_STRICT_POISON_PILL : own);
++}
++
++/* Browser compatibility (os64): the function that called the innermost
++ * active frame of an ordinary non-strict function, as V8's
++ * Accessors::FunctionCaller finds it: a script's or eval's top level is
++ * passed over, a native caller ends the search with null, and a caller
++ * that is strict, the host's own implementation or of another realm is
++ * censored to null. A generator or async function may be the caller. */
++JSValue JS_GetLegacyFunctionCaller(JSContext *ctx, JSValueConst function)
++{
++    JSObject *object, *caller;
++    JSFunctionBytecode *bytecode;
++    JSStackFrame *frame;
++    if (!JS_IsObject(function))
++        return js_legacy_refuse(ctx, "legacy caller requires an ordinary function");
++    object = JS_VALUE_GET_OBJ(function);
++    if (object->class_id != JS_CLASS_BYTECODE_FUNCTION)
++        return js_legacy_refuse(ctx, "legacy caller requires an ordinary function");
++    bytecode = object->u.func.function_bytecode;
++    if ((bytecode->js_mode & JS_MODE_STRICT) || !bytecode->has_prototype ||
++        bytecode->realm != ctx)
++        return js_legacy_refuse(ctx, "legacy caller is unavailable for this function");
++    for (frame = ctx->rt->current_stack_frame; frame != NULL; frame = frame->prev_frame) {
++        if (JS_IsObject(frame->cur_func) && JS_VALUE_GET_OBJ(frame->cur_func) == object)
++            break;
++    }
++    if (frame == NULL)
++        return JS_NULL;
++    for (frame = frame->prev_frame; frame != NULL; frame = frame->prev_frame) {
++        if (!JS_IsObject(frame->cur_func))
++            return JS_NULL;
++        caller = JS_VALUE_GET_OBJ(frame->cur_func);
++        if (!js_class_has_bytecode(caller->class_id))
++            return JS_NULL;
++        bytecode = caller->u.func.function_bytecode;
++        if (bytecode->func_name != JS_ATOM__eval_)
++            break;
++    }
++    if (frame == NULL || (bytecode->js_mode & JS_MODE_STRICT) ||
++        bytecode->is_host_implementation || bytecode->realm != ctx)
++        return JS_NULL;
++    return JS_DupValue(ctx, frame->cur_func);
++}
++
+ /* Browser compatibility: a detached, unmapped snapshot of the innermost
+  * active ordinary non-strict function's arguments. No stack storage escapes. */
+ JSValue JS_GetLegacyFunctionArguments(JSContext *ctx, JSValueConst function)
+@@ -18321,14 +18372,14 @@
+     JSFunctionBytecode *bytecode;
+     JSStackFrame *frame;
+     if (!JS_IsObject(function))
+-        return JS_ThrowTypeError(ctx, "legacy arguments requires an ordinary function");
++        return js_legacy_refuse(ctx, "legacy arguments requires an ordinary function");
+     object = JS_VALUE_GET_OBJ(function);
+     if (object->class_id != JS_CLASS_BYTECODE_FUNCTION)
+-        return JS_ThrowTypeError(ctx, "legacy arguments requires an ordinary function");
++        return js_legacy_refuse(ctx, "legacy arguments requires an ordinary function");
+     bytecode = object->u.func.function_bytecode;
+     if ((bytecode->js_mode & JS_MODE_STRICT) || !bytecode->has_prototype ||
+         bytecode->realm != ctx)
+-        return JS_ThrowTypeError(ctx, "legacy arguments is unavailable for this function");
++        return js_legacy_refuse(ctx, "legacy arguments is unavailable for this function");
+     for (frame = ctx->rt->current_stack_frame; frame != NULL; frame = frame->prev_frame) {
+         if (JS_IsObject(frame->cur_func) && JS_VALUE_GET_OBJ(frame->cur_func) == object)
+             return js_build_arguments(ctx, frame->arg_count, frame->arg_buf);
+--- a/quickjs.h
++++ b/quickjs.h
+@@ -1058,6 +1058,8 @@
+ JS_BOOL JS_SetGlobalThis(JSContext *ctx, JSValueConst value);
+ /* Browser-only legacy accessor helper; install explicitly in that context. */
+ JSValue JS_GetLegacyFunctionArguments(JSContext *ctx, JSValueConst function);
++/* Browser-only legacy accessor helper (os64): the caller V8 would give. */
++JSValue JS_GetLegacyFunctionCaller(JSContext *ctx, JSValueConst function);
+ /* os64: hear each string name a global-object lookup misses; NULL stops. */
+ void JS_SetGlobalMissHandler(JSContext *ctx,
+                              void (*handler)(void *opaque, const char *name),

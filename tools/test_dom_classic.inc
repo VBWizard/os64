@@ -218,6 +218,17 @@ static void dom_classic_cases(void)
         "var threw=false;try{strictLegacy()}catch(e){threw=e instanceof TypeError}assert(threw);"
         "var arrow=()=>{};threw=false;try{arrow.arguments}catch(e){threw=e instanceof TypeError}assert(threw);",
         "classic-legacy-function-arguments");
+    dom_script(&f,CLASSIC_ASSERT
+        "var d=Object.getOwnPropertyDescriptor(Function.prototype,'caller'),a=Object.getOwnPropertyDescriptor(Function.prototype,'arguments');"
+        "assert(!d.enumerable&&d.configurable&&d.get!==d.set&&d.get.name==='get caller'&&d.get.length===0&&d.set.name==='set caller'&&d.set.length===1);"
+        "assert(a.get.name==='get arguments'&&a.set.name==='set arguments'&&a.set.length===1&&!('value' in a));"
+        "function inner(){return inner.caller}function outer(){return inner()}assert(outer()===outer&&inner.caller===null);"
+        "assert([1].map(function m(){return inner()})[0].name==='m');"
+        "function strictOuter(){'use strict';return inner()}assert(strictOuter()===null);"
+        "inner.caller=5;assert(inner.caller===null&&!Object.prototype.hasOwnProperty.call(inner,'caller'));"
+        "assert(d.set.call(inner,5)===undefined);"
+        "var threw=0;[function(){'use strict'},()=>1,Math.max,function*(){},class{}].forEach(function(x){try{x.caller}catch(e){threw+=e instanceof TypeError}});assert(threw===5);",
+        "classic-legacy-function-caller");
     fixture_free(&f);
 }
 

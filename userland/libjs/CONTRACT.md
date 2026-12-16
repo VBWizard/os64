@@ -1472,6 +1472,19 @@ and not in the registry. Nothing of the proposal that names them comes with
 them: no `using`, no `DisposableStack`, and no built-in has a
 `[Symbol.dispose]` method (CHROME_LIKE.md § 5 CL.31).
 
+### Explicit browser legacy caller helper
+
+Patch 0057 exports `JS_GetLegacyFunctionCaller`, for a browser's
+`Function.prototype.caller` accessor; a standalone context leaves QuickJS's
+throwing `Function.prototype.caller` unchanged. For an ordinary non-strict
+function of the calling context it answers the function that called the
+function's innermost active frame, or null when it is not running. The
+search passes over an eval's and a script's top level and ends at a native
+frame, and a strict caller, a caller of another realm and a host caller are
+answered as null. Every other function kind is refused with a TypeError, in
+V8's words under the `v8` dialect, as `JS_GetLegacyFunctionArguments`'s
+refusals now are too (CHROME_LIKE.md § 5 CL.32). Nothing is allocated.
+
 ### Named "not a function"
 
 Patch 0009 adds no export. When a call's method was fetched (`obj.m(...)`)

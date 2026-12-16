@@ -924,3 +924,35 @@ uses the rest meets a ReferenceError or a SyntaxError, as it would in a
 browser without it.
 
 **What it costs.** Two atoms and two properties a realm.
+
+### CL.32 A function's `caller`, and its `arguments` as an accessor pair (every agent)
+
+A sloppy function's `caller` is the function that called its innermost
+active frame, as in V8 (libjs patch 0057; `Accessors::FunctionCaller`
+and `FindCaller` in V8's `src/builtins/accessors.cc` are the reference,
+and the kit's `chrome-like/d5/chrome_caller*.txt` hold what Chrome 159
+answered):
+
+| The function | Its `caller` |
+|---|---|
+| Not running | `null` |
+| Called from a script's top level, or from `eval`'s | `null`; an `eval` between it and a function is passed over |
+| Called by a sloppy function, a sloppy generator or a sloppy getter | that function |
+| Called by a strict function or a class's method | `null` |
+| Called by a built-in (`[1].map(f)`) | `null` |
+| Called by a function of another realm, or the binding's own implementation | `null` |
+| Strict, an arrow, a method, a class, a generator, an async function, bound or built-in | a `TypeError` |
+
+`Function.prototype` keeps both `caller` and `arguments` as accessor
+pairs (libdom `classic.c`): the getters `get caller` and `get arguments`,
+length 0, and setters `set caller` and `set arguments`, length 1, which
+refuse what the getter refuses and change nothing for a sloppy function,
+as Chrome's do. No function has `caller` or `arguments` as an own
+property, as in Chrome. Under the `v8` error dialect a refusal is V8's
+`TypeError: 'caller', 'callee', and 'arguments' properties may not be
+accessed on strict mode functions or the arguments objects for calls to
+them`; under the default it is libjs's own.
+
+**What it costs.** A read walks the engine's frames from the newest to
+the function's, then back to its caller; nothing is allocated.
+

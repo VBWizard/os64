@@ -302,7 +302,8 @@ enum { C_IMAGES, C_FORMS, C_ELEMENTS, C_STYLE, C_TITLE, C_NAME, C_SRC, C_WIDTH, 
        C_CAPTURE, C_IMAGE, C_NAVIGATOR, C_USER_AGENT, C_APP_NAME, C_APP_VERSION, C_PLATFORM,
        C_APP_CODE_NAME, C_PRODUCT, C_PRODUCT_SUB, C_VENDOR, C_VENDOR_SUB, C_LANGUAGE, C_LANGUAGES, C_ON_LINE,
        C_COOKIE_ENABLED, C_HARDWARE_CONCURRENCY, C_MAX_TOUCH_POINTS, C_PDF_VIEWER, C_PLUGINS, C_MIME_TYPES,
-       C_WEBDRIVER, C_JAVA_ENABLED, C_CURRENT_EVENT, C_LEGACY_ARGUMENTS, C_COOKIE };
+       C_WEBDRIVER, C_JAVA_ENABLED, C_CURRENT_EVENT, C_LEGACY_ARGUMENTS, C_LEGACY_CALLER, C_LEGACY_ARGUMENTS_SET,
+       C_LEGACY_CALLER_SET, C_COOKIE };
 
 /* The room a document.cookie read starts with, doubled until the whole
  * answer fits: a page's cookies are rarely more, and a jar may hold far more
@@ -387,15 +388,24 @@ static JSValue classic(JSContext *ctx, JSValueConst self, int argc,
         return d_error(ctx, "QuotaExceededError", "DOM cookie quota exceeded");
     }
     if (magic == C_NAVIGATOR) return JS_DupValue(ctx, dom->navigator->value);
-    if (magic == C_LEGACY_ARGUMENTS) {
+    if (magic >= C_LEGACY_ARGUMENTS && magic <= C_LEGACY_CALLER_SET) {
+        bool arguments = magic == C_LEGACY_ARGUMENTS || magic == C_LEGACY_ARGUMENTS_SET;
         os64_js_outcome_t out;
         if (os64_js_check_budget(dom->runtime,OS64_JS_ABI_ID,&out) != OS64_JS_OK)
-            return d_error(ctx,"InvalidStateError","Legacy arguments requires a live budget");
-        JSValue value = JS_GetLegacyFunctionArguments(ctx,self);
+            return d_error(ctx,"InvalidStateError",arguments ? "Legacy arguments requires a live budget"
+                                                             : "Legacy caller requires a live budget");
+        JSValue value = arguments ? JS_GetLegacyFunctionArguments(ctx,self) : JS_GetLegacyFunctionCaller(ctx,self);
         if (JS_IsException(value)) return value;
         if (os64_js_check_budget(dom->runtime,OS64_JS_ABI_ID,&out) != OS64_JS_OK) {
             JS_FreeValue(ctx,value);
-            return d_error(ctx,"InvalidStateError","Legacy arguments exceeded the script budget");
+            return d_error(ctx,"InvalidStateError",arguments ? "Legacy arguments exceeded the script budget"
+                                                             : "Legacy caller exceeded the script budget");
+        }
+        /* The setter changes nothing, as a browser's does: it refuses what
+         * the getter refuses and takes the assignment of a sloppy function. */
+        if (magic == C_LEGACY_ARGUMENTS_SET || magic == C_LEGACY_CALLER_SET) {
+            JS_FreeValue(ctx,value);
+            return JS_UNDEFINED;
         }
         return value;
     }
@@ -1173,13 +1183,30 @@ int d_classic_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     JSValue function_prototype = JS_GetPropertyStr(ctx,function,"prototype");
     JS_FreeValue(ctx,function);
     if (JS_IsException(function_prototype)) return -1;
-    JSAtom legacy_name = JS_NewAtom(ctx,"arguments");
-    if (legacy_name == JS_ATOM_NULL) { JS_FreeValue(ctx,function_prototype);return -1; }
-    JSValue legacy_getter = JS_NewCFunctionDataOwnRealm(ctx,classic,0,C_LEGACY_ARGUMENTS,1,&dom->anchor->value);
-    int installed = JS_IsException(legacy_getter) ? -1 :
-        JS_DefinePropertyGetSet(ctx,function_prototype,legacy_name,
-            legacy_getter,JS_UNDEFINED,JS_PROP_CONFIGURABLE);
-    JS_FreeAtom(ctx,legacy_name);
+    /* A sloppy function's `arguments` and `caller`, an accessor pair on
+     * Function.prototype as Chrome keeps them (the engine's legacy helpers
+     * say which function and frame, and refuse the rest). */
+    static const struct { const char *name; int get, set; } kLegacy[] = {
+        {"arguments", C_LEGACY_ARGUMENTS, C_LEGACY_ARGUMENTS_SET},
+        {"caller", C_LEGACY_CALLER, C_LEGACY_CALLER_SET}};
+    int installed = 0;
+    for (size_t i = 0; i < sizeof(kLegacy)/sizeof(kLegacy[0]) && installed >= 0; i++) {
+        JSAtom legacy_name = JS_NewAtom(ctx,kLegacy[i].name);
+        if (legacy_name == JS_ATOM_NULL) { installed = -1;break; }
+        JSValue get = JS_NewCFunctionDataOwnRealm(ctx,classic,0,kLegacy[i].get,1,&dom->anchor->value);
+        JSValue set = JS_IsException(get) ? JS_EXCEPTION
+            : JS_NewCFunctionDataOwnRealm(ctx,classic,1,kLegacy[i].set,1,&dom->anchor->value);
+        if (JS_IsException(get) || JS_IsException(set) ||
+            d_function_name(ctx,get,"get ",kLegacy[i].name) < 0 ||
+            d_function_name(ctx,set,"set ",kLegacy[i].name) < 0) {
+            JS_FreeValue(ctx,get);
+            JS_FreeValue(ctx,set);
+            installed = -1;
+        } else {
+            installed = JS_DefinePropertyGetSet(ctx,function_prototype,legacy_name,get,set,JS_PROP_CONFIGURABLE);
+        }
+        JS_FreeAtom(ctx,legacy_name);
+    }
     JS_FreeValue(ctx,function_prototype);
     if (installed < 0) return -1;
     JSValue event = JS_GetPropertyStr(ctx,global,"Event");

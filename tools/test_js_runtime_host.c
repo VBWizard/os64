@@ -1067,6 +1067,65 @@ static void symbol_dispose_cases(void)
     os64_js_destroy(runtime);
 }
 
+static JSValue legacy_caller_of(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
+{
+    (void)self; (void)argc;
+    return JS_GetLegacyFunctionCaller(ctx, argv[0]);
+}
+
+/* A sloppy function's caller (libjs patch 0057, CHROME_LIKE.md § 5 CL.32),
+ * against what Chrome 159 answered (the kit's chrome-like/d5/
+ * chrome_caller*.txt); the refusal in each dialect's words. */
+static void legacy_caller_cases(void)
+{
+    os64_js_config_t config = fixture_config();
+    os64_js_outcome_t outcome;
+    os64_js_runtime_t *runtime = create_fixture(&config);
+    if (!runtime) return;
+    JSContext *context = os64_js_context(runtime, OS64_JS_ABI_ID, &outcome);
+    JSValue global = JS_GetGlobalObject(context);
+    check(JS_SetPropertyStr(context, global, "callerOf", JS_NewCFunction(context, legacy_caller_of, "callerOf", 1)) >= 0,
+          "the caller probe is installed");
+    JS_FreeValue(context, global);
+    static const char kCallers[] =
+        "function f(){return callerOf(f)}"
+        "function g2(){return f()}"
+        "function g3(){'use strict';return f()}"
+        "function g5(){return eval('f()')}"
+        "function* g8(){yield f()}"
+        "class C{m(){return f()}}"
+        "var o={get x(){return f()}};"
+        "return [typeof f(), g2()===g2, g3()===null, [1].map(function m(){return f()})[0].name,"
+        "g5()===g5, callerOf(f)===null, [1].map(f)[0]===null, g8().next().value===g8, o.x===Object.getOwnPropertyDescriptor(o,'x').get,"
+        "new C().m()===null, callerOf(Function('return 1'))===null].join()";
+    check(dialect_says(runtime, kCallers, "function,true,true,m,true,true,true,true,true,true,true"),
+          "a function's caller is the one V8 finds");
+    static const char kRefused[] =
+        "return [function(){'use strict'}, ()=>1, Math.max, function*(){}, ({m(){}}).m, class{}, function(){}.bind()]"
+        ".map(function(x){try{callerOf(x);return 'none'}catch(e){return e.name+': '+e.message}}).join('|')";
+    check(dialect_says(runtime, kRefused,
+                       "TypeError: legacy caller is unavailable for this function|"
+                       "TypeError: legacy caller is unavailable for this function|"
+                       "TypeError: legacy caller requires an ordinary function|"
+                       "TypeError: legacy caller requires an ordinary function|"
+                       "TypeError: legacy caller is unavailable for this function|"
+                       "TypeError: legacy caller is unavailable for this function|"
+                       "TypeError: legacy caller requires an ordinary function"),
+          "the default: what has no caller is refused in libjs's words");
+    check(JS_SetErrorDialect(context, JS_ERROR_DIALECT_V8) == 0, "the v8 dialect for the refusal");
+    {
+        char expected[1200] = "";
+        static const char kPill[] = "TypeError: 'caller', 'callee', and 'arguments' properties may not be accessed on "
+                                    "strict mode functions or the arguments objects for calls to them";
+        for (int i = 0; i < 7; i++) {
+            strcat(expected, kPill);
+            if (i < 6) strcat(expected, "|");
+        }
+        check(dialect_says(runtime, kRefused, expected), "v8: what has no caller is refused in V8's words");
+    }
+    os64_js_destroy(runtime);
+}
+
 static void error_wording_cases(void)
 {
     static const struct { const char *body, *quickjs, *v8; } kWords[] = {
@@ -4355,6 +4414,7 @@ int main(int argc, char **argv)
     error_dialect_cases();
     error_wording_cases();
     symbol_dispose_cases();
+    legacy_caller_cases();
     intl_cases();
     native_job_failure_cases();
     host_promise_failure_cases();

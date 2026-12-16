@@ -358,6 +358,11 @@
       "path": "patches/0056-symbol-dispose.patch",
       "sha256": "7c539a22fd912412ae899e59c321f3adfe26866b4e61e843cba8253fc1d14474",
       "reason": "Add Symbol.dispose and Symbol.asyncDispose, the well-known symbols of explicit resource management, as every browser has them: non-writable, non-enumerable, non-configurable, described as their names. Nothing else of the proposal comes with them."
+    },
+    {
+      "path": "patches/0057-legacy-caller.patch",
+      "sha256": "130c56e6fefd6669a279c1b084693240ce48d4e3669ad22b501d73cdb0a106d3",
+      "reason": "Export JS_GetLegacyFunctionCaller, a browser's Function.prototype.caller: for an ordinary sloppy function of the realm, the function that called its innermost active frame, as V8's FindCaller finds it (an eval's or a script's top level passed over, a native caller ending the search, a strict, host or foreign-realm caller censored to null), null when it is not running, and a TypeError for any other function. Under the v8 error dialect it and JS_GetLegacyFunctionArguments refuse in V8's words."
     }
   ],
   "configuration_scope": "Atomics-disabled, stack-checked target engine and complete standalone embedding interface; slice review/merge and runner integration are tracked in JAVASCRIPT_TASKS.md"
