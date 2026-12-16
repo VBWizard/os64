@@ -28,7 +28,10 @@ def dependencies(path):
     return set(re.findall(r"\(NEEDED\).*\[(.*?)\]", run("x86_64-elf-readelf", "-dW", path)))
 
 
-payload = {"/bin/js": root / "userland/bin/js"}
+# The images carry the staged ELFs, the build's with their debug sections
+# stripped (the root GNUmakefile's DEPLOY_DIR).
+deploy = root / "disk/deploy/userland/bin"
+payload = {"/bin/js": deploy / "js"}
 pending = ["/bin/js"]
 needed = {}
 while pending:
@@ -39,7 +42,7 @@ while pending:
             raise SystemExit(f"FAIL: {guest} has a non-library dependency {name}")
         target = "/lib/" + name
         if target not in payload:
-            payload[target] = root / "userland/bin" / name
+            payload[target] = deploy / name
             pending.append(target)
 
 payload["/etc/licenses/quickjs.txt"] = root / "userland/libjs/upstream/LICENSE"
