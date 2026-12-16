@@ -2,6 +2,7 @@
 # digit is V8's: every argument converted first, an infinity over a NaN,
 # up to three scaled by the largest with one compensation, more summed with
 # Kahan's compensation.
+# Translated from V8's MathHypot, src/builtins/math.tq (license/v8-LICENSE).
 --- a/quickjs.c
 +++ b/quickjs.c
 @@ -50057,27 +50057,67 @@

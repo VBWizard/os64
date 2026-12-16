@@ -3,6 +3,7 @@
 # (address:line:column)", Error.stackTraceLimit and Error.captureStackTrace,
 # and Error's and Error.prototype's own keys in V8's order (CHROME_LIKE.md
 # § 5, CL.12). Under the default dialect nothing changes.
+# The refusals' words are V8's (license/v8-LICENSE).
 --- a/quickjs-atom.h
 +++ b/quickjs-atom.h
 @@ -88,6 +88,9 @@

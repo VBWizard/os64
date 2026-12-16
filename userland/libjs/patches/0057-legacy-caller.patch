@@ -3,6 +3,7 @@
 # strict, foreign-realm or host caller censored to null), for a browser's
 # Function.prototype.caller. Under the v8 error dialect this and the legacy
 # `arguments` refuse in V8's words (CHROME_LIKE.md § 5, CL.32).
+# The walk's steps and the refusal's words are V8's (license/v8-LICENSE).
 --- a/quickjs.c
 +++ b/quickjs.c
 @@ -18313,6 +18313,57 @@

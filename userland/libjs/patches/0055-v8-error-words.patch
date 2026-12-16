@@ -7,6 +7,7 @@
 # regular expressions; and take the global InternalError away while the
 # dialect lasts (CHROME_LIKE.md § 5, CL.11). Under the default dialect
 # nothing changes.
+# The words are V8's (license/v8-LICENSE).
 --- a/quickjs.c
 +++ b/quickjs.c
 @@ -582,6 +582,7 @@

@@ -346,12 +346,12 @@
     },
     {
       "path": "patches/0054-v8-stack-layout.patch",
-      "sha256": "61d35fb5310b714ebc25ad918dda28218b066c2cff16ef48c84871fdb0f14399",
+      "sha256": "89ed38b6cfcf65b8260f5ea5ad9f720d0ba9d4a2eb93afcc6232bf8f7b3cf248",
       "reason": "Under a realm's v8 error dialect, lay out an error's `stack` as V8 does, with nothing changed under the default: the frames' text is written once, when the frames are taken, into an engine-internal lazy property whose first read puts the error's first line ahead of it, as V8 reads the name and message when `stack` is first read; a frame is '    at name (address:line:column)', '    at address:line:column' with no name, '    at name (<anonymous>)' for a native one; Error.stackTraceLimit (10) bounds the frames and Error.captureStackTrace(target[, constructorOpt]) takes them onto any object, both members of the realm's Error only while the dialect is v8; an error's own `stack` comes before `message`, and Error's and Error.prototype's own keys follow V8's order; a SyntaxError gains no fileName, lineNumber or columnNumber, and an error already holding frames is not laid out again where it is thrown, as in V8. A realm keeps its Error constructor, whose own stackTraceLimit is read with nothing run."
     },
     {
       "path": "patches/0055-v8-error-words.patch",
-      "sha256": "394e2ad65bbc2033c3751da280cb7c541c69681468c5b9fa6e9025d81917a52b",
+      "sha256": "d40185e33367cd8833a7ea5836f5445910b79bf89a68c29448af675c0ef397cf",
       "reason": "Under a realm's v8 error dialect, word the errors a page meets most in V8's words (message-template.h), each template defined once and each site choosing by a test of the dialect: a read or write on null or undefined, a call of a value that is no function and `new` of one that is no constructor (the value written with nothing run, as V8's NoSideEffectsToString writes it), a name not defined or read before its initialization, `this` before super() and a primitive returned from a derived constructor, a constant assigned, a read-only or getter-only property written in strict code, iteration of what is not iterable, `in` on a primitive, BigInt and Symbol conversions, a revoked proxy, array lengths and digit and radix ranges, a stack that ran out (a RangeError, as in V8), JSON's errors with V8's position, line and column, and a regular expression's refusals; and take the global InternalError away while the dialect lasts, giving it back only where the global has none. Under the default dialect every message is QuickJS's."
     },
     {
@@ -361,7 +361,7 @@
     },
     {
       "path": "patches/0057-legacy-caller.patch",
-      "sha256": "130c56e6fefd6669a279c1b084693240ce48d4e3669ad22b501d73cdb0a106d3",
+      "sha256": "964e46da1788d935876064d0318bc027a47e0f7b7e952e3f9d5b333f5d796520",
       "reason": "Export JS_GetLegacyFunctionCaller, a browser's Function.prototype.caller: for an ordinary sloppy function of the realm, the function that called its innermost active frame, as V8's FindCaller finds it (an eval's or a script's top level passed over, a native caller ending the search, a strict, host or foreign-realm caller censored to null), null when it is not running, and a TypeError for any other function. Under the v8 error dialect it and JS_GetLegacyFunctionArguments refuse in V8's words."
     },
     {
@@ -376,7 +376,7 @@
     },
     {
       "path": "patches/0060-v8-hypot.patch",
-      "sha256": "08e64f0af5180e8eab505bef7dfe57667928671b25fa10bd4db16ea8a7936697",
+      "sha256": "2629a3ddf4bfa36d5053319236600b6b77fc381025734f426b48133075c53f9f",
       "reason": "Math.hypot as V8's MathHypot computes it, for every realm, so its last digit is V8's: every argument converted first, in order; an infinity wins over a NaN; up to three scaled by the largest and summed, the third less the first two's rounding error; more summed with Kahan's compensation."
     }
   ],
