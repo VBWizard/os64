@@ -375,13 +375,19 @@ prints a native function on three lines, as Firefox and Safari do.
 
 QuickJS is pinned and not patched for this. Under the Chrome agent the
 facet puts a `toString` of its own over the realm's
-`Function.prototype.toString`. It is made by `d_method`, so it is native:
-named `toString`, of length 0, writable and configurable. It throws V8's
-TypeError for a receiver that is no function. It prints a bound function
-or a proxy as V8 does. It tells those two by their engine classes, learned
-once from one of each, made at its first call with the `bind` and `Proxy`
-taken when the binding's window objects were installed, before any page
-ran (§ 4). For everything else it asks the engine's
+`Function.prototype.toString`. It is made by `d_method_held`, so it is
+native: named `toString`, of length 0, writable and configurable. It throws
+V8's TypeError for a receiver that is no function. It prints a bound
+function or a proxy as V8 does. It tells those two by their engine classes,
+learned at its first call from one of each made of a function no page can
+reach, with the `bind` and `Proxy` taken when the binding's window objects
+are installed, before any page runs (§ 4). Not at the install itself: an
+engine call there whose allocation the engine refused would fail the
+runtime, where a refused binding must leave it usable (`clone.c` learns
+its classes at the first clone for the same reason). It reads nothing a
+page can change when it is called, so a page that puts a getter on its
+`name` that prints a function sees that print end. For everything
+else it asks the engine's
 `toString` and changes only the native form's ending, from
 `() {\n    [native code]\n}` to `() { [native code] }`. No source the engine
 accepts ends that way, so a script's function, a class, an arrow and an
@@ -392,7 +398,9 @@ Under another agent the engine's own is put back, unless the page has put
 one of its own over Chrome's, which is kept; and one a page put over the
 engine's under another agent is kept when the Chrome agent comes. A
 Chrome `toString` the page kept hold of prints as the engine's while
-Chrome's members are not installed. One difference is left: V8
+Chrome's members are not installed, and once the binding is closed: it is
+a built-in of the language, which answers whatever the binding's state.
+One difference is left: V8
 names a native function by the name it was made with, and QuickJS by its
 `name` property as it stands, so a page that redefines a native function's
 `name` sees the new name printed.
@@ -404,7 +412,9 @@ the `userAgent` and `webdriver` getters, `HTMLElement`, `Navigator`,
 `defineProperty`, a bound function, a proxy, a class, an arrow and an
 async function. The test also covers the TypeError, the descriptor, the
 three lines under another agent, the same function when Chrome's agent
-returns, and a page's own `toString` kept.
+returns, and a page's own `toString` kept;
+`dom_chrome_to_string_held_cases` a `name` getter that prints a function
+and the engine's answer once the binding is closed.
 
 ### CL.26 `isTrusted` on every event (every agent)
 

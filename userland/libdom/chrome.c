@@ -651,52 +651,32 @@ static int ua_show(os64_dom_t *dom, JSContext *ctx, JSValueConst global, unsigne
  * script's source text is never touched: no source the engine accepts
  * ends as that form does. It is put over the realm's
  * Function.prototype.toString and is native itself: named toString, of
- * length 0, writable and configurable as the engine's is; while Chrome's
- * members are not installed it prints as the engine's does. A bound
- * function and a proxy are told by their classes, learned once from one of
- * each made at the first call, since the engine's class numbers are its
- * own. */
+ * length 0, writable and configurable as the engine's is. It holds the
+ * engine's (data[1]) and prints as it does while Chrome's members are not
+ * installed, and once the binding is closed: it is an ECMAScript built-in,
+ * which answers whatever state the binding is in, so it never asks the
+ * binding's door (d_context) and reads only what the binding holds. A
+ * bound function and a proxy are told by their classes, since the
+ * engine's class numbers are its own (learn_function_classes). */
 static const char kEngineNative[] = "() {\n    [native code]\n}";
 static const char kChromeNative[] = "() { [native code] }";
 
-static int learn_function_classes(os64_dom_t *dom, JSContext *ctx)
-{
-    if (dom->fn_classes) return 0;
-    JSValueConst target = dom->to_string_chrome->value;
-    JSValue bound = JS_Call(ctx, dom->fn_bind->value, target, 0, NULL);
-    if (JS_IsException(bound)) return -1;
-    JSValue handler = JS_NewObject(ctx);
-    JSValue proxy = JS_EXCEPTION;
-    if (!JS_IsException(handler)) {
-        JSValueConst args[2] = {target, handler};
-        proxy = JS_CallConstructor(ctx, dom->fn_proxy->value, 2, args);
-        JS_FreeValue(ctx, handler);
-    }
-    if (JS_IsException(proxy)) {
-        JS_FreeValue(ctx, bound);
-        return -1;
-    }
-    dom->bound_class = JS_GetClassID(bound);
-    dom->proxy_class = JS_GetClassID(proxy);
-    dom->fn_classes = true;
-    JS_FreeValue(ctx, bound);
-    JS_FreeValue(ctx, proxy);
-    return 0;
-}
+static int learn_function_classes(os64_dom_t *dom, JSContext *ctx);
 
 static JSValue to_string(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic, JSValue *data)
 {
     (void)argc;
     (void)argv;
-    os64_dom_t *dom = d_member_callback(ctx, self, &magic, data, OS64_JS_ABI_ID);
-    if (dom == NULL) return JS_EXCEPTION;
-    if (dom->chrome_major == 0) return JS_Call(ctx, dom->to_string_engine->value, self, 0, NULL);
+    (void)magic;
+    JSClassID anchor;
+    os64_dom_t *dom = JS_GetAnyOpaque(data[0], &anchor);
+    if (d_closed(dom) || dom->chrome_major == 0) return JS_Call(ctx, data[1], self, 0, NULL);
     if (!JS_IsFunction(ctx, self))
         return JS_ThrowTypeError(ctx, "Function.prototype.toString requires that 'this' be a Function");
     if (learn_function_classes(dom, ctx) < 0) return JS_EXCEPTION;
     JSClassID id = JS_GetClassID(self);
     if (id == dom->bound_class || id == dom->proxy_class) return JS_NewString(ctx, "function () { [native code] }");
-    JSValue text = JS_Call(ctx, dom->to_string_engine->value, self, 0, NULL);
+    JSValue text = JS_Call(ctx, data[1], self, 0, NULL);
     if (JS_IsException(text)) return text;
     size_t length;
     const char *printed = JS_ToCStringLen(ctx, &length, text);
@@ -753,7 +733,7 @@ static int to_string_show(os64_dom_t *dom, JSContext *ctx)
     if (dom->to_string_chrome != NULL)
         return JS_DefinePropertyValueStr(ctx, prototype, "toString", JS_DupValue(ctx, dom->to_string_chrome->value),
                                          JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0 ? -1 : 0;
-    if (d_method(dom, ctx, prototype, "toString", to_string, 0, 0) < 0) return -1;
+    if (d_method_held(dom, ctx, prototype, "toString", to_string, 0, 0, dom->to_string_engine->value) < 0) return -1;
     return (dom->to_string_chrome = d_retain(dom, ctx, JS_GetPropertyStr(ctx, prototype, "toString"))) == NULL ? -1 : 0;
 }
 
@@ -877,6 +857,47 @@ void d_chrome_agent(os64_dom_t *dom)
         }
     }
     JS_FreeValue(ctx, prototype);
+}
+
+/* A function no page can reach, for learning the classes of a bound
+ * function and a proxy from: bind reads its target's name and length,
+ * which on this one are its own, so no page's code runs while they are
+ * learned. */
+static JSValue class_probe(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
+{
+    (void)ctx; (void)self; (void)argc; (void)argv;
+    return JS_UNDEFINED;
+}
+
+/* The classes of a bound function and a proxy, from one of each made with
+ * the bind and Proxy taken at the install. Learned at Chrome's toString's
+ * first call, inside the call's task, and not at the install: an engine
+ * call outside a task whose allocation the engine refused would be the
+ * runtime's failure, where a refused binding creation must leave it
+ * usable (learn_classes in clone.c holds the same rule). -1 with an
+ * exception pending. */
+static int learn_function_classes(os64_dom_t *dom, JSContext *ctx)
+{
+    if (dom->fn_classes) return 0;
+    JSValue probe = JS_NewCFunction(ctx, class_probe, "", 0);
+    JSValue handler = JS_NewObject(ctx);
+    JSValue bound = JS_EXCEPTION, proxy = JS_EXCEPTION;
+    if (!JS_IsException(probe) && !JS_IsException(handler)) {
+        bound = JS_Call(ctx, dom->fn_bind->value, probe, 0, NULL);
+        JSValueConst args[2] = {probe, handler};
+        if (!JS_IsException(bound)) proxy = JS_CallConstructor(ctx, dom->fn_proxy->value, 2, args);
+    }
+    int learned = JS_IsException(bound) || JS_IsException(proxy) ? -1 : 0;
+    if (learned == 0) {
+        dom->bound_class = JS_GetClassID(bound);
+        dom->proxy_class = JS_GetClassID(proxy);
+        dom->fn_classes = true;
+    }
+    JS_FreeValue(ctx, bound);
+    JS_FreeValue(ctx, proxy);
+    JS_FreeValue(ctx, handler);
+    JS_FreeValue(ctx, probe);
+    return learned;
 }
 
 /* What the Modern Web's window objects row installs for the Chrome agent,

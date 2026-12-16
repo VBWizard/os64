@@ -269,6 +269,35 @@ static void dom_chrome_to_string_cases(void)
                "chrome-to-string-page");
     fixture_free(&f);
 }
+
+/* Chrome's toString reads nothing a page can change: a `name` getter on
+ * it that prints a function ends, before its first call as after; and
+ * once the binding is closed it answers as the engine's does. */
+static void dom_chrome_to_string_held_cases(void)
+{
+    os64_dom_options_t options = os64_dom_default_options();
+    options.url = "https://example.test/";
+    DomFixture f = fixture_new(&options);
+    if (!fixture_ready(&f)) return;
+    chrome_agent = CHROME_UA;
+    os64_dom_set_user_agent(f.binding, chrome_agent_of, NULL);
+    dom_script(&f, CHROME_ASSERT
+        "Object.defineProperty(Function.prototype.toString,'name',{get(){return String(()=>1)},configurable:true});"
+        "assert(String(function f(){})==='function f(){}','a script\\'s function, its first print');"
+        "var t=String(Function.prototype.toString);"
+        "assert(t==='function ()=>1() { [native code] }',t);"
+        "function a(){}assert(String(a.bind(null))==='function () { [native code] }','a bound function');"
+        "assert(String(new Proxy(a,{}))==='function () { [native code] }','a proxy');"
+        "assert(String([].push)===" CHROME_NATIVE("push") ",'a later print');"
+        "window.held=Function.prototype.toString;",
+        "chrome-to-string-name-getter");
+    os64_dom_drain(f.binding);
+    dom_script(&f, CHROME_ASSERT
+        "var t=held.call([].push);assert(t==='function push() {\\n    [native code]\\n}',JSON.stringify(t));"
+        "function b(){}assert(held.call(b)==='function b(){}','a script\\'s function, closed');",
+        "chrome-to-string-closed");
+    fixture_free(&f);
+}
 #undef CHROME_NATIVE
 
 /* THE AGENT CHANGES UNDER A LIVE PAGE (CHROME_LIKE.md § 4's table): every
@@ -512,6 +541,7 @@ static void dom_chrome_cases(void)
     dom_chrome_window_cases();
     dom_chrome_ua_cases();
     dom_chrome_to_string_cases();
+    dom_chrome_to_string_held_cases();
     dom_chrome_agent_change_cases();
 }
 

@@ -798,9 +798,10 @@ struct os64_dom {
     /* Function.prototype.toString under the Chrome agent (chrome.c):
      * Function.prototype, the engine's toString, bind and Proxy, taken at
      * the binding's install (d_chrome_install), before any page ran, and
-     * Chrome's own toString, made the first time it is put in place; with
-     * which a bound function's class and a proxy's are learned at its
-     * first call (fn_classes). NULL without the Modern Web's switch. */
+     * Chrome's own toString, made the first time it is put in place; NULL
+     * without the Modern Web's switch. A bound function's class and a
+     * proxy's are learned at Chrome's toString's first call (fn_classes),
+     * with that bind and Proxy, from a function no page can reach. */
     DValue *fn_prototype, *to_string_engine, *to_string_chrome, *fn_bind, *fn_proxy;
     JSClassID bound_class, proxy_class;
     bool fn_classes;
@@ -1354,6 +1355,9 @@ DBrowsingContext *d_frame_child(const DBrowsingContext *parent, const os64_html_
 int d_frame_ask(os64_dom_t *holder, const os64_html_node_t *element);
 void d_frame_list_free(os64_dom_t *dom);
 void d_navigation_authority_free(os64_dom_cluster_t *);
+/* Whether the binding is closed, or its cluster poisoned or drained: what
+ * d_context refuses first, for a member that answers without it. */
+bool d_closed(const os64_dom_t *dom);
 bool d_context(os64_dom_t *dom, JSContext *ctx, const char *abi);
 /* Scheduling eligibility is separate from retained-object usability. */
 bool d_activity_eligible(const os64_dom_t *dom);
@@ -1473,6 +1477,9 @@ bool d_same_object(JSValueConst value, const DValue *held);
  * argument at or past the length only after checking that count. */
 int d_method(os64_dom_t *dom, JSContext *ctx, JSValueConst target,
              const char *name, JSCFunctionData *fn, int argc, int magic);
+/* d_method whose function also holds `held`, its data[1]. */
+int d_method_held(os64_dom_t *dom, JSContext *ctx, JSValueConst target, const char *name, JSCFunctionData *fn,
+                  int argc, int magic, JSValueConst held);
 /* `function`'s name made `prefix` and `name` together, as WebIDL names a
  * member's function (§ 3.7): "" and an operation's or an interface's
  * identifier, "get " or "set " and an attribute's. A function the engine

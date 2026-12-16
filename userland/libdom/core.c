@@ -168,9 +168,14 @@ JSValue d_page_error(JSContext *ctx, int64_t status)
  * and the internal callbacks made with JS_NewCFunctionData the context
  * they were called in; either may be no usable member's, and the walk
  * below refuses it, the one question here about the caller. */
+bool d_closed(const os64_dom_t *dom)
+{
+    return dom == NULL || dom->closed || (dom->cluster && (dom->cluster->poisoned || dom->cluster->drained));
+}
+
 bool d_context(os64_dom_t *dom, JSContext *ctx, const char *abi)
 {
-    if (dom == NULL || dom->closed || (dom->cluster && (dom->cluster->poisoned || dom->cluster->drained))) {
+    if (d_closed(dom)) {
         d_error(ctx, "InvalidStateError", "DOM binding is closed");
         return false;
     }
@@ -636,8 +641,15 @@ int d_function_name(JSContext *ctx, JSValueConst function, const char *prefix, c
 int d_method(os64_dom_t *dom, JSContext *ctx, JSValueConst target,
              const char *name, JSCFunctionData *fn, int argc, int magic)
 {
+    return d_method_held(dom, ctx, target, name, fn, argc, magic, JS_UNDEFINED);
+}
+
+int d_method_held(os64_dom_t *dom, JSContext *ctx, JSValueConst target, const char *name, JSCFunctionData *fn,
+                  int argc, int magic, JSValueConst held)
+{
     magic = d_window_member_magic(dom, ctx, target, name, magic, 0);
-    JSValue function = JS_NewCFunctionDataOwnRealm(ctx, fn, argc, magic, 1, &dom->anchor->value);
+    JSValueConst data[2] = {dom->anchor->value, held};
+    JSValue function = JS_NewCFunctionDataOwnRealm(ctx, fn, argc, magic, JS_IsUndefined(held) ? 1 : 2, data);
     if (JS_IsException(function)) return -1;
     name_host_function((const void *)fn, magic, "", name);
     if (d_function_name(ctx, function, "", name) < 0) {
