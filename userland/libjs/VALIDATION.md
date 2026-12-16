@@ -963,7 +963,9 @@ Each group asked Chrome 159 first, from pages in the kit's
   host holds 11 of them under `v8`; with the first line written with its
   NULs ending it, the nine of the first line fail. Chrome's words for an
   engine error naming such a value keep the NUL too; yonder's still end
-  it (DEBTS.md).
+  it (DEBTS.md): Chrome's `Reflect.construct(new Error('a\0b'), [])` is
+  `Error: a\u0000b is not a constructor`, yonder's under `v8` is
+  `Error: a is not a constructor`.
 - The frames' text that waits for the first read is read back as
   written, a host's script address included: the runtime host answers
   three addresses holding `C0 80`, a lone `C0`, and `C0 C0 81 C0`, and
