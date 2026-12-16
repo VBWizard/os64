@@ -878,16 +878,23 @@ static void discard_exception(JSContext *context)
     JS_FreeValue(context, secondary);
 }
 
-/* Appends each of `parts` (NULL ends them) at *at; false once one did
- * not fit, leaving what did. */
+/* Appends a frame's line at *at: each of `parts` (NULL ends them), then
+ * the newline that ends it; false once one did not fit, leaving what did.
+ * A byte of a part below 0x20, and 0x7F, is written as '?': a function's
+ * name is the page's to write, and a line break in one would make a frame
+ * two lines, the first of them in any place it liked. */
 static bool stack_put(char *out, size_t cap, size_t *at, const char *const *parts)
 {
     for (; *parts != NULL; parts++)
         for (const char *p = *parts; *p != 0; p++) {
             if (*at + 1 >= cap) return false;
-            out[(*at)++] = *p;
+            unsigned char c = (unsigned char)*p;
+            out[(*at)++] = c < 0x20 || c == 0x7F ? '?' : (char)c;
             out[*at] = 0;
         }
+    if (*at + 1 >= cap) return false;
+    out[(*at)++] = '\n';
+    out[*at] = 0;
     return true;
 }
 
@@ -913,14 +920,16 @@ JS_PUBLIC bool os64_js_error_stack(JSContext *context, JSValue error, char *out,
         if (frame.line != 0)
             os64_snprintf(place, sizeof(place), ":%d:%d", frame.line, frame.column);
         const char *shown = name != NULL && name[0] != 0 ? name : "<anonymous>";
+        /* A frame with a function and no script is "f (<anonymous>)", as
+         * V8 writes it, so that a name is never the last thing on a line,
+         * where a reader takes the place from. */
         if (whole && frame.kind == JS_ERROR_FRAME_COMPILE)
-            whole = stack_put(out, cap, &at, (const char *const[]){"    at ", file, place, "\n", NULL});
+            whole = stack_put(out, cap, &at, (const char *const[]){"    at ", file, place, NULL});
         else if (whole && frame.kind == JS_ERROR_FRAME_NATIVE)
-            whole = stack_put(out, cap, &at, (const char *const[]){"    at ", shown, " (native)\n", NULL});
-        else if (whole && file != NULL)
-            whole = stack_put(out, cap, &at, (const char *const[]){"    at ", shown, " (", file, place, ")\n", NULL});
+            whole = stack_put(out, cap, &at, (const char *const[]){"    at ", shown, " (native)", NULL});
         else if (whole)
-            whole = stack_put(out, cap, &at, (const char *const[]){"    at ", shown, "\n", NULL});
+            whole = stack_put(out, cap, &at, (const char *const[]){"    at ", shown, " (",
+                                                                   file != NULL ? file : "<anonymous>", place, ")", NULL});
         if (file != NULL) JS_FreeCString(context, file);
         if (name != NULL) JS_FreeCString(context, name);
     }
@@ -943,34 +952,19 @@ static void diagnostic(os64_js_runtime_t *runtime, JSContext *context, JSValueCo
         discard_exception(context);
     }
     if (!JS_IsObject(value) || observe(runtime)) return;
-    /* An Error's frames are the engine's capture, which no script can
-     * change; its `stack` is the page's and names scripts by address. A
-     * value with no capture is read as it always was. */
+    /* The frames are the engine's capture, which no script can change, and
+     * only those: a host reads a place from this text, and a `stack` is
+     * the page's to write, so a value holding no capture leaves it empty. */
     bool cut = false;
-    if (os64_js_error_stack(context, value, out->stack_trace, sizeof(out->stack_trace), &cut)) {
+    if (os64_js_error_stack(context, value, out->stack_trace, sizeof(out->stack_trace), &cut))
         out->diagnostic_truncated |= cut;
-        return;
-    }
-    JSValue stack = JS_GetPropertyStr(context, value, "stack");
-    if (JS_IsException(stack)) {
-        discard_exception(context);
-    } else if (JS_IsString(stack)) {
-        text = JS_ToCString(context, stack);
-        if (text != NULL) {
-            out->diagnostic_truncated |= copy_text(out->stack_trace, sizeof(out->stack_trace), text);
-            JS_FreeCString(context, text);
-        } else {
-            discard_exception(context);
-        }
-    }
-    JS_FreeValue(context, stack);
 }
 
 /* A checkpoint must not create more jobs by calling a rejection reason's
- * toString. Read string data on a real Error (its frames are the engine's
- * capture when it has one, os64_js_error_stack, else its own `stack`), or
- * render a primitive; other objects keep the fixed fallback. Error proxies
- * do not pass JS_IsError. */
+ * toString. Read string data on a real Error (its own `message`, and its
+ * frames from the engine's capture, os64_js_error_stack, never its
+ * `stack`, as diagnostic says), or render a primitive; other objects keep
+ * the fixed fallback. Error proxies do not pass JS_IsError. */
 static void rejection_diagnostic(os64_js_runtime_t *runtime, JSContext *context, JSValueConst value,
                                  os64_js_outcome_t *out)
 {
@@ -980,17 +974,10 @@ static void rejection_diagnostic(os64_js_runtime_t *runtime, JSContext *context,
         return;
     }
     if (!JS_IsError(context, value) || observe(runtime)) return;
-    const char *names[] = {"message", "stack"};
-    char *fields[] = {out->message, out->stack_trace};
-    const size_t sizes[] = {sizeof(out->message), sizeof(out->stack_trace)};
-    for (size_t i = 0; i < 2 && !observe(runtime); i++) {
-        bool cut = false;
-        if (i == 1 && os64_js_error_stack(context, value, out->stack_trace, sizeof(out->stack_trace), &cut)) {
-            out->diagnostic_truncated |= cut;
-            break;
-        }
-        JSAtom name = JS_NewAtom(context, names[i]);
-        if (name == JS_ATOM_NULL) { discard_exception(context); break; }
+    JSAtom name = JS_NewAtom(context, "message");
+    if (name == JS_ATOM_NULL) {
+        discard_exception(context);
+    } else {
         JSPropertyDescriptor descriptor = {0};
         int present = JS_GetOwnProperty(context, &descriptor, value, name);
         JS_FreeAtom(context, name);
@@ -999,7 +986,7 @@ static void rejection_diagnostic(os64_js_runtime_t *runtime, JSContext *context,
             if (JS_IsString(descriptor.value)) {
                 const char *text = JS_ToCString(context, descriptor.value);
                 if (text != NULL) {
-                    out->diagnostic_truncated |= copy_text(fields[i], sizes[i], text);
+                    out->diagnostic_truncated |= copy_text(out->message, sizeof(out->message), text);
                     JS_FreeCString(context, text);
                 } else discard_exception(context);
             }
@@ -1008,6 +995,9 @@ static void rejection_diagnostic(os64_js_runtime_t *runtime, JSContext *context,
             JS_FreeValue(context, descriptor.setter);
         }
     }
+    bool cut = false;
+    if (!observe(runtime) && os64_js_error_stack(context, value, out->stack_trace, sizeof(out->stack_trace), &cut))
+        out->diagnostic_truncated |= cut;
 }
 
 static os64_js_status_t enter(os64_js_runtime_t *runtime, os64_js_outcome_t *out)

@@ -584,9 +584,21 @@ os64_js_status_t os64_js_set_rejection_router(os64_js_runtime_t *runtime, const 
  * patch 0053) and no script can change: the frames written as QuickJS
  * writes a stack, a frame a line, "    at f (file:line:col)", each script
  * under the name it was compiled under. An Error's `stack` is the page's
- * and names scripts by address; this text is the host's. False, with
- * `out` empty, for a value holding no frames. *truncated (may be NULL)
- * when the text did not fit, or stopped where the engine could not
- * allocate a name's text, whose exception is discarded. No script runs. */
+ * and names scripts by address; this text is the host's.
+ *
+ * Its form, which a reader may rest on whatever a page named its
+ * functions: every frame is one line, ended by a newline, and a byte below
+ * 0x20 or 0x7F in a name or file is written as '?'. A script's frame is
+ * "    at f (file:line:col)", or "    at f (file)" with no line known,
+ * and "    at f (<anonymous>)" with no script known; a native one
+ * "    at f (native)"; where a compile failed, "    at file:line:col",
+ * or the file alone. The function's name is never the end of a line, so
+ * the place a reader takes from a line's end is the frame's own. A line
+ * with no newline was cut short.
+ *
+ * False, with `out` empty, for a value holding no frames. *truncated (may
+ * be NULL) when the text did not fit, or stopped where the engine could
+ * not allocate a name's text, whose exception is discarded. No script
+ * runs. */
 bool os64_js_error_stack(JSContext *context, JSValue error, char *out, size_t cap, bool *truncated);
 #endif

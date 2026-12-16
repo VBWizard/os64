@@ -1403,13 +1403,20 @@ changes none of it.
 
 `os64_js_error_stack(ctx, error, out, cap, &truncated)` writes those
 frames as the classic text, one `    at name (file:line:column)` a line
-(`    at file:line:column` for a compile frame, `    at name (native)` for
+(`    at name (<anonymous>)` for a script frame with no script known,
+`    at file:line:column` for a compile frame, `    at name (native)` for
 a native one), under the compiled names, and answers whether the value
 held frames; `out` is "" when it held none, and `truncated` says whether
-a frame did not fit or a name could not be read. It runs no script. The
-runtime's outcome and a rejection's record read it, so neither can be
-moved by what a page wrote in `stack`; a value with no frames is read as
-it always was.
+a frame did not fit or a name could not be read. It runs no script. A
+function's name is the page's, so its form holds whatever the page named
+a function: every frame is one line ended by a newline, a byte below
+0x20 or 0x7F in a name or file is written as `?`, and a name never ends a
+line, so the place a reader takes from a line's end is the frame's own
+(js_engine.h says the same beside the declaration). The runtime's outcome
+and a rejection's record read it, so neither can be moved by what a page
+wrote in `stack` or named a function; a value with no frames leaves the
+outcome's `stack_trace` empty, since a `stack` it carries is the page's
+text.
 
 `JS_SetScriptAddressHandler(ctx, handler, opaque)` names scripts in the
 page-visible `stack` (and a SyntaxError's `fileName`): when the engine

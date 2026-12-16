@@ -1920,8 +1920,9 @@ else a fixed phrase.
 Its filename is the address of the script whose failure it is (the one
 the host gave `os64_dom_script_name`), else the page's; its line and
 column are the first placed frame of the frames the engine captured when
-the Error was made (libjs's `os64_js_error_stack`; a `stack` the page
-wrote moves nothing), counted from the start of the script the engine
+the Error was made, read from the frames themselves (`JS_GetErrorFrames`;
+a `stack` the page wrote, or a name it gave a function, moves nothing),
+counted from the start of the script the engine
 compiled (an inline script's from the script, not the document), else
 where the running script is when the binding is the one reporting, else
 0. The place is read from those frames; whose failure it is never is.
@@ -1972,7 +1973,9 @@ and nothing the page wrote is read, `d_error_stack`) into the outcome's
 beside the message. A DOMException carries none here, nor does a thrown
 primitive (DEBTS.md). A host finds where a failure happened with
 `os64_dom_stack_frame` (a stack's first frame that names a place in a
-script) and `os64_dom_frame_script` (the address of the script that
+script, read from the line's end, which `os64_js_error_stack`'s form keeps
+the frame's own whatever a page named its functions) and
+`os64_dom_frame_script` (the address of the script that
 frame's file names, or the page's own), rather than reading the engine's
 text itself; yonder's record is the first such host
 (YONDER_DIAGNOSTICS.md).

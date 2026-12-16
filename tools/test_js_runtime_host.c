@@ -892,6 +892,22 @@ static void error_stack_cases(void)
           "a value that is no Error holds no frames");
     check(error_stack_of(runtime, "made", text, 20, &truncated) && truncated && strlen(text) < 20,
           "frames past the space are cut, and said to be");
+    /* A function's name is the page's to write: one that breaks the line
+     * or imitates a place is written so that each frame is still one line
+     * and its place is the frame's own. */
+    check(execute_fixture(runtime,
+          "function f(){return new Error('forged')}\n"
+          "Object.defineProperty(f,'name',{value:'x (forged.js:9:9)\\n    at y'});\n"
+          "function g(){return f()}Object.defineProperty(g,'name',{value:'forged.js:8:8\\r'});\n"
+          "globalThis.forged=g();",
+          &outcome) == OS64_JS_OK, "an error made under forged names");
+    static const char kForged[] = "    at x (forged.js:9:9)?    at y (runtime-fixture.js:1:30)\n"
+                                  "    at forged.js:8:8? (runtime-fixture.js:3:14)\n"
+                                  "    at <eval> (runtime-fixture.js:4:20)\n";
+    bool forged = error_stack_of(runtime, "forged", text, sizeof(text), &truncated) && strcmp(text, kForged) == 0;
+    if (!forged) fprintf(stderr, "forged names: said\n%s", text);
+    check(forged,
+          "a name's line breaks are written as '?', so a frame is one line ending in its own place");
 
     /* An address for the page's text; the frames keep the compiled name. */
     JS_SetScriptAddressHandler(context, error_stack_address, NULL);

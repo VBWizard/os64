@@ -975,12 +975,17 @@ the error: for each, the script's name as compiled, the line, the column
 and the function's name, or that the frame is native, or that it is the
 place a compile failed. The block lives and dies with the error, and a
 page can neither see it nor change it. The host reads it with
-`JS_GetErrorFrames`. libjs's `os64_js_error_stack` writes those frames as
-the engine always wrote a stack, under the compiled names, and that text
-is what libdom's readers and an outcome's `stack_trace` read: the error
-event's place (`error_location`, which `os64_dom_stack_frame` parses),
-`d_error_stack`, and the runtime's diagnostic. A `stack` the page wrote is
-the page's own text and no longer moves an error's place.
+`JS_GetErrorFrames`, and libdom's error event takes its place from the
+frames themselves (`error_location`: the first frame of a script with a
+place). libjs's `os64_js_error_stack` writes those frames as the engine
+always wrote a stack, under the compiled names, and that text is an
+outcome's `stack_trace` (the runtime's diagnostic, `d_error_stack`),
+which a host parses with `os64_dom_stack_frame`. A function's name is the
+page's to write, so the text keeps a form no name can break: one frame a
+line, a control character in a name written as `?`, and a name never the
+end of a line, where the place is read from. A `stack` the page wrote is
+the page's own text and moves nothing, and neither does a name; a value
+holding no frames gives the outcome no `stack_trace` at all.
 
 **The text the page sees is laid out from the block**, under the
 context's dialect, naming each script by its address. The engine asks one

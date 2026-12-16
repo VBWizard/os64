@@ -770,7 +770,10 @@ bool os64_dom_stack_frame(const char *stack, os64_dom_frame_t *frame)
             *frame = (os64_dom_frame_t){.file = text, .file_length = (size_t)(file_end - text),
                                         .line = line, .column = column};
             /* "f (file:line:col)": the file is after the last " (", the
-             * function before it; the binding's names hold no " (". */
+             * function before it. A function's name is the page's and may
+             * hold " (" too; the search runs back from the place, so it
+             * finds the one the writer put before the file, which is a
+             * name the binding or the engine gave and holds none. */
             if (last != end)
                 for (const char *open = file_end; open > text + 1; open--)
                     if (open[-1] == '(' && open[-2] == ' ') {
@@ -807,19 +810,32 @@ bool d_error_stack(JSContext *ctx, JSValueConst error, char *out, size_t cap)
 }
 
 /* Where an error was made, its line and column: the first frame the
- * engine captured that names a place (os64_dom_stack_frame, over the
- * frames as os64_js_error_stack writes them). Never the page's `stack`,
- * which the page may write. It says where, never whose: that is the
- * script's name's (running_script), which no text decides. */
+ * engine captured (JS_GetErrorFrames) that names a place in a script, read
+ * from the frames themselves, so no text a page chose (its `stack`, its
+ * functions' names) is parsed for it. A native frame has no place, and a
+ * compile that failed in a file the engine or the binding names in angle
+ * brackets (JSON text, eval'd source) is no script's: each is passed over.
+ * It says where, never whose: that is the script's name's
+ * (running_script), which no text decides. */
 static void error_location(JSContext *ctx, JSValueConst error, uint32_t *line, uint32_t *col)
 {
     *line = *col = 0;
-    char text[OS64_JS_STACK_TRACE_CAP];
-    os64_dom_frame_t frame;
-    (void)d_error_stack(ctx, error, text, sizeof(text));
-    if (os64_dom_stack_frame(text, &frame)) {
-        *line = frame.line;
-        *col = frame.column;
+    int count = JS_GetErrorFrames(ctx, error, 0, NULL, 0);
+    for (int i = 0; i < count; i++) {
+        JSErrorFrame frame;
+        JS_GetErrorFrames(ctx, error, i, &frame, 1);
+        if (frame.kind == JS_ERROR_FRAME_NATIVE || frame.file == JS_ATOM_NULL || frame.line <= 0) continue;
+        if (frame.kind == JS_ERROR_FRAME_COMPILE) {
+            const char *file = JS_AtomToCString(ctx, frame.file);
+            if (file == NULL) { discard(ctx); continue; }
+            size_t length = os64_strlen(file);
+            bool bracketed = length >= 2 && file[0] == '<' && file[length - 1] == '>';
+            JS_FreeCString(ctx, file);
+            if (bracketed) continue;
+        }
+        *line = (uint32_t)frame.line;
+        *col = frame.column > 0 ? (uint32_t)frame.column : 0;
+        return;
     }
 }
 

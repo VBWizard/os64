@@ -835,6 +835,27 @@ static void dom_report_stack_cases(void)
     check(strstr(outcome.stack_trace, ":99:") == NULL && strstr(outcome.stack_trace, "os64-script:0:2:") != NULL,
           "stack: the record keeps where it was made");
     report_log_is(&f, "'" REPORT_URL " 2 16'", "stack: and so does the event");
+    /* Nor does a function's name, which the page may write to break the
+     * line and imitate a place: the event's place is read from the frames
+     * themselves, and the record's text keeps a frame a line, ending in
+     * its own place, which is what a host's reader takes. */
+    check(report_script(&f, "\nfunction f(){throw new Error('x')}"
+                        "Object.defineProperty(f,'name',{value:'g (os64-script:0:99:7)\\n    at h'});f()",
+                        "page.html#inline-5", NULL, &outcome) == OS64_JS_EXCEPTION, "stack: a forged name");
+    os64_dom_frame_t forged;
+    check(strstr(outcome.stack_trace, "    at g (os64-script:0:99:7)?    at h (os64-script:0:2:29)\n") ==
+              outcome.stack_trace &&
+          os64_dom_stack_frame(outcome.stack_trace, &forged) && forged.line == 2 && forged.column == 29,
+          "stack: the record's frame is one line, and its place the throw's");
+    report_log_is(&f, "'" REPORT_URL " 2 29'", "stack: and the event's is too");
+    /* The event's place is a frame's, not the text's: a native frame named
+     * past the record's space leaves the text no whole line, and the place
+     * is still the script frame that called it. */
+    check(report_script(&f, "\nObject.defineProperty(Array.prototype.map,'name',{value:'m'.repeat(1100)});"
+                        "try{[1].map(null)}finally{Object.defineProperty(Array.prototype.map,'name',{value:'map'})}",
+                        "page.html#inline-5", NULL, &outcome) == OS64_JS_EXCEPTION &&
+          strchr(outcome.stack_trace, '\n') == NULL, "stack: a native frame's name fills the record");
+    report_log_is(&f, "'" REPORT_URL " 2 87'", "stack: and the event's place is the script's frame");
     /* The page's own script failing to compile names its address too. */
     dom_script(&f, "onerror=function(m,s,l,c,e){"
                "log.push(first(e),e.fileName,l)};", "stack: the page hears a compile error");
