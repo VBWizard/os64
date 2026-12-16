@@ -951,6 +951,59 @@ profiles (43,350 and 144,161 checks, 0 failures, 0 live allocations). test262's
 patch (654 of 654). `tools/test_js_prepare.py` pins the three-argument
 compensation.
 
+## The outside review's fourth round validation
+
+Chrome 159 was asked first, from pages in the kit's `chrome-like/d5/`
+served on 127.0.0.1 (`r4_own_code.html` and `r4_own_code_b.html`, the
+answers in `chrome_r4_own_code.txt` and `chrome_r4_own_code_b.txt`,
+yonder's beside them in `yonder_r4_own_code.txt`). An error the
+platform's own code throws is placed on the page statement's line: two
+bad stream strategies, a bad stream type, a second `getReader`, two Intl
+constructors, `OfflineAudioContext(0, 0, 0)`, `adoptedStyleSheets = [1]`,
+`createElement('')`, three Web Audio members, and a Streams throw under
+`Error.stackTraceLimit` 0 and 1; a page function the platform calls (a
+`start` that throws) is placed in the page function.
+
+- An error a host implementation throws is placed at the page's call
+  (patch 0062). Before, the capture labelled a frame of the Streams
+  script, prepared with `JS_PrepareHostImplementation`, a script frame,
+  and the error event took it: a bad `highWaterMark` on the page's line
+  3 was placed at 292:54 and a second `getReader` at 970:61. Now such a
+  frame is `JS_ERROR_FRAME_HOST`, with its name and place kept, which
+  `error_location` passes over as it passes a native frame, so the two
+  are placed at 3:21 and 3:15; the record still starts in
+  `os64-streams`. Under `v8` the frames taken past the limit run on to
+  the first frame that is no host implementation's. The runtime host
+  prepares a script and throws from it in both dialects (its frame is
+  `HOST` with its name, file and line, the record's text is a script
+  frame's, and a limit of 0 still reaches the page's frame); the DOM
+  host's report part places both Streams cases on the page's line in a
+  binding with the composed callback settings. Three hand mutants: the
+  place-finder taking `HOST` fails two DOM checks a profile; the capture
+  labelling the frame a script's again fails three runtime checks and
+  two DOM checks a profile; the walk past the limit stopping at a host
+  implementation's frame fails the limit-0 check.
+- The class, measured and booked, not prepared here (DEBTS.md): the
+  Streams script is a host implementation only in a binding with the
+  composed callback settings, and `<intl>`, `[Web Audio]` and the
+  `adoptedStyleSheets` factory are none, so an error each throws is
+  still placed inside it (the Streams script unprepared at the same
+  places as before, Intl at 2761:83 and 1413:59, Web Audio at 60:61 and
+  125:77, the factory at 1:1549), where Chrome places it on the page's
+  line. The Streams generator is never called, so no frame of it is
+  taken.
+
+The gates, once, on the final tree: `tools/test_js_prepare.py` passes;
+the runtime host 43,895 and 144,667 checks, 0 failures, 0 live
+allocations (the third round's counts and the host frame cases); the
+contract-header, port, realms (21,305), engine and support (43,862)
+gates pass; test262 under the default dialect 11,379 of 11,697, failure
+for failure as in the third round; the DOM host's 155 parts 707,496 and
+1,249,259 checks, 0 failed; yonder's scripted-page host 57,996 with
+frames and 29,092 without, 0 failed; the root make and
+`tools/test_js_image.py` pass; `tools/stale_refs.sh`, the tracker check
+and `git diff --check` are clean.
+
 ## The outside review's third round validation
 
 Each group asked Chrome 159 first, from pages in the kit's
