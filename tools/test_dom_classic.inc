@@ -238,9 +238,10 @@ static void dom_classic_cases(void)
         "var names=Object.getOwnPropertyNames(RegExp);assert(names.indexOf('input')<names.indexOf('$9')&&names.indexOf('$9')<names.indexOf('escape'));",
         "classic-regexp-legacy-statics");
     /* The binding's own matching (a control's pattern) leaves the page's
-     * statics alone, as Chrome's does, and recording is on again after a
-     * match that threw (a stack overflow as the recursion unwinds, met by
-     * checkValidity at whatever depth it is). */
+     * statics alone, as Chrome's does, and recording is on again after
+     * checkValidity is called at the stack's edge, wherever in it the
+     * overflow lands. A failure inside the match itself is the sweep's to
+     * prove (dom_classic_statics_sweep). */
     dom_script(&f,CLASSIC_ASSERT
         "/(a)/.exec('a');var input=document.createElement('input');input.pattern='(b)';input.value='b';"
         "assert(input.checkValidity()&&input.validity.valid);"
