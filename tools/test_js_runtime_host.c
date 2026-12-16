@@ -1322,6 +1322,43 @@ static void nul_cases(void)
     os64_js_destroy(runtime);
 }
 
+/* THE HOST'S ADDRESS IS READ BACK AS GIVEN (libjs patch 0054): a v8
+ * stack's frames wait for the first read in an escaped form, in which a
+ * C0 is an escape, so an address holding the bytes C0 80, or a lone C0,
+ * is still the host's bytes at the read: a frame's place under v8 is the
+ * text the default dialect shows for it. */
+static const char *escape_address(void *opaque, const char *name)
+{
+    return strcmp(name, "runtime-fixture.js") == 0 ? (const char *)opaque : NULL;
+}
+
+static void address_escape_cases(void)
+{
+    static const char *const kAddresses[] = {"https://a.test/x\xc0\x80y.js", "https://a.test/x\xc0y.js",
+                                             "https://a.test/\xc0\xc0\x81\xc0"};
+    os64_js_config_t config = fixture_config();
+    os64_js_outcome_t outcome;
+    os64_js_runtime_t *runtime = create_fixture(&config);
+    if (!runtime) return;
+    JSContext *context = os64_js_context(runtime, OS64_JS_ABI_ID, &outcome);
+    check(execute_fixture(runtime,
+          "globalThis.place=function(){var l=(function f(){return new Error('e')})().stack.split('\\n');"
+          "for(var i=0;i<l.length;i++){var m=/^    at f \\((.*):\\d+:\\d+\\)$/.exec(l[i]);if(m)return m[1]}return 'none'};",
+          &outcome) == OS64_JS_OK, "the addresses' fixture");
+    for (size_t a = 0; a < sizeof(kAddresses) / sizeof(kAddresses[0]); a++) {
+        JS_SetScriptAddressHandler(context, escape_address, (void *)kAddresses[a]);
+        check(JS_SetErrorDialect(context, JS_ERROR_DIALECT_DEFAULT) == 0, "the address's default dialect");
+        check(execute_fixture(runtime, "globalThis.shown=place()", &outcome) == OS64_JS_OK, "the default's place");
+        check(dialect_says(runtime, "return shown!=='none'&&shown.indexOf('https://a.test/')==0", "true"),
+              "the default dialect shows the host's address");
+        check(JS_SetErrorDialect(context, JS_ERROR_DIALECT_V8) == 0, "the address's v8 dialect");
+        check(dialect_says(runtime, "var p=place();return p===shown||JSON.stringify([p,shown])", "true"),
+              "under v8 a frame's place is the host's address as the default shows it");
+    }
+    JS_SetScriptAddressHandler(context, NULL, NULL);
+    os64_js_destroy(runtime);
+}
+
 /* WHAT AN UNREAD ERROR COSTS (libjs patch 0054, CHROME_LIKE.md § 5 CL.12):
  * errors of one class made the same way share their shapes in either
  * dialect, and under v8 an error never read holds Error.stackTraceLimit's
@@ -5015,6 +5052,7 @@ int main(int argc, char **argv)
     capture_refusal_cases();
     rope_cases();
     nul_cases();
+    address_escape_cases();
     error_wording_cases();
     symbol_dispose_cases();
     legacy_caller_cases();

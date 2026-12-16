@@ -625,9 +625,11 @@ so where V8 runs a getter or an object's `toString` yonder writes `Error`
 `ToString` writes it (`5: m`, `null: m`), which runs nothing either. The
 name and the message are written whole, every unit of them, a NUL too, as
 Chrome 159 keeps them (the kit's `chrome-like/d5/chrome_r2_nul.txt`), and
-so is a frame's function name: the frames' text waits as a C string with
-each NUL as the two bytes `C0 80`, which UTF-8 never writes otherwise,
-and the first read makes them a NUL again. The words of an engine error
+so is a frame's function name: the frames' text waits as a C string in
+which the byte `C0` is an escape (`C0 80` a NUL, `C0 81` a `C0`; the
+engine's UTF-8 never holds a `C0`, a host's script address may), and the
+first read reads every escape back, so the name, the message, the
+frames' names and a host's address are what was written. The words of an engine error
 naming such a value still end it at the NUL (DEBTS.md).
 
 **It is laid out at the first read, as V8 does.** The frames are taken

@@ -347,12 +347,16 @@ first line (`js_error_header_part` reads `name` and `message` as data
 properties only, a string or a primitive `JS_ToString` writes without
 running anything, and `js_error_header_put` writes the line, a rope
 whole) at the first read, and whose free frees
-the text. `dbuf_put_jsstring` takes how a NUL is written: the line and a
-frame's function name keep it, as the bytes `C0 80` (Java's modified
-UTF-8; valid UTF-8 never holds a `C0`), which the first read turns back
-into a NUL before `JS_NewStringLen` makes the string from its length, and
-the C strings an error's words and the default's frames are made of end
-there, as `%s` does. `js_autoinit_free` gains that free. Under `v8` an Error that
+the text. The text that waits for the first read is in an escaped form
+(`JS_TEXT_ESCAPED`) in which the byte `C0` is an escape: `C0 80` a NUL,
+as `dbuf_put_jsstring` writes one in the line and a frame's function
+name, and `C0 81` a `C0`, as `dbuf_put_host_text` writes one in a host's
+script address (the engine's own UTF-8 never holds a `C0`). The first
+read reads every escape back in place before `JS_NewStringLen` makes
+the string from its length, so the text is read back as exactly what
+was written. The C strings an error's words and the default's frames
+are made of (`JS_TEXT_CSTRING`) end at a NUL, as `%s` does, and take the
+host's address as given. `js_autoinit_free` gains that free. Under `v8` an Error that
 already holds a capture is not laid out again where it is thrown
 (`is_backtrace_needed`). `js_error_stack_first` adds `stack`, holding
 no frames, to an Error the engine makes under `v8` before its `message`,

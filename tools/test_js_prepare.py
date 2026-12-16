@@ -70,10 +70,15 @@ class PrepareTests(unittest.TestCase):
                       '        p->u.opaque = capture;\n', source)
         self.assertIn('            if (b->is_host_implementation) {\n'
                       '                dbuf_printf(&dbuf, " (native)");\n', source)
-        self.assertIn('                js_backtrace_put_file(b->realm, &dbuf, b->debug.filename);\n', source)
+        self.assertIn('                js_backtrace_put_file(b->realm, &dbuf, b->debug.filename, JS_TEXT_CSTRING);\n',
+                      source)
         # 0054 lays out a v8 stack's frames when they are taken and its
         # first line at the first read, frees the frames' text with the lazy
         # property, and never lays an error out again where it is thrown.
+        # The text that waits is escaped, the host's address too, and read
+        # back whole.
+        self.assertIn('            js_backtrace_put_file(b->realm, dbuf, b->debug.filename, JS_TEXT_ESCAPED);\n',
+                      source)
         self.assertIn('    js_error_stack_autoinit, /* JS_AUTOINIT_ID_ERROR_STACK */\n', source)
         self.assertIn('    if (js_autoinit_get_id(pr) == JS_AUTOINIT_ID_ERROR_STACK)\n'
                       '        js_free_rt(rt, pr->u.init.opaque);\n', source)
