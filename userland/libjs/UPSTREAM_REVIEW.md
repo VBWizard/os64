@@ -338,8 +338,10 @@ leaves the default's text alone. `build_backtrace` becomes a wrapper of
 `constructorOpt`, reads the realm's limit under `v8` and writes each frame
 with `js_backtrace_put_v8` instead of QuickJS's form; the frames' text becomes the opaque of a new
 autoinit kind, `JS_AUTOINIT_ID_ERROR_STACK`, whose function writes the
-first line (`js_error_header`, which reads `name` and `message` as data
-properties only and runs nothing) at the first read, and whose free frees
+first line (`js_error_header_part` reads `name` and `message` as data
+properties only, a string or a primitive `JS_ToString` writes without
+running anything, and `js_error_header_put` writes the line) at the
+first read, and whose free frees
 the text. `js_autoinit_free` gains that free. Under `v8` an Error that
 already holds a capture is not laid out again where it is thrown
 (`is_backtrace_needed`). `js_error_stack_first` adds `stack`, holding
@@ -356,7 +358,8 @@ remembers the realm's `Error`, whose own `stackTraceLimit` is read as a
 data property with nothing run (`js_stack_trace_limit`).
 `js_error_dialect_members` adds or takes away `captureStackTrace` and
 `stackTraceLimit` as `JS_SetErrorDialect` changes the dialect, and
-`js_error_capture_stack_trace` is V8's `ErrorCaptureStackTrace`. New atoms:
+`js_error_capture_stack_trace` is V8's `ErrorCaptureStackTrace`, which
+refuses a proxy as V8 refuses anything not a `JSObject`. New atoms:
 `stackTraceLimit`, `captureStackTrace`, and `isError`, which the orders
 name. No public structure
 changes, so the ABI identifier stays. Covered by the runtime host suite's
@@ -373,7 +376,9 @@ reads data properties only), name a read-only write's receiver
 type before either is converted (`js_v8_bigint_mix`). `call_setter` gains
 the key, to name it when there is no setter. JSON's parser counts V8's
 position, line and column in UTF-16 units (`js_json_v8_place`) and names an
-unexpected token as V8 does (`js_json_v8_unexpected`); a regular
+unexpected token as V8 does (`js_json_v8_unexpected`), reading a word
+that begins `true`, `false` or `null` as that literal alone
+(`js_json_v8_literal_len`), as V8's `ScanLiteral` does; a regular
 expression's refusal is translated where libregexp's reason and V8's name
 one fault (`js_v8_regexp_reason`). `JS_ThrowStackOverflow` throws a
 RangeError under `v8`, and `js_internal_error_global` takes away or gives

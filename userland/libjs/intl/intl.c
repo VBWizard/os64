@@ -204,8 +204,9 @@ static JSValue zone_host(JSContext *ctx, JSValueConst this_value, int argc, JSVa
  * ICUTimezoneCache::LocalTimezone), so a date from a year the zone was
  * named otherwise still carries today's name. The names are CLDR's en
  * ones, Intl's (the zone's own, else its current metazone's), from a table
- * generated beside Intl's data; a zone with no name of the kind is its
- * offset in the GMT form ("GMT+05:30"), as ICU falls back. */
+ * generated beside Intl's data; a zone with no name of the kind is the
+ * offset in force at the instant, the one the text shows, in the GMT form
+ * ("GMT+05:30"), as ICU falls back. */
 typedef struct {
     const char *zone;
     int16_t standard, daylight; /* kZoneLongText's, or -1 */
@@ -225,7 +226,6 @@ typedef struct {
     bool filled, rule;      /* rule: `tz` says when daylight time is in force */
     os64_tz_t tz;
     const char *names[2];   /* standard, daylight; NULL: the GMT form */
-    int32_t minutes[2];     /* the offset each GMT form writes */
 } DateZone;
 static DateZone s_date_zone;
 static uint32_t s_date_zone_lock;
@@ -251,14 +251,9 @@ static void date_zone_fill(DateZone *z, const char *text, int32_t minutes)
     int32_t at = tz_zone(text, &z->tz);
     z->rule = at >= 0 && z->tz.has_dst;
     const char *zone = at >= 0 ? kZoneNames[at].name : NULL;
-    if (at >= 0) {
-        z->minutes[0] = z->tz.std_offset_min;
-        z->minutes[1] = z->tz.has_dst ? z->tz.dst_offset_min : z->tz.std_offset_min;
-    } else {
-        if (at == TZ_UNKEPT) minutes = z->tz.std_offset_min;
-        z->minutes[0] = z->minutes[1] = minutes;
-        if (minutes == 0) zone = "UTC";
-    }
+    /* an offset zone of none is UTC; a rule no zone keeps is one only
+     * while it has no daylight time to leave UTC for */
+    if (at == TZ_UNKEPT ? z->tz.std_offset_min == 0 && !z->tz.has_dst : at < 0 && minutes == 0) zone = "UTC";
     if (zone != NULL && os64_strcmp(zone, "UTC") == 0) zone = "Etc/UTC";
     for (int k = 0; k < 2; k++) z->names[k] = zone != NULL ? zone_long_name(zone, k) : NULL;
 }
@@ -295,7 +290,7 @@ static size_t date_zone_name(double ms, int minutes, char *out, size_t size)
         return n;
     }
     /* "GMT+HH:MM", the GMT form's long width */
-    int32_t m = z.minutes[daylight], a = m < 0 ? -m : m;
+    int32_t m = minutes, a = m < 0 ? -m : m;
     if (size < 9) return 0;
     os64_memcpy(out, "GMT", 3);
     out[3] = m < 0 ? '-' : '+';

@@ -548,7 +548,7 @@ the engine's own words (`JS_V8_*`), and each site tests the dialect
 | Anything on a revoked proxy | `Cannot perform 'get' on a proxy that has been revoked` |
 | A length or a digits argument out of range | `Invalid array length`, `toFixed() digits argument must be between 0 and 100` and its siblings |
 | The stack runs out | `RangeError: Maximum call stack size exceeded` (QuickJS's is an `InternalError`) |
-| JSON that does not parse | V8's words, with V8's position, line and column |
+| JSON that does not parse | V8's words, with V8's position, line and column; a word that begins `true`, `false` or `null` is that literal and what follows it the next token (`truex`: `Unexpected non-whitespace character after JSON at position 4`), as V8's `ScanLiteral` reads it |
 | A pattern that does not compile | `Invalid regular expression: /(/: Unterminated group` |
 
 `InternalError` is no global under `v8`, as V8 has none: setting the
@@ -608,8 +608,10 @@ report's `engine` section holds what Chrome answered.
 **The first line** is `Name: message`, the name alone when the message is
 empty, the message alone when the name is, and `Error` when there is no
 name. Both are read without running anything (own or inherited data
-properties, strings; an accessor, a proxy or any other value counts as
-none), so where V8 runs a getter yonder writes `Error` (DEBTS.md).
+properties; an accessor, a proxy, a symbol or an object counts as none),
+so where V8 runs a getter or an object's `toString` yonder writes `Error`
+(DEBTS.md). A number, a boolean, `null` or a BigInt is written as V8's
+`ToString` writes it (`5: m`, `null: m`), which runs nothing either.
 
 **It is laid out at the first read, as V8 does.** The frames are taken
 and written out when the error is made. V8 keeps its call sites and
@@ -648,8 +650,9 @@ frame.
 native function, on `Error` only) gives `target` a `stack` laid out from
 its caller's frame. When `constructorOpt` is a function, the frames start
 below its nearest call, and if it is not on the stack there are none: a
-`stack` of the first line alone. A target that is not an object is
-refused with `TypeError: invalid_argument`. A non-extensible one is
+`stack` of the first line alone. A target that is not an object, or is
+a proxy (V8 takes a `JSObject` alone, which a proxy is not), is refused
+with `TypeError: invalid_argument`. A non-extensible one is
 refused with `TypeError: Cannot define property stack, object is not
 extensible`, and a non-configurable `stack` with `Cannot redefine
 property: stack`. A configurable `stack` already there is replaced where
@@ -704,8 +707,10 @@ Chrome's console prints it (`write_error`, runtime.c).
 
 **Out of reach, booked in DEBTS.md:** `Error.prepareStackTrace` (V8 calls
 a page's function to lay out every stack; yonder never calls one), the
-method, constructor, async and eval-origin forms above, a getter's `name`
-or `message` in the first line, `stack` as an accessor pair, a frame's
+method, constructor, async and eval-origin forms above, a getter's or an
+object's `name` or `message` in the first line, `Error.stackTraceLimit`
+read through `Error`'s prototype chain, a Storage's or a `dataset`'s
+refusal of a captured `stack`, `stack` as an accessor pair, a frame's
 column (QuickJS marks its own character of the call, so a column can
 differ from V8's where the line agrees), and an inline script's line
 numbers counted from the document's start (libhtml keeps no source line
@@ -774,7 +779,9 @@ and loads none of Intl's data. The process keeps the machine's zone's two
 names, keyed by what decides the zone (TZ's text, or with no TZ the
 offset), and finds them again when that changes. A zone CLDR has no name
 for, and an offset zone, are named by their offset (`GMT+05:30`), ICU's
-fallback. Before Intl is installed, or in a realm without it, the text
+fallback; for a TZ rule no zone keeps that is the offset in force at the
+instant, so a rule with daylight time reads `GMT-0400 (GMT-04:00)` in its
+summer. Before Intl is installed, or in a realm without it, the text
 ends at the offset, as QuickJS's does.
 
 libos64's time has the zone's rules and its POSIX abbreviations (`EST`),

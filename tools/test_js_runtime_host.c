@@ -1094,6 +1094,64 @@ static void numeric_name_cases(void)
     os64_js_destroy(runtime);
 }
 
+/* V8'S EDGES (libjs patches 0054 and 0055, CHROME_LIKE.md § 5 CL.11 and
+ * CL.12), each in Chrome 159's words (the kit's
+ * chrome-like/d5/chrome_batch2b_g5.txt): JSON that begins with a literal
+ * and goes on, a first line whose name or message is a primitive that is
+ * not a string, and captureStackTrace given a proxy. */
+static void v8_edge_cases(void)
+{
+    static const struct { const char *json, *said; } kJson[] = {
+        {"truex", "SyntaxError: Unexpected non-whitespace character after JSON at position 4 (line 1 column 5)"},
+        {"[truex]", "SyntaxError: Expected ',' or ']' after array element in JSON at position 5 (line 1 column 6)"},
+        {" \\n truex", "SyntaxError: Unexpected non-whitespace character after JSON at position 7 (line 2 column 6)"},
+        {"nullx", "SyntaxError: Unexpected non-whitespace character after JSON at position 4 (line 1 column 5)"},
+        {"falsey", "SyntaxError: Unexpected non-whitespace character after JSON at position 5 (line 1 column 6)"},
+        {"{\"a\":truex}", "SyntaxError: Expected ',' or '}' after property value in JSON at position 9 (line 1 column 10)"},
+        {"true1", "SyntaxError: Unexpected non-whitespace character after JSON at position 4 (line 1 column 5)"},
+        {"truefalse", "SyntaxError: Unexpected non-whitespace character after JSON at position 4 (line 1 column 5)"},
+        {"[1,truex]", "SyntaxError: Expected ',' or ']' after array element in JSON at position 7 (line 1 column 8)"},
+        {"tru", "SyntaxError: Unexpected end of JSON input"},
+        {"trux", "SyntaxError: Unexpected token 'x', \"trux\" is not valid JSON"},
+        {"[trux]", "SyntaxError: Unexpected token 'x', \"[trux]\" is not valid JSON"},
+    };
+    static const struct { const char *name, *said; } kNames[] = {
+        {"5", "5: m"}, {"true", "true: m"}, {"false", "false: m"}, {"null", "null: m"},
+        {"undefined", "Error: m"}, {"-0", "0: m"}, {"1.5", "1.5: m"}, {"NaN", "NaN: m"},
+        {"1n", "1: m"}, {"''", "m"},
+        /* an object's text only its own code gives: the fallback, DEBTS.md */
+        {"{toString(){return 'TS'}}", "Error: m"},
+    };
+    os64_js_config_t config = fixture_config();
+    os64_js_outcome_t outcome;
+    os64_js_runtime_t *runtime = create_fixture(&config);
+    if (!runtime) return;
+    JSContext *context = os64_js_context(runtime, OS64_JS_ABI_ID, &outcome);
+    check(JS_SetErrorDialect(context, JS_ERROR_DIALECT_V8) == 0, "the v8 dialect for its edges");
+    for (size_t i = 0; i < sizeof(kJson) / sizeof(kJson[0]); i++) {
+        char source[256];
+        snprintf(source, sizeof(source), "try{JSON.parse('%s');return 'parsed'}catch(e){return e.name+': '+e.message}",
+                 kJson[i].json);
+        check(dialect_says(runtime, source, kJson[i].said), "v8: JSON's words where a literal goes on, as Chrome's");
+    }
+    for (size_t i = 0; i < sizeof(kNames) / sizeof(kNames[0]); i++) {
+        char source[256];
+        snprintf(source, sizeof(source), "var e=new Error('m');e.name=%s;return e.stack.split('\\n')[0]", kNames[i].name);
+        check(dialect_says(runtime, source, kNames[i].said), "v8: a primitive name is the first line's text, as Chrome's");
+    }
+    check(dialect_says(runtime, "var e={name:'N',message:5};Error.captureStackTrace(e);"
+                                "var f={name:'N',message:true};Error.captureStackTrace(f);"
+                                "return e.stack.split('\\n')[0]+'|'+f.stack.split('\\n')[0]",
+                       "N: 5|N: true"),
+          "v8: so is a primitive message");
+    check(dialect_says(runtime, "var r=[];[new Proxy({},{}),new Proxy(function(){},{})].forEach(function(p){"
+                                "try{Error.captureStackTrace(p);r.push('defined')}catch(e){r.push(e.name+': '+e.message)}"
+                                "r.push('stack' in p)});return r.join()",
+                       "TypeError: invalid_argument,false,TypeError: invalid_argument,false"),
+          "v8: captureStackTrace refuses a proxy, as V8 takes a JSObject alone");
+    os64_js_destroy(runtime);
+}
+
 /* WHAT AN UNREAD ERROR COSTS (libjs patch 0054, CHROME_LIKE.md § 5 CL.12):
  * errors of one class made the same way share their shapes in either
  * dialect, and under v8 an error never read holds Error.stackTraceLimit's
@@ -1935,6 +1993,19 @@ static void intl_cases(void)
                                  "if (!s.endsWith(' (Western European Standard Time)')) throw new Error(s);"
                                  "if (!d.endsWith(' (Western European Summer Time)')) throw new Error(d);"),
               "a Date's text follows a change of zone, with today's names in any year");
+        /* A rule no zone keeps has no name, and its GMT form is the offset
+         * in force at the instant, the one the text shows; at no offset
+         * with daylight time to leave for it is no UTC. */
+        setenv("TZ", "XST5XDT,M3.3.0,M11.3.0", 1);
+        check(intl_eval(runtime, "{ let w = new Date(0).toString(), u = new Date(1689000000000).toString();"
+                                 "if (w !== 'Wed Dec 31 1969 19:00:00 GMT-0500 (GMT-05:00)') throw new Error(w);"
+                                 "if (u !== 'Mon Jul 10 2023 10:40:00 GMT-0400 (GMT-04:00)') throw new Error(u); }"),
+              "a rule no zone keeps names the offset in force, daylight or not");
+        setenv("TZ", "XST0XDT,M3.3.0,M11.3.0", 1);
+        check(intl_eval(runtime, "{ let w = new Date(0).toString(), u = new Date(1689000000000).toString();"
+                                 "if (w !== 'Thu Jan 01 1970 00:00:00 GMT+0000 (GMT+00:00)') throw new Error(w);"
+                                 "if (u !== 'Mon Jul 10 2023 15:40:00 GMT+0100 (GMT+01:00)') throw new Error(u); }"),
+              "and one at no offset with daylight time is not UTC");
         os64_js_destroy(runtime);
     }
     unsetenv("TZ");
@@ -4712,6 +4783,7 @@ int main(int argc, char **argv)
     error_dialect_cases();
     numeric_name_cases();
     error_cost_cases();
+    v8_edge_cases();
     error_wording_cases();
     symbol_dispose_cases();
     legacy_caller_cases();
