@@ -229,6 +229,14 @@ static void dom_classic_cases(void)
         "assert(d.set.call(inner,5)===undefined);"
         "var threw=0;[function(){'use strict'},()=>1,Math.max,function*(){},class{}].forEach(function(x){try{x.caller}catch(e){threw+=e instanceof TypeError}});assert(threw===5);",
         "classic-legacy-function-caller");
+    dom_script(&f,CLASSIC_ASSERT
+        "var d=Object.getOwnPropertyDescriptor(RegExp,'$1');assert(d&&!d.enumerable&&d.configurable&&d.get.name==='get $1');"
+        "/(a)(b)?(c)/.exec('xxacyy');"
+        "assert(RegExp.$1==='a'&&RegExp.$2===''&&RegExp.lastMatch==='ac'&&RegExp['$`']==='xx'&&RegExp.rightContext==='yy'&&RegExp.input==='xxacyy');"
+        "/zzz/.exec('q');assert(RegExp.$1==='a');"
+        "RegExp.input=5;assert(RegExp.input==='5'&&RegExp.$_==='5');"
+        "var names=Object.getOwnPropertyNames(RegExp);assert(names.indexOf('input')<names.indexOf('$9')&&names.indexOf('$9')<names.indexOf('escape'));",
+        "classic-regexp-legacy-statics");
     fixture_free(&f);
 }
 

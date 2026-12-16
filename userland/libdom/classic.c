@@ -1208,7 +1208,9 @@ int d_classic_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         JS_FreeAtom(ctx,legacy_name);
     }
     JS_FreeValue(ctx,function_prototype);
-    if (installed < 0) return -1;
+    /* RegExp's legacy statics (RegExp.$1, lastMatch and the rest), which
+     * every browser keeps per realm. */
+    if (installed < 0 || JS_InstallLegacyRegExpStatics(ctx) < 0) return -1;
     JSValue event = JS_GetPropertyStr(ctx,global,"Event");
     if (JS_IsException(event)) return -1;
     int result = JS_DefinePropertyValueStr(ctx,event,"MOUSEMOVE",JS_NewInt32(ctx,16),JS_PROP_ENUMERABLE);

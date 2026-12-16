@@ -900,6 +900,25 @@ and the refusals; with `chrome` and `modern` it passes 917 target-core and
 3,356 sanitized-core checks, 0 failed. `tools/test_js_prepare.py` pins the
 caller walk and the helpers' placement.
 
+## RegExp legacy statics validation
+
+Patch 0058 keeps a realm's last match and exports
+`JS_InstallLegacyRegExpStatics`. The runtime host's
+`regexp_legacy_cases` check that a context that did not install them has
+none, that a second install changes nothing, that the kit's
+`chrome-like/d5/regexp.html` (22 questions: the descriptors, a match, a
+failed match, `input` assigned, a subclass, another receiver, `replace`,
+`test`, `match`, `split`, a `u` pattern, eleven groups and `RegExp`'s own
+keys) answers byte for byte as Chrome 159 answered it, and, with a second
+realm, that each realm keeps the matches its own built-ins make (the
+kit's `chrome_regexp_realm.txt`). The suite passes in both of its
+profiles (43,534 and 144,074 checks, 0 failures, 0 live allocations).
+libdom's `classic` part checks the statics in a window; with `chrome`,
+`modern`, `realms`, `frames-door`, `child-install`, `child-install-engine`
+and `frame-birth`, whose allocation sweeps reach the install in every
+window, it passes 5,194 target-core and 7,573 sanitized-core checks, 0
+failed. `tools/test_js_prepare.py` pins the record and its gate.
+
 ## Named "not a function" validation
 
 Patch 0009, after 0008, names the method in a call's "not a function". The

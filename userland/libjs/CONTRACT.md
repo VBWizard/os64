@@ -1485,6 +1485,20 @@ answered as null. Every other function kind is refused with a TypeError, in
 V8's words under the `v8` dialect, as `JS_GetLegacyFunctionArguments`'s
 refusals now are too (CHROME_LIKE.md § 5 CL.32). Nothing is allocated.
 
+### Explicit browser RegExp legacy statics
+
+Patch 0058 exports `JS_InstallLegacyRegExpStatics(ctx)`, which gives the
+context's `RegExp` the legacy statics as V8 has them: `input` and `$_`,
+`lastMatch` and `$&`, `lastParen` and `$+`, `leftContext` and `` $` ``,
+`rightContext` and `$'`, then `$1` to `$9`, each an accessor pair, not
+enumerable, ahead of `escape`. From the install on, each successful match
+the context's own regular-expression built-ins make, for a subclass too and
+whoever calls them, records the subject and its captures in the context
+with nothing allocated; a failed match changes nothing. The getters answer for any
+receiver, and only `input` and `$_` store what is assigned. A second
+install changes nothing; a context that does not install them keeps no
+match (CHROME_LIKE.md § 5 CL.33).
+
 ### Named "not a function"
 
 Patch 0009 adds no export. When a call's method was fetched (`obj.m(...)`)

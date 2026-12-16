@@ -100,6 +100,10 @@ class PrepareTests(unittest.TestCase):
                       '        bytecode = caller->u.func.function_bytecode;\n'
                       '        if (bytecode->func_name != JS_ATOM__eval_)\n'
                       '            break;\n', source)
+        # 0058 records a realm's last match where a match is found, and
+        # nothing until the realm installs the legacy statics.
+        self.assertIn('        js_regexp_legacy_record(ctx, str, capture, capture_count, str_buf, shift);\n', source)
+        self.assertIn('    if (!l->enabled)\n        return;\n', source)
         # 0009 names the method only at the call the record was made for.
         self.assertIn('                if (unlikely(ctx->nc_atom != JS_ATOM_NULL) &&\n'
                       '                    !JS_IsFunction(ctx, call_argv[-1])) {', source)

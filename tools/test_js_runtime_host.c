@@ -1126,6 +1126,98 @@ static void legacy_caller_cases(void)
     os64_js_destroy(runtime);
 }
 
+/* RegExp's legacy statics (libjs patch 0058, CHROME_LIKE.md § 5 CL.33):
+ * the kit's chrome-like/d5/regexp.html, answered as Chrome 159 answered it
+ * (chrome_regexp.txt), in a realm that installed them; one that did not
+ * has none, and each realm keeps its own. */
+static void regexp_legacy_cases(void)
+{
+    static const char kProbe[] =
+        "var out=[];function t(n,f){try{out.push(n+' = '+JSON.stringify(f()))}catch(e){out.push(n+' ! '+e.nam"
+        "e+': '+e.message)}}\nt('initial',function(){return [RegExp.$1,RegExp.input,RegExp.lastMatch,RegExp.l"
+        "astParen,RegExp.leftContext,RegExp.rightContext]});\nt('desc lastMatch',function(){var d=Object.getO"
+        "wnPropertyDescriptor(RegExp,'lastMatch');return [typeof d.get,typeof d.set,d.enumerable,d.configurab"
+        "le,d.get.name,d.set&&d.set.name,d.get.length]});\nt('desc input',function(){var d=Object.getOwnPrope"
+        "rtyDescriptor(RegExp,'input');return [typeof d.get,typeof d.set,d.get.name,d.set.name,d.get===Object"
+        ".getOwnPropertyDescriptor(RegExp,'$_').get]});\nt('desc $1',function(){var d=Object.getOwnPropertyDe"
+        "scriptor(RegExp,'$1');return [d.get.name,typeof d.set,d.set&&d.set.name]});\nt('match',function(){/("
+        "a)(b)?(c)/.exec('xxacyy');return [RegExp.$1,RegExp.$2,RegExp.$3,RegExp.$4,RegExp.lastMatch,RegExp.la"
+        "stParen,RegExp.leftContext,RegExp.rightContext,RegExp.input,RegExp['$_'],RegExp['$&'],RegExp['$+'],R"
+        "egExp['$`'],RegExp[\"$'\"]]});\nt('fail keeps',function(){/zzz/.exec('abc');return [RegExp.$1,RegExp"
+        ".input]});\nt('set input',function(){RegExp.input=5;return [RegExp.input,typeof RegExp.input,RegExp."
+        "leftContext]});\nt('set lastMatch',function(){RegExp.lastMatch='q';return RegExp.lastMatch});\nt('st"
+        "rict set lastMatch',function(){'use strict';RegExp.lastMatch='q';return RegExp.lastMatch});\nt('subc"
+        "lass',function(){class R extends RegExp{};new R('(q)').exec('q');return [RegExp.$1,RegExp.input]});\n"
+        "t('after subclass, plain',function(){/(w)/.exec('w');return RegExp.$1});\nt('getter on other this',f"
+        "unction(){return Object.getOwnPropertyDescriptor(RegExp,'$1').get.call({})});\nt('inherited',functio"
+        "n(){var C=function(){};Object.setPrototypeOf(C,RegExp);return C.$1});\nt('subclass static',function("
+        "){class R2 extends RegExp{};return R2.$1});\nt('replace',function(){'abcabc'.replace(/(b)(c)/g,'x');"
+        "return [RegExp.$1,RegExp.$2,RegExp.leftContext,RegExp.rightContext,RegExp.lastMatch]});\nt('test',fu"
+        "nction(){/(t)e/.test('xtest');return [RegExp.$1,RegExp.rightContext]});\nt('str match g',function(){"
+        "'a1b2'.match(/\\d/g);return [RegExp.lastMatch,RegExp.leftContext]});\nt('split',function(){'a,b'.spl"
+        "it(/(,)/);return [RegExp.$1,RegExp.input]});\nt('many groups',function(){/(a)(b)(c)(d)(e)(f)(g)(h)(i"
+        ")(j)(k)/.exec('abcdefghijk');return [RegExp.$9,RegExp.lastParen]});\nt('unicode',function(){/(é)/u.e"
+        "xec('xéy');return [RegExp.$1,RegExp.leftContext]});\nt('compile subclass',function(){class R3 extend"
+        "s RegExp{};var r=new R3('a');r.compile('b');return r.source});\nt('keys',function(){return Object.ge"
+        "tOwnPropertyNames(RegExp).join()});\nglobalThis.said=out.join('\\n');";
+    static const char kChrome[] =
+        "initial = [\"\",\"\",\"\",\"\",\"\",\"\"]\ndesc lastMatch = [\"function\",\"function\",false,true,\""
+        "get lastMatch\",\"set lastMatch\",0]\ndesc input = [\"function\",\"function\",\"get input\",\"set in"
+        "put\",false]\ndesc $1 = [\"get $1\",\"function\",\"set $1\"]\nmatch = [\"a\",\"\",\"c\",\"\",\"ac\","
+        "\"c\",\"xx\",\"yy\",\"xxacyy\",\"xxacyy\",\"ac\",\"c\",\"xx\",\"yy\"]\nfail keeps = [\"a\",\"xxacyy\""
+        "]\nset input = [\"5\",\"string\",\"xx\"]\nset lastMatch = \"ac\"\nstrict set lastMatch = \"ac\"\nsub"
+        "class = [\"q\",\"q\"]\nafter subclass, plain = \"w\"\ngetter on other this = \"w\"\ninherited = \"w\""
+        "\nsubclass static = \"w\"\nreplace = [\"b\",\"c\",\"abca\",\"\",\"bc\"]\ntest = [\"t\",\"st\"]\nstr "
+        "match g = [\"2\",\"a1b\"]\nsplit = [\",\",\"a,b\"]\nmany groups = [\"i\",\"k\"]\nunicode = [\"é\",\""
+        "x\"]\ncompile subclass = \"b\"\nkeys = \"length,name,prototype,input,$_,lastMatch,$&,lastParen,$+,le"
+        "ftContext,$`,rightContext,$',$1,$2,$3,$4,$5,$6,$7,$8,$9,escape\"";
+    os64_js_config_t config = fixture_config();
+    os64_js_outcome_t outcome;
+    os64_js_runtime_t *runtime = create_fixture(&config);
+    if (!runtime) return;
+    JSContext *context = os64_js_context(runtime, OS64_JS_ABI_ID, &outcome);
+    check(dialect_says(runtime, "return typeof Object.getOwnPropertyDescriptor(RegExp,'$1')", "undefined"),
+          "a realm that did not install the statics has none");
+    check(JS_InstallLegacyRegExpStatics(context) == 0 && JS_InstallLegacyRegExpStatics(context) == 0,
+          "the statics install, and a second install changes nothing");
+    check(execute_fixture(runtime, kProbe, &outcome) == OS64_JS_OK, "the statics probe runs");
+    JSValue global = JS_GetGlobalObject(context);
+    JSValue said = JS_GetPropertyStr(context, global, "said");
+    const char *text = JS_ToCString(context, said);
+    check(text != NULL && strcmp(text, kChrome) == 0, "the statics answer as Chrome's do");
+    if (text != NULL && strcmp(text, kChrome) != 0) fprintf(stderr, "statics said:\n%s\n", text);
+    JS_FreeCString(context, text);
+    JS_FreeValue(context, said);
+    /* Another realm's regular expression records in its own realm, whoever
+     * calls it (the kit's chrome_regexp_realm.txt, from an iframe). */
+    os64_js_realm_t *other = NULL;
+    JSContext *other_context = NULL;
+    if (os64_js_realm_create(runtime, OS64_JS_ABI_ID, &other, &outcome) == OS64_JS_OK)
+        other_context = os64_js_realm_context(other, OS64_JS_ABI_ID, &outcome);
+    check(other_context != NULL && JS_InstallLegacyRegExpStatics(other_context) == 0, "a second realm installs its statics");
+    if (other_context != NULL) {
+        JSValue other_global = JS_GetGlobalObject(other_context);
+        check(JS_SetPropertyStr(context, global, "F", other_global) >= 0, "the second realm is reachable");
+        check(dialect_says(runtime,
+                           "var out=[];/(a)/.exec('a');new F.RegExp('(z)').exec('z');"
+                           "out.push('after other-realm exec: '+JSON.stringify([RegExp.$1,F.RegExp.$1]));"
+                           "F.eval(\"/(q)/.exec('q')\");"
+                           "out.push('after frame-script exec: '+JSON.stringify([RegExp.$1,F.RegExp.$1]));"
+                           "'k'.replace(new F.RegExp('(k)'),'');"
+                           "out.push('after replace with other-realm regexp: '+JSON.stringify([RegExp.$1,F.RegExp.$1]));"
+                           "F.String.prototype.replace.call('m',/(m)/,'');"
+                           "out.push('after other-realm replace with own regexp: '+JSON.stringify([RegExp.$1,F.RegExp.$1]));"
+                           "return out.join('\\n')",
+                           "after other-realm exec: [\"a\",\"z\"]\n"
+        "after frame-script exec: [\"a\",\"q\"]\n"
+        "after replace with other-realm regexp: [\"a\",\"k\"]\n"
+        "after other-realm replace with own regexp: [\"m\",\"k\"]"),
+              "each realm keeps the matches of its own regular expressions");
+    }
+    JS_FreeValue(context, global);
+    os64_js_destroy(runtime);
+}
+
 static void error_wording_cases(void)
 {
     static const struct { const char *body, *quickjs, *v8; } kWords[] = {
@@ -4415,6 +4507,7 @@ int main(int argc, char **argv)
     error_wording_cases();
     symbol_dispose_cases();
     legacy_caller_cases();
+    regexp_legacy_cases();
     intl_cases();
     native_job_failure_cases();
     host_promise_failure_cases();

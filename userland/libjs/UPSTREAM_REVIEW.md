@@ -392,3 +392,14 @@ helpers their refusals, V8's poison-pill message under the `v8` dialect.
 No public structure changes, so the ABI identifier stays. Covered by the
 runtime host suite's caller cases and the DOM host suite's classic cases,
 and pinned by `tools/test_js_prepare.py`.
+
+Patch 0058 adds `JSRegExpLegacy` to the context: the last match's subject,
+`RegExp.input`, and ten capture pairs and the last group's as offsets,
+marked and freed with the context. `js_regexp_legacy_record` fills it
+where `js_regexp_exec` and `js_regexp_replace` find a match, and returns at
+once until
+`JS_InstallLegacyRegExpStatics` enables it; `js_regexp_legacy_get` and
+`js_regexp_legacy_set` are the accessors that install defines, a substring
+cut when it is read. No public structure changes, so the ABI identifier
+stays. Covered by the runtime host suite's statics cases and the DOM host
+suite's classic cases, and pinned by `tools/test_js_prepare.py`.

@@ -956,3 +956,42 @@ them`; under the default it is libjs's own.
 **What it costs.** A read walks the engine's frames from the newest to
 the function's, then back to its caller; nothing is allocated.
 
+
+### CL.33 RegExp's legacy statics (every agent)
+
+`RegExp.$1` to `$9`, `input` (`$_`), `lastMatch` (`$&`), `lastParen`
+(`$+`), `leftContext` (``$` ``) and `rightContext` (`$'`) read the last
+successful match of the realm's regular expressions, as every browser
+keeps them (libjs patch 0058, installed in every window's realm by
+libdom). The kit's `chrome-like/d5/regexp.html` asks Chrome 159 22
+questions about them (`chrome_regexp.txt` holds the answers), and yonder
+answers each in the same words.
+
+- **Per realm.** Each realm keeps its own last match, as V8 keeps one
+  per native context. A match is the realm's whose built-ins made it,
+  whoever called them: another window's regular expression records in
+  that window, and this window's `replace` called by another window's
+  `String.prototype.replace` records here (the kit's
+  `chrome-like/d5/chrome_regexp_realm.txt`, from an iframe). A realm
+  that never installs them keeps nothing.
+- **A failed match changes nothing**; `exec`, `test`, `replace`,
+  `match`, `matchAll`, `split` and `search` each record their last
+  success, a `u` pattern's places counted in UTF-16 code units.
+- **What Chrome does, where the proposal differs.** The TC39 proposal
+  (legacy RegExp features) would have a subclass's match leave the
+  statics empty and a getter refuse any receiver but `RegExp` itself.
+  Neither Chrome 159 nor Firefox 161 does either, and yonder follows
+  Chrome: a subclass records, and a getter answers whatever `this` it is
+  called on.
+- **The descriptors are V8's**: each an accessor pair, configurable and
+  not enumerable, its getter named `get lastMatch` and the like. Only
+  the setters of `input` and `$_` store (the value made a string); the
+  others take an assignment and keep nothing, so a strict assignment
+  does not throw.
+  `RegExp`'s own keys are `length`, `name`, `prototype`, then the
+  statics in V8's order, then `escape`.
+
+**What it costs.** A successful match keeps the subject and the
+capture's offsets (ten pairs and the last group's) in the realm; nothing
+is allocated, and the strings are made when a static is read.
+
