@@ -8,14 +8,18 @@
  * and how a native function prints. They are there while the binding's
  * agent (dom->agent) is Chrome's (way_chrome_major) and the Modern Web's
  * window objects row has made Navigator an interface, and absent
- * otherwise. The host sets its agent after the binding is made and again
- * whenever it changes (d_agent_changed), and each time they are put in
- * place, taken away, or taken away and put back for another major, so
- * chrome_major always names the major whose members are installed. A
+ * otherwise; the ones Chrome gives a secure context alone are there on a
+ * secure page alone. The host sets its agent after the binding is made
+ * and again whenever it changes (d_agent_changed), and each time they are
+ * put in place, taken away, or taken away and put back for another major,
+ * so chrome_major always names the major whose members are installed. A
  * member a page kept hold of answers only while they are (chrome_shown). */
 
 enum { CH_DEVICE_MEMORY, CH_DO_NOT_TRACK, CH_USER_AGENT_DATA, CH_NAVIGATOR };
 static const char *const kNavigator[CH_NAVIGATOR] = {"deviceMemory", "doNotTrack", "userAgentData"};
+/* The ones Chrome gives a secure context alone ([SecureContext] in Device
+ * Memory and in User-Agent Client Hints): a page that is none has neither. */
+static const bool kNavigatorSecure[CH_NAVIGATOR] = {true, false, true};
 
 /* Device Memory's approximation as Chrome makes it: the machine's memory in
  * whole MiB to the nearer power of two, the lower when it is halfway, in
@@ -851,7 +855,7 @@ static int put_in_place(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype,
     JSValue global = d_binding_global(dom, ctx);
     int placed = ua_show(dom, ctx, global, major);
     for (int i = 0; i < CH_NAVIGATOR && placed == 0; i++)
-        if (i != CH_USER_AGENT_DATA || d_secure_context(dom))
+        if (!kNavigatorSecure[i] || d_secure_context(dom))
             placed = defined(ctx, d_accessor(dom, ctx, prototype, kNavigator[i], chrome_member, i, false));
     if (placed == 0) placed = pdf_show(dom, ctx);
     if (placed == 0 && d_secure_context(dom)) placed = screen_extended(dom, ctx, true);

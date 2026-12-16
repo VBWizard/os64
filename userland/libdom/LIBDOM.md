@@ -1257,9 +1257,10 @@ so for every agent but Chrome's `pdfViewerEnabled` is false and both lists
 are empty.
 Under the Chrome agent the page is shown what Chrome shows it
 (`chrome.c`, docs/design/pending/CHROME_LIKE.md): Navigator.prototype has
-`deviceMemory`, the host's `options.memory` approximated as Chrome does
-(the nearer power of two in GiB, the lower when halfway, held between 2
-and 32; 2 when the host says nothing), and `doNotTrack` null; and
+`deviceMemory` on a secure page, the host's `options.memory` approximated
+as Chrome does (the nearer power of two in GiB, the lower when halfway,
+held between 2 and 32; 2 when the host says nothing), and `doNotTrack`
+null; and
 `pdfViewerEnabled` is true and the lists hold HTML's PDF viewer plugins
 as Chrome lists them (five `Plugin`s of one description and file name,
 each with its own `application/pdf` and `text/pdf` `MimeType`s, and

@@ -117,6 +117,13 @@ call that defines it, so a property a page keeps on `Navigator.prototype`
 or `Screen.prototype` keeps its descriptor and its function's name through
 a change of agent.
 
+A page that is no secure context gets what Chrome gives one. Chrome 159
+on an http page (read in headless Chrome) has `window.chrome`, the
+plugins, `doNotTrack`, the `NavigatorUAData` interface and V8's printing,
+and lacks `deviceMemory`, `userAgentData` and `screen.isExtended`, which
+their specifications mark `[SecureContext]`. libdom places the same, by
+`d_secure_context`'s answer for the page.
+
 A member of Chrome's that a page kept hold of follows the same state.
 `window.chrome`'s functions, the Navigator getters, `screen.isExtended`'s
 getter and a kept `NavigatorUAData` refuse with a TypeError while Chrome's
@@ -180,6 +187,8 @@ the preset's lines byte for byte.
 Two getters on Navigator.prototype under the Chrome agent, with the
 reference's descriptors (enumerable, configurable, `get deviceMemory` and
 `get doNotTrack`, length 0, no setter), absent under any other agent.
+`deviceMemory` is there on a secure page only, as Device Memory has it;
+`doNotTrack` is there on every page.
 
 `deviceMemory` approximates the machine's memory as Chrome does (checked
 against `third_party/blink/common/device_memory/approximated_device_memory.cc`,

@@ -242,6 +242,15 @@ static void dom_chrome_ua_cases(void)
     dom_script(&f, CHROME_ASSERT "assert(typeof NavigatorUAData==='function'&&!('userAgentData' in navigator)&&"
                "!Navigator.prototype.hasOwnProperty('userAgentData'),'[SecureContext]');", "chrome-ua-insecure");
     dom_script(&f, CHROME_ASSERT "assert(!('isExtended' in screen),'[SecureContext]');", "chrome-screen-extended-insecure");
+    /* The rest as Chrome 159 has them on such a page (CHROME_LIKE.md
+     * § 4): deviceMemory is [SecureContext] too, and what is not is there. */
+    dom_script(&f, CHROME_ASSERT
+        "assert(!('deviceMemory' in navigator)&&!Navigator.prototype.hasOwnProperty('deviceMemory'),'[SecureContext]');"
+        "assert(navigator.doNotTrack===null&&Navigator.prototype.hasOwnProperty('doNotTrack'),'doNotTrack');"
+        "assert(navigator.pdfViewerEnabled===true&&navigator.plugins.length===5&&navigator.mimeTypes.length===2,'the plugins');"
+        "assert(Object.keys(chrome).join()==='loadTimes,csi,app','window.chrome');"
+        "assert(String(Array.prototype.push)==='function push() { [native code] }','how a native function prints');",
+        "chrome-insecure-members");
     fixture_free(&f);
 }
 #undef CHROME_BRANDS
