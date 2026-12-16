@@ -4251,8 +4251,9 @@ static int sink_string(ErrorSink *sink, JSContext *context, JSValue field)
  * line break at its end. Under the v8 error dialect a `stack` that is a
  * string is printed alone, less that line break, as Chrome's console
  * prints it: V8 lays the head out at its start, and one the page wrote is
- * shown as written. -1 with the exception pending when the engine cannot
- * allocate. */
+ * shown as written. The dialect asked is the realm's now, which is not the
+ * one an Error made before a change of dialect was laid out in (DEBTS.md).
+ * -1 with the exception pending when the engine cannot allocate. */
 static int write_error(ErrorSink *sink, JSContext *context, JSValueConst error)
 {
     JSValue fields[3] = {JS_UNDEFINED, JS_UNDEFINED, JS_UNDEFINED};
