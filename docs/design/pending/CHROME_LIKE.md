@@ -713,6 +713,8 @@ three each is divided by the largest and squared, the third less the
 first two's rounding error, and the square root of the sum is multiplied
 back; with more, the squares are summed with Kahan's compensation. One
 or none is the argument's magnitude or zero.
+The code is translated from V8's, so V8's notice ships with it
+(THIRD_PARTY.md, `license/v8-LICENSE`).
 
 The other eight need correctly rounded `expm1` and `log1p`, which is a
 third-party import (LLVM's libc is one) and a decision of its own

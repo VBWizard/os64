@@ -216,8 +216,8 @@ typedef struct {
 
 /* The process's names, found again when the zone changes: the zone is
  * keyed by what decides it, TZ's text, or the offset the text shows when
- * there is no TZ (the kernel's, Date's policy). A spin lock guards it, as
- * runtime.c's guards the class table: held for a compare and a copy, and
+ * there is no TZ (the kernel's, Date's policy). Realms on other threads
+ * share it, so a spin lock guards it: held for a compare and a copy, and
  * for the tables' search when the zone has changed. */
 typedef struct {
     char key[64];           /* TZ's text, "" for none */
