@@ -1474,6 +1474,19 @@ DValue *d_intrinsic(os64_dom_t *dom, JSContext *ctx, JSValueConst from, const ch
 /* Whether `value` is the very object `held` holds (false for NULL): the
  * brand check of a member of an object the binding makes one of. */
 bool d_same_object(JSValueConst value, const DValue *held);
+/* THE RECEIVER'S BINDING, for a member of an object each window has one
+ * of. A page can take such a member from one window's interface and call
+ * it on another window's object, and other browsers answer for the window
+ * of the object it is called on. This is that window's binding: `dom`
+ * when `self` is its own object of `kind`, else the binding of its cluster
+ * whose object it is and that was made with the Modern Web's objects or
+ * without them as `dom` was. NULL, with a TypeError pending, when there
+ * is none. The binding found is not asked at d_context's door: a
+ * cluster's members close together, and one whose install failed holds no
+ * object to be found by. What its member reads through a provider is
+ * refused there once its document has departed, as for its own member. */
+typedef enum { D_RECEIVER_NAVIGATOR, D_RECEIVER_SCREEN, D_RECEIVER_PLUGINS, D_RECEIVER_MIME_TYPES } DReceiver;
+os64_dom_t *d_receiver_binding(os64_dom_t *dom, JSContext *ctx, JSValueConst self, DReceiver kind);
 /* A member's function is made with JS_NewCFunctionDataOwnRealm (patch
  * 0051): its body is handed the context it was made in, whoever calls it,
  * so what a frame's member makes, throws and measures for its parent is

@@ -401,8 +401,9 @@ static JSValue classic(JSContext *ctx, JSValueConst self, int argc,
     }
     if (magic == C_CURRENT_EVENT) return dom->current_event != NULL ? JS_DupValue(ctx,dom->current_event->value) : JS_UNDEFINED;
     if (magic >= C_USER_AGENT && magic <= C_JAVA_ENABLED) {
-        if (!JS_IsObject(self) || JS_VALUE_GET_PTR(self) != JS_VALUE_GET_PTR(dom->navigator->value))
-            return JS_ThrowTypeError(ctx, "Navigator member requires navigator");
+        /* The navigator it is called on answers, from its own window. */
+        dom = d_receiver_binding(dom, ctx, self, D_RECEIVER_NAVIGATOR);
+        if (dom == NULL) return JS_EXCEPTION;
         switch (magic) {
         case C_USER_AGENT: case C_APP_VERSION: case C_PLATFORM: case C_PRODUCT_SUB: case C_VENDOR:
             return agent_member(dom, ctx, magic);

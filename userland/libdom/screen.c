@@ -16,7 +16,6 @@
  * depth and orientation remain ordinary data. */
 
 static JSClassID screen_slot, orientation_slot;
-static int screen_mark;
 
 static bool zoom_read(os64_dom_t *dom, uint32_t *out)
 {
@@ -114,8 +113,11 @@ static JSValue screen_member(JSContext *ctx, JSValueConst self, int argc, JSValu
         return JS_DupValue(ctx, dom->screen->value);
     }
     if (magic <= S_ORIENTATION) {
-        if (JS_GetOpaque(self, os64_js_class_id(&screen_slot)) == NULL)
-            return JS_ThrowTypeError(ctx, "Expected a Screen");
+        /* The screen it is called on answers, from its own window: its
+         * zoom, and its orientation object. */
+        dom = d_receiver_binding(dom, ctx, self, D_RECEIVER_SCREEN);
+        if (dom == NULL) return JS_EXCEPTION;
+        s = &dom->options.screen;
         uint32_t zoom = 1000;
         if (magic >= S_WIDTH && magic <= S_AVAIL_TOP && !zoom_read(dom, &zoom))
             return d_error(ctx, "InvalidStateError", "The document's zoom service is inactive");
@@ -163,7 +165,7 @@ static void clear(JSRuntime *rt, JSValue value)
 
 int d_screen_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
 {
-    static const JSClassDef screen_class = {.class_name = "Screen", .finalizer = clear};
+    static const JSClassDef screen_class = {.class_name = "Screen"};
     static const JSClassDef orientation_class = {.class_name = "ScreenOrientation", .finalizer = clear};
     JSClassID screen_id = os64_js_class_id(&screen_slot), orientation_id = os64_js_class_id(&orientation_slot);
     JSValue screen_prototype, orientation_prototype;
@@ -189,7 +191,6 @@ int d_screen_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     JSValue screen = JS_NewObjectClass(ctx, (int)screen_id);
     dom->screen = d_retain(dom, ctx, screen);
     if (dom->screen == NULL) return -1;
-    JS_SetOpaque(screen, &screen_mark);
     /* A plain event target's opaque is its registry entry. */
     JSValue orientation = JS_NewObjectClass(ctx, (int)orientation_id);
     dom->orientation = d_retain(dom, ctx, orientation);

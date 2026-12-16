@@ -317,17 +317,17 @@ static JSValue session_member(JSContext *ctx, JSValueConst self, int argc, JSVal
 {
     os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);
     if (dom == NULL) return JS_EXCEPTION;
-    struct DMediaSession *ms = dom->media_session;
     bool set = (magic & D_SET) != 0;
     magic &= ~D_SET;
     if (magic == S_NAVIGATOR) {
-        if (!JS_IsObject(self) || JS_VALUE_GET_PTR(self) != JS_VALUE_GET_PTR(dom->navigator->value))
-            return JS_ThrowTypeError(ctx, "Expected a Navigator");
-        return JS_DupValue(ctx, ms->object->value);
+        /* The session of the window whose navigator it is called on. */
+        dom = d_receiver_binding(dom, ctx, self, D_RECEIVER_NAVIGATOR);
+        if (dom == NULL) return JS_EXCEPTION;
+        return JS_DupValue(ctx, dom->media_session->object->value);
     }
     /* The receiver's session, which a method borrowed from another
      * window's prototype must act on, not its own binding's. */
-    ms = JS_GetOpaque(self, os64_js_class_id(&session_slot));
+    struct DMediaSession *ms = JS_GetOpaque(self, os64_js_class_id(&session_slot));
     if (ms == NULL) return JS_ThrowTypeError(ctx, "Expected a MediaSession");
     dom = ms->dom;
     switch (magic) {

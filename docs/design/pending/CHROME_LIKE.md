@@ -131,6 +131,21 @@ members are not installed (a promise rejects). Chrome's `toString`, if a
 page kept it, prints as the engine's. A `toString` a page put on
 `Function.prototype` itself is kept whichever way the agent changes.
 
+A member answers for the window of the object it is called on. A page
+can take a member from one window's interface and call it on another
+window's object, a same-origin frame's, and that is one way to a getter
+nothing on the page has replaced. In Chrome 159 (read in headless Chrome)
+every member of `Navigator`, `Screen`, `PluginArray` and `MimeTypeArray`
+then answers as the receiver's own member does. libdom does the same
+under every agent: `d_receiver_binding` finds the binding whose object
+the receiver is, the function's own or another of its cluster, and the
+member answers from it, with that window's lists, session, zoom and
+orientation, and by that window's state where the member is Chrome's. A
+plugin's, a MIME type's and `NavigatorUAData`'s members reach their
+window through the object itself. What is no such object is refused with
+a TypeError. `history`, a selection, `crypto.subtle` and `performance`
+answer otherwise, which DEBTS books (The Chrome agent).
+
 The major version is also all Chrome needs to name itself to a script and
 on the wire. Chromium derives the brand list (`sec-ch-ua`'s value,
 `navigator.userAgentData.brands`) from it: a made-up brand beside
@@ -244,7 +259,9 @@ objects' identities across the lists, the descriptors, iteration, the
 prototypes' members, the lists empty again under any other agent, and a
 plugin's MIME type a page deleted hung on it again when the agent
 changes; `tools/test_dom_chrome_frame.inc` holds a member borrowed
-between a window and its frame, each way. The `html/dom` idlharness lines of the WPT ledger that name `Plugin` and
+between a window and its frame, each way: a plugin's, a MIME type's,
+`NavigatorUAData`'s, and every member of the navigator, the screen and
+the two lists, with a departed frame's kept navigator and screen. The `html/dom` idlharness lines of the WPT ledger that name `Plugin` and
 `MimeType` move with this change (the interfaces now exist), under
 yonder's own agent, whose lists stay empty.
 
@@ -339,7 +356,9 @@ members (`uaData.protoOwn`) and its tag.
   while its pages have `userAgentData`; that is booked in DEBTS.md § The
   Chrome agent. It is one frozen list of
   `NavigatorUABrandVersion` dictionaries, the same object at every read,
-  as WebIDL's FrozenArray is.
+  as WebIDL's FrozenArray is. Chrome 159 makes a new list at every read,
+  and a new `NavigatorUAData` at every read of `navigator.userAgentData`
+  (read in headless Chrome); that difference is booked there too.
 - `mobile` and `platform`: false and `"Windows"`.
 - `toJSON()`: a new `{brands, mobile, platform}` each call, its brands
   new objects.

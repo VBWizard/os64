@@ -1235,7 +1235,9 @@ location, [LegacyUnforgeable], with its own `valueOf` and
 `Symbol.toPrimitive`, its prototype holding no member. Each object is made
 over a prototype level of its own, empty without the switch, so its chain
 has the same levels either way, and each member checks that it is called
-on its object, with the switch or without). With the switch the
+on its object, with the switch or without; a Navigator member called on
+another window's navigator answers for that window, as other browsers'
+do (`d_receiver_binding`)). With the switch the
 navigator has the rest of HTML's Navigator, beside the classic
 `userAgent`, `appName`, `appVersion` and `platform`: NavigatorID's
 constants (`appCodeName`, `product`, `vendorSub`, and `productSub` and
@@ -1252,7 +1254,9 @@ NavigatorAutomationInformation: nothing can drive yonder remotely, and a
 page reads the attribute's absence as one somebody removed),
 `javaEnabled()` false, and `plugins` and `mimeTypes`, a `PluginArray` and
 a `MimeTypeArray`, each the same object every read, with `Plugin` and
-`MimeType` the interfaces of what they can hold. yonder has no PDF viewer,
+`MimeType` the interfaces of what they can hold; a member of either list
+called on another window's list answers for that window, as the
+navigator's do. yonder has no PDF viewer,
 so for every agent but Chrome's `pdfViewerEnabled` is false and both lists
 are empty.
 Under the Chrome agent the page is shown what Chrome shows it
@@ -1561,7 +1565,9 @@ windows-1252 and its aliases, UTF-16 of either order), with `fatal`,
 take placed by `availLeft` and `availTop`, Chrome's, which may be negative;
 `screen.orientation` never changes, and its `lock()` rejects. Under the
 Chrome agent, in a secure context, Screen has Window Management's
-`isExtended` too, false (`chrome.c`).
+`isExtended` too, false (`chrome.c`). A Screen member called on another
+window's screen answers for that window, with its zoom and its
+orientation object (`d_receiver_binding`).
 
 **`btoa`, `atob`** (`base64.c`): HTML § 8.3, forgiving-base64, a string of
 bytes either way, `InvalidCharacterError` before any work.

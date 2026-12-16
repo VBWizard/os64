@@ -3,8 +3,10 @@
  * (yonder_scripts_agent_changed), and a frame bound later is given the
  * agent then in force, as yonder binds one (binding_services); the top
  * window, a frame made before the change and one made after say the same.
- * And under Chrome's agent a member of Chrome's borrowed between the top
- * window and its frame answers for the object it is called on.
+ * And a member borrowed between the top window and its frame answers for
+ * the object it is called on: under Chrome's agent Chrome's members and
+ * the navigator's, the screen's and the two plugin lists' own, and, back
+ * under the other agent, a departed frame's kept navigator and screen.
  * Run with the chrome part, after the child-install fixture is known. */
 
 static os64_dom_child_t chrome_frame_made(ChildInstallFixture *f)
@@ -80,9 +82,56 @@ static void dom_chrome_frame_cases(void)
             "assert(d(data,'brands').get.call(on.userAgentData)===on.userAgentData.brands,why+': brands');"
             "assert(d(data,'platform').get.call(on.userAgentData)==='Windows',why+': platform');"
             "assert(data.toJSON.call(on.userAgentData).brands.length===3,why+': toJSON');});"
-            "assert(mine.userAgentData.brands!==theirs.userAgentData.brands,'each window its own brands');"
-            "delete window.kid;",
+            "assert(mine.userAgentData.brands!==theirs.userAgentData.brands,'each window its own brands');",
             "chrome frame: a borrowed member answers for its receiver's window");
+        /* So does a member of Navigator, Screen, PluginArray or
+         * MimeTypeArray itself, Chrome's and every agent's: one that
+         * answers with an object answers with the receiver's window's, and
+         * the rest as the receiver's own member does. What is no object of
+         * the member's kind is still refused. */
+        realm_script(f.parent, CHROME_ASSERT
+            "var d=Object.getOwnPropertyDescriptor;"
+            "function got(f){try{return f()}catch(e){return 'throws '+e.name}}"
+            "[[kid,window,'the frame\\'s member on the top window\\'s'],[window,kid,'the top window\\'s on the frame\\'s']]"
+            ".forEach(function(c){var from=c[0],on=c[1],why=c[2],nav=from.Navigator.prototype,scr=from.Screen.prototype;"
+            "['languages','plugins','mimeTypes','userAgentData','mediaSession'].forEach(function(n){"
+            "assert(d(nav,n).get.call(on.navigator)===on.navigator[n],why+': '+n);"
+            "assert(on.navigator[n]!==from.navigator[n],why+': each window its own '+n);});"
+            "['userAgent','appName','appVersion','platform','appCodeName','product','productSub','vendor','vendorSub',"
+            "'language','onLine','cookieEnabled','hardwareConcurrency','maxTouchPoints','pdfViewerEnabled','webdriver',"
+            "'deviceMemory','doNotTrack'].forEach(function(n){"
+            "var borrowed=got(function(){return d(nav,n).get.call(on.navigator)});"
+            "assert(borrowed===got(function(){return on.navigator[n]}),why+': '+n+' '+borrowed);});"
+            "assert(d(nav,'userAgent').get.call(on.navigator)===on.navigator.userAgent,why+': userAgent answers');"
+            "assert(d(nav,'deviceMemory').get.call(on.navigator)===on.navigator.deviceMemory,why+': deviceMemory answers');"
+            "assert(nav.javaEnabled.call(on.navigator)===false,why+': javaEnabled');"
+            "var plugins=from.PluginArray.prototype,types=from.MimeTypeArray.prototype;"
+            "assert(d(plugins,'length').get.call(on.navigator.plugins)===5,why+': plugins.length');"
+            "assert(d(types,'length').get.call(on.navigator.mimeTypes)===2,why+': mimeTypes.length');"
+            "assert(plugins.item.call(on.navigator.plugins,1)===on.navigator.plugins[1],why+': plugins.item');"
+            "assert(plugins.namedItem.call(on.navigator.plugins,'PDF Viewer')===on.navigator.plugins[0],why+': plugins.namedItem');"
+            "assert(types.item.call(on.navigator.mimeTypes,1)===on.navigator.mimeTypes[1],why+': mimeTypes.item');"
+            "assert(types.namedItem.call(on.navigator.mimeTypes,'text/pdf')===on.navigator.mimeTypes[1],why+': mimeTypes.namedItem');"
+            "assert(plugins.refresh.call(on.navigator.plugins)===undefined,why+': refresh');"
+            "[{},on.navigator.mimeTypes,on.navigator,undefined].forEach(function(o,i){"
+            "assert(got(function(){return d(plugins,'length').get.call(o)})==='throws TypeError',why+': no plugin list '+i);});"
+            "[{},on.navigator.plugins,on.navigator,undefined].forEach(function(o,i){"
+            "assert(got(function(){return types.item.call(o,0)})==='throws TypeError',why+': no MIME type list '+i);});"
+            "['width','height','availWidth','availHeight','availLeft','availTop','colorDepth','pixelDepth','isExtended']"
+            ".forEach(function(n){var borrowed=got(function(){return d(scr,n).get.call(on.screen)});"
+            "assert(borrowed===got(function(){return on.screen[n]}),why+': screen.'+n+' '+borrowed);});"
+            "assert(d(scr,'isExtended').get.call(on.screen)===false,why+': isExtended answers');"
+            "assert(d(scr,'orientation').get.call(on.screen)===on.screen.orientation,why+': orientation');"
+            "assert(on.screen.orientation!==from.screen.orientation,why+': each window its own orientation');"
+            "[{},on.Navigator.prototype,on.screen,undefined].forEach(function(o,i){"
+            "assert(got(function(){return d(nav,'userAgent').get.call(o)})==='throws TypeError',why+': no navigator '+i);"
+            "assert(got(function(){return d(nav,'deviceMemory').get.call(o)})==='throws TypeError',why+': no navigator, Chrome\\'s '+i);"
+            "assert(got(function(){return d(nav,'mediaSession').get.call(o)})==='throws TypeError',why+': no navigator, session '+i);});"
+            "[{},on.Screen.prototype,on.navigator,undefined].forEach(function(o,i){"
+            "assert(got(function(){return d(scr,'width').get.call(o)})==='throws TypeError',why+': no screen '+i);"
+            "assert(got(function(){return d(scr,'isExtended').get.call(o)})==='throws TypeError',why+': no screen, Chrome\\'s '+i);});});"
+            "delete window.kid;",
+            "chrome frame: a borrowed navigator, screen or plugin list member answers for its receiver's window");
         /* And back, the later frame told too. */
         chrome_agent = FIREFOX_UA;
         os64_dom_set_user_agent(f.binding, chrome_agent_of, NULL);
@@ -93,6 +142,36 @@ static void dom_chrome_frame_cases(void)
         }
         chrome_frame_says(f.parent, kFirefox, "chrome frame: the top window, back");
         chrome_frame_says(before.realm, kFirefox, "chrome frame: the earlier frame, back");
+        /* A frame that has departed, its navigator and screen kept by the
+         * top window: the top window's member answers as their own does,
+         * which is a refusal where the member asks the departed document's
+         * host and the answer where it does not. */
+        if (after.state == OS64_DOM_CHILD_ACTIVE) {
+            JSContext *later = os64_js_realm_context(after.realm, OS64_JS_ABI_ID, &out);
+            global = JS_GetGlobalObject(top);
+            check(JS_SetPropertyStr(top, global, "kid", JS_GetGlobalObject(later)) >= 0,
+                  "chrome frame: the later frame's window handed to the top one");
+            JS_FreeValue(top, global);
+            realm_script(f.parent, "var keptNavigator=kid.navigator,keptScreen=kid.screen;delete window.kid;",
+                         "chrome frame: the top window keeps the later frame's navigator and screen");
+            check(os64_dom_depart(after.binding, &out) == OS64_JS_OK &&
+                  os64_dom_depart_finish(after.binding, &out) == OS64_JS_OK, "chrome frame: the later frame departs");
+            realm_script(f.parent, CHROME_ASSERT
+                "var d=Object.getOwnPropertyDescriptor;"
+                "function got(f){try{return f()}catch(e){return 'throws '+e.name}}"
+                "var seen={};"
+                "[[keptNavigator,Navigator.prototype,['userAgent','appName','onLine','languages','plugins','mediaSession']],"
+                "[keptScreen,Screen.prototype,['width','colorDepth','orientation']]].forEach(function(c){"
+                "c[2].forEach(function(n){var own=got(function(){return c[0][n]}),"
+                "borrowed=got(function(){return d(c[1],n).get.call(c[0])});"
+                "assert(borrowed===own,n+': '+own+' / '+borrowed);seen[n]=own;});});"
+                "assert(seen.userAgent==='throws InvalidStateError'&&seen.width==='throws InvalidStateError',"
+                "'the host\\'s: '+seen.userAgent+' / '+seen.width);"
+                "assert(seen.appName==='Netscape'&&seen.onLine===true&&seen.languages!==navigator.languages&&"
+                "seen.plugins!==navigator.plugins&&seen.mediaSession!==navigator.mediaSession&&"
+                "seen.orientation!==screen.orientation,'its own: '+seen.appName);",
+                "chrome frame: a departed frame's navigator and screen answer a borrowed member as their own");
+        }
     }
     child_install_close(&f, policy);
 }
