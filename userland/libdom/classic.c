@@ -804,9 +804,10 @@ void os64_dom_set_member_miss(os64_dom_t *dom,
  * error dialect a construction names the interface, as Blink's binding
  * does: its own name, held as the function's data, whatever the new
  * target is or the page has made `name` since. A call is plain "Illegal
- * constructor", in Blink too; the engine passes a construction's new
- * target as `self`, so a call whose receiver is a constructor is read as
- * one. */
+ * constructor", as Blink's is for an interface that has no constructor
+ * there (an HTML element's has one in Blink: DEBTS.md); the engine passes
+ * a construction's new target as `self`, so a call whose receiver is a
+ * constructor is read as one. */
 static JSValue illegal_constructor(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
                                    JSValue *data)
 {

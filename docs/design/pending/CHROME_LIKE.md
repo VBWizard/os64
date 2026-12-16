@@ -569,8 +569,10 @@ name is the interface's own, held as the function's data, whatever the
 new target or the page's `name` is now; a call without `new` is plain
 `Illegal constructor` (`d_throw_receiver` and
 `d_throw_illegal_constructor`, chrome.c), as Chrome's is for an
-interface that is no HTML element's; an HTML element's, called, Chrome
-refuses in other words (DEBTS.md § The Chrome agent). An interface object with no
+interface that has no constructor there. One that has a constructor,
+which in Chrome an HTML element's interface does, Chrome refuses, called,
+in other words, and yonder does not say them (DEBTS.md § The Chrome
+agent; the kit's `chrome-like/d5/chrome_r2_call.txt`). An interface object with no
 constructor is a function with data for this, made in its own realm
 (`JS_NewCFunctionDataOwnRealm`), so another window that constructs or
 calls it gets its window's `TypeError` in its window's words, as from

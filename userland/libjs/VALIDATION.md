@@ -983,8 +983,11 @@ Each group asked Chrome 159 first, from pages in the kit's
   intrinsics, and functions called through `os64_js_realm_call`). The DOM
   host's own-realm part holds both refusals with the two windows under
   `v8` and the frame alone on the default; with the plain form put back,
-  six checks fail. Chrome's words for an HTML element's interface called
-  without `new` are another sentence (DEBTS.md).
+  six checks fail. Chrome's words for an interface with a constructor
+  called without `new`, which an HTML element's interface is there, are
+  not yonder's (`r2_call.html`, `chrome_r2_call.txt` and
+  `yonder_r2_call.txt`: 33 interfaces, the five with no constructor in
+  either agree; DEBTS.md).
 
 The gates, once, after the three: the runtime host 43,990 and 144,530
 checks, 0 failures, 0 live allocations; the contract-header, port,
