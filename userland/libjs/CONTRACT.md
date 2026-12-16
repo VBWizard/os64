@@ -1391,11 +1391,16 @@ Error itself, where no script can reach them, and exports four calls.
 `JS_GetErrorFrames(ctx, error, first, out, cap)` copies up to `cap` of
 those frames, from the `first`th, into `out` and answers how many the
 Error holds, or -1 for a value that is no Error made by this engine with
-frames (a plain object, a proxy, an Error whose capture was refused). A
-frame is its kind (`JS_ERROR_FRAME_SCRIPT`, `NATIVE`, or `COMPILE`, the
-place a script that did not compile stopped), the script's name as it was
-compiled (an atom, `JS_ATOM_NULL` for a native frame or a function with no
-debug information), the function's name (a string, which may be a rope,
+frames (a plain object, a proxy, an Error whose capture was refused). An
+Error a host makes with a `stack` of its own, as libdom's structured
+clone reader does, holds none until script throws it; patch 0061 then
+takes the frames of that first throw onto it, under either dialect,
+leaving `stack` as it was, and a later throw changes nothing. One that is
+rejected and never thrown still holds none. A frame is its kind
+(`JS_ERROR_FRAME_SCRIPT`, `NATIVE`, or `COMPILE`, the place a script
+that did not compile stopped), the script's name as it was compiled (an
+atom, `JS_ATOM_NULL` for a native frame or a function with no debug
+information), the function's name (a string, which may be a rope,
 so it is read through the engine's string calls and never as a
 `JSString`; `JS_UNDEFINED` for a compile frame), and the 1-based line and column (0 when not known). Everything is borrowed
 from the Error and valid while the caller holds it; nothing is allocated

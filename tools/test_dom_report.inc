@@ -867,11 +867,41 @@ static void dom_report_stack_cases(void)
     fixture_free(&f);
 }
 
+/* A CLONED ERROR THROWN (libjs patch 0061, CHROME_LIKE.md CL.30): the
+ * reader gives the clone the original's `stack` and no frames, and its
+ * first throw from script gives it that throw's, so the error event is
+ * placed at the throw, with Chrome's fields (the kit's
+ * chrome-like/d5/chrome_r3_throw.txt), the record has the frames, and the
+ * page's `stack` is still the original's. A clone rejected and never
+ * thrown holds none. */
+static void dom_report_clone_cases(void)
+{
+    os64_dom_options_t options = report_options(true);
+    DomFixture f = fixture_new(&options);
+    if (!fixture_ready(&f)) return;
+    os64_js_outcome_t outcome;
+    dom_script(&f, "globalThis.log=[];"
+               "onerror=function(m,s,l,c,e){log.push([m,s,l,c,e.stack.indexOf('page.html:2:34)')>0].join(' '))};"
+               "onunhandledrejection=function(e){log.push(e.reason.stack.indexOf('page.html:1:')>0)};",
+               "clone: the page listens");
+    check(report_script(&f, "\n  throw structuredClone(new Error('x'))", "page.html#inline-1", NULL, &outcome) ==
+          OS64_JS_EXCEPTION && strstr(outcome.stack_trace, "    at <eval> (os64-script:0:2:3)") == outcome.stack_trace,
+          "clone: thrown, the outcome holds the throw's frames");
+    report_log_is(&f, "'Uncaught Error: x " REPORT_URL " 2 3 true'",
+                  "clone: the event is placed at the throw, the stack the original's");
+    check(report_script(&f, "Promise.reject(structuredClone(new Error('r')))", "page.html#inline-2", NULL, &outcome) ==
+          OS64_JS_UNHANDLED_REJECTION && outcome.stack_trace[0] == '\0',
+          "clone: rejected and never thrown, the record holds no frames");
+    report_log_is(&f, "'true'", "clone: and the reason's stack is the original's");
+    fixture_free(&f);
+}
+
 static void dom_report_cases(void)
 {
     dom_report_frame_cases();
     dom_report_error_cases();
     dom_report_stack_cases();
+    dom_report_clone_cases();
     dom_report_muting_cases();
     dom_report_nested_cases();
     dom_report_task_cases();

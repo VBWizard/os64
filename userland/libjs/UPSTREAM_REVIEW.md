@@ -455,3 +455,19 @@ converted into a stack array of eight, or an allocated one above that, then
 the fast path for up to three and Kahan's summation for more. No public
 structure changes, so the ABI identifier stays. Covered by the runtime host
 suite's hypot cases and pinned by `tools/test_js_prepare.py`.
+
+Patch 0061 adds a second branch at the interpreter's `exception:` label:
+where `is_backtrace_needed` says no and the thrown value is an Error whose
+`u.opaque` holds no capture (`is_capture_needed`), `build_backtrace` runs
+with the new `JS_BACKTRACE_FLAG_FRAMES_ONLY`, which fills 0053's block and
+skips the text, the `stack` definition and the key order; its one
+allocation is `js_malloc_rt`, so a refusal throws nothing and the error
+being thrown stays the pending exception. It takes as many frames as the
+dialect in force takes (0054's limit under `v8`). Such an Error is one a
+host made with a `stack` of its own (libdom's structured clone reader):
+before, it held no frames wherever it was thrown, and a host that reads
+the frames, not the text, had no place for it. An Error that already holds frames
+costs one more load at each frame the exception passes. No public
+structure changes, so the ABI identifier stays. Covered by the runtime
+host suite's frameless cases and the DOM host suite's clone report cases,
+and pinned by `tools/test_js_prepare.py`.

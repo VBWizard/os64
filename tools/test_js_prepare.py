@@ -117,6 +117,11 @@ class PrepareTests(unittest.TestCase):
         # 0060 is V8's MathHypot: three arguments with one compensation.
         self.assertIn('        double error = (a + b) - a - b;\n'
                       '        double c = (v[2] / max) * (v[2] / max) - error;\n', source)
+        # 0061 gives an Error that holds no frames its first throw's.
+        self.assertIn('    } else if (is_capture_needed(rt->current_exception)) {\n'
+                      '        sf->cur_pc = pc;\n'
+                      '        build_backtrace(ctx, rt->current_exception, NULL, 0, 0,\n'
+                      '                        JS_BACKTRACE_FLAG_FRAMES_ONLY);\n', source)
         # 0009 names the method only at the call the record was made for.
         self.assertIn('                if (unlikely(ctx->nc_atom != JS_ATOM_NULL) &&\n'
                       '                    !JS_IsFunction(ctx, call_argv[-1])) {', source)

@@ -932,6 +932,76 @@ static void error_stack_cases(void)
     os64_js_destroy(runtime);
 }
 
+/* AN ERROR MADE WITH NO FRAMES TAKES ITS FIRST THROW'S (libjs patch 0061,
+ * CHROME_LIKE.md CL.30): an Error a host makes with a `stack` of its own,
+ * as libdom's structured clone reader does, holds no frames until script
+ * throws it; then it holds the throw's, keeps them when thrown again, and
+ * its `stack` stays as it was, in both dialects. One never thrown holds
+ * none. */
+static const char kFramelessStack[] = "Error: kept\n    at original (elsewhere.js:9:9)";
+
+static JSValue frameless_error(JSContext *ctx, JSValueConst this_value, int argc, JSValueConst *argv)
+{
+    (void)this_value; (void)argc; (void)argv;
+    JSValue error = JS_NewError(ctx);
+    if (JS_IsException(error)) return error;
+    if (JS_DefinePropertyValueStr(ctx, error, "message", JS_NewString(ctx, "kept"),
+                                  JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0 ||
+        JS_DefinePropertyValueStr(ctx, error, "stack", JS_NewString(ctx, kFramelessStack),
+                                  JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0) {
+        JS_FreeValue(ctx, error);
+        return JS_EXCEPTION;
+    }
+    return error;
+}
+
+static void error_frameless_throw_cases(void)
+{
+    for (int v8 = 0; v8 < 2; v8++) {
+        os64_js_config_t config = fixture_config();
+        os64_js_outcome_t outcome;
+        os64_js_runtime_t *runtime = create_fixture(&config);
+        if (!runtime) return;
+        JSContext *context = os64_js_context(runtime, OS64_JS_ABI_ID, &outcome);
+        check(JS_SetErrorDialect(context, v8 ? JS_ERROR_DIALECT_V8 : JS_ERROR_DIALECT_DEFAULT) == 0,
+              "frameless: the dialect");
+        JSValue global = JS_GetGlobalObject(context);
+        check(JS_SetPropertyStr(context, global, "frameless",
+                                JS_NewCFunction(context, frameless_error, "frameless", 0)) >= 0,
+              "frameless: the maker is installed");
+        JS_FreeValue(context, global);
+        char text[512];
+        bool truncated = false;
+        check(execute_fixture(runtime, "globalThis.idle=frameless();", &outcome) == OS64_JS_OK &&
+              !error_stack_of(runtime, "idle", text, sizeof(text), &truncated) && text[0] == '\0',
+              "frameless: an Error made with a stack of its own holds no frames");
+        check(execute_fixture(runtime,
+              "function thrower(){\n  throw frameless()}\n"
+              "try{thrower()}catch(e){globalThis.first=e}\n"
+              "if(first.stack!==" "'Error: kept\\n    at original (elsewhere.js:9:9)'" ")throw Error(first.stack);",
+              &outcome) == OS64_JS_OK, "frameless: thrown and caught, its stack as it was");
+        bool thrown = error_stack_of(runtime, "first", text, sizeof(text), &truncated) &&
+                      strcmp(text, "    at thrower (runtime-fixture.js:2:3)\n"
+                                   "    at <eval> (runtime-fixture.js:3:12)\n") == 0;
+        if (!thrown) fprintf(stderr, "frameless thrown (%s): said\n%s", v8 ? "v8" : "default", text);
+        check(thrown, "frameless: it holds the frames of its throw");
+        check(execute_fixture(runtime,
+              "try{(function again(){\n\n throw first})()}catch(e){}\n"
+              "if(first.stack!==" "'Error: kept\\n    at original (elsewhere.js:9:9)'" ")throw Error(first.stack);",
+              &outcome) == OS64_JS_OK &&
+              error_stack_of(runtime, "first", text, sizeof(text), &truncated) &&
+              strcmp(text, "    at thrower (runtime-fixture.js:2:3)\n"
+                           "    at <eval> (runtime-fixture.js:3:12)\n") == 0,
+              "frameless: thrown again, it keeps its first throw's");
+        check(execute_fixture(runtime, "\n throw frameless()", &outcome) == OS64_JS_EXCEPTION &&
+              strcmp(outcome.stack_trace, "    at <eval> (runtime-fixture.js:2:2)\n") == 0,
+              "frameless: an uncaught throw's outcome has the throw's frames");
+        check(execute_fixture(runtime, "Promise.reject(frameless())", &outcome) == OS64_JS_UNHANDLED_REJECTION &&
+              outcome.stack_trace[0] == '\0', "frameless: one rejected and never thrown holds none");
+        os64_js_destroy(runtime);
+    }
+}
+
 
 /* THE V8 DIALECT (libjs patch 0054, CHROME_LIKE.md § 5 CL.12): `stack` in
  * V8's form, Error's two members and the own keys in V8's order, from the
@@ -5101,6 +5171,7 @@ int main(int argc, char **argv)
     bytecode_cases();
     module_bytecode_cases();
     error_stack_cases();
+    error_frameless_throw_cases();
     error_dialect_cases();
     numeric_name_cases();
     error_cost_cases();

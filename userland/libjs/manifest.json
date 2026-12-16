@@ -378,6 +378,11 @@
       "path": "patches/0060-v8-hypot.patch",
       "sha256": "2629a3ddf4bfa36d5053319236600b6b77fc381025734f426b48133075c53f9f",
       "reason": "Math.hypot as V8's MathHypot computes it, for every realm, so its last digit is V8's: every argument converted first, in order; an infinity wins over a NaN; up to three scaled by the largest and summed, the third less the first two's rounding error; more summed with Kahan's compensation."
+    },
+    {
+      "path": "patches/0061-error-frames-at-first-throw.patch",
+      "sha256": "8642db07453313b487b7d1545709e5dc7c404ace97da86ce6f573ad2418a5daf",
+      "reason": "Where script throws an Error that holds no frames and needs no backtrace (a host made it with a `stack` of its own, as a structured clone's reader does), take that throw's frames onto it for the host (JS_GetErrorFrames), under either dialect: nothing laid out, `stack` untouched, a refused allocation leaving the error and the pending exception as they were; a later throw finds them held. An Error that already holds frames costs one more load at each frame the exception passes, and allocates nothing."
     }
   ],
   "configuration_scope": "Atomics-disabled, stack-checked target engine and complete standalone embedding interface; slice review/merge and runner integration are tracked in JAVASCRIPT_TASKS.md"
