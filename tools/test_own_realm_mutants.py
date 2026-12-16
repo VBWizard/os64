@@ -100,6 +100,8 @@ mutants = [
      OWN + 'ctx, held_get,', PLAIN + 'ctx, held_get,', AUTHORITY),
     ('dom-image-runs-in-the-caller', CLASSIC,
      OWN + 'ctx,classic,0,C_IMAGE,', PLAIN + 'ctx,classic,0,C_IMAGE,', DOM),
+    ('dom-illegal-interface-runs-in-the-caller', CLASSIC,
+     OWN + 'ctx, illegal_constructor,', PLAIN + 'ctx, illegal_constructor,', DOM),
     ('dom-legacy-getter-runs-in-the-caller', CLASSIC,
      OWN + 'ctx,classic,0,kLegacy[i].get,', PLAIN + 'ctx,classic,0,kLegacy[i].get,', DOM),
     ('dom-css-runs-in-the-caller', CSS,

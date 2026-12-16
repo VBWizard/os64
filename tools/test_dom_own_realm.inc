@@ -1,11 +1,12 @@
 /* A MEMBER RUNS IN THE REALM IT WAS MADE IN (patch 0051,
- * JS_NewCFunctionDataOwnRealm): libdom's methods, accessors and its Image
- * and Event constructors are handed their own realm's context whoever calls
- * them, so what they make, throw and return is their window's. The
- * child-install fixture's frame is published to its parent as W, and each
- * family is asked twice: by the parent through W, and by the frame of its
- * own window. The [CEReactions] trampoline and a caller outside the cluster
- * have cases of their own below. Run by --own-realm.
+ * JS_NewCFunctionDataOwnRealm): libdom's methods, accessors, its Image
+ * and Event constructors and its interfaces with no constructor are handed
+ * their own realm's context whoever calls them, so what they make, throw
+ * and return is their window's. The child-install fixture's frame is
+ * published to its parent as W, and each family is asked twice: by the
+ * parent through W, and by the frame of its own window. The [CEReactions]
+ * trampoline, a caller outside the cluster and the words of an interface
+ * with no constructor have cases of their own below. Run by --own-realm.
  *
  * A member taken off a prototype is called through the asking script's own
  * Reflect.apply, never the frame's Function.prototype.call: that is a C
@@ -42,6 +43,8 @@
     "te(()=>Reflect.apply(own(w.AbortSignal.prototype,'onabort').set,{},[null]),'a named handler\\'s setter');" \
     "te(()=>{w.document.createElement('div').scrollTop=Symbol()},'a scroll setter');" \
     "te(()=>Reflect.apply(own(w.Function.prototype,'arguments').get,1,[]),'the legacy arguments getter');" \
+    "te(()=>new w.Node(),'an interface with no constructor, constructed');" \
+    "te(()=>w.Node(),'an interface with no constructor, called');" \
     "assert(Object.getPrototypeOf(new w.Headers([['a','b']]).entries().next())===w.Object.prototype," \
     "'an iterator\\'s next makes the frame\\'s result');"
 
@@ -123,6 +126,33 @@ static void dom_own_realm_reactions(ChildInstallFixture *f)
     cut_disarm(&binding_cut);
 }
 
+/* An interface with no constructor refuses in its own realm's words: with
+ * both windows under the v8 dialect, the frame's Node constructed from the
+ * parent is "Failed to construct 'Node': Illegal constructor" and called is
+ * "Illegal constructor", each the frame's TypeError, as Chrome 159 answered
+ * (the kit's chrome-like/d5/chrome_r2_realm.txt); with the frame alone on
+ * the default dialect, the parent's construction gets the frame's words. */
+static void dom_own_realm_interface_words(ChildInstallFixture *f, os64_dom_child_t child)
+{
+    os64_js_outcome_t out;
+    JSContext *parent = os64_js_realm_context(f->parent, OS64_JS_ABI_ID, &out);
+    JSContext *frame = os64_js_realm_context(child.realm, OS64_JS_ABI_ID, &out);
+    check(JS_SetErrorDialect(parent, JS_ERROR_DIALECT_V8) == 0 && JS_SetErrorDialect(frame, JS_ERROR_DIALECT_V8) == 0,
+          "own realm: both windows under the v8 dialect");
+    realm_script(f->parent, STORAGE_ASSERT
+        "function said(f){try{f()}catch(e){return (e instanceof W.TypeError)+' '+(e instanceof TypeError)+' '+e.message}return 'none'}"
+        "var a=said(()=>new W.Node()),b=said(()=>W.Node());"
+        "assert(a==='true false Failed to construct \\'Node\\': Illegal constructor',a);"
+        "assert(b==='true false Illegal constructor',b);",
+        "own realm: an interface with no constructor refuses in the frame's realm and the v8 words");
+    check(JS_SetErrorDialect(frame, JS_ERROR_DIALECT_DEFAULT) == 0, "own realm: the frame back on the default dialect");
+    realm_script(f->parent, STORAGE_ASSERT
+        "var c;try{new W.Node()}catch(e){c=e}"
+        "assert(c instanceof W.TypeError&&c.message==='Illegal constructor',String(c));",
+        "own realm: and in the frame's dialect, whoever constructs it");
+    check(JS_SetErrorDialect(parent, JS_ERROR_DIALECT_DEFAULT) == 0, "own realm: the parent back on the default dialect");
+}
+
 /* d_context asks nothing of a function's caller (IFRAME.md F.7.21): a
  * realm in the runtime that is no member of the cluster, holding the
  * frame's document, calls its members and gets the frame's objects and
@@ -175,6 +205,7 @@ static void dom_own_realm_cases(void)
             child_install_publish(&f, child, "W");
             dom_own_realm_reactions(&f);
             dom_own_realm_outsider(&f, child);
+            dom_own_realm_interface_words(&f, child);
             realm_script(f.parent, STORAGE_ASSERT OWN_REALM_FAMILIES("W")
                 "assert(!(r instanceof Range)&&!(l instanceof NodeList)&&!(v instanceof Event),"
                 "'not the parent\\'s objects');"

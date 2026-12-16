@@ -820,11 +820,14 @@ static JSValue illegal_constructor(JSContext *ctx, JSValueConst self, int argc, 
     return JS_EXCEPTION;
 }
 
+/* Made in its own realm (JS_NewCFunctionDataOwnRealm), so the TypeError it
+ * throws is its window's, in its window's dialect, whichever window calls
+ * it, as Chrome's is. */
 static JSValue illegal_interface(JSContext *ctx, const char *name)
 {
     JSValue held = JS_NewString(ctx, name);
     if (JS_IsException(held)) return held;
-    JSValue f = JS_NewCFunctionData(ctx, illegal_constructor, 0, 0, 1, (JSValueConst *)&held);
+    JSValue f = JS_NewCFunctionDataOwnRealm(ctx, illegal_constructor, 0, 0, 1, (JSValueConst *)&held);
     if (!JS_IsException(f) &&
         (!JS_SetConstructorBit(ctx, f, true) ||
          JS_DefinePropertyValueStr(ctx, f, "name", JS_DupValue(ctx, held), JS_PROP_CONFIGURABLE) < 0)) {

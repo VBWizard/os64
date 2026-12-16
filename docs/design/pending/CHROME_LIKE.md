@@ -569,7 +569,10 @@ name is the interface's own, held as the function's data, whatever the
 new target or the page's `name` is now; a call without `new` is plain
 `Illegal constructor`, in Chrome too (`d_throw_receiver` and
 `d_throw_illegal_constructor`, chrome.c). An interface object with no
-constructor is a function with data for this; the engine passes a
+constructor is a function with data for this, made in its own realm
+(`JS_NewCFunctionDataOwnRealm`), so another window that constructs or
+calls it gets its window's `TypeError` in its window's words, as from
+Chrome (the kit's `chrome-like/d5/chrome_r2_realm.txt`); the engine passes a
 construction's new target as `this`, so a call whose receiver is itself
 a constructor is read as a construction.
 

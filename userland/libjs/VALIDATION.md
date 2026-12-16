@@ -965,6 +965,17 @@ Each group asked Chrome 159 first, from pages in the kit's
   (`js_is_standard_regexp` found `js_regexp_exec` of either realm); now
   all 40 agree. The runtime host holds each of the 40; with the realm
   test taken out of `js_is_standard_regexp`, six fail.
+- An interface with no constructor refuses in its own realm
+  (`r2_realm.html`, `chrome_r2_realm.txt`): for each of 14 interfaces,
+  `new`, `Reflect.construct`, a call and a call through `call` of the
+  frame's from the parent throw the frame's `TypeError`, and the parent's
+  own `new Node` the parent's. libdom's `illegal_interface` is made with
+  `JS_NewCFunctionDataOwnRealm`; of libdom's other plain data functions,
+  none can be held by a page (timers, callbacks given to captured
+  intrinsics, and functions called through `os64_js_realm_call`). The DOM
+  host's own-realm part holds both refusals with the two windows under
+  `v8` and the frame alone on the default; with the plain form put back,
+  six checks fail.
 
 ## The outside review's first round validation
 
