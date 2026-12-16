@@ -998,9 +998,11 @@ Each group asked Chrome 159 first, from pages in the kit's
   `yonder_r2_call.txt`: 33 interfaces, the five with no constructor in
   either agree; DEBTS.md).
 
-The gates, once, after the three: the runtime host 43,990 and 144,530
-checks, 0 failures, 0 live allocations; the contract-header, port,
-realms (21,269), engine and support (43,862) gates pass; test262 under
+The gates, once, on the final tree (the three groups and the follow-up
+on the host's address): `tools/test_js_prepare.py` passes; the runtime
+host 44,017 and 144,557 checks, 0 failures, 0 live allocations; the
+contract-header, port, realms (21,269), engine and support (43,862)
+gates pass; test262 under
 the default dialect 11,379 of 11,697, the 0054 baseline and the eight
 `Symbol` tests, failure for failure; the DOM host's 155 parts 707,414 and
 1,249,223 checks, 0 failed; yonder's scripted-page host 58,091 with
