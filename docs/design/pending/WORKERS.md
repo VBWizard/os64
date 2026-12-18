@@ -166,7 +166,8 @@ hosts, read 11/07).*
   (`yonder_script_stack_limit` over the thread's own `/proc/self/maps`
   row, scripts.c `own_stack_bytes`), and wrote "a thread yonder spawns
   (workers) — 1 MiB, as today — workers run no scripts". This design
-  makes that line false (§ The thread's stack).
+  makes that line false (§ The thread's stack; W1.0 is built, § W1.0, as
+  built).
 - **The engine.** `os64_js_create_with_teardown(&config, policy, …)`
   makes a runtime with `os64_js_limits_t` (memory, stack, source,
   execution ms, jobs per turn); the page's is made in `ensure_runtime`
@@ -269,12 +270,13 @@ in bytes:
   what it asked. A main thread's fall back to the default
   (`user_stack_frames`) exists because a task must have a first thread;
   a spawned one need not exist.
-- **One caller of the system call.** It is made in libos64 alone
-  (thread.c): `os64_thread` and `os64_thread_named` pass 0, so a program
-  built before the argument runs unchanged over the new library. The
-  header's rule for the name holds for the size (every register means
-  something: an old libos64 over a new kernel would leave R8 holding
-  whatever it held), which an install replacing both together keeps.
+- **libos64 makes the system call** (thread.c): `os64_thread` and
+  `os64_thread_named` pass 0, so a program built before the argument runs
+  unchanged over the new library. The header's rule for the name holds
+  for the size (every register means something: an old libos64 over a new
+  kernel would leave R8 holding whatever it held), which an install
+  replacing both together keeps. A fixture that makes the call raw, to
+  hand the kernel what the library would refuse, writes all five.
 - libos64 gains `os64_thread_sized(fn, arg, name, stack_bytes)`.
 - **Fixture:** `/tests/threadtest` gains the cases. A sized thread's
   `[stack:<tid>]` row is the size asked and it is that deep (stacktest's
@@ -304,6 +306,43 @@ platform's default, and V8 allows script 984 KB of whatever a thread has
 (`V8_DEFAULT_STACK_SIZE_KB`, src/common/globals.h: "Slightly less than
 1MB"). Both run a worker's script in about a megabyte. 2 MiB of engine in
 4 MiB of thread is above both, and equal to this browser's own page.
+
+### W1.0, as built
+
+- **Kernel.** `syscall_thread` (syscall.c) reads the size from its fifth
+  argument and refuses one outside the table with `SYSCALL_RESULT_INVALID`
+  before the name is read and before anything is made, logging it under
+  `DEBUG_THREAD`. `thread_join_create` carries it to `createThread(task,
+  false, stack_bytes, true)`. `user_stack_frames` (thread.c) answers a size
+  the frame table cannot give by the kind of thread: one made with
+  `mayRefuse`, which is every thread a program asks for, is refused, with
+  a `DEBUG_THREAD` line and nothing taken; a task's first thread still
+  falls back to the default as SCRIPT_STACK.md § 4 has it. The stack's
+  readers already read `esp3Size`, so the maps row, the guard's name and
+  the reap follow the size with no change.
+- **libos64.** `os64_thread_sized(fn, arg, name, stack_bytes)` (thread.c,
+  `os64/thread.h`) makes the call with every register written;
+  `os64_thread_named` and `os64_thread` are it with 0. The two fixtures
+  that make the call raw (`threadnames`, `badptr`) write the fifth
+  register as 0: `badptr`'s bad-name case would otherwise have been
+  refused as a size before its name was read.
+- **Fixture.** `/tests/threadtest` gains six cases after its three
+  threads: 4 MiB (its row is 4 MiB and a recursion through 3.3 MB of it
+  returns), 2 MiB + 1 (its row is 2 MiB + a page), 16 MiB (the limit is
+  given), 0 (1 MiB); and 16 MiB + 1 and 1 MiB − 1, which return negative
+  and never run their function.
+- **The record.** ABI.md's row 33, `os64/syscall_numbers.h`,
+  `thread.h`'s `THREAD_USER_STACK_MAX` and `createThread`, and
+  SCRIPT_STACK.md §§ 4, 6, 8 and 10 say so.
+
+### Measured (QEMU, 2026-12-18)
+
+Headless, the default text entry, `-smp 8`: pre-boot tests 40 passed,
+0 failed; post-boot 38 passed, 0 failed; late 10 passed, 0 failed.
+`testrun threadtest`, `stacktest` and `badptr` pass (`badptr: 204 bad
+pointers refused, none followed`); `/tests/threadnames` exits its pass
+code `0x7A3E0000`; the whole ring-3 suite, 82 passed, 0 failed, 10
+skipped (the GUI fixtures, on a text boot).
 
 ## Threads (yonder `worker.c`)
 
@@ -691,7 +730,7 @@ real on the host (pthreads behind an `os64_thread_sized` shim).
 | Cut | Builds | Oracle | Owner |
 |---|---|---|---|
 | W0 | blob URLs. **Built** (BLOB_URLS.md, B1): the store, `URL.createObjectURL`/`revokeObjectURL`, yonder's door for every request kind | `FileAPI/url/`; the scripted-page host's blob cases | done |
-| W1.0 | the sized thread (§ The thread's stack): `SYSCALL_THREAD`'s fifth argument, `os64_thread_sized`, `/tests/threadtest`'s cases, the syscall header's and SCRIPT_STACK.md's lines made true | `/tests/threadtest` and `/tests/stacktest` in QEMU; the boot's tests | Opus; **Fable reads** it; Codex (the ring boundary) |
+| W1.0 | **Built** (§ W1.0, as built): the sized thread (§ The thread's stack): `SYSCALL_THREAD`'s fifth argument, `os64_thread_sized`, `/tests/threadtest`'s cases, the syscall header's and SCRIPT_STACK.md's lines made true | `/tests/threadtest` and `/tests/stacktest` in QEMU; the boot's tests | Opus; **Fable reads** it; Codex (the ring boundary) |
 | W1 | the threads and the worker's loop (yonder worker.c); the binding's kinds and the exposure table; `Worker`, `DedicatedWorkerGlobalScope`, `WorkerLocation`, `WorkerNavigator`; the worker's link and its messages both ways; the Chrome agent's worker; `terminate`, `close`, departure (a window's and a frame's), errors, the budget; the record and the kept script | `workers/` less `importscripts_*` and the module and shared pages; the DOM host's two-thread fixture; the kit's Chrome capture; the scripted-page host's worker cases | Opus; **Fable reads** the design state, then the threads' lifetimes, the link and what two runtimes share, before Codex; the statics audit is in the PR |
 | W2 | the fetch relay: `fetch`, `XMLHttpRequest` (async and sync), `importScripts`, the pipe's reader on the worker's thread, blob and data answers, a worker ending mid-request | `importscripts_*`, `fetch/api/basic/*.any.worker.html` and the XHR pages' worker variants; the scripted-page host's relay cases | Opus; **Fable reads** the pipe's two-thread release before Codex |
 | W3 | `MessagePort` transfer to a worker: a port crossing on a lane of the worker's link, as it crosses between two yonders since WINDOW_OPEN.md's WO.6. What W3 adds is the second thread at the far end of the lane | `workers/` port pages, `webmessaging/`'s worker pages | Opus; Fable reads |

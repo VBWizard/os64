@@ -242,9 +242,9 @@
 // needed durability, so durability got a name.
 #define SYSCALL_SYNC       32
 
-// thread(entry, arg, exit_stub, name) — start a second line of execution inside
-// THIS task, sharing everything: the same address space, the same heap,
-// the same open handles. Returns a HANDLE, or negative.
+// thread(entry, arg, exit_stub, name, stack_bytes) — start a second line of
+// execution inside THIS task, sharing everything: the same address space,
+// the same heap, the same open handles. Returns a HANDLE, or negative.
 //
 // Reading that handle blocks until the thread finishes and yields its
 // return value (an int64_t); closing it means "I don't care what you
@@ -261,9 +261,18 @@
 // name is what the thread is for, NULL or "" for unnamed: printable ASCII,
 // at most 63 bytes, copied at the call and fixed for the thread's life
 // (os64/thread_name.h). A name that breaks the rule refuses the call, and
-// no thread is made. All four registers mean something: a caller passing
-// three leaves R10 holding whatever it held, which the kernel reads as a
-// name.
+// no thread is made.
+//
+// stack_bytes is the size of the thread's ring-3 stack: 0 for the default
+// (1 MiB), or from the default up to 16 MiB (the kernel's
+// THREAD_USER_STACK_MAX), which the thread gets exactly, rounded up to a
+// page. Any other size refuses the call (-1), as a name that breaks its
+// rule does, and so does a size the machine cannot give at the moment: a
+// caller sizes what it runs on the thread by what it asked, so it is
+// never given less.
+//
+// All five registers mean something: a caller passing fewer leaves R10 or
+// R8 holding whatever it held, which the kernel reads as a name or a size.
 //
 // Threads share an address space, so they need NO copy-on-write; that is
 // fork's problem, and fork is the next customer for this same plumbing.
