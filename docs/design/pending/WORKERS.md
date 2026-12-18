@@ -153,11 +153,12 @@ hosts, read 11/07).*
 
 - **Threads.** `os64_thread(fn, arg)` and `os64_thread_named(fn, arg,
   name)` (libos64 thread.c) are the verbs, one system call whose fourth
-  argument is the name; a thread's stack is `THREAD_USER_STACK_SIZE`,
-  1 MiB, always: the kernel's `user_stack_frames` takes an `asked` size
-  and keeps one from the default to `THREAD_USER_STACK_MAX` (16 MiB),
-  but the thread call passes 0 (thread_join.c `createThread(task, false,
-  0, true)`). A thread that ends has its stacks released while its task
+  argument is the name; on the day this was written a thread's stack was
+  `THREAD_USER_STACK_SIZE`, 1 MiB, always: the kernel's
+  `user_stack_frames` took an `asked` size and kept one from the default
+  to `THREAD_USER_STACK_MAX` (16 MiB), but the thread call passed 0. W1.0
+  gave the call a fifth argument, the size (§ W1.0, as built). A thread
+  that ends has its stacks released while its task
   lives (THREAD_STACKS.md); its `thread_t` waits for the burial.
   `os64_bell_t` (`os64/bell.h`) is the wait one thread makes for
   another's ring. yonder runs the window thread, the pool's workers
@@ -276,7 +277,7 @@ in bytes:
   for the size (every register means something: an old libos64 over a new
   kernel would leave R8 holding whatever it held), which an install
   replacing both together keeps. A fixture that makes the call raw, to
-  hand the kernel what the library would refuse, writes all five.
+  hand the kernel addresses and names as they are, writes all five.
 - libos64 gains `os64_thread_sized(fn, arg, name, stack_bytes)`.
 - **Fixture:** `/tests/threadtest` gains the cases. A sized thread's
   `[stack:<tid>]` row is the size asked and it is that deep (stacktest's
@@ -328,12 +329,24 @@ platform's default, and V8 allows script 984 KB of whatever a thread has
   refused as a size before its name was read.
 - **Fixture.** `/tests/threadtest` gains six cases after its three
   threads: 4 MiB (its row is 4 MiB and a recursion through 3.3 MB of it
-  returns), 2 MiB + 1 (its row is 2 MiB + a page), 16 MiB (the limit is
-  given), 0 (1 MiB); and 16 MiB + 1 and 1 MiB − 1, which return negative
-  and never run their function.
+  returns), 2 MiB + 1 (its row is 2 MiB + a page), 0 (1 MiB); 16 MiB + 1
+  and 1 MiB − 1, which return negative and never run their function; and
+  last 16 MiB, the limit given, with a code of its own (`0x1B2EAD08`),
+  since it needs one free 16 MiB run and a correct kernel refuses it on a
+  machine with none.
+- **Not proved by a test:** that a size in the rule which the frame table
+  cannot give refuses the thread instead of handing it the default
+  (`user_stack_frames`' `mayRefuse` branch). No size the rule takes is too
+  big for a machine this runs on, and the allocator has no way to be told
+  to refuse; the branch is five lines read in review.
+- **Owed to W1's P5 numbers:** a system call runs with interrupts off
+  (wait_if.h), and a sized thread's stack is zeroed and mapped inside it,
+  so the longest such stretch grows with the size asked: up to 16 MiB
+  where a spawned thread's was 1 MiB. `/sys/cpu/waits` around a loop of
+  4 MiB and 16 MiB threads on the P5 says what it costs.
 - **The record.** ABI.md's row 33, `os64/syscall_numbers.h`,
-  `thread.h`'s `THREAD_USER_STACK_MAX` and `createThread`, and
-  SCRIPT_STACK.md §§ 4, 6, 8 and 10 say so.
+  `thread.h`'s `THREAD_USER_STACK_MAX` and `createThread`, SCRIPT_STACK.md
+  §§ 4, 6, 8 and 10, and DEBTS.md's stack-size row say so.
 
 ### Measured (QEMU, 2026-12-18)
 

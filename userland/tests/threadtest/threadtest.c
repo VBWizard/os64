@@ -27,6 +27,7 @@
 #define THREADTEST_SIZED_START 0x1B2EAD05   // a size the rule takes made no thread
 #define THREADTEST_SIZED_ROW   0x1B2EAD06   // its maps row is not the size asked
 #define THREADTEST_SIZED_TAKEN 0x1B2EAD07   // a size the rule refuses made a thread
+#define THREADTEST_LIMIT_START 0x1B2EAD08   // the limit itself made no thread (see sized_cases)
 
 #define THREADS 3
 
@@ -190,13 +191,23 @@ static int sized_cases(void)
         return failed;
     if ((failed = sized_case(2 * MIB + 1, 2 * MIB + PAGE, false)) != 0)  // rounded up to a page
         return failed;
-    if ((failed = sized_case(STACK_MAX, STACK_MAX, false)) != 0)       // the limit is given
-        return failed;
     if ((failed = sized_case(0, MIB, false)) != 0)                     // 0 is the default
         return failed;
     if ((failed = refused_case(STACK_MAX + 1)) != 0)                   // a byte past the limit
         return failed;
-    return refused_case(MIB - 1);                                      // a byte under the default
+    if ((failed = refused_case(MIB - 1)) != 0)                         // a byte under the default
+        return failed;
+    // The limit itself is given: the case that tells a bound written `>=`
+    // from `>`. It needs one free contiguous run of 16 MiB, which a correct
+    // kernel refuses on a machine with none, so its failure has a code of
+    // its own and says both things it can mean.
+    failed = sized_case(STACK_MAX, STACK_MAX, false);
+    if (failed == THREADTEST_SIZED_START) {
+        os64_printf("threadtest: the 16 MiB limit made no thread: the kernel's bound refuses its own "
+                    "limit, or no 16 MiB run of frames was free (/sys/memory/frames says which)\n");
+        return THREADTEST_LIMIT_START;
+    }
+    return failed;
 }
 
 int main(int argc, char **argv)

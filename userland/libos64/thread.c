@@ -18,10 +18,10 @@
 // Defined in start/launch.S — the address a thread function returns to.
 extern void os64_thread_trampoline(void);
 
-// Every thread verb of libos64's ends here, so the library makes the system
-// call in one place and writes every one of its registers: an unwritten one
-// would hand the kernel whatever it held (os64/syscall_numbers.h
-// § SYSCALL_THREAD).
+// Every libos64 verb that starts a thread ends here, so the library makes
+// the system call in one place and writes every one of its registers: an
+// unwritten one would hand the kernel whatever it held
+// (os64/syscall_numbers.h § SYSCALL_THREAD).
 int64_t os64_thread_sized(int64_t (*fn)(void *), void *arg, const char *name,
                           uint64_t stack_bytes)
 {

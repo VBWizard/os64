@@ -274,8 +274,9 @@ static int64_t never_runs(void *arg)
 // Only the addresses at or above the ceiling: one below it is a legal user
 // address the kernel rightly accepts, and a thread started there would fault
 // in ring 3 and take this program with it. Every call writes the stack's
-// size (0, the default): a stale register there would be refused as a size
-// before the address under test was looked at.
+// size (0, the default), since every register the call reads means
+// something: in the name's case a stale one would be refused as a size
+// before the name under test was read.
 static void group_thread(void)
 {
     // An ENTRY the CPU cannot return to: on hardware IRETQ checks the new
