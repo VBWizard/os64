@@ -2,8 +2,10 @@
 
 *Modern Web arc, from MODERN_WEB.md's excluded list ("Workers, service
 workers, WebAssembly, WebRTC, WebGL…"). Written by Fable on 2026-11-07 at
-`userland` a0af6b11 (every function named below was found in the tree
-that day) and from HTML § 10 (Web workers), § 2.7 (structured clone),
+`userland` a0af6b11 and made true again on 2026-12-18 against
+`opus/chrome-like-2` at 085e2c26b (every function named below was found
+in the tree that day), with Chris's three rulings of that day
+(§ Rulings), from HTML § 10 (Web workers), § 2.7 (structured clone),
 the File API § 9 (blob URLs) and WebIDL's `[Exposed]`. Written the same
 day IFRAME.md was revised, because the page that asked for both is one
 page: a search engine's unusual-traffic page, whose CAPTCHA is a frame
@@ -57,8 +59,9 @@ hosts, read 11/07).*
    The page's `Worker` object owns a pair: the worker's inbox (the page
    writes, the worker thread reads) and the page's inbox (the worker
    writes, the window reads). Each is a locked list of packed clones plus
-   a wake: the worker's wake is a pipe it waits on with `os64_read_for`
-   (a timed read, so its timers need no second mechanism); the window's
+   a wake: the worker's wake is a bell (`os64/bell.h`: one waiter, many
+   ringers, a ring never lost) it waits on with a timeout, so its timers
+   need no second mechanism; the window's
    wake is one doorbell bit (`BELL_WORKERS`, beside `BELL_WORK`,
    `BELL_MAIL` and the rest in yonder.c). A message is a task on the
    receiving side, oldest first, as message.c's are: the window's loop
@@ -74,25 +77,27 @@ hosts, read 11/07).*
    and serial and the worker's script URL as referrer), and the job's
    answer travels back through the fetch pipe (fetch_pipe.c) — which is
    already a two-thread structure with a `ring(ctx)` the writer calls —
-   with the worker's thread as the reader and the worker's pipe as the
+   with the worker's thread as the reader and the worker's bell as the
    ring. `importScripts` and a synchronous `XMLHttpRequest` are the same
-   relay with the worker's loop waiting on its own pipe for the answer,
+   relay with the worker's loop waiting on its own bell for the answer,
    which blocks the worker alone, as the standard lets a worker block.
    Cookies, the cache, mixed content and the record's fetch lines are
    the page's rules, run on the page's thread, so a worker can reach
    nothing the page cannot.
 6. **A worker lives from `new Worker` to `terminate()`, `close()`, an
    unrecoverable failure, or its document's departure — whichever is
-   first — and its thread outlives it.** Threads are pooled per window
-   (`YONDER_WORKER_THREADS`, § Bounds): a worker takes a free thread or
-   waits for one; a worker's end frees its runtime on its thread and
-   returns the thread to the pool. A thread is never let exit while the
-   window lives, because os64 has no per-thread teardown inside a living
-   task (DEBTS: "No PER-THREAD teardown while the task lives", whose
-   "nothing does yet" this design would otherwise make false: a page
-   that starts a worker per job, which many do, would strand 1 MiB of
-   stack per worker). When that row is paid the pool may shrink idle
-   threads; nothing here depends on it.
+   first — and its thread outlives it.** A window makes a thread when a
+   worker needs one and none is idle; a worker's end frees its runtime
+   on its thread and leaves the thread idle for the window's next
+   worker; the threads end with the window. They are kept because a page
+   that starts a worker per job, which many do, would otherwise make and
+   end a thread per job, and an ended thread's `thread_t` stays until
+   its task is buried (DEBTS: "No PER-THREAD teardown while the task
+   lives"; its stacks are released at once, THREAD_STACKS.md). A worker
+   is long-lived by default (nothing obliges one to end), so what is
+   bounded is workers alive together, `YONDER_WORKERS_LIVE` a window
+   (§ Bounds), not threads: a worker past the bound waits for one to
+   end.
 7. **A worker's script runs under the page's budgets, per task, and an
    overrun ends the worker, not the page.** Each task (the script's own
    run, a message, a timer, a fetch's arrival) has the page's task
@@ -133,27 +138,35 @@ hosts, read 11/07).*
     honest: `navigator.serviceWorker` stays undefined so registration is
     feature-tested away), module workers (`type: "module"`: 0 hosts;
     DEBTS "no module workers"), nested workers (`Worker` inside a
-    worker), `MessagePort` transfer to a worker (W3; between windows,
-    IFRAME.md's F.18),
+    worker), `MessagePort` transfer to a worker (W3; between windows of
+    one runtime it is IFRAME.md's F.18, between two yonders
+    WINDOW_OPEN.md's lanes),
     `OffscreenCanvas` (33 hosts mention it, every one feature-tested; a
     canvas on another thread is the canvas design's), `WebAssembly` (12
     hosts), `BroadcastChannel`, `IndexedDB` and the Cache API in a
     worker, `Atomics.wait`, `requestAnimationFrame` in a worker, and a
-    worker's own CSP. `navigator.hardwareConcurrency` answers the pool's
-    size, not the machine's: a page sizes its worker farm by it.
+    worker's own CSP. `navigator.hardwareConcurrency` answers in a worker
+    what it answers in its page (4, classic.c), which is well under the
+    bound on workers alive together: a page sizes its worker farm by it.
 
 ## What the tree is today
 
-- **Threads.** `os64_thread(fn, arg)` (libos64 thread.c) is the one
-  verb; a thread's stack is `THREAD_USER_STACK_SIZE`, 1 MiB, always:
-  the kernel's `user_stack_frames` takes an `asked` size but the thread syscall
-  passes 0 (thread_join.c `createThread(task, false, 0)`). yonder runs
-  the window thread, the pool's workers (`os64_work`, work.c, started
-  with `os64_thread`) and the ticker (ticker.c). SCRIPT_STACK.md gave the
-  window thread 4 MiB by `PT_GNU_STACK` and the engine 2 MiB of it, and
-  wrote "a thread yonder spawns (workers) — 1 MiB, as today — workers
-  run no scripts". This design makes that line false (§ The thread's
-  stack).
+- **Threads.** `os64_thread(fn, arg)` and `os64_thread_named(fn, arg,
+  name)` (libos64 thread.c) are the verbs, one system call whose fourth
+  argument is the name; a thread's stack is `THREAD_USER_STACK_SIZE`,
+  1 MiB, always: the kernel's `user_stack_frames` takes an `asked` size
+  and keeps one from the default to `THREAD_USER_STACK_MAX` (16 MiB),
+  but the thread call passes 0 (thread_join.c `createThread(task, false,
+  0, true)`). A thread that ends has its stacks released while its task
+  lives (THREAD_STACKS.md); its `thread_t` waits for the burial.
+  `os64_bell_t` (`os64/bell.h`) is the wait one thread makes for
+  another's ring. yonder runs the window thread, the pool's workers
+  (`os64_work`, work.c) and the ticker (ticker.c). SCRIPT_STACK.md gave
+  the window thread 4 MiB by `PT_GNU_STACK` and the engine 2 MiB of it
+  (`yonder_script_stack_limit` over the thread's own `/proc/self/maps`
+  row, scripts.c `own_stack_bytes`), and wrote "a thread yonder spawns
+  (workers) — 1 MiB, as today — workers run no scripts". This design
+  makes that line false (§ The thread's stack).
 - **The engine.** `os64_js_create_with_teardown(&config, policy, …)`
   makes a runtime with `os64_js_limits_t` (memory, stack, source,
   execution ms, jobs per turn); the page's is made in `ensure_runtime`
@@ -161,17 +174,31 @@ hosts, read 11/07).*
   allocator, memory limit, `JS_SetMaxStackSize`, interrupt handler and
   job queue (runtime.c). QuickJS runtimes are independent of each other
   by construction; what they share process-wide is the class-id counter
-  (`JS_NewClassID` is a static counter, not atomic), which § Threads
-  rules on. libjs's standalone default limits assume a 1 MiB native
+  (`JS_NewClassID` is a static counter), which libjs hands out under a
+  lock (`os64_js_class_id`, runtime.c), and the statics § Threads
+  lists. libjs's standalone default limits assume a 1 MiB native
   stack (`os64_js_default_limits`: 256 KiB of engine stack).
-- **The binding.** `os64_dom_create` makes one binding per runtime for
-  one document, refuses a second on the same runtime, installs the
-  classic window (classic.c) and then walks modern.c's rows table,
+- **The binding.** One runtime holds several since the frames arc:
+  yonder (scripts.c) makes a page's in a cluster
+  (`os64_dom_cluster_create_with_browser_jobs`, then
+  `os64_dom_create_in_realm_with_origin_and_audio` for the window and
+  `os64_dom_create_child_with_origin` for a frame's document, a realm
+  each; IFRAME.md, LIBDOM.md) or alone
+  (`os64_dom_create_with_audio_renderer`). Each installs the classic
+  window (classic.c `d_classic_install`, which builds `navigator` beside
+  the document's prototypes) and then walks modern.c's rows table,
   `{names[], installer}`, under the `modern` switch; the DOM host holds
   each row to its names. `struct os64_dom` is document-centred
   (`dom->document`, the node prototypes, `dom->url`, `dom->timers`, the
-  providers yonder fills). Nothing in it is thread-aware; nothing needs
-  to be, since a worker's binding is touched by its own thread alone.
+  providers yonder fills). A binding is its owner thread's (dom.h says
+  so call by call), which is all a worker needs: its binding is touched
+  by its own thread alone.
+- **The agent.** Under the Chrome agent a binding's members are Chrome's
+  (CHROME_LIKE.md § 4; chrome.c, `d_agent_changed`):
+  `os64_dom_set_user_agent`'s provider is read on the owner thread and
+  its text copied, and the engine's switches that follow it each take a
+  context (`JS_SetErrorDialect`, the member-miss handler, the script
+  address handler, the Date zone namer).
 - **The clone.** clone.c: `d_clone_write(dom, ctx, value, transfer, n)`
   → `DClone`, `d_clone_read(dom, ctx, clone)`; the record is `DItem`s
   (`JSValue value` for primitives, `JSAtom key`, kind, sub, id, counts)
@@ -181,7 +208,13 @@ hosts, read 11/07).*
 - **Messages.** message.c: `window.postMessage` to itself and
   `MessageChannel`/`MessagePort` (11/07), one queue of tasks run by the
   host (`os64_dom_message_fire`); a port in a transfer list moves to the
-  receiving window of the same runtime (IFRAME.md's F.18).
+  receiving window of the same runtime (IFRAME.md's F.18). Between two
+  yonders (`window.open`) a message is a pack on a link and a
+  transferred port a lane on it: libdom asks the host with a verb
+  (`POST`, `LANE`, `PORT_POST`, `PORT_CLOSE`) and the host hands the
+  other side's back (`os64_dom_window_message`, `os64_dom_port_message`,
+  `os64_dom_port_closed`; dom/windows.h, WINDOW_OPEN.md §§ WO.2 and
+  WO.6, as built). That is the shape a worker's messages take.
 - **Fetch.** libdom's fetch.c and xhr.c ask yonder through providers;
   yonder's `request_job` submits to the pool with the page's origin and
   serial; the answer arrives through `yonder_fetch_pipe_t` (head, body
@@ -205,51 +238,93 @@ hosts, read 11/07).*
 
 ## The thread's stack
 
-A worker runs scripts on a 1 MiB thread. The page's engine has 2 MiB
-under 2 MiB of native headroom because layout runs under it; a worker's
-thread runs no layout, no paint and no parser, only the binding's
-dispatch frames, the clone and the engine, whose own worst case
-SCRIPT_STACK.md measured. Two ways, in order of preference:
+A worker runs scripts on a thread that asked for 4 MiB (ruled, § Rulings
+1). The page's engine has 2 MiB under 2 MiB of native headroom because
+layout runs under it; a worker's thread runs no layout, no paint and no
+parser, only the binding's dispatch frames, the clone and the engine,
+whose own worst case SCRIPT_STACK.md measured. It takes the page's
+arithmetic all the same (`yonder_script_stack_limit` over the thread's
+own `/proc/self/maps` row: 2 MiB of engine in 4 MiB of thread), so a
+script recurses as deep in a worker as in its page, and the engine's
+stack check does what it does for the page: a script that recurses past
+it gets a `RangeError`, never a guard fault. The DOM host's worker
+fixture (a deep recursion inside a message handler, under the
+sanitizers) proves the headroom is enough.
 
-- **The kernel lets a thread ask for its stack.** `SYSCALL_THREAD` gains a
-  fourth argument, the stack size in bytes (0 = the default), carried to
-  `createThread`'s `userStack`, which `user_stack_frames` already clamps to
-  [1 MiB, `THREAD_USER_STACK_MAX` 16 MiB] and falls back from when the
-  allocation is refused, logging both sizes; libos64 gains
-  `os64_thread_sized(fn, arg, stack_bytes)` beside `os64_thread`, which
-  stays as it is. yonder's worker threads ask for 4 MiB and give the
-  engine what `yonder_script_stack_limit` gives the window's: the same
-  arithmetic, the same clamp. A kernel slice of a dozen lines, Fable's
-  design by the kernel rule, Chris's to approve (§ Rulings 1). It also
-  pays SCRIPT_STACK.md's "a spawned thread keeps 1 MiB" line for any
-  program that wants otherwise.
-- **Without it,** the worker's engine gets 1 MiB less a measured headroom,
-  `YONDER_WORKER_HEADROOM`, the DOM host's worker fixture (a deep
-  recursion inside a message handler, under the sanitizers) sets, with
-  the engine's stack check doing what it does for the page: a script
-  that recurses past it gets a `RangeError`, never a guard fault. The
-  fixture runs either way; with the kernel slice it proves 2 MiB, without
-  it whatever the headroom leaves (half a megabyte, by SCRIPT_STACK.md's
-  numbers). The record's worker line says which the worker got.
+**The kernel lets a thread ask for its stack** (W1.0, § The cut).
+`SYSCALL_THREAD` gains a fifth argument after the name, the stack's size
+in bytes:
 
-The shipped build takes the first when the kernel has it and the second
-when it does not (an old kernel, a refused allocation): `os64_thread_sized`
-reports what the thread was given, as `user_stack_frames` logs it.
+| The fifth argument | The kernel |
+|---|---|
+| 0 | the default, `THREAD_USER_STACK_SIZE` (1 MiB): every caller before this one |
+| from the default to `THREAD_USER_STACK_MAX` (16 MiB) | that size, rounded up to a page; when the frame table cannot give it the call is refused and no thread is made, as it is when the default cannot be had |
+| anything else | `SYSCALL_RESULT_INVALID` and no thread, as a name that breaks its rule |
+
+- **The limit** is the kernel's constant, not the caller's: 16 MiB a
+  thread, what a program's main thread may already declare through
+  `PT_GNU_STACK`. How many threads a program makes is bounded as it is
+  today, by memory.
+- **Exact or refused, never silently less.** A caller sizes its engine by
+  what it asked. A main thread's fall back to the default
+  (`user_stack_frames`) exists because a task must have a first thread;
+  a spawned one need not exist.
+- **One caller of the system call.** It is made in libos64 alone
+  (thread.c): `os64_thread` and `os64_thread_named` pass 0, so a program
+  built before the argument runs unchanged over the new library. The
+  header's rule for the name holds for the size (every register means
+  something: an old libos64 over a new kernel would leave R8 holding
+  whatever it held), which an install replacing both together keeps.
+- libos64 gains `os64_thread_sized(fn, arg, name, stack_bytes)`.
+- **Fixture:** `/tests/threadtest` gains the cases. A sized thread's
+  `[stack:<tid>]` row is the size asked and it is that deep (stacktest's
+  proof for a main thread); 0 gives 1 MiB; a byte past the limit, and a
+  size under the default, make no thread.
+
+It also pays SCRIPT_STACK.md's "a spawned thread keeps 1 MiB" line for
+any program that wants otherwise.
+
+yonder's worker threads ask for `YONDER_WORKER_STACK` (4 MiB). A thread
+that is refused fails its worker before it runs, with an `error` event at
+the `Worker` object and a `FAILED worker <address>: no memory for its
+thread` record line: there is one path, and a machine that cannot give
+4 MiB would not run the worker's engine either.
+
+**What other browsers give a worker** (their main branches, read
+2026-12-18). Firefox asks just under 2 MiB for a worker's thread
+(`nsIThreadManager::LargeStackSize()`: 2048 KiB less two pages,
+xpcom/threads/nsThreadManager.cpp, asked for in
+dom/workers/WorkerThread.cpp) and gives the engine half of it,
+`WORKER_CONTEXT_NATIVE_STACK_LIMIT`, 128 × `sizeof(size_t)` KiB, which is
+1 MiB on a 64-bit machine: "Half the size of the actual C stack, to be
+safe" (dom/workers/RuntimeService.cpp). Blink names no size for a
+worker's thread (core/workers/worker_backing_thread.cc; its
+`ThreadCreationParams` has no such field), so the thread has its
+platform's default, and V8 allows script 984 KB of whatever a thread has
+(`V8_DEFAULT_STACK_SIZE_KB`, src/common/globals.h: "Slightly less than
+1MB"). Both run a worker's script in about a megabyte. 2 MiB of engine in
+4 MiB of thread is above both, and equal to this browser's own page.
 
 ## Threads (yonder `worker.c`)
 
-**The pool.** `YONDER_WORKER_THREADS` threads per window (§ Bounds), made
-at the first `new Worker` and kept until the window closes; each runs
-`worker_thread`: wait for an assignment, serve it to its end, free
-everything on this thread, go back to waiting. An assignment is a
-`Worker` record: the script's URL and the page's base, the worker's
-name, its credentials mode (parsed, applied by the page's fetch), the
-owning Page (IFRAME.md § Workers), the two mailboxes, the pipe, and the
-state (`waiting`, `starting`, `running`, `closing`, `ended`) written
-under the record's lock. A page past the pool's size queues its worker
-(`new Worker` returns at once in every case, as the standard's
-constructor does; the worker's script simply starts when a thread is
-free); the queue is per window, oldest first.
+**The threads.** A window makes a worker thread (`os64_thread_sized`,
+named for what it is) when a worker needs one and none is idle, and
+keeps it until the window closes; each runs `worker_thread`: wait on its
+bell for an assignment, serve it to its end, free everything on this
+thread, go back to waiting. At most `YONDER_WORKERS_LIVE` workers of a
+window are alive together (§ Bounds), so that is also the most threads a
+window makes. An assignment is a `Worker` record: the script's URL and
+the page's base, the worker's name, its credentials mode (parsed,
+applied by the page's fetch), the owning document (the binding whose
+realm ran the constructor, the window's or a frame's: IFRAME.md
+§ Workers), the agent it was born under (§ The binding), the two
+mailboxes, the bell, and the state (`waiting`, `starting`, `running`,
+`closing`, `ended`) written under the record's lock. The bell is kept by
+its ringers under that lock and taken back under it before it is closed,
+which is bell.h's rule. A worker past the bound queues (`new Worker`
+returns at once in every case, as the standard's constructor does; the
+worker's script simply starts when one alive has ended); the queue is
+per window, oldest first.
 
 **Serving a worker, on its thread:**
 
@@ -260,9 +335,10 @@ free); the queue is per window, oldest first.
    page's with a prefix; install the page's bytecode cache reader
    (bytecode.c) so a kept worker script compiles from its blob as the
    page's do.
-2. Make the binding: `os64_dom_create_worker(runtime, &settings)` with
-   the worker's URL, origin, name, the clock and the providers (§ The
-   binding). Register the mailbox's reader and the fetch relay.
+2. Make the binding: `os64_dom_create_worker(runtime, &settings,
+   &outcome)` with the worker's URL, origin, name, agent, the clock and
+   the providers (§ The binding). Register the mailbox's reader and the
+   fetch relay.
 3. Fetch the script through the relay (§ Fetch): a classic script, the
    worker's URL, `Sec-Fetch-Dest: worker`, the page's credentials mode
    applied, the page's cache. A refusal (a network failure, a non-script
@@ -273,8 +349,8 @@ free); the queue is per window, oldest first.
    which is what the standard fires for a script that could not be
    fetched.
 4. Run it as a classic script in the global, under the task deadline;
-   drain the job queue (microtasks). Then loop: `os64_read_for(pipe,
-   …, until the next timer)`; on wake take, in this order and one each,
+   drain the job queue (microtasks). Then loop: `os64_bell_wait(bell,
+   until the next timer)`; on wake take, in this order and one each,
    a `closing` mark (→ step 5), an inbox message (fire `message`), a
    fetch pipe's news (hand the head, a piece, the end to the binding as
    the window does for the page), a due timer. Each is a task: deadline
@@ -297,7 +373,7 @@ page's base, refuses what step 3 would (so the constructor throws
 cross-origin one, synchronously, as the standard does), makes the record
 and the mailboxes, assigns a thread or queues, and hands back a handle
 the `Worker` object holds. `Worker.prototype.postMessage` writes, packs
-and appends to the worker's inbox and writes the pipe's note;
+and appends to the worker's inbox and rings the worker's bell;
 `terminate()` marks `closing`, cancels the runtime
 (`os64_js_cancel`, which js.h already names "the cross-thread
 operation": sticky, so the worker's next engine check unwinds with
@@ -313,35 +389,58 @@ standard permits a user agent to do once the object is unreachable and
 no message can ever reach it; the finalizer marks `closing` and nothing
 more, since a finalizer owns no thread.
 
-**Departure.** `page_departs` marks every worker of the Page `closing`
+**Departure.** A document's departure (`page_departs` for the window's;
+a frame's retiring for a frame's, which leaves its parent's workers
+alone) marks every worker that document owns `closing`
 and cancels each runtime (`os64_js_cancel`), then goes on; it does not
 wait; the record and the mailboxes stay the window's until the thread's
 `ended` note, as js.h asks ("callers keep the runtime alive until
 requesting threads have stopped using its handle"). A worker's
 thread notices at its next engine check or its next wake (the window
-writes its pipe a note as well, for a worker asleep in `os64_read_for`),
+rings its bell as well, for a worker asleep in its wait),
 unwinds, and ends. The runtime's memory is the worker's thread's to free; the page's
 departure holds nothing of it. A navigation away from a page whose
 worker is mid-compute therefore costs the page nothing and the worker's
 core until the interrupt lands, which the engine checks every few
 thousand instructions.
 
-**Class ids.** `JS_NewClassID` keeps a process-wide static counter; libdom
-takes every class id it will ever need once, at the first binding's
-creation on the window thread, before any worker thread exists
-(`d_class_ids_once`), and each runtime registers classes against those
-ids (`JS_NewClass` is per runtime and needs no lock). A worker thread
-that finds an id untaken is a bug the DOM host's two-thread fixture
-catches. libjs's own statics are audited by its owner for the same rule
-(§ The cut, W1's libjs line): anything written after startup from two
-runtimes at once is a finding.
+**What two runtimes share.** A class id is process-wide
+(`JS_NewClassID`'s static counter), and libjs hands them out under a
+lock (`os64_js_class_id`, runtime.c): a worker's install takes each of
+libdom's slots through that lock before its thread reads one, and finds
+there the id the window's install wrote. `JS_NewClass` is per runtime
+and needs none. Every other static answers to one sentence: written
+before a second thread can exist, or under a lock, or by nobody once the
+program has started. libdom's and libjs's, as found on 2026-12-18, for
+the audit (W1's line in § The cut; its builder derives the list again
+and states each one's rule):
+
+- `s_host_names` (core.c), a table every install writes: it needs a
+  rule.
+- The buffer classes learned lazily (encoding.c `buffer_classes_known`)
+  and the `*_mark` words (crypto.c, encoding.c, subtle.c).
+- The shorthand table (view.c `kShort`): a window's alone, so a worker's
+  install must never reach it.
+- The self-hosted scripts' compiled caches (libdom streams.c, libjs
+  intl.c), which claim a slot by state before filling it, and intl.c's
+  Date zone under its own lock: written for this, and proved by the
+  fixture below.
+- Counters the DOM host reads (`s_steps`, `s_record_probes`):
+  unsynchronized by their own comments, and read by nothing that
+  matters.
+
+The DOM host's two-thread fixture under ThreadSanitizer is the proof
+that outlives the list.
 
 ## The binding (libdom)
 
 **Kinds.** `struct os64_dom` gains `kind` (`D_KIND_WINDOW`,
-`D_KIND_WORKER`). `os64_dom_create` sets WINDOW as today;
-`os64_dom_create_worker` sets WORKER, takes no document, and builds the
-global from the worker floor plus the rows exposed to workers.
+`D_KIND_WORKER`). Every door that makes a binding today sets WINDOW;
+`os64_dom_create_worker` sets WORKER, takes no document, makes a binding
+that stands alone in its runtime (no cluster: a worker has no frames)
+with the browser's job and report policy
+(`os64_dom_create_with_browser_jobs`'s), and builds the global from the
+worker floor plus the rows exposed to workers.
 
 **Exposure.** modern.c's row gains `exposed`: `D_EXPOSED_WINDOW`,
 `D_EXPOSED_WORKER`, or both, per WebIDL's `[Exposed]` for what the row
@@ -368,8 +467,9 @@ DedicatedWorkerGlobalScope`), `self`, `name`, `location`
 url.c's `d_url_part` over the worker's URL — the same function the
 hyperlink mixin brief asks for), `navigator` (`WorkerNavigator`:
 `userAgent`, `language`, `languages`, `onLine`, `platform`,
-`hardwareConcurrency`, `appName`…, the page's `Navigator` less its
-plugins, mime types and `serviceWorker`), `postMessage(message,
+`hardwareConcurrency`, `appName`…, the page's `Navigator` less what
+WebIDL exposes to windows alone; under the Chrome agent, § The Chrome
+agent in a worker), `postMessage(message,
 transfer)` and `postMessage(message, {transfer})` (write, pack, hand to
 the host's `worker_post`), `onmessage`, `onmessageerror`, `onerror`
 (HTML's `OnErrorEventHandler`: its five-argument special form),
@@ -393,6 +493,41 @@ an `EventTarget` with `postMessage(message, transfer)`,
 `onmessageerror`, `onerror`. Its `postMessage` before the worker's
 thread has started queues in the inbox like any other, and the worker
 hears it after its script's first run, as the standard orders.
+
+**A worker is a link.** What libdom asks its host for a window another
+yonder holds (dom/windows.h: a verb, a pack whose ownership passes on
+OK, the other side's messages handed back from the host's loop) is what
+it asks for a worker, except that where a window's link answers FULL a
+worker's inbox grows (§ Bounds): `POST` both ways,
+and for W3 `LANE`, `PORT_POST` and `PORT_CLOSE`, since a pack already
+names the lane of each port it carries. The provider is the worker's own
+(`os64_dom_workers_t`: `start`, the link verbs, `terminate`), because a
+worker has no `closed`, `location`, `focus` or navigation and a window
+has no `terminate`; the lanes' code is message.c's and is called, not
+copied. W1's builder says in its design state which of windows.h's
+functions a worker's link calls as they are.
+
+**The Chrome agent in a worker.** CHROME_LIKE.md § 4's state is the
+binding's, so a worker born under the Chrome agent is Chrome's worker in
+everything a script inside it can see, and a site's check that runs in a
+worker meets what it meets in Chrome. `WorkerNavigator` answers what the
+page's `Navigator` answers for each member both have, `userAgentData`
+and `deviceMemory` among them, and has none of the window's alone; the
+worker's context takes the V8 error dialect with its captured frames and
+`Error.captureStackTrace` (CL.11, CL.12, CL.30), and prints a native
+function as Chrome does (CL.7); every function's name and length (CL.6)
+are every agent's, a worker's included. Which members a worker's global
+and its navigator have under the Chrome agent is read from the kit's
+Chrome for Testing (the Chrome-likeness probe run inside a worker,
+§ The oracle), never from memory, and chrome.c's table carries the kind
+of global beside the agent so the window's answer and the worker's are
+one row. A worker keeps the agent it was born under: its record carries
+the text, since the provider is the window's thread's and is never
+called from a worker's, and a worker started after the agent changes has
+the new one. A worker's requests are the page's (§ Fetch), so their
+client hints and header order need nothing here. A worker's member
+census (CL.29) is its own tally, handed to the page's record with the
+`ended` note and never written across threads.
 
 **The packed clone** is BUILT (`userland/libdom/clone_pack.c`, by
 WINDOW_OPEN.md's WO.1, which needed it first; its § WO.1, as built is the
@@ -445,10 +580,10 @@ provider is yonder's `worker_fetch(ctx, request)`: the request is
 copied (URL, method, headers, body bytes, mode, credentials, the
 destination), appended to the window's inbox for that worker with a
 `fetch` note, and `BELL_WORKERS` rung. The window's loop submits it as
-the page's request through `request_job`, with the worker's owning Page
-as the page, the worker's URL as referrer and `Sec-Fetch-Dest` as given
+the page's request through `request_job`, with the worker's owning
+document as the page, the worker's URL as referrer and `Sec-Fetch-Dest` as given
 (`worker` for the script, `script` for `importScripts`, `empty` for
-`fetch`), and a fetch pipe whose `ring` writes the worker's pipe. The
+`fetch`), and a fetch pipe whose `ring` rings the worker's bell. The
 worker's loop, woken, reads the pipe's news and hands it to its own
 binding's `os64_dom_fetch_head/_body/_end`, as the window does for the
 page's requests — the same three verbs, a different thread. The job's
@@ -459,7 +594,7 @@ as any cancelled one. Blob and data URLs are answered by the window
 before the pool, as the page's are.
 
 `importScripts` and a synchronous XHR wait: the worker's loop runs a
-nested wait on its pipe until that request's end arrives (or `closing`
+nested wait on its bell until that request's end arrives (or `closing`
 is marked, which fails the wait with the standard's abort), taking
 nothing else meanwhile; messages and timers queue behind. The page is
 never waited on by the window, only the worker on the window, so the
@@ -467,17 +602,22 @@ window's loop cannot deadlock on a worker.
 
 ## Bounds
 
-One constant each, with the reason, in worker.h:
+One constant each, with the reason, in worker.h (ruled, § Rulings 3:
+constants, each changed in one place, and no `yonder.conf` key):
 
-- `YONDER_WORKER_THREADS` 4 per window (lean; § Rulings 3): the window,
-  the pool's workers and the ticker have the P5's other hardware
-  threads. A page past it queues.
+- `YONDER_WORKERS_LIVE` 16: the workers of one window alive together. A
+  page sizes a farm by `navigator.hardwareConcurrency`, which answers 4,
+  and the libraries beside the farm each keep a worker that never ends;
+  sixteen is room for both. A worker past it queues (§ Risks named).
+  Firefox's own bound is 512 a domain (`MAX_WORKERS_PER_DOMAIN`,
+  dom/workers/RuntimeService.cpp, read 2026-12-18).
 - `YONDER_WORKER_MEMORY` 64 MiB per worker runtime (libjs's standalone
-  default), against the page's 256 MiB; at four workers, the window's
-  worst case grows by a quarter of a gigabyte, which is the number
-  § Rulings 3 asks about.
-- The stack: § The thread's stack.
-- The task deadline: the page's (`execution_ms`), § What this settles 7.
+  default), against the page's `script_memory_mb`. A limit and not a
+  reservation: a runtime holds what its scripts use.
+- `YONDER_WORKER_STACK` 4 MiB a thread (§ The thread's stack), under the
+  kernel's 16 MiB limit. These are real frames from the thread's making
+  to the window's close: sixteen threads are 64 MiB.
+- The task deadline: the page's (`execution_ms`), ruled (§ Rulings 2).
 - `YONDER_WORKER_INBOX` 4,096 messages per direction; a poster past it
   blocks nothing and loses nothing: the writer waits on the lock, the
   list grows, and the record counts the high-water mark (a page posting
@@ -487,8 +627,8 @@ One constant each, with the reason, in worker.h:
 ## The record and the replay
 
 The record (diag.c) gains one fact line, `workers: <n> started, <m>
-ended, <k> terminated, <f> failed, at most <p> at once, <q> waited for a
-thread`, and per-worker lines like a script's: `worker <address>: ran
+ended, <k> terminated, <f> failed, at most <p> at once, <q> waited for
+one to end`, and per-worker lines like a script's: `worker <address>: ran
 <n> tasks in <t> ms, heap peak <h> MiB, stack <s> KiB` on end, and the
 `FAILED worker <address>: <why>` lines § What this settles 7 and 8 name.
 A worker's fetches are the page's fetch lines, marked `(worker)`. With
@@ -497,9 +637,8 @@ address — the index already has the kind — so a kept page replays with
 its worker scripts answered from disk; a blob-URL script is kept with
 the blob URL as its address and the bytes as they were. The replay
 harness (`tools/test_yonder_replay_host.sh`) runs worker threads for
-real on the host (pthreads behind the same `os64_thread_sized` shim the
-pool uses there). `MISSING global Worker` leaves the census the day W1
-lands.
+real on the host (pthreads behind an `os64_thread_sized` shim).
+`MISSING global Worker` leaves the census the day W1 lands.
 
 ## The oracle
 
@@ -526,13 +665,20 @@ lands.
   clone.c's whole cloneable list, with a mutant per tag; a message each
   way; `terminate` mid-task (the interrupt lands, the runtime frees
   clean under ASan); `close()` inside a handler; the deep-recursion
-  stack case; the class-id rule (a worker made first, before any window,
-  must fail by name, not by corruption); the blob store under two
-  threads with a revocation racing a read.
+  stack case; what two runtimes share (a worker's binding made before
+  any window's, and one made while a window's is being made, under
+  ThreadSanitizer); the Chrome agent's worker (each member the capture
+  lists, present or absent by kind and agent, and the error dialect);
+  the blob store under two threads with a revocation racing a read.
+- **The kit's Chrome** (Chrome for Testing, headless, on 127.0.0.1): the
+  Chrome-likeness probe's page run inside a dedicated worker, captured
+  once and kept beside the window's capture; yonder's worker under the
+  Chrome agent is compared with it member by member.
 - **Scripted-page host (yonder):** a page starting a worker, posting,
-  hearing, terminating; the pool's queue (five workers on four threads);
-  departure with a worker mid-loop; the fetch relay (a worker's `fetch`
-  answered from the harness's wire, an `importScripts` of two files in
+  hearing, terminating; the queue (one worker more than the bound, which
+  starts when one ends); a frame's worker ended by the frame's departure
+  with its parent's left running; departure with a worker mid-loop; the
+  fetch relay (a worker's `fetch` answered from the harness's wire, an `importScripts` of two files in
   order, a synchronous XHR); a worker's uncaught error reaching the
   page's `onerror` and the record; a blob-URL worker; the record's lines.
 - **QEMU:** `make run-net` loading a page that starts a worker from a
@@ -544,55 +690,60 @@ lands.
 
 | Cut | Builds | Oracle | Owner |
 |---|---|---|---|
-| W0 | blob URLs: the store, `URL.createObjectURL`/`revokeObjectURL` on window (and workers when they exist), yonder's door for every request kind, `<img src=blob:>`, `<a download href=blob:>` through the download path, `fetch`/XHR of one; the kernel's sized thread as a separate PR if Chris rules for it | `FileAPI/url/`; the scripted-page host's blob cases; a blob picture shown in QEMU | Opus; Chris for the kernel PR |
-| W1 | the pool and the worker's loop (yonder worker.c); the binding's kinds and the exposure table; `Worker`, `DedicatedWorkerGlobalScope`, `WorkerLocation`, `WorkerNavigator`; the packed clone; messages both ways; `terminate`, `close`, departure, errors, the budget; the record and the kept script | `workers/` less `importscripts_*` and the module and shared pages; the DOM host's two-thread fixture; the scripted-page host's worker cases | Opus; **Fable reads** the pool's lifetimes, the packed clone and the class-id rule before Codex; the libjs owner audits libjs for two runtimes on two threads |
+| W0 | blob URLs. **Built** (BLOB_URLS.md, B1): the store, `URL.createObjectURL`/`revokeObjectURL`, yonder's door for every request kind | `FileAPI/url/`; the scripted-page host's blob cases | done |
+| W1.0 | the sized thread (§ The thread's stack): `SYSCALL_THREAD`'s fifth argument, `os64_thread_sized`, `/tests/threadtest`'s cases, the syscall header's and SCRIPT_STACK.md's lines made true | `/tests/threadtest` and `/tests/stacktest` in QEMU; the boot's tests | Opus; **Fable reads** it; Codex (the ring boundary) |
+| W1 | the threads and the worker's loop (yonder worker.c); the binding's kinds and the exposure table; `Worker`, `DedicatedWorkerGlobalScope`, `WorkerLocation`, `WorkerNavigator`; the worker's link and its messages both ways; the Chrome agent's worker; `terminate`, `close`, departure (a window's and a frame's), errors, the budget; the record and the kept script | `workers/` less `importscripts_*` and the module and shared pages; the DOM host's two-thread fixture; the kit's Chrome capture; the scripted-page host's worker cases | Opus; **Fable reads** the design state, then the threads' lifetimes, the link and what two runtimes share, before Codex; the statics audit is in the PR |
 | W2 | the fetch relay: `fetch`, `XMLHttpRequest` (async and sync), `importScripts`, the pipe's reader on the worker's thread, blob and data answers, a worker ending mid-request | `importscripts_*`, `fetch/api/basic/*.any.worker.html` and the XHR pages' worker variants; the scripted-page host's relay cases | Opus; **Fable reads** the pipe's two-thread release before Codex |
-| W3 | `MessagePort` transfer to a worker: a port's queue crossing runtimes as packed messages, entanglement across threads. A port between windows of one runtime moves since IFRAME.md's F.18 (its § postMessage, As built (F.18)); what W3 adds is the packed form and the second thread | `workers/` port pages, `webmessaging/`'s worker pages | Opus, after F1; Fable reads |
+| W3 | `MessagePort` transfer to a worker: a port crossing on a lane of the worker's link, as it crosses between two yonders since WINDOW_OPEN.md's WO.6. What W3 adds is the second thread at the far end of the lane | `workers/` port pages, `webmessaging/`'s worker pages | Opus; Fable reads |
 
-W0 first and alone: it is small, 112 hosts call it with no worker in
-sight, and both challenge pages need it before they need anything else
-here. W1 and W2 may be built side by side off one branch and land in
-order; W2 without W1 is nothing. Each is a PR to `userland` with the
-three passes and Codex for W1 and W2 (threads and lifetimes are what the
-budget is for; W0 and W3 are reviewed here). Each PR states its WPT
-counts before and after, the `MISSING global Worker` count against the
-records, and the corpus count; W1's states the P5's memory with four
-workers idle and four busy, beside the page's own.
+W1.0 first and alone: it is small, it is the kernel's, and W1 cannot be
+measured without it. W1 and W2 may be built side by side off one branch
+and land in order; W2 without W1 is nothing. **Before W1's code, its
+builder writes the design state** and Fable reads it: the worker
+record's states and who writes each; a thread's states from its making
+to the window's close; who owns each mailbox item, the bell and the
+runtime at every end a worker can have (`terminate`, `close()`, a
+failure, a departure, the window's close, each of them mid-task and
+mid-fetch); and which of windows.h's functions the worker's link calls.
+
+Each is a PR toward `integration-1211`, stacked on the one before, the
+first on Chrome-likeness part 2 (`opus/chrome-like-2`), whose engine
+patches run through 0062: a patch here follows them. Each has one cold
+reader and then Codex for W1.0, W1 and W2 (the ring boundary, threads
+and lifetimes are what the budget is for; W3 is reviewed here). Each PR
+states its WPT counts before and after, the `MISSING global Worker`
+count against the records, and the corpus count; W1's states the P5's
+memory with four workers idle, four busy and sixteen idle, beside the
+page's own.
 
 ## Rulings
 
-Three for Chris, each with my lean; everything else here is web
+Chris ruled all three on 2026-12-18; everything else here is web
 semantics, decided and told.
 
-1. **The kernel lets a thread ask for its stack** (§ The thread's stack):
-   a fourth argument on `SYSCALL_THREAD`, `os64_thread_sized` in libos64,
-   `user_stack_frames`'s existing clamp and fallback doing the rest. **Lean:
-   yes, as W0's companion PR.** It is a dozen lines in a function that
-   already has the parameter, it gives a worker the page's 2 MiB instead
-   of half a megabyte, and it pays SCRIPT_STACK.md's "a spawned thread
-   keeps 1 MiB" for the next program that wants otherwise. The design
-   stands without it; the record says which a worker got.
-2. **A worker's task has the page's deadline** (§ What this settles 7),
-   where the standard gives it none. **Lean: the page's.** A worker that
-   spins for ever is legal elsewhere and costs a core on the P5 until
-   the page is left; the page's `script seconds` is the one knob Chris
-   already turns, and a worker whose honest work exceeds it (a decoder,
-   a compressor) will show in the record as `over its budget` with its
-   address, which is the moment to raise the knob or give workers one of
-   their own. The alternative is a worker budget of its own, higher,
-   which is a second knob for a case nothing has shown yet.
-3. **Four threads and 64 MiB a worker, per window** (§ Bounds). **Lean:
-   as stated,** measured on the P5 in W1's PR with four busy workers,
-   and revised there if the machine says so. The alternatives are a
-   smaller pool (two, which the CAPTCHA and one analytics worker would
-   fill) or a larger memory limit (the page's 256 MiB each, which four
-   workers would turn into a gigabyte).
+1. **The kernel lets a thread ask for its stack: yes, with a limit on
+   what may be asked.** The limit is the kernel's own, 16 MiB a thread
+   (`THREAD_USER_STACK_MAX`), and an ask past it is refused
+   (§ The thread's stack, which also says what other browsers give a
+   worker). It is W1.0.
+2. **A worker's task has the page's deadline: yes**
+   (§ What this settles 7), where the standard gives it none. A worker
+   whose honest work exceeds it (a decoder, a compressor) shows in the
+   record as `over its budget` with its address, which is the moment to
+   raise the page's knob or give workers one of their own.
+3. **The bounds are constants, not settings** (§ Bounds): named in
+   worker.h, each changed in one place, with no `yonder.conf` key. The
+   numbers are measured on the P5 in W1's PR and revised there if the
+   machine says so. One has changed since he ruled: the count bounds
+   workers alive together, 16, where it bounded threads, 4, because a
+   worker rarely ends and a fifth would have waited for ever
+   (§ What this settles 6, § Risks named). It is his to change back.
 
 ## Risks named
 
 - **Two runtimes, one process.** QuickJS runtimes are independent; libjs
-  and libdom were written for one. The class-id rule is the known
-  shared static; the audit (W1's libjs line) is for the unknown ones,
+  and libdom were written for one. § Threads lists the statics found;
+  the audit in W1's PR is for the ones not found,
   and the two-thread DOM host fixture (the host build already links
   `-pthread` under ASan and UBSan; TSan is a flag away for this one
   fixture) is the proof that outlives the audit.
@@ -605,13 +756,17 @@ semantics, decided and told.
   window has taken the note; the thread frees its runtime and binding
   alone; nothing is freed by two sides. The DOM host's terminate-mid-task
   case and the scripted host's departure case carry it under ASan.
-- **The pool's queue starving.** Four long-lived workers (an analytics
-  worker never ends) hold the pool, and a fifth page's worker waits for
-  ever with no error, which is silent. The record's `waited for a
-  thread` count and the per-worker `ran n tasks` line are the
-  instrument; if the P5 shows it, the pool grows or an idle worker is
-  evicted, and the row says which.
+- **The queue starving.** A worker rarely ends (an analytics worker
+  never does), so a window with sixteen alive makes its seventeenth wait
+  for ever with no error, which is silent. The record's `waited for one
+  to end` count and the per-worker `ran n tasks` line are the
+  instrument; if the P5 shows it, the bound rises, and the row says so.
 - **A page that measures `hardwareConcurrency` and starts that many
-  workers at once** gets four, which is what the answer promised; a page
-  that starts sixteen regardless queues twelve, and its progress bar
-  waits for them. Common enough in benchmark pages, rare in the corpus.
+  workers at once** gets its four, with twelve to spare for whatever
+  else the page loads; a page that starts thirty-two regardless queues
+  sixteen, and its progress bar waits for them. Common enough in
+  benchmark pages, rare in the corpus.
+- **Sixteen busy workers on twelve hardware threads.** The page's
+  deadline bounds each task, not the sum, and the window's own thread
+  competes with them. W1's P5 numbers say whether the page stays
+  usable; the bound is the dial.
