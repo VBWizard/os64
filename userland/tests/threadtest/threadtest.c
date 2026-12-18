@@ -11,9 +11,9 @@
 // thread's stack): a sized thread's /proc/self/maps row, [stack:<tid>], is
 // the size asked, rounded up to a page, and the stack is that deep (a
 // recursion through 3.3 MB of a 4 MiB one returns, where 1 MiB would die in
-// its guard); the limit itself is given; 0 is the default 1 MiB; a byte past
-// the limit and a byte under the default make no thread, and its function
-// never runs.
+// its guard); both limits are given, 1 MiB (the default asked by its
+// number) and 16 MiB; 0 is the default 1 MiB; a byte past the limit and a
+// byte under the default make no thread, and its function never runs.
 //
 // Exit codes: 0x1H2EAD00 success, and a distinct code per failed step.
 
@@ -192,6 +192,8 @@ static int sized_cases(void)
     if ((failed = sized_case(2 * MIB + 1, 2 * MIB + PAGE, false)) != 0)  // rounded up to a page
         return failed;
     if ((failed = sized_case(0, MIB, false)) != 0)                     // 0 is the default
+        return failed;
+    if ((failed = sized_case(MIB, MIB, false)) != 0)                   // so is the default asked by its number
         return failed;
     if ((failed = refused_case(STACK_MAX + 1)) != 0)                   // a byte past the limit
         return failed;

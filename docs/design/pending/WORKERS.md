@@ -151,24 +151,23 @@ hosts, read 11/07).*
 
 ## What the tree is today
 
-- **Threads.** `os64_thread(fn, arg)` and `os64_thread_named(fn, arg,
-  name)` (libos64 thread.c) are the verbs, one system call whose fourth
-  argument is the name; on the day this was written a thread's stack was
-  `THREAD_USER_STACK_SIZE`, 1 MiB, always: the kernel's
-  `user_stack_frames` took an `asked` size and kept one from the default
-  to `THREAD_USER_STACK_MAX` (16 MiB), but the thread call passed 0. W1.0
-  gave the call a fifth argument, the size (§ W1.0, as built). A thread
-  that ends has its stacks released while its task
-  lives (THREAD_STACKS.md); its `thread_t` waits for the burial.
+- **Threads.** `os64_thread(fn, arg)`, `os64_thread_named(fn, arg,
+  name)` and `os64_thread_sized(fn, arg, name, stack_bytes)` (libos64
+  thread.c) are the verbs, one system call whose fourth argument is the
+  name and fifth the stack's size. A thread's stack is
+  `THREAD_USER_STACK_SIZE`, 1 MiB, unless its maker asks a size from
+  1 MiB to `THREAD_USER_STACK_MAX` (16 MiB) with `os64_thread_sized`
+  (§ W1.0, as built). A thread that ends has its stacks released while
+  its task lives (THREAD_STACKS.md); its `thread_t` waits for the burial.
   `os64_bell_t` (`os64/bell.h`) is the wait one thread makes for
   another's ring. yonder runs the window thread, the pool's workers
   (`os64_work`, work.c) and the ticker (ticker.c). SCRIPT_STACK.md gave
   the window thread 4 MiB by `PT_GNU_STACK` and the engine 2 MiB of it
   (`yonder_script_stack_limit` over the thread's own `/proc/self/maps`
-  row, scripts.c `own_stack_bytes`), and wrote "a thread yonder spawns
-  (workers) — 1 MiB, as today — workers run no scripts". This design
-  makes that line false (§ The thread's stack; W1.0 is built, § W1.0, as
-  built).
+  row, scripts.c `own_stack_bytes`); its § 6 gives a thread that runs
+  no script (the ticker, the work pool) the default 1 MiB, and a thread
+  that will run an engine the size it asks with `os64_thread_sized`,
+  over which it does its own arithmetic (§ The thread's stack).
 - **The engine.** `os64_js_create_with_teardown(&config, policy, …)`
   makes a runtime with `os64_js_limits_t` (memory, stack, source,
   execution ms, jobs per turn); the page's is made in `ensure_runtime`
@@ -275,8 +274,11 @@ in bytes:
   `os64_thread_named` pass 0, so a program built before the argument runs
   unchanged over the new library. The header's rule for the name holds
   for the size (every register means something: an old libos64 over a new
-  kernel would leave R8 holding whatever it held), which an install
-  replacing both together keeps. A fixture that makes the call raw, to
+  kernel would leave R8 holding whatever it held), so the kernel and the
+  library are replaced together. An install does that for the root's
+  library; the FAT lifeboat boots the same new kernel over a `/lib` of its
+  own that no install delivers, so its programs are refused threads (R8
+  read as a size) until the lifeboat is refreshed from a normal boot. A fixture that makes the call raw, to
   hand the kernel addresses and names as they are, writes all five.
 - libos64 gains `os64_thread_sized(fn, arg, name, stack_bytes)`.
 - **Fixture:** `/tests/threadtest` gains the cases. A sized thread's
@@ -327,9 +329,10 @@ platform's default, and V8 allows script 984 KB of whatever a thread has
   that make the call raw (`threadnames`, `badptr`) write the fifth
   register as 0: `badptr`'s bad-name case would otherwise have been
   refused as a size before its name was read.
-- **Fixture.** `/tests/threadtest` gains six cases after its three
+- **Fixture.** `/tests/threadtest` gains seven cases after its three
   threads: 4 MiB (its row is 4 MiB and a recursion through 3.3 MB of it
-  returns), 2 MiB + 1 (its row is 2 MiB + a page), 0 (1 MiB); 16 MiB + 1
+  returns), 2 MiB + 1 (its row is 2 MiB + a page), 0 (1 MiB), 1 MiB (the
+  lower limit, given: the default asked by its number); 16 MiB + 1
   and 1 MiB − 1, which return negative and never run their function; and
   last 16 MiB, the limit given, with a code of its own (`0x1B2EAD08`),
   since it needs one free 16 MiB run and a correct kernel refuses it on a
