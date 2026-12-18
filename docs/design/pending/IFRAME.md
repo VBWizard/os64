@@ -2118,8 +2118,7 @@ a consumer to inspect its synchronized queue; rings are not payloads or
 message counts. Keep payload ownership, cancellation and teardown in the
 queue protocol. Do not introduce a new pipe-based wake for that use.
 The window's existing GUI/ticker notification path need not be replaced
-just to implement frames. WORKERS.md's pipe-backed waits must be reconciled
-with the landed bell API when its implementation brief is cut.
+just to implement frames. WORKERS.md's waits are that bell.
 
 ## Workers
 
