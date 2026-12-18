@@ -129,6 +129,42 @@ class PrepareTests(unittest.TestCase):
         self.assertIn('        if (js_class_has_bytecode(f->class_id) && f->u.func.function_bytecode->has_debug &&\n'
                       '            !f->u.func.function_bytecode->is_host_implementation)\n'
                       '            placed = TRUE;\n', source)
+        # 0063 hears a question once it has its answer, behind 0008's one
+        # test, at the operator and the builtins and never inside
+        # JS_HasProperty, which also resolves a page's own globals; and a
+        # listing of names, after they are in hand, never for symbols alone.
+        self.assertIn('    ret = JS_HasProperty(ctx, op2, atom);\n'
+                      '    if (unlikely(ctx->global_miss != NULL) && ret == 0)\n'
+                      '        js_hear_question(ctx, op2, atom, FALSE);\n', source)
+        self.assertIn('    ret = JS_HasProperty(ctx, obj, atom);\n'
+                      '    if (unlikely(ctx->global_miss != NULL) && ret == 0)\n'
+                      '        js_hear_question(ctx, obj, atom, FALSE);\n', source)
+        self.assertEqual(source.count('    if (unlikely(ctx->global_miss != NULL) && ret == 0)\n'
+                                      '        js_hear_question(ctx, obj, atom, TRUE);\n'), 2)
+        self.assertIn('            goto exception;\n'
+                      '        if (unlikely(ctx->global_miss != NULL) && res == 0)\n'
+                      '            js_hear_question(ctx, obj, atom, TRUE);\n', source)
+        self.assertIn('    if (unlikely(ctx->global_miss != NULL) && has_prop == 0)\n'
+                      '        js_hear_question(ctx, obj, prop, TRUE);\n', source)
+        has_property = source[source.index('int JS_HasProperty(JSContext *ctx, JSValueConst obj, JSAtom prop)'):]
+        self.assertNotIn('js_hear_question', has_property[:has_property.index('\n}\n')])
+        self.assertIn('    if (unlikely(ctx->global_miss != NULL) && (flags & JS_GPN_STRING_MASK))\n'
+                      '        js_hear_listing(ctx, obj);\n', source)
+        self.assertIn('        if (unlikely(ctx->global_miss != NULL))\n'
+                      '            js_hear_listing(ctx, obj);\n'
+                      '        it->tab_atom = tab_atom;\n', source)
+        self.assertIn('        return -1;\n'
+                      '    if (unlikely(ctx->global_miss != NULL))\n'
+                      '        js_hear_listing(ctx, source);\n', source)
+        self.assertIn('        goto exception;\n'
+                      '    if (unlikely(ctx->global_miss != NULL))\n'
+                      '        js_hear_listing(ctx, obj);\n'
+                      '    r = JS_NewObject(ctx);\n', source)
+        # The chain is walked for a page's Proxy before any object on it is
+        # asked for the name.
+        lacks = source[source.index('static int js_census_chain_lacks('):]
+        lacks = lacks[:lacks.index('\n}\n')]
+        self.assertLess(lacks.index('JS_CLASS_PROXY'), lacks.index('JS_GetOwnPropertyInternal'))
         # 0009 names the method only at the call the record was made for.
         self.assertIn('                if (unlikely(ctx->nc_atom != JS_ATOM_NULL) &&\n'
                       '                    !JS_IsFunction(ctx, call_argv[-1])) {', source)

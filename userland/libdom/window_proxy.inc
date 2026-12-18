@@ -518,6 +518,11 @@ static JSValue window_proxy_get(JSContext *ctx, JSValueConst object, JSAtom key,
     return has < 0 ? JS_EXCEPTION : result;
 }
 
+/* A page's question that answers no here is heard by the engine where the
+ * page asked it (libjs patch 0063), as a question about the global, when
+ * the proxy is the asking context's own window: the has-checks below are
+ * the forward's, not the page's, and are not heard. Listing the proxy's
+ * keys is heard the same way, at the page's listing. */
 static int window_proxy_has(JSContext *ctx, JSValueConst object, JSAtom key)
 {
     os64_dom_t *own = window_proxy_own(ctx, object, key);

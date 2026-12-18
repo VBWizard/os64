@@ -1005,9 +1005,10 @@ line together on the stack, so a name heard before allocates nothing.
 YONDER_DIAGNOSTICS.md's paragraph on the member census says what is
 counted and what is not.
 
-It changes no answer: the page gets what the engine always gave, `in`,
-`hasOwnProperty` and a descriptor query are not lookups and are not heard,
-and nothing of a page's script is read. Tests: the DOM host's
+It changes no answer: the page gets what the engine always gave, and
+nothing of a page's script is read. A page's questions (`in`,
+`hasOwnProperty`, a descriptor query) and its listings are heard too, as
+CL.34 says. Tests: the DOM host's
 `member-miss` part (each watched object, a prototype, a constructor, the
 language's, and what is not heard, a forwarded lookup among them),
 yonder's diag case (the record's lines and counts, made-up names left out,
@@ -1200,3 +1201,52 @@ bytes in the target engine, 7,840 in the sanitized one), the nineteen
 statics' 38 accessor functions. That figure is inferred: it is the tip's
 install less the one measured before this item, CL.13 and CL.14 adding
 nothing measurable to it.
+
+### CL.34 The census hears a page ask and list (diagnostics, every agent)
+
+A diagnostic, off unless yonder's diagnostics are on. CL.29's census
+heard what a page READ and did not find; pages find out what the platform
+has by asking (`'x' in navigator`, `hasOwnProperty`) and by listing
+(`Object.keys(window)`) at least as often, and the record heard neither.
+It now hears both, and no answer a page gets changes.
+
+- **A question that finds a name missing is a read that missed**: the same
+  `MISSING global x` or `MISSING member Navigator.x` line, the same count,
+  so a name read twice and asked once is one line counting three. Heard:
+  `in` and `Reflect.has` answering no, and an own-property question
+  (`hasOwnProperty`, `Object.hasOwn`, `Object.getOwnPropertyDescriptor`,
+  `Reflect.getOwnPropertyDescriptor`, `propertyIsEnumerable`) answering no
+  for a name nothing on the chain has (`navigator.hasOwnProperty(
+  'userAgent')` is no in Chrome too, and is no gap).
+- **A listing is a fact, not a miss**: one plain line, `listed: Window 3,
+  Navigator 1`, the objects listed for a page's script in the order first
+  listed, each counted (YONDER_DIAGNOSTICS.md defines it). `Object.keys`,
+  `values`, `entries`, `getOwnPropertyNames`, `getOwnPropertyDescriptors`,
+  `Reflect.ownKeys`, `for-in`, a spread, `Object.assign` and
+  `JSON.stringify` list; `getOwnPropertySymbols` does not.
+- **The object asked is the object heard**, as for a read: window (the
+  window's own proxy, from its own script), or a watched object itself;
+  not an object whose chain passes through one, not another window's
+  objects asked about by this window's script, and not a page's `Proxy`
+  over a watched object, which is the page's object. A chain a page's
+  `Proxy` is on is not heard, and none of its traps runs for the census.
+- **The script asking is the window's own.** A builtin runs in the window
+  its method came from, so a frame's `parent.hasOwnProperty('x')` runs in
+  the parent; the engine takes the asker to be the nearest script on the
+  stack, and the parent's record does not hear the frame's question.
+
+The engine hears both (libjs patch 0063, after 0052) where the page asks,
+at the operator and the builtins, once the answer is in hand, behind the
+global census's one test, so with diagnostics off each of those paths
+costs one pointer test. It hears no question inside `JS_HasProperty`,
+which also resolves the global variables a page makes, and no listing
+libdom makes through the C API. libdom names a listed object from the
+member census's table (`os64_dom_set_member_listed`), and yonder keeps
+the tally in a fixed table in the record, so a listing of an object
+listed before allocates nothing. Tests: the DOM host's `member-miss` part
+(every form on window by each of its names, on an instance, a prototype
+and a constructor, each answer asserted, and each case that is not
+heard), its `frames-door` part (another window's script), yonder's diag
+case (the lines, the counts, a made-up member left out, the fact line as
+it grows), and `tools/test_js_prepare.py` (0063's placement). The page to
+look at is `/tests/pages/census-asks.html`.

@@ -1443,6 +1443,36 @@ The runtime suite passes (9,885 checks on the target core, 27,514
 sanitized), and so do the DOM host (211,049) and yonder's scripted pages
 (16,569).
 
+## Census questions and listings validation
+
+Patch 0063 widens the global and member census to a page's questions and
+listings, and exports `JS_SetMemberListHandler`. The global-miss and
+member-miss records above say `in`, `hasOwnProperty` and a descriptor
+query are not heard; after 0063 each is heard when it answers that the
+name is missing (an own-property question only when nothing on the chain
+has the name). libdom's host part `member-miss` asks every question form
+of window by each of its names (`window`, `self`, `globalThis`, `frames`,
+`parent`, `top`), of `navigator`, `Navigator.prototype` and `Navigator`,
+and lists each of them every way, with each answer asserted; a question
+answered yes, an own question about a name the chain has, a symbol, an
+index, a page's own object, an object made from a watched one,
+`getOwnPropertySymbols`, making the census, a page's `Proxy` over a
+watched object, and a chain a page's `Proxy` answers for (its traps
+counted: one `has`, from the page's own `in`, and none from the census)
+are not heard; a name read and asked is heard each time. Part
+`frames-door` gives a parent and its frame a census each: each hears its
+own questions and listing, and neither hears the other's script, through
+the other's proxy, its navigator, or the other's own builtins
+(`parent.hasOwnProperty`, `parent.Object.keys(parent)`), which run in the
+other's realm. An earlier placement of the helpers between 0008's hearing
+and `JS_GetPropertyInternal` failed `tools/test_js_prepare.py`'s 0008 pin,
+and the frames-door case failed before the asker check (the parent heard
+its frame's `parent.hasOwnProperty`). The full DOM host passes (707,574 target-core and
+1,249,337 sanitized-core checks, 0 failed); yonder's scripted-page host
+passes frames off and on (29,103 and 58,007 checks, 0 failed);
+`tools/test_js_prepare.py` passes and pins every hearing site, the absence
+of one in `JS_HasProperty`, and the Proxy walk's order.
+
 ## F.1 — shared-runtime realms (2026-11-10)
 
 The [F.1 validation record](../../docs/design/pending/IFRAME_F1_REALMS_VALIDATION.md)

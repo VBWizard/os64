@@ -152,10 +152,66 @@ an instance or a prototype and `MISSING member Notification::permission`
 for the constructor itself, counted once a name; the line is put together
 on the stack, so a name heard before allocates nothing.
 
+**A page's questions and listings are patch 0063.** Pages feature-detect
+by asking rather than reading as often as not, so a question that finds a
+name missing is heard as a read that missed is, on the same line and in
+the same count: `'x' in window` and a read of `window.x` together are
+`MISSING global x (2)`. The engine hears a question where the page asks
+it, at the operator and the builtins, after the answer is in hand and
+without changing it, and never inside its own `JS_HasProperty`, which is
+also how the engine resolves a global variable a page makes. Heard: `in`
+and `Reflect.has` answering no; and an own-property question
+(`hasOwnProperty`, `Object.hasOwn`, `Object.getOwnPropertyDescriptor`,
+`Reflect.getOwnPropertyDescriptor`, `propertyIsEnumerable`) answering no
+for a name nothing on the object's chain has either, since
+`navigator.hasOwnProperty('userAgent')` is no in every browser (the name
+is the prototype's) and is no gap. The object asked is the object heard:
+window (the window's own proxy, from its own script, is window), or a
+watched object itself. A chain with a page's `Proxy` on it is not heard,
+as a read it answers is not, and the census asks such a chain nothing:
+it looks for the Proxy before it asks any object on the chain for a name,
+so none of the page's traps runs. A page's `Proxy` over a watched object
+(`'x' in new Proxy(navigator, {})`) is the page's object and is not heard:
+it reads as a read through it does, and costs no line.
+
+A LISTING is the other way a page learns what an object has, and it names
+no member, so it is not a miss: it is one plain line, a fact,
+
+    listed: Window 3, Navigator 1, Notification:: 1, others 2
+
+each object listed for a page's script, in the order first listed, named
+as a member line names it (`Interface`, or `Interface::` for the
+constructor itself), and how many times. `, others <n>` ends the line only
+when a listing could not be named in it: past 32 objects, or an object's
+name of 64 bytes or more (`YONDER_DIAG_LISTED_MAX`,
+`YONDER_DIAG_LISTED_NAME`). The line is written after the other plain
+lines and grows in place, so a later write of the record holds the larger
+counts. It is neither token, so it is no part of the verdict or the badge.
+Listed: `Object.keys`, `values`, `entries`, `getOwnPropertyNames` and
+`getOwnPropertyDescriptors`, `Reflect.ownKeys`, `for-in` (the object it
+starts at; the prototypes it goes on to are the walk's), a spread
+(`{...navigator}`), `Object.assign(x, navigator)` and `JSON.stringify`,
+since the language's own listing for a page is the page's. Not listed:
+`getOwnPropertySymbols` (no names), libdom's own listings (making the
+census lists window through the C API), and another window's script,
+even calling this window's own `Object.keys` (the asker is the script on
+the stack, not the realm the builtin runs in). libdom names what it
+hears from the member census's table, so the watched objects are listed
+only while that hook is installed (`os64_dom_set_member_listed`).
+
+What a question or a listing costs: with diagnostics off, one test of the
+pointer the global census already tests at each place one is heard, and
+nothing else. With it on, a question is heard as a lookup's miss is, its
+name in a stack buffer, so a name heard before allocates nothing; a
+listing allocates nothing for an object listed before, the record's tally
+being a fixed table of its own.
+
 What is counted and what is not:
 
 - Counted: a name read on one of those objects itself, by `.name`,
-  `['name']`, `typeof`, or an optional call, that none of its chain has.
+  `['name']`, `typeof`, or an optional call, that none of its chain has;
+  and a page's question about one of them that found the name missing,
+  in the forms above.
   The engine's own reads count as a page's do, since the lookup is the
   same one: `JSON.stringify(navigator)` asks for `toJSON`, a promise
   resolved with a watched object asks it for `then`, and `Array.from`
@@ -171,9 +227,9 @@ What is counted and what is not:
   (made after the census began, as is an interface a later change of agent
   adds); a lookup made by another window's script (a frame reading
   `parent.navigator.x`: the table asked is the running script's window's,
-  which holds its own objects); a found member, a symbol, an index; `in`,
-  `hasOwnProperty` and a descriptor query, which are feature tests and no
-  lookups.
+  which holds its own objects, and its questions and listings likewise); a
+  found member, a symbol, an index; a question answered yes, and an own
+  question about a name the object's chain has.
 - A name a page plainly made up for itself is left out: one that does not
   start with a letter, one holding anything but letters and digits (except
   an UPPER_CASE constant's underscores, `DOM_DELTA_LINE`), and one longer

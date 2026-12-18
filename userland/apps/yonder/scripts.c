@@ -986,6 +986,20 @@ static void member_missed(void *opaque, const char *interface, const char *name,
         yonder_diag_missing(s->options.diag, "member", line, 1);
 }
 
+// The page listed the own names of window or of a platform object: the
+// record's `listed:` line, the object named as a member line names it,
+// `Interface::` for the constructor itself (YONDER_DIAGNOSTICS.md). The
+// name is put together on the stack, and the record's tally allocates
+// nothing for an object listed before.
+static void member_listed(void *opaque, const char *interface, bool statics)
+{
+    yonder_scripts_t *s = opaque;
+    char object[96];
+    int n = os64_snprintf(object, sizeof(object), "%s%s", interface, statics ? "::" : "");
+    if (n > 0 && (size_t)n < sizeof(object))
+        yonder_diag_listed(s->options.diag, object);
+}
+
 // A rule found broken, the binding's (libdom's options.broken) or the order
 // of the inner runs (script_ran): the page's record says which, as a page
 // failure, since no one script did it.
@@ -1422,6 +1436,7 @@ static void binding_services(yonder_scripts_t *s)
     if (s->options.diag != NULL) {
         os64_dom_set_global_miss(s->dom, global_missed, s);
         os64_dom_set_member_miss(s->dom, member_missed, s);
+        os64_dom_set_member_listed(s->dom, member_listed, s);
     }
     if (s->options.request != NULL) {
         const os64_dom_network_t network = {net_start, net_cancel, net_run, net_release, s, net_more};

@@ -87,10 +87,22 @@ typedef struct {
     uint32_t nlargest, nslowest;
 } StreamedOnes;
 
+// What the record keeps of a page's listings (yonder_diag_listed): each
+// object in the order first listed, its name in place, and the listings of
+// objects past the table or whose names it cannot hold.
+typedef struct {
+    struct {
+        char name[YONDER_DIAG_LISTED_NAME];
+        uint32_t count;
+    } objects[YONDER_DIAG_LISTED_MAX];
+    uint32_t n, others;
+} Listed;
+
 struct yonder_diag {
     yonder_layout_stats_t layout, layout_stream;
     LayoutOnes ones, ones_stream;
     StreamedOnes streamed;
+    Listed listed;
     char *url;
     uint32_t seq;
     struct yonder_diag_claim claim;
@@ -630,6 +642,25 @@ void yonder_diag_fact(yonder_diag_t *d, const char *key, const char *value)
     fact_set(d, key, value, ROOM_FACTS);
 }
 
+void yonder_diag_listed(yonder_diag_t *d, const char *object)
+{
+    if (d == NULL)
+        return;
+    Listed *l = &d->listed;
+    size_t len = os64_strlen(object);
+    for (uint32_t i = 0; i < l->n; i++)
+        if (os64_strcmp(l->objects[i].name, object) == 0) {
+            l->objects[i].count = saturating(l->objects[i].count, 1);
+            return;
+        }
+    if (l->n == YONDER_DIAG_LISTED_MAX || len >= YONDER_DIAG_LISTED_NAME) {
+        l->others = saturating(l->others, 1);
+        return;
+    }
+    os64_memcpy(l->objects[l->n].name, object, len + 1);
+    l->objects[l->n++].count = 1;
+}
+
 void yonder_diag_head_fact(yonder_diag_t *d, const char *key, const char *value)
 {
     fact_set(d, key, value, ROOM_HEAD);
@@ -885,6 +916,23 @@ size_t yonder_diag_render(const yonder_diag_t *d, char *out, size_t cap)
             puts_(&o, "no memory to write this line");
         else
             put_text(&o, d->facts.lines[i].b);
+        puts_(&o, "\n");
+    }
+    if (d->listed.n != 0 || d->listed.others != 0) {
+        puts_(&o, "listed:");
+        for (uint32_t i = 0; i < d->listed.n; i++) {
+            char count[24];
+            os64_snprintf(count, sizeof(count), " %lu", (unsigned long)d->listed.objects[i].count);
+            puts_(&o, i ? ", " : " ");
+            put_text(&o, d->listed.objects[i].name);
+            puts_(&o, count);
+        }
+        if (d->listed.others != 0) {
+            char others[40];
+            os64_snprintf(others, sizeof(others), "%sothers %lu", d->listed.n ? ", " : " ",
+                          (unsigned long)d->listed.others);
+            puts_(&o, others);
+        }
         puts_(&o, "\n");
     }
     if (d->nonce != 0) {

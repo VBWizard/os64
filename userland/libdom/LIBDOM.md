@@ -1164,13 +1164,16 @@ no-quirks document does in any page, as other browsers' does.
 
 `os64_dom_set_global_miss` tells an owner-thread hook each name a lookup on
 `window` did not find: a bare name, `typeof`, `window.x`, `window['x']`,
-`globalThis.x`. It does not hear `in`, `hasOwnProperty` or a descriptor
-ask. In a cluster, where `window` and `self` are the window's proxy, the
-proxy tells the hook what a lookup through it missed when the window
-asking is the window itself; another frame's reach for it is not that
-window's census. The hook hears the name before the lookup answers, and the answer
-(undefined, or the ReferenceError) is unchanged, so feature detection sees
-what it always saw. It must not enter JS. The engine side is libjs patch
+`globalThis.x`; and each name a page's question about `window` found
+missing (`in`, `Reflect.has`, and an own-property question about a name
+nothing on window's chain has: libjs patch 0063, which hears it where the
+page asks, the window's own proxy as the global). In a cluster, where
+`window` and `self` are the window's proxy, the proxy tells the hook what
+a lookup through it missed when the window asking is the window itself;
+another frame's reach for it is not that window's census. The hook hears
+a lookup's name before the lookup answers and a question's after it, and
+neither answer (undefined, the ReferenceError, false) is changed, so
+feature detection sees what it always saw. It must not enter JS. The engine side is libjs patch
 0008. Yonder's page file is the consumer
 ([YONDER_DIAGNOSTICS.md](../../../docs/design/pending/YONDER_DIAGNOSTICS.md)).
 
@@ -1187,8 +1190,9 @@ whether the object was the constructor itself. A lookup on any other
 object is not heard, an element's, an event's, or one whose chain passes
 through a watched object, nor is a lookup that starts at a watched object
 for another receiver (a proxy's or an exotic object's forward, `super`),
-and neither are `in`, `hasOwnProperty` and a descriptor ask, nor a lookup
-made by another window's script. The answer is unchanged, the hook must
+nor a lookup made by another window's script. A page's question about a
+watched object that finds a name missing is heard as the global hook's is
+(patch 0063). The answer is unchanged, the hook must
 not enter JS, and it is heard only while the global-miss hook is set.
 libdom marks each watched object for the engine (libjs patch 0052) and
 keeps a table, sorted by address, of what each is heard as (`DCensus`,
@@ -1196,6 +1200,19 @@ classic.c); installing the hook again makes a new table, and the binding's
 end frees it. A framed window's `location` forwards its lookups to the
 object behind it, where the engine hears nothing for it, so its forward
 tells the miss itself (`location_get`, `d_member_miss_heard`).
+
+## The listing census
+
+`os64_dom_set_member_listed` tells an owner-thread hook each time a page's
+script lists the own names of `window` (heard as `Window`) or of an object
+the member census watches (named as its table names it, and whether it
+is the constructor itself): `Object.keys` and its kin, `for-in`, a spread,
+`Object.assign`, `JSON.stringify`. A listing of symbols alone, libdom's own
+listings through the C API (making the census is one), and another
+window's script's are not heard. The engine hears it (libjs patch 0063)
+and gives libdom the object, while the global-miss hook is set; the
+watched objects are named only while the member hook is installed, since
+the table is that hook's. The hook must not enter JS.
 
 ## D11 classic consumers
 
