@@ -1857,8 +1857,9 @@ bool os64_dom_resolve(const os64_html_document_t *document, const char *document
 /* BLOB URLS (BLOB_URLS.md): a page's store of the Blobs it named with
  * URL.createObjectURL, from which the host's doors answer a request for a
  * `blob:` address. The host makes one store per page and hands it to the
- * binding in its options; the binding names and revokes entries in it,
- * and the host takes them. An ENTRY is the Blob's bytes and type, copied
+ * page's binding in its options and to each of the page's workers'
+ * (WORKERS.md); each binding names and revokes entries in it from its own
+ * thread, under the store's lock, and the host takes them. An ENTRY is the Blob's bytes and type, copied
  * out of the engine when it was named and never changed after, so any
  * thread may read them in place while it holds a reference. References
  * are counted with atomics: a take (owner thread, under the store's lock)
@@ -1868,7 +1869,11 @@ bool os64_dom_resolve(const os64_html_document_t *document, const char *document
  *
  * os64_dom_blob_store_new: `max` is the bytes the store may hold named at
  * once, each entry counted whole (its URL and type beside the Blob's
- * bytes), 0 for OS64_DOM_BLOB_STORE_MAX; NULL without memory.
+ * bytes), 0 for OS64_DOM_BLOB_STORE_MAX; NULL without memory. The maker
+ * holds it; os64_dom_blob_store_hold adds a holder (the host's, for each
+ * worker given the store, which may outlive the page), and
+ * os64_dom_blob_store_free lets one go: the last frees the store, so
+ * whichever of the page and its workers ends second frees it.
  * os64_dom_blob_url_take: the entry `url` names in this store (its
  * fragment ignored), a reference taken; NULL when it names none (never
  * made, revoked, another page's, not a blob: address). The standard takes
@@ -1883,6 +1888,7 @@ bool os64_dom_resolve(const os64_html_document_t *document, const char *document
 typedef struct os64_dom_blob_store os64_dom_blob_store_t;
 typedef struct os64_dom_blob os64_dom_blob_t;
 os64_dom_blob_store_t *os64_dom_blob_store_new(size_t max);
+os64_dom_blob_store_t *os64_dom_blob_store_hold(os64_dom_blob_store_t *store);
 void os64_dom_blob_store_free(os64_dom_blob_store_t *store);
 os64_dom_blob_t *os64_dom_blob_url_take(os64_dom_blob_store_t *store, const char *url);
 os64_dom_blob_t *os64_dom_blob_hold(os64_dom_blob_t *blob);

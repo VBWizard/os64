@@ -164,6 +164,15 @@ static void dom_blob_cases(void)
               os64_dom_blob_url_take(store, "https://example.test/") == NULL && os64_dom_blob_url_take(NULL, k) == NULL,
               "blob: a take of nothing is NULL");
     }
+    /* A second holder (a worker's, WORKERS.md) keeps the store: the
+     * maker's free lets go of one, and the store still names and takes. */
+    check(os64_dom_blob_store_hold(store) == store, "blob: a hold answers the store");
+    os64_dom_blob_store_free(store);
+    {
+        os64_dom_blob_t *again = os64_dom_blob_url_take(store, net.seen[net.count - 1].url);
+        check(again != NULL && os64_dom_blob_length(again) == 4, "blob: a store still held still takes");
+        os64_dom_blob_release(again);
+    }
     /* The store goes first, then the entry is read and let go, and only
      * then the fixture, whose teardown counts every byte still live. */
     os64_dom_blob_store_free(store);
