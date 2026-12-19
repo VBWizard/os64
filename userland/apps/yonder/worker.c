@@ -56,7 +56,8 @@ typedef struct {
 } Inbox;
 
 // A worker's request on its way to the window, on its record's queue.
-// One allocation: a FETCH's strings and body follow it.
+// One allocation: a FETCH's strings and body, or an IMPORT's address,
+// follow it.
 enum { REQUEST_FETCH, REQUEST_CANCEL, REQUEST_IMPORT };
 typedef struct Request {
     struct Request *next;
@@ -149,6 +150,9 @@ struct WThread {
     yonder_workers_t *w;
     int64_t handle;             // negative: none made
     os64_bell_t bell;
+    // A request's pipe rang since the thread last began to look for a
+    // task: news no queue shows, so yonder_workers_quiet reads it.
+    bool rang;
     os64_lock_t lock;           // guards slot and leaving
     Record *slot;
     bool leaving;
@@ -838,7 +842,9 @@ static void drain_after_exception(os64_js_runtime_t *runtime, os64_js_outcome_t 
 // A pipe's writer, on a pool thread: the serving thread's bell.
 static void relay_ring(void *ctx)
 {
-    (void)os64_bell_ring(ctx);
+    WThread *t = ctx;
+    __atomic_store_n(&t->rang, true, __ATOMIC_RELEASE);
+    (void)os64_bell_ring(&t->bell);
 }
 
 // Copies `text` (NULL as "") into `*at`, which moves past it.
@@ -949,7 +955,7 @@ static uint64_t relay_start(void *opaque, const os64_dom_request_t *q, uint32_t 
 {
     Serving *s = opaque;
     Relay *e = os64_calloc(1, sizeof(*e));
-    yonder_fetch_pipe_t *pipe = e != NULL ? yonder_fetch_pipe_new(relay_ring, &s->t->bell) : NULL;
+    yonder_fetch_pipe_t *pipe = e != NULL ? yonder_fetch_pipe_new(relay_ring, s->t) : NULL;
     if (pipe == NULL) {
         os64_free(e);
         return 0;
@@ -1260,6 +1266,7 @@ static bool serving_task(Serving *s, bool *going)
     Item it;
     os64_lock_acquire(&r->lock);
     r->parked = false;
+    __atomic_store_n(&s->t->rang, false, __ATOMIC_RELEASE);
     bool open = r->state < W_CLOSING;
     bool took = open && inbox_take(&r->inbox[0], &it);
     os64_lock_release(&r->lock);
@@ -1388,7 +1395,8 @@ static void serve(WThread *t, Record *r)
         uint64_t due = serving_due(&s);
         os64_lock_acquire(&r->lock);
         going = r->state >= W_CLOSING;
-        bool more = r->inbox[0].count != 0 || r->answers != NULL;
+        bool more = r->inbox[0].count != 0 || r->answers != NULL ||
+                    __atomic_load_n(&t->rang, __ATOMIC_ACQUIRE);
         r->parked = !going && !more;
         r->parked_due = due;
         os64_lock_release(&r->lock);
@@ -1468,7 +1476,9 @@ static void answer_give(yonder_workers_t *w, Record *r, Answer *a)
 }
 
 // A request that will not be run, answered as a network error (an
-// importScripts' as a script that could not be had).
+// importScripts' as a script that could not be had); with no memory for
+// the answer, nothing is answered: a nested wait ends at the task's stop
+// or the worker's close, and a fetch's promise never settles.
 static void answer_failed(yonder_workers_t *w, Record *r, uint64_t relay, bool script)
 {
     Answer *a = os64_calloc(1, sizeof(*a));
@@ -1840,7 +1850,8 @@ bool yonder_workers_quiet(yonder_workers_t *w, uint64_t now)
             continue;
         }
         os64_lock_acquire(&r->lock);
-        bool idle = r->parked && r->inbox[0].count == 0 && r->answers == NULL;
+        bool idle = r->parked && r->inbox[0].count == 0 && r->answers == NULL &&
+                    !(r->thread != NULL && __atomic_load_n(&r->thread->rang, __ATOMIC_ACQUIRE));
         bool due = idle && r->parked_due <= now;
         if ((r->state != W_ENDED && !(idle && !due)) || r->requests != NULL)
             quiet = false;

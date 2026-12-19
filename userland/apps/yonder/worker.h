@@ -211,7 +211,7 @@ bool yonder_workers_take(yonder_workers_t *w, const os64_dom_t *owner, yonder_wo
 void yonder_workers_item_free(yonder_worker_item_t *item);
 
 // Whether every worker is at rest at `now` (yonder_now_ms's clock): none
-// mid-task, holding a message or an answer or due a timer, no request
+// mid-task, holding a message, an answer or a request's news, or due a timer, no request
 // waiting for the turn, and no script in hand that the turn would give a
 // thread. For a harness that moves its own clock: it
 // turns the window until this is true before it moves the clock. A parked
