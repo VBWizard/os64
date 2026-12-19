@@ -150,8 +150,12 @@ hosts, read 11/07).*
     `OffscreenCanvas` (33 hosts mention it, every one feature-tested; a
     canvas on another thread is the canvas design's), `WebAssembly` (12
     hosts), `BroadcastChannel`, `IndexedDB` and the Cache API in a
-    worker, `Atomics.wait`, `requestAnimationFrame` in a worker, and a
-    worker's own CSP. `navigator.hardwareConcurrency` answers in a worker
+    worker, `Atomics.wait`, `requestAnimationFrame` in a worker, a
+    worker's own CSP, and `MediaSource` in a dedicated worker, which
+    reaches a `<video>` only through a transferable `MediaSourceHandle`
+    and is MSE's design after W3's transfer (DEBTS.md's row for a
+    dedicated worker's gaps names it; the window's
+    `MediaSource.canConstructInDedicatedWorker` answers `false`). `navigator.hardwareConcurrency` answers in a worker
     what it answers in its page (4, classic.c), which is well under the
     bound on workers alive together: a page sizes its worker farm by it.
 
@@ -560,7 +564,14 @@ and states each one's rule):
   matters.
 
 The DOM host's two-thread fixture under ThreadSanitizer is the proof
-that outlives the list.
+that outlives the list. A static written once is written by the first
+case to reach it in a process, so its first write is proved only where
+two bindings are made together, and their scripts started together, as a
+process's first case: the fixture's script runs that case alone in fresh
+processes before the rest. A thread that takes a lock the other released
+is ordered after all the other did before it, which is why the scripts
+start together and touch the statics learned once before anything that
+locks.
 
 ## The binding (libdom)
 
@@ -1007,9 +1018,16 @@ cookies.
 second thread's business: libdom's statics are locked or atomic (the
 engine classes the clone writer and the encoder learn once, the URL
 parser's probe count, the host functions' name table, whose entry once
-named is never written again), and `tools/test_dom_threads_host.sh` runs a page's binding
+named is never written again), and `os64_js_class_id` reads a set slot
+without its lock, so a host call no longer writes the lock's word on
+every thread that runs script. `tools/test_dom_threads_host.sh` runs a page's binding
 and a worker's on two threads under ThreadSanitizer (`setarch -R`),
-which found the clone writer's race. The design state's statics audit
+which found the clone writer's race: first two bindings made at the same
+moment and their scripts started at the same moment, as a fresh
+process's first case, several times, where a static written once is
+first written by both (the clone writer's lock or the class-id lock
+taken out, it reports the race in one run), then every case in one
+process, where they run at once. The design state's statics audit
 is that list.
 
 **Proven by:** the DOM host's `--worker` part (both profiles; every

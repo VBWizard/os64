@@ -2597,12 +2597,27 @@ JS_PUBLIC os64_js_status_t os64_js_query_callback_capture(const os64_js_query_t 
     return OS64_JS_OK;
 }
 
+/* A set slot is read without the lock: it is written once, by the release
+ * store below, so a thread that sees it non-zero sees the id whole, and
+ * the lock's word is shared by every thread that runs script only while a
+ * slot is first assigned (a binding calls this on nearly every host call).
+ * The engine allocates into a local, so the slot has that one writer. A
+ * caller that reads a slot directly is ordered after the store as long as
+ * the slot passed through this function on its own thread first, which is
+ * what a binding's installation does. */
 JS_PUBLIC JSClassID os64_js_class_id(JSClassID *slot)
 {
     if (slot == NULL) return 0;
+    JSClassID id = __atomic_load_n(slot, __ATOMIC_ACQUIRE);
+    if (id != 0) return id;
     while (__atomic_exchange_n(&class_lock, 1, __ATOMIC_ACQUIRE))
         __asm__ volatile("pause");
-    JSClassID id = JS_NewClassID(slot);
+    id = __atomic_load_n(slot, __ATOMIC_RELAXED);
+    if (id == 0) {
+        JSClassID fresh = 0;
+        id = JS_NewClassID(&fresh);
+        __atomic_store_n(slot, id, __ATOMIC_RELEASE);
+    }
     __atomic_store_n(&class_lock, 0, __ATOMIC_RELEASE);
     return id;
 }

@@ -2,17 +2,28 @@
  * dedicated worker's, each in a runtime of its own on a thread of its own,
  * under ThreadSanitizer (tools/test_dom_threads_host.sh). The DOM host
  * (test_dom_host.c) proves each binding alone; this proves what two share
- * (WORKERS.md § W1, as built): the class ids, libdom's and
- * libjs's statics, reached from script on both threads at once, the blob
- * store, and a pack made on one thread and read on the other. Packs cross
+ * (WORKERS.md § W1, as built): the class ids, libdom's and libjs's
+ * statics, reached from script on both threads at once, the blob store,
+ * and a pack made on one thread and read on the other. Packs cross
  * through a queue under a mutex, as yonder's inboxes carry them
  * (apps/yonder/worker.c).
+ *
+ * A STATIC WRITTEN ONCE is written by whichever case runs first, and every
+ * case after it only reads it. So the first WRITE is proved only by a case
+ * that runs first in its process: named on the command line, a case runs
+ * alone, and the driver script runs `made-together` alone in fresh
+ * processes before the whole list, both threads installing their bindings
+ * and running SHARED_WORK (which learns the late classes: a DataView, a
+ * clone, a stream) at the same moment.
  *
  * A thread checks nothing itself: what it saw is written to its own
  * record and checked on the main thread once it is joined, so the counts
  * below are the main thread's alone. The host functions libdom calls are
  * stand-ins safe from any thread: the allocator counts with atomics, the
- * clocks step with atomics, entropy is a counter. */
+ * clocks step with atomics, entropy is a counter. Every one is RELAXED:
+ * ThreadSanitizer takes an ordered atomic as an edge between the threads,
+ * and both threads allocate all the time, so ordered counters would order
+ * nearly every pair of accesses and hide a missing lock. */
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -51,13 +62,13 @@ static atomic_long s_live;
 void *os64_malloc(size_t size)
 {
     void *p = malloc(size == 0 ? 1 : size);
-    if (p != NULL) atomic_fetch_add(&s_live, 1);
+    if (p != NULL) atomic_fetch_add_explicit(&s_live, 1, memory_order_relaxed);
     return p;
 }
 void *os64_calloc(size_t count, size_t size)
 {
     void *p = calloc(count == 0 ? 1 : count, size == 0 ? 1 : size);
-    if (p != NULL) atomic_fetch_add(&s_live, 1);
+    if (p != NULL) atomic_fetch_add_explicit(&s_live, 1, memory_order_relaxed);
     return p;
 }
 void *os64_realloc(void *pointer, size_t size)
@@ -68,14 +79,14 @@ void *os64_realloc(void *pointer, size_t size)
 void os64_free(void *pointer)
 {
     if (pointer == NULL) return;
-    atomic_fetch_sub(&s_live, 1);
+    atomic_fetch_sub_explicit(&s_live, 1, memory_order_relaxed);
     free(pointer);
 }
 size_t os64_malloc_size(const void *pointer) { return pointer != NULL ? malloc_usable_size((void *)pointer) : 0; }
 os64_time_t js_test_clock = {.epoch = 1700000000, .ticks_per_second = 100};
 int js_test_clock_failed;
 static atomic_ullong s_micros = 10000000;
-int64_t os64_micros(void) { return (int64_t)atomic_fetch_add(&s_micros, 7); }
+int64_t os64_micros(void) { return (int64_t)atomic_fetch_add_explicit(&s_micros, 7, memory_order_relaxed); }
 int64_t os64_open(const char *path, const char *mode) { (void)path; (void)mode; return -1; }
 int64_t os64_read(int32_t handle, void *buf, size_t len) { (void)handle; (void)buf; (void)len; return -1; }
 int64_t os64_write(int32_t handle, const void *buf, size_t len) { (void)handle; return fwrite(buf, 1, len, stderr); }
@@ -86,8 +97,8 @@ void os64_yield(void) { sched_yield(); }
 const os64_geometry_backend_t *os64_freetype_geometry_v1(void) { return NULL; }
 
 static atomic_ullong s_now_ms = 1000;
-static uint64_t now_ms(void *opaque) { (void)opaque; return atomic_fetch_add(&s_now_ms, 1); }
-static uint64_t now_us(void *opaque) { (void)opaque; return atomic_fetch_add(&s_now_ms, 1) * 1000; }
+static uint64_t now_ms(void *opaque) { (void)opaque; return atomic_fetch_add_explicit(&s_now_ms, 1, memory_order_relaxed); }
+static uint64_t now_us(void *opaque) { (void)opaque; return atomic_fetch_add_explicit(&s_now_ms, 1, memory_order_relaxed) * 1000; }
 /* Never the same bytes twice, from either thread: a blob: URL's UUID is
  * drawn here, and two alike would name one entry twice. */
 static atomic_ullong s_entropy;
@@ -95,7 +106,7 @@ static bool entropy(void *opaque, uint8_t *out, size_t length)
 {
     (void)opaque;
     for (size_t i = 0; i < length; i += 8) {
-        uint64_t z = atomic_fetch_add(&s_entropy, 0x9E3779B97F4A7C15ull) + 0x9E3779B97F4A7C15ull;
+        uint64_t z = atomic_fetch_add_explicit(&s_entropy, 0x9E3779B97F4A7C15ull, memory_order_relaxed) + 0x9E3779B97F4A7C15ull;
         z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
         z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
         z ^= z >> 31;
@@ -182,6 +193,7 @@ typedef struct {
     os64_js_runtime_t *runtime;
     bool cancel_after_start;
     pthread_barrier_t *made_together;  /* when set, the worker's binding is made beside the window's */
+    pthread_barrier_t *run_together;   /* and when set, its script starts beside the window's */
     unsigned blob_takes;               /* blob: URLs the worker's thread took natively */
 } Pair;
 
@@ -236,6 +248,7 @@ static void *worker_main(void *arg)
     if (os64_js_create(&config, OS64_JS_ABI_ID, &runtime, &out) != OS64_JS_OK ||
         os64_js_install_intl(runtime, "en-US", &out) != OS64_JS_OK) {
         if (runtime != NULL) os64_js_destroy(runtime);
+        if (p->run_together != NULL) pthread_barrier_wait(p->run_together);
         queue_close(&p->to_window);
         return NULL;
     }
@@ -249,6 +262,7 @@ static void *worker_main(void *arg)
     os64_dom_worker_settings_t settings = {&options, "w", 1, WORKER_LINK};
     os64_dom_t *dom = os64_dom_create_worker(runtime, &settings, &out);
     p->made = dom != NULL;
+    if (p->run_together != NULL) pthread_barrier_wait(p->run_together);
     if (dom != NULL) {
         const os64_dom_workers_t provider = {.opaque = p, .link = worker_link, .report = worker_report};
         os64_dom_set_workers(dom, &provider);
@@ -412,16 +426,20 @@ static void pair_free(Pair *p)
 #define ASSERT_JS "function assert(x,m){if(!x)throw Error(m||'assertion');}"
 
 /* What both threads run at once: every static a binding shares with
- * another, reached from script. */
+ * another, reached from script. The statics learned once come first in the
+ * loop and the Intl formatter, which takes intl's lock every time, last: a
+ * thread that takes a lock the other released is ordered after everything
+ * the other did before it, so a first write made after either thread's
+ * first shared lock can be ordered by it and hidden from ThreadSanitizer. */
 #define SHARED_WORK \
     "var te=new TextEncoder(),td=new TextDecoder();" \
-    "for(var i=0;i<200;i++){var b=te.encode('h\\u00e9llo '+i);" \
+    "for(var i=0;i<200;i++){structuredClone({a:[i,new Map([[1,2]]),new Date(i)]});" \
+    "var b=te.encode('h\\u00e9llo '+i);" \
     "assert(td.decode(b)==='h\\u00e9llo '+i);assert(td.decode(new DataView(b.buffer))==='h\\u00e9llo '+i);" \
-    "var q=new URLSearchParams('a='+i+'&b=2&a=3');q.set('a','x');assert(q.get('a')==='x');" \
-    "assert(new Intl.NumberFormat('en-US').format(1234.5+i).indexOf(',')>0);" \
     "new ReadableStream({start:function(c){c.enqueue(i);c.close()}});" \
+    "var q=new URLSearchParams('a='+i+'&b=2&a=3');q.set('a','x');assert(q.get('a')==='x');" \
     "crypto.getRandomValues(new Uint8Array(16));" \
-    "structuredClone({a:[i,new Map([[1,2]]),new Date(i)]});}"
+    "assert(new Intl.NumberFormat('en-US').format(1234.5+i).indexOf(',')>0);}"
 
 static const char kEveryKind[] = ASSERT_JS
     "function every(){var buf=new ArrayBuffer(8);new Uint8Array(buf).set([1,2,3,4,5,6,7,8]);"
@@ -480,15 +498,19 @@ static void case_round_trip(void)
 }
 
 /* The worker's binding made first, then the window's while the worker's
- * script runs; and both made at the same moment. */
+ * script runs; and both made at the same moment, then both scripts started
+ * at the same moment, so the statics their first lines learn are first
+ * written by both threads with nothing between to order them. */
 static void case_made_beside(bool together)
 {
     Pair p;
     pair_init(&p, ASSERT_JS SHARED_WORK "postMessage('done')");
-    pthread_barrier_t barrier;
+    pthread_barrier_t barrier, run;
     if (together) {
         pthread_barrier_init(&barrier, NULL, 2);
+        pthread_barrier_init(&run, NULL, 2);
         p.made_together = &barrier;
+        p.run_together = &run;
     }
     /* The worker's thread is started here, not by a page's script, so its
      * binding can be made before the window's or beside it. */
@@ -513,6 +535,7 @@ static void case_made_beside(bool together)
     }
     Window w;
     bool made = window_make(&w, &p);
+    if (together) pthread_barrier_wait(&run);
     check(made, together ? "made together: the window's binding" : "worker first: the window's binding");
     if (made) {
         /* The window's own Worker object would start a second thread;
@@ -528,7 +551,10 @@ static void case_made_beside(bool together)
     }
     window_free(&w);
     pair_free(&p);
-    if (together) pthread_barrier_destroy(&barrier);
+    if (together) {
+        pthread_barrier_destroy(&barrier);
+        pthread_barrier_destroy(&run);
+    }
 }
 
 /* The window names Blobs and revokes them while the worker's thread takes
@@ -644,18 +670,34 @@ static void case_host_names(void)
     os64_dom_name_host_functions(false);
 }
 
+/* `dom-threads [case]`: every case in order, or the one named alone. */
 int main(int argc, char **argv)
 {
-    (void)argc; (void)argv;
     setvbuf(stdout, NULL, _IONBF, 0);
-    static void (*const cases[])(void) = {case_round_trip, case_worker_first, case_made_together, case_blob_race,
-                                          case_terminate_mid_task, case_close_in_handler, case_deep_recursion,
-                                          case_host_names};
+    static const struct {
+        const char *name;
+        void (*run)(void);
+    } cases[] = {{"round-trip", case_round_trip},
+                 {"worker-first", case_worker_first},
+                 {"made-together", case_made_together},
+                 {"blob-race", case_blob_race},
+                 {"terminate-mid-task", case_terminate_mid_task},
+                 {"close-in-handler", case_close_in_handler},
+                 {"deep-recursion", case_deep_recursion},
+                 {"host-names", case_host_names}};
+    const char *only = argc > 1 ? argv[1] : NULL;
+    size_t ran = 0;
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        if (only != NULL && strcmp(only, cases[i].name) != 0) continue;
+        ran++;
         long before = atomic_load(&s_live);
-        cases[i]();
+        cases[i].run();
         long after = atomic_load(&s_live);
-        if (after != before) printf("  case %zu leaves %ld blocks\n", i, after - before);
+        if (after != before) printf("  case %s leaves %ld blocks\n", cases[i].name, after - before);
+    }
+    if (ran == 0) {
+        printf("DOM threads: no case named %s\n", only);
+        return 2;
     }
     long live = atomic_load(&s_live);
     if (live != 0) printf("  %ld blocks still live\n", live);

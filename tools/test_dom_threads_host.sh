@@ -88,4 +88,19 @@ cc "${sanitize[@]}" -pthread -Wl,-z,noexecstack "${maths[@]}" "${objects[@]}" -o
 # Under `setarch -R`, as tools/test_yonder_workers_host.sh runs its own: the
 # kernel's address randomisation can place a mapping where ThreadSanitizer
 # keeps its shadow, and it refuses to start.
-TSAN_OPTIONS="halt_on_error=1 second_deadlock_stack=1 ${TSAN_OPTIONS:-}" setarch -R "$work/dom-threads" "$@"
+# A case named on the command line runs alone. With none, `made-together`
+# runs first in fresh processes, DOM_THREADS_FIRST_RUNS times (absent, 4):
+# a static written once is written by the first case in a process, so only
+# there are two threads seen making that first write together, and one
+# installation is a narrow window. Then every case, in order.
+run() {
+    TSAN_OPTIONS="halt_on_error=1 second_deadlock_stack=1 ${TSAN_OPTIONS:-}" setarch -R "$work/dom-threads" "$@"
+}
+if [ $# -gt 0 ]; then
+    run "$@"
+    exit
+fi
+for _ in $(seq "${DOM_THREADS_FIRST_RUNS:-4}"); do
+    run made-together
+done
+run
