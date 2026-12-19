@@ -184,7 +184,8 @@ The silent page must show PASS. It times the next creation after dropping
 511 gains, refusal with 511 held, and refusal in the next task. It repeats
 with 40,000 additional retained objects. The measurements include binding
 and graph work. Automatic collection can run before a timed call. The
-scripted host uses a synthetic clock, so record elapsed times on hardware.
+scripted host uses a synthetic clock. See the
+[P5 capacity timings](WEB_AUDIO_LIFETIME.md#p5-capacity-timings) for hardware results.
 The graph still rejects excess live nodes. The page exercises that refusal
 deliberately.
 

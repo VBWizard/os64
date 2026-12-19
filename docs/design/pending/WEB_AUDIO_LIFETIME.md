@@ -228,9 +228,26 @@ loop. The cycle must release without waiting for an `ended` event.
 **Forced collection.** With collection at each safe point, drop a playing
 context whose handler closes it, a future source, a loop and a context
 explicitly suspended during playback. Check delivery and admission separately.
-On hardware time the capacity retry with a small and large retained page
-heap. Measure successful reuse and repeated refusals across tasks during
-the one-second cooldown. Record the heap sizes and observed pauses here.
+
+### P5 capacity timings
+
+On 2026-12-19 the P5 reported **PASS** for `web-audio-lifetime.html` on
+`10c652a02`. The click handler created 32 live contexts, 32 offline
+contexts and 4,096 gains before the two timed runs.
+
+| Extra objects retained by the page | Reuse after dropping 511 gains | Refusal with 511 held | Refusal in the next task |
+|---:|---:|---:|---:|
+| 0 | 3.40 ms | 0.80 ms | 0.00 ms |
+| 40,000 | 3.80 ms | 2.10 ms | 0.00 ms |
+
+Each cell is one elapsed `createGain()` call on an offline context.
+The first refusal took 1.30 ms longer with the larger heap. Both repeat
+refusals registered 0.00 ms at the page's timer precision, consistent
+with the one-second cooldown. The host clock test checks its expiry.
+The page times the whole call, including binding and graph work. It
+does not isolate GC time or measure playback latency.
+
+### Remaining hardware check
 
 **Installation cost (8).** Before default-on approval, measure the same
 root and twelve actual child bindings on hardware with the switch off and
