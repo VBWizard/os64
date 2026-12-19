@@ -474,6 +474,7 @@ static DListener *slot_find(DValue *entry, const char *type)
 
 static const os64_html_node_t *body_element(const os64_dom_t *dom)
 {
+    if (dom->document == NULL) return NULL; /* a worker's global */
     const os64_html_node_t *html = dom->document->html;
     if (html == NULL || html->parent != dom->document->document) return NULL;
     for (const os64_html_node_t *at = html->first_child; at != NULL; at = at->next)
@@ -598,7 +599,7 @@ int d_handler_attribute_set(os64_dom_t *dom, JSContext *ctx, const os64_html_nod
 
 static const os64_html_node_t *document_node(const os64_dom_t *dom)
 {
-    return dom->document->document;
+    return dom->document != NULL ? dom->document->document : NULL;
 }
 
 /* Property callbacks capture the assigning caller. Attribute compilation
@@ -1873,6 +1874,8 @@ os64_dom_handler_mask_t os64_dom_handler_attributes(const os64_html_document_t *
 
 static os64_dom_handler_mask_t attribute_mask(os64_dom_t *dom)
 {
+    /* A worker's global has no content attributes to name a handler. */
+    if (dom->document == NULL) return 0;
     uint64_t version = os64_html_version(dom->document);
     if (dom->attribute_scanned && dom->attribute_version == version) return dom->attribute_mask;
     os64_dom_handler_mask_t mask = os64_dom_handler_attributes(dom->document);
@@ -2514,6 +2517,10 @@ int d_event_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     for (size_t i = 0; i < sizeof(targets) / sizeof(targets[0]); i++)
         if (d_method(dom, ctx, target, targets[i].name, target_method, targets[i].argc, targets[i].magic) < 0)
             return -1;
+    /* A worker's global has no WindowProperties, no nodes and no
+     * GlobalEventHandlers: it inherits EventTarget.prototype, with
+     * WorkerGlobalScope's levels between them (worker.c). */
+    if (d_is_worker(dom)) return JS_SetPrototype(ctx, global, target) < 0 ? -1 : 0;
     dom->window_prototype = d_retain(dom, ctx, d_window_named_prototype(dom, ctx, target));
     if (dom->window_prototype == NULL ||
         JS_SetPrototype(ctx, dom->prototypes[D_PROTO_NODE]->value, target) < 0 ||
@@ -4284,9 +4291,13 @@ int d_targets_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     if (d_event_target(dom, ctx, target, id, NULL) < 0) return -1;
     JSValue event_target = d_interface_new(ctx, "EventTarget", 0, target_construct, target, JS_UNDEFINED);
     if (JS_IsException(event_target)) return -1;
-    JSValue window = d_interface_new(ctx, "Window", 0, NULL, dom->window_prototype->value, event_target);
+    /* Window is a window's alone; a worker's own interfaces are adopted
+     * below like every other. */
+    JSValue window = d_is_worker(dom) ? JS_UNDEFINED
+        : d_interface_new(ctx, "Window", 0, NULL, dom->window_prototype->value, event_target);
     if (JS_IsException(window) ||
-        JS_DefinePropertyValueStr(ctx, global, "Window", window, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0) {
+        (!d_is_worker(dom) &&
+         JS_DefinePropertyValueStr(ctx, global, "Window", window, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0)) {
         JS_FreeValue(ctx, event_target);
         return -1;
     }

@@ -1206,8 +1206,9 @@ static int channel_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
 
 int d_message_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
 {
+    /* A worker's postMessage is its scope's (worker.c), not a window's. */
     if (d_clone_setup(dom, ctx, global) < 0 || d_message_event_install(dom, ctx, global) < 0 ||
-        d_method(dom, ctx, global, "postMessage", post_message, 1, 0) < 0 ||
+        (!d_is_worker(dom) && d_method(dom, ctx, global, "postMessage", post_message, 1, 0) < 0) ||
         channel_install(dom, ctx, global) < 0)
         return -1;
     return d_event_handler(dom, ctx, global, D_EVENT_MESSAGE) < 0 ||

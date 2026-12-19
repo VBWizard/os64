@@ -568,21 +568,29 @@ with the browser's job and report policy
 (`os64_dom_create_with_browser_jobs`'s), and builds the global from the
 worker floor plus the rows exposed to workers.
 
-**Exposure.** modern.c's row gains `exposed`: `D_EXPOSED_WINDOW`,
-`D_EXPOSED_WORKER`, or both, per WebIDL's `[Exposed]` for what the row
-installs; a row with both installs the same names into either kind of
-global, and its installer must therefore never read `dom->document`
-(the DOM host's worker creation under the sanitizers proves it, and a
-mutant that marks a window-only row as both must fail there). classic.c
-splits once: `d_classic_window` (as today) and `d_classic_worker` — the
-floor every global has (`EventTarget`, `Event`, `CustomEvent`,
-`ErrorEvent`, `MessageEvent`, `PromiseRejectionEvent`, timers,
-`queueMicrotask`, `console`'s hook, `atob`/`btoa`, `structuredClone`,
-`DOMException`, `self`, `globalThis`) — and the window floor above it
-(`document`, `window`, `frames`, the classic nodes). The table's test
-in the DOM host (every row installs exactly its names) runs for both
-kinds; the worker's names list is the standard's `DedicatedWorkerGlobalScope`
-less what this browser lacks, written in the test.
+**Exposure.** modern.c's row names what it puts on each kind of global,
+per WebIDL's `[Exposed]`: `names` for window (NULL: not a window's) and
+`worker` for a worker's (NULL: not a worker's; `kSame`: the same names;
+or a list of its own, for a row whose window gets more, whose installer
+asks `d_is_worker` for the difference — browsing, message, performance,
+DOMRect and EventTarget's rows). An installer run in a worker never
+reads `dom->document`, which is NULL there; the event layer's three
+helpers that read it (the body's reflected handlers, the document's
+place in a path, the attribute mask) answer "none" without one. There is
+no classic split: the classic installers are a window's and a worker's
+binding runs none of them. Its floor is the event layer (`Event`,
+`EventTarget.prototype`, the global made an event target) and the
+timers, installed by core.c's worker install; the rest of what every
+global has is the rows' (`CustomEvent`, `ErrorEvent`, `MessageEvent`,
+`PromiseRejectionEvent`, `queueMicrotask`, `atob`/`btoa`,
+`structuredClone`, `DOMException`), `console` is libjs's, and `self` is
+the worker scope's row. The DOM host holds a worker's global to the
+floor and the table's worker names exactly, as it holds window's to its
+names (`--worker`, which also refuses each of the creation's allocations
+in turn); what the standard exposes to `DedicatedWorkerGlobalScope` is
+checked against the kit's Chrome capture run in a worker.
+In W1 the fetch, XHR and FileReader rows are a window's: their worker
+half is the relay's (W2).
 
 **The worker's own members** (worker.c in libdom, a modern row exposed to
 workers alone): `WorkerGlobalScope` and `DedicatedWorkerGlobalScope`

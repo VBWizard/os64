@@ -1264,6 +1264,7 @@ int d_report_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         d_event_handler(dom, ctx, global, D_EVENT_ERROR) < 0 ||
         d_event_handler(dom, ctx, global, D_EVENT_UNHANDLEDREJECTION) < 0 ||
         d_event_handler(dom, ctx, global, D_EVENT_REJECTIONHANDLED) < 0 ||
-        d_event_handler(dom, ctx, dom->prototypes[D_PROTO_DOCUMENT]->value, D_EVENT_ERROR) < 0 ||
+        /* A worker has no Document whose prototype could hold one. */
+        (!d_is_worker(dom) && d_event_handler(dom, ctx, dom->prototypes[D_PROTO_DOCUMENT]->value, D_EVENT_ERROR) < 0) ||
         d_method(dom, ctx, global, "reportError", report_error, 1, 0) < 0 ? -1 : 0;
 }

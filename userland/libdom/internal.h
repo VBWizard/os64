@@ -28,6 +28,7 @@
 #include <dom/media.h>
 #include <dom/pointer.h>
 #include <dom/windows.h>
+#include <dom/workers.h>
 
 /* The handles for windows a script opened that one holder keeps
  * (window_open.inc): a browsing context's, or a binding's that has none.
@@ -605,6 +606,13 @@ struct os64_dom_cluster {
     uint64_t frames_removed;
 };
 
+/* Whose global a binding is (WORKERS.md § The binding). A window's has a
+ * document. A dedicated worker's has none (`document` and `state` are
+ * NULL): its global is built from the worker floor and the modern rows
+ * exposed to workers, and a row installed in both kinds never reads the
+ * document. */
+enum { D_KIND_WINDOW, D_KIND_WORKER };
+
 struct os64_dom {
     os64_js_runtime_t *runtime;
     os64_js_realm_t *realm;
@@ -625,6 +633,14 @@ struct os64_dom {
     DBrowsingContext *browsing_context; /* Retained across document departure. */
     way_origin_t *binding_origin; /* Private immutable authority, separate from mutable URL/base. */
     bool browser_jobs; /* Standalone opt-in to the composed callback settings. */
+    uint8_t kind;      /* D_KIND_WINDOW or D_KIND_WORKER, fixed at creation. */
+    /* A worker's binding (worker.c): its name, `worker_name_length` bytes
+     * of the binding's memory (NULL for ""); its WorkerLocation; and
+     * whether its script called close(). */
+    char *worker_name;
+    size_t worker_name_length;
+    DValue *worker_location;
+    bool worker_closing;
     bool closed;
     bool departure_finishing, departure_finished;
     bool installing;
@@ -1406,6 +1422,8 @@ static inline bool d_own_realm(const os64_dom_t *target, const JSContext *asking
     return asking == target->own_context && target->browsing_context &&
         target->browsing_context->active == target;
 }
+
+static inline bool d_is_worker(const os64_dom_t *dom) { return dom->kind == D_KIND_WORKER; }
 /* Service-creating methods refuse inactive owners after argument conversion. */
 bool d_require_active(os64_dom_t *dom, JSContext *ctx);
 /* Owner-thread provider loans include consuming and releasing borrowed output.
@@ -1990,11 +2008,14 @@ bool d_exception_catchable(JSContext *ctx);
  * anchor is the anchor class's prototype there); NULL, with the error
  * d_context throws, when it is closed or unavailable. */
 os64_dom_t *d_binding(JSContext *ctx);
-/* The Modern Web arc's surface (modern.c): the table's rows installed when
- * options.modern is set, and each name a row declares, by index across the
- * table, NULL past the last, for the harness that holds the rows to it. */
+/* The Modern Web arc's surface (modern.c): the table's rows for the
+ * binding's kind installed when options.modern is set, and each name a row
+ * declares for window (d_modern_name) or for a worker's global
+ * (d_modern_worker_name), by index across the table, NULL past the last,
+ * for the harness that holds the rows to it. */
 int d_modern_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 const char *d_modern_name(size_t index);
+const char *d_modern_worker_name(size_t index);
 /* The table's rows' installers, each in the file its slice owns. */
 int d_interfaces_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 int d_view_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
@@ -2465,6 +2486,16 @@ int d_fetch_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 int d_xhr_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 /* FileReader (file_reader.c; BLOB_URLS.md decision 10). */
 int d_file_reader_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
+/* A dedicated worker's global (worker.c; WORKERS.md § The worker's own
+ * members): the scopes, WorkerLocation, WorkerNavigator and the global's
+ * own members, a row of workers alone; the name and nothing else of the
+ * worker's freed with its binding. */
+int d_worker_scope_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
+void d_worker_free(os64_dom_t *dom);
+/* WorkerNavigator.prototype's members (classic.c), answered as the
+ * window's Navigator answers each, and navigator.languages (window.c). */
+int d_worker_navigator_install(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype);
+int d_languages_install(os64_dom_t *dom, JSContext *ctx);
 /* ProgressEvent (event.c): the interface, and one made for a dispatch. */
 int d_progress_event_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 JSValue d_progress_event_new(os64_dom_t *dom, JSContext *ctx, const char *type, bool computable, double loaded,

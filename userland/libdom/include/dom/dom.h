@@ -603,6 +603,7 @@ os64_dom_cluster_t *os64_dom_cluster_create_with_finalization_tasks(os64_js_runt
  * Hosts select deferred cleanup between tasks. Neither enables frame exposure. */
 os64_dom_t *os64_dom_create_with_browser_jobs(os64_js_runtime_t *,
     os64_html_document_t *, os64_page_state_t *, const os64_dom_options_t *, os64_js_outcome_t *);
+
 /* Standalone Window creation with an optional Web Audio provider. Its table
  * is copied. Its opaque state must outlive the engine, since a transferred
  * channel buffer can release its storage during teardown. */
