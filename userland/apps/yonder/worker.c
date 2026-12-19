@@ -722,7 +722,7 @@ static os64_dom_t *serving_binding(Serving *s, os64_js_runtime_t *runtime)
 }
 
 // One task, in order: a message from the page, a message of the worker's
-// own queue (a port's, a FileReader's), a due timer. False when none ran.
+// own queue (a port's), a due timer. False when none ran.
 static bool serving_task(Serving *s, bool *going)
 {
     Record *r = s->r;

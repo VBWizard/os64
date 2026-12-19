@@ -72,8 +72,9 @@ typedef struct {
                              size_t name_length, os64_dom_credentials_t credentials);
     /* Both sides: OS64_DOM_LINK_POST to the other (`origin` and
      * `target_origin` NULL), the pack's ownership passing to the host when
-     * the answer is OK. CLOSED: the worker has ended, or is ending:
-     * nothing done, and nothing thrown. */
+     * the answer is OK. CLOSED: not taken, because the worker has ended
+     * or is ending, or the host had no memory to queue it: nothing done,
+     * and nothing thrown. */
     os64_dom_link_answer_t (*link)(void *opaque, os64_dom_link_t worker, const os64_dom_link_ask_t *ask);
     /* The owner's side, terminate(): once a worker. */
     void (*terminate)(void *opaque, os64_dom_link_t worker);

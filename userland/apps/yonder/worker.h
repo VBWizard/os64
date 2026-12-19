@@ -12,9 +12,10 @@
 // threads are this file's own. What the two share is in the record, under
 // the record's lock: its state, its inboxes and their tallies, the serving
 // thread's bell, the worker's runtime (what a terminate cancels through)
-// and the end's facts. Held across list surgery, flag stores, a ring, a
-// cancel and an inbox ring's doubling; never across a pack, an unpack, a
-// fetch, a wait, an engine entry or a join.
+// and the end's facts. Held for work that waits on nothing and takes no
+// lock the window holds: never across a pack, an unpack, a fetch, a wait,
+// an engine entry or a join. The one allocation made under it is an inbox
+// ring's doubling.
 //
 // A RECORD'S STATES (the design state's § 1), written under its lock and
 // never backwards: WAITING (made; its script's fetch out) -> STARTING (a
@@ -22,7 +23,9 @@
 // (terminate, close(), a failure, its document's departure, the window's
 // leave: no task starts again) -> ENDED (its thread has freed everything
 // of the worker's, or the window ended it before any thread saw it). The
-// window frees a record once it has taken the end, and only then.
+// window frees a record when no thread can touch it again: once it has
+// ended and its owner has taken the end or is gone, or at the leave, once
+// every thread is joined.
 
 #include <stdbool.h>
 #include <stddef.h>

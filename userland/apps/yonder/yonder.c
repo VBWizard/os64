@@ -303,6 +303,7 @@ static const os64_dom_workers_t kWorkers;
 static void workers_begin(void);
 static void workers_turn(void);
 static uint64_t workers_at(const os64_dom_t *owner);
+static uint64_t frame_workers_at(const yonder_frame_t *f);
 static bool workers_fire(const os64_dom_t *owner, yonder_scripts_t *host, yonder_frame_t *frame,
                          os64_js_outcome_t *out);
 static bool windows_message_fire(const void *context, yonder_scripts_t *host, yonder_frame_t *frame,
@@ -25643,7 +25644,7 @@ static bool frame_queued_task(yonder_frame_t *f, uint64_t now, const char **what
             return true;
     }
     const os64_dom_t *owner = yonder_frame_binding(f);
-    uint64_t worker = workers_at(owner);
+    uint64_t worker = frame_workers_at(f);
     if (worker <= message && queued_message_first(worker, timer, now)) {
         *what = "worker message";
         if (workers_fire(owner, NULL, f, out))
@@ -25774,7 +25775,7 @@ static bool frame_task_due(const Page *c, uint64_t now)
     return (c->frame_host != NULL && yonder_frame_task_next(c->frame_host) <= now) || frame_stop_due(c) ||
            frame_owed_due(c, now) || frame_view_due(c, now) ||
            (c->frame_host != NULL && windows_message_at(yonder_frame_context(c->frame_host)) <= now) ||
-           (c->frame_host != NULL && workers_at(yonder_frame_binding(c->frame_host)) <= now);
+           frame_workers_at(c->frame_host) <= now;
 }
 
 // A FRAME'S VIEW STEP, in its turn when one is owed (frame_view_owe): one
@@ -35570,13 +35571,25 @@ static uint64_t workers_at(const os64_dom_t *owner)
     return s_workers != NULL && owner != NULL ? yonder_workers_next(s_workers, owner) : YONDER_NEVER;
 }
 
+// A frame's, while it serves (yonder_frame_serves), as its timers are: an
+// item it cannot run is not due, and stays on its record.
+static uint64_t frame_workers_at(const yonder_frame_t *f)
+{
+    return yonder_frame_serves(f) ? workers_at(yonder_frame_binding(f)) : YONDER_NEVER;
+}
+
 // That item, run as one task of `owner`'s document (`frame`'s member, or
-// `host`): true when a task ran.
+// `host`): true when a task ran. It is taken only when that document can
+// run it: a taken END frees its record, and an END nobody ran would leave
+// the Worker object held until the document drains, its failure's `error`
+// unheard.
 static bool workers_fire(const os64_dom_t *owner, yonder_scripts_t *host, yonder_frame_t *frame,
                          os64_js_outcome_t *out)
 {
+    bool runs = frame != NULL ? yonder_frame_serves(frame)
+                              : yonder_scripts_alive(host) && yonder_scripts_binding(host) != NULL;
     yonder_worker_item_t item;
-    if (s_workers == NULL || owner == NULL || !yonder_workers_take(s_workers, owner, &item))
+    if (s_workers == NULL || owner == NULL || !runs || !yonder_workers_take(s_workers, owner, &item))
         return false;
     bool ran = frame != NULL ? yonder_frame_worker_item(frame, &item, out)
                              : yonder_scripts_worker_item(host, &item, out);

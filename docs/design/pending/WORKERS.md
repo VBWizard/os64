@@ -400,9 +400,7 @@ alive has ended); the queue is per window, oldest first.
    page's source bytes, the page's execution_ms, the page's jobs per
    turn}`, `OS64_JS_TEARDOWN_RECLAIM`, the console on the page's output
    handle in line mode with the worker's prefix (What a worker's thread
-   reaches, below); install the page's bytecode cache reader
-   (bytecode.c) so a kept worker script compiles from its blob as the
-   page's do.
+   reaches, below).
 2. Make the binding: `os64_dom_create_worker(runtime, &settings,
    &outcome)` with the script's final URL (what `WorkerLocation` gives
    after a redirect), its origin, the worker's name, agent, the clock
@@ -432,7 +430,7 @@ alive has ended); the queue is per window, oldest first.
    a `closing` mark (→ step 5), an inbox message (fire `message`), from
    W2 a fetch pipe's news (hand the head, a piece, the end to the
    binding as the window does for the page), a task the binding queued
-   for itself (a port's message, a FileReader's events), a due timer. Each is a task: deadline
+   for itself (a port's message), a due timer. Each is a task: deadline
    armed, microtasks drained after, the outcome read; `LIMIT` or
    `FAILED_RUNTIME` → step 5 with the record line § What this settles 7
    names; an exception → § What this settles 8's report, and the loop
@@ -876,9 +874,10 @@ what it does.
 | the blob store | the scripts host | the last let-go of the host's and each record's holds |
 
 The record's lock guards the state, both inboxes, `bell`, `runtime`,
-`parked`, the end's facts and `broken`. Under it: flag stores,
-`os64_bell_ring`, `os64_js_cancel`, and one allocation, an inbox's ring
-doubling (64 slots to start). An item costs its pack's bytes plus 64
+`parked`, the end's facts and `broken`. It is held for work that waits
+on nothing and takes no lock the window holds, never across a pack, an
+unpack, a fetch, an engine entry or a join; the one allocation made
+under it is an inbox's ring doubling (64 slots to start). An item costs its pack's bytes plus 64
 against 256 MiB a direction; an append past that is refused, the record
 closes as a failure ("its inbox passed 256 MiB", "its page's inbox
 passed 256 MiB") and the poster keeps its pack.
@@ -989,8 +988,12 @@ cookies.
   `src` script is. Chrome refuses `image/*`, and any non-JavaScript type
   under `X-Content-Type-Options: nosniff`, for a worker (capture9):
   Fetch's MIME block, which yonder applies to no script (DEBTS.md).
-- `postMessage` after `terminate()` drops without serializing, so a
-  transferred buffer stays attached where HTML would detach it.
+- `postMessage` after `terminate()` writes and packs the message, so a
+  value that cannot be cloned still throws, and then drops it without
+  detaching the transfer list: a transferred buffer stays attached where
+  HTML would detach it.
+- A worker's script compiles from its source every time: the page's
+  bytecode cache is not installed in a worker's runtime.
 - A stack overflow in a worker is libjs's `InternalError`, Chrome's
   `RangeError`, as on a window.
 - A relative `new Worker` URL in an `about:blank` frame resolves against
