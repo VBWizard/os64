@@ -77,8 +77,8 @@ static void dom_report_error_cases(void)
     dom_script(&f, STORAGE_ASSERT
         "globalThis.log=[];"
         "assert(onerror===null&&document.onerror===null&&onunhandledrejection===null&&onrejectionhandled===null);"
-        "assert(!('onerror' in document.body)&&!('onerror' in document.createElement('img')),"
-        "'an element has no onerror: nothing fires error at one');"
+        "assert(document.body.onerror===null&&document.createElement('img').onerror===null,"
+        "'every element has onerror, the body\\'s window\\'s');"
         "onerror=function(message,source,lineno,colno,error){"
         "log.push([typeof message,message,source,lineno,colno,error&&error.message].join(' '));};",
         "report: window.onerror set");
@@ -325,12 +325,104 @@ static void dom_report_nested_cases(void)
     /* A body's onerror is window's, a function of five. */
     dom_script(&f, STORAGE_ASSERT
         "document.body.setAttribute('onerror','log.push([typeof event,source,lineno,colno,typeof error].join(\" \"))');"
-        "assert(typeof onerror==='function'&&onerror.length===5&&document.body.onerror===undefined);",
+        "assert(typeof onerror==='function'&&onerror.length===5&&document.body.onerror===onerror);",
         "report: the body's onerror attribute");
     check(report_script(&f, "throw Error('to the body')", "page.html#inline-5", NULL, &outcome) == OS64_JS_EXCEPTION,
           "report: a script throws");
     report_log_is(&f, "'error Uncaught Error: to the body false|string " REPORT_URL " 1 12 object'",
                   "report: the body's handler is called with the five");
+    fixture_free(&f);
+}
+
+/* An error the host fires at an element, as yonder fires one at a picture,
+ * a script or a stylesheet that failed to load: not bubbling, not
+ * cancelable. */
+static os64_js_status_t report_element_event(DomFixture *f, const char *id, const char *type)
+{
+    os64_dom_event_t event = {0};
+    event.type = type;
+    os64_js_outcome_t outcome;
+    os64_html_node_t *node = native_id(f->document->document, id);
+    check(node != NULL, "report: the element the host fires at is in the document");
+    return os64_dom_dispatch(f->binding, node, &event, NULL, &outcome);
+}
+
+/* onerror on an element (GlobalEventHandlers, HTML § 8.1.8.2): where onload
+ * is, the plain handler of one argument for an error fired at that element,
+ * among its listeners in the order they were added; the content attribute
+ * too; a body's and a frameset's window's. */
+static void dom_report_element_cases(void)
+{
+    os64_dom_options_t options = report_options(true);
+    DomFixture f = fixture_new(&options);
+    if (!fixture_ready(&f)) return;
+    os64_js_outcome_t outcome;
+    dom_script(&f, STORAGE_ASSERT
+        "globalThis.log=[];"
+        "for(const p of [Element.prototype,HTMLElement.prototype])"
+        "assert(('onerror' in p)===('onload' in p)&&"
+        "!!Object.getOwnPropertyDescriptor(p,'onerror')===!!Object.getOwnPropertyDescriptor(p,'onload'),"
+        "'onerror is where onload is');"
+        "assert('onerror' in HTMLElement.prototype,'HTMLElement.prototype has onerror');"
+        "const box=document.getElementById('box');"
+        "for(const [tag,id] of [['img','pic'],['script','js'],['link','sheet']]){"
+        "const e=document.createElement(tag);e.id=id;box.appendChild(e);"
+        "assert(e.onerror===null,tag+' onerror starts null');"
+        "e.onerror=function(){log.push([id,arguments.length,event.type,this===e,event.target===e].join(' '))}}"
+        "onerror=function(){log.push('window '+arguments.length)};",
+        "report: onerror set on a picture, a script and a stylesheet");
+    check(report_element_event(&f, "pic", "error") == OS64_JS_OK &&
+          report_element_event(&f, "js", "error") == OS64_JS_OK &&
+          report_element_event(&f, "sheet", "error") == OS64_JS_OK, "report: an error fired at each");
+    report_log_is(&f, "'pic 1 error true true|js 1 error true true|sheet 1 error true true'",
+                  "report: each element's onerror heard its own error, with one argument, and window's none");
+    check(report_element_event(&f, "pic", "load") == OS64_JS_OK, "report: a load fired at the picture");
+    report_log_is(&f, "''", "report: which its onerror does not hear");
+
+    /* Not an object: null, and nothing runs. A handler among listeners:
+     * where it was first set, and a second function keeps that place. */
+    dom_script(&f, STORAGE_ASSERT
+        "const pic=document.getElementById('pic');"
+        "pic.onerror=5;assert(pic.onerror===null,'a number reads null');"
+        "pic.onerror='log.push(1)';assert(pic.onerror===null,'a string reads null');"
+        "const order=document.createElement('img');order.id='order';document.body.appendChild(order);"
+        "order.addEventListener('error',()=>log.push('first'));"
+        "order.onerror=()=>log.push('handler');"
+        "order.addEventListener('error',()=>log.push('last'));"
+        "order.onerror=()=>log.push('handler again');",
+        "report: a handler between two listeners");
+    check(report_element_event(&f, "pic", "error") == OS64_JS_OK &&
+          report_element_event(&f, "order", "error") == OS64_JS_OK, "report: an error fired at two pictures");
+    report_log_is(&f, "'first|handler again|last'", "report: the handler runs where it was first set");
+
+    /* The content attribute, as the parser gives it and as a script sets it. */
+    dom_script(&f, STORAGE_ASSERT
+        "document.getElementById('box').innerHTML="
+        "'<img id=parsed onerror=\"log.push([\\'parsed\\',arguments.length,event.type].join(\\' \\'))\">"
+        "<img id=later>';"
+        "document.getElementById('parsed').addEventListener('error',()=>log.push('listener'));"
+        "document.getElementById('later').setAttribute('onerror','log.push(\"later \"+typeof event)');"
+        "assert(typeof document.getElementById('parsed').onerror==='function','the attribute is the handler');",
+        "report: onerror as a content attribute");
+    check(report_element_event(&f, "parsed", "error") == OS64_JS_OK &&
+          report_element_event(&f, "later", "error") == OS64_JS_OK, "report: an error fired at each picture");
+    report_log_is(&f, "'parsed 1 error|listener|later object'",
+                  "report: the parsed attribute runs before the listener added after it");
+
+    /* The body's: window's, by property and by attribute. */
+    dom_script(&f, STORAGE_ASSERT
+        "onerror=null;const f=function(m,s,l,c,e){log.push(['body',arguments.length,m].join(' '))};"
+        "document.body.onerror=f;assert(onerror===f&&document.body.onerror===f,'the body\\'s onerror is window\\'s');",
+        "report: the body's onerror set");
+    check(report_script(&f, "throw Error('uncaught')", "page.html#inline-1", NULL, &outcome) == OS64_JS_EXCEPTION,
+          "report: a script throws");
+    report_log_is(&f, "'body 5 Uncaught Error: uncaught'",
+                  "report: window's onerror, set through the body, is called with five arguments");
+    dom_script(&f, STORAGE_ASSERT
+        "document.body.onerror=null;assert(onerror===null,'cleared through the body');"
+        "const fs=document.createElement('frameset'),g=()=>{};"
+        "fs.onerror=g;assert(onerror===g&&fs.onerror===g,'a frameset\\'s onerror is window\\'s');onerror=null;",
+        "report: a frameset's onerror");
     fixture_free(&f);
 }
 
@@ -529,6 +621,7 @@ static void dom_report_switch_cases(void)
     dom_script(&f, STORAGE_ASSERT
         "for(const n of ['onerror','onunhandledrejection','onrejectionhandled','reportError','ErrorEvent',"
         "'PromiseRejectionEvent'])assert(!(n in window),n);assert(!('onerror' in document));"
+        "assert(!('onerror' in document.body)&&!('onerror' in document.createElement('img')));"
         "globalThis.log=[];addEventListener('error',()=>log.push('error'));"
         "addEventListener('unhandledrejection',()=>log.push('unhandled'));"
         "document.body.setAttribute('onerror','log.push(\"body\")');",
@@ -935,6 +1028,7 @@ static void dom_report_cases(void)
 {
     dom_report_frame_cases();
     dom_report_error_cases();
+    dom_report_element_cases();
     dom_report_stack_cases();
     dom_report_clone_cases();
     dom_report_host_cases();

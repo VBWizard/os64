@@ -2049,15 +2049,12 @@ int d_media_elements_install(os64_dom_t *dom, JSContext *ctx, JSValueConst globa
     if (JS_DefinePropertyValueStr(ctx, global, "Audio", factory, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0)
         return -1;
 
-    /* The media events' handlers, where GlobalEventHandlers puts them; and
-     * onerror on the media element's own prototype, the one element the
-     * binding fires error at (window and Document have theirs from the
-     * report row, and no other element has one). */
+    /* The media events' handlers, where GlobalEventHandlers puts them.
+     * onerror, GlobalEventHandlers' too, is the report row's. */
     JSValueConst holders[] = {global, dom->prototypes[D_PROTO_ELEMENT]->value, dom->prototypes[D_PROTO_DOCUMENT]->value};
     for (int kind = D_EVENT_LOADSTART; kind <= D_EVENT_VOLUMECHANGE; kind++)
         for (size_t i = 0; i < sizeof(holders) / sizeof(holders[0]); i++)
             if (d_event_handler(dom, ctx, holders[i], kind) < 0) return -1;
-    if (d_event_handler(dom, ctx, media, D_EVENT_ERROR) < 0) return -1;
     d_mutation_register(dom, &s->mutations, src_changed);
     if (dom->options.media_source && d_mse_install(dom, ctx, global) < 0) return -1;
     return d_video_install(dom, ctx, global);
