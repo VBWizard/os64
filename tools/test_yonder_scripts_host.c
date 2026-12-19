@@ -443,7 +443,19 @@ static uint64_t geometry_refused_doc_tries;
 /* A case's hook at every read of the clock: what script cannot do itself
  * (frames_turns_cases frees a frame between two callbacks). */
 static void (*micros_hook)(void);
-int64_t os64_micros(void) { if (micros_hook != NULL) micros_hook(); return clock_us+=clock_step; }
+/* Read on a worker's thread too (worker.c), where each read moves that
+ * thread's own step (s_link_thread_us) and not the window's clock, so what
+ * the window measures is the same however the threads ran; a case's hook
+ * is the window's. */
+int64_t os64_micros(void) {
+    uint64_t step=__atomic_load_n(&clock_step,__ATOMIC_RELAXED);
+    if (s_link_thread) {
+        s_link_thread_us+=step;
+        return (int64_t)(__atomic_load_n(&clock_us,__ATOMIC_RELAXED)+s_link_thread_us);
+    }
+    if (micros_hook != NULL) micros_hook();
+    return (int64_t)__atomic_add_fetch(&clock_us,step,__ATOMIC_RELAXED);
+}
 /* A sleep is a fetch job's writer waiting for its pipe's reader (the
  * window, fetch_pipe.h), which on this host runs on the same thread and
  * so could never answer: no case may reach one. */
@@ -518,10 +530,26 @@ static uint64_t now_reads;
 /* A case may have the clock move on `now_step` ms after each read, so
  * that script crosses a millisecond while it runs. */
 static uint64_t now_step;
-uint64_t yonder_now_ms(void) { now_reads++; uint64_t t=now_ms; now_ms+=now_step; return t; }
+/* Read on a worker's thread too (worker.c), whose reads move it only when
+ * a harness says so (s_worker_reads_move): a case sets the clock only
+ * while no worker runs, and the loop moves it only once every worker is
+ * at rest, so a worker that waits for time to pass on it
+ * (performance.now(), a timer's due) would wait for ever, and with the
+ * switch on each of its reads is a millisecond on. A harness whose records
+ * must be the same each run (the replay) leaves it off: how many reads a
+ * worker makes before the window reads is the threads' business. Date
+ * reads the wall clock, which is fixed (js_test_clock). */
+static bool s_worker_reads_move;
+uint64_t yonder_now_ms(void) {
+    if (s_link_thread)
+        return __atomic_fetch_add(&now_ms,__atomic_load_n(&s_worker_reads_move,__ATOMIC_RELAXED) ? 1 : 0,
+                                  __ATOMIC_RELAXED);
+    __atomic_add_fetch(&now_reads,1,__ATOMIC_RELAXED);
+    return __atomic_fetch_add(&now_ms,__atomic_load_n(&now_step,__ATOMIC_RELAXED),__ATOMIC_RELAXED);
+}
 /* yonder's clock in microseconds is the same clock (ticker.h): the window's
  * milliseconds a case sets. */
-uint64_t yonder_now_us(void) { now_reads++; uint64_t t=now_ms*1000; now_ms+=now_step; return t; }
+uint64_t yonder_now_us(void) { return yonder_now_ms()*1000; }
 /* A frame of the display, as the compositor answers the window's request:
  * the frame before closes, and this one opens at the window's time now
  * (frame_answered), for the case's next turn of frame work. The window
@@ -22212,6 +22240,7 @@ static void frames_navigation_review_cases(void) {
 #include "test_yonder_frames_input.inc"
 #include "test_yonder_frames_motion.inc"
 #include "test_yonder_sheet_rules.inc"
+#include "test_yonder_workers_page.inc"
 
 #include "test_yonder_windows.inc"
 int main(void)
@@ -22319,6 +22348,16 @@ int main(void)
         os64_text_font_release(probe_font);
         check(os64_text_destroy(probe_text)==OS64_FONT_OK,"inside: text released");
         printf("Yonder inside (%s): %u checks, %u failures\n",s_frames_switch?"on":"off",checks,failures);
+        return failures ? 1 : 0;
+    }
+    if (getenv("YONDER_WORKERS_ONLY")) {
+        /* A page's dedicated workers alone (test_yonder_workers_page.inc). */
+        worker_page_cases();
+        os64_text_font_release(probe_font);
+        check(os64_text_destroy(probe_text)==OS64_FONT_OK,"workers: text released");
+        if(live!=0) fprintf(stderr,"workers: %zu blocks still live\n",(size_t)live);
+        check(live==0,"workers: host heap empty");
+        printf("Yonder workers: %u checks, %u failures\n",checks,failures);
         return failures ? 1 : 0;
     }
     if (getenv("YONDER_SHEET_RULES_ONLY")) {
@@ -22548,6 +22587,7 @@ int main(void)
     adopted_style_cases();
     adopted_refused_join_cases();
     sheet_rules_cases();
+    worker_page_cases();
     geometry_publish_cases();
     geometry_scroll_cases();
     geometry_fragment_cases();

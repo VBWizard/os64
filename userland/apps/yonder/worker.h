@@ -163,6 +163,13 @@ uint64_t yonder_workers_next(const yonder_workers_t *w, const os64_dom_t *owner)
 bool yonder_workers_take(yonder_workers_t *w, const os64_dom_t *owner, yonder_worker_item_t *item);
 void yonder_workers_item_free(yonder_worker_item_t *item);
 
+// Whether every worker is at rest at `now` (yonder_now_ms's clock): none
+// mid-task, holding a message or due a timer, and no script in hand that
+// the turn would give a thread. For a harness that moves its own clock: it
+// turns the window until this is true before it moves the clock. A parked
+// worker whose timer `now` has reached is rung, so it runs.
+bool yonder_workers_quiet(yonder_workers_t *w, uint64_t now);
+
 // How many the window has had, for the record's fact line.
 typedef struct {
     uint64_t started, ended, terminated, failed, waited;

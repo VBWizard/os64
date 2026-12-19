@@ -24,7 +24,10 @@
 typedef struct {
     uint32_t kind;                  // YONDER_JOB_SCRIPT
     uint64_t page;                  // the page it belongs to (the script host's serial)
-    uint32_t token;                 // which of that page's scripts
+    // Which of that page's scripts: the identity a kept page's index
+    // records beside the address (diag.h). A worker's script carries its
+    // worker's token here too.
+    uint32_t token;
     // The worker whose script it is (worker.h's token), 0 for a page's
     // script: the answer goes to the window's workers.
     uint64_t worker;

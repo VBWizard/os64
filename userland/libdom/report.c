@@ -603,6 +603,8 @@ bool d_script_page_name(char *out, size_t cap)
     return (size_t)os64_snprintf(out, cap, D_SCRIPT_PREFIX "%u", D_SCRIPT_PAGE) < cap;
 }
 
+static void nested_hold(os64_dom_t *dom, JSContext *ctx, JSValueConst error, uint32_t script, bool running);
+
 /* THE SCRIPT HOST'S HOOKS, called inside the wrapper's guard: each keeps
  * the value, or answers, and runs nothing. */
 static void host_exception(void *opaque, JSContext *ctx, JSValue error)
@@ -610,7 +612,11 @@ static void host_exception(void *opaque, JSContext *ctx, JSValue error)
     os64_dom_t *dom = opaque;
     uint32_t script = dom->thrown_script != D_NO_SCRIPT ? dom->thrown_script : current_script(dom);
     dom->thrown_script = D_NO_SCRIPT;
-    if (!d_delivery_active(dom) || !dom->options.modern || dom->reporting_error) return;
+    if (!d_delivery_active(dom) || !dom->options.modern) return;
+    if (dom->reporting_error) {
+        nested_hold(dom, ctx, error, script, false);
+        return;
+    }
     pending_push(dom, ctx, error, true, script);
 }
 
@@ -899,6 +905,42 @@ static void worker_unhandled(os64_dom_t *dom, const ErrorFacts *f)
     dom->workers.report(dom->workers.opaque, dom->worker_link, &report);
 }
 
+/* AN ERROR THROWN WHILE A WORKER'S GLOBAL FIRES ONE (its onerror threw):
+ * HTML's error reporting mode dispatches it at no global, and, not
+ * handled, it goes on to the Worker. It is held in the firing frame's
+ * slot and told after the error being fired, Chrome's order (the kit's
+ * capture: the message handler's error, then the error handler's). One
+ * is held: a held error's own dispatch never runs, so none can nest in
+ * it. A window's goes no further. */
+typedef struct DNested {
+    ErrorFacts facts;
+    bool held;
+} DNested;
+
+static void nested_hold(os64_dom_t *dom, JSContext *ctx, JSValueConst error, uint32_t script, bool running)
+{
+    DNested *n = dom->nested_error;
+    if (!d_is_worker(dom) || n == NULL || n->held) return;
+    error_facts(dom, ctx, error, script, running, &n->facts);
+    n->held = true;
+}
+
+/* The error event being fired at a worker's global, then any error its
+ * handlers threw: each told to the Worker when not handled. */
+static void nested_begin(os64_dom_t *dom, DNested *n)
+{
+    n->held = false;
+    dom->nested_error = n;
+    dom->reporting_error = true;
+}
+static void nested_end(os64_dom_t *dom, DNested *n, bool told, const ErrorFacts *facts)
+{
+    dom->reporting_error = false;
+    dom->nested_error = NULL;
+    if (told) worker_unhandled(dom, facts);
+    if (n->held) worker_unhandled(dom, &n->facts);
+}
+
 /* Fires `event` at window inside the open task, through os64_js_call:
  * whether a listener cancelled it. */
 static bool fire_event(os64_dom_t *dom, JSValue event, os64_js_outcome_t *outcome)
@@ -925,7 +967,11 @@ static JSValue fire(JSContext *ctx, JSValueConst self, int argc, JSValueConst *a
 
 void d_report_error(os64_dom_t *dom, JSContext *ctx, JSValueConst error, uint32_t script)
 {
-    if (!d_delivery_active(dom) || !dom->options.modern || dom->reporting_error || dom->error_event_prototype == NULL) return;
+    if (!d_delivery_active(dom) || !dom->options.modern || dom->error_event_prototype == NULL) return;
+    if (dom->reporting_error) {
+        nested_hold(dom, ctx, error, script, true);
+        return;
+    }
     os64_js_outcome_t probe;
     os64_js_status_t running = os64_js_check_budget(dom->runtime, OS64_JS_ABI_ID, &probe);
     if (running == OS64_JS_BAD_ARGUMENT) {
@@ -942,11 +988,11 @@ void d_report_error(os64_dom_t *dom, JSContext *ctx, JSValueConst error, uint32_
     }
     JSValue event = error_event(dom, ctx, error, script, &facts);
     if (JS_IsException(event)) { discard(ctx); return; }
-    dom->reporting_error = true;
+    DNested nested;
+    nested_begin(dom, &nested);
     int result = d_dispatch(dom, ctx, event, NULL);
-    dom->reporting_error = false;
+    nested_end(dom, &nested, result > 0, &facts);
     JS_FreeValue(ctx, event);
-    if (result > 0) worker_unhandled(dom, &facts);
     /* The callers carry on as after any reported error; a runtime that
      * failed under the dispatch fails their next step again. */
     if (result < 0 && JS_HasException(ctx)) discard(ctx);
@@ -967,11 +1013,11 @@ void d_errors_fire(os64_dom_t *dom, os64_js_outcome_t *outcome)
             if (JS_IsException(event)) discard(ctx);
             else if (JS_IsUndefined(event)) worker_unhandled(dom, &facts);
             else {
-                dom->reporting_error = true;
+                DNested nested;
+                nested_begin(dom, &nested);
                 bool cancelled = fire_event(dom, event, outcome);
-                dom->reporting_error = false;
+                nested_end(dom, &nested, !cancelled && !sticky(outcome->status), &facts);
                 JS_FreeValue(ctx, event);
-                if (!cancelled && !sticky(outcome->status)) worker_unhandled(dom, &facts);
             }
         }
         JS_FreeValueRT(dom->engine, error);

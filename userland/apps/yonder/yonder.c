@@ -23995,9 +23995,15 @@ static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state
 
 static void script_arrived(const yonder_script_job_t *job, yonder_script_t *got)
 {
-    // A worker's script goes to its record, the source with it.
+    // A worker's script goes to its record, the source with it, kept first
+    // as a page's script is (WORKERS.md § The binding): under its address,
+    // a blob: URL's as it was read, so a kept page replays its workers.
     if (job->worker != 0) {
         bool came = got != NULL && got->ok;
+        yonder_scripts_t *host = scripts_for(job->page);
+        if (host != NULL)
+            diag_keep(yonder_scripts_diag(host), YONDER_DIAG_KEPT_SCRIPT, job->token, job->url,
+                      came ? got->url : job->url, "", came ? got->source : NULL, came ? got->length : 0);
         yonder_workers_script(s_workers, job->worker, came, came ? got->source : NULL, came ? got->length : 0,
                               came ? got->url : NULL);
         if (came)
@@ -35445,6 +35451,7 @@ static uint64_t workers_fetch(void *opaque, os64_dom_t *owner, os64_dom_link_t t
     job->blob = blob;
     job->kind = YONDER_JOB_SCRIPT;
     job->page = yonder_scripts_serial(host);
+    job->token = (uint32_t)token;
     job->worker = token;
     job->agent = g.way.agent;
     os64_strcopy(job->url, sizeof(job->url), url);

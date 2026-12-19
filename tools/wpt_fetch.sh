@@ -113,6 +113,7 @@ WPT_DIRS=(
     html/webappapis/dynamic-markup-insertion/document-write
     html/webappapis/dynamic-markup-insertion/document-writeln
     html/webappapis/dynamic-markup-insertion/closing-the-input-stream
+    workers
 )
 
 top=$(git rev-parse --show-toplevel)

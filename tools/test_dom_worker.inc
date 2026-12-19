@@ -214,6 +214,7 @@ typedef struct {
     int starts, posts, terminates, reports, gones;
     os64_dom_link_t given, terminated, gone;
     char url[256], name[64];
+    char said[512];                    /* each report's message and a ';', in order */
     size_t name_length;
     os64_dom_credentials_t credentials;
     uint8_t *pack[16];
@@ -270,6 +271,8 @@ static void worker_host_report(void *opaque, os64_dom_link_t worker, const os64_
     WorkerHost *h = opaque;
     (void)worker;
     h->reports++;
+    size_t at = strlen(h->said);
+    snprintf(h->said + at, sizeof(h->said) - at, "%s;", report->message);
     snprintf(h->message, sizeof(h->message), "%s", report->message);
     snprintf(h->filename, sizeof(h->filename), "%s", report->filename);
     h->line = report->line;
@@ -431,6 +434,14 @@ static void dom_worker_link_cases(void)
         "worker link: the worker's onerror has its five arguments");
     check(inner.reports == 2 && !strcmp(inner.message, "Uncaught Error: loud"),
           "worker link: an onerror that returns nothing does not cancel");
+    /* An onerror that throws: its error is dispatched at no global and goes
+     * on to the Worker after the one it was handling (the kit's capture of
+     * Chrome). */
+    inner.said[0] = '\0';
+    dom_script(&k, "onerror=function(){throw new Error('in handler')};reportError(new Error('outer'));onerror=null;",
+               "worker link: an onerror that throws");
+    check(inner.reports == 4 && !strcmp(inner.said, "Uncaught Error: outer;Uncaught Error: in handler;"),
+          "worker link: an error onerror throws reaches the owner after the one it handled");
 
     dom_script(&w, "globalThis.winerr=[];onerror=function(m,f,l,c,e){winerr.push(m+'|'+f+'|'+l+'|'+c+'|'+e)};",
                "worker link: the page listens for errors");

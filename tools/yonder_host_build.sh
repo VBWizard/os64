@@ -64,6 +64,7 @@ for name in text.split("LIBSVG_SRCS := ", 1)[1].splitlines()[0].split():
         userland/apps/yonder/{scripts,census,modules,bytecode,importmap,script_decode,geometry,paint,paint_cache,keep,canvas_keep,scratch,scale,warp,filter,agent,bar,diag,svg,svg_document,picture,sheet,download,download_job,favorite_dialog,player,live_span,strip,frame_plan,plane_place,plane_blend,task_order,load_timeline,thread_reading}.c \
         "${svg_sources[@]}" userland/libdraw2d/gradient.c userland/libdraw2d/paint.c userland/libdraw2d/stroke.c userland/libdraw2d/blur.c userland/libpng/encode.c userland/libpng/png.c userland/libgzip/inflate.c userland/libgzip/zlib.c userland/libos64/crc32.c userland/libcanvas/gradient.c userland/libcanvas/core.c userland/libcanvas/path.c userland/libcanvas/shadow.c \
         userland/apps/yonder/storage.c userland/apps/yonder/cookies.c userland/apps/yonder/links.c userland/apps/yonder/admit.c \
+        userland/apps/yonder/worker.c \
         userland/apps/yonder/owl.c \
         userland/libhtml/{core,encoding,tokenizer,tree,dom,fragment,serialize,serialize_xml,xml,shadow,range}.c userland/libxml/xml.c \
         userland/libpage/{core,state,resolve,value,submit,encode,refresh,activate,number,range,image_source}.c \

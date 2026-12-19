@@ -1038,12 +1038,15 @@ struct os64_dom {
      * values the two hold (the registry's fifth list); the promise whose
      * unhandledrejection is being fired and whether a handler reached it
      * meanwhile; and whether an error event is being fired, when a second
-     * error is reported to no page (HTML's error reporting mode). */
+     * error is dispatched at no global (HTML's error reporting mode): a
+     * window's goes no further, and a worker's is held in the firing
+     * frame's slot (`nested_error`, report.c's DNested) for its Worker. */
     DValue *error_event_prototype, *rejection_event_prototype, *report_fire, *error_constructor;
     struct DPending *errors, *errors_last, *handled, *handled_last;
     size_t pending_held;
     const void *rejection_firing;
     bool rejection_handled, reporting_error;
+    struct DNested *nested_error;
     /* The rejections past the task's first failure told to the host one by
      * one so far, and those only counted (report.c's D_REJECTIONS_TOLD). */
     uint32_t rejections_told;

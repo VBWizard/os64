@@ -90,6 +90,10 @@ struct Record {
     bool page_closed;           // the page hears nothing more: an append is freed
     os64_bell_t *bell;          // the serving thread's, while it serves
     os64_js_runtime_t *runtime; // published while RUNNING
+    // Its thread is waiting for work, with its next timer or message due
+    // at `parked_due` (UINT64_MAX for none): yonder_workers_quiet's.
+    bool parked;
+    uint64_t parked_due;
     yonder_worker_end_t end;
     char why[WORKER_SENTENCE];
     uint64_t ended_ms;
@@ -726,6 +730,7 @@ static bool serving_task(Serving *s, bool *going)
     os64_memset(&out, 0, sizeof(out));
     Item it;
     os64_lock_acquire(&r->lock);
+    r->parked = false;
     bool took = r->state < W_CLOSING && inbox_take(&r->inbox[0], &it);
     os64_lock_release(&r->lock);
     int64_t began = os64_micros();
@@ -748,31 +753,33 @@ static bool serving_task(Serving *s, bool *going)
     return false;
 }
 
-// How long the thread may sleep before its binding's next timer or
-// message is due.
-static uint64_t serving_patience(const Serving *s)
+// When the binding's next timer or message is due: UINT64_MAX for none.
+static uint64_t serving_due(const Serving *s)
 {
     uint64_t due = os64_dom_timer_next(s->dom), message = os64_dom_message_next(s->dom);
-    if (message < due)
-        due = message;
+    return message < due ? message : due;
+}
+
+// How long the thread may sleep before `due`.
+static uint64_t serving_patience(uint64_t due)
+{
     if (due == UINT64_MAX)
         return OS64_WAIT_FOREVER;
     uint64_t now = yonder_now_ms();
     return due > now ? due - now : 0;
 }
 
-// The end (the design state's § 3, step 5): the binding freed, the runtime
-// taken back under the lock and freed outside it, the worker's inbox
-// dropped, the facts stored, the bell taken back and ENDED written last:
-// the lock's release after it is this thread's last touch of the record.
+// The end: the binding drained, the runtime taken back under the lock and
+// freed outside it, then the binding freed, as a page's are (scripts.c):
+// the runtime's last collection finalizes the binding's objects, a
+// MessagePort's among them, and they read the binding. Then the worker's inbox dropped, the facts stored, the
+// bell taken back and ENDED written last: the lock's release after it is
+// this thread's last touch of the record.
 static void serving_end(WThread *t, Serving *s, const char *why)
 {
     Record *r = s->r;
-    if (s->dom != NULL) {
+    if (s->dom != NULL)
         os64_dom_drain(s->dom);
-        os64_dom_free(s->dom);
-        s->dom = NULL;
-    }
     os64_lock_acquire(&r->lock);
     os64_js_runtime_t *runtime = r->runtime;
     r->runtime = NULL;
@@ -782,6 +789,10 @@ static void serving_end(WThread *t, Serving *s, const char *why)
         (void)record_close(r, YONDER_WORKER_END_TERMINATED, NULL);
     os64_lock_release(&r->lock);
     os64_js_destroy_report(runtime, NULL);
+    if (s->dom != NULL) {
+        os64_dom_free(s->dom);
+        s->dom = NULL;
+    }
     os64_free(r->source);
     r->source = NULL;
     yonder_workers_t *w = t->w;
@@ -836,12 +847,15 @@ static void serve(WThread *t, Record *r)
     while (!going) {
         if (serving_task(&s, &going))
             continue;
+        uint64_t due = serving_due(&s);
         os64_lock_acquire(&r->lock);
         going = r->state >= W_CLOSING;
         bool more = r->inbox[0].count != 0;
+        r->parked = !going && !more;
+        r->parked_due = due;
         os64_lock_release(&r->lock);
         if (!going && !more)
-            (void)os64_bell_wait(&t->bell, serving_patience(&s));
+            (void)os64_bell_wait(&t->bell, serving_patience(due));
     }
     serving_end(t, &s, NULL);
 }
@@ -1082,6 +1096,28 @@ void yonder_workers_item_free(yonder_worker_item_t *item)
     os64_memset(item, 0, sizeof(*item));
 }
 
+bool yonder_workers_quiet(yonder_workers_t *w, uint64_t now)
+{
+    bool quiet = true;
+    for (Record *r = w != NULL ? w->records : NULL; r != NULL; r = r->next) {
+        // A script in hand waits for the turn to give it a thread, unless
+        // the bound holds it until another worker ends.
+        if (!r->given) {
+            if (r->script_ready && r->state == W_WAITING && w->counts.live < YONDER_WORKERS_LIVE)
+                quiet = false;
+            continue;
+        }
+        os64_lock_acquire(&r->lock);
+        bool due = r->parked && r->inbox[0].count == 0 && r->parked_due <= now;
+        if (r->state != W_ENDED && !(r->parked && r->inbox[0].count == 0 && !due))
+            quiet = false;
+        if (due && r->bell != NULL)
+            (void)os64_bell_ring(r->bell);
+        os64_lock_release(&r->lock);
+    }
+    return quiet;
+}
+
 yonder_workers_counts_t yonder_workers_counts(const yonder_workers_t *w)
 {
     return w != NULL ? w->counts : (yonder_workers_counts_t){0};
@@ -1118,9 +1154,12 @@ void yonder_workers_free(yonder_workers_t *w)
     if (w == NULL)
         return;
     yonder_workers_leave_begin(w);
+    // A join reads the thread's handle and leaves it open: each is closed
+    // here.
     for (uint32_t i = 0; i < w->nthreads; i++) {
         WThread *t = &w->threads[i];
         (void)os64_thread_join((int32_t)t->handle, NULL);
+        (void)os64_close((int32_t)t->handle);
         os64_bell_close(&t->bell);
     }
     while (w->records != NULL)

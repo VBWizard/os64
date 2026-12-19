@@ -22,6 +22,7 @@
 
 #include "dom/workers.h"
 #include "host_bell.h"
+#include "host_thread.h"
 #include "os64/js.h"
 #include "os64/js_engine.h"
 #include "os64/os64.h"
@@ -77,6 +78,11 @@ int32_t os64_snprintf(char *out, size_t cap, const char *fmt, ...)
 }
 int64_t os64_micros(void) { return (int64_t)now_us(); }
 void os64_yield(void) { sched_yield(); }
+int64_t os64_close(int32_t handle)
+{
+    check(host_thread_close(handle), "a closed handle is a worker's thread");
+    return 0;
+}
 bool os64_tls_entropy(void *out, size_t length)
 {
     memset(out, 0x5a, length);
@@ -85,79 +91,6 @@ bool os64_tls_entropy(void *out, size_t length)
 uint64_t yonder_now_us(void) { return now_us(); }
 uint64_t yonder_now_ms(void) { return now_us() / 1000u; }
 size_t yonder_script_stack_limit(size_t stack) { return stack - (256u << 10); }
-
-// Threads: pthreads made with the stack asked for, and a refusal on ask.
-#define MAX_THREADS 32
-static struct {
-    pthread_t thread;
-    bool used;
-    int64_t (*fn)(void *);
-    void *arg;
-} s_threads[MAX_THREADS];
-static pthread_mutex_t s_threads_lock = PTHREAD_MUTEX_INITIALIZER;
-static int s_thread_refuse;     // the next thread is refused
-static uint64_t s_thread_stack; // the stack the last thread asked for
-
-static void *trampoline(void *arg)
-{
-    int i = (int)(intptr_t)arg;
-    s_threads[i].fn(s_threads[i].arg);
-    return NULL;
-}
-
-int64_t os64_thread_sized(int64_t (*fn)(void *), void *arg, const char *name, uint64_t stack)
-{
-    check(strcmp(name, "web-worker") == 0, "a worker's thread is named web-worker");
-    if (__atomic_exchange_n(&s_thread_refuse, 0, __ATOMIC_ACQ_REL))
-        return -1;
-    s_thread_stack = stack;
-    pthread_mutex_lock(&s_threads_lock);
-    int found = -1;
-    for (int i = 0; i < MAX_THREADS && found < 0; i++)
-        if (!s_threads[i].used)
-            found = i;
-    if (found >= 0) {
-        s_threads[found].used = true;
-        s_threads[found].fn = fn;
-        s_threads[found].arg = arg;
-        pthread_attr_t attr;
-        pthread_attr_init(&attr);
-        pthread_attr_setstacksize(&attr, (size_t)stack);
-        if (pthread_create(&s_threads[found].thread, &attr, trampoline, (void *)(intptr_t)found) != 0) {
-            s_threads[found].used = false;
-            found = -1;
-        }
-        pthread_attr_destroy(&attr);
-    }
-    pthread_mutex_unlock(&s_threads_lock);
-    return found < 0 ? -1 : 100 + found;
-}
-
-int64_t os64_thread_join(int32_t handle, int64_t *retval)
-{
-    if (retval)
-        *retval = 0;
-    int i = handle - 100;
-    bool ok = i >= 0 && i < MAX_THREADS && s_threads[i].used;
-    check(ok, "a joined handle names a live thread");
-    if (!ok)
-        return -1;
-    pthread_join(s_threads[i].thread, NULL);
-    pthread_mutex_lock(&s_threads_lock);
-    s_threads[i].used = false;
-    pthread_mutex_unlock(&s_threads_lock);
-    return 0;
-}
-
-static unsigned threads_alive(void)
-{
-    pthread_mutex_lock(&s_threads_lock);
-    unsigned n = 0;
-    for (int i = 0; i < MAX_THREADS; i++)
-        n += s_threads[i].used;
-    pthread_mutex_unlock(&s_threads_lock);
-    return n;
-}
 
 // ── libjs and libdom, stood in for ──────────────────────────────────────
 
@@ -172,7 +105,7 @@ struct os64_js_runtime {
 struct os64_dom {
     os64_dom_workers_t provider;
     os64_dom_link_t token;
-    os64_js_runtime_t *runtime;
+    os64_js_runtime_t *runtime;     // NULL once the runtime is destroyed
     RunMode mode;
     bool closed;
 };
@@ -204,6 +137,8 @@ void os64_js_destroy_report(os64_js_runtime_t *runtime, os64_js_teardown_report_
         memset(report, 0, sizeof(*report));
     if (runtime == NULL)
         return;
+    if (runtime->dom != NULL)
+        runtime->dom->runtime = NULL;
     free(runtime);
     __atomic_sub_fetch(&s_runtimes, 1, __ATOMIC_ACQ_REL);
 }
@@ -374,8 +309,11 @@ bool os64_dom_timer_fire(os64_dom_t *dom, uint64_t now, os64_js_outcome_t *outco
 }
 bool os64_dom_worker_closed(const os64_dom_t *dom) { return dom->closed; }
 void os64_dom_drain(os64_dom_t *dom) { (void)dom; }
+// The runtime's last collection finalizes the binding's objects, which read
+// the binding, so it is destroyed before the binding is freed.
 void os64_dom_free(os64_dom_t *dom)
 {
+    check(dom->runtime == NULL, "a worker's binding is freed after its runtime");
     free(dom);
     __atomic_sub_fetch(&s_doms, 1, __ATOMIC_ACQ_REL);
 }
@@ -548,8 +486,16 @@ static void case_echo(yonder_workers_t *w)
         }
     }
     check(heard == N, "every message posted is echoed");
+    // A ring left from a post may wake the parked thread once more, so
+    // quiet is asked until it is reached, as a harness asks.
+    uint64_t until = now_us() + 10u * 1000000u;
+    bool quiet = false;
+    while (!(quiet = yonder_workers_quiet(w, now_us() / 1000u)) && now_us() < until)
+        usleep(200);
+    check(quiet, "an echo worker with nothing in hand comes to rest");
     check(order, "the echoes come back in the order posted");
-    check(s_thread_stack == YONDER_WORKER_STACK, "a worker's thread has the stack the bounds give");
+    check(host_thread_last_stack() == YONDER_WORKER_STACK, "a worker's thread has the stack the bounds give");
+    check(strcmp(host_thread_last_name(), "web-worker") == 0, "a worker's thread is named web-worker");
     check(__atomic_load_n(&s_runtime_memory, __ATOMIC_RELAXED) == YONDER_WORKER_MEMORY, "a worker's runtime has the memory the bounds give");
     check(__atomic_load_n(&s_runtime_stack, __ATOMIC_RELAXED) == YONDER_WORKER_STACK - (256u << 10), "a worker's runtime limit leaves the headroom");
     yonder_workers_terminate(w, t);
@@ -583,6 +529,7 @@ static void case_close(yonder_workers_t *w)
 {
     os64_dom_link_t t = start(w, kOwner, "http://test/close.js");
     give_script(w, t, "close");
+    check(!yonder_workers_quiet(w, now_us() / 1000u), "a script in hand waiting for a thread is not quiet");
     expect_end(w, t, false, "a worker's own close() ends it, not failed");
 }
 
@@ -601,6 +548,7 @@ static void case_spin_terminate(yonder_workers_t *w)
     os64_dom_link_t t = start(w, kOwner, "http://test/spin.js");
     give_script(w, t, "spin");
     check(wait_spinning(w, 1), "a spinning worker runs");
+    check(!yonder_workers_quiet(w, now_us() / 1000u), "a worker mid-task is not quiet");
     yonder_workers_terminate(w, t);
     expect_end(w, t, false, "terminate() cancels a running task and ends the worker");
     check(__atomic_load_n(&s_spinning, __ATOMIC_ACQUIRE) == 0, "the spin stopped");
@@ -630,7 +578,7 @@ static void case_refusals(yonder_workers_t *w)
     check(said("FAILED worker http://test/nodom.js: no memory for its binding"), "and says so");
 
     // Every thread so far is idle, so the refusal needs them all taken.
-    unsigned idle = threads_alive();
+    unsigned idle = host_thread_alive();
     os64_dom_link_t busy[YONDER_WORKERS_LIVE];
     for (unsigned i = 0; i < idle; i++) {
         busy[i] = start(w, kOwner, "http://test/busy.js");
@@ -639,7 +587,7 @@ static void case_refusals(yonder_workers_t *w)
     for (int i = 0; i < 20; i++)
         (void)yonder_workers_turn(w);
     check(wait_spinning(w, (int)idle), "the idle threads are reused");
-    __atomic_store_n(&s_thread_refuse, 1, __ATOMIC_RELEASE);
+    host_thread_refuse_next();
     t = start(w, kOwner, "http://test/nothread.js");
     give_script(w, t, "quiet");
     expect_end(w, t, true, "a thread refused ends the worker FAILED");
@@ -671,7 +619,7 @@ static void case_bound(yonder_workers_t *w)
     usleep(20000);
     check(__atomic_load_n(&s_spinning, __ATOMIC_ACQUIRE) == (int)YONDER_WORKERS_LIVE, "the one past it waits");
     check(yonder_workers_counts(w).waited >= 1, "the wait is counted");
-    check(threads_alive() == YONDER_WORKERS_LIVE, "no thread is made past the bound");
+    check(host_thread_alive() == YONDER_WORKERS_LIVE, "no thread is made past the bound");
     yonder_workers_terminate(w, t[0]);
     expect_end(w, t[0], false, "the first ends");
     check(wait_spinning(w, (int)YONDER_WORKERS_LIVE), "the waiting worker runs once one has ended");
@@ -729,7 +677,7 @@ static void case_leave(void)
     yonder_workers_leave_begin(w);
     check(s_cancels == cancels + 1, "the leave cancels the fetch still out");
     yonder_workers_free(w);
-    check(threads_alive() == 0, "the leave joins every thread");
+    check(host_thread_alive() == 0, "the leave joins and closes every thread");
     check(__atomic_load_n(&s_runtimes, __ATOMIC_ACQUIRE) == 0, "no runtime outlives the leave");
     check(__atomic_load_n(&s_doms, __ATOMIC_ACQUIRE) == 0, "no binding outlives the leave");
     check(__atomic_load_n(&s_stores, __ATOMIC_ACQUIRE) == 0, "every hold on the blob store is let go");
@@ -754,7 +702,7 @@ int main(void)
     check(c.started == c.ended && c.live == 0, "every worker started has ended");
     check(said("fact workers: "), "the workers: line is said");
     yonder_workers_free(w);
-    check(threads_alive() == 0, "freeing the workers joins their threads");
+    check(host_thread_alive() == 0, "freeing the workers joins and closes their threads");
     check(__atomic_load_n(&s_runtimes, __ATOMIC_ACQUIRE) == 0, "no runtime is left");
     check(__atomic_load_n(&s_doms, __ATOMIC_ACQUIRE) == 0, "no binding is left");
     check(__atomic_load_n(&s_stores, __ATOMIC_ACQUIRE) == 0, "no hold on the blob store is left");

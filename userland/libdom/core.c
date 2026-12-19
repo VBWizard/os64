@@ -1,4 +1,5 @@
 #include "internal.h"
+#include "os64/lock.h"
 #include "binding_authority.h"
 #include "os64/proc.h"
 #include "os64/fmt.h"
@@ -612,12 +613,16 @@ DValue *d_intrinsic(os64_dom_t *dom, JSContext *ctx, JSValueConst from, const ch
  * function and magic it is made with (the ledger's key), as its member's
  * name. Kept only while a host asked (os64_dom_name_host_
  * functions), so ordinary browsing pays nothing; names are copied, since a
- * caller's may be a buffer. One table for every binding, written on the
- * owner thread as bindings install; a member a full table cannot hold, or a
- * function made some other way, has no name. */
+ * caller's may be a buffer. One table for every binding: a worker's
+ * installs on its own thread while the window may be reading, so the table
+ * is read and written under its lock, and an entry once named is never
+ * written again, which is what lets a reader keep the name it was handed.
+ * A member a full table cannot hold, or a function made some other way,
+ * has no name. The switch is set before any binding installs. */
 #define D_HOST_NAMES 4096u
 #define D_HOST_NAME_CAP 56u
 static bool s_keep_host_names;
+static os64_lock_t s_host_names_lock = OS64_LOCK_INIT;
 static struct { const void *function; int magic; bool used; char name[D_HOST_NAME_CAP]; } s_host_names[D_HOST_NAMES];
 
 void os64_dom_name_host_functions(bool keep)
@@ -636,28 +641,37 @@ static void name_host_function(const void *function, int magic, const char *pref
 {
     if (!s_keep_host_names || name == NULL)
         return;
+    os64_lock_acquire(&s_host_names_lock);
     for (unsigned probe = 0, i = host_name_slot(function, magic); probe < D_HOST_NAMES;
          probe++, i = (i + 1) % D_HOST_NAMES) {
         if (s_host_names[i].used && (s_host_names[i].function != function || s_host_names[i].magic != magic))
             continue;
-        s_host_names[i].used = true;
-        s_host_names[i].function = function;
-        s_host_names[i].magic = magic;
-        os64_snprintf(s_host_names[i].name, D_HOST_NAME_CAP, "%s%s", prefix, name);
-        return;
+        if (!s_host_names[i].used) {
+            s_host_names[i].used = true;
+            s_host_names[i].function = function;
+            s_host_names[i].magic = magic;
+            os64_snprintf(s_host_names[i].name, D_HOST_NAME_CAP, "%s%s", prefix, name);
+        }
+        break;
     }
+    os64_lock_release(&s_host_names_lock);
 }
 
 const char *os64_dom_host_function_name(const void *function, int magic)
 {
+    const char *found = NULL;
+    os64_lock_acquire(&s_host_names_lock);
     for (unsigned probe = 0, i = host_name_slot(function, magic); probe < D_HOST_NAMES;
          probe++, i = (i + 1) % D_HOST_NAMES) {
         if (!s_host_names[i].used)
-            return NULL;
-        if (s_host_names[i].function == function && s_host_names[i].magic == magic)
-            return s_host_names[i].name;
+            break;
+        if (s_host_names[i].function == function && s_host_names[i].magic == magic) {
+            found = s_host_names[i].name;
+            break;
+        }
     }
-    return NULL;
+    os64_lock_release(&s_host_names_lock);
+    return found;
 }
 
 int d_function_name(JSContext *ctx, JSValueConst function, const char *prefix, const char *name)

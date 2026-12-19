@@ -808,7 +808,27 @@ static bool wpt_answer(void) {
         os64_work_id_t id=script_jobs[0].id; yonder_script_job_t *job=script_jobs[0].job;
         script_jobs[0]=script_jobs[--nscript_jobs];
         size_t len=0;
-        char *bytes=wpt_serve(job->url,&len);
+        /* A blob: script is its entry's bytes and a data: script its URL's
+         * body, as the script job reads them (a worker's may be either);
+         * every other is the checkout's. */
+        char *bytes=NULL;
+        uint8_t *body=NULL;
+        char type[128];
+        if(job->blob!=NULL) {
+            len=os64_dom_blob_length(job->blob);
+            bytes=wpt_must(malloc(len+1));
+            if(len) memcpy(bytes,os64_dom_blob_bytes(job->blob),len);
+            bytes[len]='\0';
+        } else if(strncmp(job->url,"data:",5)==0) {
+            if(yonder_fetch_data_url(job->url,SCRIPT_SOURCE_MAX,&body,&len,type,sizeof(type))) {
+                bytes=wpt_must(malloc(len+1));
+                if(len) memcpy(bytes,body,len);
+                bytes[len]='\0';
+                os64_free(body);
+            }
+        } else {
+            bytes=wpt_serve(job->url,&len);
+        }
         yonder_script_t *got=wpt_product(sizeof(*got));
         if(bytes!=NULL) {
             got->ok=true; got->length=len; got->source=wpt_product(len+1);
@@ -860,10 +880,25 @@ static bool wpt_answer(void) {
     return any;
 }
 
+/* The window's workers left as yonder's leave leaves them, before the page
+ * departs: every worker told to go, every thread joined and closed. */
+static void workers_leave(void) {
+    yonder_workers_leave_begin(s_workers);
+    yonder_workers_free(s_workers);
+    s_workers=NULL;
+}
+
 /* Turns of the loop until none has anything more to do now: false when
  * they never stop. */
 static bool wpt_turns(void) {
     for(int i=0;i<100000;i++) {
+        /* A page's dedicated workers run on threads of their own, against
+         * this clock: asked before the turns, so whatever one queued
+         * before it came to rest is seen by them, and the loop moves the
+         * clock only once every worker is at rest (a worker's own reads
+         * move it too: s_worker_reads_move). */
+        bool quiet=yonder_workers_quiet(s_workers,__atomic_load_n(&now_ms,__ATOMIC_RELAXED));
+        workers_turn();
         bool more=stream_turn();
         more=coming_turn() || more;
         more=script_turn() || more;
@@ -877,7 +912,8 @@ static bool wpt_turns(void) {
          * frame boundary so subsequent animation requests can become due. */
         motion_painted();
         more=wpt_answer() || more;
-        if(wpt_navigated || !more) return true;
+        if(wpt_navigated || (!more && quiet)) return true;
+        if(!more) link_nap();   /* the workers' threads have the CPU */
     }
     return false;
 }
@@ -991,11 +1027,15 @@ static void wpt_run(const wpt_page_t *page, wpt_outcome_t *out) {
     g.modern=!wpt_modern_off;
     s_ranges=true;
     wpt_navigated=false;
+    /* The window's dedicated workers, made as yonder makes them, and left
+     * at the page's end as its leave leaves them. */
+    workers_begin();
+    s_worker_reads_move=true;
     start_trip(url,NULL,NULL,NAV_GO,WAY_BY_BROWSER,NULL);
     if(pool_work.job==NULL || !g.stream.active) {
         out->unjudged=true;
         out->why="the window did not start the navigation";
-        free(html); free(url); stream_window_drop(); clock_step=0;
+        free(html); free(url); workers_leave(); stream_window_drop(); clock_step=0;
         return;
     }
     way_head_t h=stream_head("text/html","",false);
@@ -1046,6 +1086,7 @@ static void wpt_run(const wpt_page_t *page, wpt_outcome_t *out) {
         free(text);
     }
     while(wpt_answer()) {}
+    workers_leave();
     stream_window_drop();
     pool_submit_hook=NULL;pool_cancel_hook=NULL;
     check(wpt_nimages==0,"wpt: image jobs released");
