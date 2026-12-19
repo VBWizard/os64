@@ -1,0 +1,177 @@
+#include <os64/media_param.h>
+#include <assert.h>
+#include <math.h>
+#include <stdio.h>
+
+static void automation(void)
+{
+    os64_media_segment_t list[10];
+    os64_media_param_t p = {list, 0, 10, 1};
+#define SCHEDULE(...) os64_media_param_schedule(&p, (os64_media_event_t){__VA_ARGS__}, 0)
+#define ADD(...) assert(SCHEDULE(__VA_ARGS__) == OS64_PARAM_OK)
+#define AT(t) os64_media_param_value(&p, t)
+    float samples[128];
+    ADD(OS64_PARAM_LINEAR, .time=256./48000, .value=0);
+    for (unsigned q = 0; q < 2; ++q) {
+        os64_media_param_render(&p, q * 128, 128, 48000, samples);
+        for (unsigned i = 0; i < 128; ++i) assert(samples[i] == 1 - (q * 128 + i) / 256.f);
+    }
+    ADD(OS64_PARAM_HOLD, .time=192./48000);
+    assert(AT(128./48000) == .5 && AT(1) == .25);
+    ADD(OS64_PARAM_CANCEL, .time=0);
+    ADD(OS64_PARAM_SET, .time=1, .value=4);
+    ADD(OS64_PARAM_SET, .time=1, .value=2);
+    ADD(OS64_PARAM_EXPONENTIAL, .time=3, .value=8);
+    assert(AT(.999) == 1 && AT(1) == 2 && AT(2) == 4);
+    ADD(OS64_PARAM_HOLD, .time=2);
+    assert(fabs(AT(1.5) - sqrt(8)) < 1e-6 && AT(4) == 4);
+    ADD(OS64_PARAM_TARGET, .time=4, .duration=2, .value=0);
+    ADD(OS64_PARAM_SET, .time=3, .value=3);
+    assert(fabs(AT(6) - 3/exp(1)) < 1e-6);
+    ADD(OS64_PARAM_HOLD, .time=6);
+    assert(AT(10) == AT(6));
+    ADD(OS64_PARAM_CANCEL, .time=0);
+    float curve[] = {2, 4, -2};
+    ADD(OS64_PARAM_CURVE, .time=1, .duration=2, .curve=curve, .points=3);
+    assert(SCHEDULE(OS64_PARAM_SET, .time=2) == OS64_PARAM_OVERLAP);
+    assert(SCHEDULE(OS64_PARAM_CURVE, .time=.5, .duration=1, .curve=curve, .points=3) == OS64_PARAM_OVERLAP);
+    ADD(OS64_PARAM_LINEAR, .time=4, .value=0);
+    assert(AT(1.5) == 3 && AT(2.5) == 1 && AT(3.5) == -1);
+    ADD(OS64_PARAM_HOLD, .time=2.5);
+    assert(AT(2) == 4 && AT(4) == 1);
+    ADD(OS64_PARAM_CANCEL, .time=2);
+    assert(p.count == 0);
+    ADD(OS64_PARAM_CURVE, .time=1, .duration=2, .curve=curve, .points=3);
+    ADD(OS64_PARAM_HOLD, .time=1);
+    assert(p.count == 0 && AT(2) == 1);
+    ADD(OS64_PARAM_TARGET, .time=0, .value=3);
+    assert(AT(0) == 3);
+    assert(SCHEDULE(OS64_PARAM_EXPONENTIAL, .time=1) == OS64_PARAM_INVALID);
+    assert(SCHEDULE(OS64_PARAM_SET, .time=NAN) == OS64_PARAM_INVALID);
+    assert(SCHEDULE(OS64_PARAM_SET, .time=-1) == OS64_PARAM_INVALID);
+    p.capacity = 1;
+    assert(SCHEDULE(OS64_PARAM_HOLD, .time=1) == OS64_PARAM_FULL);
+    assert(AT(2) == 3 && p.count == 1);
+    ADD(OS64_PARAM_CANCEL, .time=0);
+    assert(SCHEDULE(OS64_PARAM_LINEAR, .time=1, .value=2) == OS64_PARAM_FULL && p.count == 0);
+#undef AT
+#undef ADD
+#undef SCHEDULE
+}
+
+#include <os64/media_graph.h>
+#include <stdlib.h>
+#define EDIT(...) os64_media_graph_edit(g, &(os64_media_graph_change_t){__VA_ARGS__}, 0)
+#define OK(...) assert(EDIT(__VA_ARGS__) == OS64_GRAPH_OK)
+
+static void graph(void)
+{
+    os64_media_graph_t *g = os64_media_graph_new(48000, 2, calloc, free);
+    assert(g);
+    float in[256], left[128], right[128];
+    for (unsigned i = 0; i < 256; ++i) in[i] = 1;
+    const float *inputs[] = {in};
+    float *outputs[] = {left, right};
+    OK(OS64_GRAPH_CREATE, 1, OS64_GRAPH_GAIN);
+    OK(OS64_GRAPH_CREATE, 2, OS64_GRAPH_GAIN);
+    OK(OS64_GRAPH_CREATE, 3, OS64_GRAPH_BUFFER);
+    OK(OS64_GRAPH_START, 3, .a=64./48000, .c=-1, .planes=inputs, .channels=1, .length=256, .rate=48000);
+    OK(OS64_GRAPH_CONNECT, 3, 1);
+    OK(OS64_GRAPH_CONNECT, 3, 1);
+    OK(OS64_GRAPH_CONNECT, 3, 2);
+    OK(OS64_GRAPH_CONNECT, 1, 0);
+    OK(OS64_GRAPH_CONNECT, 2, 0);
+    OK(OS64_GRAPH_AUTOMATE, 1, OS64_PARAM_LINEAR, 1, 0, 256./48000);
+    bool audible;
+    assert(os64_media_graph_due(g, 63, &audible) == 64 && !audible);
+    assert(os64_media_graph_due(g, 64, &audible) == 64 && audible);
+    for (unsigned q = 0; q < 2; ++q) {
+        os64_media_graph_render(g, q * 128, outputs);
+        for (unsigned i = 0; i < 128; ++i) {
+            unsigned t = q * 128 + i;
+            assert(left[i] == (t < 64 ? 0 : 2 - t / 256.f) && right[i] == left[i]);
+        }
+    }
+    OK(OS64_GRAPH_DISCONNECT, 3, 1);
+    assert(EDIT(OS64_GRAPH_DISCONNECT, 3, 1) == OS64_GRAPH_MISSING);
+    OK(OS64_GRAPH_CREATE, 4, OS64_GRAPH_CONSTANT);
+    OK(OS64_GRAPH_START, 4);
+    OK(OS64_GRAPH_CONNECT, 4, 2, 1);
+    OK(OS64_GRAPH_CONNECT, 1, 1);
+    OK(OS64_GRAPH_CONNECT, 1, 2);
+    os64_media_graph_render(g, 256, outputs);
+    for (unsigned i = 0; i < 128; ++i) assert(left[i] == (i < 64 ? 2 : 0));
+    OK(OS64_GRAPH_RELEASE, 3);
+    OK(OS64_GRAPH_CONNECT, 4, 2);
+    OK(OS64_GRAPH_CONNECT, 2, 1);
+    os64_media_graph_render(g, 384, outputs);
+    for (unsigned i = 0; i < 128; ++i) assert(left[i] == 0);
+    OK(OS64_GRAPH_DISCONNECT, 2, 1);
+    OK(OS64_GRAPH_AUTOMATE, 2, OS64_PARAM_TARGET, 1, 1, 0, 1);
+    OK(OS64_GRAPH_AUTOMATE, 2, OS64_PARAM_CURVE, 1, 0, 2, 1, .data=in, .count=2);
+    OK(OS64_GRAPH_AUTOMATE, 2, OS64_PARAM_HOLD, 1, 0, 1);
+    os64_media_graph_render(g, 512, outputs);
+    assert(left[0] == 2 && right[127] == 2);
+    os64_media_graph_free(g);
+}
+
+static void buffer_and_gain(void)
+{
+    // Match the first graph in tools/pages/web-audio-offline.html.
+    os64_media_graph_t *g = os64_media_graph_new(44100, 1, calloc, free);
+    assert(g);
+    float pcm[240], block[128];
+    for (unsigned i = 0; i < 240; ++i) pcm[i] = 1;
+    const float *planes[] = {pcm};
+    float *out[] = {block};
+    OK(OS64_GRAPH_CREATE, 1, OS64_GRAPH_BUFFER);
+    OK(OS64_GRAPH_CREATE, 2, OS64_GRAPH_GAIN);
+    OK(OS64_GRAPH_CONNECT, 1, 2);
+    OK(OS64_GRAPH_CONNECT, 2, 0);
+    OK(OS64_GRAPH_AUTOMATE, 2, OS64_PARAM_SET, 1, 1);
+    OK(OS64_GRAPH_AUTOMATE, 2, OS64_PARAM_LINEAR, 1, 0, 256./44100);
+    OK(OS64_GRAPH_START, 1, .a=16./44100, .c=-1, .planes=planes, .channels=1, .length=240, .rate=44100);
+    for (unsigned q = 0; q < 3; ++q) {
+        os64_media_graph_render(g, q * 128, out);
+        for (unsigned i = 0; i < 128; ++i) {
+            unsigned t = q * 128 + i;
+            assert(block[i] == (t < 16 || t >= 256 ? 0 : 1 - t / 256.f));
+        }
+    }
+    os64_media_graph_free(g);
+}
+
+static void looping(void)
+{
+    os64_media_graph_t *g = os64_media_graph_new(48000, 1, calloc, free);
+    assert(g);
+    float pcm[] = {0, 1, 2, 3}, block[128];
+    const float *planes[] = {pcm};
+    float *out[] = {block};
+    OK(OS64_GRAPH_CREATE, 1, OS64_GRAPH_BUFFER);
+    OK(OS64_GRAPH_CONNECT, 1, 0);
+    OK(OS64_GRAPH_LOOP, 1, .a=1, .b=1./48000, .c=4./48000);
+    OK(OS64_GRAPH_AUTOMATE, 1, OS64_PARAM_SET, 1, .5);
+    OK(OS64_GRAPH_START, 1, .a=125./48000, .c=-1, .planes=planes, .channels=1, .length=4, .rate=48000);
+    OK(OS64_GRAPH_STOP, 1, .a=136./48000);
+    const float expected[] = {0, .5, 1, 1.5, 2, 2.5, 3, 2, 1, 1.5, 2};
+    for (unsigned q = 0; q < 2; ++q) {
+        os64_media_graph_render(g, q * 128, out);
+        for (unsigned i = 0; i < 128; ++i) {
+            unsigned t = q * 128 + i;
+            assert(block[i] == (t >= 125 && t < 136 ? expected[t - 125] : 0));
+        }
+    }
+    bool audible;
+    assert(os64_media_graph_due(g, UINT64_MAX, &audible) == UINT64_MAX && !audible);
+    os64_media_graph_free(g);
+}
+
+int main(void)
+{
+    automation();
+    graph();
+    buffer_and_gain();
+    looping();
+    puts("Web Audio graph checks passed");
+}

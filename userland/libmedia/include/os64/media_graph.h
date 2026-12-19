@@ -1,0 +1,59 @@
+#ifndef OS64_MEDIA_GRAPH_H
+#define OS64_MEDIA_GRAPH_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#pragma GCC visibility push(default)
+
+#define OS64_GRAPH_FRAMES 128
+typedef struct os64_media_graph os64_media_graph_t;
+
+typedef enum {
+    OS64_GRAPH_BUFFER, OS64_GRAPH_GAIN, OS64_GRAPH_CONSTANT,
+    OS64_GRAPH_OSCILLATOR, OS64_GRAPH_COMPRESSOR, OS64_GRAPH_DESTINATION,
+    OS64_GRAPH_MERGER, OS64_GRAPH_SPLITTER
+} os64_media_graph_kind_t;
+
+typedef enum {
+    OS64_GRAPH_CREATE, OS64_GRAPH_CHANNELS, OS64_GRAPH_CONNECT, OS64_GRAPH_DISCONNECT,
+    OS64_GRAPH_AUTOMATE, OS64_GRAPH_RATE, OS64_GRAPH_VALUE, OS64_GRAPH_START,
+    OS64_GRAPH_STOP, OS64_GRAPH_ENDED, OS64_GRAPH_RELEASE, OS64_GRAPH_LOOP,
+    OS64_GRAPH_WAVE, OS64_GRAPH_REDUCTION, OS64_GRAPH_ASSIGN
+} os64_media_graph_op_t;
+
+// Node 0 is the destination. Parameter slots are one-based, with zero
+// denoting an audio input. On disconnect, -1 selects all destinations.
+// Curve and wave data are copied. Start and late assignment borrow planes until the source ends or is released.
+typedef struct os64_media_graph_change {
+    os64_media_graph_op_t op;
+    uint32_t node;
+    int32_t target, param;
+    double a, b, c;
+    const float *data;
+    uint32_t count;
+    const float *const *planes;
+    uint32_t channels, length;
+    float rate;
+    double result;
+} os64_media_graph_change_t;
+
+typedef enum {
+    OS64_GRAPH_OK, OS64_GRAPH_INVALID, OS64_GRAPH_MISSING, OS64_GRAPH_OVERLAP, OS64_GRAPH_FULL
+} os64_media_graph_result_t;
+
+// The caller serializes edits, reads and rendering. Allocation and release
+// occur on the control thread. A render writes one planar quantum.
+os64_media_graph_t *os64_media_graph_new(double rate, uint32_t channels,
+        void *(*allocate)(size_t, size_t), void (*release)(void *));
+void os64_media_graph_free(os64_media_graph_t *);
+os64_media_graph_result_t os64_media_graph_edit(os64_media_graph_t *,
+        os64_media_graph_change_t *, double now);
+void os64_media_graph_render(os64_media_graph_t *, uint64_t first, float *const *planes);
+// Earliest due source time, or UINT64_MAX. audible includes a connected
+// source in the requested lead interval, independent of device admission.
+uint64_t os64_media_graph_due(os64_media_graph_t *, uint64_t through, bool *audible);
+
+#pragma GCC visibility pop
+#endif
