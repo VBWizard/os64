@@ -1,4 +1,5 @@
 #include "internal.h"
+#include "os64/fmt.h"
 
 /* DEDICATED WORKERS in libdom (dom/workers.h): the worker's global, the
  * Worker interface a page makes one with, and the host's doors between
@@ -26,9 +27,10 @@
 
 static JSClassID location_slot, worker_slot;
 
-enum { W_SELF, W_LOCATION, W_NAVIGATOR, W_NAME, W_CLOSE, W_POST, W_PART };
+enum { W_SELF, W_LOCATION, W_NAVIGATOR, W_NAME, W_CLOSE, W_POST, W_IMPORT, W_PART };
 
 static JSValue post(os64_dom_t *dom, JSContext *ctx, os64_dom_link_t link, int argc, JSValueConst *argv);
+static JSValue import_scripts(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *argv);
 
 /* The global, as a member of the global answers for it: called on it, or
  * as a bare call, with no receiver, as WebIDL's [Global] allows. */
@@ -66,6 +68,7 @@ static JSValue scope_member(JSContext *ctx, JSValueConst self, int argc, JSValue
         dom->worker_closing = true;
         return JS_UNDEFINED;
     case W_POST: return post(dom, ctx, dom->worker_link, argc, argv);
+    case W_IMPORT: return import_scripts(dom, ctx, argc, argv);
     default: return JS_UNDEFINED;
     }
 }
@@ -155,7 +158,10 @@ int d_worker_scope_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     if (result < 0 || JS_SetPrototype(ctx, global, dedicated->value) < 0 ||
         d_accessor(dom, ctx, global, "name", scope_member, W_NAME, true) < 0 ||
         d_method(dom, ctx, global, "postMessage", scope_member, 1, W_POST) < 0 ||
-        d_method(dom, ctx, global, "close", scope_member, 0, W_CLOSE) < 0)
+        d_method(dom, ctx, global, "close", scope_member, 0, W_CLOSE) < 0 ||
+        /* WorkerGlobalScope's, moved to its prototype with the rest
+         * (d_worker_scope_settle). */
+        d_method(dom, ctx, global, "importScripts", scope_member, 0, W_IMPORT) < 0)
         return -1;
     return location_install(dom, ctx, global) < 0 || navigator_install(dom, ctx, global) < 0 ||
            d_chrome_worker_install(dom, ctx, global) < 0 ? -1 : 0;
@@ -256,6 +262,121 @@ static JSValue post(os64_dom_t *dom, JSContext *ctx, os64_dom_link_t link, int a
     d_clone_free(dom->engine, clone);
     d_sequence_free(ctx, transfer, count);
     return result < 0 ? JS_EXCEPTION : JS_UNDEFINED;
+}
+
+/* ── importScripts ──────────────────────────────────────────────────── */
+
+/* importScripts(...urls) (HTML's "import scripts into worker global
+ * scope"), as Chrome runs it (the kit's workers/capture11): every URL
+ * parsed against the worker's base before any is fetched, one that does
+ * not parse a SyntaxError; then each in order, fetched by the host
+ * (os64_dom_workers_t's import) and run in the global inside the task that
+ * called, so a script's own exception reaches the caller and stops the
+ * rest. A script the host could not have is a NetworkError, and so is any
+ * exception of a script off the worker's origin, whose errors are muted.
+ * A same-origin script that does not compile throws its SyntaxError with
+ * Chrome's words before its own. */
+
+#define IMPORT_FAILED "Failed to execute 'importScripts' on 'WorkerGlobalScope': "
+
+/* A DOMException `name` whose message is Chrome's: IMPORT_FAILED, `what`,
+ * the address in quotes, `after`. */
+static JSValue import_refused(os64_dom_t *dom, JSContext *ctx, const char *name, const char *what, const char *address,
+                              const char *after)
+{
+    size_t n = sizeof(IMPORT_FAILED) + os64_strlen(what) + os64_strlen(address) + os64_strlen(after) + 2;
+    char *message = d_alloc(dom, n);
+    if (message == NULL) return JS_ThrowOutOfMemory(ctx);
+    os64_snprintf(message, n, IMPORT_FAILED "%s'%s'%s", what, address, after);
+    JSValue thrown = d_dom_exception(dom, ctx, name, message);
+    d_free(dom, message);
+    return thrown;
+}
+
+/* A compile error's message given Chrome's words before it; left as it
+ * was when it has none, or on no memory. */
+static void import_compile_words(os64_dom_t *dom, JSContext *ctx, JSValueConst error)
+{
+    if (!JS_IsObject(error)) return;
+    JSValue message = JS_GetPropertyStr(ctx, error, "message");
+    size_t length = 0;
+    const char *text = JS_IsString(message) ? JS_ToCStringLen(ctx, &length, message) : NULL;
+    JS_FreeValue(ctx, message);
+    char *words = text != NULL ? d_alloc(dom, sizeof(IMPORT_FAILED) + length) : NULL;
+    if (words != NULL) {
+        os64_memcpy(words, IMPORT_FAILED, sizeof(IMPORT_FAILED) - 1);
+        os64_memcpy(words + sizeof(IMPORT_FAILED) - 1, text, length);
+        JSValue value = JS_NewStringLen(ctx, words, sizeof(IMPORT_FAILED) - 1 + length);
+        if (JS_IsException(value) || JS_SetPropertyStr(ctx, error, "message", value) < 0)
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        d_free(dom, words);
+    }
+    if (text != NULL) JS_FreeCString(ctx, text);
+    else if (JS_HasException(ctx)) JS_FreeValue(ctx, JS_GetException(ctx));
+}
+
+/* `script` run in the global: compiled, then run. An exception no script
+ * may catch (the task out of its budget) goes on as it is. */
+static JSValue import_run(os64_dom_t *dom, JSContext *ctx, const char *asked, const os64_dom_import_t *script)
+{
+    JSValue code = JS_Eval(ctx, script->source, script->length, script->url != NULL ? script->url : asked,
+                           JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_COMPILE_ONLY);
+    bool compiled = !JS_IsException(code);
+    JSValue ran = compiled ? JS_EvalFunction(ctx, code) : JS_EXCEPTION;
+    if (!JS_IsException(ran)) {
+        JS_FreeValue(ctx, ran);
+        return JS_UNDEFINED;
+    }
+    if (!d_exception_catchable(ctx)) return JS_EXCEPTION;
+    JSValue error = JS_GetException(ctx);
+    if (script->muted) {
+        JS_FreeValue(ctx, error);
+        return import_refused(dom, ctx, "NetworkError", "The script at ", asked, " failed to load.");
+    }
+    if (!compiled) import_compile_words(dom, ctx, error);
+    return JS_Throw(ctx, error);
+}
+
+/* The script at `url` had from the host, run, and given back. */
+static JSValue import_one(os64_dom_t *dom, JSContext *ctx, const char *url)
+{
+    if (!d_provider_begin(dom, ctx)) return JS_EXCEPTION;
+    os64_dom_workers_t host = dom->workers;
+    os64_dom_import_t script = {0};
+    bool got = host.import != NULL && host.import(host.opaque, url, d_task_stop, dom, &script);
+    d_provider_leave(dom);
+    if (!got) return import_refused(dom, ctx, "NetworkError", "The script at ", url, " failed to load.");
+    /* Run outside the loan: the script may import too, and the host keeps
+     * the source until it is given back. */
+    JSValue result = d_require_active(dom, ctx) ? import_run(dom, ctx, url, &script) : JS_EXCEPTION;
+    d_provider_hold(dom);
+    if (host.import_release != NULL) host.import_release(host.opaque, &script);
+    d_provider_leave(dom);
+    return result;
+}
+
+static JSValue import_scripts(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *argv)
+{
+    if (argc <= 0) return JS_UNDEFINED;
+    char **urls = d_alloc(dom, (size_t)argc * sizeof(*urls));
+    if (urls == NULL) return JS_ThrowOutOfMemory(ctx);
+    os64_memset(urls, 0, (size_t)argc * sizeof(*urls));
+    JSValue result = JS_UNDEFINED;
+    for (int i = 0; i < argc && !JS_IsException(result); i++) {
+        int parsed = d_url_parse(dom, ctx, argv[i], &urls[i]);
+        if (parsed < 0) {
+            result = JS_EXCEPTION;
+        } else if (parsed == 0) {
+            const char *text = JS_ToCString(ctx, argv[i]);
+            result = text == NULL ? JS_EXCEPTION
+                                  : import_refused(dom, ctx, "SyntaxError", "The URL ", text, " is invalid.");
+            JS_FreeCString(ctx, text);
+        }
+    }
+    for (int i = 0; i < argc && !JS_IsException(result); i++) result = import_one(dom, ctx, urls[i]);
+    for (int i = 0; i < argc; i++) d_free(dom, urls[i]);
+    d_free(dom, urls);
+    return result;
 }
 
 /* ── The Worker interface ───────────────────────────────────────────── */

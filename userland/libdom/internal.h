@@ -1447,6 +1447,13 @@ bool d_provider_begin(os64_dom_t *dom, JSContext *ctx);
 void d_provider_hold(os64_dom_t *dom);
 void d_provider_leave(os64_dom_t *dom);
 bool d_provider_busy(const os64_dom_t *dom);
+/* The stop a host's synchronous run asks between its waits (a synchronous
+ * XMLHttpRequest, importScripts), `ctx` the binding: true once the binding
+ * is inactive or the script task is out of budget. libjs's check answers
+ * no once the task's deadline has passed or the runtime was cancelled, and
+ * latches it, so a run that outlives the task ends the task the way any
+ * script out of time ends: one mechanism, not two. */
+bool d_task_stop(void *ctx);
 /* Read-only host queries borrow mutable provider state. Inactive documents
  * return their saved samples without calling the host. Service creators
  * must recheck activity after a clock callback before publishing work. */

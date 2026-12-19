@@ -121,13 +121,15 @@ static const DModernRow kModern[] = {
     {(const char *const[]){"DOMException", NULL}, d_exception_install, kSame},
     {(const char *const[]){"AbortController", "AbortSignal", NULL}, d_abort_install, kSame},
     {(const char *const[]){"Blob", "File", "FormData", "FileList", NULL}, d_blob_install, kSame},
-    {(const char *const[]){"fetch", "Headers", "Request", "Response", NULL}, d_fetch_install, NULL},
+    /* A worker's requests go to its host's network as a window's do
+     * (WORKERS.md § Fetch). */
+    {(const char *const[]){"fetch", "Headers", "Request", "Response", NULL}, d_fetch_install, kSame},
     {(const char *const[]){"XMLHttpRequest", "XMLHttpRequestEventTarget", "XMLHttpRequestUpload", "ProgressEvent",
                            NULL},
-     d_xhr_install, NULL},
+     d_xhr_install, kSame},
     /* After the blob row, whose Blobs it reads; its events are the XHR
      * row's ProgressEvents. */
-    {(const char *const[]){"FileReader", NULL}, d_file_reader_install, NULL},
+    {(const char *const[]){"FileReader", NULL}, d_file_reader_install, kSame},
     {(const char *const[]){"opener", "closed", "clientInformation", "isSecureContext", "frameElement", "origin",
                            "crossOriginIsolated", "originAgentCluster", "close", "moveTo", "moveBy", "resizeTo",
                            "resizeBy", "captureEvents", "releaseEvents", "queueMicrotask", "open", "ononline",
@@ -258,7 +260,7 @@ static const DModernRow kModern[] = {
      * gives WorkerGlobalScope its parent. */
     {NULL, d_worker_scope_install,
      (const char *const[]){"WorkerGlobalScope", "DedicatedWorkerGlobalScope", "self", "location", "navigator",
-                           "name", "postMessage", "close", "WorkerLocation", "WorkerNavigator", NULL}},
+                           "name", "postMessage", "close", "importScripts", "WorkerLocation", "WorkerNavigator", NULL}},
     /* The Worker interface (worker.c), before the targets row too; a
      * worker's throws NotSupportedError. */
     {(const char *const[]){"Worker", NULL}, d_worker_install, kSame},

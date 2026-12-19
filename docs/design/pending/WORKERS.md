@@ -75,15 +75,17 @@ hosts, read 11/07).*
    whole, made by `new Worker` before the worker has a thread, its bytes
    riding the record (§ Threads, step 3). For what the worker's script
    then asks (W2), the worker's binding asks its host for a fetch,
-   the host writes the ask to the window's inbox, the window submits the
-   job as it submits the page's (`request_job`, with the page's origin
-   and serial and the worker's script URL as referrer), and the job's
-   answer travels back through the fetch pipe (fetch_pipe.c) — which is
-   already a two-thread structure with a `ring(ctx)` the writer calls —
-   with the worker's thread as the reader and the worker's bell as the
-   ring. `importScripts` and a synchronous `XMLHttpRequest` are the same
-   relay with the worker's loop waiting on its own bell for the answer,
-   which blocks the worker alone, as the standard lets a worker block.
+   the host queues the ask on the worker's record, the window submits
+   the job as it submits the page's (`request_job`, with the worker's
+   origin and the referrer its binding resolved), and a streamed body
+   travels back through the fetch pipe (fetch_pipe.c) — already a
+   two-thread structure with a `ring(ctx)` the writer calls — with the
+   worker's thread as the reader and its bell as the ring; an answer
+   that comes whole crosses as an item (§ Fetch). `importScripts` is the
+   worker script's own fetch, asked again; it and a synchronous
+   `XMLHttpRequest` have the worker's loop waiting on its own bell for
+   the answer, which blocks the worker alone, as the standard lets a
+   worker block.
    Cookies, the cache, mixed content and the record's fetch lines are
    the page's rules, run on the page's thread, so a worker can reach
    nothing the page cannot.
@@ -742,30 +744,62 @@ answers it), so a page cannot mint one for another origin.
 
 ## Fetch (the relay)
 
-A worker's binding has providers as the page's does; the worker's fetch
-provider is yonder's `worker_fetch(ctx, request)`: the request is
-copied (URL, method, headers, body bytes, mode, credentials, the
-destination), appended to the window's inbox for that worker with a
-`fetch` note, and `BELL_WORKERS` rung. The window's loop submits it as
-the page's request through `request_job`, with the worker's owning
-document as the page, the worker's URL as referrer and `Sec-Fetch-Dest` as given
-(`worker` for the script, `script` for `importScripts`, `empty` for
-`fetch`), and a fetch pipe whose `ring` rings the worker's bell. The
-worker's loop, woken, reads the pipe's news and hands it to its own
-binding's `os64_dom_fetch_head/_body/_end`, as the window does for the
-page's requests — the same three verbs, a different thread. The job's
-reaping stays the window's (work.h: release on the owner). A worker that
-ends with a request in flight: the pipe's reader side is released by the
-worker's teardown, the writer sees it gone and stops, the job is reaped
-as any cancelled one. Blob and data URLs are answered by the window
-before the pool, as the page's are.
+A worker's binding has a network provider as the page's does
+(`os64_dom_set_network`), called on the worker's thread. A request
+crosses to the window and is run there, by the page's rules, as the
+page's own requests are; only the answer's bytes cross back, through a
+fetch pipe the worker's thread reads. The lifetimes are in W2's design
+state (the kit's `workers/W2_DESIGN_STATE.md`, Fable's read folded in);
+what follows is the shape.
 
-`importScripts` and a synchronous XHR wait: the worker's loop runs a
-nested wait on its bell until that request's end arrives (or `closing`
-is marked, which fails the wait with the standard's abort), taking
-nothing else meanwhile; messages and timers queue behind. The page is
-never waited on by the window, only the worker on the window, so the
-window's loop cannot deadlock on a worker.
+- **The request.** The provider's `start` makes a relay on the worker's
+  thread, and with it the pipe, whose `ring` rings that thread's bell.
+  A copy of the request, holding the pipe's writer side and a blob
+  entry's hold, goes on a queue of the record's own: not the page inbox,
+  which the owner's task turn drains one item a turn while it serves,
+  because a request is no task of the owner's. Its bytes count against
+  the page direction's inbox bound; one that would pass it fails as a
+  network error and the worker lives. The window drains the queue at
+  every turn of its loop and builds the job as the page's
+  (`request_job`), with the worker's origin and its own referrer and
+  policy, which its binding resolved against the worker's own address.
+  Cookies, the cache, the preflight cache and mixed content are the
+  window's, as the page's are.
+- **The answer.** A body from the network streams down the pipe: the
+  worker's loop hands its head, its pieces as the binding asks, and its
+  end to its own binding's `os64_dom_fetch_head/_body/_end`, the page's
+  three verbs on another thread. An answer that comes whole (a blob, a
+  data: URL, a cache hit, a refusal, a network error) is the job's
+  product, which the window moves at the reap onto an answers queue of
+  the record's, never into the pipe: the pipe's writer waits once
+  16 MiB are unread, and the window never waits on a worker. Answers
+  count against the worker direction's inbox bound; one past it is
+  replaced by a network error, with a FAILED line, and the worker lives.
+- **The ring.** A writer decides to ring under the pipe's lock and rings
+  after releasing it, when the worker may have ended. The bell it rings
+  is the thread's, made with the thread and closed after its join in the
+  window's leave, which destroys the pool (joining every job) first; a
+  late ring wakes a thread that looks and finds nothing. A cancelled pool
+  job is never reaped (work.h), so nothing about a record's life waits
+  on one.
+- **The ends.** The window is the one dropper of a record's request
+  queue, at the turn that finds it closing, and cancels that record's
+  jobs then. The worker lets go of every live relay's reader side before
+  it writes ENDED. With no pool (it broke), every request is a network
+  error.
+
+`importScripts` is not the relay: a classic script is fetched `no-cors`
+and run whole, and the fetch job's product for a page has no body for an
+opaque answer. It is W1's script fetch (the script job, destination
+`script`), asked for by the worker and waited for, its whole answer on
+the answers queue.
+
+`importScripts` and a synchronous XHR wait: the worker's loop waits on
+its bell, inside the task that asked, until that request's answer is
+whole, taking nothing else; messages, timers and other requests' news
+queue behind. It gives up when the task's deadline passes or the worker
+is closing. The window never waits on a worker, only the worker on the
+window, so the window's loop cannot deadlock on a worker.
 
 ## Bounds
 
@@ -1132,3 +1166,17 @@ semantics, decided and told.
   deadline bounds each task, not the sum, and the window's own thread
   competes with them. W1's P5 numbers say whether the page stays
   usable; the bound is the dial.
+- **A worker's unread stream holds one of the window's pool threads.**
+  The pipe's writer waits once 16 MiB are unread. A worker busy in a
+  long task with large bodies arriving holds those pool threads from the
+  page's own fetches and pictures.
+- **A worker's synchronous request needs a pool thread.** The page's
+  synchronous XHR runs its job on the window's thread; a worker's runs on
+  the pool, and the worker in its wait reads nothing else, so its own
+  unread streams can hold the threads its request waits for. The task's
+  deadline bounds it; the failure is a network error where other
+  browsers succeed.
+- **A busy window delays a worker's requests.** The window submits a
+  worker's request and hands it a whole answer at turns of its own loop,
+  so a window in a long task holds both back. A streamed body, once out,
+  flows without the window.

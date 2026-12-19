@@ -839,18 +839,8 @@ static void request_of(const DXhr *x, os64_dom_t *dom, const char *headers, size
     };
 }
 
-/* A synchronous request's stop: the script task's own budget. libjs's
- * check answers no once the task's deadline has passed or the runtime was
- * cancelled, and latches it, so a request that outlives the task ends the
- * task the way any script out of time ends: one mechanism, not two. */
-static bool sync_stop(void *ctx)
-{
-    os64_dom_t *dom = ctx;
-    os64_js_outcome_t outcome;
-    return !d_delivery_active(dom) || os64_js_check_budget(dom->runtime, OS64_JS_ABI_ID, &outcome) != OS64_JS_OK;
-}
-
-/* A synchronous request: run by the host to its end, then the events a
+/* A synchronous request: run by the host to its end (asking d_task_stop
+ * between its waits), then the events a
  * synchronous request fires (none before; readystatechange, load and
  * loadend after), or a NetworkError thrown. */
 static JSValue send_sync(os64_dom_t *dom, JSContext *ctx, JSValueConst self, const os64_dom_request_t *request)
@@ -858,7 +848,7 @@ static JSValue send_sync(os64_dom_t *dom, JSContext *ctx, JSValueConst self, con
     if (!d_provider_begin(dom, ctx)) return JS_EXCEPTION;
     os64_dom_network_t network = dom->network;
     os64_dom_response_t response = {0};
-    bool ran = network.run != NULL && network.run(network.opaque, request, sync_stop, dom, &response);
+    bool ran = network.run != NULL && network.run(network.opaque, request, d_task_stop, dom, &response);
     DXhr *x = xhr_state(self);
     int taken = d_delivery_active(dom) && ran && response.ok ? response_take(dom, ctx, x, &response) : -1;
     if (ran && network.release != NULL) network.release(network.opaque, &response);

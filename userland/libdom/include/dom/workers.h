@@ -24,7 +24,9 @@
  * clocks, broken, refused, failed, entropy) are called on the worker's
  * thread, with host_opaque; memory and the blob store are read there. The
  * global gets the worker floor (events, timers) and the modern rows
- * exposed to workers. `name` is the worker's (`new Worker`'s option),
+ * exposed to workers. Its requests (fetch, XMLHttpRequest) go to the
+ * network the host sets on it (os64_dom_set_network), called on the
+ * worker's thread, as a page's are. `name` is the worker's (`new Worker`'s option),
  * `name_length` bytes, copied. `link` is the worker's token, which its
  * posts and its reports name to the provider (os64_dom_set_workers on
  * this binding). */
@@ -56,6 +58,18 @@ typedef struct {
     uint32_t line, column;
 } os64_dom_worker_report_t;
 
+/* A script importScripts asked for, as the host had it: its source,
+ * decoded, `length` bytes and NUL-terminated; its address after its
+ * redirects, which its errors name; and whether it came from off the
+ * worker's origin, whose errors the worker is told nothing of (HTML's
+ * muted errors). Borrowed until the provider's import_release. */
+typedef struct {
+    const char *source;
+    size_t length;
+    const char *url;
+    bool muted;
+} os64_dom_import_t;
+
 /* THE PROVIDER, one type for both sides; each side calls the verbs that
  * are its own, on the thread that runs its binding. */
 typedef struct {
@@ -86,6 +100,19 @@ typedef struct {
     void (*owner_gone)(void *opaque, os64_dom_link_t worker);
     /* The worker's side: an error its global did not cancel. */
     void (*report)(void *opaque, os64_dom_link_t worker, const os64_dom_worker_report_t *report);
+    /* The worker's side, importScripts: the script at `url` (absolute,
+     * as the binding parsed it), fetched as HTML's classic worker-imported
+     * script is (destination script, mode no-cors), run to its end before
+     * this returns. It asks `stop(stop_ctx)` between its waits and gives
+     * up when it says yes: the binding checks the script task's budget, as
+     * a synchronous XMLHttpRequest's run does. Fills `*script`, the host's
+     * until import_release; false when it could not be had (a network
+     * error, a response whose type the host does not take for a script,
+     * stopped), which the script hears as a NetworkError. NULL: every
+     * importScripts with a URL fails so. */
+    bool (*import)(void *opaque, const char *url, bool (*stop)(void *stop_ctx), void *stop_ctx,
+                   os64_dom_import_t *script);
+    void (*import_release)(void *opaque, os64_dom_import_t *script);
 } os64_dom_workers_t;
 
 /* The provider, copied; NULL takes it away. With none, `new Worker`
