@@ -1478,7 +1478,7 @@ and `JS_GetPropertyInternal` failed `tools/test_js_prepare.py`'s 0008 pin,
 and the frames-door case failed before the asker check (the parent heard
 its frame's `parent.hasOwnProperty`). The full DOM host passes (707,582 target-core and
 1,249,345 sanitized-core checks, 0 failed); yonder's scripted-page host
-passes frames off and on (29,103 and 58,007 checks, 0 failed);
+passes frames off and on (29,104 and 58,008 checks, 0 failed);
 `tools/test_js_prepare.py` passes and pins every hearing site, the absence
 of one in `JS_HasProperty`, and the Proxy walk's order.
 

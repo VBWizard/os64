@@ -41,13 +41,14 @@ DOM = 'tools/test_dom_host.sh --report'
 MODULES = 'userland/apps/yonder/modules.c'
 CASCADE = 'userland/libgarb/cascade.c'
 GARB = 'tools/test_garb_host.sh'
+CLASSIC = 'userland/libdom/classic.c'
 
 # (name, file, old, new, harness). Each breaks one rule the design states.
 mutants = [
     # The brief's three.
     ('departure-rewrite-skipped', YONDER,
-     '    diag_observe(p, "when the page was left");\n    diag_write(p->diag);',
-     '    diag_observe(p, "when the page was left");', WINDOW),
+     '    diag_observe(p, "when the page was left");\n    diag_net(p->diag, true);\n    diag_write(p->diag);',
+     '    diag_observe(p, "when the page was left");\n    diag_net(p->diag, true);', WINDOW),
     ('miss-counted-twice', SCRIPTS,
      '    yonder_diag_missing(s->options.diag, "global", name, 1);',
      '    yonder_diag_missing(s->options.diag, "global", name, 2);', WINDOW),
@@ -90,8 +91,8 @@ mutants = [
      '    if (address != NULL && own != NULL && false) {', WINDOW),
     ('another-script-is-unnamed', SCRIPTS, '    } else if (address != NULL) {', '    } else if (false) {', WINDOW),
     ('the-outcome-place-is-dropped', YONDER,
-     '    yonder_scripts_failure(host, address, failure, out->stack_trace, placed, sizeof(placed));',
-     '    yonder_scripts_failure(host, address, failure, "", placed, sizeof(placed));', WINDOW),
+     '    yonder_scripts_failure(realm, address, failure, out->stack_trace, placed, sizeof(placed));',
+     '    yonder_scripts_failure(realm, address, failure, "", placed, sizeof(placed));', WINDOW),
     ('a-told-place-is-dropped', SCRIPTS,
      '    yonder_scripts_failure(s, s->task_address, message, stack, failure, sizeof(failure));',
      '    yonder_scripts_failure(s, s->task_address, message, stack + os64_strlen(stack), failure, sizeof(failure));',
@@ -291,6 +292,34 @@ mutants = [
      '            break;\n        file = frame.file;\n        file_length = frame.file_length;', WINDOW),
     ('a-query-slash-names-the-file', DIAG, '            const char *last = last_end;', '            const char *last = core_end;', WINDOW),
     ('the-line-outgrows-the-complaint', DIAG, '    console_short(message, m, CONSOLE_LINE_MAX - used);', '    console_short(message, m, sizeof(m) + 0 * used);', WINDOW),
+    # What a page lists (yonder_diag_listed): each object counted, in the
+    # order first listed; a full table and a name too long are `others`.
+    ('a-listing-again-is-not-counted', DIAG,
+     '            l->objects[i].count = saturating(l->objects[i].count, 1);', '            (void)0;', WINDOW),
+    ('others-are-not-counted', DIAG, '        l->others = saturating(l->others, 1);', '        (void)0;', WINDOW),
+    ('a-name-too-long-is-kept', DIAG,
+     '    if (l->n == YONDER_DIAG_LISTED_MAX || len >= YONDER_DIAG_LISTED_NAME) {',
+     '    if (l->n == YONDER_DIAG_LISTED_MAX) {', WINDOW),
+    ('a-full-table-takes-one-more', DIAG,
+     '    if (l->n == YONDER_DIAG_LISTED_MAX || len >= YONDER_DIAG_LISTED_NAME) {',
+     '    if (len >= YONDER_DIAG_LISTED_NAME) {', WINDOW),
+    ('the-listed-line-is-not-written', DIAG,
+     '    if (d->listed.n != 0 || d->listed.others != 0) {', '    if (false) {', WINDOW),
+    ('others-alone-write-no-line', DIAG,
+     '    if (d->listed.n != 0 || d->listed.others != 0) {', '    if (d->listed.n != 0) {', WINDOW),
+    ('others-are-not-told', DIAG, '        if (d->listed.others != 0) {', '        if (false) {', WINDOW),
+    ('a-constructor-is-listed-as-its-prototype', SCRIPTS,
+     '"%s%s", interface, statics ? "::" : "")', '"%s%s", interface, statics ? "" : "")', WINDOW),
+    ('listings-reach-no-record', SCRIPTS,
+     '        os64_dom_set_member_listed(s->dom, member_listed, s);\n',
+     '        (void)member_listed;\n', WINDOW),
+    # libdom's half: the window is heard as Window, a watched object as the
+    # table names it, a constructor apart from its prototype.
+    ('libdom-lists-every-object-as-the-window', CLASSIC,
+     '        if (entry == NULL) return;\n        name = entry->name;',
+     '        if (entry == NULL) return;', WINDOW),
+    ('libdom-lists-a-constructor-as-its-prototype', CLASSIC,
+     '        statics = entry->statics;', '        statics = false;', WINDOW),
 ]
 
 caught, missed, unbuilt = [], [], []

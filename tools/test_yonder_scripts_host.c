@@ -9751,11 +9751,13 @@ static void diag_listed_case(void) {
           strstr(line+1,"\nlisted: ")==NULL,
           "diag: the line grows in place, each object counted, in the order first listed");
     char name[16], wide[YONDER_DIAG_LISTED_NAME+1];
+    /* The wide name comes while the table has room, so its length alone
+     * is what makes it one of the others. */
+    memset(wide,'W',sizeof(wide)-1); wide[sizeof(wide)-1]='\0';
+    yonder_diag_listed(d,wide);
     for(int i=3;i<YONDER_DIAG_LISTED_MAX;i++) { snprintf(name,sizeof(name),"I%d",i); yonder_diag_listed(d,name); }
     yonder_diag_listed(d,"Further");
     yonder_diag_listed(d,"Further");
-    memset(wide,'W',sizeof(wide)-1); wide[sizeof(wide)-1]='\0';
-    yonder_diag_listed(d,wide);
     yonder_diag_listed(d,"I3");
     yonder_diag_render(d,text,sizeof(text));
     snprintf(name,sizeof(name),", I%d 1, ",YONDER_DIAG_LISTED_MAX-1);
@@ -9765,6 +9767,11 @@ static void diag_listed_case(void) {
           strstr(line,name)!=NULL && strstr(text,"Further")==NULL && strstr(text,"WWWW")==NULL &&
           strstr(text,"verdict: clean")!=NULL,
           "diag: past the table, and for a name it cannot hold, the listings are others, never named");
+    yonder_diag_free(d);
+    d=yonder_diag_new("http://fixture.test/",1,0);
+    yonder_diag_listed(d,wide);
+    yonder_diag_render(d,text,sizeof(text));
+    check(strstr(text,"\nlisted: others 1\n")!=NULL,"diag: listings with no object the record can name are a line all the same");
     yonder_diag_free(d);
 }
 /* Past the lines the record can tell apart, it says there are more and
