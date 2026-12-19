@@ -13,7 +13,7 @@ The separate WA.1 output, latency, hardware and release gates still apply.
 contexts. The live command-line opt-in can exercise the same bindings. The
 default stays off pending compatibility tests and approval. Construction
 does not reserve a mixer slot. Without activation a live context is suspended.
-The live driver requests output for audible work, retains the clock through
+The live driver prepares a voice on scheduled work, retains the clock through
 contention and converts the destination to stereo S16. The offline driver
 has no activation check, voice, device handle, wall clock, lead or conversion
 to integer PCM. It renders fixed-length buffers of 1–32 channels. The first
@@ -37,7 +37,8 @@ No JS values or callbacks enter a DSP kernel.
 **Window surface.** Both contexts inherit BaseAudioContext on EventTarget.
 Keep factories, decode, clock and state there. AudioBufferSourceNode,
 ConstantSourceNode and OscillatorNode share AudioScheduledSourceNode on
-AudioNode. Expose GainNode, PeriodicWave and DynamicsCompressorNode with
+AudioNode. Expose GainNode, PeriodicWave, ChannelMergerNode, ChannelSplitterNode
+and DynamicsCompressorNode with
 their working implementations. Keep the JS class installer and native
 AudioBuffer. Define enumerable Web IDL members, accessor names, arities,
 brands and illegal constructors, and compile the installer with source
@@ -51,11 +52,18 @@ spatial panning are separate work.
 
 Use both positional and dictionary constructors. The first contract is a
 single render of the specified length. Incremental rendering, indefinite
-length and selectable quantum sizes are separate extensions. A ticket
-belongs to a Window generation and context, never to a reusable frame slot.
-Use a bounded worker pool separate from live output. Limit concurrent
-renders to eight per realm and sixteen per program, including queued,
-paused and undelivered work. Reserve the final AudioBuffer through the
+length and selectable quantum sizes are separate extensions. The job belongs
+to the native context in the originating Window's binding. A bell carries
+no result or frame index. The Window polls its own contexts while delivery
+is active. Unlinking under the renderer lock fences the worker before a
+binding can retire. No ticket can transfer to a replacement Window.
+Child bindings receive sample admission at installation. The frame task
+rotation polls Web Audio readiness and runs the completion in the child's
+turn. An iframe test renders a constant into a partial final block, then
+discards the frame during a second render and checks the sample budget.
+A separate offline worker visits running contexts round-robin, one block
+per visit. The limit of eight open contexts per binding and sixteen per
+program includes live, unstarted, queued, paused and undelivered work. Reserve the final AudioBuffer through the
 normal sample allocator before publishing the job. Keep it private on the
 Window. A worker borrows its writable planes and the graph, checks for
 cancellation at quantum boundaries and signals the Window on a transition.
@@ -72,7 +80,7 @@ alone is insufficient because a cancelled decode can still be unwinding.
 | resume → running | Reject before start or after close. Resume at the saved cursor with graph edits applied. A running context can resolve immediately. |
 | Success → closed | Window consumes the ticket once, freezes the rounded clock, releases render borrows, resolves with the original buffer and dispatches complete with that same buffer in OfflineAudioCompletionEvent. The task checkpoint runs promise reactions. JS retention now governs the result charge. |
 | Explicit close → closed | Stop queued, running or paused work, fence borrows, reject the pending render with AbortError and pending pauses with InvalidStateError. Release the private result, resolve close and suppress complete. A second close rejects. |
-| Worker failure → closed | Fence and release as for cancellation. Reject the render and pending pauses on the owning Window. No partial buffer escapes. |
+| Provider reports failure → closed | Fence and release as for cancellation. Reject the render and pending pauses on the owning Window. No partial buffer escapes. Production worker creation failures use the admission refusal path. |
 | Navigation, frame removal or realm retirement | Invalidate delivery first, withdraw the ticket and fence borrows before releasing planes and JS roots. Discard undelivered results. A replacement realm cannot reap the old task. |
 
 Queue statechange on changes of control state. Unlink a ready ticket before
@@ -105,23 +113,86 @@ and disable arithmetic reassociation. Measure numerical differences.
   non-aligned lengths, constants, signed frequencies, custom coefficients
   and then compressor attack and release. Record version, maximum absolute
   and RMS error, timing and meter readings alongside surface differences.
-- The pinned WPT sparse list omits webaudio and the scripted host needs a
-  render provider and worker turns. Start with the pure and DOM hosts and
-  local pages. For WPT include webaudio/resources and webaudio/js, then
-  run the-audioparam-interface (event insertion, curves and cancellation),
-  the-gainnode-interface and the-offlineaudiocontext-interface (constructor,
-  clock and close) under webaudio/the-audio-api. Track unsupported extensions
-  separately. A missing runner is not a conformance pass.
+- Exercise the pinned Web Platform Tests through Yonder's Window and the
+  offline worker. The host aborts if this path touches the output mixer.
 
-## Ownership and threads
+### Implementation and test evidence
+
+Graph edits take the context lock between render quanta. This keeps control
+changes synchronous. The limits per graph are 512 nodes including the
+destination, 2,048 edges, 4,096 reserved timeline entries, 262,144 copied
+curve values, four shared built-in waves and eight custom wave banks.
+An offline context can queue 128 pauses. A finished source releases its
+samples as the Window reaps it. The ended notification snapshots the
+controls and retires the node. Other graph nodes remain until close.
+Graph storage has separate capacity limits from the realm PCM budget.
+The live driver runs at 48 kHz. Its 1,536-frame queue and lock sharing with
+the mixer still need the WA.1.3 latency and contention work below.
+
+Run `tools/test_media_graph_host.sh`, `tools/test_media_buffer_source_host.sh`
+and `tools/test_yonder_media_threads_host.sh`. The DOM Web Audio probe
+covers sample ownership, rejection, pause, resume, close and retirement.
+For the browser fixture use `web_audio = on` with modern scripts and
+`file:///tests/pages/web-audio-offline.html`. It should show PASS with
+six readings. The page needs no output device or gesture.
+
+For a numerical comparison, save the reference browser's headless
+`--dump-dom` output after the page shows PASS. Run the host once with
+`YONDER_FRAMES=on YONDER_WEB_AUDIO_ONLY=1 YONDER_WEB_AUDIO_SAMPLES=1 bash tools/test_yonder_scripts_host.sh > candidate.txt`
+and use `python3 tools/compare_web_audio.py reference.html candidate.txt`.
+These are absolute differences from Linux Chrome 159.0.8154.59 for the
+44.1 kHz page with the Yonder host in both frame modes.
+
+| Graph | Frames | Largest sample error | RMS error | Reduction error (dB) |
+|---|---:|---:|---:|---:|
+| Buffer and gain ramp | 257 | 0 | 0 | — |
+| Constant | 4,097 | 0 | 0 | — |
+| Sine | 4,097 | 1.3113e-6 | 3.3125e-7 | — |
+| Triangle | 4,097 | 9.2387e-7 | 2.8984e-7 | — |
+| Custom, negative frequency | 4,097 | 2.3842e-7 | 4.5601e-8 | — |
+| Compressed triangle | 4,097 | 5.3644e-7 | 1.6741e-7 | 9.5367e-7 |
+
+Use `tools/wpt_fetch.sh` and run each directory under
+`tools/wpt/expected/webaudio/the-audio-api/` by its WPT name, for example
+`tools/test_yonder_wpt_host.sh webaudio/the-audio-api/the-gainnode-interface`.
+The test reports count subtests actually reached. At pin
+`a699fb16767be39ba3e61a8e8b6bef60383f08ee`, two runs by file name gave
+the following counts. The baseline protects passing assertions. It omits
+audit task opening lines with trailing whitespace. The required test in
+each directory also lost its pass with modern scripting off.
+
+| Interface | Pass | Fail | Timeout |
+|---|---:|---:|---:|
+| GainNode | 15 | 0 | 0 |
+| OscillatorNode | 114 | 0 | 0 |
+| ConstantSourceNode | 67 | 0 | 0 |
+| PeriodicWave | 33 | 0 | 0 |
+| DynamicsCompressorNode | 17 | 0 | 0 |
+| ChannelSplitterNode | 7 | 0 | 0 |
+| ChannelMergerNode | 30 | 2 | 0 |
+| AudioParam | 729 | 80 | 0 |
+| OfflineAudioContext | 47 | 26 | 1 |
+| AudioBuffer | 133 | 3 | 0 |
+| AudioBufferSourceNode | 310 | 12 | 0 |
+| AudioNode | 260 | 5 | 0 |
+
+The offline results include two harness errors (incremental rendering
+timed out and the discarded-frame page could not access its child Window).
+Other gaps include indefinite rendering, custom block sizes, unsupported
+nodes and rates, context and graph limits, resampling precision, destination
+port behavior and a missing decoder on the scripted host. Compare the
+installed interfaces to the reference capture before release. Hardware
+playback and live load measurements remain separate acceptance gates.
+
+## Live acceptance targets and ownership
 
 - **libdom** owns the Window bindings, constructors and prototypes, the graph visible to script, argument checks, state, event listeners and promises. Give it a provider table modeled on `dom/media.h` for submitting a decode, publishing ordered changes, querying the clock and reading completion and accounting records. A fake provider can drive these operations under the DOM host tests.
 - **Yonder** supplies the provider, owns page budgets, and routes completions to the owning realm on its window thread. Carry the realm generation across decode, render and event delivery. On close, navigation or frame removal, cancel pending work, settle promises as the API requires for a surviving realm, and release each allocation even when delivery is impossible.
-- **libmedia** owns the decoder and a render core callable on a block of memory with no threads or device. Use a bounded program-wide decode pool (two workers, eight outstanding jobs per realm, 32 across the program). One separate render worker per program services the contexts round-robin, one 128-frame quantum per context per pass. Each audible context feeds one voice in the existing program mixer. Source starts create playback state. Starting a source or creating a context must add zero OS threads after worker warm-up.
+- **libmedia** owns the decoder and a render core callable on a block of memory with no threads or device. Use a bounded program-wide decode pool (two workers, eight outstanding jobs per realm, 32 across the program). One live render worker per program services the live contexts round-robin, one 128-frame quantum per context per pass. Each audible context feeds one voice in the existing program mixer. Source starts create playback state. Starting a source or creating a context must add zero OS threads after worker warm-up.
 - Publish commands in sequence through a bounded, preallocated render queue. When it fills, valid `start()`, `connect()` and AudioParam calls return normally without waiting for render space. Keep pending commands in submission order on the control side and charge their storage to the realm. Reserve storage before changing script-visible state; if allocation itself fails, follow the binding's allocation-failure path and leave the operation unapplied. Count deferred commands, peak pending bytes and longest publication delay. Reserve capacity for stop, close and retirement even at saturation. A stop observes earlier scheduled work; retirement may invalidate that realm's pending commands and free them. Apply graph changes between quanta and scheduled events at their frame within the quantum. The output thread reads ready PCM without waiting for a graph. Render overload is measured in missed deadlines: a late context contributes silence for the missed interval and resumes at its current frame, counting the miss. Elapsed audio stays elapsed when deferred commands arrive. Stress two contexts on the shared worker alongside an HTML audio voice to detect starvation.
 - Allow eight unclosed contexts per top-level page including its frames, and sixteen per program; reject excess construction with `NotSupportedError`. Closing releases admission when its resources retire; await close() before testing replacement construction. Audible contexts and HTML media draw from the same `OS64_MEDIA_OUTPUT_VOICES` slots. When slots are full or another program owns the device, wait for admission while context time advances. Service waiting contexts fairly. Discard elapsed frames, preserving future scheduled events and firing due completions once.
 
-## Buffers, rates and graph semantics
+## Buffer, rate and graph acceptance targets
 
 Default the context rate to the device's 48 kHz. Honor an explicit finite rate from 8–96 kHz, report it in `sampleRate`, and convert at the destination to 48 kHz. Reject unsupported rates with the specified exception. A buffer may independently use any rate in that range and 1–32 channels. Decode complete ArrayBuffers using libav into planar Float32 at the **context** rate, preserving the channel layout. The existing `os64_media_decode` helper produces stereo S16 at 48 kHz and cannot supply this contract. Support promise and legacy callback forms, input detachment, and decode failure.
 
@@ -164,7 +235,7 @@ Report `baseLatency` in seconds for the destination's processing and buffering t
 
 Gate constructors, prototypes and factories together behind `web_audio = on|off` in `yonder.conf`, initially off. Build the switch and test provider first. Under profiling, record requested missing Web Audio members with receiver type, page and count, preserving JS lookup, feature detection and exception behavior. Distinguish a probe from an attempted call when the call site is observable. Collect per-context decode admissions/refusals, worker creations, sources and completions, graph deadlines missed, peak queues, underruns and memory by owner.
 
-For the live-score hardware check, launch `yonder --web-audio=live file:///tests/pages/both-sets-of-rows.html` with scripts and modern features enabled. Play creates a 48 kHz context, writes a stereo pluck and mono bass into 16 kHz buffers, and schedules forty independently pitched sources connected to the destination. Stop closes the context. The page can play again after either a stop or the final completion. This opt-in exposes the direct buffered-source path; gain-node routing, parameter automation and other context rates have their own acceptance work above.
+For the live-score hardware check, launch `yonder --web-audio=live file:///tests/pages/both-sets-of-rows.html` with scripts and modern features enabled. Play creates a 48 kHz context, writes a stereo pluck and mono bass into 16 kHz buffers, and schedules forty independently pitched sources connected to the destination. Stop closes the context. The page can play again after either a stop or the final completion. The live flag and the configuration switch select the shared graph. The score uses direct buffer connections.
 
 The region fixture at `file:///tests/pages/audio-buffer-regions.html` uses the same live switch. It plays three 125 ms excerpts of one buffer at rates 1, 2 and 0.5, then schedules a zero-duration source. The expected stereo output contains 6,000, 3,000 and 12,000 frames of tone at 48 kHz. The page reports completion after four ended events.
 

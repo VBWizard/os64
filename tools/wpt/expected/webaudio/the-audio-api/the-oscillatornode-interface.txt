@@ -1,0 +1,115 @@
+# WPT's webaudio/the-audio-api/the-oscillatornode-interface in yonder, at WPT a699fb16767be39ba3e61a8e8b6bef60383f08ee.
+# tools/test_yonder_wpt_host.c says what each section means. [required] and
+# [excluded] are written by hand; tools/test_yonder_wpt_host.sh webaudio/the-audio-api/the-oscillatornode-interface --update
+# rewrites [passing].
+[required]
+detune-limiting.html	Oscillator with detune automation becomes silent above Nyquist
+[excluded]
+[passing]
+ctor-oscillator.html	  context = new OfflineAudioContext(...) did not throw an exception.
+ctor-oscillator.html	  new OscillatorNode() threw TypeError: "Expected BaseAudioContext".
+ctor-oscillator.html	  new OscillatorNode(1) threw TypeError: "Expected BaseAudioContext".
+ctor-oscillator.html	  new OscillatorNode(c, {"type":"custom","periodicWave":{}}) did not throw an exception.
+ctor-oscillator.html	  new OscillatorNode(c, {"type":"custom"}) threw InvalidStateError: "Missing PeriodicWave".
+ctor-oscillator.html	  new OscillatorNode(c, {"type":"sine","periodicWave":{}}) did not throw an exception.
+ctor-oscillator.html	  new OscillatorNode(c, {channelCount: 0}) threw NotSupportedError: "Unsupported channel count".
+ctor-oscillator.html	  new OscillatorNode(c, {channelCount: 17}) did not throw an exception.
+ctor-oscillator.html	  new OscillatorNode(c, {channelCount: 99}) threw NotSupportedError: "Unsupported channel count".
+ctor-oscillator.html	  new OscillatorNode(c, {channelCountMode: "clamped-max"}) did not throw an exception.
+ctor-oscillator.html	  new OscillatorNode(c, {channelCountMode: "explicit"}) did not throw an exception.
+ctor-oscillator.html	  new OscillatorNode(c, {channelCountMode: "foobar"} threw TypeError: "Invalid AudioNode options".
+ctor-oscillator.html	  new OscillatorNode(c, {channelCountMode: "max"} did not throw an exception.
+ctor-oscillator.html	  new OscillatorNode(c, {channelCountMode: "max"}) did not throw an exception.
+ctor-oscillator.html	  new OscillatorNode(c, {channelInterpretation: "discrete"}) did not throw an exception.
+ctor-oscillator.html	  new OscillatorNode(c, {channelInterpretation: "foobar"}) threw TypeError: "Invalid AudioNode options".
+ctor-oscillator.html	  new OscillatorNode(c, {channelInterpretation: "speakers"}) did not throw an exception.
+ctor-oscillator.html	  new OscillatorNode(c, {periodicWave: null} threw TypeError: "Expected PeriodicWave".
+ctor-oscillator.html	  new OscillatorNode(context, 42) threw TypeError: "Expected options".
+ctor-oscillator.html	  node.channelCount is equal to 17.
+ctor-oscillator.html	  node.channelCountMode after invalid setter is equal to explicit.
+ctor-oscillator.html	  node.channelCountMode after valid setter is equal to clamped-max.
+ctor-oscillator.html	  node.channelCountMode after valid setter is equal to explicit.
+ctor-oscillator.html	  node.channelCountMode after valid setter is equal to max.
+ctor-oscillator.html	  node.channelCountMode is equal to max.
+ctor-oscillator.html	  node.channelInterpretation after invalid setter is equal to discrete.
+ctor-oscillator.html	  node.channelInterpretation is equal to discrete.
+ctor-oscillator.html	  node.channelInterpretation is equal to speakers.
+ctor-oscillator.html	  node0 = new OscillatorNode(context) did not throw an exception.
+ctor-oscillator.html	  node0 instanceof OscillatorNode is equal to true.
+ctor-oscillator.html	  node0.channelCount is equal to 2.
+ctor-oscillator.html	  node0.channelCountMode is equal to max.
+ctor-oscillator.html	  node0.channelInterpretation is equal to speakers.
+ctor-oscillator.html	  node0.frequency.value is equal to 440.
+ctor-oscillator.html	  node0.numberOfInputs is equal to 0.
+ctor-oscillator.html	  node0.numberOfOutputs is equal to 1.
+ctor-oscillator.html	  node0.type is equal to sine.
+ctor-oscillator.html	  node1 = new OscillatorNode(c, {"type":"sawtooth","detune":7,"frequency":918}) did not throw an exception.
+ctor-oscillator.html	  node1.channelCount is equal to 2.
+ctor-oscillator.html	  node1.channelCountMode is equal to max.
+ctor-oscillator.html	  node1.channelInterpretation is equal to speakers.
+ctor-oscillator.html	  node1.detune.value is equal to 7.
+ctor-oscillator.html	  node1.frequency.value is equal to 918.
+ctor-oscillator.html	  node1.type is equal to sawtooth.
+ctor-oscillator.html	# AUDIT TASK RUNNER FINISHED: 5 tasks ran successfully.
+ctor-oscillator.html	# AUDIT TASK RUNNER STARTED.
+ctor-oscillator.html	< [constructor options] All assertions passed. (total 11 assertions)
+ctor-oscillator.html	< [default constructor] All assertions passed. (total 9 assertions)
+ctor-oscillator.html	< [initialize] All assertions passed. (total 1 assertions)
+ctor-oscillator.html	< [invalid constructor] All assertions passed. (total 3 assertions)
+ctor-oscillator.html	< [test AudioNodeOptions] All assertions passed. (total 20 assertions)
+ctor-oscillator.html	Audit report
+ctor-oscillator.html	Executing "constructor options"
+ctor-oscillator.html	Executing "default constructor"
+ctor-oscillator.html	Executing "initialize"
+ctor-oscillator.html	Executing "invalid constructor"
+ctor-oscillator.html	Executing "test AudioNodeOptions"
+detune-limiting.html	Oscillator with detune automation becomes silent above Nyquist
+detune-limiting.html	Oscillator with large detune produces 0 output at Nyquist or above
+detune-overflow.html	  Osc freq and detune outside nominal range contains only the constant 0.
+detune-overflow.html	# AUDIT TASK RUNNER FINISHED: 1 tasks ran successfully.
+detune-overflow.html	# AUDIT TASK RUNNER STARTED.
+detune-overflow.html	< [detune overflow] All assertions passed. (total 1 assertions)
+detune-overflow.html	Audit report
+detune-overflow.html	Executing "detune overflow"
+osc-basic-waveform.html	  Custom: 1 Hz equals [1,1.0001424551010132,1.0002849102020264,1.0004273653030396,1.0005697011947632,1.0007121562957764,1.0008544921875,1.0009968280792236,1.0011391639709473,1.001281499862671,1.001423716545105,1.0015660524368286,1.0017082691192627,1.0018504858016968,1.0019927024841309,1.0021347999572754...] with an element-wise tolerance of {"absoluteThreshold":5e-7,"relativeThreshold":0}.
+osc-basic-waveform.html	  Custom: 1 Hz: SNR (db) is greater than or equal to 130.
+osc-basic-waveform.html	  Custom: 100 Hz equals [1,1.0141456127166748,1.0280853509902954,1.0418163537979126,1.0553359985351562,1.0686413049697876,1.081729769706726,1.094598650932312,1.1072453260421753,1.1196671724319458,1.1318618059158325,1.1438266038894653,1.1555593013763428,1.1670573949813843,1.1783186197280884,1.189340591430664...] with an element-wise tolerance of {"absoluteThreshold":0.000055,"relativeThreshold":0}.
+osc-basic-waveform.html	  Custom: 100 Hz: SNR (db) is greater than or equal to 110.
+osc-basic-waveform.html	  Sine: -100 Hz equals [0,-0.014247103594243526,-0.028491314500570297,-0.04272974282503128,-0.056959498673677444,-0.07117769122123718,-0.08538143336772919,-0.09956784546375275,-0.11373404413461685,-0.1278771609067917,-0.14199431240558624,-0.1560826450586319,-0.17013929784297943,-0.18416140973567963,-0.19814614951610565,-0.2120906561613083...] with an element-wise tolerance of {"absoluteThreshold":0.00002,"relativeThreshold":0}.
+osc-basic-waveform.html	  Sine: -100 Hz: SNR (db) is greater than or equal to 110.
+osc-basic-waveform.html	  Sine: 1 Hz equals [0,0.00014247585204429924,0.0002849517040885985,0.00042742755613289773,0.000569903408177197,0.0007123792311176658,0.0008548550540581346,0.0009973308769986033,0.0011398065835237503,0.001282282406464219,0.001424758112989366,0.001567233819514513,0.0017097094096243382,0.0018521851161494851,0.0019946605898439884,0.0021371361799538136...] with an element-wise tolerance of {"absoluteThreshold":2e-7,"relativeThreshold":0}.
+osc-basic-waveform.html	  Sine: 1 Hz: SNR (db) is greater than or equal to 110.
+osc-basic-waveform.html	  Sine: 100 Hz equals [0,0.014247103594243526,0.028491314500570297,0.04272974282503128,0.056959498673677444,0.07117769122123718,0.08538143336772919,0.09956784546375275,0.11373404413461685,0.1278771609067917,0.14199431240558624,0.1560826450586319,0.17013929784297943,0.18416140973567963,0.19814614951610565,0.2120906561613083...] with an element-wise tolerance of {"absoluteThreshold":0.00002,"relativeThreshold":0}.
+osc-basic-waveform.html	  Sine: 100 Hz: SNR (db) is greater than or equal to 110.
+osc-basic-waveform.html	  Sine: 2 Hz equals [0,0.0002849517040885985,0.000569903408177197,0.0008548550540581346,0.0011398065835237503,0.001424758112989366,0.0017097094096243382,0.0019946605898439884,0.0022796117700636387,0.0025645627174526453,0.0028495131991803646,0.003134463680908084,0.0034194139298051596,0.003704363713040948,0.003989313263446093,0.004274262581020594...] with an element-wise tolerance of {"absoluteThreshold":2e-7,"relativeThreshold":0}.
+osc-basic-waveform.html	  Sine: 2 Hz: SNR (db) is greater than or equal to 118.
+osc-basic-waveform.html	# AUDIT TASK RUNNER FINISHED: 6 tasks ran successfully.
+osc-basic-waveform.html	# AUDIT TASK RUNNER STARTED.
+osc-basic-waveform.html	< [Test 0] All assertions passed. (total 2 assertions)
+osc-basic-waveform.html	< [Test 1] All assertions passed. (total 2 assertions)
+osc-basic-waveform.html	< [Test 2] All assertions passed. (total 2 assertions)
+osc-basic-waveform.html	< [Test 3] All assertions passed. (total 2 assertions)
+osc-basic-waveform.html	< [Test 4] All assertions passed. (total 2 assertions)
+osc-basic-waveform.html	< [Test 5] All assertions passed. (total 2 assertions)
+osc-basic-waveform.html	> [Test 0] Sine wave: 100 Hz
+osc-basic-waveform.html	> [Test 1] Sine wave: -100 Hz
+osc-basic-waveform.html	> [Test 2] Sine wave: 2 Hz
+osc-basic-waveform.html	> [Test 3] Sine wave: 1 Hz
+osc-basic-waveform.html	> [Test 4] Custom wave: 100 Hz
+osc-basic-waveform.html	> [Test 5] Custom wave: 1 Hz
+osc-basic-waveform.html	Audit report
+osc-basic-waveform.html	Executing "Test 0"
+osc-basic-waveform.html	Executing "Test 1"
+osc-basic-waveform.html	Executing "Test 2"
+osc-basic-waveform.html	Executing "Test 3"
+osc-basic-waveform.html	Executing "Test 4"
+osc-basic-waveform.html	Executing "Test 5"
+sub-sample-start.html	  Max |a-rate - reference| after start is less than or equal to 0.000001.
+sub-sample-start.html	  a-rate[0:5] contains only the constant 0.
+sub-sample-start.html	  a-rate[6:] equals [0,0.1905747503042221,0.37416407465934753,0.5440385341644287,0.6939714550971985,0.8184671401977539,0.9129621982574463,0.9739929437637329,0.9993223547935486,0.9880220293998718,0.9405060410499573,0.8585162162780762,0.7450577616691589,0.6042895317077637,0.44137126207351685,0.26227471232414246...] with an element-wise tolerance of {"absoluteThreshold":0.000001,"relativeThreshold":0}.
+sub-sample-start.html	  reference[0:5] contains only the constant 0.
+sub-sample-start.html	# AUDIT TASK RUNNER FINISHED: 1 tasks ran successfully.
+sub-sample-start.html	# AUDIT TASK RUNNER STARTED.
+sub-sample-start.html	< [a-rate oscillator honors sub-sample start offset] All assertions passed. (total 4 assertions)
+sub-sample-start.html	Audit report
+sub-sample-start.html	Executing "a-rate oscillator honors sub-sample start offset"

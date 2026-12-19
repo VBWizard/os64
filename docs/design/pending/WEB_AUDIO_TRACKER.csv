@@ -3,8 +3,8 @@ WA.1,Buffered Web Audio playback,,code,,Direct API and hardware gates plus defau
 WA.1.6,Development switch and provider seam,,doing,,ADDED 2026-12-01 after review to test bindings against a fake before exposing the backend
 WA.1.1,Channel-preserving decode and AudioBuffer bindings,WA.1.6,doing,,Exercise acquisition across script edits with the fake provider and account for decoded storage
 WA.1.9,Standalone AudioBuffer and sample accounting,,done,#811,ADDED 2026-12-01 to validate mutable channels and transferred backing storage independently of decode and playback
-WA.1.7,AudioParam timeline and rate interpolation,WA.1.6,todo,,ADDED 2026-12-01 after review to give automation and fractional-rate PCM their own proofs
-WA.1.2,Source scheduling and gain graph,WA.1.1 WA.1.7,todo,,Match PCM for independent voices and channel mixing and retire completed inputs
+WA.1.7,AudioParam timeline and rate interpolation,WA.1.6,doing,,ADDED 2026-12-01 after review to give automation and fractional-rate PCM their own proofs
+WA.1.2,Source scheduling and gain graph,WA.1.1 WA.1.7,doing,,Match PCM for independent voices and channel mixing and retire completed inputs
 WA.1.3,Bounded rendering and output integration,WA.1.2,todo,,Measure warm and cold first takes and release the device through silence
 WA.1.4,Window bindings and context lifecycle,WA.1.3,todo,,Activation and headphone routing and safe completion across realm retirement
 WA.1.5,Independent fixtures and hardware acceptance,WA.1.4,todo,,Verify latency and A/V coexistence and counts for workers and source lifetimes
@@ -18,20 +18,25 @@ WA.1.15,Live direct buffer sources on a shared renderer,WA.1.13 WA.1.14,done,#82
 WA.1.16,Play a bounded region from an AudioBuffer,WA.1.15,done,#824,ADDED 2026-12-02 to support the optional start duration and verify cutoff across playback rate changes and explicit stops
 WA.1.17,Decode downloaded audio from the live Window API,WA.1.11 WA.1.15,done,#827,ADDED 2026-12-02 after a downloaded MP3 reached the missing decodeAudioData method; cover async decode and nullable buffer assignment
 
-WA.2,Offline rendering and shared graph,WA.1.2,design,,A bounded device-free render with Window delivery and lifecycle tests
+WA.2,Offline rendering and shared graph,WA.1.2,code,,A bounded device-free render with Window delivery and lifecycle tests
 WA.2.1,Context ownership and render lifecycle,,doing,,Design review before the first implementation PR
-WA.2.2,BaseAudioContext and AudioScheduledSourceNode,WA.2.1,todo,,Share factories and timed sources across drivers
-WA.2.3,Offline worker and result storage,WA.2.1 WA.1.2,todo,,Reserve charged planes before submission and fence cancellation
-WA.2.4,OfflineAudioContext and OfflineAudioCompletionEvent,WA.2.2 WA.2.3,todo,,Both constructors and a buffer through a gain ramp
-WA.2.5,Pause and resume and close,WA.2.4,todo,,Quantized pauses and cancellation without a parked thread
-WA.2.6,Delivery and pressure tests,WA.2.4,todo,,Exercise allocation refusal and frame retirement and context replacement
-WA.2.7,Lazy live output admission,WA.2.2,todo,,Construct a suspended context without reserving a mixer slot
+WA.2.2,BaseAudioContext and AudioScheduledSourceNode,WA.2.1,doing,,Share factories and timed sources across drivers
+WA.2.3,Offline worker and result storage,WA.2.1 WA.1.2,doing,,Reserve charged planes before submission and fence cancellation
+WA.2.4,OfflineAudioContext and OfflineAudioCompletionEvent,WA.2.2 WA.2.3,doing,,Both constructors and a buffer through a gain ramp
+WA.2.5,Pause and resume and close,WA.2.4,doing,,Quantized pauses and cancellation without a parked thread
+WA.2.6,Delivery and pressure tests,WA.2.4,doing,,Exercise allocation refusal and frame retirement and context replacement
+WA.2.7,Lazy live output admission,WA.2.2,doing,,Construct a suspended context without reserving a mixer slot
+WA.2.8,ChannelMergerNode and ChannelSplitterNode,WA.1.2,doing,,ADDED 2026-12-19 because the WPT gain and automation comparisons route parallel signals through individual ports
+WA.2.9,Run pinned Web Audio tests on the Yonder host,WA.2.4,doing,,ADDED 2026-12-19 after verifying the host can run the offline worker with real thread and bell shims
+WA.2.10,Buffer start and retention boundaries,WA.2.4,doing,,ADDED 2026-12-19 after WPT exposed late acquisition and fractional starts and output width after source completion
+WA.2.11,Unavailable decoder handling,WA.2.2,doing,,ADDED 2026-12-19 after a decode test reached an empty host provider
+WA.2.12,Frame installation and retirement,WA.2.6,doing,,ADDED 2026-12-19 after finding child realm setup lacked the sample provider when installing Web Audio
 
-WA.3,Periodic and constant sources,WA.2,todo,,Compare locally rendered graphs and surface against a captured reference
-WA.3.1,ConstantSourceNode and parameter inputs,WA.2.4,todo,,Check scheduled modulation
-WA.3.2,PeriodicWave and OscillatorNode,WA.2.4,todo,,Built-in and custom band-limited tables with frequency and detune
-WA.3.3,Offline comparison page,WA.3.1 WA.3.2,todo,,Record browser version and numeric differences
+WA.3,Periodic and constant sources,WA.2,code,,Compare locally rendered graphs and surface against a captured reference
+WA.3.1,ConstantSourceNode and parameter inputs,WA.2.4,doing,,Check scheduled modulation
+WA.3.2,PeriodicWave and OscillatorNode,WA.2.4,doing,,Built-in and custom band-limited tables with frequency and detune
+WA.3.3,Offline comparison page,WA.3.1 WA.3.2,doing,,Record browser version and numeric differences
 
-WA.4,Dynamics compression,WA.3,todo,,Check envelope and meter against local captures
-WA.4.1,DynamicsCompressorNode kernel and bindings,WA.3.2,todo,,Linked channels and lookahead and reduction
-WA.4.2,Compression fixtures,WA.4.1 WA.3.3,todo,,Compare onset and release and reduction
+WA.4,Dynamics compression,WA.3,code,,Check envelope and meter against local captures
+WA.4.1,DynamicsCompressorNode kernel and bindings,WA.3.2,doing,,Linked channels and lookahead and reduction
+WA.4.2,Compression fixtures,WA.4.1 WA.3.3,doing,,Compare onset and release and reduction
