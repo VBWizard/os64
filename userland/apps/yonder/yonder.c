@@ -24715,7 +24715,8 @@ static uint64_t script_request(void *opaque, uint64_t serial, uint32_t token, co
 // The page's record of a request: a line per address with what came back,
 // how many redirects it took (each was a dial), and what it cost — the
 // body's bytes and the fetch's time — and a failure said as one. A
-// synchronous one says so: it stopped the page while it ran.
+// synchronous one says so: it stopped the page while it ran. A worker's
+// is its owner's line, marked (worker).
 static void request_record(yonder_scripts_t *host, const yonder_fetch_job_t *job, const yonder_fetched_t *got,
                            bool sync)
 {
@@ -24726,8 +24727,9 @@ static void request_record(yonder_scripts_t *host, const yonder_fetch_job_t *job
         diag_cookies_short(diag, &got->cookies_short);
     if (got == NULL || !got->ok) {
         char line[OS64_FETCH_URL_MAX + 320];
-        os64_snprintf(line, sizeof(line), "%s %s: %s%s", job->request.method, job->url,
-                      got != NULL ? got->why : "out of memory", sync ? " (synchronous)" : "");
+        os64_snprintf(line, sizeof(line), "%s %s%s: %s%s", job->request.method, job->url,
+                      job->worker != 0 ? " (worker)" : "", got != NULL ? got->why : "out of memory",
+                      sync ? " (synchronous)" : "");
         yonder_diag_failed(diag, "request", line);
         return;
     }
@@ -24744,7 +24746,8 @@ static void request_record(yonder_scripts_t *host, const yonder_fetch_job_t *job
         at += (size_t)os64_snprintf(took + at, sizeof(took) - at, ", queued %ld ms", (long)(got->queued_us / 1000));
     if (heard >= 1000 && at < sizeof(took))
         os64_snprintf(took + at, sizeof(took) - at, ", heard %ld ms later", (long)(heard / 1000));
-    os64_snprintf(key, sizeof(key), "request %s %s", job->request.method, job->url);
+    os64_snprintf(key, sizeof(key), "request %s %s%s", job->request.method, job->url,
+                  job->worker != 0 ? " (worker)" : "");
     // An answer the cache gave says so (SCRIPT_CACHE.md § 9): kept, served
     // without asking; confirmed, served after a 304.
     const char *from = got->served == WAY_SERVED_KEPT        ? ", kept"

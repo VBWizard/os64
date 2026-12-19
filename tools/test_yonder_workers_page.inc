@@ -244,8 +244,8 @@ static void workers_fetch_case(void) {
     char referer[96];
     check(nfake_requests==1 && strcmp(fake_field(0,"Referer",referer,sizeof(referer)),"https://fixture.test/fetcher.js")==0,
         "workers fetch: its referrer is the worker's address");
-    check(javascript_record_has("request GET https://fixture.test/data.txt: 200 basic"),
-        "workers fetch: the owner's record has the request's line");
+    check(javascript_record_has("request GET https://fixture.test/data.txt (worker): 200 basic"),
+        "workers fetch: the owner's record has the request's line, marked the worker's");
     workers_page_drop();
     fake_fetch_reset();
 }
