@@ -229,9 +229,130 @@ static void audio_live_cases(void)
     check(used == 0 && !live_probe.open && live_probe.releases == 2, "navigation retires playing source and samples");
 }
 
+#include <os64/media_graph.h>
+
+// Drive the actual core from the test rather than racing a worker against
+// the script. A render must remain pending until the next media task.
+static struct {
+    os64_media_graph_t *graph;
+    float *out;
+    unsigned length, cursor, paused;
+    double rate;
+    bool ready, refuse;
+} render_probe;
+
+static void *render_open(double rate, uint32_t channels, uint32_t length)
+{
+    if (!length || channels != 1 || render_probe.graph) return NULL;
+    render_probe.graph = os64_media_graph_new(rate, channels, calloc, free);
+    render_probe.length = length;
+    render_probe.cursor = 0;
+    render_probe.rate = rate;
+    return render_probe.graph;
+}
+static void render_close(void *handle)
+{
+    os64_media_graph_free(handle);
+    memset(&render_probe, 0, sizeof(render_probe));
+}
+static double render_time(void *handle) { (void)handle; return render_probe.cursor / render_probe.rate; }
+static void render_run(void *handle, bool run) { (void)handle; (void)run; }
+static int render_edit(void *handle, struct os64_media_graph_change *cmd)
+{
+    return os64_media_graph_edit(handle, cmd, render_time(handle));
+}
+static bool render_submit(void *handle, float *const *out)
+{
+    (void)handle;
+    if (render_probe.refuse) return false;
+    render_probe.out = out[0];
+    return true;
+}
+static int render_poll(void *handle)
+{
+    (void)handle;
+    if (!render_probe.ready) return 0;
+    render_probe.ready = false;
+    return render_probe.paused ? 2 : 1;
+}
+static bool render_pause(void *handle, double when)
+{
+    (void)handle;
+    if (render_probe.paused || when != 1./8000) return false;
+    render_probe.paused = 128;
+    return true;
+}
+static void render_step(void)
+{
+    float data[128], *planes[] = {data};
+    os64_media_graph_render(render_probe.graph, render_probe.cursor, planes);
+    unsigned remaining = render_probe.length - render_probe.cursor;
+    memcpy(render_probe.out + render_probe.cursor, data, (remaining < 128 ? remaining : 128) * sizeof(float));
+    render_probe.cursor += 128;
+    render_probe.ready = true;
+}
+
+static void audio_offline_cases(void)
+{
+    size_t used = 0;
+    os64_dom_web_audio_provider_t provider = {&used, audio_probe_reserve, audio_probe_release};
+    static const os64_dom_audio_graph_t graph = {
+        render_open, render_close, render_time, render_run, render_edit, render_submit, render_poll, render_pause
+    };
+    os64_dom_options_t options = p2b_options(P2B_URL);
+    DomFixture f = fixture_base(0, 0, 0);
+    os64_js_outcome_t out;
+    f.binding = os64_dom_create_with_web_audio(f.runtime, f.document, f.state, &options, false, &provider, &out);
+    if (!fixture_ready(&f)) return;
+    os64_dom_set_audio_graph(f.binding, &graph);
+    static const os64_dom_audio_decode_t empty_decoder = {0};
+    os64_dom_set_audio_decode(f.binding, &empty_decoder);
+    media_script(&f, "globalThis.ctx=new OfflineAudioContext({length:129,sampleRate:8000});"
+        "assert(ctx instanceof BaseAudioContext && ctx instanceof EventTarget && ctx.state==='suspended','base');"
+        "globalThis.g=ctx.createGain();globalThis.src=ctx.createBufferSource();"
+        "assert(src instanceof AudioScheduledSourceNode && g.gain instanceof AudioParam,'types');"
+        "globalThis.late=ctx.createBuffer(1,120,8000);late.getChannelData(0).fill(1);"
+        "src.connect(g).connect(ctx.destination);src.start(8/8000);src.buffer=late;"
+        "g.gain.setValueAtTime(1,0).linearRampToValueAtTime(0,128/8000);"
+        "globalThis.log=[];ctx.oncomplete=e=>{assert(e instanceof OfflineAudioCompletionEvent,'event type');log.push('complete');globalThis.result=e.renderedBuffer};"
+        "ctx.suspend(1/8000).then(()=>log.push(ctx.state));"
+        "ctx.startRendering().then(b=>log.push(b===result?'same':'different'));"
+        "ctx.startRendering().catch(e=>log.push(e.name));"
+        "assert(!log.length && ctx.state==='running','async');", "scheduled offline gain ramp");
+    check(used == 996 && render_probe.out && !os64_dom_media_turn(f.binding), "output charged before rendering");
+    if (!render_probe.out) { fixture_free(&f); return; }
+    render_step();
+    check(os64_dom_media_turn(f.binding) && os64_dom_media_fire(f.binding, &out), "pause delivered on the Window");
+    render_probe.paused = 0;
+    media_script(&f, "assert(log.join()==='InvalidStateError,suspended' && ctx.currentTime===128/8000,'pause');"
+        "ctx.resume();", "one-shot start and quantum suspension");
+    render_step();
+    check(os64_dom_media_turn(f.binding) && os64_dom_media_fire(f.binding, &out), "offline completion media task");
+    media_script(&f, "assert(log.join()==='InvalidStateError,suspended,complete,same','complete '+log);"
+        "assert(ctx.state==='closed' && ctx.currentTime===256/8000 && result.length===129,'partial block');"
+        "assert(g.gain.value===0 && src.playbackRate.value===1,'retained controls');"
+        "ctx.decodeAudioData(new ArrayBuffer(1)).catch(e=>log.push(e.name));"
+        "let a=result.getChannelData(0);for(let i=0;i<129;i++)assert(a[i]===(i<8?0:1-i/128),'sample '+i);"
+        "globalThis.other=new OfflineAudioContext(1,10,8000);other.startRendering().catch(e=>log.push(e.name));",
+        "completion identity and exact PCM and output budget");
+    media_script(&f, "assert(log.pop()==='RangeError' && log.pop()==='EncodingError','budget and decoder');other.close();"
+        "globalThis.last=new OfflineAudioContext(1,4,8000);", "construction after close");
+    render_probe.refuse = true;
+    media_script(&f, "last.startRendering().catch(e=>log.push(e.name))", "worker refusal");
+    check(used == 996, "admission failure rolls output back");
+    render_probe.refuse = false;
+    media_script(&f, "assert(log.pop()==='NotSupportedError','worker refusal');"
+        "last.startRendering().catch(e=>log.push(e.name));last.close();", "retry then cancel");
+    media_script(&f, "assert(log.pop()==='AbortError','abort');"
+        "new OfflineAudioContext(1,4,8000).startRendering()", "navigate while rendering");
+    fixture_free(&f);
+    check(!render_probe.graph && !used, "navigation fences the graph and releases charges");
+}
+
 static void dom_audio_buffer_cases(void)
 {
     audio_live_cases();
+    audio_offline_cases();
     os64_dom_options_t options = p2b_options(P2B_URL);
     DomFixture f = fixture_new(&options);
     if (!fixture_ready(&f)) return;

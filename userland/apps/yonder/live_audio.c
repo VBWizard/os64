@@ -1,55 +1,51 @@
-// The window owns context and source handles. The render worker visits a
-// context under the list lock, then its voice lock. The device mixer takes
-// the voice lock independently. Calls into the mixer are outside both.
+// The Window owns the contexts. Each worker holds its list lock through a
+// visit, then the context lock around one quantum. Unlinking fences the
+// worker's borrows before libdom releases input planes or private output.
 #include "media.h"
 #include <os64/audio.h>
 #include <os64/bell.h>
 #include <os64/lock.h>
-#include <os64/media_buffer_source.h>
 #include <os64/media_channels.h>
+#include <os64/media_graph.h>
 #include <os64/media_output.h>
 #include <os64/os64.h>
 #include <os64/thread.h>
 
-enum { QUANTUM = 128, LEAD = 1536, CONTEXTS = 16 };
-
-typedef struct Source {
-    struct Source *next;
-    os64_media_buffer_source_t voice;
-    os64_media_buffer_region_t region;
-    double rate;
-    bool started, empty, connected;
-} Source;
-
+enum { QUANTUM = OS64_GRAPH_FRAMES, LEAD = 1536, CONTEXTS = 16, PAUSES = 128 };
 typedef struct Context {
     struct Context *next;
-    Source *sources;
     os64_lock_t lock;
+    os64_media_graph_t *graph;
     os64_media_output_voice_t voice;
     os64_media_queue_t queue;
     int16_t storage[LEAD * 2];
     uint64_t cursor;
     int64_t elapsed_us, resumed_us;
-    bool running;
+    bool running, linked, admitted, admitting;
+    double rate;
+    uint32_t length, channels;
+    float *planes[32];
+    uint64_t pauses[PAUSES];
+    unsigned pending;
+    int status;
 } Context;
 
-static struct {
+typedef struct {
     os64_lock_t lock;
     os64_bell_t bell;
     int64_t thread;
     os64_media_output_t *output;
     Context *contexts;
     bool quit;
-    float scratch[32][QUANTUM];
-} renderer = {.bell = OS64_BELL_NONE, .thread = -1};
+} Renderer;
 
-static uint64_t frame_at(double seconds)
-{
-    if (seconds >= (double)INT64_MAX / OS64_AUDIO_RATE) return INT64_MAX;
-    double frame = seconds * OS64_AUDIO_RATE;
-    uint64_t first = (uint64_t)frame;
-    return first + (frame > (double)first);
-}
+static Renderer live = {.bell = OS64_BELL_NONE, .thread = -1};
+static Renderer offline = {.bell = OS64_BELL_NONE, .thread = -1};
+static unsigned contexts;
+static void (*notify_window)(void);
+static float scratch[32][QUANTUM]; // Offline worker's partial final block.
+
+void yonder_audio_graph_init(void (*notify)(void)) { notify_window = notify; }
 
 static int64_t time_us(Context *c)
 {
@@ -59,57 +55,17 @@ static int64_t time_us(Context *c)
 static void wake(void *opaque)
 {
     (void)opaque;
-    os64_bell_ring(&renderer.bell);
+    os64_bell_ring(&live.bell);
 }
 
-static void render_source(Source *s, uint64_t first, float *stereo[2])
-{
-    if (s->empty) {
-        uint64_t end = s->voice.start_frame < s->voice.stop_frame ? s->voice.start_frame : s->voice.stop_frame;
-        if (first + QUANTUM >= end) {
-            s->voice.ended = true;
-            s->voice.ended_frame = end;
-        }
-        return;
-    }
-    os64_media_buffer_source_t *v = &s->voice;
-    const os64_media_buffer_region_t *region = s->region.duration >= 0 ? &s->region : NULL;
-    while (!v->ended && v->next_frame != v->start_frame && v->next_frame < first) {
-        uint64_t gap = first - v->next_frame;
-        os64_media_buffer_source_render_region(v, v->next_frame, gap > UINT32_MAX ? UINT32_MAX : (uint32_t)gap,
-                                             s->rate, 0, region, NULL);
-    }
-    if (v->ended) return;
-    float *out[32];
-    const float *input[32];
-    if (s->connected) {
-        for (unsigned i = 0; i < v->channels; ++i) {
-            input[i] = out[i] = renderer.scratch[i];
-            os64_memset(out[i], 0, QUANTUM * sizeof(float));
-        }
-    }
-    os64_media_buffer_source_render_region(v, first, QUANTUM, s->rate, 0, region, s->connected ? out : NULL);
-    if (s->connected)
-        os64_media_channels_add(input, v->channels, stereo, 2, QUANTUM, OS64_MEDIA_CHANNELS_SPEAKERS);
-}
-
-// One quantum per visit lets another context feed the mixer between blocks.
 static uint64_t service(Context *c, bool *ring)
 {
-    if (!c->running) return OS64_WAIT_FOREVER;
+    if (!c->running || c->admitting) return OS64_WAIT_FOREVER;
     uint64_t now = (uint64_t)time_us(c) * (OS64_AUDIO_RATE / 1000) / 1000;
     uint64_t first = c->cursor > now ? c->cursor : now;
-    uint64_t next = UINT64_MAX;
-    bool connected = false;
-    for (Source *s = c->sources; s; s = s->next) {
-        if (!s->started || s->voice.ended) continue;
-        uint64_t due = s->voice.start_frame < s->voice.stop_frame ? s->voice.start_frame : s->voice.stop_frame;
-        if (due < next) next = due;
-        // Prefill toward an audible onset with timestamped silence. Opening
-        // the mixer early must not move the first note ahead of its frame.
-        if (s->connected && !s->empty && s->voice.start_frame <= now + LEAD &&
-            s->voice.stop_frame > s->voice.start_frame) connected = true;
-    }
+    bool connected;
+    uint64_t next = os64_media_graph_due(c->graph, now + LEAD, &connected);
+    if (!c->admitted) connected = false;
     // Disconnected sources still consume graph time while the mixer drains
     // the last connected block. They need neither a device nor queue room.
     if (!connected && c->voice.wants) {
@@ -137,11 +93,7 @@ static uint64_t service(Context *c, bool *ring)
     if (connected && os64_media_queue_room(&c->queue) < QUANTUM) return 3;
     float left[QUANTUM] = {0}, right[QUANTUM] = {0};
     float *stereo[] = {left, right};
-    for (Source *s = c->sources; s; s = s->next) {
-        if (!s->started || s->voice.ended) continue;
-        if (s->voice.start_frame >= first + QUANTUM && s->voice.stop_frame > first + QUANTUM) continue;
-        render_source(s, first, stereo);
-    }
+    os64_media_graph_render(c->graph, first, stereo);
     if (connected) {
         int16_t pcm[2 * QUANTUM];
         os64_media_channels_stereo_s16(left, right, QUANTUM, pcm);
@@ -155,183 +107,240 @@ static uint64_t service(Context *c, bool *ring)
     return 0;
 }
 
-static int64_t render_main(void *unused)
+static uint64_t render_offline(Context *c, bool *ring)
 {
-    (void)unused;
+    if (!c->running || c->cursor >= c->length) return OS64_WAIT_FOREVER;
+    if (c->pending && c->pauses[0] == c->cursor) {
+        for (unsigned i = 1; i < c->pending; ++i) c->pauses[i - 1] = c->pauses[i];
+        --c->pending;
+        c->status = 2;
+    } else {
+        unsigned remaining = c->length - c->cursor;
+        float *out[32];
+        for (unsigned i = 0; i < c->channels; ++i)
+            out[i] = remaining < QUANTUM ? scratch[i] : c->planes[i] + c->cursor;
+        os64_media_graph_render(c->graph, c->cursor, out);
+        if (remaining < QUANTUM)
+            for (unsigned i = 0; i < c->channels; ++i)
+                os64_memcpy(c->planes[i] + c->cursor, out[i], remaining * sizeof(float));
+        c->cursor += QUANTUM;
+        if (c->cursor < c->length) return 0;
+        c->status = 1;
+    }
+    c->running = false;
+    *ring = true;
+    return OS64_WAIT_FOREVER;
+}
+
+static int64_t render_main(void *arg)
+{
+    Renderer *r = arg;
     for (;;) {
         uint64_t wait = OS64_WAIT_FOREVER;
         bool ring = false;
-        os64_lock_acquire(&renderer.lock);
-        bool quit = renderer.quit;
-        for (Context *c = renderer.contexts; c; c = c->next) {
+        os64_lock_acquire(&r->lock);
+        bool quit = r->quit;
+        for (Context *c = r->contexts; c; c = c->next) {
             os64_lock_acquire(&c->lock);
-            uint64_t delay = service(c, &ring);
+            uint64_t delay = c->length ? render_offline(c, &ring) : service(c, &ring);
             os64_lock_release(&c->lock);
             if (delay < wait) wait = delay;
         }
-        os64_lock_release(&renderer.lock);
+        os64_lock_release(&r->lock);
         if (quit) return 0;
-        if (ring) os64_media_output_ring(renderer.output);
-        if (wait) os64_bell_wait(&renderer.bell, wait);
+        if (ring) {
+            if (r == &offline) notify_window();
+            else if (r->output) os64_media_output_ring(r->output);
+        }
+        if (wait) os64_bell_wait(&r->bell, wait);
     }
 }
 
-static void *context_open(void)
+static bool link_context(Context *c)
 {
-    unsigned count = 0;
-    for (Context *c = renderer.contexts; c; c = c->next) ++count; // window owns list mutations
-    if (count >= CONTEXTS) return NULL;
+    if (c->linked) return true;
+    Renderer *r = c->length ? &offline : &live;
+    if (r->thread < 0) {
+        if (os64_bell_make(&r->bell) < 0) return false;
+        r->quit = false;
+        r->thread = os64_thread_named(render_main, r, c->length ? "audio-offline" : "web-audio");
+        if (r->thread < 0) { os64_bell_close(&r->bell); return false; }
+    }
+    os64_lock_acquire(&r->lock);
+    c->next = r->contexts;
+    r->contexts = c;
+    c->linked = true;
+    os64_lock_release(&r->lock);
+    return true;
+}
+
+static void *context_open(double rate, uint32_t channels, uint32_t length)
+{
+    if (contexts >= CONTEXTS || (!length && (rate != OS64_AUDIO_RATE || channels != 2))) return NULL;
     Context *c = os64_calloc(1, sizeof(*c));
     if (!c) return NULL;
-    if (renderer.thread < 0) {
-        renderer.output = yonder_media_shared_output();
-        if (!renderer.output || os64_bell_make(&renderer.bell) < 0) goto fail;
-        renderer.quit = false;
-        renderer.thread = os64_thread_named(render_main, NULL, "web-audio");
-        if (renderer.thread < 0) { os64_bell_close(&renderer.bell); goto fail; }
-    }
-    os64_media_queue_init(&c->queue, c->storage, LEAD);
-    c->voice = (os64_media_output_voice_t){.lock=&c->lock, .queue=&c->queue, .room=wake, .look=wake,
-        .refused=OS64_MEDIA_VOICE_PLAY_ON, .gain=1, .position=-1};
-    if (os64_media_output_add(renderer.output, &c->voice) < 0) goto fail;
-    os64_lock_acquire(&renderer.lock);
-    c->next = renderer.contexts;
-    renderer.contexts = c;
-    os64_lock_release(&renderer.lock);
+    c->graph = os64_media_graph_new(rate, channels, os64_calloc, os64_free);
+    if (!c->graph) { os64_free(c); return NULL; }
+    c->rate = rate;
+    c->channels = channels;
+    c->length = length;
+    ++contexts;
     return c;
-fail:
-    os64_free(c);
-    return NULL;
 }
 
 static void context_close(void *handle)
 {
     Context *c = handle;
-    os64_lock_acquire(&renderer.lock);
-    Context **p = &renderer.contexts;
-    while (*p != c) p = &(*p)->next;
-    *p = c->next;
-    os64_lock_release(&renderer.lock);
-    os64_lock_acquire(&c->lock);
-    c->voice.remove = true;
-    os64_lock_release(&c->lock);
-    os64_media_output_ring(renderer.output);
-    for (;;) {
+    Renderer *r = c->length ? &offline : &live;
+    if (c->linked) {
+        os64_lock_acquire(&r->lock);
+        Context **p = &r->contexts;
+        while (*p != c) p = &(*p)->next;
+        *p = c->next;
+        os64_lock_release(&r->lock);
+    }
+    if (c->admitted) {
         os64_lock_acquire(&c->lock);
-        bool gone = c->voice.gone;
+        c->voice.remove = true;
         os64_lock_release(&c->lock);
-        if (gone) break;
-        os64_sleep(1);
+        os64_media_output_ring(r->output);
+        for (;;) {
+            os64_lock_acquire(&c->lock);
+            bool gone = c->voice.gone;
+            os64_lock_release(&c->lock);
+            if (gone) break;
+            os64_sleep(1);
+        }
     }
+    if (c->linked && !r->contexts) {
+        os64_lock_acquire(&r->lock);
+        r->quit = true;
+        os64_lock_release(&r->lock);
+        os64_bell_ring(&r->bell);
+        os64_thread_join(r->thread, NULL);
+        os64_close(r->thread);
+        r->thread = -1;
+        os64_bell_close(&r->bell);
+        r->output = NULL;
+    }
+    os64_media_graph_free(c->graph);
+    --contexts;
     os64_free(c);
-    if (!renderer.contexts) {
-        os64_lock_acquire(&renderer.lock);
-        renderer.quit = true;
-        wake(NULL);
-        os64_lock_release(&renderer.lock);
-        os64_thread_join(renderer.thread, NULL);
-        os64_close(renderer.thread);
-        renderer.thread = -1;
-        os64_bell_close(&renderer.bell);
-    }
+}
+
+// Window thread. Defer the mixer until activation and a scheduled source.
+static void prepare_live(Context *c)
+{
+    if (c->admitted || !c->running) return;
+    if (!live.output) live.output = yonder_media_shared_output();
+    // Linking can wake an existing worker before the mixer returns.
+    // Preserve the first block until admission has a definite outcome.
+    os64_lock_acquire(&c->lock);
+    c->admitting = true;
+    os64_media_queue_init(&c->queue, c->storage, LEAD);
+    c->voice = (os64_media_output_voice_t){.lock=&c->lock, .queue=&c->queue, .room=wake, .look=wake,
+        .refused=OS64_MEDIA_VOICE_PLAY_ON, .gain=1, .position=-1};
+    os64_lock_release(&c->lock);
+    bool admitted = link_context(c) && live.output && os64_media_output_add(live.output, &c->voice) >= 0;
+    os64_lock_acquire(&c->lock);
+    c->admitted = admitted;
+    c->admitting = false;
+    os64_lock_release(&c->lock);
 }
 
 static void context_run(void *handle, bool run)
 {
     Context *c = handle;
     os64_lock_acquire(&c->lock);
-    if (run != c->running) {
-        c->elapsed_us = time_us(c);
-        c->resumed_us = os64_micros();
-        c->running = run;
-        if (!run) c->voice.wants = false;
-        else if (os64_media_queue_count(&c->queue)) c->voice.wants = true;
+    if (c->length && (!c->linked || c->cursor >= c->length || c->status)) {
+        os64_lock_release(&c->lock);
+        return;
     }
+    bool audible;
+    if (run != c->running) {
+        if (!c->length) {
+            c->elapsed_us = time_us(c);
+            c->resumed_us = os64_micros();
+            if (!run) c->voice.wants = false;
+            else if (c->admitted && os64_media_queue_count(&c->queue)) c->voice.wants = true;
+        }
+        c->running = run;
+    }
+    bool scheduled = !c->length && os64_media_graph_due(c->graph, UINT64_MAX, &audible) != UINT64_MAX;
     os64_lock_release(&c->lock);
-    wake(NULL);
-    os64_media_output_ring(renderer.output);
+    if (scheduled) prepare_live(c);
+    if (c->linked) os64_bell_ring(c->length ? &offline.bell : &live.bell);
+    if (c->admitted) os64_media_output_ring(live.output);
+}
+
+static double clock_seconds(Context *c)
+{
+    return c->length ? c->cursor / c->rate : time_us(c) / 1000000.0;
 }
 
 static double context_time(void *handle)
 {
     Context *c = handle;
-    return time_us(c) / 1000000.0; // running and the clock origins are window-owned
+    os64_lock_acquire(&c->lock);
+    double result = clock_seconds(c);
+    os64_lock_release(&c->lock);
+    return result;
 }
 
-static void *source_reserve(void *handle)
+static int edit(void *handle, os64_media_graph_change_t *cmd)
 {
     Context *c = handle;
-    Source *s = os64_calloc(1, sizeof(*s));
-    if (s) {
-        s->region.duration = -1;
-        os64_lock_acquire(&c->lock);
-        s->next = c->sources;
-        c->sources = s;
-        os64_lock_release(&c->lock);
+    os64_lock_acquire(&c->lock);
+    int result = os64_media_graph_edit(c->graph, cmd, clock_seconds(c));
+    os64_lock_release(&c->lock);
+    if (!c->length && !result) {
+        if (cmd->op == OS64_GRAPH_START) prepare_live(c);
+        if (c->linked && cmd->op != OS64_GRAPH_VALUE && cmd->op != OS64_GRAPH_ENDED) wake(NULL);
     }
-    return s;
-}
-void yonder_audio_source_duration(void *source, double input_frames)
-{
-    Source *s = source;
-    s->region.duration = input_frames;
+    return result;
 }
 
-static void source_start(void *handle, void *source, const float *const *planes,
-                         uint32_t channels, uint32_t length, float sample_rate,
-                         double when, double offset, double rate, bool connected)
+static bool submit_render(void *handle, float *const *planes)
 {
     Context *c = handle;
-    Source *s = source;
+    if (!c->length || c->linked || !notify_window || !link_context(c)) return false;
     os64_lock_acquire(&c->lock);
-    uint64_t start = frame_at(when);
-    uint64_t now = frame_at(context_time(c));
-    if (start < now) start = now;
-    s->empty = !length || s->region.duration == 0;
-    if (!s->empty) {
-        os64_media_buffer_source_init(&s->voice, planes, channels, length, sample_rate, OS64_AUDIO_RATE,
-                                      start, offset < length / (double)sample_rate ? offset * sample_rate : length);
-        s->region.offset = s->voice.position;
-    } else { s->voice.start_frame = start; s->voice.stop_frame = UINT64_MAX; }
-    s->rate = rate;
-    s->connected = connected;
-    s->started = true;
+    for (unsigned i = 0; i < c->channels; ++i) c->planes[i] = planes[i];
+    c->running = true;
     os64_lock_release(&c->lock);
-    wake(NULL);
+    os64_bell_ring(&offline.bell);
+    return true;
 }
-static void source_update(void *handle, void *source, double rate, bool connected, double stop)
+
+static int transition(void *handle)
 {
     Context *c = handle;
-    Source *s = source;
     os64_lock_acquire(&c->lock);
-    s->rate = rate;
-    s->connected = connected;
-    if (stop >= 0) os64_media_buffer_source_stop(&s->voice, frame_at(stop));
+    int status = c->status;
+    c->status = 0;
     os64_lock_release(&c->lock);
-    wake(NULL);
+    return status;
 }
-static bool source_ended(void *handle, void *source)
+
+static bool pause_at(void *handle, double seconds)
 {
     Context *c = handle;
-    Source *s = source;
+    if (!(seconds >= 0 && seconds < c->length / c->rate)) return false;
+    uint64_t frame = ((uint64_t)(seconds * c->rate) + QUANTUM - 1) / QUANTUM * QUANTUM;
     os64_lock_acquire(&c->lock);
-    bool done = s->voice.ended && context_time(c) * OS64_AUDIO_RATE >= s->voice.ended_frame;
+    unsigned i = 0;
+    while (i < c->pending && c->pauses[i] < frame) ++i;
+    bool ok = c->pending < PAUSES && frame >= c->cursor && frame < c->length &&
+              (i == c->pending || c->pauses[i] != frame);
+    if (ok) {
+        for (unsigned j = c->pending; j > i; --j) c->pauses[j] = c->pauses[j - 1];
+        c->pauses[i] = frame;
+        ++c->pending;
+    }
     os64_lock_release(&c->lock);
-    return done;
+    return ok;
 }
-static void source_release(void *handle, void *source)
-{
-    Context *c = handle;
-    Source *s = source;
-    os64_lock_acquire(&c->lock);
-    Source **p = &c->sources;
-    while (*p != s) p = &(*p)->next;
-    *p = s->next;
-    os64_lock_release(&c->lock);
-    os64_free(s);
-    wake(NULL);
-}
-const os64_dom_audio_live_t yonder_audio_live_ops = {
-    context_open, context_close, context_run, context_time, source_reserve,
-    source_start, source_update, source_ended, source_release
+
+const os64_dom_audio_graph_t yonder_audio_graph_ops = {
+    context_open, context_close, context_time, context_run, edit, submit_render, transition, pause_at
 };

@@ -47,7 +47,6 @@ void os64_free(void *p) { free(p); }
 void *os64_memset(void *d, int c, size_t n) { return memset(d, c, n); }
 void *os64_memcpy(void *d, const void *s, size_t n) { return memcpy(d, s, n); }
 void *os64_memmove(void *d, const void *s, size_t n) { return memmove(d, s, n); }
-void *os64_memset(void *d, int c, size_t n) { return memset(d, c, n); }
 int os64_memcmp(const void *a, const void *b, size_t n) { return memcmp(a, b, n); }
 size_t os64_strlen(const char *s) { return strlen(s); }
 bool os64_streq(const char *a, const char *b) { return strcmp(a, b) == 0; }
@@ -98,6 +97,9 @@ int64_t os64_thread_named(int64_t (*fn)(void *), void *arg, const char *name)
 }
 
 /* ── the player and the output ────────────────────────────────────────── */
+
+yonder_net_tap_t *yonder_net_tap_like(const yonder_net_tap_t *tap) { (void)tap; return NULL; }
+void yonder_net_tap_done(yonder_net_tap_t *tap) { (void)tap; }
 
 static bool s_refuse_player;
 static os64_media_player_config_t s_cfg;
@@ -282,49 +284,83 @@ static void refused_helper(void)
 // heard_all once the PCM submitted before disconnect has reached the ear.
 static void disconnected_source(void)
 {
-    Context c = {0};
-    Source *s = source_reserve(&c);
-    Source *other = source_reserve(&c);
+    Context c = {.rate=48000, .channels=2, .admitted=true};
+    c.graph = os64_media_graph_new(48000, 2, calloc, free);
     float samples[QUANTUM] = {0.5f};
     const float *planes[] = {samples};
     bool ring = false;
-    check(s && other, "reserve two live sources");
-    if (!s || !other) {
-        if (s) source_release(&c, s);
-        if (other) source_release(&c, other);
-        return;
-    }
     os64_media_queue_init(&c.queue, c.storage, QUANTUM);
     context_run(&c, true);
-    source_start(&c, s, planes, 1, QUANTUM, OS64_AUDIO_RATE, 0, 0, 0, true);
-    service(&c, &ring);
-    check(c.voice.wants && os64_media_queue_count(&c.queue) == QUANTUM, "connected source fills the queue");
-    source_start(&c, other, planes, 1, QUANTUM, OS64_AUDIO_RATE, 0, 0, 0, true);
-    source_update(&c, s, 0, false, -1);
-    service(&c, &ring);
-    check(c.voice.wants && !os64_media_queue_ended(&c.queue), "second connected source keeps the mixer active");
-    source_update(&c, other, 0, false, -1);
-    uint64_t before = s->voice.next_frame;
+#define CHANGE(...) check(!edit(&c, &(os64_media_graph_change_t){__VA_ARGS__}), #__VA_ARGS__)
+    for (unsigned id = 1; id <= 2; ++id) {
+        CHANGE(.op=OS64_GRAPH_CREATE, .node=id, .target=OS64_GRAPH_BUFFER);
+        CHANGE(.op=OS64_GRAPH_CONNECT, .node=id);
+        CHANGE(.op=OS64_GRAPH_AUTOMATE, .node=id, .param=1);
+        CHANGE(.op=OS64_GRAPH_START, .node=id, .c=-1, .planes=planes, .channels=1, .length=QUANTUM, .rate=48000);
+        c.admitting = true;
+        uint64_t cursor = c.cursor;
+        check(service(&c, &ring) == OS64_WAIT_FOREVER && c.cursor == cursor, "admission preserves first block");
+        c.admitting = false;
+        service(&c, &ring);
+        check(c.voice.wants && !os64_media_queue_ended(&c.queue) &&
+              os64_media_queue_count(&c.queue) == QUANTUM, "connected source keeps the mixer active");
+        CHANGE(.op=OS64_GRAPH_DISCONNECT, .node=id);
+    }
+    uint64_t before = c.cursor;
     ring = false;
     service(&c, &ring);
     check(os64_media_queue_ended(&c.queue) && c.voice.wants && ring, "disconnect announces the queued tail");
-    check(s->voice.next_frame > before && !s->voice.ended, "disconnected source advances with a full queue");
+    check(c.cursor > before, "disconnected graph advances with a full queue");
     os64_media_queue_take(&c.queue, NULL, QUANTUM, NULL);
     c.voice.heard_all = true;
     ring = false;
     service(&c, &ring);
-    check(!c.voice.wants && ring && !s->voice.ended, "heard tail releases output while source remains active");
-    source_update(&c, s, 0, true, -1);
+    check(!c.voice.wants && ring, "heard tail releases output while source remains active");
+    CHANGE(.op=OS64_GRAPH_CONNECT, .node=1);
     service(&c, &ring);
     check(c.voice.wants && !c.voice.heard_all && os64_media_queue_count(&c.queue) == QUANTUM,
           "reconnecting resumes output");
-    source_update(&c, s, 1, false, -1);
+    CHANGE(.op=OS64_GRAPH_AUTOMATE, .node=1, .param=1, .a=1);
+    CHANGE(.op=OS64_GRAPH_DISCONNECT, .node=1);
     c.voice.refused_device = true;
     service(&c, &ring);
     check(!c.voice.wants && !os64_media_queue_count(&c.queue), "disconnect drops the tail on device refusal");
-    check(s->voice.ended, "disconnected source reaches its natural end");
-    source_release(&c, other);
-    source_release(&c, s);
+    os64_media_graph_change_t done = {.op=OS64_GRAPH_ENDED, .node=1};
+    check(!os64_media_graph_edit(c.graph, &done, 1) && done.result, "disconnected source reaches its natural end");
+    os64_media_graph_free(c.graph);
+#undef CHANGE
+}
+
+static void audio_notify(void) {}
+
+static void offline_driver(void)
+{
+    int before = s_started;
+    yonder_audio_graph_init(audio_notify);
+    Context *c = context_open(44100, 1, 257);
+    Context *idle = context_open(48000, 2, 0);
+    check(c && idle && before == s_started && !live.output, "construction needs no renderer or mixer");
+    context_close(idle);
+    float samples[258] = {0}, *out[] = {samples};
+    samples[257] = 22;
+    check(pause_at(c, 1./44100) && !pause_at(c, 2./44100), "one pause per quantum");
+    s_refuse_threads = true;
+    check(!submit_render(c, out), "worker admission failure permits retry");
+    s_refuse_threads = false;
+    check(submit_render(c, out) && s_started == before + 1 && !live.output, "bounded offline worker");
+    bool ring = false;
+    render_offline(c, &ring);
+    check(!ring && c->cursor == 128, "first quantum");
+    render_offline(c, &ring);
+    check(ring && transition(c) == 2 && !transition(c) && !c->running, "pause relinquishes worker");
+    context_run(c, true);
+    ring = false;
+    render_offline(c, &ring);
+    render_offline(c, &ring);
+    check(ring && transition(c) == 1 && c->cursor == 384 && samples[257] == 22,
+        "complete clock rounds up while the last output copy stops at length");
+    context_close(c);
+    check(!contexts && !offline.contexts && offline.thread < 0, "offline renderer teardown");
 }
 
 int main(void)
@@ -336,6 +372,7 @@ int main(void)
     refused_loader();
     refused_helper();
     disconnected_source();
+    offline_driver();
     printf("yonder media threads host: %d checks, %d failed\n", checks, failures);
     return failures ? 1 : 0;
 }

@@ -1,6 +1,7 @@
 #include "internal.h"
 #include "audio_buffer.h"
 #include <math.h>
+#include "../libmedia/include/os64/media_graph.h"
 
 #ifndef LIBDOM_AUDIO_JS
 #define LIBDOM_AUDIO_JS "libdom/audio_context.js"
@@ -9,41 +10,50 @@ __asm__(".section .rodata\n.hidden d_audio_js, d_audio_js_end\n"
         "d_audio_js:\n.incbin \"" LIBDOM_AUDIO_JS "\"\nd_audio_js_end:\n.byte 0\n.previous");
 extern const char d_audio_js[], d_audio_js_end[];
 
-typedef struct DLiveSource {
-    struct DLiveSource *next;
+typedef struct DAudioSource {
+    struct DAudioSource *next;
     DAudioSamples samples;
     void *handle;
     uint32_t id;
-} DLiveSource;
+} DAudioSource;
 
-typedef struct DLiveContext {
-    struct DLiveContext *next;
-    DLiveSource *sources;
+typedef struct DAudioContext {
+    struct DAudioContext *next;
+    DAudioSource *sources;
     void *handle;
-    uint32_t id;
-} DLiveContext;
+    uint32_t id, length, channels;
+    float rate;
+    JSValue output, complete;
+    bool rendering;
+    int status;
+} DAudioContext;
 
 typedef struct DAudioDecode {
     struct DAudioDecode *next;
     void *handle;
     JSValue complete;
     size_t bytes;
-    uint32_t context, channels, frames;
+    uint32_t context, channels, frames, rate;
     int status;
 } DAudioDecode;
 
-static void release_source(os64_dom_t *dom, DLiveContext *c, DLiveSource **link)
+static void release_source(os64_dom_t *dom, DAudioContext *c, DAudioSource **link)
 {
-    DLiveSource *s = *link;
+    DAudioSource *s = *link;
     *link = s->next;
-    dom->audio_live->release(c->handle, s->handle);
+    if (dom->audio_graph) {
+        if (c->handle) {
+            os64_media_graph_change_t release = {.op=OS64_GRAPH_RELEASE, .node=s->id};
+            dom->audio_graph->edit(c->handle, &release);
+        }
+    } else dom->audio_live->release(c->handle, s->handle);
     d_audio_samples_release(&s->samples);
     d_free(dom, s);
 }
 
-static void close_context(os64_dom_t *dom, DLiveContext **link)
+static void close_context(os64_dom_t *dom, DAudioContext **link)
 {
-    DLiveContext *c = *link;
+    DAudioContext *c = *link;
     *link = c->next;
     for (DAudioDecode *job = dom->audio_jobs; job; job = job->next) {
         if (job->context == c->id && job->handle) {
@@ -53,18 +63,42 @@ static void close_context(os64_dom_t *dom, DLiveContext **link)
             job->status = -2;
         }
     }
+    if (dom->audio_graph) {
+        dom->audio_graph->close(c->handle);
+        c->handle = NULL;
+        JS_FreeValueRT(dom->engine, c->complete);
+        JS_FreeValueRT(dom->engine, c->output);
+    }
     while (c->sources) release_source(dom, c, &c->sources);
-    dom->audio_live->close(c->handle);
+    if (c->handle) dom->audio_live->close(c->handle);
     d_free(dom, c);
 }
+static bool ended(os64_dom_t *dom, DAudioContext *c, DAudioSource *s)
+{
+    if (!dom->audio_graph) return dom->audio_live->ended(c->handle, s->handle);
+    os64_media_graph_change_t cmd = {.op=OS64_GRAPH_ENDED, .node=s->id};
+    return !dom->audio_graph->edit(c->handle, &cmd) && cmd.result != 0;
+}
+
+void os64_dom_set_audio_graph(os64_dom_t *dom, const os64_dom_audio_graph_t *provider)
+{
+    if (dom && !dom->audio_contexts) dom->audio_graph = provider;
+}
+
 // Sample lifetime follows rendering even if the page cancels a notification
 // timer. A later finished query for a reaped source sees its completion.
 void d_audio_contexts_reap(os64_dom_t *dom)
 {
-    for (DLiveContext *c = dom->audio_contexts; c; c = c->next) {
-        DLiveSource **link = &c->sources;
+    for (DAudioContext *c = dom->audio_contexts; c; c = c->next) {
+        DAudioSource **link = &c->sources;
         while (*link) {
-            if (dom->audio_live->ended(c->handle, (*link)->handle)) release_source(dom, c, link);
+            if (dom->audio_graph) {
+                // Keep the controls readable until the Window snapshots
+                // their final values and acknowledges the ended source.
+                if ((*link)->samples.channels && ended(dom, c, *link))
+                    d_audio_samples_release(&(*link)->samples);
+                link = &(*link)->next;
+            } else if (ended(dom, c, *link)) release_source(dom, c, link);
             else link = &(*link)->next;
         }
     }
@@ -72,7 +106,9 @@ void d_audio_contexts_reap(os64_dom_t *dom)
 
 void os64_dom_set_audio_decode(os64_dom_t *dom, const os64_dom_audio_decode_t *provider)
 {
-    if (dom && !dom->audio_jobs) dom->audio_decode = provider;
+    if (dom && !dom->audio_jobs)
+        dom->audio_decode = provider && provider->submit && provider->poll && provider->copy && provider->release
+            ? provider : NULL;
 }
 
 static void drop_decode(os64_dom_t *dom, DAudioDecode *job)
@@ -90,6 +126,9 @@ static JSValue decode(JSContext *ctx, JSValueConst self, int argc, JSValueConst 
     uint32_t context;
     if (argc != 3 || !d_is_array_buffer(argv[0]) || !JS_IsFunction(ctx, argv[1]) || JS_ToUint32(ctx, &context, argv[2]))
         return JS_ThrowTypeError(ctx, "Expected an ArrayBuffer");
+    uint32_t rate = 48000;
+    for (DAudioContext *c = dom->audio_contexts; c; c = c->next)
+        if (c->id == context) rate = (uint32_t)c->rate;
     int resizable = d_resizable_buffer_source(dom, ctx, argv[0]);
     if (resizable < 0) return JS_EXCEPTION;
     if (resizable) return JS_ThrowTypeError(ctx, "Expected a fixed ArrayBuffer");
@@ -110,13 +149,14 @@ static JSValue decode(JSContext *ctx, JSValueConst self, int argc, JSValueConst 
     DAudioDecode *job = NULL;
     if (dom->audio_decode && bytes && count < 8 && bytes <= ((size_t)64 << 20) - queued) {
         job = d_alloc(dom, sizeof(*job));
-        if (job) job->handle = dom->audio_decode->submit(&dom->audio_decode_owner, input, bytes, 48000);
+        if (job) job->handle = dom->audio_decode->submit(&dom->audio_decode_owner, input, bytes, rate);
     }
     JS_DetachArrayBuffer(ctx, argv[0]);
     if (!job || !job->handle) {
         if (job) d_free(dom, job);
         return d_error(ctx, "EncodingError", "Audio decode unavailable or over budget");
     }
+    job->rate = rate;
     job->context = context;
     job->bytes = bytes;
     job->complete = JS_DupValue(ctx, argv[1]);
@@ -124,9 +164,50 @@ static JSValue decode(JSContext *ctx, JSValueConst self, int argc, JSValueConst 
     return JS_UNDEFINED;
 }
 
-bool d_audio_decode_poll(os64_dom_t *dom)
+static bool render_ready(const os64_dom_t *dom, DAudioContext *c)
+{
+    if (!c->rendering) return false;
+    if (!c->status) c->status = dom->audio_graph->poll(c->handle);
+    return c->status != 0;
+}
+
+static bool render_fire(os64_dom_t *dom, DAudioContext *c, os64_js_outcome_t *outcome)
+{
+    const char *name = "[Web Audio render]";
+    if (os64_js_realm_task_begin(dom->realm, OS64_JS_ABI_ID, name, outcome) != OS64_JS_OK) return false;
+    os64_js_outcome_t access;
+    JSContext *ctx = os64_js_realm_context(dom->realm, OS64_JS_ABI_ID, &access);
+    if (ctx) {
+        int status = c->status;
+        c->status = 0;
+        JSValue complete = JS_DupValue(ctx, c->complete);
+        JSValue buffer = status == 1 ? JS_DupValue(ctx, c->output) : JS_NULL;
+        if (status != 2) {
+            c->rendering = false;
+            JS_FreeValue(ctx, c->complete);
+            JS_FreeValue(ctx, c->output);
+            c->complete = c->output = JS_UNDEFINED;
+        }
+        JSValueConst args[] = {JS_NewInt32(ctx, status), buffer};
+        os64_js_outcome_t call;
+        os64_js_realm_call(dom->realm, OS64_JS_ABI_ID, complete, JS_UNDEFINED, 2, args, NULL, &call);
+        d_outcome_fold(outcome, &call);
+        if (call.status == OS64_JS_EXCEPTION) d_errors_fire(dom, outcome);
+        JS_FreeValue(ctx, buffer);
+        JS_FreeValue(ctx, complete);
+    } else d_outcome_fold(outcome, &access);
+    d_task_finish(dom, outcome);
+    d_task_close(dom, name, outcome);
+    return true;
+}
+
+// Cache transitions until the selected Window runs its media task. Frames
+// can be selected without a root media-element update in the same turn.
+bool d_audio_jobs_poll(const os64_dom_t *dom)
 {
     bool ready = false;
+    for (DAudioContext *c = dom->audio_contexts; c; c = c->next)
+        if (render_ready(dom, c)) ready = true;
     for (DAudioDecode *job = dom->audio_jobs; job; job = job->next) {
         if (!job->status) job->status = dom->audio_decode->poll(job->handle, &job->channels, &job->frames);
         if (job->status) ready = true;
@@ -134,15 +215,10 @@ bool d_audio_decode_poll(os64_dom_t *dom)
     return ready;
 }
 
-bool d_audio_decode_due(const os64_dom_t *dom)
+bool d_audio_jobs_fire(os64_dom_t *dom, os64_js_outcome_t *outcome)
 {
-    for (DAudioDecode *job = dom->audio_jobs; job; job = job->next)
-        if (job->status) return true;
-    return false;
-}
-
-bool d_audio_decode_fire(os64_dom_t *dom, os64_js_outcome_t *outcome)
-{
+    for (DAudioContext *c = dom->audio_contexts; c; c = c->next)
+        if (render_ready(dom, c)) return render_fire(dom, c, outcome);
     DAudioDecode **link = &dom->audio_jobs;
     while (*link && !(*link)->status) link = &(*link)->next;
     DAudioDecode *job = *link;
@@ -153,7 +229,7 @@ bool d_audio_decode_fire(os64_dom_t *dom, os64_js_outcome_t *outcome)
     os64_js_outcome_t access;
     JSContext *ctx = os64_js_realm_context(dom->realm, OS64_JS_ABI_ID, &access);
     if (ctx) {
-        JSValue value = job->status > 0 ? d_audio_decoded_buffer(dom, ctx, job->channels, job->frames, 48000, job->handle)
+        JSValue value = job->status > 0 ? d_audio_decoded_buffer(dom, ctx, job->channels, job->frames, job->rate, job->handle)
                                         : JS_NULL;
         bool closed = job->status == -2;
         JSValue complete = JS_DupValue(ctx, job->complete);
@@ -201,21 +277,121 @@ void os64_dom_set_audio_source_duration(os64_dom_t *dom, os64_dom_audio_source_d
     if (dom) dom->audio_source_duration = set_duration;
 }
 
-enum { OPEN, RUN, CLOCK, CLOSE, START, UPDATE, FINISHED };
+enum { OPEN, RUN, CLOCK, CLOSE, START, UPDATE, FINISHED, GRAPH, EDIT, RENDER, PAUSE };
+static JSValue graph_command(os64_dom_t *dom, JSContext *ctx, DAudioContext *c,
+                             int argc, JSValueConst *argv, int op)
+{
+    const os64_dom_audio_graph_t *graph = dom->audio_graph;
+    if (!graph) return d_error(ctx, "NotSupportedError", "Audio graph unavailable");
+    if (op == RENDER) {
+        if (!c->length || c->rendering || argc != 2 || !JS_IsFunction(ctx, argv[1]))
+            return d_error(ctx, "InvalidStateError", "Cannot render this context");
+        float *planes[D_AUDIO_CHANNELS];
+        JSValue buffer = d_audio_render_buffer(dom, ctx, c->channels, c->length, c->rate, planes);
+        if (JS_IsException(buffer)) return buffer;
+        if (!graph->render(c->handle, planes)) {
+            JS_FreeValue(ctx, buffer);
+            return d_error(ctx, "NotSupportedError", "Offline renderer unavailable");
+        }
+        c->rendering = true;
+        c->output = buffer;
+        c->complete = JS_DupValue(ctx, argv[1]);
+        return JS_UNDEFINED;
+    }
+    if (op == PAUSE) {
+        double when;
+        if (!c->length || argc != 2 || !JS_IsNumber(argv[1]) || JS_ToFloat64(ctx, &when, argv[1]) ||
+            !graph->pause_at(c->handle, when))
+            return d_error(ctx, "InvalidStateError", "Invalid suspension time");
+        return JS_UNDEFINED;
+    }
+    os64_media_graph_change_t cmd = {0};
+    int32_t action;
+    if (argc != 9) return JS_ThrowTypeError(ctx, "Invalid graph command");
+    for (int i = 1; i <= 7; ++i)
+        if (!JS_IsNumber(argv[i])) return JS_ThrowTypeError(ctx, "Invalid graph number");
+    if (JS_ToInt32(ctx, &action, argv[1]) || JS_ToUint32(ctx, &cmd.node, argv[2]) ||
+        JS_ToInt32(ctx, &cmd.target, argv[3]) || JS_ToInt32(ctx, &cmd.param, argv[4]) ||
+        JS_ToFloat64(ctx, &cmd.a, argv[5]) || JS_ToFloat64(ctx, &cmd.b, argv[6]) ||
+        JS_ToFloat64(ctx, &cmd.c, argv[7])) return JS_EXCEPTION;
+    cmd.op = action;
+    DAudioSource *s = NULL;
+    if (cmd.op == OS64_GRAPH_RELEASE || cmd.op == OS64_GRAPH_ASSIGN) {
+        DAudioSource **link = &c->sources;
+        while (*link && (*link)->id != cmd.node) link = &(*link)->next;
+        if (!*link || cmd.op == OS64_GRAPH_RELEASE) {
+            if (*link) release_source(dom, c, link);
+            return JS_UNDEFINED;
+        }
+        s = *link;
+        if (s->samples.channels || ended(dom, c, s)) return JS_UNDEFINED;
+    }
+    if (cmd.op == OS64_GRAPH_START || cmd.op == OS64_GRAPH_ASSIGN) {
+        if (!s) s = d_alloc(dom, sizeof(*s));
+        if (!s) return JS_ThrowOutOfMemory(ctx);
+        if (!JS_IsNull(argv[8]) && d_audio_buffer_acquire(ctx, argv[8], &s->samples) < 0) {
+            if (cmd.op == OS64_GRAPH_START) d_free(dom, s);
+            return JS_EXCEPTION;
+        }
+        s->id = cmd.node;
+        cmd.planes = s->samples.planes;
+        cmd.channels = s->samples.channels;
+        cmd.length = s->samples.length;
+        cmd.rate = s->samples.rate;
+    } else if (!JS_IsNull(argv[8])) {
+        size_t offset, bytes, total;
+        JSValue backing = JS_GetTypedArrayBuffer(ctx, argv[8], &offset, &bytes, NULL);
+        if (JS_IsException(backing)) return JS_EXCEPTION;
+        uint8_t *base = JS_GetArrayBuffer(ctx, &total, backing);
+        JS_FreeValue(ctx, backing);
+        if (!base || offset > total || bytes > total - offset || offset % sizeof(float) ||
+            bytes % sizeof(float) || bytes / sizeof(float) > UINT32_MAX)
+            return JS_ThrowTypeError(ctx, "Invalid graph data");
+        cmd.data = (const float *)(base + offset);
+        cmd.count = bytes / sizeof(float);
+    }
+    int result = graph->edit(c->handle, &cmd);
+    if (s) {
+        if (result) {
+            d_audio_samples_release(&s->samples);
+            if (cmd.op == OS64_GRAPH_START) d_free(dom, s);
+        } else if (cmd.op == OS64_GRAPH_START) { s->next = c->sources; c->sources = s; }
+    }
+    if (result == OS64_GRAPH_MISSING) return d_error(ctx, "InvalidAccessError", "No such connection");
+    if (result == OS64_GRAPH_OVERLAP) return d_error(ctx, "NotSupportedError", "Overlapping automation");
+    if (result == OS64_GRAPH_FULL) return JS_ThrowRangeError(ctx, "Graph capacity exceeded");
+    if (result) return JS_ThrowRangeError(ctx, "Invalid graph change");
+    return JS_NewFloat64(ctx, cmd.result);
+}
+
+
 static JSValue command(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int op, JSValue *data)
 {
     (void)self;
     os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);
     if (!dom) return JS_EXCEPTION;
     const os64_dom_audio_live_t *live = dom->audio_live;
+    const os64_dom_audio_graph_t *graph = dom->audio_graph;
+    if (op == GRAPH) return JS_NewBool(ctx, graph != NULL);
     if (op == OPEN) {
+        double rate;
+        uint32_t channels, length;
+        if (argc != 3 || !JS_IsNumber(argv[0]) || !JS_IsNumber(argv[1]) || !JS_IsNumber(argv[2]) ||
+            JS_ToFloat64(ctx, &rate, argv[0]) || JS_ToUint32(ctx, &channels, argv[1]) ||
+            JS_ToUint32(ctx, &length, argv[2]) || !(rate >= 8000 && rate <= 96000) ||
+            !channels || channels > D_AUDIO_CHANNELS || (!graph && (length || !live)))
+            return d_error(ctx, "NotSupportedError", "Unsupported audio context");
         unsigned count = 0;
-        for (DLiveContext *c = dom->audio_contexts; c; c = c->next) ++count;
+        for (DAudioContext *c = dom->audio_contexts; c; c = c->next) ++count;
         if (count >= 8 || dom->audio_handle_id == UINT32_MAX)
             return d_error(ctx, "NotSupportedError", "AudioContext limit reached");
-        DLiveContext *c = d_alloc(dom, sizeof(*c));
+        DAudioContext *c = d_alloc(dom, sizeof(*c));
         if (!c) return JS_ThrowOutOfMemory(ctx);
-        c->handle = live->open();
+        c->channels = channels;
+        c->length = length;
+        c->rate = rate;
+        c->complete = c->output = JS_UNDEFINED;
+        c->handle = graph ? graph->open(rate, channels, length) : live->open();
         if (!c->handle) { d_free(dom, c); return d_error(ctx, "NotSupportedError", "Audio renderer unavailable"); }
         c->id = ++dom->audio_handle_id;
         c->next = dom->audio_contexts;
@@ -225,19 +401,22 @@ static JSValue command(JSContext *ctx, JSValueConst self, int argc, JSValueConst
     uint32_t id;
     if (!argc || !JS_IsNumber(argv[0]) || JS_ToUint32(ctx, &id, argv[0]) < 0)
         return JS_ThrowTypeError(ctx, "Invalid audio context");
-    DLiveContext **link = &dom->audio_contexts;
+    DAudioContext **link = &dom->audio_contexts;
     while (*link && (*link)->id != id) link = &(*link)->next;
-    DLiveContext *c = *link;
+    DAudioContext *c = *link;
     if (!c) return d_error(ctx, "InvalidStateError", "AudioContext closed");
-    if (op == CLOCK) return JS_NewFloat64(ctx, live->time(c->handle));
+    if (op >= EDIT) return graph_command(dom, ctx, c, argc, argv, op);
+    if (op == CLOCK) return JS_NewFloat64(ctx, graph ? graph->time(c->handle) : live->time(c->handle));
     if (op == CLOSE) { close_context(dom, link); return JS_UNDEFINED; }
     if (op == RUN) {
         bool run = argc > 1 && JS_ToBool(ctx, argv[1]);
-        if (run && !(dom->media_provider.activated && dom->media_provider.activated(dom->media_provider.opaque)))
+        if (!c->length && run && !(dom->media_provider.activated && dom->media_provider.activated(dom->media_provider.opaque)))
             return JS_FALSE;
-        live->run(c->handle, run);
+        if (graph) graph->run(c->handle, run);
+        else live->run(c->handle, run);
         return JS_TRUE;
     }
+    if (graph && op != FINISHED) return JS_ThrowTypeError(ctx, "Expected a graph command");
     if (op == START) {
         double when, offset, rate;
         if (argc != 7 || !JS_IsNumber(argv[2]) || !JS_IsNumber(argv[3]) || !JS_IsNumber(argv[4]) ||
@@ -252,7 +431,7 @@ static JSValue command(JSContext *ctx, JSValueConst self, int argc, JSValueConst
             if (!dom->audio_source_duration) return d_error(ctx, "NotSupportedError", "Source duration unavailable");
         }
         if (dom->audio_handle_id == UINT32_MAX) return JS_ThrowRangeError(ctx, "Audio source limit reached");
-        DLiveSource *s = d_alloc(dom, sizeof(*s));
+        DAudioSource *s = d_alloc(dom, sizeof(*s));
         if (!s) return JS_ThrowOutOfMemory(ctx);
         s->handle = live->reserve(c->handle);
         if (!s->handle) { d_free(dom, s); return JS_ThrowOutOfMemory(ctx); }
@@ -270,12 +449,12 @@ static JSValue command(JSContext *ctx, JSValueConst self, int argc, JSValueConst
         return JS_NewUint32(ctx, s->id);
     }
     if (argc < 2 || !JS_IsNumber(argv[1]) || JS_ToUint32(ctx, &id, argv[1])) return JS_ThrowTypeError(ctx, "Invalid source");
-    DLiveSource **source = &c->sources;
+    DAudioSource **source = &c->sources;
     while (*source && (*source)->id != id) source = &(*source)->next;
     if (!*source) return JS_TRUE;
     if (op == FINISHED) {
-        if (!live->ended(c->handle, (*source)->handle)) return JS_FALSE;
-        release_source(dom, c, source);
+        if (!ended(dom, c, *source)) return JS_FALSE;
+        if (!graph) release_source(dom, c, source);
         return JS_TRUE;
     }
     double rate, stop;
@@ -290,12 +469,16 @@ int d_audio_context_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global
 {
     JSValue helpers = JS_NewObjectProto(ctx, JS_NULL);
     if (JS_IsException(helpers)) return -1;
-    const char *names[] = {"open", "run", "time", "close", "start", "update", "finished"};
+    const char *names[] = {"open", "run", "time", "close", "start", "update", "finished", "graph", "edit", "render", "pause"};
     int rc = -1;
-    for (int op = OPEN; op <= FINISHED; ++op)
+    for (int op = OPEN; op <= PAUSE; ++op)
         if (d_method(dom, ctx, helpers, names[op], command, 0, op) < 0) goto done;
     if (d_method(dom, ctx, helpers, "decode", decode, 3, 0) < 0) goto done;
+    JSRuntime *rt = JS_GetRuntime(ctx);
+    int strip = JS_GetStripInfo(rt);
+    JS_SetStripInfo(rt, strip | JS_STRIP_SOURCE);
     JSValue install = JS_Eval(ctx, d_audio_js, d_audio_js_end - d_audio_js, "[Web Audio]", JS_EVAL_TYPE_GLOBAL);
+    JS_SetStripInfo(rt, strip);
     if (!JS_IsException(install)) {
         JSValueConst args[] = {global, helpers};
         JSValue result = JS_Call(ctx, install, JS_UNDEFINED, 2, args);

@@ -36,21 +36,21 @@ static int64_t host_frame_request(int64_t handle, uint32_t flags)
 #include "os64/conf.h"
 #include <sys/wait.h>
 #include <unistd.h>
+#include <time.h>
 extern os64_image_status_t image_decode_gif(const uint8_t *,size_t,os64_image_t *);
 extern os64_image_status_t fixture_gif_sequence_decode(const uint8_t *,size_t,os64_image_sequence_t **);
 extern void fixture_gif_sequence_free(os64_image_sequence_t *);
 extern const os64_image_frame_t *fixture_gif_sequence_frame(const os64_image_sequence_t *);
 extern os64_image_status_t fixture_gif_sequence_default(const os64_image_sequence_t *,os64_image_t *);
 extern os64_image_status_t fixture_gif_sequence_next(os64_image_sequence_t *);
-/* media.h, hosted: there is no sound here (libmedia, its threads and
- * /dev/audio are the OS's). A session never opens, which the element sees
- * as its network error, so the rest is never reached; libdom's own suite
- * (tools/test_dom_media.inc) plays the element against a fake host. */
+/* Offline Web Audio uses the real render worker. The host polls for
+ * transitions between turns and has no encoded audio decoder or device.
+ * Media element sessions use the fakes below. */
 const os64_dom_audio_decode_t yonder_audio_decode_ops = {0};
 void yonder_audio_decode_init(int64_t window, uint32_t bit) { (void)window; (void)bit; }
 void yonder_audio_decode_shutdown(void) {}
-const os64_dom_audio_live_t yonder_audio_live_ops = {0};
-void yonder_audio_source_duration(void *source, double input_frames) { (void)source; (void)input_frames; }
+static void offline_ready(void) {}
+
 void yonder_media_start(const yonder_media_env_t *env) { (void)env; }
 void yonder_media_stop(void) {}
 /* Unless `fake_media_on`: then a session opens and plays, a long clip
@@ -9041,6 +9041,9 @@ static char *classic_source(const char *directory, const char *name)
     check(read==(size_t)length,"consumer source reads");
     return source;
 }
+
+static bool frames_js(const char *code);
+
 static void web_audio_page_cases(void)
 {
     char *html = classic_source("tools/pages", "web-audio-buffer.html");
@@ -9056,8 +9059,49 @@ static void web_audio_page_cases(void)
         probe_drop();
         check(s_audio_sample_bytes == 0, "leaving the page releases its audio samples");
     }
-    s_web_audio = false;
     free(html);
+    html = classic_source("tools/pages", "web-audio-offline.html");
+    if (html) {
+        yonder_audio_graph_init(offline_ready);
+        probe_page(html, true);
+        for (unsigned i = 0; i < 2000 && probe_text_is("result", "Rendering"); ++i) {
+            media_turn();
+            script_turn();
+            nanosleep(&(struct timespec){.tv_nsec=1000000}, NULL);
+        }
+        check(probe_text_is("result", "PASS"), "offline page completes through the worker and Window");
+        if (!probe_text_is("result", "PASS")) fprintf(stderr, "render: %s\n", probe_text_of("result"));
+        if (getenv("YONDER_WEB_AUDIO_SAMPLES")) printf("%s\n", probe_text_of("samples"));
+        probe_drop();
+        check(!s_audio_sample_bytes, "offline page releases acquired and rendered buffers");
+        free(html);
+    }
+    if (s_frames_switch) {
+        probe_page("<p id=out>waiting</p><iframe id=f></iframe>", true);
+        frames_turn();
+        check(frames_js("const f=document.getElementById('f'), w=f.contentWindow;"
+                        "const c=new w.OfflineAudioContext(1,257,44100), t=c.createConstantSource();"
+                        "t.connect(c.destination);t.start();c.startRendering().then(b=>"
+                        "document.getElementById('out').textContent=b.getChannelData(0)[256]===1?'child':'bad');"),
+              "start a child Window render");
+        for (unsigned i=0; i<300 && probe_text_is("out","waiting"); ++i) {
+            media_turn();
+            script_turn();
+            nanosleep(&(struct timespec){.tv_nsec=1000000}, NULL);
+        }
+        check(probe_text_is("out","child"), "deliver samples from a child Window");
+        check(frames_js("const f=document.getElementById('f'), w=f.contentWindow;"
+                        "const c=new w.OfflineAudioContext(1,4096,44100);"
+                        "c.startRendering().then(()=>document.getElementById('out').textContent='stale');"
+                        "f.remove();document.body.appendChild(document.createElement('iframe'));"),
+              "remove frame with a pending render");
+        frames_turn();
+        for (unsigned i=0; i<8; ++i) { media_turn(); script_turn(); }
+        check(probe_text_is("out","child"), "retired Window cannot deliver into its replacement");
+        probe_drop();
+        check(!s_audio_sample_bytes, "child teardown releases private render planes");
+    }
+    s_web_audio = false;
 }
 static void classic_downloaded_cases(void)
 {
@@ -9248,7 +9292,6 @@ static void hover_batch_cases(void)
     }
 }
 
-#include <time.h>
 static double hover_seconds(void)
 {
     struct timespec ts;clock_gettime(CLOCK_MONOTONIC,&ts);
