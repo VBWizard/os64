@@ -737,10 +737,32 @@ static void test_gif(void)
               "GIF pixel budget refuses");
     ok(g_alloc_largest == 0, "GIF pixel limit allocates nothing");
     memcpy(b, base, sizeof b);
-    b[32] = 0x10; // Clears the EOI code, retaining the expected pixels.
+    b[32] = 0x10; // The second Clear becomes a pixel: five pixels for four.
     eq_status(os64_image_decode(b, sizeof b, &img), OS64_IMAGE_MALFORMED,
-              "GIF exact pixels still need EOI");
+              "GIF raster with more pixels than its frame");
     ok(img.pixels == NULL, "GIF LZW failure publishes nothing");
+    // The one-pixel transparent placeholder: Clear and one pixel in its one
+    // data byte, and no end code, which a raster that has given every pixel
+    // does without. The same stream for a two-pixel frame is short.
+    const uint8_t pixel[] = {
+        'G','I','F','8','9','a', 1,0,1,0, 0x80,0,0,
+        0,0,0, 255,255,255,
+        0x21,0xf9,4,1,0,0,0,0,
+        0x2c,0,0,0,0,1,0,1,0,0, 2,1,0x44,0,0x3b
+    };
+    eq_status(os64_image_decode(pixel, sizeof pixel, &img), OS64_IMAGE_OK,
+              "GIF one-pixel placeholder without an end code decodes");
+    if (img.pixels) {
+        ok(img.width == 1 && img.height == 1, "GIF placeholder is one pixel");
+        eq_u32(img.pixels[0], 0, "GIF placeholder pixel is transparent");
+    }
+    os64_image_free(&img);
+    uint8_t short_frame[sizeof pixel];
+    memcpy(short_frame, pixel, sizeof short_frame);
+    short_frame[6] = short_frame[32] = 2;
+    eq_status(os64_image_decode(short_frame, sizeof short_frame, &img), OS64_IMAGE_MALFORMED,
+              "GIF raster that ends short of its pixels without an end code");
+    ok(img.pixels == NULL, "GIF short raster publishes nothing");
 }
 
 // OS64_IMAGE_ACCEPT names what the front door decodes: every type on it has
