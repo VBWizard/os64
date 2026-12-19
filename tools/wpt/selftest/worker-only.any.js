@@ -1,2 +1,4 @@
 // META: global=dedicatedworker
-test(function() {}, "not run: its globals name no window");
+test(function() {
+  assert_true(GLOBAL.isWorker());
+}, "a .any.js whose globals name only a dedicated worker runs there alone");
