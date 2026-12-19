@@ -2,7 +2,7 @@
 
 A page creates a sound in memory or decodes it from bytes, then schedules independent plays of the same buffer. A game effect, a drum machine and an interface chime use the same API. WA.1 covers buffers, sources, gain and a stereo destination. HTML media elements retain their streaming player. The podcast visualizer in DEBTS also needs a media-element source and an analyser. [Implementation tracker](WEB_AUDIO_TRACKER.csv) · [Web Audio specification](https://www.w3.org/TR/webaudio-1.0/)
 
-[Node lifetime and binding changes under review](WEB_AUDIO_LIFETIME.md)
+[Node lifetime and binding changes](WEB_AUDIO_LIFETIME.md)
 cover constructor rollback, reclamation, receiver checks and the pressure
 tests required before merge. The current implementation is described below.
 
@@ -87,7 +87,7 @@ alone is insufficient because a cancelled decode can still be unwinding.
 | suspend(time) → suspended | Register a future boundary, including before start. Truncate to a sample then round up to a quantum. Reject negative, past, duplicate and out-of-duration requests. At the boundary relinquish the worker, retain the job, graph and buffer and resolve the suspend promise on the Window. |
 | resume → running | Reject before start or after close. Resume at the saved cursor with graph edits applied. A running context can resolve immediately. |
 | Success → closed | Window consumes the ticket once, freezes the rounded clock, releases render borrows, resolves with the original buffer and dispatches complete with that same buffer in OfflineAudioCompletionEvent. The task checkpoint runs promise reactions. JS retention now governs the result charge. |
-| Node loses its last use (proposed) | The Window releases the branch after script handles, scheduled inputs and processing tails have gone. See the [node lifecycle table](WEB_AUDIO_LIFETIME.md#lifecycle-and-exits). |
+| Node loses its last use | The Window releases the branch after script handles, scheduled inputs and processing tails have gone. See the [node lifecycle table](WEB_AUDIO_LIFETIME.md#lifecycle-and-exits). |
 | Explicit close → closed | Stop queued, running or paused work, fence borrows, reject the pending render with AbortError and pending pauses with InvalidStateError. Release the private result, resolve close and suppress complete. A second close rejects. |
 | Provider reports failure → closed | Fence and release as for cancellation. Reject the render and pending pauses on the owning Window. No partial buffer escapes. Production worker creation failures use the admission refusal path. |
 | Navigation, frame removal or realm retirement | Invalidate delivery first, withdraw the ticket and fence borrows before releasing planes and JS roots. Discard undelivered results. A replacement realm cannot reap the old task. |
@@ -133,14 +133,19 @@ destination, 2,048 edges, 4,096 reserved timeline entries, 262,144 copied
 curve values, four shared built-in waves and eight custom wave banks.
 An offline context can queue 128 pauses. A finished source releases its
 samples as the Window reaps it. The ended notification snapshots the
-controls and retires the node. Other graph nodes remain until close.
+controls and retires the node. A Window sweep reclaims unused branches,
+preserving routes from held nodes, scheduled sources and pending compressor
+output. Abandoned idle contexts can return admission before navigation.
+The binding admits eight contexts and the program admits sixteen.
+Invalid numeric render size hints outside one frame through six seconds
+are rejected before admission. Custom block sizes remain unsupported.
 Graph storage has separate capacity limits from the realm PCM budget.
 The live driver runs at 48 kHz. Its 1,536-frame queue and lock sharing with
 the mixer still need the WA.1.3 latency and contention work below.
 
 ### Native graph memory
 
-On the x86-64 build at `4dc76fada`, one `Node` occupies 16,744 bytes,
+On x86-64, one `Node` occupies 16,744 bytes,
 including 16,384 bytes of planar block storage even for a mono node.
 At 512 nodes the nodes alone cost **8,572,928 bytes per graph** or
 **137,166,848 bytes across sixteen graphs**. These allocations use
@@ -161,6 +166,9 @@ row gives a conservative bound of 20.52 MiB at 48 kHz or 45.83 MiB at
 96 kHz per graph. Compressors and custom oscillators compete for node
 slots. This estimate excludes allocator overhead, temporary replacement
 storage, context and binding records, JS objects, PCM and worker stacks.
+The Window's `DAudioContext` costs another 16,504 bytes, including its
+sweep workspace and token pointers. Each lifetime record takes 12 bytes
+before allocator overhead.
 
 ### Running the checks
 
@@ -170,6 +178,15 @@ covers sample ownership, rejection, pause, resume, close and retirement.
 For the browser fixture use `web_audio = on` with modern scripts and
 `file:///tests/pages/web-audio-offline.html`. It should show PASS with
 six readings. The page needs no output device or gesture.
+
+Open `file:///tests/pages/web-audio-lifetime.html` and click **Run checks**.
+The silent page must show PASS. It times the next creation after dropping
+511 gains, refusal with 511 held, and refusal in the next task. It repeats
+with 40,000 additional retained objects. The measurements include binding
+and graph work. Automatic collection can run before a timed call. The
+scripted host uses a synthetic clock, so record elapsed times on hardware.
+The graph still rejects excess live nodes. The page exercises that refusal
+deliberately.
 
 For a numerical comparison, save the reference browser's headless
 `--dump-dom` output after the page shows PASS. Run the host once with

@@ -1,7 +1,7 @@
 # Web Audio lifetime review
 
 **Reviewed design against `4dc76fada`.**
-The [tracker](WEB_AUDIO_TRACKER.csv) carries WA.2.13–19 and WA.1.18.
+The [tracker](WEB_AUDIO_TRACKER.csv) carries WA.2.13–20 and WA.1.18.
 The [current engine](WEB_AUDIO.md) keeps its two drivers, one libmedia
 graph, 128-frame blocks, audio algorithms and admission limits.
 
@@ -24,7 +24,7 @@ Three rules govern behavior under pressure.
 
 ## Evidence and order
 
-The Yonder scripted host reproduced three failures on this revision.
+The Yonder scripted host reproduced three failures on `4dc76fada`.
 The [configuration change and rollback](WEB_AUDIO.md#shared-graph-and-offline-rendering)
 and [measured graph sizes](WEB_AUDIO.md#native-graph-memory) address review
 items 6 and 7. Include the configuration change in the PR description.
@@ -44,10 +44,10 @@ Audio by default in this work.
 ## Ownership from script to the worker
 
 **Script.** QuickJS's `js_map_mark` traces the value of a weak-map entry.
-Our `contexts` value points to its key through `c.context`. The parameter
-map has a similar path through `p.s.gain`. The context's `controls` and
-`meters` also hold node state strongly. A finalizer on a wrapper alone
-would miss a retained parameter and leave those paths in place.
+A context map whose value names its key through `c.context` would keep
+the context alive. A parameter map would have a similar path through
+`p.s.gain`. The binding avoids both paths and keeps the context's control
+and meter references weak.
 
 * Put context, node and parameter state in private fields. Use lexical
   accessors inside the installer. A node and its parameters share the
@@ -65,8 +65,8 @@ would miss a retained parameter and leave those paths in place.
   bookkeeping. Do not call page-overridable setters or iterators while
   publishing, retiring or taking a snapshot.
 
-**Binding.** Give each node state and each context state its own
-private JS token. The token owns one reference to a small native lifetime
+**Binding.** Give each graph node and each context a private JS token.
+The destination shares the context lifetime. The token owns one reference to a small native lifetime
 record. The binding holds the other reference. The record has a
 dead bit and carries no JS value, graph pointer or borrowed binding pointer.
 The finalizer sets the bit and drops its reference. Explicit retirement
@@ -77,12 +77,12 @@ script, edits a graph, takes a renderer lock, joins a thread or frees PCM.
 **Renderer.** The Window maps live records to context-local IDs. Add a graph
 sweep operation to the provider. The binding's existing `OS64_GRAPH_RELEASE`
 path looks up a `DAudioSource` and would silently ignore an effect ID.
-Pass a bounded list of protected IDs to the sweep. libmedia
-receives numbers, retains no pointer to this list and computes the keep
+Pass protected slot numbers to the sweep in a fixed-size table. libmedia
+retains no pointer to this table and computes the keep
 set under the same context lock as `edit`. Workers never inspect JS state.
 The legacy direct-source provider keeps its own release protocol.
 A collected wrapper can leave a live processor behind. Keep its occupied
-binding slot until the graph returns its ID. A context that never submitted
+binding slot until the graph reports its retirement. A context that never submitted
 a render can retire as a unit, including internally scheduled sources,
 once the context and all its external handles are unreachable and no
 operation needs delivery. Hold a live context
@@ -133,16 +133,17 @@ The node ID may advance on failure. It must never wrap onto a live ID.
    and a temporary outgoing adjacency list. The transitive render order
    can be stale when topology is dirty. Compact the survivors and
    rewrite the 2,048 or fewer edges in one pass, preserving their order.
-   Invalidate the render order and reachability cache. Return retired IDs
+   Invalidate the render order and reachability cache. Return retired slots
    to the binding. Detach storage under the lock and free it on the Window
    after unlocking. Keep sweep work linear in nodes and edges.
 4. Check capacity before mutating the graph or acquiring samples so a
    retry cannot repeat either action. This path runs inside event dispatch
-   too. The dispatch guard applies to the periodic safe point. Drain already-dead records first.
+   too. The dispatch guard applies to the periodic safe point.
+   Drain already-dead records first.
    If still full, allow one cycle collection on the owning runtime outside
-   locks, then one sweep and retry. Do this before borrowing any mutable
-   record across collection. Recheck ownership and capacity afterward.
-   Drain recorded deaths even after a failed retry. Suppress further
+   locks, then one sweep and retry. Collection records deaths without
+   modifying the binding's lists. The command holds the current context
+   through its script state. Recheck capacity before committing. Suppress further
    forced collections for a second on that graph or binding if the
    collection freed nothing. Keep genuine allocation errors distinct.
    At the program limit, reclaim known dead records on the owning Window.
@@ -150,7 +151,7 @@ The node ID may advance on failure. It must never wrap onto a live ID.
    edge, event, curve and custom-wave capacity separately. Collection
    cannot reclaim events on a still-live timeline.
 
-**Tail proof.** The existing graph-wide `tail` is a scheduling hint. It
+**Tail proof.** The graph-wide `tail` reports pending output to the Window. It
 cannot identify which processor still has samples in its delay line.
 Track pending signal per compressor in rendered frames using the kernel's
 actual delay. Preserve its output width until the delayed channels drain.
@@ -198,6 +199,31 @@ loop. The cycle must release without waiting for an `ended` event.
 | Context pressure | Discard 32 of each context kind in one binding. Hold eight, refuse the ninth, drop one and retry. Fill sixteen across bindings. Keep a pending pause, render and decode alive through collection. Test an abandoned graph containing acquired input. |
 | Tail and teardown | Test mono and stereo impulses, chained compressors, suspend, final disconnect, close inside `ended`, navigation while ready and late finalization after slot reuse. Check allocation counts and sample charges independently. |
 | Browser | Rerun both DOM engines, media thread and graph tests, Yonder with frames off and on, the six numerical renders, interface comparison and the twelve pinned WPT directories. Inspect new failures individually. Keep ASan, UBSan and leak detection enabled. |
+
+### Host results
+
+* With a collection at each safe point, both Web Audio DOM probes pass
+  308 checks each. In two runs of 4,096 one-frame notes, the fake sink
+  verifies both stereo channels, intervening silence and one end per note.
+  Each batch of 64 returns to the destination plus any held master gain.
+  These runs use a synchronous graph provider and do not measure threads.
+* The same probes exercise a 4,096-gain listener, cycles through source
+  listeners, a parameter without its wrapper, 32 contexts of each kind,
+  a future live source whose handler closes its context, a loop before
+  and after suspension,
+  custom waves, timelines, curves, routing limits and the cooldown clock.
+* The graph probe compares mono and stereo impulses through two compressors
+  with and without sweeping after each block. Allocation refusal during
+  setup restores the graph's allocation count.
+* The Yonder media thread probe drives an admitted voice for 4,096 notes.
+  It reads the queued stereo output after retiring each branch and checks
+  that the thread count stays fixed. It also fills the sixteen-context
+  program limit, closes one context and admits a replacement.
+* The [browser checks](WEB_AUDIO.md#running-the-checks) exercise the
+  lifetime page in both frame modes. The twelve Web Audio directories
+  retain their pinned passes. Three render size checks previously passed
+  through unrelated admission failures. Both constructors now validate
+  the size bounds with no other contexts open.
 
 **Forced collection.** With collection at each safe point, drop a playing
 context whose handler closes it, a future source, a loop and a context

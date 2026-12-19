@@ -8,6 +8,8 @@
 #pragma GCC visibility push(default)
 
 #define OS64_GRAPH_FRAMES 128
+#define OS64_GRAPH_NODES 512
+#define OS64_GRAPH_EDGES 2048
 typedef struct os64_media_graph os64_media_graph_t;
 
 typedef enum {
@@ -20,16 +22,31 @@ typedef enum {
     OS64_GRAPH_CREATE, OS64_GRAPH_CHANNELS, OS64_GRAPH_CONNECT, OS64_GRAPH_DISCONNECT,
     OS64_GRAPH_AUTOMATE, OS64_GRAPH_RATE, OS64_GRAPH_VALUE, OS64_GRAPH_START,
     OS64_GRAPH_STOP, OS64_GRAPH_ENDED, OS64_GRAPH_RELEASE, OS64_GRAPH_LOOP,
-    OS64_GRAPH_WAVE, OS64_GRAPH_REDUCTION, OS64_GRAPH_ASSIGN
+    OS64_GRAPH_WAVE, OS64_GRAPH_REDUCTION, OS64_GRAPH_ASSIGN,
+    OS64_GRAPH_SWEEP, OS64_GRAPH_DRAINING
 } os64_media_graph_op_t;
 
 // Optional initial state committed in the same edit as node creation.
 // The bit mask selects parameter values supplied by the constructor.
 typedef struct {
-    unsigned channels, mode, shape, specified;
+    // Nonzero slots are unique within a binding and stable through compaction.
+    // Direct clients using slot zero retain their nodes until explicit release.
+    unsigned slot, channels, mode, shape, specified;
     bool discrete, loop, raw;
     double loop_start, loop_end, values[5];
 } os64_media_graph_init_t;
+
+// Window-owned sweep workspace. The provider disposes detached storage
+// after dropping its render lock. The retired slot IDs survive disposal.
+typedef struct {
+    bool hold[OS64_GRAPH_NODES], retired[OS64_GRAPH_NODES];
+    void *detached[OS64_GRAPH_NODES];
+    unsigned count;
+    uint16_t first[OS64_GRAPH_NODES], next[OS64_GRAPH_EDGES];
+    uint16_t queue[OS64_GRAPH_NODES], remap[OS64_GRAPH_NODES];
+} os64_media_graph_sweep_t;
+
+void os64_media_graph_dispose(os64_media_graph_t *, os64_media_graph_sweep_t *);
 
 // Node 0 is the destination. Parameter slots are one-based, with zero
 // denoting an audio input. On disconnect, -1 selects all destinations.
@@ -46,6 +63,7 @@ typedef struct os64_media_graph_change {
     float rate;
     double result;
     const os64_media_graph_init_t *init;
+    os64_media_graph_sweep_t *sweep;
 } os64_media_graph_change_t;
 
 typedef enum {

@@ -639,6 +639,7 @@ struct os64_dom {
     uint64_t audio_decode_owner;
     struct DAudioContext *audio_contexts;
     uint32_t audio_handle_id;
+    uint64_t audio_collect_after;
     os64_dom_image_provider_t image_provider;
     os64_dom_draw_image_fn draw_image_observer;
     void *draw_image_opaque;
@@ -1951,6 +1952,7 @@ int d_bars_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 int d_external_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 int d_crypto_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 void d_audio_contexts_reap(os64_dom_t *dom);
+void d_audio_sweep(os64_dom_t *dom);
 bool d_audio_jobs_poll(const os64_dom_t *);
 bool d_audio_jobs_fire(os64_dom_t *, os64_js_outcome_t *);
 bool d_is_array_buffer(JSValueConst value);

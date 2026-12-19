@@ -5,7 +5,7 @@
 #include "media_dsp.h"
 #include <math.h>
 
-enum { NODES = 512, EDGES = 2048, EVENTS = 4096, POINTS = 262144,
+enum { NODES = OS64_GRAPH_NODES, EDGES = OS64_GRAPH_EDGES, EVENTS = 4096, POINTS = 262144,
        QUANTUM = OS64_GRAPH_FRAMES, CHANNELS = 32 };
 
 typedef struct {
@@ -21,6 +21,7 @@ typedef struct {
     Param param[5];
     MediaWave *wave;
     bool custom;
+    uint16_t slot, tail;
     double phase, loop_start, loop_end, start_fraction;
     bool loop;
     MediaCompressor *compressor;
@@ -36,7 +37,7 @@ struct os64_media_graph {
     double rate;
     unsigned size, edges, events, points, custom_waves;
     MediaWave *builtin[4];
-    uint64_t tail;
+    bool tail;
     Node *node[NODES];
     Edge edge[EDGES];
     bool dirty;
@@ -81,24 +82,98 @@ static Node *create(Graph *g, uint32_t id, unsigned kind)
     return n;
 }
 
-static void destroy(Graph *g, unsigned index)
+// Return admission under the edit lock. A sweep can free storage later
+// because no renderer retains a node pointer across that lock.
+static void uncharge(Graph *g, Node *n)
 {
-    Node *n = g->node[index];
+    for (unsigned i = 0; i < n->params; ++i) {
+        os64_media_param_t *p = &n->param[i].timeline;
+        g->events -= p->capacity;
+        for (unsigned j = 0; j < p->count; ++j) {
+            os64_media_event_t *e = &p->segments[j].event;
+            if (e->kind == OS64_PARAM_CURVE) g->points -= e->points;
+        }
+    }
+    if (n->custom) --g->custom_waves;
+}
+
+static void dispose(Graph *g, Node *n)
+{
     for (unsigned i = 0; i < n->params; ++i) {
         os64_media_param_t *p = &n->param[i].timeline;
         for (unsigned j = 0; j < p->count; ++j) {
             os64_media_event_t *e = &p->segments[j].event;
-            if (e->kind == OS64_PARAM_CURVE) {
-                g->points -= e->points;
-                g->release((void *)e->curve);
-            }
+            if (e->kind == OS64_PARAM_CURVE) g->release((void *)e->curve);
         }
-        g->events -= p->capacity;
         if (p->segments) g->release(p->segments);
     }
     if (n->compressor) g->release(n->compressor);
-    if (n->custom) { g->release(n->wave); --g->custom_waves; }
+    if (n->custom) g->release(n->wave);
     g->release(n);
+}
+
+void os64_media_graph_dispose(Graph *g, os64_media_graph_sweep_t *w)
+{
+    while (w->count) dispose(g, w->detached[--w->count]);
+}
+
+static void sweep(Graph *g, os64_media_graph_sweep_t *w)
+{
+    unsigned end = 0;
+    for (unsigned i = 0; i < NODES; ++i) w->retired[i] = false;
+    // The render order may be stale. Follow outgoing audio and parameter
+    // edges from each root, including processors still emitting delayed PCM.
+    for (unsigned i = 0; i < g->size; ++i) {
+        Node *n = g->node[i];
+        w->first[i] = UINT16_MAX;
+        bool root = !n->slot || w->hold[n->slot] || n->started || n->tail;
+        w->remap[i] = root ? 0 : UINT16_MAX;
+        if (root) w->queue[end++] = i;
+    }
+    for (unsigned i = 0; i < g->edges; ++i) {
+        unsigned from = g->edge[i].from;
+        w->next[i] = w->first[from];
+        w->first[from] = i;
+    }
+    for (unsigned i = 0; i < end; ++i) {
+        for (unsigned j = w->first[w->queue[i]]; j != UINT16_MAX; j = w->next[j]) {
+            unsigned to = g->edge[j].to;
+            if (w->remap[to] == UINT16_MAX) {
+                w->remap[to] = 0;
+                w->queue[end++] = to;
+            }
+        }
+    }
+    if (end == g->size) return;
+    unsigned kept = 0;
+    for (unsigned i = 0; i < g->size; ++i) {
+        Node *n = g->node[i];
+        if (w->remap[i] != UINT16_MAX) {
+            w->remap[i] = kept;
+            g->node[kept++] = n;
+        } else {
+            uncharge(g, n);
+            w->retired[n->slot] = true;
+            w->detached[w->count++] = n;
+        }
+    }
+    g->size = kept;
+    kept = 0;
+    for (unsigned i = 0; i < g->edges; ++i) {
+        Edge e = g->edge[i];
+        e.from = w->remap[e.from];
+        e.to = w->remap[e.to];
+        if (e.from != UINT16_MAX && e.to != UINT16_MAX) g->edge[kept++] = e;
+    }
+    g->edges = kept;
+    g->dirty = true;
+}
+
+static void destroy(Graph *g, unsigned index)
+{
+    Node *n = g->node[index];
+    uncharge(g, n);
+    dispose(g, n);
     --g->size;
     g->node[index] = g->node[g->size];
     unsigned kept = 0;
@@ -174,14 +249,13 @@ static Result schedule(Graph *g, os64_media_param_t *p, const Change *cmd, doubl
         if (!list) {
             if (copy) g->release(copy);
             return OS64_GRAPH_NOMEM;
-        } else {
-            for (unsigned i = 0; i < old; ++i) list[i] = p->segments[i];
-            if (p->segments) g->release(p->segments);
-            p->segments = list;
-            p->capacity += extra;
-            g->events += extra;
-            result = os64_media_param_schedule(p, e, now);
         }
+        for (unsigned i = 0; i < old; ++i) list[i] = p->segments[i];
+        if (p->segments) g->release(p->segments);
+        p->segments = list;
+        p->capacity += extra;
+        g->events += extra;
+        result = os64_media_param_schedule(p, e, now);
     }
     if (result != OS64_PARAM_OK) {
         if (copy) g->release(copy);
@@ -251,6 +325,8 @@ static uint64_t frame(Graph *g, double t)
 static Result initialize(Graph *g, Node *n, const Change *c, double now)
 {
     const os64_media_graph_init_t *init = c->init;
+    if (init->slot >= NODES) return OS64_GRAPH_INVALID;
+    n->slot = init->slot;
     Change channels = {.op=OS64_GRAPH_CHANNELS, .node=n->id, .a=init->channels,
                        .b=init->mode, .c=init->discrete};
     Result result = os64_media_graph_edit(g, &channels, now);
@@ -279,6 +355,15 @@ Result os64_media_graph_edit(Graph *g, Change *c, double now)
 {
     if (!g || !c || !isfinite(now) || now < 0 || !isfinite(c->a) ||
         !isfinite(c->b) || !isfinite(c->c)) return OS64_GRAPH_INVALID;
+    if (c->op == OS64_GRAPH_SWEEP) {
+        if (!c->sweep || c->sweep->count) return OS64_GRAPH_INVALID;
+        sweep(g, c->sweep);
+        return OS64_GRAPH_OK;
+    }
+    if (c->op == OS64_GRAPH_DRAINING) {
+        c->result = g->tail;
+        return OS64_GRAPH_OK;
+    }
     unsigned index = find(g, c->node);
     if (c->op == OS64_GRAPH_CREATE) {
         if (index < g->size || c->node > INT32_MAX || c->target < 0 ||
@@ -444,6 +529,10 @@ uint64_t os64_media_graph_due(Graph *g, uint64_t through, bool *audible)
     for (unsigned i = 1; i < g->size; ++i) {
         Node *n = g->node[i];
         os64_media_buffer_source_t *v = &n->voice;
+        if (n->tail) {
+            next = 0;
+            if (n->audible) *audible = true;
+        }
         if (!n->started || v->ended) continue;
         uint64_t due = v->start_frame < v->stop_frame ? v->start_frame : v->stop_frame;
         if (due < next) next = due;
@@ -451,7 +540,6 @@ uint64_t os64_media_graph_due(Graph *g, uint64_t through, bool *audible)
             n->audible && (n->kind != OS64_GRAPH_BUFFER || (v->length && n->region.duration != 0)))
             *audible = true;
     }
-    if (g->tail) { *audible = true; return 0; }
     return next;
 }
 
@@ -607,7 +695,7 @@ static void source(Graph *g, unsigned index, uint64_t first, float **out)
 void os64_media_graph_render(Graph *g, uint64_t first, float *const *planes)
 {
     if (g->dirty) order(g);
-    if (g->tail <= first) g->tail = 0;
+    g->tail = false;
     for (unsigned k = 0; k < g->size; ++k) {
         unsigned index = g->order[k];
         Node *n = g->node[index];
@@ -620,6 +708,8 @@ void os64_media_graph_render(Graph *g, uint64_t first, float *const *planes)
                     in->channels > channels) channels = in->channels;
             }
             if (n->mode == 2 || (n->mode == 1 && channels > n->count)) channels = n->count;
+            // A stereo impulse can outlive the edge that supplied it.
+            if (n->tail && n->channels > channels) channels = n->channels;
             n->channels = channels;
         }
         if (n->kind == OS64_GRAPH_BUFFER && n->voice.length) n->channels = n->voice.channels;
@@ -632,14 +722,13 @@ void os64_media_graph_render(Graph *g, uint64_t first, float *const *planes)
             if (!n->muted) add(g, index, 0, out, n->channels, QUANTUM);
         }
         else if (n->compressor) {
-            if (n->muted) continue;
-            add(g, index, 0, out, n->channels, QUANTUM);
+            if (n->muted && !n->tail) continue;
+            if (!n->muted) add(g, index, 0, out, n->channels, QUANTUM);
             float values[5];
             for (unsigned j = 0; j < 5; ++j) parameter(g, index, j + 1, first, &values[j]);
-            for (unsigned c = 0; c < n->channels; ++c)
-                for (unsigned i = 0; i < QUANTUM; ++i)
-                    if (out[c][i] && n->audible) g->tail = first + QUANTUM + (unsigned)(.006 * g->rate);
             media_compress(n->compressor, g->rate, values, out, n->channels);
+            n->tail = n->compressor->pending;
+            if (n->tail) g->tail = true;
         } else if (n->kind == OS64_GRAPH_GAIN) {
             if (n->muted) continue;
             add(g, index, 0, out, n->channels, QUANTUM);

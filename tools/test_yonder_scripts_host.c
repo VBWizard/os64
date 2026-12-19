@@ -9060,6 +9060,21 @@ static void web_audio_page_cases(void)
         check(s_audio_sample_bytes == 0, "leaving the page releases its audio samples");
     }
     free(html);
+    html = classic_source("tools/pages", "web-audio-lifetime.html");
+    if (html) {
+        probe_page(html, true);
+        script_turn(); // Install the page listener before dispatching the click.
+        check(frames_js("document.getElementById('start').click()"), "start audio capacity checks inside dispatch");
+        for (unsigned i=0; i<30 && probe_text_is("result","Checking"); ++i) {
+            now_ms += 5;
+            script_turn();
+        }
+        check(probe_text_is("result","PASS"), "Web Audio lifetime and heap pressure page");
+        if (!probe_text_is("result","PASS")) fprintf(stderr,"lifetime: %s\n",probe_text_of("result"));
+        if (getenv("YONDER_WEB_AUDIO_TIMINGS")) fprintf(stderr,"%s\n",probe_text_of("report"));
+        probe_drop();
+        free(html);
+    }
     html = classic_source("tools/pages", "web-audio-offline.html");
     if (html) {
         yonder_audio_graph_init(offline_ready);

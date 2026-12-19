@@ -74,10 +74,14 @@ void media_compress(MediaCompressor *s, float rate, const float values[5], float
         float goal = (float)asin(s->detector) / half_pi;
         float speed = envelope_rate(s, goal, attack, release);
         for (unsigned i = base; i < base + 32; ++i) {
+            // Advance by rendered frames, independent of wall clock gaps.
+            if (s->pending) --s->pending;
+            if (channels == 1) s->history[1][s->write] = 0;
             float peak = 0;
             for (unsigned c = 0; c < channels; ++c) {
                 float input = planes[c][i];
                 s->history[c][s->write] = input;
+                if (input != 0) s->pending = delay;
                 if (isfinite(input) && fabs(input) > peak) peak = fabs(input);
             }
             float level = peak > .0001f ? shape(&t, peak) / peak : 1;

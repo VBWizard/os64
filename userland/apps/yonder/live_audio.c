@@ -292,8 +292,12 @@ static int edit(void *handle, os64_media_graph_change_t *cmd)
     Context *c = handle;
     os64_lock_acquire(&c->lock);
     int result = os64_media_graph_edit(c->graph, cmd, clock_seconds(c));
+    // The mixer can still own the last block after the final source ends.
+    if (!result && cmd->op == OS64_GRAPH_DRAINING && c->running && c->voice.wants)
+        cmd->result = 1;
     os64_lock_release(&c->lock);
-    if (!c->length && !result) {
+    if (!result && cmd->op == OS64_GRAPH_SWEEP) os64_media_graph_dispose(c->graph, cmd->sweep);
+    if (!c->length && !result && cmd->op != OS64_GRAPH_DRAINING) {
         if (cmd->op == OS64_GRAPH_START) prepare_live(c);
         if (c->linked && cmd->op != OS64_GRAPH_VALUE && cmd->op != OS64_GRAPH_ENDED) wake(NULL);
     }

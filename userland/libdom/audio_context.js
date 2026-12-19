@@ -1,6 +1,18 @@
 (function install(global, host) {
     "use strict";
-    const contexts = new WeakMap(), nodes = new WeakMap(), params = new WeakMap(), results = new WeakMap();
+    // Private fields keep the state cycles visible to the collector. A
+    // weak-map value pointing back to its key is a strong path in QuickJS.
+    let contextOf, nodeOf, paramOf;
+    const object = v => v !== null && (typeof v === "object" || typeof v === "function");
+    const Weak = global.WeakRef, Set = global.Set;
+    const bind = f => Function.prototype.call.bind(f);
+    const deref = bind(Weak.prototype.deref), add = bind(Set.prototype.add), remove = bind(Set.prototype.delete);
+    const visit = bind(Set.prototype.forEach), clear = bind(Set.prototype.clear);
+    const size = bind(Object.getOwnPropertyDescriptor(Set.prototype, "size").get);
+    const min = Math.min, maxValue = Math.max, fround = Math.fround, finite = Number.isFinite;
+    const indexOf = bind(Array.prototype.indexOf);
+    const weakGet = bind(WeakMap.prototype.get), weakSet = bind(WeakMap.prototype.set);
+    const slots = host.slots();
     const internal = {}, AudioBuffer = global.AudioBuffer, Float32Array = global.Float32Array;
     const timer = global.setTimeout.bind(global), cancel = global.clearTimeout.bind(global);
     const invalid = message => new DOMException(message, "InvalidStateError");
@@ -15,12 +27,12 @@
     const modes = ["max","clamped-max","explicit"];
     function illegal() { throw new TypeError("Illegal invocation"); }
     function contextState(self, offline) {
-        const c = contexts.get(self);
+        const c = contextOf(self);
         if (!c || (offline !== undefined && !!c.length !== offline)) illegal();
         return c;
     }
     function nodeState(self, kind) {
-        const s = nodes.get(self);
+        const s = nodeOf(self);
         if (!s || (kind !== undefined && kind !== s.kind)) illegal();
         return s;
     }
@@ -29,13 +41,13 @@
         if (s.kind !== BUFFER && s.kind !== CONSTANT && s.kind !== OSCILLATOR) illegal();
         return s;
     }
-    function parameter(self) { return params.get(self) || illegal(); }
+    function parameter(self) { return paramOf(self) || illegal(); }
     function number(v) {
         v = +v;
-        if (!Number.isFinite(v)) throw new TypeError("Expected a finite audio value");
+        if (!finite(v)) throw new TypeError("Expected a finite audio value");
         return v;
     }
-    const sample = v => number(Math.fround(number(v)));
+    const sample = v => number(fround(number(v)));
     function seconds(v) {
         v = number(v);
         if (v < 0) throw new RangeError("Expected a nonnegative time");
@@ -53,33 +65,57 @@
         state[key] = typeof fn === "function" ? fn : null;
         if (state[key]) target.addEventListener(key, state[key]);
     }
-    function state(c, name) {
+    function initialNotification(ref) {
+        return () => {
+            const c = deref(ref);
+            if (c) c.context.dispatchEvent(new Event("statechange"));
+        };
+    }
+    function state(c, name, opening=false) {
         if (name === c.state) return;
         c.state = name;
-        timer(() => c.context.dispatchEvent(new Event("statechange")), 0);
+        // No listener can have been registered during construction. Avoid
+        // keeping a batch of discarded, already activated contexts alive.
+        timer(opening ? initialNotification(new Weak(c)) :
+              () => c.context.dispatchEvent(new Event("statechange")), 0);
     }
     function freeze(s) {
-        for (const p of s.controls)
-            p.value = Math.min(p.max, Math.max(p.min, edit(s, VALUE, 0, p.slot)));
+        for (let i = 1; i <= s.nparams; ++i) {
+            const p = s.controls[i];
+            p.value = min(p.max, maxValue(p.min, edit(s, VALUE, 0, p.slot)));
+        }
     }
     function reap(c) {
-        for (const node of c.active) {
-            if (!c.id) break;
-            const s = nodes.get(node);
-            if (!host.finished(c.id, s.voice)) continue;
+        visit(c.active, node => {
+            if (!c.id) return;
+            const s = nodeOf(node);
+            if (!host.finished(c.id, s.voice)) return;
             if (c.graph) {
                 freeze(s);
-                c.controls.delete(s);
+                c.refs[s.slot] = null;
                 edit(s, RELEASE);
             }
-            c.active.delete(node);
+            remove(c.active, node);
             s.voice = 0;
             s.ended = true;
             node.dispatchEvent(new Event("ended"));
+        });
+    }
+    // A Window delivery owns its context independently of the timer used
+    // to observe progress. Offline render and decode own their callbacks.
+    function pin(c, work) {
+        const needed = !!(work || c.pending.length || c.decodes);
+        if (c.id && c.pinned !== needed) {
+            host.pin(c.id, needed ? c : undefined);
+            c.pinned = needed;
         }
     }
     function poll(c) {
-        if (c.timer || !c.id || c.state !== "running" || !c.active.size) return;
+        if (!c.id || c.length) return;
+        const running = c.state === "running";
+        const work = !c.userSuspended && (size(c.active) || (running && c.graph && host.draining(c.id)));
+        pin(c, work);
+        if (c.timer || !running || !work) return;
         c.timer = timer(() => { c.timer = 0; reap(c); poll(c); }, 16);
     }
     function awaitActivation(c) {
@@ -89,28 +125,31 @@
             if (c.id && !c.userSuspended) run(c);
         }, 100);
     }
-    function run(c) {
+    function run(c, opening=false) {
         if (c.state !== "running" && host.run(c.id, true)) {
-            state(c, "running");
+            state(c, "running", opening);
             for (const wait of c.pending.splice(0)) wait.resolve();
         }
-        if (c.state !== "running" && (c.pending.length || c.active.size)) awaitActivation(c);
+        if (c.state !== "running" && (c.pending.length || size(c.active))) awaitActivation(c);
         poll(c);
     }
     function close(c) {
         if (!c.id) throw invalid("Audio context closed");
         c.frozen = host.time(c.id);
-        for (const s of c.controls) freeze(s);
-        c.controls.clear();
-        for (const s of c.meters) s.reduction = edit(s, REDUCTION);
-        c.meters.length = 0;
+        for (let i = 1; i < slots; ++i) {
+            const ref = c.refs[i], s = ref && deref(ref);
+            if (!s) continue;
+            freeze(s);
+            if (s.kind === COMPRESSOR) s.reduction = edit(s, REDUCTION);
+        }
+        c.refs = null;
         host.close(c.id);
         c.id = 0;
         state(c, "closed");
         for (const wait of c.pending.splice(0)) wait.reject(invalid("Audio context closed"));
         if (c.timer) cancel(c.timer);
         if (c.activationTimer) cancel(c.activationTimer);
-        c.active.clear();
+        clear(c.active);
     }
     function channels(s, count, mode, discrete) {
         if (!s.values && s.owner.graph && s.owner.id && !s.ended)
@@ -129,11 +168,11 @@
     function channelOptions(o) {
         const count = o.channelCount;
         const channels = count === undefined ? undefined : count >>> 0;
-        const m = o.channelCountMode, mode = m === undefined ? undefined : modes.indexOf(String(m));
-        if (mode === -1) throw new TypeError("Invalid channel count mode");
+        const m = o.channelCountMode, mode = m === undefined ? undefined : indexOf(modes, String(m));
+        if (mode === -1) throw new TypeError("Invalid AudioNode options");
         const i = o.channelInterpretation, interpretation = i === undefined ? undefined : String(i);
         if (interpretation !== undefined && interpretation !== "speakers" && interpretation !== "discrete")
-            throw new TypeError("Invalid channel interpretation");
+            throw new TypeError("Invalid AudioNode options");
         return {channels, mode, interpretation};
     }
     function setCount(s, count) {
@@ -155,9 +194,9 @@
     }
     function initial(s, param, value) {
         if (value === undefined) return;
-        const p = params.get(param), v = sample(value);
+        const p = paramOf(param), v = sample(value);
         s.values[p.slot] = v;
-        p.value = Math.min(p.max, Math.max(p.min, v));
+        p.value = min(p.max, maxValue(p.min, v));
         if (!s.owner.graph && p.slot === 1) s.rate = p.value;
     }
     function publish(s, wave=null) {
@@ -166,39 +205,36 @@
         if (c.serial >= 2147483647) throw new RangeError("Audio node ID limit reached");
         s.id = ++c.serial;
         if (c.graph && c.id) {
-            if (s.controls) c.controls.add(s);
-            if (s.kind === COMPRESSOR) c.meters.push(s);
-            try {
-                host.edit(c.id, CREATE, s.id, s.kind, 0, s.ports, +(wave && wave.raw), 0,
-                          wave ? wave.data : null, s.count, s.mode, s.shape, s.loopStart, s.loopEnd,
-                          s.discrete, s.loop, v[1], v[2], v[3], v[4], v[5]);
-            } catch (e) {
-                if (s.controls) c.controls.delete(s);
-                if (s.kind === COMPRESSOR) c.meters.pop();
-                throw e;
-            }
+            const ref = new Weak(s);
+            s.token = host.token();
+            s.slot = host.edit(c.id, CREATE, s.id, s.kind, 0, s.ports, +(wave && wave.raw), 0,
+                               wave ? wave.data : null, s.count, s.mode, s.shape, s.loopStart, s.loopEnd,
+                               s.discrete, s.loop, v[1], v[2], v[3], v[4], v[5], s.token);
+            c.refs[s.slot] = ref;
         }
         s.values = null;
     }
     function destination(s, dest, output, input) {
-        const p = params.get(dest), d = p ? p.s : nodes.get(dest);
+        const p = paramOf(dest), d = p ? p.s : nodeOf(dest);
         if (!d) throw new TypeError("Expected AudioNode or AudioParam");
         if (s.owner !== d.owner) throw new DOMException("Different contexts", "InvalidAccessError");
         if (output >= s.outputs || (!p && input >= d.inputs)) throw bounds();
         return [d, p ? p.slot : 0];
     }
     class AudioNode extends EventTarget {
+        #state;
+        static { nodeOf = v => object(v) && #state in v ? v.#state : undefined; }
         constructor(key, context, kind, o) {
             super();
             if (key !== internal) throw new TypeError("Illegal constructor");
-            const owner = contexts.get(context);
+            const owner = contextOf(context);
             if (!owner) throw new TypeError("Expected BaseAudioContext");
             const dest = kind === DESTINATION;
             const open = !!owner.id;
             const opts = dest ? null : channelOptions(o);
             const ports = kind === MERGER ? portCount(o.numberOfInputs) :
                           kind === SPLITTER ? portCount(o.numberOfOutputs) : 1;
-            const s = {__proto__:null, context, owner, kind, id:0, open, ports, values:dest ? null : {__proto__:null},
+            const s = {__proto__:null, context, owner, kind, id:0, open, ports, nparams:0, slot:0, values:dest ? null : {__proto__:null},
                        shape:0, loop:false, loopStart:0, loopEnd:0, inputs:+(dest || kind === GAIN || kind === COMPRESSOR),
                        outputs:+!dest, count:dest ? owner.channels : 2, mode:dest ? 2 : kind === COMPRESSOR ? 1 : 0,
                        discrete:false, voice:0, stop:-1, rate:1, buffer:null, connected:false};
@@ -214,7 +250,7 @@
                 if (opts.mode !== undefined) setMode(s, opts.mode);
                 if (opts.interpretation !== undefined) setInterpretation(s, opts.interpretation);
             }
-            nodes.set(this, s);
+            this.#state = s;
         }
         get context() { return nodeState(this).context; }
         get numberOfInputs() { return nodeState(this).inputs; }
@@ -222,7 +258,7 @@
         get channelCount() { return nodeState(this).count; }
         set channelCount(value) { setCount(nodeState(this), value >>> 0); }
         get channelCountMode() { return modes[nodeState(this).mode]; }
-        set channelCountMode(value) { setMode(nodeState(this), modes.indexOf(String(value))); }
+        set channelCountMode(value) { setMode(nodeState(this), indexOf(modes, String(value))); }
         get channelInterpretation() { return nodeState(this).discrete ? "discrete" : "speakers"; }
         set channelInterpretation(value) { setInterpretation(nodeState(this), String(value)); }
         connect(dest, output=0, input=0) {
@@ -241,7 +277,7 @@
         disconnect(dest=undefined, output=0, input=0) {
             const s = nodeState(this);
             let id = -1, param = 0, from = -1, to = -1;
-            if (arguments.length && (nodes.has(dest) || params.has(dest))) {
+            if (arguments.length && (nodeOf(dest) || paramOf(dest))) {
                 output >>>= 0; input >>>= 0;
                 const [d, slot] = destination(s, dest, output, input);
                 id = d.id;
@@ -275,26 +311,28 @@
         if (s.owner.id && !s.ended && s.owner.graph)
             edit(s, AUTOMATE, kind, p.slot, value, time, duration, curve);
         if (kind === SET && time <= s.context.currentTime) {
-            p.value = Math.min(p.max, Math.max(p.min, value));
+            p.value = min(p.max, maxValue(p.min, value));
             if (!s.owner.graph && p.slot === 1) { s.rate = p.value; legacy(s); }
         }
         return param;
     }
     class AudioParam {
+        #state;
+        static { paramOf = v => object(v) && #state in v ? v.#state : undefined; }
         constructor(key, s, slot, initial, min=-max, maximum=max, fixed=false) {
             if (key !== internal) throw new TypeError("Illegal constructor");
             initial = sample(initial);
             const p = {s, slot, initial, min, max:maximum, value:initial, fixed, rate:fixed ? "k-rate" : "a-rate"};
-            params.set(this, p);
+            this.#state = p;
             if (s.owner.id && s.owner.graph) {
-                if (!s.controls) s.controls = [];
-                s.controls.push(p);
+                if (!s.controls) s.controls = {__proto__:null};
+                s.controls[++s.nparams] = p;
             }
         }
         get value() {
             const p = parameter(this), s = p.s;
             if (s.owner.graph && s.owner.id && !s.ended)
-                p.value = Math.min(p.max, Math.max(p.min, edit(s, VALUE, 0, p.slot)));
+                p.value = min(p.max, maxValue(p.min, edit(s, VALUE, 0, p.slot)));
             return p.value;
         }
         set value(v) { schedule(this, SET, v, 0); }
@@ -331,14 +369,14 @@
         constructor(context, o={}) {
             o = dictionary(o);
             super(internal, context, MERGER, o);
-            publish(nodes.get(this));
+            publish(nodeOf(this));
         }
     }
     class ChannelSplitterNode extends AudioNode {
         constructor(context, o={}) {
             o = dictionary(o);
             super(internal, context, SPLITTER, o);
-            publish(nodes.get(this));
+            publish(nodeOf(this));
         }
     }
     class GainNode extends AudioNode {
@@ -365,7 +403,7 @@
             s.voice = s.id;
         } else s.voice = host.start(c.id, s.buffer, when, offset, s.rate, s.connected, duration);
         s.started = true;
-        c.active.add(node);
+        add(c.active, node);
         if (!c.length && !c.userSuspended) run(c);
     }
     class AudioScheduledSourceNode extends AudioNode {
@@ -451,17 +489,17 @@
     class PeriodicWave {
         constructor(context, o={}) {
             o = dictionary(o);
-            if (!contexts.has(context)) throw new TypeError("Expected BaseAudioContext");
+            if (!contextOf(context)) throw new TypeError("Expected BaseAudioContext");
             const real = o.real === undefined ? null : Float32Array.from(o.real, sample);
             const imag = o.imag === undefined ? null : Float32Array.from(o.imag, sample);
             const n = real ? real.length : imag ? imag.length : 2;
             if (n < 2 || (imag && imag.length !== n)) throw bounds();
             // Bins beyond the largest supported table's Nyquist are discarded.
-            const size = Math.min(n, 8192), data = new Float32Array(2 * size);
+            const size = min(n, 8192), data = new Float32Array(2 * size);
             if (real) data.set(real.subarray(0, size));
             if (imag) data.set(imag.subarray(0, size), size);
             if (!real && !imag) data[size + 1] = 1;
-            waves.set(this, {data, raw:!!o.disableNormalization});
+            weakSet(waves, this, {data, raw:!!o.disableNormalization});
         }
     }
     class OscillatorNode extends AudioScheduledSourceNode {
@@ -474,11 +512,11 @@
             initial(s, s.detune, o.detune);
             initial(s, s.frequency, o.frequency);
             const periodic = o.periodicWave;
-            const wave = periodic === undefined ? null : waves.get(periodic);
+            const wave = periodic === undefined ? null : weakGet(waves, periodic);
             if (periodic !== undefined && !wave) throw new TypeError("Expected PeriodicWave");
             const type = o.type;
             s.type = type === undefined ? "sine" : String(type);
-            s.shape = shapes.indexOf(s.type);
+            s.shape = indexOf(shapes, s.type);
             if (s.shape < 0 && s.type !== "custom") throw new TypeError("Invalid oscillator type");
             if (wave) { s.type = "custom"; s.shape = 4; }
             else if (s.shape < 0) throw invalid("Missing PeriodicWave");
@@ -488,7 +526,7 @@
         set type(v) {
             const s = nodeState(this, OSCILLATOR);
             if (v === "custom") throw invalid("Use setPeriodicWave");
-            const type = shapes.indexOf(v);
+            const type = indexOf(shapes, v);
             if (type < 0) return;
             if (s.owner.id && !s.ended) edit(s, WAVE, type);
             s.type = v;
@@ -496,7 +534,7 @@
         get frequency() { return nodeState(this, OSCILLATOR).frequency; }
         get detune() { return nodeState(this, OSCILLATOR).detune; }
         setPeriodicWave(value) {
-            const s = nodeState(this, OSCILLATOR), wave = waves.get(value);
+            const s = nodeState(this, OSCILLATOR), wave = weakGet(waves, value);
             if (!wave) throw new TypeError("Expected PeriodicWave");
             if (s.owner.id && !s.ended) edit(s, WAVE, 4, 0, +wave.raw, 0, 0, wave.data);
             s.type = "custom";
@@ -531,14 +569,19 @@
         get release() { return nodeState(this, COMPRESSOR).release; }
     }
     class BaseAudioContext extends EventTarget {
+        #state;
+        static { contextOf = v => object(v) && #state in v ? v.#state : undefined; }
         constructor(key, rate, channels, length) {
             super();
             if (key !== internal) throw new TypeError("Illegal constructor");
-            const c = {context:this, id:0, rate, channels, length, serial:0, meters:[], controls:new Set(), graph:host.graph(),
+            const c = {__proto__:null, context:this, id:0, rate, channels, length, serial:0, graph:host.graph(),
+                       refs:{__proto__:null}, token:host.token(), pinned:false, decodes:0,
                        state:"suspended",active:new Set(),pending:[],timer:0,frozen:0};
-            contexts.set(this, c);
+            this.#state = c;
             c.destination = new AudioDestinationNode(internal, this);
-            c.id = host.open(rate, channels, length);
+            // Reserve the weak table before publishing any native handles.
+            if (c.graph) for (let i = 1; i < slots; ++i) c.refs[i] = null;
+            c.id = host.open(rate, channels, length, c.token);
         }
         get destination() { return contextState(this).destination; }
         get sampleRate() { return contextState(this).rate; }
@@ -554,16 +597,21 @@
         createDynamicsCompressor() { contextState(this); return new DynamicsCompressorNode(this); }
         createGain() { contextState(this); return new GainNode(this); }
         createOscillator() { contextState(this); return new OscillatorNode(this); }
-        createPeriodicWave(real, imag, options={}) { contextState(this);
+        createPeriodicWave(real, imag, options={}) {
+            contextState(this);
             if (real === undefined || imag === undefined) throw new TypeError("Expected two coefficient arrays");
             return new PeriodicWave(this, {real, imag, disableNormalization:options.disableNormalization});
         }
         decodeAudioData(data, success = null, failure = null) {
             return new Promise((resolve, reject) => {
-                if (!contexts.has(this) || (success !== null && typeof success !== "function") ||
+                if (!contextOf(this) || (success !== null && typeof success !== "function") ||
                     (failure !== null && typeof failure !== "function"))
                     throw new TypeError("Invalid decodeAudioData receiver or callback");
+                const c = contextState(this);
                 function finish(buffer, error) {
+                    --c.decodes;
+                    if (c.length) pin(c, false);
+                    else poll(c);
                     if (error) {
                         reject(error);
                         if (failure) failure(error);
@@ -572,7 +620,11 @@
                         if (success) success(buffer);
                     }
                 }
-                try { host.decode(data, finish, contextState(this).id); }
+                try {
+                    host.decode(data, finish, c.id);
+                    ++c.decodes;
+                    pin(c, true);
+                }
                 catch (error) {
                     reject(error);
                     if (failure && error.name !== "TypeError") timer(() => failure(error), 0);
@@ -581,12 +633,26 @@
         }
         get renderQuantumSize() { contextState(this); return 128; }
     }
+    // Validate the hint independently of context admission. The renderer
+    // still reports and processes its fixed 128-frame quantum.
+    function renderHint(hint) {
+        if (hint === undefined || hint === "hardware" || hint === "default") return;
+        if (typeof hint === "string") throw new TypeError("Invalid render size hint");
+        return hint >>> 0;
+    }
+    function validateHint(hint, rate) {
+        if (hint !== undefined && (!hint || hint > rate * 6))
+            throw unsupported("Render size must be between one frame and six seconds");
+    }
     class AudioContext extends BaseAudioContext {
         constructor(o={}) {
-            if (o.sampleRate !== undefined && sample(o.sampleRate) !== 48000)
+            o = dictionary(o);
+            const hint = renderHint(o.renderSizeHint), rate = o.sampleRate;
+            if (rate !== undefined && sample(rate) !== 48000)
                 throw unsupported("Unsupported live context sample rate");
+            validateHint(hint, 48000);
             super(internal, 48000, 2, 0);
-            run(contextState(this, false));
+            run(contextState(this, false), true);
         }
         async close() { close(contextState(this, false)); }
         async resume() {
@@ -596,6 +662,7 @@
             run(c);
             if (c.state !== "running") await new Promise((resolve, reject) => {
                 c.pending.push({resolve, reject});
+                pin(c, true);
                 awaitActivation(c);
             });
         }
@@ -605,28 +672,36 @@
             host.run(c.id, false);
             state(c, "suspended");
             c.userSuspended = true;
+            if (c.timer) { cancel(c.timer); c.timer = 0; }
+            if (c.activationTimer) { cancel(c.activationTimer); c.activationTimer = 0; }
+            pin(c, false);
         }
     }
     class OfflineAudioCompletionEvent extends Event {
+        #buffer;
         constructor(type, init) {
             super(type, init);
             // The native Event constructor allocates with Event.prototype.
             Object.setPrototypeOf(this, new.target.prototype);
             const buffer = init.renderedBuffer;
             if (!(buffer instanceof AudioBuffer)) throw new TypeError("Expected AudioBuffer");
-            results.set(this, buffer);
+            this.#buffer = buffer;
         }
         get renderedBuffer() {
-            if (!results.has(this)) throw new TypeError("Illegal invocation");
-            return results.get(this);
+            if (!object(this) || !(#buffer in this)) illegal();
+            return this.#buffer;
         }
     }
     class OfflineAudioContext extends BaseAudioContext {
         constructor(channels, length=undefined, rate=undefined) {
+            let hint;
             if (arguments.length === 1 && channels != null && typeof channels === "object") {
                 const o = channels;
-                length = o.length;
-                channels = o.numberOfChannels === undefined ? 1 : o.numberOfChannels;
+                const frames = o.length;
+                length = frames === undefined ? undefined : frames >>> 0;
+                const count = o.numberOfChannels;
+                channels = count === undefined ? 1 : count >>> 0;
+                hint = renderHint(o.renderSizeHint);
                 rate = o.sampleRate;
             }
             if (channels === undefined || length === undefined || rate === undefined)
@@ -634,6 +709,7 @@
             channels >>>= 0; length >>>= 0; rate = sample(rate);
             if (!length || !channels || channels > 32 || rate < 8000 || rate > 96000)
                 throw unsupported("Unsupported offline dimensions");
+            validateHint(hint, rate);
             super(internal, rate, channels, length);
         }
         get oncomplete() { return contextState(this, true).complete || null; }
@@ -654,6 +730,7 @@
                     if (status === 2) {
                         state(c, "suspended");
                         c.pending.shift().resolve();
+                        pin(c, false);
                         return;
                     }
                     close(c);
@@ -674,6 +751,7 @@
                 if (!c.id) throw invalid("Audio context closed");
                 host.pause(c.id, time);
                 c.pending.push({time, resolve, reject});
+                pin(c, true);
                 c.pending.sort((a,b)=>a.time-b.time);
             });
         }

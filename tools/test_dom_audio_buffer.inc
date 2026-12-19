@@ -1,3 +1,4 @@
+#include "../userland/libdom/internal.h"
 #include "../userland/libdom/audio_buffer.h"
 
 static bool audio_probe_reserve(void *opaque, size_t bytes)
@@ -259,7 +260,9 @@ static double render_time(void *handle) { (void)handle; return render_probe.curs
 static void render_run(void *handle, bool run) { (void)handle; (void)run; }
 static int render_edit(void *handle, struct os64_media_graph_change *cmd)
 {
-    return os64_media_graph_edit(handle, cmd, render_time(handle));
+    int result = os64_media_graph_edit(handle, cmd, render_time(handle));
+    if (!result && cmd->op == OS64_GRAPH_SWEEP) os64_media_graph_dispose(handle, cmd->sweep);
+    return result;
 }
 static bool render_submit(void *handle, float *const *out)
 {
@@ -375,10 +378,174 @@ static void audio_offline_cases(void)
     check(!render_probe.graph && !used, "navigation fences the graph and releases charges");
 }
 
+static unsigned pressure_count, pressure_nodes;
+static os64_media_graph_t *pressure_last;
+static double pressure_time;
+static void *pressure_open(double rate, uint32_t channels, uint32_t length)
+{
+    (void)length;
+    pressure_last = os64_media_graph_new(rate, channels, calloc, free);
+    if (pressure_last) ++pressure_count;
+    return pressure_last;
+}
+static void pressure_close(void *handle)
+{
+    --pressure_count;
+    if (pressure_last == handle) pressure_last = NULL;
+    os64_media_graph_free(handle);
+}
+static double pressure_clock(void *handle) { (void)handle; return pressure_time; }
+static int pressure_edit(void *handle, struct os64_media_graph_change *cmd)
+{
+    int result = os64_media_graph_edit(handle, cmd, pressure_time);
+    if (!result && cmd->op == OS64_GRAPH_CREATE) ++pressure_nodes;
+    if (!result && cmd->op == OS64_GRAPH_RELEASE) --pressure_nodes;
+    if (!result && cmd->op == OS64_GRAPH_SWEEP) pressure_nodes -= cmd->sweep->count;
+    if (!result && cmd->op == OS64_GRAPH_SWEEP) os64_media_graph_dispose(handle, cmd->sweep);
+    return result;
+}
+static void audio_collect(DomFixture *f)
+{
+    JS_RunGC(f->binding->engine);
+    d_safe_point(f->binding);
+}
+// Feed the live graph one quantum per timer turn. A batch has a note
+// every other frame so both missing sound and a late stop are detectable.
+static void pressure_notes(DomFixture *f, bool master)
+{
+    pressure_nodes = 0;
+    pressure_time = 0;
+    media_script(f, master ?
+        "globalThis.music=new AudioContext();globalThis.bus=music.createGain();bus.connect(music.destination)" :
+        "globalThis.music=new AudioContext();globalThis.bus=music.destination",
+        "long-lived live graph");
+    media_script(f, "globalThis.played=0;globalThis.batch=base=>{for(let i=0;i<128;i+=2){"
+        "const s=music.createConstantSource(),g=music.createGain();g.gain.value=.25;"
+        "s.connect(g).connect(bus);s.onended=()=>{played++;s.disconnect()};"
+        "s.start((base+i+.75)/48000);s.stop((base+i+1.75)/48000)}}", "prepare short notes");
+    os64_js_outcome_t out;
+    bool samples=true, slots=true, timers=true;
+    for (unsigned q=0; q<64; ++q) {
+        char script[80];
+        snprintf(script,sizeof(script),"batch(%u)",q*128);
+        if (!media_script(f, script, "schedule a batch of short notes") || !pressure_last) break;
+        float left[128], right[128], *planes[]={left,right};
+        os64_media_graph_render(pressure_last,q*128,planes);
+        for (unsigned i=0; i<128; ++i)
+            if (left[i] != (i%2 ? .25f : 0) || right[i]!=left[i]) samples=false;
+        pressure_time = (q*128 + 128.25)/48000;
+        for (unsigned t=0; t<4; ++t) {
+            if (!os64_dom_timer_fire(f->binding, UINT64_MAX-1, &out)) break;
+            if (out.status!=OS64_JS_OK) timers=false;
+        }
+        audio_collect(f);
+        if (pressure_nodes!=(unsigned)master) slots=false;
+    }
+    check(samples && timers, "live output contains the scheduled frames and silence between notes");
+    check(slots, "each completed batch returns to destination and any retained master");
+    media_script(f, "assert(played===4096,'notes '+played);music.close();music=bus=batch=null",
+                 "one completion per note across 4096 plays");
+    pressure_time = 0;
+}
+
+static void audio_pressure_cases(void)
+{
+    size_t used = 0;
+    os64_dom_web_audio_provider_t samples = {&used, audio_probe_reserve, audio_probe_release};
+    static const os64_dom_audio_graph_t graph = {
+        pressure_open, pressure_close, pressure_clock, render_run, pressure_edit, render_submit, render_poll, render_pause
+    };
+    os64_dom_options_t options = p2b_options(P2B_URL);
+    DomFixture f = fixture_base(0, 0, 0);
+    os64_js_outcome_t out;
+    f.binding = os64_dom_create_with_web_audio(f.runtime, f.document, f.state, &options, false, &samples, &out);
+    if (!fixture_ready(&f)) return;
+    os64_dom_set_audio_graph(f.binding, &graph);
+    os64_dom_set_media(f.binding, &media_provider);
+    media_activated = false;
+    media_script(&f, "for(const hint of [0,-1,288001]){for(const C of [OfflineAudioContext, AudioContext]){"
+        "let name;try{new C({length:1,sampleRate:48000,renderSizeHint:hint})}catch(e){name=e.name}"
+        "assert(name==='NotSupportedError','invalid hint '+hint)}}", "reject invalid render sizes on an empty binding");
+    check(!pressure_count, "invalid render size consumes no context");
+    media_script(&f, "(()=>{let c=new AudioContext();"
+        "let wave=c.createPeriodicWave([0,1],[0,0]);"
+        "for(let i=0;i<12;i++)new OscillatorNode(c,{periodicWave:wave});"
+        "for(let i=0;i<2;i++)c.createGain().gain.setValueCurveAtTime(new Float32Array(131073),0,1);"
+        "for(let i=0;i<2;i++){let p=c.createGain().gain;for(let j=0;j<2050;j++)p.setValueAtTime(1,j)}"
+        "for(let i=0;i<3;i++){let a=c.createChannelSplitter(32),b=c.createChannelMerger(32);"
+        "for(let j=0;j<32;j++)for(let k=0;k<32;k++)a.connect(b,j,k)}c.close()})()",
+        "recover custom waves, curve storage, timeline slots and edges under pressure");
+    media_script(&f, "for(let i=0;i<32;i++){new AudioContext();new OfflineAudioContext(1,1,8000)}",
+                 "abandoned live and offline contexts return admission");
+    audio_collect(&f);
+    check(!pressure_count, "context and destination cycle collected");
+    media_script(&f, "globalThis.held=Array.from({length:8},()=>new AudioContext());"
+        "let error;try{new AudioContext()}catch(e){error=e.name}assert(error==='NotSupportedError','ninth')",
+        "retained contexts still enforce admission");
+    uint64_t after = f.binding->audio_collect_after;
+    check(after == p2b_ms+1000, "a full binding starts a one-second cooldown");
+    p2b_ms += 500;
+    media_script(&f, "try{new AudioContext()}catch(e){}", "repeat a refused creation in another task");
+    check(f.binding->audio_collect_after == after, "a refusal during cooldown does not force another collection");
+    p2b_ms += 500;
+    media_script(&f, "try{new AudioContext()}catch(e){}held.pop()", "repeat a refusal after the deadline");
+    check(f.binding->audio_collect_after == p2b_ms+1000, "the cooldown expires on the clock");
+    p2b_ms -= 1000;
+    audio_collect(&f);
+    media_script(&f, "held.push(new AudioContext());held.forEach(c=>c.close());held=null;"
+        "globalThis.room=new AudioContext();globalThis.control=room.createGain().gain;"
+        "let count=0;let target=new EventTarget();target.addEventListener('test',()=>{"
+        "for(;count<4096;count++)room.createGain()});target.dispatchEvent(new Event('test'));"
+        "assert(count===4096,'listener pressure '+count);control.value=.25;"
+        "for(let i=0;i<4096;i++){const n=room.createConstantSource();n.onended=()=>n.disconnect()}",
+        "capacity recovery inside dispatch and cycles through an event handler");
+    audio_collect(&f);
+    media_script(&f, "assert(control.value===.25,'held parameter');globalThis.full=Array.from({length:510},()=>room.createGain());"
+        "let error;try{room.createGain()}catch(e){error=e.name}assert(error==='RangeError','held graph');full.pop()",
+        "a parameter by itself holds a graph slot");
+    audio_collect(&f);
+    media_script(&f, "full.push(room.createGain());room.close();assert(control.value===.25,'frozen');full=room=control=null;"
+        "(()=>{let c=new OfflineAudioContext(1,8,8000),s=c.createBufferSource();"
+        "s.buffer=c.createBuffer(1,8,8000);s.start()})()", "reuse one slot and abandon acquired input");
+    audio_collect(&f);
+    check(!used && !pressure_count, "unsubmitted render drops input samples and context");
+    media_activated = true;
+    media_script(&f, "globalThis.ends=0;(()=>{let c=new AudioContext(),s=c.createConstantSource();"
+        "s.onended=()=>{ends++;c.close()};s.connect(c.destination);s.start(1);s.stop(1+1/48000)})()",
+        "drop a live context with a future source");
+    audio_collect(&f);
+    check(pressure_count==1 && pressure_last, "started source pins its context through delivery");
+    if (pressure_last) {
+        float left[128], right[128], *planes[]={left,right};
+        os64_media_graph_render(pressure_last,48000,planes);
+        check(left[0]==1 && right[0]==1, "future source renders after collection");
+        pressure_time = 2;
+        for (unsigned i=0; i<50 && pressure_count; ++i)
+            if (!os64_dom_timer_fire(f.binding, UINT64_MAX-1, &out)) break;
+        media_script(&f, "assert(ends===1,'ended')", "ended handler closes dropped context");
+        check(!pressure_count, "close inside ended returns context slot");
+        pressure_time = 0;
+    }
+    media_script(&f, "(()=>{let c=new AudioContext(),s=c.createBufferSource();s.loop=true;"
+        "s.buffer=c.createBuffer(1,8,48000);s.start();globalThis.loopRef=new WeakRef(c)})()",
+        "drop script ownership of a running loop");
+    audio_collect(&f);
+    check(used && pressure_count==1, "a running loop still holds its context and samples");
+    media_script(&f, "loopRef.deref().suspend();loopRef=null", "suspend the otherwise unreachable loop");
+    for (unsigned i=0; i<50 && os64_dom_timer_fire(f.binding, UINT64_MAX-1, &out); ++i) {}
+    audio_collect(&f);
+    check(!used && !pressure_count, "user suspension permits collection after state notifications");
+    audio_collect(&f);
+    pressure_notes(&f, false);
+    pressure_notes(&f, true);
+    fixture_free(&f);
+}
+
 static void dom_audio_buffer_cases(void)
 {
     audio_live_cases();
     audio_offline_cases();
+    audio_pressure_cases();
     os64_dom_options_t options = p2b_options(P2B_URL);
     DomFixture f = fixture_new(&options);
     if (!fixture_ready(&f)) return;

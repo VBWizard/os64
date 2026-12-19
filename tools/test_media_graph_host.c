@@ -203,9 +203,92 @@ static void construction(void)
     assert(!outstanding);
 }
 
+static unsigned collect_graph(os64_media_graph_t *g, os64_media_graph_sweep_t *w)
+{
+    OK(OS64_GRAPH_SWEEP, .sweep=w);
+    unsigned count = w->count;
+    os64_media_graph_dispose(g,w);
+    return count;
+}
+
+static void branches(void)
+{
+    os64_media_graph_t *g = os64_media_graph_new(48000, 2, limited, counted_free);
+    os64_media_graph_sweep_t w = {0};
+    os64_media_graph_init_t init = {.channels=2};
+    for (unsigned i=1; i<=7; ++i) {
+        init.slot=i;
+        OK(OS64_GRAPH_CREATE, 100+i, i<3 ? OS64_GRAPH_CONSTANT : OS64_GRAPH_GAIN, .init=&init);
+    }
+    OK(OS64_GRAPH_CONNECT, 101, 104);
+    OK(OS64_GRAPH_CONNECT, 102, 104);
+    OK(OS64_GRAPH_CONNECT, 104, 105, 1);
+    OK(OS64_GRAPH_CONNECT, 104, 0);
+    OK(OS64_GRAPH_CONNECT, 106, 107);
+    OK(OS64_GRAPH_CONNECT, 107, 106);
+    OK(OS64_GRAPH_CONNECT, 107, 0);
+    OK(OS64_GRAPH_START, 101);
+    OK(OS64_GRAPH_STOP, 101, .a=1./48000);
+    w.hold[2] = true;
+    assert(collect_graph(g,&w)==3 && w.retired[3] && w.retired[6] && w.retired[7]);
+    float a[128], b[128], *out[]={a,b};
+    os64_media_graph_render(g,0,out);
+    assert(a[0]==1 && b[0]==1);
+    OK(OS64_GRAPH_RELEASE, 101);
+    assert(collect_graph(g,&w)==0);
+    OK(OS64_GRAPH_START, 102, .a=256./48000);
+    w.hold[2]=false;
+    assert(collect_graph(g,&w)==0);
+    os64_media_graph_render(g,256,out);
+    assert(a[0]==1 && b[0]==1);
+    OK(OS64_GRAPH_DISCONNECT, 102, 104);
+    assert(collect_graph(g,&w)==2 && w.retired[4] && w.retired[5]);
+    os64_media_graph_free(g);
+    assert(!outstanding);
+}
+
+static void tail_samples(float *pcm, bool collect, unsigned width)
+{
+    os64_media_graph_t *g = os64_media_graph_new(48000, 2, limited, counted_free);
+    os64_media_graph_sweep_t w = {0};
+    os64_media_graph_init_t init = {.channels=2, .mode=1};
+    float a[128]={.125f}, b[128]={-.25f};
+    const float *in[]={a,b};
+    for (unsigned i=1; i<=3; ++i) {
+        init.slot=i;
+        OK(OS64_GRAPH_CREATE, i, i==1 ? OS64_GRAPH_BUFFER : OS64_GRAPH_COMPRESSOR, .init=&init);
+    }
+    OK(OS64_GRAPH_CONNECT, 1, 2);
+    OK(OS64_GRAPH_CONNECT, 2, 3);
+    OK(OS64_GRAPH_CONNECT, 3, 0);
+    OK(OS64_GRAPH_START, 1, .c=-1, .planes=in, .channels=width, .length=1, .rate=48000);
+    for (unsigned q=0; q<6; ++q) {
+        float *out[]={pcm+q*256,pcm+q*256+128};
+        os64_media_graph_render(g,q*128,out);
+        if (!q) OK(OS64_GRAPH_RELEASE, 1);
+        if (collect) collect_graph(g,&w);
+    }
+    assert(pcm[4*256+64]>0 && (width==1 ? pcm[4*256+192]>0 : pcm[4*256+192]<0));
+    if (collect) assert(outstanding==2);
+    os64_media_graph_free(g);
+    assert(!outstanding);
+}
+
+static void tails(void)
+{
+    float a[1536], b[1536];
+    for (unsigned width=1; width<=2; ++width) {
+        tail_samples(a,false,width);
+        tail_samples(b,true,width);
+        for (unsigned i=0; i<1536; ++i) assert(a[i]==b[i]);
+    }
+}
+
 int main(void)
 {
     construction();
+    branches();
+    tails();
     automation();
     graph();
     buffer_and_gain();

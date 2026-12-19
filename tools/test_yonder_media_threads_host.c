@@ -331,6 +331,49 @@ static void disconnected_source(void)
 #undef CHANGE
 }
 
+// Drive an admitted voice one quantum at a time. Stop the synthetic clock
+// between visits so command dispatch does not introduce artificial skips.
+static void repeated_notes(void)
+{
+    int before = s_started;
+    Context c = {.rate=48000, .channels=2, .admitted=true};
+    c.graph = os64_media_graph_new(48000, 2, calloc, free);
+    os64_media_queue_init(&c.queue, c.storage, QUANTUM);
+    os64_media_graph_sweep_t sweep = {0};
+    os64_media_graph_init_t gain = {.slot=1, .channels=2};
+    float impulse = .5f;
+    const float *inputs[] = {&impulse};
+    unsigned heard = 0;
+    for (unsigned i=0; i<4096; ++i) {
+        unsigned src = 2*i+1, fx = src+1;
+        uint64_t first = (uint64_t)i*QUANTUM;
+        c.elapsed_us = first*1000/48;
+#define SEND(...) edit(&c, &(os64_media_graph_change_t){__VA_ARGS__})
+        if (SEND(.op=OS64_GRAPH_CREATE, .node=src, .target=OS64_GRAPH_BUFFER) ||
+            SEND(.op=OS64_GRAPH_CREATE, .node=fx, .target=OS64_GRAPH_GAIN, .init=&gain) ||
+            SEND(.op=OS64_GRAPH_CONNECT, .node=src, .target=fx) ||
+            SEND(.op=OS64_GRAPH_CONNECT, .node=fx) ||
+            SEND(.op=OS64_GRAPH_START, .node=src, .a=(first+.75)/48000, .c=-1,
+                 .planes=inputs, .channels=1, .length=1, .rate=48000)) break;
+        c.running = true;
+        c.resumed_us = os64_micros()+1000;
+        bool ring = false;
+        service(&c, &ring);
+        c.running = false;
+        if (SEND(.op=OS64_GRAPH_RELEASE, .node=src) || SEND(.op=OS64_GRAPH_SWEEP, .sweep=&sweep) ||
+            !sweep.retired[1]) break;
+#undef SEND
+        int16_t pcm[2*QUANTUM];
+        int64_t at;
+        if (!ring || os64_media_queue_take(&c.queue, pcm, QUANTUM, &at)!=QUANTUM ||
+            at!=(int64_t)first || pcm[0] || pcm[1] || pcm[2]<=0 || pcm[2]!=pcm[3] || pcm[4] || pcm[5]) break;
+        ++heard;
+    }
+    check(heard==4096, "queued stereo survives branch retirement for 4096 successive notes");
+    check(s_started==before, "notes on an admitted voice do not start threads");
+    os64_media_graph_free(c.graph);
+}
+
 static void audio_notify(void) {}
 
 static void offline_driver(void)
@@ -340,7 +383,14 @@ static void offline_driver(void)
     Context *c = context_open(44100, 1, 257);
     Context *idle = context_open(48000, 2, 0);
     check(c && idle && before == s_started && !live.output, "construction needs no renderer or mixer");
+    Context *others[14];
+    for (unsigned i=0; i<14; ++i) others[i]=context_open(44100,1,128);
+    check(contexts==16 && !context_open(48000,2,0), "sixteen live and offline contexts share program admission");
     context_close(idle);
+    idle=context_open(48000,2,0);
+    check(idle && contexts==16 && s_started==before, "retirement returns admission without starting a worker");
+    if (idle) context_close(idle);
+    for (unsigned i=0; i<14; ++i) if (others[i]) context_close(others[i]);
     float samples[258] = {0}, *out[] = {samples};
     samples[257] = 22;
     check(pause_at(c, 1./44100) && !pause_at(c, 2./44100), "one pause per quantum");
@@ -372,6 +422,7 @@ int main(void)
     refused_loader();
     refused_helper();
     disconnected_source();
+    repeated_notes();
     offline_driver();
     printf("yonder media threads host: %d checks, %d failed\n", checks, failures);
     return failures ? 1 : 0;

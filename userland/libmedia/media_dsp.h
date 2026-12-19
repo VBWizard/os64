@@ -18,6 +18,7 @@ typedef struct {
     unsigned write;
     float detector, envelope, reduction, peak;
     bool initialized;
+    uint16_t pending;
 } MediaCompressor;
 
 void media_compress(MediaCompressor *, float rate, const float values[5], float *const *planes,

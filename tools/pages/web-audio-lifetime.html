@@ -1,0 +1,74 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Web Audio · lifetime and capacity</title>
+<style>
+body { font: 18px sans-serif; margin: 3em; color: #183447; background: #f4f7fb }
+h1 { font-size: 26px }
+#result { font-weight: bold; color: #075a65 }
+pre { line-height: 1.6; white-space: pre-wrap }
+button { padding: .5em 1em; font-size: 18px }
+</style>
+<h1>Web Audio lifetime</h1>
+<p>This silent test measures the pause when a full graph needs another gain.
+The second run keeps 40,000 extra objects in memory.</p>
+<button id="start">Run checks</button>
+<p id="result">Ready</p>
+<pre id="report"></pre>
+<script>
+const result = document.getElementById("result"), report = document.getElementById("report");
+const button = document.getElementById("start");
+const turn = () => new Promise(resolve => setTimeout(resolve, 0));
+async function measure(count) {
+    const heap = Array.from({length:count}, (_, i) => ({i, next:i+1, tag:"item"+i}));
+    const c = new OfflineAudioContext(1,128,48000);
+    try {
+        let held = Array.from({length:511}, () => c.createGain());
+        // Drop the cycles just before the next creation, in this same task.
+        held = null;
+        const begin = performance.now();
+        const first = c.createGain();
+        const reuse = performance.now() - begin;
+        held = [first];
+        while (held.length < 511) held.push(c.createGain());
+        function refusal() {
+            const t = performance.now();
+            try { c.createGain(); }
+            catch (e) {
+                if (e.name === "RangeError") return performance.now() - t;
+                throw e;
+            }
+            throw Error("A full graph admitted another node");
+        }
+        const full = refusal();
+        await turn();
+        const again = refusal();
+        if (held[510].gain.value !== 1 || (count && heap[count-1].next !== count))
+            throw Error("Lost a retained object");
+        report.textContent += count + " extra objects\n  Reuse " + reuse.toFixed(2) +
+            " ms   Full " + full.toFixed(2) + " ms   Next task " + again.toFixed(2) + " ms\n";
+    } finally { await c.close(); }
+}
+button.addEventListener("click", async () => {
+    button.disabled = true;
+    report.textContent = "";
+    result.textContent = "Checking";
+    try {
+        for (let i=0; i<32; ++i) {
+            new AudioContext();
+            new OfflineAudioContext(1,128,48000);
+        }
+        const c = new OfflineAudioContext(1,128,48000);
+        try {
+            for (let i=0; i<4096; ++i) c.createGain();
+        } finally { await c.close(); }
+        report.textContent = "32 live and 32 offline contexts, 4,096 gains in a click handler\n";
+        await turn();
+        await measure(0);
+        await turn();
+        await measure(40000);
+        result.textContent = "PASS";
+    } catch (e) {
+        result.textContent = "FAIL " + e;
+    } finally { button.disabled = false; }
+});
+</script>
