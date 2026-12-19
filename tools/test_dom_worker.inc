@@ -831,6 +831,32 @@ static void dom_worker_fetch_cases(void)
         "worker fetch: a synchronous XMLHttpRequest");
     check(net.runs == 1 && net.releases == 1 && !strcmp(net.seen[net.count - 1].referrer, "https://page.test/worker.js"),
           "worker fetch: the synchronous request is run by the host and given back");
+    /* A worker's synchronous request may have a response type and a
+     * timeout; "document" and responseXML are a window's (the kit's
+     * workers/capture13). */
+    dom_script(&k, WORKER_ASSERT
+        "assert(!('responseXML' in XMLHttpRequest.prototype),'responseXML');"
+        "var x=new XMLHttpRequest();x.open('GET','y.txt',false);x.responseType='arraybuffer';x.send();"
+        "assert(x.response instanceof ArrayBuffer&&x.response.byteLength===4,String(x.response));"
+        "x=new XMLHttpRequest();x.open('GET','y.txt',false);x.responseType='document';"
+        "assert(x.responseType==='',x.responseType);x.timeout=300;assert(x.timeout===300);",
+        "worker fetch: a synchronous request with a response type");
+    net.run_stalls = true;
+    net.run_ms = &p2b_ms;
+    unsigned runs = net.runs, releases = net.releases;
+    dom_script(&k, WORKER_ASSERT
+        "var x=new XMLHttpRequest(),ev=[],e=null;"
+        "['readystatechange','timeout','error','loadend'].forEach(function(n){"
+        "x.addEventListener(n,function(){ev.push(n+x.readyState)})});"
+        "x.open('GET','y.txt',false);x.timeout=300;try{x.send()}catch(c){e=c}"
+        "assert(e&&e.name==='TimeoutError',String(e));"
+        "assert(x.readyState===4&&x.status===0,x.readyState+' '+x.status);"
+        "assert(ev.join()==='readystatechange1',ev.join());",
+        "worker fetch: a synchronous request's timeout");
+    check(net.run_stopped && net.runs == runs + 1 && net.releases == releases,
+          "worker fetch: the timed-out request was stopped, nothing to give back");
+    net.run_stalls = net.run_stopped = false;
+    net.run_ms = NULL;
 
     dom_script(&k, WORKER_ASSERT
         "globalThis.read=null;var fr=new FileReader();fr.onload=function(){read=fr.result};"

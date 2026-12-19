@@ -45,9 +45,12 @@ typedef struct {
     bool refuse;
     /* What run answers: false is "could not be run". With run_stalls, the
      * run plays a server that never finishes: the clock moves a second at
-     * each wait until the binding's stop says yes (run_stopped). */
+     * each wait until the binding's stop says yes (run_stopped); with
+     * `run_ms` set, that millisecond clock moves instead (a fixture whose
+     * host clock is its own, and whose script's budget is not to be spent). */
     bool run_ok, run_stalls, run_stopped;
     os64_dom_response_t run_answer;
+    uint64_t *run_ms;
 } FakeNet;
 
 static void net_record(NetSeen *s, const os64_dom_request_t *q)
@@ -95,7 +98,8 @@ static bool net_run(void *opaque, const os64_dom_request_t *q, bool (*stop)(void
     n->runs++;
     if (n->count < sizeof(n->seen) / sizeof(n->seen[0])) net_record(&n->seen[n->count++], q);
     for (int wait = 0; n->run_stalls && wait < 100000; wait++) {
-        dom_clock += 1000000;
+        if (n->run_ms != NULL) *n->run_ms += 1000;
+        else dom_clock += 1000000;
         if (stop(stop_ctx)) {
             n->run_stopped = true;
             return false;
