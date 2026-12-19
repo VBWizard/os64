@@ -15,12 +15,18 @@
  * objects only through members that are not there. No object of SVG's
  * value interfaces (SVGLength, the lists, SVGAnimated*) exists, since
  * they come from members (`circle.cx`, `svg.createSVGPoint()`) no element
- * has, so no answer
- * `instanceof` gives about one is wrong; the element interfaces' objects
- * are the elements, which lack the same members with the names as
- * without them, and the names say truly which element each is. A family's
- * rows join the table only when the same can be said of them. The table
- * makes a name cheap; it does not make it true.
+ * has, so no answer `instanceof` gives about one is wrong; the element
+ * interfaces' objects are the elements, which lack the same members with
+ * the names as without them, and the names say truly which element each
+ * is. A family's rows join the table only when the same can be said of
+ * them. The table makes a name cheap; it does not make it true.
+ *
+ * What a row does change is a page's detection BY the name: `typeof X`,
+ * `'X' in window` and an element's `Object.prototype.toString` answer as
+ * a browser's do, and a page that takes the name for the feature takes
+ * the path it would in a browser, whatever the feature does here. That
+ * is weighed before a family's rows go in, and where the feature is
+ * owed it is a DEBTS.md row (SVG's are there).
  *
  * A parent is a row of the table, a classic interface named in kRoots, or
  * none (NULL): then the interface inherits Function.prototype and its
@@ -302,6 +308,10 @@ static int interface_made(os64_dom_t *dom, JSContext *ctx, JSValueConst global, 
             parent = made->rows[above];
         } else {
             int root = root_of(r->parent);
+            if (root < 0) {
+                JS_ThrowInternalError(ctx, "name-only interface %s: no parent %s", r->name, r->parent);
+                return -1;
+            }
             if (JS_IsUndefined(made->roots[root])) {
                 made->roots[root] = JS_GetPropertyStr(ctx, global, kRoots[root].name);
                 if (!JS_IsObject(made->roots[root])) {

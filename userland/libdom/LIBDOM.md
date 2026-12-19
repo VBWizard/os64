@@ -1496,7 +1496,7 @@ prototype, inherited from `Object.prototype` for the rest).
 
 `name_only.c` is libdom's table of interfaces that are a name and no more:
 a row is an interface's name, its parent's name and its constants, and
-adding a row is all it takes for the interface to exist. SVG's are its
+the table's one loop makes whatever a row names. SVG's are its
 first rows (CHROME_LIKE.md CL.35): every SVG interface a browser's window
 has but `SVGElement`, which `classic.c` makes and which is the rows' root.
 
@@ -1525,11 +1525,15 @@ has but `SVGElement`, which `classic.c` makes and which is the rows' root.
 - **The rule a row must meet.** The table makes a name cheap; it does not
   make it true. A row has no member: no attribute, method or iterator. A
   name with nothing behind it is honest only when a page can reach an
-  instance of it through members that are not there, so the page can
-  learn that the interface exists and nothing false from an instance. A
-  family whose instances a page can already reach (an object some
-  existing member returns) must make the members it reaches work before
-  its rows go in.
+  instance of it through no member that is there, so the page can learn
+  nothing false from an instance. A family whose instances a page can
+  already reach (an object some existing member returns) must make the
+  members it reaches work before its rows go in. And a row changes what
+  a page's detection by name concludes (`typeof X`, `'X' in window`, an
+  element's `Object.prototype.toString`): the page takes the path it
+  takes in a browser, whatever the feature does here. Weigh that for the
+  family first, and book the feature in DEBTS.md where it is owed
+  (CHROME_LIKE.md CL.35 says what it means for SVG).
 - **How an SVG element gets its interface.** `svg_geometry.c`'s `kTags` is
   a constant table, in strcmp order, of the tag names with an interface
   of their own, each with that interface's name; `d_svg_prototypes`

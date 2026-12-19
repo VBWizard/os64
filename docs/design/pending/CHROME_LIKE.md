@@ -1276,15 +1276,13 @@ each SVG element with an interface of its own (`SVGCircleElement`,
 them and `SVGElement` (`SVGGraphicsElement`, `SVGGeometryElement`,
 `SVGGradientElement`...), and the values their attributes hold
 (`SVGLength`, `SVGAnimatedLength`, the lists, `SVGMatrix`, `SVGPoint`,
-`SVGRect`, `SVGTransform`...). A page that asks `typeof SVGSVGElement`,
-or `el instanceof SVGCircleElement`, or reads a constant such as
-`SVGLength.SVG_LENGTHTYPE_PX`, found nothing in yonder but `SVGElement`,
-`SVGGraphicsElement` and `SVGGeometryElement`, and every SVG element was
-an `SVGGraphicsElement`. Each is now on window, behind the Modern Web's
-switch as the other standard interfaces are, for every agent, and an SVG
-element is made as its tag's interface however it came to be (the
-parser, `createElementNS`, a clone, an import, `innerHTML`, `DOMParser`'s
-document): `instanceof`, `constructor.name` and
+`SVGRect`, `SVGTransform`...). A page asks `typeof SVGSVGElement`, or
+`el instanceof SVGCircleElement`, or reads a constant such as
+`SVGLength.SVG_LENGTHTYPE_PX`. Each of the 97 is on window, behind the
+Modern Web's switch as the other standard interfaces are, for every
+agent, and an SVG element is made as its tag's interface however it came
+to be (the parser, `createElementNS`, a clone, an import, `innerHTML`,
+`DOMParser`'s document): `instanceof`, `constructor.name` and
 `Object.prototype.toString` follow.
 
 They are rows of libdom's general table of interfaces that are a name
@@ -1308,11 +1306,21 @@ adjusts SVG tag names in HTML text, so `<clippath>` in a page is a
 is added: no attribute (`circle.cx` is still undefined), no method, not
 the lists' `Symbol.iterator`. A name with nothing behind it is honest
 because a page reaches an instance of a value interface only through
-members that are not there, so a page that asks for the name learns that
-yonder has the interface and can learn nothing false from an instance.
-A later family's rows must be able to say the same before they are
-added. The members are DEBTS.md's SVG rows (Classic browser scripting);
-the census below names them as pages ask for them.
+members that are not there, so it can learn nothing false from an
+instance; and an element lacks the same members with its interface's
+name as without it. A later family's rows must be able to say the same
+before they are added. The members are DEBTS.md's SVG rows (Classic
+browser scripting); the census below names them as pages ask for them.
+
+What the names do change is a page's detection by name. A page that
+picks its path by `'SVGFEColorMatrixElement' in window`, or by whether
+an `animate` element prints as `[object SVGAnimateElement]`, is answered
+as a browser answers it and takes the path it takes in a browser.
+yonder's SVG renderer draws no filter, mask, marker or pattern and runs
+no animation element (DEBTS.md's inline SVG rows say what it draws), so
+on those paths such a page gets less than a browser draws, where the
+name's absence sent it to its fallback. That is this arc's choice (§ 1:
+what a script can see is a browser's); the features are DEBTS.md's.
 
 The census (CL.29, CL.34) holds the new interfaces as it holds every
 constructor on window: a read or a question on `SVGCircleElement.prototype`
