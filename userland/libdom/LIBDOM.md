@@ -192,7 +192,8 @@ Kind prototypes inherit Node. An HTML element's prototype is HTMLElement's,
 which inherits Element's, or, for the elements with members of their own
 (the form controls, option, optgroup, form, image, script, anchor, link,
 iframe and template), a prototype that inherits HTMLElement's; an SVG element's is
-SVGElement's, which inherits Element's; an element of any other namespace
+its tag's interface's (§ The name-only interfaces), over SVGElement's, which
+inherits Element's; an element of any other namespace
 (MathML) has Element's. A text node's prototype is Text's and a comment's
 Comment's, each inheriting CharacterData's. The supported properties and
 methods are placed on those chains:
@@ -1485,11 +1486,77 @@ only (they find their binding through the anchor, which is its own class's
 prototype in the binding's context); every other interface is an "Illegal
 constructor", `Document` among them, since `new Document()` makes an XML
 document. An interface
-whose nodes share a broader prototype (`HTMLDivElement`, `SVGSVGElement`)
+whose nodes share a broader prototype (`HTMLDialogElement`)
 is not installed: naming the broader prototype for it would make
 `instanceof` lie. Each prototype's `constructor` is its interface object; with the
 switch off it is what it was before the arc (`Image` for the image
 prototype, inherited from `Object.prototype` for the rest).
+
+### The name-only interfaces
+
+`name_only.c` is libdom's table of interfaces that are a name and no more:
+a row is an interface's name, its parent's name and its constants, and
+the table's one loop makes whatever a row names. SVG's are its
+first rows (CHROME_LIKE.md CL.35): every SVG interface a browser's window
+has but `SVGElement`, which `classic.c` makes and which is the rows' root.
+
+- **What a row gets.** At each binding's creation (`d_node_install`, the
+  switch on or off, so the prototype chains have the same levels either
+  way), a prototype for every row, whose parent is its parent row's
+  prototype, or a classic prototype the table's roots name, or, with no
+  parent, a plain object. With the switch on, the table's Modern Web row
+  (`d_name_only_install`) makes each interface object: its parent's
+  interface (a row's, or the root's from window; `Function.prototype`
+  with no parent), length 0, `new` and a call refused as
+  `Illegal constructor` by `d_interface_tagged` (the classic interfaces'
+  one way, naming the interface under Chrome's error dialect), its
+  `prototype` and the prototype's `constructor` and `Symbol.toStringTag`;
+  each constant on the interface and the prototype, enumerable and
+  neither writable nor configurable; and the window property, writable
+  and configurable, not enumerable.
+- **Adding a row.** Put it in `kRows` in strcmp order (the table is
+  bisected, and a binding whose table is out of order fails to be made,
+  saying which row), raise `D_NAME_ONLY_ROWS` (internal.h) to match, add
+  its name to the table's row in `modern.c`, whose names the DOM host
+  holds window to, and test it against a browser's capture. A parent
+  outside the table must be a root (`kRoots`: its name and its classic
+  prototype kind). A row may come before its parent; a parent is made
+  first whatever the order.
+- **The rule a row must meet.** The table makes a name cheap; it does not
+  make it true. A row has no member: no attribute, method or iterator. A
+  name with nothing behind it is honest only when a page can reach an
+  instance of it through no member that is there, so the page can learn
+  nothing false from an instance. A family whose instances a page can
+  already reach (an object some existing member returns) must make the
+  members it reaches work before its rows go in. And a row changes what
+  a page's detection by name concludes (`typeof X`, `'X' in window`, an
+  element's `Object.prototype.toString`): the page takes the path it
+  takes in a browser, whatever the feature does here. Weigh that for the
+  family first, and book the feature in DEBTS.md where it is owed
+  (CHROME_LIKE.md CL.35 says what it means for SVG).
+- **How an SVG element gets its interface.** `svg_geometry.c`'s `kTags` is
+  a constant table, in strcmp order, of the tag names with an interface
+  of their own, each with that interface's name; `d_svg_prototypes`
+  checks its order and resolves each tag to its row once per binding.
+  When a wrapper is made, `d_svg_prototype` (shadow.c's prototype pick)
+  bisects the table by the element's local name, exact in case, and an
+  element of the SVG namespace that is found takes its row's prototype;
+  every other one takes SVGElement's. So the parser, `createElementNS`, a
+  clone, an import and `innerHTML` give one answer, and `d_node_kind`
+  still answers `D_PROTO_SVG` for every SVG element, so every brand check
+  that takes an SVG element takes each of them. HTML's parser adjusts SVG
+  tag names in HTML text (`clippath` is `clipPath`); `createElementNS`
+  takes the name as given.
+- **What else hangs on a row.** A row's prototype is reachable by name
+  (`d_name_only_prototype`), which is how `svg_geometry.c` puts
+  `isPointInFill` on SVGGeometryElement's: such a member lives in the
+  file of the feature that makes it work, on a row of the table.
+- **The census** names a row as it names every constructor on window
+  (§ The member census): its prototype as `SVGCircleElement.x`, its
+  interface as `SVGCircleElement::x`. A read on an element interface's
+  prototype goes unheard in a binding with an origin, as HTMLElement's
+  does: its chain passes `EventTarget.prototype`, an exotic object there
+  (DEBTS.md).
 
 ### Slice 1a's rows: storage and the small globals
 

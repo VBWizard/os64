@@ -101,24 +101,28 @@ static void dom_import_map_cases(void)
     fixture_free(&f);
 }
 
-/* Every engine allocation of a parse that walks entries and of one that
- * throws, failed in turn: whatever the cut, the binding is left whole and
- * its teardown releases everything (fixture_free). */
-static size_t import_map_sweep_run(const char *json, size_t cut)
+/* A parse that walks entries and one that throws, with each engine
+ * allocation the run counts failed in turn: whatever the cut, the binding
+ * is left whole and its teardown releases everything (fixture_free). The
+ * answer is whether the parse's `cut`th allocation came, which ends the
+ * sweep when it did not. A run does not count the next one's allocations:
+ * the target allocator's heap is the process's, and what the runs before
+ * left in it changes how many allocations reach it, which is also why few
+ * of a parse's are cut under it. A sweep that cut none proves nothing,
+ * so each map's must cut one. */
+static bool import_map_sweep_run(const char *json, size_t cut)
 {
     os64_dom_options_t options = p2b_options(P2B_URL);
     DomFixture f = fixture_new(&options);
-    if (!fixture_ready(&f)) return 0;
+    if (!fixture_ready(&f)) return false;
     dom_script(&f, "addEventListener('error',e=>{globalThis.heard=e.error})", "importmap sweep: setup");
     MapWalkLog log = {0};
     os64_js_outcome_t outcome;
-    size_t start = attempts;
-    if (cut != 0) cut_arm(&engine_cut, attempts + cut);
+    cut_arm(&engine_cut, attempts + cut);
     map_parse(&f, json, strlen(json), &log, &outcome);
-    cut_disarm(&engine_cut);
-    size_t count = attempts - start;
+    bool reached = cut_end(&engine_cut);
     fixture_free(&f);
-    return count;
+    return reached;
 }
 
 static void dom_import_map_sweep_cases(void)
@@ -128,11 +132,12 @@ static void dom_import_map_sweep_cases(void)
         "{\"imports\":{\"a\":\"/a.js\"},\"scopes\":{\"/s/\":[]}}",
     };
     for (size_t m = 0; m < sizeof(kMaps) / sizeof(kMaps[0]); m++) {
-        size_t points = import_map_sweep_run(kMaps[m], 0);
-        printf("import map %zu allocation points: %zu\n", m, points);
-        for (size_t cut = 1; cut <= points; cut++) {
-            import_map_sweep_run(kMaps[m], cut);
+        size_t points = 0;
+        while (import_map_sweep_run(kMaps[m], points + 1)) {
+            points++;
             dom_sweeps++;
         }
+        printf("import map %zu allocation points: %zu\n", m, points);
+        check(points > 0, "importmap sweep: a parse's allocation was cut");
     }
 }

@@ -365,9 +365,11 @@ classic fixes and say so. Each phase names its WPT oracle at the runner's pin
   **SVGAnimatedString** (`baseVal` reflects `class`, `animVal` reads it), and
   `SVGAnimatedString`'s interface object. Vue's mount. The SVG subclasses
   (`SVGSVGElement`, `SVGGraphicsElement`...) are slice 6's, whose members are
-  the renderer's (SVG.md); until then every SVG element is an SVGElement,
-  which is true, and no `instanceof SVGSVGElement` can lie because the name
-  does not exist. `className` becoming an object is § Rulings, 4.
+  the renderer's (SVG.md). Their names, with no member, and each SVG element
+  made as its tag's interface are CHROME_LIKE.md CL.35's: an element's
+  wrapper has its tag's own prototype, so `instanceof SVGSVGElement` is true
+  of an `svg` and of no other element. `className` becoming an object is
+  § Rulings, 4.
 - **`Node.getRootNode`**: pulled forward from 0e's P4a, since Vue's `v-model`
   calls it as soon as an app changes a field's value.
 - **The select's options**: OPTION and OPTGROUP kinds;

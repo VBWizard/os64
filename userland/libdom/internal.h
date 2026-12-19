@@ -104,10 +104,11 @@ typedef struct DActiveEvent { struct DActiveEvent *previous; JSValue value; } DA
 /* The wrappers' prototypes, one per kind of node the binding tells apart
  * (node.c's d_node_install builds the chain). An HTML element is an
  * HTML_ELEMENT, or one of the HTML kinds when it has one of its own; an
- * element in the SVG namespace has the SVG family, with graphics/geometry
- * prototypes refined by svg_geometry.c; an element of another namespace
- * is an ELEMENT. A text node is a TEXT and a comment a COMMENT, each under
- * CHARACTER_DATA, which no node is itself. ATTR is Attr's, which is a Node
+ * element in the SVG namespace is an SVG, its wrapper's prototype refined
+ * to its tag's interface by svg_geometry.c from the name-only table's
+ * (name_only.c); an element of another namespace is an ELEMENT. A text
+ * node is a TEXT and a comment a COMMENT, each under CHARACTER_DATA,
+ * which no node is itself. ATTR is Attr's, which is a Node
  * and no tree node: no Node member is installed on it, and it shadows
  * every one with its own answer (attr.c). A kind comes after the kind it
  * inherits, which is the order the prototypes are made in. */
@@ -136,7 +137,15 @@ enum {
 __extension__ typedef unsigned __int128 d_kinds_t;
 _Static_assert(D_PROTO_COUNT <= 128, "a set of prototype kinds is one d_kinds_t");
 #define D_KIND(kind) ((d_kinds_t)1 << (kind))
-/* The wrapper's base family; SVG graphics refine its prototype separately. */
+/* The rows of the table of interfaces that are a name and no more
+ * (name_only.c), and the SVG tag names with an interface of their own
+ * (svg_geometry.c); each file asserts its table's length. A row index fits
+ * a uint8_t. */
+#define D_NAME_ONLY_ROWS 96
+#define D_SVG_TAGS 63
+_Static_assert(D_NAME_ONLY_ROWS <= 256, "a name-only row is a uint8_t");
+/* The wrapper's base family; an SVG element's prototype is refined
+ * separately (d_svg_prototype). */
 int d_node_kind(const os64_html_node_t *node);
 /* Its nodeType (node.c): libhtml's kind, a CDATA section's 4. */
 int d_node_type(const os64_html_node_t *node);
@@ -669,7 +678,11 @@ struct os64_dom {
     /* A range's text rects (range.c). */
     os64_dom_text_rects_provider_t text_rects;
     void *text_rects_opaque;
-    DValue *svg_graphics_proto, *svg_geometry_proto;
+    /* The name-only interfaces' prototypes, by row (name_only.c), and the
+     * row each SVG tag with an interface of its own is made as, by the
+     * tag's place in svg_geometry.c's table. */
+    DValue *name_only[D_NAME_ONLY_ROWS];
+    uint8_t svg_tag_rows[D_SVG_TAGS];
     /* ShadowRoot's and HTMLSlotElement's prototypes, refining a shadow
      * root's DocumentFragment kind and a slot's HTMLElement kind (shadow.c);
      * NULL with the surface off. */
@@ -1618,6 +1631,9 @@ void d_adopted_mark(JSRuntime *rt, const DValueMore *more, JS_MarkFunc *mark);
 int d_point_install(os64_dom_t *, JSContext *, JSValueConst);
 int d_point_dictionary(JSContext *, JSValueConst, double out[4]);
 bool d_svg_geometry_node(const os64_html_node_t *);
+/* The prototype an SVG element's wrapper takes: its tag's interface's,
+ * exact in case, or SVGElement's for any other name; any other node's
+ * kind's (d_node_kind). */
 JSValueConst d_svg_prototype(os64_dom_t *, const os64_html_node_t *);
 /* Shadow trees' surface (shadow.c, SHADOW_DOM.md § 7): the two prototypes,
  * made at creation when the surface is on (NULL otherwise); the prototype
@@ -1640,7 +1656,20 @@ const char *d_shadow_name(size_t index);
 /* Whether a custom element definition lists "shadow" in disabledFeatures
  * (custom.c). */
 bool d_custom_disables_shadow(os64_dom_t *dom, const os64_html_node_t *element);
-int d_svg_geometry_prototypes(os64_dom_t *, JSContext *);
+/* The interfaces that are a name and no more (name_only.c, LIBDOM.md
+ * § The name-only interfaces): every row's prototype, made with the
+ * binding's node prototypes, switch on or off, so a wrapper's chain is
+ * the same either way; the Modern Web's row, which makes their interface
+ * objects and window properties; a row by name (-1 for none); and a row's
+ * prototype by name, undefined for none. */
+int d_name_only_prototypes(os64_dom_t *, JSContext *);
+int d_name_only_install(os64_dom_t *, JSContext *, JSValueConst);
+int d_name_only_row(const char *name);
+JSValueConst d_name_only_prototype(const os64_dom_t *, const char *name);
+/* Each SVG tag's row (svg_geometry.c), after d_name_only_prototypes; and
+ * the Modern Web's row that gives SVGGeometryElement.prototype its
+ * isPointInFill. */
+int d_svg_prototypes(os64_dom_t *, JSContext *);
 int d_svg_geometry_install(os64_dom_t *, JSContext *, JSValueConst);
 int d_geometry_install(os64_dom_t *dom, JSContext *ctx);
 /* An HTML element's geometry snapshot through the provider, the work
@@ -2419,9 +2448,16 @@ void d_writers_abandon(os64_dom_t *dom);
  * (`name`). `constructor` makes an instance, given new.target, and refuses
  * a call without `new` (JS_CFUNC_constructor); NULL makes an Illegal
  * constructor. `parent`, when an object, is the parent interface's object,
- * which this one inherits. JS_EXCEPTION when it could not be made. */
+ * which this one inherits. JS_EXCEPTION when it could not be made.
+ * d_interface_tagged is the same with Symbol.toStringTag's key given
+ * (d_string_tag_key's), for a caller making many: the key is read off the
+ * global's Symbol before any page has run, JS_ATOM_NULL when it cannot be
+ * read, and the caller frees it. */
 JSValue d_interface_new(JSContext *ctx, const char *name, int length, JSCFunction *constructor,
                         JSValueConst prototype, JSValueConst parent);
+JSValue d_interface_tagged(JSContext *ctx, JSAtom tag, const char *name, int length, JSCFunction *constructor,
+                           JSValueConst prototype, JSValueConst parent);
+JSAtom d_string_tag_key(JSContext *ctx);
 /* A string's text exactly as the engine holds it, as UTF-8 with a NUL a
  * byte like any other and, unless `scalar`, a lone surrogate as the
  * three bytes the engine writes for it (WTF-8): what JS_NewStringLen
