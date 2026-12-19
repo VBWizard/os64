@@ -1,7 +1,7 @@
 // script_decode.c — a script's bytes read as text (script_job.h's
 // yonder_script_decode), and whether it is muted: pure, so the module map
-// (modules.c), which reads a module's response on the window thread, and a
-// replay share them with the script job.
+// (modules.c), which reads a module's response on the window thread, shares
+// the decoding with the script job, and a replay both.
 
 #include "script_job.h"
 #include "html/html.h"

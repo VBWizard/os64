@@ -114,12 +114,12 @@ struct Record {
     uint64_t job;               // its script's fetch while WAITING
     bool script_ready, waited, given;
     WThread *thread;
+    Out *outs;                  // its requests out on the pool
     // The script, the window's until a thread is given the record, then
     // read by that thread alone; its address, unchanged once the script
     // came, is read by both after.
     char *source, *final_url;
     size_t length;
-    Out *outs;                  // its requests out on the pool
     // Under the lock.
     WState state;
     Inbox inbox[2];             // [0] to the worker, [1] to the page
