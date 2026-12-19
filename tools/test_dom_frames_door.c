@@ -1016,7 +1016,11 @@ static void door_miss_cases(door_settled_fn settled)
     door_run(page.realm,
         "assert(!('noSuchG' in window)&&!self.hasOwnProperty('noSuchH')&&Object.keys(window).length>0,'own');"
         "assert(!('noSuchI' in navigator)&&!('noSuchJ' in frames[0]),'own navigator, and the child');"
-        "assert(!frames[0].hasOwnProperty('noSuchO')&&Object.keys(frames[0]).length>0,'the child, by its own methods');",
+        "assert(!frames[0].hasOwnProperty('noSuchO')&&Object.keys(frames[0]).length>0,'the child, by its own methods');"
+        /* A name the window's named properties supply is the chain's: the
+           own question answers no, as in any browser, and is no miss. */
+        "assert('plain' in window&&!window.hasOwnProperty('plain')&&!Object.hasOwn(self,'plain'),'a named element');"
+        "assert(Object.getOwnPropertyDescriptor(window,'plain')===undefined,'a named element has no own descriptor');",
         "frames door miss: the parent asks about itself, and about its child");
     /* A builtin runs in its own window's context: `parent.hasOwnProperty`
        and `parent.Object.keys` are the parent's methods, and the child's

@@ -1207,9 +1207,17 @@ tells the miss itself (`location_get`, `d_member_miss_heard`).
 script lists the own names of `window` (heard as `Window`) or of an object
 the member census watches (named as its table names it, and whether it
 is the constructor itself): `Object.keys` and its kin, `for-in`, a spread,
-`Object.assign`, `JSON.stringify`. A listing of symbols alone, libdom's own
-listings through the C API (making the census is one), and another
-window's script's are not heard. The engine hears it (libjs patch 0063)
+`Object.assign`, `JSON.stringify`, and a serialization libdom makes with
+the language's JSON for a page's call (`Response.json(navigator)`), which
+lists as `JSON.stringify` does. A script libdom runs in the page's window
+for its own implementation counts as the page's, as its reads do. Not
+heard: a listing of symbols alone, libdom's own enumerations with
+`JS_GetOwnPropertyNames` (making the census is one), another window's
+script's, and a builtin called with no script on the stack, which is how
+a builtin a page gave a promise or a timer as its callback runs
+(`Promise.resolve(navigator).then(Object.keys)`) and looks to the engine
+like libdom's own call. The same holds for the questions the two miss
+hooks hear. The engine hears a listing (libjs patch 0063)
 and gives libdom the object, while the global-miss hook is set; the
 watched objects are named only while the member hook is installed, since
 the table is that hook's. The hook must not enter JS.

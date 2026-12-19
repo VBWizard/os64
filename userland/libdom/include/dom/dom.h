@@ -871,8 +871,15 @@ void os64_dom_set_member_miss(os64_dom_t *dom,
  * object the member census watches (named as that census names it) for a
  * page's script: Object.keys, values, entries, getOwnPropertyNames and
  * getOwnPropertyDescriptors, Reflect.ownKeys, for-in, a spread,
- * Object.assign and JSON.stringify. A listing of symbols alone, libdom's
- * own listings and another window's script's are not heard. It names the
+ * Object.assign, JSON.stringify, and a serialization libdom makes with the
+ * language's JSON for a page's call (Response.json), which lists as
+ * JSON.stringify does. A script libdom runs in the page's window for its
+ * own implementation counts as the page's. Not heard: a listing of symbols
+ * alone, libdom's own enumerations (JS_GetOwnPropertyNames), another
+ * window's script's, and a builtin called with no script on the stack (one
+ * a page gave a promise or a timer as its callback), which the engine
+ * cannot tell from libdom's own call. Who asks is judged the same way for
+ * the questions the two miss hooks hear. It names the
  * watched objects from the member census's table, so it hears them only
  * while that hook is installed, and window only while a global-miss hook
  * is set. The name is borrowed for the call, and `heard` must not enter

@@ -1240,7 +1240,10 @@ at the operator and the builtins, once the answer is in hand, behind the
 global census's one test, so with diagnostics off each of those paths
 costs one pointer test. It hears no question inside `JS_HasProperty`,
 which also resolves the global variables a page makes, and no listing
-libdom makes through the C API. libdom names a listed object from the
+libdom makes with `JS_GetOwnPropertyNames`. The asker's two edges (the
+browser's own scripts in the page's window count as the page's; a builtin
+a page hands a promise or a timer as its callback is not heard) are in
+YONDER_DIAGNOSTICS.md. libdom names a listed object from the
 member census's table (`os64_dom_set_member_listed`), and yonder keeps
 the tally in a fixed table in the record, so a listing of an object
 listed before allocates nothing. Tests: the DOM host's `member-miss` part

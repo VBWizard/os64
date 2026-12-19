@@ -1414,8 +1414,12 @@ A question or listing is the context's only when one of its scripts made
 it: the nearest script frame on the stack, below any builtin's, belongs to
 the context. A builtin runs in the realm of the method called, so another
 window's script calling this window's `hasOwnProperty` or `Object.keys`
-on this window is not heard, and neither is a call with no script on the
-stack.
+on this window is not heard. A host implementation's script
+(`JS_PrepareHostImplementation`) is one of the context's scripts here, so
+what it asks or lists is heard as a page's. With no script on the stack
+nothing is heard: that is a host's own call, and also a builtin run as a
+callback with nothing beneath it (one given to a promise as its reaction,
+or to a host's timer), which the engine does not tell apart.
 
 `JS_SetMemberListHandler(ctx, handler, opaque)` hears each LISTING of the
 own names of the global object, the context's `global_this` (as the global
@@ -1425,7 +1429,9 @@ object) or a marked object, with the object, after the names are in hand:
 an object's keys, `for-in` (the object it starts at, not the prototypes it
 walks), and the copy a spread, a rest and `Object.assign` make. A listing of
 symbols alone (`getOwnPropertySymbols`) is not heard, and neither is a
-host's listing through `JS_GetOwnPropertyNames`. The object is borrowed for
+host's listing through `JS_GetOwnPropertyNames`; a host's
+`JS_JSONStringify` lists as `JSON.stringify` does, and is heard when a
+script of the context is on the stack. The object is borrowed for
 the call, and the handler must not enter the engine. libdom's
 `os64_dom_set_member_listed` is the browser's door to it.
 

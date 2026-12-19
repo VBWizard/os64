@@ -1459,16 +1459,23 @@ index, a page's own object, an object made from a watched one,
 `getOwnPropertySymbols`, making the census, a page's `Proxy` over a
 watched object, and a chain a page's `Proxy` answers for (its traps
 counted: one `has`, from the page's own `in`, and none from the census)
-are not heard; a name read and asked is heard each time. Part
+are not heard; a name read and asked is heard each time.
+`Response.json(navigator)` is heard as a listing, the host's
+`JS_JSONStringify` under the page's script; and `Object.keys` given to a
+promise as its reaction, which runs with no script on the stack, is not
+heard, a second script holding that the reaction ran. Part
 `frames-door` gives a parent and its frame a census each: each hears its
-own questions and listing, and neither hears the other's script, through
-the other's proxy, its navigator, or the other's own builtins
+own questions and listing, an own question about a name the window's
+named properties supply (an element's id, answered by the chain's exotic
+object without a descriptor) is not heard, and neither hears the other's
+script, through the other's proxy, its navigator, or the other's own
+builtins
 (`parent.hasOwnProperty`, `parent.Object.keys(parent)`), which run in the
 other's realm. An earlier placement of the helpers between 0008's hearing
 and `JS_GetPropertyInternal` failed `tools/test_js_prepare.py`'s 0008 pin,
 and the frames-door case failed before the asker check (the parent heard
-its frame's `parent.hasOwnProperty`). The full DOM host passes (707,574 target-core and
-1,249,337 sanitized-core checks, 0 failed); yonder's scripted-page host
+its frame's `parent.hasOwnProperty`). The full DOM host passes (707,580 target-core and
+1,249,343 sanitized-core checks, 0 failed); yonder's scripted-page host
 passes frames off and on (29,103 and 58,007 checks, 0 failed);
 `tools/test_js_prepare.py` passes and pins every hearing site, the absence
 of one in `JS_HasProperty`, and the Proxy walk's order.

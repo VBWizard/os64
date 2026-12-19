@@ -857,6 +857,18 @@ static void dom_census_asks_cases(void)
               "","census asks: an object whose chain passes through a watched one is not heard");
     miss_form(&f,&m,"assert(Object.getOwnPropertySymbols(window).length>=0&&Object.getOwnPropertySymbols(navigator).length===0);",
               "","census asks: getOwnPropertySymbols is no listing of names");
+    /* A serialization libdom makes with the language's JSON for a page's
+     * call lists as JSON.stringify does, the page's script beneath it. */
+    miss_form(&f,&m,"assert(Response.json(navigator).status===200);",
+              "Navigator.toJSON|list Navigator|","census asks: Response.json lists what it serializes, as the page's");
+    /* A builtin run as a promise's reaction has no script beneath it and is
+     * not heard, as libdom's own call is not; the read of `then` that
+     * resolving with navigator makes is the script's. The second script
+     * holds that the reaction ran, whichever script's end ran it. */
+    miss_form(&f,&m,"var jobRan=0;Promise.resolve(navigator).then(Object.keys).then(function(k){jobRan=1+k.length;});",
+              "Navigator.then|","census asks: a builtin given to a promise as its reaction is not heard");
+    miss_form(&f,&m,"assert(jobRan===1,'the reaction ran: '+jobRan);",
+              "","census asks: the reaction ran, and nothing was heard for it");
     /* A page's Proxy is the page's: asked about or listed, through to a
      * watched target with no trap, it is not heard, as a read through it
      * is not; and a chain a page's Proxy answers for is not heard either,

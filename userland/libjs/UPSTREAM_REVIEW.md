@@ -503,7 +503,10 @@ the asker to be the nearest bytecode frame on `rt->current_stack_frame`,
 past any builtin's frame, and hears only when that frame's realm is the
 context: a builtin runs in its own function's realm, so a frame's script
 calling its parent's `hasOwnProperty` on the parent would otherwise be
-heard in the parent's record. `js_census_chain_lacks` then
+heard in the parent's record. It does not pass over a host
+implementation's frame, whose realm is the context's, and with no bytecode
+frame on the stack it answers no, for a host's own call and for a builtin
+run as a promise reaction or a timer's callback alike. `js_census_chain_lacks` then
 walks the chain by `JS_GetPrototype`, refusing at the first
 `JS_CLASS_PROXY` before any object is asked for the name, and for an
 own-property question asks each prototype `JS_GetOwnPropertyInternal`
@@ -519,7 +522,8 @@ getOwnPropertyNames, Reflect.ownKeys, and JSON.stringify's keys through
 `build_for_in_iterator`, for the object it starts at; and
 `JS_CopyDataProperties` (spread, rest, `Object.assign`).
 `JS_GetOwnPropertyNamesInternal`, which a host's `JS_GetOwnPropertyNames`
-reaches, is left alone. `JSContext` gains the list handler and its opaque
+reaches, is left alone; a host's `JS_JSONStringify` reaches
+`js_object_keys` and is heard under a page's script. `JSContext` gains the list handler and its opaque
 pointer, `JS_SetMemberListHandler` is new, and no public structure
 changes, so the ABI identifier stays. Covered by the DOM host suite's
 member-miss and frames-door cases, and pinned by

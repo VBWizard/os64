@@ -990,13 +990,14 @@ static void member_missed(void *opaque, const char *interface, const char *name,
 // record's `listed:` line, the object named as a member line names it,
 // `Interface::` for the constructor itself (YONDER_DIAGNOSTICS.md). The
 // name is put together on the stack, and the record's tally allocates
-// nothing for an object listed before.
+// nothing for an object listed before. A name cut short here is still too
+// long for the record's table, which counts it among its `others`.
 static void member_listed(void *opaque, const char *interface, bool statics)
 {
     yonder_scripts_t *s = opaque;
     char object[96];
-    int n = os64_snprintf(object, sizeof(object), "%s%s", interface, statics ? "::" : "");
-    if (n > 0 && (size_t)n < sizeof(object))
+    _Static_assert(sizeof(object) > YONDER_DIAG_LISTED_NAME, "a name cut short must still be one the record cannot hold");
+    if (os64_snprintf(object, sizeof(object), "%s%s", interface, statics ? "::" : "") > 0)
         yonder_diag_listed(s->options.diag, object);
 }
 

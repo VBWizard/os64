@@ -191,11 +191,24 @@ Listed: `Object.keys`, `values`, `entries`, `getOwnPropertyNames` and
 `getOwnPropertyDescriptors`, `Reflect.ownKeys`, `for-in` (the object it
 starts at; the prototypes it goes on to are the walk's), a spread
 (`{...navigator}`), `Object.assign(x, navigator)` and `JSON.stringify`,
-since the language's own listing for a page is the page's. Not listed:
-`getOwnPropertySymbols` (no names), libdom's own listings (making the
-census lists window through the C API), and another window's script,
-even calling this window's own `Object.keys` (the asker is the script on
-the stack, not the realm the builtin runs in). libdom names what it
+since the language's own listing for a page is the page's; a
+serialization the browser makes with the language's JSON for a page's
+call (`Response.json(navigator)`) lists the same way. Not listed:
+`getOwnPropertySymbols` (no names), libdom's own enumerations (making the
+census lists window with `JS_GetOwnPropertyNames`), and another window's
+script, even calling this window's own `Object.keys` (the asker is the
+script on the stack, not the realm the builtin runs in).
+
+Who is asking is the nearest script on the stack, for a question and a
+listing alike, and that has two edges. A script the browser runs in the
+page's window for its own implementation (the streams) counts as the
+page's, as its reads always have. And a builtin called with no script on
+the stack is not heard: that is the browser's own call, and it is also
+how a builtin runs when a page hands it to a promise or a timer as the
+callback itself (`Promise.resolve(navigator).then(Object.keys)`), which
+the engine cannot tell apart, so that page's listing goes unheard.
+`[navigator].map(Object.keys)` has the page's script beneath it and is
+heard. libdom names what it
 hears from the member census's table, so the watched objects are listed
 only while that hook is installed (`os64_dom_set_member_listed`).
 

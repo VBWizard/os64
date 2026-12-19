@@ -83,9 +83,9 @@
 +/* os64: the census of what a page LISTS. The handler hears each time the
 +   language lists the own names of the global object or of a marked object
 +   for a page (Object.keys and its kin, for-in, a spread, Object.assign,
-+   JSON.stringify), with that object, once the names are in hand. It is
-+   asked only while a global-miss handler is set, and must not enter the
-+   engine. A host's own listing through the C API is not heard. */
++   JSON.stringify, JS_JSONStringify under a page's script), with the object,
++   once the names are in hand, only while a global-miss handler is set. It
++   must not enter the engine. JS_GetOwnPropertyNames is not heard. */
 +void JS_SetMemberListHandler(JSContext *ctx,
 +                             void (*handler)(void *opaque, JSValueConst obj),
 +                             void *opaque)
@@ -103,7 +103,7 @@
     (GET_FIELD_INLINE), which never calls it when the chain is plain. Both
 -   come here. */
 +   come here, and so does a page's question that found the name missing
-+   (js_hear_question), with the object asked as its own receiver. */
++   (js_hear_question), with the object heard as its own receiver. */
  static void js_hear_global_miss(JSContext *ctx, JSValueConst obj, JSValueConst receiver, JSAtom prop)
  {
      char buf[ATOM_GET_STR_BUF_SIZE];
@@ -128,11 +128,11 @@
 +
 +/* os64: whether the script asking or listing is one of `ctx`'s. A builtin
 +   runs in the realm of the method called, not of its caller: a frame's
-+   `parent.hasOwnProperty('x')` runs the parent's method with the parent's
-+   window as `this`, in the parent's context, and is the frame's question,
-+   not the parent's. So the asker is the nearest script on the stack, below
-+   any builtin's frame; an operator's is the script running it. A call
-+   with no script on the stack is the host's own, and no page's. */
++   `parent.hasOwnProperty('x')` runs the parent's method in the parent's
++   context, and is the frame's question, not the parent's. So the asker is
++   the nearest script on the stack, below any builtin's frame (a host
++   implementation's script is one of the context's). With no script on the
++   stack it is the host's call or a builtin run as a callback: not heard. */
 +static BOOL js_census_asked_here(JSContext *ctx)
 +{
 +    JSStackFrame *sf;
