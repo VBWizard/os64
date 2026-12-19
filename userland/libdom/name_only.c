@@ -277,7 +277,7 @@ int d_name_only_prototypes(os64_dom_t *dom, JSContext *ctx)
     return 0;
 }
 
-/* Each constant of `row` on `target`, as WebIDL defines a constant. */
+/* Each of `constants` on `target`, as WebIDL defines a constant. */
 static int constants_put(JSContext *ctx, JSValueConst target, const DConstant *constants)
 {
     for (const DConstant *c = constants; c != NULL && c->name != NULL; c++)

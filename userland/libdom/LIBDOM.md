@@ -1486,7 +1486,7 @@ only (they find their binding through the anchor, which is its own class's
 prototype in the binding's context); every other interface is an "Illegal
 constructor", `Document` among them, since `new Document()` makes an XML
 document. An interface
-whose nodes share a broader prototype (`HTMLDivElement`)
+whose nodes share a broader prototype (`HTMLDialogElement`)
 is not installed: naming the broader prototype for it would make
 `instanceof` lie. Each prototype's `constructor` is its interface object; with the
 switch off it is what it was before the arc (`Image` for the image
