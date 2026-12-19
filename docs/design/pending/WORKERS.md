@@ -76,7 +76,7 @@ hosts, read 11/07).*
    riding the record (§ Threads, step 3). For what the worker's script
    then asks (W2), the worker's binding asks its host for a fetch,
    the host queues the ask on the worker's record, the window submits
-   the job as it submits the page's (`request_job`, with the worker's
+   the job as it submits the page's (`request_job_as`, with the worker's
    origin and the referrer its binding resolved), and a streamed body
    travels back through the fetch pipe (fetch_pipe.c) — already a
    two-thread structure with a `ring(ctx)` the writer calls — with the
@@ -760,7 +760,7 @@ what follows is the shape.
   the page direction's inbox bound; one that would pass it fails as a
   network error and the worker lives. The window drains the queue at
   every turn of its loop and builds the job as the page's
-  (`request_job`), with the worker's origin and its own referrer and
+  (`request_job_as`), with the worker's origin and its own referrer and
   policy, which its binding resolved against the worker's own address.
   Cookies, the cache, the preflight cache and mixed content are the
   window's, as the page's are.
@@ -1093,8 +1093,8 @@ Fable's read folded in; this is the code.
 | Piece | Made by | Freed by |
 |---|---|---|
 | a relay (id, binding token, the pipe's reader side) | the serving thread, in the provider's `start` | the serving thread: at the answer's end, its cancel, or `serving_end` |
-| a request item (`Request`: the copied request, the pipe's writer side, a blob's hold) | the serving thread, onto the record's request queue | the window: at its submit, which hands the job the writer side, or when it drops the queue |
-| an `Out` (relay id, job id) | the window, at the submit | the window: at the reap, the cancel, or the record's close |
+| a request item (`Request`: the copied request, the pipe's writer side, a blob's hold) | the serving thread, onto the record's request queue | the window: at its submit, which hands the job the writer side, or when it drops the queue; the serving thread, for one it could not queue |
+| an `Out` (relay id, job id) | the window, at the submit | the window: at the reap, the cancel, the record's close, or a broken pool (`yonder_workers_orphaned`) |
 | an answer item (`Answer`: a whole response or an imported script) | the window, at the reap, onto the record's answer queue | the serving thread, which takes it by relay id, or the record's end |
 | the pipe | the relay's `start` | its last holder: the job's release (writer), the relay (reader) |
 
@@ -1102,7 +1102,7 @@ Both queues are the record's, under its lock. A request's bytes count
 against the page direction's inbox bound and an answer's against the
 worker direction's, beside the inbox's own items (`beside`). A request
 past its bound is a `start` that answers 0, a network error to the
-page's script, and the worker lives; an answer past its bound becomes a
+worker's script, and the worker lives; an answer past its bound becomes a
 network error with `FAILED worker <address>: a response passed its
 inbox's 256 MiB: a network error instead`.
 
@@ -1169,7 +1169,14 @@ script off the worker's origin; a same-origin script's own exception
 reaches the caller and stops the rest, and its compile error is a
 `SyntaxError` with Chrome's words before its own. A `data:` or `blob:`
 import is not judged by its type. The request's referrer is the
-worker's address. An error that leaves an import uncaught, however deep
+worker's address, and it carries the cookies whatever the script's
+origin (workers/capture14), where a worker's cross-origin `fetch` and
+`XMLHttpRequest` without credentials carry none. A synchronous
+`XMLHttpRequest` in a worker may have a `responseType` and a `timeout`,
+which a window's may not (workers/capture13): its answer is taken in
+that type, and at its timeout `send` throws a `TimeoutError` with no
+event, the request at `DONE` with status 0; `responseXML` and the
+`document` type are a window's, absent and ignored. An error that leaves an import uncaught, however deep
 the imports, is told with the import's own address and place
 (workers/capture12): libdom compiles each import under a script name of
 its own (report.c's THE SCRIPTS' NAMES), muted as the host judged its
@@ -1184,11 +1191,14 @@ error that left it is held as its own until heard
 - A worker's `fetch` and `XMLHttpRequest` answers, like a page's, are
   not kept for the replay; a kept page's worker that fetches asks the
   network again.
+- An import, like a page's classic script, is muted by the address it
+  ended at, not by every hop on the way (DEBTS.md).
 
 **Proven by:** the DOM host's `--worker` part (the network rows,
 capture11's `importScripts` cases, capture12's errors leaving nested
 imports, a muted import's later throw, a request's referrer and mode on
-a worker's binding); `tools/test_yonder_workers_host.sh` (the relay over
+a worker's binding, a synchronous request's response type and
+timeout); `tools/test_yonder_workers_host.sh` (the relay over
 pthreads with libdom stood in: whole and streamed answers, a cancel, a
 synchronous request, an import, a broken pool; ASan and UBSan, then
 ThreadSanitizer); the scripted-page host's worker cases (a worker's

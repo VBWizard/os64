@@ -35551,8 +35551,9 @@ static void workers_reaped(const yonder_fetch_job_t *job, yonder_fetched_t *got)
 
 // importScripts' fetch: HTML's classic worker-imported script, a script
 // job as the worker's own script's (workers_fetch), with destination
-// script and mode no-cors, the cookies sent, from the worker's origin and
-// with its address as the referrer (the kit's workers/capture11). A blob:
+// script and mode no-cors, from the worker's origin and with its address
+// as the referrer (the kit's workers/capture11), the cookies sent to any
+// origin, as Chrome sends them (capture14). A blob:
 // address's entry is the owner's store's, as the worker's binding parsed
 // it against.
 static uint64_t workers_import(void *opaque, os64_dom_t *owner, os64_dom_link_t token, uint64_t relay,
