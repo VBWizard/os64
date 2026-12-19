@@ -315,14 +315,23 @@ static void import_compile_words(os64_dom_t *dom, JSContext *ctx, JSValueConst e
     else if (JS_HasException(ctx)) JS_FreeValue(ctx, JS_GetException(ctx));
 }
 
-/* `script` run in the global: compiled, then run. An exception no script
- * may catch (the task out of its budget) goes on as it is. */
+/* `script` run in the global: compiled under a name of the binding's for
+ * its own address (report.c's THE SCRIPTS' NAMES, so what it throws later
+ * from a callback is muted as its response says), the running script while
+ * it runs, then run. An exception no script may catch (the task out of its
+ * budget) goes on as it is; any other that leaves it is held as its own
+ * (d_script_import_escaped), which an error event names it by. */
 static JSValue import_run(os64_dom_t *dom, JSContext *ctx, const char *asked, const os64_dom_import_t *script)
 {
-    JSValue code = JS_Eval(ctx, script->source, script->length, script->url != NULL ? script->url : asked,
-                           JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_COMPILE_ONLY);
+    char name[32];
+    uint32_t named = d_script_import(dom, script->url != NULL ? script->url : asked, script->muted, name,
+                                     sizeof(name));
+    uint32_t running = dom->running_script;
+    dom->running_script = named;
+    JSValue code = JS_Eval(ctx, script->source, script->length, name, JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_COMPILE_ONLY);
     bool compiled = !JS_IsException(code);
     JSValue ran = compiled ? JS_EvalFunction(ctx, code) : JS_EXCEPTION;
+    dom->running_script = running;
     if (!JS_IsException(ran)) {
         JS_FreeValue(ctx, ran);
         return JS_UNDEFINED;
@@ -334,6 +343,7 @@ static JSValue import_run(os64_dom_t *dom, JSContext *ctx, const char *asked, co
         return import_refused(dom, ctx, "NetworkError", "The script at ", asked, " failed to load.");
     }
     if (!compiled) import_compile_words(dom, ctx, error);
+    d_script_import_escaped(dom, ctx, error, named);
     return JS_Throw(ctx, error);
 }
 

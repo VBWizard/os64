@@ -649,6 +649,9 @@ static void dom_worker_chrome_cases(void)
 typedef struct {
     int imports, releases;
     bool stopped;                      /* a stop asked said yes */
+    int reports;                       /* the worker's errors told to its owner */
+    char message[160], filename[96];
+    uint32_t line;
 } ImportHost;
 
 static const struct {
@@ -664,6 +667,9 @@ static const struct {
     {"https://other.test/ok.js", "self.C=6", NULL, true},
     {"https://page.test/nest.js", "importScripts('b.js');self.N=1", NULL, false},
     {"https://page.test/where.js", "self.W=new Error().stack", "https://page.test/moved.js", false},
+    {"https://page.test/deep.js", "importScripts('throw.js')", NULL, false},
+    {"https://page.test/deeper.js", "\n\nimportScripts('syntax.js')", NULL, false},
+    {"https://other.test/later.js", "self.later=function(){throw new Error('secret')}", NULL, true},
 };
 
 static bool import_host_import(void *opaque, const char *url, bool (*stop)(void *), void *stop_ctx,
@@ -689,6 +695,27 @@ static void import_host_release(void *opaque, os64_dom_import_t *script)
     h->releases++;
 }
 
+static void import_host_report(void *opaque, os64_dom_link_t worker, const os64_dom_worker_report_t *report)
+{
+    ImportHost *h = opaque;
+    (void)worker;
+    h->reports++;
+    snprintf(h->message, sizeof(h->message), "%s", report->message);
+    snprintf(h->filename, sizeof(h->filename), "%s", report->filename);
+    h->line = report->line;
+}
+
+/* `source` run as the worker's script at its own address is, named as the
+ * host names it, and ended. */
+static void import_named_run(DomFixture *k, const char *source, const char *what)
+{
+    char name[32];
+    os64_js_outcome_t out;
+    check(os64_dom_script_name(k->binding, "https://page.test/worker.js", name, sizeof(name)), what);
+    os64_js_run(k->runtime, source, strlen(source), name, &out);
+    (void)os64_dom_script_ended(k->binding, name, &out);
+}
+
 static void dom_worker_fetch_cases(void)
 {
     os64_js_outcome_t out;
@@ -703,8 +730,8 @@ static void dom_worker_fetch_cases(void)
         return;
     }
     ImportHost imports = {0};
-    const os64_dom_workers_t provider = {.opaque = &imports, .import = import_host_import,
-                                         .import_release = import_host_release};
+    const os64_dom_workers_t provider = {.opaque = &imports, .report = import_host_report,
+                                         .import = import_host_import, .import_release = import_host_release};
     os64_dom_set_workers(k.binding, &provider);
     FakeNet net = {0};
     const os64_dom_network_t network = {net_start, net_cancel, net_run, net_release, &net, net_more};
@@ -746,6 +773,31 @@ static void dom_worker_fetch_cases(void)
     check(imports.imports == 14 && imports.releases == 12,
           "worker fetch: each URL is asked once in order, and each script had is given back");
     check(!imports.stopped, "worker fetch: an active task's stop says no");
+
+    /* An error that leaves an imported script uncaught is that script's:
+     * the error event names its address and its place, however deep the
+     * import (the kit's workers/capture12); one caught there and another
+     * thrown after are the worker's own. */
+    import_named_run(&k, "importScripts('deep.js')", "worker fetch: a nested import's throw");
+    check(imports.reports == 1 && !strcmp(imports.message, "Uncaught Error: boom") &&
+          !strcmp(imports.filename, "https://page.test/throw.js") && imports.line == 1,
+          "worker fetch: an import's uncaught throw names the import");
+    import_named_run(&k, "importScripts('deeper.js')", "worker fetch: a nested import's compile error");
+    check(imports.reports == 2 && strstr(imports.message, "Uncaught SyntaxError: Failed to execute 'importScripts'") ==
+          imports.message && !strcmp(imports.filename, "https://page.test/syntax.js") && imports.line == 1,
+          "worker fetch: an import's uncaught compile error names the import");
+    import_named_run(&k, "try{importScripts('throw.js')}catch(e){}\nthrow new Error('mine')",
+                     "worker fetch: an import's error caught, then the worker's own");
+    check(imports.reports == 3 && !strcmp(imports.message, "Uncaught Error: mine") &&
+          !strcmp(imports.filename, "https://page.test/worker.js") && imports.line == 2,
+          "worker fetch: a caught import error leaves the next one the worker's");
+    /* A muted import's code is another origin's wherever it runs later: a
+     * callback of its own that throws is "Script error." (HTML's muted
+     * errors). */
+    import_named_run(&k, "importScripts('https://other.test/later.js');queueMicrotask(later)",
+                     "worker fetch: a muted import's callback throws");
+    check(imports.reports == 4 && !strcmp(imports.message, "Script error.") && imports.filename[0] == '\0',
+          "worker fetch: a muted import's later throw says nothing of it");
 
     const os64_dom_workers_t none = {0};
     os64_dom_set_workers(k.binding, &none);

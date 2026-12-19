@@ -1072,6 +1072,13 @@ struct os64_dom {
     struct DScriptName *script_names;
     uint32_t script_name_count, script_name_cap;
     uint32_t running_script, calling_script, task_script, thrown_script;
+    /* An error that left an imported script (a worker's importScripts) and
+     * that script, held until the error is heard or the task closes: told
+     * uncaught, it is the import's, as Chrome names its file (report.c's
+     * d_script_import_escaped). `escape_held` says whether one is. */
+    JSValue escape_error;
+    uint32_t escape_script;
+    bool escape_held;
     DValue *filename_getter, *weak_set[3], *muted_promises;
     bool muted_forgotten;
     /* P1-Da, the document's state (document.c): its readiness, moved by
@@ -2259,6 +2266,17 @@ void d_report_named(os64_dom_t *dom, JSContext *ctx, JSValueConst error, uint32_
  * runs itself; os64_dom_script_name writes it too, but also makes it the
  * running script. False when `cap` is too small. */
 bool d_script_page_name(char *out, size_t cap);
+/* A worker's imported script's name, written to `out` as
+ * os64_dom_script_name writes one, for its own address: muted as the host
+ * judged its response, not by the address. It does not make it the running
+ * script. Its number, which is the page's or the foreign placeholder's
+ * when the binding's budget refused a record. */
+uint32_t d_script_import(os64_dom_t *dom, const char *address, bool muted, char *out, size_t cap);
+/* `error` left the imported script `script` uncaught there: held, so that
+ * if it is heard uncaught it is that script's. An error already held is
+ * kept, the innermost import's, as it passes out through the scripts that
+ * imported it. */
+void d_script_import_escaped(os64_dom_t *dom, JSContext *ctx, JSValueConst error, uint32_t script);
 /* The script a callback handed to the binding belongs to, asked as it is
  * handed over: the name it was compiled under when that is one of the
  * binding's (read through Function.prototype's own fileName getter), else
