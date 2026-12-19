@@ -519,7 +519,10 @@ hand: `JS_GetOwnPropertyNames2` (keys, values, entries,
 getOwnPropertyNames, Reflect.ownKeys, and JSON.stringify's keys through
 `js_object_keys`) when its flags ask for string names, so
 `getOwnPropertySymbols` is not one; `getOwnPropertyDescriptors`;
-`build_for_in_iterator`, for the object it starts at; and
+`build_for_in_iterator`, for the object it starts at, on the path its
+two branches share, since a fast array (`Array.prototype` is one) is
+walked by its count and never asked for names, so there the count is
+what is in hand; and
 `JS_CopyDataProperties` (spread, rest, `Object.assign`).
 `JS_GetOwnPropertyNamesInternal`, which a host's `JS_GetOwnPropertyNames`
 reaches, is left alone; a host's `JS_JSONStringify` reaches

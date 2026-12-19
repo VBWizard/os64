@@ -150,9 +150,17 @@ class PrepareTests(unittest.TestCase):
         self.assertNotIn('js_hear_question', has_property[:has_property.index('\n}\n')])
         self.assertIn('    if (unlikely(ctx->global_miss != NULL) && (flags & JS_GPN_STRING_MASK))\n'
                       '        js_hear_listing(ctx, obj);\n', source)
-        self.assertIn('        if (unlikely(ctx->global_miss != NULL))\n'
-                      '            js_hear_listing(ctx, obj);\n'
-                      '        it->tab_atom = tab_atom;\n', source)
+        # for-in is heard once, on the path its fast-array branch and its
+        # named branch share, so an array's is a listing too.
+        for_in = source[source.index('static JSValue build_for_in_iterator('):]
+        for_in = for_in[:for_in.index('\n}\n')]
+        self.assertTrue(for_in.endswith('    }\n'
+                                        '    /* os64: the object for-in begins at is the one listed, a fast array\n'
+                                        '       as any other; the prototypes it goes on to are the walk\'s */\n'
+                                        '    if (unlikely(ctx->global_miss != NULL))\n'
+                                        '        js_hear_listing(ctx, obj);\n'
+                                        '    return enum_obj;'))
+        self.assertEqual(for_in.count('js_hear_listing'), 1)
         self.assertIn('        return -1;\n'
                       '    if (unlikely(ctx->global_miss != NULL))\n'
                       '        js_hear_listing(ctx, source);\n', source)

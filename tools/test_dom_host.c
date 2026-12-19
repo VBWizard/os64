@@ -831,6 +831,10 @@ static void dom_census_asks_cases(void)
               "list Navigator|","census asks: a prototype's listing");
     asks_form(&f,&m,"Navigator","assert(!Object.getOwnPropertyNames(O).includes('nothere'));",
               "list Navigator::|","census asks: a constructor's listing");
+    /* Array.prototype is a fast array, which for-in walks by its count
+     * without asking it for names: it is listed all the same. */
+    asks_form(&f,&m,"Array.prototype","for(const k in O){}assert(Object.keys(O).length===0);",
+              "list Array|list Array|","census asks: a fast array's for-in is a listing, as its keys are");
     miss_form(&f,&m,"assert(JSON.stringify(navigator)==='{}');",
               "Navigator.toJSON|list Navigator|","census asks: JSON.stringify reads toJSON, then lists");
     miss_form(&f,&m,"assert(navigator.nothere===undefined&&!('nothere' in navigator));",

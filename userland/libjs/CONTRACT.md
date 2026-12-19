@@ -1423,7 +1423,8 @@ or to a host's timer), which the engine does not tell apart.
 
 `JS_SetMemberListHandler(ctx, handler, opaque)` hears each LISTING of the
 own names of the global object, the context's `global_this` (as the global
-object) or a marked object, with the object, after the names are in hand:
+object) or a marked object, with the object, after the names are in hand
+(for a fast array's `for-in`, which is walked by its count, the count):
 `Object.keys`, `values` and `entries`, `getOwnPropertyNames`,
 `getOwnPropertyDescriptors`, `Reflect.ownKeys`, `JSON.stringify`'s list of
 an object's keys, `for-in` (the object it starts at, not the prototypes it

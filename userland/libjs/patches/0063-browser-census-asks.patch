@@ -83,9 +83,9 @@
 +/* os64: the census of what a page LISTS. The handler hears each time the
 +   language lists the own names of the global object or of a marked object
 +   for a page (Object.keys and its kin, for-in, a spread, Object.assign,
-+   JSON.stringify, JS_JSONStringify under a page's script), with the object,
-+   once the names are in hand, only while a global-miss handler is set. It
-+   must not enter the engine. JS_GetOwnPropertyNames is not heard. */
++   JSON.stringify, JS_JSONStringify under a page's script), once it has the
++   names (a fast array's for-in: their count), while a global-miss handler
++   is set. It must not enter the engine. JS_GetOwnPropertyNames is not heard. */
 +void JS_SetMemberListHandler(JSContext *ctx,
 +                             void (*handler)(void *opaque, JSValueConst obj),
 +                             void *opaque)
@@ -261,17 +261,17 @@
      JS_FreeAtom(ctx, atom);
      if (ret < 0)
          return -1;
-@@ -18768,6 +18934,10 @@
-             JS_FreeValue(ctx, enum_obj);
-             return JS_EXCEPTION;
-         }
-+        /* os64: the object for-in begins at is the one listed; the
-+           prototypes it goes on to are the walk's, as a read's are */
-+        if (unlikely(ctx->global_miss != NULL))
-+            js_hear_listing(ctx, obj);
+@@ -18771,6 +18937,10 @@
          it->tab_atom = tab_atom;
          it->atom_count = tab_atom_count;
      }
++    /* os64: the object for-in begins at is the one listed, a fast array
++       as any other; the prototypes it goes on to are the walk's */
++    if (unlikely(ctx->global_miss != NULL))
++        js_hear_listing(ctx, obj);
+     return enum_obj;
+ }
+ 
 @@ -19418,6 +19588,8 @@
      if (JS_GetOwnPropertyNamesInternal(ctx, &tab_atom, &tab_atom_count, p,
                                         gpn_flags))

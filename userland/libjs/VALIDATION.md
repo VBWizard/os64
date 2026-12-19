@@ -1453,7 +1453,9 @@ name is missing (an own-property question only when nothing on the chain
 has the name). libdom's host part `member-miss` asks every question form
 of window by each of its names (`window`, `self`, `globalThis`, `frames`,
 `parent`, `top`), of `navigator`, `Navigator.prototype` and `Navigator`,
-and lists each of them every way, with each answer asserted; a question
+and lists each of them every way, with each answer asserted, and
+`Array.prototype` by `for-in`, which the engine walks as a fast array
+without asking it for names; a question
 answered yes, an own question about a name the chain has, a symbol, an
 index, a page's own object, an object made from a watched one,
 `getOwnPropertySymbols`, making the census, a page's `Proxy` over a
@@ -1474,8 +1476,8 @@ builtins
 other's realm. An earlier placement of the helpers between 0008's hearing
 and `JS_GetPropertyInternal` failed `tools/test_js_prepare.py`'s 0008 pin,
 and the frames-door case failed before the asker check (the parent heard
-its frame's `parent.hasOwnProperty`). The full DOM host passes (707,580 target-core and
-1,249,343 sanitized-core checks, 0 failed); yonder's scripted-page host
+its frame's `parent.hasOwnProperty`). The full DOM host passes (707,582 target-core and
+1,249,345 sanitized-core checks, 0 failed); yonder's scripted-page host
 passes frames off and on (29,103 and 58,007 checks, 0 failed);
 `tools/test_js_prepare.py` passes and pins every hearing site, the absence
 of one in `JS_HasProperty`, and the Proxy walk's order.
