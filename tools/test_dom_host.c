@@ -373,6 +373,7 @@ static void dom_warm_process(const char *family)
 #include "test_dom_fullscreen_frame.inc"
 #include "test_dom_mse_frame.inc"
 #include "test_dom_chrome_frame.inc"
+#include "test_dom_name_only.inc"
 #include "test_dom_recovery.inc"
 #include "test_dom_recovery_host.inc"
 #include "test_dom_retention.inc"
@@ -770,6 +771,14 @@ static void dom_member_miss_cases(void)
               "","member miss: what is found, a symbol, an index, in, hasOwnProperty and a descriptor are not heard");
     miss_form(&f,&m,"window.Mine=function(){};Mine.noSuchMember;navigator.noSuchMember=1;navigator.noSuchMember;",
               "","member miss: a page's own constructor, and a member it made, are not heard");
+    /* A name-only interface (name_only.c) is on window, so the census holds
+     * it: its prototype's and its constructor's reads are heard by its
+     * name; its element's are not, as no element's is. */
+    miss_form(&f,&m,"assert(SVGCircleElement.prototype.cx===undefined&&SVGLength.noSuchMember===undefined);"
+              "assert(SVGLength.SVG_LENGTHTYPE_PX===5&&SVGLength.prototype.SVG_LENGTHTYPE_PX===5);"
+              "assert(document.createElementNS('http://www.w3.org/2000/svg','circle').cx===undefined);",
+              "SVGCircleElement.cx|SVGLength::noSuchMember|",
+              "member miss: a name-only interface's prototype and constructor, by its name; its element is not heard");
     os64_dom_set_member_miss(f.binding,NULL,NULL);
     miss_form(&f,&m,"assert(screen.anotherMember===undefined);","","member miss: nobody asked, nothing is heard");
     os64_dom_set_global_miss(f.binding,NULL,NULL);
@@ -853,6 +862,8 @@ static void dom_census_asks_cases(void)
     asks_form(&f,&m,"Navigator",ASKS_QUESTIONS,
               "?Navigator::nothere|?Navigator::nothere|?Navigator::nothere|?Navigator::nothere|?Navigator::nothere|"
               "?Navigator::nothere|?Navigator::nothere|","census asks: each question about a constructor");
+    asks_form(&f,&m,"SVGCircleElement.prototype","assert(!('cx' in O)&&!O.hasOwnProperty('r')&&'isPointInFill' in O);",
+              "?SVGCircleElement.cx|?SVGCircleElement.r|","census asks: a question about a name-only interface's prototype");
     asks_form(&f,&m,"navigator",ASKS_LISTINGS,
               "list Navigator|list Navigator|list Navigator|list Navigator|list Navigator|list Navigator|"
               "list Navigator|list Navigator|list Navigator|","census asks: each listing of an instance");
@@ -1073,6 +1084,7 @@ int main(int argc, char **argv)
     if(argc==2&&!strcmp(argv[1],"--performance")){dom_performance_cases();dom_performance_observer_cases();printf("DOM performance probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--p2b")){dom_p2b_cases();dom_p2b_sweep_cases();printf("DOM P2b probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--clone-pack")){dom_clone_pack_cases();dom_clone_pack_sweep_cases();printf("DOM clone pack probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
+    if(argc==2&&!strcmp(argv[1],"--name-only")){dom_name_only_cases();dom_member_miss_cases();dom_census_asks_cases();printf("DOM name-only probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--observer")){dom_observer_cases();printf("DOM observer probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--custom")){dom_custom_cases();printf("DOM custom probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--events")){dom_event_cases();printf("DOM events probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
@@ -1197,6 +1209,7 @@ int main(int argc, char **argv)
     if(dom_part("classic")){dom_classic_cases();dom_classic_statics_sweep();}
     if(dom_part("modern")){dom_modern_cases();}
     if(dom_part("chrome")){dom_chrome_cases();dom_chrome_frame_cases();}
+    if(dom_part("name-only")){dom_name_only_cases();}
     if(dom_part("names")){dom_names_cases();}
     if(dom_part("pointer")){dom_pointer_cases();}
     if(dom_part("custom")){dom_custom_cases();}

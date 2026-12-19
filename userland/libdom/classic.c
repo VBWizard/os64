@@ -1041,9 +1041,7 @@ static int node_constants(JSContext *ctx, JSValueConst target)
     return 0;
 }
 
-/* Symbol.toStringTag as a key, read off the global's Symbol before any page
- * has run; JS_ATOM_NULL when it cannot be read. */
-static JSAtom string_tag_key(JSContext *ctx)
+JSAtom d_string_tag_key(JSContext *ctx)
 {
     JSValue global = JS_GetGlobalObject(ctx);
     JSValue symbol = JS_GetPropertyStr(ctx, global, "Symbol");
@@ -1131,7 +1129,7 @@ int d_interfaces_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
      * children. */
     JSValue made[D_PROTO_COUNT];
     for (unsigned k = 0; k < D_PROTO_COUNT; k++) made[k] = JS_UNDEFINED;
-    JSAtom tag = string_tag_key(ctx);
+    JSAtom tag = d_string_tag_key(ctx);
     if (tag == JS_ATOM_NULL) return -1;
     int result = 0;
     for (unsigned i = 0; result == 0 && i < sizeof(kInterfaces) / sizeof(kInterfaces[0]); i++) {
@@ -1195,21 +1193,28 @@ int d_interfaces_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     return result;
 }
 
-JSValue d_interface_new(JSContext *ctx, const char *name, int length, JSCFunction *constructor,
-                        JSValueConst prototype, JSValueConst parent)
+JSValue d_interface_tagged(JSContext *ctx, JSAtom tag, const char *name, int length, JSCFunction *constructor,
+                           JSValueConst prototype, JSValueConst parent)
 {
     JSValue f = constructor != NULL
         ? JS_NewCFunction2(ctx, constructor, name, length, JS_CFUNC_constructor, 0)
         : illegal_interface(ctx, name);
     if (JS_IsException(f)) return f;
-    JSAtom tag = string_tag_key(ctx);
-    bool made = tag != JS_ATOM_NULL && JS_SetConstructor(ctx, f, prototype) >= 0 &&
-                string_tag(ctx, prototype, tag, name) >= 0 &&
-                (!JS_IsObject(parent) || interface_parent(ctx, f, parent, constructor != NULL ? length : 0) >= 0);
-    if (tag != JS_ATOM_NULL) JS_FreeAtom(ctx, tag);
-    if (made) return f;
+    if (JS_SetConstructor(ctx, f, prototype) >= 0 && string_tag(ctx, prototype, tag, name) >= 0 &&
+        (!JS_IsObject(parent) || interface_parent(ctx, f, parent, constructor != NULL ? length : 0) >= 0))
+        return f;
     JS_FreeValue(ctx, f);
     return JS_EXCEPTION;
+}
+
+JSValue d_interface_new(JSContext *ctx, const char *name, int length, JSCFunction *constructor,
+                        JSValueConst prototype, JSValueConst parent)
+{
+    JSAtom tag = d_string_tag_key(ctx);
+    if (tag == JS_ATOM_NULL) return JS_EXCEPTION;
+    JSValue f = d_interface_tagged(ctx, tag, name, length, constructor, prototype, parent);
+    JS_FreeAtom(ctx, tag);
+    return f;
 }
 
 JSValue d_interface_made(os64_dom_t *dom, JSContext *ctx, JSClassID id, const JSClassDef *definition, JSValue *out)
@@ -1336,7 +1341,7 @@ int d_classic_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
 
 int d_string_tag(JSContext *ctx, JSValueConst object, const char *name)
 {
-    JSAtom key = string_tag_key(ctx);
+    JSAtom key = d_string_tag_key(ctx);
     if (key == JS_ATOM_NULL) return -1;
     int result = string_tag(ctx, object, key, name);
     JS_FreeAtom(ctx, key);

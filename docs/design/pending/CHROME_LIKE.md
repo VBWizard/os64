@@ -1267,3 +1267,85 @@ of either, the fact line as it grows), and `tools/test_js_prepare.py`
 (0063's placement, and that a question never reaches the miss
 handlers). The page to
 look at is `/tests/pages/census-asks.html`.
+
+### CL.35 SVG's interfaces, as names (every agent)
+
+A browser's window has 97 interfaces whose names begin `SVG`: one for
+each SVG element with an interface of its own (`SVGCircleElement`,
+`SVGClipPathElement`, `SVGFEBlendElement`...), the abstract ones between
+them and `SVGElement` (`SVGGraphicsElement`, `SVGGeometryElement`,
+`SVGGradientElement`...), and the values their attributes hold
+(`SVGLength`, `SVGAnimatedLength`, the lists, `SVGMatrix`, `SVGPoint`,
+`SVGRect`, `SVGTransform`...). A page that asks `typeof SVGSVGElement`,
+or `el instanceof SVGCircleElement`, or reads a constant such as
+`SVGLength.SVG_LENGTHTYPE_PX`, found nothing in yonder but `SVGElement`,
+`SVGGraphicsElement` and `SVGGeometryElement`, and every SVG element was
+an `SVGGraphicsElement`. Each is now on window, behind the Modern Web's
+switch as the other standard interfaces are, for every agent, and an SVG
+element is made as its tag's interface however it came to be (the
+parser, `createElementNS`, a clone, an import, `innerHTML`, `DOMParser`'s
+document): `instanceof`, `constructor.name` and
+`Object.prototype.toString` follow.
+
+They are rows of libdom's general table of interfaces that are a name
+and no more (`name_only.c`; LIBDOM.md § The name-only interfaces): a row
+is a name, a parent and constants, and one loop makes, for each, the
+interface (its parent, length 0, `new` refused as `Illegal constructor`
+in the tree's one way, with the interface named under Chrome's error
+dialect as CL.30 has it), the prototype (its parent's prototype, its
+`constructor` and its `Symbol.toStringTag`), the constants on both, and
+the window property, writable and configurable, not enumerable. The
+value interfaces are their own roots, not `DOMPoint`, `DOMRect` or
+`DOMMatrix` renamed, as in a browser. Which interface an element is made
+as is a constant table of the 63 tag names with one, exact in case and
+searched by bisection when the element's wrapper is made; every other
+name in the SVG namespace, a wrong case included (`clippath` from
+`createElementNS`), is `SVGElement`, as in a browser. HTML's parser
+adjusts SVG tag names in HTML text, so `<clippath>` in a page is a
+`clipPath` and an `SVGClipPathElement`.
+
+**The table makes a name cheap; it does not make it true.** No member
+is added: no attribute (`circle.cx` is still undefined), no method, not
+the lists' `Symbol.iterator`. A name with nothing behind it is honest
+because a page reaches an instance of a value interface only through
+members that are not there, so a page that asks for the name learns that
+yonder has the interface and can learn nothing false from an instance.
+A later family's rows must be able to say the same before they are
+added. The members are DEBTS.md's SVG rows (Classic browser scripting);
+the census below names them as pages ask for them.
+
+The census (CL.29, CL.34) holds the new interfaces as it holds every
+constructor on window: a read or a question on `SVGCircleElement.prototype`
+is heard as `SVGCircleElement.cx`, and on the constructor as
+`SVGCircleElement::cx`. An element's own read (`circle.cx`) is not heard,
+as no element's is (CL.29): elements are not watched. With the frames'
+switch on, a read on an element interface's prototype is not heard
+either, as `HTMLElement.prototype`'s was not before it: a binding with an
+origin makes `EventTarget.prototype` an exotic object, and a lookup whose
+chain passes it ends there for another receiver, which the engine takes
+for a forward (DEBTS.md). The value interfaces' chains do not pass it, so
+`SVGLength.prototype.unitType` is heard either way, and a question
+(`'r' in SVGCircleElement.prototype`) is heard either way.
+
+What it costs: every binding, a frame's too, makes 96 more interfaces
+and prototypes. Measured with `tools/frames_cost.sh`'s bench (a page of
+one paragraph, 300 bindings a run, the runs of both builds taking turns
+on one CPU), a binding's creation took 2.9% longer and held 86 KB more,
+4.2% of what the binding itself holds.
+
+Not built: every member; the SVG values the element attributes hold
+(each one object for its element's life); the methods that need layout
+(`getBBox`, `getCTM`, `getScreenCTM`, `getTotalLength`...); SVG's
+animation elements' methods. Tests: the DOM host's `name-only` part,
+which reads the capture `tools/svg_captures/svg_interfaces_headless159.txt`
+(made by `svg_interfaces.html` beside it in Chrome for Testing 159) and
+holds every SVG name on window to it both ways, with each one's parents,
+length, flags, tag, `new` under the default dialect and under Chrome's,
+and its constants on both objects, and every tag of the capture to the
+interface it is made as; then the parser, `createElementNS`, a clone,
+`innerHTML`, `DOMParser`, an import and an adoption, `isPointInFill`, an
+HTML element and MathML unchanged, the switch off, and a frame's binding
+with interfaces of its own. The `member-miss` part and yonder's diag case
+hold the census's names, the `modern` part the table's names against
+window, and `tools/test_dom_mutants.py --names` breaks each rule. The
+page to look at is `/tests/pages/svg-interfaces.html`.

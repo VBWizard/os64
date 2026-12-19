@@ -35,3 +35,4 @@ CL.31,"Symbol.dispose and Symbol.asyncDispose (every agent)",,review,,"Batch 2b 
 CL.32,"Function.prototype.caller for a sloppy function, an accessor pair with arguments' (every agent)",,review,,"Batch 2b item D5. CHROME_LIKE.md § 5 CL.32; libjs patch 0057"
 CL.33,"RegExp's legacy statics, per realm (every agent)",,review,,"Batch 2b item D5. CHROME_LIKE.md § 5 CL.33; libjs patch 0058"
 CL.34,"The census hears a page ask for a name it lacks, on lines of a kind of their own, and list window or a platform object (diagnostics, every agent)",CL.29,review,,"CHROME_LIKE.md § 5 CL.34; libjs patch 0063"
+CL.35,"SVG's 97 interfaces on window as names with no member, and every SVG element made as its tag's interface (every agent)",,review,,"CHROME_LIKE.md § 5 CL.35; libdom name_only.c, LIBDOM.md § The name-only interfaces"

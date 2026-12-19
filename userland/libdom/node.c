@@ -921,7 +921,7 @@ int d_node_install(os64_dom_t *dom, JSContext *ctx)
             if ((method_prototypes(methods[i].magic) & D_KIND(kind)) != 0 &&
                 d_method(dom, ctx, prototype, methods[i].name, method, methods[i].argc, methods[i].magic) < 0) return -1;
     }
-    if(d_svg_geometry_prototypes(dom,ctx)<0)return -1;
+    if (d_name_only_prototypes(dom, ctx) < 0 || d_svg_prototypes(dom, ctx) < 0) return -1;
     if (d_shadow_prototypes(dom, ctx) < 0 || d_data_prototypes(dom, ctx) < 0) return -1;
     return d_geometry_install(dom, ctx);
 }
