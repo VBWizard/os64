@@ -381,7 +381,9 @@ void yonder_workers_script(yonder_workers_t *w, os64_dom_link_t token, bool ok, 
                            const char *final_url)
 {
     Record *r = w != NULL ? record_find(w, token) : NULL;
-    if (r == NULL || r->state != W_WAITING || r->script_ready) {
+    // script_ready first: a record with no script was given no thread, so
+    // its state is the window's alone and read here without the lock.
+    if (r == NULL || r->script_ready || r->state != W_WAITING) {
         os64_free(source);
         return;
     }
@@ -910,7 +912,10 @@ bool yonder_workers_turn(yonder_workers_t *w)
     }
     // Records with their scripts, oldest first, given threads.
     for (Record *r = w->records; r != NULL; r = r->next) {
-        if (r->state != W_WAITING || !r->script_ready || r->given)
+        // `given` and script_ready first: a record not given a thread is
+        // written by the window alone, so its state is read here without
+        // the lock, and a given one's never is.
+        if (r->given || !r->script_ready || r->state != W_WAITING)
             continue;
         if (w->counts.live == YONDER_WORKERS_LIVE) {
             more = true;
