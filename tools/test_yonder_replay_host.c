@@ -1131,22 +1131,22 @@ static bool rp_fed(const RpJob *j) {
     return j->kind==YONDER_JOB_SHEET && ((const yonder_sheet_job_t *)j->work.job)->input_present;
 }
 /* A carried script's product as script_job.c makes it from what it carries
- * (rp_carried): the blob entry's bytes, or the data: URL's body. */
+ * (rp_carried): the blob entry's bytes, or the data: URL's body, read as
+ * text under the charset its type names. */
 static void *rp_fed_script(const yonder_script_job_t *job) {
     yonder_script_t *got=os64_calloc(1,sizeof(*got));
     os64_strcopy(got->url,sizeof(got->url),job->url);
-    const uint8_t *bytes=NULL; size_t len=0;
-    uint8_t *body=NULL; char type[128];
+    size_t len=0;
+    uint8_t *body=NULL; char type[WAY_MIME_SERIALIZED_MAX];
     if(job->blob!=NULL) {
-        bytes=os64_dom_blob_bytes(job->blob); len=os64_dom_blob_length(job->blob);
+        len=os64_dom_blob_length(job->blob);
+        if(len<=SCRIPT_SOURCE_MAX)
+            got->source=yonder_script_decode_typed(os64_dom_blob_bytes(job->blob),len,os64_dom_blob_type(job->blob),
+                                                   job->fallback,&got->length);
     } else if(yonder_fetch_data_url(job->url,SCRIPT_SOURCE_MAX,&body,&len,type,sizeof(type))) {
-        bytes=body;
+        got->source=yonder_script_decode_typed(body,len,type,job->fallback,&got->length);
     }
-    if(bytes!=NULL || job->blob!=NULL) {
-        got->ok=true; got->length=len; got->source=os64_malloc(len+1);
-        if(len) memcpy(got->source,bytes,len);
-        got->source[len]='\0';
-    }
+    got->ok=got->source!=NULL;
     os64_free(body);
     return got;
 }
@@ -3853,6 +3853,15 @@ static int rp_self_test(const char *work) {
          "w.postMessage('ping')</script>",
          rp_head(200,"OK","text/html","","http://fixture.test/worker",false,WAY_BODY_HTML),
          "workerUnheard FAILED","workers: 1 started",0,false,false,false},
+        /* A worker's script that carries its bytes, labelled windows-1252:
+         * the replay reads it under its label as the live job does. */
+        {"a carried worker script in windows-1252","http://fixture.test/worker-1252",
+         "<!doctype html><p id=out></p><script>"
+         "var w=new Worker('data:text/javascript;charset=windows-1252,postMessage(%22caf%E9%80%22)');"
+         "w.onmessage=function(e){if(e.data!='caf\\u00e9\\u20ac')workerUndecoded();"
+         "document.getElementById('out').textContent=e.data}</script>",
+         rp_head(200,"OK","text/html","","http://fixture.test/worker-1252",false,WAY_BODY_HTML),
+         "workerUndecoded FAILED","workers: 1 started",0,false,false,false},
         {"a text body","http://fixture.test/notes.txt","\xEF\xBB\xBFplain <b>text</b> caf\xC3\xA9\n",
          rp_head(200,"OK","text/plain","","http://fixture.test/notes.txt",false,WAY_BODY_TEXT),NULL,"body:",0,false,false,false},
         {"a file's page, its script, and a timer that fires after it is shown","file:///pages/f.html",

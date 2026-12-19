@@ -605,9 +605,10 @@ static bool serving_judged(Serving *s, const os64_js_outcome_t *out, int64_t beg
     if (began >= 0 && ended >= began)
         s->numbers.task_us += (uint64_t)(ended - began);
     os64_lock_acquire(&r->lock);
-    size_t heap = r->runtime != NULL ? os64_js_heap_bytes(r->runtime) : 0;
-    if (heap > s->numbers.heap_peak)
-        s->numbers.heap_peak = heap;
+    // The engine's own high-water mark, which a task's garbage, freed
+    // before it ends, has raised too.
+    if (r->runtime != NULL)
+        s->numbers.heap_peak = os64_js_heap_peak(r->runtime);
     if (out->status == OS64_JS_CANCELLED)
         (void)record_close(r, YONDER_WORKER_END_TERMINATED, NULL);
     else if (out->status == OS64_JS_LIMIT)

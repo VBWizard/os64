@@ -145,12 +145,18 @@ static bool never(void *ctx)
     return false;
 }
 
+// A job without a jar sends no cookies: a worker's script whose
+// credentials are omitted. The jar is never opened here (way_fetch_whole
+// is this file's), so any address stands for one.
+static bool s_no_jar;
+
 static yonder_script_t *run(const char *url)
 {
     yonder_script_job_t *job = os64_calloc(1, sizeof(*job));
     job->kind = YONDER_JOB_SCRIPT;
     snprintf(job->url, sizeof(job->url), "%s", url);
     job->hooks.cache = (way_cache_t *)&s_gets;
+    job->hooks.jar = s_no_jar ? NULL : (way_jar_t *)&s_puts;
     // Fetched for a page of https://page.test.
     os64_strcopy(job->hooks.metadata.origin.scheme, sizeof(job->hooks.metadata.origin.scheme), "https");
     os64_strcopy(job->hooks.metadata.origin.host, sizeof(job->hooks.metadata.origin.host), "page.test");
@@ -180,8 +186,8 @@ int main(void)
     expect("tag: another length another", strcmp(a, c) != 0 && strncmp(a, "classic ", 8) == 0);
 
     // A body the cache holds: its companion looked for under the address
-    // asked for, for the page's partition and credentialed, as way_fetch_whole
-    // kept it, and the decoded text's tag; and found.
+    // asked for, for the page's partition and credentialed (the job has a
+    // jar), as way_fetch_whole kept it, and the decoded text's tag; and found.
     s_body = "document.title = 'x';";
     s_kept = true;
     s_companion = "a blob";
@@ -213,6 +219,19 @@ int main(void)
     expect("not kept: no companion is looked for, and no record is made",
            got != NULL && got->ok && got->bytecode == NULL && s_gets == 2);
     release(got);
+
+    // A kept body for a job with no jar: its companion looked for under
+    // the anonymous key, where way_fetch_whole kept the body.
+    s_kept = true;
+    s_no_jar = true;
+    int asked = s_gets;
+    got = run("http://x.test/app.js");
+    expect("kept, no jar: its companion was looked for under the anonymous key",
+           s_gets == asked + 1 && !s_got_credentials && got != NULL && got->bytecode != NULL &&
+               !got->bytecode->credentials);
+    release(got);
+    s_no_jar = false;
+    s_kept = false;
 
     // The write job writes what it holds, and its release frees it.
     yonder_bytecode_job_t *job = os64_calloc(1, sizeof(*job));

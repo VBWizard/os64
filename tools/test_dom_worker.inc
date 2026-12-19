@@ -533,6 +533,16 @@ static void dom_worker_link_cases(void)
     for (int i = 0; i < 8 && os64_dom_message_fire(w.binding, &out); i++) {}
     dom_script(&w, WORKER_ASSERT "assert(errs[4]==='w3:error',errs.join());",
                "worker link: the refused worker's object hears error");
+    /* ...unless terminate() came before that task (Chrome, capture10). */
+    int told = page.terminates;
+    page.refuse = true;
+    dom_script(&w, "globalThis.w4=new Worker('w.js');w4.onerror=function(e){errs.push('w4:'+e.type)};w4.terminate();",
+               "worker link: a refused worker, terminated at once");
+    page.refuse = false;
+    for (int i = 0; i < 8 && os64_dom_message_fire(w.binding, &out); i++) {}
+    check(page.terminates == told, "worker link: a worker never started tells the host nothing at terminate");
+    dom_script(&w, WORKER_ASSERT "assert(errs.length===5,errs.join());",
+               "worker link: a refused worker terminated first hears no error");
 
     /* terminate(): told once, then nothing heard, posted or fired. */
     int posts = page.posts;

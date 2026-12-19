@@ -985,7 +985,11 @@ owner after the error it handled (capture6); `Worker.prototype` has no
 its microtasks are delivered; a worker's script is read in the encoding
 its response names, else UTF-8 (capture4); its request is destination
 `worker`, mode `same-origin`, no client hints, `omit` sending no
-cookies.
+cookies, and kept in the cache apart from a credentialed request's
+reply, and a kept reply a redirect took off the origin never answers
+it; a worker that could not start (a revoked blob URL, a missing
+script) and was terminated before its `error`'s task ran hears none
+(capture10).
 
 **Where it differs**, each on purpose or booked:
 

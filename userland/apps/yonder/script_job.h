@@ -65,5 +65,9 @@ void yonder_script_release(void *job, void *product);
 // other encoding the old web's scripts are written in. NULL on no memory.
 char *yonder_script_decode(const uint8_t *bytes, size_t length, const char *label,
                            const char *fallback, size_t *out_length);
+// The same, labelled by the charset a MIME type names (a Blob's type, a
+// data: address's): a script that carries its bytes, with no response.
+char *yonder_script_decode_typed(const uint8_t *bytes, size_t length, const char *type,
+                                 const char *fallback, size_t *out_length);
 
 #endif

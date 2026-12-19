@@ -451,6 +451,9 @@ bool way_load(way_leg_t *leg, const char *url, const os64_page_request_t *reques
 // cancellation goes in the hooks instead, and the hooks must live until the
 // fetch is closed.
 typedef struct {
+    // NULL: no cookie is sent or stored, and way_fetch_whole keeps and finds
+    // the reply under an anonymous request's key (a worker's script whose
+    // credentials are omitted).
     way_jar_t *jar;
     way_cache_t *cache;                     // NULL keeps nothing
     char referrer[OS64_FETCH_URL_MAX];      // "" for none

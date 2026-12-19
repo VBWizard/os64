@@ -347,12 +347,13 @@ static JSValue failure_make(os64_dom_t *dom, JSContext *ctx, void *arg)
 }
 
 /* A worker the host could not start: its object hears that `error` from
- * a task of its own, as `new Worker` returns before any fetch ends. */
+ * a task of its own, as `new Worker` returns before any fetch ends, unless
+ * terminate() came first (Chrome, workers/capture10). */
 static void start_failed(os64_dom_t *dom, JSValueConst held, uint32_t token, os64_js_outcome_t *outcome)
 {
     (void)token;
     DWorkerObject *o = worker_of(held);
-    if (o != NULL && worker_listens(o, "error"))
+    if (o != NULL && !o->terminated && worker_listens(o, "error"))
         (void)d_host_dispatch(dom, NULL, &o->target, "error", failure_make, NULL, NULL, outcome);
 }
 
@@ -491,11 +492,12 @@ static JSValue worker_member(JSContext *ctx, JSValueConst self, int argc, JSValu
     dom = o->target.dom;
     if (!d_context(dom, ctx, OS64_JS_ABI_ID)) return JS_EXCEPTION;
     if (magic == K_POST) return post(dom, ctx, o->terminated ? OS64_DOM_NO_LINK : o->link, argc, argv);
-    /* terminate(): the host told once; the object stays held until the
-     * end comes back, and hears nothing more meanwhile. */
-    if (o->link != OS64_DOM_NO_LINK && !o->terminated) {
+    /* terminate(): the object hears nothing more, a start's failure
+     * included; a started worker's host is told once, and the object stays
+     * held until the end comes back. */
+    if (!o->terminated) {
         o->terminated = true;
-        if (dom->workers.terminate != NULL && d_provider_enter(dom)) {
+        if (o->link != OS64_DOM_NO_LINK && dom->workers.terminate != NULL && d_provider_enter(dom)) {
             dom->workers.terminate(dom->workers.opaque, o->link);
             d_provider_leave(dom);
         }

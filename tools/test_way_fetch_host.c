@@ -547,6 +547,52 @@ static void partitioned(void)
     free(w.bytes);
 }
 
+// A request with no jar sends no cookies, so its reply is an anonymous
+// request's (a worker's script with its credentials omitted, here a
+// script's request, which a kept entry from another origin may answer): it is not
+// served what a credentialed request kept, and what it keeps answers no
+// credentialed request.
+static void credentials_keyed(void)
+{
+    const char *year = "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nCache-Control: max-age=31536000\r\n\r\n";
+    char with[160], without[160];
+    snprintf(with, sizeof(with), "%sYES", year);
+    snprintf(without, sizeof(without), "%sNOP", year);
+    fresh();
+    script("u.test", with);
+    script("u.test", without);
+    way_origin_t page;
+    way_origin_of("https://page.test/", 0, &page);
+    way_whole_t w;
+    expect("credentials: a credentialed request keeps its reply",
+           whole("http://u.test/w.js", &w, NULL) && w.kept && body_is(&w, "YES"), NULL);
+    free(w.bytes);
+    os64_fetch_options_t opt;
+    way_hooks_t hooks;
+    for (int pass = 0; pass < 2; pass++) {
+        memset(&opt, 0, sizeof(opt));
+        opt.method = OS64_FETCH_METHOD_GET;
+        memset(&hooks, 0, sizeof(hooks));
+        hooks.cache = s_cache;
+        way_metadata_request(&hooks.metadata, &page, WAY_DEST_SCRIPT, WAY_MODE_NO_CORS);
+        int before = s_dials;
+        bool got = way_fetch_whole(&hooks, "http://u.test/w.js", &opt, 1 << 20, &w);
+        if (pass == 0)
+            expect("credentials: an anonymous request is not served it, and keeps its own",
+                   got && w.served == WAY_SERVED_NETWORK && s_dials == before + 1 && body_is(&w, "NOP") && w.kept,
+                   NULL);
+        else
+            expect("credentials: and is served its own again without asking",
+                   got && w.served == WAY_SERVED_KEPT && s_dials == before && body_is(&w, "NOP"), NULL);
+        free(w.bytes);
+    }
+    int before = s_dials;
+    expect("credentials: the credentialed request is still served its own",
+           whole("http://u.test/w.js", &w, NULL) && w.served == WAY_SERVED_KEPT && s_dials == before &&
+               body_is(&w, "YES"), NULL);
+    free(w.bytes);
+}
+
 // An entry a script's request kept, varying on what that request sent,
 // is not this path's to serve: these requests do not say what they sent
 // (Codex #425 rd1).
@@ -613,6 +659,34 @@ static void same_origin_redirects(void)
     (void)way_fetch_whole(&hooks, "http://page.test/a.js", &opt, 1 << 20, &w);
     expect("same-origin: a redirect off the origin is the answer", w.status == 302, NULL);
     expect("same-origin: ...and the other origin is never asked", s_dials == 1, NULL);
+    free(w.bytes);
+
+    // A kept entry a permanent redirect took off the origin, kept for a
+    // page's classic script, is no same-origin request's answer: the
+    // network is asked, and its redirect is the answer.
+    fresh();
+    script("page.test", "HTTP/1.1 301 Moved\r\nLocation: http://other.test/w.js\r\nContent-Length: 0\r\n\r\n");
+    script("other.test", "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nCache-Control: max-age=600\r\n\r\nno");
+    script("page.test", "HTTP/1.1 301 Moved\r\nLocation: http://other.test/w.js\r\nContent-Length: 0\r\n\r\n");
+    memset(&hooks, 0, sizeof(hooks));
+    hooks.jar = s_jar;
+    hooks.cache = s_cache;
+    way_metadata_request(&hooks.metadata, &page, WAY_DEST_SCRIPT, WAY_MODE_NO_CORS);
+    memset(&opt, 0, sizeof(opt));
+    opt.method = OS64_FETCH_METHOD_GET;
+    expect("same-origin kept: a classic script's request keeps the other origin's answer",
+           way_fetch_whole(&hooks, "http://page.test/w.js", &opt, 1 << 20, &w) && w.kept && body_is(&w, "no"), NULL);
+    free(w.bytes);
+    memset(&hooks, 0, sizeof(hooks));
+    hooks.jar = s_jar;
+    hooks.cache = s_cache;
+    way_metadata_request(&hooks.metadata, &page, WAY_DEST_WORKER, WAY_MODE_SAME_ORIGIN);
+    memset(&opt, 0, sizeof(opt));
+    opt.method = OS64_FETCH_METHOD_GET;
+    int before = s_dials;
+    (void)way_fetch_whole(&hooks, "http://page.test/w.js", &opt, 1 << 20, &w);
+    expect("same-origin kept: a worker's request is not served it, and its redirect is the answer",
+           w.served == WAY_SERVED_NETWORK && w.status == 301 && s_dials == before + 1, NULL);
     free(w.bytes);
 }
 
@@ -1767,6 +1841,7 @@ int main(void)
     restrictive_304();
     kept_bodies();
     partitioned();
+    credentials_keyed();
     varied_entries();
     redirect_restrictions();
     same_origin_redirects();
