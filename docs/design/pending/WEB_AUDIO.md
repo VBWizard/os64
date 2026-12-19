@@ -1,6 +1,117 @@
-# Buffered Web Audio in Yonder
+# Web Audio in Yonder
 
 A page creates a sound in memory or decodes it from bytes, then schedules independent plays of the same buffer. A game effect, a drum machine and an interface chime use the same API. WA.1 covers buffers, sources, gain and a stereo destination. HTML media elements retain their streaming player. The podcast visualizer in DEBTS also needs a media-element source and an analyser. [Implementation tracker](WEB_AUDIO_TRACKER.csv) · [Web Audio specification](https://www.w3.org/TR/webaudio-1.0/)
+
+## Shared graph and offline rendering
+
+The implementation order is WA.1.7 (timeline), WA.1.2 (graph and gain),
+WA.2 (offline driver), WA.3 (constant and periodic sources), then WA.4
+(compression). These share the [Web Audio processing model](https://www.w3.org/TR/webaudio-1.1/#processing-model).
+The separate WA.1 output, latency, hardware and release gates still apply.
+
+**Endpoints.** With modern scripting enabled, `web_audio = on` selects both
+contexts. The live command-line opt-in can exercise the same bindings. The
+default stays off pending compatibility tests and approval. Construction
+does not reserve a mixer slot. Without activation a live context is suspended.
+The live driver requests output for audible work, retains the clock through
+contention and converts the destination to stereo S16. The offline driver
+has no activation check, voice, device handle, wall clock, lead or conversion
+to integer PCM. It renders fixed-length buffers of 1–32 channels. The first
+rate range is the engine's 8–96 kHz, narrower than the reference browser's.
+Pass the context rate to decode and preserve it on the delivered buffer.
+
+**Graph.** Use the same libmedia code for each 128-frame block. The Window
+owns graph edits and immutable buffer acquisitions. A render pass reads
+stable topology, timelines and samples and owns the advancing source
+cursors, phase and effect history. Serialize changes at block boundaries.
+Build an order over node and parameter edges, mute strongly connected
+components lacking delay and keep independent inputs to downstream nodes.
+Render a source once per block even with multiple consumers. Mix a node's
+inputs before processing it. Mix parameter inputs to mono, add to the
+intrinsic value and clamp the result to the nominal range. A k-rate input
+uses the first frame of the quantum. Advance disconnected scheduled sources
+for completion. Allocate scratch before rendering and bound nodes, edges,
+events, copied curve points and wavetable storage separately from PCM.
+No JS values or callbacks enter a DSP kernel.
+
+**Window surface.** Both contexts inherit BaseAudioContext on EventTarget.
+Keep factories, decode, clock and state there. AudioBufferSourceNode,
+ConstantSourceNode and OscillatorNode share AudioScheduledSourceNode on
+AudioNode. Expose GainNode, PeriodicWave and DynamicsCompressorNode with
+their working implementations. Keep the JS class installer and native
+AudioBuffer. Define enumerable Web IDL members, accessor names, arities,
+brands and illegal constructors, and compile the installer with source
+stripped as for other built-ins. Compare prototypes and descriptors with a
+local reference capture. Record missing interfaces explicitly. Analyser,
+biquad, stereo panner, delay, wave shaper and further live members follow
+by workload. Worklets, script processors, stream nodes, convolver and
+spatial panning are separate work.
+
+### Offline ownership and exits
+
+Use both positional and dictionary constructors. The first contract is a
+single render of the specified length. Incremental rendering, indefinite
+length and selectable quantum sizes are separate extensions. A ticket
+belongs to a Window generation and context, never to a reusable frame slot.
+Use a bounded worker pool separate from live output. Limit concurrent
+renders to eight per realm and sixteen per program, including queued,
+paused and undelivered work. Reserve the final AudioBuffer through the
+normal sample allocator before publishing the job. Keep it private on the
+Window. A worker borrows its writable planes and the graph, checks for
+cancellation at quantum boundaries and signals the Window on a transition.
+Fence the last borrow before dropping any native storage. Pool cancellation
+alone is insufficient because a cancelled decode can still be unwinding.
+
+| Transition and observable state | Job, storage and delivery |
+|---|---|
+| Construct → suspended, time zero | Window owns graph and any acquired source planes. No output buffer or worker required. |
+| Invalid shape, budget or queue refusal | Reject unsupported dimensions at construction. Reject allocation failure at start with RangeError, unavailable admission with NotSupportedError. Roll back partial charges and ticket. Leave an unstarted context retryable. |
+| startRendering → running | Window retains promise, context and result. Publish the borrowed planes after admission. Reject another start with InvalidStateError. |
+| Running | Worker advances the published frame by 128 after each block. currentTime is that frame divided by sampleRate. Copy the valid prefix of the last block. |
+| suspend(time) → suspended | Register a future boundary, including before start. Truncate to a sample then round up to a quantum. Reject negative, past, duplicate and out-of-duration requests. At the boundary relinquish the worker, retain the job, graph and buffer and resolve the suspend promise on the Window. |
+| resume → running | Reject before start or after close. Resume at the saved cursor with graph edits applied. A running context can resolve immediately. |
+| Success → closed | Window consumes the ticket once, freezes the rounded clock, releases render borrows, resolves with the original buffer and dispatches complete with that same buffer in OfflineAudioCompletionEvent. The task checkpoint runs promise reactions. JS retention now governs the result charge. |
+| Explicit close → closed | Stop queued, running or paused work, fence borrows, reject the pending render with AbortError and pending pauses with InvalidStateError. Release the private result, resolve close and suppress complete. A second close rejects. |
+| Worker failure → closed | Fence and release as for cancellation. Reject the render and pending pauses on the owning Window. No partial buffer escapes. |
+| Navigation, frame removal or realm retirement | Invalidate delivery first, withdraw the ticket and fence borrows before releasing planes and JS roots. Discard undelivered results. A replacement realm cannot reap the old task. |
+
+Queue statechange on changes of control state. Unlink a ready ticket before
+calling script, including promise resolution, which can run a then getter.
+The fixed-length lifecycle follows [OfflineAudioContext](https://www.w3.org/TR/webaudio-1.1/#OfflineAudioContext)
+and Chromium 159.0.8154.59
+[offline_audio_context.cc](https://chromium.googlesource.com/chromium/src/+/159.0.8154.59/third_party/blink/renderer/modules/webaudio/offline_audio_context.cc).
+A local Linux 159.0.8154.59 run with 257 frames at 44.1 kHz paused at
+frame 128 for a request at frame 1 and closed at frame 384 with a 257-frame
+result. The complete listener ran before the promise reaction.
+
+### DSP references and acceptance
+
+Use the algorithms in Chromium 159.0.8154.59 as references for original C
+implementations. [periodic_wave_handler.cc](https://chromium.googlesource.com/chromium/src/+/159.0.8154.59/third_party/blink/renderer/modules/webaudio/periodic_wave_handler.cc)
+builds normalized, progressively band-limited tables three bands per octave.
+[oscillator_handler.cc](https://chromium.googlesource.com/chromium/src/+/159.0.8154.59/third_party/blink/renderer/modules/webaudio/oscillator_handler.cc)
+uses a double phase cursor and interpolates between adjacent tables.
+[dynamics_compressor.cc](https://chromium.googlesource.com/chromium/src/+/159.0.8154.59/third_party/blink/renderer/platform/audio/dynamics_compressor.cc)
+links channels, uses 6 ms lookahead, 32-frame envelope updates, a soft knee,
+adaptive release and a separate reduction meter. Keep Float32 signal paths
+and disable arithmetic reassociation. Measure numerical differences.
+
+- Run sanitizer host tests for event insertion, cancellation, ramps across
+  blocks, k-rate, fan-out, fan-in, cycles, disconnect and source retirement.
+  Compare a scheduled buffer through a gain ramp sample by sample between
+  the C harness and a page. Test quota rollback, close during work,
+  pause/edit/resume and replacement of a Window with pending delivery.
+- WA.3 supplies one local comparison page for both browsers. Include
+  non-aligned lengths, constants, signed frequencies, custom coefficients
+  and then compressor attack and release. Record version, maximum absolute
+  and RMS error, timing and meter readings alongside surface differences.
+- The pinned WPT sparse list omits webaudio and the scripted host needs a
+  render provider and worker turns. Start with the pure and DOM hosts and
+  local pages. For WPT include webaudio/resources and webaudio/js, then
+  run the-audioparam-interface (event insertion, curves and cancellation),
+  the-gainnode-interface and the-offlineaudiocontext-interface (constructor,
+  clock and close) under webaudio/the-audio-api. Track unsupported extensions
+  separately. A missing runner is not a conformance pass.
 
 ## Ownership and threads
 
@@ -59,4 +170,4 @@ The region fixture at `file:///tests/pages/audio-buffer-regions.html` uses the s
 
 The decode fixture at `file:///tests/pages/audio-decode.html` exercises the promise and callback forms of `decodeAudioData` with a generated WAV and an XHR-loaded MP3. Served over HTTP it fetches the sibling `audio-tone.mp3`. Opened locally it uses an embedded MP3. Encoded inputs are copied before detachment and stay charged to the program through worker cancellation. Workers retain planar blocks under a shared 128 MiB staging ceiling, including block headers. Delivery copies them into the Window's sample-budgeted AudioBuffer and releases the staging blocks before calling script. The two decode workers are created on demand and joined before the window is destroyed.
 
-Before proposing default-on, compare the same compatibility pages with the switch off and on. For each page that newly selects Web Audio, demonstrate working sound or a working fallback and disposition any missing factory that breaks it. Rank follow-ons such as oscillator, analyser, stereo panner and compressor by those observations. Keep WA.1 in review or hardware acceptance until its tests pass and Chris approves the default flip.
+Before proposing default-on, compare the same compatibility pages with the switch off and on. For each page that newly selects Web Audio, demonstrate working sound or a working fallback and disposition any missing factory that breaks it. Use those observations to rank the remaining follow-ons. Keep WA.1 in review or hardware acceptance until its tests pass and Chris approves the default flip.
