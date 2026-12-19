@@ -8,10 +8,23 @@
 // frees both before it gives the record back. Messages cross as packs in
 // two INBOXES a record, one a direction.
 //
+// A WORKER'S REQUESTS (WORKERS.md § Fetch). Its binding's network
+// provider and importScripts are the serving thread's RELAYS: a request
+// goes on the record's request queue, which the window's turn drains into
+// jobs built as the page's (env.request, env.import), and its answer comes
+// back on the record's answer queue, taken by the worker's loop, or by its
+// nested wait for a synchronous request. A body from the network streams
+// through a fetch pipe (fetch_pipe.h) whose reader is the serving thread
+// and whose writer rings that thread's bell, which lives until the
+// thread's join, after the pool's: no job outlives it. The window keeps an
+// entry for each request out (its job), so a cancel, a closing record and
+// a broken pool reach the job. Each queue's bytes count against its
+// direction's inbox bound.
+//
 // THREADS. Every function here runs on the window's thread; the worker
 // threads are this file's own. What the two share is in the record, under
-// the record's lock: its state, its inboxes and their tallies, the serving
-// thread's bell, the worker's runtime (what a terminate cancels through)
+// the record's lock: its state, its inboxes, its request and answer
+// queues and their tallies, the serving thread's bell, the worker's runtime (what a terminate cancels through)
 // and the end's facts. Held for work that waits on nothing and takes no
 // lock the window holds: never across a pack, an unpack, a fetch, a wait,
 // an engine entry or a join. The one allocation made under it is an inbox
@@ -33,6 +46,7 @@
 
 #include "dom/dom.h"
 #include "dom/workers.h"
+#include "fetch_job.h"
 
 // The bounds (WORKERS.md § Bounds, ruled as constants, each in one place):
 // - the workers of one window alive together, so also the most threads it
@@ -106,6 +120,20 @@ typedef struct {
     void (*failed)(void *opaque, os64_dom_t *owner, const char *key, const char *message);
     void (*fact)(void *opaque, os64_dom_t *owner, const char *key, const char *value);
     void (*missing)(void *opaque, os64_dom_t *owner, const char *kind, const char *name, uint32_t times);
+    // A worker's request (its binding's, `q`), submitted as `owner`'s page
+    // submits its own, made from the worker's origin (its address,
+    // `worker_url`): the job, which names the worker's `token` and its
+    // `relay` for the reap (yonder_workers_reaped), or 0 when it could not
+    // be begun. `pipe` is the writer side its body streams into, NULL for
+    // one answered whole (a synchronous request); the call takes it, and
+    // lets it go when it makes no job.
+    uint64_t (*request)(void *opaque, os64_dom_t *owner, os64_dom_link_t token, uint64_t relay,
+                        const char *worker_url, const os64_dom_request_t *q, yonder_fetch_pipe_t *pipe);
+    // importScripts' fetch of `url` (a classic script: destination script,
+    // no-cors) for the worker at `worker_url`: the job, answered by
+    // yonder_workers_imported, or 0.
+    uint64_t (*import)(void *opaque, os64_dom_t *owner, os64_dom_link_t token, uint64_t relay,
+                       const char *worker_url, const char *url);
 } yonder_workers_env_t;
 
 // NULL on no memory, or for an `env` with no `ring`. The workers hold
@@ -124,6 +152,21 @@ os64_dom_link_t yonder_workers_start(yonder_workers_t *w, const yonder_worker_sp
 void yonder_workers_script(yonder_workers_t *w, os64_dom_link_t token, bool ok, char *source, size_t length,
                            const char *final_url);
 
+// A worker's request's job, reaped: its answer `got`, taken (NULL for a
+// job that made none, a network error). One whose head went down its pipe
+// (`headed`) is carried the rest of the way there, and `got` is freed.
+void yonder_workers_reaped(yonder_workers_t *w, os64_dom_link_t token, uint64_t relay, bool headed,
+                           yonder_fetched_t *got);
+// importScripts' job, reaped: `source` (UTF-8, `length` bytes, taken;
+// NULL when `ok` is false), the URL it came from, and whether it is muted.
+void yonder_workers_imported(yonder_workers_t *w, os64_dom_link_t token, uint64_t relay, bool ok,
+                             char *source, size_t length, const char *url, bool muted);
+// The window's pool broke and was destroyed: no job of a worker's will be
+// reaped. Each request out answers as a network error, and each script
+// still being fetched ends its worker as a failure. What is queued after
+// this answers so at the turn (env.request and env.import make nothing).
+void yonder_workers_orphaned(yonder_workers_t *w);
+
 // The owner's side of libdom's provider: a POST to the worker (the pack
 // the workers' when the answer is OK), terminate(), and the owner gone.
 os64_dom_link_answer_t yonder_workers_post(yonder_workers_t *w, os64_dom_link_t token, uint8_t *pack,
@@ -131,9 +174,10 @@ os64_dom_link_answer_t yonder_workers_post(yonder_workers_t *w, os64_dom_link_t 
 void yonder_workers_terminate(yonder_workers_t *w, os64_dom_link_t token);
 void yonder_workers_owner_gone(yonder_workers_t *w, os64_dom_link_t token);
 
-// The window's turn, each pass of its loop: threads given to records
-// whose scripts are in hand, up to YONDER_WORKERS_LIVE, and the records of
-// a gone owner freed once ended. True when a record waits for a thread: a
+// The window's turn, each pass of its loop: the workers' requests
+// submitted, and a closing record's dropped and its jobs cancelled;
+// threads given to records whose scripts are in hand, up to
+// YONDER_WORKERS_LIVE; and the records of a gone owner freed once ended. True when a record waits for a thread: a
 // worker's end rings BELL_WORKERS, and the turn after gives it one.
 bool yonder_workers_turn(yonder_workers_t *w);
 
@@ -167,8 +211,9 @@ bool yonder_workers_take(yonder_workers_t *w, const os64_dom_t *owner, yonder_wo
 void yonder_workers_item_free(yonder_worker_item_t *item);
 
 // Whether every worker is at rest at `now` (yonder_now_ms's clock): none
-// mid-task, holding a message or due a timer, and no script in hand that
-// the turn would give a thread. For a harness that moves its own clock: it
+// mid-task, holding a message or an answer or due a timer, no request
+// waiting for the turn, and no script in hand that the turn would give a
+// thread. For a harness that moves its own clock: it
 // turns the window until this is true before it moves the clock. A parked
 // worker whose timer `now` has reached is rung, so it runs.
 bool yonder_workers_quiet(yonder_workers_t *w, uint64_t now);
@@ -182,7 +227,7 @@ typedef struct {
 yonder_workers_counts_t yonder_workers_counts(const yonder_workers_t *w);
 
 // The window's leave, in two halves (the design state's § 2): first every
-// record CLOSING, every runtime cancelled, every thread told to leave and
+// record CLOSING, its jobs cancelled, every runtime cancelled, every thread told to leave and
 // rung, so they unwind while the rest of the leave works; then, with
 // nothing of the window's held that a worker thread takes, each thread
 // joined, its bell closed, and every record and the workers freed.

@@ -4,6 +4,7 @@
 #include "worker.h"
 
 #include "dom/workers.h"
+#include "fetch_pipe.h"
 #include "links.h"
 #include "os64/bell.h"
 #include "os64/js.h"
@@ -46,12 +47,45 @@ typedef struct {
 
 // A ring of items, doubling under its record's lock (an allocation that
 // lock is held across), with the bytes it holds tallied against
-// YONDER_WORKER_INBOX_BYTES.
+// YONDER_WORKER_INBOX_BYTES beside its direction's queue's (`beside`: the
+// requests' for the page's inbox, the answers' for the worker's).
 typedef struct {
     Item *slots;
     uint32_t cap, head, count;
-    size_t bytes, peak;
+    size_t bytes, beside, peak;
 } Inbox;
+
+// A worker's request on its way to the window, on its record's queue.
+// One allocation: a FETCH's strings and body follow it.
+enum { REQUEST_FETCH, REQUEST_CANCEL, REQUEST_IMPORT };
+typedef struct Request {
+    struct Request *next;
+    int kind;
+    uint64_t relay;
+    os64_dom_request_t q;           // a FETCH's, its blob entry held
+    yonder_fetch_pipe_t *pipe;      // a FETCH's writer side; NULL for one answered whole
+    const char *url;                // an IMPORT's
+    size_t bytes;                   // its tally
+} Request;
+
+// An answer on its way to the worker, on its record's queue: a request's
+// whole answer (`got`, NULL for a network error), or importScripts'.
+typedef struct Answer {
+    struct Answer *next;
+    uint64_t relay;
+    yonder_fetched_t *got;
+    bool script, ok, muted;
+    char *source, *url;             // a script's
+    size_t length;
+    size_t bytes;                   // its tally
+} Answer;
+
+// The window's entry for a worker's request whose job is out.
+typedef struct Out {
+    struct Out *next;
+    uint64_t relay, job;
+    bool import;
+} Out;
 
 typedef struct Miss {
     char kind[8];
@@ -81,12 +115,19 @@ struct Record {
     bool script_ready, waited, given;
     WThread *thread;
     // The script, the window's until a thread is given the record, then
-    // read by that thread alone.
+    // read by that thread alone; its address, unchanged once the script
+    // came, is read by both after.
     char *source, *final_url;
     size_t length;
+    Out *outs;                  // its requests out on the pool
     // Under the lock.
     WState state;
     Inbox inbox[2];             // [0] to the worker, [1] to the page
+    // The worker's requests for the window and their answers, oldest
+    // first: the requests' bytes are inbox[1]'s `beside`, the answers'
+    // inbox[0]'s.
+    Request *requests, **requests_tail;
+    Answer *answers, **answers_tail;
     bool page_closed;           // the page hears nothing more: an append is freed
     os64_bell_t *bell;          // the serving thread's, while it serves
     os64_js_runtime_t *runtime; // published while RUNNING
@@ -182,7 +223,7 @@ static void item_release(Item *it)
 static int inbox_append(Inbox *b, const Item *it)
 {
     size_t bytes = item_bytes(it);
-    if (bytes > YONDER_WORKER_INBOX_BYTES - b->bytes)
+    if (bytes > YONDER_WORKER_INBOX_BYTES - b->bytes - b->beside)
         return 0;
     if (b->count == b->cap) {
         uint32_t cap = b->cap != 0 ? b->cap * 2 : YONDER_WORKER_INBOX_SLOTS;
@@ -199,8 +240,8 @@ static int inbox_append(Inbox *b, const Item *it)
     b->slots[(b->head + b->count) % b->cap] = *it;
     b->count++;
     b->bytes += bytes;
-    if (b->bytes > b->peak)
-        b->peak = b->bytes;
+    if (b->bytes + b->beside > b->peak)
+        b->peak = b->bytes + b->beside;
     return 1;
 }
 
@@ -230,6 +271,119 @@ static void inbox_free(Inbox *b)
     inbox_drop(b);
     os64_free(b->slots);
     os64_memset(b, 0, sizeof(*b));
+}
+
+// ── A worker's requests and their answers ───────────────────────────────
+
+// Under the record's lock: `bytes` more on `b`'s direction's queue, when
+// its bound has room for them.
+static bool beside_add(Inbox *b, size_t bytes)
+{
+    if (bytes > YONDER_WORKER_INBOX_BYTES - b->bytes - b->beside)
+        return false;
+    b->beside += bytes;
+    if (b->bytes + b->beside > b->peak)
+        b->peak = b->bytes + b->beside;
+    return true;
+}
+
+static void request_free(Request *q)
+{
+    if (q == NULL)
+        return;
+    yonder_fetch_pipe_release(q->pipe);
+    os64_dom_blob_release(q->q.blob);
+    os64_free(q);
+}
+
+static void requests_free(Request *list)
+{
+    while (list != NULL) {
+        Request *next = list->next;
+        request_free(list);
+        list = next;
+    }
+}
+
+// Under the record's lock: `q` at the end of the request queue, false
+// when the page direction's bound has no room for it.
+static bool request_append(Record *r, Request *q)
+{
+    if (!beside_add(&r->inbox[1], q->bytes))
+        return false;
+    q->next = NULL;
+    *r->requests_tail = q;
+    r->requests_tail = &q->next;
+    return true;
+}
+
+// Under the record's lock: the whole request queue, taken.
+static Request *requests_take(Record *r)
+{
+    Request *list = r->requests;
+    r->requests = NULL;
+    r->requests_tail = &r->requests;
+    r->inbox[1].beside = 0;
+    return list;
+}
+
+static void answer_free(Answer *a)
+{
+    if (a == NULL)
+        return;
+    yonder_fetched_free(a->got);
+    os64_free(a->source);
+    os64_free(a->url);
+    os64_free(a);
+}
+
+static void answers_free(Answer *list)
+{
+    while (list != NULL) {
+        Answer *next = list->next;
+        answer_free(list);
+        list = next;
+    }
+}
+
+// Under the record's lock: `a` at the end of the answer queue, false when
+// the worker direction's bound has no room for it.
+static bool answer_append(Record *r, Answer *a)
+{
+    if (!beside_add(&r->inbox[0], a->bytes))
+        return false;
+    a->next = NULL;
+    *r->answers_tail = a;
+    r->answers_tail = &a->next;
+    return true;
+}
+
+// Under the record's lock: the oldest answer for `relay`, or the oldest of
+// all for 0, taken.
+static Answer *answer_take(Record *r, uint64_t relay)
+{
+    for (Answer **at = &r->answers; *at != NULL; at = &(*at)->next) {
+        Answer *a = *at;
+        if (relay != 0 && a->relay != relay)
+            continue;
+        *at = a->next;
+        if (r->answers_tail == &a->next)
+            r->answers_tail = at;
+        r->inbox[0].beside -= a->bytes;
+        a->next = NULL;
+        return a;
+    }
+    return NULL;
+}
+
+// Under the record's lock: the whole answer queue, taken.
+static Answer *answers_take(Record *r)
+{
+    Answer *list = r->answers;
+    r->answers = NULL;
+    r->answers_tail = &r->answers;
+    r->inbox[0].beside = 0;
+    return list;
 }
 
 // ── Records ─────────────────────────────────────────────────────────────
@@ -285,11 +439,28 @@ static void record_unlist(yonder_workers_t *w, Record *r)
     r->next = NULL;
 }
 
+// The record's requests out cancelled and their entries freed: a
+// cancelled job is released by the pool and never reaped.
+static void outs_cancel(yonder_workers_t *w, Record *r)
+{
+    while (r->outs != NULL) {
+        Out *o = r->outs;
+        r->outs = o->next;
+        if (w->env.cancel != NULL)
+            w->env.cancel(w->env.opaque, o->job);
+        os64_free(o);
+    }
+}
+
 // A record the window has taken the end of, or whose owner is gone and
-// which has ended: off the list and freed, its hold on the store let go.
+// which has ended: off the list and freed, its hold on the store let go,
+// its requests still queued dropped and those out cancelled.
 static void record_free(yonder_workers_t *w, Record *r)
 {
     record_unlist(w, r);
+    outs_cancel(w, r);
+    requests_free(requests_take(r));
+    answers_free(answers_take(r));
     // ENDED: its thread is done with it, and idle again.
     if (r->thread != NULL) {
         r->thread->serving = NULL;
@@ -363,6 +534,8 @@ os64_dom_link_t yonder_workers_start(yonder_workers_t *w, const yonder_worker_sp
     r->blobs = spec->blobs != NULL ? os64_dom_blob_store_hold(spec->blobs) : NULL;
     os64_snprintf(r->key, sizeof(r->key), "worker %s", r->url);
     r->owner = spec->owner;
+    r->requests_tail = &r->requests;
+    r->answers_tail = &r->answers;
     r->token = (os64_dom_link_t)(++w->serial << 4) | WORKER_TOKEN_LOW;
     r->state = W_WAITING;
     // Its script is asked for on the pool, which answers at the window's
@@ -468,11 +641,30 @@ void yonder_workers_owner_gone(yonder_workers_t *w, os64_dom_link_t token)
 
 // ── The worker's thread ─────────────────────────────────────────────────
 
+// A request of the worker's whose body streams (fetch(), an asynchronous
+// XMLHttpRequest), its thread's alone: from the binding's start until its
+// end is handed over, the binding cancels it, or the worker ends.
+typedef struct Relay {
+    struct Relay *next;
+    uint64_t id;
+    uint32_t token;             // the binding's
+    yonder_fetch_pipe_t *pipe;  // the reader side
+    bool head_given;            // the binding has been handed the head
+    bool asked;                 // the binding asked for more and has not been given it
+    // A step is running a task for it, which can cancel it: the cancel
+    // marks it `cancelled`, and the step lets it go once it returns.
+    bool busy, cancelled;
+} Relay;
+
 // What a serving thread keeps for the record it serves: written by it
 // alone, stored into the record at the end.
 typedef struct {
     Record *r;
+    WThread *t;
     os64_dom_t *dom;
+    Relay *relays;              // oldest first; a stepped one goes to the end
+    uint64_t relays_made;       // the last id given to a request
+    yonder_fetched_t *sync_got; // a synchronous request's answer, until its release
     Miss misses[WORKER_MISSES];
     uint32_t nmisses;
     yonder_worker_numbers_t numbers;
@@ -638,6 +830,337 @@ static void drain_after_exception(os64_js_runtime_t *runtime, os64_js_outcome_t 
     }
 }
 
+// ── A worker's requests (its thread's side) ────────────────────────────
+
+// How long the nested wait sleeps between asking whether to give up.
+#define RELAY_WAIT_MS 50u
+
+// A pipe's writer, on a pool thread: the serving thread's bell.
+static void relay_ring(void *ctx)
+{
+    (void)os64_bell_ring(ctx);
+}
+
+// Copies `text` (NULL as "") into `*at`, which moves past it.
+static const char *pack_text(char **at, const char *text, size_t length)
+{
+    char *copy = *at;
+    if (length != 0)
+        os64_memcpy(copy, text, length);
+    copy[length] = '\0';
+    *at += length + 1;
+    return copy;
+}
+
+// A request onto the record's queue for the window, which is rung: a FETCH
+// copied from `q` (its blob entry held) with `pipe`'s writer side, which
+// this takes in every case; an IMPORT of `url`; a CANCEL. False when it is
+// not queued: no memory, the worker closing, or the page direction's
+// bound full.
+static bool request_send(Serving *s, int kind, uint64_t relay, const os64_dom_request_t *q,
+                         yonder_fetch_pipe_t *pipe, const char *url)
+{
+    Record *r = s->r;
+    size_t url_len = 0, method_len = 0, headers_len = 0, body_len = 0, referrer_len = 0, extra = 0;
+    if (kind == REQUEST_FETCH) {
+        url_len = q->url != NULL ? os64_strlen(q->url) : 0;
+        method_len = q->method != NULL ? os64_strlen(q->method) : 0;
+        headers_len = q->headers != NULL ? q->headers_length : 0;
+        body_len = q->body != NULL ? q->body_length : 0;
+        referrer_len = q->referrer != NULL ? os64_strlen(q->referrer) : 0;
+        extra = url_len + method_len + headers_len + body_len + referrer_len + 4;
+    } else if (kind == REQUEST_IMPORT) {
+        url_len = os64_strlen(url);
+        extra = url_len + 1;
+    }
+    Request *rq = os64_calloc(1, sizeof(*rq) + extra);
+    if (rq == NULL) {
+        yonder_fetch_pipe_release(pipe);
+        return false;
+    }
+    *rq = (Request){.kind = kind, .relay = relay, .pipe = pipe, .bytes = YONDER_WORKER_ITEM_BYTES + extra};
+    char *at = (char *)(rq + 1);
+    if (kind == REQUEST_FETCH) {
+        rq->q = *q;
+        rq->q.url = pack_text(&at, q->url, url_len);
+        rq->q.method = pack_text(&at, q->method, method_len);
+        rq->q.headers = pack_text(&at, q->headers, headers_len);
+        rq->q.headers_length = headers_len;
+        rq->q.referrer = pack_text(&at, q->referrer, referrer_len);
+        if (q->body != NULL) {
+            os64_memcpy(at, q->body, body_len);
+            rq->q.body = at;
+        }
+        rq->q.blob = os64_dom_blob_hold(q->blob);
+    } else if (kind == REQUEST_IMPORT) {
+        rq->url = pack_text(&at, url, url_len);
+    }
+    os64_lock_acquire(&r->lock);
+    bool queued = r->state < W_CLOSING && request_append(r, rq);
+    os64_lock_release(&r->lock);
+    if (!queued) {
+        request_free(rq);
+        return false;
+    }
+    r->w->env.ring(r->w->env.opaque);
+    return true;
+}
+
+static Relay *relay_find(const Serving *s, uint64_t id)
+{
+    for (Relay *e = s->relays; e != NULL; e = e->next)
+        if (e->id == id)
+            return e;
+    return NULL;
+}
+
+static void relay_unlink(Serving *s, Relay *e)
+{
+    for (Relay **at = &s->relays; *at != NULL; at = &(*at)->next)
+        if (*at == e) {
+            *at = e->next;
+            break;
+        }
+    e->next = NULL;
+}
+
+// The relay done with: its reader side let go.
+static void relay_free(Serving *s, Relay *e)
+{
+    relay_unlink(s, e);
+    yonder_fetch_pipe_release(e->pipe);
+    os64_free(e);
+}
+
+// To the end of the list, so each streaming request has its turn.
+static void relay_rotate(Serving *s, Relay *e)
+{
+    relay_unlink(s, e);
+    Relay **at = &s->relays;
+    while (*at != NULL)
+        at = &(*at)->next;
+    *at = e;
+}
+
+// The binding's network provider (dom.h's os64_dom_network_t), on the
+// serving thread. start: the relay, its pipe and its request; its id, or
+// 0, which the binding makes a network error.
+static uint64_t relay_start(void *opaque, const os64_dom_request_t *q, uint32_t token)
+{
+    Serving *s = opaque;
+    Relay *e = os64_calloc(1, sizeof(*e));
+    yonder_fetch_pipe_t *pipe = e != NULL ? yonder_fetch_pipe_new(relay_ring, &s->t->bell) : NULL;
+    if (pipe == NULL) {
+        os64_free(e);
+        return 0;
+    }
+    *e = (Relay){.id = ++s->relays_made, .token = token, .pipe = pipe};
+    if (!request_send(s, REQUEST_FETCH, e->id, q, pipe, NULL)) {
+        yonder_fetch_pipe_release(pipe);
+        os64_free(e);
+        return 0;
+    }
+    Relay **at = &s->relays;
+    while (*at != NULL)
+        at = &(*at)->next;
+    *at = e;
+    return e->id;
+}
+
+static void relay_cancel(void *opaque, uint64_t id)
+{
+    Serving *s = opaque;
+    Relay *e = relay_find(s, id);
+    if (e == NULL || e->cancelled)
+        return;
+    if (e->busy)
+        e->cancelled = true;
+    else
+        relay_free(s, e);
+    (void)request_send(s, REQUEST_CANCEL, id, NULL, NULL, NULL);
+}
+
+static void relay_more(void *opaque, uint64_t id)
+{
+    Serving *s = opaque;
+    Relay *e = relay_find(s, id);
+    if (e == NULL || e->cancelled)
+        return;
+    e->asked = true;
+    yonder_fetch_pipe_ask(e->pipe);
+}
+
+// THE NESTED WAIT (WORKERS.md § Fetch): inside the task that asked, the
+// serving thread waits on its bell for request `relay`'s answer, taking
+// nothing else. Before each wait it asks `stop` (the task's deadline, and
+// libjs's cancel, which a terminate pulls) and whether the worker is
+// closing; either cancels the request, and the answer is NULL.
+static Answer *relay_wait(Serving *s, uint64_t relay, bool (*stop)(void *stop_ctx), void *stop_ctx)
+{
+    Record *r = s->r;
+    for (;;) {
+        os64_lock_acquire(&r->lock);
+        Answer *a = answer_take(r, relay);
+        bool going = r->state >= W_CLOSING;
+        os64_lock_release(&r->lock);
+        if (a != NULL)
+            return a;
+        if (going || (stop != NULL && stop(stop_ctx))) {
+            (void)request_send(s, REQUEST_CANCEL, relay, NULL, NULL, NULL);
+            return NULL;
+        }
+        (void)os64_bell_wait(&s->t->bell, RELAY_WAIT_MS);
+    }
+}
+
+// run: a synchronous request, answered whole, the answer kept until its
+// release.
+static bool relay_run(void *opaque, const os64_dom_request_t *q, bool (*stop)(void *stop_ctx), void *stop_ctx,
+                      os64_dom_response_t *out)
+{
+    Serving *s = opaque;
+    uint64_t relay = ++s->relays_made;
+    if (!request_send(s, REQUEST_FETCH, relay, q, NULL, NULL))
+        return false;
+    Answer *a = relay_wait(s, relay, stop, stop_ctx);
+    if (a == NULL)
+        return false;
+    s->sync_got = a->got;
+    a->got = NULL;
+    answer_free(a);
+    yonder_fetched_response(s->sync_got, out);
+    return true;
+}
+
+static void relay_release(void *opaque, os64_dom_response_t *response)
+{
+    Serving *s = opaque;
+    (void)response;
+    yonder_fetched_free(s->sync_got);
+    s->sync_got = NULL;
+}
+
+// importScripts' host verb (dom/workers.h): the script, waited for.
+static bool relay_import(void *opaque, const char *url, bool (*stop)(void *stop_ctx), void *stop_ctx,
+                         os64_dom_import_t *script)
+{
+    Serving *s = opaque;
+    uint64_t relay = ++s->relays_made;
+    if (!request_send(s, REQUEST_IMPORT, relay, NULL, NULL, url))
+        return false;
+    Answer *a = relay_wait(s, relay, stop, stop_ctx);
+    if (a == NULL || !a->script || !a->ok || a->source == NULL || a->url == NULL) {
+        answer_free(a);
+        return false;
+    }
+    *script = (os64_dom_import_t){.source = a->source, .length = a->length, .url = a->url, .muted = a->muted};
+    a->source = a->url = NULL;
+    answer_free(a);
+    return true;
+}
+
+static void relay_import_release(void *opaque, os64_dom_import_t *script)
+{
+    (void)opaque;
+    os64_free((char *)script->source);
+    os64_free((char *)script->url);
+    os64_memset(script, 0, sizeof(*script));
+}
+
+// One request's news handed to the binding as a task, as the window hands
+// a page's (yonder.c's bodies_turn): a whole answer, or a streamed body's
+// head, a piece (asked for, or every piece once the body has ended), its
+// end once every byte was taken. A request the binding waits on no more
+// is let go with no task. False when no task ran.
+static bool relay_step(Serving *s, bool *going)
+{
+    Record *r = s->r;
+    os64_js_outcome_t out;
+    os64_memset(&out, 0, sizeof(out));
+    for (;;) {
+        os64_lock_acquire(&r->lock);
+        Answer *a = answer_take(r, 0);
+        os64_lock_release(&r->lock);
+        if (a == NULL)
+            break;
+        // An answer for a request done with (cancelled, a synchronous one
+        // given up on, or one whose head came down its pipe, which says how
+        // it ends) is dropped.
+        Relay *e = a->script ? NULL : relay_find(s, a->relay);
+        if (e == NULL || e->head_given || !os64_dom_fetch_waiting(s->dom, e->token)) {
+            if (e != NULL && !e->head_given)
+                relay_free(s, e);
+            answer_free(a);
+            continue;
+        }
+        int64_t began = os64_micros();
+        os64_dom_response_t response;
+        yonder_fetched_response(a->got, &response);
+        e->busy = true;
+        (void)os64_dom_fetched(s->dom, e->token, &response, &out);
+        relay_free(s, e);
+        answer_free(a);
+        *going = !serving_judged(s, &out, began);
+        return true;
+    }
+    for (Relay *e = s->relays, *next; e != NULL; e = next) {
+        next = e->next;
+        yonder_fetch_pipe_state_t st;
+        yonder_fetch_pipe_look(e->pipe, &st);
+        bool finished = st.ended || st.alone;
+        bool head = st.headed && !e->head_given;
+        bool piece = e->head_given && (e->asked || finished) && st.unread != 0;
+        bool end = e->head_given && st.unread == 0 && finished;
+        if (!head && !piece && !end)
+            continue;
+        if (!os64_dom_fetch_waiting(s->dom, e->token)) {
+            relay_free(s, e);
+            continue;
+        }
+        int64_t began = os64_micros();
+        bool done = false;
+        e->busy = true;
+        if (head) {
+            e->head_given = true;
+            os64_dom_response_t response;
+            yonder_fetched_response(yonder_fetch_pipe_headed(e->pipe), &response);
+            (void)os64_dom_fetch_head(s->dom, e->token, &response, &out);
+        } else if (piece) {
+            size_t n = 0;
+            const uint8_t *bytes = yonder_fetch_pipe_borrow(e->pipe, YONDER_FETCH_PIPE_CHUNK_MAX, &n);
+            if (bytes == NULL) {
+                (void)os64_dom_fetch_end(s->dom, e->token, false, &out);
+                done = true;
+            } else {
+                e->asked = false;
+                (void)os64_dom_fetch_body(s->dom, e->token, bytes, n, &out);
+                yonder_fetch_pipe_give_back(e->pipe, n);
+            }
+        } else {
+            // A writer gone with no end left a body that never ended.
+            (void)os64_dom_fetch_end(s->dom, e->token, st.ended && st.ok, &out);
+            done = true;
+        }
+        e->busy = false;
+        if (done || e->cancelled)
+            relay_free(s, e);
+        else
+            relay_rotate(s, e);
+        *going = !serving_judged(s, &out, began);
+        return true;
+    }
+    return false;
+}
+
+// Every request still out let go, at the worker's end.
+static void relays_free(Serving *s)
+{
+    while (s->relays != NULL)
+        relay_free(s, s->relays);
+    yonder_fetched_free(s->sync_got);
+    s->sync_got = NULL;
+}
+
 // The worker's script, run as a classic script in its global: named as
 // the binding names a script (its failures muted by its response, as a
 // page's), what it left owed settled after (the global's error event and
@@ -691,8 +1214,8 @@ static os64_js_runtime_t *serving_runtime(Record *r, const char **why)
 }
 
 // The worker's binding: its script's final address, the agent it was
-// born under, the clock, the page's blob store, and its providers, whose
-// opaque is `s`.
+// born under, the clock, the page's blob store, and its providers (the
+// link, the network and importScripts), whose opaque is `s`.
 static os64_dom_t *serving_binding(Serving *s, os64_js_runtime_t *runtime)
 {
     Record *r = s->r;
@@ -713,8 +1236,12 @@ static os64_dom_t *serving_binding(Serving *s, os64_js_runtime_t *runtime)
     os64_dom_t *dom = os64_dom_create_worker(runtime, &settings, &out);
     if (dom == NULL)
         return NULL;
-    const os64_dom_workers_t provider = {.opaque = s, .link = serving_link, .report = serving_report};
+    const os64_dom_workers_t provider = {.opaque = s, .link = serving_link, .report = serving_report,
+                                         .import = relay_import, .import_release = relay_import_release};
     os64_dom_set_workers(dom, &provider);
+    const os64_dom_network_t network = {.start = relay_start, .cancel = relay_cancel, .run = relay_run,
+                                        .release = relay_release, .opaque = s, .more = relay_more};
+    os64_dom_set_network(dom, &network);
     if (r->agent != NULL)
         os64_dom_set_user_agent(dom, serving_agent, s);
     os64_dom_set_global_miss(dom, serving_global_miss, s);
@@ -722,8 +1249,9 @@ static os64_dom_t *serving_binding(Serving *s, os64_js_runtime_t *runtime)
     return dom;
 }
 
-// One task, in order: a message from the page, a message of the worker's
-// own queue (a port's), a due timer. False when none ran.
+// One task, in order: a message from the page, a request's news, a
+// message of the worker's own queue (a port's), a due timer. False when
+// none ran.
 static bool serving_task(Serving *s, bool *going)
 {
     Record *r = s->r;
@@ -732,7 +1260,8 @@ static bool serving_task(Serving *s, bool *going)
     Item it;
     os64_lock_acquire(&r->lock);
     r->parked = false;
-    bool took = r->state < W_CLOSING && inbox_take(&r->inbox[0], &it);
+    bool open = r->state < W_CLOSING;
+    bool took = open && inbox_take(&r->inbox[0], &it);
     os64_lock_release(&r->lock);
     int64_t began = os64_micros();
     if (took) {
@@ -742,6 +1271,8 @@ static bool serving_task(Serving *s, bool *going)
         *going = !serving_judged(s, &out, began);
         return true;
     }
+    if (open && relay_step(s, going))
+        return true;
     uint64_t now = yonder_now_ms();
     if (os64_dom_message_next(s->dom) <= now && os64_dom_message_fire(s->dom, &out)) {
         *going = !serving_judged(s, &out, began);
@@ -773,9 +1304,12 @@ static uint64_t serving_patience(uint64_t due)
 // The end: the binding drained, the runtime taken back under the lock and
 // freed outside it, then the binding freed, as a page's are (scripts.c):
 // the runtime's last collection finalizes the binding's objects, a
-// MessagePort's among them, and they read the binding. Then the worker's inbox dropped, the facts stored, the
-// bell taken back and ENDED written last: the lock's release after it is
-// this thread's last touch of the record.
+// MessagePort's among them, and they read the binding, which may cancel
+// its requests. Then every request's reader side let go and the answers
+// dropped (none is queued once the record is closing), the worker's inbox
+// dropped, the facts stored, the bell taken back and ENDED written last:
+// the lock's release after it is this thread's last touch of the record.
+// The request queue is the window's to drop.
 static void serving_end(WThread *t, Serving *s, const char *why)
 {
     Record *r = s->r;
@@ -788,12 +1322,15 @@ static void serving_end(WThread *t, Serving *s, const char *why)
         (void)record_close(r, YONDER_WORKER_END_FAILED, why);
     else
         (void)record_close(r, YONDER_WORKER_END_TERMINATED, NULL);
+    Answer *answers = answers_take(r);
     os64_lock_release(&r->lock);
     os64_js_destroy_report(runtime, NULL);
     if (s->dom != NULL) {
         os64_dom_free(s->dom);
         s->dom = NULL;
     }
+    relays_free(s);
+    answers_free(answers);
     os64_free(r->source);
     r->source = NULL;
     yonder_workers_t *w = t->w;
@@ -813,7 +1350,7 @@ static void serving_end(WThread *t, Serving *s, const char *why)
 
 static void serve(WThread *t, Record *r)
 {
-    Serving s = {.r = r};
+    Serving s = {.r = r, .t = t};
     os64_lock_acquire(&r->lock);
     bool going = r->state >= W_CLOSING;
     os64_lock_release(&r->lock);
@@ -851,7 +1388,7 @@ static void serve(WThread *t, Record *r)
         uint64_t due = serving_due(&s);
         os64_lock_acquire(&r->lock);
         going = r->state >= W_CLOSING;
-        bool more = r->inbox[0].count != 0;
+        bool more = r->inbox[0].count != 0 || r->answers != NULL;
         r->parked = !going && !more;
         r->parked_due = due;
         os64_lock_release(&r->lock);
@@ -878,6 +1415,196 @@ static int64_t worker_thread(void *arg)
             return 0;
         (void)os64_bell_wait(&t->bell, OS64_WAIT_FOREVER);
     }
+}
+
+// ── A worker's requests (the window's side) ────────────────────────────
+
+static Out *out_take(Record *r, uint64_t relay)
+{
+    for (Out **at = &r->outs; *at != NULL; at = &(*at)->next)
+        if ((*at)->relay == relay) {
+            Out *o = *at;
+            *at = o->next;
+            return o;
+        }
+    return NULL;
+}
+
+static size_t fetched_bytes(const yonder_fetched_t *got)
+{
+    if (got == NULL)
+        return 0;
+    return (got->url != NULL ? os64_strlen(got->url) : 0) + got->headers_len + got->body_len;
+}
+
+// `a` onto the record's answer queue and its thread rung; freed instead
+// once the record is closing. An answer past the worker direction's bound
+// is a network error instead, which the worker's script can catch, with
+// its FAILED line; if the bound has no room even for that, the worker
+// ends as a failure, as a message past it ends it.
+static void answer_give(yonder_workers_t *w, Record *r, Answer *a)
+{
+    a->bytes = YONDER_WORKER_ITEM_BYTES + fetched_bytes(a->got) + a->length +
+               (a->url != NULL ? os64_strlen(a->url) : 0);
+    os64_lock_acquire(&r->lock);
+    bool open = r->state < W_CLOSING, given = open && answer_append(r, a), refused = open && !given;
+    if (refused) {
+        yonder_fetched_free(a->got);
+        os64_free(a->source);
+        os64_free(a->url);
+        Answer failed = {.relay = a->relay, .script = a->script, .bytes = YONDER_WORKER_ITEM_BYTES};
+        *a = failed;
+        given = answer_append(r, a);
+        if (!given)
+            (void)record_close(r, YONDER_WORKER_END_FAILED, "its inbox passed 256 MiB");
+    }
+    if (given && r->bell != NULL)
+        (void)os64_bell_ring(r->bell);
+    os64_lock_release(&r->lock);
+    if (refused && given && w->env.failed != NULL)
+        w->env.failed(w->env.opaque, r->owner, r->key, "a response passed its inbox's 256 MiB: a network error instead");
+    if (!given)
+        answer_free(a);
+}
+
+// A request that will not be run, answered as a network error (an
+// importScripts' as a script that could not be had).
+static void answer_failed(yonder_workers_t *w, Record *r, uint64_t relay, bool script)
+{
+    Answer *a = os64_calloc(1, sizeof(*a));
+    if (a == NULL)
+        return;
+    a->relay = relay;
+    a->script = script;
+    answer_give(w, r, a);
+}
+
+void yonder_workers_reaped(yonder_workers_t *w, os64_dom_link_t token, uint64_t relay, bool headed,
+                           yonder_fetched_t *got)
+{
+    Record *r = w != NULL ? record_find(w, token) : NULL;
+    Out *o = r != NULL ? out_take(r, relay) : NULL;
+    bool answers = o != NULL && !headed;
+    os64_free(o);
+    Answer *a = answers ? os64_calloc(1, sizeof(*a)) : NULL;
+    if (a == NULL) {
+        yonder_fetched_free(got);
+        // No memory for the answer: the request is a network error, if
+        // anything can be said.
+        if (answers)
+            answer_failed(w, r, relay, false);
+        return;
+    }
+    a->relay = relay;
+    a->got = got;
+    answer_give(w, r, a);
+}
+
+void yonder_workers_imported(yonder_workers_t *w, os64_dom_link_t token, uint64_t relay, bool ok,
+                             char *source, size_t length, const char *url, bool muted)
+{
+    Record *r = w != NULL ? record_find(w, token) : NULL;
+    Out *o = r != NULL ? out_take(r, relay) : NULL;
+    Answer *a = o != NULL ? os64_calloc(1, sizeof(*a)) : NULL;
+    char *final = a != NULL && ok ? copy_text(url) : NULL;
+    os64_free(o);
+    if (a == NULL || (ok && (source == NULL || final == NULL))) {
+        os64_free(source);
+        os64_free(final);
+        if (a != NULL) {
+            a->relay = relay;
+            a->script = true;
+            answer_give(w, r, a);
+        }
+        return;
+    }
+    *a = (Answer){.relay = relay, .script = true, .ok = ok, .muted = muted,
+                  .source = ok ? source : NULL, .length = ok ? length : 0, .url = final};
+    if (!ok)
+        os64_free(source);
+    answer_give(w, r, a);
+}
+
+void yonder_workers_orphaned(yonder_workers_t *w)
+{
+    for (Record *r = w != NULL ? w->records : NULL; r != NULL; r = r->next) {
+        // A script being fetched: the record never had a thread.
+        if (r->job != 0 && !r->script_ready && r->state == W_WAITING) {
+            r->job = 0;
+            record_end_waiting(r, YONDER_WORKER_END_FAILED, "its script's fetch stopped with the window's workers");
+            w->env.ring(w->env.opaque);
+        }
+        while (r->outs != NULL) {
+            Out *o = r->outs;
+            r->outs = o->next;
+            answer_failed(w, r, o->relay, o->import);
+            os64_free(o);
+        }
+    }
+}
+
+// Whether a CANCEL for `relay` follows `q` in its list: the two are
+// dropped together, and nothing is submitted.
+static bool request_cancelled_later(const Request *q)
+{
+    for (const Request *at = q->next; at != NULL; at = at->next)
+        if (at->kind == REQUEST_CANCEL && at->relay == q->relay)
+            return true;
+    return false;
+}
+
+// One request off the record's queue, as its kind says: a FETCH or an
+// IMPORT made a job (its pipe's writer side passed to the job), a CANCEL
+// its job cancelled. One the window cannot begin answers as a network
+// error.
+static void request_submit(yonder_workers_t *w, Record *r, Request *q)
+{
+    const yonder_workers_env_t *e = &w->env;
+    if (q->kind == REQUEST_CANCEL) {
+        Out *o = out_take(r, q->relay);
+        if (o != NULL && e->cancel != NULL)
+            e->cancel(e->opaque, o->job);
+        os64_free(o);
+        return;
+    }
+    if (request_cancelled_later(q))
+        return;
+    bool import = q->kind == REQUEST_IMPORT;
+    Out *o = os64_calloc(1, sizeof(*o));
+    uint64_t job = 0;
+    if (o != NULL && import && e->import != NULL)
+        job = e->import(e->opaque, r->owner, r->token, q->relay, r->final_url, q->url);
+    else if (o != NULL && !import && e->request != NULL)
+        job = e->request(e->opaque, r->owner, r->token, q->relay, r->final_url, &q->q, q->pipe);
+    else
+        yonder_fetch_pipe_release(q->pipe);
+    q->pipe = NULL;
+    if (job == 0) {
+        os64_free(o);
+        answer_failed(w, r, q->relay, import);
+        return;
+    }
+    *o = (Out){.next = r->outs, .relay = q->relay, .job = job, .import = import};
+    r->outs = o;
+}
+
+// The record's requests, all of them: submitted while it runs, dropped
+// with its jobs cancelled once it is closing. The window is the one that
+// drops the queue, so a request queued as the worker ends is never left.
+static void requests_turn(yonder_workers_t *w, Record *r)
+{
+    os64_lock_acquire(&r->lock);
+    Request *list = requests_take(r);
+    bool closing = r->state >= W_CLOSING;
+    os64_lock_release(&r->lock);
+    if (closing) {
+        requests_free(list);
+        outs_cancel(w, r);
+        return;
+    }
+    for (Request *q = list; q != NULL; q = q->next)
+        request_submit(w, r, q);
+    requests_free(list);
 }
 
 // ── The window's turn ───────────────────────────────────────────────────
@@ -911,6 +1638,10 @@ bool yonder_workers_turn(yonder_workers_t *w)
     if (w == NULL)
         return false;
     bool more = false;
+    // The workers' requests, submitted or dropped.
+    for (Record *r = w->records; r != NULL; r = r->next)
+        if (r->given)
+            requests_turn(w, r);
     // Threads whose records have ended are idle again.
     for (uint32_t i = 0; i < w->nthreads; i++) {
         WThread *t = &w->threads[i];
@@ -1109,8 +1840,9 @@ bool yonder_workers_quiet(yonder_workers_t *w, uint64_t now)
             continue;
         }
         os64_lock_acquire(&r->lock);
-        bool due = r->parked && r->inbox[0].count == 0 && r->parked_due <= now;
-        if (r->state != W_ENDED && !(r->parked && r->inbox[0].count == 0 && !due))
+        bool idle = r->parked && r->inbox[0].count == 0 && r->answers == NULL;
+        bool due = idle && r->parked_due <= now;
+        if ((r->state != W_ENDED && !(idle && !due)) || r->requests != NULL)
             quiet = false;
         if (due && r->bell != NULL)
             (void)os64_bell_ring(r->bell);
@@ -1134,6 +1866,7 @@ void yonder_workers_leave_begin(yonder_workers_t *w)
         if (r->job != 0 && w->env.cancel != NULL)
             w->env.cancel(w->env.opaque, r->job);
         r->job = 0;
+        outs_cancel(w, r);
         os64_lock_acquire(&r->lock);
         (void)record_close(r, YONDER_WORKER_END_TERMINATED, NULL);
         inbox_drop(&r->inbox[1]);

@@ -51,6 +51,11 @@ typedef struct {
     uint32_t kind;                  // YONDER_JOB_FETCH
     uint64_t page;                  // the page it belongs to (the script host's serial)
     uint32_t token;                 // which of that page's requests
+    // A dedicated worker's request (worker.h): the worker's token, 0 for
+    // the page's own, and which of its requests. Its answer goes to the
+    // window's workers.
+    uint64_t worker;
+    uint64_t relay;
     const char *agent;              // the browser's, read-only for the run
     const way_identity_t *identity; // the agent's preset lines, NULL for none
     // Borrowed for the run: the consumer's Accept fallback when neither

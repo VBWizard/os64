@@ -66,13 +66,18 @@ int64_t yonder_script_run(void *job, bool (*cancelled)(void *ctx), void *ctx, vo
     if (!way_fetch_whole(&j->hooks, j->url, &opt, SCRIPT_SOURCE_MAX, &body))
         return 0;
     // A script is any 2xx body: the old web serves scripts as text/html,
-    // text/plain and worse, and browsers run them all.
-    bool usable = body.status >= 200 && body.status < 300;
+    // text/plain and worse, and browsers run them all. An imported one is
+    // judged by its type, as HTML's worker-imported script is.
+    bool usable = body.status >= 200 && body.status < 300 &&
+                  (!j->import || os64_dom_javascript_mime(body.content_type, os64_strlen(body.content_type)));
     if (!usable || cancelled(ctx)) {
         os64_free(body.bytes);
         return 0;
     }
     os64_strcopy(s->url, sizeof(s->url), body.url);
+    way_origin_t from;
+    way_origin_of(body.url, 0, &from);
+    s->muted = !way_origin_same(&from, &j->hooks.metadata.origin);
     s->source = yonder_script_decode(body.bytes, body.len, body.charset, j->fallback, &s->length);
     os64_free(body.bytes);
     s->ok = s->source != NULL;

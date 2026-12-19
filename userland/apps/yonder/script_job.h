@@ -31,6 +31,12 @@ typedef struct {
     // The worker whose script it is (worker.h's token), 0 for a page's
     // script: the answer goes to the window's workers.
     uint64_t worker;
+    // A worker's importScripts (worker.h), and which of its requests:
+    // a response from the network is taken only with a JavaScript MIME
+    // type, as Chrome takes it (the kit's workers/capture11), and its
+    // answer says whether it is muted.
+    bool import;
+    uint64_t relay;
     const char *agent;              // the browser's, read-only for the run
     char url[OS64_FETCH_URL_MAX];
     // What a source that names no encoding of its own is read in: the
@@ -53,6 +59,10 @@ typedef struct {
     size_t length;
     char url[OS64_FETCH_URL_MAX];   // after its redirects
     yonder_bytecode_t *bytecode;    // NULL when the cache does not hold the body
+    // Its response's origin is not the asker's (hooks.metadata's): a
+    // no-cors answer from another origin is opaque, and a script run from
+    // it says nothing of its errors.
+    bool muted;
 } yonder_script_t;
 
 int64_t yonder_script_run(void *job, bool (*cancelled)(void *ctx), void *ctx, void **out);
