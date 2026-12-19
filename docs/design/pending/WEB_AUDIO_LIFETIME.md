@@ -1,7 +1,7 @@
 # Web Audio lifetime review
 
 **Reviewed design against `4dc76fada`.**
-The [tracker](WEB_AUDIO_TRACKER.csv) carries WA.2.13–20 and WA.1.18.
+The [tracker](WEB_AUDIO_TRACKER.csv) carries WA.2.13–21 and WA.1.18.
 The [current engine](WEB_AUDIO.md) keeps its two drivers, one libmedia
 graph, 128-frame blocks, audio algorithms and admission limits.
 
@@ -20,7 +20,9 @@ Three rules govern behavior under pressure.
    Run destruction on the Window, outside the collector.
 3. Allow a single collection and retry at a capacity boundary. Measure the
    stall against page heap size. After an unsuccessful collection wait
-   one second before forcing another for the same graph.
+   one second before forcing another for the same graph. A page that
+   drops handles after a genuine refusal can still see refusals during
+   that second if the dropped objects need cycle collection.
 
 ## Evidence and order
 
@@ -203,10 +205,14 @@ loop. The cycle must release without waiting for an `ended` event.
 ### Host results
 
 * With a collection at each safe point, both Web Audio DOM probes pass
-  308 checks each. In two runs of 4,096 one-frame notes, the fake sink
+  321 checks each. In two runs of 4,096 one-frame notes, the fake sink
   verifies both stereo channels, intervening silence and one end per note.
   Each batch of 64 returns to the destination plus any held master gain.
   These runs use a synchronous graph provider and do not measure threads.
+* The DOM probes run the live fixture script against a synthetic clock.
+  They check stereo sample levels in each of the 600 tick intervals, event
+  counts, a full binding, playback after refusal and stopping during resume.
+  The device and Bluetooth path require the listening check below.
 * The same probes exercise a 4,096-gain listener, cycles through source
   listeners, a parameter without its wrapper, 32 contexts of each kind,
   a future live source whose handler closes its context, a loop before
@@ -220,7 +226,7 @@ loop. The cycle must release without waiting for an `ended` event.
   that the thread count stays fixed. It also fills the sixteen-context
   program limit, closes one context and admits a replacement.
 * The [browser checks](WEB_AUDIO.md#running-the-checks) exercise the
-  lifetime page in both frame modes. The twelve Web Audio directories
+  silent capacity test in both frame modes. The twelve Web Audio directories
   retain their pinned passes. Three render size checks previously passed
   through unrelated admission failures. Both constructors now validate
   the size bounds with no other contexts open.
@@ -247,7 +253,20 @@ with the one-second cooldown. The host clock test checks its expiry.
 The page times the whole call, including binding and graph work. It
 does not isolate GC time or measure playback latency.
 
-### Remaining hardware check
+### Remaining hardware checks
+
+**Live endurance (WA.2.21).** With modern scripting and `web_audio = on`,
+open `file:///tests/pages/web-audio-lifetime.html` and press **Play 600 ticks**.
+The page schedules ten short sounds per second for one minute. It retains
+one master gain and a shared buffer, then creates a source and gain for each
+tick. It schedules half a second ahead against the audio clock. A missed
+deadline fails the run instead of starting overdue sounds together.
+
+Listen for steady spacing through the last tick and check for
+**Complete · 600 started · 600 ended · 0 refusals**. The counters check
+scheduling and event delivery. A run with missing, bunched or interrupted
+sound fails the listening check even if the counters agree. Record the
+output route, counts and any audible gaps. **Stop** cancels a run.
 
 **Installation cost (8).** Before default-on approval, measure the same
 root and twelve actual child bindings on hardware with the switch off and

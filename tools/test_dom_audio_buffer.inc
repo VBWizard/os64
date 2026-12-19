@@ -378,6 +378,16 @@ static void audio_offline_cases(void)
     check(!render_probe.graph && !used, "navigation fences the graph and releases charges");
 }
 
+// Leave the 1 KiB rollback fixture intact. The live page needs 4,800
+// Float32 samples and room for the editable and acquired copies.
+static bool pressure_reserve(void *opaque, size_t bytes)
+{
+    size_t *used = opaque;
+    if (bytes > 65536 - *used) return false;
+    *used += bytes;
+    return true;
+}
+
 static unsigned pressure_count, pressure_nodes;
 static os64_media_graph_t *pressure_last;
 static double pressure_time;
@@ -448,10 +458,68 @@ static void pressure_notes(DomFixture *f, bool master)
     pressure_time = 0;
 }
 
+// Run the hardware page against the synchronous provider. Check the PCM
+// independently of the page's started and ended counts.
+static void audio_tick_page(DomFixture *f)
+{
+    size_t length;
+    char *html = implementation_file("tools/pages/web-audio-lifetime.html", &length);
+    char *script = html ? strstr(html,"<script>") : NULL;
+    char *end = script ? strstr(script,"</script>") : NULL;
+    check(end != NULL, "read the Web Audio lifetime page");
+    if (!end) { free(html); return; }
+    *end = 0;
+    media_script(f, "document.body.innerHTML='<button id=play></button><p id=live></p>"
+        "<button id=start></button><p id=result></p><pre id=report></pre>'", "install lifetime controls");
+    int loaded = dom_script(f, script + strlen("<script>"), "install lifetime page script");
+    free(html);
+    if (!loaded) return;
+    uint64_t start_ms = p2b_ms;
+    pressure_time = 0;
+    media_script(f, "const busy=Array.from({length:8},()=>new AudioContext());"
+        "document.getElementById('play').click();"
+        "assert(document.getElementById('live').textContent.endsWith('0 started · 0 ended · 1 refusals'),'report refusal');"
+        "busy.forEach(c=>c.close())", "report live context refusal without losing the controls");
+    media_script(f, "document.getElementById('play').click()", "start 600 live ticks");
+    float peak[600] = {0};
+    bool stereo = true, timers = true;
+    for (unsigned frame = 0; pressure_last && frame < 62*48000; frame+=128) {
+        float left[128], right[128], *planes[]={left,right};
+        os64_media_graph_render(pressure_last,frame,planes);
+        for (unsigned i=0; i<128; ++i) {
+            if (left[i]!=right[i]) stereo=false;
+            // The fixture leaves a quarter second of lead, then 100 ms per tick.
+            unsigned t = frame+i;
+            if (t<12000 || t>=12000+600*4800) continue;
+            unsigned tick = (t-12000)/4800;
+            if (left[i]>peak[tick]) peak[tick]=left[i];
+        }
+        pressure_time = (frame+128)/48000.;
+        p2b_ms = start_ms+(frame+128)/48;
+        os64_js_outcome_t out;
+        for (unsigned n=0; n<8 && os64_dom_timer_fire(f->binding,p2b_ms,&out); ++n)
+            if (out.status!=OS64_JS_OK) timers=false;
+    }
+    unsigned heard=0;
+    for (unsigned i=0; i<600; ++i)
+        if (peak[i]>.04f && peak[i]<.09f) ++heard;
+    check(timers && stereo && heard==600, "600 stereo ticks at the retained master's level");
+    media_script(f, "const status=document.getElementById('live').textContent;"
+        "assert(status==='Complete · 600 started · 600 ended · 0 refusals',status)", "live tick counts");
+    check(!pressure_count, "live tick completion closes the context");
+    media_script(f, "const b=document.getElementById('play');b.click();b.click();",
+                 "stop a replay during resume");
+    media_script(f, "assert(document.getElementById('live').textContent.startsWith('Stopped'),'stop')",
+                 "stop does not restart the scheduler");
+    check(!pressure_count, "stopping releases the live context");
+    p2b_ms = start_ms;
+    pressure_time = 0;
+}
+
 static void audio_pressure_cases(void)
 {
     size_t used = 0;
-    os64_dom_web_audio_provider_t samples = {&used, audio_probe_reserve, audio_probe_release};
+    os64_dom_web_audio_provider_t samples = {&used, pressure_reserve, audio_probe_release};
     static const os64_dom_audio_graph_t graph = {
         pressure_open, pressure_close, pressure_clock, render_run, pressure_edit, render_submit, render_poll, render_pause
     };
@@ -538,7 +606,9 @@ static void audio_pressure_cases(void)
     audio_collect(&f);
     pressure_notes(&f, false);
     pressure_notes(&f, true);
+    audio_tick_page(&f);
     fixture_free(&f);
+    check(!used && !pressure_count, "tick page releases its buffer and context");
 }
 
 static void dom_audio_buffer_cases(void)

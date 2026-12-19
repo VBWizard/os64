@@ -179,8 +179,10 @@ For the browser fixture use `web_audio = on` with modern scripts and
 `file:///tests/pages/web-audio-offline.html`. It should show PASS with
 six readings. The page needs no output device or gesture.
 
-Open `file:///tests/pages/web-audio-lifetime.html` and click **Run checks**.
-The silent page must show PASS. It times the next creation after dropping
+On `file:///tests/pages/web-audio-lifetime.html`, **Play 600 ticks**
+runs the [live endurance check](WEB_AUDIO_LIFETIME.md#remaining-hardware-checks).
+The separate **Run checks** button runs the silent capacity test and
+must show PASS. It times the next creation after dropping
 511 gains, refusal with 511 held, and refusal in the next task. It repeats
 with 40,000 additional retained objects. The measurements include binding
 and graph work. Automatic collection can run before a timed call. The

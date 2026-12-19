@@ -19,7 +19,7 @@ WA.1.16,Play a bounded region from an AudioBuffer,WA.1.15,done,#824,ADDED 2026-1
 WA.1.17,Decode downloaded audio from the live Window API,WA.1.11 WA.1.15,done,#827,ADDED 2026-12-02 after a downloaded MP3 reached the missing decodeAudioData method; cover async decode and nullable buffer assignment
 WA.1.18,Measure Web Audio binding installation,WA.1.6,todo,,ADDED 2026-12-19 because the installer is evaluated per Window. Compare twelve frames on hardware before default-on approval
 
-WA.2,Offline rendering and shared graph,WA.1.2,code,,Bounded device-free rendering and Window delivery. Lifetime host checks and P5 capacity page passed. Release review remains open
+WA.2,Offline rendering and shared graph,WA.1.2,code,,Bounded device-free rendering and Window delivery. Architecture approved and P5 capacity page passed. Live endurance and code review remain open
 WA.2.1,Context ownership and render lifecycle,,doing,,Design review before the first implementation PR
 WA.2.2,BaseAudioContext and AudioScheduledSourceNode,WA.2.1,doing,,Share factories and timed sources across drivers
 WA.2.3,Offline worker and result storage,WA.2.1 WA.1.2,doing,,Reserve charged planes before submission and fence cancellation
@@ -40,6 +40,7 @@ WA.2.17,Verify receiver checks and prototype order,WA.2.13,doing,,ADDED 2026-12-
 WA.2.18,Prove bounded reuse and safe retirement,WA.2.15 WA.2.16 WA.2.17,doing,,ADDED 2026-12-19 to cover prolonged playback and allocation refusal and late finalization across frame replacement
 WA.2.19,Measure collection delays under heap pressure,WA.2.15,doing,,ADDED 2026-12-19 because cycle collection cost depends on the page heap. P5 passed on 10c652a02. Timings in WEB_AUDIO_LIFETIME.md. Awaiting PR reference
 WA.2.20,Validate render size bounds before admission,WA.2.16,doing,,ADDED 2026-12-19 because context exhaustion masked three invalid render size cases in WPT
+WA.2.21,Play 600 notes on one live graph,WA.2.18,doing,,ADDED 2026-12-19 after architecture review because synthetic output cannot establish audible continuity on hardware. Host PCM and counts passed with one master and a fresh source and gain per note. Hardware pending
 
 WA.3,Periodic and constant sources,WA.2,code,,Compare locally rendered graphs and surface against a captured reference
 WA.3.1,ConstantSourceNode and parameter inputs,WA.2.4,doing,,Check scheduled modulation
