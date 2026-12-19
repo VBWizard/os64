@@ -550,15 +550,15 @@ handler. With the Modern Web switch on, so do `scroll` and `resize`; window
 alone has `onpopstate` and `onhashchange`, and a MediaQueryList `onchange`
 (§ The view, computed style and the session's history), window alone
 has `ononline`, `onoffline` and `onlanguagechange`, whose events nothing
-here fires (§ P1-W's rows); window has `onerror`,
-`onunhandledrejection` and `onrejectionhandled` and the document `onerror`,
-whose events the binding fires for a script's failures (§ P2a's rows; an
-`onerror` content attribute on any element is a handler for an `error`
-event dispatched at it, though only a media element has the property);
+here fires (§ P1-W's rows); window, the document and every element have
+`onerror`, window's and the document's hearing the events the binding fires
+for a script's failures and an element's the `error` its host fires at it
+(a picture, a script or a sheet that failed to load), and window has
+`onunhandledrejection` and `onrejectionhandled` (§ P2a's rows);
 window has `onmessage` and `onmessageerror`, whose events a posted
 message's task fires (§ P2b's rows); window, every element and the
-document have the media element's events' handlers, and a media element
-`onerror` (§ The media row); and a document alone has `onreadystatechange`, `onvisibilitychange` and
+document have the media element's events' handlers (§ The media row);
+and a document alone has `onreadystatechange`, `onvisibilitychange` and
 `onprerenderingchange`, which HTML gives no content attribute, so no
 element's attribute of that name is a handler (§ P1-Da's rows). With it
 off none of these is a property, and
@@ -585,12 +585,10 @@ The body's window-reflecting handlers (`load`, `focus`, `blur`, and with the
 switch on `scroll`, `resize`, `popstate`, `hashchange`, `online`, `offline`,
 `languagechange`, `error`, `unhandledrejection`, `rejectionhandled`,
 `message` and `messageerror`) are window's. For the ones every element has a
-property for (`load`, `focus`, `blur`, `scroll`, `resize`) that is so from
-`<body onload>` and `document.body.onload` alike, and for the others
-HTMLBodyElement has them too (0f's P6a's WindowEventHandlers), but for
-`error`: no element but a media element has `onerror` here, so
-`document.body.onerror` is an ordinary expando, and only the content
-attribute is window's (DEBTS.md).
+property for (`load`, `focus`, `blur`, `scroll`, `resize`, `error`) that is
+so from `<body onerror>` and `document.body.onerror` alike, and a frameset's
+the same, and for the others HTMLBodyElement has them too (0f's P6a's
+WindowEventHandlers).
 
 The body is first checked by the intrinsic Function constructor, taken
 before any page script could replace it. QuickJS builds that function by
@@ -1964,8 +1962,9 @@ built `libdom.so` exports the header's names and none of the hidden ones.
 `media.c` (AUDIO_YONDER.md § The element in libdom): `HTMLMediaElement`
 and `HTMLAudioElement` over the binding's media prototypes (`D_PROTO_MEDIA`,
 and `D_PROTO_AUDIO` under it), `MediaError`, `TimeRanges`, the `Audio`
-factory, and the media events' handlers on window, Element and Document,
-with `onerror` on the media prototype. `video.c` adds `HTMLVideoElement`
+factory, and the media events' handlers on window, Element and Document
+(`onerror`, which a media element hears too, is every element's, § P2a's
+rows). `video.c` adds `HTMLVideoElement`
 (`D_PROTO_VIDEO`, under the media kind) AS A STAND-IN THAT PLAYS NO VIDEO
 (§ Y.4): a video element is a media element through all of this, plays a
 sound file as an audio does, and has its own `width`, `height`, `poster`
@@ -1993,7 +1992,7 @@ fake host.
 
 One row (MODERN_WEB.md § P2a, as built; WINDOW_DOCUMENT.md § P2a is the
 plan): window's `onerror`, `onunhandledrejection`, `onrejectionhandled` and
-`reportError`, the document's `onerror`, and `ErrorEvent` and
+`reportError`, the document's and every element's `onerror`, and `ErrorEvent` and
 `PromiseRejectionEvent` (`report.c`, and the two interfaces in `event.c`).
 
 **The binding is the runtime's script host** (libjs CONTRACT.md § A script
