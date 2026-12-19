@@ -165,7 +165,8 @@ void yonder_fetch_release(void *job, void *product);
 // Frees a product alone.
 void yonder_fetched_free(yonder_fetched_t *got);
 
-// Fetch § 6's data: URL processor, pure for the host's tests: the body
+// Fetch § 6's data: URL processor (data_url.c), pure for the host's tests
+// and the script job: the body
 // (os64_malloc'd) and its Content-Type. False when the URL is not one, its
 // base64 is not, or the body would pass `max_body`.
 bool yonder_fetch_data_url(const char *url, uint64_t max_body, uint8_t **body, size_t *len,

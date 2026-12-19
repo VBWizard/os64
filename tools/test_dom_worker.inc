@@ -435,14 +435,21 @@ static void dom_worker_link_cases(void)
     dom_script(&w, "globalThis.winerr=[];onerror=function(m,f,l,c,e){winerr.push(m+'|'+f+'|'+l+'|'+c+'|'+e)};",
                "worker link: the page listens for errors");
     const os64_dom_worker_report_t report = {"Uncaught Error: boom", "https://page.test/dir/w.js", 3, 7};
-    check(os64_dom_worker_error(w.binding, first, &report, &out) == OS64_JS_OK, "worker link: the error door");
+    bool unhandled = false;
+    check(os64_dom_worker_error(w.binding, first, &report, &unhandled, &out) == OS64_JS_OK && unhandled,
+          "worker link: the error door, and nobody cancelled it");
     dom_script(&w, WORKER_ASSERT
         "assert(errs[0]==='ErrorEvent:Uncaught Error: boom:https://page.test/dir/w.js:3:7:null:true',errs[0]);"
         "assert(winerr[0]==='Uncaught Error: boom|https://page.test/dir/w.js|3|7|null',winerr[0]);",
         "worker link: an ErrorEvent at the Worker, then at the page's global");
-    dom_script(&w, "w.onerror=function(e){e.preventDefault()};", "worker link: the page cancels");
-    check(os64_dom_worker_error(w.binding, first, &report, &out) == OS64_JS_OK, "worker link: the error door again");
-    dom_script(&w, WORKER_ASSERT "assert(errs.length===2&&winerr.length===1,errs.length+' '+winerr.length);",
+    dom_script(&w, "onerror=function(){winerr.push('cancel');return true};", "worker link: the page's global cancels");
+    check(os64_dom_worker_error(w.binding, first, &report, &unhandled, &out) == OS64_JS_OK && !unhandled,
+          "worker link: cancelled at the page's global, handled");
+    dom_script(&w, "onerror=function(m,f,l,c,e){winerr.push(m+'|'+f+'|'+l+'|'+c+'|'+e)};winerr.length=1;"
+                   "w.onerror=function(e){e.preventDefault()};", "worker link: the page cancels");
+    check(os64_dom_worker_error(w.binding, first, &report, &unhandled, &out) == OS64_JS_OK && !unhandled,
+          "worker link: the error door again, handled");
+    dom_script(&w, WORKER_ASSERT "assert(errs.length===3&&winerr.length===1,errs.length+' '+winerr.length);",
                "worker link: cancelled at the Worker, the page's global hears nothing");
 
     /* An end: a failure fires a plain error, and nothing is heard after. */
@@ -454,7 +461,7 @@ static void dom_worker_link_cases(void)
     check(os64_dom_worker_ended(w.binding, second, true, &out) == OS64_JS_OK, "worker link: the end door");
     check(os64_dom_worker_message(w.binding, second, inner.pack[0], inner.length[0], &refusal, &out) ==
           OS64_DOM_ARRIVAL_UNHEARD, "worker link: nothing reaches an ended worker's object");
-    dom_script(&w, WORKER_ASSERT "assert(errs[2]==='w2:Event:true'&&got.length===5,errs.join());",
+    dom_script(&w, WORKER_ASSERT "assert(errs[3]==='w2:Event:true'&&got.length===5,errs.join());",
                "worker link: a failed end is a plain cancelable error");
 
     /* A worker the host cannot start: its object hears error from a task. */
@@ -463,7 +470,7 @@ static void dom_worker_link_cases(void)
                "worker link: a worker the host refuses");
     page.refuse = false;
     for (int i = 0; i < 8 && os64_dom_message_fire(w.binding, &out); i++) {}
-    dom_script(&w, WORKER_ASSERT "assert(errs[3]==='w3:error',errs.join());",
+    dom_script(&w, WORKER_ASSERT "assert(errs[4]==='w3:error',errs.join());",
                "worker link: the refused worker's object hears error");
 
     /* terminate(): told once, then nothing heard, posted or fired. */
@@ -473,9 +480,10 @@ static void dom_worker_link_cases(void)
           "worker link: terminate is told once, and a post after it goes nowhere");
     check(os64_dom_worker_message(w.binding, first, inner.pack[0], inner.length[0], &refusal, &out) ==
           OS64_DOM_ARRIVAL_UNHEARD, "worker link: a terminated worker's message is dropped");
-    check(os64_dom_worker_error(w.binding, first, &report, &out) == OS64_JS_OK &&
-          os64_dom_worker_ended(w.binding, first, true, &out) == OS64_JS_OK, "worker link: its error and end");
-    dom_script(&w, WORKER_ASSERT "assert(errs.length===4&&winerr.length===1&&got.length===5);",
+    check(os64_dom_worker_error(w.binding, first, &report, &unhandled, &out) == OS64_JS_OK && !unhandled &&
+          os64_dom_worker_ended(w.binding, first, true, &out) == OS64_JS_OK,
+          "worker link: its error, dropped and so not unhandled, and its end");
+    dom_script(&w, WORKER_ASSERT "assert(errs.length===5&&winerr.length===1&&got.length===5);",
                "worker link: a terminated worker's object hears nothing");
 
     /* A Worker nothing references is held while its worker lives. */

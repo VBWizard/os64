@@ -1,0 +1,182 @@
+#ifndef YONDER_WORKER_H
+#define YONDER_WORKER_H
+
+// worker.h: a window's dedicated workers (WORKERS.md § Threads, § W1, as
+// built). Each worker is a RECORD the window makes when a page's script
+// calls `new Worker`, served by a THREAD of the window's own, which makes
+// the worker's runtime and binding, runs its script and its tasks, and
+// frees both before it gives the record back. Messages cross as packs in
+// two INBOXES a record, one a direction.
+//
+// THREADS. Every function here runs on the window's thread; the worker
+// threads are this file's own. What the two share is in the record, under
+// the record's lock: its state, its inboxes and their tallies, the serving
+// thread's bell, the worker's runtime (what a terminate cancels through)
+// and the end's facts. Held across list surgery, flag stores, a ring, a
+// cancel and an inbox ring's doubling; never across a pack, an unpack, a
+// fetch, a wait, an engine entry or a join.
+//
+// A RECORD'S STATES (the design state's § 1), written under its lock and
+// never backwards: WAITING (made; its script's fetch out) -> STARTING (a
+// thread was given it) -> RUNNING (its runtime is published) -> CLOSING
+// (terminate, close(), a failure, its document's departure, the window's
+// leave: no task starts again) -> ENDED (its thread has freed everything
+// of the worker's, or the window ended it before any thread saw it). The
+// window frees a record once it has taken the end, and only then.
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "dom/dom.h"
+#include "dom/workers.h"
+
+// The bounds (WORKERS.md § Bounds, ruled as constants, each in one place):
+// - the workers of one window alive together, so also the most threads it
+//   makes: a page sizes a farm by hardwareConcurrency, which answers 4, and
+//   the libraries beside it keep workers of their own. A worker past it
+//   waits for one to end;
+// - a worker runtime's memory limit, libjs's standalone default: a limit,
+//   not a reservation;
+// - a worker thread's stack, real memory from its making to its join;
+// - an inbox's bytes, a direction: packs are bytes no engine's limit
+//   counts, so a side posting faster than the other reads would otherwise
+//   grow the process without end. Each item counts its pack and
+//   YONDER_WORKER_ITEM_BYTES for its slot and allocation; an append past
+//   the bound ends the worker as a failure instead.
+#define YONDER_WORKERS_LIVE 16u
+#define YONDER_WORKER_MEMORY ((size_t)64 << 20)
+#define YONDER_WORKER_STACK ((uint64_t)4 << 20)
+#define YONDER_WORKER_INBOX_BYTES ((size_t)256 << 20)
+#define YONDER_WORKER_ITEM_BYTES 64u
+#define YONDER_WORKER_INBOX_SLOTS 64u
+
+typedef struct yonder_workers yonder_workers_t;
+
+// What a worker is made with: copied by yonder_workers_start, so nothing
+// here need outlive the call.
+typedef struct {
+    os64_dom_t *owner;                  // the binding that ran `new Worker`
+    const char *url;                    // resolved
+    const char *name;
+    size_t name_length;
+    os64_dom_credentials_t credentials;
+    const char *agent;                  // the agent's text at the start; NULL for yonder's own
+    uint64_t memory;                    // the machine's, for navigator.deviceMemory
+    uint64_t execution_ms;              // the page's task deadline
+    int32_t console;                    // the handle the page's console lines go to
+    os64_dom_blob_store_t *blobs;       // the owner's store, held for the record's life; NULL for none
+} yonder_worker_spec_t;
+
+// Why a worker ended: the first reason seen is kept. A worker that never
+// closes lives as long as its document.
+typedef enum {
+    YONDER_WORKER_END_NONE,
+    YONDER_WORKER_END_CLOSED,           // its own close()
+    YONDER_WORKER_END_TERMINATED,       // terminate(), its document's departure, or the window's leave
+    YONDER_WORKER_END_FAILED,           // a failure, which its FAILED line names
+} yonder_worker_end_t;
+
+// A worker's numbers, for its record line.
+typedef struct {
+    uint64_t tasks;                     // tasks run, its script's included
+    uint64_t task_us;                   // their time
+    size_t heap_peak;                   // the runtime's heap at its highest
+    size_t inbox_peak[2];               // each inbox's tally at its highest: [0] to the worker, [1] to the page
+} yonder_worker_numbers_t;
+
+// What the window gives the workers. Every call is made on the window's
+// thread but `ring`, and none with a record's lock held.
+typedef struct {
+    void *opaque;
+    // The window's bell for the workers (BELL_WORKERS): any thread.
+    void (*ring)(void *opaque);
+    // Submit `token`'s script fetch (destination worker, `credentials`
+    // applied) for `owner`'s page: the job, or 0 when it could not be
+    // begun. The answer comes back through yonder_workers_script.
+    uint64_t (*fetch)(void *opaque, os64_dom_t *owner, os64_dom_link_t token, const char *url,
+                      os64_dom_credentials_t credentials);
+    void (*cancel)(void *opaque, uint64_t job);
+    // `owner`'s page record (diag.h): a FAILED line under `key` ("worker
+    // <address>"), a fact, and a name the worker's script missed, with the
+    // times it did.
+    void (*failed)(void *opaque, os64_dom_t *owner, const char *key, const char *message);
+    void (*fact)(void *opaque, os64_dom_t *owner, const char *key, const char *value);
+    void (*missing)(void *opaque, os64_dom_t *owner, const char *kind, const char *name, uint32_t times);
+} yonder_workers_env_t;
+
+// NULL on no memory, or for an `env` with no `ring`. The workers hold
+// nothing of the window's but `env`.
+yonder_workers_t *yonder_workers_new(const yonder_workers_env_t *env);
+
+// libdom's start (os64_dom_workers_t): a record WAITING and its fetch
+// submitted. The token, (serial << 4) | 15, or OS64_DOM_NO_LINK when the
+// record or its fetch could not be made.
+os64_dom_link_t yonder_workers_start(yonder_workers_t *w, const yonder_worker_spec_t *spec);
+
+// The script's fetch answered: `source` (UTF-8, `length` bytes, the
+// record's from now on, NULL when `ok` is false) and the URL it came from
+// after redirects. A refusal ends a WAITING record as a failure, with no
+// thread made for it.
+void yonder_workers_script(yonder_workers_t *w, os64_dom_link_t token, bool ok, char *source, size_t length,
+                           const char *final_url);
+
+// The owner's side of libdom's provider: a POST to the worker (the pack
+// the workers' when the answer is OK), terminate(), and the owner gone.
+os64_dom_link_answer_t yonder_workers_post(yonder_workers_t *w, os64_dom_link_t token, uint8_t *pack,
+                                           size_t length);
+void yonder_workers_terminate(yonder_workers_t *w, os64_dom_link_t token);
+void yonder_workers_owner_gone(yonder_workers_t *w, os64_dom_link_t token);
+
+// The window's turn, each pass of its loop: threads given to records
+// whose scripts are in hand, up to YONDER_WORKERS_LIVE, and the records of
+// a gone owner freed once ended. True when a record waits for a thread: a
+// worker's end rings BELL_WORKERS, and the turn after gives it one.
+bool yonder_workers_turn(yonder_workers_t *w);
+
+// What a worker sends its owner, in order: its messages, its errors, and
+// last its end.
+typedef enum {
+    YONDER_WORKER_ITEM_MESSAGE,
+    YONDER_WORKER_ITEM_ERROR,
+    YONDER_WORKER_ITEM_END,
+} yonder_worker_item_kind_t;
+
+typedef struct {
+    yonder_worker_item_kind_t kind;
+    os64_dom_link_t token;
+    uint8_t *pack;                      // a MESSAGE's
+    size_t length;
+    os64_dom_worker_report_t report;    // an ERROR's, its strings the item's
+    // An ERROR's: the worker's name on its page's record ("worker
+    // <address>"), the item's, for the line an error nobody handled
+    // writes; NULL without memory for it.
+    char *key;
+    bool failed;                        // an END's: it ended FAILED, and error fires at the Worker
+} yonder_worker_item_t;
+
+// When `owner`'s oldest item was queued, on yonder_now_ms's clock, or
+// UINT64_MAX when it has none.
+uint64_t yonder_workers_next(const yonder_workers_t *w, const os64_dom_t *owner);
+// `owner`'s oldest item, taken: the caller runs it as a task of the owner
+// and frees it with yonder_workers_item_free. An END frees its record.
+bool yonder_workers_take(yonder_workers_t *w, const os64_dom_t *owner, yonder_worker_item_t *item);
+void yonder_workers_item_free(yonder_worker_item_t *item);
+
+// How many the window has had, for the record's fact line.
+typedef struct {
+    uint64_t started, ended, terminated, failed, waited;
+    uint32_t live, live_peak;
+} yonder_workers_counts_t;
+
+yonder_workers_counts_t yonder_workers_counts(const yonder_workers_t *w);
+
+// The window's leave, in two halves (the design state's § 2): first every
+// record CLOSING, every runtime cancelled, every thread told to leave and
+// rung, so they unwind while the rest of the leave works; then, with
+// nothing of the window's held that a worker thread takes, each thread
+// joined, its bell closed, and every record and the workers freed.
+void yonder_workers_leave_begin(yonder_workers_t *w);
+void yonder_workers_free(yonder_workers_t *w);
+
+#endif

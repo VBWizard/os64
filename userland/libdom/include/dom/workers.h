@@ -105,13 +105,16 @@ os64_dom_arrival_t os64_dom_worker_message(os64_dom_t *dom, os64_dom_link_t work
                                            os64_js_outcome_t *outcome);
 /* The worker's report, an ErrorEvent at the Worker object (error null),
  * and when nothing cancelled it there the same values at the owner's
- * global. OS64_JS_OK when it fired or was dropped; BAD_ARGUMENT for a
- * missing argument or a call inside a task. */
+ * global. `unhandled` (may be NULL) says whether it reached the object
+ * and neither cancelled it: HTML's report then goes to the console, and
+ * the host's record. OS64_JS_OK when it fired or was dropped;
+ * BAD_ARGUMENT for a missing argument or a call inside a task. */
 os64_js_status_t os64_dom_worker_error(os64_dom_t *dom, os64_dom_link_t worker, const os64_dom_worker_report_t *report,
-                                       os64_js_outcome_t *outcome);
+                                       bool *unhandled, os64_js_outcome_t *outcome);
 /* The worker has ended and its token names nothing now: `failed` (its
- * script could not be fetched or could not be run) fires a plain `error`
- * at the object first. The object is let go of, and no message reaches it
+ * script could not be fetched or run, or the host ended it for a failure
+ * of its own, such as a task over its budget) fires a plain `error` at the
+ * object first. The object is let go of, and no message reaches it
  * after. */
 os64_js_status_t os64_dom_worker_ended(os64_dom_t *dom, os64_dom_link_t worker, bool failed,
                                        os64_js_outcome_t *outcome);

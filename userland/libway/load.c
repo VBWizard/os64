@@ -185,12 +185,20 @@ void way_fetch_hooks(way_hooks_t *hooks, os64_fetch_options_t *opt)
 
 // ── A body read whole, through the cache ────────────────────────────────
 
-// Every hop takes the library's own verdict; what is noted is whether one
-// was a redirect the server does not promise to repeat, and what a
-// permanent one said about keeping it.
+// Every hop takes the library's own verdict but one: a same-origin
+// request (a worker's script) stops at a redirect off the origin that
+// asked, Fetch's main fetch refusing it (§ 4.1), and the 3xx is its answer.
+// What is noted is whether a hop was a redirect the server does not
+// promise to repeat, and what a permanent one said about keeping it.
 static os64_fetch_verdict_t hooks_hop(void *ctx, const os64_fetch_hop_t *hop)
 {
     way_hooks_t *h = ctx;
+    if (!way_dest_navigates(h->metadata.dest) && h->metadata.mode == WAY_MODE_SAME_ORIGIN) {
+        way_origin_t to;
+        way_origin_of(hop->whole, 0, &to);
+        if (hop->kind != OS64_FETCH_HOP_WHOLE || !way_origin_same(&to, &h->metadata.origin))
+            return OS64_FETCH_HOP_STOP;
+    }
     if (hop->status != 301 && hop->status != 308)
         h->passing_hop = true;
     way_chain_hop(&h->chain, &hop->keep, now_utc());

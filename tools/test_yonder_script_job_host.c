@@ -6,7 +6,7 @@
  * source's tag, beside the entry the fetch kept it under (the page's
  * partition, credentialed, the address), and gets a record a compile's
  * form is kept under; one it
- * does not hold gets neither. */
+ * does not hold gets neither. A blob: or data: script is its own body. */
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -248,6 +248,42 @@ int main(void)
     got = bout;
     expect("blob: with no charset, the fallback", got != NULL && got->ok && strcmp(got->source, "v='\xc3\xa9';") == 0);
     yonder_script_release(bj, got);
+
+    // A data: script (a worker's may be one) is its own body: percent- or
+    // base64-decoded, labelled by its type's charset, else the fallback
+    // (a worker's: UTF-8); never fetched, never kept. One with no type is
+    // text/plain;charset=US-ASCII, which is windows-1252, as Chrome reads
+    // it (the kit's workers/capture4).
+    static const struct { const char *url, *source; } kData[] = {
+        {"data:text/javascript,postMessage(1)%3B", "postMessage(1);"},
+        {"data:text/javascript;base64,cG9zdE1lc3NhZ2UoMSk7", "postMessage(1);"},
+        {"data:text/javascript;charset=windows-1252,v='%E9';", "v='\xc3\xa9';"},
+        {"data:text/javascript,v='%E9';", "v='\xef\xbf\xbd';"},
+        {"data:,v='%C3%A9';", "v='\xc3\x83\xc2\xa9';"},
+    };
+    int gets = s_gets;
+    s_body = "the network's";
+    for (size_t i = 0; i < sizeof(kData) / sizeof(kData[0]); i++) {
+        yonder_script_job_t *dj = os64_calloc(1, sizeof(*dj));
+        dj->kind = YONDER_JOB_SCRIPT;
+        snprintf(dj->url, sizeof(dj->url), "%s", kData[i].url);
+        snprintf(dj->fallback, sizeof(dj->fallback), "utf-8");
+        void *dout = NULL;
+        bool ran = yonder_script_run(dj, never, NULL, &dout) == 1;
+        got = dout;
+        char name[96];
+        snprintf(name, sizeof(name), "data: %s", kData[i].url);
+        expect(name, ran && got != NULL && got->ok && strcmp(got->source, kData[i].source) == 0 &&
+                         got->bytecode == NULL);
+        yonder_script_release(dj, got);
+    }
+    yonder_script_job_t *dj = os64_calloc(1, sizeof(*dj));
+    dj->kind = YONDER_JOB_SCRIPT;
+    snprintf(dj->url, sizeof(dj->url), "data:text/javascript;base64,%%%%%%");
+    void *dout = NULL;
+    expect("data: base64 that is not fails", yonder_script_run(dj, never, NULL, &dout) == 0);
+    yonder_script_release(dj, dout);
+    expect("data: no cache was asked", s_gets == gets);
 
     expect("everything let go", live == 0);
     printf("yonder script job: %d checks, %d failed\n", checks, failures);

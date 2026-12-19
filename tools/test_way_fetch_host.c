@@ -579,6 +579,43 @@ static void varied_entries(void)
     free(w.bytes);
 }
 
+// A same-origin request (a worker's script) follows a redirect within the
+// origin that asked and stops at one that leaves it: the 3xx is its
+// answer, and the other origin is never asked (Fetch § 4.1).
+static void same_origin_redirects(void)
+{
+    fresh();
+    script("page.test", "HTTP/1.1 302 Found\r\nLocation: http://page.test/b.js\r\nContent-Length: 0\r\n\r\n");
+    script("page.test", "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+    os64_fetch_options_t opt;
+    memset(&opt, 0, sizeof(opt));
+    opt.method = OS64_FETCH_METHOD_GET;
+    way_hooks_t hooks;
+    memset(&hooks, 0, sizeof(hooks));
+    hooks.jar = s_jar;
+    way_origin_t page;
+    way_origin_of("http://page.test/", 0, &page);
+    way_metadata_request(&hooks.metadata, &page, WAY_DEST_WORKER, WAY_MODE_SAME_ORIGIN);
+    way_whole_t w;
+    expect("same-origin: a redirect within the origin is followed",
+           way_fetch_whole(&hooks, "http://page.test/a.js", &opt, 1 << 20, &w) && w.status == 200 &&
+               body_is(&w, "ok"), NULL);
+    free(w.bytes);
+
+    fresh();
+    script("page.test", "HTTP/1.1 302 Found\r\nLocation: http://other.test/w.js\r\nContent-Length: 0\r\n\r\n");
+    script("other.test", "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nno");
+    memset(&hooks, 0, sizeof(hooks));
+    hooks.jar = s_jar;
+    way_metadata_request(&hooks.metadata, &page, WAY_DEST_WORKER, WAY_MODE_SAME_ORIGIN);
+    memset(&opt, 0, sizeof(opt));
+    opt.method = OS64_FETCH_METHOD_GET;
+    (void)way_fetch_whole(&hooks, "http://page.test/a.js", &opt, 1 << 20, &w);
+    expect("same-origin: a redirect off the origin is the answer", w.status == 302, NULL);
+    expect("same-origin: ...and the other origin is never asked", s_dials == 1, NULL);
+    free(w.bytes);
+}
+
 static void redirect_restrictions(void)
 {
     fresh();
@@ -1732,6 +1769,7 @@ int main(void)
     partitioned();
     varied_entries();
     redirect_restrictions();
+    same_origin_redirects();
     field_too_long();
     who_is_asking();
     how_it_asks();

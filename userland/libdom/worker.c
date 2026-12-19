@@ -545,8 +545,9 @@ static os64_js_status_t owner_door(os64_dom_t *dom, os64_js_outcome_t *outcome, 
 }
 
 os64_js_status_t os64_dom_worker_error(os64_dom_t *dom, os64_dom_link_t worker, const os64_dom_worker_report_t *report,
-                                       os64_js_outcome_t *outcome)
+                                       bool *unhandled, os64_js_outcome_t *outcome)
 {
+    if (unhandled != NULL) *unhandled = false;
     if (report == NULL || report->message == NULL || report->filename == NULL) {
         if (outcome != NULL) os64_memset(outcome, 0, sizeof(*outcome));
         return outcome != NULL ? (outcome->status = OS64_JS_BAD_ARGUMENT) : OS64_JS_BAD_ARGUMENT;
@@ -561,7 +562,8 @@ os64_js_status_t os64_dom_worker_error(os64_dom_t *dom, os64_dom_link_t worker, 
     /* Not cancelled at the object: reported at the owner's global, as
      * HTML's worker error steps continue. */
     if (status == OS64_JS_OK && !prevented && d_delivery_active(dom) && os64_dom_listens(dom, "error"))
-        status = d_host_dispatch(dom, NULL, NULL, "error", error_make, (void *)report, NULL, outcome);
+        status = d_host_dispatch(dom, NULL, NULL, "error", error_make, (void *)report, &prevented, outcome);
+    if (unhandled != NULL) *unhandled = status == OS64_JS_OK && !prevented;
     return status;
 }
 
