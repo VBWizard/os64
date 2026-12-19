@@ -602,9 +602,10 @@ void os64_dom_set_global_miss(os64_dom_t *dom, void (*heard)(void *opaque, const
     }
 }
 
-/* THE MEMBER CENSUS (os64_dom_set_member_miss, os64_dom_set_member_listed).
- * The engine hears a miss, a page's question that found a name missing,
- * and a page's listing, on an object libdom marked (JS_SetMemberMissHeard,
+/* THE MEMBER CENSUS (os64_dom_set_member_miss, os64_dom_set_member_asked,
+ * os64_dom_set_member_listed). The engine hears a lookup's miss, a page's
+ * question that found a name missing, and a page's listing, each through a
+ * handler of its own, on an object libdom marked (JS_SetMemberMissHeard,
  * libjs patches 0052 and 0063) and gives the object back; this table says
  * which interface it is heard as.
  * It is made when the hook is installed and holds no reference. An entry
@@ -648,6 +649,19 @@ static void member_miss(void *opaque, JSValueConst object, const char *name)
     if (entry == NULL) return;
     if (dom->member_miss != NULL && d_provider_enter(dom)) {
         dom->member_miss(dom->member_miss_opaque, entry->name, name, entry->statics);
+        d_provider_leave(dom);
+    }
+}
+
+/* A page's question about a watched object that found a name missing
+ * (os64_dom_set_member_asked), named as member_miss names a lookup's. */
+static void member_asked(void *opaque, JSValueConst object, const char *name)
+{
+    os64_dom_t *dom = opaque;
+    const DCensus *entry = census_find(dom, object);
+    if (entry == NULL) return;
+    if (dom->member_asked != NULL && d_provider_enter(dom)) {
+        dom->member_asked(dom->member_asked_opaque, entry->name, name, entry->statics);
         d_provider_leave(dom);
     }
 }
@@ -848,6 +862,53 @@ void os64_dom_set_member_listed(os64_dom_t *dom, void (*heard)(void *opaque, con
     dom->member_listed = heard;
     dom->member_listed_opaque = heard != NULL ? opaque : NULL;
     JS_SetMemberListHandler(ctx, heard != NULL ? member_listed : NULL, heard != NULL ? dom : NULL);
+}
+
+/* A page's question about the global object that found a name missing
+ * (os64_dom_set_global_asked). */
+static void global_asked(void *opaque, const char *name)
+{
+    os64_dom_t *dom = opaque;
+    if (dom->global_asked != NULL && d_provider_enter(dom)) {
+        dom->global_asked(dom->global_asked_opaque, name);
+        d_provider_leave(dom);
+    }
+}
+
+void os64_dom_set_global_asked(os64_dom_t *dom, void (*heard)(void *opaque, const char *name), void *opaque)
+{
+    if (dom == NULL || dom->closed || (heard != NULL && !d_delivery_active(dom))) return;
+    /* As the global hook's: the native route is cleared before the context
+     * is asked for, which a failed realm cannot lend. */
+    if (heard == NULL) {
+        dom->global_asked = NULL;
+        dom->global_asked_opaque = NULL;
+    }
+    os64_js_outcome_t outcome;
+    JSContext *ctx = os64_js_realm_context(dom->realm, OS64_JS_ABI_ID, &outcome);
+    if (ctx == NULL) return;
+    dom->global_asked = heard;
+    dom->global_asked_opaque = heard != NULL ? opaque : NULL;
+    JS_SetGlobalAskHandler(ctx, heard != NULL ? global_asked : NULL, heard != NULL ? dom : NULL);
+}
+
+void os64_dom_set_member_asked(os64_dom_t *dom,
+                               void (*heard)(void *opaque, const char *interface, const char *name, bool statics),
+                               void *opaque)
+{
+    if (dom == NULL || dom->closed || (heard != NULL && !d_delivery_active(dom))) return;
+    /* As the global hook's: the native route is cleared before the context
+     * is asked for, which a failed realm cannot lend. */
+    if (heard == NULL) {
+        dom->member_asked = NULL;
+        dom->member_asked_opaque = NULL;
+    }
+    os64_js_outcome_t outcome;
+    JSContext *ctx = os64_js_realm_context(dom->realm, OS64_JS_ABI_ID, &outcome);
+    if (ctx == NULL) return;
+    dom->member_asked = heard;
+    dom->member_asked_opaque = heard != NULL ? opaque : NULL;
+    JS_SetMemberAskHandler(ctx, heard != NULL ? member_asked : NULL, heard != NULL ? dom : NULL);
 }
 
 /* An interface object: there to be named, never to be called. Under V8's

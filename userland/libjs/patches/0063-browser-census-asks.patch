@@ -1,31 +1,28 @@
 # Tell a browser host, under the global census's switch and terms, a page's
 # question about a name on the global object or a marked one that found it
 # missing (`in`, Reflect.has, and an own-property question when nothing on
-# the chain has the name either), on the lines a lookup's miss gets, and
-# each listing a page makes of such an object's own names, with the object
+# the chain has the name either), through handlers of its own
+# (JS_SetGlobalAskHandler, JS_SetMemberAskHandler) and never through the
+# miss handlers, which keep hearing lookups alone, and each listing a page
+# makes of such an object's own names, with the object
 # (JS_SetMemberListHandler), each only when one of the context's own
 # scripts made it, without changing any answer (YONDER_DIAGNOSTICS.md).
 --- a/quickjs.c
 +++ b/quickjs.c
-@@ -628,15 +628,22 @@
-                              const char *input, size_t input_len,
-                              const char *filename, int flags, int scope_idx);
-     void *user_opaque;
--    /* os64: told each string name a global lookup did not find
--       (JS_SetGlobalMissHandler); NULL when nobody asked. */
-+    /* os64: told each string name a global lookup did not find, or a
-+       page's question found missing (JS_SetGlobalMissHandler); NULL when
-+       nobody asked. */
-     void (*global_miss)(void *opaque, const char *name);
-     void *global_miss_opaque;
-     /* os64: told each string name a lookup on an object marked with
--       JS_SetMemberMissHeard did not find (JS_SetMemberMissHandler); heard
--       only while global_miss is set too. NULL when nobody asked. */
-+       JS_SetMemberMissHeard did not find, or a page's question about one
-+       found missing (JS_SetMemberMissHandler); heard only while global_miss
-+       is set too. NULL when nobody asked. */
+@@ -637,6 +637,21 @@
+        only while global_miss is set too. NULL when nobody asked. */
      void (*member_miss)(void *opaque, JSValueConst obj, const char *name);
      void *member_miss_opaque;
++    /* os64: told each string name a page's question about the global object
++       found missing (JS_SetGlobalAskHandler); heard only while global_miss
++       is set too. NULL when nobody asked. */
++    void (*global_ask)(void *opaque, const char *name);
++    void *global_ask_opaque;
++    /* os64: told each string name a page's question about a marked object
++       found missing, with the object (JS_SetMemberAskHandler); heard only
++       while global_miss is set too. NULL when nobody asked. */
++    void (*member_ask)(void *opaque, JSValueConst obj, const char *name);
++    void *member_ask_opaque;
 +    /* os64: told each listing of the own names of the global object or a
 +       marked one (JS_SetMemberListHandler); heard only while global_miss is
 +       set too. NULL when nobody asked. */
@@ -34,34 +31,7 @@
      /* os64: how this realm words an error and lays out a stack
         (JS_SetErrorDialect), and who names a script by its address in a
         stack it lays out (JS_SetScriptAddressHandler; NULL: as compiled). */
-@@ -3309,8 +3316,10 @@
- /* os64: a browser's census of what pages reach for. The handler hears the
-    name a lookup on the global object did not find, before the lookup
-    answers as it always does (undefined, or the ReferenceError), and the
--   name is in a stack buffer, so hearing it allocates nothing and cannot
--   change what the page sees. It must not call into the engine. */
-+   name a page's question about the global object found missing
-+   (js_hear_question), once the question has its answer. The name is in a
-+   stack buffer, so hearing it allocates nothing and cannot change what the
-+   page sees. It must not call into the engine. */
- void JS_SetGlobalMissHandler(JSContext *ctx,
-                              void (*handler)(void *opaque, const char *name),
-                              void *opaque)
-@@ -3321,9 +3330,10 @@
- 
- /* os64: the same census for the members of a host's own objects. The
-    handler hears the name a lookup on an object the host marked
--   (JS_SetMemberMissHeard) did not find, with that object, in the global
--   handler's place and on its terms: before the answer, which is unchanged,
--   from a stack buffer, never entering the engine. It is asked only while a
-+   (JS_SetMemberMissHeard) did not find, or a page's question about it found
-+   missing, with that object, in the global handler's places and on its
-+   terms: the answer unchanged, the name in a stack buffer, never entering
-+   the engine. It is asked only while a
-    global-miss handler is set, so the lookup path keeps the one test the
-    global census costs. */
- void JS_SetMemberMissHandler(JSContext *ctx,
-@@ -3334,16 +3344,31 @@
+@@ -3334,16 +3349,57 @@
      ctx->member_miss_opaque = opaque;
  }
  
@@ -80,6 +50,32 @@
          JS_VALUE_GET_OBJ(obj)->member_miss_heard = heard != 0;
  }
  
++/* os64: the census of what a page ASKS, kept apart from what it reads so a
++   host can tell the two. The handler hears the name a page's question about
++   the global object found missing (js_hear_question), once the question has
++   its answer, which is unchanged. The name is in a stack buffer. It is asked
++   only while a global-miss handler is set, so a context with no census pays
++   the one test it always paid. It must not enter the engine. */
++void JS_SetGlobalAskHandler(JSContext *ctx,
++                            void (*handler)(void *opaque, const char *name),
++                            void *opaque)
++{
++    ctx->global_ask = handler;
++    ctx->global_ask_opaque = opaque;
++}
++
++/* os64: the same census of questions for a marked object
++   (JS_SetMemberMissHeard): the handler hears the name a page's question
++   about it found missing, with that object, on the global ask handler's
++   terms, and only while a global-miss handler is set. */
++void JS_SetMemberAskHandler(JSContext *ctx,
++                            void (*handler)(void *opaque, JSValueConst obj, const char *name),
++                            void *opaque)
++{
++    ctx->member_ask = handler;
++    ctx->member_ask_opaque = opaque;
++}
++
 +/* os64: the census of what a page LISTS. The handler hears each time the
 +   language lists the own names of the global object or of a marked object
 +   for a page (Object.keys and its kin, for-in, a spread, Object.assign,
@@ -97,17 +93,7 @@
  /* set the new value and free the old value after (freeing the value
     can reallocate the object data) */
  static inline void set_value(JSContext *ctx, JSValue *pval, JSValue new_val)
-@@ -10483,7 +10508,8 @@
-    reached for. The lookup has two ends that say "not found":
-    JS_GetPropertyInternal's, and the inline field read in JS_CallInternal
-    (GET_FIELD_INLINE), which never calls it when the chain is plain. Both
--   come here. */
-+   come here, and so does a page's question that found the name missing
-+   (js_hear_question), with the object heard as its own receiver. */
- static void js_hear_global_miss(JSContext *ctx, JSValueConst obj, JSValueConst receiver, JSAtom prop)
- {
-     char buf[ATOM_GET_STR_BUF_SIZE];
-@@ -10893,6 +10919,144 @@
+@@ -10893,6 +10949,152 @@
      }
  }
  
@@ -206,9 +192,10 @@
 +    return 0;
 +}
 +
-+/* os64: a page's QUESTION about a name, heard as a lookup that missed is
-+   (js_hear_global_miss), on the same line, when its answer says the name
-+   is not there: `in` and Reflect.has answering no (`own` FALSE), and an
++/* os64: a page's QUESTION about a name, told to the ask handlers
++   (JS_SetGlobalAskHandler, JS_SetMemberAskHandler) and never to the miss
++   handlers, which hear lookups alone, when its answer says the name is not
++   there: `in` and Reflect.has answering no (`own` FALSE), and an
 +   own-property question (hasOwnProperty, Object.hasOwn, a descriptor
 +   query, propertyIsEnumerable) that found no own property, when nothing on
 +   the chain has one either (`own` TRUE): `navigator.hasOwnProperty(
@@ -220,17 +207,24 @@
 +   behind the global census's one test. */
 +static void js_hear_question(JSContext *ctx, JSValueConst obj, JSAtom prop, BOOL own)
 +{
++    char buf[ATOM_GET_STR_BUF_SIZE];
 +    JSObject *p;
++    BOOL global;
 +
 +    if (JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT || __JS_AtomIsTaggedInt(prop) ||
 +        JS_AtomGetKind(ctx, prop) != JS_ATOM_KIND_STRING)
 +        return;
 +    p = js_census_object(ctx, obj);
-+    if (!p || (p != JS_VALUE_GET_OBJ(ctx->global_obj) && ctx->member_miss == NULL) ||
-+        !js_census_asked_here(ctx))
++    if (!p)
 +        return;
-+    if (js_census_chain_lacks(ctx, p, prop, own))
-+        js_hear_global_miss(ctx, JS_MKPTR(JS_TAG_OBJECT, p), JS_MKPTR(JS_TAG_OBJECT, p), prop);
++    global = p == JS_VALUE_GET_OBJ(ctx->global_obj);
++    if ((global ? ctx->global_ask == NULL : ctx->member_ask == NULL) ||
++        !js_census_asked_here(ctx) || !js_census_chain_lacks(ctx, p, prop, own))
++        return;
++    if (global)
++        JS_ENGINE_CALLBACK_VOID(ctx->rt, ctx->global_ask(ctx->global_ask_opaque, JS_AtomGetStr(ctx, buf, sizeof(buf), prop)));
++    else
++        JS_ENGINE_CALLBACK_VOID(ctx->rt, ctx->member_ask(ctx->member_ask_opaque, JS_MKPTR(JS_TAG_OBJECT, p), JS_AtomGetStr(ctx, buf, sizeof(buf), prop)));
 +}
 +
 +/* os64: a page LISTING the own names of `obj`, told to the list handler
@@ -252,7 +246,7 @@
  /* return < 0 in case if exception, 0 if OK. ptab and its atoms must
     be freed by the user. */
  static int __exception JS_GetOwnPropertyNamesInternal(JSContext *ctx,
-@@ -18307,6 +18471,8 @@
+@@ -18307,6 +18509,8 @@
      if (unlikely(atom == JS_ATOM_NULL))
          return -1;
      ret = JS_HasProperty(ctx, op2, atom);
@@ -261,7 +255,7 @@
      JS_FreeAtom(ctx, atom);
      if (ret < 0)
          return -1;
-@@ -18771,6 +18937,10 @@
+@@ -18771,6 +18975,10 @@
          it->tab_atom = tab_atom;
          it->atom_count = tab_atom_count;
      }
@@ -272,7 +266,7 @@
      return enum_obj;
  }
  
-@@ -19418,6 +19588,8 @@
+@@ -19418,6 +19626,8 @@
      if (JS_GetOwnPropertyNamesInternal(ctx, &tab_atom, &tab_atom_count, p,
                                         gpn_flags))
          return -1;
@@ -281,7 +275,7 @@
  
      for (i = 0; i < tab_atom_count; i++) {
          if (pexcl) {
-@@ -43664,6 +43836,8 @@
+@@ -43664,6 +43874,8 @@
          res = JS_GetOwnPropertyInternal(ctx, &desc, JS_VALUE_GET_OBJ(obj), atom);
          if (res < 0)
              goto exception;
@@ -290,7 +284,7 @@
          if (res) {
              ret = JS_NewObject(ctx);
              if (JS_IsException(ret))
-@@ -43718,6 +43892,8 @@
+@@ -43718,6 +43930,8 @@
      if (JS_GetOwnPropertyNamesInternal(ctx, &props, &len, p,
                                 JS_GPN_STRING_MASK | JS_GPN_SYMBOL_MASK))
          goto exception;
@@ -299,7 +293,7 @@
      r = JS_NewObject(ctx);
      if (JS_IsException(r))
          goto exception;
-@@ -43767,6 +43943,9 @@
+@@ -43767,6 +43981,9 @@
      p = JS_VALUE_GET_OBJ(obj);
      if (JS_GetOwnPropertyNamesInternal(ctx, &atoms, &len, p, flags & ~JS_GPN_ENUM_ONLY))
          goto exception;
@@ -309,7 +303,7 @@
      r = JS_NewArray(ctx);
      if (JS_IsException(r))
          goto exception;
-@@ -43914,6 +44093,8 @@
+@@ -43914,6 +44131,8 @@
      }
      p = JS_VALUE_GET_OBJ(obj);
      ret = JS_GetOwnPropertyInternal(ctx, NULL, p, atom);
@@ -318,7 +312,7 @@
      JS_FreeAtom(ctx, atom);
      JS_FreeValue(ctx, obj);
      if (ret < 0)
-@@ -43940,6 +44121,8 @@
+@@ -43940,6 +44159,8 @@
      }
      p = JS_VALUE_GET_OBJ(obj);
      ret = JS_GetOwnPropertyInternal(ctx, NULL, p, atom);
@@ -327,7 +321,7 @@
      JS_FreeAtom(ctx, atom);
      JS_FreeValue(ctx, obj);
      if (ret < 0)
-@@ -44325,6 +44508,8 @@
+@@ -44325,6 +44546,8 @@
      has_prop = JS_GetOwnPropertyInternal(ctx, &desc, JS_VALUE_GET_OBJ(obj), prop);
      if (has_prop < 0)
          goto exception;
@@ -336,7 +330,7 @@
      if (has_prop) {
          res = JS_NewBool(ctx, desc.flags & JS_PROP_ENUMERABLE);
          js_free_desc(ctx, &desc);
-@@ -54073,6 +54258,8 @@
+@@ -54073,6 +54296,8 @@
      if (unlikely(atom == JS_ATOM_NULL))
          return JS_EXCEPTION;
      ret = JS_HasProperty(ctx, obj, atom);
@@ -347,27 +341,27 @@
          return JS_EXCEPTION;
 --- a/quickjs.h
 +++ b/quickjs.h
-@@ -1072,17 +1072,25 @@
- typedef size_t JSDateZoneNamer(double time, int offset_minutes, char *buf,
-                                size_t size);
- void JS_SetDateZoneNamer(JSContext *ctx, JSDateZoneNamer *namer);
--/* os64: hear each string name a global-object lookup misses; NULL stops. */
-+/* os64: hear each string name a global-object lookup misses, or a page's
-+   question about the global object finds missing; NULL stops. */
- void JS_SetGlobalMissHandler(JSContext *ctx,
-                              void (*handler)(void *opaque, const char *name),
-                              void *opaque);
--/* os64: hear each string name a lookup on a marked object misses, with the
--   object, while a global-miss handler is set too; NULL stops. */
-+/* os64: hear each string name a lookup on a marked object misses, or a
-+   page's question about it finds missing, with the object, while a
-+   global-miss handler is set too; NULL stops. */
+@@ -1081,8 +1081,28 @@
  void JS_SetMemberMissHandler(JSContext *ctx,
                               void (*handler)(void *opaque, JSValueConst obj, const char *name),
                               void *opaque);
 -/* os64: mark `obj` (or unmark it) for the member-miss handler. */
-+/* os64: mark `obj` (or unmark it) for the member-miss and list handlers. */
++/* os64: mark `obj` (or unmark it) for the member miss, ask and list
++   handlers. */
  void JS_SetMemberMissHeard(JSValueConst obj, JS_BOOL heard);
++/* os64: hear each string name a page's question about the global object
++   (`in`, Reflect.has, an own-property question) finds missing, apart from
++   the lookups the global-miss handler hears, while a global-miss handler is
++   set too; NULL stops. */
++void JS_SetGlobalAskHandler(JSContext *ctx,
++                            void (*handler)(void *opaque, const char *name),
++                            void *opaque);
++/* os64: hear each string name a page's question about a marked object finds
++   missing, with the object, while a global-miss handler is set too; NULL
++   stops. */
++void JS_SetMemberAskHandler(JSContext *ctx,
++                            void (*handler)(void *opaque, JSValueConst obj, const char *name),
++                            void *opaque);
 +/* os64: hear each listing a page makes of the own names of the global
 +   object or a marked object, with the object, while a global-miss handler
 +   is set too; NULL stops. */

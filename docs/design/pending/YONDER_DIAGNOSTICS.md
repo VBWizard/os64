@@ -38,7 +38,9 @@ them ranks what to build first.
 - `MISSING <kind> <name>`, once per name, with a count: a global reached
   for that is not there (bare `fetch`, `window.fetch`, `self.fetch`), a
   member of the platform's own objects reached for that is not there
-  (`member Navigator.connection`; the member census below), a
+  (`member Navigator.connection`; the member census below), a name a
+  page's question found missing (`asked-global x`, `asked-member
+  Navigator.x`: patch 0063, below), a
   script yonder refuses to run (`type=module`, a worker, a service worker
   registration), an element whose content is not drawn (canvas, video,
   audio, SVG with Modern Web off, a custom element), a CSS property, at-rule or function the cascade
@@ -154,9 +156,25 @@ on the stack, so a name heard before allocates nothing.
 
 **A page's questions and listings are patch 0063.** Pages feature-detect
 by asking rather than reading as often as not, so a question that finds a
-name missing is heard as a read that missed is, on the same line and in
-the same count: `'x' in window` and a read of `window.x` together are
-`MISSING global x (2)`. The engine hears a question where the page asks
+name missing is heard too, as a line of a kind of its own: `asked-global`
+beside a read's `global`, `asked-member` beside a read's `member`, in the
+same shape (`Interface.name`, `Interface::name`), through the same filter
+of made-up names, each counted once a name. `'x' in window` and a read of
+`window.x` together are two lines:
+
+    MISSING global x (1)
+    MISSING asked-global x (1)
+
+A question is its own kind because a record keeps what a lookup's line
+always meant, so a record from before the questions were heard and one
+after say the same thing on the lines they share, and because which names
+a page only asked about, and never read, cannot be told afterwards from
+one line counting both. Each `asked-` line is a `MISSING` line like any
+other, in the verdict and the badge. The engine tells a question to
+handlers of its own (`JS_SetGlobalAskHandler`, `JS_SetMemberAskHandler`),
+which libdom passes on as `os64_dom_set_global_asked` and
+`os64_dom_set_member_asked`; the miss handlers hear reads alone. It hears
+a question where the page asks
 it, at the operator and the builtins, after the answer is in hand and
 without changing it, and never inside its own `JS_HasProperty`, which is
 also how the engine resolves a global variable a page makes. Heard: `in`
@@ -214,17 +232,18 @@ only while that hook is installed (`os64_dom_set_member_listed`).
 
 What a question or a listing costs: with diagnostics off, one test of the
 pointer the global census already tests at each place one is heard, and
-nothing else. With it on, a question is heard as a lookup's miss is, its
-name in a stack buffer, so a name heard before allocates nothing; a
+nothing else. With it on, a question's name is in a stack buffer, as a
+read's is, and its line is put together on the stack, so a name heard
+before allocates nothing; a
 listing allocates nothing for an object listed before, the record's tally
 being a fixed table of its own.
 
 What is counted and what is not:
 
 - Counted: a name read on one of those objects itself, by `.name`,
-  `['name']`, `typeof`, or an optional call, that none of its chain has;
-  and a page's question about one of them that found the name missing,
-  in the forms above.
+  `['name']`, `typeof`, or an optional call, that none of its chain has,
+  as a `member` line; and a page's question about one of them that found
+  the name missing, in the forms above, as an `asked-member` line.
   The engine's own reads count as a page's do, since the lookup is the
   same one: `JSON.stringify(navigator)` asks for `toJSON`, a promise
   resolved with a watched object asks it for `then`, and `Array.from`
@@ -847,7 +866,8 @@ names a `diagnostics` directory, each reading adds five lines:
   module's name, a request's address or a failure's place can be
   kilobytes of percent-encoded script on one line. The page's own
   `address:` line is written whole, since a replay loads the page from it.
-- **The kinds are** `global`, `member`, `script` (`module`), `element`,
+- **The kinds are** `global`, `member`, `asked-global` and `asked-member`
+  (a page's question, apart from a read: § As built, patch 0063), `script` (`module`), `element`,
   `css-property`, `css-at-rule`, `css-function`, `css-value` and `font`,
   and for pictures `picture-scheme` and `image`.
   `css-value` (Fable's round-one P3, ruled in by Chris) is `<property>:

@@ -1345,9 +1345,10 @@ opaque)`. While a handler is installed, it hears each string name that a
 lookup on the context's global object runs out of prototype chain for. The
 lookup can end in either of the engine's two places that answer "not
 found": the general property read, or the interpreter's inline field read.
-A symbol or an integer index is not heard. A script's question that finds
-a name missing is heard too (patch 0063, the section below). The handler
-runs before the lookup answers, and the answer is the engine's
+A symbol or an integer index is not heard, and neither is an `in`,
+`hasOwnProperty` or descriptor query, because none of those is a lookup
+(patch 0063 tells those to handlers of their own, the section below).
+The handler runs before the lookup answers, and the answer is the engine's
 own (undefined, or the ReferenceError). The name is in the engine's stack
 buffer, truncated to its atom-print size, so hearing it allocates nothing.
 The handler must not enter the engine. A standalone context installs none.
@@ -1376,24 +1377,31 @@ It is heard at the global-miss handler's two places and behind its one
 test, so a context with no global-miss handler hears nothing and pays
 nothing new on the lookup path. A lookup on an unmarked object whose chain
 passes through a marked one is not heard. The terms are the global
-handler's: no symbol or index; the answer is the engine's own; the name is
-in a stack buffer; the handler must not enter the engine. The object is
-borrowed for the call. The mark is a bit of the object, cleared when any
-object is made, so it dies with the object and is never inherited from a
-freed one. libdom's `os64_dom_set_member_miss` is the browser's door to
-it.
+handler's: no symbol, index, `in`, `hasOwnProperty` or descriptor query;
+the answer is the engine's own; the name is in a stack buffer; the handler
+must not enter the engine. The object is borrowed for the call. The mark is
+a bit of the object, cleared when any object is made, so it dies with the
+object and is never inherited from a freed one. libdom's
+`os64_dom_set_member_miss` is the browser's door to it.
 
 ### Explicit browser questions and listings
 
-Patch 0063 widens both handlers from a script's lookups to its questions,
-and adds a third for its listings, under the same switch: each is heard
+Patch 0063 adds to the census of a script's lookups a census of its
+questions and one of its listings, under the same switch: each is heard
 only while a global-miss handler is installed, and each place it is heard
 tests that handler's pointer first, so a context with none pays one test
-there and nothing else.
+there and nothing else. The two miss handlers keep hearing lookups alone:
+a question is a different act from a lookup, and a host that heard both
+on one handler could not tell afterwards which names a script only asked
+about.
 
-A QUESTION is heard as a lookup's miss, by the handler the object asked
-calls for (the global object's, or a marked object's member handler, with
-the object), once the question has its answer, which is unchanged: `in`
+`JS_SetGlobalAskHandler(ctx, handler, opaque)` and
+`JS_SetMemberAskHandler(ctx, handler, opaque)` hear each QUESTION that
+finds a name missing, the first for the global object, the second for a
+marked object, with the object, on the miss handlers' terms (the name in a
+stack buffer, the handler never entering the engine), once the question
+has its answer, which is unchanged. With no ask handler for the object
+asked, the question is heard by nobody. A question is `in`
 and `Reflect.has` answering false, and `hasOwnProperty`, `Object.hasOwn`,
 `Object.getOwnPropertyDescriptor`, `Reflect.getOwnPropertyDescriptor` and
 `propertyIsEnumerable` answering that the object has no own property of
@@ -1408,7 +1416,8 @@ runs. An exception raised by a host's exotic hook during that walk is
 dropped and nothing is heard. A symbol or an index is not heard. Questions
 are heard at the operator and the builtins, never inside `JS_HasProperty`,
 which also resolves global variables, a `with` scope and a proxy's
-forward.
+forward. libdom's `os64_dom_set_global_asked` and
+`os64_dom_set_member_asked` are the browser's doors to them.
 
 A question or listing is the context's only when one of its scripts made
 it: the nearest script frame on the stack, below any builtin's, belongs to

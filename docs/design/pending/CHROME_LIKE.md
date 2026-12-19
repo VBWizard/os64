@@ -1005,10 +1005,11 @@ line together on the stack, so a name heard before allocates nothing.
 YONDER_DIAGNOSTICS.md's paragraph on the member census says what is
 counted and what is not.
 
-It changes no answer: the page gets what the engine always gave, and
-nothing of a page's script is read. A page's questions (`in`,
-`hasOwnProperty`, a descriptor query) and its listings are heard too, as
-CL.34 says. Tests: the DOM host's
+It changes no answer: the page gets what the engine always gave, `in`,
+`hasOwnProperty` and a descriptor query are not lookups and are not heard
+on its lines, and nothing of a page's script is read. A page's questions
+and its listings are heard apart, on lines of a kind of their own and on
+a fact line, as CL.34 says. Tests: the DOM host's
 `member-miss` part (each watched object, a prototype, a constructor, the
 language's, and what is not heard, a forwarded lookup among them),
 yonder's diag case (the record's lines and counts, made-up names left out,
@@ -1210,9 +1211,14 @@ has by asking (`'x' in navigator`, `hasOwnProperty`) and by listing
 (`Object.keys(window)`) at least as often, and the record heard neither.
 It now hears both, and no answer a page gets changes.
 
-- **A question that finds a name missing is a read that missed**: the same
-  `MISSING global x` or `MISSING member Navigator.x` line, the same count,
-  so a name read twice and asked once is one line counting three. Heard:
+- **A question that finds a name missing is a line of its own kind**:
+  `MISSING asked-global x` or `MISSING asked-member Navigator.x`
+  (`Navigator::x` for the constructor itself), beside the `global` and
+  `member` lines, which stay a read's alone; so a name
+  read twice and asked once is two lines, counting two and one. A record
+  that merged the two could not say afterwards which names a page only
+  asked about, and a comparison across the change would see its own new
+  counts as the platform's (YONDER_DIAGNOSTICS.md). Heard:
   `in` and `Reflect.has` answering no, and an own-property question
   (`hasOwnProperty`, `Object.hasOwn`, `Object.getOwnPropertyDescriptor`,
   `Reflect.getOwnPropertyDescriptor`, `propertyIsEnumerable`) answering no
@@ -1243,13 +1249,21 @@ which also resolves the global variables a page makes, and no listing
 libdom makes with `JS_GetOwnPropertyNames`. The asker's two edges (the
 browser's own scripts in the page's window count as the page's; a builtin
 a page hands a promise or a timer as its callback is not heard) are in
-YONDER_DIAGNOSTICS.md. libdom names a listed object from the
-member census's table (`os64_dom_set_member_listed`), and yonder keeps
-the tally in a fixed table in the record, so a listing of an object
-listed before allocates nothing. Tests: the DOM host's `member-miss` part
-(every form on window by each of its names, on an instance, a prototype
-and a constructor, each answer asserted, and each case that is not
-heard), its `frames-door` part (another window's script), yonder's diag
-case (the lines, the counts, a made-up member left out, the fact line as
-it grows), and `tools/test_js_prepare.py` (0063's placement). The page to
+YONDER_DIAGNOSTICS.md. The engine tells a question to ask handlers of
+its own (`JS_SetGlobalAskHandler`, `JS_SetMemberAskHandler`), never to
+the miss handlers, and libdom passes it on through
+`os64_dom_set_global_asked` and `os64_dom_set_member_asked`, naming a
+watched object from the member census's table as it does a listed one
+(`os64_dom_set_member_listed`). yonder keeps the listings' tally in a
+fixed table in the record, so a listing of an object listed before
+allocates nothing. Tests: the DOM host's `member-miss` part (every form
+on window by each of its names, on an instance, a prototype and a
+constructor, each answer asserted, each hearing marked a read, a question
+or a listing, a question heard by nobody without an ask hook, and each
+case that is not heard), its `frames-door` part (another window's
+script, each window's reads and questions by their own hooks), yonder's
+diag case (the lines of both kinds, the counts, a made-up member left out
+of either, the fact line as it grows), and `tools/test_js_prepare.py`
+(0063's placement, and that a question never reaches the miss
+handlers). The page to
 look at is `/tests/pages/census-asks.html`.

@@ -1201,6 +1201,14 @@ struct os64_dom {
      * what it hears from the same table. */
     void (*member_listed)(void *opaque, const char *interface, bool statics);
     void *member_listed_opaque;
+    /* The question census's hooks (os64_dom_set_global_asked,
+     * os64_dom_set_member_asked): what a page asked and found missing, apart
+     * from what its lookups missed; the member one names what it hears from
+     * the same table. */
+    void (*global_asked)(void *opaque, const char *name);
+    void *global_asked_opaque;
+    void (*member_asked)(void *opaque, const char *interface, const char *name, bool statics);
+    void *member_asked_opaque;
     struct DCensus *census;
     uint32_t census_count;
     /* The Window's name index (window_index.inc), NULL until a named lookup

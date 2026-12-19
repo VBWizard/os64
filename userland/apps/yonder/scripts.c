@@ -947,6 +947,17 @@ static void global_missed(void *opaque, const char *name)
     yonder_diag_missing(s->options.diag, "global", name, 1);
 }
 
+// A name the page ASKED its window for and was told no ('x' in window,
+// hasOwnProperty, a descriptor query): a line of its own kind,
+// `asked-global`, beside the reads' `global`, so a name read and asked is
+// two lines and a record can tell which names a page only asked about
+// (YONDER_DIAGNOSTICS.md).
+static void global_asked(void *opaque, const char *name)
+{
+    yonder_scripts_t *s = opaque;
+    yonder_diag_missing(s->options.diag, "asked-global", name, 1);
+}
+
 // Whether `name` is one the platform could have: a camelCase name (a
 // member, `connection`) or an UPPER_CASE one (a constant, `DOM_DELTA_LINE`),
 // of letters and digits, 64 characters at most, well past the platform's
@@ -984,6 +995,20 @@ static void member_missed(void *opaque, const char *interface, const char *name,
     int n = os64_snprintf(line, sizeof(line), "%s%s%s", interface, statics ? "::" : ".", name);
     if (n > 0 && (size_t)n < sizeof(line))
         yonder_diag_missing(s->options.diag, "member", line, 1);
+}
+
+// A member the page ASKED a platform object for and was told no: an
+// `asked-member` line, named and filtered as member_missed names and
+// filters a read's, on the stack as its is.
+static void member_asked(void *opaque, const char *interface, const char *name, bool statics)
+{
+    yonder_scripts_t *s = opaque;
+    if (!member_named_as_platform(name))
+        return;
+    char line[160];
+    int n = os64_snprintf(line, sizeof(line), "%s%s%s", interface, statics ? "::" : ".", name);
+    if (n > 0 && (size_t)n < sizeof(line))
+        yonder_diag_missing(s->options.diag, "asked-member", line, 1);
 }
 
 // The page listed the own names of window or of a platform object: the
@@ -1438,6 +1463,8 @@ static void binding_services(yonder_scripts_t *s)
         os64_dom_set_global_miss(s->dom, global_missed, s);
         os64_dom_set_member_miss(s->dom, member_missed, s);
         os64_dom_set_member_listed(s->dom, member_listed, s);
+        os64_dom_set_global_asked(s->dom, global_asked, s);
+        os64_dom_set_member_asked(s->dom, member_asked, s);
     }
     if (s->options.request != NULL) {
         const os64_dom_network_t network = {net_start, net_cancel, net_run, net_release, s, net_more};

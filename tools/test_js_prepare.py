@@ -148,6 +148,25 @@ class PrepareTests(unittest.TestCase):
                       '        js_hear_question(ctx, obj, prop, TRUE);\n', source)
         has_property = source[source.index('int JS_HasProperty(JSContext *ctx, JSValueConst obj, JSAtom prop)'):]
         self.assertNotIn('js_hear_question', has_property[:has_property.index('\n}\n')])
+        # A question is told to the ask handlers of its own, and never to
+        # the miss handlers: 0052's hearing of a lookup and its comment are
+        # 0052's own, and a lookup is all that reaches them.
+        self.assertIn('    ctx->global_ask = handler;\n    ctx->global_ask_opaque = opaque;\n', source)
+        self.assertIn('    ctx->member_ask = handler;\n    ctx->member_ask_opaque = opaque;\n', source)
+        question = source[source.index('static void js_hear_question('):]
+        question = question[:question.index('\n}\n')]
+        self.assertNotIn('js_hear_global_miss', question)
+        self.assertNotIn('global_miss', question)
+        self.assertNotIn('member_miss', question)
+        self.assertIn('    if (global)\n'
+                      '        JS_ENGINE_CALLBACK_VOID(ctx->rt, ctx->global_ask(ctx->global_ask_opaque, '
+                      'JS_AtomGetStr(ctx, buf, sizeof(buf), prop)));\n'
+                      '    else\n'
+                      '        JS_ENGINE_CALLBACK_VOID(ctx->rt, ctx->member_ask(ctx->member_ask_opaque, '
+                      'JS_MKPTR(JS_TAG_OBJECT, p), JS_AtomGetStr(ctx, buf, sizeof(buf), prop)));', question)
+        self.assertIn('   (GET_FIELD_INLINE), which never calls it when the chain is plain. Both\n'
+                      '   come here. */\n'
+                      'static void js_hear_global_miss(', source)
         self.assertIn('    if (unlikely(ctx->global_miss != NULL) && (flags & JS_GPN_STRING_MASK))\n'
                       '        js_hear_listing(ctx, obj);\n', source)
         # for-in is heard once, on the path its fast-array branch and its

@@ -487,8 +487,10 @@ changes, so the ABI identifier stays. Covered by the runtime host suite's
 host frame cases and the DOM host suite's own-code report cases, and
 pinned by `tools/test_js_prepare.py`.
 
-Patch 0063 widens 0008's and 0052's census from a script's lookups to its
-questions and listings. Each place is behind 0008's test of `global_miss`.
+Patch 0063 adds to 0008's and 0052's census of a script's lookups a
+census of its questions and one of its listings, and leaves 0008's and
+0052's handlers, and `js_hear_global_miss`, hearing lookups alone. Each
+place is behind 0008's test of `global_miss`.
 A QUESTION is heard once its answer is in hand, by `js_hear_question`:
 `js_operator_in` and `js_reflect_has` when `JS_HasProperty` answered 0, and
 `hasOwnProperty`, `Object.hasOwn`, `getOwnPropertyDescriptor` (both of its
@@ -512,9 +514,11 @@ walks the chain by `JS_GetPrototype`, refusing at the first
 own-property question asks each prototype `JS_GetOwnPropertyInternal`
 without a descriptor; on a host's exotic object those are the host's
 hooks, and an exception they raise is taken and freed, with nothing
-heard. The name reaches 0052's `js_hear_global_miss` with the object as
-its own receiver, so the global and member handlers hear it on their
-terms. A LISTING is heard by `js_hear_listing` after the names are in
+heard. The name, made in a stack buffer as `js_hear_global_miss` makes
+it, goes through `JS_ENGINE_CALLBACK_VOID` to the ask handler of the object
+heard, `global_ask` for the global object and `member_ask`, with the
+object, for a marked one, and to nothing when that handler is NULL. A
+LISTING is heard by `js_hear_listing` after the names are in
 hand: `JS_GetOwnPropertyNames2` (keys, values, entries,
 getOwnPropertyNames, Reflect.ownKeys, and JSON.stringify's keys through
 `js_object_keys`) when its flags ask for string names, so
@@ -526,8 +530,10 @@ what is in hand; and
 `JS_CopyDataProperties` (spread, rest, `Object.assign`).
 `JS_GetOwnPropertyNamesInternal`, which a host's `JS_GetOwnPropertyNames`
 reaches, is left alone; a host's `JS_JSONStringify` reaches
-`js_object_keys` and is heard under a page's script. `JSContext` gains the list handler and its opaque
-pointer, `JS_SetMemberListHandler` is new, and no public structure
+`js_object_keys` and is heard under a page's script. `JSContext` gains the
+two ask handlers and the list handler, each with its opaque pointer,
+`JS_SetGlobalAskHandler`, `JS_SetMemberAskHandler` and
+`JS_SetMemberListHandler` are new, and no public structure
 changes, so the ABI identifier stays. Covered by the DOM host suite's
 member-miss and frames-door cases, and pinned by
 `tools/test_js_prepare.py`.

@@ -320,6 +320,30 @@ mutants = [
      '        if (entry == NULL) return;', WINDOW),
     ('libdom-lists-a-constructor-as-its-prototype', CLASSIC,
      '        statics = entry->statics;', '        statics = false;', WINDOW),
+    # What a page asks is a kind of its own (asked-global, asked-member),
+    # never a read's line, a constructor's apart from its prototype's.
+    ('a-global-question-is-written-as-a-read', SCRIPTS,
+     '    yonder_diag_missing(s->options.diag, "asked-global", name, 1);',
+     '    yonder_diag_missing(s->options.diag, "global", name, 1);', WINDOW),
+    ('a-member-question-is-written-as-a-read', SCRIPTS,
+     '        yonder_diag_missing(s->options.diag, "asked-member", line, 1);',
+     '        yonder_diag_missing(s->options.diag, "member", line, 1);', WINDOW),
+    ('a-constructors-question-is-its-prototypes', SCRIPTS,
+     '"%s%s%s", interface, statics ? "::" : ".", name);\n    if (n > 0 && (size_t)n < sizeof(line))\n'
+     '        yonder_diag_missing(s->options.diag, "asked-member", line, 1);',
+     '"%s%s%s", interface, statics ? "." : ".", name);\n    if (n > 0 && (size_t)n < sizeof(line))\n'
+     '        yonder_diag_missing(s->options.diag, "asked-member", line, 1);', WINDOW),
+    ('the-ask-hooks-are-not-installed', SCRIPTS,
+     '        os64_dom_set_global_asked(s->dom, global_asked, s);\n'
+     '        os64_dom_set_member_asked(s->dom, member_asked, s);\n',
+     '        (void)global_asked;\n        (void)member_asked;\n', WINDOW),
+    # libdom's half: a question goes to the ask hooks, never the miss hooks.
+    ('libdom-tells-a-global-question-on-the-miss-hook', CLASSIC,
+     '        dom->global_asked(dom->global_asked_opaque, name);',
+     '        dom->global_miss(dom->global_miss_opaque, name);', WINDOW),
+    ('libdom-tells-a-member-question-on-the-miss-hook', CLASSIC,
+     '        dom->member_asked(dom->member_asked_opaque, entry->name, name, entry->statics);',
+     '        dom->member_miss(dom->member_miss_opaque, entry->name, name, entry->statics);', WINDOW),
 ]
 
 caught, missed, unbuilt = [], [], []

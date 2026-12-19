@@ -835,11 +835,7 @@ bool os64_dom_storage_walk(const void *bytes, size_t length,
 
 /* Owner-thread census hook (YONDER_DIAGNOSTICS.md): `heard` is told each
  * name a lookup on window did not find, before the lookup answers as it
- * always does, and each name a page's question about window found missing
- * (`in` and Reflect.has answering no; hasOwnProperty, Object.hasOwn, a
- * descriptor query or propertyIsEnumerable answering no for a name nothing
- * on window's prototype chain has), once it has its answer, so what the
- * page sees is unchanged. The name is borrowed
+ * always does, so what the page sees is unchanged. The name is borrowed
  * for the call; `heard` must not enter JS. NULL stops it. Install outside
  * callbacks. Inactive documents neither call the hook nor accept a new one;
  * NULL can still clear it while the binding remains open. */
@@ -847,17 +843,15 @@ void os64_dom_set_global_miss(os64_dom_t *dom, void (*heard)(void *opaque, const
                               void *opaque);
 
 /* The same census for members (YONDER_DIAGNOSTICS.md): `heard` is told each
- * name a lookup did not find, or a page's question found missing (as the
- * global hook's), on navigator, screen, performance, history, location or
- * the document, or on a constructor of the window or its prototype, with
- * the name of the interface (`Navigator`, the constructor's name on window)
- * and whether the object was the constructor itself (`statics`). The
- * objects are those there when it is installed, which is before a page's
- * scripts; a page's own objects (a Proxy over one of these among them),
- * elements, any object whose prototype chain merely passes through one of
- * these, a lookup that starts at one of them for another receiver (a
- * forward, `super`), and a lookup or question made by another window's
- * script are not heard.
+ * name a lookup did not find on navigator, screen, performance, history,
+ * location or the document, or on a constructor of the window or its
+ * prototype, with the name of the interface (`Navigator`, the constructor's
+ * name on window) and whether the object was the constructor itself
+ * (`statics`). The objects are those there when it is installed, which is
+ * before a page's scripts; a page's own objects, elements, any object whose
+ * prototype chain merely passes through one of these, a lookup that starts
+ * at one of them for another receiver (a forward, `super`), and a lookup
+ * made by another window's script are not heard.
  * The answer the page gets is unchanged; the names are borrowed for the
  * call, and `heard` must not enter JS. It is heard only while a global-miss
  * hook is set (os64_dom_set_global_miss). NULL stops it. Install outside
@@ -865,6 +859,34 @@ void os64_dom_set_global_miss(os64_dom_t *dom, void (*heard)(void *opaque, const
 void os64_dom_set_member_miss(os64_dom_t *dom,
                               void (*heard)(void *opaque, const char *interface, const char *name, bool statics),
                               void *opaque);
+
+/* The census of what a page ASKS (YONDER_DIAGNOSTICS.md), kept apart from
+ * the lookups the global-miss hook hears so a host can tell a question from
+ * a read: `heard` is told each name a page's question about window found
+ * missing, once the question has its answer, which is unchanged: `in` and
+ * Reflect.has answering no, and hasOwnProperty, Object.hasOwn, a descriptor
+ * query or propertyIsEnumerable answering no for a name nothing on window's
+ * prototype chain has. A chain a page's Proxy
+ * answers for is not heard, nor is a question asked through another
+ * window's proxy or by another window's script. The name is borrowed for
+ * the call; `heard` must not enter JS. It is heard only while a global-miss
+ * hook is set. NULL stops it. Install outside callbacks; an inactive
+ * document does not accept a new one, and NULL can still clear it while
+ * the binding remains open. */
+void os64_dom_set_global_asked(os64_dom_t *dom, void (*heard)(void *opaque, const char *name), void *opaque);
+
+/* The same census of questions for the objects the member census watches,
+ * on the global ask hook's terms: `heard` is told each name a page's
+ * question about one of them found missing, with the interface and
+ * `statics` named as the member-miss hook names them. A page's own object
+ * (a Proxy over a watched one among them), and an object whose chain merely
+ * passes through a watched one, is not heard. It names the objects from the
+ * member census's table, so it hears them only while that hook is
+ * installed, and only while a global-miss hook is set. NULL stops it.
+ * Install outside callbacks. */
+void os64_dom_set_member_asked(os64_dom_t *dom,
+                               void (*heard)(void *opaque, const char *interface, const char *name, bool statics),
+                               void *opaque);
 
 /* The census of what a page LISTS (YONDER_DIAGNOSTICS.md): `heard` is told
  * each time the language lists the own names of window (`Window`) or of an
@@ -879,7 +901,7 @@ void os64_dom_set_member_miss(os64_dom_t *dom,
  * window's script's, and a builtin called with no script on the stack (one
  * a page gave a promise or a timer as its callback), which the engine
  * cannot tell from libdom's own call. Who asks is judged the same way for
- * the questions the two miss hooks hear. It names the
+ * the questions the two ask hooks hear. It names the
  * watched objects from the member census's table, so it hears them only
  * while that hook is installed, and window only while a global-miss hook
  * is set. The name is borrowed for the call, and `heard` must not enter

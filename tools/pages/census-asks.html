@@ -4,8 +4,11 @@
 <title>yonder census: asked and listed</title>
 <!-- The census of what a page asks and lists, in the guest
      (YONDER_DIAGNOSTICS.md, CHROME_LIKE.md CL.34): each form of question
-     once on window and on navigator, for a name nobody has, and each
-     listing once. With scripts on and yonder.conf's `diagnostics` set,
+     once on window and on navigator, for a name nobody has, one read of
+     each name beside its questions, and each listing once. A question's
+     line is a kind of its own, `asked-global` or `asked-member`, so a name
+     read and asked is two lines. With scripts on and yonder.conf's
+     `diagnostics` set,
      read the record it writes; this page says what the record should hold.
      Nothing here uses the network. -->
 <style>
@@ -20,16 +23,20 @@ code { white-space: pre }
 <p id=answers>answers: not asked</p>
 <p>The page record should hold, besides its other lines:</p>
 <ul>
-<li><code>MISSING global nothereWindow (7)</code>: <code>in</code>,
+<li><code>MISSING asked-global nothereWindow (7)</code>: <code>in</code>,
 <code>Reflect.has</code>, <code>hasOwnProperty</code>, <code>Object.hasOwn</code>,
 the two descriptor queries and <code>propertyIsEnumerable</code>, on window,
 self, globalThis, top and frames.</li>
-<li><code>MISSING member Navigator.nothereAsked (7)</code>: the same seven on
-navigator.</li>
-<li><code>MISSING member Navigator::nothereStatic (1)</code>: a question
-about the constructor itself.</li>
+<li><code>MISSING global nothereWindow (1)</code>: the one read of it,
+<code>window.nothereWindow</code>, a line of its own.</li>
+<li><code>MISSING asked-member Navigator.nothereAsked (7)</code>: the same
+seven questions on navigator.</li>
+<li><code>MISSING member Navigator.nothereAsked (1)</code>: the one read,
+<code>navigator.nothereAsked</code>.</li>
+<li><code>MISSING asked-member Navigator::nothereStatic (1)</code>: a
+question about the constructor itself.</li>
 <li>No line for <code>_nothereMine</code> (a name a page made up) nor
-<code>userAgent</code> (navigator's prototype has it).</li>
+<code>userAgent</code> (navigator's prototype has it), of either kind.</li>
 <li><code>listed: Window 9, Navigator 10</code>: Object.keys, values, entries,
 getOwnPropertyNames, getOwnPropertyDescriptors, Reflect.ownKeys, a for-in, a
 spread and Object.assign on each, and JSON.stringify on navigator, which
@@ -54,7 +61,9 @@ var answers = [
     navigator.propertyIsEnumerable('nothereAsked'),
     'nothereStatic' in Navigator,
     '_nothereMine' in navigator,
-    navigator.hasOwnProperty('userAgent')
+    navigator.hasOwnProperty('userAgent'),
+    window.nothereWindow,
+    navigator.nothereAsked
 ];
 // A listing that reads the values may meet a getter that throws (storage
 // on a file page); the listing was made, and is in the record, either way.

@@ -716,6 +716,25 @@ static void heard_listed(void *opaque, const char *interface, bool statics)
     snprintf(m->names+at,sizeof(m->names)-at,"list %s%s|",interface,statics?"::":"");
     m->heard++;
 }
+/* Patch 0063 through os64_dom_set_global_asked and os64_dom_set_member_asked:
+ * a page's question that found a name missing, heard as `?name` for window
+ * and `?Interface.name` (`?Interface::name`) for a watched object, in the
+ * same string as the reads' misses and the listings, so the kind of each
+ * hearing and the order of all of them are checked. */
+static void heard_asked(void *opaque, const char *name)
+{
+    MissFixture *m=opaque;
+    size_t at=strlen(m->names);
+    snprintf(m->names+at,sizeof(m->names)-at,"?%s|",name);
+    m->heard++;
+}
+static void heard_asked_member(void *opaque, const char *interface, const char *name, bool statics)
+{
+    MissFixture *m=opaque;
+    size_t at=strlen(m->names);
+    snprintf(m->names+at,sizeof(m->names)-at,"?%s%s%s|",interface,statics?"::":".",name);
+    m->heard++;
+}
 static void dom_member_miss_cases(void)
 {
     DomFixture f=fixture_new(NULL);
@@ -745,8 +764,10 @@ static void dom_member_miss_cases(void)
               "assert(Reflect.get(Object.prototype,'noSuchMember')===undefined);",
               "Object.noSuchMember|","member miss: a lookup on a prototype for another receiver is a forward, not heard");
     miss_form(&f,&m,"assert(navigator.userAgent.length>0&&screen.width>=0);"
-              "assert(navigator[Symbol.iterator]===undefined&&navigator[3]===undefined);",
-              "","member miss: what is found, a symbol and an index are not heard");
+              "assert(navigator[Symbol.iterator]===undefined&&navigator[3]===undefined);"
+              "assert(!('noSuchMember' in navigator)&&!navigator.hasOwnProperty('noSuchMember'));"
+              "assert(Object.getOwnPropertyDescriptor(navigator,'noSuchMember')===undefined);",
+              "","member miss: what is found, a symbol, an index, in, hasOwnProperty and a descriptor are not heard");
     miss_form(&f,&m,"window.Mine=function(){};Mine.noSuchMember;navigator.noSuchMember=1;navigator.noSuchMember;",
               "","member miss: a page's own constructor, and a member it made, are not heard");
     os64_dom_set_member_miss(f.binding,NULL,NULL);
@@ -769,8 +790,9 @@ static void dom_member_miss_cases(void)
     os64_dom_set_global_miss(f.binding,NULL,NULL);
     fixture_free(&f);
 }
-/* Patch 0063: a page's question that finds a name missing is heard on the
- * line a lookup's miss gets, and a page's listing as a fact, with every
+/* Patch 0063: a page's question that finds a name missing is heard by the
+ * ask hooks (`?`), never by the miss hooks, which hear the page's reads
+ * (no mark), and a page's listing by the list hook (`list`), with every
  * answer the page gets asserted beside what was heard. The questions are
  * each asked of `O` and `nothere` in the template below. */
 #define ASKS_QUESTIONS \
@@ -804,26 +826,33 @@ static void dom_census_asks_cases(void)
     os64_dom_set_member_miss(f.binding,heard_member,&m);
     check(m.heard==0,"census asks: making the member census is neither a question nor a listing");
     if(m.heard) fprintf(stderr,"census asks: heard '%s' while the census was made\n",m.names);
+    /* The miss hooks hear reads alone: with no ask hook a question is heard
+     * by nobody, while the read beside it is the miss hook's. */
+    miss_form(&f,&m,"assert(!('nothere' in window)&&!navigator.hasOwnProperty('nothere')&&!Reflect.has(Navigator,'nothere'));"
+              "assert(navigator.nothere===undefined);",
+              "Navigator.nothere|","census asks: with no ask hook, a question is heard by nobody, a read by the miss hook");
+    os64_dom_set_global_asked(f.binding,heard_asked,&m);
+    os64_dom_set_member_asked(f.binding,heard_asked_member,&m);
     static const char *const windows[]={"window","self","globalThis","frames","parent","top"};
     for(size_t i=0;i<sizeof(windows)/sizeof(windows[0]);i++){
         char what[128];
-        snprintf(what,sizeof(what),"census asks: each question about %s, heard as a global",windows[i]);
+        snprintf(what,sizeof(what),"census asks: each question about %s, heard as a global's",windows[i]);
         asks_form(&f,&m,windows[i],ASKS_QUESTIONS,
-                  "nothere|nothere|nothere|nothere|nothere|nothere|nothere|",what);
+                  "?nothere|?nothere|?nothere|?nothere|?nothere|?nothere|?nothere|",what);
         snprintf(what,sizeof(what),"census asks: each listing of %s, heard as Window",windows[i]);
         asks_form(&f,&m,windows[i],ASKS_LISTINGS,
                   "list Window|list Window|list Window|list Window|list Window|list Window|list Window|"
                   "list Window|list Window|",what);
     }
     asks_form(&f,&m,"navigator",ASKS_QUESTIONS,
-              "Navigator.nothere|Navigator.nothere|Navigator.nothere|Navigator.nothere|Navigator.nothere|"
-              "Navigator.nothere|Navigator.nothere|","census asks: each question about an instance");
+              "?Navigator.nothere|?Navigator.nothere|?Navigator.nothere|?Navigator.nothere|?Navigator.nothere|"
+              "?Navigator.nothere|?Navigator.nothere|","census asks: each question about an instance");
     asks_form(&f,&m,"Navigator.prototype",ASKS_QUESTIONS,
-              "Navigator.nothere|Navigator.nothere|Navigator.nothere|Navigator.nothere|Navigator.nothere|"
-              "Navigator.nothere|Navigator.nothere|","census asks: each question about a prototype");
+              "?Navigator.nothere|?Navigator.nothere|?Navigator.nothere|?Navigator.nothere|?Navigator.nothere|"
+              "?Navigator.nothere|?Navigator.nothere|","census asks: each question about a prototype");
     asks_form(&f,&m,"Navigator",ASKS_QUESTIONS,
-              "Navigator::nothere|Navigator::nothere|Navigator::nothere|Navigator::nothere|Navigator::nothere|"
-              "Navigator::nothere|Navigator::nothere|","census asks: each question about a constructor");
+              "?Navigator::nothere|?Navigator::nothere|?Navigator::nothere|?Navigator::nothere|?Navigator::nothere|"
+              "?Navigator::nothere|?Navigator::nothere|","census asks: each question about a constructor");
     asks_form(&f,&m,"navigator",ASKS_LISTINGS,
               "list Navigator|list Navigator|list Navigator|list Navigator|list Navigator|list Navigator|"
               "list Navigator|list Navigator|list Navigator|","census asks: each listing of an instance");
@@ -837,8 +866,10 @@ static void dom_census_asks_cases(void)
               "list Array|list Array|","census asks: a fast array's for-in is a listing, as its keys are");
     miss_form(&f,&m,"assert(JSON.stringify(navigator)==='{}');",
               "Navigator.toJSON|list Navigator|","census asks: JSON.stringify reads toJSON, then lists");
-    miss_form(&f,&m,"assert(navigator.nothere===undefined&&!('nothere' in navigator));",
-              "Navigator.nothere|Navigator.nothere|","census asks: a name read and asked is heard each time");
+    miss_form(&f,&m,"assert(navigator.nothere===undefined&&!('nothere' in navigator));"
+              "assert(window.noSuchG===undefined&&!window.hasOwnProperty('noSuchG'));",
+              "Navigator.nothere|?Navigator.nothere|noSuchG|?noSuchG|",
+              "census asks: a name read and asked is heard as each, a read and a question");
     /* What is not heard, each answer asserted. */
     miss_form(&f,&m,"assert('userAgent' in navigator&&Reflect.has(window,'document')&&'Navigator' in window);"
               "assert(Object.hasOwn(window,'Navigator')&&typeof window.propertyIsEnumerable('Navigator')==='boolean');",
@@ -894,15 +925,26 @@ static void dom_census_asks_cases(void)
               "","census asks: a chain a page's Proxy answers for is not heard, and none of its traps run");
     os64_dom_set_member_listed(f.binding,NULL,NULL);
     miss_form(&f,&m,"assert(Object.keys(navigator).length===0&&!('nothere' in navigator));",
-              "Navigator.nothere|","census asks: with no listing hook, a question is still heard and a listing not");
+              "?Navigator.nothere|","census asks: with no listing hook, a question is still heard and a listing not");
+    os64_dom_set_member_asked(f.binding,NULL,NULL);
+    miss_form(&f,&m,"assert(navigator.nothere===undefined&&!('nothere' in navigator)&&!('nothere' in window));",
+              "Navigator.nothere|?nothere|",
+              "census asks: with no member ask hook, a question about a watched object is heard by nobody");
+    os64_dom_set_global_asked(f.binding,NULL,NULL);
+    miss_form(&f,&m,"assert(!('nothere' in window)&&window.noSuchG===undefined);",
+              "noSuchG|","census asks: with no global ask hook, a question about window is heard by nobody");
+    os64_dom_set_global_asked(f.binding,heard_asked,&m);
+    os64_dom_set_member_asked(f.binding,heard_asked_member,&m);
     os64_dom_set_member_miss(f.binding,NULL,NULL);
     os64_dom_set_member_listed(f.binding,heard_listed,&m);
     miss_form(&f,&m,"assert(Object.keys(navigator).length===0&&!('nothere' in navigator)&&Object.keys(window).length>0);",
               "list Window|","census asks: with no member census, window is still listed and navigator is no one's");
     os64_dom_set_global_miss(f.binding,NULL,NULL);
-    miss_form(&f,&m,"assert(Object.keys(window).length>0&&!('nothere' in window));",
-              "","census asks: nothing is heard while the global census is off");
+    miss_form(&f,&m,"assert(Object.keys(window).length>0&&!('nothere' in window)&&!Reflect.has(Navigator,'nothere'));",
+              "","census asks: nothing is heard while the global census is off, its ask hooks set or not");
     os64_dom_set_member_listed(f.binding,NULL,NULL);
+    os64_dom_set_global_asked(f.binding,NULL,NULL);
+    os64_dom_set_member_asked(f.binding,NULL,NULL);
     fixture_free(&f);
 }
 static void dom_global_miss_cases(void)
@@ -930,11 +972,8 @@ static void dom_global_miss_cases(void)
               "var mine=1;assert(window.mine===1);let scoped=2;assert(scoped===2);","",
               "global miss: what is found is not heard");
     miss_form(&f,&m,"assert(!('noSuchGlobal' in window)&&!window.hasOwnProperty('noSuchGlobal'));"
-              "assert(Object.getOwnPropertyDescriptor(window,'noSuchGlobal')===undefined);",
-              "noSuchGlobal|noSuchGlobal|noSuchGlobal|",
-              "global miss: in, hasOwnProperty and a descriptor that answer no are heard (patch 0063)");
-    miss_form(&f,&m,"assert('document' in window&&!window.hasOwnProperty('addEventListener'));","",
-              "global miss: a question answered yes, or about a name the chain has, is not heard");
+              "assert(Object.getOwnPropertyDescriptor(window,'noSuchGlobal')===undefined);","",
+              "global miss: in, hasOwnProperty and a descriptor are feature tests, not lookups");
     JS_SetGlobalMissHandler(ctx,NULL,NULL);
     miss_form(&f,&m,"assert(typeof noSuchGlobal==='undefined');","","global miss: nobody asked, nothing is heard");
     dom_script(&f,GEOMETRY_ASSERT
