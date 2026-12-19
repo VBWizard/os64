@@ -1,0 +1,72 @@
+<!doctype html>
+<html>
+<head>
+<title>yonder: SVG's interfaces</title>
+<!-- SVG's interfaces in the guest (CHROME_LIKE.md CL.35, LIBDOM.md § The
+     name-only interfaces): for a dozen tags, the interface each element is
+     made as, by the parser and by createElementNS, and whether that name
+     is on window; then the value interfaces, which are names alone. With
+     scripts on, every row should read the same as the expected column, and
+     the last line should say so. Nothing here uses the network. -->
+<style>
+body { font-family: sans-serif; margin: 1em }
+table { border-collapse: collapse }
+td, th { border: 1px solid #888; padding: 2px 8px; text-align: left }
+.bad { background: #fcc }
+</style>
+</head>
+<body>
+<h1>SVG's interfaces</h1>
+<p id=verdict>verdict: scripts did not run</p>
+<svg id=drawing width=0 height=0><circle /><rect /><path /><g /><text /><clippath /><linearGradient /><feBlend /><use /><foreignObject /><unknownthing /></svg>
+<table id=elements>
+<tr><th>tag</th><th>expected</th><th>parser</th><th>createElementNS</th><th>on window</th></tr>
+</table>
+<p>Names with nothing behind them yet: each should say <code>function</code>,
+and <code>new</code> on each should be refused.</p>
+<table id=values>
+<tr><th>name</th><th>typeof</th><th>new</th><th>parent</th></tr>
+</table>
+<script>
+var NS = 'http://www.w3.org/2000/svg';
+var tags = [['svg', 'SVGSVGElement'], ['circle', 'SVGCircleElement'], ['rect', 'SVGRectElement'],
+    ['path', 'SVGPathElement'], ['g', 'SVGGElement'], ['text', 'SVGTextElement'],
+    ['clipPath', 'SVGClipPathElement'], ['linearGradient', 'SVGLinearGradientElement'],
+    ['feBlend', 'SVGFEBlendElement'], ['use', 'SVGUseElement'], ['foreignObject', 'SVGForeignObjectElement'],
+    ['unknownthing', 'SVGElement']];
+var bad = 0;
+function cell(row, text, wrong) {
+    var td = document.createElement('td');
+    td.textContent = text;
+    if (wrong) { td.className = 'bad'; bad++; }
+    row.appendChild(td);
+}
+var drawing = document.getElementById('drawing');
+tags.forEach(function (t) {
+    var parsed = t[0] === 'svg' ? drawing : drawing.getElementsByTagName(t[0])[0];
+    var made = document.createElementNS(NS, t[0]);
+    var row = document.createElement('tr');
+    cell(row, t[0], false);
+    cell(row, t[1], false);
+    var p = parsed ? parsed.constructor.name : 'none';
+    cell(row, p, p !== t[1]);
+    cell(row, made.constructor.name, made.constructor.name !== t[1]);
+    var on = typeof window[t[1]] === 'function' && made instanceof window[t[1]];
+    cell(row, on ? 'yes' : 'no', !on);
+    document.getElementById('elements').appendChild(row);
+});
+['SVGLength', 'SVGAnimatedLength', 'SVGTransformList', 'SVGPoint', 'SVGMatrix', 'SVGRect'].forEach(function (n) {
+    var X = window[n], row = document.createElement('tr'), refused;
+    try { new X(); refused = 'constructs'; } catch (e) { refused = e.name; }
+    cell(row, n, false);
+    cell(row, typeof X, typeof X !== 'function');
+    cell(row, refused, refused !== 'TypeError');
+    var parent = X && Object.getPrototypeOf(X) === Function.prototype ? 'none' : 'other';
+    cell(row, parent, parent !== 'none');
+    document.getElementById('values').appendChild(row);
+});
+document.getElementById('verdict').textContent = bad === 0 ? 'verdict: every row as expected'
+                                                           : 'verdict: ' + bad + ' cells differ (shaded)';
+</script>
+</body>
+</html>
