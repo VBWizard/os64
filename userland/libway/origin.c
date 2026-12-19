@@ -1272,12 +1272,21 @@ way_order_t way_order_of(const way_metadata_t *m)
         return WAY_ORDER_NAVIGATE;
     if (m->preflight)
         return WAY_ORDER_PREFLIGHT;
+    if (m->dest == WAY_DEST_WORKER)
+        return WAY_ORDER_WORKER;
     return m->mode == WAY_MODE_NO_CORS ? WAY_ORDER_NO_CORS : WAY_ORDER_CORS;
 }
 
 const char *way_identity_order(const way_identity_t *id, const way_metadata_t *m)
 {
-    return id != NULL ? id->order[way_order_of(m)] : NULL;
+    if (id == NULL)
+        return NULL;
+    way_order_t order = way_order_of(m);
+    // A worker's script is a same-origin request: a browser not captured
+    // asking for one is taken to order it as its cors requests.
+    if (order == WAY_ORDER_WORKER && id->order[order] == NULL)
+        order = WAY_ORDER_CORS;
+    return id->order[order];
 }
 
 const char *way_identity_accept(const way_identity_t *id, way_dest_t dest)
@@ -1339,6 +1348,7 @@ static const char *dest_token(way_dest_t dest)
     case WAY_DEST_FONT: return "font";
     case WAY_DEST_AUDIO: return "audio";
     case WAY_DEST_IFRAME: return "iframe";
+    case WAY_DEST_WORKER: return "worker";
     }
     return "empty";
 }
@@ -1367,13 +1377,14 @@ bool way_identity_lines(const way_identity_t *id, const way_metadata_t *m, const
     size_t at = 0;
     // Fetch Metadata § 3 step 1: none of it to a URL that is not
     // potentially trustworthy. The client hints are a secure-context
-    // feature, so they follow the same rule.
+    // feature, so they follow the same rule; and Chrome asks for a
+    // worker's script without them.
     bool trustworthy = way_origin_trustworthy(to);
     bool ok = true;
     if (m->reload && id != NULL && id->reload_cache_control != NULL)
         ok = lines_add(out, cap, &at, "Cache-Control: ", id->reload_cache_control) &&
              lines_add(out, cap, &at, "\r\n", NULL);
-    if (ok && trustworthy && !m->preflight && id != NULL && id->hints != NULL)
+    if (ok && trustworthy && !m->preflight && m->dest != WAY_DEST_WORKER && id != NULL && id->hints != NULL)
         ok = lines_add(out, cap, &at, id->hints, NULL);
     // Upgrade Insecure Requests § 3.2: every navigation asks, wherever it
     // goes; a trustworthy one is the answer it prefers.

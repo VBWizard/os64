@@ -6,6 +6,7 @@
 #include "html/html.h"
 #include "os64/mem.h"
 #include "os64/str.h"
+#include "way/origin.h"
 
 // windows-1252's bytes 0x80..0x9F, which are not Latin-1's controls
 // (Encoding Standard, index-windows-1252); zero leaves the byte's own code
@@ -74,6 +75,16 @@ static size_t put(char *out, uint32_t cp)
     out[1] = (char)(0x80 | ((cp >> 6) & 0x3F));
     out[2] = (char)(0x80 | (cp & 0x3F));
     return 3;
+}
+
+char *yonder_script_decode_typed(const uint8_t *bytes, size_t length, const char *type,
+                                 const char *fallback, size_t *out_length)
+{
+    char essence[WAY_MIME_ESSENCE_MAX], charset[WAY_MIME_CHARSET_MAX];
+    bool labelled = type != NULL &&
+                    way_mime_parse(type, os64_strlen(type), essence, sizeof(essence), charset, sizeof(charset)) &&
+                    charset[0] != '\0';
+    return yonder_script_decode(bytes, length, labelled ? charset : NULL, fallback, out_length);
 }
 
 char *yonder_script_decode(const uint8_t *bytes, size_t length, const char *label,

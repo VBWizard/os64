@@ -197,7 +197,7 @@ mutants = [
     ('a-request-asking-no-cache-is-served', FETCHJOB,
      '    return no_cache || (pragma && !control) ? WAY_CACHE_NO_CACHE : WAY_CACHE_DEFAULT;',
      '    return (no_cache || (pragma && !control)) && false ? WAY_CACHE_NO_CACHE : WAY_CACHE_DEFAULT;', FETCHJOBS),
-    ('whole-serves-another-requests-variant', LOAD, '&blocks, cap) && blocks.vary_len == 0;', '&blocks, cap);',
+    ('whole-serves-another-requests-variant', LOAD, '&blocks, cap) && blocks.vary_len == 0 &&', '&blocks, cap) &&',
      FETCH),
     # Codex #425 rd3.
     ('a-header-not-sent-reads-as-empty', CACHE, "    if (said != WAY_SAID_NONE)\n        return false;\n    out[0] = '-';",

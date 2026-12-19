@@ -185,12 +185,20 @@ void way_fetch_hooks(way_hooks_t *hooks, os64_fetch_options_t *opt)
 
 // ── A body read whole, through the cache ────────────────────────────────
 
-// Every hop takes the library's own verdict; what is noted is whether one
-// was a redirect the server does not promise to repeat, and what a
-// permanent one said about keeping it.
+// Every hop takes the library's own verdict but one: a same-origin
+// request (a worker's script) stops at a redirect off the origin that
+// asked, Fetch's main fetch refusing it (§ 4.1), and the 3xx is its answer.
+// What is noted is whether a hop was a redirect the server does not
+// promise to repeat, and what a permanent one said about keeping it.
 static os64_fetch_verdict_t hooks_hop(void *ctx, const os64_fetch_hop_t *hop)
 {
     way_hooks_t *h = ctx;
+    if (!way_dest_navigates(h->metadata.dest) && h->metadata.mode == WAY_MODE_SAME_ORIGIN) {
+        way_origin_t to;
+        way_origin_of(hop->whole, 0, &to);
+        if (hop->kind != OS64_FETCH_HOP_WHOLE || !way_origin_same(&to, &h->metadata.origin))
+            return OS64_FETCH_HOP_STOP;
+    }
     if (hop->status != 301 && hop->status != 308)
         h->passing_hop = true;
     way_chain_hop(&h->chain, &hop->keep, now_utc());
@@ -238,6 +246,19 @@ static uint8_t *read_whole(os64_fetch_t *f, size_t cap, size_t *len)
     return buf;
 }
 
+// Whether a kept entry may answer: a same-origin request (a worker's
+// script) takes none that a redirect took off the origin that asked. A
+// kept entry passes no hop again, so this is hooks_hop's rule for it, and
+// the network, asked instead, stops at that redirect.
+static bool kept_admitted(const way_metadata_t *asked, const way_entry_t *e)
+{
+    if (way_dest_navigates(asked->dest) || asked->mode != WAY_MODE_SAME_ORIGIN)
+        return true;
+    way_origin_t to;
+    way_origin_of(e->final, 0, &to);
+    return way_origin_same(&to, &asked->origin);
+}
+
 // A kept entry as the answer.
 static bool serve(way_whole_t *out, const way_entry_t *e, uint8_t *body, size_t len,
                   way_served_t how)
@@ -271,12 +292,15 @@ bool way_fetch_whole(way_hooks_t *hooks, const char *url, os64_fetch_options_t *
     bool plain = opt->method == OS64_FETCH_METHOD_GET && opt->body == NULL &&
                  (opt->extra_headers == NULL || opt->extra_headers[0] == '\0');
     bool caching = plain && way_cache_enabled(cache);
-    // Kept under the page's site (SCRIPT_CACHE.md § 3) and as a credentialed
-    // request: a picture, a sheet and a classic script go with the page's
-    // cookies (way_hop_headers).
+    // Kept under the page's site (SCRIPT_CACHE.md § 3) and by whether the
+    // request sends cookies, which it does when it has a jar: a picture, a
+    // sheet and a classic script go with the page's cookies
+    // (way_hop_headers); a worker's script with its credentials omitted has
+    // no jar, and its anonymous reply is another key's.
     char partition[WAY_PARTITION_MAX];
     way_partition_of(&asked_for.origin, partition, sizeof(partition));
-    const way_cache_key_t key = {partition, true, url};
+    const bool credentialed = hooks->jar != NULL;
+    const way_cache_key_t key = {partition, credentialed, url};
     way_entry_t *e = caching ? os64_malloc(sizeof(*e)) : NULL;
     uint8_t *kept = NULL;
     size_t kept_len = 0;
@@ -284,7 +308,8 @@ bool way_fetch_whole(way_hooks_t *hooks, const char *url, os64_fetch_options_t *
     // recorded Vary values, SCRIPT_CACHE.md § 4), which these requests do
     // not say: such an entry is another request's, and a miss here.
     way_blocks_t blocks;
-    bool have = e != NULL && way_cache_find(cache, &key, e, &kept, &kept_len, &blocks, cap) && blocks.vary_len == 0;
+    bool have = e != NULL && way_cache_find(cache, &key, e, &kept, &kept_len, &blocks, cap) && blocks.vary_len == 0 &&
+                kept_admitted(&asked_for, e);
     int64_t now = now_utc();
     if (have && way_keep_fresh(&e->keep, now)) {
         serve(out, e, kept, kept_len, WAY_SERVED_KEPT);
@@ -374,7 +399,7 @@ bool way_fetch_whole(way_hooks_t *hooks, const char *url, os64_fetch_options_t *
                 way_keep_read(&head->keep, now_utc(), &e->keep) &&
                 way_chain_apply(&hooks->chain, &e->keep, now_utc())) {
                 os64_strcopy(e->partition, sizeof(e->partition), partition);
-                e->credentials = true;
+                e->credentials = credentialed;
                 os64_strcopy(e->url, sizeof(e->url), url);
                 os64_strcopy(e->final, sizeof(e->final), head->url_text);
                 e->status = head->status;

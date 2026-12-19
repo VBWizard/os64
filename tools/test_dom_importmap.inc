@@ -128,6 +128,10 @@ static void dom_import_map_sweep_cases(void)
         "{\"imports\":{\"a\":\"/a.js\"},\"scopes\":{\"/s/\":[]}}",
     };
     for (size_t m = 0; m < sizeof(kMaps) / sizeof(kMaps[0]); m++) {
+        /* Counted after one run: the process's first parse of a map can
+         * make an allocation no later fixture's parse makes (the target
+         * profile has), and a cut armed at it would never be reached. */
+        (void)import_map_sweep_run(kMaps[m], 0);
         size_t points = import_map_sweep_run(kMaps[m], 0);
         printf("import map %zu allocation points: %zu\n", m, points);
         for (size_t cut = 1; cut <= points; cut++) {

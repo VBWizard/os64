@@ -50,6 +50,13 @@ struct os64_js_realm {
     unsigned installing;
     int32_t output_handle;
     uint32_t console_depth;
+    /* Line mode (os64_js_install_output_lines): `line` gathers what the
+     * output writes until a line ends, starting with the prefix, so each
+     * line reaches the handle in one write. NULL in the plain mode, which
+     * writes each piece as it comes. A host allocation, freed by destroy. */
+    char *line;
+    size_t line_used, line_prefix;
+    bool line_continues;
 };
 
 typedef struct SetupCall {
@@ -2590,12 +2597,27 @@ JS_PUBLIC os64_js_status_t os64_js_query_callback_capture(const os64_js_query_t 
     return OS64_JS_OK;
 }
 
+/* A set slot is read without the lock: it is written once, by the release
+ * store below, so a thread that sees it non-zero sees the id whole, and
+ * the lock's word is shared by every thread that runs script only while a
+ * slot is first assigned (a binding calls this on nearly every host call).
+ * The engine allocates into a local, so the slot has that one writer. A
+ * caller that reads a slot directly is ordered after the store as long as
+ * the slot passed through this function on its own thread first, which is
+ * what a binding's installation does. */
 JS_PUBLIC JSClassID os64_js_class_id(JSClassID *slot)
 {
     if (slot == NULL) return 0;
+    JSClassID id = __atomic_load_n(slot, __ATOMIC_ACQUIRE);
+    if (id != 0) return id;
     while (__atomic_exchange_n(&class_lock, 1, __ATOMIC_ACQUIRE))
         __asm__ volatile("pause");
-    JSClassID id = JS_NewClassID(slot);
+    id = __atomic_load_n(slot, __ATOMIC_RELAXED);
+    if (id == 0) {
+        JSClassID fresh = 0;
+        id = JS_NewClassID(&fresh);
+        __atomic_store_n(slot, id, __ATOMIC_RELEASE);
+    }
     __atomic_store_n(&class_lock, 0, __ATOMIC_RELEASE);
     return id;
 }
@@ -4129,7 +4151,7 @@ JS_PUBLIC bool os64_js_realm_take_rejection(os64_js_realm_t *realm, const char *
     return true;
 }
 
-static bool write_output(os64_js_realm_t *realm, const char *bytes, size_t size)
+static bool write_handle(os64_js_realm_t *realm, const char *bytes, size_t size)
 {
     os64_js_runtime_t *runtime = realm != NULL ? realm->runtime : NULL;
     while (size != 0 && !realm->retired && !realm->staged && !observe(runtime)) {
@@ -4142,6 +4164,42 @@ static bool write_output(os64_js_realm_t *realm, const char *bytes, size_t size)
         size -= (size_t)n;
     }
     return !realm->retired && !realm->staged && !observe(runtime);
+}
+
+#define OUTPUT_LINE_CAP 1024u
+#define OUTPUT_PREFIX_MAX 64u
+
+/* What the line holds so far, written in one call; a line longer than the
+ * buffer goes in pieces, only the first carrying the prefix. */
+static bool line_flush(os64_js_realm_t *realm, bool ended)
+{
+    bool written = write_handle(realm, realm->line, realm->line_used);
+    realm->line_used = 0;
+    realm->line_continues = !ended;
+    return written;
+}
+
+/* The output: straight to the handle, or in line mode into the line until
+ * a line ends. The prefix is kept past the line's OUTPUT_LINE_CAP bytes and
+ * copied to the front of each line. */
+static bool write_output(os64_js_realm_t *realm, const char *bytes, size_t size)
+{
+    if (realm->line == NULL) return write_handle(realm, bytes, size);
+    while (size != 0) {
+        if (realm->line_used == 0 && !realm->line_continues) {
+            os64_memcpy(realm->line, realm->line + OUTPUT_LINE_CAP, realm->line_prefix);
+            realm->line_used = realm->line_prefix;
+        }
+        size_t room = OUTPUT_LINE_CAP - realm->line_used, n = 0;
+        while (n < size && n < room && bytes[n] != '\n') n++;
+        bool ended = n < size && n < room;
+        os64_memcpy(realm->line + realm->line_used, bytes, n + (ended ? 1 : 0));
+        realm->line_used += n + (ended ? 1 : 0);
+        bytes += n + (ended ? 1 : 0);
+        size -= n + (ended ? 1 : 0);
+        if ((ended || realm->line_used == OUTPUT_LINE_CAP) && !line_flush(realm, ended)) return false;
+    }
+    return !realm->retired && !realm->staged && !observe(realm->runtime);
 }
 
 /* Deeper console groups still count; their lines stop moving right. */
@@ -4613,8 +4671,10 @@ static void restore_output_property(os64_js_realm_t *realm, OutputProperty *prop
     }
 }
 
+/* `prefix` NULL installs the plain mode; otherwise line mode, the prefix
+ * copied (OUTPUT_PREFIX_MAX bytes at most). */
 static os64_js_status_t install_output(os64_js_realm_t *realm,
-                                                int32_t handle, uint32_t names,
+                                                int32_t handle, uint32_t names, const char *prefix,
                                                 os64_js_outcome_t *outcome, bool nested)
 {
     os64_js_runtime_t *runtime = realm != NULL ? realm->runtime : NULL;
@@ -4624,9 +4684,18 @@ static os64_js_status_t install_output(os64_js_realm_t *realm,
     const uint32_t valid = OS64_JS_OUTPUT_PRINT | OS64_JS_OUTPUT_CONSOLE;
     if (handle < 0 || names == 0 || (names & ~valid) != 0)
         return setup_refuse(&call, OS64_JS_BAD_ARGUMENT, "output handle and selected names are required");
+    size_t prefix_length = prefix != NULL ? os64_strlen(prefix) : 0;
+    if (prefix_length > OUTPUT_PREFIX_MAX)
+        return setup_refuse(&call, OS64_JS_BAD_ARGUMENT, "output prefix is longer than 64 bytes");
     result = setup_prepare(&call, realm->output_installed, 1, "<output setup>");
     if (result != OS64_JS_OK) return result;
     if (observe(runtime)) return setup_leave(&call);
+    char *line = NULL;
+    if (prefix != NULL) {
+        line = os64_malloc(OUTPUT_LINE_CAP + OUTPUT_PREFIX_MAX);
+        if (line == NULL) return setup_refuse(&call, OS64_JS_HOST_FAILURE, "no memory for the output's line");
+        os64_memcpy(line + OUTPUT_LINE_CAP, prefix, prefix_length);
+    }
     JSContext *context = realm->context;
     JSValue global = JS_GetGlobalObject(context), console = JS_UNDEFINED;
     JSPropertyDescriptor console_descriptor = {0};
@@ -4684,9 +4753,12 @@ static os64_js_status_t install_output(os64_js_realm_t *realm,
             diagnostic(runtime, realm->context, error, outcome);
         }
         JS_FreeValue(context, error);
+        os64_free(line);
     } else {
         realm->output_handle = handle;
         realm->output_installed = true;
+        realm->line = line;
+        realm->line_prefix = prefix_length;
     }
     for (size_t i = 0; i < count; i++) {
         OutputProperty *property = &properties[i];
@@ -5271,6 +5343,7 @@ JS_PUBLIC void os64_js_destroy_report(os64_js_runtime_t *runtime,
     /* Native metadata remains valid through engine finalizers and tracked
      * bailout. Its independent host allocation ends after that unwind. */
     if (runtime->metadata_selected) os64_free(runtime->owner.metadata);
+    for (size_t i = 0; i < runtime->realm_count; i++) os64_free(runtime->realms[i].line);
     os64_free(runtime);
 }
 
@@ -5382,14 +5455,22 @@ JS_PUBLIC os64_js_status_t os64_js_install_output(os64_js_runtime_t *runtime,
                                                 int32_t handle, uint32_t names,
                                                 os64_js_outcome_t *outcome)
 {
-    return install_output(primary(runtime), handle, names, outcome, false);
+    return install_output(primary(runtime), handle, names, NULL, outcome, false);
+}
+
+JS_PUBLIC os64_js_status_t os64_js_install_output_lines(os64_js_runtime_t *runtime,
+                                                int32_t handle, uint32_t names, const char *prefix,
+                                                os64_js_outcome_t *outcome)
+{
+    if (prefix == NULL) prefix = "";
+    return install_output(primary(runtime), handle, names, prefix, outcome, false);
 }
 
 JS_PUBLIC os64_js_status_t os64_js_realm_install_output(os64_js_realm_t *realm,
                                                 int32_t handle, uint32_t names,
                                                 os64_js_outcome_t *outcome)
 {
-    return install_output(realm, handle, names, outcome, true);
+    return install_output(realm, handle, names, NULL, outcome, true);
 }
 
 JS_PUBLIC os64_js_status_t os64_js_install_intl(os64_js_runtime_t *runtime, const char *locale,

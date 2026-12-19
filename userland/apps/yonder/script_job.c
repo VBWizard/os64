@@ -3,6 +3,7 @@
 
 #include "script_job.h"
 #include "dom/dom.h"
+#include "fetch_job.h"
 #include "net_record.h"
 #include "os64/mem.h"
 #include "os64/slurp.h"
@@ -26,12 +27,21 @@ int64_t yonder_script_run(void *job, bool (*cancelled)(void *ctx), void *ctx, vo
         size_t len = os64_dom_blob_length(j->blob);
         if (len > SCRIPT_SOURCE_MAX)
             return 0;
-        const char *type = os64_dom_blob_type(j->blob);
-        char essence[WAY_MIME_ESSENCE_MAX], charset[WAY_MIME_CHARSET_MAX];
-        bool labelled = way_mime_parse(type, os64_strlen(type), essence, sizeof(essence), charset, sizeof(charset)) &&
-                        charset[0] != '\0';
-        s->source = yonder_script_decode(os64_dom_blob_bytes(j->blob), len, labelled ? charset : NULL, j->fallback,
-                                         &s->length);
+        s->source = yonder_script_decode_typed(os64_dom_blob_bytes(j->blob), len, os64_dom_blob_type(j->blob),
+                                               j->fallback, &s->length);
+        s->ok = s->source != NULL;
+        return s->ok ? 1 : 0;
+    }
+    // A data: address (a worker's script may be one) is its own body, its
+    // label the charset its type names.
+    if (os64_strlen(j->url) > 5 && os64_memcmp(j->url, "data:", 5) == 0) {
+        uint8_t *bytes = NULL;
+        size_t len = 0;
+        char type[WAY_MIME_SERIALIZED_MAX];
+        if (!yonder_fetch_data_url(j->url, SCRIPT_SOURCE_MAX, &bytes, &len, type, sizeof(type)))
+            return 0;
+        s->source = yonder_script_decode_typed(bytes, len, type, j->fallback, &s->length);
+        os64_free(bytes);
         s->ok = s->source != NULL;
         return s->ok ? 1 : 0;
     }
@@ -69,12 +79,12 @@ int64_t yonder_script_run(void *job, bool (*cancelled)(void *ctx), void *ctx, vo
     // A body the cache holds may have its compiled form beside it, and a
     // compile of it is kept there (BYTECODE_CACHE.md § 5); one it does not
     // hold has neither. Without memory for the record, it runs as source.
-    // Its entry is way_fetch_whole's: the page's partition, credentialed,
-    // the address asked for.
+    // Its entry is way_fetch_whole's: the page's partition, whether the
+    // request sent cookies (it has a jar), the address asked for.
     if (s->ok && body.kept && !cancelled(ctx) && (s->bytecode = os64_calloc(1, sizeof(*s->bytecode))) != NULL) {
         yonder_bytecode_t *bc = s->bytecode;
         way_partition_of(&j->hooks.metadata.origin, bc->partition, sizeof(bc->partition));
-        bc->credentials = true;
+        bc->credentials = j->hooks.jar != NULL;
         os64_strcopy(bc->url, sizeof(bc->url), j->url);
         yonder_script_bytecode_tag(s->source, s->length, bc->tag, sizeof(bc->tag));
         const way_cache_key_t key = {bc->partition, bc->credentials, bc->url};

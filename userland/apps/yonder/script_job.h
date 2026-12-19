@@ -1,9 +1,10 @@
 #ifndef YONDER_SCRIPT_JOB_H
 #define YONDER_SCRIPT_JOB_H
 
-// A `<script src>`'s job on the work pool (DOM_D7.md § The stream's turn):
-// the source fetched, or read from a file, and decoded to UTF-8 on a worker,
-// so the window only ever holds text the engine can take.
+// A `<script src>`'s job on the work pool (DOM_D7.md § The stream's turn),
+// or a dedicated worker's script (worker.h): the source fetched, or read
+// from a file, a blob or a data: address, and decoded to UTF-8 on a pool
+// thread, so the window only ever holds text the engine can take.
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -23,7 +24,13 @@
 typedef struct {
     uint32_t kind;                  // YONDER_JOB_SCRIPT
     uint64_t page;                  // the page it belongs to (the script host's serial)
-    uint32_t token;                 // which of that page's scripts
+    // Which of that page's scripts: the identity a kept page's index
+    // records beside the address (diag.h). A worker's script carries its
+    // worker's token here too.
+    uint32_t token;
+    // The worker whose script it is (worker.h's token), 0 for a page's
+    // script: the answer goes to the window's workers.
+    uint64_t worker;
     const char *agent;              // the browser's, read-only for the run
     char url[OS64_FETCH_URL_MAX];
     // What a source that names no encoding of its own is read in: the
@@ -58,5 +65,9 @@ void yonder_script_release(void *job, void *product);
 // other encoding the old web's scripts are written in. NULL on no memory.
 char *yonder_script_decode(const uint8_t *bytes, size_t length, const char *label,
                            const char *fallback, size_t *out_length);
+// The same, labelled by the charset a MIME type names (a Blob's type, a
+// data: address's): a script that carries its bytes, with no response.
+char *yonder_script_decode_typed(const uint8_t *bytes, size_t length, const char *type,
+                                 const char *fallback, size_t *out_length);
 
 #endif

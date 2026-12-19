@@ -35,6 +35,7 @@ struct os64_dom_blob_store {
     os64_dom_blob_t **slots;
     size_t cap, count;          /* cap a power of two, or 0 before the first entry */
     size_t bytes, max, refused;
+    uint32_t holders;           /* atomic: the maker's, and one a hold */
 };
 
 #define BLOB_FIRST_CAP 16
@@ -117,14 +118,23 @@ static void remove_at(os64_dom_blob_store_t *s, size_t at)
 os64_dom_blob_store_t *os64_dom_blob_store_new(size_t max)
 {
     os64_dom_blob_store_t *s = os64_calloc(1, sizeof(*s));
-    if (s != NULL)
+    if (s != NULL) {
         s->max = max != 0 ? max : OS64_DOM_BLOB_STORE_MAX;
+        s->holders = 1;
+    }
     return s;
+}
+
+os64_dom_blob_store_t *os64_dom_blob_store_hold(os64_dom_blob_store_t *store)
+{
+    if (store != NULL)
+        __atomic_fetch_add(&store->holders, 1, __ATOMIC_RELAXED);
+    return store;
 }
 
 void os64_dom_blob_store_free(os64_dom_blob_store_t *store)
 {
-    if (store == NULL)
+    if (store == NULL || __atomic_sub_fetch(&store->holders, 1, __ATOMIC_ACQ_REL) != 0)
         return;
     for (size_t i = 0; i < store->cap; i++)
         if (store->slots[i] != NULL)

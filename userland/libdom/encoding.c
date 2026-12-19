@@ -1,4 +1,5 @@
 #include "internal.h"
+#include "os64/lock.h"
 
 /* TextEncoder and TextDecoder (the Encoding Standard, § 7). The encoder is
  * UTF-8 alone, as the standard has it. The decoder knows the encodings
@@ -21,9 +22,14 @@ static int encoder_mark;
  * needs its constructor run, so each binding reads it when it first meets
  * an object of neither kind, through the constructor it took before any
  * page ran (data_view_learn). `typed_classes[0]` is Uint8Array's; `typed_kinds`
- * holds the same classes by JSTypedArrayEnum, for d_view_kind. */
+ * holds the same classes by JSTypedArrayEnum, for d_view_kind.
+ * Bindings install and run on several threads (a worker's), so each class
+ * is written once, under `buffer_classes_lock`, and never again: the
+ * buffers' published by `buffer_classes_known`, read with acquire, and
+ * DataView's read only by a binding that has taken the lock to learn it. */
 static JSClassID array_buffer_class, data_view_class, typed_classes[12], typed_kinds[12];
-static bool buffer_classes_known;
+static bool buffer_classes_known, data_view_class_known;
+static os64_lock_t buffer_classes_lock = OS64_LOCK_INIT;
 
 bool d_string_text(os64_dom_t *dom, JSContext *ctx, JSValueConst value, DString *out, bool scalar)
 {
@@ -102,7 +108,7 @@ static JSValue typed_over(JSContext *ctx, JSValueConst buffer, JSTypedArrayEnum 
 
 static int buffer_classes(JSContext *ctx)
 {
-    if (buffer_classes_known) return 0;
+    if (__atomic_load_n(&buffer_classes_known, __ATOMIC_ACQUIRE)) return 0;
     JSValue buffer = JS_NewArrayBufferCopy(ctx, NULL, 0);
     if (JS_IsException(buffer)) return -1;
     JSClassID typed[12];
@@ -115,14 +121,19 @@ static int buffer_classes(JSContext *ctx)
         typed[kind] = JS_GetClassID(array);
         JS_FreeValue(ctx, array);
     }
-    array_buffer_class = JS_GetClassID(buffer);
+    JSClassID array_buffer = JS_GetClassID(buffer);
     JS_FreeValue(ctx, buffer);
-    /* Uint8Array first: encodeInto takes nothing else. */
-    typed_classes[0] = typed[JS_TYPED_ARRAY_UINT8];
-    for (int kind = 0, at = 1; kind < 12; kind++)
-        if (kind != JS_TYPED_ARRAY_UINT8) typed_classes[at++] = typed[kind];
-    for (int kind = 0; kind < 12; kind++) typed_kinds[kind] = typed[kind];
-    buffer_classes_known = true;
+    os64_lock_acquire(&buffer_classes_lock);
+    if (!buffer_classes_known) {
+        array_buffer_class = array_buffer;
+        /* Uint8Array first: encodeInto takes nothing else. */
+        typed_classes[0] = typed[JS_TYPED_ARRAY_UINT8];
+        for (int kind = 0, at = 1; kind < 12; kind++)
+            if (kind != JS_TYPED_ARRAY_UINT8) typed_classes[at++] = typed[kind];
+        for (int kind = 0; kind < 12; kind++) typed_kinds[kind] = typed[kind];
+        __atomic_store_n(&buffer_classes_known, true, __ATOMIC_RELEASE);
+    }
+    os64_lock_release(&buffer_classes_lock);
     return 0;
 }
 
@@ -147,7 +158,13 @@ static int data_view_learn(os64_dom_t *dom, JSContext *ctx)
                  : JS_CallConstructor(ctx, dom->data_view[0]->value, 1, (JSValueConst *)&buffer);
     JS_FreeValue(ctx, buffer);
     if (JS_IsException(view)) return -1;
-    data_view_class = JS_GetClassID(view);
+    JSClassID id = JS_GetClassID(view);
+    os64_lock_acquire(&buffer_classes_lock);
+    if (!data_view_class_known) {
+        data_view_class = id;
+        data_view_class_known = true;
+    }
+    os64_lock_release(&buffer_classes_lock);
     dom->data_view_known = true;
     JS_FreeValue(ctx, view);
     return 0;

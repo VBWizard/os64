@@ -1,4 +1,5 @@
 #include "internal.h"
+#include "os64/lock.h"
 #include "binding_authority.h"
 #include "os64/proc.h"
 #include "os64/fmt.h"
@@ -612,12 +613,16 @@ DValue *d_intrinsic(os64_dom_t *dom, JSContext *ctx, JSValueConst from, const ch
  * function and magic it is made with (the ledger's key), as its member's
  * name. Kept only while a host asked (os64_dom_name_host_
  * functions), so ordinary browsing pays nothing; names are copied, since a
- * caller's may be a buffer. One table for every binding, written on the
- * owner thread as bindings install; a member a full table cannot hold, or a
- * function made some other way, has no name. */
+ * caller's may be a buffer. One table for every binding: a worker's
+ * installs on its own thread while the window may be reading, so the table
+ * is read and written under its lock, and an entry once named is never
+ * written again, which is what lets a reader keep the name it was handed.
+ * A member a full table cannot hold, or a function made some other way,
+ * has no name. The switch is set before any binding installs. */
 #define D_HOST_NAMES 4096u
 #define D_HOST_NAME_CAP 56u
 static bool s_keep_host_names;
+static os64_lock_t s_host_names_lock = OS64_LOCK_INIT;
 static struct { const void *function; int magic; bool used; char name[D_HOST_NAME_CAP]; } s_host_names[D_HOST_NAMES];
 
 void os64_dom_name_host_functions(bool keep)
@@ -636,28 +641,37 @@ static void name_host_function(const void *function, int magic, const char *pref
 {
     if (!s_keep_host_names || name == NULL)
         return;
+    os64_lock_acquire(&s_host_names_lock);
     for (unsigned probe = 0, i = host_name_slot(function, magic); probe < D_HOST_NAMES;
          probe++, i = (i + 1) % D_HOST_NAMES) {
         if (s_host_names[i].used && (s_host_names[i].function != function || s_host_names[i].magic != magic))
             continue;
-        s_host_names[i].used = true;
-        s_host_names[i].function = function;
-        s_host_names[i].magic = magic;
-        os64_snprintf(s_host_names[i].name, D_HOST_NAME_CAP, "%s%s", prefix, name);
-        return;
+        if (!s_host_names[i].used) {
+            s_host_names[i].used = true;
+            s_host_names[i].function = function;
+            s_host_names[i].magic = magic;
+            os64_snprintf(s_host_names[i].name, D_HOST_NAME_CAP, "%s%s", prefix, name);
+        }
+        break;
     }
+    os64_lock_release(&s_host_names_lock);
 }
 
 const char *os64_dom_host_function_name(const void *function, int magic)
 {
+    const char *found = NULL;
+    os64_lock_acquire(&s_host_names_lock);
     for (unsigned probe = 0, i = host_name_slot(function, magic); probe < D_HOST_NAMES;
          probe++, i = (i + 1) % D_HOST_NAMES) {
         if (!s_host_names[i].used)
-            return NULL;
-        if (s_host_names[i].function == function && s_host_names[i].magic == magic)
-            return s_host_names[i].name;
+            break;
+        if (s_host_names[i].function == function && s_host_names[i].magic == magic) {
+            found = s_host_names[i].name;
+            break;
+        }
     }
-    return NULL;
+    os64_lock_release(&s_host_names_lock);
+    return found;
 }
 
 int d_function_name(JSContext *ctx, JSValueConst function, const char *prefix, const char *name)
@@ -894,13 +908,15 @@ os64_dom_t *os64_dom_create(os64_js_runtime_t *runtime, os64_html_document_t *do
 
 static os64_dom_t *create_binding(os64_js_runtime_t *, os64_js_realm_t *,
     os64_html_document_t *, os64_page_state_t *, const os64_dom_options_t *,
-    os64_js_outcome_t *, os64_dom_cluster_t *, bool *, bool, const way_origin_t *, const os64_dom_web_audio_provider_t *, const os64_dom_audio_live_t *);
+    os64_js_outcome_t *, os64_dom_cluster_t *, bool *, bool, const way_origin_t *, const os64_dom_web_audio_provider_t *,
+    const os64_dom_audio_live_t *, const os64_dom_worker_settings_t *);
 
 os64_dom_t *d_create_in_realm(os64_js_runtime_t *runtime, os64_js_realm_t *realm,
     os64_html_document_t *document, os64_page_state_t *state,
     const os64_dom_options_t *options, os64_js_outcome_t *outcome)
 {
-    return create_binding(runtime, realm, document, state, options, outcome, NULL, NULL, false, NULL, NULL, NULL);
+    return create_binding(runtime, realm, document, state, options, outcome, NULL, NULL, false, NULL, NULL, NULL,
+                          NULL);
 }
 
 os64_dom_t *os64_dom_create_with_browser_jobs(os64_js_runtime_t *runtime,
@@ -937,7 +953,45 @@ os64_dom_t *os64_dom_create_with_audio_renderer(os64_js_runtime_t *runtime, os64
     }
     if (browser_jobs && os64_js_enable_browser_jobs(runtime, OS64_JS_ABI_ID, outcome) != OS64_JS_OK) return NULL;
     os64_js_realm_t *realm = os64_js_primary_realm(runtime, OS64_JS_ABI_ID, outcome);
-    return realm ? create_binding(runtime, realm, document, state, options, outcome, NULL, NULL, browser_jobs, NULL, provider, live) : NULL;
+    return realm ? create_binding(runtime, realm, document, state, options, outcome, NULL, NULL, browser_jobs, NULL, provider, live,
+                                  NULL) : NULL;
+}
+
+/* A worker's options: the page's, less the hooks that answer for a
+ * document, which a worker's binding has none of (dom.h). */
+static os64_dom_options_t worker_options(const os64_dom_options_t *page)
+{
+    os64_dom_options_t selected = *page;
+    selected.alert = NULL;
+    selected.alert_opaque = NULL;
+    selected.script_connected = NULL;
+    selected.script_ran = NULL;
+    selected.activate = NULL;
+    selected.write = NULL;
+    selected.timing = NULL;
+    os64_memset(&selected.screen, 0, sizeof(selected.screen));
+    selected.zoom = NULL;
+    os64_memset(&selected.readiness, 0, sizeof(selected.readiness));
+    selected.referrer = NULL;
+    selected.last_modified = 0;
+    selected.focus = NULL;
+    return selected;
+}
+
+os64_dom_t *os64_dom_create_worker(os64_js_runtime_t *runtime, const os64_dom_worker_settings_t *settings,
+                                   os64_js_outcome_t *outcome)
+{
+    if (!outcome) return NULL;
+    if (!settings || !settings->options || !settings->options->modern || !settings->options->url ||
+        (!settings->name && settings->name_length)) {
+        outcome->status = OS64_JS_BAD_ARGUMENT;
+        return NULL;
+    }
+    os64_dom_options_t selected = worker_options(settings->options);
+    if (os64_js_enable_browser_jobs(runtime, OS64_JS_ABI_ID, outcome) != OS64_JS_OK) return NULL;
+    os64_js_realm_t *realm = os64_js_primary_realm(runtime, OS64_JS_ABI_ID, outcome);
+    return realm ? create_binding(runtime, realm, NULL, NULL, &selected, outcome, NULL, NULL, true, NULL, NULL, NULL,
+                                  settings) : NULL;
 }
 
 os64_dom_admission_t os64_dom_create_in_realm(os64_dom_cluster_t *cluster, os64_js_realm_t *realm,
@@ -948,7 +1002,7 @@ os64_dom_admission_t os64_dom_create_in_realm(os64_dom_cluster_t *cluster, os64_
     if (!outcome) return admission;
     if (!cluster) { outcome->status = OS64_JS_BAD_ARGUMENT; return admission; }
     admission.binding = create_binding(cluster->runtime, realm, document, state,
-        options, outcome, cluster, &admission.consumed, false, NULL, NULL, NULL);
+        options, outcome, cluster, &admission.consumed, false, NULL, NULL, NULL, NULL);
     return admission;
 }
 
@@ -1000,7 +1054,7 @@ static os64_dom_admission_t create_in_realm_with_origin(os64_dom_cluster_t *clus
         return admission;
     }
     admission.binding = create_binding(cluster->runtime, realm, document, state,
-        options, outcome, cluster, &admission.consumed, false, origin, provider, live);
+        options, outcome, cluster, &admission.consumed, false, origin, provider, live, NULL);
     return admission;
 }
 
@@ -1233,15 +1287,54 @@ static JSValue import_base(JSContext *ctx, void *opaque)
 {
     os64_dom_t *dom = opaque;
     if (!d_provider_begin(dom, ctx)) return JS_EXCEPTION;
-    JSValue result = d_base_uri(dom, ctx, dom->document->document);
+    /* A worker's base URL is its own: it has no document to give a <base>. */
+    JSValue result = d_is_worker(dom) ? JS_NewString(ctx, dom->url != NULL ? dom->url : "about:blank")
+                                      : d_base_uri(dom, ctx, dom->document->document);
     d_provider_leave(dom);
     return result;
+}
+
+/* A DEDICATED WORKER'S GLOBAL (WORKERS.md § The binding): the anchor, the
+ * worker's URL, the worker floor (events and timers) and the modern rows
+ * exposed to workers, then WorkerGlobalScope's members moved from the
+ * global to its prototype (worker.c). No document, node, window member or
+ * style: nothing installed here reads `document`, which is NULL. */
+static int install_worker_binding(os64_dom_t *dom, JSContext *ctx)
+{
+    const JSClassDef anchor_definition = {.class_name = "DOMBinding", .finalizer = clear_opaque};
+    if (!JS_IsRegisteredClass(dom->engine, dom->anchor_class) &&
+        JS_NewClass(dom->engine, dom->anchor_class, &anchor_definition) < 0) return -1;
+    JSValue anchor = JS_NewObjectClass(ctx, dom->anchor_class);
+    if (JS_IsException(anchor)) return -1;
+    JS_SetOpaque(anchor, dom);
+    dom->anchor = d_retain(dom, ctx, anchor);
+    if (dom->anchor == NULL) return -1;
+    JS_SetClassProto(ctx, dom->anchor_class, JS_DupValue(ctx, dom->anchor->value));
+    size_t size = os64_strlen(dom->options.url) + 1;
+    dom->url = d_alloc(dom, size);
+    if (dom->url == NULL) return -1;
+    os64_memcpy(dom->url, dom->options.url, size);
+    dom->options.url = NULL;
+    JSValue global = JS_GetGlobalObject(ctx);
+    if (JS_IsException(global)) return -1;
+    int installed = d_event_install(dom, ctx, global);
+    if (installed >= 0) installed = d_timer_install(dom, ctx, global);
+    if (installed >= 0) installed = d_modern_install(dom, ctx, global);
+    if (installed >= 0) installed = d_worker_scope_settle(dom, ctx, global);
+    JS_FreeValue(ctx, global);
+    if (installed < 0 || !d_report_host(dom)) return -1;
+    os64_js_outcome_t out;
+    if (os64_js_realm_set_import_base(dom->realm, OS64_JS_ABI_ID, import_base, dom, &out) != OS64_JS_OK)
+        return -1;
+    d_report_addresses(dom, ctx);
+    return 0;
 }
 
 /* Trusted bootstrap: install interfaces and private algorithms, without
  * exposing the candidate or invoking author code. */
 static int install_binding(os64_dom_t *dom, JSContext *ctx)
 {
+    if (d_is_worker(dom)) return install_worker_binding(dom, ctx);
     os64_dom_options_t selected = dom->options;
     os64_html_document_t *document = dom->document;
     os64_dom_cluster_t *cluster = dom->cluster;
@@ -1388,13 +1481,16 @@ static os64_dom_t *create_binding(os64_js_runtime_t *runtime, os64_js_realm_t *r
                               os64_html_document_t *document, os64_page_state_t *state,
                               const os64_dom_options_t *options, os64_js_outcome_t *outcome,
                               os64_dom_cluster_t *cluster, bool *consumed, bool browser_jobs, const way_origin_t *origin,
-                              const os64_dom_web_audio_provider_t *web_audio, const os64_dom_audio_live_t *live)
+                              const os64_dom_web_audio_provider_t *web_audio, const os64_dom_audio_live_t *live,
+                              const os64_dom_worker_settings_t *worker)
 {
     if (outcome == NULL) return NULL;
     JSContext *ctx = os64_js_realm_context(realm, OS64_JS_ABI_ID, outcome);
     if (ctx == NULL) return NULL;
     if (os64_js_realm_from_context(runtime, ctx, OS64_JS_ABI_ID, outcome) != realm) return NULL;
-    if (document == NULL || state == NULL || os64_page_state_document(state) != document) {
+    /* A worker's binding stands alone with no document (dom/workers.h). */
+    if (worker != NULL ? document != NULL || state != NULL || cluster != NULL
+                       : document == NULL || state == NULL || os64_page_state_document(state) != document) {
         outcome->status = OS64_JS_BAD_ARGUMENT;
         return NULL;
     }
@@ -1427,6 +1523,18 @@ static os64_dom_t *create_binding(os64_js_runtime_t *runtime, os64_js_realm_t *r
     }
     os64_dom_t *dom = allocate_binding(runtime, realm, ctx, document, state, selected, cluster, outcome);
     if (!dom) return NULL;
+    dom->kind = worker != NULL ? D_KIND_WORKER : D_KIND_WINDOW;
+    if (worker != NULL) dom->worker_link = worker->link;
+    if (worker != NULL && worker->name_length != 0) {
+        dom->worker_name = d_alloc(dom, worker->name_length);
+        if (dom->worker_name == NULL) {
+            os64_free(dom);
+            outcome->status = OS64_JS_HOST_FAILURE;
+            return NULL;
+        }
+        os64_memcpy(dom->worker_name, worker->name, worker->name_length);
+        dom->worker_name_length = worker->name_length;
+    }
     dom->browser_jobs = browser_jobs;
     if (web_audio) dom->web_audio = *web_audio;
     dom->audio_live = live;
@@ -1455,6 +1563,7 @@ static os64_dom_t *create_binding(os64_js_runtime_t *runtime, os64_js_realm_t *r
         *consumed = true;
     }
     if (browser_jobs && os64_js_realm_task_begin(realm, OS64_JS_ABI_ID, "DOM installation", outcome) != OS64_JS_OK) {
+        d_free(dom, dom->worker_name);
         os64_free(dom);
         return NULL;
     }
@@ -1807,9 +1916,11 @@ os64_js_status_t os64_dom_depart_finish(os64_dom_t *dom, os64_js_outcome_t *outc
     status = os64_js_realm_set_import_base(dom->realm, OS64_JS_ABI_ID, NULL, NULL, outcome);
     if (status != OS64_JS_OK) goto done;
     departure_activity_cancel(dom);
-    /* A departed binding is never reused, so its ports' lanes end here, not
-     * with the cluster's drain, which may be a whole visit away. */
+    /* A departed binding is never reused, so its ports' lanes and its
+     * workers end here, not with the cluster's drain, which may be a whole
+     * visit away. */
     d_message_far_end(dom);
+    d_workers_drain(dom);
     departure_detach(dom);
     /* The frames this document held: script stopped seeing them at the
      * departure mark (frames.c's read gate); their node holds go here, the
@@ -1844,6 +1955,7 @@ static void binding_drain(os64_dom_t *dom)
     d_event_drain(dom);
     d_timer_drain(dom);
     d_message_drain(dom);
+    d_workers_drain(dom);
     /* A binding in a cluster shares the cluster's lanes, which end with
      * the cluster; its own end here, told on links that live on. */
     if (dom->cluster == NULL) d_lanes_drain(&dom->lanes, dom);
@@ -1905,6 +2017,7 @@ static void binding_free(os64_dom_t *dom)
     d_web_animations_free(dom);
     d_fetch_free(dom);
     d_window_free(dom);
+    d_worker_free(dom);
     d_document_free(dom);
     d_view_free(dom);
     d_storage_free(dom);

@@ -372,6 +372,14 @@ A preload whose fetch succeeded with a response that was not CSS is kept
 replay answers it as a fetch that failed and the element's `load` becomes
 `error` (§ 8).
 
+A dedicated worker's script is a `script` line too (WORKERS.md), its
+identity the low 32 bits of the worker's token, `(serial << 4) | 15`
+(31, 47, ...), which carries no mark of its own: a page script at that
+place in its page's table, fetching the same address, would be one job
+with it. Both then carry that address's bytes, so the replay answers
+either alike; the preload's top bit is the precedent if it ever
+matters.
+
 ## 5. What a replay reproduces, and what it judges
 
 Reproduced and compared: every `MISSING` and `FAILED` kind except those

@@ -1,0 +1,641 @@
+/* A DEDICATED WORKER'S BINDING (WORKERS.md § The binding): no document, the
+ * worker floor (events, timers) and the modern rows exposed to workers. Its
+ * global and WorkerGlobalScope.prototype, where WorkerGlobalScope's members
+ * live, gain exactly the floor's names and the table's worker names, held
+ * against the table as window's are (test_dom_modern.inc), so a row marked
+ * for workers that installs a window's name, or reads the document, fails
+ * here under the sanitizers. */
+
+#define WORKER_ASSERT "function assert(x,m){if(!x)throw Error(m||'assertion');}"
+
+/* libdom's internal.h: the harness links the binding's own objects. */
+const char *d_modern_worker_name(size_t index);
+
+/* The global's own names and WorkerGlobalScope.prototype's but its
+ * `constructor` (the global's prototype's prototype, as a binding made
+ * with the modern rows has it), sorted; NULL for none. */
+static char **worker_global_names(DomFixture *f, size_t *n)
+{
+    char **own = modern_global_names(f, n);
+    os64_js_outcome_t outcome;
+    JSContext *ctx = own != NULL ? os64_js_context(f->runtime, OS64_JS_ABI_ID, &outcome) : NULL;
+    if (ctx == NULL) return own;
+    JSValue global = JS_GetGlobalObject(ctx);
+    JSValue dedicated = JS_GetPrototype(ctx, global);
+    JSValue scope = JS_IsObject(dedicated) ? JS_GetPrototype(ctx, dedicated) : JS_UNDEFINED;
+    JSPropertyEnum *props = NULL;
+    uint32_t count = 0;
+    if (JS_IsObject(scope) && JS_GetOwnPropertyNames(ctx, &props, &count, scope, JS_GPN_STRING_MASK) == 0) {
+        own = realloc(own, sizeof(*own) * (*n + count + 1));
+        if (!own) abort();
+        for (uint32_t i = 0; i < count; i++) {
+            const char *name = JS_AtomToCString(ctx, props[i].atom);
+            if (name != NULL && strcmp(name, "constructor") != 0) own[(*n)++] = strdup(name);
+            JS_FreeCString(ctx, name);
+        }
+        JS_FreePropertyEnum(ctx, props, count);
+        qsort(own, *n, sizeof(*own), modern_name_order);
+    }
+    JS_FreeValue(ctx, scope);
+    JS_FreeValue(ctx, dedicated);
+    JS_FreeValue(ctx, global);
+    return own;
+}
+
+/* What the worker floor puts on the global beside the table's rows. */
+static const char *const kWorkerFloor[] = {"Event", "setTimeout", "setInterval", "clearTimeout", "clearInterval"};
+
+static os64_dom_options_t worker_options_for_test(void)
+{
+    os64_dom_options_t options = os64_dom_default_options();
+    options.modern = true;
+    options.url = "https://page.test/worker.js";
+    options.now_ms = p2b_now_ms;
+    options.now_us = p2b_now_us;
+    options.entropy = blob_entropy;
+    return options;
+}
+
+static void worker_fixture_free(DomFixture *f)
+{
+    if (f->binding) {
+        memory_balanced(f->binding, "worker before drain");
+        os64_dom_drain(f->binding);
+        check(os64_dom_registry_count(f->binding) == 0, "worker: drain releases retained engine values");
+    }
+    os64_js_destroy(f->runtime);
+    os64_dom_free(f->binding);
+    memset(f, 0, sizeof(*f));
+    if (live != 0 || dom_live != 0) fprintf(stderr, "worker teardown: live=%zu dom_live=%zu\n", live, dom_live);
+    check(live == 0 && dom_live == 0 && !dom_allocations, "worker: teardown releases all native and engine storage");
+}
+
+static bool worker_listed(const char *name)
+{
+    for (size_t i = 0; i < sizeof(kWorkerFloor) / sizeof(kWorkerFloor[0]); i++)
+        if (!strcmp(kWorkerFloor[i], name)) return true;
+    for (size_t k = 0; d_modern_worker_name(k) != NULL; k++)
+        if (!strcmp(d_modern_worker_name(k), name)) return true;
+    return false;
+}
+
+static void dom_worker_cases(void)
+{
+    os64_js_config_t config = fixture_config();
+    os64_dom_options_t options = worker_options_for_test();
+    os64_dom_worker_settings_t settings = {&options, "w\0one", 5, OS64_DOM_NO_LINK};
+    os64_js_outcome_t out;
+
+    /* The doors a worker's binding refuses. */
+    DomFixture f = {.runtime = create_fixture(&config)};
+    check(os64_dom_create_worker(f.runtime, NULL, &out) == NULL && out.status == OS64_JS_BAD_ARGUMENT,
+          "worker: no settings is refused");
+    os64_dom_options_t classic = options;
+    classic.modern = false;
+    os64_dom_worker_settings_t off = {&classic, NULL, 0, OS64_DOM_NO_LINK};
+    check(os64_dom_create_worker(f.runtime, &off, &out) == NULL && out.status == OS64_JS_BAD_ARGUMENT,
+          "worker: a worker is a Modern Web surface");
+    os64_dom_options_t nowhere = options;
+    nowhere.url = NULL;
+    os64_dom_worker_settings_t unplaced = {&nowhere, NULL, 0, OS64_DOM_NO_LINK};
+    check(os64_dom_create_worker(f.runtime, &unplaced, &out) == NULL && out.status == OS64_JS_BAD_ARGUMENT,
+          "worker: a worker has its script's URL");
+    worker_fixture_free(&f);
+
+    /* The bare engine's global, for what the binding adds to it. */
+    f.runtime = create_fixture(&config);
+    size_t bare_count = 0;
+    char **bare = modern_global_names(&f, &bare_count);
+    worker_fixture_free(&f);
+
+    f.runtime = create_fixture(&config);
+    dom_attempts = 0;
+    f.binding = os64_dom_create_worker(f.runtime, &settings, &out);
+    size_t allocations = dom_attempts;
+    check(f.binding != NULL && out.status == OS64_JS_OK, "worker: the binding is made with no document");
+    if (f.binding == NULL) {
+        fprintf(stderr, "worker: status=%d message=%s\n", out.status, out.message);
+        modern_names_free(bare, bare_count);
+        worker_fixture_free(&f);
+        return;
+    }
+    size_t count = 0;
+    char **names = worker_global_names(&f, &count);
+    bool exact = names != NULL && bare != NULL;
+    for (size_t i = 0; exact && i < count; i++)
+        if (!modern_has(bare, bare_count, names[i]) && !worker_listed(names[i])) {
+            fprintf(stderr, "worker: %s is on a worker's global and in no worker row\n", names[i]);
+            exact = false;
+        }
+    for (size_t i = 0; exact && i < sizeof(kWorkerFloor) / sizeof(kWorkerFloor[0]); i++)
+        if (!modern_has(names, count, kWorkerFloor[i])) {
+            fprintf(stderr, "worker: the floor's %s is missing\n", kWorkerFloor[i]);
+            exact = false;
+        }
+    for (size_t k = 0; exact && d_modern_worker_name(k) != NULL; k++)
+        if (!modern_has(names, count, d_modern_worker_name(k))) {
+            fprintf(stderr, "worker: the table lists %s for workers, which is not on the global\n",
+                    d_modern_worker_name(k));
+            exact = false;
+        }
+    check(exact, "worker: the global and its scope gain exactly the floor's and the worker rows' names");
+    modern_names_free(names, count);
+    modern_names_free(bare, bare_count);
+
+    dom_script(&f, WORKER_ASSERT
+        "assert(typeof document==='undefined'&&typeof window==='undefined'&&typeof Node==='undefined'&&"
+        "typeof alert==='undefined'&&typeof localStorage==='undefined'&&typeof Window==='undefined','no document');"
+        "var D=DedicatedWorkerGlobalScope,W=WorkerGlobalScope;"
+        "assert(Object.getPrototypeOf(globalThis)===D.prototype&&Object.getPrototypeOf(D.prototype)===W.prototype&&"
+        "Object.getPrototypeOf(W.prototype)===EventTarget.prototype&&Object.getPrototypeOf(D)===W&&"
+        "Object.getPrototypeOf(W)===EventTarget,'the scopes chain to EventTarget');"
+        "assert(globalThis instanceof D&&Object.prototype.toString.call(globalThis)==='[object DedicatedWorkerGlobalScope]');"
+        "['self','location','navigator'].forEach(function(k){var d=Object.getOwnPropertyDescriptor(W.prototype,k);"
+        "assert(d&&d.get&&!d.set&&!globalThis.hasOwnProperty(k),k+' is WorkerGlobalScope\\'s, read-only')});"
+        /* WorkerGlobalScope's members on its prototype, in Chrome's order
+         * (the kit's capture), each as the window's global has it. */
+        "var order=['self','location','onerror','onlanguagechange','navigator','onrejectionhandled',"
+        "'onunhandledrejection','origin','isSecureContext','crossOriginIsolated','performance','crypto','atob','btoa',"
+        "'clearInterval','clearTimeout','queueMicrotask','reportError','setInterval','setTimeout','structuredClone',"
+        "'constructor'];"
+        "assert(Object.getOwnPropertyNames(W.prototype).join()===order.join(),'the scope\\'s members, in order: '+"
+        "Object.getOwnPropertyNames(W.prototype).join());"
+        "order.forEach(function(k){assert(!globalThis.hasOwnProperty(k),k+' is not the global\\'s own')});"
+        "assert(Object.getOwnPropertyNames(D.prototype).join()==='constructor','the dedicated scope\\'s prototype');"
+        "var sd=Object.getOwnPropertyDescriptor(W.prototype,'setTimeout'),od=Object.getOwnPropertyDescriptor(W.prototype,'onerror');"
+        "assert(typeof sd.value==='function'&&sd.writable&&sd.configurable,'a method keeps its shape');"
+        "assert(od.get&&od.set&&od.configurable,'a handler keeps its shape');"
+        "var lc=function(){};onlanguagechange=lc;"
+        "assert(self.onlanguagechange===lc&&!globalThis.hasOwnProperty('onlanguagechange'),'a handler set through the prototype');"
+        "onlanguagechange=null;"
+        "assert(self.setTimeout===setTimeout&&typeof atob('YQ==')==='string'&&self.structuredClone(1)===1&&"
+        "typeof performance.now()==='number','the moved members answer from the prototype, bare and on self');"
+        "assert(self===globalThis&&W.prototype.__lookupGetter__('self').call(undefined)===globalThis);"
+        "var threw=0;try{new W()}catch(e){threw=e instanceof TypeError}assert(threw,'WorkerGlobalScope is illegal to make');"
+        "threw=0;try{new WorkerLocation()}catch(e){threw=e instanceof TypeError}assert(threw,'so is WorkerLocation');"
+        "threw=0;try{W.prototype.__lookupGetter__('self').call({})}catch(e){threw=e instanceof TypeError}"
+        "assert(threw,'a scope member refuses another receiver');"
+        "assert(name==='w\\0one'&&name.length===5,'the name, NUL and all');"
+        "var nd=Object.getOwnPropertyDescriptor(globalThis,'name');assert(nd.get&&nd.set&&nd.enumerable&&nd.configurable);"
+        "name=7;nd=Object.getOwnPropertyDescriptor(globalThis,'name');"
+        "assert(nd.value===7&&nd.writable&&!nd.get,'name is [Replaceable]');"
+        "assert(location instanceof WorkerLocation&&location.href==='https://page.test/worker.js'&&"
+        "location.origin==='https://page.test'&&location.protocol==='https:'&&location.host==='page.test'&&"
+        "location.hostname==='page.test'&&location.port===''&&location.pathname==='/worker.js'&&"
+        "location.search===''&&location.hash===''&&String(location)===location.href&&location===self.location);"
+        "assert(Object.prototype.toString.call(location)==='[object WorkerLocation]');"
+        "threw=0;try{WorkerLocation.prototype.__lookupGetter__('href').call({})}catch(e){threw=e instanceof TypeError}"
+        "assert(threw,'WorkerLocation refuses another receiver');"
+        "assert(navigator instanceof WorkerNavigator&&Object.prototype.toString.call(navigator)==='[object WorkerNavigator]');"
+        "assert(navigator.appCodeName==='Mozilla'&&navigator.appName==='Netscape'&&navigator.product==='Gecko'&&"
+        "typeof navigator.userAgent==='string'&&navigator.userAgent.length>0&&typeof navigator.appVersion==='string'&&"
+        "typeof navigator.platform==='string'&&navigator.onLine===true&&navigator.hardwareConcurrency>0&&"
+        "navigator.languages[0]===navigator.language&&navigator.languages===navigator.languages);"
+        "assert(!('cookieEnabled' in navigator)&&!('plugins' in navigator)&&!('javaEnabled' in navigator)&&"
+        "!('doNotTrack' in navigator),'WorkerNavigator has only what Chrome\\'s has');"
+        "assert(typeof close==='function'&&close.length===0&&globalThis.hasOwnProperty('close'));"
+        "assert(typeof fetch==='undefined'&&typeof XMLHttpRequest==='undefined'&&typeof FileReader==='undefined',"
+        "'the relay\\'s surface waits for it');"
+        "assert(typeof postMessage==='function'&&globalThis.hasOwnProperty('postMessage')&&postMessage.length===1);"
+        "postMessage({unheard:1});"
+        "assert('onmessage' in globalThis&&'onerror' in globalThis&&'onunhandledrejection' in globalThis);"
+        "assert(!('ononline' in globalThis)&&!('onoffline' in globalThis),'Chrome\\'s worker has neither');"
+        "assert(!('timing' in performance)&&!('navigation' in performance)&&typeof performance.now()==='number');"
+        "assert(typeof PerformanceNavigationTiming==='undefined'&&typeof PerformanceTiming==='undefined');"
+        "assert(JSON.stringify(Object.keys(performance.toJSON()))==='[\"timeOrigin\"]');"
+        "assert(PerformanceObserver.supportedEntryTypes.join()==='mark,measure');"
+        "performance.mark('m');assert(performance.getEntries().length===1,'no navigation entry');"
+        "assert(typeof DOMRect==='function'&&typeof DOMRectList==='undefined');"
+        "assert(isSecureContext===true&&origin==='https://page.test');"
+        "globalThis.heard=[];"
+        "addEventListener('x',function(e){heard.push(e.type+':'+(e.target===globalThis))});"
+        "dispatchEvent(new Event('x'));onerror=function(){heard.push('onerror')};"
+        "reportError(new Error('r'));"
+        "queueMicrotask(function(){heard.push('micro')});"
+        "assert(atob(btoa('w'))==='w'&&structuredClone({a:[1]}).a[0]===1);"
+        "assert(new URL('b','https://page.test/a').href==='https://page.test/b');"
+        "assert(new TextDecoder().decode(new TextEncoder().encode('t'))==='t');"
+        "assert(new DOMException('m','DataError').name==='DataError');"
+        "var c=new AbortController();c.abort();assert(c.signal.aborted);"
+        "crypto.getRandomValues(new Uint8Array(4));"
+        "new Blob(['blob']).text().then(function(t){heard.push(t)});"
+        "var mc=new MessageChannel();mc.port2.onmessage=function(e){heard.push('port:'+e.data)};"
+        "mc.port1.postMessage('p');"
+        "new ReadableStream({start:function(k){heard.push('stream');k.close()}});"
+        "setTimeout(function(){heard.push('timer')},0);",
+        "worker-floor");
+    check(os64_dom_timer_fire(f.binding, p2b_ms, &out), "worker: a timer is delivered");
+    dom_script(&f, WORKER_ASSERT
+        "['x:true','onerror','micro','blob','stream','timer'].forEach(function(k){"
+        "assert(heard.indexOf(k)>=0,k+' in '+heard.join())});",
+        "worker-heard");
+    check(!os64_dom_worker_closed(f.binding), "worker: open until its script closes it");
+    dom_script(&f, "close();globalThis.after=1;", "worker-close");
+    check(os64_dom_worker_closed(f.binding), "worker: close() marks the worker closing");
+    dom_script(&f, WORKER_ASSERT "assert(after===1,'the task that closed ran to its end');", "worker-after-close");
+    worker_fixture_free(&f);
+
+    /* Every binding allocation a worker's creation makes, refused in turn:
+     * the creation fails whole and gives everything back. */
+    size_t refused = 0;
+    for (size_t cut = 1; cut <= allocations; cut++) {
+        f.runtime = create_fixture(&config);
+        dom_attempts = 0;
+        cut_arm(&binding_cut, cut);
+        f.binding = os64_dom_create_worker(f.runtime, &settings, &out);
+        cut_disarm(&binding_cut);
+        if (!f.binding) refused++;
+        check((f.binding != NULL) == (out.status == OS64_JS_OK),
+              "worker: an allocation refused agrees with the binding's publication");
+        worker_fixture_free(&f);
+    }
+    check(refused == allocations, "worker: every allocation of the creation is mandatory");
+    printf("Worker DOM: refused each of %zu binding allocation points\n", allocations);
+}
+
+/* A WORKER IS A LINK (WORKERS.md § The binding): a window's binding and a
+ * worker's, each with a host that records what it is asked and keeps the
+ * packs it takes, the packs then carried to the other side by hand, as
+ * yonder's loop carries them across threads. */
+
+typedef struct {
+    bool refuse;                       /* start answers OS64_DOM_NO_LINK */
+    os64_dom_link_answer_t answer;     /* what link answers */
+    int starts, posts, terminates, reports, gones;
+    os64_dom_link_t given, terminated, gone;
+    char url[256], name[64];
+    char said[512];                    /* each report's message and a ';', in order */
+    size_t name_length;
+    os64_dom_credentials_t credentials;
+    uint8_t *pack[16];
+    size_t length[16];
+    char message[256], filename[256];
+    uint32_t line, column;
+} WorkerHost;
+
+static os64_dom_link_t worker_host_start(void *opaque, os64_dom_t *source, const char *url, const char *name,
+                                         size_t name_length, os64_dom_credentials_t credentials)
+{
+    WorkerHost *h = opaque;
+    (void)source;
+    h->starts++;
+    snprintf(h->url, sizeof(h->url), "%s", url);
+    h->name_length = name_length < sizeof(h->name) ? name_length : sizeof(h->name);
+    memcpy(h->name, name, h->name_length);
+    h->credentials = credentials;
+    if (h->refuse) return OS64_DOM_NO_LINK;
+    return h->given = ((os64_dom_link_t)h->starts << 4) | 15;
+}
+
+static os64_dom_link_answer_t worker_host_link(void *opaque, os64_dom_link_t worker, const os64_dom_link_ask_t *ask)
+{
+    WorkerHost *h = opaque;
+    (void)worker;
+    if (ask->verb != OS64_DOM_LINK_POST || h->answer != OS64_DOM_LINK_OK) return h->answer;
+    if (h->posts < 16) {
+        h->pack[h->posts] = ask->pack;
+        h->length[h->posts] = ask->pack_length;
+    } else {
+        os64_dom_pack_free(ask->pack);
+    }
+    h->posts++;
+    return OS64_DOM_LINK_OK;
+}
+
+static void worker_host_terminate(void *opaque, os64_dom_link_t worker)
+{
+    WorkerHost *h = opaque;
+    h->terminates++;
+    h->terminated = worker;
+}
+
+static void worker_host_owner_gone(void *opaque, os64_dom_link_t worker)
+{
+    WorkerHost *h = opaque;
+    h->gones++;
+    h->gone = worker;
+}
+
+static void worker_host_report(void *opaque, os64_dom_link_t worker, const os64_dom_worker_report_t *report)
+{
+    WorkerHost *h = opaque;
+    (void)worker;
+    h->reports++;
+    size_t at = strlen(h->said);
+    snprintf(h->said + at, sizeof(h->said) - at, "%s;", report->message);
+    snprintf(h->message, sizeof(h->message), "%s", report->message);
+    snprintf(h->filename, sizeof(h->filename), "%s", report->filename);
+    h->line = report->line;
+    h->column = report->column;
+}
+
+/* fixture_free's steps for a window freed while a worker's fixture still
+ * lives: the native counts are the worker's teardown's to check, after
+ * both are gone. */
+static void worker_window_free(DomFixture *f)
+{
+    memory_balanced(f->binding, "worker link: the window before drain");
+    os64_dom_drain(f->binding);
+    check(os64_dom_registry_count(f->binding) == 0, "worker link: the window's drain releases its values");
+    os64_js_destroy(f->runtime);
+    os64_dom_free(f->binding);
+    os64_page_state_free(f->state);
+    os64_html_document_free(f->document);
+    memset(f, 0, sizeof(*f));
+}
+
+static void worker_host_free(WorkerHost *h)
+{
+    for (int i = 0; i < h->posts && i < 16; i++) os64_dom_pack_free(h->pack[i]);
+    h->posts = 0;
+}
+
+#define WORKER_THROWS "function throws(f,k){try{f()}catch(e){return typeof k==='string'?e.name===k:e instanceof k}return false}"
+
+static void dom_worker_link_cases(void)
+{
+    WorkerHost page = {0}, inner = {0};
+    os64_js_outcome_t out;
+    os64_dom_arrival_refusal_t refusal;
+    os64_dom_options_t options = os64_dom_default_options();
+    options.modern = true;
+    options.url = "https://page.test/dir/page.html";
+    options.now_ms = p2b_now_ms;
+    options.now_us = p2b_now_us;
+    options.entropy = blob_entropy;
+    DomFixture w = fixture_base(0, 0, 0);
+    if (w.runtime != NULL && w.state != NULL) w.binding = os64_dom_create(w.runtime, w.document, w.state, &options, &out);
+    check(w.binding != NULL, "worker link: the window's binding is made");
+    if (w.binding == NULL) {
+        fixture_free(&w);
+        return;
+    }
+    const os64_dom_workers_t page_provider = {.opaque = &page, .start = worker_host_start, .link = worker_host_link,
+                                              .terminate = worker_host_terminate,
+                                              .owner_gone = worker_host_owner_gone, .report = worker_host_report};
+    os64_dom_set_workers(w.binding, &page_provider);
+
+    dom_script(&w, WORKER_ASSERT WORKER_THROWS
+        "assert(typeof Worker==='function'&&Worker.length===1&&Object.getPrototypeOf(Worker)===EventTarget);"
+        "var P=Worker.prototype;assert(Object.getPrototypeOf(P)===EventTarget.prototype);"
+        "assert(['postMessage','terminate','onmessage','onerror'].every(function(k){return P.hasOwnProperty(k)}));"
+        "assert(!('onmessageerror' in P),'Chrome\\'s Worker has no onmessageerror');"
+        "assert(throws(function(){Worker('w.js')},TypeError),'new is needed');"
+        "assert(throws(function(){new Worker()},TypeError),'a URL is needed');"
+        "assert(throws(function(){new Worker('https://other.test/w.js')},'SecurityError'));"
+        "assert(throws(function(){new Worker('http://[')},'SyntaxError'));"
+        "assert(throws(function(){new Worker('w.js',{type:'module'})},'NotSupportedError'));"
+        "assert(throws(function(){new Worker('w.js',{type:'x'})},TypeError));"
+        "assert(throws(function(){new Worker('w.js',{credentials:'x'})},TypeError));"
+        "assert(throws(function(){new Worker('w.js',5)},TypeError));",
+        "worker link: the constructor's errors");
+    check(page.starts == 0, "worker link: a constructor that throws starts nothing");
+
+    dom_script(&w, WORKER_ASSERT WORKER_THROWS
+        "globalThis.got=[];globalThis.errs=[];"
+        "globalThis.w=new Worker('w.js',{name:'n\\u00e9',credentials:'include'});"
+        "assert(w instanceof Worker&&w instanceof EventTarget);"
+        "w.onmessage=function(e){got.push(e.data,e.origin,e.source,e.ports.length,e instanceof MessageEvent)};"
+        "w.addEventListener('error',function(e){errs.push(e.constructor.name+':'+e.message+':'+e.filename+':'+"
+        "e.lineno+':'+e.colno+':'+e.error+':'+e.cancelable)});"
+        "w.postMessage({a:[1,2]});w.postMessage(1,[]);w.postMessage(2,{transfer:[]});"
+        "assert(throws(function(){w.postMessage()},TypeError));"
+        "assert(throws(function(){w.postMessage(1,5)},TypeError));"
+        "assert(throws(function(){w.postMessage(function(){})},'DataCloneError'));"
+        "var mc=new MessageChannel();"
+        "assert(throws(function(){w.postMessage(mc.port1,[mc.port1])},'DataCloneError'),'a port cannot cross yet');"
+        "var b=new ArrayBuffer(8);w.postMessage(b,[b]);assert(b.byteLength===0,'a buffer taken is detached');",
+        "worker link: start and post");
+    os64_dom_link_t first = page.given;
+    check(page.starts == 1 && first != OS64_DOM_NO_LINK && !strcmp(page.url, "https://page.test/dir/w.js") &&
+          page.name_length == 3 && !memcmp(page.name, "n\xc3\xa9", 3) &&
+          page.credentials == OS64_DOM_CREDENTIALS_INCLUDE,
+          "worker link: start is given the URL resolved, the name and the credentials");
+    check(page.posts == 4, "worker link: each post the page made reached the host, and no refused one");
+    page.answer = OS64_DOM_LINK_CLOSED;
+    dom_script(&w, WORKER_ASSERT "var c=new ArrayBuffer(8);w.postMessage(c,[c]);assert(c.byteLength===8);",
+               "worker link: a post the host does not take detaches nothing");
+    page.answer = OS64_DOM_LINK_FULL;
+    dom_script(&w, WORKER_ASSERT WORKER_THROWS "assert(throws(function(){w.postMessage(1)},'QuotaExceededError'));",
+               "worker link: a full link refuses");
+    page.answer = OS64_DOM_LINK_OK;
+    check(page.posts == 4, "worker link: neither reached the host");
+
+    /* The worker's side. */
+    os64_js_config_t config = fixture_config();
+    DomFixture k = {.runtime = create_fixture(&config)};
+    os64_dom_options_t inner_options = worker_options_for_test();
+    inner_options.url = "https://page.test/dir/w.js";
+    os64_dom_worker_settings_t settings = {&inner_options, "n\xc3\xa9", 3, first};
+    k.binding = os64_dom_create_worker(k.runtime, &settings, &out);
+    check(k.binding != NULL, "worker link: the worker's binding is made");
+    if (k.binding == NULL) {
+        worker_host_free(&page);
+        worker_window_free(&w);
+        worker_fixture_free(&k);
+        return;
+    }
+    const os64_dom_workers_t inner_provider = {.opaque = &inner, .link = worker_host_link,
+                                               .report = worker_host_report};
+    os64_dom_set_workers(k.binding, &inner_provider);
+    dom_script(&k, WORKER_ASSERT WORKER_THROWS
+        "assert(name==='n\\u00e9');"
+        "assert(throws(function(){new Worker('w.js')},'NotSupportedError'),'no nested worker');"
+        "globalThis.heard=[];"
+        "onmessage=function(e){heard.push(e.data);"
+        "postMessage({echo:e.data,origin:e.origin,source:e.source,ports:e.ports.length})};"
+        "addEventListener('messageerror',function(e){heard.push('me:'+e.data)});",
+        "worker link: the worker listens");
+    check(os64_dom_worker_message(k.binding, first, page.pack[0], page.length[0], &refusal, &out) ==
+          OS64_DOM_ARRIVAL_MESSAGE && !refusal.unread, "worker link: the page's message fires at the worker's global");
+    check(os64_dom_worker_message(k.binding, first + 16, page.pack[0], page.length[0], &refusal, &out) ==
+          OS64_DOM_ARRIVAL_UNHEARD, "worker link: a worker hears its own link alone");
+    static const uint8_t junk[3] = {1, 2, 3};
+    check(os64_dom_worker_message(k.binding, first, junk, sizeof(junk), &refusal, &out) == OS64_DOM_ARRIVAL_ERROR &&
+          refusal.rule != 0, "worker link: bytes that are no pack are a messageerror");
+    check(os64_dom_worker_message(k.binding, first, page.pack[3], page.length[3], &refusal, &out) ==
+          OS64_DOM_ARRIVAL_MESSAGE, "worker link: a transferred buffer arrives");
+    dom_script(&k, WORKER_ASSERT
+        "assert(heard.length===3&&heard[0].a[1]===2&&heard[1]==='me:null',heard.join());"
+        "assert(heard[2] instanceof ArrayBuffer&&heard[2].byteLength===8);",
+        "worker link: what the worker heard");
+    check(inner.posts == 2, "worker link: the worker's answers reached its host");
+
+    check(os64_dom_worker_message(w.binding, first, inner.pack[0], inner.length[0], &refusal, &out) ==
+          OS64_DOM_ARRIVAL_MESSAGE, "worker link: the worker's message fires at the Worker object");
+    dom_script(&w, WORKER_ASSERT
+        "assert(got.length===5&&got[0].echo.a[1]===2&&got[0].origin===''&&got[0].source===null&&got[0].ports===0);"
+        "assert(got[1]===''&&got[2]===null&&got[3]===0&&got[4]===true,'origin \"\", no source, no ports');",
+        "worker link: what the page heard");
+
+    /* An error the worker's global did not cancel goes to its host; one it
+     * cancelled does not. */
+    dom_script(&k, "reportError(new Error('boom'));", "worker link: an error in the worker");
+    check(inner.reports == 1 && !strcmp(inner.message, "Uncaught Error: boom") &&
+          !strcmp(inner.filename, "https://page.test/dir/w.js"),
+          "worker link: an error nothing cancelled is reported to the owner");
+    dom_script(&k, "onerror=function(){return true};reportError(new Error('quiet'));onerror=null;"
+                   "addEventListener('error',function(e){e.preventDefault()},{once:true});reportError(new Error('q2'));",
+               "worker link: errors the worker cancels");
+    check(inner.reports == 1, "worker link: a cancelled error stays in the worker");
+    dom_script(&k, WORKER_ASSERT
+        "onerror=function(m,f,l,c,e){globalThis.five=[m,f,l,c,e&&e.message]};reportError(new Error('loud'));"
+        "onerror=null;assert(five[0]==='Uncaught Error: loud'&&five[1]==='https://page.test/dir/w.js'&&five[4]==='loud');",
+        "worker link: the worker's onerror has its five arguments");
+    check(inner.reports == 2 && !strcmp(inner.message, "Uncaught Error: loud"),
+          "worker link: an onerror that returns nothing does not cancel");
+    /* An onerror that throws: its error is dispatched at no global and goes
+     * on to the Worker after the one it was handling (the kit's capture of
+     * Chrome). */
+    inner.said[0] = '\0';
+    dom_script(&k, "onerror=function(){throw new Error('in handler')};reportError(new Error('outer'));onerror=null;",
+               "worker link: an onerror that throws");
+    check(inner.reports == 4 && !strcmp(inner.said, "Uncaught Error: outer;Uncaught Error: in handler;"),
+          "worker link: an error onerror throws reaches the owner after the one it handled");
+
+    dom_script(&w, "globalThis.winerr=[];onerror=function(m,f,l,c,e){winerr.push(m+'|'+f+'|'+l+'|'+c+'|'+e)};",
+               "worker link: the page listens for errors");
+    const os64_dom_worker_report_t report = {"Uncaught Error: boom", "https://page.test/dir/w.js", 3, 7};
+    bool unhandled = false;
+    check(os64_dom_worker_error(w.binding, first, &report, &unhandled, &out) == OS64_JS_OK && unhandled,
+          "worker link: the error door, and nobody cancelled it");
+    dom_script(&w, WORKER_ASSERT
+        "assert(errs[0]==='ErrorEvent:Uncaught Error: boom:https://page.test/dir/w.js:3:7:null:true',errs[0]);"
+        "assert(winerr[0]==='Uncaught Error: boom|https://page.test/dir/w.js|3|7|null',winerr[0]);",
+        "worker link: an ErrorEvent at the Worker, then at the page's global");
+    dom_script(&w, "onerror=function(){winerr.push('cancel');return true};", "worker link: the page's global cancels");
+    check(os64_dom_worker_error(w.binding, first, &report, &unhandled, &out) == OS64_JS_OK && !unhandled,
+          "worker link: cancelled at the page's global, handled");
+    dom_script(&w, "onerror=function(m,f,l,c,e){winerr.push(m+'|'+f+'|'+l+'|'+c+'|'+e)};winerr.length=1;"
+                   "w.onerror=function(e){e.preventDefault()};", "worker link: the page cancels");
+    check(os64_dom_worker_error(w.binding, first, &report, &unhandled, &out) == OS64_JS_OK && !unhandled,
+          "worker link: the error door again, handled");
+    dom_script(&w, WORKER_ASSERT "assert(errs.length===3&&winerr.length===1,errs.length+' '+winerr.length);",
+               "worker link: cancelled at the Worker, the page's global hears nothing");
+
+    /* An end: a failure fires a plain error, and nothing is heard after. */
+    dom_script(&w, "globalThis.w2=new Worker('data:text/javascript,1');"
+                   "w2.onerror=function(e){errs.push('w2:'+e.constructor.name+':'+e.cancelable)};"
+                   "w2.onmessage=function(){got.push('late')};", "worker link: a data: worker");
+    os64_dom_link_t second = page.given;
+    check(page.starts == 2 && second != first && !strncmp(page.url, "data:", 5), "worker link: a data: URL starts");
+    check(os64_dom_worker_ended(w.binding, second, true, &out) == OS64_JS_OK, "worker link: the end door");
+    check(os64_dom_worker_message(w.binding, second, inner.pack[0], inner.length[0], &refusal, &out) ==
+          OS64_DOM_ARRIVAL_UNHEARD, "worker link: nothing reaches an ended worker's object");
+    dom_script(&w, WORKER_ASSERT "assert(errs[3]==='w2:Event:true'&&got.length===5,errs.join());",
+               "worker link: a failed end is a plain cancelable error");
+
+    /* A worker the host cannot start: its object hears error from a task. */
+    page.refuse = true;
+    dom_script(&w, "globalThis.w3=new Worker('w.js');w3.onerror=function(e){errs.push('w3:'+e.type)};",
+               "worker link: a worker the host refuses");
+    page.refuse = false;
+    for (int i = 0; i < 8 && os64_dom_message_fire(w.binding, &out); i++) {}
+    dom_script(&w, WORKER_ASSERT "assert(errs[4]==='w3:error',errs.join());",
+               "worker link: the refused worker's object hears error");
+    /* ...unless terminate() came before that task (Chrome, capture10). */
+    int told = page.terminates;
+    page.refuse = true;
+    dom_script(&w, "globalThis.w4=new Worker('w.js');w4.onerror=function(e){errs.push('w4:'+e.type)};w4.terminate();",
+               "worker link: a refused worker, terminated at once");
+    page.refuse = false;
+    for (int i = 0; i < 8 && os64_dom_message_fire(w.binding, &out); i++) {}
+    check(page.terminates == told, "worker link: a worker never started tells the host nothing at terminate");
+    dom_script(&w, WORKER_ASSERT "assert(errs.length===5,errs.join());",
+               "worker link: a refused worker terminated first hears no error");
+
+    /* terminate(): told once, then nothing heard, posted or fired. */
+    int posts = page.posts;
+    dom_script(&w, "w.terminate();w.terminate();w.postMessage('after');", "worker link: terminate");
+    check(page.terminates == 1 && page.terminated == first && page.posts == posts,
+          "worker link: terminate is told once, and a post after it goes nowhere");
+    check(os64_dom_worker_message(w.binding, first, inner.pack[0], inner.length[0], &refusal, &out) ==
+          OS64_DOM_ARRIVAL_UNHEARD, "worker link: a terminated worker's message is dropped");
+    check(os64_dom_worker_error(w.binding, first, &report, &unhandled, &out) == OS64_JS_OK && !unhandled &&
+          os64_dom_worker_ended(w.binding, first, true, &out) == OS64_JS_OK,
+          "worker link: its error, dropped and so not unhandled, and its end");
+    dom_script(&w, WORKER_ASSERT "assert(errs.length===5&&winerr.length===1&&got.length===5);",
+               "worker link: a terminated worker's object hears nothing");
+
+    /* A Worker nothing references is held while its worker lives. */
+    dom_script(&w, "(function(){var x=new Worker('w.js');x.onmessage=function(e){globalThis.kept=e.data}})();",
+               "worker link: a worker dropped at once");
+    os64_dom_link_t dropped = page.given;
+    os64_js_outcome_t gc;
+    JS_RunGC(JS_GetRuntime(os64_js_context(w.runtime, OS64_JS_ABI_ID, &gc)));
+    check(os64_dom_worker_message(w.binding, dropped, inner.pack[0], inner.length[0], &refusal, &out) ==
+          OS64_DOM_ARRIVAL_MESSAGE, "worker link: a dropped Worker is held while its worker lives");
+    dom_script(&w, WORKER_ASSERT "assert(kept.echo.a[1]===2);", "worker link: and hears its message");
+
+    /* close(): the worker hears nothing after. */
+    dom_script(&k, "close();", "worker link: the worker closes");
+    check(os64_dom_worker_closed(k.binding) &&
+          os64_dom_worker_message(k.binding, first, page.pack[0], page.length[0], &refusal, &out) ==
+          OS64_DOM_ARRIVAL_UNHEARD, "worker link: a closed worker hears nothing");
+
+    /* The window's drain: the host is told of each worker it still held,
+     * and of none whose end it took. */
+    check(page.gones == 0, "worker link: no owner gone before the drain");
+    worker_host_free(&page);
+    worker_host_free(&inner);
+    worker_window_free(&w);
+    check(page.gones == 1 && page.gone == dropped, "worker link: the drain tells the host its live worker's owner is gone");
+    worker_fixture_free(&k);
+}
+
+/* UNDER THE CHROME AGENT a worker's global is given what Chrome's is (the
+ * kit's capture): NavigatorUAData, WorkerNavigator's deviceMemory and
+ * userAgentData on a secure page, the native form and V8's words; no
+ * chrome, no doNotTrack, no PDF viewer. Another agent takes them away,
+ * and a `chrome` of the page's own stays. */
+static void dom_worker_chrome_cases(void)
+{
+    os64_js_outcome_t out;
+    os64_js_config_t config = fixture_config();
+    DomFixture k = {.runtime = create_fixture(&config)};
+    os64_dom_options_t options = worker_options_for_test();
+    options.memory = (uint64_t)16 << 30;
+    os64_dom_worker_settings_t settings = {&options, NULL, 0, OS64_DOM_NO_LINK};
+    k.binding = os64_dom_create_worker(k.runtime, &settings, &out);
+    check(k.binding != NULL, "worker chrome: the worker's binding is made");
+    if (k.binding == NULL) {
+        worker_fixture_free(&k);
+        return;
+    }
+    dom_script(&k, WORKER_ASSERT
+        "assert(typeof NavigatorUAData==='undefined'&&!('userAgentData' in navigator)&&!('deviceMemory' in navigator));"
+        "globalThis.chrome='mine';",
+        "worker chrome: nothing of Chrome's under yonder's own agent");
+    chrome_agent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+                   "Chrome/158.0.0.0 Safari/537.36";
+    os64_dom_set_user_agent(k.binding, chrome_agent_of, NULL);
+    dom_script(&k, WORKER_ASSERT
+        "var W=WorkerNavigator.prototype;"
+        "assert(typeof NavigatorUAData==='function'&&navigator.userAgentData instanceof NavigatorUAData);"
+        "assert(W.hasOwnProperty('userAgentData')&&W.hasOwnProperty('deviceMemory')&&navigator.deviceMemory===16);"
+        "assert(navigator.userAgentData.platform==='Windows'&&navigator.userAgentData.mobile===false);"
+        "assert(navigator.userAgentData.brands.length>0);"
+        "assert(!('doNotTrack' in navigator),'no doNotTrack in a worker');"
+        "assert(chrome==='mine','no chrome object, and the page\\'s own stays');"
+        "assert(typeof Plugin==='undefined'&&typeof MimeType==='undefined'&&typeof PluginArray==='undefined');"
+        "assert(typeof Navigator==='undefined','a worker has WorkerNavigator alone');"
+        "assert(String(Math.max)==='function max() { [native code] }',String(Math.max));"
+        "var e;try{Object.getOwnPropertyDescriptor(W,'deviceMemory').get.call({})}catch(x){e=x}"
+        "assert(e&&e.message==='Illegal invocation',e&&e.message);",
+        "worker chrome: Chrome's worker members");
+    dom_script(&k, WORKER_ASSERT
+        "globalThis.pending=navigator.userAgentData.getHighEntropyValues(['platformVersion']);"
+        "pending.then(function(v){globalThis.hev=v.platformVersion});",
+        "worker chrome: getHighEntropyValues");
+    for (int i = 0; i < 4 && os64_dom_timer_fire(k.binding, os64_dom_timer_next(k.binding), &out); i++) {}
+    dom_script(&k, WORKER_ASSERT "assert(hev==='10.0.0',String(hev));", "worker chrome: its values arrive");
+    chrome_agent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:158.0) Gecko/20100101 Firefox/158.0";
+    os64_dom_set_user_agent(k.binding, chrome_agent_of, NULL);
+    dom_script(&k, WORKER_ASSERT
+        "assert(typeof NavigatorUAData==='undefined'&&!('userAgentData' in navigator)&&!('deviceMemory' in navigator));"
+        "assert(chrome==='mine','another agent leaves the page\\'s chrome');"
+        "assert(String(Math.max)!=='function max() { [native code] }');",
+        "worker chrome: another agent takes them away");
+    worker_fixture_free(&k);
+    chrome_agent = NULL;
+}
