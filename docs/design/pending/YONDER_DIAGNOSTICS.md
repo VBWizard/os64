@@ -159,7 +159,7 @@ by asking rather than reading as often as not, so a question that finds a
 name missing is heard too, as a line of a kind of its own: `asked-global`
 beside a read's `global`, `asked-member` beside a read's `member`, in the
 same shape (`Interface.name`, `Interface::name`), through the same filter
-of made-up names, each counted once a name. `'x' in window` and a read of
+of made-up names, one line a name with its count. `'x' in window` and a read of
 `window.x` together are two lines:
 
     MISSING global x (1)
