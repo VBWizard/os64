@@ -1165,7 +1165,8 @@ no-quirks document does in any page, as other browsers' does.
 `os64_dom_set_global_miss` tells an owner-thread hook each name a lookup on
 `window` did not find: a bare name, `typeof`, `window.x`, `window['x']`,
 `globalThis.x`. It does not hear `in`, `hasOwnProperty` or a descriptor
-ask. In a cluster, where `window` and `self` are the window's proxy, the
+ask; those are the question census's (below). In a cluster, where `window`
+and `self` are the window's proxy, the
 proxy tells the hook what a lookup through it missed when the window
 asking is the window itself; another frame's reach for it is not that
 window's census. The hook hears the name before the lookup answers, and the answer
@@ -1187,7 +1188,8 @@ whether the object was the constructor itself. A lookup on any other
 object is not heard, an element's, an event's, or one whose chain passes
 through a watched object, nor is a lookup that starts at a watched object
 for another receiver (a proxy's or an exotic object's forward, `super`),
-and neither are `in`, `hasOwnProperty` and a descriptor ask, nor a lookup
+and neither are `in`, `hasOwnProperty` and a descriptor ask (the question
+census's), nor a lookup
 made by another window's script. The answer is unchanged, the hook must
 not enter JS, and it is heard only while the global-miss hook is set.
 libdom marks each watched object for the engine (libjs patch 0052) and
@@ -1196,6 +1198,53 @@ classic.c); installing the hook again makes a new table, and the binding's
 end frees it. A framed window's `location` forwards its lookups to the
 object behind it, where the engine hears nothing for it, so its forward
 tells the miss itself (`location_get`, `d_member_miss_heard`).
+
+## The question census
+
+A page finds out what the platform has by ASKING as often as by reading,
+and a question is a different act from a lookup: a record that heard both
+on one hook could not say afterwards which names a page only asked about.
+So questions have hooks of their own, and the miss hooks hear lookups
+alone. `os64_dom_set_global_asked` tells an owner-thread hook each name a
+page's question about `window` found missing, and
+`os64_dom_set_member_asked` each name one about a watched object found
+missing, with the interface and whether it is the constructor itself,
+named from the member census's table (so only while the member hook is
+installed). A question is `in` or `Reflect.has` answering no, or an
+own-property question (`hasOwnProperty`, `Object.hasOwn`, a descriptor
+query, `propertyIsEnumerable`) answering no for a name nothing on the
+object's chain has: `navigator.hasOwnProperty('userAgent')` is no in every
+browser, the name being the prototype's, and is not heard. The engine
+hears it where the page asks (libjs patch 0063), after the answer, which
+is unchanged, and the window's own proxy is heard as `window`. Not heard:
+a page's own object (a `Proxy` over a watched one among them), a chain a
+page's `Proxy` answers for, an object whose chain passes through a watched
+one, and a question asked by another window's script, judged as the
+listing census judges who lists (below). libdom's own forwards (the window
+proxy's and a framed `location`'s reads) are lookups and stay on the miss
+hooks. Both hooks are heard only while the global-miss hook is set, must
+not enter JS, and are cleared when the binding ends.
+
+## The listing census
+
+`os64_dom_set_member_listed` tells an owner-thread hook each time a page's
+script lists the own names of `window` (heard as `Window`) or of an object
+the member census watches (named as its table names it, and whether it
+is the constructor itself): `Object.keys` and its kin, `for-in`, a spread,
+`Object.assign`, `JSON.stringify`, and a serialization libdom makes with
+the language's JSON for a page's call (`Response.json(navigator)`), which
+lists as `JSON.stringify` does. A script libdom runs in the page's window
+for its own implementation counts as the page's, as its reads do. Not
+heard: a listing of symbols alone, libdom's own enumerations with
+`JS_GetOwnPropertyNames` (making the census is one), another window's
+script's, and a builtin called with no script on the stack, which is how
+a builtin a page gave a promise or a timer as its callback runs
+(`Promise.resolve(navigator).then(Object.keys)`) and looks to the engine
+like libdom's own call. The same holds for the questions the two ask
+hooks hear. The engine hears a listing (libjs patch 0063)
+and gives libdom the object, while the global-miss hook is set; the
+watched objects are named only while the member hook is installed, since
+the table is that hook's. The hook must not enter JS.
 
 ## D11 classic consumers
 

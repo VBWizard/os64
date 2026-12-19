@@ -1443,6 +1443,57 @@ The runtime suite passes (9,885 checks on the target core, 27,514
 sanitized), and so do the DOM host (211,049) and yonder's scripted pages
 (16,569).
 
+## Census questions and listings validation
+
+Patch 0063 adds to the global and member census of a page's lookups a
+census of its questions and one of its listings, and exports
+`JS_SetGlobalAskHandler`, `JS_SetMemberAskHandler` and
+`JS_SetMemberListHandler`. The global-miss and member-miss records above
+say `in`, `hasOwnProperty` and a descriptor query are not heard by the
+miss handlers, and after 0063 they still are not: each is heard by the ask
+handler of the object asked when it answers that the name is missing (an
+own-property question only when nothing on the chain has the name), and
+the DOM host's global-miss and member-miss cases hold the miss handlers'
+records as they were before 0063. libdom's host part `member-miss` first
+holds that with miss hooks set and no ask hook a question is heard by
+nobody and a read by the miss hook, then asks every question form
+of window by each of its names (`window`, `self`, `globalThis`, `frames`,
+`parent`, `top`), of `navigator`, `Navigator.prototype` and `Navigator`,
+and lists each of them every way, with each answer asserted, and
+`Array.prototype` by `for-in`, which the engine walks as a fast array
+without asking it for names; a question
+answered yes, an own question about a name the chain has, a symbol, an
+index, a page's own object, an object made from a watched one,
+`getOwnPropertySymbols`, making the census, a page's `Proxy` over a
+watched object, and a chain a page's `Proxy` answers for (its traps
+counted: one `has`, from the page's own `in`, and none from the census)
+are not heard; a name read and asked is heard twice, once by each kind of
+hook, and clearing one ask hook leaves the other and the miss hooks
+hearing.
+`Response.json(navigator)` is heard as a listing, the host's
+`JS_JSONStringify` under the page's script; and `Object.keys` given to a
+promise as its reaction, which runs with no script on the stack, is not
+heard, a second script holding that the reaction ran. Part
+`frames-door` gives a parent and its frame a census each: each hears its
+own reads on its miss hook and its own questions on its ask hooks, and its
+listing, an own question about a name the window's
+named properties supply (an element's id, answered by the chain's exotic
+object without a descriptor) is not heard, and neither hears the other's
+script, through the other's proxy, its navigator, or the other's own
+builtins
+(`parent.hasOwnProperty`, `parent.Object.keys(parent)`), which run in the
+other's realm. An earlier placement of the helpers between 0008's hearing
+and `JS_GetPropertyInternal` failed `tools/test_js_prepare.py`'s 0008 pin,
+and the frames-door case failed before the asker check (the parent heard
+its frame's `parent.hasOwnProperty`). The full DOM host passes (707,586 target-core and
+1,249,349 sanitized-core checks, 0 failed); yonder's scripted-page host
+passes frames off and on (29,106 and 58,010 checks, 0 failed), its diag
+cases writing a read's `global` and `member` lines and a question's
+`asked-global` and `asked-member` lines apart;
+`tools/test_js_prepare.py` passes and pins every hearing site, the absence
+of one in `JS_HasProperty`, that a question reaches no miss handler, and
+the Proxy walk's order.
+
 ## F.1 — shared-runtime realms (2026-11-10)
 
 The [F.1 validation record](../../docs/design/pending/IFRAME_F1_REALMS_VALIDATION.md)

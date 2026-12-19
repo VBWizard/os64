@@ -241,6 +241,20 @@ void yonder_diag_failed_most(yonder_diag_t *d, const char *what, const char *mes
 // A plain line, `key: value`, kept where its key was first set and
 // replaced by a later setting of the same key.
 void yonder_diag_fact(yonder_diag_t *d, const char *key, const char *value);
+// A page's script listed the own names of `object`, window or a platform
+// object the member census watches, named as that census names it
+// (`Navigator`, `Notification::` for a constructor itself): one plain line,
+// `listed: Window 3, Navigator 1`, the objects in the order first listed,
+// each with how often, written after the other plain lines and grown in
+// place (YONDER_DIAGNOSTICS.md). A fact, so neither token and no part of
+// the verdict. The record keeps the tally in a table of its own, so a
+// listing of an object listed before allocates nothing; a listing of a
+// further object past YONDER_DIAG_LISTED_MAX, or of one whose name is
+// YONDER_DIAG_LISTED_NAME or more bytes long, is counted at the line's end,
+// `, others 4`.
+#define YONDER_DIAG_LISTED_MAX 32
+#define YONDER_DIAG_LISTED_NAME 64
+void yonder_diag_listed(yonder_diag_t *d, const char *object);
 // The same line, for a fact a replay rebuilds the page from (the head, the
 // window it was read in, whether it was kept whole, how many lines its
 // index holds): it has room of its own, YONDER_DIAG_HEAD_FACTS, counted

@@ -129,6 +129,69 @@ class PrepareTests(unittest.TestCase):
         self.assertIn('        if (js_class_has_bytecode(f->class_id) && f->u.func.function_bytecode->has_debug &&\n'
                       '            !f->u.func.function_bytecode->is_host_implementation)\n'
                       '            placed = TRUE;\n', source)
+        # 0063 hears a question once it has its answer, behind 0008's one
+        # test, at the operator and the builtins and never inside
+        # JS_HasProperty, which also resolves a page's own globals; and a
+        # listing of names, after they are in hand, never for symbols alone.
+        self.assertIn('    ret = JS_HasProperty(ctx, op2, atom);\n'
+                      '    if (unlikely(ctx->global_miss != NULL) && ret == 0)\n'
+                      '        js_hear_question(ctx, op2, atom, FALSE);\n', source)
+        self.assertIn('    ret = JS_HasProperty(ctx, obj, atom);\n'
+                      '    if (unlikely(ctx->global_miss != NULL) && ret == 0)\n'
+                      '        js_hear_question(ctx, obj, atom, FALSE);\n', source)
+        self.assertEqual(source.count('    if (unlikely(ctx->global_miss != NULL) && ret == 0)\n'
+                                      '        js_hear_question(ctx, obj, atom, TRUE);\n'), 2)
+        self.assertIn('            goto exception;\n'
+                      '        if (unlikely(ctx->global_miss != NULL) && res == 0)\n'
+                      '            js_hear_question(ctx, obj, atom, TRUE);\n', source)
+        self.assertIn('    if (unlikely(ctx->global_miss != NULL) && has_prop == 0)\n'
+                      '        js_hear_question(ctx, obj, prop, TRUE);\n', source)
+        has_property = source[source.index('int JS_HasProperty(JSContext *ctx, JSValueConst obj, JSAtom prop)'):]
+        self.assertNotIn('js_hear_question', has_property[:has_property.index('\n}\n')])
+        # A question is told to the ask handlers of its own, and never to
+        # the miss handlers: 0052's hearing of a lookup and its comment are
+        # 0052's own, and a lookup is all that reaches them.
+        self.assertIn('    ctx->global_ask = handler;\n    ctx->global_ask_opaque = opaque;\n', source)
+        self.assertIn('    ctx->member_ask = handler;\n    ctx->member_ask_opaque = opaque;\n', source)
+        question = source[source.index('static void js_hear_question('):]
+        question = question[:question.index('\n}\n')]
+        self.assertNotIn('js_hear_global_miss', question)
+        self.assertNotIn('global_miss', question)
+        self.assertNotIn('member_miss', question)
+        self.assertIn('    if (global)\n'
+                      '        JS_ENGINE_CALLBACK_VOID(ctx->rt, ctx->global_ask(ctx->global_ask_opaque, '
+                      'JS_AtomGetStr(ctx, buf, sizeof(buf), prop)));\n'
+                      '    else\n'
+                      '        JS_ENGINE_CALLBACK_VOID(ctx->rt, ctx->member_ask(ctx->member_ask_opaque, '
+                      'JS_MKPTR(JS_TAG_OBJECT, p), JS_AtomGetStr(ctx, buf, sizeof(buf), prop)));', question)
+        self.assertIn('   (GET_FIELD_INLINE), which never calls it when the chain is plain. Both\n'
+                      '   come here. */\n'
+                      'static void js_hear_global_miss(', source)
+        self.assertIn('    if (unlikely(ctx->global_miss != NULL) && (flags & JS_GPN_STRING_MASK))\n'
+                      '        js_hear_listing(ctx, obj);\n', source)
+        # for-in is heard once, on the path its fast-array branch and its
+        # named branch share, so an array's is a listing too.
+        for_in = source[source.index('static JSValue build_for_in_iterator('):]
+        for_in = for_in[:for_in.index('\n}\n')]
+        self.assertTrue(for_in.endswith('    }\n'
+                                        '    /* os64: the object for-in begins at is the one listed, a fast array\n'
+                                        '       as any other; the prototypes it goes on to are the walk\'s */\n'
+                                        '    if (unlikely(ctx->global_miss != NULL))\n'
+                                        '        js_hear_listing(ctx, obj);\n'
+                                        '    return enum_obj;'))
+        self.assertEqual(for_in.count('js_hear_listing'), 1)
+        self.assertIn('        return -1;\n'
+                      '    if (unlikely(ctx->global_miss != NULL))\n'
+                      '        js_hear_listing(ctx, source);\n', source)
+        self.assertIn('        goto exception;\n'
+                      '    if (unlikely(ctx->global_miss != NULL))\n'
+                      '        js_hear_listing(ctx, obj);\n'
+                      '    r = JS_NewObject(ctx);\n', source)
+        # The chain is walked for a page's Proxy before any object on it is
+        # asked for the name.
+        lacks = source[source.index('static int js_census_chain_lacks('):]
+        lacks = lacks[:lacks.index('\n}\n')]
+        self.assertLess(lacks.index('JS_CLASS_PROXY'), lacks.index('JS_GetOwnPropertyInternal'))
         # 0009 names the method only at the call the record was made for.
         self.assertIn('                if (unlikely(ctx->nc_atom != JS_ATOM_NULL) &&\n'
                       '                    !JS_IsFunction(ctx, call_argv[-1])) {', source)

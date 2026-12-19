@@ -860,6 +860,56 @@ void os64_dom_set_member_miss(os64_dom_t *dom,
                               void (*heard)(void *opaque, const char *interface, const char *name, bool statics),
                               void *opaque);
 
+/* The census of what a page ASKS (YONDER_DIAGNOSTICS.md), kept apart from
+ * the lookups the global-miss hook hears so a host can tell a question from
+ * a read: `heard` is told each name a page's question about window found
+ * missing, once the question has its answer, which is unchanged: `in` and
+ * Reflect.has answering no, and hasOwnProperty, Object.hasOwn, a descriptor
+ * query or propertyIsEnumerable answering no for a name nothing on window's
+ * prototype chain has. A chain a page's Proxy
+ * answers for is not heard, nor is a question asked through another
+ * window's proxy or by another window's script. The name is borrowed for
+ * the call; `heard` must not enter JS. It is heard only while a global-miss
+ * hook is set. NULL stops it. Install outside callbacks; an inactive
+ * document does not accept a new one, and NULL can still clear it while
+ * the binding remains open. */
+void os64_dom_set_global_asked(os64_dom_t *dom, void (*heard)(void *opaque, const char *name), void *opaque);
+
+/* The same census of questions for the objects the member census watches,
+ * on the global ask hook's terms: `heard` is told each name a page's
+ * question about one of them found missing, with the interface and
+ * `statics` named as the member-miss hook names them. A page's own object
+ * (a Proxy over a watched one among them), and an object whose chain merely
+ * passes through a watched one, is not heard. It names the objects from the
+ * member census's table, so it hears them only while that hook is
+ * installed, and only while a global-miss hook is set. NULL stops it.
+ * Install outside callbacks. */
+void os64_dom_set_member_asked(os64_dom_t *dom,
+                               void (*heard)(void *opaque, const char *interface, const char *name, bool statics),
+                               void *opaque);
+
+/* The census of what a page LISTS (YONDER_DIAGNOSTICS.md): `heard` is told
+ * each time the language lists the own names of window (`Window`) or of an
+ * object the member census watches (named as that census names it) for a
+ * page's script: Object.keys, values, entries, getOwnPropertyNames and
+ * getOwnPropertyDescriptors, Reflect.ownKeys, for-in, a spread,
+ * Object.assign, JSON.stringify, and a serialization libdom makes with the
+ * language's JSON for a page's call (Response.json), which lists as
+ * JSON.stringify does. A script libdom runs in the page's window for its
+ * own implementation counts as the page's. Not heard: a listing of symbols
+ * alone, libdom's own enumerations (JS_GetOwnPropertyNames), another
+ * window's script's, and a builtin called with no script on the stack (one
+ * a page gave a promise or a timer as its callback), which the engine
+ * cannot tell from libdom's own call. Who asks is judged the same way for
+ * the questions the two ask hooks hear. It names the
+ * watched objects from the member census's table, so it hears them only
+ * while that hook is installed, and window only while a global-miss hook
+ * is set. The name is borrowed for the call, and `heard` must not enter
+ * JS. NULL stops it. Install outside callbacks, after the global-miss
+ * hook. */
+void os64_dom_set_member_listed(os64_dom_t *dom, void (*heard)(void *opaque, const char *interface, bool statics),
+                                void *opaque);
+
 /* Install/replace the native provider outside script callbacks. A provider
  * ensures a current layout, copies a snapshot and records attempted layouts
  * and elapsed work even on refusal. It must not enter JS or pump events.
