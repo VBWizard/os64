@@ -394,6 +394,11 @@ static void dom_report_element_cases(void)
     check(report_element_event(&f, "pic", "error") == OS64_JS_OK &&
           report_element_event(&f, "order", "error") == OS64_JS_OK, "report: an error fired at two pictures");
     report_log_is(&f, "'first|handler again|last'", "report: the handler runs where it was first set");
+    /* Set to null and set again, it keeps that place too, where HTML
+     * removes it at null and appends it at the next set (DEBTS.md). */
+    dom_script(&f, "order.onerror=null;order.onerror=()=>log.push('after null');", "report: a handler nulled and set");
+    check(report_element_event(&f, "order", "error") == OS64_JS_OK, "report: an error fired at it again");
+    report_log_is(&f, "'first|after null|last'", "report: a nulled handler keeps its place");
 
     /* The content attribute, as the parser gives it and as a script sets it. */
     dom_script(&f, STORAGE_ASSERT
