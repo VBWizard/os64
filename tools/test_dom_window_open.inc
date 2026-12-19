@@ -619,7 +619,8 @@ static void wo_message_cases(void)
     os64_dom_window_message_t bad = {.origin = "https://a.test", .target_origin = "*", .pack = junk,
                                      .pack_length = sizeof(junk)};
     check(os64_dom_window_message(wo.windows[1].dom, token, &bad, &refusal, &out) == OS64_DOM_ARRIVAL_ERROR &&
-          refusal.rule != 0, "window messages: bytes that are no pack fire messageerror with the rule");
+          refusal.rule != 0 && refusal.unread,
+          "window messages: bytes that are no pack fire messageerror with the rule, and are said unread");
     wo_run(1, "const e=heard.shift();"
               "assert(e.type==='messageerror'&&e.data===null&&e.source===opener&&e.origin==='https://a.test','the error');",
               "window messages: messageerror");
