@@ -2,6 +2,10 @@
 
 A page creates a sound in memory or decodes it from bytes, then schedules independent plays of the same buffer. A game effect, a drum machine and an interface chime use the same API. WA.1 covers buffers, sources, gain and a stereo destination. HTML media elements retain their streaming player. The podcast visualizer in DEBTS also needs a media-element source and an analyser. [Implementation tracker](WEB_AUDIO_TRACKER.csv) · [Web Audio specification](https://www.w3.org/TR/webaudio-1.0/)
 
+[Node lifetime and binding changes under review](WEB_AUDIO_LIFETIME.md)
+cover constructor rollback, reclamation, receiver checks and the pressure
+tests required before merge. The current implementation is described below.
+
 ## Shared graph and offline rendering
 
 The implementation order is WA.1.7 (timeline), WA.1.2 (graph and gain),
@@ -11,8 +15,12 @@ The separate WA.1 output, latency, hardware and release gates still apply.
 
 **Endpoints.** With modern scripting enabled, `web_audio = on` selects both
 contexts. The live command-line opt-in can exercise the same bindings. The
-default stays off pending compatibility tests and approval. Construction
-does not reserve a mixer slot. Without activation a live context is suspended.
+default stays off pending compatibility tests and approval.
+An existing `web_audio = on` setting that exposed AudioBuffer now also
+allows offline rendering and gesture-activated live sound. To disable the
+surface, set `web_audio = off` and omit `--web-audio=live` on relaunch.
+
+Construction does not reserve a mixer slot. Without activation a live context is suspended.
 The live driver prepares a voice on scheduled work, retains the clock through
 contention and converts the destination to stereo S16. The offline driver
 has no activation check, voice, device handle, wall clock, lead or conversion
@@ -79,6 +87,7 @@ alone is insufficient because a cancelled decode can still be unwinding.
 | suspend(time) → suspended | Register a future boundary, including before start. Truncate to a sample then round up to a quantum. Reject negative, past, duplicate and out-of-duration requests. At the boundary relinquish the worker, retain the job, graph and buffer and resolve the suspend promise on the Window. |
 | resume → running | Reject before start or after close. Resume at the saved cursor with graph edits applied. A running context can resolve immediately. |
 | Success → closed | Window consumes the ticket once, freezes the rounded clock, releases render borrows, resolves with the original buffer and dispatches complete with that same buffer in OfflineAudioCompletionEvent. The task checkpoint runs promise reactions. JS retention now governs the result charge. |
+| Node loses its last use (proposed) | The Window releases the branch after script handles, scheduled inputs and processing tails have gone. See the [node lifecycle table](WEB_AUDIO_LIFETIME.md#lifecycle-and-exits). |
 | Explicit close → closed | Stop queued, running or paused work, fence borrows, reject the pending render with AbortError and pending pauses with InvalidStateError. Release the private result, resolve close and suppress complete. A second close rejects. |
 | Provider reports failure → closed | Fence and release as for cancellation. Reject the render and pending pauses on the owning Window. No partial buffer escapes. Production worker creation failures use the admission refusal path. |
 | Navigation, frame removal or realm retirement | Invalidate delivery first, withdraw the ticket and fence borrows before releasing planes and JS roots. Discard undelivered results. A replacement realm cannot reap the old task. |
@@ -128,6 +137,32 @@ controls and retires the node. Other graph nodes remain until close.
 Graph storage has separate capacity limits from the realm PCM budget.
 The live driver runs at 48 kHz. Its 1,536-frame queue and lock sharing with
 the mixer still need the WA.1.3 latency and contention work below.
+
+### Native graph memory
+
+On the x86-64 build at `4dc76fada`, one `Node` occupies 16,744 bytes,
+including 16,384 bytes of planar block storage even for a mono node.
+At 512 nodes the nodes alone cost **8,572,928 bytes per graph** or
+**137,166,848 bytes across sixteen graphs**. These allocations use
+the renderer's allocator outside the page and PCM budgets.
+
+| Additional retained allocation | Bytes per graph at its own limit |
+|---|---:|
+| Graph including routing tables | 90,208 |
+| 4,096 automation segments at 80 bytes | 327,680 |
+| 262,144 copied Float32 curve values | 1,048,576 |
+| 511 compressor histories and states at 8,216 bytes | 4,198,376 |
+| Four built-in and eight custom wave banks at 48 kHz | 7,274,640 |
+| The same twelve banks at 96 kHz | 33,816,720 |
+
+A bank holds a 12-byte header and `(bands + 1) × size` floats, including
+the transform scratch plane. Adding independent maxima with one bank-rate
+row gives a conservative bound of 20.52 MiB at 48 kHz or 45.83 MiB at
+96 kHz per graph. Compressors and custom oscillators compete for node
+slots. This estimate excludes allocator overhead, temporary replacement
+storage, context and binding records, JS objects, PCM and worker stacks.
+
+### Running the checks
 
 Run `tools/test_media_graph_host.sh`, `tools/test_media_buffer_source_host.sh`
 and `tools/test_yonder_media_threads_host.sh`. The DOM Web Audio probe
