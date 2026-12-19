@@ -307,6 +307,15 @@ static void audio_offline_cases(void)
     os64_dom_set_audio_graph(f.binding, &graph);
     static const os64_dom_audio_decode_t empty_decoder = {0};
     os64_dom_set_audio_decode(f.binding, &empty_decoder);
+    media_script(&f, "(()=>{let c=new OfflineAudioContext(1,1,8000),hits=[],inner;"
+        "for(let i=0;i<1024;i++){let failed=false;try{new GainNode(c,{gain:NaN})}catch(e){failed=e instanceof TypeError}"
+        "assert(failed,'invalid gain '+i)}"
+        "let n=new GainNode(c,{get channelCount(){hits.push(1);return 1},get gain(){hits.push(2);inner=c.createGain();return .5}});"
+        "assert(hits.join()==='1,2'&&n.gain.value===.5&&n.channelCount===1,'convert once');"
+        "try{new GainNode(c,{get gain(){throw 42}})}catch(e){assert(e===42,'original exception')}"
+        "assert(inner.gain.value===1,'nested creation survived');"
+        "let error;try{new GainNode(c,{get gain(){c.close();return 1}})}catch(e){error=e.name}"
+        "assert(error==='InvalidStateError','closed by getter')})()", "failed constructors return capacity and preserve reentry");
     media_script(&f, "globalThis.ctx=new OfflineAudioContext({length:129,sampleRate:8000});"
         "assert(ctx instanceof BaseAudioContext && ctx instanceof EventTarget && ctx.state==='suspended','base');"
         "globalThis.g=ctx.createGain();globalThis.src=ctx.createBufferSource();"

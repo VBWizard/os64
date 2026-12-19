@@ -23,6 +23,14 @@ typedef enum {
     OS64_GRAPH_WAVE, OS64_GRAPH_REDUCTION, OS64_GRAPH_ASSIGN
 } os64_media_graph_op_t;
 
+// Optional initial state committed in the same edit as node creation.
+// The bit mask selects parameter values supplied by the constructor.
+typedef struct {
+    unsigned channels, mode, shape, specified;
+    bool discrete, loop, raw;
+    double loop_start, loop_end, values[5];
+} os64_media_graph_init_t;
+
 // Node 0 is the destination. Parameter slots are one-based, with zero
 // denoting an audio input. On disconnect, -1 selects all destinations.
 // Curve and wave data are copied. Start and late assignment borrow planes until the source ends or is released.
@@ -37,10 +45,11 @@ typedef struct os64_media_graph_change {
     uint32_t channels, length;
     float rate;
     double result;
+    const os64_media_graph_init_t *init;
 } os64_media_graph_change_t;
 
 typedef enum {
-    OS64_GRAPH_OK, OS64_GRAPH_INVALID, OS64_GRAPH_MISSING, OS64_GRAPH_OVERLAP, OS64_GRAPH_FULL
+    OS64_GRAPH_OK, OS64_GRAPH_INVALID, OS64_GRAPH_MISSING, OS64_GRAPH_OVERLAP, OS64_GRAPH_FULL, OS64_GRAPH_NOMEM
 } os64_media_graph_result_t;
 
 // The caller serializes edits, reads and rendering. Allocation and release

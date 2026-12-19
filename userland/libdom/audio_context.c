@@ -307,7 +307,7 @@ static JSValue graph_command(os64_dom_t *dom, JSContext *ctx, DAudioContext *c,
     }
     os64_media_graph_change_t cmd = {0};
     int32_t action;
-    if (argc != 9) return JS_ThrowTypeError(ctx, "Invalid graph command");
+    if (argc != 9 && argc != 21) return JS_ThrowTypeError(ctx, "Invalid graph command");
     for (int i = 1; i <= 7; ++i)
         if (!JS_IsNumber(argv[i])) return JS_ThrowTypeError(ctx, "Invalid graph number");
     if (JS_ToInt32(ctx, &action, argv[1]) || JS_ToUint32(ctx, &cmd.node, argv[2]) ||
@@ -315,6 +315,22 @@ static JSValue graph_command(os64_dom_t *dom, JSContext *ctx, DAudioContext *c,
         JS_ToFloat64(ctx, &cmd.a, argv[5]) || JS_ToFloat64(ctx, &cmd.b, argv[6]) ||
         JS_ToFloat64(ctx, &cmd.c, argv[7])) return JS_EXCEPTION;
     cmd.op = action;
+    os64_media_graph_init_t init = {0};
+    if (cmd.op == OS64_GRAPH_CREATE) {
+        if (argc != 21 || JS_ToUint32(ctx, &init.channels, argv[9]) ||
+            JS_ToUint32(ctx, &init.mode, argv[10]) || JS_ToUint32(ctx, &init.shape, argv[11]) ||
+            JS_ToFloat64(ctx, &init.loop_start, argv[12]) || JS_ToFloat64(ctx, &init.loop_end, argv[13]))
+            return JS_ThrowTypeError(ctx, "Invalid initial audio state");
+        init.discrete = JS_ToBool(ctx, argv[14]);
+        init.loop = JS_ToBool(ctx, argv[15]);
+        init.raw = cmd.b != 0;
+        for (unsigned i = 0; i < 5; ++i) {
+            if (JS_IsUndefined(argv[16+i])) continue;
+            if (JS_ToFloat64(ctx, &init.values[i], argv[16+i])) return JS_EXCEPTION;
+            init.specified |= 1u << i;
+        }
+        cmd.init = &init;
+    }
     DAudioSource *s = NULL;
     if (cmd.op == OS64_GRAPH_RELEASE || cmd.op == OS64_GRAPH_ASSIGN) {
         DAudioSource **link = &c->sources;
@@ -359,6 +375,7 @@ static JSValue graph_command(os64_dom_t *dom, JSContext *ctx, DAudioContext *c,
     }
     if (result == OS64_GRAPH_MISSING) return d_error(ctx, "InvalidAccessError", "No such connection");
     if (result == OS64_GRAPH_OVERLAP) return d_error(ctx, "NotSupportedError", "Overlapping automation");
+    if (result == OS64_GRAPH_NOMEM) return JS_ThrowOutOfMemory(ctx);
     if (result == OS64_GRAPH_FULL) return JS_ThrowRangeError(ctx, "Graph capacity exceeded");
     if (result) return JS_ThrowRangeError(ctx, "Invalid graph change");
     return JS_NewFloat64(ctx, cmd.result);

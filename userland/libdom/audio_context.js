@@ -96,7 +96,7 @@
         c.active.clear();
     }
     function channels(s, count, mode, discrete) {
-        if (s.owner.graph && s.owner.id && !s.ended)
+        if (!s.values && s.owner.graph && s.owner.id && !s.ended)
             edit(s, CHANNELS, 0, 0, count, mode, +discrete);
         s.count = count;
         s.mode = mode;
@@ -107,13 +107,61 @@
         if (typeof o !== "object" && typeof o !== "function") throw new TypeError("Expected options");
         return o;
     }
-    function options(node, o) {
-        if ((o.channelCountMode !== undefined && !modes.includes(o.channelCountMode)) ||
-            (o.channelInterpretation !== undefined && !["speakers","discrete"].includes(o.channelInterpretation)))
-            throw new TypeError("Invalid AudioNode options");
-        if (o.channelCount !== undefined) node.channelCount = o.channelCount;
-        if (o.channelCountMode !== undefined) node.channelCountMode = o.channelCountMode;
-        if (o.channelInterpretation !== undefined) node.channelInterpretation = o.channelInterpretation;
+    // Read inherited dictionary members once, before the derived options.
+    // Getters can create other nodes or close the context.
+    function channelOptions(o) {
+        const count = o.channelCount;
+        const channels = count === undefined ? undefined : count >>> 0;
+        const m = o.channelCountMode, mode = m === undefined ? undefined : modes.indexOf(String(m));
+        if (mode === -1) throw new TypeError("Invalid channel count mode");
+        const i = o.channelInterpretation, interpretation = i === undefined ? undefined : String(i);
+        if (interpretation !== undefined && interpretation !== "speakers" && interpretation !== "discrete")
+            throw new TypeError("Invalid channel interpretation");
+        return {channels, mode, interpretation};
+    }
+    function setCount(s, count) {
+        if ((s.kind === DESTINATION || s.kind === MERGER || s.kind === SPLITTER) && count !== s.count)
+            throw invalid("Fixed channel count");
+        if (!count || count > (s.kind === COMPRESSOR ? 2 : 32)) throw unsupported("Unsupported channel count");
+        channels(s, count, s.mode, s.discrete);
+    }
+    function setMode(s, mode) {
+        if (mode < 0) return;
+        if ((s.kind === MERGER || s.kind === SPLITTER) && mode !== 2) throw invalid("Fixed channel mode");
+        if ((s.kind === DESTINATION && mode !== 2) || (s.kind === COMPRESSOR && !mode))
+            throw unsupported("Unsupported channel count mode");
+        channels(s, s.count, mode, s.discrete);
+    }
+    function setInterpretation(s, value) {
+        if (s.kind === SPLITTER && value === "speakers") throw invalid("Fixed channel interpretation");
+        if (value === "speakers" || value === "discrete") channels(s, s.count, s.mode, value === "discrete");
+    }
+    function initial(s, param, value) {
+        if (value === undefined) return;
+        const p = params.get(param), v = sample(value);
+        s.values[p.slot] = v;
+        p.value = Math.min(p.max, Math.max(p.min, v));
+        if (!s.owner.graph && p.slot === 1) s.rate = p.value;
+    }
+    function publish(s, wave=null) {
+        const c = s.owner, v = s.values;
+        if (!c.id && s.open) throw invalid("Audio context closed during construction");
+        if (c.serial >= 2147483647) throw new RangeError("Audio node ID limit reached");
+        s.id = ++c.serial;
+        if (c.graph && c.id) {
+            if (s.controls) c.controls.add(s);
+            if (s.kind === COMPRESSOR) c.meters.push(s);
+            try {
+                host.edit(c.id, CREATE, s.id, s.kind, 0, s.ports, +(wave && wave.raw), 0,
+                          wave ? wave.data : null, s.count, s.mode, s.shape, s.loopStart, s.loopEnd,
+                          s.discrete, s.loop, v[1], v[2], v[3], v[4], v[5]);
+            } catch (e) {
+                if (s.controls) c.controls.delete(s);
+                if (s.kind === COMPRESSOR) c.meters.pop();
+                throw e;
+            }
+        }
+        s.values = null;
     }
     function destination(s, dest, output, input) {
         const p = params.get(dest), d = p ? p.s : nodes.get(dest);
@@ -123,13 +171,18 @@
         return [d, p ? p.slot : 0];
     }
     class AudioNode extends EventTarget {
-        constructor(key, context, kind, ports=1) {
+        constructor(key, context, kind, o) {
             super();
             if (key !== internal) throw new TypeError("Illegal constructor");
             const owner = contexts.get(context);
             if (!owner) throw new TypeError("Expected BaseAudioContext");
             const dest = kind === DESTINATION;
-            const s = {context, owner, kind, id:dest ? 0 : ++owner.serial, inputs:+(dest || kind === GAIN || kind === COMPRESSOR),
+            const open = !!owner.id;
+            const opts = dest ? null : channelOptions(o);
+            const ports = kind === MERGER ? portCount(o.numberOfInputs) :
+                          kind === SPLITTER ? portCount(o.numberOfOutputs) : 1;
+            const s = {__proto__:null, context, owner, kind, id:0, open, ports, values:dest ? null : {__proto__:null},
+                       shape:0, loop:false, loopStart:0, loopEnd:0, inputs:+(dest || kind === GAIN || kind === COMPRESSOR),
                        outputs:+!dest, count:dest ? owner.channels : 2, mode:dest ? 2 : kind === COMPRESSOR ? 1 : 0,
                        discrete:false, voice:0, stop:-1, rate:1, buffer:null, connected:false};
             if (kind === MERGER || kind === SPLITTER) {
@@ -139,35 +192,22 @@
                 s.discrete = kind === SPLITTER;
                 s.mode = 2;
             }
-            if (!dest && owner.graph && owner.id) edit(s, CREATE, kind, 0, ports);
+            if (opts) {
+                if (opts.channels !== undefined) setCount(s, opts.channels);
+                if (opts.mode !== undefined) setMode(s, opts.mode);
+                if (opts.interpretation !== undefined) setInterpretation(s, opts.interpretation);
+            }
             nodes.set(this, s);
         }
         get context() { return nodes.get(this).context; }
         get numberOfInputs() { return nodes.get(this).inputs; }
         get numberOfOutputs() { return nodes.get(this).outputs; }
         get channelCount() { return nodes.get(this).count; }
-        set channelCount(value) {
-            const s = nodes.get(this), count = value >>> 0;
-            if ([DESTINATION, MERGER, SPLITTER].includes(s.kind) && count !== s.count) throw invalid("Fixed channel count");
-            if (!count || count > (s.kind === COMPRESSOR ? 2 : 32)) throw unsupported("Unsupported channel count");
-            channels(s, count, s.mode, s.discrete);
-        }
+        set channelCount(value) { setCount(nodes.get(this), value >>> 0); }
         get channelCountMode() { return modes[nodes.get(this).mode]; }
-        set channelCountMode(value) {
-            const s = nodes.get(this), mode = modes.indexOf(String(value));
-            if (mode < 0) return;
-            if ((s.kind === MERGER || s.kind === SPLITTER) && mode !== 2) throw invalid("Fixed channel mode");
-            if ((s.kind === DESTINATION && mode !== 2) || (s.kind === COMPRESSOR && !mode))
-                throw unsupported("Unsupported channel count mode");
-            channels(s, s.count, mode, s.discrete);
-        }
+        set channelCountMode(value) { setMode(nodes.get(this), modes.indexOf(String(value))); }
         get channelInterpretation() { return nodes.get(this).discrete ? "discrete" : "speakers"; }
-        set channelInterpretation(value) {
-            const s = nodes.get(this);
-            value = String(value);
-            if (s.kind === SPLITTER && value === "speakers") throw invalid("Fixed channel interpretation");
-            if (value === "speakers" || value === "discrete") channels(s, s.count, s.mode, value === "discrete");
-        }
+        set channelInterpretation(value) { setInterpretation(nodes.get(this), String(value)); }
         connect(dest, output=0, input=0) {
             output >>>= 0; input >>>= 0;
             const s = nodes.get(this), [d, slot] = destination(s, dest, output, input);
@@ -231,7 +271,6 @@
             if (s.owner.id && s.owner.graph) {
                 if (!s.controls) s.controls = [];
                 s.controls.push(p);
-                s.owner.controls.add(s);
             }
         }
         get value() {
@@ -272,25 +311,25 @@
     class ChannelMergerNode extends AudioNode {
         constructor(context, o={}) {
             o = dictionary(o);
-            super(internal, context, MERGER, portCount(o.numberOfInputs));
-            options(this, o);
+            super(internal, context, MERGER, o);
+            publish(nodes.get(this));
         }
     }
     class ChannelSplitterNode extends AudioNode {
         constructor(context, o={}) {
             o = dictionary(o);
-            super(internal, context, SPLITTER, portCount(o.numberOfOutputs));
-            options(this, o);
+            super(internal, context, SPLITTER, o);
+            publish(nodes.get(this));
         }
     }
     class GainNode extends AudioNode {
         constructor(context, o={}) {
             o = dictionary(o);
-            super(internal, context, GAIN);
+            super(internal, context, GAIN, o);
             const s = nodes.get(this);
             s.gain = new AudioParam(internal, s, 1, 1);
-            if (o.gain !== undefined) s.gain.value = o.gain;
-            options(this, o);
+            initial(s, s.gain, o.gain);
+            publish(s);
         }
         get gain() { return nodes.get(this).gain; }
     }
@@ -311,7 +350,7 @@
         if (!c.length && !c.userSuspended) run(c);
     }
     class AudioScheduledSourceNode extends AudioNode {
-        constructor(key, context, kind) { super(key, context, kind); }
+        constructor(key, context, kind, o) { super(key, context, kind, o); }
         get onended() { return nodes.get(this).endedHandler || null; }
         set onended(fn) {
             const s = nodes.get(this);
@@ -338,16 +377,24 @@
     class AudioBufferSourceNode extends AudioScheduledSourceNode {
         constructor(context, o={}) {
             o = dictionary(o);
-            super(internal, context, BUFFER);
+            super(internal, context, BUFFER, o);
             const s = nodes.get(this);
             s.param = new AudioParam(internal, s, 1, 1, -max, max, true);
             s.detune = new AudioParam(internal, s, 2, 0, -max, max, true);
-            looping(s, !!o.loop, o.loopStart === undefined ? 0 : number(o.loopStart),
-                    o.loopEnd === undefined ? 0 : number(o.loopEnd));
-            if (o.buffer != null) this.buffer = o.buffer;
-            if (o.playbackRate !== undefined) s.param.value = o.playbackRate;
-            if (o.detune !== undefined) s.detune.value = o.detune;
-            options(this, o);
+            const buffer = o.buffer;
+            if (buffer != null) {
+                if (!(buffer instanceof AudioBuffer)) throw new TypeError("Expected AudioBuffer");
+                s.buffer = buffer;
+                s.assigned = true;
+            }
+            initial(s, s.detune, o.detune);
+            s.loop = !!o.loop;
+            const end = o.loopEnd;
+            if (end !== undefined) s.loopEnd = number(end);
+            const start = o.loopStart;
+            if (start !== undefined) s.loopStart = number(start);
+            initial(s, s.param, o.playbackRate);
+            publish(s);
         }
         get buffer() { return nodes.get(this).buffer; }
         set buffer(v) {
@@ -373,11 +420,11 @@
     class ConstantSourceNode extends AudioScheduledSourceNode {
         constructor(context, o={}) {
             o = dictionary(o);
-            super(internal, context, CONSTANT);
+            super(internal, context, CONSTANT, o);
             const s = nodes.get(this);
             s.offset = new AudioParam(internal, s, 1, 1);
-            if (o.offset !== undefined) s.offset.value = o.offset;
-            options(this, o);
+            initial(s, s.offset, o.offset);
+            publish(s);
         }
         get offset() { return nodes.get(this).offset; }
     }
@@ -401,21 +448,22 @@
     class OscillatorNode extends AudioScheduledSourceNode {
         constructor(context, o={}) {
             o = dictionary(o);
-            super(internal, context, OSCILLATOR);
+            super(internal, context, OSCILLATOR, o);
             const s = nodes.get(this), nyquist = s.owner.rate / 2;
             s.frequency = new AudioParam(internal, s, 1, 440, -nyquist, nyquist);
             s.detune = new AudioParam(internal, s, 2, 0, -153600, 153600);
-            if (o.frequency !== undefined) s.frequency.value = o.frequency;
-            if (o.detune !== undefined) s.detune.value = o.detune;
-            if (o.periodicWave !== undefined) this.setPeriodicWave(o.periodicWave);
-            else {
-                if (o.type !== undefined && !shapes.includes(o.type)) {
-                    if (o.type === "custom") throw invalid("Missing PeriodicWave");
-                    throw new TypeError("Invalid oscillator type");
-                }
-                this.type = o.type || "sine";
-            }
-            options(this, o);
+            initial(s, s.detune, o.detune);
+            initial(s, s.frequency, o.frequency);
+            const periodic = o.periodicWave;
+            const wave = periodic === undefined ? null : waves.get(periodic);
+            if (periodic !== undefined && !wave) throw new TypeError("Expected PeriodicWave");
+            const type = o.type;
+            s.type = type === undefined ? "sine" : String(type);
+            s.shape = shapes.indexOf(s.type);
+            if (s.shape < 0 && s.type !== "custom") throw new TypeError("Invalid oscillator type");
+            if (wave) { s.type = "custom"; s.shape = 4; }
+            else if (s.shape < 0) throw invalid("Missing PeriodicWave");
+            publish(s, wave);
         }
         get type() { return nodes.get(this).type; }
         set type(v) {
@@ -438,7 +486,7 @@
     class DynamicsCompressorNode extends AudioNode {
         constructor(context, o={}) {
             o = dictionary(o);
-            super(internal, context, COMPRESSOR);
+            super(internal, context, COMPRESSOR, o);
             const s = nodes.get(this);
             s.threshold = new AudioParam(internal, s, 1, -24, -100, 0, true);
             s.knee = new AudioParam(internal, s, 2, 30, 0, 40, true);
@@ -446,10 +494,12 @@
             s.attack = new AudioParam(internal, s, 4, .003, 0, 1, true);
             s.release = new AudioParam(internal, s, 5, .25, 0, 1, true);
             s.reduction = 0;
-            for (const key of ["threshold","knee","ratio","attack","release"])
-                if (o[key] !== undefined) s[key].value = o[key];
-            options(this, o);
-            s.owner.meters.push(s);
+            initial(s, s.attack, o.attack);
+            initial(s, s.knee, o.knee);
+            initial(s, s.ratio, o.ratio);
+            initial(s, s.release, o.release);
+            initial(s, s.threshold, o.threshold);
+            publish(s);
         }
         get threshold() { return nodes.get(this).threshold; }
         get knee() { return nodes.get(this).knee; }

@@ -147,7 +147,7 @@ static Result schedule(Graph *g, os64_media_param_t *p, const Change *cmd, doubl
         if (cmd->count < 2 || !cmd->data) return OS64_GRAPH_INVALID;
         if (cmd->count > POINTS - g->points) return OS64_GRAPH_FULL;
         copy = g->allocate(cmd->count, sizeof(float));
-        if (!copy) return OS64_GRAPH_FULL;
+        if (!copy) return OS64_GRAPH_NOMEM;
         e.curve = copy;
         e.points = cmd->count;
         for (unsigned i = 0; i < e.points; ++i) copy[i] = cmd->data[i];
@@ -171,7 +171,10 @@ static Result schedule(Graph *g, os64_media_param_t *p, const Change *cmd, doubl
         unsigned extra = p->capacity ? p->capacity : 4;
         if (extra > EVENTS - g->events) extra = EVENTS - g->events;
         os64_media_segment_t *list = g->allocate(p->capacity + extra, sizeof(*list));
-        if (list) {
+        if (!list) {
+            if (copy) g->release(copy);
+            return OS64_GRAPH_NOMEM;
+        } else {
             for (unsigned i = 0; i < old; ++i) list[i] = p->segments[i];
             if (p->segments) g->release(p->segments);
             p->segments = list;
@@ -243,6 +246,35 @@ static uint64_t frame(Graph *g, double t)
     return t >= (double)INT64_MAX / g->rate ? INT64_MAX : (uint64_t)ceil(t * g->rate);
 }
 
+// The caller holds the edit lock throughout. The new node has no edges.
+// Install the wave last so a new shared table cannot outlive a failed edit.
+static Result initialize(Graph *g, Node *n, const Change *c, double now)
+{
+    const os64_media_graph_init_t *init = c->init;
+    Change channels = {.op=OS64_GRAPH_CHANNELS, .node=n->id, .a=init->channels,
+                       .b=init->mode, .c=init->discrete};
+    Result result = os64_media_graph_edit(g, &channels, now);
+    if (result) return result;
+    for (unsigned i = 0; i < n->params; ++i) {
+        if (!(init->specified & (1u << i))) continue;
+        Change set = {.op=OS64_GRAPH_AUTOMATE, .node=n->id, .target=OS64_PARAM_SET,
+                      .param=i+1, .a=init->values[i]};
+        result = os64_media_graph_edit(g, &set, now);
+        if (result) return result;
+    }
+    if (n->kind == OS64_GRAPH_BUFFER) {
+        Change loop = {.op=OS64_GRAPH_LOOP, .node=n->id, .a=init->loop,
+                       .b=init->loop_start, .c=init->loop_end};
+        return os64_media_graph_edit(g, &loop, now);
+    }
+    if (n->kind == OS64_GRAPH_OSCILLATOR) {
+        Change wave = {.op=OS64_GRAPH_WAVE, .node=n->id, .target=init->shape,
+                       .a=init->raw, .data=c->data, .count=c->count};
+        return os64_media_graph_edit(g, &wave, now);
+    }
+    return OS64_GRAPH_OK;
+}
+
 Result os64_media_graph_edit(Graph *g, Change *c, double now)
 {
     if (!g || !c || !isfinite(now) || now < 0 || !isfinite(c->a) ||
@@ -253,14 +285,20 @@ Result os64_media_graph_edit(Graph *g, Change *c, double now)
             c->target > OS64_GRAPH_SPLITTER || c->target == OS64_GRAPH_DESTINATION) return OS64_GRAPH_INVALID;
         bool ports = c->target == OS64_GRAPH_MERGER || c->target == OS64_GRAPH_SPLITTER;
         if (ports && (c->a < 1 || c->a > CHANNELS)) return OS64_GRAPH_INVALID;
+        if (g->size == NODES) return OS64_GRAPH_FULL;
         Node *made = create(g, c->node, c->target);
-        if (!made) return OS64_GRAPH_FULL;
+        if (!made) return OS64_GRAPH_NOMEM;
         if (ports) {
             made->ports = made->channels = c->a;
             made->mode = 2;
             made->discrete = c->target == OS64_GRAPH_SPLITTER;
             made->count = made->discrete ? made->ports : 1;
             made->params = 0;
+        }
+        if (c->init) {
+            Result result = initialize(g, made, c, now);
+            if (result) destroy(g, index);
+            return result;
         }
         return OS64_GRAPH_OK;
     }
@@ -304,7 +342,7 @@ Result os64_media_graph_edit(Graph *g, Change *c, double now)
         if (!wave) {
             wave = media_wave_make(g->rate, c->target, custom ? c->data : NULL,
                                     c->count, !c->a, g->allocate);
-            if (!wave) return OS64_GRAPH_FULL;
+            if (!wave) return OS64_GRAPH_NOMEM;
             if (!custom) g->builtin[c->target] = wave;
         }
         if (n->custom) { g->release(n->wave); --g->custom_waves; }

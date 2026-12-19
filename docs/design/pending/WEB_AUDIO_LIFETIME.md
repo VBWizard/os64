@@ -1,26 +1,26 @@
 # Web Audio lifetime review
 
-**Proposal for review against `4dc76fada`.** Implementation waits for review.
-The [tracker](WEB_AUDIO_TRACKER.csv) carries WA.2.13–18 and WA.1.18.
+**Reviewed design against `4dc76fada`.**
+The [tracker](WEB_AUDIO_TRACKER.csv) carries WA.2.13–19 and WA.1.18.
 The [current engine](WEB_AUDIO.md) keeps its two drivers, one libmedia
 graph, 128-frame blocks, audio algorithms and admission limits.
 
-**Decision requested.** May the Window reclaim a branch when no script
-handle, scheduled source or pending output can still use it? I propose a
-bounded forward walk of the existing graph. Run it on the control side.
+The Window can reclaim a branch when no script handle, scheduled source
+or pending output can still use it. Use a bounded forward walk of the
+existing graph on the control side.
 It must preserve a route through a shared gain and the final delayed
 samples from a compressor. A source ending is one reason to run the walk.
 A page can abandon a branch without starting a source at all.
 
-Review the three decisions that affect behavior under pressure.
+Three rules govern behavior under pressure.
 
 1. Protect a route from a held source even before its scheduled start.
    A gain with no wrapper may still be needed when playback begins.
 2. Let a private lifetime record survive either the binding or its wrapper.
    Run destruction on the Window, outside the collector.
 3. Allow a single collection and retry at a capacity boundary. Measure the
-   stall on a full live graph and reject repeated no-progress collections
-   within the same task.
+   stall against page heap size. After an unsuccessful collection wait
+   one second before forcing another for the same graph.
 
 ## Evidence and order
 
@@ -35,8 +35,8 @@ items 6 and 7. Include the configuration change in the PR description.
 | Catch 511 exceptions from `new GainNode(c, {gain: NaN})` | The next valid gain also throws | A failed constructor consumes no capacity, even before collection. |
 | Discard eight unstarted offline contexts | The ninth throws `NotSupportedError` | Recover abandoned slots. Eight retained contexts still occupy eight slots. |
 
-Land constructor rollback first, then branch reclamation and abandoned
-context cleanup. Review the binding changes independently of the DSP.
+Land constructor rollback first, then receiver checks, branch reclamation
+and abandoned context cleanup. Review the binding changes independently of the DSP.
 Reproduce each failure before fixing it. Keep the graph limit in force
 throughout. Do not add node types, change audio algorithms or enable Web
 Audio by default in this work.
@@ -65,7 +65,7 @@ would miss a retained parameter and leave those paths in place.
   bookkeeping. Do not call page-overridable setters or iterators while
   publishing, retiring or taking a snapshot.
 
-**Binding.** Give each node state and each offline context state its own
+**Binding.** Give each node state and each context state its own
 private JS token. The token owns one reference to a small native lifetime
 record. The binding holds the other reference. The record has a
 dead bit and carries no JS value, graph pointer or borrowed binding pointer.
@@ -85,7 +85,13 @@ A collected wrapper can leave a live processor behind. Keep its occupied
 binding slot until the graph returns its ID. A context that never submitted
 a render can retire as a unit, including internally scheduled sources,
 once the context and all its external handles are unreachable and no
-operation needs delivery. Live context shutdown policy stays unchanged.
+operation needs delivery. Hold a live context
+explicitly while a started source can progress or awaits activation, and
+while a promise or callback needs delivery. Polling timers may come and
+go independently. User suspension without pending work permits collection.
+A submitted offline render owns its context through the completion callback.
+An unsubmitted render with a pending suspension promise keeps its context.
+A pending decode keeps the context until delivery or explicit cancellation.
 
 ## Lifecycle and exits
 
@@ -97,7 +103,7 @@ operation needs delivery. Live context shutdown policy stays unchanged.
 | Scheduled, playing or paused | Protect started sources including future, silent, disconnected and looping ones until completion is acknowledged. A suspended clock cannot expire a tail. Preserve the existing immutable plane borrow. |
 | Source ends | Release its acquisition once rendering has stopped reading it. Freeze controls, remove the source and its edges, then deliver one `ended` event. Recheck the context after listeners. A retained wrapper stays usable. |
 | Disconnect, last handle lost or tail drained | Recompute reachability from current roots. Retire unmarked nodes and their incident edges. Return automation slots, curve data, custom waves and compressor history once. Built-in tables stay context-owned. |
-| Unstarted offline context abandoned | At a Window safe point, silently retire a dead context with no submitted job or outstanding operation requiring delivery. Fence the graph and release unrendered sources and admission. No completion event. |
+| Idle live or unstarted offline context abandoned | At a Window safe point, silently retire a dead context with no submitted job, running source, pending output or outstanding operation requiring delivery. Fence the graph and release unrendered sources and admission. No completion event. |
 | Render submitted, paused or awaiting delivery | The pending callback and private buffer stay rooted through delivery or cancellation. Dropping the caller's reference cannot suppress a promised result. A pending decode keeps its delivery rights. |
 | Explicit close, frame removal or realm retirement | Follow the [existing exit table](WEB_AUDIO.md#offline-ownership-and-exits). Invalidate admission records, unlink under the renderer list lock, fence worker borrows and release native storage. Late collection cannot touch a replacement Window. |
 
@@ -109,7 +115,7 @@ The node ID may advance on failure. It must never wrap onto a live ID.
 
 ## Reclamation algorithm
 
-1. At `d_safe_point`, process abandoned offline contexts first. Check for
+1. At `d_safe_point`, process abandoned contexts first. Check for
    deaths and sweep affected graphs after collection, source acknowledgment,
    topology changes or tail expiry. Include affected child bindings at the
    outer task boundary. Reuse the dispatch guard in `libdom/report.c`. No JS
@@ -119,7 +125,9 @@ The node ID may advance on failure. It must never wrap onto a live ID.
    Walk **outgoing** audio and parameter edges, including splitter and
    merger ports. A held unstarted source protects a route it can use later.
    An input to the destination alone confers no protection upstream.
-   An isolated cycle without a root disappears as a unit.
+   An isolated cycle without a root disappears as a unit. Any processor
+   that can emit sound without upstream input must itself be a root for
+   as long as it can do so, including future filters, delays and convolvers.
 3. Mark before moving anything. Use preallocated marks, a worklist and an
    old-to-new index map bounded by 512 nodes. Use a direct slot mapping
    and a temporary outgoing adjacency list. The transitive render order
@@ -129,13 +137,14 @@ The node ID may advance on failure. It must never wrap onto a live ID.
    to the binding. Detach storage under the lock and free it on the Window
    after unlocking. Keep sweep work linear in nodes and edges.
 4. Check capacity before mutating the graph or acquiring samples so a
-   retry cannot repeat either action. Drain already-dead records first.
+   retry cannot repeat either action. This path runs inside event dispatch
+   too. The dispatch guard applies to the periodic safe point. Drain already-dead records first.
    If still full, allow one cycle collection on the owning runtime outside
    locks, then one sweep and retry. Do this before borrowing any mutable
    record across collection. Recheck ownership and capacity afterward.
    Drain recorded deaths even after a failed retry. Suppress further
-   forced collections for that resource in this task if the retry made
-   no progress. Keep genuine allocation errors distinct.
+   forced collections for a second on that graph or binding if the
+   collection freed nothing. Keep genuine allocation errors distinct.
    At the program limit, reclaim known dead records on the owning Window.
    Do not enter another runtime to force collection. Test context, node,
    edge, event, curve and custom-wave capacity separately. Collection
@@ -185,10 +194,17 @@ loop. The cycle must release without waiting for an `ended` event.
 |---|---|
 | Host graph | Two inputs, future start, fan-out, param modulation, multiple ports, orphan cycle, disconnect and reconnect. Compare PCM and source IDs across compaction. |
 | Long-lived live context | With a fake sink, play 4,096 completed notes in bounded batches, a fresh source and gain per note. Drop references. Verify heard frames, one end per note, unchanged worker count and return to the destination after collection and drain. Repeat with a retained master gain. |
-| Script and GC | Discard 4,096 gains and unstarted sources. Retain only a parameter across collection. Hold 511 nodes, observe refusal, release one and admit one. Repeat invalid options 1,024 times with no capacity loss. Test constructor reentry and getter throws. |
-| Context pressure | Discard 32 unstarted contexts in one binding. Hold eight, refuse the ninth, drop one and retry. Fill sixteen across bindings. Keep a pending pause, render and decode alive through collection. Test an abandoned graph containing acquired input. |
+| Script and GC | Discard 4,096 gains and unstarted sources, also inside a listener. Retain only a parameter across collection. Hold 511 nodes, observe refusal, release one and admit one. Repeat invalid options 1,024 times with no capacity loss. Test constructor reentry and getter throws. |
+| Context pressure | Discard 32 of each context kind in one binding. Hold eight, refuse the ninth, drop one and retry. Fill sixteen across bindings. Keep a pending pause, render and decode alive through collection. Test an abandoned graph containing acquired input. |
 | Tail and teardown | Test mono and stereo impulses, chained compressors, suspend, final disconnect, close inside `ended`, navigation while ready and late finalization after slot reuse. Check allocation counts and sample charges independently. |
 | Browser | Rerun both DOM engines, media thread and graph tests, Yonder with frames off and on, the six numerical renders, interface comparison and the twelve pinned WPT directories. Inspect new failures individually. Keep ASan, UBSan and leak detection enabled. |
+
+**Forced collection.** With collection at each safe point, drop a playing
+context whose handler closes it, a future source, a loop and a context
+explicitly suspended during playback. Check delivery and admission separately.
+On hardware time the capacity retry with a small and large retained page
+heap. Measure successful reuse and repeated refusals across tasks during
+the one-second cooldown. Record the heap sizes and observed pauses here.
 
 **Installation cost (8).** Before default-on approval, measure the same
 root and twelve actual child bindings on hardware with the switch off and

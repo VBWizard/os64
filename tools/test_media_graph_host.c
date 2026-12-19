@@ -167,8 +167,45 @@ static void looping(void)
     os64_media_graph_free(g);
 }
 
+static unsigned allocations, fail_at, outstanding;
+static void *limited(size_t n, size_t size)
+{
+    if (++allocations == fail_at) return NULL;
+    void *p = calloc(n, size);
+    if (p) ++outstanding;
+    return p;
+}
+static void counted_free(void *p)
+{
+    assert(p && outstanding);
+    --outstanding;
+    free(p);
+}
+
+static void construction(void)
+{
+    os64_media_graph_t *g = os64_media_graph_new(48000, 1, limited, counted_free);
+    assert(g && outstanding == 2);
+    os64_media_graph_init_t init = {.channels=2, .mode=1, .specified=31};
+    // Node, state and each of the five automation lists.
+    for (unsigned i = 1; i <= 7; ++i) {
+        fail_at = allocations + i;
+        assert(EDIT(OS64_GRAPH_CREATE, 1, OS64_GRAPH_COMPRESSOR, .init=&init) == OS64_GRAPH_NOMEM);
+        assert(outstanding == 2);
+    }
+    fail_at = allocations + 4;
+    assert(EDIT(OS64_GRAPH_CREATE, 1, OS64_GRAPH_OSCILLATOR, .init=&init) == OS64_GRAPH_NOMEM);
+    assert(outstanding == 2);
+    OK(OS64_GRAPH_CREATE, 1, OS64_GRAPH_COMPRESSOR, .init=&init);
+    OK(OS64_GRAPH_RELEASE, 1);
+    assert(outstanding == 2);
+    os64_media_graph_free(g);
+    assert(!outstanding);
+}
+
 int main(void)
 {
+    construction();
     automation();
     graph();
     buffer_and_gain();
