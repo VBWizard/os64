@@ -13,7 +13,10 @@
  * `location` and `navigator` on that prototype, read-only;
  * DedicatedWorkerGlobalScope's `name`, `postMessage` and `close()` the
  * global's own, and `name` [Replaceable], so assigning it gives the global
- * a data property of that name. WorkerLocation reads the worker's URL as
+ * a data property of that name. The rest of WorkerGlobalScope's members,
+ * WindowOrWorkerGlobalScope's among them, are installed on the global by
+ * the rows a window shares, and moved to its prototype after every row
+ * (d_worker_scope_settle). WorkerLocation reads the worker's URL as
  * a URL's components are read (url.c's d_url_component); WorkerNavigator answers
  * as the window's Navigator does (classic.c), and the Chrome agent gives
  * the global what Chrome's worker has (chrome.c's put_in_place). A row of workers alone,
@@ -141,6 +144,7 @@ int d_worker_scope_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     };
     for (size_t i = 0; i < sizeof(kScope) / sizeof(kScope[0]); i++)
         if (d_accessor(dom, ctx, scope->value, kScope[i].name, scope_member, kScope[i].magic, false) < 0) return -1;
+    dom->worker_scope = scope;
     DValue *dedicated = d_retain(dom, ctx, JS_NewObjectProto(ctx, scope->value));
     if (dedicated == NULL) return -1;
     JSValue scope_function = JS_UNDEFINED;
@@ -155,6 +159,54 @@ int d_worker_scope_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         return -1;
     return location_install(dom, ctx, global) < 0 || navigator_install(dom, ctx, global) < 0 ||
            d_chrome_worker_install(dom, ctx, global) < 0 ? -1 : 0;
+}
+
+/* WHERE WorkerGlobalScope's MEMBERS LIVE: on its prototype. WebIDL puts
+ * a [Global] interface's own members on the global and an inherited
+ * interface's on that interface's prototype, and WorkerGlobalScope is
+ * DedicatedWorkerGlobalScope's parent; Chrome's worker has them there, in
+ * this order (the kit's capture), `constructor` after them. A window's
+ * global has the same members as its own, so the rows the two share
+ * install them on the global; each one the global has is moved here, and
+ * each the prototype has already (`self`, `location`, `navigator`) is
+ * moved to its place in the order. A name neither has is passed over:
+ * no row installed it for this binding. */
+int d_worker_scope_settle(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
+{
+    if (dom->worker_scope == NULL) return 0;
+    static const char *const kOrder[] = {
+        "self", "location", "onerror", "onlanguagechange", "navigator", "onrejectionhandled",
+        "onunhandledrejection", "origin", "isSecureContext", "crossOriginIsolated", "performance", "crypto",
+        "atob", "btoa", "clearInterval", "clearTimeout", "fetch", "importScripts", "queueMicrotask",
+        "reportError", "setInterval", "setTimeout", "structuredClone", "constructor",
+    };
+    JSValueConst scope = dom->worker_scope->value;
+    for (size_t i = 0; i < sizeof(kOrder) / sizeof(kOrder[0]); i++) {
+        JSAtom atom = JS_NewAtom(ctx, kOrder[i]);
+        if (atom == JS_ATOM_NULL) return -1;
+        JSValueConst from = global;
+        JSPropertyDescriptor d;
+        int found = JS_GetOwnProperty(ctx, &d, global, atom);
+        if (found == 0) {
+            from = scope;
+            found = JS_GetOwnProperty(ctx, &d, scope, atom);
+        }
+        int moved = found;
+        if (found > 0) {
+            int flags = (d.flags & (JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE | JS_PROP_ENUMERABLE | JS_PROP_GETSET)) |
+                        JS_PROP_HAS_CONFIGURABLE | JS_PROP_HAS_ENUMERABLE;
+            flags |= d.flags & JS_PROP_GETSET ? JS_PROP_HAS_GET | JS_PROP_HAS_SET
+                                              : JS_PROP_HAS_VALUE | JS_PROP_HAS_WRITABLE;
+            moved = JS_DeleteProperty(ctx, from, atom, 0) > 0 &&
+                    JS_DefineProperty(ctx, scope, atom, d.value, d.getter, d.setter, flags) > 0 ? 1 : -1;
+            JS_FreeValue(ctx, d.value);
+            JS_FreeValue(ctx, d.getter);
+            JS_FreeValue(ctx, d.setter);
+        }
+        JS_FreeAtom(ctx, atom);
+        if (moved < 0) return -1;
+    }
+    return 0;
 }
 
 void d_worker_free(os64_dom_t *dom)

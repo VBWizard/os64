@@ -173,11 +173,42 @@ static void workers_close_case(void) {
     workers_page_drop();
 }
 
+/* A frame's departure ends the workers its document made (the binding's
+ * owner_gone) and leaves its parent's running: the page's worker answers
+ * after the frame has gone. A frame has a document only with the frames
+ * switch on. The frame's worker is named by its whole address: an
+ * about:blank frame's scripts resolve against "about:blank" (DEBTS.md). */
+static void workers_frame_case(void) {
+    if(!s_frames_switch) return;
+    workers_page("<p id=out>before</p><iframe id=a></iframe><script>var w=new Worker('page.js');"
+        "w.onmessage=function(e){document.getElementById('out').textContent=e.data}</script>");
+    frames_scripts_settle();
+    check(frames_js("var d=document.getElementById('a').contentDocument,s=d.createElement('script');"
+                    "s.text=\"window.fw=new Worker('https://fixture.test/frame.js')\";(d.body||d.documentElement).appendChild(s)"),
+        "workers frame: the frame's document makes a worker");
+    check(nscript_jobs==2,"workers frame: each worker asks for its script");
+    check(script_land("/page.js","onmessage=function(e){postMessage('page:'+e.data)}"),
+        "workers frame: the page's worker's script is landed");
+    check(script_land("/frame.js","for(;;){}"),"workers frame: the frame's worker's script is landed");
+    for(int i=0;i<2000 && yonder_workers_counts(s_workers).live<2;i++) { workers_turn(); link_nap(); }
+    check(yonder_workers_counts(s_workers).live==2,"workers frame: both workers have their threads");
+    check(frames_js("document.getElementById('a').remove()"),"workers frame: the page removes the frame");
+    frames_scripts_settle();
+    check(frames_of(&g.page,"a")==NULL,"workers frame: the frame departs");
+    check(frames_js("w.postMessage('after')"),"workers frame: the page posts to its own worker");
+    check(workers_settle(),"workers frame: the workers come to rest");
+    yonder_workers_counts_t n=yonder_workers_counts(s_workers);
+    check(n.live==1 && n.ended==1,"workers frame: the frame's worker ended with it, the page's runs on");
+    check(probe_text_is("out","page:after"),"workers frame: the page's worker answers after the frame has gone");
+    workers_page_drop();
+}
+
 static void worker_page_cases(void) {
     workers_close_case();
     workers_echo_case();
     workers_error_case();
     workers_terminate_case();
+    workers_frame_case();
     workers_bound_case();
     workers_blob_case();
     workers_missing_case();

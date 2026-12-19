@@ -635,11 +635,12 @@ struct os64_dom {
     bool browser_jobs; /* Standalone opt-in to the composed callback settings. */
     uint8_t kind;      /* D_KIND_WINDOW or D_KIND_WORKER, fixed at creation. */
     /* A worker's binding (worker.c): its name, `worker_name_length` bytes
-     * of the binding's memory (NULL for ""); its WorkerLocation; and
-     * whether its script called close(). */
+     * of the binding's memory (NULL for ""); its WorkerLocation;
+     * WorkerGlobalScope.prototype (NULL until the modern rows make it);
+     * and whether its script called close(). */
     char *worker_name;
     size_t worker_name_length;
-    DValue *worker_location;
+    DValue *worker_location, *worker_scope;
     bool worker_closing;
     /* The workers' provider (dom/workers.h), copied; in a worker, its own
      * link to its owner. The Worker objects whose workers live, each held
@@ -2506,6 +2507,9 @@ int d_file_reader_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
  * own members, a row of workers alone; the name and nothing else of the
  * worker's freed with its binding. */
 int d_worker_scope_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
+/* After every row: WorkerGlobalScope's members moved from the global to
+ * its prototype (worker.c). */
+int d_worker_scope_settle(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 void d_worker_free(os64_dom_t *dom);
 /* The Worker interface (worker.c), a row of windows and workers both; and
  * the Worker objects a binding holds, let go, each worker's host told its

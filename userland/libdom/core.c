@@ -1296,8 +1296,9 @@ static JSValue import_base(JSContext *ctx, void *opaque)
 
 /* A DEDICATED WORKER'S GLOBAL (WORKERS.md § The binding): the anchor, the
  * worker's URL, the worker floor (events and timers) and the modern rows
- * exposed to workers. No document, node, window member or style: nothing
- * installed here reads `document`, which is NULL. */
+ * exposed to workers, then WorkerGlobalScope's members moved from the
+ * global to its prototype (worker.c). No document, node, window member or
+ * style: nothing installed here reads `document`, which is NULL. */
 static int install_worker_binding(os64_dom_t *dom, JSContext *ctx)
 {
     const JSClassDef anchor_definition = {.class_name = "DOMBinding", .finalizer = clear_opaque};
@@ -1319,6 +1320,7 @@ static int install_worker_binding(os64_dom_t *dom, JSContext *ctx)
     int installed = d_event_install(dom, ctx, global);
     if (installed >= 0) installed = d_timer_install(dom, ctx, global);
     if (installed >= 0) installed = d_modern_install(dom, ctx, global);
+    if (installed >= 0) installed = d_worker_scope_settle(dom, ctx, global);
     JS_FreeValue(ctx, global);
     if (installed < 0 || !d_report_host(dom)) return -1;
     os64_js_outcome_t out;

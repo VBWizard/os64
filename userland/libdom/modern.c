@@ -34,8 +34,9 @@ typedef struct {
     /* What the row puts on window, NULL-terminated; NULL: not a window's. */
     const char *const *names;
     int (*install)(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
-    /* What it puts on a worker's global: NULL, not a worker's; kSame, the
-     * names above; or a list of its own. */
+    /* What it puts on a worker's global, or on WorkerGlobalScope.prototype
+     * where WorkerGlobalScope's members live (worker.c): NULL, not a
+     * worker's; kSame, the names above; or a list of its own. */
     const char *const *worker;
 } DModernRow;
 
@@ -256,8 +257,8 @@ static const DModernRow kModern[] = {
     /* A dedicated worker's global (worker.c): before the targets row, which
      * gives WorkerGlobalScope its parent. */
     {NULL, d_worker_scope_install,
-     (const char *const[]){"WorkerGlobalScope", "DedicatedWorkerGlobalScope", "name", "postMessage", "close",
-                           "WorkerLocation", "WorkerNavigator", NULL}},
+     (const char *const[]){"WorkerGlobalScope", "DedicatedWorkerGlobalScope", "self", "location", "navigator",
+                           "name", "postMessage", "close", "WorkerLocation", "WorkerNavigator", NULL}},
     /* The Worker interface (worker.c), before the targets row too; a
      * worker's throws NotSupportedError. */
     {(const char *const[]){"Worker", NULL}, d_worker_install, kSame},

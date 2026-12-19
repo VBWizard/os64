@@ -1,6 +1,7 @@
 /* A DEDICATED WORKER'S BINDING (WORKERS.md § The binding): no document, the
  * worker floor (events, timers) and the modern rows exposed to workers. Its
- * global gains exactly the floor's names and the table's worker names, held
+ * global and WorkerGlobalScope.prototype, where WorkerGlobalScope's members
+ * live, gain exactly the floor's names and the table's worker names, held
  * against the table as window's are (test_dom_modern.inc), so a row marked
  * for workers that installs a window's name, or reads the document, fails
  * here under the sanitizers. */
@@ -9,6 +10,37 @@
 
 /* libdom's internal.h: the harness links the binding's own objects. */
 const char *d_modern_worker_name(size_t index);
+
+/* The global's own names and WorkerGlobalScope.prototype's but its
+ * `constructor` (the global's prototype's prototype, as a binding made
+ * with the modern rows has it), sorted; NULL for none. */
+static char **worker_global_names(DomFixture *f, size_t *n)
+{
+    char **own = modern_global_names(f, n);
+    os64_js_outcome_t outcome;
+    JSContext *ctx = own != NULL ? os64_js_context(f->runtime, OS64_JS_ABI_ID, &outcome) : NULL;
+    if (ctx == NULL) return own;
+    JSValue global = JS_GetGlobalObject(ctx);
+    JSValue dedicated = JS_GetPrototype(ctx, global);
+    JSValue scope = JS_IsObject(dedicated) ? JS_GetPrototype(ctx, dedicated) : JS_UNDEFINED;
+    JSPropertyEnum *props = NULL;
+    uint32_t count = 0;
+    if (JS_IsObject(scope) && JS_GetOwnPropertyNames(ctx, &props, &count, scope, JS_GPN_STRING_MASK) == 0) {
+        own = realloc(own, sizeof(*own) * (*n + count + 1));
+        if (!own) abort();
+        for (uint32_t i = 0; i < count; i++) {
+            const char *name = JS_AtomToCString(ctx, props[i].atom);
+            if (name != NULL && strcmp(name, "constructor") != 0) own[(*n)++] = strdup(name);
+            JS_FreeCString(ctx, name);
+        }
+        JS_FreePropertyEnum(ctx, props, count);
+        qsort(own, *n, sizeof(*own), modern_name_order);
+    }
+    JS_FreeValue(ctx, scope);
+    JS_FreeValue(ctx, dedicated);
+    JS_FreeValue(ctx, global);
+    return own;
+}
 
 /* What the worker floor puts on the global beside the table's rows. */
 static const char *const kWorkerFloor[] = {"Event", "setTimeout", "setInterval", "clearTimeout", "clearInterval"};
@@ -88,7 +120,7 @@ static void dom_worker_cases(void)
         return;
     }
     size_t count = 0;
-    char **names = modern_global_names(&f, &count);
+    char **names = worker_global_names(&f, &count);
     bool exact = names != NULL && bare != NULL;
     for (size_t i = 0; exact && i < count; i++)
         if (!modern_has(bare, bare_count, names[i]) && !worker_listed(names[i])) {
@@ -106,7 +138,7 @@ static void dom_worker_cases(void)
                     d_modern_worker_name(k));
             exact = false;
         }
-    check(exact, "worker: the global gains exactly the floor's and the worker rows' names");
+    check(exact, "worker: the global and its scope gain exactly the floor's and the worker rows' names");
     modern_names_free(names, count);
     modern_names_free(bare, bare_count);
 
@@ -120,6 +152,24 @@ static void dom_worker_cases(void)
         "assert(globalThis instanceof D&&Object.prototype.toString.call(globalThis)==='[object DedicatedWorkerGlobalScope]');"
         "['self','location','navigator'].forEach(function(k){var d=Object.getOwnPropertyDescriptor(W.prototype,k);"
         "assert(d&&d.get&&!d.set&&!globalThis.hasOwnProperty(k),k+' is WorkerGlobalScope\\'s, read-only')});"
+        /* WorkerGlobalScope's members on its prototype, in Chrome's order
+         * (the kit's capture), each as the window's global has it. */
+        "var order=['self','location','onerror','onlanguagechange','navigator','onrejectionhandled',"
+        "'onunhandledrejection','origin','isSecureContext','crossOriginIsolated','performance','crypto','atob','btoa',"
+        "'clearInterval','clearTimeout','queueMicrotask','reportError','setInterval','setTimeout','structuredClone',"
+        "'constructor'];"
+        "assert(Object.getOwnPropertyNames(W.prototype).join()===order.join(),'the scope\\'s members, in order: '+"
+        "Object.getOwnPropertyNames(W.prototype).join());"
+        "order.forEach(function(k){assert(!globalThis.hasOwnProperty(k),k+' is not the global\\'s own')});"
+        "assert(Object.getOwnPropertyNames(D.prototype).join()==='constructor','the dedicated scope\\'s prototype');"
+        "var sd=Object.getOwnPropertyDescriptor(W.prototype,'setTimeout'),od=Object.getOwnPropertyDescriptor(W.prototype,'onerror');"
+        "assert(typeof sd.value==='function'&&sd.writable&&sd.configurable,'a method keeps its shape');"
+        "assert(od.get&&od.set&&od.configurable,'a handler keeps its shape');"
+        "var lc=function(){};onlanguagechange=lc;"
+        "assert(self.onlanguagechange===lc&&!globalThis.hasOwnProperty('onlanguagechange'),'a handler set through the prototype');"
+        "onlanguagechange=null;"
+        "assert(self.setTimeout===setTimeout&&typeof atob('YQ==')==='string'&&self.structuredClone(1)===1&&"
+        "typeof performance.now()==='number','the moved members answer from the prototype, bare and on self');"
         "assert(self===globalThis&&W.prototype.__lookupGetter__('self').call(undefined)===globalThis);"
         "var threw=0;try{new W()}catch(e){threw=e instanceof TypeError}assert(threw,'WorkerGlobalScope is illegal to make');"
         "threw=0;try{new WorkerLocation()}catch(e){threw=e instanceof TypeError}assert(threw,'so is WorkerLocation');"
