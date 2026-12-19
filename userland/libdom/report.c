@@ -860,16 +860,43 @@ static void here_location(os64_dom_t *dom, JSContext *ctx, uint32_t *line, uint3
  * another site's script "Script error." and nothing else, so no page reads
  * another site's failure; any other names the script's address and the
  * place the error was made. */
-static JSValue error_event(os64_dom_t *dom, JSContext *ctx, JSValueConst error, uint32_t script, bool running)
-{
-    if (script_muted(dom, script)) return d_error_event_new(dom, ctx, "Script error.", "", 0, 0, JS_NULL);
+typedef struct {
+    char message[OS64_JS_MESSAGE_CAP + 16];
+    const char *filename;      /* the binding's, while it lives */
     uint32_t line, col;
-    error_location(ctx, error, &line, &col);
-    char text[OS64_JS_MESSAGE_CAP], message[OS64_JS_MESSAGE_CAP + 16];
+} ErrorFacts;
+
+static void error_facts(os64_dom_t *dom, JSContext *ctx, JSValueConst error, uint32_t script, bool running,
+                        ErrorFacts *f)
+{
+    if (script_muted(dom, script)) {
+        *f = (ErrorFacts){.filename = ""};
+        os64_strcopy(f->message, sizeof(f->message), "Script error.");
+        return;
+    }
+    error_location(ctx, error, &f->line, &f->col);
+    char text[OS64_JS_MESSAGE_CAP];
     d_error_text(dom, ctx, error, text, sizeof(text));
-    os64_snprintf(message, sizeof(message), "Uncaught %s", text);
-    if (line == 0 && running) here_location(dom, ctx, &line, &col);
-    return d_error_event_new(dom, ctx, message, script_address(dom, script), line, col, error);
+    os64_snprintf(f->message, sizeof(f->message), "Uncaught %s", text);
+    if (f->line == 0 && running) here_location(dom, ctx, &f->line, &f->col);
+    f->filename = script_address(dom, script);
+}
+
+static JSValue error_event(os64_dom_t *dom, JSContext *ctx, JSValueConst error, uint32_t script, const ErrorFacts *f)
+{
+    return d_error_event_new(dom, ctx, f->message, f->filename, f->line, f->col,
+                             script_muted(dom, script) ? JS_NULL : error);
+}
+
+/* An error a worker's global did not cancel (nothing listened, or nothing
+ * cancelled it) goes on to its owner, where HTML's "report an exception"
+ * for a worker continues: an ErrorEvent at the Worker object. */
+static void worker_unhandled(os64_dom_t *dom, const ErrorFacts *f)
+{
+    if (!d_is_worker(dom) || dom->workers.report == NULL) return;
+    os64_dom_worker_report_t report = {.message = f->message, .filename = f->filename != NULL ? f->filename : "",
+                                       .line = f->line, .column = f->col};
+    dom->workers.report(dom->workers.opaque, dom->worker_link, &report);
 }
 
 /* Fires `event` at window inside the open task, through os64_js_call:
@@ -905,13 +932,21 @@ void d_report_error(os64_dom_t *dom, JSContext *ctx, JSValueConst error, uint32_
         pending_push(dom, ctx, error, true, script);
         return;
     }
-    if (running != OS64_JS_OK || !os64_dom_listens(dom, "error")) return;
-    JSValue event = error_event(dom, ctx, error, script, true);
+    bool listens = os64_dom_listens(dom, "error");
+    if (running != OS64_JS_OK || (!listens && !d_is_worker(dom))) return;
+    ErrorFacts facts;
+    error_facts(dom, ctx, error, script, true, &facts);
+    if (!listens) {
+        worker_unhandled(dom, &facts);
+        return;
+    }
+    JSValue event = error_event(dom, ctx, error, script, &facts);
     if (JS_IsException(event)) { discard(ctx); return; }
     dom->reporting_error = true;
     int result = d_dispatch(dom, ctx, event, NULL);
     dom->reporting_error = false;
     JS_FreeValue(ctx, event);
+    if (result > 0) worker_unhandled(dom, &facts);
     /* The callers carry on as after any reported error; a runtime that
      * failed under the dispatch fails their next step again. */
     if (result < 0 && JS_HasException(ctx)) discard(ctx);
@@ -924,14 +959,19 @@ void d_errors_fire(os64_dom_t *dom, os64_js_outcome_t *outcome)
     while (dom->errors != NULL) {
         uint32_t script;
         JSValue error = pending_pop(dom, true, &script);
-        if (ctx != NULL && d_delivery_active(dom) && !sticky(outcome->status) && os64_dom_listens(dom, "error")) {
-            JSValue event = error_event(dom, ctx, error, script, false);
+        bool listens = ctx != NULL && os64_dom_listens(dom, "error");
+        if (ctx != NULL && d_delivery_active(dom) && !sticky(outcome->status) && (listens || d_is_worker(dom))) {
+            ErrorFacts facts;
+            error_facts(dom, ctx, error, script, false, &facts);
+            JSValue event = listens ? error_event(dom, ctx, error, script, &facts) : JS_UNDEFINED;
             if (JS_IsException(event)) discard(ctx);
+            else if (JS_IsUndefined(event)) worker_unhandled(dom, &facts);
             else {
                 dom->reporting_error = true;
-                fire_event(dom, event, outcome);
+                bool cancelled = fire_event(dom, event, outcome);
                 dom->reporting_error = false;
                 JS_FreeValue(ctx, event);
+                if (!cancelled && !sticky(outcome->status)) worker_unhandled(dom, &facts);
             }
         }
         JS_FreeValueRT(dom->engine, error);

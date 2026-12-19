@@ -2,12 +2,16 @@
 #define OS64_DOM_WORKERS_H
 
 #include <dom/dom.h>
+#include <dom/windows.h>
 
 #pragma GCC visibility push(default)
 
 /* A PAGE'S DEDICATED WORKERS (WORKERS.md; its § W1, as built, is this
  * header's record). A worker is a thread of the host's with a runtime of
- * its own, whose binding is made here with no document. */
+ * its own, whose binding is made here with no document. A worker is a
+ * link, as another window is (dom/windows.h): the host names it with a
+ * token, libdom hands it packs, and the host hands each back to the other
+ * side's binding from its own loop. */
 
 /* A DEDICATED WORKER'S BINDING (WORKERS.md § The binding), made on the
  * worker's thread in its own runtime, which holds no other binding: no
@@ -21,17 +25,90 @@
  * thread, with host_opaque; memory and the blob store are read there. The
  * global gets the worker floor (events, timers) and the modern rows
  * exposed to workers. `name` is the worker's (`new Worker`'s option),
- * `name_length` bytes, copied. */
+ * `name_length` bytes, copied. `link` is the worker's token, which its
+ * posts and its reports name to the provider (os64_dom_set_workers on
+ * this binding). */
 typedef struct {
     const os64_dom_options_t *options;
     const char *name;
     size_t name_length;
+    os64_dom_link_t link;
 } os64_dom_worker_settings_t;
 os64_dom_t *os64_dom_create_worker(os64_js_runtime_t *, const os64_dom_worker_settings_t *, os64_js_outcome_t *);
 
 /* Whether the worker's script has called close(): the host runs no task
  * of it after the one that called. False for a window's binding. */
 bool os64_dom_worker_closed(const os64_dom_t *);
+
+/* `new Worker`'s credentials option (HTML's RequestCredentials), for the
+ * fetch of the script. */
+typedef enum {
+    OS64_DOM_CREDENTIALS_SAME_ORIGIN,
+    OS64_DOM_CREDENTIALS_OMIT,
+    OS64_DOM_CREDENTIALS_INCLUDE,
+} os64_dom_credentials_t;
+
+/* An error a worker's global did not cancel, as its ErrorEvent read:
+ * "Uncaught ..." and where it was made. Borrowed for the call. */
+typedef struct {
+    const char *message;
+    const char *filename;
+    uint32_t line, column;
+} os64_dom_worker_report_t;
+
+/* THE PROVIDER, one type for both sides; each side calls the verbs that
+ * are its own, on the thread that runs its binding. */
+typedef struct {
+    void *opaque;
+    /* The owner's side, `new Worker`: `source` the binding whose realm
+     * ran the constructor, which owns the worker; `url` absolute, already
+     * of the owner's origin or a blob: or data: URL; `name` `name_length`
+     * bytes. Answers the worker's token, or OS64_DOM_NO_LINK when no
+     * worker can be started, which the object hears as the `error` of a
+     * script that could not be fetched. The worker's messages, errors and
+     * end come back through os64_dom_worker_message, _error and _ended on
+     * `source`. */
+    os64_dom_link_t (*start)(void *opaque, os64_dom_t *source, const char *url, const char *name,
+                             size_t name_length, os64_dom_credentials_t credentials);
+    /* Both sides: OS64_DOM_LINK_POST to the other (`origin` and
+     * `target_origin` NULL), the pack's ownership passing to the host when
+     * the answer is OK. CLOSED: the worker has ended, or is ending:
+     * nothing done, and nothing thrown. */
+    os64_dom_link_answer_t (*link)(void *opaque, os64_dom_link_t worker, const os64_dom_link_ask_t *ask);
+    /* The owner's side, terminate(): once a worker. */
+    void (*terminate)(void *opaque, os64_dom_link_t worker);
+    /* The worker's side: an error its global did not cancel. */
+    void (*report)(void *opaque, os64_dom_link_t worker, const os64_dom_worker_report_t *report);
+} os64_dom_workers_t;
+
+/* The provider, copied; NULL takes it away. With none, `new Worker`
+ * makes an object that hears `error` and nothing else, and a worker's
+ * postMessage goes nowhere. */
+void os64_dom_set_workers(os64_dom_t *dom, const os64_dom_workers_t *workers);
+
+/* What the host hands back, each run NOW as one task of `dom`, between
+ * tasks, on its thread: the owner for `worker`'s messages, errors and end
+ * (the binding `start` was given), or the worker's own binding for its
+ * owner's messages (`worker` its own link). The bytes are borrowed. A
+ * message fires `message` (or `messageerror`) at the Worker object or the
+ * worker's global, with origin "" and no source; at an object whose
+ * worker was terminated, or whose end was taken, it is dropped
+ * (UNHEARD). */
+os64_dom_arrival_t os64_dom_worker_message(os64_dom_t *dom, os64_dom_link_t worker, const uint8_t *pack,
+                                           size_t pack_length, os64_dom_arrival_refusal_t *refusal,
+                                           os64_js_outcome_t *outcome);
+/* The worker's report, an ErrorEvent at the Worker object (error null),
+ * and when nothing cancelled it there the same values at the owner's
+ * global. OS64_JS_OK when it fired or was dropped; BAD_ARGUMENT for a
+ * missing argument or a call inside a task. */
+os64_js_status_t os64_dom_worker_error(os64_dom_t *dom, os64_dom_link_t worker, const os64_dom_worker_report_t *report,
+                                       os64_js_outcome_t *outcome);
+/* The worker has ended and its token names nothing now: `failed` (its
+ * script could not be fetched or could not be run) fires a plain `error`
+ * at the object first. The object is let go of, and no message reaches it
+ * after. */
+os64_js_status_t os64_dom_worker_ended(os64_dom_t *dom, os64_dom_link_t worker, bool failed,
+                                       os64_js_outcome_t *outcome);
 
 #pragma GCC visibility pop
 

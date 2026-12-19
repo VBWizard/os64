@@ -51,7 +51,7 @@ static void dom_worker_cases(void)
 {
     os64_js_config_t config = fixture_config();
     os64_dom_options_t options = worker_options_for_test();
-    os64_dom_worker_settings_t settings = {&options, "w\0one", 5};
+    os64_dom_worker_settings_t settings = {&options, "w\0one", 5, OS64_DOM_NO_LINK};
     os64_js_outcome_t out;
 
     /* The doors a worker's binding refuses. */
@@ -60,12 +60,12 @@ static void dom_worker_cases(void)
           "worker: no settings is refused");
     os64_dom_options_t classic = options;
     classic.modern = false;
-    os64_dom_worker_settings_t off = {&classic, NULL, 0};
+    os64_dom_worker_settings_t off = {&classic, NULL, 0, OS64_DOM_NO_LINK};
     check(os64_dom_create_worker(f.runtime, &off, &out) == NULL && out.status == OS64_JS_BAD_ARGUMENT,
           "worker: a worker is a Modern Web surface");
     os64_dom_options_t nowhere = options;
     nowhere.url = NULL;
-    os64_dom_worker_settings_t unplaced = {&nowhere, NULL, 0};
+    os64_dom_worker_settings_t unplaced = {&nowhere, NULL, 0, OS64_DOM_NO_LINK};
     check(os64_dom_create_worker(f.runtime, &unplaced, &out) == NULL && out.status == OS64_JS_BAD_ARGUMENT,
           "worker: a worker has its script's URL");
     worker_fixture_free(&f);
@@ -146,7 +146,8 @@ static void dom_worker_cases(void)
         "assert(typeof close==='function'&&close.length===0&&globalThis.hasOwnProperty('close'));"
         "assert(typeof fetch==='undefined'&&typeof XMLHttpRequest==='undefined'&&typeof FileReader==='undefined',"
         "'the relay\\'s surface waits for it');"
-        "assert(typeof postMessage==='undefined','a window\\'s postMessage is not a worker\\'s');"
+        "assert(typeof postMessage==='function'&&globalThis.hasOwnProperty('postMessage')&&postMessage.length===1);"
+        "postMessage({unheard:1});"
         "assert('onmessage' in globalThis&&'onerror' in globalThis&&'onunhandledrejection' in globalThis);"
         "assert(!('ononline' in globalThis)&&!('onoffline' in globalThis),'Chrome\\'s worker has neither');"
         "assert(!('timing' in performance)&&!('navigation' in performance)&&typeof performance.now()==='number');"
@@ -200,4 +201,292 @@ static void dom_worker_cases(void)
     }
     check(refused == allocations, "worker: every allocation of the creation is mandatory");
     printf("Worker DOM: refused each of %zu binding allocation points\n", allocations);
+}
+
+/* A WORKER IS A LINK (WORKERS.md § The binding): a window's binding and a
+ * worker's, each with a host that records what it is asked and keeps the
+ * packs it takes, the packs then carried to the other side by hand, as
+ * yonder's loop carries them across threads. */
+
+typedef struct {
+    bool refuse;                       /* start answers OS64_DOM_NO_LINK */
+    os64_dom_link_answer_t answer;     /* what link answers */
+    int starts, posts, terminates, reports;
+    os64_dom_link_t given, terminated;
+    char url[256], name[64];
+    size_t name_length;
+    os64_dom_credentials_t credentials;
+    uint8_t *pack[16];
+    size_t length[16];
+    char message[256], filename[256];
+    uint32_t line, column;
+} WorkerHost;
+
+static os64_dom_link_t worker_host_start(void *opaque, os64_dom_t *source, const char *url, const char *name,
+                                         size_t name_length, os64_dom_credentials_t credentials)
+{
+    WorkerHost *h = opaque;
+    (void)source;
+    h->starts++;
+    snprintf(h->url, sizeof(h->url), "%s", url);
+    h->name_length = name_length < sizeof(h->name) ? name_length : sizeof(h->name);
+    memcpy(h->name, name, h->name_length);
+    h->credentials = credentials;
+    if (h->refuse) return OS64_DOM_NO_LINK;
+    return h->given = ((os64_dom_link_t)h->starts << 4) | 15;
+}
+
+static os64_dom_link_answer_t worker_host_link(void *opaque, os64_dom_link_t worker, const os64_dom_link_ask_t *ask)
+{
+    WorkerHost *h = opaque;
+    (void)worker;
+    if (ask->verb != OS64_DOM_LINK_POST || h->answer != OS64_DOM_LINK_OK) return h->answer;
+    if (h->posts < 16) {
+        h->pack[h->posts] = ask->pack;
+        h->length[h->posts] = ask->pack_length;
+    } else {
+        os64_dom_pack_free(ask->pack);
+    }
+    h->posts++;
+    return OS64_DOM_LINK_OK;
+}
+
+static void worker_host_terminate(void *opaque, os64_dom_link_t worker)
+{
+    WorkerHost *h = opaque;
+    h->terminates++;
+    h->terminated = worker;
+}
+
+static void worker_host_report(void *opaque, os64_dom_link_t worker, const os64_dom_worker_report_t *report)
+{
+    WorkerHost *h = opaque;
+    (void)worker;
+    h->reports++;
+    snprintf(h->message, sizeof(h->message), "%s", report->message);
+    snprintf(h->filename, sizeof(h->filename), "%s", report->filename);
+    h->line = report->line;
+    h->column = report->column;
+}
+
+/* fixture_free's steps for a window freed while a worker's fixture still
+ * lives: the native counts are the worker's teardown's to check, after
+ * both are gone. */
+static void worker_window_free(DomFixture *f)
+{
+    memory_balanced(f->binding, "worker link: the window before drain");
+    os64_dom_drain(f->binding);
+    check(os64_dom_registry_count(f->binding) == 0, "worker link: the window's drain releases its values");
+    os64_js_destroy(f->runtime);
+    os64_dom_free(f->binding);
+    os64_page_state_free(f->state);
+    os64_html_document_free(f->document);
+    memset(f, 0, sizeof(*f));
+}
+
+static void worker_host_free(WorkerHost *h)
+{
+    for (int i = 0; i < h->posts && i < 16; i++) os64_dom_pack_free(h->pack[i]);
+    h->posts = 0;
+}
+
+#define WORKER_THROWS "function throws(f,k){try{f()}catch(e){return typeof k==='string'?e.name===k:e instanceof k}return false}"
+
+static void dom_worker_link_cases(void)
+{
+    WorkerHost page = {0}, inner = {0};
+    os64_js_outcome_t out;
+    os64_dom_arrival_refusal_t refusal;
+    os64_dom_options_t options = os64_dom_default_options();
+    options.modern = true;
+    options.url = "https://page.test/dir/page.html";
+    options.now_ms = p2b_now_ms;
+    options.now_us = p2b_now_us;
+    options.entropy = blob_entropy;
+    DomFixture w = fixture_base(0, 0, 0);
+    if (w.runtime != NULL && w.state != NULL) w.binding = os64_dom_create(w.runtime, w.document, w.state, &options, &out);
+    check(w.binding != NULL, "worker link: the window's binding is made");
+    if (w.binding == NULL) {
+        fixture_free(&w);
+        return;
+    }
+    const os64_dom_workers_t page_provider = {&page, worker_host_start, worker_host_link, worker_host_terminate,
+                                              worker_host_report};
+    os64_dom_set_workers(w.binding, &page_provider);
+
+    dom_script(&w, WORKER_ASSERT WORKER_THROWS
+        "assert(typeof Worker==='function'&&Worker.length===1&&Object.getPrototypeOf(Worker)===EventTarget);"
+        "var P=Worker.prototype;assert(Object.getPrototypeOf(P)===EventTarget.prototype);"
+        "assert(['postMessage','terminate','onmessage','onerror'].every(function(k){return P.hasOwnProperty(k)}));"
+        "assert(!('onmessageerror' in P),'Chrome\\'s Worker has no onmessageerror');"
+        "assert(throws(function(){Worker('w.js')},TypeError),'new is needed');"
+        "assert(throws(function(){new Worker()},TypeError),'a URL is needed');"
+        "assert(throws(function(){new Worker('https://other.test/w.js')},'SecurityError'));"
+        "assert(throws(function(){new Worker('http://[')},'SyntaxError'));"
+        "assert(throws(function(){new Worker('w.js',{type:'module'})},'NotSupportedError'));"
+        "assert(throws(function(){new Worker('w.js',{type:'x'})},TypeError));"
+        "assert(throws(function(){new Worker('w.js',{credentials:'x'})},TypeError));"
+        "assert(throws(function(){new Worker('w.js',5)},TypeError));",
+        "worker link: the constructor's errors");
+    check(page.starts == 0, "worker link: a constructor that throws starts nothing");
+
+    dom_script(&w, WORKER_ASSERT WORKER_THROWS
+        "globalThis.got=[];globalThis.errs=[];"
+        "globalThis.w=new Worker('w.js',{name:'n\\u00e9',credentials:'include'});"
+        "assert(w instanceof Worker&&w instanceof EventTarget);"
+        "w.onmessage=function(e){got.push(e.data,e.origin,e.source,e.ports.length,e instanceof MessageEvent)};"
+        "w.addEventListener('error',function(e){errs.push(e.constructor.name+':'+e.message+':'+e.filename+':'+"
+        "e.lineno+':'+e.colno+':'+e.error+':'+e.cancelable)});"
+        "w.postMessage({a:[1,2]});w.postMessage(1,[]);w.postMessage(2,{transfer:[]});"
+        "assert(throws(function(){w.postMessage()},TypeError));"
+        "assert(throws(function(){w.postMessage(1,5)},TypeError));"
+        "assert(throws(function(){w.postMessage(function(){})},'DataCloneError'));"
+        "var mc=new MessageChannel();"
+        "assert(throws(function(){w.postMessage(mc.port1,[mc.port1])},'DataCloneError'),'a port cannot cross yet');"
+        "var b=new ArrayBuffer(8);w.postMessage(b,[b]);assert(b.byteLength===0,'a buffer taken is detached');",
+        "worker link: start and post");
+    os64_dom_link_t first = page.given;
+    check(page.starts == 1 && first != OS64_DOM_NO_LINK && !strcmp(page.url, "https://page.test/dir/w.js") &&
+          page.name_length == 3 && !memcmp(page.name, "n\xc3\xa9", 3) &&
+          page.credentials == OS64_DOM_CREDENTIALS_INCLUDE,
+          "worker link: start is given the URL resolved, the name and the credentials");
+    check(page.posts == 4, "worker link: each post the page made reached the host, and no refused one");
+    page.answer = OS64_DOM_LINK_CLOSED;
+    dom_script(&w, WORKER_ASSERT "var c=new ArrayBuffer(8);w.postMessage(c,[c]);assert(c.byteLength===8);",
+               "worker link: a post the host does not take detaches nothing");
+    page.answer = OS64_DOM_LINK_FULL;
+    dom_script(&w, WORKER_ASSERT WORKER_THROWS "assert(throws(function(){w.postMessage(1)},'QuotaExceededError'));",
+               "worker link: a full link refuses");
+    page.answer = OS64_DOM_LINK_OK;
+    check(page.posts == 4, "worker link: neither reached the host");
+
+    /* The worker's side. */
+    os64_js_config_t config = fixture_config();
+    DomFixture k = {.runtime = create_fixture(&config)};
+    os64_dom_options_t inner_options = worker_options_for_test();
+    inner_options.url = "https://page.test/dir/w.js";
+    os64_dom_worker_settings_t settings = {&inner_options, "n\xc3\xa9", 3, first};
+    k.binding = os64_dom_create_worker(k.runtime, &settings, &out);
+    check(k.binding != NULL, "worker link: the worker's binding is made");
+    if (k.binding == NULL) {
+        worker_host_free(&page);
+        worker_window_free(&w);
+        worker_fixture_free(&k);
+        return;
+    }
+    const os64_dom_workers_t inner_provider = {&inner, NULL, worker_host_link, NULL, worker_host_report};
+    os64_dom_set_workers(k.binding, &inner_provider);
+    dom_script(&k, WORKER_ASSERT WORKER_THROWS
+        "assert(name==='n\\u00e9');"
+        "assert(throws(function(){new Worker('w.js')},'NotSupportedError'),'no nested worker');"
+        "globalThis.heard=[];"
+        "onmessage=function(e){heard.push(e.data);"
+        "postMessage({echo:e.data,origin:e.origin,source:e.source,ports:e.ports.length})};"
+        "addEventListener('messageerror',function(e){heard.push('me:'+e.data)});",
+        "worker link: the worker listens");
+    check(os64_dom_worker_message(k.binding, first, page.pack[0], page.length[0], &refusal, &out) ==
+          OS64_DOM_ARRIVAL_MESSAGE && !refusal.unread, "worker link: the page's message fires at the worker's global");
+    check(os64_dom_worker_message(k.binding, first + 16, page.pack[0], page.length[0], &refusal, &out) ==
+          OS64_DOM_ARRIVAL_UNHEARD, "worker link: a worker hears its own link alone");
+    static const uint8_t junk[3] = {1, 2, 3};
+    check(os64_dom_worker_message(k.binding, first, junk, sizeof(junk), &refusal, &out) == OS64_DOM_ARRIVAL_ERROR &&
+          refusal.rule != 0, "worker link: bytes that are no pack are a messageerror");
+    check(os64_dom_worker_message(k.binding, first, page.pack[3], page.length[3], &refusal, &out) ==
+          OS64_DOM_ARRIVAL_MESSAGE, "worker link: a transferred buffer arrives");
+    dom_script(&k, WORKER_ASSERT
+        "assert(heard.length===3&&heard[0].a[1]===2&&heard[1]==='me:null',heard.join());"
+        "assert(heard[2] instanceof ArrayBuffer&&heard[2].byteLength===8);",
+        "worker link: what the worker heard");
+    check(inner.posts == 2, "worker link: the worker's answers reached its host");
+
+    check(os64_dom_worker_message(w.binding, first, inner.pack[0], inner.length[0], &refusal, &out) ==
+          OS64_DOM_ARRIVAL_MESSAGE, "worker link: the worker's message fires at the Worker object");
+    dom_script(&w, WORKER_ASSERT
+        "assert(got.length===5&&got[0].echo.a[1]===2&&got[0].origin===''&&got[0].source===null&&got[0].ports===0);"
+        "assert(got[1]===''&&got[2]===null&&got[3]===0&&got[4]===true,'origin \"\", no source, no ports');",
+        "worker link: what the page heard");
+
+    /* An error the worker's global did not cancel goes to its host; one it
+     * cancelled does not. */
+    dom_script(&k, "reportError(new Error('boom'));", "worker link: an error in the worker");
+    check(inner.reports == 1 && !strcmp(inner.message, "Uncaught Error: boom") &&
+          !strcmp(inner.filename, "https://page.test/dir/w.js"),
+          "worker link: an error nothing cancelled is reported to the owner");
+    dom_script(&k, "onerror=function(){return true};reportError(new Error('quiet'));onerror=null;"
+                   "addEventListener('error',function(e){e.preventDefault()},{once:true});reportError(new Error('q2'));",
+               "worker link: errors the worker cancels");
+    check(inner.reports == 1, "worker link: a cancelled error stays in the worker");
+    dom_script(&k, WORKER_ASSERT
+        "onerror=function(m,f,l,c,e){globalThis.five=[m,f,l,c,e&&e.message]};reportError(new Error('loud'));"
+        "onerror=null;assert(five[0]==='Uncaught Error: loud'&&five[1]==='https://page.test/dir/w.js'&&five[4]==='loud');",
+        "worker link: the worker's onerror has its five arguments");
+    check(inner.reports == 2 && !strcmp(inner.message, "Uncaught Error: loud"),
+          "worker link: an onerror that returns nothing does not cancel");
+
+    dom_script(&w, "globalThis.winerr=[];onerror=function(m,f,l,c,e){winerr.push(m+'|'+f+'|'+l+'|'+c+'|'+e)};",
+               "worker link: the page listens for errors");
+    const os64_dom_worker_report_t report = {"Uncaught Error: boom", "https://page.test/dir/w.js", 3, 7};
+    check(os64_dom_worker_error(w.binding, first, &report, &out) == OS64_JS_OK, "worker link: the error door");
+    dom_script(&w, WORKER_ASSERT
+        "assert(errs[0]==='ErrorEvent:Uncaught Error: boom:https://page.test/dir/w.js:3:7:null:true',errs[0]);"
+        "assert(winerr[0]==='Uncaught Error: boom|https://page.test/dir/w.js|3|7|null',winerr[0]);",
+        "worker link: an ErrorEvent at the Worker, then at the page's global");
+    dom_script(&w, "w.onerror=function(e){e.preventDefault()};", "worker link: the page cancels");
+    check(os64_dom_worker_error(w.binding, first, &report, &out) == OS64_JS_OK, "worker link: the error door again");
+    dom_script(&w, WORKER_ASSERT "assert(errs.length===2&&winerr.length===1,errs.length+' '+winerr.length);",
+               "worker link: cancelled at the Worker, the page's global hears nothing");
+
+    /* An end: a failure fires a plain error, and nothing is heard after. */
+    dom_script(&w, "globalThis.w2=new Worker('data:text/javascript,1');"
+                   "w2.onerror=function(e){errs.push('w2:'+e.constructor.name+':'+e.cancelable)};"
+                   "w2.onmessage=function(){got.push('late')};", "worker link: a data: worker");
+    os64_dom_link_t second = page.given;
+    check(page.starts == 2 && second != first && !strncmp(page.url, "data:", 5), "worker link: a data: URL starts");
+    check(os64_dom_worker_ended(w.binding, second, true, &out) == OS64_JS_OK, "worker link: the end door");
+    check(os64_dom_worker_message(w.binding, second, inner.pack[0], inner.length[0], &refusal, &out) ==
+          OS64_DOM_ARRIVAL_UNHEARD, "worker link: nothing reaches an ended worker's object");
+    dom_script(&w, WORKER_ASSERT "assert(errs[2]==='w2:Event:true'&&got.length===5,errs.join());",
+               "worker link: a failed end is a plain cancelable error");
+
+    /* A worker the host cannot start: its object hears error from a task. */
+    page.refuse = true;
+    dom_script(&w, "globalThis.w3=new Worker('w.js');w3.onerror=function(e){errs.push('w3:'+e.type)};",
+               "worker link: a worker the host refuses");
+    page.refuse = false;
+    for (int i = 0; i < 8 && os64_dom_message_fire(w.binding, &out); i++) {}
+    dom_script(&w, WORKER_ASSERT "assert(errs[3]==='w3:error',errs.join());",
+               "worker link: the refused worker's object hears error");
+
+    /* terminate(): told once, then nothing heard, posted or fired. */
+    int posts = page.posts;
+    dom_script(&w, "w.terminate();w.terminate();w.postMessage('after');", "worker link: terminate");
+    check(page.terminates == 1 && page.terminated == first && page.posts == posts,
+          "worker link: terminate is told once, and a post after it goes nowhere");
+    check(os64_dom_worker_message(w.binding, first, inner.pack[0], inner.length[0], &refusal, &out) ==
+          OS64_DOM_ARRIVAL_UNHEARD, "worker link: a terminated worker's message is dropped");
+    check(os64_dom_worker_error(w.binding, first, &report, &out) == OS64_JS_OK &&
+          os64_dom_worker_ended(w.binding, first, true, &out) == OS64_JS_OK, "worker link: its error and end");
+    dom_script(&w, WORKER_ASSERT "assert(errs.length===4&&winerr.length===1&&got.length===5);",
+               "worker link: a terminated worker's object hears nothing");
+
+    /* A Worker nothing references is held while its worker lives. */
+    dom_script(&w, "(function(){var x=new Worker('w.js');x.onmessage=function(e){globalThis.kept=e.data}})();",
+               "worker link: a worker dropped at once");
+    os64_dom_link_t dropped = page.given;
+    os64_js_outcome_t gc;
+    JS_RunGC(JS_GetRuntime(os64_js_context(w.runtime, OS64_JS_ABI_ID, &gc)));
+    check(os64_dom_worker_message(w.binding, dropped, inner.pack[0], inner.length[0], &refusal, &out) ==
+          OS64_DOM_ARRIVAL_MESSAGE, "worker link: a dropped Worker is held while its worker lives");
+    dom_script(&w, WORKER_ASSERT "assert(kept.echo.a[1]===2);", "worker link: and hears its message");
+
+    /* close(): the worker hears nothing after. */
+    dom_script(&k, "close();", "worker link: the worker closes");
+    check(os64_dom_worker_closed(k.binding) &&
+          os64_dom_worker_message(k.binding, first, page.pack[0], page.length[0], &refusal, &out) ==
+          OS64_DOM_ARRIVAL_UNHEARD, "worker link: a closed worker hears nothing");
+
+    worker_host_free(&page);
+    worker_host_free(&inner);
+    worker_window_free(&w);
+    worker_fixture_free(&k);
 }

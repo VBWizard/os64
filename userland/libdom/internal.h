@@ -641,6 +641,12 @@ struct os64_dom {
     size_t worker_name_length;
     DValue *worker_location;
     bool worker_closing;
+    /* The workers' provider (dom/workers.h), copied; in a worker, its own
+     * link to its owner. The Worker objects whose workers live, each held
+     * until its end is taken (worker.c). */
+    os64_dom_workers_t workers;
+    os64_dom_link_t worker_link;
+    struct DWorkerObject *workers_live;
     bool closed;
     bool departure_finishing, departure_finished;
     bool installing;
@@ -2221,7 +2227,9 @@ void d_report_free(os64_dom_t *dom);
  * fired now when a script is running, which is HTML's timing, or else left
  * for the task's next turn between calls. `script` is the script whose
  * failure it is, which decides whether it is muted. Nothing with the switch off, while an
- * error event is being fired, or after a sticky failure. */
+ * error event is being fired, or after a sticky failure. In a worker, an
+ * error nothing cancelled (nothing listening included) goes to the
+ * provider's `report` (dom/workers.h). */
 void d_report_error(os64_dom_t *dom, JSContext *ctx, JSValueConst error, uint32_t script);
 /* d_report for `script`'s failure (event.c): a nested dispatch's listener's,
  * or reportError's, whose script is the one that called it. d_report
@@ -2492,6 +2500,10 @@ int d_file_reader_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
  * worker's freed with its binding. */
 int d_worker_scope_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 void d_worker_free(os64_dom_t *dom);
+/* The Worker interface (worker.c), a row of windows and workers both; and
+ * the Worker objects a binding holds, let go at its drain. */
+int d_worker_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
+void d_workers_drain(os64_dom_t *dom);
 /* WorkerNavigator.prototype's members (classic.c), answered as the
  * window's Navigator answers each, and navigator.languages (window.c). */
 int d_worker_navigator_install(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype);
@@ -3091,6 +3103,25 @@ typedef struct {
  * slot (D_UNPACK_LANE). */
 DClone *d_clone_unpack(os64_dom_t *dom, JSContext *ctx, const uint8_t *bytes, size_t length,
                        const DLaneSource *source, DUnpackRefusal *refusal);
+/* A message that crossed to `dom` as a pack (window_open.inc): from
+ * another window, or between a worker and its owner. */
+typedef struct {
+    const uint8_t *pack;
+    size_t pack_length;
+    const char *origin;            /* event.origin */
+    const DLaneSource *lanes;      /* where its ports came from; NULL refuses a port */
+    os64_dom_arrival_refusal_t *refusal;
+    bool refused;                  /* it became a messageerror */
+    bool unpacked;                 /* the pack became a record: the lanes it names opened here */
+} DArrival;
+/* The event a message's task fires, made in the task: `source` its source
+ * (held by the event), its data the pack read in the target's realm and
+ * its ports those the pack carried (each lane opened by the unpack, and
+ * landed once the event exists), or messageerror with the rule broken
+ * when the bytes are no pack (or, rule 0, when the read threw something a
+ * page may catch). A pack that breaks a lane's rule sets the refusal's
+ * `lane`. JS_EXCEPTION when the engine failed. */
+JSValue d_arrival_event(os64_dom_t *dom, JSContext *ctx, DArrival *a, JSValueConst source);
 /* The lanes a pack's transfer slots name, from its bytes alone, each given
  * to `each` in slot order (os64_dom_pack_lanes is the host's face of it). */
 os64_dom_pack_lanes_t d_clone_pack_lanes(const uint8_t *bytes, size_t length, uint8_t introducer,
@@ -3140,6 +3171,13 @@ int d_clone_setup(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 int d_clone_transfer(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *argv, int at, JSValue **list,
                      size_t *count);
 int d_clone_objects(JSContext *ctx, const JSValue *list, size_t count);
+/* postMessage(message, transfer) and postMessage(message, {transfer})
+ * (message.c): argv[1] told apart as WebIDL's overload resolution tells a
+ * sequence from a dictionary, the list each an object, freed by the
+ * caller with d_sequence_free whatever this answers. 0, or -1 with an
+ * exception pending. */
+int d_post_transfer(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *argv, JSValue **transfer,
+                    size_t *count);
 int d_clone_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 int d_message_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 double d_performance_now(const os64_dom_t *dom);

@@ -261,8 +261,9 @@ static void first_report(os64_dom_t *dom, JSContext *ctx, JSValueConst error, co
 }
 
 /* An exception the binding caught itself: the first is kept for the task's
- * outcome (os64_dom_take_report), and each is the window's error event
- * (d_report_error), the page's (d_report) or `script`'s (d_report_as, and
+ * outcome (os64_dom_take_report), and each is the global's error event
+ * (d_report_error: a worker's, when nothing cancels it, goes on to its
+ * owner), the page's (d_report) or `script`'s (d_report_as, and
  * d_report_named when what threw is not an event handler). */
 void d_report(os64_dom_t *dom, JSContext *ctx, JSValueConst error)
 {

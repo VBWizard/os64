@@ -256,8 +256,11 @@ static const DModernRow kModern[] = {
     /* A dedicated worker's global (worker.c): before the targets row, which
      * gives WorkerGlobalScope its parent. */
     {NULL, d_worker_scope_install,
-     (const char *const[]){"WorkerGlobalScope", "DedicatedWorkerGlobalScope", "name", "close", "WorkerLocation",
-                           "WorkerNavigator", NULL}},
+     (const char *const[]){"WorkerGlobalScope", "DedicatedWorkerGlobalScope", "name", "postMessage", "close",
+                           "WorkerLocation", "WorkerNavigator", NULL}},
+    /* The Worker interface (worker.c), before the targets row too; a
+     * worker's throws NotSupportedError. */
+    {(const char *const[]){"Worker", NULL}, d_worker_install, kSame},
     /* 0f's P1b: last, since every interface whose prototype inherits
      * EventTarget.prototype is made to inherit EventTarget. */
     {(const char *const[]){"EventTarget", "Window", NULL}, d_targets_install,
