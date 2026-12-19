@@ -13,6 +13,23 @@
     const BUFFER=0, GAIN=1, CONSTANT=2, OSCILLATOR=3, COMPRESSOR=4, DESTINATION=5, MERGER=6, SPLITTER=7;
     const SET=0, LINEAR=1, EXPONENTIAL=2, TARGET=3, CURVE=4, CANCEL=5, HOLD=6;
     const modes = ["max","clamped-max","explicit"];
+    function illegal() { throw new TypeError("Illegal invocation"); }
+    function contextState(self, offline) {
+        const c = contexts.get(self);
+        if (!c || (offline !== undefined && !!c.length !== offline)) illegal();
+        return c;
+    }
+    function nodeState(self, kind) {
+        const s = nodes.get(self);
+        if (!s || (kind !== undefined && kind !== s.kind)) illegal();
+        return s;
+    }
+    function scheduled(self) {
+        const s = nodeState(self);
+        if (s.kind !== BUFFER && s.kind !== CONSTANT && s.kind !== OSCILLATOR) illegal();
+        return s;
+    }
+    function parameter(self) { return params.get(self) || illegal(); }
     function number(v) {
         v = +v;
         if (!Number.isFinite(v)) throw new TypeError("Expected a finite audio value");
@@ -199,18 +216,19 @@
             }
             nodes.set(this, s);
         }
-        get context() { return nodes.get(this).context; }
-        get numberOfInputs() { return nodes.get(this).inputs; }
-        get numberOfOutputs() { return nodes.get(this).outputs; }
-        get channelCount() { return nodes.get(this).count; }
-        set channelCount(value) { setCount(nodes.get(this), value >>> 0); }
-        get channelCountMode() { return modes[nodes.get(this).mode]; }
-        set channelCountMode(value) { setMode(nodes.get(this), modes.indexOf(String(value))); }
-        get channelInterpretation() { return nodes.get(this).discrete ? "discrete" : "speakers"; }
-        set channelInterpretation(value) { setInterpretation(nodes.get(this), String(value)); }
+        get context() { return nodeState(this).context; }
+        get numberOfInputs() { return nodeState(this).inputs; }
+        get numberOfOutputs() { return nodeState(this).outputs; }
+        get channelCount() { return nodeState(this).count; }
+        set channelCount(value) { setCount(nodeState(this), value >>> 0); }
+        get channelCountMode() { return modes[nodeState(this).mode]; }
+        set channelCountMode(value) { setMode(nodeState(this), modes.indexOf(String(value))); }
+        get channelInterpretation() { return nodeState(this).discrete ? "discrete" : "speakers"; }
+        set channelInterpretation(value) { setInterpretation(nodeState(this), String(value)); }
         connect(dest, output=0, input=0) {
+            const s = nodeState(this);
             output >>>= 0; input >>>= 0;
-            const s = nodes.get(this), [d, slot] = destination(s, dest, output, input);
+            const [d, slot] = destination(s, dest, output, input);
             if (s.owner.graph) {
                 if (s.owner.id && !s.ended && !d.ended) edit(s, CONNECT, d.id, slot, output, slot ? 0 : input);
             } else {
@@ -221,7 +239,7 @@
             if (!slot) return dest;
         }
         disconnect(dest=undefined, output=0, input=0) {
-            const s = nodes.get(this);
+            const s = nodeState(this);
             let id = -1, param = 0, from = -1, to = -1;
             if (arguments.length && (nodes.has(dest) || params.has(dest))) {
                 output >>>= 0; input >>>= 0;
@@ -245,10 +263,10 @@
     }
     class AudioDestinationNode extends AudioNode {
         constructor(key, context) { super(key, context, DESTINATION); }
-        get maxChannelCount() { return nodes.get(this).owner.channels; }
+        get maxChannelCount() { return nodeState(this, DESTINATION).owner.channels; }
     }
     function schedule(param, kind, value, time, duration=0, curve=null) {
-        const p = params.get(param), s = p.s;
+        const p = parameter(param), s = p.s;
         value = sample(value);
         time = seconds(time);
         duration = seconds(duration);
@@ -274,30 +292,31 @@
             }
         }
         get value() {
-            const p = params.get(this), s = p.s;
+            const p = parameter(this), s = p.s;
             if (s.owner.graph && s.owner.id && !s.ended)
                 p.value = Math.min(p.max, Math.max(p.min, edit(s, VALUE, 0, p.slot)));
             return p.value;
         }
         set value(v) { schedule(this, SET, v, 0); }
-        get automationRate() { return params.get(this).rate; }
+        get automationRate() { return parameter(this).rate; }
         set automationRate(v) {
-            const p = params.get(this), s = p.s;
+            const p = parameter(this), s = p.s;
             if (v !== "a-rate" && v !== "k-rate") return;
             if (p.fixed && v !== "k-rate") throw invalid("Fixed automation rate");
             if (s.owner.graph && s.owner.id && !s.ended) edit(s, RATE, 0, p.slot, +(v === "k-rate"));
             p.rate = v;
         }
-        get defaultValue() { return params.get(this).initial; }
-        get minValue() { return params.get(this).min; }
-        get maxValue() { return params.get(this).max; }
+        get defaultValue() { return parameter(this).initial; }
+        get minValue() { return parameter(this).min; }
+        get maxValue() { return parameter(this).max; }
         cancelAndHoldAtTime(time) { return schedule(this, HOLD, 0, time); }
         cancelScheduledValues(time) { return schedule(this, CANCEL, 0, time); }
         exponentialRampToValueAtTime(v, t) { return schedule(this, EXPONENTIAL, v, t); }
         linearRampToValueAtTime(v, t) { return schedule(this, LINEAR, v, t); }
-        setTargetAtTime(v, t, tau) { return schedule(this, TARGET, v, t, number(tau)); }
+        setTargetAtTime(v, t, tau) { return schedule(this, TARGET, v, t, tau); }
         setValueAtTime(v, t) { return schedule(this, SET, v, t); }
         setValueCurveAtTime(values, time, duration) {
+            parameter(this);
             const curve = Float32Array.from(values, sample);
             if (curve.length < 2) throw invalid("Curve requires two values");
             return schedule(this, CURVE, 0, time, number(duration), curve);
@@ -326,17 +345,17 @@
         constructor(context, o={}) {
             o = dictionary(o);
             super(internal, context, GAIN, o);
-            const s = nodes.get(this);
+            const s = nodeState(this, GAIN);
             s.gain = new AudioParam(internal, s, 1, 1);
             initial(s, s.gain, o.gain);
             publish(s);
         }
-        get gain() { return nodes.get(this).gain; }
+        get gain() { return nodeState(this, GAIN).gain; }
     }
-    function start(node, when, offset, duration) {
+    function start(node, s, when, offset, duration) {
         when = number(when); offset = number(offset);
         if (duration !== undefined) duration = number(duration);
-        const s = nodes.get(node), c = s.owner;
+        const c = s.owner;
         if (s.started || !c.id) throw invalid("Source cannot start");
         if (when < 0 || offset < 0 || duration < 0) throw new RangeError("Expected a nonnegative time");
         if (c.graph) {
@@ -351,17 +370,17 @@
     }
     class AudioScheduledSourceNode extends AudioNode {
         constructor(key, context, kind, o) { super(key, context, kind, o); }
-        get onended() { return nodes.get(this).endedHandler || null; }
+        get onended() { return scheduled(this).endedHandler || null; }
         set onended(fn) {
-            const s = nodes.get(this);
+            const s = scheduled(this);
             if (s.endedHandler) this.removeEventListener("ended", s.endedHandler);
             s.endedHandler = typeof fn === "function" ? fn : null;
             if (s.endedHandler) this.addEventListener("ended", s.endedHandler);
         }
-        start(when=0) { start(this, when, 0); }
+        start(when=0) { start(this, scheduled(this), when, 0); }
         stop(when=0) {
+            const s = scheduled(this);
             when = seconds(when);
-            const s = nodes.get(this);
             if (!s.started) throw invalid("Source has not started");
             if (s.owner.graph && s.owner.id && !s.ended) edit(s, STOP, 0, 0, when);
             s.stop = when;
@@ -378,7 +397,7 @@
         constructor(context, o={}) {
             o = dictionary(o);
             super(internal, context, BUFFER, o);
-            const s = nodes.get(this);
+            const s = nodeState(this, BUFFER);
             s.param = new AudioParam(internal, s, 1, 1, -max, max, true);
             s.detune = new AudioParam(internal, s, 2, 0, -max, max, true);
             const buffer = o.buffer;
@@ -396,9 +415,9 @@
             initial(s, s.param, o.playbackRate);
             publish(s);
         }
-        get buffer() { return nodes.get(this).buffer; }
+        get buffer() { return nodeState(this, BUFFER).buffer; }
         set buffer(v) {
-            const s = nodes.get(this);
+            const s = nodeState(this, BUFFER);
             if (v === undefined) v = null;
             if (v !== null && !(v instanceof AudioBuffer)) throw new TypeError("Expected AudioBuffer");
             if (v !== null && s.assigned) throw invalid("Buffer already assigned");
@@ -407,26 +426,26 @@
             if (v !== null) s.assigned = true;
             s.buffer = v;
         }
-        get playbackRate() { return nodes.get(this).param; }
-        get detune() { return nodes.get(this).detune; }
-        get loop() { return nodes.get(this).loop; }
-        set loop(v) { const s = nodes.get(this); looping(s, !!v, s.loopStart, s.loopEnd); }
-        get loopStart() { return nodes.get(this).loopStart; }
-        set loopStart(v) { const s = nodes.get(this); looping(s, s.loop, number(v), s.loopEnd); }
-        get loopEnd() { return nodes.get(this).loopEnd; }
-        set loopEnd(v) { const s = nodes.get(this); looping(s, s.loop, s.loopStart, number(v)); }
-        start(when=0, offset=0, duration) { start(this, when, offset, duration); }
+        get playbackRate() { return nodeState(this, BUFFER).param; }
+        get detune() { return nodeState(this, BUFFER).detune; }
+        get loop() { return nodeState(this, BUFFER).loop; }
+        set loop(v) { const s = nodeState(this, BUFFER); looping(s, !!v, s.loopStart, s.loopEnd); }
+        get loopStart() { return nodeState(this, BUFFER).loopStart; }
+        set loopStart(v) { const s = nodeState(this, BUFFER); looping(s, s.loop, number(v), s.loopEnd); }
+        get loopEnd() { return nodeState(this, BUFFER).loopEnd; }
+        set loopEnd(v) { const s = nodeState(this, BUFFER); looping(s, s.loop, s.loopStart, number(v)); }
+        start(when=0, offset=0, duration) { start(this, nodeState(this, BUFFER), when, offset, duration); }
     }
     class ConstantSourceNode extends AudioScheduledSourceNode {
         constructor(context, o={}) {
             o = dictionary(o);
             super(internal, context, CONSTANT, o);
-            const s = nodes.get(this);
+            const s = nodeState(this, CONSTANT);
             s.offset = new AudioParam(internal, s, 1, 1);
             initial(s, s.offset, o.offset);
             publish(s);
         }
-        get offset() { return nodes.get(this).offset; }
+        get offset() { return nodeState(this, CONSTANT).offset; }
     }
     const waves = new WeakMap(), shapes = ["sine","square","sawtooth","triangle"];
     class PeriodicWave {
@@ -449,7 +468,7 @@
         constructor(context, o={}) {
             o = dictionary(o);
             super(internal, context, OSCILLATOR, o);
-            const s = nodes.get(this), nyquist = s.owner.rate / 2;
+            const s = nodeState(this, OSCILLATOR), nyquist = s.owner.rate / 2;
             s.frequency = new AudioParam(internal, s, 1, 440, -nyquist, nyquist);
             s.detune = new AudioParam(internal, s, 2, 0, -153600, 153600);
             initial(s, s.detune, o.detune);
@@ -465,19 +484,19 @@
             else if (s.shape < 0) throw invalid("Missing PeriodicWave");
             publish(s, wave);
         }
-        get type() { return nodes.get(this).type; }
+        get type() { return nodeState(this, OSCILLATOR).type; }
         set type(v) {
-            const s = nodes.get(this);
+            const s = nodeState(this, OSCILLATOR);
             if (v === "custom") throw invalid("Use setPeriodicWave");
             const type = shapes.indexOf(v);
             if (type < 0) return;
             if (s.owner.id && !s.ended) edit(s, WAVE, type);
             s.type = v;
         }
-        get frequency() { return nodes.get(this).frequency; }
-        get detune() { return nodes.get(this).detune; }
+        get frequency() { return nodeState(this, OSCILLATOR).frequency; }
+        get detune() { return nodeState(this, OSCILLATOR).detune; }
         setPeriodicWave(value) {
-            const s = nodes.get(this), wave = waves.get(value);
+            const s = nodeState(this, OSCILLATOR), wave = waves.get(value);
             if (!wave) throw new TypeError("Expected PeriodicWave");
             if (s.owner.id && !s.ended) edit(s, WAVE, 4, 0, +wave.raw, 0, 0, wave.data);
             s.type = "custom";
@@ -487,7 +506,7 @@
         constructor(context, o={}) {
             o = dictionary(o);
             super(internal, context, COMPRESSOR, o);
-            const s = nodes.get(this);
+            const s = nodeState(this, COMPRESSOR);
             s.threshold = new AudioParam(internal, s, 1, -24, -100, 0, true);
             s.knee = new AudioParam(internal, s, 2, 30, 0, 40, true);
             s.ratio = new AudioParam(internal, s, 3, 12, 1, 20, true);
@@ -501,15 +520,15 @@
             initial(s, s.threshold, o.threshold);
             publish(s);
         }
-        get threshold() { return nodes.get(this).threshold; }
-        get knee() { return nodes.get(this).knee; }
-        get ratio() { return nodes.get(this).ratio; }
+        get threshold() { return nodeState(this, COMPRESSOR).threshold; }
+        get knee() { return nodeState(this, COMPRESSOR).knee; }
+        get ratio() { return nodeState(this, COMPRESSOR).ratio; }
         get reduction() {
-            const s = nodes.get(this);
+            const s = nodeState(this, COMPRESSOR);
             return s.owner.id ? edit(s, REDUCTION) : s.reduction;
         }
-        get attack() { return nodes.get(this).attack; }
-        get release() { return nodes.get(this).release; }
+        get attack() { return nodeState(this, COMPRESSOR).attack; }
+        get release() { return nodeState(this, COMPRESSOR).release; }
     }
     class BaseAudioContext extends EventTarget {
         constructor(key, rate, channels, length) {
@@ -521,21 +540,21 @@
             c.destination = new AudioDestinationNode(internal, this);
             c.id = host.open(rate, channels, length);
         }
-        get destination() { return contexts.get(this).destination; }
-        get sampleRate() { return contexts.get(this).rate; }
-        get currentTime() { const c = contexts.get(this); return c.id ? host.time(c.id) : c.frozen; }
-        get state() { return contexts.get(this).state; }
-        get onstatechange() { return contexts.get(this).statechange || null; }
-        set onstatechange(fn) { handler(this, contexts.get(this), "statechange", fn); }
-        createBuffer(channels, length, sampleRate) { return new AudioBuffer({numberOfChannels:channels,length,sampleRate}); }
-        createBufferSource() { return new AudioBufferSourceNode(this); }
-        createChannelMerger(numberOfInputs=6) { return new ChannelMergerNode(this, {numberOfInputs}); }
-        createChannelSplitter(numberOfOutputs=6) { return new ChannelSplitterNode(this, {numberOfOutputs}); }
-        createConstantSource() { return new ConstantSourceNode(this); }
-        createDynamicsCompressor() { return new DynamicsCompressorNode(this); }
-        createGain() { return new GainNode(this); }
-        createOscillator() { return new OscillatorNode(this); }
-        createPeriodicWave(real, imag, options={}) {
+        get destination() { return contextState(this).destination; }
+        get sampleRate() { return contextState(this).rate; }
+        get currentTime() { const c = contextState(this); return c.id ? host.time(c.id) : c.frozen; }
+        get state() { return contextState(this).state; }
+        get onstatechange() { return contextState(this).statechange || null; }
+        set onstatechange(fn) { handler(this, contextState(this), "statechange", fn); }
+        createBuffer(channels, length, sampleRate) { contextState(this); return new AudioBuffer({numberOfChannels:channels,length,sampleRate}); }
+        createBufferSource() { contextState(this); return new AudioBufferSourceNode(this); }
+        createChannelMerger(numberOfInputs=6) { contextState(this); return new ChannelMergerNode(this, {numberOfInputs}); }
+        createChannelSplitter(numberOfOutputs=6) { contextState(this); return new ChannelSplitterNode(this, {numberOfOutputs}); }
+        createConstantSource() { contextState(this); return new ConstantSourceNode(this); }
+        createDynamicsCompressor() { contextState(this); return new DynamicsCompressorNode(this); }
+        createGain() { contextState(this); return new GainNode(this); }
+        createOscillator() { contextState(this); return new OscillatorNode(this); }
+        createPeriodicWave(real, imag, options={}) { contextState(this);
             if (real === undefined || imag === undefined) throw new TypeError("Expected two coefficient arrays");
             return new PeriodicWave(this, {real, imag, disableNormalization:options.disableNormalization});
         }
@@ -553,25 +572,25 @@
                         if (success) success(buffer);
                     }
                 }
-                try { host.decode(data, finish, contexts.get(this).id); }
+                try { host.decode(data, finish, contextState(this).id); }
                 catch (error) {
                     reject(error);
                     if (failure && error.name !== "TypeError") timer(() => failure(error), 0);
                 }
             });
         }
-        get renderQuantumSize() { return 128; }
+        get renderQuantumSize() { contextState(this); return 128; }
     }
     class AudioContext extends BaseAudioContext {
         constructor(o={}) {
             if (o.sampleRate !== undefined && sample(o.sampleRate) !== 48000)
                 throw unsupported("Unsupported live context sample rate");
             super(internal, 48000, 2, 0);
-            run(contexts.get(this));
+            run(contextState(this, false));
         }
-        async close() { close(contexts.get(this)); }
+        async close() { close(contextState(this, false)); }
         async resume() {
-            const c = contexts.get(this);
+            const c = contextState(this, false);
             if (!c.id) throw invalid("AudioContext closed");
             c.userSuspended = false;
             run(c);
@@ -581,7 +600,7 @@
             });
         }
         async suspend() {
-            const c = contexts.get(this);
+            const c = contextState(this, false);
             if (!c.id) throw invalid("AudioContext closed");
             host.run(c.id, false);
             state(c, "suspended");
@@ -617,17 +636,17 @@
                 throw unsupported("Unsupported offline dimensions");
             super(internal, rate, channels, length);
         }
-        get oncomplete() { return contexts.get(this).complete || null; }
-        set oncomplete(fn) { handler(this, contexts.get(this), "complete", fn); }
-        get length() { return contexts.get(this).length; }
+        get oncomplete() { return contextState(this, true).complete || null; }
+        set oncomplete(fn) { handler(this, contextState(this, true), "complete", fn); }
+        get length() { return contextState(this, true).length; }
         async resume() {
-            const c = contexts.get(this);
+            const c = contextState(this, true);
             if (!c.id || !c.started) throw invalid("No active render");
             if (c.state === "suspended") { host.run(c.id, true); state(c, "running"); }
         }
         startRendering() {
-            const c = contexts.get(this);
             return new Promise((resolve, reject) => {
+                const c = contextState(this, true);
                 if (!c.id || c.started) throw invalid("Render already started or closed");
                 host.render(c.id, (status, buffer) => {
                     reap(c);
@@ -649,8 +668,8 @@
             });
         }
         suspend(time) {
-            const c = contexts.get(this);
             return new Promise((resolve, reject) => {
+                const c = contextState(this, true);
                 time = number(time);
                 if (!c.id) throw invalid("Audio context closed");
                 host.pause(c.id, time);
@@ -659,7 +678,7 @@
             });
         }
         async close() {
-            const c = contexts.get(this);
+            const c = contextState(this, true);
             close(c);
             if (c.abort) c.abort(new DOMException("Render stopped", "AbortError"));
             c.abort = null;
@@ -672,8 +691,11 @@
         if ([BaseAudioContext, AudioNode, AudioDestinationNode, AudioParam, AudioScheduledSourceNode].includes(ctor))
             Object.defineProperty(ctor, "length", {value:0});
         const proto = ctor.prototype;
+        const descriptor = Object.getOwnPropertyDescriptor(proto, "constructor");
+        delete proto.constructor;
         for (const key of Object.getOwnPropertyNames(proto))
-            if (key !== "constructor") Object.defineProperty(proto, key, {enumerable:true});
+            Object.defineProperty(proto, key, {enumerable:true});
+        Object.defineProperty(proto, "constructor", descriptor);
         Object.defineProperty(proto, Symbol.toStringTag, {value:ctor.name, configurable:true});
         Object.defineProperty(global, ctor.name, {value:ctor, configurable:true, writable:true});
     }

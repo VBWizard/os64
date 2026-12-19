@@ -316,6 +316,23 @@ static void audio_offline_cases(void)
         "assert(inner.gain.value===1,'nested creation survived');"
         "let error;try{new GainNode(c,{get gain(){c.close();return 1}})}catch(e){error=e.name}"
         "assert(error==='InvalidStateError','closed by getter')})()", "failed constructors return capacity and preserve reentry");
+    media_script(&f, "(()=>{const c=new OfflineAudioContext(1,4,8000);class G extends GainNode{}"
+        "const g=new G(c);let calls=0,v={valueOf(){calls++;return 0}};"
+        "assert(g.gain.value===1 && g.context===c,'subclass');"
+        "for(const fn of [()=>OscillatorNode.prototype.start.call(g,v),"
+        "()=>Object.getOwnPropertyDescriptor(OscillatorNode.prototype,'frequency').get.call(g),"
+        "()=>AudioParam.prototype.setTargetAtTime.call(g,1,2,v),()=>AudioNode.prototype.connect.call({},g,v),"
+        "()=>BaseAudioContext.prototype.createBuffer.call({},1,v,8000)]){"
+        "let bad=false;try{fn()}catch(e){bad=e instanceof TypeError}assert(bad&&!calls,'check before conversion')}"
+        "globalThis.rejections=0;for(const p of [AudioContext.prototype.close.call(c),"
+        "OfflineAudioContext.prototype.startRendering.call(g),OfflineAudioContext.prototype.suspend.call({},v)])"
+        "p.catch(e=>{if(e instanceof TypeError)rejections++});"
+        "assert(c.state==='suspended'&&!calls,'wrong context');c.close();"
+        "for(let k of [GainNode,AudioNode,AudioParam,BaseAudioContext,OfflineAudioContext])"
+        "assert(Object.getOwnPropertyNames(k.prototype).pop()==='constructor'&&k.prototype.constructor===k&&"
+        "!Object.prototype.propertyIsEnumerable.call(k.prototype,'constructor'),'prototype '+k.name)})()",
+        "audio interface receivers, conversion order and descriptors");
+    media_script(&f, "assert(rejections===3,'promise receiver errors')", "promise methods reject invalid receivers");
     media_script(&f, "globalThis.ctx=new OfflineAudioContext({length:129,sampleRate:8000});"
         "assert(ctx instanceof BaseAudioContext && ctx instanceof EventTarget && ctx.state==='suspended','base');"
         "globalThis.g=ctx.createGain();globalThis.src=ctx.createBufferSource();"
