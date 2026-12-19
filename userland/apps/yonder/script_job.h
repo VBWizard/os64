@@ -67,6 +67,10 @@ typedef struct {
 
 int64_t yonder_script_run(void *job, bool (*cancelled)(void *ctx), void *ctx, void **out);
 void yonder_script_release(void *job, void *product);
+// Whether a script the job fetched from the network, its final address
+// `url`, is muted (yonder_script_t's `muted`). A replay of a kept page
+// asks it too.
+bool yonder_script_muted(const yonder_script_job_t *job, const char *url);
 
 // The decoding rule, pure for the host's tests. A UTF-8 byte order mark
 // wins; then the response's label, else the fallback; with neither, text

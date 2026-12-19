@@ -75,9 +75,7 @@ int64_t yonder_script_run(void *job, bool (*cancelled)(void *ctx), void *ctx, vo
         return 0;
     }
     os64_strcopy(s->url, sizeof(s->url), body.url);
-    way_origin_t from;
-    way_origin_of(body.url, 0, &from);
-    s->muted = !way_origin_same(&from, &j->hooks.metadata.origin);
+    s->muted = yonder_script_muted(j, body.url);
     s->source = yonder_script_decode(body.bytes, body.len, body.charset, j->fallback, &s->length);
     os64_free(body.bytes);
     s->ok = s->source != NULL;

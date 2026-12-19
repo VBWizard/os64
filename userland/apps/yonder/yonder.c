@@ -23997,9 +23997,14 @@ static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state
 static void script_arrived(const yonder_script_job_t *job, yonder_script_t *got)
 {
     // A worker's importScripts goes to the worker that waits for it, the
-    // source with it.
+    // source with it, kept first as the worker's own script is: under the
+    // worker's token and the import's address.
     if (job->worker != 0 && job->import) {
         bool came = got != NULL && got->ok;
+        yonder_scripts_t *host = scripts_for(job->page);
+        if (host != NULL)
+            diag_keep(yonder_scripts_diag(host), YONDER_DIAG_KEPT_SCRIPT, job->token, job->url,
+                      came ? got->url : job->url, "", came ? got->source : NULL, came ? got->length : 0);
         yonder_workers_imported(s_workers, job->worker, job->relay, came, came ? got->source : NULL,
                                 came ? got->length : 0, came ? got->url : NULL, came && got->muted);
         if (came)
