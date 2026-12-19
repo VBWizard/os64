@@ -15,8 +15,16 @@ queue-microtask.any.html	It throws when given non-functions
 [excluded]
 [passing]
 queue-microtask-exceptions.any.html	It rethrows exceptions
+queue-microtask-exceptions.any.worker.html	It rethrows exceptions
 queue-microtask.any.html	It calls the callback asynchronously
 queue-microtask.any.html	It does not pass any arguments
 queue-microtask.any.html	It exists and is a function
 queue-microtask.any.html	It interleaves with promises as expected
 queue-microtask.any.html	It throws when given non-functions
+queue-microtask.any.worker.html	It calls the callback asynchronously
+queue-microtask.any.worker.html	It does not pass any arguments
+queue-microtask.any.worker.html	It exists and is a function
+queue-microtask.any.worker.html	It interleaves with promises as expected
+queue-microtask.any.worker.html	It throws when given non-functions
+queue-microtask.window.html	It interleaves with MutationObservers and promises together as expected
+queue-microtask.window.html	It interleaves with MutationObservers as expected

@@ -11,6 +11,10 @@ transform-stream-members.any.html	Transferring [object ReadableStream],[object T
 transform-stream-members.any.html	Transferring [object TransformStream],[object ReadableStream] should fail
 transform-stream-members.any.html	Transferring [object TransformStream],[object WritableStream] should fail
 transform-stream-members.any.html	Transferring [object WritableStream],[object TransformStream] should fail
+transform-stream-members.any.worker.html	Transferring [object ReadableStream],[object TransformStream] should fail
+transform-stream-members.any.worker.html	Transferring [object TransformStream],[object ReadableStream] should fail
+transform-stream-members.any.worker.html	Transferring [object TransformStream],[object WritableStream] should fail
+transform-stream-members.any.worker.html	Transferring [object WritableStream],[object TransformStream] should fail
 transform-stream.html	a TransformStream with a locked readable should not be transferable
 transform-stream.html	a TransformStream with a locked writable should not be transferable
 transform-stream.html	a TransformStream with both sides locked should not be transferable
