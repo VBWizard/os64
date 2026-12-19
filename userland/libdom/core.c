@@ -1900,9 +1900,11 @@ os64_js_status_t os64_dom_depart_finish(os64_dom_t *dom, os64_js_outcome_t *outc
     status = os64_js_realm_set_import_base(dom->realm, OS64_JS_ABI_ID, NULL, NULL, outcome);
     if (status != OS64_JS_OK) goto done;
     departure_activity_cancel(dom);
-    /* A departed binding is never reused, so its ports' lanes end here, not
-     * with the cluster's drain, which may be a whole visit away. */
+    /* A departed binding is never reused, so its ports' lanes and its
+     * workers end here, not with the cluster's drain, which may be a whole
+     * visit away. */
     d_message_far_end(dom);
+    d_workers_drain(dom);
     departure_detach(dom);
     /* The frames this document held: script stopped seeing them at the
      * departure mark (frames.c's read gate); their node holds go here, the

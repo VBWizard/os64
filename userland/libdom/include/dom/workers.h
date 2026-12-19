@@ -77,6 +77,12 @@ typedef struct {
     os64_dom_link_answer_t (*link)(void *opaque, os64_dom_link_t worker, const os64_dom_link_ask_t *ask);
     /* The owner's side, terminate(): once a worker. */
     void (*terminate)(void *opaque, os64_dom_link_t worker);
+    /* The owner's side: its document departed, or its binding was drained,
+     * with `worker` not yet handed back its end. The host ends the worker
+     * as terminate() does and never names this binding for it again (no
+     * message, error or end). Called while the binding is going, so it
+     * calls nothing of libdom's. Once a worker, a terminated one too. */
+    void (*owner_gone)(void *opaque, os64_dom_link_t worker);
     /* The worker's side: an error its global did not cancel. */
     void (*report)(void *opaque, os64_dom_link_t worker, const os64_dom_worker_report_t *report);
 } os64_dom_workers_t;

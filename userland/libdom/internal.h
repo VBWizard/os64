@@ -822,7 +822,8 @@ struct os64_dom {
     unsigned ua_brands_major;
     /* Function.prototype.toString under the Chrome agent (chrome.c):
      * Function.prototype, the engine's toString, bind and Proxy, taken at
-     * the binding's install (d_chrome_install), before any page ran, and
+     * the binding's install (d_chrome_install, a worker's
+     * d_chrome_worker_install), before any page ran, and
      * Chrome's own toString, made the first time it is put in place; NULL
      * without the Modern Web's switch. A bound function's class and a
      * proxy's are learned at Chrome's toString's first call (fn_classes),
@@ -2079,6 +2080,9 @@ void d_chrome_agent(os64_dom_t *dom);
  * whatever the agent (chrome.c): HTML's Plugin and MimeType interfaces,
  * and the intrinsics Chrome's toString uses, taken before any page runs. */
 int d_chrome_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
+/* d_chrome_install's for a dedicated worker's global (chrome.c): the
+ * intrinsics alone. */
+int d_chrome_worker_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 /* A member's receiver refused (chrome.c): Blink's "Illegal invocation"
  * while the realm's error dialect is V8's, `own` otherwise. Throws and
  * returns JS_EXCEPTION. */
@@ -2501,7 +2505,9 @@ int d_file_reader_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 int d_worker_scope_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 void d_worker_free(os64_dom_t *dom);
 /* The Worker interface (worker.c), a row of windows and workers both; and
- * the Worker objects a binding holds, let go at its drain. */
+ * the Worker objects a binding holds, let go, each worker's host told its
+ * owner is gone, at the binding's departure or its drain, whichever is
+ * first. */
 int d_worker_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 void d_workers_drain(os64_dom_t *dom);
 /* WorkerNavigator.prototype's members (classic.c), answered as the

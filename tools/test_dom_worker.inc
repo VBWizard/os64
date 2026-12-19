@@ -211,8 +211,8 @@ static void dom_worker_cases(void)
 typedef struct {
     bool refuse;                       /* start answers OS64_DOM_NO_LINK */
     os64_dom_link_answer_t answer;     /* what link answers */
-    int starts, posts, terminates, reports;
-    os64_dom_link_t given, terminated;
+    int starts, posts, terminates, reports, gones;
+    os64_dom_link_t given, terminated, gone;
     char url[256], name[64];
     size_t name_length;
     os64_dom_credentials_t credentials;
@@ -256,6 +256,13 @@ static void worker_host_terminate(void *opaque, os64_dom_link_t worker)
     WorkerHost *h = opaque;
     h->terminates++;
     h->terminated = worker;
+}
+
+static void worker_host_owner_gone(void *opaque, os64_dom_link_t worker)
+{
+    WorkerHost *h = opaque;
+    h->gones++;
+    h->gone = worker;
 }
 
 static void worker_host_report(void *opaque, os64_dom_link_t worker, const os64_dom_worker_report_t *report)
@@ -310,8 +317,9 @@ static void dom_worker_link_cases(void)
         fixture_free(&w);
         return;
     }
-    const os64_dom_workers_t page_provider = {&page, worker_host_start, worker_host_link, worker_host_terminate,
-                                              worker_host_report};
+    const os64_dom_workers_t page_provider = {.opaque = &page, .start = worker_host_start, .link = worker_host_link,
+                                              .terminate = worker_host_terminate,
+                                              .owner_gone = worker_host_owner_gone, .report = worker_host_report};
     os64_dom_set_workers(w.binding, &page_provider);
 
     dom_script(&w, WORKER_ASSERT WORKER_THROWS
@@ -374,7 +382,8 @@ static void dom_worker_link_cases(void)
         worker_fixture_free(&k);
         return;
     }
-    const os64_dom_workers_t inner_provider = {&inner, NULL, worker_host_link, NULL, worker_host_report};
+    const os64_dom_workers_t inner_provider = {.opaque = &inner, .link = worker_host_link,
+                                               .report = worker_host_report};
     os64_dom_set_workers(k.binding, &inner_provider);
     dom_script(&k, WORKER_ASSERT WORKER_THROWS
         "assert(name==='n\\u00e9');"
@@ -485,8 +494,69 @@ static void dom_worker_link_cases(void)
           os64_dom_worker_message(k.binding, first, page.pack[0], page.length[0], &refusal, &out) ==
           OS64_DOM_ARRIVAL_UNHEARD, "worker link: a closed worker hears nothing");
 
+    /* The window's drain: the host is told of each worker it still held,
+     * and of none whose end it took. */
+    check(page.gones == 0, "worker link: no owner gone before the drain");
     worker_host_free(&page);
     worker_host_free(&inner);
     worker_window_free(&w);
+    check(page.gones == 1 && page.gone == dropped, "worker link: the drain tells the host its live worker's owner is gone");
     worker_fixture_free(&k);
+}
+
+/* UNDER THE CHROME AGENT a worker's global is given what Chrome's is (the
+ * kit's capture): NavigatorUAData, WorkerNavigator's deviceMemory and
+ * userAgentData on a secure page, the native form and V8's words; no
+ * chrome, no doNotTrack, no PDF viewer. Another agent takes them away,
+ * and a `chrome` of the page's own stays. */
+static void dom_worker_chrome_cases(void)
+{
+    os64_js_outcome_t out;
+    os64_js_config_t config = fixture_config();
+    DomFixture k = {.runtime = create_fixture(&config)};
+    os64_dom_options_t options = worker_options_for_test();
+    options.memory = (uint64_t)16 << 30;
+    os64_dom_worker_settings_t settings = {&options, NULL, 0, OS64_DOM_NO_LINK};
+    k.binding = os64_dom_create_worker(k.runtime, &settings, &out);
+    check(k.binding != NULL, "worker chrome: the worker's binding is made");
+    if (k.binding == NULL) {
+        worker_fixture_free(&k);
+        return;
+    }
+    dom_script(&k, WORKER_ASSERT
+        "assert(typeof NavigatorUAData==='undefined'&&!('userAgentData' in navigator)&&!('deviceMemory' in navigator));"
+        "globalThis.chrome='mine';",
+        "worker chrome: nothing of Chrome's under yonder's own agent");
+    chrome_agent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+                   "Chrome/158.0.0.0 Safari/537.36";
+    os64_dom_set_user_agent(k.binding, chrome_agent_of, NULL);
+    dom_script(&k, WORKER_ASSERT
+        "var W=WorkerNavigator.prototype;"
+        "assert(typeof NavigatorUAData==='function'&&navigator.userAgentData instanceof NavigatorUAData);"
+        "assert(W.hasOwnProperty('userAgentData')&&W.hasOwnProperty('deviceMemory')&&navigator.deviceMemory===16);"
+        "assert(navigator.userAgentData.platform==='Windows'&&navigator.userAgentData.mobile===false);"
+        "assert(navigator.userAgentData.brands.length>0);"
+        "assert(!('doNotTrack' in navigator),'no doNotTrack in a worker');"
+        "assert(chrome==='mine','no chrome object, and the page\\'s own stays');"
+        "assert(typeof Plugin==='undefined'&&typeof MimeType==='undefined'&&typeof PluginArray==='undefined');"
+        "assert(typeof Navigator==='undefined','a worker has WorkerNavigator alone');"
+        "assert(String(Math.max)==='function max() { [native code] }',String(Math.max));"
+        "var e;try{Object.getOwnPropertyDescriptor(W,'deviceMemory').get.call({})}catch(x){e=x}"
+        "assert(e&&e.message==='Illegal invocation',e&&e.message);",
+        "worker chrome: Chrome's worker members");
+    dom_script(&k, WORKER_ASSERT
+        "globalThis.pending=navigator.userAgentData.getHighEntropyValues(['platformVersion']);"
+        "pending.then(function(v){globalThis.hev=v.platformVersion});",
+        "worker chrome: getHighEntropyValues");
+    for (int i = 0; i < 4 && os64_dom_timer_fire(k.binding, os64_dom_timer_next(k.binding), &out); i++) {}
+    dom_script(&k, WORKER_ASSERT "assert(hev==='10.0.0',String(hev));", "worker chrome: its values arrive");
+    chrome_agent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:158.0) Gecko/20100101 Firefox/158.0";
+    os64_dom_set_user_agent(k.binding, chrome_agent_of, NULL);
+    dom_script(&k, WORKER_ASSERT
+        "assert(typeof NavigatorUAData==='undefined'&&!('userAgentData' in navigator)&&!('deviceMemory' in navigator));"
+        "assert(chrome==='mine','another agent leaves the page\\'s chrome');"
+        "assert(String(Math.max)!=='function max() { [native code] }');",
+        "worker chrome: another agent takes them away");
+    worker_fixture_free(&k);
+    chrome_agent = NULL;
 }

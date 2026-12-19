@@ -15,7 +15,8 @@
  * global's own, and `name` [Replaceable], so assigning it gives the global
  * a data property of that name. WorkerLocation reads the worker's URL as
  * a URL's components are read (url.c's d_url_component); WorkerNavigator answers
- * as the window's Navigator does (classic.c). A row of workers alone,
+ * as the window's Navigator does (classic.c), and the Chrome agent gives
+ * the global what Chrome's worker has (chrome.c's put_in_place). A row of workers alone,
  * installed before the targets row, which gives the scopes' interfaces
  * EventTarget for their parent as it gives every other interface whose
  * prototype inherits EventTarget's. */
@@ -152,7 +153,8 @@ int d_worker_scope_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         d_method(dom, ctx, global, "postMessage", scope_member, 1, W_POST) < 0 ||
         d_method(dom, ctx, global, "close", scope_member, 0, W_CLOSE) < 0)
         return -1;
-    return location_install(dom, ctx, global) < 0 || navigator_install(dom, ctx, global) < 0 ? -1 : 0;
+    return location_install(dom, ctx, global) < 0 || navigator_install(dom, ctx, global) < 0 ||
+           d_chrome_worker_install(dom, ctx, global) < 0 ? -1 : 0;
 }
 
 void d_worker_free(os64_dom_t *dom)
@@ -272,9 +274,17 @@ static JSValue worker_unlist(os64_dom_t *dom, DWorkerObject *o)
     return hold;
 }
 
+/* A document that departs ends its workers, as HTML's do once their owner
+ * is no longer fully active: the host told (owner_gone, which calls
+ * nothing of ours, so it needs no loan) before the object is let go, and
+ * never asked of this binding for them again. */
 void d_workers_drain(os64_dom_t *dom)
 {
-    while (dom->workers_live != NULL) JS_FreeValueRT(dom->engine, worker_unlist(dom, dom->workers_live));
+    while (dom->workers_live != NULL) {
+        DWorkerObject *o = dom->workers_live;
+        if (dom->workers.owner_gone != NULL) dom->workers.owner_gone(dom->workers.opaque, o->link);
+        JS_FreeValueRT(dom->engine, worker_unlist(dom, o));
+    }
 }
 
 /* The plain `error` of a worker whose script could not be fetched or run. */
