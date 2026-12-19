@@ -2,7 +2,7 @@
  * dedicated worker's, each in a runtime of its own on a thread of its own,
  * under ThreadSanitizer (tools/test_dom_threads_host.sh). The DOM host
  * (test_dom_host.c) proves each binding alone; this proves what two share
- * (WORKERS.md § What two runtimes share): the class ids, libdom's and
+ * (WORKERS.md § W1, as built): the class ids, libdom's and
  * libjs's statics, reached from script on both threads at once, the blob
  * store, and a pack made on one thread and read on the other. Packs cross
  * through a queue under a mutex, as yonder's inboxes carry them
