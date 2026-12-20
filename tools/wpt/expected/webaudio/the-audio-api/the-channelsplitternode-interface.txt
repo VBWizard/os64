@@ -1,0 +1,15 @@
+# WPT's webaudio/the-audio-api/the-channelsplitternode-interface in yonder, at WPT a699fb16767be39ba3e61a8e8b6bef60383f08ee.
+# tools/test_yonder_wpt_host.c says what each section means. [required] and
+# [excluded] are written by hand; tools/test_yonder_wpt_host.sh webaudio/the-audio-api/the-channelsplitternode-interface --update
+# rewrites [passing].
+[required]
+audiochannelsplitter.html	Construction of ChannelSplitterNode
+[excluded]
+[passing]
+audiochannelsplitter.html	Construction of ChannelSplitterNode
+audiochannelsplitter.html	Functionality of ChannelSplitterNode (channel swap)
+ctor-channelsplitter.html	AudioNodeOptions immutability
+ctor-channelsplitter.html	constructor options
+ctor-channelsplitter.html	default constructor
+ctor-channelsplitter.html	initialize
+ctor-channelsplitter.html	invalid constructor

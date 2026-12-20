@@ -967,7 +967,7 @@ bool os64_dom_media_turn(os64_dom_t *dom)
     struct DMediaElements *s = dom->media_elements;
     if (!d_provider_enter(dom)) return false;
     d_audio_contexts_reap(dom);
-    bool decoded = d_audio_decode_poll(dom);
+    bool audio_ready = d_audio_jobs_poll(dom);
     uint64_t version = os64_html_version(dom->document);
     if (!s->walked || version != s->version) {
         walk(dom);
@@ -981,12 +981,12 @@ bool os64_dom_media_turn(os64_dom_t *dom)
     }
     d_mse_turn(dom);
     d_provider_leave(dom);
-    return s->head != NULL || decoded;
+    return s->head != NULL || audio_ready;
 }
 
 bool os64_dom_media_due(const os64_dom_t *dom)
 {
-    return d_delivery_active(dom) && dom->media_elements != NULL && (dom->media_elements->head != NULL || d_audio_decode_due(dom));
+    return d_delivery_active(dom) && dom->media_elements != NULL && (dom->media_elements->head != NULL || d_audio_jobs_poll(dom));
 }
 
 /* ── The tasks ──────────────────────────────────────────────────────── */
@@ -1035,7 +1035,7 @@ bool os64_dom_media_fire(os64_dom_t *dom, os64_js_outcome_t *outcome)
     if (outcome != NULL) os64_memset(outcome, 0, sizeof(*outcome));
     struct DMediaElements *s = d_delivery_active(dom) ? dom->media_elements : NULL;
     if (outcome == NULL || s == NULL) return false;
-    if (d_audio_decode_due(dom)) return d_audio_decode_fire(dom, outcome);
+    if (d_audio_jobs_poll(dom)) return d_audio_jobs_fire(dom, outcome);
     if (s->head == NULL) return false;
     DMediaTask *t = s->head;
     s->head = t->next;
