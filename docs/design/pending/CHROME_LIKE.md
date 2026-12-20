@@ -999,9 +999,10 @@ events, every other object, and the page's own constructors are not
 watched. A framed page's `location` forwards its lookups to the object
 behind it, which the engine hears nothing for, so the forward tells its
 own miss. The engine's own reads are lookups like a page's
-(`JSON.stringify` asking for `toJSON`, a promise asking for `then`), so a
-line says a name was asked for and not found; whether Chrome has it is the
-comparison's to say. yonder leaves out a name a page plainly made up (one with `_` or
+(`JSON.stringify` asking for `toJSON`), so a line says a name was asked
+for and not found; whether Chrome has it is the comparison's to say. yonder
+leaves `then` out of member lines, read or asked, since the language asks
+it of every value a promise is resolved with. yonder leaves out a name a page plainly made up (one with `_` or
 `$` outside an UPPER_CASE constant, or past 64 characters) and puts the
 line together on the stack, so a name heard before allocates nothing.
 YONDER_DIAGNOSTICS.md's paragraph on the member census says what is

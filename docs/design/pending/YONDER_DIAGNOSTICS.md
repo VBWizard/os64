@@ -267,12 +267,14 @@ What is counted and what is not:
   as a `member` line; and a page's question about one of them that found
   the name missing, in the forms above, as an `asked-member` line.
   The engine's own reads count as a page's do, since the lookup is the
-  same one: `JSON.stringify(navigator)` asks for `toJSON`, a promise
-  resolved with a watched object asks it for `then`, and `Array.from`
-  asks for `length`. So a line says a name was asked for and not found,
-  by the page or by the language on its behalf; whether another browser
-  has it is the comparison's to say, since `toJSON` is a member of some
-  interfaces and not of others.
+  same one: `JSON.stringify(navigator)` asks for `toJSON`, and
+  `Array.from` asks for `length`. So a line says a name was asked for and
+  not found, by the page or by the language on its behalf; whether
+  another browser has it is the comparison's to say, since `toJSON` is a
+  member of some interfaces and not of others. `then` alone is left out
+  of member lines, read or asked (`member_left_out`): the language asks
+  it of every value a promise is resolved with, so each platform object a
+  page's promise carried would be a line nobody asked for.
 - Not counted: elements, events, and every other object, including one
   whose chain passes through a watched one (`Object.create(navigator)`), a
   lookup that starts at a watched prototype on another object's behalf (a

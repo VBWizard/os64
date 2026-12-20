@@ -981,6 +981,15 @@ static bool member_named_as_platform(const char *name)
     return n <= 64 && !(upper && lower_seen && os64_strchr(name, '_') != NULL);
 }
 
+// Whether a member line is left out for `name` whatever its object:
+// `then`, which the language asks of every value a promise is resolved
+// with, so a platform object handed to a promise would make a line no
+// page asked for.
+static bool member_left_out(const char *name)
+{
+    return os64_strcmp(name, "then") == 0;
+}
+
 // A member the platform's own object did not have: `member:` lines of
 // the census, written `Interface.name` for an instance or a prototype and
 // `Interface::name` for the constructor itself (YONDER_DIAGNOSTICS.md).
@@ -989,7 +998,7 @@ static bool member_named_as_platform(const char *name)
 static void member_missed(void *opaque, const char *interface, const char *name, bool statics)
 {
     yonder_scripts_t *s = opaque;
-    if (!member_named_as_platform(name))
+    if (!member_named_as_platform(name) || member_left_out(name))
         return;
     char line[160];
     int n = os64_snprintf(line, sizeof(line), "%s%s%s", interface, statics ? "::" : ".", name);
@@ -1003,7 +1012,7 @@ static void member_missed(void *opaque, const char *interface, const char *name,
 static void member_asked(void *opaque, const char *interface, const char *name, bool statics)
 {
     yonder_scripts_t *s = opaque;
-    if (!member_named_as_platform(name))
+    if (!member_named_as_platform(name) || member_left_out(name))
         return;
     char line[160];
     int n = os64_snprintf(line, sizeof(line), "%s%s%s", interface, statics ? "::" : ".", name);
