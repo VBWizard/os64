@@ -1,0 +1,22 @@
+# WPT's webaudio/the-audio-api/the-gainnode-interface in yonder, at WPT a699fb16767be39ba3e61a8e8b6bef60383f08ee.
+# tools/test_yonder_wpt_host.c says what each section means. [required] and
+# [excluded] are written by hand; tools/test_yonder_wpt_host.sh webaudio/the-audio-api/the-gainnode-interface --update
+# rewrites [passing].
+[required]
+ctor-gain.html	GainNode: constructor with options
+[excluded]
+[passing]
+ctor-gain.html	GainNode: AudioNodeOptions are applied
+ctor-gain.html	GainNode: constructor with options
+ctor-gain.html	GainNode: default constructor and default attributes
+ctor-gain.html	GainNode: invalid constructor
+gain-basic.html	  gainNode.gain instanceof AudioParam is true.
+gain-basic.html	# AUDIT TASK RUNNER FINISHED: 1 tasks ran successfully.
+gain-basic.html	# AUDIT TASK RUNNER STARTED.
+gain-basic.html	< [test] All assertions passed. (total 1 assertions)
+gain-basic.html	Audit report
+gain-basic.html	Executing "test"
+gain.html	GainNode should scale gains properly across notes
+no-dezippering.html	Automation effects
+no-dezippering.html	Compare value setter and setValueAtTime
+no-dezippering.html	Dezippering of GainNode removed
