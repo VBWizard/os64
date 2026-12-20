@@ -2901,6 +2901,9 @@ void d_adopted_free(os64_dom_t *dom, DValue *entry);
  * moved for a change of its rules (adopted.c). */
 const char *d_sheet_text(const DValue *entry, size_t *length, uint64_t *key, uint64_t *generation);
 void d_sheet_text_changed(DValue *entry);
+/* A constructed sheet's constructor document (CSSOM): the window's
+ * document when the sheet was made, held for the sheet's life. */
+const os64_html_node_t *d_sheet_document(const DValue *entry);
 /* Every root adopting the constructed sheet `entry` touched, in every
  * member of the cluster (adopted.c), as d_sheet_root_touch touches. */
 void d_adopters_touch(os64_dom_t *dom, const DValue *entry);
