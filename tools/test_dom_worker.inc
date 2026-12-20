@@ -835,6 +835,20 @@ static void dom_worker_port_cases(void)
           page.rec[0].lane == relayed && os64_dom_lanes_owed(w.binding) == 0,
           "worker port: the page's settle tells the second worker PORT_CLOSE");
 
+    /* A departing owner's drain ends its workers' lanes itself, so a lane
+     * whose far port is another document's (a frame's Worker given the top
+     * document's port) does not outlive the departure. Called alone here,
+     * where the ports' own far end is not. */
+    dom_script(&w, "globalThis.w3=new Worker('w3.js');var c3=new MessageChannel();globalThis.kept3=c3.port1;"
+                   "w3.postMessage('on',[c3.port2]);",
+               "worker port: a third worker holds a lane");
+    os64_dom_link_t third = page.given;
+    check(os64_dom_lanes_live(w.binding, third) == 1, "worker port: the page holds the third worker's lane");
+    int gones = page.gones;
+    d_workers_drain(w.binding);
+    check(page.gones > gones, "worker port: the drain tells the host its workers' owner is gone");
+    check(os64_dom_lanes_live(w.binding, third) == 0, "worker port: the owner's drain ends its worker's lanes");
+
     worker_host_free(&page);
     worker_host_free(&inner);
     worker_window_free(&w);

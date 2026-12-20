@@ -259,6 +259,14 @@ static os64_dom_link_answer_t far_tell(DFarPost *post, const os64_dom_link_ask_t
                                 : lanes_tell(post->provider, post->link, ask, false, post->worker);
 }
 
+/* A refusal's words for the far end of `post`'s link, as seen from `dom`:
+ * from a worker's own scope the far end of its link is its page. */
+static const char *far_words(const os64_dom_t *dom, const DFarPost *post, const char *worker, const char *page,
+                             const char *window)
+{
+    return !post->worker ? window : d_is_worker(dom) ? page : worker;
+}
+
 /* A lane for the port `p` to cross `post`'s link on: asked of the host,
  * counted, and its far port made, RESERVED. 1, 0 when the host gives none
  * (the link is gone: the post answers nothing), or -1 with the exception
@@ -270,8 +278,10 @@ static int lane_reserve(os64_dom_t *dom, JSContext *ctx, DFarPost *post, DPort *
     if (far_tell(post, &ask) != OS64_DOM_LINK_OK || given == 0) return 0;
     DLanes *t = d_lanes(dom);
     if (lanes_open(t, post->link) >= OS64_DOM_LANES_MAX) {
-        d_error(ctx, "DataCloneError", post->worker ? "Too many MessagePorts are open to that worker"
-                                                    : "Too many MessagePorts are open to that window");
+        d_error(ctx, "DataCloneError",
+                far_words(dom, post, "Too many MessagePorts are open to that worker",
+                          "Too many MessagePorts are open to the worker's page",
+                          "Too many MessagePorts are open to that window"));
         return -1;
     }
     DLane *e = lane_add(t, post->link, given, L_RESERVED, post->worker);
@@ -342,9 +352,10 @@ static int far_post(os64_dom_t *dom, JSContext *ctx, DFarPost *post, DClone *clo
         DWaitingCount c = {0};
         waiting_each(p, transfer[i], waiting_count, &c);
         if (c.carries) {
-            d_error(ctx, "DataCloneError", post->worker
-                    ? "A MessagePort whose messages carry ports cannot be sent to a worker"
-                    : "A MessagePort whose messages carry ports cannot be sent to another window");
+            d_error(ctx, "DataCloneError",
+                    far_words(dom, post, "A MessagePort whose messages carry ports cannot be sent to a worker",
+                              "A MessagePort whose messages carry ports cannot be sent to the worker's page",
+                              "A MessagePort whose messages carry ports cannot be sent to another window"));
             return -1;
         }
         follow += c.count;
@@ -387,8 +398,10 @@ static int far_post(os64_dom_t *dom, JSContext *ctx, DFarPost *post, DClone *clo
             lanes_commit(ctx, clone, transfer, count, entries);
         } else {
             if (answer == OS64_DOM_LINK_FULL)
-                d_error(ctx, "QuotaExceededError", post->worker ? "The worker's messages are not being taken"
-                                                                : "The other window's messages are not being taken");
+                d_error(ctx, "QuotaExceededError",
+                        far_words(dom, post, "The worker's messages are not being taken",
+                                  "The page's messages are not being taken",
+                                  "The other window's messages are not being taken"));
             result = answer == OS64_DOM_LINK_FULL ? -1 : 0;
         }
     }

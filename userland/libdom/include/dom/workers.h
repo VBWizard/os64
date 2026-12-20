@@ -99,7 +99,10 @@ typedef struct {
      * it tells by os64_dom_lanes_settle, on the thread of the side that
      * holds the lane. A runtime keys its lanes by (link, lane) whatever
      * the link's kind, so a worker's token is never one of the window
-     * links' in the same runtime. */
+     * links' in the same runtime. A lane's verb may be asked through the
+     * provider of any member of the runtime (the binding's own, else the
+     * first member's that has one), so every member's must answer for
+     * every worker link of the runtime. */
     os64_dom_link_answer_t (*link)(void *opaque, os64_dom_link_t worker, const os64_dom_link_ask_t *ask);
     /* The owner's side, terminate(): once a worker. */
     void (*terminate)(void *opaque, os64_dom_link_t worker);

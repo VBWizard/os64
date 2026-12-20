@@ -449,8 +449,11 @@ static void port_post(os64_dom_t *dom, os64_dom_link_verb_t verb, uint32_t lane,
 // following on it; 1500 and above are heard by nobody, so their lanes go
 // back unread; 55 sends a lane the page will not read, 77 a record on a
 // lane whose pack the page drops, 88 closes its own port, whose close it
-// then owes, 99 sends a record on its lane and then a plain message 3, and
-// 66 is a pack that broke a lane's rule.
+// then owes, 99 sends a record on its lane and then a plain message 3, 44
+// sends PORT_BURST records on its lane and then a message 4, 33 sends a
+// record the page refuses (records 1800 to 1899 are refused on either
+// side), and 66 is a pack that broke a lane's rule.
+#define PORT_BURST 40u
 static void port_message(os64_dom_t *dom, uint32_t n, os64_dom_arrival_refusal_t *refusal)
 {
     refusal->unread = n >= 1500 && n < 2000;
@@ -468,6 +471,12 @@ static void port_message(os64_dom_t *dom, uint32_t n, os64_dom_arrival_refusal_t
     } else if (n == 99) {
         port_post(dom, OS64_DOM_LINK_PORT_POST, dom->own, 1699, NULL, 0);
         port_post(dom, OS64_DOM_LINK_POST, 0, 3, NULL, 0);
+    } else if (n == 44) {
+        for (uint32_t i = 0; i < PORT_BURST; i++)
+            port_post(dom, OS64_DOM_LINK_PORT_POST, dom->own, 500 + i, NULL, 0);
+        port_post(dom, OS64_DOM_LINK_POST, 0, 4, NULL, 0);
+    } else if (n == 33) {
+        port_post(dom, OS64_DOM_LINK_PORT_POST, dom->own, 1801, NULL, 0);
     }
 }
 
@@ -625,13 +634,17 @@ os64_dom_port_arrival_t os64_dom_port_message(os64_dom_t *dom, os64_dom_link_t l
     if (dom == kOwner) {
         check(introducer == 1, "the owner reads a worker's records as the worker's role");
         owner_heard_add("%u:%u;", lane, n);
-        return n == 2001 ? OS64_DOM_PORT_BROKEN : n >= 1600 && n < 2000 ? OS64_DOM_PORT_DROPPED
-                                                                        : OS64_DOM_PORT_DELIVERED;
+        return n == 2001                ? OS64_DOM_PORT_BROKEN
+               : n >= 1800 && n < 1900  ? OS64_DOM_PORT_REFUSED
+               : n >= 1600 && n < 2000  ? OS64_DOM_PORT_DROPPED
+                                        : OS64_DOM_PORT_DELIVERED;
     }
     check(introducer == 0, "a worker reads its owner's records as the owner's role");
     worker_heard_add("%u:%u;", lane, n);
     if (n == 2001)
         return OS64_DOM_PORT_BROKEN;
+    if (n >= 1800 && n < 1900)
+        return OS64_DOM_PORT_REFUSED;
     if (n < 1000)
         port_post(dom, OS64_DOM_LINK_PORT_POST, lane, n + 100, NULL, 0);
     return OS64_DOM_PORT_DELIVERED;
@@ -837,6 +850,15 @@ static bool expect_end(yonder_workers_t *w, os64_dom_link_t token, bool failed, 
 }
 
 static bool said(const char *text) { return strstr(s_said, text) != NULL; }
+
+// How many times `text` occurs in `in`.
+static unsigned heard_count(const char *in, const char *text)
+{
+    unsigned n = 0;
+    for (const char *at = strstr(in, text); at != NULL; at = strstr(at + 1, text))
+        n++;
+    return n;
+}
 
 // The window's loop, until `n` requests have been handed it.
 static bool wait_asked(yonder_workers_t *w, unsigned n)
@@ -1366,14 +1388,50 @@ static void case_ports(yonder_workers_t *w)
     check(__atomic_load_n(&s_rings, __ATOMIC_ACQUIRE) > 0, "a close back toward the page rings the window");
     check(owner_hears(w, "C:506;"), "and the owner is handed it");
 
+    // A burst of records: a take hands on a bounded number and lets the
+    // loop turn, and the message behind them is the take after.
+    check(post(w, t, pack_of(44), 4) == OS64_DOM_LINK_OK, "the worker sends a burst of records, then a message");
+    until = now_us() + 10u * 1000000u;
+    while (!yonder_workers_quiet(w, now_us() / 1000u) && now_us() < until) {
+        (void)yonder_workers_turn(w);
+        usleep(200);
+    }
+    s_owner_heard[0] = '\0';
+    check(!yonder_workers_take(w, kOwner, &item) && heard_count(s_owner_heard, "3:5") == 32,
+          "a take hands on 32 records and answers nothing");
+    check(!yonder_workers_take(w, kOwner, &item) && heard_count(s_owner_heard, "3:5") == PORT_BURST,
+          "the next hands on the rest");
+    got = yonder_workers_take(w, kOwner, &item);
+    uint32_t said4 = 0;
+    if (got && item.length == 4)
+        memcpy(&said4, item.pack, 4);
+    check(got && item.kind == YONDER_WORKER_ITEM_MESSAGE && said4 == 4, "and the message behind them is the next");
+    yonder_workers_ran(w, &item);
+    yonder_workers_item_free(&item);
+
+    // A record refused between tasks, on either side: dropped, its lanes
+    // closed back, and the first refusal a side meets written on the
+    // record, the worker running on.
+    const char *refused = "FAILED worker http://test/port.js: a MessagePort's message was refused between tasks "
+                          "and dropped";
+    check(post(w, t, pack_of(33), 4) == OS64_DOM_LINK_OK, "the worker sends a record the page refuses");
+    check(owner_hears(w, "3:1801;") && worker_hears(w, "C:801;"), "its lane is closed back to the worker");
+    check(heard_count(s_said, refused) == 1, "the page's refusal is written on the record");
+    check(post(w, t, pack_of(33), 4) == OS64_DOM_LINK_OK && owner_hears(w, "3:1801;3:1801;"),
+          "a second refusal on the page's side");
+    check(post_with(w, t, OS64_DOM_LINK_PORT_POST, lane, pack_of(1802), 4, NULL, 0) == OS64_DOM_LINK_OK,
+          "a record the worker refuses");
+    check(owner_hears(w, "C:802;"), "its lane is closed back to the page");
+    check(heard_count(s_said, refused) == 2, "the worker's side writes its own first refusal, once each side");
+
     check(post_with(w, t, OS64_DOM_LINK_PORT_POST, lane, pack_of(2001), 4, NULL, 0) == OS64_DOM_LINK_OK,
           "a record that breaks a lane's rule");
     expect_end(w, t, true, "a record that breaks a lane's rule fails the worker");
     check(said("FAILED worker http://test/port.js: a MessagePort's record broke a lane's rule"),
           "the failure is named on the record");
-    check(said("fact worker http://test/port.js: ports: 2 lanes given, records 4 to the worker and 6 to the page, "
-               "closes 4 and 3"),
-          "its record line counts its lanes, records and closes");
+    check(said("fact worker http://test/port.js: ports: 2 lanes given, records 5 to the worker and 48 to the page, "
+               "closes 6 and 4, dropped 1 and 4"),
+          "its record line counts its lanes, records, closes and drops");
 
     // An unread pack whose lane has the wrong role's bit breaks the rule.
     os64_dom_link_t t2 = start(w, kOwner, "http://test/port-rule.js");

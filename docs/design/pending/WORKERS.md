@@ -1230,9 +1230,13 @@ naming them, each port's waiting messages packed behind it as the ask's
 `follow`, one ask, committed once taken. Arrival
 (`os64_dom_worker_message`) opens the lanes of what it unpacks, the
 sender's role fixed by the side: the owner is 0, the worker 1. The
-owner's lanes on a link end without a word at `terminate()` and at
-`os64_dom_worker_ended` (`d_lanes_link_end`, which `os64_dom_link_ended`
-shares); a lane relayed to one of them owes its partner's close. The
+owner's lanes on a link end without a word at `terminate()`, at
+`os64_dom_worker_ended`, and when the owning document departs
+(`d_lanes_link_end`, which `os64_dom_link_ended` shares; the departure's
+`d_workers_drain` ends them too, so a lane whose far port is another
+document's, a port of the top document's posted through a frame's
+`Worker`, does not outlive the frame); a lane relayed to one of them
+owes its partner's close. The
 worker's lanes drain as its runtime retires, as a window's do.
 `windows.h`'s lane calls serve both kinds.
 
@@ -1254,15 +1258,26 @@ a `PORT` or `PORT_CLOSE` handed to the owner's runtime
 an item; the serving thread in its task loop, ahead of the task it
 would run. A take that has handed something on stops before the next
 task item and answers nothing, so that item is judged against the
-document's timers and messages by its own time; the pass then reads the
-document's message queue again (`queued_task`, `frame_queued_task`), so
-a port's message waits on nothing. A record delivered or relayed is
+document's timers and messages by its own time, and it hands on at most
+`TAKE_HANDED_MAX` before answering nothing, so a burst over a port does not hold the
+page's loop (the next pass comes straight back, since the head's time
+is still the record's); the pass then reads the document's message
+queue again (`queued_task`, `frame_queued_task`), so a port's message
+waits on nothing. That message is stamped when it is handed over
+(`os64_dom_port_message`), not when the worker posted it, so a timer
+that came due in between runs before it, where a message the worker
+posted to the `Worker` at the same moment would run first; HTML orders
+nothing between a timer's task and a port's. A record delivered or relayed is
 done; one dropped, errored or on a lane no longer known has its pack's
 lanes closed back toward the sender (`close_back`, through
 `os64_dom_pack_lanes`), and a close back toward the page rings the
 window. `REFUSED`, which a call made between tasks is not answered, is
 taken as a drop, since leaving the item at the head would ask again for
-ever. A message the runtime never unpacked (`refusal.unread`, and the
+ever, and the first such drop on each side writes a FAILED line on the
+record (`a MessagePort's message was refused between tasks and
+dropped`), the worker running on. A relay on the window's side that finds the window
+link it relays to full drops its message: a relayed pack names no lane
+to close back (DEBTS.md). A message the runtime never unpacked (`refusal.unread`, and the
 runner's `REFUSED`) has its lanes closed back the same way
 (`yonder_workers_ran` on the window's side). A close back past the
 inbox's bound fails the worker, as any item past it does; one with no
@@ -1280,7 +1295,9 @@ close one item with no storage: nothing is allocated per record beyond
 what a message costs.
 
 The record's line, when a lane was given: `ports: N lanes given,
-records N to the worker and N to the page, closes N and N`.
+records N to the worker and N to the page, closes N and N, dropped N
+and N`, the drops being the records each side's runtime did not take
+(a closed port's, a refusal, a full relay, no memory).
 
 **At each end.** `terminate()` ends the owner's lanes at the call, so a
 page that keeps posting on the port spends nothing on the record; the
@@ -1298,18 +1315,23 @@ paired with a terminated worker, or of a port to one, throws nothing.
 
 **Where it differs**: the refusals (a port not transferred, one listed
 twice, one already shipped) are DataCloneErrors in libdom's words, as
-every post's are, where Chrome names the interface and the index; and a
+every post's are, where Chrome names the interface and the index; a
 port whose waiting messages carry ports is refused (DEBTS.md), as it is
-toward another window.
+toward another window; a post to a worker that is gone leaves its
+transfer list as it was, where HTML transfers first (DEBTS.md); and a
+port sent to the worker and back stays paired through the worker's
+thread, so it ends with the worker, where Chrome's pair outlives it
+(WINDOW_OPEN.md's lanes, DIVERGENCES.md).
 
 **Proven by:** the DOM host's `--worker` part (`dom_worker_port_cases`:
 a port each way, waiting messages in order, a close through the settle,
 an unread pack closed back, a relay to a second worker, the bound of 64
 lanes, `terminate()` ending the lanes and owing a relayed partner's
-close); `tools/test_yonder_workers_host.sh` (`case_ports`: both sides'
+close, the owner's drain ending its workers' lanes); `tools/test_yonder_workers_host.sh` (`case_ports`: both sides'
 lanes, records following a `POST`, closes each way, an unread pack's
 lanes closed back from either side, an owed close settled, a dropped
-record, the rule, the bound over a `POST` and its records; ASan and
+record, the rule, the bound over a `POST` and its records, the take's
+bound, the drop counts and a refusal's line; ASan and
 UBSan, then ThreadSanitizer); the scripted-page host's
 `workers_port_case` (a port each way through yonder's own loop, a
 waiting message, `terminate()` with ports live, the record line); and

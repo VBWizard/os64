@@ -447,12 +447,17 @@ static JSValue worker_unlist(os64_dom_t *dom, DWorkerObject *o)
 /* A document that departs ends its workers, as HTML's do once their owner
  * is no longer fully active: the host told (owner_gone, which calls
  * nothing of ours, so it needs no loan) before the object is let go, and
- * never asked of this binding for them again. */
+ * never asked of this binding for them again. The lanes of each worker's
+ * link end here, as terminate() ends them, those whose far port is
+ * another document's of the runtime too (a port of the top document's
+ * posted through a frame's Worker), which that document's own departure
+ * would not reach. */
 void d_workers_drain(os64_dom_t *dom)
 {
     while (dom->workers_live != NULL) {
         DWorkerObject *o = dom->workers_live;
         if (dom->workers.owner_gone != NULL) dom->workers.owner_gone(dom->workers.opaque, o->link);
+        d_lanes_link_end(dom, o->link);
         JS_FreeValueRT(dom->engine, worker_unlist(dom, o));
     }
 }

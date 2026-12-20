@@ -222,7 +222,8 @@ uint64_t yonder_workers_next(const yonder_workers_t *w, const os64_dom_t *owner)
 // one. Once it has handed on anything that is no task (a lane's record, a
 // failure's line for the record), it stops before the next task item and
 // answers false, so that item is judged against the document's timers by
-// its own time.
+// its own time; and it hands on a bounded number before answering false,
+// so a burst of them does not hold the page's loop.
 bool yonder_workers_take(yonder_workers_t *w, const os64_dom_t *owner, yonder_worker_item_t *item);
 // What a MESSAGE the owner ran leaves to do: a pack that broke a lane's
 // rule fails the worker; one nobody unpacked (`unread`) has its lanes
