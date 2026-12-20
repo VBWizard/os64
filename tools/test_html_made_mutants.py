@@ -50,7 +50,7 @@ mutants = [
      "    p->opt.max_work = d->max_work;", ""),
     # Born started: UTF-8 text with no sniff, parsed as it is appended.
     ('born-started', CORE,
-     "    p->started = p->straight = true;", "    p->straight = true;"),
+     "        p->started = p->straight = true;", "        p->straight = true;"),
     # Its scripts carry the host's bits.
     ('script-born-marked', TREE,
      "        n->binding |= p->created_binding;", "        (void)p;"),
@@ -78,12 +78,12 @@ mutants = [
      "        d->writers--;", ""),
     # The mode outlives the parser, on its document.
     ('release-leaves-the-mode', CORE,
-     "        ((HNode *)p->root)->quirks = (uint8_t)p->status->quirks;", ""),
+     "        if (p->made)\n            ((HNode *)p->root)->quirks = (uint8_t)p->status->quirks;\n", ""),
     ('release-drops-its-own-refs', CORE,
      "    d_ref(d, p->root, true, false);\n    d_ref(d, p->html, true, false);",
      "    d_ref(d, &d->root, true, false);\n    d_ref(d, &d->html, true, false);"),
     ('destroy-abandons', CORE,
-     "    if (p->made) {\n        os64_html_parser_abandon(p);\n        return;\n    }", ""),
+     "    if (p->second) {\n        os64_html_parser_abandon(p);\n        return;\n    }", ""),
     # The writers count guards both frees.
     ('writers-guard-document-free', CORE,
      "    if (d->writers)\n        fatal(", "    if (false)\n        fatal("),
