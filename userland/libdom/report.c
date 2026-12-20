@@ -640,7 +640,8 @@ static void host_exception(void *opaque, JSContext *ctx, JSValue error)
     os64_dom_t *dom = opaque;
     uint32_t script = dom->thrown_script != D_NO_SCRIPT ? dom->thrown_script : current_script(dom);
     dom->thrown_script = D_NO_SCRIPT;
-    if (dom->escape_held && JS_VALUE_GET_PTR(dom->escape_error) == JS_VALUE_GET_PTR(error))
+    if (dom->escape_held && JS_IsObject(error)
+        && JS_VALUE_GET_PTR(dom->escape_error) == JS_VALUE_GET_PTR(error))
         script = dom->escape_script;
     escape_release(dom);
     if (!d_delivery_active(dom) || !dom->options.modern) return;
