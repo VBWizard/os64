@@ -872,6 +872,9 @@ static JSValue send_sync(os64_dom_t *dom, JSContext *ctx, JSValueConst self, con
     SyncStop stop = {.dom = dom, .due = timeout != 0 ? now_ms(dom) + timeout : 0};
     bool ran = network.run != NULL && network.run(network.opaque, request, sync_stop, &stop, &response);
     DXhr *x = xhr_state(self);
+    /* An answer that came after the timeout, between two of the host's
+     * asks, is a timeout too. */
+    if (ran && stop.due != 0 && now_ms(dom) >= stop.due) stop.timed_out = true;
     if (stop.timed_out && ran) {
         if (network.release != NULL) network.release(network.opaque, &response);
         ran = false;

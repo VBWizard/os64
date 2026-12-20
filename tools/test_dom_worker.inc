@@ -856,6 +856,23 @@ static void dom_worker_fetch_cases(void)
     check(net.run_stopped && net.runs == runs + 1 && net.releases == releases,
           "worker fetch: the timed-out request was stopped, nothing to give back");
     net.run_stalls = net.run_stopped = false;
+    /* An answer that arrives after the timeout, before the host asked
+     * again, is a timeout and is given back; one that arrives before it
+     * is the response. */
+    net.run_late_ms = 1000;
+    releases = net.releases;
+    dom_script(&k, WORKER_ASSERT
+        "var x=new XMLHttpRequest(),e=null;x.open('GET','y.txt',false);x.timeout=300;"
+        "try{x.send()}catch(c){e=c}"
+        "assert(e&&e.name==='TimeoutError',String(e));assert(x.status===0,String(x.status));",
+        "worker fetch: an answer after the timeout is a timeout");
+    check(net.releases == releases + 1, "worker fetch: the late answer was given back");
+    net.run_late_ms = 100;
+    dom_script(&k, WORKER_ASSERT
+        "var x=new XMLHttpRequest();x.open('GET','y.txt',false);x.timeout=300;x.send();"
+        "assert(x.status===200&&x.responseText==='sync',x.status+' '+x.responseText);",
+        "worker fetch: an answer before the timeout is the response");
+    net.run_late_ms = 0;
     net.run_ms = NULL;
 
     dom_script(&k, WORKER_ASSERT
