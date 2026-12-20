@@ -2618,6 +2618,11 @@ void d_fetch_abort(os64_dom_t *dom, JSContext *ctx, uint32_t token, void *answer
         d_request_end(dom, request, true);
         return;
     }
+    /* A request a kept window cut (d_requests_cut) ends by its queued
+     * failure, a network error, as other browsers' ended at the commit:
+     * an abort after the cut, the page's or a timeout signal's, has
+     * nothing left to reach. */
+    if (request != NULL && request->cut) return;
     if (request != NULL && !request->headed) {
         /* Still out: the promise rejects with the reason, and the host
          * stops. */
@@ -2789,8 +2794,9 @@ static os64_js_status_t request_step(os64_dom_t *dom, uint32_t token, int step, 
     /* Nothing waits on the token, or the answer is out of its order: a
      * whole answer or a head for a request whose head came, a piece or an
      * end for one whose head did not. An empty piece is no piece. A cut
-     * request takes its queued failure alone (`cut`), and nothing else
-     * answers it. */
+     * request takes its queued failure, never its producer's answers
+     * (`cut`), and neither an XMLHttpRequest's timeout (xhr.c) nor a
+     * fetch's signal (d_fetch_abort) answers it first. */
     bool body = step == STEP_PIECE || step == STEP_END;
     if (request == NULL || request->cut != cut || request->headed != body || (body && request->part == NULL) ||
         (step == STEP_PIECE && length == 0))

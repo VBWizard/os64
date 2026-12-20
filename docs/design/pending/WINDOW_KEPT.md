@@ -67,7 +67,8 @@ producers at the commit. Each fails in a task of its own on the window's
 message queue, in the order the requests were made: a fetch rejects with
 TypeError, an XMLHttpRequest takes its abort steps (`readystatechange` at
 DONE with status 0, then `abort` and `loadend`). An answer the producer
-still delivers for a cut request is discarded.
+still delivers for a cut request is discarded, and an XMLHttpRequest's
+timeout that comes due before the failure does nothing.
 
 ## The lifecycle
 

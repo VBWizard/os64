@@ -613,7 +613,9 @@ static void xhr_answered(os64_dom_t *dom, JSContext *ctx, DRequest *request, con
 }
 
 /* An asynchronous request's timeout: data[1] is the object, magic its
- * generation when the timer was set. */
+ * generation when the timer was set. A request a kept window cut
+ * (d_requests_cut) is left to its queued failure, which takes the abort
+ * steps, so its timeout does nothing. */
 static JSValue timeout_fired(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic, JSValue *data)
 {
     (void)self; (void)argc; (void)argv;
@@ -622,6 +624,8 @@ static JSValue timeout_fired(JSContext *ctx, JSValueConst self, int argc, JSValu
     DXhr *x = xhr_state(data[1]);
     if (x == NULL || x->generation != (uint32_t)magic || !x->send_flag) return JS_UNDEFINED;
     x->timer = 0;
+    DRequest *request = x->token != 0 ? d_request_find(dom, x->token) : NULL;
+    if (request != NULL && request->cut) return JS_UNDEFINED;
     x->timed_out = true;
     terminate(dom, x);
     return request_error(dom, ctx, data[1], "timeout", NULL) < 0 ? JS_EXCEPTION : JS_UNDEFINED;

@@ -2913,6 +2913,47 @@ static void door_keep_classic_cases(door_settled_fn settled)
     door_check(settled(), "frames door keep classic: teardown returns every allocation");
 }
 
+/* A cut XMLHttpRequest whose timeout is due before the commit's failure
+ * comes: the timer runs first, as a host's queue runs a due timer before
+ * a posted task, and does nothing; the failure takes the abort steps. A
+ * cut fetch whose signal aborts before its failure comes rejects with the
+ * failure's TypeError all the same. */
+static void door_keep_timeout_cases(door_settled_fn settled)
+{
+    DoorPage page;
+    os64_js_outcome_t out;
+    door_check(door_open(&page, true, true) && door_root(&page), "frames door keep timeout: parent");
+    DoorBlank blank = door_blank(&page, "one");
+    os64_dom_t *window = blank.child.binding;
+    DoorNet net = {0};
+    os64_dom_network_t network = {.start = door_net_start, .cancel = door_net_cancel, .opaque = &net};
+    os64_dom_set_network(window, &network);
+    door_run(blank.child.realm,
+        "globalThis.ran=[];globalThis.x=new XMLHttpRequest();x.open('GET','https://a.test/x');x.timeout=1;"
+        "for(const t of ['readystatechange','load','error','abort','timeout','loadend'])"
+        "x.addEventListener(t,()=>ran.push(t+':'+x.readyState));x.send();"
+        "globalThis.c=new AbortController();"
+        "fetch('https://a.test/f',{signal:c.signal}).then(()=>ran.push('fetch-ok'),e=>ran.push('fetch:'+e.name));",
+        "frames door keep timeout: a request with a timeout out, and a fetch with a signal");
+    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE};
+    os64_dom_keep_t *keep = os64_dom_context_keep_prepare(blank.context, 1, window, &arrival, &out);
+    os64_html_parser_t *parser = door_arrival_parser(blank.document);
+    door_check(net.started == 2 && keep && parser && os64_dom_context_keep_commit(keep, parser, &out) == OS64_JS_OK,
+        "frames door keep timeout: the keep cuts both");
+    door_arrival_feed(parser, door_arrived_html);
+    door_check(os64_dom_timer_fire(window, UINT64_MAX / 2, &out) && out.status == OS64_JS_OK,
+        "frames door keep timeout: the due timer runs first");
+    door_run(blank.child.realm, "c.abort();", "frames door keep timeout: the fetch's signal aborts");
+    unsigned fired = 0;
+    while (os64_dom_message_fire(window, &out) && fired < 4) fired++;
+    door_check(fired == 2 && os64_dom_fetches_pending(window) == 0, "frames door keep timeout: then the failures");
+    door_run(blank.child.realm,
+        "assert(ran.join()==='readystatechange:4,abort:4,loadend:4,fetch:TypeError',ran.join());",
+        "frames door keep timeout: the request aborts and never times out; the fetch rejects as cut");
+    door_close(&page);
+    door_check(settled(), "frames door keep timeout: teardown returns every allocation");
+}
+
 void dom_frames_door_cases(door_check_fn check, door_settled_fn settled, door_cut_fn cut, door_cut_end_fn cut_end)
 {
     door_check = check;
@@ -2922,6 +2963,7 @@ void dom_frames_door_cases(door_check_fn check, door_settled_fn settled, door_cu
     door_keep_refusals(settled);
     door_keep_cases(settled, cut, cut_end);
     door_keep_image_cases(settled);
+    door_keep_timeout_cases(settled);
     door_tree_cases(settled);
     door_secure_cases(settled);
     door_cluster_refusals(settled);
