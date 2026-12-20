@@ -338,7 +338,7 @@ h1{margin:0;font-size:34px;letter-spacing:1px;color:var(--gold);
       lanes: [{ row: 3, dur: 10000, dir: 1, boats: [0, 0.5] }, { row: 6, dur: 9000, dir: -1, boats: [0.2, 0.7] }] }
   ];
 
-  // THE LAMP WORKERS. One source, made a blob: address, runs in every
+  // THE LAMP WORKERS. One source, made a data: address, runs in every
   // lamp of a level with beacons. `init` imports the wick (a script of its
   // own, which gives `flame`), keeps the oil's address, and takes the
   // ports the page gives it: the one its flame arrives on, the one it
@@ -374,12 +374,17 @@ h1{margin:0;font-size:34px;letter-spacing:1px;color:var(--gold);
   ].join('\n');
   var WICK = 'function flame() { return 0.72 + Math.random() * 0.28; }';
   var OIL = 'Whale oil, one measure, for one lamp.';
+  // The worker, its wick and its oil are data: addresses, which a worker
+  // may be started from and may read on any page, one opened as a local
+  // file too: a local page's blob: addresses have an opaque origin, which
+  // stops the level in yonder and in Chrome alike, at different steps
+  // (DEBTS.md).
   var urls = null;
-  function blobURL(text, type) { return URL.createObjectURL(new Blob([text], { type: type })); }
+  function dataURL(text, type) { return 'data:' + type + ',' + encodeURIComponent(text); }
   function workerURLs() {
-    if (!urls && typeof Worker === 'function' && typeof MessageChannel === 'function' && window.URL && URL.createObjectURL)
-      urls = { lamp: blobURL(LAMP_WORKER, 'text/javascript'), wick: blobURL(WICK, 'text/javascript'),
-               oil: blobURL(OIL, 'text/plain') };
+    if (!urls && typeof Worker === 'function' && typeof MessageChannel === 'function')
+      urls = { lamp: dataURL(LAMP_WORKER, 'text/javascript'), wick: dataURL(WICK, 'text/javascript'),
+               oil: dataURL(OIL, 'text/plain') };
     return urls;
   }
 
@@ -525,33 +530,41 @@ h1{margin:0;font-size:34px;letter-spacing:1px;color:var(--gold);
   // A worker for every lamp of the level, and a channel for every link: its
   // first port to the lamp the flame leaves, its second to the beacon it
   // reaches. Each worker's ports go with its `init`, the one in before the
-  // one out.
+  // one out. A page that cannot start one says so, and the keeper's lamps
+  // light without workers: a throw here would end the key or the frame
+  // that built the level or sent the keeper back.
   function kindleWorkers() {
     var u = workerURLs();
-    if (!u) {
-      banner.innerHTML = 'This level needs Workers.<small>N for the next level</small>';
-      banner.style.display = 'block';
-      return;
-    }
+    if (!u) return noWorkers('');
     var g = ++generation;
-    lamps.forEach(function (l) {
-      l.worker = new Worker(u.lamp);
-      l.worker.onmessage = function (e) { if (g === generation) fromLamp(l, e.data); };
-      l.worker.onerror = function () { if (g === generation) failed('A lamp\'s worker failed.'); };
-      l.inPort = l.outPort = null;
-    });
-    links.forEach(function (k) {
-      var ch = new MessageChannel();
-      lampAt(k.from).outPort = ch.port1;
-      lampAt(k.to).inPort = ch.port2;
-    });
-    lamps.forEach(function (l) {
-      var ports = [];
-      if (l.inPort) ports.push(l.inPort);
-      if (l.outPort) ports.push(l.outPort);
-      l.worker.postMessage({ cmd: 'init', wick: u.wick, oil: u.oil, hasIn: !!l.inPort, hasOut: !!l.outPort }, ports);
-      l.inPort = l.outPort = null;
-    });
+    try {
+      lamps.forEach(function (l) {
+        l.worker = new Worker(u.lamp);
+        l.worker.onmessage = function (e) { if (g === generation) fromLamp(l, e.data); };
+        l.worker.onerror = function () { if (g === generation) failed('A lamp\'s worker failed.'); };
+        l.inPort = l.outPort = null;
+      });
+      links.forEach(function (k) {
+        var ch = new MessageChannel();
+        lampAt(k.from).outPort = ch.port1;
+        lampAt(k.to).inPort = ch.port2;
+      });
+      lamps.forEach(function (l) {
+        var ports = [];
+        if (l.inPort) ports.push(l.inPort);
+        if (l.outPort) ports.push(l.outPort);
+        l.worker.postMessage({ cmd: 'init', wick: u.wick, oil: u.oil, hasIn: !!l.inPort, hasOut: !!l.outPort }, ports);
+        l.inPort = l.outPort = null;
+      });
+    } catch (e) {
+      quench();
+      noWorkers(e.name + ': ' + e.message + '. ');
+    }
+  }
+
+  function noWorkers(why) {
+    banner.innerHTML = 'This level needs Workers.<small>' + why + 'N for the next level</small>';
+    banner.style.display = 'block';
   }
 
   // Every lamp worker terminated, and nothing they had queued heard; their

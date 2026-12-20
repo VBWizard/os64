@@ -1338,7 +1338,7 @@ waiting message, `terminate()` with ports live, the record line); and
 WPT's worker port pages.
 
 **Played by:** Lamplighter's Beacon Chain level
-(`tools/pages/lamplighter.html`). Every lamp is a worker from a `blob:`
+(`tools/pages/lamplighter.html`). Every lamp is a worker from a `data:`
 address that imports a script and fetches before it lights, and a beacon
 out of the keeper's reach is lit by the worker a MessagePort joins it to;
 a boat terminates every lamp's worker. Its self-check reads a probe of
