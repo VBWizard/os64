@@ -1337,6 +1337,14 @@ int d_global_miss_heard(os64_dom_t *, JSContext *, JSAtom name);
  * off, for an object the census does not watch, or for a symbol or an
  * index; -1 with an exception pending when the text cannot be made. */
 int d_member_miss_heard(os64_dom_t *, JSContext *, JSValueConst object, JSAtom name);
+/* Whether the script reading has its census on, for a forward that tells
+ * the census its own miss: the binding of `any`'s cluster whose realm is
+ * the nearest script's on the stack (JS_GetNearestScriptContext) has its
+ * global-miss hook set. `ctx` is the context the read runs in, a builtin's
+ * when another window's builtin read, so it names no reader. True with no
+ * script on the stack, a host's own read; false for a script of no binding
+ * of the cluster. No allocation, no engine entry. */
+bool d_census_script_listens(const os64_dom_t *any, JSContext *);
 /* The member census's table, given back (binding_free; no engine call). */
 void d_member_census_free(os64_dom_t *);
 /* Every census hook of a departing binding cleared and its table given

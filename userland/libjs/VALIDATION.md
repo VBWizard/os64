@@ -1529,6 +1529,61 @@ asker test beside it the DOM host's `member-miss`, `frames-door` and
 yonder's scripted-page host passes frames off (30,418 checks) and on
 (60,633), 0 failed.
 
+The outside review's revision asks the asking script too. A builtin runs
+in its own realm, so a frame's script calling the parent's
+`Object.keys`, `Object.hasOwn`, `Reflect.has` or `Reflect.get` on the
+parent's objects left the parent as the only context tested, and was
+heard with the frame's census off. `js_census_script_realm` replaces the
+asker test and answers the nearest script frame's realm, or NULL: a
+question and a listing need it with its `global_miss` set; a member miss
+needs that only when it is not NULL (a host's own read stays heard), and
+asks after the object is named and its owner found; and 0008's global
+branch asks the same, which the frames-door case found: the window
+proxy's own-realm forward reads the parent's global in the parent's
+context for the frame's `parent.Reflect.get(parent, name)`. The export
+`JS_GetNearestScriptContext` gives a host the same answer, and libdom's
+two forwards that tell their own miss (the window proxy's and a framed
+`location`'s) ask it through `d_census_script_listens`, since the current
+settings they tested are the builtin's. `tools/test_js_prepare.py`
+passes (6 tests) with pins for the helper's body, its place after the
+owner in the miss, both miss guards, the question's and the listing's
+tests and the export. The DOM host's `member-miss`, `frames-door` and
+`web-audio` parts pass on both profiles (1227 checks each, 0 failed),
+the frames-door case now driving a frame's script with its census off
+and on through the parent's builtins (two listings each of navigator
+and the window, four questions, three reads, one through the parent's
+`location`), the same builtins as promise reactions with no script on
+the stack (the read heard, the listing and the question not), and a
+read of a third window through the parent's `Reflect.get`. A hand
+mutant per guard (the question's, the listing's, the member miss's
+removed and turned to refuse a host's read, the global branch's, and
+each libdom forward's) fails that part, each on one check. The heard
+miss costs what it did, within the run's noise (one script reading a
+missing name a million times, `-O2`, frames on, the census on: a plain
+object 9.4 ns over a hit, a `DOMPoint` 131 ns, an `EventTarget` 148 ns,
+navigator 134 ns, against 10.1, 135, 144 and 132 before). yonder's
+scripted-page host passes frames off (30,418 checks) and on (60,633), 0
+failed.
+
+The review's second round hears a kept proxy for the window it names.
+A context's proxy is made in its first binding's realm when the context
+is made, so a frame whose first window had no census left every question
+and listing through the parent's kept proxy unheard after the frame
+navigated to a window with the census on. `js_census_hearer` hands a
+question or a listing whose maker has no handler for it to the asking
+script's context when that one has it; a miss is untouched.
+`tools/test_js_prepare.py` passes (6 tests) with pins for the hearer's
+body, the question's and the listing's use of it, and its absence from
+the miss. The frames-door part's new case (a frame's first window with no
+hook ever set, the next with every one) hears the parent's question and
+listing through the kept proxy in the next window, before and after the
+first one's departure finishes, and nothing once that window's census is
+off; a hand mutant of the fallback (`return script` made `return NULL`)
+fails it on two checks. The DOM host's `member-miss`, `frames-door` and
+`web-audio` parts pass on both profiles (1,241 checks each, 0
+failed), and yonder's scripted-page host passes frames off (30,418
+checks) and on (60,633), 0 failed.
+
 ## F.1 — shared-runtime realms (2026-11-10)
 
 The [F.1 validation record](../../docs/design/pending/IFRAME_F1_REALMS_VALIDATION.md)

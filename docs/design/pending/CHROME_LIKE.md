@@ -1384,8 +1384,10 @@ hears both, and no answer a page gets changes.
   hearing to the realm that made the object, whichever window's script
   reached it (libjs patch 0064), so `parent.navigator.x` is a line of the
   parent's census, and a read or a question through a window proxy is the
-  window it shows now. Heard while the census is on in both windows, the
-  script's and the object's, and only for a script of the window's own
+  window it shows now. Heard while the census is on in the script's
+  window, the object's, and the one a builtin of another window runs in
+  when it does the act (dom.h, `os64_dom_set_global_miss`), and only for a
+  script of the window's own
   origin: a window of another origin refuses a read and a question, and
   its listing, or its `location`'s, gives only the names any origin may
   reach, so none of them is a line. A removed or navigated frame's
@@ -1442,7 +1444,10 @@ and the
 browser's own scripts run to their ends), its `frames-door` part (each
 form both ways between windows, instances in windows with an origin,
 nothing of another origin, a cross-origin frame's `location` listed and
-asked about, the census off in either window, a navigated frame's kept
+asked about, the census off in either window, a frame's script with its
+census off and on calling the parent's builtins on the parent's objects
+(and with none on the stack, as a promise's reaction) and reading a third
+window through them, a navigated frame's kept
 proxy, with the window's global-miss hook set and cleared, and a removed
 frame), its `web-audio` part (a live
 context and source with the census on); and yonder's diag cases (an

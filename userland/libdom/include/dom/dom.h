@@ -840,8 +840,15 @@ bool os64_dom_storage_walk(const void *bytes, size_t length,
  * callbacks. Inactive documents neither call the hook nor accept a new one;
  * NULL can still clear it while the binding remains open. Every census hook
  * of a window hears that window and its objects, whichever same-origin
- * window's script reached them, while the census is on in both windows;
- * a script of another origin is heard for nothing, whatever it reaches. */
+ * window's script reached them, while the census is on in each of three
+ * windows: the one reached; the one whose script reaches; and the one the
+ * act runs in, which is the script's own unless a builtin of another window
+ * does it (`parent.Object.keys(parent.navigator)` runs in the parent). So a
+ * script calling a builtin of a third window whose census is off is not
+ * heard. A question and a listing are heard only when a script made them;
+ * a read with no script running, a host's own, needs the first and the
+ * third. A script of another origin is heard for nothing, whatever it
+ * reaches. */
 void os64_dom_set_global_miss(os64_dom_t *dom, void (*heard)(void *opaque, const char *name),
                               void *opaque);
 

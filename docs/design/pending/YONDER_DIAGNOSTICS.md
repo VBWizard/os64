@@ -181,11 +181,18 @@ script reached it, so a frame's `parent.navigator.x` is the parent's
 `member Navigator.x`, the top page's `frames[0].x` is the frame's `global
 x`, and a question about or a listing of another window or its objects is
 that window's. yonder installs the census in every window of a page and
-gives every window the page's one record, so each line lands there; a
-hearing across windows needs the census on in both windows, the one
-reached and the one whose script reaches. A window of another origin is
-heard for nothing. A window whose document has gone (a removed frame, a
-frame that navigated) is heard for what libdom may still enter, its
+gives every window the page's one record, so each line lands there. A
+hearing needs the census on in three windows: the one reached, the one
+whose script reaches, and the one the act runs in, which is the script's
+own unless a builtin of another window does it (a builtin runs in its own
+window, so a frame's `parent.Object.keys(parent.navigator)` runs in the
+parent). A script that calls a builtin of a third window whose census is
+off is therefore not heard (yonder gives every window of a record the
+census or none, so the corner does not arise there). A read with no script
+running, a host's own, needs the first window and the third; a question
+and a listing are heard only when a script made them. A window of another
+origin is heard for nothing. A window whose document has gone (a removed
+frame, a frame that navigated) is heard for what libdom may still enter, its
 provider gate deciding as it does for the window's own script, and a
 proxy kept from before is the window it shows now.
 
