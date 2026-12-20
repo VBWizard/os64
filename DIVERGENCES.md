@@ -478,3 +478,15 @@ page's script can see them.
   libdom refuse the keep (`os64_dom_context_keep_prepare` answers BUSY),
   and the document takes a new window, where HTML would keep it
   (docs/design/pending/WINDOW_KEPT.md § Who does what).
+- **A Selection taken from a kept window before its first document
+  arrived throws from then on.** The keep gives the window a new
+  Selection for the new document, and a script still holding the old
+  one gets TypeError from every member it calls on it ("Expected a
+  Selection": libdom `range.c` asks that the receiver is the window's
+  Selection now), where other browsers answer it as an empty selection.
+- **A navigation timing entry taken from a kept window before its first
+  document arrived reads the new document's times.** Every getter of a
+  PerformanceNavigationTiming reads the window's timing as it stands
+  (libdom `performance.c`), so the about:blank's entry, held by a script
+  across the keep, answers with the arriving document's milestones,
+  where other browsers' old entry keeps its own values.

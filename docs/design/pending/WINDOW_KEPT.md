@@ -193,6 +193,10 @@ Each is a line in `DIVERGENCES.md` too.
   or request, a Web Animation the window holds, or a CSS animation still
   running in the about:blank make the arrival take a new window, where
   HTML would keep it.
+- **A Selection held from before the keep throws** TypeError from its
+  members, where other browsers answer it as an empty selection.
+- **A navigation timing entry held from before the keep reads the new
+  document's times**, where other browsers' keeps its own.
 
 No `pagehide` fires at the commit, where Chrome fires one: yonder fires
 `pagehide` for no document, which is a feature of its own and not this
@@ -209,4 +213,8 @@ Rows in `DEBTS.md`:
   kept window when it imports the same address, since the engine's module
   records are per realm;
 - an image in a document with no window still fires its `load` and
-  `error` events.
+  `error` events;
+- a relative address used from script inside the born about:blank
+  (`fetch`, XMLHttpRequest, an anchor's `href`, an image's `src`)
+  resolves against about:blank, where other browsers resolve it against
+  the creator's base address.
