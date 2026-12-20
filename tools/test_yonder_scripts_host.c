@@ -10403,6 +10403,52 @@ static void diag_page_cases(void) {
     if(!svg) fprintf(stderr,"%s\n",text);
     loop_drop();
 
+    /* An instance of a platform interface is heard as its interface (libjs
+     * patch 0064, libdom's classic.c § THE INSTANCES), a read and a
+     * question alike; a style declaration and a plain object are not, and
+     * `then`, which a promise resolved with the navigator or a context asks
+     * of it, is no line (scripts.c's member_left_out). */
+    loop_page("<p id=out>x</p><script>var c=document.createElement('canvas').getContext('2d');"
+        "var a=[c.zzInstCanvas,'zzInstAsked' in c,new URL('http://a.test/').zzInstUrl,new EventTarget().zzInstTarget,"
+        "document.body.style.zzInstStyle,{}.zzInstPlain];Promise.resolve(navigator);Promise.resolve(c);"
+        "document.getElementById('out').textContent=a.map(String).join(' ')</script>");
+    check(loop_settle() && probe_text_is("out","undefined false undefined undefined undefined undefined"),
+        "diag: the page that reads instances for what they lack sees what it always saw");
+    yonder_diag_file_name(g.page.diag,name,sizeof(name)); text=diag_file("/tmp/diag",name);
+    bool instances=has(text,"\nverdict: 4 MISSING\n") &&
+        has(text,"\nMISSING member CanvasRenderingContext2D.zzInstCanvas (1)\n") &&
+        has(text,"\nMISSING asked-member CanvasRenderingContext2D.zzInstAsked (1)\n") &&
+        has(text,"\nMISSING member URL.zzInstUrl (1)\n") && has(text,"\nMISSING member EventTarget.zzInstTarget (1)\n") &&
+        !has(text,"zzInstStyle") && !has(text,"zzInstPlain") && !has(text,".then");
+    check(instances,"diag: an instance's miss is a line by its interface; a style's, a plain object's and `then` are none");
+    if(!instances) fprintf(stderr,"%s\n",text);
+    loop_drop();
+
+    /* With the frames' switch on, a page's script reading its frame's window
+     * is heard by the frame's census, and the frame's window shares the
+     * page's record: a read, a question, and its navigator's read, made by
+     * a timer once the frame is there and counted in the record written at
+     * departure. With it off the frame is a stand-in with no window. */
+    if (s_frames_switch) {
+        loop_page("<p id=out>x</p><iframe id=f></iframe><script>setTimeout(function(){"
+            "try{var w=document.getElementById('f').contentWindow;"
+            "var a=[w.zzCrossGlobal,'zzCrossAsked' in w,w.navigator.zzCrossMember];"
+            "document.getElementById('out').textContent=a.map(String).join(' ')}"
+            "catch(e){document.getElementById('out').textContent='threw '+e}},50)</script>");
+        check(loop_settle() && g.page.first_child!=NULL,"diag: frames on, a page with a frame arrives");
+        bool turned=true;
+        for(int i=0;i<5 && probe_text_is("out","x");i++){ now_ms+=100; turned=script_turn() && turned; (void)loop_settle(); }
+        check(turned && probe_text_is("out","undefined false undefined"),
+            "diag: frames on, the page that reads its frame's window for what it lacks sees what it always saw");
+        yonder_diag_file_name(g.page.diag,name,sizeof(name));
+        loop_drop();
+        text=diag_file("/tmp/diag",name);
+        bool across=has(text,"\nMISSING global zzCrossGlobal (1)\n") && has(text,"\nMISSING asked-global zzCrossAsked (1)\n") &&
+            has(text,"\nMISSING member Navigator.zzCrossMember (1)\n");
+        check(across,"diag: frames on, a read and a question of the frame's window are its census's lines, in the page's record");
+        if(!across) fprintf(stderr,"%s\n",text);
+    }
+
     /* A dying script, and a timer that dies after the page arrived. */
     loop_page("<p id=out>x</p><script>nothere();</script>"
         "<script>setTimeout(function(){null.x},50)</script>");

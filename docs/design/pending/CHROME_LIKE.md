@@ -1370,3 +1370,79 @@ with interfaces of its own. The `member-miss` part and yonder's diag case
 hold the census's names, the `modern` part the table's names against
 window, and `tools/test_dom_mutants.py --names` breaks each rule. The
 page to look at is `/tests/pages/svg-interfaces.html`.
+
+### CL.36 The census across a page's windows, and on instances (diagnostics, every agent)
+
+A diagnostic, off unless yonder's diagnostics are on. CL.29 and CL.34's
+census heard a window's own script on that window's objects. It heard
+nothing when a script reached into another window of its page
+(`frame.contentWindow`, `frames[0]`, `parent`, `top`), and nothing when a
+name missed on an instance of a platform interface (a 2D context, a `URL`,
+a `DOMPoint`), which pages feature-test as often as `navigator`. It now
+hears both, and no answer a page gets changes.
+
+- **A window's objects are its own census's.** The engine hands each
+  hearing to the realm that made the object, whichever window's script
+  reached it (libjs patch 0064), so `parent.navigator.x` is a line of the
+  parent's census, and a read or a question through a window proxy is the
+  window it shows now. Heard while the census is on in both windows, the
+  script's and the object's, and only what the script may lawfully reach:
+  a window of another origin refuses a read and a question, and its
+  listing gives only the names any origin may reach, so none of them is a
+  line. A removed or navigated frame's objects are heard while libdom may
+  still enter that window's provider, and its gate alone decides; a
+  removal discards the frame's document and retires its realm, so what a
+  page kept of it is heard for nothing.
+- **An instance of a platform interface is heard as that interface**:
+  `MISSING member CanvasRenderingContext2D.x`, named for the instance's
+  immediate prototype, for a read or a question; its listing is not
+  heard. Left out, each for a reason of its own: nodes and events (a page
+  hangs its own names on them), style declarations (a missing CSS
+  property is the style engine's gap, not a member's), instances of
+  interfaces with named properties (a missing name there is a missing
+  datum), and the language's own. A page's `Object.create` over a
+  platform prototype is heard as an instance, since the engine sees only
+  the immediate prototype; a page's subclass's instance is not.
+- **`then` is no member line**, read or asked: the language asks it of
+  every value a promise is resolved with, and an animation's `ready`
+  resolves with the animation itself.
+
+The engine's part is one bit in a JSObject's existing flags (its size is
+asserted unchanged), set on a prototype by `JS_SetMemberInstancesHeard`;
+`JS_IsLanguagePrototype` names the language's own prototypes; and
+`JS_CensusChainLacks` is the chain test a window proxy's read and a
+framed `location`'s forward ask before they tell a miss, which runs no
+page code. With the frames' switch on, a binding with an origin makes
+`EventTarget.prototype` and the window's prototypes exotic, and the field
+read's walk resumed there is heard as the receiver's own miss (CL.35).
+libdom keeps in each window's table only what its own realm made
+(classic.c § THE MEMBER CENSUS, § THE INSTANCES); YONDER_DIAGNOSTICS.md
+says what is counted and what is not.
+
+The browser's own scripts make no instance line: a stream piped to its
+end, a `Response` and a `Blob` read to their ends, and a live
+`AudioContext` with a source run to its end leave the census empty.
+`OfflineAudioContext` is not in this tree, so an offline render is not
+among them.
+
+What it costs, measured on the host (one script reading a missing name a
+million times, `-O2`, no sanitizers, the census on): a plain object's
+miss costs what it did, about 9 ns more than a hit; an instance's miss,
+which was 10 to 16 ns more than a hit while the census did not watch it,
+is about 140 ns more, as a watched object's has been (about 135 ns),
+since each heard miss puts its line together and looks it up in the
+record's table. A repeated miss allocates nothing (a page's first miss
+of a name adds its line) and reads no clock.
+
+Tests: `tools/test_js_prepare.py` (0064's placement and pins); the DOM
+host's `member-miss` part (each kind of instance heard and left out, the
+language's prototypes driven from every constructor on window, and the
+browser's own scripts run to their ends), its `frames-door` part (each
+form both ways between windows, instances in windows with an origin,
+nothing of another origin, the census off in either window, a navigated
+frame's kept proxy and a removed frame), its `web-audio` part (a live
+context and source with the census on); and yonder's diag cases (an
+instance's lines, `then` read and asked, and with the frames' switch on a
+page's timer reading its frame's window). The page to look at is
+`/tests/pages/census-frames.html`, served by `tools/pages_serve.py` with
+frames on.
