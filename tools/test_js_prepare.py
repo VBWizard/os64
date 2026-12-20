@@ -77,10 +77,25 @@ class PrepareTests(unittest.TestCase):
                       '        return NULL;\n'
                       '    proto = p->shape->proto;\n', source)
         self.assertIn('_Static_assert(sizeof(JSObject) == 72, "JSObject grew");\n', source)
-        # The asker is any script on the stack, whatever its realm.
-        on_stack = source[source.index('static BOOL js_census_script_on_stack('):]
-        on_stack = on_stack[:on_stack.index('\n}\n')]
-        self.assertNotIn('realm', on_stack)
+        # The asking script is the nearest script on the stack, and its
+        # context is what the census asks: a question and a listing need
+        # one with a global-miss handler; a miss needs that only when a
+        # script is on the stack, asked once the object is named and its
+        # owner found.
+        script = source[source.index('static JSContext *js_census_script_realm('):]
+        script = script[:script.index('\n}\n')]
+        self.assertIn('            return f->u.func.function_bytecode->realm;\n', script)
+        self.assertNotIn('js_census_script_on_stack', source)
+        self.assertLess(miss.index('js_census_realm(ctx, named)'), miss.rindex('js_census_script_realm(ctx)'))
+        self.assertIn('        script = js_census_script_realm(ctx);\n'
+                      '        if (script != NULL && script->global_miss == NULL)\n'
+                      '            return;\n'
+                      '        JS_ENGINE_CALLBACK_VOID(ctx->rt, ctx->global_miss(', miss)
+        self.assertIn('JSContext *JS_GetNearestScriptContext(JSContext *ctx)\n{\n'
+                      '    return js_census_script_realm(ctx);\n}\n', source)
+        self.assertIn('    script = js_census_script_realm(ctx);\n'
+                      '    if (script != NULL && script->global_miss == NULL)\n'
+                      '        return;\n', miss)
         # A host's forward asks the whole chain, the object included.
         self.assertIn('    return js_census_chain_lacks(ctx, JS_VALUE_GET_OBJ(obj), prop, JS_CENSUS_WHOLE);\n', source)
         # 0053 keeps the frames on an Error, freed by the class's finalizer
@@ -184,6 +199,8 @@ class PrepareTests(unittest.TestCase):
         # 0064 tells it to the context that made the object asked, which
         # for the global object is the asking context.
         self.assertIn('    owner = global ? ctx : js_census_realm(ctx, p);\n', question)
+        self.assertIn('    script = js_census_script_realm(ctx);\n'
+                      '    if (script == NULL || script->global_miss == NULL ||\n', question)
         self.assertIn('    if (global)\n'
                       '        JS_ENGINE_CALLBACK_VOID(ctx->rt, owner->global_ask(owner->global_ask_opaque, '
                       'JS_AtomGetStr(ctx, buf, sizeof(buf), prop)));\n'
@@ -195,6 +212,8 @@ class PrepareTests(unittest.TestCase):
         listing = listing[:listing.index('\n}\n')]
         self.assertIn('js_census_object(ctx, obj, FALSE, &walk)', listing)
         self.assertIn('owner->member_listed(owner->member_listed_opaque', listing)
+        self.assertIn('    script = js_census_script_realm(ctx);\n'
+                      '    if (script != NULL && script->global_miss != NULL)\n', listing)
         self.assertIn('   (GET_FIELD_INLINE), which never calls it when the chain is plain. Both\n'
                       '   come here. */\n'
                       'static void js_hear_global_miss(', source)

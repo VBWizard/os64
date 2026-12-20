@@ -540,16 +540,28 @@ member-miss and frames-door cases, and pinned by
 
 Patch 0064 hears a window's objects in the window that made them.
 `js_census_realm` finds the context whose `creation_id` is the object's
-`creation_context_id` (0031): the asking context on a field compare,
-otherwise a walk of `rt->context_list`, NULL when none matches. The member
+`creation_context_id` (0031): the context the act runs in on a field
+compare, otherwise a walk of `rt->context_list`, NULL when none matches.
+The member
 branches of `js_hear_global_miss`, `js_hear_question` and
 `js_hear_listing` call that context's handler with its opaque, and only
 when its `global_miss` and the handler are set; the global branches keep
-the asking context, whose global object is the only one a lookup or
-question reaches. 0063's asker test is renamed `js_census_script_on_stack`
-and answers yes for any bytecode frame, whatever its realm, since a
-window's objects are now heard by their own window whoever asks. A second
-flags bit, `member_instances_heard`, set by `JS_SetMemberInstancesHeard`
+the context the act runs in, whose global object is the only one a lookup
+or question reaches. 0063's asker test becomes `js_census_script_realm`,
+which answers the realm of the nearest bytecode frame, whatever it is, or
+NULL for none, since a window's objects are now heard by their own window
+whoever asks; and the asker's census must be on as well, because a builtin
+runs in its own realm, so a frame's script calling a parent's builtin on a
+parent's object leaves `ctx` the parent's. A question and a listing are
+heard only when that realm is not NULL and its `global_miss` is set; a
+member miss needs the same of it only when it is not NULL, a host's own
+read with no script on the stack staying heard, and asks it after the
+object is named and its owner found, so a miss nothing names walks no
+stack. 0008's global branch asks the same of it before the global
+handler, since a host's forward (libdom's window proxy) reads another
+window's global in that window's context for the reading script.
+`JS_GetNearestScriptContext` exports that helper for a host's forward. A
+second flags bit, `member_instances_heard`, set by `JS_SetMemberInstancesHeard`
 and cleared beside 0052's in `JS_NewObjectFromShape`, marks a prototype
 for its instances: `js_census_named` answers the object itself when it is
 marked, else its `shape->proto` when that carries the bit and the object

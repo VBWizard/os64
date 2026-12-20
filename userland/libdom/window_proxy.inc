@@ -508,16 +508,18 @@ static JSValue window_proxy_get(JSContext *ctx, JSValueConst object, JSAtom key,
      * window's (only a same-origin read gets here: window_get_own refuses
      * any other), is told to that window's host here, so `window.x`,
      * `self.x` and `frames[0].x` count as the window's `x` does. Asked only
-     * of an undefined answer, while the census listens in both the window
-     * read and the window whose script reads, as the engine asks of its own
-     * hearings, with the census's own chain test, which runs no page code
-     * (a chain with a Proxy on it is not heard) and drops what a host hook
-     * throws; a name that cannot be copied throws here. */
+     * of an undefined answer, while the census listens in the window read,
+     * in the context the read runs in (the current settings, another
+     * window's when its builtin read) and in the window whose script reads
+     * (d_census_script_listens), as the engine asks of its own hearings,
+     * with the census's own chain test, which runs no page code (a chain
+     * with a Proxy on it is not heard) and drops what a host hook throws; a
+     * name that cannot be copied throws here. */
     os64_dom_t *target = proxy->context->window;
     int has = 1;
     if (JS_IsUndefined(result) && target->global_miss != NULL) {
         os64_dom_t *source = origin_settings(proxy->owner, OS64_JS_SETTINGS_CURRENT);
-        if (source != NULL && source->global_miss != NULL)
+        if (source != NULL && source->global_miss != NULL && d_census_script_listens(target, ctx))
             has = JS_IsNull(proto) || JS_CensusChainLacks(ctx, proto, key) ? 0 : 1;
     }
     if (has == 0 && d_global_miss_heard(target, ctx, key) < 0) has = -1;
@@ -529,11 +531,12 @@ static JSValue window_proxy_get(JSContext *ctx, JSValueConst object, JSAtom key,
  * page asked it (libjs patches 0063 and 0064), as a question about the
  * window's global, told to that window's global ask hook
  * (os64_dom_set_global_asked) and never to the miss hook: through the
- * global branch when the proxy is the asking context's own window, and
- * through the proxy's member mark otherwise (classic.c § THE MEMBER
- * CENSUS). The has-checks below are the forward's, not the page's, and are
- * not heard. Listing the proxy's keys is heard the same way, at the page's
- * listing. */
+ * global branch when the proxy is the window of the context the question
+ * runs in, and through the proxy's member mark otherwise (classic.c § THE
+ * MEMBER CENSUS), on the engine's terms for whose census must be on (dom.h,
+ * os64_dom_set_global_miss). The has-checks below are the forward's, not
+ * the page's, and are not heard. Listing the proxy's keys is heard the same
+ * way, at the page's listing. */
 static int window_proxy_has(JSContext *ctx, JSValueConst object, JSAtom key)
 {
     os64_dom_t *own = window_proxy_own(ctx, object, key);

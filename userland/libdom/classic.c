@@ -582,6 +582,18 @@ int d_global_miss_heard(os64_dom_t *dom, JSContext *ctx, JSAtom name)
     return result;
 }
 
+bool d_census_script_listens(const os64_dom_t *any, JSContext *ctx)
+{
+    JSContext *script = JS_GetNearestScriptContext(ctx);
+    if (script == NULL) return true;
+    if (any->cluster == NULL) return script == any->own_context && any->global_miss != NULL;
+    for (size_t i = 0; i < any->cluster->count; i++) {
+        const os64_dom_t *member = any->cluster->members[i];
+        if (member->own_context == script) return member->global_miss != NULL;
+    }
+    return false;
+}
+
 void os64_dom_set_global_miss(os64_dom_t *dom, void (*heard)(void *opaque, const char *name),
                               void *opaque)
 {
@@ -679,9 +691,12 @@ static void member_miss(void *opaque, JSValueConst object, const char *name)
     }
 }
 
-/* Whether the script asking (the current settings) is of `dom`'s origin:
- * false for a window with no origin, and for an asker that cannot be named
- * (no settings asking, or none of the cluster's live windows). */
+/* Whether the asker (the current settings: the asking script's window, or
+ * another window's when its builtin asked, a window of the script's own
+ * origin, since only such a window lets a script reach its builtins) is of
+ * `dom`'s origin: false
+ * for a window with no origin, and for an asker that cannot be named (no
+ * settings asking, or none of the cluster's live windows). */
 static bool census_asker_of_origin(os64_dom_t *dom)
 {
     if (dom->binding_origin == NULL) return false;

@@ -1352,8 +1352,10 @@ The handler runs before the lookup answers, and the answer is the engine's
 own (undefined, or the ReferenceError). The name is in the engine's stack
 buffer, truncated to its atom-print size, so hearing it allocates nothing.
 The handler must not enter the engine. A standalone context installs none.
-libdom's `os64_dom_set_global_miss` is the browser's door to it, and
-yonder's page file is the consumer
+While a script of another context is on the stack, that context must have
+a handler installed too (patch 0064, below). libdom's
+`os64_dom_set_global_miss` is the browser's door to it, and yonder's page
+file is the consumer
 ([YONDER_DIAGNOSTICS.md](../../../docs/design/pending/YONDER_DIAGNOSTICS.md)).
 
 ### Explicit browser member-miss handler
@@ -1397,13 +1399,26 @@ the context that MADE the object (its creation identity, patch 0031),
 whichever context's script reached it: a window's objects are its own
 census's, and another window's script reading, asking about or listing
 them is heard there. The handler is called only while a global-miss
-handler is installed both in the context where the act ran and in the
-object's, so a page that installs the census in every window hears every
-window's objects and a context without one pays only its one test. The
-global object reached by a lookup or a question is always the asking
-context's own. The owner is found by a field compare for the asking
-context's own objects and by a walk of the runtime's contexts otherwise;
-an object whose context is gone is heard by nobody.
+handler is installed in each of three contexts: the object's; the asking
+script's, the realm of the nearest script frame on the stack; and the
+context the act runs in, which is the asking script's own unless a builtin
+of another window does it (a builtin runs in the realm it belongs to, so a
+frame's `parent.Object.keys(parent.navigator)` runs in the parent's). A
+page that installs the census in every window hears every window's
+objects, and a context without one pays only its one test, which is made
+on the context the act runs in. The corner this leaves: a script that
+calls a builtin of a third window whose census is off is not heard, even
+when its own window's and the object's are on. A question and a listing
+need an asking script; with none on the stack they are not heard (below).
+A miss with no script on the stack, a host's own read, needs the object's
+context and the one the read runs in. The global object reached by a
+lookup or a question is always the context's own that the act runs in,
+and a miss on it is heard on the same terms: its context's handler, and
+the asking script's when a script is on the stack (a host's forward may
+read another window's global in that window's context). The owner is
+found by a field compare for the objects of the context the act runs in
+and by a walk of the runtime's contexts otherwise; an object whose
+context is gone is heard by nobody.
 
 `JS_SetMemberInstancesHeard(proto, heard)` marks a prototype for its
 INSTANCES: a miss on, or a question about, an object whose immediate
@@ -1427,6 +1442,11 @@ question census asks (the chain walked for a Proxy first, then each
 object for an own property without a descriptor, a host hook's exception
 dropped), 0 otherwise: for a host whose own forward ends in a miss it
 tells the census itself, without running a page's code.
+`JS_GetNearestScriptContext(ctx)` answers the context of the nearest
+script function on the stack, below any builtin's frame, or NULL when no
+script is on it: the asking script's context of the three above, which
+such a forward must ask too, since the context it runs in is a builtin's
+when another window's builtin read.
 
 ### Explicit browser questions and listings
 
@@ -1466,11 +1486,12 @@ forward. libdom's `os64_dom_set_global_asked` and
 `os64_dom_set_member_asked` are the browser's doors to them.
 
 A question or listing is heard when a script made it: a script frame is
-on the stack, below any builtin's, whichever context's it is. A builtin
-runs in the realm of the method called, so another window's script
-calling this window's `hasOwnProperty` or `Object.keys` on this window is
-heard by this window, as patch 0064 hears every window's objects in their
-own. A host implementation's script (`JS_PrepareHostImplementation`) is a
+on the stack, below any builtin's, whichever context's it is, on the
+three contexts' terms above. A builtin runs in the realm of the method
+called, so another window's script calling this window's `hasOwnProperty`
+or `Object.keys` on this window is heard by this window when the calling
+window's census is on too, as patch 0064 hears every window's objects in
+their own. A host implementation's script (`JS_PrepareHostImplementation`) is a
 script here, so what it asks or lists is heard as a page's. With no script
 on the stack nothing is heard: that is a host's own call, and also a
 builtin run as a callback with nothing beneath it (one given to a promise

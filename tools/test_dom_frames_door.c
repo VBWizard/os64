@@ -1098,8 +1098,9 @@ static void door_heard_is(char *heard, const char *wanted, const char *name)
 
 /* THE CENSUS ACROSS WINDOWS (libjs patch 0064, classic.c § THE MEMBER
  * CENSUS): a window's objects are heard by its own census whichever
- * window's script reads, asks or lists them, and only while both windows
- * have their census on; a cross-origin window, and whatever a script of
+ * window's script reads, asks or lists them, and only while the census is
+ * on in that window, in the asking script's and in the window whose builtin
+ * does it; a cross-origin window, and whatever a script of
  * another origin reaches of a window, is heard for nothing; a
  * removed frame's objects are heard while its provider admits it; a
  * navigated frame's kept proxy answers for its new window while that
@@ -1214,7 +1215,63 @@ static void door_census_cases(door_settled_fn settled)
     door_run(page.realm, "assert(frames[0].noSuchL===undefined&&!('noSuchM' in frames[0].navigator),'owner off');",
         "frames door census: the parent reads a child without its census");
     door_heard_is(parent_heard, "", "frames door census: the object's census off, nothing heard by the asker");
+    /* A builtin runs in its own window's context, so the child calling the
+     * parent's builtins on the parent's objects acts in the parent's
+     * context: the census asks the child's too, the asking script's (libjs
+     * patch 0064, js_census_script_realm; for the window's own forward
+     * d_census_script_listens). */
+    static const char parent_builtins[] =
+        "const P=parent,n=P.navigator;"
+        "assert(P.Object.keys(n).length===0&&P.Object.getOwnPropertyNames(n).length===0,'navigator listed');"
+        "assert(P.Object.keys(P).length>0&&P.Object.getOwnPropertyNames(P).length>0,'window listed');"
+        "assert(!P.Object.hasOwn(n,'noSuchBa')&&!P.Reflect.has(n,'noSuchBb'),'navigator asked');"
+        "assert(!P.Object.hasOwn(P,'noSuchBc')&&!P.Reflect.has(P,'noSuchBd'),'window asked');"
+        "assert(P.Reflect.get(n,'noSuchBe')===undefined&&P.Reflect.get(P,'noSuchBf')===undefined,'read');"
+        "assert(P.Reflect.get(P.location,'noSuchBi')===undefined,'location read');";
+    door_run(first.realm, parent_builtins, "frames door census: a child without its census calls the parent's builtins");
+    door_heard_is(parent_heard, "", "frames door census: the asker's census off, the parent's builtins hear nothing");
+    door_heard_is(child_heard, "", "frames door census: nor does the asker's");
+    /* With no script on the stack, a builtin run as a promise's reaction
+     * reads as a host does: its miss is heard on the object's context and
+     * the one it runs in, and its listing and question are not heard. */
+    door_run(first.realm,
+        "const P=parent,n=P.navigator;"
+        "Promise.resolve().then(P.Reflect.get.bind(null,n,'noSuchBg',n));"
+        "Promise.resolve().then(P.Object.keys.bind(null,n));"
+        "Promise.resolve().then(P.Object.hasOwn.bind(null,n,'noSuchBh'));",
+        "frames door census: the parent's builtins as reactions, the child's census off");
+    door_heard_is(parent_heard, "Navigator.noSuchBg",
+        "frames door census: no script on the stack, the miss alone heard");
     door_census(first.binding, child_heard);
+    door_run(first.realm, parent_builtins, "frames door census: the child, its census on, calls the parent's builtins");
+    door_heard_is(parent_heard,
+        "list Navigator|list Navigator|list Window|list Window|?Navigator.noSuchBa|?Navigator.noSuchBb|"
+        "?noSuchBc|?noSuchBd|Navigator.noSuchBe|noSuchBf|Location.noSuchBi",
+        "frames door census: the asker's census on, the parent hears each through its builtins");
+    door_heard_is(child_heard, "", "frames door census: and the child's census hears none of it");
+    /* A third window of the origin: the child's script reads it through the
+     * parent's Reflect.get, so the window proxy's forward runs in the
+     * parent's context, neither the object's nor the asker's. */
+    door_run(page.realm, "const f=document.createElement('iframe');f.id='three';document.body.append(f);",
+        "frames door census: the parent adds a third frame");
+    const os64_html_node_t *three = door_find(page.document->document, "three");
+    os64_dom_child_t third = door_child(&page, &page.a, "https://a.test/third");
+    os64_dom_context_t *c3 = three ? os64_dom_context_create(page.cluster, page.context, third.binding, three,
+        "third", &out).context : NULL;
+    door_check(c3 != NULL, "frames door census: a third window of the child's origin");
+    static char third_heard[256];
+    third_heard[0] = 0;
+    door_census(third.binding, third_heard);
+    static const char third_read[] = "assert(parent.Reflect.get(parent.frames[2],'noSuchBj')===undefined,'third');";
+    door_census(first.binding, NULL);
+    door_run(first.realm, third_read, "frames door census: a child without its census reads a third window");
+    door_heard_is(third_heard, "", "frames door census: the asker's census off, the third window hears nothing");
+    door_census(first.binding, child_heard);
+    door_run(first.realm, third_read, "frames door census: the child, its census on, reads a third window");
+    door_heard_is(third_heard, "noSuchBj", "frames door census: the asker's census on, the third window hears it");
+    door_heard_is(parent_heard, "", "frames door census: the parent, whose builtin read, hears none of it");
+    door_census(third.binding, NULL);
+    door_check(os64_dom_context_discard(c3, 1, &out) == OS64_JS_OK, "frames door census: the third frame is removed");
 
     /* A framed window's prototype chain takes no page's Proxy: each object
      * on it keeps its prototype, so the census's chain test (the proxy's

@@ -131,13 +131,15 @@ static JSValue location_get(JSContext *ctx, JSValueConst object, JSAtom key, JSV
          * own or another's, for a name nothing has is told to that window's
          * host here, as a window proxy tells a global's (window_proxy_get).
          * Asked only of an undefined answer, for the location itself and no
-         * object made over it, while the census listens in both the
-         * location's window and the window whose script reads, with the
-         * census's own chain test (no page code runs; a chain with a Proxy
-         * on it is not heard); a name that cannot be copied throws here. */
+         * object made over it, while the census listens in the location's
+         * window, in the context the read runs in (the current settings,
+         * another window's when its builtin read) and in the window whose
+         * script reads (d_census_script_listens), with the census's own
+         * chain test (no page code runs; a chain with a Proxy on it is not
+         * heard); a name that cannot be copied throws here. */
         int has = 1;
         if (JS_IsUndefined(result) && e->dom->member_miss != NULL && e->dom->global_miss != NULL &&
-            source->global_miss != NULL &&
+            source->global_miss != NULL && d_census_script_listens(e->dom, ctx) &&
             JS_VALUE_GET_TAG(receiver) == JS_TAG_OBJECT && JS_VALUE_GET_PTR(receiver) == JS_VALUE_GET_PTR(object))
             has = JS_CensusChainLacks(ctx, e->backing->value, key) ? 0 : 1;
         if (has == 0 && d_member_miss_heard(e->dom, ctx, object, key) < 0) has = -1;

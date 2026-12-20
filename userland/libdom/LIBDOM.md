@@ -1167,9 +1167,12 @@ no-quirks document does in any page, as other browsers' does.
 ask; those are the question census's (below). In a cluster, where `window`
 and `self` are the window's proxy, the proxy tells the window's hook what
 a lookup through it missed, whichever same-origin window's script looked
-(`frames[0].x`, `parent.x`), while the census is on in both windows; a
-window of another origin refuses the lookup. The hook hears the name before the lookup answers, and the answer
-(undefined, or the ReferenceError) is unchanged, so feature detection sees
+(`frames[0].x`, `parent.x`), while the census is on in the window read,
+the reading script's and the one the read runs in (dom.h,
+`os64_dom_set_global_miss`, says which; `d_census_script_listens`); a
+window of another origin refuses the lookup. The hook hears the name
+before the lookup answers, and the answer (undefined, or the
+ReferenceError) is unchanged, so feature detection sees
 what it always saw. It must not enter JS. The engine side is libjs patch
 0008. Yonder's page file is the consumer
 ([YONDER_DIAGNOSTICS.md](../../../docs/design/pending/YONDER_DIAGNOSTICS.md)).
@@ -1199,7 +1202,8 @@ which the engine hears as that receiver's (libjs CONTRACT.md, the resumed
 walk), and neither are `in`, `hasOwnProperty` and a descriptor ask (the
 question census's). A lookup by another same-origin window's script is heard by
 the hook of the window that made the object (libjs patch 0064), while the
-census is on in both windows. The answer is unchanged, the hook must
+census is on in the three windows dom.h names (`os64_dom_set_global_miss`).
+The answer is unchanged, the hook must
 not enter JS, and it is heard only while the global-miss hook is set.
 libdom marks each watched object for the engine (libjs patch 0052) and
 keeps a table, sorted by address, of what each is heard as (`DCensus`,
