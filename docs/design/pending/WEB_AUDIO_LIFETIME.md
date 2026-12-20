@@ -253,7 +253,7 @@ with the one-second cooldown. The host clock test checks its expiry.
 The page times the whole call, including binding and graph work. It
 does not isolate GC time or measure playback latency.
 
-### Remaining hardware checks
+### Hardware checks
 
 **Live endurance (WA.2.21).** With modern scripting and `web_audio = on`,
 open `file:///tests/pages/web-audio-lifetime.html` and press **Play 600 ticks**.
@@ -267,6 +267,11 @@ Listen for steady spacing through the last tick and check for
 scheduling and event delivery. A run with missing, bunched or interrupted
 sound fails the listening check even if the counters agree. Record the
 output route, counts and any audible gaps. **Stop** cancels a run.
+
+**P5 listening result, 2026-12-19.** The listener reported a steady,
+fast beat for the full minute on the `5ad0aaab2` fixture, with no audible
+gaps or bunching. The listening check passed. The page's final status
+and output route were not reported. The host counts above are separate.
 
 **Installation cost (8).** Before default-on approval, measure the same
 root and twelve actual child bindings on hardware with the switch off and
