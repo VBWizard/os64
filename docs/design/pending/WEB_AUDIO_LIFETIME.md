@@ -268,10 +268,10 @@ scheduling and event delivery. A run with missing, bunched or interrupted
 sound fails the listening check even if the counters agree. Record the
 output route, counts and any audible gaps. **Stop** cancels a run.
 
-**P5 listening result, 2026-12-19.** The listener reported a steady,
-fast beat for the full minute on the `5ad0aaab2` fixture, with no audible
-gaps or bunching. The listening check passed. The page's final status
-and output route were not reported. The host counts above are separate.
+**P5 live endurance passed, 2026-12-19.** The `5ad0aaab2` fixture reported
+**Complete · 600 started · 600 ended · 0 refusals** on the P5. The listener
+heard a steady beat through Bose Bluetooth headphones for the full minute,
+with no audible gaps or bunching.
 
 **Installation cost (8).** Before default-on approval, measure the same
 root and twelve actual child bindings on hardware with the switch off and
