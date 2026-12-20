@@ -203,7 +203,7 @@ typedef struct {
     char *key;
     bool failed;                        // an END's: it ended FAILED, and error fires at the Worker
     // A MESSAGE's: its pack was not unpacked. True as taken; the runner
-    // writes the arrival's `refusal.unread` over it.
+    // writes over it whether the arrival unpacked it.
     bool unread;
 } yonder_worker_item_t;
 

@@ -1447,7 +1447,7 @@ static bool serving_port(Serving *s, const Item *it)
 
 // One task, in order: a message from the page (or a record on a lane,
 // which is no task), a request's news, a message of the worker's own
-// queue (a port's), a due timer. False when none ran.
+// queue (a port's), a due timer. False when it took nothing.
 static bool serving_task(Serving *s, bool *going)
 {
     Record *r = s->r;
@@ -1468,8 +1468,11 @@ static bool serving_task(Serving *s, bool *going)
     int64_t began = os64_micros();
     if (took) {
         os64_dom_arrival_refusal_t refusal;
-        (void)os64_dom_worker_message(s->dom, r->token, it.pack, it.length, &refusal, &out);
-        bool broke = refusal.unread && !close_back(r, 1, it.pack, it.length, 0);
+        os64_dom_arrival_t arrival = os64_dom_worker_message(s->dom, r->token, it.pack, it.length, &refusal, &out);
+        // A refusal asks to be asked again; the message is dropped instead,
+        // as the owner's runner drops one, so its lanes close back.
+        bool unread = refusal.unread || arrival == OS64_DOM_ARRIVAL_REFUSED;
+        bool broke = unread && !close_back(r, 1, it.pack, it.length, 0);
         if (broke)
             serving_fail(r, WORKER_LANE_RULE);
         item_release(&it);

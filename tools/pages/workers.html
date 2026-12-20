@@ -78,6 +78,33 @@ function line(name) {
   w.postMessage('before');
 }
 
+// A MessagePort each way: the message held behind the page's port goes
+// with it, the worker answers on that port and sends a port of its own,
+// which the page answers on; then terminate() with both ports live, and a
+// post on the page's port throws nothing.
+{
+  const there = line('a MessagePort carries a waiting message to a worker');
+  const back = line("a worker's MessagePort carries the page's message back");
+  const after = line('a post on a port to a terminated worker throws nothing');
+  const w = new Worker('data:text/javascript,onmessage=e=>{const p=e.ports[0];' +
+    'p.onmessage=m=>{p.postMessage("heard "+m.data);const c=new MessageChannel();' +
+    'c.port1.onmessage=x=>c.port1.postMessage("worker got "+x.data);postMessage("mine",[c.port2])}}');
+  const c = new MessageChannel();
+  c.port1.onmessage = e => there(e.data === 'heard waiting' && e.origin === '', e.data);
+  c.port1.postMessage('waiting');
+  w.postMessage('take', [c.port2]);
+  w.onmessage = e => {
+    const p = e.ports[0];
+    p.onmessage = m => {
+      back(m.data === 'worker got to worker', m.data);
+      w.terminate();
+      try { c.port1.postMessage('late'); after(!('onclose' in MessagePort.prototype), 'quiet'); }
+      catch (x) { after(false, 'threw ' + x.name); }
+    };
+    p.postMessage('to worker');
+  };
+}
+
 // A worker's own requests: each line its answer, as the worker saw it.
 {
   const lines = {

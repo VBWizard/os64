@@ -346,13 +346,18 @@ Worker-call.worker.html	Test calling functions from WorkerContext.
 Worker-constructor-proto.any.worker.html	Tests that setting the proto of a built in constructor is not reset.
 Worker-custom-event.any.worker.html	Test CustomEvents on workers.
 Worker-formdata.any.worker.html	Test FormData interface object
+Worker-messageport.html	Test getting messages from a worker on a port.
+Worker-messageport.html	Test sending many messages to workers using ports.
+Worker-messageport.html	Test sending message to a worker on a port.
 Worker-messageport.html	Test sending messages to workers with no port.
 Worker-multi-port.html	Test empty postMessage throws exception.
+Worker-multi-port.html	Test postMessage on channel with previous failed postMessage calls.
 Worker-multi-port.html	Test postMessage with incorrect ports throws exception
 Worker-multi-port.html	Test postMessage with no arguments.
 Worker-multi-port.html	Test postMessage with no port.
 Worker-multi-port.html	Test postMessage with no ports and empty array.
 Worker-multi-port.html	Test postMessage with null ports throws exception.
+Worker-multi-port.html	Test postMessage with two ports.
 Worker-multi-port.html	Test postMessage without sequence throws exception
 Worker-nested-importScripts-error.html	Tests that errors from the import scripts come from the expected file.
 Worker-replace-event-handler.any.worker.html	Tests that repeatedly setting 'onmessage' within a worker doesn't crash.
@@ -364,6 +369,7 @@ Worker-terminate-forever-during-evaluation.html	Worker is terminated during impo
 Worker-terminate-forever-during-evaluation.html	Worker is terminated during nested importScripts() call
 Worker-terminate-forever-during-evaluation.html	Worker is terminated during top-level script evaluation
 Worker-terminate-forever.html	Tests terminating a worker that is trying to run forever.
+Worker-termination-with-port-messages.html	This test terminates a worker when there are many undelivered MessagePort messages still waiting to be dispatched into the Worker Context. This causes termination of JS execution and test should not try to dispatch the remaining messages. Test succeeds if it does not hang or crash (if worker thread is running in the separate process, that process could hang or crash).
 Worker-timeout-cancel-order.html	Tests setting and canceling timeout in workers.
 Worker-timeout-decreasing-order.html	Tests timeouts on the worker are fired in decreasing order.
 Worker-timeout-increasing-order.html	Tests timeouts on the worker are fired in increasing order.
@@ -422,6 +428,7 @@ Worker_script_mimetype.htm	blob: URLs should load, despite no MIME type for the 
 Worker_script_mimetype.htm	blob: URLs should load, despite the wrong MIME type for the backing Blob
 Worker_script_mimetype.htm	data: URLs should load, despite the wrong MIME type
 Worker_terminate_event_queue.htm	 AbstractWorker terminate(): clear event queue 
+abrupt-completion.html	DedicatedWorker should correctly handle abrupt completion
 constructors/Worker/AbstractWorker.onerror.html	AbstractWorker.onerror
 constructors/Worker/Blob-url.html	Worker supports Blob url
 constructors/Worker/DedicatedWorkerGlobalScope-members.worker.html	existence of addEventListener
@@ -795,8 +802,10 @@ semantics/multiple-workers/exposure.any.worker.html	Worker exposure
 semantics/run-a-worker/001.html	worker global scope, dedicated worker
 semantics/run-a-worker/003.html	worker
 semantics/structured-clone/dedicated.html	A detached ArrayBuffer cannot be transferred
+semantics/structured-clone/dedicated.html	A detached platform object cannot be transferred
 semantics/structured-clone/dedicated.html	A subclass instance will deserialize as its closest serializable superclass
 semantics/structured-clone/dedicated.html	An object whose interface is deleted from the global must still deserialize
+semantics/structured-clone/dedicated.html	An object whose interface is deleted from the global object must still be received
 semantics/structured-clone/dedicated.html	Array Blob object, Blob NUL
 semantics/structured-clone/dedicated.html	Array Blob object, Blob basic
 semantics/structured-clone/dedicated.html	Array Blob object, Blob empty
@@ -843,6 +852,7 @@ semantics/structured-clone/dedicated.html	ImageData 1x1 non-transparent non-blac
 semantics/structured-clone/dedicated.html	ImageData 1x1 transparent black
 semantics/structured-clone/dedicated.html	Length-tracking DataView
 semantics/structured-clone/dedicated.html	Length-tracking TypedArray
+semantics/structured-clone/dedicated.html	MessagePort
 semantics/structured-clone/dedicated.html	Number -0
 semantics/structured-clone/dedicated.html	Number -9007199254740992
 semantics/structured-clone/dedicated.html	Number -9007199254740994
