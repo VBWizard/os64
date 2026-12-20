@@ -93,7 +93,9 @@ while a promise or callback needs delivery. Polling timers may come and
 go independently. User suspension without pending work permits collection.
 A submitted offline render owns its context through the completion callback.
 An unsubmitted render with a pending suspension promise keeps its context.
-A pending decode keeps the context until delivery or explicit cancellation.
+A pending decode retains its JS delivery callback. Successful offline
+rendering releases the native graph while the Window keeps the decode
+job through delivery or realm retirement.
 
 ## Lifecycle and exits
 
@@ -156,7 +158,7 @@ The node ID may advance on failure. It must never wrap onto a live ID.
 **Tail proof.** The graph-wide `tail` reports pending output to the Window. It
 cannot identify which processor still has samples in its delay line.
 Track pending signal per compressor in rendered frames using the kernel's
-actual delay. Preserve its output width until the delayed channels drain.
+actual delay. Carry the input layout through the same delay as its samples.
 A second compressor can acquire a tail during the first one's drain.
 Keep the downstream route through the last affected block, then request
 Window cleanup even if no source remains to run the polling timer. PCM

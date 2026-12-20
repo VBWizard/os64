@@ -23,7 +23,9 @@ typedef struct {
     bool custom;
     uint16_t slot, tail;
     double phase, loop_start, loop_end, start_fraction;
-    bool loop, feeds_compressor;
+    bool loop, feeds_compressor, varying;
+    uint8_t width[QUANTUM];
+    enum { LOOP_UNSET, LOOP_BELOW, LOOP_ABOVE, LOOP_ENTERED } loop_entry;
     MediaCompressor *compressor;
     os64_media_buffer_source_t voice;
     os64_media_buffer_region_t region;
@@ -451,7 +453,9 @@ Result os64_media_graph_edit(Graph *g, Change *c, double now)
         if (n->kind == OS64_GRAPH_OSCILLATOR && !n->wave) return OS64_GRAPH_INVALID;
         double when = fmax(now, c->a);
         uint64_t start = assign ? n->voice.start_frame : frame(g, when);
-        if (!assign && n->kind == OS64_GRAPH_BUFFER && start < INT64_MAX)
+        // An exact frame time such as 101 / 48000 can round down when
+        // multiplied back. Avoid seeding a spurious phase at that boundary.
+        if (!assign && n->kind != OS64_GRAPH_CONSTANT && start < INT64_MAX && when != start / g->rate)
             n->start_fraction = start - when * g->rate;
         uint64_t stop = assign ? n->voice.stop_frame : UINT64_MAX;
         if (n->kind == OS64_GRAPH_BUFFER && c->length) {
@@ -550,6 +554,34 @@ uint64_t os64_media_graph_due(Graph *g, uint64_t through, bool *audible)
     return next;
 }
 
+// A lookahead transition can split a quantum. Track the per-frame
+// maximum through automatic channel mixing until a fixed layout absorbs it.
+static void input_layout(Graph *g, unsigned index, unsigned frames)
+{
+    Node *n = g->node[index];
+    n->varying = false;
+    if (n->mode == 2) {
+        n->channels = n->count;
+        return;
+    }
+    unsigned fixed = 1;
+    for (unsigned j = g->begin[index]; j < g->begin[index + 1]; ++j) {
+        Edge e = g->edge[g->incoming[j]];
+        Node *in = g->node[e.from];
+        if (e.param || in->muted || in->kind == OS64_GRAPH_SPLITTER) continue;
+        if (in->varying) {
+            for (unsigned i = 0; i < frames; ++i)
+                if (!n->varying || in->width[i] > n->width[i]) n->width[i] = in->width[i];
+            n->varying = true;
+        } else if (in->channels > fixed) fixed = in->channels;
+    }
+    // The varying inputs alternate between mono and stereo. A wider fixed
+    // input wins throughout, as does a clamp to one channel.
+    if (fixed >= 2 || (n->mode == 1 && n->count == 1)) n->varying = false;
+    n->channels = n->varying ? 2 : fixed;
+    if (n->mode == 1 && n->channels > n->count) n->channels = n->count;
+}
+
 static void add(Graph *g, unsigned index, unsigned param, float **out, unsigned channels, unsigned frames)
 {
     Node *n = g->node[index];
@@ -557,12 +589,26 @@ static void add(Graph *g, unsigned index, unsigned param, float **out, unsigned 
         Edge e = g->edge[g->incoming[j]];
         Node *in = g->node[e.from];
         if (e.param != param || in->muted) continue;
-        const float *planes[CHANNELS];
         unsigned width = in->kind == OS64_GRAPH_SPLITTER ? 1 : in->channels;
-        for (unsigned c = 0; c < width; ++c) planes[c] = in->samples[c + e.output];
         unsigned count = n->kind == OS64_GRAPH_MERGER ? 1 : channels;
-        os64_media_channels_add(planes, width, out + e.input, count, frames,
-            !param && n->discrete ? OS64_MEDIA_CHANNELS_DISCRETE : OS64_MEDIA_CHANNELS_SPEAKERS);
+        bool variable_out = !param && n->varying;
+        for (unsigned start = 0; start < frames; ) {
+            unsigned from = in->varying ? in->width[start] : width;
+            unsigned to = variable_out ? n->width[start] : count;
+            unsigned end = frames;
+            if (in->varying || variable_out) {
+                end = start + 1;
+                while (end < frames && (!in->varying || in->width[end] == from) &&
+                       (!variable_out || n->width[end] == to)) ++end;
+            }
+            const float *planes[CHANNELS];
+            float *dest[CHANNELS];
+            for (unsigned c = 0; c < from; ++c) planes[c] = in->samples[c + e.output] + start;
+            for (unsigned c = 0; c < to; ++c) dest[c] = out[c + e.input] + start;
+            os64_media_channels_add(planes, from, dest, to, end - start,
+                !param && n->discrete ? OS64_MEDIA_CHANNELS_DISCRETE : OS64_MEDIA_CHANNELS_SPEAKERS);
+            start = end;
+        }
     }
 }
 
@@ -631,10 +677,16 @@ static void loop_block(Node *n, double hz, uint64_t first, unsigned frames, doub
         double initial = step >= 0 ? fmin(offset, hi) : fmax(offset, lo);
         x = initial + (x - offset);
     }
+    // Preserve the initial approach from either side. Once inside,
+    // edits can put the playhead outside either end, even at zero rate.
+    if (n->loop_entry == LOOP_UNSET && from < until)
+        n->loop_entry = step < 0 ? LOOP_ABOVE : LOOP_BELOW;
     x += skipped;
     uint64_t at = from;
     for (; at < until && (!bounded || remaining > 0); ++at) {
-        if ((step >= 0 && x >= hi) || (step < 0 && x < lo)) x = wrap(x, lo, hi);
+        if ((n->loop_entry == LOOP_BELOW && x >= lo) || (n->loop_entry == LOOP_ABOVE && x < hi))
+            n->loop_entry = LOOP_ENTERED;
+        if (n->loop_entry == LOOP_ENTERED && (x >= hi || x < lo)) x = wrap(x, lo, hi);
         if (x >= 0 && x < v->length) {
             uint32_t i = (uint32_t)x;
             double fraction = x - i;
@@ -655,7 +707,7 @@ static void loop_block(Node *n, double hz, uint64_t first, unsigned frames, doub
         v->ended_frame = at < v->stop_frame ? at : v->stop_frame;
     }
     if (at > v->next_frame) {
-        if ((step >= 0 && x >= hi) || (step < 0 && x < lo)) x = wrap(x, lo, hi);
+        // The next sample uses the bounds in effect at its own frame.
         v->position = n->region.offset = x;
         v->next_frame = v->segment_frame = at;
         v->step = step;
@@ -691,6 +743,14 @@ static void source(Graph *g, unsigned index, uint64_t first, unsigned frames, fl
             loop_block(n, v->rate_ratio * g->rate, first, frames, step, out);
             return;
         }
+        // Switching looping off at a seam can leave the unwrapped
+        // cursor beyond the physical buffer. Such a position cannot
+        // serve as a bounded region's offset.
+        if (n->region.offset < 0 || n->region.offset > v->length) {
+            v->ended = true;
+            v->ended_frame = v->next_frame < v->stop_frame ? v->next_frame : v->stop_frame;
+            return;
+        }
         const os64_media_buffer_region_t *r = n->region.duration >= 0 ? &n->region : NULL;
         while (!v->ended && v->next_frame != v->start_frame && v->next_frame < first) {
             uint64_t gap = first - v->next_frame;
@@ -717,13 +777,19 @@ static void source(Graph *g, unsigned index, uint64_t first, unsigned frames, fl
             float hz, cents;
             parameter(g, index, 1, from, 1, &hz);
             parameter(g, index, 2, from, 1, &cents);
-            media_wave_advance(n->wave, &n->phase, oscillator_hz(g->rate, hz, cents), first - from);
+            media_wave_advance(n->wave, &n->phase, oscillator_hz(g->rate, hz, cents),
+                               first - from, n->start_fraction);
+            n->start_fraction = 0;
         }
         float detune[QUANTUM];
         unsigned cents = parameter(g, index, 2, first, frames, detune);
         for (unsigned i = 0; i < frames; ++i) {
             if (first + i < v->start_frame || first + i >= end) continue;
             float frequency = oscillator_hz(g->rate, values[count == 1 ? 0 : i], detune[cents == 1 ? 0 : i]);
+            if (n->start_fraction) {
+                media_wave_advance(n->wave, &n->phase, frequency, 0, n->start_fraction);
+                n->start_fraction = 0;
+            }
             out[0][i] = media_wave_sample(n->wave, &n->phase, frequency);
         }
         return;
@@ -740,22 +806,11 @@ static void render_block(Graph *g, uint64_t first, unsigned frames, float *const
         unsigned index = g->order[k];
         if (!index && !planes) continue;
         Node *n = g->node[index];
-        if (n->kind == OS64_GRAPH_GAIN || n->compressor || !index) {
-            unsigned channels = 1;
-            for (unsigned j = g->begin[index]; j < g->begin[index + 1]; ++j) {
-                Edge e = g->edge[g->incoming[j]];
-                Node *in = g->node[e.from];
-                if (!e.param && !in->muted && in->kind != OS64_GRAPH_SPLITTER &&
-                    in->channels > channels) channels = in->channels;
-            }
-            if (n->mode == 2 || (n->mode == 1 && channels > n->count)) channels = n->count;
-            // A stereo impulse can outlive the edge that supplied it.
-            if (n->tail && n->channels > channels) channels = n->channels;
-            n->channels = channels;
-        }
+        if (n->kind == OS64_GRAPH_GAIN || n->compressor || !index) input_layout(g, index, frames);
         if (n->kind == OS64_GRAPH_BUFFER && n->voice.length) n->channels = n->voice.channels;
         float *out[CHANNELS];
-        for (unsigned c = 0; c < n->channels; ++c) {
+        unsigned storage = n->compressor ? 2 : n->channels;
+        for (unsigned c = 0; c < storage; ++c) {
             out[c] = index ? n->samples[c] : planes[c];
             for (unsigned i = 0; i < frames; ++i) out[c][i] = 0;
         }
@@ -770,7 +825,17 @@ static void render_block(Graph *g, uint64_t first, unsigned frames, float *const
             if (first > g->rendered_until && n->compressor->initialized)
                 media_compressor_idle(n->compressor, g->rate, g->rendered_until, first,
                                       &n->param[3].timeline, &n->param[4].timeline);
-            media_compress(n->compressor, g->rate, values, out, n->channels, frames);
+            if (!n->varying)
+                for (unsigned i = 0; i < frames; ++i) n->width[i] = n->channels;
+            media_compress(n->compressor, g->rate, values, out, n->width, frames);
+            n->varying = false;
+            n->channels = n->width[0];
+            for (unsigned i = 1; i < frames; ++i)
+                if (n->width[i] != n->width[0]) {
+                    n->varying = true;
+                    n->channels = 2;
+                    break;
+                }
             n->tail = n->compressor->pending;
             if (n->tail) g->tail = true;
         } else if (n->kind == OS64_GRAPH_GAIN) {

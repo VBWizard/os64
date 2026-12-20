@@ -110,11 +110,12 @@ static void advance(double *phase, unsigned n, double increment)
     if (*phase >= n) *phase = 0;
 }
 
-void media_wave_advance(const MediaWave *wave, double *phase, float frequency, uint64_t frames)
+void media_wave_advance(const MediaWave *wave, double *phase, float frequency, uint64_t frames, double fraction)
 {
     // Use the same Float32 step as sampling. Split long runs so the
     // product fits the double significand before reducing modulo the table.
     double step = frequency * wave->scale;
+    if (fraction) advance(phase, wave->size, step * fraction);
     while (frames) {
         unsigned chunk = frames & 0xffffff;
         advance(phase, wave->size, fmod(step * chunk, wave->size));

@@ -69,6 +69,20 @@ static float advance_envelope(MediaCompressor *s, float goal, float speed, float
     return gain;
 }
 
+// Delay the channel layout with the signal. Mono remains mono until
+// a downstream node applies its own speaker or discrete mixing rule.
+static void set_stereo(MediaCompressor *s, unsigned slot, bool stereo)
+{
+    uint64_t bit = UINT64_C(1) << (slot % 64);
+    if (stereo) s->stereo[slot / 64] |= bit;
+    else s->stereo[slot / 64] &= ~bit;
+}
+
+static unsigned delayed_width(const MediaCompressor *s, unsigned slot)
+{
+    return 1 + ((s->stereo[slot / 64] >> (slot % 64)) & 1);
+}
+
 // Live rendering can sleep once the delay line drains. Advance through
 // the missing context frames without producing output or waking the mixer.
 // A suspended context has no gap in this clock.
@@ -78,8 +92,12 @@ void media_compressor_idle(MediaCompressor *s, double rate, uint64_t from, uint6
     uint64_t gap = until - from;
     // Write the same silence into the delay line as a continuous render.
     // One ring traversal suffices even after a long idle interval.
-    for (unsigned i = 0; i < 1024 && i < gap; ++i)
-        s->history[0][(s->write + i) & 1023] = s->history[1][(s->write + i) & 1023] = 0;
+    bool stereo = delayed_width(s, (s->write - 1) & 1023) == 2;
+    for (unsigned i = 0; i < 1024 && i < gap; ++i) {
+        unsigned slot = (s->write + i) & 1023;
+        s->history[0][slot] = s->history[1][slot] = 0;
+        set_stereo(s, slot, stereo);
+    }
     s->write = (s->write + gap) & 1023;
     s->pending = gap >= s->pending ? 0 : s->pending - gap;
 
@@ -112,7 +130,7 @@ void media_compressor_idle(MediaCompressor *s, double rate, uint64_t from, uint6
 }
 
 void media_compress(MediaCompressor *s, float rate, const float values[5], float *const *planes,
-                    unsigned channels, unsigned frames)
+                    uint8_t *width, unsigned frames)
 {
     if (!s->initialized) {
         s->envelope = 1;
@@ -129,7 +147,8 @@ void media_compress(MediaCompressor *s, float rate, const float values[5], float
         float speed = envelope_rate(s, goal, attack, release);
         for (unsigned i = base; i < base + 32 && i < frames; ++i) {
             if (s->pending) --s->pending;
-            if (channels == 1) s->history[1][s->write] = 0;
+            unsigned channels = width[i];
+            set_stereo(s, s->write, channels == 2);
             float peak = 0;
             for (unsigned c = 0; c < channels; ++c) {
                 float input = planes[c][i];
@@ -145,7 +164,8 @@ void media_compress(MediaCompressor *s, float rate, const float values[5], float
             }
             float gain = advance_envelope(s, goal, speed, decay);
             unsigned read = (s->write - delay) & 1023;
-            for (unsigned c = 0; c < channels; ++c)
+            width[i] = delayed_width(s, read);
+            for (unsigned c = 0; c < width[i]; ++c)
                 planes[c][i] = s->history[c][read] * (gain * makeup);
             s->write = (s->write + 1) & 1023;
         }

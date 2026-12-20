@@ -106,7 +106,7 @@ osc-basic-waveform.html	Executing "Test 4"
 osc-basic-waveform.html	Executing "Test 5"
 sub-sample-start.html	  Max |a-rate - reference| after start is less than or equal to 0.000001.
 sub-sample-start.html	  a-rate[0:5] contains only the constant 0.
-sub-sample-start.html	  a-rate[6:] equals [0,0.1905747503042221,0.37416407465934753,0.5440385341644287,0.6939714550971985,0.8184671401977539,0.9129621982574463,0.9739929437637329,0.9993223547935486,0.9880220293998718,0.9405060410499573,0.8585162162780762,0.7450577616691589,0.6042895317077637,0.44137126207351685,0.26227471232414246...] with an element-wise tolerance of {"absoluteThreshold":0.000001,"relativeThreshold":0}.
+sub-sample-start.html	  a-rate[6:] equals [0.09572696685791016,0.283672034740448,0.46121925115585327,0.6218606233596802,0.7597079277038574,0.8697084188461304,0.947830080986023,0.9912093877792358,0.9982563257217407,0.9687124490737915,0.9036608338356018,0.8054858446121216,0.677786111831665,0.5252423286437988,0.35344603657722473,0.16869428753852844...] with an element-wise tolerance of {"absoluteThreshold":0.000001,"relativeThreshold":0}.
 sub-sample-start.html	  reference[0:5] contains only the constant 0.
 sub-sample-start.html	# AUDIT TASK RUNNER FINISHED: 1 tasks ran successfully.
 sub-sample-start.html	# AUDIT TASK RUNNER STARTED.

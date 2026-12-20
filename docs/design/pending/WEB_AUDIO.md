@@ -86,7 +86,7 @@ alone is insufficient because a cancelled decode can still be unwinding.
 | Running | Worker advances the published frame by 128 after each block. currentTime is that frame divided by sampleRate. Copy the valid prefix of the last block. |
 | suspend(time) → suspended | Register a future boundary, including before start. Truncate to a sample then round up to a quantum. Reject negative, past, duplicate and out-of-duration requests. At the boundary relinquish the worker, retain the job, graph and buffer and resolve the suspend promise on the Window. |
 | resume → running | Reject before start or after close. Resume at the saved cursor with graph edits applied. A running context can resolve immediately. |
-| Success → closed | Window consumes the ticket once, freezes the rounded clock, releases render borrows, resolves with the original buffer and dispatches complete with that same buffer in OfflineAudioCompletionEvent. The task checkpoint runs promise reactions. JS retention now governs the result charge. |
+| Success → closed | Window consumes the ticket once, freezes the rounded clock, releases render borrows, resolves with the original buffer and dispatches complete with that same buffer in OfflineAudioCompletionEvent. The task checkpoint runs promise reactions. JS retention now governs the result charge. Pending decodes continue on the owning Window, including results awaiting delivery. |
 | Node loses its last use | The Window releases the branch after script handles, scheduled inputs and processing tails have gone. See the [node lifecycle table](WEB_AUDIO_LIFETIME.md#lifecycle-and-exits). |
 | Explicit close → closed | Stop queued, running or paused work, fence borrows, reject the pending render with AbortError and pending pauses with InvalidStateError. Release the private result, resolve close and suppress complete. A second close rejects. |
 | Provider reports failure → closed | Fence and release as for cancellation. Reject the render and pending pauses on the owning Window. No partial buffer escapes. Production worker creation failures use the admission refusal path. |
@@ -112,6 +112,19 @@ uses a double phase cursor and interpolates between adjacent tables.
 links channels, uses 6 ms lookahead, 32-frame envelope updates, a soft knee,
 adaptive release and a separate reduction meter. Keep Float32 signal paths
 and disable arithmetic reassociation. Measure numerical differences.
+
+An oscillator advances its phase from the exact start time to the first
+sample, including when a late wake skips the first audible block. A buffer
+can approach a loop from either side. Once playback enters the loop,
+the next sample wraps into the current bounds even if the bounds moved
+at a render boundary. See the [scheduled start](https://www.w3.org/TR/webaudio-1.1/#dom-audioscheduledsourcenode-start)
+and [buffer playback](https://www.w3.org/TR/webaudio-1.1/#playback-AudioBufferSourceNode) algorithms.
+
+Each compressor delay slot carries a bit for the incoming channel layout.
+The output takes that layout when it reads the delayed samples. A change
+can fall inside a quantum, so automatic gain stages propagate the layout
+and downstream inputs apply their own mixing rules to each run of frames.
+See [channel changes during tail time](https://www.w3.org/TR/webaudio-1.1/#tail-time).
 
 The live worker renders on the context's 128-frame grid. After a late
 wake it queues the current block from the first frame still due, keeping
@@ -160,10 +173,10 @@ the mixer still need the WA.1.3 latency and contention work below.
 
 ### Native graph memory
 
-On x86-64, one `Node` occupies 16,744 bytes,
+On x86-64, one `Node` occupies 16,872 bytes,
 including 16,384 bytes of planar block storage even for a mono node.
-At 512 nodes the nodes alone cost **8,572,928 bytes per graph** or
-**137,166,848 bytes across sixteen graphs**. These allocations use
+At 512 nodes the nodes alone cost **8,638,464 bytes per graph** or
+**138,215,424 bytes across sixteen graphs**. These allocations use
 the renderer's allocator outside the page and PCM budgets.
 
 | Additional retained allocation | Bytes per graph at its own limit |
@@ -171,13 +184,13 @@ the renderer's allocator outside the page and PCM budgets.
 | Graph including routing tables | 90,216 |
 | 4,096 automation segments at 80 bytes | 327,680 |
 | 262,144 copied Float32 curve values | 1,048,576 |
-| 511 compressor histories and states at 8,216 bytes | 4,198,376 |
+| 511 compressor histories and states at 8,344 bytes | 4,263,784 |
 | Four built-in and eight custom wave banks at 48 kHz | 7,274,640 |
 | The same twelve banks at 96 kHz | 33,816,720 |
 
 A bank holds a 12-byte header and `(bands + 1) × size` floats, including
 the transform scratch plane. Adding independent maxima with one bank-rate
-row gives a conservative bound of 20.52 MiB at 48 kHz or 45.83 MiB at
+row gives a conservative bound of 20.65 MiB at 48 kHz or 45.96 MiB at
 96 kHz per graph. Compressors and custom oscillators compete for node
 slots. This estimate excludes allocator overhead, temporary replacement
 storage, context and binding records, JS objects, PCM and worker stacks.
@@ -207,8 +220,13 @@ comparison below checks uninterrupted output against another engine.
 The hardware check exercises audible continuity. Neither the synthetic
 clock nor a listening test measures device deadlines.
 
-The DOM Web Audio probe
-covers sample ownership, rejection, pause, resume, close and retirement.
+The graph probe also changes loop bounds during playback, checks
+fractional oscillator phase against a sine function, and follows mono
+and stereo transitions through one and two compressors at 44.1 and 48 kHz.
+The DOM Web Audio probe covers sample ownership, rejection, pause, resume,
+close and retirement. It completes a render with a decode still running
+and with a result ready, then verifies callback and promise identity,
+sample data and release counts.
 For the browser fixture use `web_audio = on` with modern scripts and
 `file:///tests/pages/web-audio-offline.html`. It should show PASS with
 six readings. The page needs no output device or gesture.
@@ -276,7 +294,7 @@ playback and live load measurements remain separate acceptance gates.
 ## Live acceptance targets and ownership
 
 - **libdom** owns the Window bindings, constructors and prototypes, the graph visible to script, argument checks, state, event listeners and promises. Give it a provider table modeled on `dom/media.h` for submitting a decode, publishing ordered changes, querying the clock and reading completion and accounting records. A fake provider can drive these operations under the DOM host tests.
-- **Yonder** supplies the provider, owns page budgets, and routes completions to the owning realm on its window thread. Carry the realm generation across decode, render and event delivery. On close, navigation or frame removal, cancel pending work, settle promises as the API requires for a surviving realm, and release each allocation even when delivery is impossible.
+- **Yonder** supplies the provider, owns page budgets, and routes completions to the owning realm on its window thread. Carry the realm generation across decode, render and event delivery. On explicit close, navigation or frame removal, cancel pending work, settle promises as the API requires for a surviving realm, and release each allocation even when delivery is impossible.
 - **libmedia** owns the decoder and a render core callable on a block of memory with no threads or device. Use a bounded program-wide decode pool (two workers, eight outstanding jobs per realm, 32 across the program). One live render worker per program services the live contexts round-robin, one 128-frame quantum per context per pass. Each audible context feeds one voice in the existing program mixer. Source starts create playback state. Starting a source or creating a context must add zero OS threads after worker warm-up.
 - Publish commands in sequence through a bounded, preallocated render queue. When it fills, valid `start()`, `connect()` and AudioParam calls return normally without waiting for render space. Keep pending commands in submission order on the control side and charge their storage to the realm. Reserve storage before changing script-visible state; if allocation itself fails, follow the binding's allocation-failure path and leave the operation unapplied. Count deferred commands, peak pending bytes and longest publication delay. Reserve capacity for stop, close and retirement even at saturation. A stop observes earlier scheduled work; retirement may invalidate that realm's pending commands and free them. Apply graph changes between quanta and scheduled events at their frame within the quantum. The output thread reads ready PCM without waiting for a graph. Render overload is measured in missed deadlines: a late context contributes silence for the missed interval and resumes at its current frame, counting the miss. Elapsed audio stays elapsed when deferred commands arrive. Stress two contexts on the shared worker alongside an HTML audio voice to detect starvation.
 - Allow eight unclosed contexts per top-level page including its frames, and sixteen per program; reject excess construction with `NotSupportedError`. Closing releases admission when its resources retire; await close() before testing replacement construction. Audible contexts and HTML media draw from the same `OS64_MEDIA_OUTPUT_VOICES` slots. When slots are full or another program owns the device, wait for admission while context time advances. Service waiting contexts fairly. Discard elapsed frames, preserving future scheduled events and firing due completions once.

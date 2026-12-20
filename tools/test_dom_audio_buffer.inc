@@ -385,7 +385,28 @@ static void audio_offline_cases(void)
     os64_dom_set_audio_graph(f.binding, &graph);
     os64_dom_set_audio_decode(f.binding, &probe_decode);
     expected_decode_rate = 44100;
-    decode_status = 1;
+    for (int ready = 0; ready <= 1; ++ready) {
+        decode_status = ready;
+        unsigned released = decode_release_count;
+        media_script(&f, "globalThis.deliveries=[];globalThis.rendered=false;"
+            "(()=>{const o=new OfflineAudioContext(1,8,44100);"
+            "o.decodeAudioData(new Uint8Array([7]).buffer,b=>deliveries.push(b),e=>deliveries.push(e))"
+            ".then(b=>deliveries.push(b),e=>deliveries.push(e));"
+            "o.startRendering().then(()=>globalThis.rendered=o.state==='closed')})()",
+            "submit a decode before offline rendering");
+        if (!render_probe.out) { check(false, "concurrent render admitted"); fixture_free(&f); return; }
+        render_step();
+        check(os64_dom_media_turn(f.binding) && os64_dom_media_fire(f.binding, &out) && !render_probe.graph,
+              "render completes with an independent decode");
+        check(decode_release_count == released, "render completion retains queued and in-flight decodes");
+        media_script(&f, "assert(rendered && !deliveries.length,'render task first')", "render precedes decode delivery");
+        decode_status = 1;
+        check(os64_dom_media_turn(f.binding) && os64_dom_media_fire(f.binding, &out), "deliver concurrent decode");
+        media_script(&f, "assert(deliveries.length===2 && deliveries[0]===deliveries[1] && "
+            "deliveries[0].sampleRate===44100 && deliveries[0].getChannelData(1)[0]===-.25,'decode survived')",
+            "decode callback and promise receive the same PCM after completion");
+        check(decode_release_count == released+1, "concurrent decode released once");
+    }
     media_script(&f, "globalThis.c=new OfflineAudioContext(1,128,44100);c.startRendering()",
         "start offline rendering at the decode destination rate");
     check(render_probe.out != NULL, "offline render admitted for post-completion decode");

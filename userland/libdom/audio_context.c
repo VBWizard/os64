@@ -332,6 +332,13 @@ static bool render_fire(os64_dom_t *dom, DAudioContext *c, os64_js_outcome_t *ou
         c->status = 0;
         JSValue complete = JS_DupValue(ctx, c->complete);
         JSValue buffer = status == 1 ? JS_DupValue(ctx, c->output) : JS_NULL;
+        if (status == 1) {
+            // Successful rendering retires the graph. Give pending jobs
+            // the same Window lifetime as decodes submitted after completion
+            // before the completion callback can close the native context.
+            for (DAudioDecode *job = dom->audio_jobs; job; job = job->next)
+                if (job->context == c->id) job->context = 0;
+        }
         if (status != 2) {
             c->rendering = false;
             JS_FreeValue(ctx, c->complete);

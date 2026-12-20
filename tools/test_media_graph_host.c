@@ -585,8 +585,116 @@ static void tails(void)
     }
 }
 
+static void moved_loop(double rate, unsigned offset, unsigned lo, unsigned hi,
+                       unsigned next_lo, unsigned next_hi, unsigned expected)
+{
+    os64_media_graph_t *g = os64_media_graph_new(48000, 1, calloc, free);
+    float data[1024], block[128], *out[] = {block};
+    for (unsigned i = 0; i < 1024; ++i) data[i] = i;
+    const float *planes[] = {data};
+    OK(OS64_GRAPH_CREATE, 1, OS64_GRAPH_BUFFER);
+    OK(OS64_GRAPH_CONNECT, 1, 0);
+    OK(OS64_GRAPH_AUTOMATE, 1, OS64_PARAM_SET, 1, rate);
+    OK(OS64_GRAPH_LOOP, 1, .a=1, .b=lo/48000., .c=hi/48000.);
+    OK(OS64_GRAPH_START, 1, .b=offset/48000., .c=-1, .planes=planes, .channels=1, .length=1024, .rate=48000);
+    os64_media_graph_render(g, 0, out);
+    OK(OS64_GRAPH_LOOP, 1, .a=1, .b=next_lo/48000., .c=next_hi/48000.);
+    os64_media_graph_render(g, 128, out);
+    for (unsigned i = 0; i < 128; ++i) assert(block[i] == expected + rate*i);
+    os64_media_graph_free(g);
+}
+
+// Disable at a reverse seam where the next unwrapped position is -1.
+// The bounded source must finish instead of retaining an invalid offset.
+static void disable_at_seam(void)
+{
+    os64_media_graph_t *g = os64_media_graph_new(48000, 1, calloc, free);
+    float pcm[128] = {1}, block[128], *out[] = {block};
+    const float *planes[] = {pcm};
+    OK(OS64_GRAPH_CREATE, 1, OS64_GRAPH_BUFFER);
+    OK(OS64_GRAPH_CONNECT, 1, 0);
+    OK(OS64_GRAPH_AUTOMATE, 1, OS64_PARAM_SET, 1, -1);
+    OK(OS64_GRAPH_LOOP, 1, .a=1);
+    OK(OS64_GRAPH_START, 1, .b=127./48000, .c=1, .planes=planes, .channels=1, .length=128, .rate=48000);
+    os64_media_graph_render(g, 0, out);
+    assert(block[127] == 1);
+    OK(OS64_GRAPH_LOOP, 1, .a=0);
+    os64_media_graph_render(g, 128, out);
+    assert(ended_by(g, 256) == 128);
+    for (unsigned i = 0; i < 128; ++i) assert(block[i] == 0);
+    os64_media_graph_free(g);
+}
+
+static void fractional_oscillator(float frequency, unsigned first)
+{
+    os64_media_graph_t *g = os64_media_graph_new(48000, 1, calloc, free);
+    float block[128], *out[] = {block};
+    OK(OS64_GRAPH_CREATE, 1, OS64_GRAPH_OSCILLATOR);
+    OK(OS64_GRAPH_WAVE, 1);
+    OK(OS64_GRAPH_CONNECT, 1, 0);
+    OK(OS64_GRAPH_AUTOMATE, 1, OS64_PARAM_SET, 1, frequency);
+    OK(OS64_GRAPH_START, 1, .a=.5/48000);
+    for (unsigned q = 0; q < 2; ++q) {
+        os64_media_graph_render(g, first, out);
+        for (unsigned i = 0; i < 128; ++i) {
+            double angle = (first+i-.5) * frequency * (2*acos(-1.)/48000);
+            assert(fabs(block[i] - (first+i ? sin(angle) : 0)) < 1e-5);
+        }
+        first += 128;
+    }
+    os64_media_graph_free(g);
+}
+
+// A silent stereo input changes the layout for one block. Through a
+// discrete output, the second channel is present just for the delayed
+// stereo interval. A speaker output duplicates mono on both sides of it.
+static void compressor_layout(bool discrete, unsigned stages, unsigned rate)
+{
+    os64_media_graph_t *g = os64_media_graph_new(rate, 2, calloc, free);
+    float zero[128] = {0}, left[128], right[128], *out[] = {left, right};
+    const float *planes[] = {zero, zero};
+    OK(OS64_GRAPH_CREATE, 1, OS64_GRAPH_CONSTANT);
+    OK(OS64_GRAPH_START, 1);
+    OK(OS64_GRAPH_CREATE, 2, OS64_GRAPH_BUFFER);
+    OK(OS64_GRAPH_START, 2, .a=512./rate, .c=-1, .planes=planes, .channels=2, .length=128, .rate=rate);
+    for (unsigned i = 0; i < stages; ++i) {
+        OK(OS64_GRAPH_CREATE, 3+2*i, OS64_GRAPH_COMPRESSOR);
+        OK(OS64_GRAPH_CREATE, 4+2*i, OS64_GRAPH_GAIN);
+        OK(OS64_GRAPH_CONNECT, 3+2*i, 4+2*i);
+        if (i) OK(OS64_GRAPH_CONNECT, 2+2*i, 3+2*i);
+    }
+    OK(OS64_GRAPH_CONNECT, 1, 3);
+    OK(OS64_GRAPH_CONNECT, 2, 3);
+    OK(OS64_GRAPH_CONNECT, 2+2*stages, 0);
+    OK(OS64_GRAPH_CHANNELS, 0, .a=2, .b=2, .c=discrete);
+    for (unsigned first = 0; first < 1536; first += 128) {
+        os64_media_graph_render(g, first, out);
+        for (unsigned i = 0; i < 128; ++i) {
+            int input = (int)(first + i) - (int)(.006*rate)*(int)stages;
+            if (input >= 0) assert(left[i] > 0);
+            bool stereo = input >= 512 && input < 640;
+            assert(right[i] == (discrete && !stereo ? 0 : left[i]));
+        }
+    }
+    os64_media_graph_free(g);
+}
+
 int main(void)
 {
+    moved_loop(1, 128, 128, 512, 384, 512, 384);
+    moved_loop(-1, 511, 128, 512, 128, 256, 255);
+    moved_loop(1, 0, 384, 512, 512, 768, 128);
+    moved_loop(-1, 895, 128, 512, 128, 384, 767);
+    moved_loop(1, 384, 128, 512, 384, 768, 512);
+    disable_at_seam();
+    fractional_oscillator(12000, 0);
+    fractional_oscillator(-12000, 384);
+    for (unsigned i = 1; i <= 2; ++i) {
+        compressor_layout(false, i, 48000);
+        compressor_layout(true, i, 48000);
+        compressor_layout(false, i, 44100);
+        compressor_layout(true, i, 44100);
+    }
     construction();
     branches();
     tails();
@@ -600,6 +708,7 @@ int main(void)
     loop_offset(-1, 768, 0, 0, 768, 767, 766);
     loop_offset(1, 768, 127.5, 128, 128.5, 129.5, 130.5);
     loop_offset(1, 768, 127, 128, 129, 130, 0);
+    loop_offset(-1, 128, 127.5, 128, 319.5, 510.5, 509.5);
     bounded_loop(1,256);
     bounded_loop(.5,512);
     buffer_gaps();
