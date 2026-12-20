@@ -2880,9 +2880,45 @@ static void door_keep_image_cases(door_settled_fn settled)
     door_check(settled(), "frames door keep images: teardown returns every allocation");
 }
 
+/* With the modern switch off the window has no Selection and no timing
+ * entry, and the engine may never have met their classes: the keep makes
+ * neither and commits all the same. */
+static void door_keep_classic_cases(door_settled_fn settled)
+{
+    DoorPage page;
+    os64_js_outcome_t out;
+    door_check(door_open(&page, false, true) && door_root(&page), "frames door keep classic: parent");
+    DoorBlank blank = door_blank(&page, "one");
+    door_check(blank.context != NULL, "frames door keep classic: an initial context");
+    door_run(blank.child.realm,
+        "globalThis.w=window;globalThis.d1=document;window.mark='m';"
+        "assert(typeof getSelection==='undefined'&&typeof performance==='undefined','classic');",
+        "frames door keep classic: the about:blank has neither interface");
+    /* Class ids are the process's, handed out in order: a thousand taken
+     * here put the next one past this engine's class table, which is where
+     * a Selection class first asked for now would land. */
+    static JSClassID taken[1024];
+    for (size_t i = 0; i < sizeof(taken) / sizeof(taken[0]); i++) (void)os64_js_class_id(&taken[i]);
+    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE};
+    os64_dom_keep_t *keep = os64_dom_context_keep_prepare(blank.context, 1, blank.child.binding, &arrival, &out);
+    os64_html_parser_t *parser = door_arrival_parser(blank.document);
+    door_check(keep && parser && os64_dom_context_keep_commit(keep, parser, &out) == OS64_JS_OK,
+        "frames door keep classic: the keep");
+    door_arrival_feed(parser, door_arrived_html);
+    door_run(blank.child.realm,
+        "assert(window===w&&window.mark==='m','the same window');"
+        "assert(document!==d1&&document.getElementById('arrived'),'the arrival');",
+        "frames door keep classic: the window shows the arrival");
+    door_close(&page);
+    door_check(settled(), "frames door keep classic: teardown returns every allocation");
+}
+
 void dom_frames_door_cases(door_check_fn check, door_settled_fn settled, door_cut_fn cut, door_cut_end_fn cut_end)
 {
     door_check = check;
+    /* First: no binding before it has installed a Selection, so the engine
+     * has never met that class. */
+    door_keep_classic_cases(settled);
     door_keep_refusals(settled);
     door_keep_cases(settled, cut, cut_end);
     door_keep_image_cases(settled);

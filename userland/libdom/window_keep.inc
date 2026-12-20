@@ -12,7 +12,10 @@
  *   - the PREPARE checks and makes every object and every block the commit
  *     will need: the arrival's address and referrer copied, a Selection
  *     and its range holder, a navigation timing entry, the census's room,
- *     and a queue node for each request the binding has out;
+ *     and a queue node for each request the binding has out. Each object
+ *     is made only for an interface the binding installed (a binding with
+ *     Modern Web off has no Selection and no timing entry, and the engine
+ *     may not know their classes), and the commit swaps only what was made;
  *   - the COMMIT is allocation-free, calls no host and enters no engine:
  *     the descendants go, the arena promotes the arrival (libhtml), and
  *     the document's fields are swapped with the record's, so the record
@@ -140,7 +143,7 @@ os64_dom_keep_t *os64_dom_context_keep_prepare(os64_dom_context_t *context, uint
     size_t requests = os64_dom_fetches_pending(binding);
     bool made = (keep->url = keep_copy(binding, arrival->url)) != NULL &&
         (!arrival->referrer || !arrival->referrer[0] || (keep->referrer = keep_copy(binding, arrival->referrer))) &&
-        (keep->selection = d_selection_fresh(binding, ctx)) != NULL &&
+        (!binding->selection || (keep->selection = d_selection_fresh(binding, ctx))) &&
         d_ranges_holder_fresh(binding, ctx, &keep->holder) == 0 &&
         (!binding->navigation_entry || (keep->entry = d_performance_entry_fresh(binding, ctx, arrival->url))) &&
         d_census_room(binding, &keep->census, &keep->census_name, &keep->census_count) == 0 &&
@@ -187,9 +190,11 @@ static void keep_swap(os64_dom_keep_t *keep)
      * the new document's. */
     dom->attribute_scanned = false;
     d_frame_list_free(dom);
-    DValue *selection = dom->selection;
-    dom->selection = keep->selection;
-    keep->selection = selection;
+    if (keep->selection) {
+        DValue *selection = dom->selection;
+        dom->selection = keep->selection;
+        keep->selection = selection;
+    }
     keep->holder = d_ranges_holder_swap(dom, keep->holder);
     if (keep->entry) keep->entry = d_performance_entry_swap(dom, keep->entry);
     d_pointer_drain(dom);
