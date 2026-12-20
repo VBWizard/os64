@@ -167,10 +167,12 @@ void yonder_workers_imported(yonder_workers_t *w, os64_dom_link_t token, uint64_
 // this answers so at the turn (env.request and env.import make nothing).
 void yonder_workers_orphaned(yonder_workers_t *w);
 
-// The owner's side of libdom's provider: a POST to the worker (the pack
-// the workers' when the answer is OK), terminate(), and the owner gone.
-os64_dom_link_answer_t yonder_workers_post(yonder_workers_t *w, os64_dom_link_t token, uint8_t *pack,
-                                           size_t length);
+// The owner's side of libdom's provider: its link's asks (a POST with the
+// records that follow it, a lane, a PORT_POST, a PORT_CLOSE; each pack the
+// workers' when the answer is OK), terminate(), and the owner gone. A lane
+// is (count << 1) | 0, the worker's own (count << 1) | 1.
+os64_dom_link_answer_t yonder_workers_link(yonder_workers_t *w, os64_dom_link_t token,
+                                           const os64_dom_link_ask_t *ask);
 void yonder_workers_terminate(yonder_workers_t *w, os64_dom_link_t token);
 void yonder_workers_owner_gone(yonder_workers_t *w, os64_dom_link_t token);
 
@@ -200,14 +202,25 @@ typedef struct {
     // writes; NULL without memory for it.
     char *key;
     bool failed;                        // an END's: it ended FAILED, and error fires at the Worker
+    // A MESSAGE's: its pack was not unpacked. True as taken; the runner
+    // writes the arrival's `refusal.unread` over it.
+    bool unread;
 } yonder_worker_item_t;
 
 // When `owner`'s oldest item was queued, on yonder_now_ms's clock, or
 // UINT64_MAX when it has none.
 uint64_t yonder_workers_next(const yonder_workers_t *w, const os64_dom_t *owner);
-// `owner`'s oldest item, taken: the caller runs it as a task of the owner
-// and frees it with yonder_workers_item_free. An END frees its record.
+// `owner`'s oldest item, taken: the caller runs it as a task of the owner,
+// hands it to yonder_workers_unread, and frees it with
+// yonder_workers_item_free. An END frees its record. The records of the
+// worker's lanes on the way are no tasks: the take hands each to the
+// owner's runtime (os64_dom_port_message, os64_dom_port_closed), so it is
+// called between the owner's tasks, and only when its document can run
+// one.
 bool yonder_workers_take(yonder_workers_t *w, const os64_dom_t *owner, yonder_worker_item_t *item);
+// A MESSAGE whose pack nobody unpacked (`unread`): its lanes closed back
+// toward the worker. Nothing for any other item.
+void yonder_workers_unread(yonder_workers_t *w, const yonder_worker_item_t *item);
 void yonder_workers_item_free(yonder_worker_item_t *item);
 
 // Whether every worker is at rest at `now` (yonder_now_ms's clock): none

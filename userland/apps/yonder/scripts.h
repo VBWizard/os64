@@ -464,7 +464,7 @@ bool yonder_frame_window_message(yonder_frame_t *frame, os64_dom_link_t link,
                                  os64_dom_arrival_refusal_t *refusal, os64_js_outcome_t *out);
 // A worker's item, run as yonder_scripts_worker_item runs one in the
 // frame's member.
-bool yonder_frame_worker_item(yonder_frame_t *frame, const yonder_worker_item_t *item, os64_js_outcome_t *out);
+bool yonder_frame_worker_item(yonder_frame_t *frame, yonder_worker_item_t *item, os64_js_outcome_t *out);
 bool yonder_frame_animation_fire(yonder_frame_t *frame, uint64_t now, uint64_t frame_us, os64_js_outcome_t *out);
 bool yonder_frame_web_animations_update(yonder_frame_t *frame, uint64_t now, uint64_t frame_us,
                                         os64_js_outcome_t *out);
@@ -791,9 +791,9 @@ bool yonder_scripts_window_message(yonder_scripts_t *scripts, os64_dom_link_t li
 // the host's document and judged as a message's task is; an error the
 // document does not cancel either is a FAILED line on its record. True
 // when a task ran; a message nobody hears, or a host with no binding,
-// runs none.
-bool yonder_scripts_worker_item(yonder_scripts_t *scripts, const yonder_worker_item_t *item,
-                                os64_js_outcome_t *out);
+// runs none. A message's `unread` is set from its arrival, so the caller
+// can close back the lanes of a pack nobody unpacked.
+bool yonder_scripts_worker_item(yonder_scripts_t *scripts, yonder_worker_item_t *item, os64_js_outcome_t *out);
 // The page's idle callbacks (os64_dom_idle_next/_run): when one may run,
 // on yonder_now_ms' clock (0: now; UINT64_MAX: none), and one run as one
 // task, which the binding refuses while the page has a task of its own
