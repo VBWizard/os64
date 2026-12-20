@@ -1205,6 +1205,21 @@ static void door_census_cases(door_settled_fn settled)
         "?Location.noSuchLa|?Location.noSuchLb|Location.noSuchLc",
         "frames door census: a same-origin location's listings and questions, heard by its window");
     door_heard_is(parent_heard, "", "frames door census: and not by the asker");
+    /* A page may put a Proxy on its Location's chain; the census's chain
+     * test runs none of its traps, and a chain with one on it is not
+     * heard. */
+    door_run(first.realm,
+        "globalThis.locationHas=0;"
+        "assert(Reflect.setPrototypeOf(Location.prototype,new Proxy(Object.prototype,"
+        "{has(t,k){locationHas++;return Reflect.has(t,k);}})),'a Proxy on the chain');",
+        "frames door census: the child puts a Proxy on its location's chain");
+    door_run(page.realm, "assert(frames[0].location.noSuchLd===undefined,'read');",
+        "frames door census: the parent reads a same-origin location past the Proxy");
+    door_heard_is(child_heard, "", "frames door census: a location chain with a Proxy on it is not heard");
+    door_run(first.realm,
+        "assert(locationHas===0,'a has trap ran');"
+        "assert(Reflect.setPrototypeOf(Location.prototype,Object.prototype),'restored');",
+        "frames door census: and none of the Proxy's traps ran");
 
     /* Both windows' census, or no line: off in the child, which reads the
      * parent; then off in the parent, which the child reads. */
@@ -1215,6 +1230,14 @@ static void door_census_cases(door_settled_fn settled)
     door_run(page.realm, "assert(frames[0].noSuchL===undefined&&!('noSuchM' in frames[0].navigator),'owner off');",
         "frames door census: the parent reads a child without its census");
     door_heard_is(parent_heard, "", "frames door census: the object's census off, nothing heard by the asker");
+    /* A question or listing whose maker has no census goes to the asker's,
+     * whose table holds none of the child's constructor it hung before its
+     * census was made. */
+    door_run(page.realm,
+        "assert(!('noSuchN' in HungNavigator)&&!('noSuchO' in HungNavigator.prototype),'hung asked');"
+        "Object.keys(HungNavigator);Object.keys(HungNavigator.prototype);",
+        "frames door census: the parent asks about and lists the hung constructor of a child without its census");
+    door_heard_is(parent_heard, "", "frames door census: the asker's table holds no other window's object");
     /* A builtin runs in its own window's context, so the child calling the
      * parent's builtins on the parent's objects acts in the parent's
      * context: the census asks the child's too, the asking script's (libjs
