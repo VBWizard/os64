@@ -1584,6 +1584,37 @@ fails it on two checks. The DOM host's `member-miss`, `frames-door` and
 failed), and yonder's scripted-page host passes frames off (30,418
 checks) and on (60,633), 0 failed.
 
+The census's rules on libdom's and yonder's side are mutants of
+`tools/test_yonder_diag_mutants.py`, run through `tools/mutants_parallel.py`
+(`--with kernel`): a member the language asks of every resolved value is
+no line; an instance is heard as its interface, and the language's own
+instances, nodes and events, style declarations and named properties are
+not; a window's table holds only its own realm's objects and hears a
+question or a listing only for an asker of its origin; a window proxy is
+marked at birth and its questions and listings are its maker's, heard
+for an asker of its origin and for no other window's read; a framed
+location's read is the asker's, heard with the reader's census off, and
+its chain test runs no trap. Each is caught, as are the four older
+ones on libdom's census. Two of those named lines that now sit four
+spaces deeper; the constructor's mutant had matched only as the tail of
+the deeper line, where `statics = false` broke no rule, and both now name
+their lines whole. The mutant
+of a Proxy on a framed window's chain is not among them: no page can put
+one there (the frames-door part asserts the window's chain refuses it),
+so it changed nothing a page could see. Two rules had no case, and their
+mutants were missed until the frames-door part gained one each. The
+location's chain: the child puts a Proxy whose `has` trap counts on its
+Location's chain, the parent reads past it, nothing is heard and no trap
+runs. The table's realm: with the child's census off, the parent asks
+about and lists the child's constructor it hung before its own census was
+made, which reaches the parent's table only through the asker's fallback,
+and nothing is heard. The harness's
+case time is an hour, since a worker first runs every suite it names
+inside one case's time. `tools/test_dom_mutants.py`'s
+`census-untold-svg-prototypes` is caught. The engine's rules in patch
+0064 stay hand mutants, as recorded above: one per guard of the script
+realm's test, and the hearer's fallback.
+
 ## F.1 — shared-runtime realms (2026-11-10)
 
 The [F.1 validation record](../../docs/design/pending/IFRAME_F1_REALMS_VALIDATION.md)

@@ -10,10 +10,13 @@ worktree's copy of its file, the harness is run, and the file is put back
 from the bytes read before the change, checked byte for byte, whatever
 happens. Run it through tools/mutants_parallel.py with `--with kernel`:
 the scripted-page harness builds the kernel's plane blend, which the
-runner's copies do not carry without it. The DOM host runs its report
-probe alone (`--report`, where libdom's half of a script's failure is
-checked), since its whole suite outlasts a case's time; and before its
-first mutant a worker runs all three suites inside one case's time. The
+runner's copies do not carry without it. The DOM host runs one probe
+alone, the one that holds a mutant's case (`--report`, where libdom's half
+of a script's failure is checked; `--name-only` and `--frames-door`,
+where the census's rules within a window and across windows are), since
+its whole suite outlasts a case's time; and before its first mutant a
+worker runs every suite named here inside one case's time, which is why a
+case has an hour: those suites in turn outlast twenty minutes. The
 per-mutant logs are in --logs. A case past its time loses its shell, and
 what the shell started is ended with the call, in the namespace the runner
 gives each one; run directly, the harness leaves it running.
@@ -42,6 +45,10 @@ MODULES = 'userland/apps/yonder/modules.c'
 CASCADE = 'userland/libgarb/cascade.c'
 GARB = 'tools/test_garb_host.sh'
 CLASSIC = 'userland/libdom/classic.c'
+PROXY = 'userland/libdom/window_proxy.inc'
+LOCATION = 'userland/libdom/location_exotic.inc'
+NAMES = 'tools/test_dom_host.sh --name-only'
+FRAMES = 'tools/test_dom_host.sh --frames-door'
 
 # (name, file, old, new, harness). Each breaks one rule the design states.
 mutants = [
@@ -316,10 +323,10 @@ mutants = [
     # libdom's half: the window is heard as Window, a watched object as the
     # table names it, a constructor apart from its prototype.
     ('libdom-lists-every-object-as-the-window', CLASSIC,
-     '        if (entry == NULL) return;\n        name = entry->name;',
-     '        if (entry == NULL) return;', WINDOW),
+     '            if (entry == NULL) return;\n            name = entry->name;',
+     '            if (entry == NULL) return;', WINDOW),
     ('libdom-lists-a-constructor-as-its-prototype', CLASSIC,
-     '        statics = entry->statics;', '        statics = false;', WINDOW),
+     '            statics = entry->statics;', '            statics = false;', WINDOW),
     # What a page asks is a kind of its own (asked-global, asked-member),
     # never a read's line, a constructor's apart from its prototype's.
     ('a-global-question-is-written-as-a-read', SCRIPTS,
@@ -344,6 +351,69 @@ mutants = [
     ('libdom-tells-a-member-question-on-the-miss-hook', CLASSIC,
      '        dom->member_asked(dom->member_asked_opaque, entry->name, name, entry->statics);',
      '        dom->member_miss(dom->member_miss_opaque, entry->name, name, entry->statics);', WINDOW),
+    # What a page asks or reads of a member the language asks of every
+    # resolved value is no line.
+    ('a-left-out-member-is-a-line', SCRIPTS,
+     '    return os64_strcmp(name, "then") == 0;', '    (void)name;\n    return false;', WINDOW),
+    # An instance of a platform interface is heard as its interface, save
+    # the families whose missing names are a page's data or another
+    # engine's gap, each a rule of its own.
+    ('an-instance-is-heard-as-nothing', CLASSIC,
+     'JS_SetMemberInstancesHeard(proto.value, census_instances_heard(ctx, proto.value, &roots));',
+     'JS_SetMemberInstancesHeard(proto.value, false && census_instances_heard(ctx, proto.value, &roots));', WINDOW),
+    ('the-languages-instances-are-heard', CLASSIC,
+     '    if (JS_IsLanguagePrototype(ctx, prototype)) return false;\n', '', NAMES),
+    ('a-node-or-an-event-is-heard', CLASSIC,
+     'roots->node_or_event, CENSUS_COUNT(roots->node_or_event))) return false;',
+     'roots->node_or_event, CENSUS_COUNT(roots->node_or_event))) (void)0;', NAMES),
+    ('a-style-declaration-is-heard', CLASSIC,
+     'roots->style, CENSUS_COUNT(roots->style))) return false;',
+     'roots->style, CENSUS_COUNT(roots->style))) (void)0;', WINDOW),
+    ('named-properties-are-heard', CLASSIC,
+     'roots->named, CENSUS_COUNT(roots->named))) return false;',
+     'roots->named, CENSUS_COUNT(roots->named))) (void)0;', NAMES),
+    # A window's census holds only what its own realm made, and hears a
+    # question or a listing only for an asker of its origin.
+    ('a-table-holds-another-realms-object', CLASSIC,
+     '    if (JS_GetObjectRealm(ctx, object) != ctx) return true;\n', '    (void)ctx;\n', FRAMES),
+    ('any-origin-is-a-heard-asker', CLASSIC,
+     '    return dom->binding_origin == NULL || dom->cluster == NULL || census_asker_of_origin(dom);',
+     '    (void)dom;\n    return true;', FRAMES),
+    # A window proxy is marked from birth and heard for the window it names
+    # now, only when that window's census is on and the asker is of its
+    # origin, whichever realm's handler it reached.
+    ('a-proxy-is-born-unmarked', PROXY,
+     '    JS_SetMemberMissHeard(object, true);\n', '', WINDOW),
+    ('a-proxy-question-is-the-makers', CLASSIC,
+     '        if (target != NULL) global_asked(target, name);',
+     '        if (target != NULL) global_asked(dom, name);', FRAMES),
+    ('a-proxy-listing-is-the-makers', CLASSIC,
+     '        dom = census_proxy_window(target);\n        if (dom == NULL) return;',
+     '        if (census_proxy_window(target) == NULL) return;', FRAMES),
+    ('a-proxy-is-heard-for-any-origin', CLASSIC,
+     '    return target != NULL && target->global_miss != NULL && census_asker_of_origin(target) ? target : NULL;',
+     '    return target != NULL && target->global_miss != NULL ? target : NULL;', FRAMES),
+    # A forward that tells its own miss asks whether the reading script's
+    # census is on, not only the builtin's realm.
+    ('the-reading-scripts-census-is-not-asked', CLASSIC,
+     '        if (member->own_context == script) return member->global_miss != NULL;',
+     '        if (member->own_context == script) return true;', FRAMES),
+    # A read of another same-origin window through its proxy, or of its
+    # location, is that window's census's line, and a chain a page's Proxy
+    # answers for runs no trap.
+    ('another-windows-read-is-not-heard', PROXY,
+     '        if (source != NULL && source->global_miss != NULL && d_census_script_listens(target, ctx))',
+     '        if (source == target && source->global_miss != NULL && d_census_script_listens(target, ctx))',
+     WINDOW),
+    ('a-location-read-is-the-askers', LOCATION,
+     '        if (has == 0 && d_member_miss_heard(e->dom, ctx, object, key) < 0) has = -1;',
+     '        if (has == 0 && d_member_miss_heard(source, ctx, object, key) < 0) has = -1;', FRAMES),
+    ('a-locations-chain-runs-a-trap', LOCATION,
+     '            has = JS_CensusChainLacks(ctx, e->backing->value, key) ? 0 : 1;',
+     '            has = JS_HasProperty(ctx, e->backing->value, key);', FRAMES),
+    ('a-location-read-is-heard-with-the-readers-census-off', LOCATION,
+     'source->global_miss != NULL && d_census_script_listens(e->dom, ctx) &&',
+     'source->global_miss != NULL &&', FRAMES),
 ]
 
 caught, missed, unbuilt = [], [], []
@@ -363,7 +433,7 @@ for name, rel, old, new, harness in mutants:
         with log.open('w') as out:
             try:
                 command = harness if harness.split()[0].endswith('.sh') else f'python3 {harness}'
-                result = subprocess.run(['bash', '-c', command], cwd=root, stdout=out, stderr=out, timeout=1200)
+                result = subprocess.run(['bash', '-c', command], cwd=root, stdout=out, stderr=out, timeout=3600)
                 code = result.returncode
             except subprocess.TimeoutExpired:
                 code = 'timeout'
