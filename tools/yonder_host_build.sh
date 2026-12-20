@@ -74,6 +74,7 @@ for name in text.split("LIBSVG_SRCS := ", 1)[1].splitlines()[0].split():
         userland/libway/load.c userland/libway/frame_policy.c userland/libway/opener_policy.c \
         userland/apps/yonder/trip.c \
         userland/apps/yonder/fetch_job.c userland/apps/yonder/fetch_pipe.c userland/apps/yonder/fetch_ring.c \
+        tools/yonder_host_audio.c userland/apps/yonder/live_audio.c userland/libmedia/{media_param,media_graph,media_wave,media_compressor,media_buffer_source,media_channels,media_queue,media_pcm}.c \
         userland/apps/yonder/media_bytes.c userland/apps/yonder/net_record.c \
         tools/yonder_host_menus.c tools/yonder_host_console.c \
         userland/libos64/{str,fmt,bidi,url,arena,ui,ui_controls,ui_list,ui_dropdown,ui_icon,ui_text,ui_font,ui_theme,font_config,font_family,font_provider,font_adopt,text,text_cache,text_decode,text_bitmap,text_draw,draw}.c \

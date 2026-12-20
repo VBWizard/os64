@@ -242,7 +242,7 @@ static yonder_cookies_mode_t s_cookies_asked;
 #define BELL_SCRIPTS (1u << 4)    // a page has another script or timer to run
 #define BELL_STREAM (1u << 5)     // an arriving page has more to parse than one slice
 #define BELL_BODY (1u << 6)       // a script's request has more of its answer: bodies_turn hands it over
-#define BELL_MEDIA (1u << 7)      // a media element's sound has news: media_turn folds it in (media.h)
+#define BELL_MEDIA (1u << 7)      // media session update or offline render transition
 #define BELL_AUDIO_DECODE (1u << 10)
 #define BELL_FRAMES (1u << 11)    // the frames have work the next pass must do: their loads (frames_load_turn) or their layouts (frames_lay_out)
 #define BELL_KEYS (1u << 8)       // a media key was pressed for this window: keys_turn does it (keys.h)
@@ -9645,6 +9645,11 @@ static bool s_planes_off_asked;
 // asks; `--mse=off` keeps them off whatever the file says, to compare the
 // fed path against a plain file on one page.
 static bool s_mse;
+static void audio_graph_notify(void)
+{
+    (void)os64_gui_event_ring(g.win, BELL_MEDIA);
+}
+
 static bool s_web_audio;
 static bool s_live_audio;
 
@@ -23947,9 +23952,8 @@ static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state
         .css_animations = {css_animations_count, css_animations_at, css_animations_drive, css_animations_version, doc},
         .diag = diag, .encrypted = encrypted, .modern = modern, .shadow_trees = s_shadow_dom, .ranges = s_ranges,
         .media_source = s_mse,
-        .audio_live = s_live_audio ? &yonder_audio_live_ops : NULL,
-        .audio_decode = s_live_audio ? &yonder_audio_decode_ops : NULL,
-        .audio_source_duration = s_live_audio ? yonder_audio_source_duration : NULL,
+        .audio_graph = (s_web_audio || s_live_audio) ? &yonder_audio_graph_ops : NULL,
+        .audio_decode = (s_web_audio || s_live_audio) ? &yonder_audio_decode_ops : NULL,
         .web_audio = (s_web_audio || s_live_audio) ? &s_audio_provider : NULL,
         .fed = {(void *)(uintptr_t)serial, fed_open, fed_close, fed_add, fed_remove_buffer, fed_evict, fed_take,
                 fed_parse, fed_poll, fed_reset, fed_remove, fed_set, fed_ranges, fed_duration, fed_end,
@@ -24556,7 +24560,8 @@ static bool body_piece(Streamed *e)
 // writer's bell (BELL_BODY) is what wakes the loop for it.
 // The media turn (AUDIO_YONDER.md § How events reach the page): the closed
 // sessions whose threads have ended are freed, and the shown page's media
-// elements brought up to date with their sound, no script running. True
+// elements brought up to date with their sound. Web Audio completions are
+// polled here and during task selection. No script runs in this turn. True
 // when a media task waits, which the loop rings itself to run as one of
 // the page's tasks (scripts_task).
 static bool media_turn(void)
@@ -25573,7 +25578,7 @@ static bool queued_task(yonder_scripts_t *host, uint64_t now, const char **what,
 
 // A frame's one task in its turn (realms_task): a ready script of its
 // document's, else a sheet's `load` or `error` owed it (sheet_owe), else
-// its queued task, by queued_task's rule over its binding and the links
+// a ready media task, else its queued task over its binding and the links
 // filed under its context. Its animations'
 // update step and animation frames run in the root's display frames
 // (frames_rendering_part); what else a frame's loop would run is not
@@ -25587,6 +25592,11 @@ static bool frame_queued_task(yonder_frame_t *f, uint64_t now, const char **what
     if (yonder_scripts_owed_pending(yonder_frame_member(f))) {
         *what = "sheet";
         if (yonder_frame_owed_fire(f, out))
+            return true;
+    }
+    if (yonder_scripts_media_pending(yonder_frame_member(f))) {
+        *what = "media";
+        if (yonder_frame_media_fire(f, out))
             return true;
     }
     uint64_t timer = yonder_frame_timer_next(f), message = yonder_frame_message_next(f);
@@ -37490,6 +37500,7 @@ int main(int argc, char **argv)
     downloads_follow();
 
     yonder_audio_decode_init(g.win, BELL_AUDIO_DECODE);
+    yonder_audio_graph_init(audio_graph_notify);
     g.pool = os64_work_pool_create_named(POOL_WORKERS, POOL_BUDGET - PICTURE_RESERVE, g.win, BELL_WORK, "worker");
     // The media elements' sessions make their requests as every other
     // request is made (media.h); their threads start with the first.
