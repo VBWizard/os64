@@ -15,6 +15,8 @@
 //     into the arena it does not own;
 //   - each verb that says "the arena's document" means the current one,
 //     with both documents in the arena;
+//   - in an arena a verb disturbed before the arrival, the arrived document
+//     and its landmarks are what a fresh arena builds from the same bytes;
 //   - every allocation failed in turn.
 
 static os64_html_parser_t *arrival(os64_html_document_t *doc, const char *charset, int64_t *status)
@@ -345,6 +347,138 @@ static void t_arrival_two_documents(void)
     os64_html_document_free(doc);
 }
 
+// A DISTURBED ARENA: a script built something in the frame's about:blank
+// before its document arrived, so the arena is disturbed and the arrival
+// is parsed on the careful path from its first node, its landmarks found
+// by landmarks() and not kept by the parser. What it builds must be what a
+// fresh arena builds from the same bytes, fed whole, in two halves and a
+// byte at a time, with a verb on the born document between feeds.
+static bool arrival_under(const HNode *n, const HNode *root)
+{
+    for (; n; n = n->parent)
+        if (n == root)
+            return true;
+    return false;
+}
+// A verb on the born document: an element put into its body and taken out.
+static void arrival_stir(os64_html_document_t *doc, HNode *born_body)
+{
+    int64_t status = -1;
+    HNode *el = os64_html_create_element(doc, OS64_HTML_NS_HTML, "s", &status);
+    os64_html_hold(doc, el);
+    check(os64_html_insert(doc, born_body, el, NULL) == OS64_HTML_OK && os64_html_remove(doc, el) == OS64_HTML_OK,
+          "a verb on the born document");
+    os64_html_release(doc, el);
+}
+static void arrival_landmark_same(const HNode *got, const HNode *want, const HNode *root, const char *which,
+                                  const char *markup, int mode)
+{
+    char *g = got ? spelled(got) : NULL, *w = want ? spelled(want) : NULL;
+    check((!g && !w) || (g && w && !strcmp(g, w)), "disturbed %s (mode %d), %s: %s, fresh %s", markup, mode, which,
+          g ? g : "none", w ? w : "none");
+    check(!got || arrival_under(got, root), "disturbed %s (mode %d): the %s is in the arrived document", markup, mode,
+          which);
+    free(g);
+    free(w);
+}
+static void t_arrival_disturbed(void)
+{
+    // Each page, and what its fresh tree holds that shows the parser took
+    // the path the page is here for.
+    static const struct {
+        const char *markup, *shows;
+    } pages[] = {
+        // A table's foster parenting.
+        {"<!doctype html><table><tr><td>a</td></tr>b<p>c</p><tr><td>d</table>e", "\"b\"<p>[\"c\"]<table>"},
+        {"<!doctype html><table><b>x<tr><td>y</td></tr></b>z</table>", "<b>[\"x\"]\"z\"<table>"},
+        // The adoption agency.
+        {"<!doctype html><p><b>1<i>2</p>3</b>4</i>5", "<b>[<i>[\"3\"]]<i>[\"4\"]"},
+        {"<!doctype html><a href=x><p>a</a>b<div><a>c<div>d</a>e</div></div>", "<a href='x'><p>[<a href='x'>"},
+        {"<!doctype html><b><table><td><i>x</b>y</table>z", "<i>[\"xy\"]"},
+        // A second body, and a body's own start tag after text.
+        {"<!doctype html><body a=1><p>x<body b=2 a=3><p>y", "<body a='1' b='2'>"},
+        {"<!doctype html>t<body c=1>u", "<body c='1'>"},
+        // A frameset that replaces the body a <div> implied, and one that
+        // never had one.
+        {"<!doctype html><div><frameset cols=50%><frame></frameset>", "<head><frameset cols='50%'>"},
+        {"<!doctype html><frameset><frame><noframes>n</noframes></frameset>", "<head><frameset>"},
+        // A template.
+        {"<!doctype html><template id=t><p>a<td>b</template><table><template><tr><td>c</template></table>",
+         "<template id='t'>{<p>"},
+        {"<!doctype html><head><template><meta></template></head><body><template>x</template>", "<template>{<meta>}"},
+        // A form and its controls.
+        {"<!doctype html><form id=f><input id=i><table><tr><td><input id=j></table></form><input id=k form=f>",
+         "<input id='j' ^f>"},
+        {"<!doctype html><table><form id=g><input id=t></form><tr><td><select id=s></select></table>",
+         "<input id='t' ^g><table>[<form id='g'>"},
+        // The head after it closed, and what comes after the body and html.
+        {"<!doctype html><head><title>t</title></head>\n<link rel=x><body><p>a</body></html> b<!--c-->",
+         "<link rel='x'>]"},
+        {"<!doctype html><html lang=en><p>a</p></html><html class=h>", "<html lang='en' class='h'>"},
+        // Quirks, and a page with no doctype or tags at all.
+        {"<p>no doctype<table><tr><td>q</table>", "<p>[\"no doctype\"<table>"},
+        {"plain", "<body>[\"plain\"]"},
+        {"", "<body>]]"},
+    };
+    for (size_t i = 0; i < sizeof(pages) / sizeof(pages[0]); i++) {
+        const char *markup = pages[i].markup;
+        size_t length = strlen(markup);
+        os64_html_document_t *fresh = parse(markup);
+        char *want = spelled(fresh->document);
+        check(strstr(want, pages[i].shows) != NULL, "disturbed %s: a fresh arena builds %s, which shows %s", markup,
+              want, pages[i].shows);
+        // Mode 0 feeds whole, 1 in two halves, 2 a byte at a time; each
+        // with a verb on the born document between feeds.
+        for (int mode = 0; mode < 3; mode++) {
+            os64_html_document_t *doc = parse("");
+            HDoc *d = (HDoc *)doc;
+            HNode *born = doc->document, *born_body = doc->body;
+            arrival_stir(doc, born_body);
+            check(d->disturbed, "disturbed %s (mode %d): the arena is disturbed before the arrival", markup, mode);
+            int64_t status = -1;
+            os64_html_parser_t *p = arrival(doc, "utf-8", &status);
+            check(p && !os64_html_document_promote(doc, p), "disturbed %s (mode %d): arrival and promote", markup,
+                  mode);
+            if (!p) {
+                os64_html_document_free(doc);
+                continue;
+            }
+            arrival_stir(doc, born_body);
+            if (mode == 0) {
+                check(!os64_html_parser_feed(p, markup, length), "disturbed %s: fed whole", markup);
+            } else if (mode == 1) {
+                check(!os64_html_parser_feed(p, markup, length / 2), "disturbed %s: the first half", markup);
+                arrival_stir(doc, born_body);
+                check(!os64_html_parser_feed(p, markup + length / 2, length - length / 2),
+                      "disturbed %s: the second half", markup);
+            } else {
+                for (size_t at = 0; at < length; at++) {
+                    check(!os64_html_parser_feed(p, markup + at, 1), "disturbed %s: byte %zu", markup, at);
+                    if (at % 5 == 4)
+                        arrival_stir(doc, born_body);
+                }
+            }
+            arrival_stir(doc, born_body);
+            check(os64_html_parser_finish(p) == doc, "disturbed %s (mode %d): finished", markup, mode);
+            char *got = spelled(doc->document);
+            check(!strcmp(got, want), "disturbed %s (mode %d), the tree:\n   got   %s\n   fresh %s", markup, mode, got,
+                  want);
+            free(got);
+            arrival_landmark_same(doc->html, fresh->html, doc->document, "html", markup, mode);
+            arrival_landmark_same(doc->head, fresh->head, doc->document, "head", markup, mode);
+            arrival_landmark_same(doc->body, fresh->body, doc->document, "body", markup, mode);
+            check(doc->quirks == fresh->quirks, "disturbed %s (mode %d): quirks %d, fresh %d", markup, mode,
+                  (int)doc->quirks, (int)fresh->quirks);
+            expect_tree(born, "#document[<html>[<head><body>]]", "disturbed: the born document is as the verbs left it");
+            links_ok(d, doc->document, 0);
+            links_ok(d, born, 0);
+            os64_html_document_free(doc);
+        }
+        free(want);
+        os64_html_document_free(fresh);
+    }
+}
+
 static void t_arrival_out_of_memory(void)
 {
     for (size_t at = 1;; at++) {
@@ -388,5 +522,6 @@ static void t_arrival(void)
     t_arrival_refused_promotes();
     t_arrival_promote();
     t_arrival_two_documents();
+    t_arrival_disturbed();
     t_arrival_out_of_memory();
 }
