@@ -450,3 +450,31 @@ page's script can see them.
   document's first script; here the commit runs no script, so the new
   document's first script can run before them (libdom `window_keep.inc`,
   fetch.c `d_requests_cut`).
+- **A frame's first document keeps the frame's window only when the
+  iframe was inserted with an address.** HTML reuses the Window of a
+  frame's initial about:blank for its first same-origin document however
+  the address arrived. yonder does what Chrome 159 was measured doing
+  (docs/design/pending/WINDOW_KEPT.md § What was measured): an iframe
+  inserted with no `src`, an empty one or about:blank, and given an
+  address later, gets a new realm, as does any frame after a navigation
+  to about:blank. The pinned WPT
+  `html/browsers/the-window-object/window-reuse-in-nested-browsing-contexts.tentative.html`
+  expects the window reused in five of its seven cases, and by this rule
+  yonder reuses it in one, "iframe with initial src == same-origin
+  resource.", as Chrome does; it gives a new window in the two that
+  expect one. The page says it is outdated (whatwg/html#3267, the initial
+  about:blank's issue).
+- **A navigation to about:blank before a frame's first document commits
+  keeps the born document.** In Chrome 159, setting such an iframe's
+  `src` to about:blank before its first answer commits a new about:blank
+  document on the same window, which fires the window's
+  `DOMContentLoaded` and `load` again. yonder keeps the born about:blank
+  for that navigation, as it does for every frame that never navigated,
+  and fires nothing. Both end the same: the frame's next document gets a
+  new realm (yonder.c `frame_navigate_to`).
+- **A frame keeps its window for its first document only while the window
+  is at rest.** A fullscreen element or request, a Web Animation the
+  window holds, or a CSS animation still running in the about:blank make
+  libdom refuse the keep (`os64_dom_context_keep_prepare` answers BUSY),
+  and the document takes a new window, where HTML would keep it
+  (docs/design/pending/WINDOW_KEPT.md § Who does what).

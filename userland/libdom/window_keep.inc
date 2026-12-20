@@ -1,7 +1,7 @@
 /* A FRAME'S FIRST DOCUMENT IN THE WINDOW IT WAS BORN WITH (dom/frames.h
- * § THE KEEP is the contract; the window-kept design is the record). Under
- * the keep the binding IS the window: nothing in it moves to the arriving
- * document. Each field is the window's and is kept, or is the document's
+ * § THE KEEP is the contract; docs/design/pending/WINDOW_KEPT.md is the
+ * design). Under the keep the binding IS the window: nothing in it moves
+ * to the arriving document. Each field is the window's and is kept, or is the document's
  * and is set at the commit to describe the new one, or is checked at the
  * prepare to be at rest (keep_restless), which refuses a keep rather than
  * resetting what is under way. What the old document had goes with its

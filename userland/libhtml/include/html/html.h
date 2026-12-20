@@ -361,7 +361,7 @@ os64_html_parser_t *os64_html_parser_for_document(os64_html_document_t *doc, os6
 int64_t os64_html_parser_append(os64_html_parser_t *p, const char *utf8, size_t len);
 /* AN ARRIVAL, AND THE PROMOTE: an arena that already holds a document takes
  * another as its own (a frame's first window keeping its about:blank's
- * arena for the document that arrives; the window-kept design).
+ * arena for the document that arrives; docs/design/pending/WINDOW_KEPT.md).
  *
  * `os64_html_parser_for_arrival` makes a new DOCUMENT node in `doc`'s
  * arena and a parser that builds it with the page parser's behaviour:
