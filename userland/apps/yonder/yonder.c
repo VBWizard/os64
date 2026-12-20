@@ -1232,16 +1232,25 @@ typedef struct Page {
     // resolve against the parent's base: page_base_address), its final address's for a
     // load, opaque for the empty document of a refused or failed one;
     // whether it has ever navigated (an about:blank `src` at birth asks
-    // nothing of a frame that never has); and `frame_windowless`: a
-    // commit's window was refused it, so the hook refuses it at once. At a
-    // root, `frames_count` is the frame Pages in its tree (page_child_new,
-    // page_child_free), which way_frame_bounds is given, and
-    // `frames_departed` says its page has departed (page_departs): its
-    // frames' loads ended then, and none of them navigates again.
+    // nothing of a frame that never has); `frame_keepable`, whether the
+    // window of its born about:blank may be kept for its first document:
+    // its iframe was inserted with an address (os64_html_iframe_addressed)
+    // and its birth queued that address's load, until any commit and until
+    // a navigation to about:blank before one (frames_birth sets it,
+    // frame_commit_facts and frame_navigate_to clear it, frame_open asks
+    // it); `frame_windowless`: a commit's window was refused it, so the hook
+    // refuses it at once; and `frame_commits`, the documents committed in
+    // it (frame_commit_facts), which tells input held across a commit that
+    // kept the arena (frame_input_still). At a root, `frames_count` is the
+    // frame Pages in its tree (page_child_new, page_child_free), which
+    // way_frame_bounds is given, and `frames_departed` says its page has
+    // departed (page_departs): its frames' loads ended then, and none of
+    // them navigates again.
     struct FrameLoad *load;
     way_origin_t frame_origin;
-    bool frame_inherits, frame_navigated, frame_windowless, frames_departed;
+    bool frame_inherits, frame_navigated, frame_keepable, frame_windowless, frames_departed;
     int32_t frames_count;
+    uint64_t frame_commits;
     // `frame_asker`: the address of the document whose script's navigation
     // loaded the document a frame shows (page_navigate), as it was at the
     // ask, which its document.referrer is judged from; NULL when its
@@ -3972,7 +3981,7 @@ static struct {
     // longer the stream's, not yet coming or shown. A fragment its scripts
     // ask for lands in `fragment`, which arrive scrolls to; a measurement
     // they make is of `page` (measured_layout); a request they make is
-    // `page`'s, found by its serial (scripts_for). `kind` is how it came;
+    // `page`'s, found by its serial (scripts_for_window). `kind` is how it came;
     // `abandoned` says its scripts went back or forward past it
     // (unshown_go), so it is never shown.
     struct {
@@ -4664,8 +4673,10 @@ static void page_origin(Page *p, way_origin_t *out);
 // A P frame of `p`'s for `element`, a node of `doc`, its about:blank
 // document of `p`'s origin, which then navigates to the element's `src` as
 // it reads now (frame_navigate): the birth is what reads it, so the
-// element's src mark is cleared. NULL with no memory: the next walk, or the
-// next touch, tries again.
+// element's src mark is cleared. Its window may be kept for that load's
+// document when the element was inserted with an address and the birth
+// queued a load (Page.frame_keepable). NULL with no memory: the next walk,
+// or the next touch, tries again.
 static Page *frames_birth(Page *p, const os64_html_document_t *doc, const os64_html_node_t *element)
 {
     os64_html_document_t *blank = parse_file((const uint8_t *)"", 0, p->scripting);
@@ -4686,6 +4697,7 @@ static Page *frames_birth(Page *p, const os64_html_document_t *doc, const os64_h
     child->frame_inherits = true;
     os64_html_iframe_src_clear(element);
     frame_navigate(child);
+    child->frame_keepable = os64_html_iframe_addressed(element) && child->load != NULL;
     return child;
 }
 
@@ -5071,6 +5083,9 @@ static size_t before_fragment(const char *url);
 static const char *file_path(const char *after);
 static os64_html_parser_t *body_parser(const way_head_t *head, bool scripting, const void *first, size_t n,
                                        bool *text_utf8);
+static os64_html_options_t body_options(const way_head_t *head, bool scripting, const void *first, size_t n,
+                                        bool *text_utf8);
+static void body_open(os64_html_parser_t *parser, const way_head_t *head);
 
 // Where a page keeps its address: the head's while it streams, which
 // stream_page and the page's arrival read it from; the page's own after,
@@ -5168,6 +5183,7 @@ static void frame_document_of(Page *c, yonder_frame_document_t *document, char *
         referrer[0] = '\0';
     os64_free(to);
     document->serial = c->serial;
+    document->initial = !c->frame_navigated && c->frame_keepable;
     document->referrer = referrer[0] != '\0' ? referrer : NULL;
     document->encrypted = page_encrypted(c);
     document->parsed = c->load == NULL || c->load->parser == NULL;
@@ -5340,19 +5356,59 @@ static void frame_owe(Page *c, uint8_t bits)
     frames_unheard_look(c);
 }
 
-// `c` shows `doc` and `state` from now on (a parse's document, which may
-// still be growing, or an empty one), the document of `url`, of `origin`
+// What every commit of a document into frame `c` says of it, whether the
+// document is in a new arena (frame_commit) or the arena the frame's window
+// keeps (frame_commit_kept): it is the document of `url`, of `origin`
 // (NULL: its parent's, an about:blank document's), which arrived as `head`
 // says (its encryption and its Last-Modified; NULL for an empty document,
-// neither), asked for by the load's asker (Page.frame_asker). The old
-// document's frames go first, then what the Page gathered of it
+// neither), asked for by the load's asker (Page.frame_asker); the events
+// the old document was owed go with it (FRAME_OWES_DOCUMENT, and its
+// hashchanges), as do its session entries, its load and its wait, and the
+// new document has loaded nothing yet. The frame has navigated, so its
+// window is kept for no later document (frame_keepable), and it has
+// committed one document more (frame_commits).
+static void frame_commit_facts(Page *c, const char *url, const way_origin_t *origin, const way_head_t *head)
+{
+    c->frame_commits++;
+    os64_strcopy(c->way.url, sizeof(c->way.url), url);
+    c->frame_inherits = origin == NULL;
+    if (origin != NULL)
+        c->frame_origin = *origin;
+    else
+        page_origin(c->parent, &c->frame_origin);
+    c->frame_navigated = true;
+    c->frame_keepable = false;
+    // Who asked for this document, when a script's navigation did
+    // (FrameLoad.asker):
+    // a load's commit keeps the address; with no memory for it the parent's
+    // address stands in.
+    os64_free(c->frame_asker);
+    c->frame_asker = NULL;
+    if (head != NULL && c->load != NULL && c->load->asker) {
+        size_t n = os64_strlen(c->load->referrer) + 1;
+        c->frame_asker = os64_malloc(n);
+        if (c->frame_asker != NULL)
+            os64_memcpy(c->frame_asker, c->load->referrer, n);
+    }
+    c->frame_events_owed &= (uint8_t)~(FRAME_OWES_DOCUMENT | FRAME_OWES_HASHCHANGE);
+    page_session_free(c);
+    c->loaded = c->load_begun = c->frame_failed = false;
+    c->frames_wait_set = c->frames_wait_due = 0;
+    c->encrypted = head != NULL && head->encrypted;
+    if (head == NULL ||
+        !way_cookie_date(head->last_modified, os64_strlen(head->last_modified), &c->frame_modified))
+        c->frame_modified = 0;
+    c->frames_placed = c->frames_src = 0;
+}
+
+// `c` shows `doc` and `state` from now on (a parse's document, which may
+// still be growing, or an empty one), with frame_commit_facts' facts. The
+// old document's frames go first, then what the Page gathered of it
 // (frame_document_leave), then the old document, unless it is the
-// cluster's, and the events it was owed go with it (FRAME_OWES_DOCUMENT,
-// and its hashchanges), as do its load, its wait and the person's touch on
-// it; the new document has loaded nothing yet. A frame with a window
-// gets the new document through yonder_frame_navigate, the same window
-// object; one refused that window goes on without one (frame_windowless).
-// False, nothing changed, while its frames cannot go.
+// cluster's, and the person's touch on it. A frame with a window gets the
+// new document through yonder_frame_navigate, the same window object; one
+// refused that window goes on without one (frame_windowless). False,
+// nothing changed, while its frames cannot go.
 static bool frame_commit(Page *c, os64_html_document_t *doc, os64_page_state_t *state, const char *url,
                          const way_origin_t *origin, const way_head_t *head)
 {
@@ -5368,39 +5424,13 @@ static bool frame_commit(Page *c, os64_html_document_t *doc, os64_page_state_t *
     page_doc_set(c, doc);
     c->state = state;
     c->frame_doc_cluster = false;
-    os64_strcopy(c->way.url, sizeof(c->way.url), url);
-    c->frame_inherits = origin == NULL;
-    if (origin != NULL)
-        c->frame_origin = *origin;
-    else
-        page_origin(c->parent, &c->frame_origin);
-    c->frame_navigated = true;
-    // Who asked for this document, when a script's navigation did
-    // (FrameLoad.asker):
-    // a load's commit keeps the address; with no memory for it the parent's
-    // address stands in.
-    os64_free(c->frame_asker);
-    c->frame_asker = NULL;
-    if (head != NULL && c->load != NULL && c->load->asker) {
-        size_t n = os64_strlen(c->load->referrer) + 1;
-        c->frame_asker = os64_malloc(n);
-        if (c->frame_asker != NULL)
-            os64_memcpy(c->frame_asker, c->load->referrer, n);
-    }
-    c->frame_events_owed &= (uint8_t)~(FRAME_OWES_DOCUMENT | FRAME_OWES_HASHCHANGE);
-    page_session_free(c);
-    // A person's touch was on the document that was there: the new one's
-    // window has had none (HTML's activation is a Window's), so a host
-    // made for it later inherits only a touch made after now (frame_join).
+    frame_commit_facts(c, url, origin, head);
+    // A person's touch is the window's (HTML's activation is a Window's): a
+    // commit that makes a new window starts it over, and a host made for it
+    // later inherits only a touch made after now (frame_join); a commit that
+    // keeps the window keeps it (frame_commit_kept).
     c->touched = false;
     c->touched_us = -1;
-    c->loaded = c->load_begun = c->frame_failed = false;
-    c->frames_wait_set = c->frames_wait_due = 0;
-    c->encrypted = head != NULL && head->encrypted;
-    if (head == NULL ||
-        !way_cookie_date(head->last_modified, os64_strlen(head->last_modified), &c->frame_modified))
-        c->frame_modified = 0;
-    c->frames_placed = c->frames_src = 0;
     if (yonder_frame_binding(c->frame_host) != NULL) {
         yonder_frame_document_t document;
         char referrer[OS64_FETCH_URL_MAX];
@@ -5419,6 +5449,44 @@ static bool frame_commit(Page *c, os64_html_document_t *doc, os64_page_state_t *
         }
     }
     return true;
+}
+
+// How frame_commit_kept ended.
+typedef enum {
+    FRAME_KEPT,         // committed: the arrival is the arena's document, the window the same
+    FRAME_KEEP_REFUSED, // libdom refused the commit: nothing changed, the record and parser still the caller's
+    FRAME_KEEP_STAYS    // the frame's frames cannot go: as frame_commit's false
+} frame_kept_t;
+
+// THE KEPT COMMIT (docs/design/pending/WINDOW_KEPT.md; frame_keep decides
+// it): frame `c`, an admitted frame whose window libdom keeps for its
+// first document (`keep`, os64_dom_context_keep_prepare's record), shows
+// the document `arrival` builds from now on, in the arena and state it
+// has, with frame_commit_facts' facts. Its frames go first, as
+// frame_commit's do; then libdom commits, which promotes the arrival and
+// gives the window the new document, refusing only when something ran
+// since the prepare; then what the Page gathered of the document left
+// behind goes (frame_document_leave, which moves the Page's serial), and
+// the member is renewed for the new document with that serial
+// (yonder_frame_renew). The
+// arena stays the cluster's (frame_doc_cluster), which frees it, both
+// documents in it, and the person's touch stays, since the window does.
+static frame_kept_t frame_commit_kept(Page *c, os64_dom_keep_t *keep, os64_html_parser_t *arrival, const char *url,
+                                      const way_origin_t *origin, const way_head_t *head)
+{
+    if (!frames_drop(c))
+        return FRAME_KEEP_STAYS;
+    if (!yonder_frame_keep(c->frame_host, keep, arrival))
+        return FRAME_KEEP_REFUSED;
+    frame_document_leave(c);
+    os64_page_free(c->way.model);
+    c->way.model = NULL;
+    frame_commit_facts(c, url, origin, head);
+    yonder_frame_document_t document;
+    char referrer[OS64_FETCH_URL_MAX];
+    frame_document_of(c, &document, referrer, sizeof(referrer));
+    yonder_frame_renew(c->frame_host, url, &document);
+    return FRAME_KEPT;
 }
 
 // An empty document committed (frame_commit) at about:blank, of `origin`
@@ -5563,8 +5631,11 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask)
         // other is asked for, is loaded already and its element alone
         // hears a `load`. A commit that fails leaves the document it has,
         // owed nothing more, and its iframe hears its `load` as for a
-        // failure.
+        // failure. A frame that keeps the document it was born with keeps
+        // its window for no later one (Page.frame_keepable; DIVERGENCES.md:
+        // other browsers commit a new about:blank on the same window).
         if (!c->frame_navigated) {
+            c->frame_keepable = false;
             c->loaded = c->load_begun = true;
             frame_owe(c, FRAME_OWES_ELEMENT_LOAD);
         } else if (frame_blank(c, NULL)) {
@@ -5861,30 +5932,92 @@ static int64_t frame_parsed(Page *c, int64_t r)
     return r;
 }
 
-// The frame's head is in: a parser for its body (body_parser, the page's
-// own rules; `first` the sniffed bytes of a text body, which it is then
-// fed), whose document the frame commits, of the final address's origin.
-// NULL when it did; otherwise nothing is committed and the answer says
-// why, for the record: no memory, or the frame's own frames cannot leave
-// (frames_drop: a runtime that failed).
+// THE KEEP'S DECISION (docs/design/pending/WINDOW_KEPT.md § The contract):
+// whether frame `c`'s load, whose head is in, commits its document in the
+// window the frame was born with, and if so the commit. Asked only of a
+// frame whose born about:blank may be kept (Page.frame_keepable) and whose
+// body the HTML parser reads (HTML, text, a picture's page: a sound's
+// never reaches frame_open), of a host that would keep for `origin`
+// (yonder_frame_keeps), whose arena its admission gave the cluster
+// (Page.frame_doc_cluster), which then frees it with both documents in
+// it. Then libdom prepares the keep for the document the load names (its
+// address, its referrer as frame_document_of will give it, its origin and
+// its Last-Modified), an arrival parser is made in the frame's arena with
+// `opt`, and frame_commit_kept commits both. The answer is that parser,
+// committed, the arena's from now on; or NULL with `*why` NULL, nothing
+// committed, for the caller to commit as it would have (a frame that does
+// not keep, a prepare refused, no memory for the parser, a commit refused
+// after the frame's own frames went, which that commit lets go anyway);
+// or NULL with `*why` saying the frame's frames could not leave.
+static os64_html_parser_t *frame_keep(Page *c, const os64_html_options_t *opt, const way_origin_t *origin,
+                                      const char **why)
+{
+    FrameLoad *l = c->load;
+    *why = NULL;
+    if (!c->frame_keepable || !c->frame_doc_cluster ||
+        (l->head.body != WAY_BODY_HTML && l->head.body != WAY_BODY_TEXT && l->head.body != WAY_BODY_IMAGE) ||
+        !yonder_frame_keeps(c->frame_host, origin))
+        return NULL;
+    size_t have;
+    const char *from = l->asker ? l->referrer : page_address(c->parent, &have);
+    char referrer[OS64_FETCH_URL_MAX];
+    os64_url_t *to = os64_malloc(sizeof(*to));
+    referrer[0] = '\0';
+    if (to == NULL || os64_url_parse(l->head.url, to) != OS64_URL_OK || !way_referrer(from, to, referrer, sizeof(referrer)))
+        referrer[0] = '\0';
+    os64_free(to);
+    int64_t modified;
+    if (!way_cookie_date(l->head.last_modified, os64_strlen(l->head.last_modified), &modified) || modified == 0)
+        modified = OS64_DOM_NO_DATE;
+    const os64_dom_keep_arrival_t arrival = {l->head.url, referrer, origin, modified};
+    os64_dom_keep_t *keep = yonder_frame_keep_prepare(c->frame_host, &arrival);
+    int64_t status;
+    os64_html_parser_t *parser = keep != NULL ? os64_html_parser_for_arrival(c->way.doc, opt, &status) : NULL;
+    frame_kept_t kept = parser != NULL ? frame_commit_kept(c, keep, parser, l->head.url, origin, &l->head)
+                                       : FRAME_KEEP_REFUSED;
+    if (kept == FRAME_KEPT)
+        return parser;
+    os64_dom_context_keep_abandon(keep);
+    if (parser != NULL)
+        os64_html_parser_destroy(parser);
+    if (kept == FRAME_KEEP_STAYS)
+        *why = "the frames in its document could not leave";
+    return NULL;
+}
+
+// The frame's head is in: a parser for its body (the page's own rules:
+// body_options; `first` the sniffed bytes of a text body, which it is then
+// fed), whose document the frame commits, of the final address's origin:
+// in the window it was born with when it keeps that (frame_keep), else in
+// a new arena (frame_commit). NULL when it did; otherwise nothing is
+// committed and the answer says why, for the record: no memory, or the
+// frame's own frames cannot leave (frames_drop: a runtime that failed).
 static const char *frame_open(Page *c, const void *first, size_t n)
 {
     FrameLoad *l = c->load;
-    os64_html_parser_t *parser = body_parser(&l->head, c->scripting, first, n, &l->text_utf8);
-    os64_html_document_t *doc = parser != NULL ? os64_html_parser_document(parser) : NULL;
-    os64_page_state_t *state = doc != NULL ? os64_page_state_create(doc, 0) : NULL;
     way_origin_t origin;
     way_origin_of(l->head.url, 0, &origin);
-    const char *why = state == NULL ? "no memory to read it"
-                    : !frame_commit(c, doc, state, l->head.url, &origin, &l->head)
-                    ? "the frames in its document could not leave"
-                    : NULL;
-    if (why != NULL) {
-        os64_page_state_free(state);
-        if (parser != NULL)
-            os64_html_parser_destroy(parser);
+    os64_html_options_t opt = body_options(&l->head, c->scripting, first, n, &l->text_utf8);
+    const char *why;
+    os64_html_parser_t *parser = frame_keep(c, &opt, &origin, &why);
+    if (why != NULL)
         return why;
+    if (parser == NULL) {
+        parser = os64_html_parser_new(&opt);
+        os64_html_document_t *doc = parser != NULL ? os64_html_parser_document(parser) : NULL;
+        os64_page_state_t *state = doc != NULL ? os64_page_state_create(doc, 0) : NULL;
+        why = state == NULL ? "no memory to read it"
+            : !frame_commit(c, doc, state, l->head.url, &origin, &l->head)
+            ? "the frames in its document could not leave"
+            : NULL;
+        if (why != NULL) {
+            os64_page_state_free(state);
+            if (parser != NULL)
+                os64_html_parser_destroy(parser);
+            return why;
+        }
     }
+    body_open(parser, &l->head);
     l->parser = parser;
     // Its fragment, for its first layout: the final address's, else the
     // one asked for (a redirect with no fragment keeps the request's, as
@@ -23357,22 +23490,46 @@ static bool fetchable(const char *url)
 // The host a serial names, in whichever role its page is — arriving, held
 // by stream_finish for its DOMContentLoaded, waiting for its sheets, or on
 // screen — or a frame of any of them. NULL: its page is gone. The serial is
-// a HOST's (yonder_scripts_serial: what its providers and its requests carry),
-// never a Page's, which a restage moves (page_host says why). A script's
+// a HOST's, never a Page's, which a restage moves (page_host says why), and
+// a host has two (yonder_scripts_window_serial and _document_serial), which
+// differ once a frame has kept its window for its next document: what the
+// WINDOW owns (a script's requests, a provider installed with the binding)
+// is answered through the window's, so it still finds the window, and what
+// the DOCUMENT owns (a script item, a module) through the document's, so
+// an answer meant for the document the window showed before finds nothing.
+// A job takes the one that names its owner, never either. A script's
 // request is its own page's wherever that page is: what the window gives
 // it of a page — its origin, a `src` script's Referer, the record it is
 // written in — comes from this host, and a serial that finds none is
 // refused, which the page sees as a network error, never taken as the page
 // on screen's.
-static yonder_scripts_t *scripts_for(uint64_t serial)
+static yonder_scripts_t *scripts_for_window(uint64_t serial)
 {
     PageWalk w;
     for (Page *p = page_walk_first(&w); p != NULL; p = page_walk_next(&w)) {
         yonder_scripts_t *host = page_host(p);
-        if (host != NULL && yonder_scripts_serial(host) == serial)
+        if (host != NULL && yonder_scripts_window_serial(host) == serial)
             return host;
     }
     return NULL;
+}
+
+static yonder_scripts_t *scripts_for_document(uint64_t serial)
+{
+    PageWalk w;
+    for (Page *p = page_walk_first(&w); p != NULL; p = page_walk_next(&w)) {
+        yonder_scripts_t *host = page_host(p);
+        if (host != NULL && yonder_scripts_document_serial(host) == serial)
+            return host;
+    }
+    return NULL;
+}
+
+// The host a request's job is answered to: a module's (YONDER_MODULE_TOKEN)
+// goes into its document's module map, any other is the window's.
+static yonder_scripts_t *scripts_for_request(uint64_t serial, bool module)
+{
+    return module ? scripts_for_document(serial) : scripts_for_window(serial);
 }
 
 // A `src` script's fetch, asked from the origin its document asks as
@@ -23387,7 +23544,7 @@ static uint64_t script_fetch(void *opaque, uint64_t serial, uint32_t token, cons
                              const char *fallback)
 {
     (void)opaque;
-    yonder_scripts_t *host = scripts_for(serial);
+    yonder_scripts_t *host = scripts_for_document(serial);
     os64_dom_blob_t *blob = host != NULL ? os64_dom_blob_url_take(yonder_scripts_blobs(host), url) : NULL;
     yonder_script_job_t *job = host != NULL && (fetchable(url) || blob != NULL) && g.pool != NULL
         ? os64_calloc(1, sizeof(*job)) : NULL;
@@ -23638,7 +23795,7 @@ static void media_element_name(const os64_html_node_t *node, char *out, size_t c
 static void media_failed(uint64_t serial, const char *line, const os64_html_node_t *node, const char *url,
                          const char *class, const char *why)
 {
-    yonder_scripts_t *host = scripts_for(serial);
+    yonder_scripts_t *host = scripts_for_window(serial);
     Page *p = host != NULL ? page_of_host(host) : NULL;
     char made[OS64_FETCH_URL_MAX + 160], element[32], name[128];
     if (line == NULL) {
@@ -23669,7 +23826,7 @@ static void *media_open(void *opaque, const os64_html_node_t *node, const char *
 {
     (void)preload;
     uint64_t serial = (uint64_t)(uintptr_t)opaque;
-    yonder_scripts_t *host = scripts_for(serial);
+    yonder_scripts_t *host = scripts_for_window(serial);
     const char *page = host != NULL ? yonder_scripts_url(host) : "about:blank";
     // A file on this machine is a file: page's to play and nobody else's:
     // a page from the network naming one would learn whether it exists
@@ -23749,7 +23906,7 @@ static void media_failed_told(void *opaque, const os64_html_node_t *node, void *
 }
 static bool media_activated(void *opaque)
 {
-    yonder_scripts_t *host = scripts_for((uint64_t)(uintptr_t)opaque);
+    yonder_scripts_t *host = scripts_for_window((uint64_t)(uintptr_t)opaque);
     return host != NULL && yonder_scripts_activated(host);
 }
 static int media_can_play(void *opaque, const char *type)
@@ -23770,7 +23927,7 @@ static int media_can_play(void *opaque, const char *type)
 static void *fed_open(void *opaque, const os64_html_node_t *node)
 {
     uint64_t serial = (uint64_t)(uintptr_t)opaque;
-    yonder_scripts_t *host = scripts_for(serial);
+    yonder_scripts_t *host = scripts_for_window(serial);
     const char *page = host != NULL ? yonder_scripts_url(host) : "about:blank";
     bool picture = is_video_node(node);
     char element[32];
@@ -23985,7 +24142,7 @@ static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state
 
 static void script_arrived(const yonder_script_job_t *job, yonder_script_t *got)
 {
-    yonder_scripts_t *host = scripts_for(job->page);
+    yonder_scripts_t *host = scripts_for_document(job->page);
     // Kept as the host is handed it, decoded, a fetch that failed as a
     // failure: a replay hands it over the same.
     bool came = got != NULL && got->ok;
@@ -24275,13 +24432,13 @@ static void frame_bind_failed(yonder_scripts_t *host, const Page *c, const os64_
 static way_preflight_t *s_preflight;
 
 // A job for a page's request, its bytes its own, from the page its serial
-// names (scripts_for). NULL on no memory, for an address longer than a
+// names (scripts_for_request). NULL on no memory, for an address longer than a
 // data: URL may be (fetch_job.h), and for a serial no page has, each of
 // which the page sees as a network error.
 static yonder_fetch_job_t *request_job(uint64_t serial, uint32_t token, const os64_dom_request_t *q)
 {
     size_t url_len = os64_strlen(q->url);
-    yonder_scripts_t *host = scripts_for(serial);
+    yonder_scripts_t *host = scripts_for_request(serial, (token & YONDER_MODULE_TOKEN) != 0);
     if (url_len > YONDER_FETCH_DATA_URL_MAX || host == NULL)
         return NULL;
     // The origin the document asks as (script_requester); a page's opaque
@@ -24424,7 +24581,7 @@ static void keys_bell(void)
 // block of streamed requests (yonder_diag_streamed_one).
 static void streamed_record(const Streamed *e)
 {
-    yonder_scripts_t *host = e->record != NULL ? scripts_for(e->serial) : NULL;
+    yonder_scripts_t *host = e->record != NULL ? scripts_for_window(e->serial) : NULL;
     yonder_diag_t *diag = host != NULL ? yonder_scripts_diag(host) : NULL;
     if (diag == NULL)
         return;
@@ -24506,7 +24663,7 @@ enum { BODY_HEAD, BODY_PIECE, BODY_END };
 // either way the caller is done with the entry.
 static bool body_step(Streamed *e, int step, const uint8_t *bytes, size_t length, bool ok)
 {
-    yonder_scripts_t *host = scripts_for(e->serial);
+    yonder_scripts_t *host = scripts_for_window(e->serial);
     if (host == NULL)
         return false;
     os64_js_outcome_t out;
@@ -24756,7 +24913,7 @@ static void request_arrived(const yonder_fetch_job_t *job, yonder_fetched_t *got
     for (Streamed *at = s_streamed; at != NULL && job->pipe != NULL; at = at->next)
         if (at->pipe == job->pipe && !at->cancelled)
             e = at;
-    yonder_scripts_t *host = scripts_for(job->page);
+    yonder_scripts_t *host = scripts_for_request(job->page, job->module);
     if (host == NULL) {
         if (e != NULL)
             streamed_free(e);
@@ -24807,7 +24964,7 @@ static bool script_run(void *opaque, uint64_t serial, const os64_dom_request_t *
     // `stop` is the binding's: the script task's own deadline (and libjs's
     // cancel), asked by the job and by libfetch before each wait.
     (void)yonder_fetch_run(job, stop, stop_ctx, &product);
-    yonder_scripts_t *host = scripts_for(serial);
+    yonder_scripts_t *host = scripts_for_window(serial);
     if (host != NULL)
         request_record(host, job, product, true);
     s_sync_job = job;
@@ -26693,8 +26850,10 @@ static yonder_scripts_t *page_scripts(const Page *p)
 // measurement's carries its page's scripts and frame host). A Page's serial
 // names its sheet table, not its host: a restage gives the Page a new
 // serial while the host keeps the one it was made with (a frame's member
-// its frame's at admission), so scripts_for(p->serial) misses the host of
-// any Page restaged since. scripts_for is for an answer routed by a host's
+// its frame's at admission, and its window serial that one still after
+// the window is kept for a next document), so a lookup of p->serial misses
+// the host of any Page restaged since.
+// scripts_for_window and _document are for an answer routed by a host's
 // serial, where no Page is at hand.
 static yonder_scripts_t *page_host(const Page *p)
 {
@@ -28765,7 +28924,7 @@ static void frame_input_run(const Input *in)
 {
     static const char *const names[] = {"mousedown", "mouseup", "", "mouseover", "mouseout", "mousemove"};
     Page *p = in->page;
-    const uint64_t id = p->identity;
+    const uint64_t id = p->identity, commits = p->frame_commits;
     const os64_html_document_t *doc = in->doc;
     switch (in->kind) {
     case IN_INPUT: case IN_FOCUS: case IN_BLUR: {
@@ -28785,7 +28944,7 @@ static void frame_input_run(const Input *in)
         if (in->kind == IN_CHECK) {
             os64_dom_event_t click = mouse_event("click", true, in);
             if (page_event_in(p, &click, in->node, control_types())) {
-                if (!frame_input_still(p, id, doc))
+                if (!frame_input_still(p, id, commits, doc))
                     break;
                 // A cancelled click puts the box back in the frame's model,
                 // as found after the listeners ran.
@@ -28797,12 +28956,12 @@ static void frame_input_run(const Input *in)
                 forms_sync_from_model(false);
                 break;
             }
-            if (!frame_input_still(p, id, doc))
+            if (!frame_input_still(p, id, commits, doc))
                 break;
         }
         os64_dom_event_t input = {.type = "input", .bubbles = true}, change = {.type = "change", .bubbles = true};
         (void)page_event_in(p, &input, in->node, control_types());
-        if (frame_input_still(p, id, doc))
+        if (frame_input_still(p, id, commits, doc))
             (void)page_event_in(p, &change, in->node, control_types());
         break;
     }
@@ -28812,7 +28971,7 @@ static void frame_input_run(const Input *in)
         // before its submit event.
         os64_dom_event_t click = mouse_event("click", true, in);
         if (page_event_in(p, &click, in->related != NULL ? in->related : in->node, control_types()) ||
-            !frame_input_still(p, id, doc))
+            !frame_input_still(p, id, commits, doc))
             break;
         int32_t control = os64_page_control_for(page_model(p), in->node);
         const os64_page_control_t *c = os64_page_control(page_model(p), control);
@@ -28821,7 +28980,7 @@ static void frame_input_run(const Input *in)
         bool resets = c->resets, validated = false;
         if (!resets) {
             if (!page_validates_in(p, control, OS64_PAGE_ACTIVATE_CONTROL, &validated) ||
-                !frame_input_still(p, id, doc))
+                !frame_input_still(p, id, commits, doc))
                 break;
             // The invalid events' listeners may have rebuilt the model.
             control = os64_page_control_for(page_model(p), in->node);
@@ -28831,7 +28990,7 @@ static void frame_input_run(const Input *in)
         os64_dom_event_t reset = {.type = "reset", .bubbles = true, .cancelable = true};
         if ((resets ? page_event_in(p, &reset, control_form_in(p, control), control_types())
                     : submit_event_in(p, control, OS64_PAGE_ACTIVATE_CONTROL)) ||
-            !frame_input_still(p, id, doc))
+            !frame_input_still(p, id, commits, doc))
             break;
         // The listeners may have rebuilt the frame's model: found again.
         control = os64_page_control_for(page_model(p), in->node);
@@ -28848,18 +29007,18 @@ static void frame_input_run(const Input *in)
         // nobody cancelled goes through the door (form_send_as), which
         // also says why a form that would not submit did not.
         change_if_edited(p, in->node);
-        if (!frame_input_still(p, id, doc))
+        if (!frame_input_still(p, id, commits, doc))
             break;
         int32_t control = os64_page_control_for(page_model(p), in->node), submitter = -1;
         os64_page_what_t what = {OS64_PAGE_ACTIVATE_IMPLICIT, control, 0, 0};
         bool validated = false;
         if (os64_page_submitter(page_model(p), what, &submitter)) {
             if (!page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated) ||
-                !frame_input_still(p, id, doc))
+                !frame_input_still(p, id, commits, doc))
                 break;
             control = os64_page_control_for(page_model(p), in->node);
             if (control < 0 || submit_event_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT) ||
-                !frame_input_still(p, id, doc))
+                !frame_input_still(p, id, commits, doc))
                 break;
             control = os64_page_control_for(page_model(p), in->node);
         }
@@ -28872,13 +29031,13 @@ static void frame_input_run(const Input *in)
         ev.related = in->kind == IN_OVER || in->kind == IN_OUT ? in->related : NULL;
         bool prevented = page_event_in(p, &ev, in->node, in->kind == IN_MOVE || in->kind == IN_OVER ||
                                        in->kind == IN_OUT ? 0 : press_types());
-        if (in->kind == IN_MOUSEDOWN && !prevented && frame_input_still(p, id, doc))
+        if (in->kind == IN_MOUSEDOWN && !prevented && frame_input_still(p, id, commits, doc))
             s_focus_want = p;
         break;
     }
     case IN_CLICK: {
         os64_dom_event_t ev = mouse_event("click", true, in);
-        if (!page_event_in(p, &ev, in->node, press_types()) && frame_input_still(p, id, doc))
+        if (!page_event_in(p, &ev, in->node, press_types()) && frame_input_still(p, id, commits, doc))
             frame_click_record(p, in->node, false);
         break;
     }
@@ -29326,9 +29485,10 @@ static void media_page(os64_html_parser_t *parser, const char *url)
 // preformatted text and needs nothing new — in the encoding libway's rule
 // chooses from the head and the body's first bytes (`first`, `n`; the
 // answer in `*text_utf8`). A picture's and a sound's are read in UTF-8.
-// NULL on no memory.
-static os64_html_parser_t *body_parser(const way_head_t *head, bool scripting, const void *first, size_t n,
-                                       bool *text_utf8)
+// NULL on no memory. body_options and body_open are its halves, for a
+// parser made another way (frame_keep's, in a kept window's arena).
+static os64_html_options_t body_options(const way_head_t *head, bool scripting, const void *first, size_t n,
+                                        bool *text_utf8)
 {
     os64_html_options_t opt = page_html_options();
     opt.scripting = scripting;
@@ -29340,11 +29500,23 @@ static os64_html_parser_t *body_parser(const way_head_t *head, bool scripting, c
         *text_utf8 = way_text_utf8(head, first, n);
         opt.charset = *text_utf8 ? "utf-8" : "windows-1252";
     }
-    os64_html_parser_t *parser = os64_html_parser_new(&opt);
+    return opt;
+}
+
+static void body_open(os64_html_parser_t *parser, const way_head_t *head)
+{
     if (parser != NULL && head->body == WAY_BODY_TEXT) {
         static const char kOpen[] = "<!doctype html><plaintext>";
         os64_html_parser_feed(parser, kOpen, sizeof(kOpen) - 1);
     }
+}
+
+static os64_html_parser_t *body_parser(const way_head_t *head, bool scripting, const void *first, size_t n,
+                                       bool *text_utf8)
+{
+    os64_html_options_t opt = body_options(head, scripting, first, n, text_utf8);
+    os64_html_parser_t *parser = os64_html_parser_new(&opt);
+    body_open(parser, head);
     return parser;
 }
 
@@ -36355,7 +36527,7 @@ static void fs_leave_asked(void *opaque)
 
 static bool fs_consume(void *opaque)
 {
-    yonder_scripts_t *host = scripts_for((uint64_t)(uintptr_t)opaque);
+    yonder_scripts_t *host = scripts_for_window((uint64_t)(uintptr_t)opaque);
     return host != NULL && yonder_scripts_activation_consume(host, yonder_now_us());
 }
 
@@ -36450,7 +36622,7 @@ static void fs_turn(void)
     // the window comes back and nobody is told.
     if (s_fs.active && yonder_scripts_fullscreen_element(g.page.scripts) == NULL)
         fs_leave(false);
-    yonder_scripts_t *host = s_fs.enter_owed || s_fs.leave_owed ? scripts_for(s_fs.serial) : NULL;
+    yonder_scripts_t *host = s_fs.enter_owed || s_fs.leave_owed ? scripts_for_window(s_fs.serial) : NULL;
     bool here = host != NULL && host == g.page.scripts;
     if (s_fs.enter_owed) {
         s_fs.enter_owed = false;

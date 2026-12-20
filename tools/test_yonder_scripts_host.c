@@ -21458,15 +21458,16 @@ static void frames_load_rules_cases(void) {
     }
 
     /* THE COMMIT REFUSED A WINDOW: the frame's window on about:blank holds
-     * the last the cluster gives, so its commit's new binding is refused;
+     * the last the cluster gives, so its commit's new binding (its document
+     * of another origin, so the window is not kept for it) is refused;
      * it goes on windowless, showing its document, with one FAILED line,
      * and the hook refuses at once after. Twice, the heap counted after the
      * first: the window keeps what the first refusal uses. */
     for (int pass=0;pass<2;pass++) {
         size_t before=live;
         probe_script_memory=(size_t)512<<20;       /* yonder's default script_memory_mb */
-        fake_answer(NULL,"https://fixture.test/same.html",200,html_type,"<p id=x>same</p>");
-        frames_load_page("<p id=out>-</p><iframe id=s src=same.html></iframe>","https://fixture.test/page",true);
+        fake_answer(NULL,"https://a.test/same.html",200,html_type,"<p id=x>same</p>");
+        frames_load_page("<p id=out>-</p><iframe id=s src=https://a.test/same.html></iframe>","https://fixture.test/page",true);
         probe_script_memory=0;
         script_turn(); frames_turn();
         check(frames_js("window.S=document.getElementById('s').contentWindow;var got=1;"
@@ -21476,7 +21477,7 @@ static void frames_load_rules_cases(void) {
               "frames windowless: the cluster's windows spent, one of them the frame's on about:blank");
         (void)frames_load_settle(NULL);
         Page *s=frames_of(&g.page,"s");
-        check(s!=NULL && s->load==NULL && os64_streq(s->way.url,"https://fixture.test/same.html") &&
+        check(s!=NULL && s->load==NULL && os64_streq(s->way.url,"https://a.test/same.html") &&
               os64_streq(frames_text_in(s,"x"),"same") && s->frame_windowless && s->frame_host==NULL &&
               frames_record_count("not admitted")==1,
               "frames windowless: a commit refused its window goes on without one, its document shown, one FAILED line");
@@ -21666,7 +21667,7 @@ static size_t frames_member_counts(void) {
         Page *a=frames_of(&g.page,"a");
         yonder_scripts_t *m=a!=NULL ? yonder_frame_member(a->frame_host) : NULL;
         check(m!=NULL && m!=g.page.scripts && yonder_scripts_alive(m) && os64_streq(yonder_scripts_url(m),"about:blank") &&
-              yonder_scripts_serial(m)==a->serial && a->serial!=g.page.serial &&
+              yonder_scripts_document_serial(m)==a->serial && yonder_scripts_window_serial(m)==a->serial && a->serial!=g.page.serial &&
               yonder_scripts_diag(m)==yonder_scripts_diag(g.page.scripts) &&
               yonder_scripts_execution_ms(m)==yonder_scripts_execution_ms(g.page.scripts) &&
               yonder_scripts_blobs(m)==yonder_scripts_blobs(g.page.scripts) &&

@@ -292,6 +292,14 @@ struct yonder_scripts {
     // page's (member_new).
     yonder_scripts_t *root;
     struct yonder_frame *frame;
+    // The serial that names this host's WINDOW to what the window owns: a
+    // script's requests, which libdom holds and fails itself when the
+    // window is kept for another document, and the providers installed
+    // with the binding. `options.serial` names its DOCUMENT (a script
+    // item's fetch, a module's): the two are equal until a frame keeps its
+    // window for its next document (yonder_frame_keep), which gives the
+    // member that document's serial and leaves this one.
+    uint64_t window_serial;
     // A member's binding's realm, which its classic scripts run in
     // (run_item), its module tasks open in (run_module) and its module map
     // is the loader of (member_bound); NULL for a root, whose scripts and
@@ -1156,12 +1164,14 @@ static os64_dom_storage_status_t session_commit(void *opaque, const char *origin
                                  s->options.diag);
 }
 
-// A script's requests (dom.h § A SCRIPT'S REQUESTS): the window's, for
-// this page by its serial.
+// A script's requests (dom.h § A SCRIPT'S REQUESTS): the window's, by its
+// window serial, so one made by a frame's first document and answered
+// after the window was kept for the next finds the window, whose libdom
+// discards the answer to a request it cut.
 static uint64_t net_start(void *opaque, const os64_dom_request_t *request, uint32_t token)
 {
     yonder_scripts_t *s = opaque;
-    return s->options.request != NULL ? s->options.request(s->options.opaque, s->options.serial, token, request) : 0;
+    return s->options.request != NULL ? s->options.request(s->options.opaque, s->window_serial, token, request) : 0;
 }
 
 static void net_cancel(void *opaque, uint64_t id)
@@ -1176,7 +1186,7 @@ static bool net_run(void *opaque, const os64_dom_request_t *request, bool (*stop
 {
     yonder_scripts_t *s = opaque;
     return s->options.run != NULL &&
-           s->options.run(s->options.opaque, s->options.serial, request, stop, stop_ctx, response);
+           s->options.run(s->options.opaque, s->window_serial, request, stop, stop_ctx, response);
 }
 
 static void net_release(void *opaque, os64_dom_response_t *response)
@@ -1639,6 +1649,7 @@ yonder_scripts_t *yonder_scripts_new(os64_html_document_t *doc, os64_page_state_
     s->living_next = s_living;
     s_living = s;
     s->options = *options;
+    s->window_serial = options->serial;
     s->blobs = os64_dom_blob_store_new(0);
     s->options.url = NULL;
     s->options.timing = NULL;
@@ -2083,6 +2094,7 @@ static yonder_scripts_t *member_new(yonder_scripts_t *root, yonder_frame_t *f, o
     }
     m->options = root->options;
     m->options.serial = document != NULL ? document->serial : 0;
+    m->window_serial = m->options.serial;
     m->options.encrypted = document != NULL && document->encrypted;
     m->options.last_modified = document != NULL ? document->last_modified : 0;
     m->readiness = document == NULL  ? OS64_DOM_LOADING
@@ -2215,8 +2227,11 @@ yonder_frame_admission_t yonder_frame_admit(yonder_scripts_t *s, yonder_frame_t 
     }
     os64_js_outcome_t out;
     const os64_html_attr_t *name = os64_html_attr(element, "name");
-    os64_dom_context_result_t made = os64_dom_context_create(s->kept->cluster, holder != NULL ? holder->context : s->context,
-                                                             child.binding, element, name != NULL ? name->value : "", &out);
+    os64_dom_context_t *parent = holder != NULL ? holder->context : s->context;
+    const char *named = name != NULL ? name->value : "";
+    os64_dom_context_result_t made = document != NULL && document->initial
+        ? os64_dom_context_create_initial(s->kept->cluster, parent, child.binding, element, named, &out)
+        : os64_dom_context_create(s->kept->cluster, parent, child.binding, element, named, &out);
     if (made.context == NULL) {
         // The binding shows nothing and never will: departed, unless the
         // door did that with the context it consumed. Admission runs with
@@ -2323,6 +2338,99 @@ yonder_frame_admission_t yonder_frame_navigate(yonder_frame_t *f, yonder_frame_t
     bool busy;
     (void)frame_step(f, &busy);
     return result;
+}
+
+// A MEMBER RENEWED for the next document its kept window shows (frames.h,
+// the keep): the window's are kept (its binding, realm and context, its
+// window serial, its activation, its storage and the trees laid out with
+// its effects, its count of tasks), the document's begin again. Its items
+// are released and dropped, so the next document's begin at 1 and an
+// answer still on its way for one of them finds no item; its owed events'
+// nodes are let go; its module map ENDS, as the window's document's module
+// map is that document's, and the next document's is made at once, as
+// member_bound makes one, while the engine is idle (the keep's commit asks
+// it to be). The document's own facts are `url`'s and `document`'s, its
+// cookies of its own address (an inheriting about:blank's were its
+// holder's) and its navigation timing begun again on the same origin,
+// which the window keeps. A module map that cannot be made leaves the
+// document's modules failing, as one member_bound could not make does.
+static void member_renew(yonder_scripts_t *m, const char *url, const yonder_frame_document_t *document)
+{
+    m->blocking = -1;
+    m->inside_top = -1;
+    for (uint32_t i = 0; i < m->count; i++) {
+        release_item(m, &m->items[i]);
+        os64_free(m->items[i].address);
+        os64_free(m->items[i].base);
+    }
+    m->count = 0;
+    m->ready_head = m->ready_count = 0;
+    m->defer_next = 0;
+    m->inline_count = m->address_count = 0;
+    for (uint32_t i = m->owed_next; i < m->owed_count; i++)
+        os64_html_release(m->doc, m->owed[i].node);
+    m->owed_next = m->owed_count = 0;
+    yonder_modules_drop(m->modules);
+    yonder_modules_free(m->modules);
+    m->modules = m->options.modern ? module_map_new(m) : NULL;
+    m->superseded = false;
+    m->parse_ended = false;
+    m->writing = false;
+    m->handlers_scanned = false;
+    m->media_scanned = false;
+    m->task_address = NULL;
+    m->note[0] = '\0';
+    os64_free(m->entry_state);
+    m->entry_state = NULL;
+    os64_free(m->requester);
+    m->requester = NULL;
+    char *referrer = keep(document != NULL ? document->referrer : NULL);
+    os64_free(m->referrer);
+    m->referrer = referrer;
+    m->options.serial = document != NULL ? document->serial : 0;
+    m->options.encrypted = document != NULL && document->encrypted;
+    m->options.last_modified = document != NULL ? document->last_modified : 0;
+    m->readiness = OS64_DOM_LOADING;
+    for (int i = 0; i < OS64_DOM_TIMING_COUNT; i++)
+        m->timing.at[i] = OS64_DOM_TIMING_NOT_YET;
+    m->url_cut = os64_strcopy(m->url, sizeof(m->url), url != NULL ? url : "about:blank") >= sizeof(m->url);
+}
+
+bool yonder_frame_keeps(const yonder_frame_t *f, const way_origin_t *origin)
+{
+    return f != NULL && f->state == FRAME_LIVE && f->root != NULL && !f->root->dead && f->own != NULL &&
+           !f->own->dead && origin != NULL && os64_dom_context_keeps(f->context, f->generation, origin);
+}
+
+os64_dom_keep_t *yonder_frame_keep_prepare(yonder_frame_t *f, const os64_dom_keep_arrival_t *arrival)
+{
+    if (!yonder_frame_keeps(f, arrival != NULL ? arrival->origin : NULL))
+        return NULL;
+    os64_js_outcome_t out;
+    os64_dom_keep_t *keep = os64_dom_context_keep_prepare(f->context, f->generation, f->binding, arrival, &out);
+    if (keep == NULL && out.status == OS64_JS_FAILED_RUNTIME)
+        f->root->frames_failed = true;
+    return keep;
+}
+
+bool yonder_frame_keep(yonder_frame_t *f, os64_dom_keep_t *keep, os64_html_parser_t *arrival)
+{
+    if (f == NULL || keep == NULL || f->root == NULL || f->state != FRAME_LIVE)
+        return false;
+    os64_js_outcome_t out;
+    if (os64_dom_context_keep_commit(keep, arrival, &out) != OS64_JS_OK)
+        return false;
+    f->generation = os64_dom_context_generation(f->context);
+    // The commit discarded the contexts of the frames the left document
+    // held and departed their bindings; theirs are departed here too.
+    frames_departed_with(f->root);
+    return true;
+}
+
+void yonder_frame_renew(yonder_frame_t *f, const char *url, const yonder_frame_document_t *document)
+{
+    if (f != NULL && f->own != NULL)
+        member_renew(f->own, url, document);
 }
 
 bool yonder_frame_removed(const yonder_frame_t *f)
@@ -2743,7 +2851,10 @@ static void module_request(yonder_scripts_t *s, const char *url, os64_dom_reques
 
 // A module's blob: address is taken when its graph asks for it, the
 // standard's "fetch a module script" (BLOB_URLS.md § 1.8); the request
-// holds its own reference, and this one goes when it is made.
+// holds its own reference, and this one goes when it is made. Its job
+// carries the DOCUMENT's serial, since its answer goes into the
+// document's module map by index, and a map of the document before a
+// kept window's next one must take nothing meant for that one's.
 static uint64_t module_start(void *opaque, const char *url, uint32_t token)
 {
     yonder_scripts_t *s = opaque;
@@ -2765,6 +2876,8 @@ static bool module_stop(void *opaque)
     return runtime == NULL || os64_js_check_budget(runtime, OS64_JS_ABI_ID, &out) != OS64_JS_OK;
 }
 
+// A module run to its end inside the task that asked, which nothing can
+// outlive: it asks by the window's serial, as a synchronous request does.
 static bool module_run_now(void *opaque, const char *url, os64_dom_response_t *response)
 {
     yonder_scripts_t *s = opaque;
@@ -2772,7 +2885,7 @@ static bool module_run_now(void *opaque, const char *url, os64_dom_response_t *r
     module_request(s, url, &q);
     q.blob = os64_dom_blob_url_take(blobs_of(s), url);
     bool ran = s->options.run != NULL &&
-               s->options.run(s->options.opaque, s->options.serial, &q, module_stop, s, response);
+               s->options.run(s->options.opaque, s->window_serial, &q, module_stop, s, response);
     os64_dom_blob_release(q.blob);
     return ran;
 }
@@ -4335,9 +4448,14 @@ yonder_diag_t *yonder_scripts_diag(const yonder_scripts_t *s)
     return s != NULL ? s->options.diag : NULL;
 }
 
-uint64_t yonder_scripts_serial(const yonder_scripts_t *s)
+uint64_t yonder_scripts_document_serial(const yonder_scripts_t *s)
 {
     return s != NULL ? s->options.serial : 0;
+}
+
+uint64_t yonder_scripts_window_serial(const yonder_scripts_t *s)
+{
+    return s != NULL ? s->window_serial : 0;
 }
 
 void yonder_scripts_set_cookies(yonder_scripts_t *s, const os64_dom_cookies_t *cookies)
