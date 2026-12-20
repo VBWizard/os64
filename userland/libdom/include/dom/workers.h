@@ -86,9 +86,17 @@ typedef struct {
                              size_t name_length, os64_dom_credentials_t credentials);
     /* Both sides: OS64_DOM_LINK_POST to the other (`origin` and
      * `target_origin` NULL), the pack's ownership passing to the host when
-     * the answer is OK. CLOSED: not taken, because the worker has ended
-     * or is ending, or the host had no memory to queue it: nothing done,
-     * and nothing thrown. */
+     * the answer is OK, and the lane verbs, as a window's link has them
+     * (dom/windows.h, A MESSAGEPORT CROSSES A LINK ON A LANE): LANE, a new
+     * lane whose low bit is the asking side's role, 0 the owner and 1 the
+     * worker; PORT_POST, a port's message on a lane; PORT_CLOSE. A POST or
+     * PORT_POST's `follow` is queued behind it, all of it taken or none.
+     * CLOSED: not taken, because the worker has ended or is ending, or the
+     * host had no memory to queue it: nothing done, and nothing thrown.
+     * What comes back on a lane the host hands to os64_dom_port_message
+     * and os64_dom_port_closed, and the closes owed it tells by
+     * os64_dom_lanes_settle, on the thread of the side that holds the
+     * lane. */
     os64_dom_link_answer_t (*link)(void *opaque, os64_dom_link_t worker, const os64_dom_link_ask_t *ask);
     /* The owner's side, terminate(): once a worker. */
     void (*terminate)(void *opaque, os64_dom_link_t worker);
@@ -127,7 +135,10 @@ void os64_dom_set_workers(os64_dom_t *dom, const os64_dom_workers_t *workers);
  * message fires `message` (or `messageerror`) at the Worker object or the
  * worker's global, with origin "" and no source; at an object whose
  * worker was terminated, or whose end was taken, it is dropped
- * (UNHEARD). */
+ * (UNHEARD). Each port the pack carries opens its lane here; when
+ * `refusal->unread` says the pack was never unpacked, the host closes the
+ * lanes it names (os64_dom_pack_lanes, with the sender's role) so the
+ * sender's ends do not wait for ever. */
 os64_dom_arrival_t os64_dom_worker_message(os64_dom_t *dom, os64_dom_link_t worker, const uint8_t *pack,
                                            size_t pack_length, os64_dom_arrival_refusal_t *refusal,
                                            os64_js_outcome_t *outcome);
@@ -143,7 +154,8 @@ os64_js_status_t os64_dom_worker_error(os64_dom_t *dom, os64_dom_link_t worker, 
  * script could not be fetched or run, or the host ended it for a failure
  * of its own, such as a task over its budget) fires a plain `error` at the
  * object first. The object is let go of, and no message reaches it
- * after. */
+ * after; the lanes of its link end here without a word, as they did at
+ * terminate(). */
 os64_js_status_t os64_dom_worker_ended(os64_dom_t *dom, os64_dom_link_t worker, bool failed,
                                        os64_js_outcome_t *outcome);
 

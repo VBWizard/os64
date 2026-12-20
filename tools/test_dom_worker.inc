@@ -259,9 +259,23 @@ static void dom_worker_cases(void)
  * packs it takes, the packs then carried to the other side by hand, as
  * yonder's loop carries them across threads. */
 
+/* A lane's record the host was asked to carry: a PORT_POST (a POST's or a
+ * PORT_POST's `follow` among them) or a PORT_CLOSE (pack NULL). */
+typedef struct {
+    os64_dom_link_verb_t verb;
+    os64_dom_link_t link;
+    uint32_t lane;
+    uint8_t *pack;
+    size_t length;
+} HostRecord;
+
 typedef struct {
     bool refuse;                       /* start answers OS64_DOM_NO_LINK */
     os64_dom_link_answer_t answer;     /* what link answers */
+    uint8_t role;                      /* the low bit of each lane it gives: 0 the owner, 1 the worker */
+    uint32_t lanes;                    /* lanes given */
+    HostRecord rec[80];
+    int recs;
     int starts, posts, terminates, reports, gones;
     os64_dom_link_t given, terminated, gone;
     char url[256], name[64];
@@ -288,18 +302,46 @@ static os64_dom_link_t worker_host_start(void *opaque, os64_dom_t *source, const
     return h->given = ((os64_dom_link_t)h->starts << 4) | 15;
 }
 
+static void worker_host_record(WorkerHost *h, os64_dom_link_verb_t verb, os64_dom_link_t link, uint32_t lane,
+                               uint8_t *pack, size_t length)
+{
+    if (h->recs < (int)(sizeof(h->rec) / sizeof(h->rec[0])))
+        h->rec[h->recs++] = (HostRecord){verb, link, lane, pack, length};
+    else
+        os64_dom_pack_free(pack);
+}
+
+/* The link as yonder's carries it: a lane `(count << 1) | role`, a POST's
+ * pack kept, and every lane's record queued in order behind it. */
 static os64_dom_link_answer_t worker_host_link(void *opaque, os64_dom_link_t worker, const os64_dom_link_ask_t *ask)
 {
     WorkerHost *h = opaque;
-    (void)worker;
-    if (ask->verb != OS64_DOM_LINK_POST || h->answer != OS64_DOM_LINK_OK) return h->answer;
-    if (h->posts < 16) {
-        h->pack[h->posts] = ask->pack;
-        h->length[h->posts] = ask->pack_length;
-    } else {
-        os64_dom_pack_free(ask->pack);
+    if (h->answer != OS64_DOM_LINK_OK) return h->answer;
+    switch (ask->verb) {
+    case OS64_DOM_LINK_LANE:
+        *ask->new_lane = (++h->lanes << 1) | h->role;
+        return OS64_DOM_LINK_OK;
+    case OS64_DOM_LINK_PORT_CLOSE:
+        worker_host_record(h, ask->verb, worker, ask->lane, NULL, 0);
+        return OS64_DOM_LINK_OK;
+    case OS64_DOM_LINK_PORT_POST:
+        worker_host_record(h, ask->verb, worker, ask->lane, ask->pack, ask->pack_length);
+        break;
+    case OS64_DOM_LINK_POST:
+        if (h->posts < 16) {
+            h->pack[h->posts] = ask->pack;
+            h->length[h->posts] = ask->pack_length;
+        } else {
+            os64_dom_pack_free(ask->pack);
+        }
+        h->posts++;
+        break;
+    default:
+        return OS64_DOM_LINK_CLOSED;
     }
-    h->posts++;
+    for (size_t i = 0; i < ask->follow_count; i++)
+        worker_host_record(h, OS64_DOM_LINK_PORT_POST, worker, ask->follow[i].lane, ask->follow[i].pack,
+                           ask->follow[i].pack_length);
     return OS64_DOM_LINK_OK;
 }
 
@@ -349,6 +391,37 @@ static void worker_host_free(WorkerHost *h)
 {
     for (int i = 0; i < h->posts && i < 16; i++) os64_dom_pack_free(h->pack[i]);
     h->posts = 0;
+    for (int i = 0; i < h->recs; i++) os64_dom_pack_free(h->rec[i].pack);
+    h->recs = 0;
+}
+
+/* The lane records `from` holds carried to the binding at the other end, in
+ * order, as yonder's loop carries them: each PORT_POST to
+ * os64_dom_port_message with the sender's role, each PORT_CLOSE to
+ * os64_dom_port_closed. Each answer is written to `answers` as one letter
+ * (D delivered, E error, R relayed, X dropped, N no lane, B broken, F
+ * refused; C closed, c a close for no lane); the records are freed. */
+static void worker_host_carry(WorkerHost *from, os64_dom_t *to, char *answers, size_t cap)
+{
+    static const char letters[] = {[OS64_DOM_PORT_DELIVERED] = 'D', [OS64_DOM_PORT_ERROR] = 'E',
+                                   [OS64_DOM_PORT_RELAYED] = 'R', [OS64_DOM_PORT_DROPPED] = 'X',
+                                   [OS64_DOM_PORT_NO_LANE] = 'N', [OS64_DOM_PORT_BROKEN] = 'B',
+                                   [OS64_DOM_PORT_REFUSED] = 'F'};
+    size_t at = 0;
+    for (int i = 0; i < from->recs; i++) {
+        HostRecord *r = &from->rec[i];
+        char letter;
+        if (r->verb == OS64_DOM_LINK_PORT_CLOSE) {
+            letter = os64_dom_port_closed(to, r->link, r->lane) ? 'C' : 'c';
+        } else {
+            os64_js_outcome_t out;
+            letter = letters[os64_dom_port_message(to, r->link, r->lane, from->role, r->pack, r->length, NULL, &out)];
+        }
+        if (at + 1 < cap) answers[at++] = letter;
+        os64_dom_pack_free(r->pack);
+    }
+    if (cap != 0) answers[at] = '\0';
+    from->recs = 0;
 }
 
 #define WORKER_THROWS "function throws(f,k){try{f()}catch(e){return typeof k==='string'?e.name===k:e instanceof k}return false}"
@@ -403,8 +476,6 @@ static void dom_worker_link_cases(void)
         "assert(throws(function(){w.postMessage()},TypeError));"
         "assert(throws(function(){w.postMessage(1,5)},TypeError));"
         "assert(throws(function(){w.postMessage(function(){})},'DataCloneError'));"
-        "var mc=new MessageChannel();"
-        "assert(throws(function(){w.postMessage(mc.port1,[mc.port1])},'DataCloneError'),'a port cannot cross yet');"
         "var b=new ArrayBuffer(8);w.postMessage(b,[b]);assert(b.byteLength===0,'a buffer taken is detached');",
         "worker link: start and post");
     os64_dom_link_t first = page.given;
@@ -581,6 +652,192 @@ static void dom_worker_link_cases(void)
     worker_host_free(&inner);
     worker_window_free(&w);
     check(page.gones == 1 && page.gone == dropped, "worker link: the drain tells the host its live worker's owner is gone");
+    worker_fixture_free(&k);
+}
+
+static void lane_count(void *opaque, uint32_t lane)
+{
+    uint32_t *last = opaque;
+    *last = lane;
+}
+
+/* A PORT CROSSES A WORKER'S LINK (WORKERS.md § W3, as built), as the kit's
+ * workers/capture15 has Chrome do it: a port each way, the messages that
+ * waited behind one, a close told by the worker's settle, a pack nobody
+ * unpacked closed back, a relay from one worker's lane to another's, the
+ * bound, and terminate() ending the owner's lanes without a word. */
+static void dom_worker_port_cases(void)
+{
+    WorkerHost page = {.role = 0}, inner = {.role = 1};
+    os64_js_outcome_t out;
+    os64_dom_arrival_refusal_t refusal;
+    char said[96];
+    os64_dom_options_t options = os64_dom_default_options();
+    options.modern = true;
+    options.url = "https://page.test/dir/page.html";
+    options.now_ms = p2b_now_ms;
+    options.now_us = p2b_now_us;
+    options.entropy = blob_entropy;
+    DomFixture w = fixture_base(0, 0, 0);
+    if (w.runtime != NULL && w.state != NULL) w.binding = os64_dom_create(w.runtime, w.document, w.state, &options, &out);
+    check(w.binding != NULL, "worker port: the window's binding is made");
+    if (w.binding == NULL) {
+        fixture_free(&w);
+        return;
+    }
+    const os64_dom_workers_t page_provider = {.opaque = &page, .start = worker_host_start, .link = worker_host_link,
+                                              .terminate = worker_host_terminate,
+                                              .owner_gone = worker_host_owner_gone, .report = worker_host_report};
+    os64_dom_set_workers(w.binding, &page_provider);
+    dom_script(&w, "globalThis.got=[];globalThis.w=new Worker('w.js');"
+                   "w.onmessage=function(e){got.push(e.data);if(e.ports.length)globalThis.taken=e.ports[0]};",
+               "worker port: a worker");
+    os64_dom_link_t first = page.given;
+
+    os64_js_config_t config = fixture_config();
+    DomFixture k = {.runtime = create_fixture(&config)};
+    os64_dom_options_t inner_options = worker_options_for_test();
+    inner_options.url = "https://page.test/dir/w.js";
+    os64_dom_worker_settings_t settings = {&inner_options, NULL, 0, first};
+    k.binding = os64_dom_create_worker(k.runtime, &settings, &out);
+    check(k.binding != NULL, "worker port: the worker's binding is made");
+    if (k.binding == NULL) {
+        worker_host_free(&page);
+        worker_window_free(&w);
+        worker_fixture_free(&k);
+        return;
+    }
+    const os64_dom_workers_t inner_provider = {.opaque = &inner, .link = worker_host_link,
+                                               .report = worker_host_report};
+    os64_dom_set_workers(k.binding, &inner_provider);
+    dom_script(&k, "globalThis.heard=[];"
+                   "onmessage=function(e){var d=e.data,p=e.ports[0];"
+                   "heard.push(d+':'+e.ports.length+':'+Object.isFrozen(e.ports)+':'+(p instanceof MessagePort));"
+                   "if(d==='port')p.onmessage=function(m){heard.push(m.data+'|'+m.origin+'|'+(m.source===null)+'|'+"
+                   "(m.target===p));p.postMessage('pong:'+m.data)};"
+                   "if(d==='waiting')p.onmessage=function(m){heard.push('w:'+m.data)};"
+                   "if(d==='give'){var c=new MessageChannel();globalThis.kept=c.port1;"
+                   "c.port1.onmessage=function(m){postMessage('gave:'+m.data)};postMessage('take',[c.port2])}"
+                   "if(d==='shut')p.close();};",
+               "worker port: the worker listens");
+
+    /* A port to the worker: one lane, the owner's (low bit 0). */
+    dom_script(&w, "globalThis.mc=new MessageChannel();globalThis.back=[];"
+                   "mc.port1.onmessage=function(e){back.push(e.data+'|'+e.origin+'|'+(e.source===null)+'|'+e.ports.length)};"
+                   "w.postMessage('port',[mc.port2]);",
+               "worker port: the page sends a port");
+    check(page.posts == 1 && page.lanes == 1 && page.recs == 0, "worker port: one POST, one lane asked");
+    uint32_t lane = 0;
+    check(os64_dom_pack_lanes(page.pack[0], page.length[0], 0, lane_count, &lane) == OS64_DOM_PACK_LANES_OK &&
+          lane == 2, "worker port: the pack names the owner's lane");
+    check(os64_dom_lanes_live(w.binding, first) == 1, "worker port: the page holds the lane");
+    check(os64_dom_worker_message(k.binding, first, page.pack[0], page.length[0], &refusal, &out) ==
+          OS64_DOM_ARRIVAL_MESSAGE && !refusal.unread, "worker port: the worker hears it");
+    check(os64_dom_lanes_live(k.binding, first) == 1, "worker port: the worker holds the lane");
+    dom_script(&w, "mc.port1.postMessage('ping');", "worker port: the page posts on its port");
+    worker_host_carry(&page, k.binding, said, sizeof(said));
+    check(!strcmp(said, "D"), "worker port: the page's port message reaches the worker's port");
+    for (int i = 0; i < 4 && os64_dom_message_fire(k.binding, &out); i++) {}
+    worker_host_carry(&inner, w.binding, said, sizeof(said));
+    check(!strcmp(said, "D"), "worker port: the worker's answer comes back on the lane");
+    for (int i = 0; i < 4 && os64_dom_message_fire(w.binding, &out); i++) {}
+    dom_script(&k, WORKER_ASSERT "assert(heard.join()==='port:1:true:true,ping||true|true',heard.join());",
+               "worker port: the worker's events (capture15)");
+    dom_script(&w, WORKER_ASSERT "assert(back.join()==='pong:ping||true|0',back.join());",
+               "worker port: the page's event (capture15)");
+
+    /* Messages that waited behind a port go with it, in order. */
+    dom_script(&w, "var c=new MessageChannel();c.port1.postMessage('w1');c.port1.postMessage('w2');"
+                   "w.postMessage('waiting',[c.port2]);",
+               "worker port: a port with messages waiting");
+    check(page.posts == 2 && page.recs == 2 && page.rec[0].lane == 4 && page.rec[1].lane == 4,
+          "worker port: the waiting messages follow the POST on its lane");
+    check(os64_dom_worker_message(k.binding, first, page.pack[1], page.length[1], &refusal, &out) ==
+          OS64_DOM_ARRIVAL_MESSAGE, "worker port: the worker hears the port");
+    worker_host_carry(&page, k.binding, said, sizeof(said));
+    check(!strcmp(said, "DD"), "worker port: both waiting messages reach it");
+    for (int i = 0; i < 4 && os64_dom_message_fire(k.binding, &out); i++) {}
+    dom_script(&k, WORKER_ASSERT "assert(heard.slice(2).join()==='waiting:1:true:true,w:w1,w:w2',heard.join());",
+               "worker port: in order (capture15)");
+
+    /* A port from the worker: the worker's lane (low bit 1). */
+    dom_script(&k, "onmessage({data:'give',ports:[]});", "worker port: the worker gives a port");
+    check(inner.posts == 1 && inner.lanes == 1, "worker port: the worker asked its own lane");
+    check(os64_dom_pack_lanes(inner.pack[0], inner.length[0], 1, lane_count, &lane) == OS64_DOM_PACK_LANES_OK &&
+          lane == 3, "worker port: the pack names the worker's lane");
+    check(os64_dom_worker_message(w.binding, first, inner.pack[0], inner.length[0], &refusal, &out) ==
+          OS64_DOM_ARRIVAL_MESSAGE, "worker port: the page hears the port");
+    dom_script(&w, "taken.postMessage('reply');", "worker port: the page answers on it");
+    worker_host_carry(&page, k.binding, said, sizeof(said));
+    check(!strcmp(said, "D"), "worker port: the page's answer reaches the worker's end");
+    for (int i = 0; i < 4 && os64_dom_message_fire(k.binding, &out); i++) {}
+    check(inner.posts == 2, "worker port: the worker's end heard it and said so");
+    check(os64_dom_worker_message(w.binding, first, inner.pack[1], inner.length[1], &refusal, &out) ==
+          OS64_DOM_ARRIVAL_MESSAGE, "worker port: the page hears that");
+    dom_script(&w, WORKER_ASSERT "assert(got.join()==='take,gave:reply',got.join());",
+               "worker port: what the page heard on the Worker");
+
+    /* close() in the worker owes the lane's close; its settle tells it. */
+    dom_script(&k, "kept.close();", "worker port: the worker closes its end");
+    check(os64_dom_lanes_owed(k.binding) == 1, "worker port: the close is owed");
+    os64_dom_lanes_settle(k.binding);
+    check(os64_dom_lanes_owed(k.binding) == 0 && inner.recs == 1 && inner.rec[0].verb == OS64_DOM_LINK_PORT_CLOSE &&
+          inner.rec[0].lane == 3, "worker port: the worker's settle tells PORT_CLOSE");
+    size_t live = os64_dom_lanes_live(w.binding, first);
+    worker_host_carry(&inner, w.binding, said, sizeof(said));
+    check(!strcmp(said, "C") && os64_dom_lanes_live(w.binding, first) == live - 1,
+          "worker port: the page's lane ends at the close");
+
+    /* A pack nobody unpacked: its lanes are the host's to close back. */
+    dom_script(&w, "var u=new MessageChannel();globalThis.unheard=u.port1;w.postMessage('lost',[u.port2]);",
+               "worker port: a port the worker will not hear");
+    check(os64_dom_worker_message(k.binding, first + 16, page.pack[2], page.length[2], &refusal, &out) ==
+          OS64_DOM_ARRIVAL_UNHEARD && refusal.unread, "worker port: unheard, and unread");
+    check(os64_dom_pack_lanes(page.pack[2], page.length[2], 0, lane_count, &lane) == OS64_DOM_PACK_LANES_OK &&
+          os64_dom_port_closed(w.binding, first, lane), "worker port: its lane closed back at the page");
+
+    /* A relay: the port the worker gave, sent on to a second worker. The
+     * page's far ports pair the two lanes, so the second worker's message
+     * goes on, unread, down the first's lane. */
+    dom_script(&k, "onmessage({data:'give',ports:[]});", "worker port: the worker gives another port");
+    check(os64_dom_worker_message(w.binding, first, inner.pack[2], inner.length[2], &refusal, &out) ==
+          OS64_DOM_ARRIVAL_MESSAGE, "worker port: the page hears it");
+    dom_script(&w, "globalThis.w2=new Worker('w2.js');w2.postMessage('on',[taken]);", "worker port: sent on");
+    os64_dom_link_t second = page.given;
+    uint32_t relayed = 0;
+    check(os64_dom_pack_lanes(page.pack[3], page.length[3], 0, lane_count, &relayed) == OS64_DOM_PACK_LANES_OK &&
+          relayed != 0, "worker port: a lane of the second worker's link");
+    int before = page.recs;
+    check(os64_dom_port_message(w.binding, second, relayed, 1, inner.pack[1], inner.length[1], NULL, &out) ==
+          OS64_DOM_PORT_RELAYED && page.recs == before + 1 && page.rec[before].link == first &&
+          page.rec[before].lane == 5, "worker port: relayed down the first worker's lane");
+    worker_host_carry(&page, k.binding, said, sizeof(said));
+
+    /* The bound: 64 lanes a link in one runtime. */
+    dom_script(&w, WORKER_ASSERT WORKER_THROWS
+        "var n=0;for(;;){var c=new MessageChannel();try{w.postMessage(0,[c.port2])}catch(e){globalThis.over=e;break}n++}"
+        "assert(over.name==='DataCloneError'&&/worker/.test(over.message),over);"
+        "globalThis.reached=n;",
+        "worker port: the bound");
+    check(os64_dom_lanes_live(w.binding, first) == OS64_DOM_LANES_MAX, "worker port: 64 lanes and no more");
+
+    /* terminate(): the owner's lanes end without a word, and a post on a
+     * port paired across them throws nothing and goes nowhere. */
+    dom_script(&w, "w.terminate();mc.port1.postMessage('after');", "worker port: terminate with ports live");
+    check(os64_dom_lanes_live(w.binding, first) == 0 && page.recs == 0 && page.terminates == 1,
+          "worker port: terminate ends the lanes, and nothing is said on them");
+    /* The second worker's lane was paired through the page with one of
+     * the first's: the pair broken, its close is owed and told. */
+    check(os64_dom_lanes_live(w.binding, second) == 0 && os64_dom_lanes_owed(w.binding) == 1,
+          "worker port: the relayed lane's partner is gone, so its close is owed");
+    os64_dom_lanes_settle(w.binding);
+    check(page.recs == 1 && page.rec[0].verb == OS64_DOM_LINK_PORT_CLOSE && page.rec[0].link == second &&
+          page.rec[0].lane == relayed && os64_dom_lanes_owed(w.binding) == 0,
+          "worker port: the page's settle tells the second worker PORT_CLOSE");
+
+    worker_host_free(&page);
+    worker_host_free(&inner);
+    worker_window_free(&w);
     worker_fixture_free(&k);
 }
 

@@ -61,8 +61,8 @@ typedef enum {
 /* A MESSAGEPORT CROSSES A LINK ON A LANE (WINDOW_OPEN.md § WO.6, as built).
  * A lane is a number the HOST gives, unique on its link for the link's
  * life and never 0, whose low bit is the role of the side that asked for
- * it (0 the opener, 1 the opened window), so the two sides never give the
- * same one. A pack names the lane of each port it carries in its transfer
+ * it (0 the opener, 1 the opened window; on a worker's link, dom/workers.h,
+ * 0 the owner, 1 the worker), so the two sides never give the same one. A pack names the lane of each port it carries in its transfer
  * slot; from then on what either end of the pair posts goes on that lane
  * (PORT_POST), and the end that is closed, given up or whose document goes
  * says so once (PORT_CLOSE). A port's message waiting for it when it
@@ -195,11 +195,15 @@ os64_dom_arrival_t os64_dom_window_message(os64_dom_t *dom, os64_dom_link_t link
 /* A pack the host took with OS64_DOM_LINK_OK, freed from any thread. */
 void os64_dom_pack_free(uint8_t *pack);
 
-/* THE LANES (WINDOW_OPEN.md § WO.6, as built). Each runtime keeps the lanes
- * its documents' ports hold: the cluster's, or a binding's of its own
- * without one, reached through any of its bindings. The host's calls below
- * are made from its page loop with the engine idle, as the message calls
- * are; each answers nothing for a binding that is NULL. */
+/* THE LANES (WINDOW_OPEN.md § WO.6, as built; a worker's link's, WORKERS.md
+ * § W3, as built). Each runtime keeps the lanes its documents' ports hold:
+ * the cluster's, or a binding's of its own without one (a worker's),
+ * reached through any of its bindings. Each lane is told to the host
+ * through the provider of its link's kind: the windows provider's `link`,
+ * or the workers provider's. The host's calls below are made from its page
+ * loop with the engine idle, as the message calls are, and for a worker's
+ * binding from the worker's loop on its thread; each answers nothing for a
+ * binding that is NULL. */
 
 /* At most this many lanes a link carries in one runtime: a post that would
  * open more refuses with DataCloneError, and a lane arriving past it is
