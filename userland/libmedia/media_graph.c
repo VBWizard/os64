@@ -35,6 +35,7 @@ struct os64_media_graph {
     void *(*allocate)(size_t, size_t);
     void (*release)(void *);
     double rate;
+    uint64_t rendered_until;
     unsigned size, edges, events, points, custom_waves;
     MediaWave *builtin[4];
     bool tail;
@@ -599,10 +600,13 @@ static void loop_block(Node *n, double hz, uint64_t first, double step, float **
     if (v->stop_frame < until) until = v->stop_frame;
     double x = v->position + v->step * (v->next_frame - v->segment_frame);
     double skipped = step * (from - v->next_frame);
-    x += skipped;
     double remaining = n->region.duration;
     bool bounded = remaining >= 0;
-    if (bounded) remaining -= fabs(skipped);
+    // A non-looping segment keeps its duration anchor at the original
+    // offset. Charge its playhead movement (including fractional onset)
+    // before wrapping. Each loop block rebases the anchor below.
+    if (bounded) remaining -= fabs(x - n->region.offset) + fabs(skipped);
+    x += skipped;
     uint64_t at = from;
     for (; at < until && (!bounded || remaining > 0); ++at) {
         if ((step >= 0 && x >= hi) || (step < 0 && x < lo)) x = wrap(x, lo, hi);
@@ -649,10 +653,7 @@ static void source(Graph *g, unsigned index, uint64_t first, float **out)
         // The first emitted sample falls after a fractional onset. Advance
         // the playhead by the elapsed fraction at the onset quantum's rate.
         if (n->start_fraction && v->start_frame < first + QUANTUM) {
-            double advance = n->start_fraction * step;
-            v->position += advance;
-            if (n->loop && n->region.duration >= 0)
-                n->region.duration = fmax(0, n->region.duration - fabs(advance));
+            v->position += n->start_fraction * step;
             n->start_fraction = 0;
         }
         if (n->loop) {
@@ -726,6 +727,9 @@ void os64_media_graph_render(Graph *g, uint64_t first, float *const *planes)
             if (!n->muted) add(g, index, 0, out, n->channels, QUANTUM);
             float values[5];
             for (unsigned j = 0; j < 5; ++j) parameter(g, index, j + 1, first, &values[j]);
+            if (first > g->rendered_until && n->compressor->initialized)
+                media_compressor_idle(n->compressor, g->rate, g->rendered_until, first,
+                                      &n->param[3].timeline, &n->param[4].timeline);
             media_compress(n->compressor, g->rate, values, out, n->channels);
             n->tail = n->compressor->pending;
             if (n->tail) g->tail = true;
@@ -747,4 +751,5 @@ void os64_media_graph_render(Graph *g, uint64_t first, float *const *planes)
             }
         }
     }
+    g->rendered_until = first + QUANTUM;
 }

@@ -334,7 +334,10 @@ static bool pause_at(void *handle, double seconds)
     os64_lock_acquire(&c->lock);
     unsigned i = 0;
     while (i < c->pending && c->pauses[i] < frame) ++i;
-    bool ok = c->pending < PAUSES && frame >= c->cursor && frame < c->length &&
+    // Rounding a past request up to the current boundary would pause
+    // the worker again as soon as it resumed.
+    bool ok = seconds >= clock_seconds(c) && c->pending < PAUSES &&
+              frame >= c->cursor && frame < c->length &&
               (i == c->pending || c->pauses[i] != frame);
     if (ok) {
         for (unsigned j = c->pending; j > i; --j) c->pauses[j] = c->pauses[j - 1];

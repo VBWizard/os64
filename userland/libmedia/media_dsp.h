@@ -1,6 +1,7 @@
 #ifndef MEDIA_DSP_H
 #define MEDIA_DSP_H
 #include <os64/media_graph.h>
+#include <os64/media_param.h>
 
 typedef struct {
     unsigned size, bands;
@@ -21,6 +22,8 @@ typedef struct {
     uint16_t pending;
 } MediaCompressor;
 
+void media_compressor_idle(MediaCompressor *, double rate, uint64_t from, uint64_t until,
+                           const os64_media_param_t *attack, const os64_media_param_t *release);
 void media_compress(MediaCompressor *, float rate, const float values[5], float *const *planes,
                     unsigned channels);
 #endif

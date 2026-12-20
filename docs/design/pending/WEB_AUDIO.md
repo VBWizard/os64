@@ -113,6 +113,12 @@ links channels, uses 6 ms lookahead, 32-frame envelope updates, a soft knee,
 adaptive release and a separate reduction meter. Keep Float32 signal paths
 and disable arithmetic reassociation. Measure numerical differences.
 
+When the last lookahead samples drain, the live worker can sleep. On the
+next render, the graph advances the compressor through the skipped context
+frames with silent input and scheduled attack and release values. Once the
+detector and envelope settle at Float32 precision, the meter advances with
+a single exponential decay. Time spent suspended adds no context frames.
+
 - Run sanitizer host tests for event insertion, cancellation, ramps across
   blocks, k-rate, fan-out, fan-in, cycles, disconnect and source retirement.
   Compare a scheduled buffer through a gain ramp sample by sample between
@@ -153,7 +159,7 @@ the renderer's allocator outside the page and PCM budgets.
 
 | Additional retained allocation | Bytes per graph at its own limit |
 |---|---:|
-| Graph including routing tables | 90,208 |
+| Graph including routing tables | 90,216 |
 | 4,096 automation segments at 80 bytes | 327,680 |
 | 262,144 copied Float32 curve values | 1,048,576 |
 | 511 compressor histories and states at 8,216 bytes | 4,198,376 |

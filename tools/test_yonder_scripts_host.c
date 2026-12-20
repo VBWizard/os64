@@ -9094,6 +9094,18 @@ static void web_audio_page_cases(void)
     if (s_frames_switch) {
         probe_page("<p id=out>waiting</p><iframe id=f></iframe>", true);
         frames_turn();
+        yonder_scripts_activate(g.page.scripts);
+        check(frames_js("const w=document.getElementById('f').contentWindow;"
+                        "const out=document.getElementById('out'), live=new w.AudioContext();"
+                        "out.textContent=live.state;live.resume().then(()=>{out.textContent=live.state;live.close()});")
+              && probe_text_is("out","suspended"), "a parent gesture does not activate the child context");
+        Page *child = g.page.first_child;
+        check(child && page_host(child), "live child Window has an input host");
+        if (child) yonder_scripts_activate(page_host(child));
+        now_ms += 120; // Let the pending resume retry after the frame's gesture.
+        for (unsigned i=0; i<8 && probe_text_is("out","suspended"); ++i) { media_turn(); script_turn(); }
+        check(probe_text_is("out","running"), "child activation settles resume and starts its live context");
+        check(frames_js("document.getElementById('out').textContent='waiting'"), "reset render result");
         check(frames_js("const f=document.getElementById('f'), w=f.contentWindow;"
                         "const c=new w.OfflineAudioContext(1,257,44100), t=c.createConstantSource();"
                         "t.connect(c.destination);t.start();c.startRendering().then(b=>"

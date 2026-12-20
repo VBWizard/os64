@@ -1326,6 +1326,11 @@ static void binding_options(yonder_scripts_t *s, os64_dom_options_t *options)
     options->blobs = blobs_of(s);
 }
 
+static bool frame_media_activated(void *opaque)
+{
+    return yonder_scripts_activated(opaque);
+}
+
 // The providers of the document's presentation: its layout's answers, its
 // canvases' sources, CSS animations and Web Audio, plus a root's media
 // elements, full screen and history.
@@ -1355,6 +1360,12 @@ static void binding_presenters(yonder_scripts_t *s)
             os64_dom_set_fed(s->dom, &s->options.fed);
         if (s->options.fullscreen.enter != NULL)
             os64_dom_set_fullscreen(s->dom, &s->options.fullscreen);
+    } else {
+        // Web Audio checks the gesture on this Window. The parent's
+        // media element sessions and activation belong to its document.
+        os64_dom_set_media(s->dom, &(os64_dom_media_provider_t){
+            .opaque=s, .activated=frame_media_activated
+        });
     }
     os64_dom_set_text(s->dom,&s->options.canvas_text);
     if (root && s->options.history.update != NULL)

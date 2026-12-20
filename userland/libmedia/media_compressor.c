@@ -56,6 +56,61 @@ static float envelope_rate(MediaCompressor *s, float goal, float attack, float r
     return release > 0 ? linear(5 / (release * fraction)) : INFINITY;
 }
 
+static const float half_pi = 1.5707963267948966f;
+
+static float advance_envelope(MediaCompressor *s, float goal, float speed, float decay)
+{
+    if (speed < 1) s->envelope += speed * (goal - s->envelope);
+    else s->envelope = fmin(1, s->envelope * speed);
+    float gain = sin(half_pi * s->envelope);
+    float reduction = db(fmax(1e-30, gain));
+    if (reduction < s->reduction) s->reduction = reduction;
+    else s->reduction += (reduction - s->reduction) * decay;
+    return gain;
+}
+
+// Live rendering can sleep once the delay line drains. Advance through
+// the missing context frames without producing output or waking the mixer.
+// A suspended context has no gap in this clock.
+void media_compressor_idle(MediaCompressor *s, double rate, uint64_t from, uint64_t until,
+                           const os64_media_param_t *attack, const os64_media_param_t *release)
+{
+    uint64_t gap = until - from;
+    // A late wake can also skip queued lookahead. Zero the overwritten
+    // ring slots so a short gap preserves samples that are still due.
+    for (unsigned i = 0; i < 1024 && i < gap; ++i)
+        s->history[0][(s->write + i) & 1023] = s->history[1][(s->write + i) & 1023] = 0;
+    s->write = (s->write + gap) & 1023;
+    s->pending = gap >= s->pending ? 0 : s->pending - gap;
+
+    float rise = linear(2 / (.0025f * (float)rate)) - 1;
+    float decay = 1 - exp(-1 / (.325 * rate));
+    while (from < until) {
+        double t = from / rate;
+        float a = (float)fmax(.001f, fmin(1, os64_media_param_value(attack, t))) * (float)rate;
+        float r = (float)fmax(0, fmin(1, os64_media_param_value(release, t))) * (float)rate;
+        unsigned frames = until - from < OS64_GRAPH_FRAMES ? until - from : OS64_GRAPH_FRAMES;
+        for (unsigned i = 0; i < frames; i += 32) {
+            float detector = s->detector, envelope = s->envelope;
+            float goal = (float)asin(detector) / half_pi;
+            float speed = envelope_rate(s, goal, a, r);
+            unsigned count = frames - i < 32 ? frames - i : 32;
+            for (unsigned j = 0; j < count; ++j) {
+                s->detector += (1 - s->detector) * rise;
+                advance_envelope(s, goal, speed, decay);
+            }
+            from += count;
+            // Once both Float32 recurrences settle, the meter is a
+            // one-pole decay toward a constant. Skip even hours in one step.
+            if (detector == s->detector && envelope == s->envelope) {
+                float target = db(fmax(1e-30, (float)sin(half_pi * envelope)));
+                s->reduction = target + (s->reduction - target) * pow(1.0 - decay, until - from);
+                return;
+            }
+        }
+    }
+}
+
 void media_compress(MediaCompressor *s, float rate, const float values[5], float *const *planes,
                     unsigned channels)
 {
@@ -69,12 +124,10 @@ void media_compress(MediaCompressor *s, float rate, const float values[5], float
     float attack = fmax(.001f, values[3]) * rate, release = values[4] * rate;
     unsigned delay = .006f * rate;
     float decay = 1 - exp(-1 / (.325 * rate));
-    const float half_pi = 1.5707963267948966f;
     for (unsigned base = 0; base < OS64_GRAPH_FRAMES; base += 32) {
         float goal = (float)asin(s->detector) / half_pi;
         float speed = envelope_rate(s, goal, attack, release);
         for (unsigned i = base; i < base + 32; ++i) {
-            // Advance by rendered frames, independent of wall clock gaps.
             if (s->pending) --s->pending;
             if (channels == 1) s->history[1][s->write] = 0;
             float peak = 0;
@@ -90,12 +143,7 @@ void media_compress(MediaCompressor *s, float rate, const float values[5], float
                 float rise = linear(fmax(2, -db(level)) / (.0025f * rate)) - 1;
                 s->detector = fmin(1, s->detector + (level - s->detector) * rise);
             }
-            if (speed < 1) s->envelope += speed * (goal - s->envelope);
-            else s->envelope = fmin(1, s->envelope * speed);
-            float gain = sin(half_pi * s->envelope);
-            float reduction = db(fmax(1e-30, gain));
-            if (reduction < s->reduction) s->reduction = reduction;
-            else s->reduction += (reduction - s->reduction) * decay;
+            float gain = advance_envelope(s, goal, speed, decay);
             unsigned read = (s->write - delay) & 1023;
             for (unsigned c = 0; c < channels; ++c)
                 planes[c][i] = s->history[c][read] * (gain * makeup);

@@ -167,6 +167,72 @@ static void looping(void)
     os64_media_graph_free(g);
 }
 
+static void bounded_loop(double rate, unsigned frames)
+{
+    os64_media_graph_t *g = os64_media_graph_new(48000, 1, calloc, free);
+    assert(g);
+    float pcm[1024], block[128];
+    for (unsigned i=0; i<1024; ++i) pcm[i]=1;
+    const float *in[]={pcm};
+    float *out[]={block};
+    OK(OS64_GRAPH_CREATE, 1, OS64_GRAPH_BUFFER);
+    OK(OS64_GRAPH_CONNECT, 1, 0);
+    OK(OS64_GRAPH_AUTOMATE, 1, OS64_PARAM_SET, 1, rate);
+    OK(OS64_GRAPH_START, 1, .b=32./48000, .c=256./48000, .planes=in, .channels=1, .length=1024, .rate=48000);
+    for (unsigned first=0; first<=frames; first+=128) {
+        if (first && first<frames)
+            OK(OS64_GRAPH_LOOP, 1, .a=(first/128)%2, .b=32./48000, .c=64./48000);
+        os64_media_graph_render(g, first, out);
+        for (unsigned i=0; i<128; ++i) assert(block[i]==(first+i<frames));
+        if (first+128==frames) {
+            os64_media_graph_change_t e={OS64_GRAPH_ENDED, 1};
+            assert(os64_media_graph_edit(g,&e,(frames-1)/48000.)==OS64_GRAPH_OK && !e.result);
+            assert(os64_media_graph_edit(g,&e,frames/48000.)==OS64_GRAPH_OK && e.result);
+        }
+    }
+    os64_media_graph_free(g);
+}
+
+static float second_note(uint64_t onset, bool skip, bool automate, float *meter)
+{
+    os64_media_graph_t *g = os64_media_graph_new(48000, 1, calloc, free);
+    assert(g);
+    float block[128], *out[]={block};
+    OK(OS64_GRAPH_CREATE, 1, OS64_GRAPH_COMPRESSOR);
+    OK(OS64_GRAPH_CONNECT, 1, 0);
+    if (automate) OK(OS64_GRAPH_AUTOMATE, 1, OS64_PARAM_SET, 5, .8, .125);
+    for (unsigned i=2; i<=3; ++i) {
+        OK(OS64_GRAPH_CREATE, i, OS64_GRAPH_CONSTANT);
+        OK(OS64_GRAPH_CONNECT, i, 1);
+        OK(OS64_GRAPH_START, i, .a=i==2 ? 0 : onset/48000.);
+    }
+    OK(OS64_GRAPH_STOP, 2, .a=.1);
+    for (unsigned first=0; first<5120; first+=128) os64_media_graph_render(g,first,out);
+    bool audible;
+    assert(os64_media_graph_due(g,5120,&audible)==onset && !audible);
+    if (!skip)
+        for (uint64_t first=5120; first<onset; first+=128) os64_media_graph_render(g,first,out);
+    for (unsigned i=0; i<3; ++i) os64_media_graph_render(g,onset+i*128,out);
+    os64_media_graph_change_t c={OS64_GRAPH_REDUCTION,1};
+    assert(os64_media_graph_edit(g,&c,0)==OS64_GRAPH_OK);
+    *meter=c.result;
+    os64_media_graph_free(g);
+    return block[32]; // The 288-frame lookahead ends 32 frames into the third block.
+}
+
+static void idle_release(void)
+{
+    const unsigned onset[] = {5248, 9600, 48000};
+    float a, b, continuous=0;
+    for (unsigned i=0; i<3; ++i) {
+        continuous=second_note(onset[i],false,i==1,&a);
+        float sparse=second_note(onset[i],true,i==1,&b);
+        assert(continuous>0 && fabs(continuous-sparse)<1e-5 && fabs(a-b)<1e-4);
+    }
+    float late=second_note(48000ULL*86400,true,false,&b);
+    assert(fabs(continuous-late)<1e-5 && isfinite(b));
+}
+
 static unsigned allocations, fail_at, outstanding;
 static void *limited(size_t n, size_t size)
 {
@@ -293,5 +359,8 @@ int main(void)
     graph();
     buffer_and_gain();
     looping();
+    bounded_loop(1,256);
+    bounded_loop(.5,512);
+    idle_release();
     puts("Web Audio graph checks passed");
 }

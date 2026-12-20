@@ -41,6 +41,9 @@ WA.2.18,Prove bounded reuse and safe retirement,WA.2.15 WA.2.16 WA.2.17,done,#91
 WA.2.19,Measure collection delays under heap pressure,WA.2.15,done,#910,ADDED 2026-12-19 because cycle collection cost depends on the page heap. P5 passed on 10c652a02. Timings in WEB_AUDIO_LIFETIME.md
 WA.2.20,Validate render size bounds before admission,WA.2.16,done,#910,ADDED 2026-12-19 because context exhaustion masked three invalid render size cases in WPT
 WA.2.21,Play 600 notes on one live graph,WA.2.18,done,#910,ADDED 2026-12-19 after architecture review because synthetic output cannot establish audible continuity on hardware. Host PCM and counts passed. P5 passed on 5ad0aaab2 with 600 started and 600 ended and zero refusals. Steady for 60 seconds over Bose Bluetooth
+WA.2.22,Bounded source loop transitions,WA.2.10,done,#910,ADDED 2026-12-19 after PR review found changing loop mode replenished the duration
+WA.2.23,Child Window audio activation,WA.2.12,done,#910,ADDED 2026-12-19 after PR review found a frame gesture could not resume live audio
+WA.2.24,Reject past offline pauses,WA.2.5,done,#910,ADDED 2026-12-19 after PR review found rounding could admit a past time
 
 WA.3,Periodic and constant sources,WA.2,review,,Compare locally rendered graphs and surface against a captured reference
 WA.3.1,ConstantSourceNode and parameter inputs,WA.2.4,done,#910,Check scheduled modulation
@@ -50,3 +53,4 @@ WA.3.3,Offline comparison page,WA.3.1 WA.3.2,done,#910,Record browser version an
 WA.4,Dynamics compression,WA.3,review,,Check envelope and meter against local captures
 WA.4.1,DynamicsCompressorNode kernel and bindings,WA.3.2,done,#910,Linked channels and lookahead and reduction
 WA.4.2,Compression fixtures,WA.4.1 WA.3.3,done,#910,Compare onset and release and reduction
+WA.4.3,Compressor release during live idle intervals,WA.4.2,done,#910,ADDED 2026-12-19 after PR review found skipped silence could freeze attenuation

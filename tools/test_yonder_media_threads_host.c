@@ -403,6 +403,8 @@ static void offline_driver(void)
     check(!ring && c->cursor == 128, "first quantum");
     render_offline(c, &ring);
     check(ring && transition(c) == 2 && !transition(c) && !c->running, "pause relinquishes worker");
+    check(!pause_at(c, 1./44100) && !pause_at(c, 127.75/44100),
+          "past times cannot round up to the current pause boundary");
     context_run(c, true);
     ring = false;
     render_offline(c, &ring);
