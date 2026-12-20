@@ -32,6 +32,14 @@ static void automation(void)
     assert(AT(10) == AT(6));
     ADD(OS64_PARAM_CANCEL, .time=0);
     float curve[] = {2, 4, -2};
+    ADD(OS64_PARAM_CURVE, .time=0, .duration=1, .curve=curve, .points=2);
+    ADD(OS64_PARAM_SET, .time=1, .value=9);
+    ADD(OS64_PARAM_CANCEL, .time=1);
+    assert(p.count == 0 && AT(.5) == 1 && AT(1) == 1);
+    ADD(OS64_PARAM_CURVE, .time=0, .duration=1, .curve=curve, .points=2);
+    ADD(OS64_PARAM_CANCEL, .time=1.01);
+    assert(p.count == 1 && AT(.5) == 3 && AT(1) == 4);
+    ADD(OS64_PARAM_CANCEL, .time=0);
     ADD(OS64_PARAM_CURVE, .time=1, .duration=2, .curve=curve, .points=3);
     assert(SCHEDULE(OS64_PARAM_SET, .time=2) == OS64_PARAM_OVERLAP);
     assert(SCHEDULE(OS64_PARAM_CURVE, .time=.5, .duration=1, .curve=curve, .points=3) == OS64_PARAM_OVERLAP);
@@ -164,6 +172,26 @@ static void looping(void)
     }
     bool audible;
     assert(os64_media_graph_due(g, UINT64_MAX, &audible) == UINT64_MAX && !audible);
+    os64_media_graph_free(g);
+}
+
+static void loop_offset(double rate, unsigned offset, double start, unsigned first, float a, float b, float c)
+{
+    os64_media_graph_t *g = os64_media_graph_new(48000, 1, calloc, free);
+    assert(g);
+    float pcm[1024], block[128];
+    for (unsigned i = 0; i < 1024; ++i) pcm[i] = i;
+    const float *in[] = {pcm};
+    float *out[] = {block};
+    OK(OS64_GRAPH_CREATE, 1, OS64_GRAPH_BUFFER);
+    OK(OS64_GRAPH_CONNECT, 1, 0);
+    OK(OS64_GRAPH_LOOP, 1, .a=1, .b=128./48000, .c=512./48000);
+    OK(OS64_GRAPH_AUTOMATE, 1, OS64_PARAM_SET, 1, rate);
+    OK(OS64_GRAPH_START, 1, .a=start/48000, .b=offset/48000., .c=3./48000,
+       .planes=in, .channels=1, .length=1024, .rate=48000);
+    os64_media_graph_render(g, first, out);
+    assert(block[0] == a && block[1] == b && block[2] == c);
+    if (rate != 0) assert(block[3] == 0);
     os64_media_graph_free(g);
 }
 
@@ -359,6 +387,12 @@ int main(void)
     graph();
     buffer_and_gain();
     looping();
+    loop_offset(1, 768, 0, 0, 128, 129, 130);
+    loop_offset(-1, 64, 0, 0, 128, 511, 510);
+    loop_offset(0, 768, 0, 0, 128, 128, 128);
+    loop_offset(-1, 768, 0, 0, 768, 767, 766);
+    loop_offset(1, 768, 127.5, 128, 128.5, 129.5, 130.5);
+    loop_offset(1, 768, 127, 128, 129, 130, 0);
     bounded_loop(1,256);
     bounded_loop(.5,512);
     idle_release();

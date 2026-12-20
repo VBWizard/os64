@@ -45,6 +45,9 @@ WA.2.22,Bounded source loop transitions,WA.2.10,done,#910,ADDED 2026-12-19 after
 WA.2.23,Child Window audio activation,WA.2.12,done,#910,ADDED 2026-12-19 after PR review found a frame gesture could not resume live audio
 WA.2.24,Reject past offline pauses,WA.2.5,done,#910,ADDED 2026-12-19 after PR review found rounding could admit a past time
 WA.2.25,Verify empty sources with future starts,WA.2.10,done,#910,ADDED 2026-12-19 after PR review questioned early completion. Chrome 159 and pinned WPT confirm early completion. Paired Yonder test checks event order and samples
+WA.2.26,Clamp initial loop offsets by playback direction,WA.2.10,done,#910,ADDED 2026-12-19 after PR review found offsets beyond the loop wrapped to the wrong sample
+WA.2.27,Check cancellation at a curve endpoint,WA.1.7,done,#910,ADDED 2026-12-19 after PR review questioned the inclusive cancellation boundary. Kept both endpoints inclusive per Web Audio 1.1
+WA.2.28,Keep the decode rate after offline completion,WA.2.4 WA.1.17,done,#910,ADDED 2026-12-19 after PR review found completed contexts decoded at 48 kHz regardless of their sample rate
 
 WA.3,Periodic and constant sources,WA.2,review,,Compare locally rendered graphs and surface against a captured reference
 WA.3.1,ConstantSourceNode and parameter inputs,WA.2.4,done,#910,Check scheduled modulation

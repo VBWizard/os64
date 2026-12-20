@@ -117,10 +117,11 @@ static void probe_source_release(void *ctx, void *handle)
 }
 static unsigned decode_release_count;
 static int decode_status;
+static uint32_t expected_decode_rate;
 static void *probe_decode_submit(uint64_t *owner, const uint8_t *bytes, size_t length, uint32_t rate)
 {
     if (!*owner) *owner = 1;
-    check(rate == 48000 && length == 1 && *bytes == 7, "decoder receives encoded input and context rate");
+    check(rate == expected_decode_rate && length == 1 && *bytes == 7, "decoder receives encoded input and context rate");
     return &decode_status;
 }
 static int probe_decode_poll(void *job, uint32_t *channels, uint32_t *frames)
@@ -144,6 +145,7 @@ static void decode_cases(DomFixture *f)
 {
     os64_js_outcome_t out;
     os64_dom_set_audio_decode(f->binding, &probe_decode);
+    expected_decode_rate = 48000;
     decode_release_count = 0;
     decode_status = 0;
     media_script(f, "globalThis.input=()=>new Uint8Array([7]).buffer;let data=input();"
@@ -376,6 +378,29 @@ static void audio_offline_cases(void)
         "new OfflineAudioContext(1,4,8000).startRendering()", "navigate while rendering");
     fixture_free(&f);
     check(!render_probe.graph && !used, "navigation fences the graph and releases charges");
+
+    f = fixture_base(0, 0, 0);
+    f.binding = os64_dom_create_with_web_audio(f.runtime, f.document, f.state, &options, false, &provider, &out);
+    if (!fixture_ready(&f)) return;
+    os64_dom_set_audio_graph(f.binding, &graph);
+    os64_dom_set_audio_decode(f.binding, &probe_decode);
+    expected_decode_rate = 44100;
+    decode_status = 1;
+    media_script(&f, "globalThis.c=new OfflineAudioContext(1,128,44100);c.startRendering()",
+        "start offline rendering at the decode destination rate");
+    check(render_probe.out != NULL, "offline render admitted for post-completion decode");
+    if (!render_probe.out) { fixture_free(&f); return; }
+    render_step();
+    check(os64_dom_media_turn(f.binding) && os64_dom_media_fire(f.binding, &out) && !render_probe.graph,
+          "offline completion retires the native graph before decode");
+    media_script(&f, "assert(c.state==='closed' && c.sampleRate===44100,'closed context rate');"
+        "c.decodeAudioData(new Uint8Array([7]).buffer).then(b=>globalThis.decoded=b)",
+        "submit decode after offline completion");
+    check(os64_dom_media_turn(f.binding) && os64_dom_media_fire(f.binding, &out), "deliver post-render decode");
+    media_script(&f, "assert(decoded.sampleRate===c.sampleRate && decoded.length===4,'retained rate')",
+        "decoded buffer keeps the completed context's sample rate");
+    fixture_free(&f);
+    check(!used, "completed context and decoded buffer release their samples");
 }
 
 // Leave the 1 KiB rollback fixture intact. The live page needs 4,800

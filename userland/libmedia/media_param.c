@@ -100,6 +100,7 @@ static os64_media_param_result_t cancel(Param *p, double t, bool hold)
     uint32_t n = after(p, t);
     Segment *list = p->segments;
     if (!hold) {
+        // cancelScheduledValues includes both endpoints of a value curve.
         while (n && list[n - 1].end >= t) --n;
         p->count = n;
         return OS64_PARAM_OK;

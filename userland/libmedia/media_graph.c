@@ -606,6 +606,13 @@ static void loop_block(Node *n, double hz, uint64_t first, double step, float **
     // offset. Charge its playhead movement (including fractional onset)
     // before wrapping. Each loop block rebases the anchor below.
     if (bounded) remaining -= fabs(x - n->region.offset) + fabs(skipped);
+    if (v->next_frame == v->start_frame) {
+        // Clamp the requested offset in the initial playback direction.
+        // Preserve fractional onset and late frames as elapsed playback.
+        double offset = n->region.offset;
+        double initial = step >= 0 ? fmin(offset, hi) : fmax(offset, lo);
+        x = initial + (x - offset);
+    }
     x += skipped;
     uint64_t at = from;
     for (; at < until && (!bounded || remaining > 0); ++at) {

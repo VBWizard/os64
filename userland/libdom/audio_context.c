@@ -270,11 +270,15 @@ static JSValue decode(JSContext *ctx, JSValueConst self, int argc, JSValueConst 
     os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);
     if (!dom) return JS_EXCEPTION;
     uint32_t context;
-    if (argc != 3 || !d_is_array_buffer(argv[0]) || !JS_IsFunction(ctx, argv[1]) || JS_ToUint32(ctx, &context, argv[2]))
+    if (argc != 4 || !d_is_array_buffer(argv[0]) || !JS_IsFunction(ctx, argv[1]) || JS_ToUint32(ctx, &context, argv[2]))
         return JS_ThrowTypeError(ctx, "Expected an ArrayBuffer");
-    uint32_t rate = 48000;
-    for (DAudioContext *c = dom->audio_contexts; c; c = c->next)
-        if (c->id == context) rate = (uint32_t)c->rate;
+    // The JS context retains its rate after close. The handle tracks
+    // cancellation of work submitted while the native context is open.
+    double sample_rate;
+    if (!JS_IsNumber(argv[3]) || JS_ToFloat64(ctx, &sample_rate, argv[3]) ||
+        !(sample_rate >= 8000 && sample_rate <= 96000))
+        return JS_ThrowTypeError(ctx, "Invalid decode sample rate");
+    uint32_t rate = (uint32_t)sample_rate;
     int resizable = d_resizable_buffer_source(dom, ctx, argv[0]);
     if (resizable < 0) return JS_EXCEPTION;
     if (resizable) return JS_ThrowTypeError(ctx, "Expected a fixed ArrayBuffer");
@@ -682,7 +686,7 @@ int d_audio_context_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global
     int rc = -1;
     for (int op = OPEN; op <= PAUSE; ++op)
         if (d_method(dom, ctx, helpers, names[op], command, 0, op) < 0) goto done;
-    if (d_method(dom, ctx, helpers, "decode", decode, 3, 0) < 0) goto done;
+    if (d_method(dom, ctx, helpers, "decode", decode, 4, 0) < 0) goto done;
     JSRuntime *rt = JS_GetRuntime(ctx);
     int strip = JS_GetStripInfo(rt);
     JS_SetStripInfo(rt, strip | JS_STRIP_SOURCE);

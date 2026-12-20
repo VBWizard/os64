@@ -621,7 +621,7 @@
                     }
                 }
                 try {
-                    host.decode(data, finish, c.id);
+                    host.decode(data, finish, c.id, c.rate);
                     ++c.decodes;
                     pin(c, true);
                 }
