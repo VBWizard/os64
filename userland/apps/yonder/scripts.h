@@ -791,8 +791,8 @@ bool yonder_scripts_window_message(yonder_scripts_t *scripts, os64_dom_link_t li
 // the host's document and judged as a message's task is; an error the
 // document does not cancel either is a FAILED line on its record. True
 // when a task ran; a message nobody hears, or a host with no binding,
-// runs none. A message's `unread` is set from its arrival, so the caller
-// can close back the lanes of a pack nobody unpacked.
+// runs none. A message's `unread` and `lane_broken` are set from its
+// arrival, for the caller's yonder_workers_ran.
 bool yonder_scripts_worker_item(yonder_scripts_t *scripts, yonder_worker_item_t *item, os64_js_outcome_t *out);
 // The page's idle callbacks (os64_dom_idle_next/_run): when one may run,
 // on yonder_now_ms' clock (0: now; UINT64_MAX: none), and one run as one

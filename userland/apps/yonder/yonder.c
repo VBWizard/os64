@@ -35714,7 +35714,7 @@ static bool workers_fire(const os64_dom_t *owner, yonder_scripts_t *host, yonder
         return false;
     bool ran = frame != NULL ? yonder_frame_worker_item(frame, &item, out)
                              : yonder_scripts_worker_item(host, &item, out);
-    yonder_workers_unread(s_workers, &item);
+    yonder_workers_ran(s_workers, &item);
     yonder_workers_item_free(&item);
     return ran;
 }

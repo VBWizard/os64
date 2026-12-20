@@ -93,10 +93,13 @@ typedef struct {
      * PORT_POST's `follow` is queued behind it, all of it taken or none.
      * CLOSED: not taken, because the worker has ended or is ending, or the
      * host had no memory to queue it: nothing done, and nothing thrown.
-     * What comes back on a lane the host hands to os64_dom_port_message
-     * and os64_dom_port_closed, and the closes owed it tells by
-     * os64_dom_lanes_settle, on the thread of the side that holds the
-     * lane. */
+     * A PORT_CLOSE with no memory to queue it is FULL instead, and stays
+     * owed. What comes back on a lane the host hands to
+     * os64_dom_port_message and os64_dom_port_closed, and the closes owed
+     * it tells by os64_dom_lanes_settle, on the thread of the side that
+     * holds the lane. A runtime keys its lanes by (link, lane) whatever
+     * the link's kind, so a worker's token is never one of the window
+     * links' in the same runtime. */
     os64_dom_link_answer_t (*link)(void *opaque, os64_dom_link_t worker, const os64_dom_link_ask_t *ask);
     /* The owner's side, terminate(): once a worker. */
     void (*terminate)(void *opaque, os64_dom_link_t worker);
@@ -138,7 +141,10 @@ void os64_dom_set_workers(os64_dom_t *dom, const os64_dom_workers_t *workers);
  * (UNHEARD). Each port the pack carries opens its lane here; when
  * `refusal->unread` says the pack was never unpacked, the host closes the
  * lanes it names (os64_dom_pack_lanes, with the sender's role) so the
- * sender's ends do not wait for ever. */
+ * sender's ends do not wait for ever, and `refusal->lane` says the pack
+ * broke a lane's rule. REFUSED, with `unread` false, asks to be asked
+ * again; a host that drops the pack instead closes its lanes as an
+ * unread one's. */
 os64_dom_arrival_t os64_dom_worker_message(os64_dom_t *dom, os64_dom_link_t worker, const uint8_t *pack,
                                            size_t pack_length, os64_dom_arrival_refusal_t *refusal,
                                            os64_js_outcome_t *outcome);

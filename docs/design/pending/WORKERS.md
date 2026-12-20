@@ -1247,32 +1247,39 @@ worker's lanes drain as its runtime retires, as a window's do.
 
 A record and the message that opened its lane travel one inbox in
 order, so a record never arrives before its lane. Each side takes its
-inbox's items between its tasks: the window in `yonder_workers_take`,
+inbox's items between its tasks, and a record is no task (nothing
+judges it against the budget): the window in `yonder_workers_take`,
 a `PORT` or `PORT_CLOSE` handed to the owner's runtime
 (`os64_dom_port_message`, `os64_dom_port_closed`) and never returned as
-an item; the serving thread as one of its tasks. A record delivered or
-relayed is done; one dropped, errored or on a lane no longer known has
-its pack's lanes closed back toward the sender (`close_back`, through
-`os64_dom_pack_lanes`). `REFUSED`, which a call made between tasks is
-not answered, is taken as a drop, since leaving the item at the head
-would ask again for ever. A message the runtime never unpacked
-(`refusal.unread`, and the runner's `REFUSED`) has its lanes closed back
-the same way (`yonder_workers_unread` on the window's side). A close
-back that cannot be queued is dropped, and so is one toward a side that
-is closed. A pack whose lane names the wrong role's bit breaks a lane's
-rule, which the two sides, being one libdom, never do: the worker fails
-with `a MessagePort's record broke a lane's rule`. The serving thread
-settles its runtime's owed closes after every task and before it parks;
-the window settles its runtimes' every turn, with or without a window
-link. A take that queued only lane records lets the document's message
-queue run in the same pass (`queued_task`, `frame_queued_task`), so a
-port's message waits on nothing.
+an item; the serving thread in its task loop, ahead of the task it
+would run. A take that has handed something on stops before the next
+task item and answers nothing, so that item is judged against the
+document's timers and messages by its own time; the pass then reads the
+document's message queue again (`queued_task`, `frame_queued_task`), so
+a port's message waits on nothing. A record delivered or relayed is
+done; one dropped, errored or on a lane no longer known has its pack's
+lanes closed back toward the sender (`close_back`, through
+`os64_dom_pack_lanes`), and a close back toward the page rings the
+window. `REFUSED`, which a call made between tasks is not answered, is
+taken as a drop, since leaving the item at the head would ask again for
+ever. A message the runtime never unpacked (`refusal.unread`, and the
+runner's `REFUSED`) has its lanes closed back the same way
+(`yonder_workers_ran` on the window's side). A close back past the
+inbox's bound fails the worker, as any item past it does; one with no
+memory for the ring is dropped, and so is one toward a side that is
+closed. A pack that breaks a lane's rule (`refusal.lane`, or a lane
+whose role's bit is the wrong side's) is a thing the two sides, being
+one libdom, never do: the worker fails with `a MessagePort's record
+broke a lane's rule`. The serving thread settles its runtime's owed
+closes after every task and before it parks, and a close it could not
+queue for want of memory is asked again 100 ms later; the window
+settles its runtimes' every turn, with or without a window link.
 
 A port's record costs one item, its pack, as a message does, and a
 close one item with no storage: nothing is allocated per record beyond
 what a message costs.
 
-The record's line, when a lane was given: `ports: N lanes opened,
+The record's line, when a lane was given: `ports: N lanes given,
 records N to the worker and N to the page, closes N and N`.
 
 **At each end.** `terminate()` ends the owner's lanes at the call, so a

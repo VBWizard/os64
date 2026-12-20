@@ -149,9 +149,10 @@ static os64_dom_link_answer_t lanes_tell(os64_dom_t *dom, os64_dom_link_t link, 
  * lane can owe another's close (a relay), which this settle tells too.
  * A provider that cannot be entered (its document departed, its cluster
  * poisoned or recovering) leaves the closes of its kind's lanes owed rather
- * than ending the lanes untold: the drain that follows a departure or a poisoning tells
- * them, and a settle after the recovery does. A runtime with no provider
- * of a lane's kind has no link to tell, and that lane ends. */
+ * than ending the lanes untold: the drain that follows a departure or a
+ * poisoning tells them, and a settle after the recovery does. A runtime
+ * with no provider of a lane's kind has no link to tell, and that lane
+ * ends. */
 static void lanes_settle(DLanes *t, os64_dom_t *dom, bool draining)
 {
     for (DLane *e = t->first; e != NULL; e = e->next) e->tried = false;

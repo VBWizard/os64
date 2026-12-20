@@ -62,8 +62,9 @@ typedef enum {
  * A lane is a number the HOST gives, unique on its link for the link's
  * life and never 0, whose low bit is the role of the side that asked for
  * it (0 the opener, 1 the opened window; on a worker's link, dom/workers.h,
- * 0 the owner, 1 the worker), so the two sides never give the same one. A pack names the lane of each port it carries in its transfer
- * slot; from then on what either end of the pair posts goes on that lane
+ * 0 the owner, 1 the worker), so the two sides never give the same one. A
+ * pack names the lane of each port it carries in its transfer slot; from
+ * then on what either end of the pair posts goes on that lane
  * (PORT_POST), and the end that is closed, given up or whose document goes
  * says so once (PORT_CLOSE). A port's message waiting for it when it
  * crosses goes behind the record that names its lane, in the same ask:
@@ -244,10 +245,11 @@ void os64_dom_link_ended(os64_dom_t *dom, os64_dom_link_t link);
  * were closed, given up or departed, which can happen in a collection,
  * where no host may be called. A read of one number. */
 size_t os64_dom_lanes_owed(const os64_dom_t *dom);
-/* The PORT_CLOSEs owed, asked of `dom`'s provider now. A lane whose close
- * the host answers FULL stays owed, and every one does while the provider
- * cannot be entered (its document departed, its cluster poisoned or
- * recovering): the drain or a later settle tells them. */
+/* The PORT_CLOSEs owed, asked now, each of the provider of its lane's
+ * kind (a window's link's or a worker's). A lane whose close the host
+ * answers FULL stays owed, and every one of a kind does while that kind's
+ * provider cannot be entered (its document departed, its cluster
+ * poisoned or recovering): the drain or a later settle tells them. */
 void os64_dom_lanes_settle(os64_dom_t *dom);
 /* How many lanes of `link` this runtime holds, for the host's record. */
 size_t os64_dom_lanes_live(const os64_dom_t *dom, os64_dom_link_t link);

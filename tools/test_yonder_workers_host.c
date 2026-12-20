@@ -449,10 +449,12 @@ static void port_post(os64_dom_t *dom, os64_dom_link_verb_t verb, uint32_t lane,
 // following on it; 1500 and above are heard by nobody, so their lanes go
 // back unread; 55 sends a lane the page will not read, 77 a record on a
 // lane whose pack the page drops, 88 closes its own port, whose close it
-// then owes.
+// then owes, 99 sends a record on its lane and then a plain message 3, and
+// 66 is a pack that broke a lane's rule.
 static void port_message(os64_dom_t *dom, uint32_t n, os64_dom_arrival_refusal_t *refusal)
 {
     refusal->unread = n >= 1500 && n < 2000;
+    refusal->lane = n == 66;
     if (n >= 1000 && n < 1500) {
         dom->own = port_lane(dom);
         os64_dom_port_record_t follow[1] = {{dom->own, pack_of(21), 4}};
@@ -463,6 +465,9 @@ static void port_message(os64_dom_t *dom, uint32_t n, os64_dom_arrival_refusal_t
         port_post(dom, OS64_DOM_LINK_PORT_POST, dom->own, 1607, NULL, 0);
     } else if (n == 88) {
         dom->owed = dom->own;
+    } else if (n == 99) {
+        port_post(dom, OS64_DOM_LINK_PORT_POST, dom->own, 1699, NULL, 0);
+        port_post(dom, OS64_DOM_LINK_POST, 0, 3, NULL, 0);
     }
 }
 
@@ -1322,7 +1327,7 @@ static void case_ports(yonder_workers_t *w)
     yonder_worker_item_t item;
     bool got = next_item(w, kOwner, &item);
     check(got && item.kind == YONDER_WORKER_ITEM_MESSAGE && item.unread, "a message is taken unread");
-    yonder_workers_unread(w, &item);
+    yonder_workers_ran(w, &item);
     yonder_workers_item_free(&item);
     check(worker_hears(w, "C:5;"), "the lane of a message the owner never read is closed back to the worker");
 
@@ -1333,13 +1338,41 @@ static void case_ports(yonder_workers_t *w)
     check(owner_hears(w, "3:1607;") && worker_hears(w, "C:607;"),
           "the lanes of a record the owner dropped are closed back to the worker");
 
+    // A record and a message behind it: the take hands the record on and
+    // stops, so the message is judged by its own time at the next.
+    check(post(w, t, pack_of(99), 4) == OS64_DOM_LINK_OK, "the worker sends a record, then a message");
+    uint64_t until = now_us() + 10u * 1000000u;
+    while (!yonder_workers_quiet(w, now_us() / 1000u) && now_us() < until) {
+        (void)yonder_workers_turn(w);
+        usleep(200);
+    }
+    check(!yonder_workers_take(w, kOwner, &item) && strstr(s_owner_heard, "3:1699;") != NULL,
+          "a take that hands on a record stops before the message behind it");
+    got = yonder_workers_take(w, kOwner, &item);
+    uint32_t said3 = 0;
+    if (got && item.length == 4)
+        memcpy(&said3, item.pack, 4);
+    check(got && item.kind == YONDER_WORKER_ITEM_MESSAGE && said3 == 3, "the next take is the message");
+    yonder_workers_ran(w, &item);
+    yonder_workers_item_free(&item);
+    check(worker_hears(w, "C:699;"), "the dropped record's lanes are closed back");
+
+    // A close back toward the page rings the window.
+    __atomic_store_n(&s_rings, 0, __ATOMIC_RELEASE);
+    check(post(w, t, pack_of(1506), 4) == OS64_DOM_LINK_OK, "another message the worker will not hear");
+    until = now_us() + 10u * 1000000u;
+    while (__atomic_load_n(&s_rings, __ATOMIC_ACQUIRE) == 0 && now_us() < until)
+        usleep(200);
+    check(__atomic_load_n(&s_rings, __ATOMIC_ACQUIRE) > 0, "a close back toward the page rings the window");
+    check(owner_hears(w, "C:506;"), "and the owner is handed it");
+
     check(post_with(w, t, OS64_DOM_LINK_PORT_POST, lane, pack_of(2001), 4, NULL, 0) == OS64_DOM_LINK_OK,
           "a record that breaks a lane's rule");
     expect_end(w, t, true, "a record that breaks a lane's rule fails the worker");
     check(said("FAILED worker http://test/port.js: a MessagePort's record broke a lane's rule"),
           "the failure is named on the record");
-    check(said("fact worker http://test/port.js: ports: 2 lanes opened, records 4 to the worker and 5 to the page, "
-               "closes 3 and 2"),
+    check(said("fact worker http://test/port.js: ports: 2 lanes given, records 4 to the worker and 6 to the page, "
+               "closes 4 and 3"),
           "its record line counts its lanes, records and closes");
 
     // An unread pack whose lane has the wrong role's bit breaks the rule.
@@ -1359,6 +1392,22 @@ static void case_ports(yonder_workers_t *w)
     free(a);   // a refused POST's packs stay the poster's
     free(b);
     expect_end(w, t3, true, "the bound fails a worker still waiting for its script");
+
+    // The arrival says the pack broke a lane's rule: on the worker's side
+    // and on the window's, the worker fails.
+    os64_dom_link_t t4 = start(w, kOwner, "http://test/port-lane.js");
+    give_script(w, t4, "port");
+    check(post(w, t4, pack_of(66), 4) == OS64_DOM_LINK_OK, "a message whose pack broke a lane's rule");
+    expect_end(w, t4, true, "the worker's runtime saying so fails the worker");
+    os64_dom_link_t t5 = start(w, kOwner, "http://test/port-owner.js");
+    give_script(w, t5, "port");
+    check(post(w, t5, pack_of(55), 4) == OS64_DOM_LINK_OK, "the worker sends a message");
+    got = next_item(w, kOwner, &item);
+    check(got && item.kind == YONDER_WORKER_ITEM_MESSAGE, "the owner takes it");
+    item.lane_broken = true;   // as the runner writes an arrival's refusal.lane
+    yonder_workers_ran(w, &item);
+    yonder_workers_item_free(&item);
+    expect_end(w, t5, true, "the owner's runtime saying so fails the worker");
 }
 
 // The window's leave with workers mid-task: every one told to go, every

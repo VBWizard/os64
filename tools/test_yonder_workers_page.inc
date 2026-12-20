@@ -306,7 +306,7 @@ static void workers_port_case(void) {
     check(probe_text_is("out","heard waiting"),"workers port: the waiting message reached the worker's end, which answered");
     check(probe_text_is("back","worker got to worker"),"workers port: the page answered the worker's port, and heard back");
     check(probe_text_is("after","quiet"),"workers port: a post on a port paired with a terminated worker throws nothing");
-    check(javascript_record_has("ports: 2 lanes opened, records 2 to the worker and 2 to the page, closes 0 and 0"),
+    check(javascript_record_has("ports: 2 lanes given, records 2 to the worker and 2 to the page, closes 0 and 0"),
         "workers port: the worker's record line counts its lanes and records");
     workers_page_drop();
 }

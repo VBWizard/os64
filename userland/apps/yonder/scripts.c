@@ -3992,6 +3992,7 @@ bool yonder_scripts_worker_item(yonder_scripts_t *s, yonder_worker_item_t *item,
         // (the loop runs it between tasks, where none comes), so its lanes
         // are the caller's to close as an unread pack's.
         item->unread = refusal.unread || arrival == OS64_DOM_ARRIVAL_REFUSED;
+        item->lane_broken = refusal.lane;
         // Only these entered the engine.
         if (arrival != OS64_DOM_ARRIVAL_MESSAGE && arrival != OS64_DOM_ARRIVAL_ERROR &&
             arrival != OS64_DOM_ARRIVAL_FAILED)

@@ -205,22 +205,29 @@ typedef struct {
     // A MESSAGE's: its pack was not unpacked. True as taken; the runner
     // writes over it whether the arrival unpacked it.
     bool unread;
+    // A MESSAGE's: its pack broke a lane's rule (the arrival's
+    // `refusal.lane`). The runner writes it.
+    bool lane_broken;
 } yonder_worker_item_t;
 
 // When `owner`'s oldest item was queued, on yonder_now_ms's clock, or
 // UINT64_MAX when it has none.
 uint64_t yonder_workers_next(const yonder_workers_t *w, const os64_dom_t *owner);
 // `owner`'s oldest item, taken: the caller runs it as a task of the owner,
-// hands it to yonder_workers_unread, and frees it with
+// hands it to yonder_workers_ran, and frees it with
 // yonder_workers_item_free. An END frees its record. The records of the
 // worker's lanes on the way are no tasks: the take hands each to the
 // owner's runtime (os64_dom_port_message, os64_dom_port_closed), so it is
 // called between the owner's tasks, and only when its document can run
-// one.
+// one. Once it has handed on anything that is no task (a lane's record, a
+// failure's line for the record), it stops before the next task item and
+// answers false, so that item is judged against the document's timers by
+// its own time.
 bool yonder_workers_take(yonder_workers_t *w, const os64_dom_t *owner, yonder_worker_item_t *item);
-// A MESSAGE whose pack nobody unpacked (`unread`): its lanes closed back
-// toward the worker. Nothing for any other item.
-void yonder_workers_unread(yonder_workers_t *w, const yonder_worker_item_t *item);
+// What a MESSAGE the owner ran leaves to do: a pack that broke a lane's
+// rule fails the worker; one nobody unpacked (`unread`) has its lanes
+// closed back toward the worker. Nothing for any other item.
+void yonder_workers_ran(yonder_workers_t *w, const yonder_worker_item_t *item);
 void yonder_workers_item_free(yonder_worker_item_t *item);
 
 // Whether every worker is at rest at `now` (yonder_now_ms's clock): none
