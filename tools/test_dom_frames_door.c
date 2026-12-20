@@ -365,6 +365,53 @@ static void door_tree_cases(door_settled_fn settled)
     door_check(settled(), "frames door: teardown returns every allocation");
 }
 
+/* A frame's about:blank inherits its origin, and is a secure context by
+ * that origin, not by its address: not under an http origin, yes under an
+ * https one; one bound with an opaque origin inherits from nobody and keeps
+ * the address's answer. [SecureContext] members follow (crypto.subtle,
+ * crypto.randomUUID). */
+static void door_secure_cases(door_settled_fn settled)
+{
+    static const char html[] =
+        "<!doctype html><html><head><title>parent</title></head><body>"
+        "<iframe id=plain></iframe><iframe id=tls></iframe><iframe id=none></iframe></body></html>";
+    static const char blank[] = "<html><head></head><body></body></html>";
+    DoorPage page;
+    door_check(door_open_showing(&page, true, true, html) && door_root(&page), "frames door secure: parent");
+    way_origin_t http, opaque;
+    way_origin_of("http://c.test/", 0, &http);
+    door_check(os64_dom_cluster_opaque_origin(page.cluster, &opaque), "frames door secure: an opaque origin");
+    os64_dom_child_t plain = door_child_showing(&page, &http, "about:blank", blank, NULL);
+    os64_dom_child_t tls = door_child_showing(&page, &page.a, "about:blank", blank, NULL);
+    os64_dom_child_t none = door_child_showing(&page, &opaque, "about:blank", blank, NULL);
+    os64_dom_child_t page_http = door_child_showing(&page, &http, "http://c.test/page", blank, NULL);
+    door_check(plain.state == OS64_DOM_CHILD_ACTIVE && tls.state == OS64_DOM_CHILD_ACTIVE &&
+        none.state == OS64_DOM_CHILD_ACTIVE && page_http.state == OS64_DOM_CHILD_ACTIVE,
+        "frames door secure: four children");
+    os64_js_outcome_t out;
+    os64_dom_context_result_t c1 = os64_dom_context_create(page.cluster, page.context, plain.binding,
+        door_find(page.document->document, "plain"), "", &out);
+    os64_dom_context_result_t c2 = os64_dom_context_create(page.cluster, page.context, tls.binding,
+        door_find(page.document->document, "tls"), "", &out);
+    os64_dom_context_result_t c3 = os64_dom_context_create(page.cluster, page.context, none.binding,
+        door_find(page.document->document, "none"), "", &out);
+    door_check(c1.context && c2.context && c3.context, "frames door secure: three contexts");
+    door_run(plain.realm,
+        "assert(isSecureContext===false,'not secure');"
+        "assert(crypto.subtle===undefined&&!('subtle' in crypto)&&!('randomUUID' in crypto),'no secure members');",
+        "frames door secure: an about:blank of an http origin is not a secure context");
+    door_run(tls.realm,
+        "assert(isSecureContext===true,'secure');"
+        "assert(typeof crypto.subtle==='object'&&typeof crypto.randomUUID==='function','secure members');",
+        "frames door secure: an about:blank of an https origin is one");
+    door_run(none.realm, "assert(isSecureContext===true,'the address answers');",
+        "frames door secure: an about:blank inheriting from nobody keeps the address's answer");
+    door_run(page_http.realm, "assert(isSecureContext===false,'its address');",
+        "frames door secure: an http page by its address, as before");
+    door_close(&page);
+    door_check(settled(), "frames door secure: teardown returns every allocation");
+}
+
 /* The clusters the door will not publish in. */
 static void door_cluster_refusals(door_settled_fn settled)
 {
@@ -2447,6 +2494,7 @@ void dom_frames_door_cases(door_check_fn check, door_settled_fn settled, door_cu
 {
     door_check = check;
     door_tree_cases(settled);
+    door_secure_cases(settled);
     door_cluster_refusals(settled);
     door_element_cases(settled);
     door_child_refusals(settled);
