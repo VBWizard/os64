@@ -505,7 +505,7 @@ the asker to be the nearest bytecode frame on `rt->current_stack_frame`,
 past any builtin's frame, and hears only when that frame's realm is the
 context: a builtin runs in its own function's realm, so a frame's script
 calling its parent's `hasOwnProperty` on the parent would otherwise be
-heard in the parent's record. It does not pass over a host
+heard in the parent's record (patch 0064 drops that comparison, below). It does not pass over a host
 implementation's frame, whose realm is the context's, and with no bytecode
 frame on the stack it answers no, for a host's own call and for a builtin
 run as a promise reaction or a timer's callback alike. `js_census_chain_lacks` then
@@ -537,3 +537,37 @@ two ask handlers and the list handler, each with its opaque pointer,
 changes, so the ABI identifier stays. Covered by the DOM host suite's
 member-miss and frames-door cases, and pinned by
 `tools/test_js_prepare.py`.
+
+Patch 0064 hears a window's objects in the window that made them.
+`js_census_realm` finds the context whose `creation_id` is the object's
+`creation_context_id` (0031): the asking context on a field compare,
+otherwise a walk of `rt->context_list`, NULL when none matches. The member
+branches of `js_hear_global_miss`, `js_hear_question` and
+`js_hear_listing` call that context's handler with its opaque, and only
+when its `global_miss` and the handler are set; the global branches keep
+the asking context, whose global object is the only one a lookup or
+question reaches. 0063's asker test is renamed `js_census_script_on_stack`
+and answers yes for any bytecode frame, whatever its realm, since a
+window's objects are now heard by their own window whoever asks. A second
+flags bit, `member_instances_heard`, set by `JS_SetMemberInstancesHeard`
+and cleared beside 0052's in `JS_NewObjectFromShape`, marks a prototype
+for its instances: `js_census_named` answers the object itself when it is
+marked, else its `shape->proto` when that carries the bit and the object
+is not a `JS_CLASS_PROXY`, one load and one bit. `js_hear_global_miss`
+takes the receiver as the object missed and names it that way; when the
+lookup did not begin at the receiver, `js_census_resumed` hears it only
+when the start is exotic, the receiver is not, and the receiver's chain
+reaches the start through plain objects that `find_own_property` finds
+without the name, which is GET_FIELD_INLINE's jump to its slow path.
+`js_census_object` gains the instance case for questions (the instance's
+chain checked, its prototype heard) and none for listings.
+`js_census_chain_lacks` takes a scope in place of 0063's boolean
+(`JS_CENSUS_WALKED`, `JS_CENSUS_PROTOTYPES`, and `JS_CENSUS_WHOLE`, which
+asks the object too), and `JS_CensusChainLacks` exports the whole-chain
+form. `JS_IsLanguagePrototype` compares an object with the context's
+`class_proto` below `JS_CLASS_INIT_COUNT`, its native errors' prototypes,
+`function_proto` and `async_iterator_proto`. The flags byte had four spare
+bits and keeps three; `_Static_assert`s hold the flags' word and
+`sizeof(JSObject)`. No public structure changes, so the ABI identifier
+stays. Covered by the DOM host suite's member-miss and frames-door cases
+and yonder's diagnostics case, and pinned by `tools/test_js_prepare.py`.

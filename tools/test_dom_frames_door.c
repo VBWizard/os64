@@ -975,10 +975,12 @@ static void door_member_asked_heard(void *opaque, const char *interface, const c
 /* A cluster member's `window` and `self` are its proxy: a miss read through
  * them is told to the hook as a bare name's is, a name found is not, and a
  * same-origin child reading the parent's proxy is not the parent's census.
- * A page's questions, told to its ask hooks, and its listings (libjs patch
- * 0063) are heard the same way: through the window's own proxy as the
- * global, and in no window's record when one window's script asks about
- * another window or its objects. */
+ * A page's questions, told to its ask hooks, and its listings (libjs patches
+ * 0063 and 0064) are heard through the window's own proxy as the global,
+ * and by the window whose builtin answered them, whichever window's script
+ * called it: `parent.hasOwnProperty` is the parent's method. A question or
+ * listing about another window made with the asker's own builtins is heard
+ * by no window. */
 static void door_miss_cases(door_settled_fn settled)
 {
     DoorPage page;
@@ -1051,15 +1053,17 @@ static void door_miss_cases(door_settled_fn settled)
         "assert(!('noSuchM' in parent.navigator)&&Object.keys(parent.navigator).length===0,'parent navigator');"
         "assert(!('noSuchN' in window)&&window.noSuchQ===undefined,'own');",
         "frames door miss: the child asks about the parent, its navigator, and itself");
-    static const char parent_wanted[] = "?noSuchG|?noSuchH|list Window|noSuchR|?Navigator.noSuchI";
+    static const char parent_wanted[] = "?noSuchG|?noSuchH|list Window|noSuchR|?Navigator.noSuchI|"
+        "?noSuchL|?noSuchP|list Window|?Navigator.noSuchM|list Navigator";
     door_check(!strcmp(parent_heard, parent_wanted),
         "frames door miss: the parent's census heard its own questions, read and listing, each by its kind, "
-        "and nothing about the child");
+        "and the child's made with the parent's methods");
     if (strcmp(parent_heard, parent_wanted))
         fprintf(stderr, "frames door miss: the parent heard %s\n", parent_heard);
-    door_check(!strcmp(child_heard, "?noSuchN|noSuchQ"),
-        "frames door miss: the child's census heard its own question and read, and nothing about the parent");
-    if (strcmp(child_heard, "?noSuchN|noSuchQ"))
+    door_check(!strcmp(child_heard, "?noSuchO|?noSuchN|noSuchQ"),
+        "frames door miss: the child's census heard its own question and read, and the parent's made with the "
+        "child's methods");
+    if (strcmp(child_heard, "?noSuchO|?noSuchN|noSuchQ"))
         fprintf(stderr, "frames door miss: the child heard %s\n", child_heard);
     os64_dom_set_member_asked(first.binding, NULL, NULL);
     os64_dom_set_global_asked(first.binding, NULL, NULL);

@@ -145,7 +145,13 @@ and `Document`, those of them the window has (a classic page's has no
 `screen` and no `performance`). A lookup on a watched object itself that
 runs off the end of its chain is heard with the object, at the same two
 ends of a lookup as a global miss and behind the same one test, so with
-diagnostics off the lookup path costs what it did. A framed page's
+diagnostics off the lookup path costs what it did. With the frames'
+switch on, `EventTarget.prototype` is an exotic object, and the engine's
+own field read hands a lookup that reaches it over to it, keeping the
+first object as the receiver; patch 0064 hears that as the receiver's own
+miss when no object between has the name, so a watched prototype under
+`EventTarget` (`HTMLElement.prototype`) is heard with the switch on as
+with it off. A framed page's
 `location` is an object that forwards its lookups to the one behind it,
 where the engine hears nothing for it, so that forward tells the miss
 itself (`location_get`), as a window proxy tells a global's. The line is
@@ -212,13 +218,13 @@ starts at; the prototypes it goes on to are the walk's), a spread
 since the language's own listing for a page is the page's; a
 serialization the browser makes with the language's JSON for a page's
 call (`Response.json(navigator)`) lists the same way. Not listed:
-`getOwnPropertySymbols` (no names), libdom's own enumerations (making the
-census lists window with `JS_GetOwnPropertyNames`), and another window's
-script, even calling this window's own `Object.keys` (the asker is the
-script on the stack, not the realm the builtin runs in).
+`getOwnPropertySymbols` (no names) and libdom's own enumerations (making
+the census lists window with `JS_GetOwnPropertyNames`). A builtin runs in
+the window its method came from, so another window's script calling this
+window's own `Object.keys` on this window is heard by this window.
 
-Who is asking is the nearest script on the stack, for a question and a
-listing alike, and that has two edges. A script the browser runs in the
+A question or a listing is heard when a script is on the stack, and that
+has two edges. A script the browser runs in the
 page's window for its own implementation (the streams) counts as the
 page's, as its reads always have. And a builtin called with no script on
 the stack is not heard: that is the browser's own call, and it is also

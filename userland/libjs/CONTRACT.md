@@ -1365,24 +1365,65 @@ are installed, the member handler hears each string name that a lookup on
 a marked object itself runs out of prototype chain for, with that object,
 when the object is also the lookup's receiver. A lookup that starts at a
 prototype for another receiver (a proxy's or an exotic object's forward,
-`super`, `Reflect.get` with a receiver) is the miss of the object it
-started from, not of that prototype, and is not heard. That includes a
-marked object's own `o.x` when an exotic object is in its prototype
-chain: the field read hands the lookup to that object for `o`, so it is
-not heard, while `o['x']` is. A marked object whose class reads its
-properties through a hook of its own (`get_property`) answers there and
-is not heard by the engine; its host tells such a miss itself if it wants
-it counted.
+`super`) is the miss of the object it started from, not of that
+prototype, and is not heard. The one exception is patch 0064's RESUMED
+walk: the interpreter's inline field read walks plain objects itself and
+hands the lookup to the first exotic object on the chain for the
+receiver, so a lookup that starts at an exotic object for a receiver that
+is not exotic, whose chain reaches it through plain objects none of which
+has the name, is the receiver's miss and is heard as the receiver's.
+`Reflect.get` asked of such an object for such a receiver looks the same
+and is heard the same. A marked object whose class reads its properties
+through a hook of its own (`get_property`) answers there and is not heard
+by the engine; its host tells such a miss itself if it wants it counted.
 It is heard at the global-miss handler's two places and behind its one
 test, so a context with no global-miss handler hears nothing and pays
 nothing new on the lookup path. A lookup on an unmarked object whose chain
-passes through a marked one is not heard. The terms are the global
-handler's: no symbol, index, `in`, `hasOwnProperty` or descriptor query;
-the answer is the engine's own; the name is in a stack buffer; the handler
-must not enter the engine. The object is borrowed for the call. The mark is
-a bit of the object, cleared when any object is made, so it dies with the
-object and is never inherited from a freed one. libdom's
+passes through a marked one is not heard, unless the marked one is its
+immediate prototype marked for its instances (below). The terms are the
+global handler's: no symbol, index, `in`, `hasOwnProperty` or descriptor
+query; the answer is the engine's own; the name is in a stack buffer; the
+handler must not enter the engine. The object is borrowed for the call.
+The mark is a bit of the object, cleared when any object is made, so it
+dies with the object and is never inherited from a freed one. libdom's
 `os64_dom_set_member_miss` is the browser's door to it.
+
+### Whose census hears an object, and instances (patch 0064)
+
+A member hearing (a miss, a question, a listing) goes to the handlers of
+the context that MADE the object (its creation identity, patch 0031),
+whichever context's script reached it: a window's objects are its own
+census's, and another window's script reading, asking about or listing
+them is heard there. The handler is called only while a global-miss
+handler is installed both in the context where the act ran and in the
+object's, so a page that installs the census in every window hears every
+window's objects and a context without one pays only its one test. The
+global object reached by a lookup or a question is always the asking
+context's own. The owner is found by a field compare for the asking
+context's own objects and by a walk of the runtime's contexts otherwise;
+an object whose context is gone is heard by nobody.
+
+`JS_SetMemberInstancesHeard(proto, heard)` marks a prototype for its
+INSTANCES: a miss on, or a question about, an object whose immediate
+prototype it is goes to the member handlers with `proto`, as if `proto`
+itself had been missed or asked, so a platform object's instance is heard
+as its interface. The test is the immediate prototype's alone, one load
+and one bit for any other object: `Object.create(proto)` is heard as an
+instance, a page's subclass instance (whose immediate prototype is the
+page's) is not, and a `Proxy` never is. A listing of an instance is not
+heard. The mark is a second spare bit of the same flags byte, cleared when
+an object is made; a static assertion holds `JSObject`'s size.
+
+`JS_IsLanguagePrototype(ctx, obj)` answers whether `obj` is one of the
+prototypes `ctx` made for the language's own classes and errors (Object,
+Array, Function, Promise, Map, the typed arrays, the native errors, the
+iterators), which a host leaves unmarked for instances.
+`JS_CensusChainLacks(ctx, obj, prop)` answers 1 when nothing on `obj`'s
+chain, `obj` included, has `prop` and no `Proxy` is on it, asked as the
+question census asks (the chain walked for a Proxy first, then each
+object for an own property without a descriptor, a host hook's exception
+dropped), 0 otherwise: for a host whose own forward ends in a miss it
+tells the census itself, without running a page's code.
 
 ### Explicit browser questions and listings
 
@@ -1407,8 +1448,10 @@ and `Reflect.has` answering false, and `hasOwnProperty`, `Object.hasOwn`,
 `propertyIsEnumerable` answering that the object has no own property of
 the name, when no object on its prototype chain has one either. The object
 asked must be the global object, the context's own `global_this` (patch
-0043), which is heard as the global object, or a marked object itself;
-an object whose chain passes through one is not heard. A chain with a
+0043), which is heard as the global object, a marked object itself, or an
+instance of a prototype marked for its instances (heard as that
+prototype, its own chain the one checked); any other object whose chain
+passes through a marked one is not heard. A chain with a
 `Proxy` on it is not heard, and is asked nothing: the walk finds the Proxy
 by the prototypes before it asks any object for the name, and asks each
 prototype for an own property without a descriptor, so no getter or trap
@@ -1419,20 +1462,22 @@ which also resolves global variables, a `with` scope and a proxy's
 forward. libdom's `os64_dom_set_global_asked` and
 `os64_dom_set_member_asked` are the browser's doors to them.
 
-A question or listing is the context's only when one of its scripts made
-it: the nearest script frame on the stack, below any builtin's, belongs to
-the context. A builtin runs in the realm of the method called, so another
-window's script calling this window's `hasOwnProperty` or `Object.keys`
-on this window is not heard. A host implementation's script
-(`JS_PrepareHostImplementation`) is one of the context's scripts here, so
-what it asks or lists is heard as a page's. With no script on the stack
-nothing is heard: that is a host's own call, and also a builtin run as a
-callback with nothing beneath it (one given to a promise as its reaction,
-or to a host's timer), which the engine does not tell apart.
+A question or listing is heard when a script made it: a script frame is
+on the stack, below any builtin's, whichever context's it is. A builtin
+runs in the realm of the method called, so another window's script
+calling this window's `hasOwnProperty` or `Object.keys` on this window is
+heard by this window, as patch 0064 hears every window's objects in their
+own. A host implementation's script (`JS_PrepareHostImplementation`) is a
+script here, so what it asks or lists is heard as a page's. With no script
+on the stack nothing is heard: that is a host's own call, and also a
+builtin run as a callback with nothing beneath it (one given to a promise
+as its reaction, or to a host's timer), which the engine does not tell
+apart.
 
 `JS_SetMemberListHandler(ctx, handler, opaque)` hears each LISTING of the
 own names of the global object, the context's `global_this` (as the global
-object) or a marked object, with the object, after the names are in hand
+object) or a marked object (never an instance), with the object, after the
+names are in hand
 (for a fast array's `for-in`, which is walked by its count, the count):
 `Object.keys`, `values` and `entries`, `getOwnPropertyNames`,
 `getOwnPropertyDescriptors`, `Reflect.ownKeys`, `JSON.stringify`'s list of

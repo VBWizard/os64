@@ -985,8 +985,10 @@ Navigator.connection` for a member of an instance or a prototype, and
 
 The engine hears it (libjs patch 0052, after 0008's global census): libdom
 marks the objects it watches, and a lookup on a marked object itself (its
-receiver, not a forward from another object) that runs off the end of its
-chain is handed to libdom with the object, behind the
+receiver, not a forward from another object; patch 0064 counts the
+engine's field read resuming the lookup at an exotic prototype as the
+receiver's own) that runs off the end of its chain is handed to libdom
+with the object, behind the
 global census's one test on the lookup path, so with diagnostics off a
 lookup costs what it did, and libdom installs nothing. libdom's table says
 what each marked object is heard as: every constructor on `window` and its
@@ -1236,10 +1238,11 @@ It now hears both, and no answer a page gets changes.
   objects asked about by this window's script, and not a page's `Proxy`
   over a watched object, which is the page's object. A chain a page's
   `Proxy` is on is not heard, and none of its traps runs for the census.
-- **The script asking is the window's own.** A builtin runs in the window
-  its method came from, so a frame's `parent.hasOwnProperty('x')` runs in
-  the parent; the engine takes the asker to be the nearest script on the
-  stack, and the parent's record does not hear the frame's question.
+- **A script is asking.** A builtin runs in the window its method came
+  from, so a frame's `parent.hasOwnProperty('x')` runs in the parent, and
+  the parent's census hears it (libjs patch 0064: a window's objects are
+  its own census's whoever asks); a builtin called with no script on the
+  stack is not heard.
 
 The engine hears both (libjs patch 0063, after 0052) where the page asks,
 at the operator and the builtins, once the answer is in hand, behind the
@@ -1327,13 +1330,12 @@ constructor on window: a read or a question on `SVGCircleElement.prototype`
 is heard as `SVGCircleElement.cx`, and on the constructor as
 `SVGCircleElement::cx`. An element's own read (`circle.cx`) is not heard,
 as no element's is (CL.29): elements are not watched. With the frames'
-switch on, a read on an element interface's prototype is not heard
-either, as `HTMLElement.prototype`'s was not before it: a binding with an
-origin makes `EventTarget.prototype` an exotic object, and a lookup whose
-chain passes it ends there for another receiver, which the engine takes
-for a forward (DEBTS.md). The value interfaces' chains do not pass it, so
-`SVGLength.prototype.unitType` is heard either way, and a question
-(`'r' in SVGCircleElement.prototype`) is heard either way.
+switch on, a binding with an origin makes `EventTarget.prototype` an
+exotic object, and the engine's field read hands a lookup whose chain
+passes it over to it with the first object as the receiver; libjs patch
+0064 takes that for the receiver's own miss, not a forward, so a read on
+an element interface's prototype is heard with the switch on as with it
+off, and so is a question (`'r' in SVGCircleElement.prototype`).
 
 What it costs: every binding, a frame's too, makes 96 more interfaces
 and prototypes. Measured with `tools/frames_cost.sh`'s bench (a page of

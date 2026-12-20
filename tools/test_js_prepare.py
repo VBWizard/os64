@@ -47,19 +47,42 @@ class PrepareTests(unittest.TestCase):
         self.assertIn('return JS_NULL;\n}\n\n#define GLOBAL_VAR_OFFSET', source)
         # 0008 hears a global miss at both ends of a lookup; 0029 tracks
         # the native hook without changing its placement.
-        self.assertIn('JS_ENGINE_CALLBACK_VOID(ctx->rt, ctx->global_miss(ctx->global_miss_opaque, JS_AtomGetStr(ctx, buf, sizeof(buf), prop)));\n}\n\n'
+        self.assertIn('        JS_ENGINE_CALLBACK_VOID(ctx->rt, ctx->global_miss(ctx->global_miss_opaque, '
+                      'JS_AtomGetStr(ctx, buf, sizeof(buf), prop)));\n        return;\n    }\n', source)
+        self.assertIn('                                                        JS_AtomGetStr(ctx, buf, sizeof(buf), prop)));\n}\n\n'
                       'JSValue JS_GetPropertyInternal(', source)
         self.assertIn('js_hear_global_miss(ctx, obj, obj, atom); \\\n                            val = JS_UNDEFINED;',
                       source)
         # 0052 hears a marked object's miss inside 0008's hearing, behind
-        # 0008's one test, only for the object itself as the receiver, and
-        # an object is made unmarked.
-        self.assertIn('    if (p != JS_VALUE_GET_OBJ(ctx->global_obj) &&\n'
-                      '        (!p->member_miss_heard || ctx->member_miss == NULL ||\n'
-                      '         JS_VALUE_GET_TAG(receiver) != JS_TAG_OBJECT || JS_VALUE_GET_OBJ(receiver) != p))\n'
-                      '        return;\n', source)
+        # 0008's one test, and an object is made unmarked; 0064 hears it for
+        # the receiver alone, or the receiver's walk resumed, by the handler
+        # of the context that made the object named, and clears the
+        # instance mark beside the other.
+        miss = source[source.index('static void js_hear_global_miss('):]
+        miss = miss[:miss.index('\n}\n')]
+        self.assertLess(miss.index('js_census_named(missed, TRUE)'), miss.index('js_census_resumed(p, missed, prop)'))
+        self.assertLess(miss.index('js_census_resumed(p, missed, prop)'), miss.index('js_census_realm(ctx, named)'))
+        self.assertIn('    if (owner == NULL || owner->global_miss == NULL || owner->member_miss == NULL)\n'
+                      '        return;\n', miss)
+        self.assertNotIn('ctx->member_miss', miss)
         self.assertIn('        js_hear_global_miss(ctx, obj, this_obj, prop);\n', source)
-        self.assertIn('    p->script_record_is_module = 0;\n    p->member_miss_heard = 0;\n', source)
+        self.assertIn('    p->script_record_is_module = 0;\n    p->member_miss_heard = 0;\n'
+                      '    p->member_instances_heard = 0;\n', source)
+        # 0064's instance test is the mark, then one prototype load and a
+        # bit, before any walk, and a Proxy's prototype is never read; the
+        # flags keep their word and JSObject its size.
+        self.assertIn('    if (p->member_miss_heard)\n'
+                      '        return p;\n'
+                      '    if (!instances || p->class_id == JS_CLASS_PROXY)\n'
+                      '        return NULL;\n'
+                      '    proto = p->shape->proto;\n', source)
+        self.assertIn('_Static_assert(sizeof(JSObject) == 72, "JSObject grew");\n', source)
+        # The asker is any script on the stack, whatever its realm.
+        on_stack = source[source.index('static BOOL js_census_script_on_stack('):]
+        on_stack = on_stack[:on_stack.index('\n}\n')]
+        self.assertNotIn('realm', on_stack)
+        # A host's forward asks the whole chain, the object included.
+        self.assertIn('    return js_census_chain_lacks(ctx, JS_VALUE_GET_OBJ(obj), prop, JS_CENSUS_WHOLE);\n', source)
         # 0053 keeps the frames on an Error, freed by the class's finalizer
         # (0054: only once its `stack` is in place), asks the frame's own
         # realm for a script's address, and lays out a host's own
@@ -156,14 +179,22 @@ class PrepareTests(unittest.TestCase):
         question = source[source.index('static void js_hear_question('):]
         question = question[:question.index('\n}\n')]
         self.assertNotIn('js_hear_global_miss', question)
-        self.assertNotIn('global_miss', question)
+        self.assertNotIn('global_miss(', question)
         self.assertNotIn('member_miss', question)
+        # 0064 tells it to the context that made the object asked, which
+        # for the global object is the asking context.
+        self.assertIn('    owner = global ? ctx : js_census_realm(ctx, p);\n', question)
         self.assertIn('    if (global)\n'
-                      '        JS_ENGINE_CALLBACK_VOID(ctx->rt, ctx->global_ask(ctx->global_ask_opaque, '
+                      '        JS_ENGINE_CALLBACK_VOID(ctx->rt, owner->global_ask(owner->global_ask_opaque, '
                       'JS_AtomGetStr(ctx, buf, sizeof(buf), prop)));\n'
                       '    else\n'
-                      '        JS_ENGINE_CALLBACK_VOID(ctx->rt, ctx->member_ask(ctx->member_ask_opaque, '
+                      '        JS_ENGINE_CALLBACK_VOID(ctx->rt, owner->member_ask(owner->member_ask_opaque, '
                       'JS_MKPTR(JS_TAG_OBJECT, p), JS_AtomGetStr(ctx, buf, sizeof(buf), prop)));', question)
+        # A listing names no instance.
+        listing = source[source.index('static void js_hear_listing('):]
+        listing = listing[:listing.index('\n}\n')]
+        self.assertIn('js_census_object(ctx, obj, FALSE, &walk)', listing)
+        self.assertIn('owner->member_listed(owner->member_listed_opaque', listing)
         self.assertIn('   (GET_FIELD_INLINE), which never calls it when the chain is plain. Both\n'
                       '   come here. */\n'
                       'static void js_hear_global_miss(', source)

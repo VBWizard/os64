@@ -1494,6 +1494,33 @@ cases writing a read's `global` and `member` lines and a question's
 of one in `JS_HasProperty`, that a question reaches no miss handler, and
 the Proxy walk's order.
 
+## Census across windows validation
+
+Patch 0064 hands a member hearing to the realm that made the object,
+relaxes 0063's asker test to a script on the stack, recognises the field
+read's resumed walk, adds the instance mark, and exports
+`JS_SetMemberInstancesHeard`, `JS_IsLanguagePrototype` and
+`JS_CensusChainLacks`. `tools/test_js_prepare.py` passes (6 tests): 0008's
+two hunks moved only by the `return` after the global call, and 0064's
+pins: the order in `js_hear_global_miss` (named, then the resumed walk,
+then the owner), the owner's two handlers tested and no `ctx->member_miss`
+left, both bits cleared at birth, the instance test's body, `JSObject`'s
+size asserted, an asker test that compares no realm, the exported chain
+test asking the whole chain, and each hearing calling the owner's
+handlers. With the patch alone, libdom unchanged, the DOM host's
+`member-miss` and `frames-door` parts pass on both profiles (605 checks
+each, 0 failed) once the frames-door case expects what the relaxed asker
+hears: a frame's `parent.hasOwnProperty('x')`,
+`parent.Object.hasOwn(parent, 'x')` and `parent.Object.keys(parent)` heard
+by the parent, its parent's `frames[0].hasOwnProperty('x')` by the frame
+(the run before that change failed exactly those two checks); yonder's
+scripted-page host passes frames off (30,414 checks, 0 failed), and
+frames on failed one check of 60,624, the diag case's SVG page, which now
+writes `member SVGCircleElement.cx` and a verdict of 4 with the switch on
+as with it off: the resumed walk, the expectation that case had held
+since CL.35 booked the gap. The case now expects the line both ways; the
+record it printed is that expectation's text.
+
 ## F.1 — shared-runtime realms (2026-11-10)
 
 The [F.1 validation record](../../docs/design/pending/IFRAME_F1_REALMS_VALIDATION.md)
