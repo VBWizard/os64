@@ -67,6 +67,13 @@ os64_dom_child_t os64_dom_create_child_with_origin(os64_dom_cluster_t *,
     os64_html_document_t *, os64_page_state_t *, const os64_dom_options_t *,
     const os64_dom_installation_t *, const way_origin_t *, os64_js_outcome_t *);
 
+/* Same staging contract, with sample admission available during the
+ * child's Web Audio installation. The provider lifetime follows dom.h. */
+os64_dom_child_t os64_dom_create_child_with_origin_and_audio(os64_dom_cluster_t *,
+    os64_html_document_t *, os64_page_state_t *, const os64_dom_options_t *,
+    const os64_dom_installation_t *, const way_origin_t *, const os64_dom_web_audio_provider_t *,
+    os64_js_outcome_t *);
+
 /* What os64_dom_context_create did with the binding it was given.
  * context != NULL: published, and `consumed` is true.
  * context == NULL, consumed false: refused before anything changed. The
