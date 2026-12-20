@@ -598,6 +598,21 @@ uint64_t os64_html_iframe_placed(const os64_html_document_t *doc);
 uint64_t os64_html_iframe_src_stamp(const os64_html_document_t *doc);
 bool os64_html_iframe_src_marked(const os64_html_node_t *node);
 void os64_html_iframe_src_clear(const os64_html_node_t *node);
+/* THE INSERTION FACT: whether an HTML iframe was CONNECTED with an address.
+ * It is decided at each link that connects the iframe (its shadow-including
+ * root becomes a document), by the parser's links as by any verb's, from
+ * the `src` in no namespace as it stands then: an address is a value that,
+ * with ASCII whitespace stripped from both ends, is not empty and is not
+ * about:blank (ASCII case-insensitive, with or without a `?` or `#` part
+ * after it). A move within the document is a removal and an insertion, so
+ * it decides again. A link into a disconnected tree decides nothing, and
+ * neither does a `src` set or removed while the iframe stays where it is:
+ * the answer is the insertion's, which a host reading `src` later cannot
+ * recover (a frame's first window may be kept for its first document only
+ * when its iframe was inserted navigating). A removed iframe keeps the
+ * answer of its last insertion. A clone starts undecided. NULL, a node that
+ * is no HTML iframe, and an iframe never connected answer false. */
+bool os64_html_iframe_addressed(const os64_html_node_t *node);
 /* Whether a live node's current document record belongs to this arena,
  * connected or detached. Windowless document records can share an arena.
  * NULL answers false. This is mutation ownership, not storage membership. */

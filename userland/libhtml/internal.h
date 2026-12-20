@@ -201,6 +201,7 @@ static inline size_t *h_word(const HNode *n)
 #define H_ATTRS_INLINE ((size_t)2) /* ELEMENT: attributes lie in its reclaimable node block */
 #define H_ATTRS_PRIVATE ((size_t)1)   /* ELEMENT: its attribute records are its own blocks */
 #define H_IFRAME_SRC ((size_t)4)      /* ELEMENT, an HTML iframe: its src mark (os64_html_iframe_src_marked) */
+#define H_IFRAME_ADDRESSED ((size_t)8) /* ELEMENT, an HTML iframe: connected with an address (os64_html_iframe_addressed) */
 
 /* XML admits one data-node level below its element-depth limit. For HTML,
  * the document is at 0 and a template's contents count as its children.

@@ -559,6 +559,10 @@ void os64_html_iframe_src_clear(const os64_html_node_t *node)
     if (node && d_iframe(node))
         *h_word(node) &= ~H_IFRAME_SRC;
 }
+bool os64_html_iframe_addressed(const os64_html_node_t *node)
+{
+    return node && d_iframe(node) && (*h_word(node) & H_IFRAME_ADDRESSED);
+}
 bool os64_html_owns_node(const os64_html_document_t *doc, const os64_html_node_t *node)
 {
     return doc && node && (node->kind == OS64_HTML_DOCUMENT ? node : h_meta(node)->document)->document_id
@@ -839,11 +843,56 @@ static bool holds_iframe(const HNode *n)
 }
 /* The placement stamp moves for `n` going into or out of a tree of `stamp`'s
  * document. `owner` is the document whose count covers `n`'s iframes; both
- * are asked, since a node crossing documents may be counted by either. */
-static void iframe_placement(HDoc *stamp, const HDoc *owner, const HNode *n)
+ * are asked, since a node crossing documents may be counted by either.
+ * True when it moved: `n` holds an iframe. */
+static bool iframe_placement(HDoc *stamp, const HDoc *owner, const HNode *n)
 {
-    if ((stamp->iframes || owner->iframes) && holds_iframe(n))
-        stamp->iframe_placed++;
+    if (!(stamp->iframes || owner->iframes) || !holds_iframe(n))
+        return false;
+    stamp->iframe_placed++;
+    return true;
+}
+/* Whether an iframe's `src` value is an address (os64_html_iframe_addressed):
+ * with ASCII whitespace stripped from both ends, not empty and not
+ * about:blank, ASCII case-insensitive, with or without a query or a
+ * fragment after it. Judged on the raw value with no base: a relative value
+ * is an address whatever it resolves to. */
+static bool iframe_src_addresses(const char *value)
+{
+    while (*value == ' ' || *value == '\t' || *value == '\n' || *value == '\f' || *value == '\r')
+        value++;
+    size_t length = h_len(value);
+    while (length > 0 && (value[length - 1] == ' ' || value[length - 1] == '\t' || value[length - 1] == '\n' ||
+                          value[length - 1] == '\f' || value[length - 1] == '\r'))
+        length--;
+    if (length == 0)
+        return false;
+    static const char blank[] = "about:blank";
+    size_t n = sizeof(blank) - 1;
+    if (length < n)
+        return true;
+    for (size_t i = 0; i < n; i++)
+        if ((value[i] | (value[i] >= 'A' && value[i] <= 'Z' ? 0x20 : 0)) != blank[i])
+            return true;
+    return length > n && value[n] != '?' && value[n] != '#';
+}
+/* THE INSERTION FACT: `n`, just linked, holds an iframe. If the link
+ * connected it (its shadow-including root is a document), each HTML iframe
+ * in its subtree, shadow trees included and a template's contents not, is
+ * decided now from its `src` as it stands; a link into a disconnected tree
+ * decides nothing, and nothing else changes the answer. */
+static void iframe_addressed_decide(HNode *n)
+{
+    if (os64_html_shadow_including_root(n)->kind != OS64_HTML_DOCUMENT)
+        return;
+    for (HNode *at = n; at; at = (HNode *)os64_html_shadow_including_next(n, at))
+        if (d_iframe(at)) {
+            const HAttr *src = os64_html_attr_ns(at, NULL, "src");
+            if (src && src->value && iframe_src_addresses(src->value))
+                *h_word(at) |= H_IFRAME_ADDRESSED;
+            else
+                *h_word(at) &= ~H_IFRAME_ADDRESSED;
+        }
 }
 void h_detach(HDoc *d, HNode *n)
 {
@@ -892,7 +941,7 @@ void h_link(HDoc *d, HNode *parent, HNode *before, HNode *n)
 {
     HNode *document = parent == &d->root && d->node_document ? d->node_document
                         : (HNode *)os64_html_node_document(parent);
-    iframe_placement(d_node_document_owner(parent), d_node_document_owner(n), n);
+    bool frames = iframe_placement(d_node_document_owner(parent), d_node_document_owner(n), n);
     if (h_meta(n)->document != document) d_document_walk(n, document);
     d_linking(d, parent, n);
     n->parent = parent;
@@ -906,6 +955,8 @@ void h_link(HDoc *d, HNode *parent, HNode *before, HNode *n)
         before->prev = n;
     else
         parent->last_child = n;
+    if (frames)
+        iframe_addressed_decide(n);
 }
 os64_html_tag_t os64_html_tag_from_name(const char *name)
 {
