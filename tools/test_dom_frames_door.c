@@ -1148,6 +1148,27 @@ static void door_census_cases(door_settled_fn settled)
         "?Navigator.noSuchH|list Navigator|noSuchI",
         "frames door census: the parent's census hears each, by its kind");
 
+    /* Instances, in windows with an origin, where EventTarget.prototype is
+     * exotic: the engine's field read resumed there is the receiver's own
+     * miss, and so is Reflect.get from there for such a receiver, not for a
+     * plain object. Another window's instances are that window's. */
+    door_run(page.realm,
+        "assert(HTMLElement.prototype.zzA===undefined&&performance.zzB===undefined,'prototype and performance');"
+        "const t=new EventTarget();assert(t.zzC===undefined&&Reflect.get(EventTarget.prototype,'zzD',t)===undefined,'target');"
+        "assert(Reflect.get(EventTarget.prototype,'zzE',{})===undefined&&new DOMPoint().zzF===undefined,'plain');"
+        "assert(document.createElement('canvas').getContext('2d').zzG===undefined,'context');",
+        "frames door census: instances in a window with an origin");
+    door_heard_is(parent_heard, "HTMLElement.zzA|Performance.zzB|EventTarget.zzC|EventTarget.zzD|DOMPoint.zzF|"
+        "CanvasRenderingContext2D.zzG", "frames door census: an instance is heard as its interface with an origin too");
+    door_run(first.realm,
+        "assert(new parent.DOMPoint().zzH===undefined,'point');"
+        "assert(parent.document.createElement('canvas').getContext('2d').zzI===undefined,'context');"
+        "assert(!('zzJ' in new parent.EventTarget()),'asked');",
+        "frames door census: the child reads and asks about the parent's instances");
+    door_heard_is(child_heard, "", "frames door census: the parent's instances are not the child's");
+    door_heard_is(parent_heard, "DOMPoint.zzH|CanvasRenderingContext2D.zzI|?EventTarget.zzJ",
+        "frames door census: the parent hears its instances, whoever reads them");
+
     /* Another origin: a read and a question are refused, and a listing gives
      * the cross-origin names, none of which is a fact about the window. */
     door_run(page.realm,

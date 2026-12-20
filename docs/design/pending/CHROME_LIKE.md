@@ -994,17 +994,21 @@ lookup costs what it did, and libdom installs nothing. libdom's table says
 what each marked object is heard as: every constructor on `window` and its
 `prototype` when the census is installed, before the page runs (the
 platform's interfaces and the language's constructors), and `navigator`,
-`screen`, `performance`, `history`, `location` and the document. Elements,
-events, every other object, and the page's own constructors are not
-watched. A framed page's `location` forwards its lookups to the object
-behind it, which the engine hears nothing for, so the forward tells its
-own miss. The engine's own reads are lookups like a page's
-(`JSON.stringify` asking for `toJSON`), so a line says a name was asked
-for and not found; whether Chrome has it is the comparison's to say. yonder
-leaves `then` out of member lines, read or asked, since the language asks
-it of every value a promise is resolved with. yonder leaves out a name a page plainly made up (one with `_` or
-`$` outside an UPPER_CASE constant, or past 64 characters) and puts the
-line together on the stack, so a name heard before allocates nothing.
+`screen`, `performance`, `history`, `location` and the document. An
+instance of a platform interface is heard as its interface (libjs patch
+0064, YONDER_DIAGNOSTICS.md's member census), save elements and every
+other node, events, style declarations, instances of interfaces with
+named properties, and the language's; every other object, and the page's
+own constructors, are not watched. A framed page's `location` forwards
+its lookups to the object behind it, which the engine hears nothing for,
+so the forward tells its own miss. The engine's own reads are lookups
+like a page's (`JSON.stringify` asking for `toJSON`), so a line says a
+name was asked for and not found; whether Chrome has it is the
+comparison's to say. yonder leaves `then` out of member lines, read or
+asked, since the language asks it of every value a promise is resolved
+with, and leaves out a name a page plainly made up (one with `_` or `$`
+outside an UPPER_CASE constant, or past 64 characters); it puts the line
+together on the stack, so a name heard before allocates nothing.
 YONDER_DIAGNOSTICS.md's paragraph on the member census says what is
 counted and what is not.
 
@@ -1014,7 +1018,10 @@ on its lines, and nothing of a page's script is read. A page's questions
 and its listings are heard apart, on lines of a kind of their own and on
 a fact line, as CL.34 says. Tests: the DOM host's
 `member-miss` part (each watched object, a prototype, a constructor, the
-language's, and what is not heard, a forwarded lookup among them),
+language's, an instance of each kind heard and left out, every
+constructor on window driven against the engine's own list of the
+language's prototypes, and what is not heard, a forwarded lookup among
+them),
 yonder's diag case (the record's lines and counts, made-up names left out,
 and a framed page's `location`), and `tools/test_js_prepare.py` (0052's
 placement).

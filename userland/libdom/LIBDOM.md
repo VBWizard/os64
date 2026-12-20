@@ -1183,9 +1183,15 @@ constructor on `window` and its `prototype`, the objects there when the
 hook is installed (before a page runs, so the platform's and the
 language's, and none of the page's). The hook hears the interface's name
 (`Navigator`, the constructor's name on window), the member's, and
-whether the object was the constructor itself. A lookup on any other
-object is not heard, an element's, an event's, or one whose chain passes
-through a watched object, nor is a lookup that starts at a watched object
+whether the object was the constructor itself. An instance of a platform
+interface (an object whose immediate prototype is a watched prototype, a
+2D context, a `DOMPoint`) is heard as that interface, a page's
+`Object.create` over the prototype included, unless it is a node or an
+event, a style declaration, an instance of an interface with named
+properties, or the language's (classic.c § THE INSTANCES; libdom marks
+the prototype for its instances, libjs patch 0064). A lookup on any other
+object is not heard, an element's, an event's, a page's subclass's, or
+one whose chain passes through a watched object further up, nor is a lookup that starts at a watched object
 for another receiver (a proxy's or an exotic object's forward, `super`),
 and neither are `in`, `hasOwnProperty` and a descriptor ask (the question
 census's). A lookup by another same-origin window's script is heard by

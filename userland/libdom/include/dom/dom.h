@@ -851,10 +851,13 @@ void os64_dom_set_global_miss(os64_dom_t *dom, void (*heard)(void *opaque, const
  * prototype, with the name of the interface (`Navigator`, the constructor's
  * name on window) and whether the object was the constructor itself
  * (`statics`). The objects are those there when it is installed, which is
- * before a page's scripts; a page's own objects, elements, any object whose
- * prototype chain merely passes through one of these, and a lookup that
- * starts at one of them for another receiver (a forward, `super`) are not
- * heard.
+ * before a page's scripts. An instance of a platform interface (an object
+ * whose immediate prototype is such a constructor's) is heard as that
+ * interface, except a node, an event, a style declaration, an instance of
+ * an interface with named properties, and the language's own. A page's own
+ * objects, any other object whose prototype chain merely passes through
+ * one of these, and a lookup that starts at one of them for another
+ * receiver (a forward, `super`) are not heard.
  * The answer the page gets is unchanged; the names are borrowed for the
  * call, and `heard` must not enter JS. It is heard only while a global-miss
  * hook is set (os64_dom_set_global_miss). NULL stops it. Install outside
@@ -881,9 +884,10 @@ void os64_dom_set_global_asked(os64_dom_t *dom, void (*heard)(void *opaque, cons
 /* The same census of questions for the objects the member census watches,
  * on the global ask hook's terms: `heard` is told each name a page's
  * question about one of them found missing, with the interface and
- * `statics` named as the member-miss hook names them. A page's own object
- * (a Proxy over a watched one among them), and an object whose chain merely
- * passes through a watched one, is not heard. It names the objects from the
+ * `statics` named as the member-miss hook names them, an instance it hears
+ * as its interface among them. A page's own object (a Proxy over a watched
+ * one among them), and any other object whose chain merely passes through
+ * a watched one, is not heard. It names the objects from the
  * member census's table, so it hears them only while that hook is
  * installed, and only while a global-miss hook is set. NULL stops it.
  * Install outside callbacks. */
@@ -900,8 +904,9 @@ void os64_dom_set_member_asked(os64_dom_t *dom,
  * language's JSON for a page's call (Response.json), which lists as
  * JSON.stringify does. A script libdom runs in the page's window for its
  * own implementation counts as the page's. Not heard: a listing of symbols
- * alone, libdom's own enumerations (JS_GetOwnPropertyNames), a listing of
- * window by a script of another origin (which gets only the names any
+ * alone, libdom's own enumerations (JS_GetOwnPropertyNames), an instance's
+ * listing, a listing of window by a script of another origin (which gets
+ * only the names any
  * origin may reach), and a builtin called with no script on the stack (one
  * a page gave a promise or a timer as its callback), which the engine
  * cannot tell from libdom's own call. Who asks is judged the same way for

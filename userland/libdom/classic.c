@@ -606,8 +606,9 @@ void os64_dom_set_global_miss(os64_dom_t *dom, void (*heard)(void *opaque, const
  * os64_dom_set_member_listed). The engine hears a lookup's miss, a page's
  * question that found a name missing, and a page's listing, each through a
  * handler of its own, on an object libdom marked (JS_SetMemberMissHeard,
- * libjs patches 0052 and 0063) and gives the object back; this table says
- * which interface it is heard as.
+ * libjs patches 0052 and 0063) and gives the object back, or for an
+ * instance of a prototype marked for its instances (THE INSTANCES, below)
+ * that prototype; this table says which interface it is heard as.
  * The engine hands each hearing to the handlers of the realm that MADE the
  * object (patch 0064), whichever window's script asked, so a frame reading
  * `parent.navigator.x` is heard in the parent's table, and the table holds
@@ -775,11 +776,107 @@ static bool census_add(os64_dom_t *dom, JSContext *ctx, DCensus *table, uint32_t
     return true;
 }
 
+/* THE INSTANCES. A watched constructor's prototype is also marked for its
+ * instances (JS_SetMemberInstancesHeard, libjs patch 0064), so what a 2D
+ * context, a DOMPoint or a URL lacks is heard as its interface, unless
+ * census_instances_heard says no. The roots it asks about are the
+ * prototypes of window's own interfaces of those names, met by address. */
+static const char *const kNodeOrEvent[] = {"Node", "Event"};
+static const char *const kStyle[] = {"CSSStyleDeclaration"};
+static const char *const kNamedProperties[] = {"Storage", "DOMStringMap", "HTMLCollection", "HTMLAllCollection",
+                                               "NamedNodeMap", "PluginArray", "MimeTypeArray", "Plugin", "Window"};
+#define CENSUS_COUNT(array) (sizeof(array) / sizeof((array)[0]))
+typedef struct DCensusRoots {
+    const void *node_or_event[CENSUS_COUNT(kNodeOrEvent)];
+    const void *style[CENSUS_COUNT(kStyle)];
+    const void *named[CENSUS_COUNT(kNamedProperties)];
+} DCensusRoots;
+
+/* The prototype of window's own interface `name`, by address, NULL when
+ * window has none: taken as data properties, so no getter runs. */
+static const void *census_root(JSContext *ctx, JSValueConst global, JSAtom prototype, const char *name)
+{
+    const void *root = NULL;
+    JSAtom atom = JS_NewAtom(ctx, name);
+    if (atom == JS_ATOM_NULL) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return NULL;
+    }
+    JSPropertyDescriptor desc;
+    int found = JS_GetOwnProperty(ctx, &desc, global, atom);
+    JS_FreeAtom(ctx, atom);
+    if (found < 0) JS_FreeValue(ctx, JS_GetException(ctx));
+    if (found <= 0) return NULL;
+    JSValue constructor = (desc.flags & JS_PROP_GETSET) == 0 ? desc.value : JS_UNDEFINED;
+    JS_FreeValue(ctx, desc.getter);
+    JS_FreeValue(ctx, desc.setter);
+    JSPropertyDescriptor proto;
+    found = JS_IsObject(constructor) ? JS_GetOwnProperty(ctx, &proto, constructor, prototype) : 0;
+    if (found < 0) JS_FreeValue(ctx, JS_GetException(ctx));
+    if (found > 0) {
+        if ((proto.flags & JS_PROP_GETSET) == 0 && JS_IsObject(proto.value)) root = JS_VALUE_GET_PTR(proto.value);
+        JS_FreeValue(ctx, proto.value);
+        JS_FreeValue(ctx, proto.getter);
+        JS_FreeValue(ctx, proto.setter);
+    }
+    JS_FreeValue(ctx, constructor);
+    return root;
+}
+
+static void census_roots(JSContext *ctx, JSValueConst global, JSAtom prototype, DCensusRoots *roots)
+{
+    for (size_t i = 0; i < CENSUS_COUNT(kNodeOrEvent); i++)
+        roots->node_or_event[i] = census_root(ctx, global, prototype, kNodeOrEvent[i]);
+    for (size_t i = 0; i < CENSUS_COUNT(kStyle); i++)
+        roots->style[i] = census_root(ctx, global, prototype, kStyle[i]);
+    for (size_t i = 0; i < CENSUS_COUNT(kNamedProperties); i++)
+        roots->named[i] = census_root(ctx, global, prototype, kNamedProperties[i]);
+}
+
+/* Whether `object`, or an object on its prototype chain, is one of
+ * `roots`, by JS_GetPrototype, which runs no page code on the chains there
+ * before a page runs, when the census is made (os64_dom_set_member_miss). */
+static bool census_chain_reaches(JSContext *ctx, JSValueConst object, const void *const *roots, size_t count)
+{
+    JSValue at = JS_DupValue(ctx, object);
+    bool reached = false;
+    while (!reached && JS_IsObject(at)) {
+        for (size_t i = 0; i < count; i++)
+            if (roots[i] != NULL && roots[i] == JS_VALUE_GET_PTR(at)) reached = true;
+        JSValue next = JS_GetPrototype(ctx, at);
+        JS_FreeValue(ctx, at);
+        at = next;
+    }
+    if (JS_IsException(at)) JS_FreeValue(ctx, JS_GetException(ctx));
+    JS_FreeValue(ctx, at);
+    return reached;
+}
+
+/* Whether `prototype`'s instances are heard as its interface. Each no is
+ * one family, on a line of its own. */
+static bool census_instances_heard(JSContext *ctx, JSValueConst prototype, const DCensusRoots *roots)
+{
+    /* The language's own (an array, a promise, an error): a page's data. */
+    if (JS_IsLanguagePrototype(ctx, prototype)) return false;
+    /* A node or an event: a page hangs names of its own on them as freely
+     * as on its own objects. */
+    if (census_chain_reaches(ctx, prototype, roots->node_or_event, CENSUS_COUNT(roots->node_or_event))) return false;
+    /* A style declaration: what it lacks is a CSS property's name, a gap
+     * in the style engine and not a member of the platform's objects. */
+    if (census_chain_reaches(ctx, prototype, roots->style, CENSUS_COUNT(roots->style))) return false;
+    /* An interface with named properties: it answers names from data (a
+     * collection's ids, storage's keys), so a missing name is a missing
+     * datum. */
+    if (census_chain_reaches(ctx, prototype, roots->named, CENSUS_COUNT(roots->named))) return false;
+    return true;
+}
+
 /* Each constructor on window (a data property whose value is a
  * constructor: the platform's interfaces and the language's own, as there
- * are no others before a page runs) and its prototype, then those of the
- * six objects a page asks most of that window has. -1 on no memory or a
- * failed read of window's names. */
+ * are no others before a page runs) and its prototype, the prototype marked
+ * for its instances as census_instances_heard says, then those of the six
+ * objects a page asks most of that window has. -1 on no memory or a failed
+ * read of window's names. */
 static int census_make(os64_dom_t *dom, JSContext *ctx)
 {
     static const char *const kObjects[] = {"Navigator", "Screen", "Performance", "History", "Location", "Document"};
@@ -794,6 +891,8 @@ static int census_make(os64_dom_t *dom, JSContext *ctx)
         return -1;
     }
     size_t room = (size_t)own_count * 2 + sizeof(kObjects) / sizeof(kObjects[0]);
+    DCensusRoots roots;
+    census_roots(ctx, global, prototype, &roots);
     DCensus *table = d_alloc(dom, room * sizeof(*table));
     uint32_t n = 0;
     bool fine = table != NULL;
@@ -815,8 +914,11 @@ static int census_make(os64_dom_t *dom, JSContext *ctx)
             if (has < 0) JS_FreeValue(ctx, JS_GetException(ctx));
             if (name != NULL) fine = census_add(dom, ctx, table, &n, constructor, name, true);
             if (has > 0) {
-                if (fine && (proto.flags & JS_PROP_GETSET) == 0 && JS_IsObject(proto.value))
+                if (fine && (proto.flags & JS_PROP_GETSET) == 0 && JS_IsObject(proto.value)) {
                     fine = census_add(dom, ctx, table, &n, proto.value, name, false);
+                    if (fine && JS_GetObjectRealm(ctx, proto.value) == ctx)
+                        JS_SetMemberInstancesHeard(proto.value, census_instances_heard(ctx, proto.value, &roots));
+                }
                 JS_FreeValue(ctx, proto.value);
                 JS_FreeValue(ctx, proto.getter);
                 JS_FreeValue(ctx, proto.setter);

@@ -151,7 +151,21 @@ own field read hands a lookup that reaches it over to it, keeping the
 first object as the receiver; patch 0064 hears that as the receiver's own
 miss when no object between has the name, so a watched prototype under
 `EventTarget` (`HTMLElement.prototype`) is heard with the switch on as
-with it off. A framed page's
+with it off. **An instance of a platform interface is heard as that
+interface** (patch 0064, `JS_SetMemberInstancesHeard`): libdom marks each
+watched prototype for its instances too, so a 2D context's missing member
+is `MISSING member CanvasRenderingContext2D.x`, named for the instance's
+immediate prototype, the engine's answer one load and a bit for an object
+that is neither marked nor an instance of a marked prototype. Four kinds
+of instance are left out, each for a reason of its own: a node or an
+event (a page hangs its own names on them), a style declaration (what it
+lacks is a CSS property, the style engine's gap), an instance of an
+interface with named properties (it answers names from data, so a missing
+name is a missing datum), and the language's own (an array, a promise).
+An object a page made with `Object.create` over a platform prototype is
+heard as an instance, since the engine sees only its immediate prototype;
+a page's subclass's instance, whose immediate prototype is the page's, is
+not. A framed page's
 `location` is an object that forwards its lookups to the one behind it,
 where the engine hears nothing for it, so that forward tells the miss
 itself (`location_get`), as a window proxy tells a global's. The line is
@@ -262,10 +276,12 @@ being a fixed table of its own.
 
 What is counted and what is not:
 
-- Counted: a name read on one of those objects itself, by `.name`,
-  `['name']`, `typeof`, or an optional call, that none of its chain has,
-  as a `member` line; and a page's question about one of them that found
-  the name missing, in the forms above, as an `asked-member` line.
+- Counted: a name read on one of those objects itself or on an instance
+  of a platform interface (above), by `.name`, `['name']`, `typeof`, or an
+  optional call, that none of its chain has, as a `member` line; and a
+  page's question about one of them that found the name missing, in the
+  forms above, as an `asked-member` line. An instance's listing is not
+  heard.
   The engine's own reads count as a page's do, since the lookup is the
   same one: `JSON.stringify(navigator)` asks for `toJSON`, and
   `Array.from` asks for `length`. So a line says a name was asked for and
@@ -275,11 +291,16 @@ What is counted and what is not:
   of member lines, read or asked (`member_left_out`): the language asks
   it of every value a promise is resolved with, so each platform object a
   page's promise carried would be a line nobody asked for.
-- Not counted: elements, events, and every other object, including one
-  whose chain passes through a watched one (`Object.create(navigator)`), a
+- Not counted: the four kinds of instance above (nodes and events, style
+  declarations, named properties, the language's), a page's subclass's
+  instance, and every other object, including one whose chain passes
+  through a watched object further up (`Object.create(navigator)`), a
   lookup that starts at a watched prototype on another object's behalf (a
   window proxy's or another exotic object's forward, `super`,
-  `Reflect.get` with another receiver), and a page's own constructors
+  `Reflect.get` with another receiver, save one from an exotic prototype
+  for a receiver whose plain chain reaches it, which looks to the engine
+  as the field read's resumed walk does and is heard as it), and a page's
+  own constructors
   (made after the census began, as is an interface a later change of agent
   adds); a window of another origin, which a script may not reach (a read
   or a question is refused, and its listing gives only the names any
