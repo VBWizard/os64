@@ -9075,9 +9075,30 @@ static void web_audio_page_cases(void)
         probe_drop();
         free(html);
     }
+    yonder_audio_graph_init(offline_ready);
+    probe_page("<p id=out>waiting</p>", true);
+    // Both sources are scheduled for frame 256. Assign a before
+    // rendering and b at frame 128. Check PCM and event order.
+    check(frames_js("const c=new OfflineAudioContext(1,384,48000), a=c.createBufferSource(), b=c.createBufferSource();"
+                    "const clip=c.createBuffer(1,1,48000);clip.getChannelData(0)[0]=1;"
+                    "let ends='', paused;a.onended=()=>ends+='a';b.onended=()=>ends+='b';"
+                    "for(const s of [a,b]){s.connect(c.destination);s.start(256/48000)}"
+                    "a.buffer=clip;"
+                    "c.suspend(128/48000).then(()=>{paused=ends;b.buffer=clip;c.resume()});"
+                    "c.startRendering().then(buf=>{const pcm=buf.getChannelData(0);"
+                    "const ok=paused==='b'&&ends==='ba'&&pcm[255]===0&&pcm[256]===1&&pcm[257]===0;"
+                    "document.getElementById('out').textContent=ok?'ok':'bad'});"),
+          "assign buffers after start on either side of the first render quantum");
+    for (unsigned i=0; i<300 && probe_text_is("out","waiting"); ++i) {
+        media_turn();
+        script_turn();
+        nanosleep(&(struct timespec){.tv_nsec=1000000}, NULL);
+    }
+    check(probe_text_is("out","ok"), "an empty source ends at first render and cannot be revived at the pause");
+    probe_drop();
+    check(!s_audio_sample_bytes, "late buffer assignment releases its samples");
     html = classic_source("tools/pages", "web-audio-offline.html");
     if (html) {
-        yonder_audio_graph_init(offline_ready);
         probe_page(html, true);
         for (unsigned i = 0; i < 2000 && probe_text_is("result", "Rendering"); ++i) {
             media_turn();

@@ -44,6 +44,7 @@ WA.2.21,Play 600 notes on one live graph,WA.2.18,done,#910,ADDED 2026-12-19 afte
 WA.2.22,Bounded source loop transitions,WA.2.10,done,#910,ADDED 2026-12-19 after PR review found changing loop mode replenished the duration
 WA.2.23,Child Window audio activation,WA.2.12,done,#910,ADDED 2026-12-19 after PR review found a frame gesture could not resume live audio
 WA.2.24,Reject past offline pauses,WA.2.5,done,#910,ADDED 2026-12-19 after PR review found rounding could admit a past time
+WA.2.25,Verify empty sources with future starts,WA.2.10,done,#910,ADDED 2026-12-19 after PR review questioned early completion. Chrome 159 and pinned WPT confirm early completion. Paired Yonder test checks event order and samples
 
 WA.3,Periodic and constant sources,WA.2,review,,Compare locally rendered graphs and surface against a captured reference
 WA.3.1,ConstantSourceNode and parameter inputs,WA.2.4,done,#910,Check scheduled modulation

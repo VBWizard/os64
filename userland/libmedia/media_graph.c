@@ -670,8 +670,9 @@ static void source(Graph *g, unsigned index, uint64_t first, float **out)
         return;
     }
     uint64_t end = v->stop_frame;
-    // A null buffer can receive its first assignment before processing.
-    // If still empty at the first render opportunity it ends silently.
+    // A buffer assigned after start() can play if it arrives before
+    // processing. An empty source ends on the first render even for a
+    // future start, as tested by audiobuffersource-start-null-buffer.html.
     if (n->kind == OS64_GRAPH_BUFFER) end = first;
     if (end <= first + QUANTUM) { v->ended = true; v->ended_frame = end; }
     if (end <= first || v->start_frame >= first + QUANTUM) return;
