@@ -252,6 +252,7 @@ typedef struct {
     bool media_source;
     const os64_dom_web_audio_provider_t *web_audio;
     const os64_dom_audio_live_t *audio_live;
+    const os64_dom_audio_graph_t *audio_graph;
     os64_dom_audio_source_duration_fn audio_source_duration;
     const os64_dom_audio_decode_t *audio_decode;
     os64_dom_fed_provider_t fed;
@@ -435,10 +436,9 @@ uint64_t yonder_frame_animation_next(const yonder_frame_t *frame);
 // its own (yonder_scripts_web_animations_next). UINT64_MAX for none, and
 // both for a frame not served.
 uint64_t yonder_frame_rendering_next(const yonder_frame_t *frame, uint64_t *step);
-// When the frame's turn has a task: 0 while a script of its document is
-// ready (yonder_scripts_pending) or a sheet's event is owed it
-// (yonder_scripts_owed_pending), else the earlier of its next timer and
-// oldest message; never for a frame not served.
+// A ready script, sheet event or media task makes a served frame runnable
+// now. Otherwise return the earlier timer or message, UINT64_MAX if idle
+// or the frame is no longer served.
 uint64_t yonder_frame_task_next(const yonder_frame_t *frame);
 // The source of the frame's last message task, by its kind.
 const char *yonder_frame_message_kind(const yonder_frame_t *frame);
@@ -458,6 +458,7 @@ bool yonder_frame_window_message(yonder_frame_t *frame, os64_dom_link_t link,
 bool yonder_frame_animation_fire(yonder_frame_t *frame, uint64_t now, uint64_t frame_us, os64_js_outcome_t *out);
 bool yonder_frame_web_animations_update(yonder_frame_t *frame, uint64_t now, uint64_t frame_us,
                                         os64_js_outcome_t *out);
+bool yonder_frame_media_fire(yonder_frame_t *frame, os64_js_outcome_t *out);
 // The sheets' `load` and `error` owed the frame's elements, as
 // yonder_scripts_owed_fire runs a root's: true when one ran (it was heard,
 // or its dispatch failed).
