@@ -102,6 +102,31 @@ static void frames_keep_cases(void) {
         frames_load_drop();
     }
 
+    /* Refused: an animation the born window runs keeps it from resting, so
+     * libdom's prepare answers BUSY and the frame commits its document as
+     * it would without a window to keep: in a new one, the mark gone, the
+     * document shown, and the page's drop returning what both windows
+     * held. The commit's own refusal and frames that cannot leave need a
+     * script to run between yonder's prepare and its commit, or a runtime
+     * that failed, which this harness cannot make without reaching inside
+     * libdom; libdom's refusals are its door test's. */
+    {
+        size_t before=live;
+        fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<p id=x>framed</p>");
+        Page *a=keep_page("<iframe id=a src=f.html></iframe>",
+                          "w.document.body.animate([{opacity:0},{opacity:1}],100000);");
+        yonder_frame_t *host=a!=NULL ? a->frame_host : NULL;
+        check(a!=NULL && host!=NULL && a->frame_keepable,
+              "frames keep: a frame whose born window animates is keepable until its document arrives");
+        check(keep_is(keep_read(",String(!!w.document.getElementById('x'))"),
+                      "true|undefined|https://fixture.test/f.html|true"),
+              "frames keep: a window that is not at rest is not kept, and its document is shown in a new one");
+        check(a->frame_navigated && !a->frame_keepable && a->frame_host!=NULL,
+              "frames keep: the frame committed its document after the refusal, with a window of its own");
+        frames_load_drop();
+        check(live==before,"frames keep: a refused keep returns every allocation with the page");
+    }
+
     /* Not kept: inserted with no address and given one by script (j), and
      * a navigation to about:blank before the first document (h). */
     {

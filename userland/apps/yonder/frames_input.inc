@@ -640,9 +640,9 @@ static void frame_form_record(Page *c, os64_page_activation_t how)
                         1);
 }
 
-// Whether frame Page `p`, its Page identity `identity`, its serial
-// `serial` and its document `doc` taken before a dispatch, still stands for
-// the input after it: the same Page, showing the same document, and not
+// Whether frame Page `p`, its Page identity `identity`, its commit count
+// `commits` and its document `doc` taken before a dispatch, still stands
+// for the input after it: the same Page, showing the same document, and not
 // gone for input (page_gone_for_input). A task's listeners may mark a frame
 // going (an iframe removed or re-inserted) or have it navigate, so what
 // follows a frame's dispatch reads its Page, model, widgets and nodes only
