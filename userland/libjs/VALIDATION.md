@@ -1591,10 +1591,14 @@ no line; an instance is heard as its interface, and the language's own
 instances, nodes and events, style declarations and named properties are
 not; a window's table holds only its own realm's objects and hears a
 question or a listing only for an asker of its origin; a window proxy is
-marked at birth and its questions and listings are its maker's, heard
-for an asker of its origin and for no other window's read; a framed
-location's read is the asker's, heard with the reader's census off, and
-its chain test runs no trap. Each is caught, as are the four older
+marked at birth, and its questions and listings are the window's it names
+and not its maker's, heard only for an asker of that window's origin; a
+forward that tells its own miss asks whether the reading script's census
+is on; a read of another same-origin window through its proxy is that
+window's line; a framed location's read is its own window's line and not
+the asker's, is not heard with the reader's census off, and its chain
+test runs no trap. Each mutant breaks one of these and is caught, as are
+the four older
 ones on libdom's census. Two of those named lines that now sit four
 spaces deeper; the constructor's mutant had matched only as the tail of
 the deeper line, where `statics = false` broke no rule, and both now name
