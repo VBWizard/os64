@@ -1232,11 +1232,12 @@ It now hears both, and no answer a page gets changes.
   `values`, `entries`, `getOwnPropertyNames`, `getOwnPropertyDescriptors`,
   `Reflect.ownKeys`, `for-in`, a spread, `Object.assign` and
   `JSON.stringify` list; `getOwnPropertySymbols` does not.
-- **The object asked is the object heard**, as for a read: window (the
-  window's own proxy, from its own script), or a watched object itself;
-  not an object whose chain passes through one, not another window's
-  objects asked about by this window's script, and not a page's `Proxy`
-  over a watched object, which is the page's object. A chain a page's
+- **The object asked is the object heard**, as for a read: a window (its
+  proxy, whichever same-origin window's script asks), or a watched object
+  itself, each heard by the census of the window it belongs to;
+  not an object whose chain passes through one, not a window of another
+  origin, and not a page's `Proxy` over a watched object, which is the
+  page's object. A chain a page's
   `Proxy` is on is not heard, and none of its traps runs for the census.
 - **A script is asking.** A builtin runs in the window its method came
   from, so a frame's `parent.hasOwnProperty('x')` runs in the parent, and
@@ -1264,7 +1265,9 @@ on window by each of its names, on an instance, a prototype and a
 constructor, each answer asserted, each hearing marked a read, a question
 or a listing, a question heard by nobody without an ask hook, and each
 case that is not heard), its `frames-door` part (another window's
-script, each window's reads and questions by their own hooks), yonder's
+script reading, asking and listing a window and its objects, heard by
+that window's hooks both ways; nothing of another origin; a navigated
+frame's kept proxy and a removed frame), yonder's
 diag case (the lines of both kinds, the counts, a made-up member left out
 of either, the fact line as it grows), and `tools/test_js_prepare.py`
 (0063's placement, and that a question never reaches the miss

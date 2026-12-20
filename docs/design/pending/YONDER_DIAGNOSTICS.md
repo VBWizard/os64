@@ -160,6 +160,20 @@ an instance or a prototype and `MISSING member Notification::permission`
 for the constructor itself, counted once a name; the line is put together
 on the stack, so a name heard before allocates nothing.
 
+**A window's objects are its own census's** (patch 0064). The engine hands
+a hearing to the window whose realm made the object, whichever window's
+script reached it, so a frame's `parent.navigator.x` is the parent's
+`member Navigator.x`, the top page's `frames[0].x` is the frame's `global
+x`, and a question about or a listing of another window or its objects is
+that window's. yonder installs the census in every window of a page and
+gives every window the page's one record, so each line lands there; a
+hearing across windows needs the census on in both windows, the one
+reached and the one whose script reaches. A window of another origin is
+heard for nothing. A window whose document has gone (a removed frame, a
+frame that navigated) is heard for what libdom may still enter, its
+provider gate deciding as it does for the window's own script, and a
+proxy kept from before is the window it shows now.
+
 **A page's questions and listings are patch 0063.** Pages feature-detect
 by asking rather than reading as often as not, so a question that finds a
 name missing is heard too, as a line of a kind of its own: `asked-global`
@@ -190,8 +204,8 @@ and `Reflect.has` answering no; and an own-property question
 for a name nothing on the object's chain has either, since
 `navigator.hasOwnProperty('userAgent')` is no in every browser (the name
 is the prototype's) and is no gap. The object asked is the object heard:
-window (the window's own proxy, from its own script, is window), or a
-watched object itself. A chain with a page's `Proxy` on it is not heard,
+a window (its proxy, `window`, `frames[0]`, `parent`, is that window,
+whichever window's script asks), or a watched object itself. A chain with a page's `Proxy` on it is not heard,
 as a read it answers is not, and the census asks such a chain nothing:
 it looks for the Proxy before it asks any object on the chain for a name,
 so none of the page's traps runs. A page's `Proxy` over a watched object
@@ -218,10 +232,12 @@ starts at; the prototypes it goes on to are the walk's), a spread
 since the language's own listing for a page is the page's; a
 serialization the browser makes with the language's JSON for a page's
 call (`Response.json(navigator)`) lists the same way. Not listed:
-`getOwnPropertySymbols` (no names) and libdom's own enumerations (making
-the census lists window with `JS_GetOwnPropertyNames`). A builtin runs in
-the window its method came from, so another window's script calling this
-window's own `Object.keys` on this window is heard by this window.
+`getOwnPropertySymbols` (no names), libdom's own enumerations (making
+the census lists window with `JS_GetOwnPropertyNames`), and a window of
+another origin, whose listing gives only the names any origin may reach.
+A listing of another same-origin window or of its objects is that
+window's, whichever window's script made it with whichever window's
+`Object.keys`.
 
 A question or a listing is heard when a script is on the stack, and that
 has two edges. A script the browser runs in the
@@ -263,9 +279,9 @@ What is counted and what is not:
   window proxy's or another exotic object's forward, `super`,
   `Reflect.get` with another receiver), and a page's own constructors
   (made after the census began, as is an interface a later change of agent
-  adds); a lookup made by another window's script (a frame reading
-  `parent.navigator.x`: the table asked is the running script's window's,
-  which holds its own objects, and its questions and listings likewise); a
+  adds); a window of another origin, which a script may not reach (a read
+  or a question is refused, and its listing gives only the names any
+  origin may reach), and a window or object whose own census is off; a
   found member, a symbol, an index; a question answered yes, and an own
   question about a name the object's chain has.
 - A name a page plainly made up for itself is left out: one that does not

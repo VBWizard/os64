@@ -1339,6 +1339,11 @@ int d_global_miss_heard(os64_dom_t *, JSContext *, JSAtom name);
 int d_member_miss_heard(os64_dom_t *, JSContext *, JSValueConst object, JSAtom name);
 /* The member census's table, given back (binding_free; no engine call). */
 void d_member_census_free(os64_dom_t *);
+/* Every census hook of a departing binding cleared and its table given
+ * back, with no engine call: libdom's handlers stay on its context, where
+ * each finds its hook NULL, and a window proxy this realm made is still
+ * answered for the window it names now (classic.c § THE MEMBER CENSUS). */
+void d_member_census_detach(os64_dom_t *);
 void d_window_proxy_drain(os64_dom_t *);
 os64_dom_t *d_window_proxy_target(JSValueConst);
 JSValue d_window_identity(os64_dom_t *, JSContext *);

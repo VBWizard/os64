@@ -608,13 +608,19 @@ void os64_dom_set_global_miss(os64_dom_t *dom, void (*heard)(void *opaque, const
  * handler of its own, on an object libdom marked (JS_SetMemberMissHeard,
  * libjs patches 0052 and 0063) and gives the object back; this table says
  * which interface it is heard as.
- * It is made when the hook is installed and holds no reference. An entry
- * whose object the page let go is asked for only if an object made at its
- * address is marked: one starts unmarked, this binding marks only as it
- * makes a new table, which replaces the whole of the old one, and another
- * binding of the same runtime can (a DEBTS.md row). The table asked is
- * the running script's binding's, so a script reading another window's
- * objects is heard for none of them. */
+ * The engine hands each hearing to the handlers of the realm that MADE the
+ * object (patch 0064), whichever window's script asked, so a frame reading
+ * `parent.navigator.x` is heard in the parent's table, and the table holds
+ * only objects this binding's own realm made (census_add). It is made when
+ * the hook is installed and holds no reference. An entry whose object the
+ * page let go is asked for only if an object this realm made at its address
+ * is marked: one starts unmarked, and this binding marks only as it makes a
+ * new table, which replaces the whole of the old one.
+ * A window proxy is marked from birth (d_window_proxy) and is no entry: a
+ * question or listing that reaches it is about the window it names now,
+ * which census_proxy_window answers whichever realm's handler it arrived
+ * at, since the realm that made a context's proxy may be one of that
+ * context's earlier documents. */
 typedef struct DCensus {
     const void *object;
     char *name;
@@ -627,6 +633,21 @@ void d_member_census_free(os64_dom_t *dom)
     d_free(dom, dom->census);
     dom->census = NULL;
     dom->census_count = 0;
+}
+
+void d_member_census_detach(os64_dom_t *dom)
+{
+    dom->global_miss = NULL;
+    dom->global_miss_opaque = NULL;
+    dom->member_miss = NULL;
+    dom->member_miss_opaque = NULL;
+    dom->member_listed = NULL;
+    dom->member_listed_opaque = NULL;
+    dom->global_asked = NULL;
+    dom->global_asked_opaque = NULL;
+    dom->member_asked = NULL;
+    dom->member_asked_opaque = NULL;
+    d_member_census_free(dom);
 }
 
 /* The table's entry for `object`, NULL for an object it does not hold. */
@@ -642,6 +663,8 @@ static const DCensus *census_find(const os64_dom_t *dom, JSValueConst object)
     return low < dom->census_count && dom->census[low].object == at ? &dom->census[low] : NULL;
 }
 
+static void global_asked(void *opaque, const char *name);
+
 static void member_miss(void *opaque, JSValueConst object, const char *name)
 {
     os64_dom_t *dom = opaque;
@@ -653,11 +676,31 @@ static void member_miss(void *opaque, JSValueConst object, const char *name)
     }
 }
 
+/* The window a marked window proxy names, when the script asking may reach
+ * it: the context's current window, of the asking settings' origin. NULL
+ * for a context with no window, with no settings asking, or another origin:
+ * a cross-origin window's question is refused before it has an answer, and
+ * its listing is of its cross-origin names, no fact about the window. */
+static os64_dom_t *census_proxy_window(os64_dom_t *target)
+{
+    if (target == NULL || target->binding_origin == NULL) return NULL;
+    os64_dom_t *source = d_settings_binding(target, OS64_JS_SETTINGS_CURRENT);
+    return source != NULL && way_origin_same(target->binding_origin, source->binding_origin) ? target : NULL;
+}
+
 /* A page's question about a watched object that found a name missing
- * (os64_dom_set_member_asked), named as member_miss names a lookup's. */
+ * (os64_dom_set_member_asked), named as member_miss names a lookup's. A
+ * question about a window proxy is a question about that window's global,
+ * told to its own global ask hook (global_asked). */
 static void member_asked(void *opaque, JSValueConst object, const char *name)
 {
     os64_dom_t *dom = opaque;
+    os64_dom_t *target = d_window_proxy_target(object);
+    if (target != NULL) {
+        target = census_proxy_window(target);
+        if (target != NULL) global_asked(target, name);
+        return;
+    }
     const DCensus *entry = census_find(dom, object);
     if (entry == NULL) return;
     if (dom->member_asked != NULL && d_provider_enter(dom)) {
@@ -668,14 +711,19 @@ static void member_asked(void *opaque, JSValueConst object, const char *name)
 
 /* A page's listing of the own names of the global object or a watched one
  * (os64_dom_set_member_listed): the engine hands over the global object,
- * which is heard as `Window`, or a marked one, which is heard as the table
- * says. An object of another binding's table is none of this one's. */
+ * which is heard as `Window`, a marked one, which is heard as the table
+ * says, or a window proxy, heard as `Window` by the window it names. */
 static void member_listed(void *opaque, JSValueConst object)
 {
     os64_dom_t *dom = opaque;
     const char *name = "Window";
     bool statics = false;
-    if (dom->window == NULL || JS_VALUE_GET_PTR(object) != JS_VALUE_GET_PTR(dom->window->value)) {
+    os64_dom_t *target = d_window_proxy_target(object);
+    if (target != NULL) {
+        dom = census_proxy_window(target);
+        if (dom == NULL) return;
+    }
+    else if (dom->window == NULL || JS_VALUE_GET_PTR(object) != JS_VALUE_GET_PTR(dom->window->value)) {
         const DCensus *entry = census_find(dom, object);
         if (entry == NULL) return;
         name = entry->name;
@@ -709,11 +757,15 @@ int d_member_miss_heard(os64_dom_t *dom, JSContext *ctx, JSValueConst object, JS
     return result;
 }
 
-/* `object` into the table at `*n` as `name`, and marked. False on no
- * memory. */
-static bool census_add(os64_dom_t *dom, DCensus *table, uint32_t *n, JSValueConst object, const char *name,
-                       bool statics)
+/* `object` into the table at `*n` as `name`, and marked, when this realm
+ * made it: the engine hands an object's hearings to the realm that made it,
+ * so another window's object hung on this window before its census began
+ * is that window's to name, and an entry for it here would never be asked
+ * for. False on no memory. */
+static bool census_add(os64_dom_t *dom, JSContext *ctx, DCensus *table, uint32_t *n, JSValueConst object,
+                       const char *name, bool statics)
 {
+    if (JS_GetObjectRealm(ctx, object) != ctx) return true;
     size_t length = os64_strlen(name);
     char *copy = d_alloc(dom, length + 1);
     if (copy == NULL) return false;
@@ -761,10 +813,10 @@ static int census_make(os64_dom_t *dom, JSContext *ctx)
             JSPropertyDescriptor proto;
             int has = name != NULL ? JS_GetOwnProperty(ctx, &proto, constructor, prototype) : -1;
             if (has < 0) JS_FreeValue(ctx, JS_GetException(ctx));
-            if (name != NULL) fine = census_add(dom, table, &n, constructor, name, true);
+            if (name != NULL) fine = census_add(dom, ctx, table, &n, constructor, name, true);
             if (has > 0) {
                 if (fine && (proto.flags & JS_PROP_GETSET) == 0 && JS_IsObject(proto.value))
-                    fine = census_add(dom, table, &n, proto.value, name, false);
+                    fine = census_add(dom, ctx, table, &n, proto.value, name, false);
                 JS_FreeValue(ctx, proto.value);
                 JS_FreeValue(ctx, proto.getter);
                 JS_FreeValue(ctx, proto.setter);
@@ -787,14 +839,14 @@ static int census_make(os64_dom_t *dom, JSContext *ctx)
     const DValue *held[] = {dom->navigator, dom->screen, dom->performance, dom->history, dom->location};
     for (size_t i = 0; fine && i < sizeof(held) / sizeof(held[0]); i++)
         if (held[i] != NULL && JS_IsObject(held[i]->value))
-            fine = census_add(dom, table, &n, held[i]->value, kObjects[i], false);
+            fine = census_add(dom, ctx, table, &n, held[i]->value, kObjects[i], false);
     if (fine && dom->document != NULL) {
         JSValue document = d_wrap(dom, ctx, dom->document->document);
         if (JS_IsException(document)) {
             JS_FreeValue(ctx, JS_GetException(ctx));
             fine = false;
         }
-        else if (JS_IsObject(document)) fine = census_add(dom, table, &n, document, kObjects[5], false);
+        else if (JS_IsObject(document)) fine = census_add(dom, ctx, table, &n, document, kObjects[5], false);
         JS_FreeValue(ctx, document);
     }
     JS_FreeAtom(ctx, prototype);

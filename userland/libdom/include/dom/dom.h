@@ -838,7 +838,10 @@ bool os64_dom_storage_walk(const void *bytes, size_t length,
  * always does, so what the page sees is unchanged. The name is borrowed
  * for the call; `heard` must not enter JS. NULL stops it. Install outside
  * callbacks. Inactive documents neither call the hook nor accept a new one;
- * NULL can still clear it while the binding remains open. */
+ * NULL can still clear it while the binding remains open. Every census hook
+ * of a window hears that window and its objects, whichever same-origin
+ * window's script reached them, while the census is on in both windows;
+ * a window of another origin is heard for nothing. */
 void os64_dom_set_global_miss(os64_dom_t *dom, void (*heard)(void *opaque, const char *name),
                               void *opaque);
 
@@ -849,9 +852,9 @@ void os64_dom_set_global_miss(os64_dom_t *dom, void (*heard)(void *opaque, const
  * name on window) and whether the object was the constructor itself
  * (`statics`). The objects are those there when it is installed, which is
  * before a page's scripts; a page's own objects, elements, any object whose
- * prototype chain merely passes through one of these, a lookup that starts
- * at one of them for another receiver (a forward, `super`), and a lookup
- * made by another window's script are not heard.
+ * prototype chain merely passes through one of these, and a lookup that
+ * starts at one of them for another receiver (a forward, `super`) are not
+ * heard.
  * The answer the page gets is unchanged; the names are borrowed for the
  * call, and `heard` must not enter JS. It is heard only while a global-miss
  * hook is set (os64_dom_set_global_miss). NULL stops it. Install outside
@@ -866,9 +869,9 @@ void os64_dom_set_member_miss(os64_dom_t *dom,
  * missing, once the question has its answer, which is unchanged: `in` and
  * Reflect.has answering no, and hasOwnProperty, Object.hasOwn, a descriptor
  * query or propertyIsEnumerable answering no for a name nothing on window's
- * prototype chain has. A chain a page's Proxy
- * answers for is not heard, nor is a question asked through another
- * window's proxy or by another window's script. The name is borrowed for
+ * prototype chain has, asked through window's proxy (`window`, `frames[0]`,
+ * `parent`) by any same-origin window's script. A chain a page's Proxy
+ * answers for is not heard. The name is borrowed for
  * the call; `heard` must not enter JS. It is heard only while a global-miss
  * hook is set. NULL stops it. Install outside callbacks; an inactive
  * document does not accept a new one, and NULL can still clear it while
@@ -897,8 +900,9 @@ void os64_dom_set_member_asked(os64_dom_t *dom,
  * language's JSON for a page's call (Response.json), which lists as
  * JSON.stringify does. A script libdom runs in the page's window for its
  * own implementation counts as the page's. Not heard: a listing of symbols
- * alone, libdom's own enumerations (JS_GetOwnPropertyNames), another
- * window's script's, and a builtin called with no script on the stack (one
+ * alone, libdom's own enumerations (JS_GetOwnPropertyNames), a listing of
+ * window by a script of another origin (which gets only the names any
+ * origin may reach), and a builtin called with no script on the stack (one
  * a page gave a promise or a timer as its callback), which the engine
  * cannot tell from libdom's own call. Who asks is judged the same way for
  * the questions the two ask hooks hear. It names the

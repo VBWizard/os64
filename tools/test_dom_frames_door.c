@@ -973,14 +973,12 @@ static void door_member_asked_heard(void *opaque, const char *interface, const c
 }
 
 /* A cluster member's `window` and `self` are its proxy: a miss read through
- * them is told to the hook as a bare name's is, a name found is not, and a
- * same-origin child reading the parent's proxy is not the parent's census.
- * A page's questions, told to its ask hooks, and its listings (libjs patches
- * 0063 and 0064) are heard through the window's own proxy as the global,
- * and by the window whose builtin answered them, whichever window's script
- * called it: `parent.hasOwnProperty` is the parent's method. A question or
- * listing about another window made with the asker's own builtins is heard
- * by no window. */
+ * them is told to the hook as a bare name's is, and a name found is not. A
+ * page's questions, told to its ask hooks, and its listings (libjs patches
+ * 0063 and 0064) are heard as the window's global through its own proxy,
+ * and another window's script reading, asking about or listing a window or
+ * its objects is heard by that window's census, never the asker's
+ * (door_census_cases has each form both ways). */
 static void door_miss_cases(door_settled_fn settled)
 {
     DoorPage page;
@@ -1000,7 +998,8 @@ static void door_miss_cases(door_settled_fn settled)
     door_run(first.realm, "assert(parent.noSuchD===undefined,'the parent asked from the child');",
         "frames door miss: the child reads the parent");
     door_check(!strcmp(door_misses, "noSuchA|noSuchB|noSuchC"),
-        "frames door miss: the hook heard the parent's three misses, through the proxy and bare, and nothing else");
+        "frames door miss: the hook heard the parent's three misses, through the proxy and bare, and not the "
+        "read of a child whose census is off");
     if (strcmp(door_misses, "noSuchA|noSuchB|noSuchC"))
         fprintf(stderr, "frames door miss: heard %s\n", door_misses);
     /* What the page then gives a name answers by it and is heard no more;
@@ -1054,16 +1053,16 @@ static void door_miss_cases(door_settled_fn settled)
         "assert(!('noSuchN' in window)&&window.noSuchQ===undefined,'own');",
         "frames door miss: the child asks about the parent, its navigator, and itself");
     static const char parent_wanted[] = "?noSuchG|?noSuchH|list Window|noSuchR|?Navigator.noSuchI|"
-        "?noSuchL|?noSuchP|list Window|?Navigator.noSuchM|list Navigator";
+        "?noSuchK|?noSuchL|list Window|?noSuchP|list Window|?Navigator.noSuchM|list Navigator";
     door_check(!strcmp(parent_heard, parent_wanted),
         "frames door miss: the parent's census heard its own questions, read and listing, each by its kind, "
-        "and the child's made with the parent's methods");
+        "and the child's about the parent");
     if (strcmp(parent_heard, parent_wanted))
         fprintf(stderr, "frames door miss: the parent heard %s\n", parent_heard);
-    door_check(!strcmp(child_heard, "?noSuchO|?noSuchN|noSuchQ"),
-        "frames door miss: the child's census heard its own question and read, and the parent's made with the "
-        "child's methods");
-    if (strcmp(child_heard, "?noSuchO|?noSuchN|noSuchQ"))
+    static const char child_wanted[] = "?noSuchJ|?noSuchO|list Window|?noSuchN|noSuchQ";
+    door_check(!strcmp(child_heard, child_wanted),
+        "frames door miss: the child's census heard its own question and read, and the parent's about the child");
+    if (strcmp(child_heard, child_wanted))
         fprintf(stderr, "frames door miss: the child heard %s\n", child_heard);
     os64_dom_set_member_asked(first.binding, NULL, NULL);
     os64_dom_set_global_asked(first.binding, NULL, NULL);
@@ -1077,6 +1076,156 @@ static void door_miss_cases(door_settled_fn settled)
     os64_dom_set_global_miss(page.binding, NULL, NULL);
     door_close(&page);
     door_check(settled(), "frames door miss: teardown returns every allocation");
+}
+
+/* Every census hook of `binding` into `heard`, or every one off with NULL. */
+static void door_census(os64_dom_t *binding, char *heard)
+{
+    os64_dom_set_global_miss(binding, heard ? door_global_heard : NULL, heard);
+    os64_dom_set_member_miss(binding, heard ? door_member_heard : NULL, heard);
+    os64_dom_set_member_listed(binding, heard ? door_listed_heard : NULL, heard);
+    os64_dom_set_global_asked(binding, heard ? door_asked_heard : NULL, heard);
+    os64_dom_set_member_asked(binding, heard ? door_member_asked_heard : NULL, heard);
+}
+
+/* Whether `heard` is `wanted`, said on stderr when it is not; empties it. */
+static void door_heard_is(char *heard, const char *wanted, const char *name)
+{
+    door_check(!strcmp(heard, wanted), name);
+    if (strcmp(heard, wanted)) fprintf(stderr, "%s: heard \"%s\", wanted \"%s\"\n", name, heard, wanted);
+    heard[0] = 0;
+}
+
+/* THE CENSUS ACROSS WINDOWS (libjs patch 0064, classic.c § THE MEMBER
+ * CENSUS): a window's objects are heard by its own census whichever
+ * window's script reads, asks or lists them, and only while both windows
+ * have their census on; a cross-origin window is heard for nothing; a
+ * removed frame's objects are heard while its provider admits it; a
+ * navigated frame's kept proxy answers for its new window. */
+static void door_census_cases(door_settled_fn settled)
+{
+    DoorPage page;
+    os64_js_outcome_t out;
+    door_check(door_open(&page, true, true) && door_root(&page), "frames door census: parent and its context");
+    const os64_html_node_t *one = door_find(page.document->document, "one");
+    const os64_html_node_t *two = door_find(page.document->document, "two");
+    os64_dom_child_t first = door_child(&page, &page.a, "https://a.test/first");
+    os64_dom_child_t second = door_child(&page, &page.b, "https://b.test/second");
+    os64_dom_context_t *c1 = os64_dom_context_create(page.cluster, page.context, first.binding, one, "first", &out).context;
+    os64_dom_context_t *c2 = os64_dom_context_create(page.cluster, page.context, second.binding, two, "second", &out).context;
+    door_check(c1 && c2, "frames door census: a same-origin child and a cross-origin one");
+    /* The child's constructor hung on the parent before the parent's census
+     * is made is the child's object, named by the child. */
+    door_run(page.realm, "window.HungNavigator=frames[0].Navigator;", "frames door census: the parent hangs a child's object");
+    static char parent_heard[256], child_heard[256], cross_heard[256];
+    parent_heard[0] = child_heard[0] = cross_heard[0] = 0;
+    door_census(page.binding, parent_heard);
+    door_census(first.binding, child_heard);
+    door_census(second.binding, cross_heard);
+
+    door_run(page.realm,
+        "const w=frames[0];"
+        "assert(w.noSuchA===undefined&&!('noSuchB' in w)&&!Object.hasOwn(w,'noSuchC')&&!w.hasOwnProperty('noSuchD'),'w');"
+        "assert(Object.keys(w).length>0&&w.navigator.noSuchE===undefined&&w.Navigator.noSuchF===undefined,'list');"
+        "assert(w.location.noSuchG===undefined&&!('noSuchH' in w.navigator)&&Object.keys(w.navigator).length===0,'m');"
+        "assert(HungNavigator.noSuchW===undefined,'hung');",
+        "frames door census: the parent reads, asks about and lists the child");
+    door_heard_is(parent_heard, "", "frames door census: the parent's census hears none of the child's");
+    door_heard_is(child_heard,
+        "noSuchA|?noSuchB|?noSuchC|?noSuchD|list Window|Navigator.noSuchE|Navigator::noSuchF|Location.noSuchG|"
+        "?Navigator.noSuchH|list Navigator|Navigator::noSuchW",
+        "frames door census: the child's census hears each, by its kind, and the hung constructor as its own");
+    door_run(first.realm,
+        "const w=parent;"
+        "assert(w.noSuchA===undefined&&!('noSuchB' in w)&&!Object.hasOwn(w,'noSuchC')&&!w.hasOwnProperty('noSuchD'),'w');"
+        "assert(Object.keys(w).length>0&&w.navigator.noSuchE===undefined&&w.Navigator.noSuchF===undefined,'list');"
+        "assert(w.location.noSuchG===undefined&&!('noSuchH' in w.navigator)&&Object.keys(w.navigator).length===0,'m');"
+        "assert(top.noSuchI===undefined,'top');",
+        "frames door census: the child reads, asks about and lists the parent");
+    door_heard_is(child_heard, "", "frames door census: the child's census hears none of the parent's");
+    door_heard_is(parent_heard,
+        "noSuchA|?noSuchB|?noSuchC|?noSuchD|list Window|Navigator.noSuchE|Navigator::noSuchF|Location.noSuchG|"
+        "?Navigator.noSuchH|list Navigator|noSuchI",
+        "frames door census: the parent's census hears each, by its kind");
+
+    /* Another origin: a read and a question are refused, and a listing gives
+     * the cross-origin names, none of which is a fact about the window. */
+    door_run(page.realm,
+        "const w=frames[1];denied(()=>w.noSuchX);denied(()=>'noSuchY' in w);denied(()=>w.hasOwnProperty('noSuchZ'));"
+        "assert(Object.getOwnPropertyNames(w).length>0,'cross keys');",
+        "frames door census: the parent reaches for a cross-origin child");
+    door_run(second.realm, "denied(()=>parent.noSuchX);assert(Object.getOwnPropertyNames(parent).length>0,'cross keys');",
+        "frames door census: a cross-origin child reaches for the parent");
+    door_heard_is(parent_heard, "", "frames door census: nothing of another origin, for the parent");
+    door_heard_is(cross_heard, "", "frames door census: nothing of another origin, for the cross-origin child");
+
+    /* Both windows' census, or no line: off in the child, which reads the
+     * parent; then off in the parent, which the child reads. */
+    door_census(first.binding, NULL);
+    door_run(first.realm, "assert(parent.noSuchJ===undefined&&!('noSuchK' in parent.navigator),'asker off');",
+        "frames door census: a child without its census reads the parent");
+    door_heard_is(parent_heard, "", "frames door census: the asker's census off, nothing heard");
+    door_run(page.realm, "assert(frames[0].noSuchL===undefined&&!('noSuchM' in frames[0].navigator),'owner off');",
+        "frames door census: the parent reads a child without its census");
+    door_heard_is(parent_heard, "", "frames door census: the object's census off, nothing heard by the asker");
+    door_census(first.binding, child_heard);
+
+    /* A framed window's prototype chain takes no page's Proxy: each object
+     * on it keeps its prototype, so the census's chain test (the proxy's
+     * tail, JS_CensusChainLacks) meets only the platform's objects there. */
+    door_run(first.realm,
+        "const p=new Proxy({},{});let o=window;"
+        "while((o=Object.getPrototypeOf(o))!==null)"
+        "  assert(!Reflect.setPrototypeOf(o,p),'a Proxy took a place on the chain');",
+        "frames door census: no object on a framed window's chain takes a page's Proxy");
+
+    /* A navigated frame: the parent keeps its proxy and its navigator, and
+     * the frame's next document, of the same origin, takes the context. The
+     * old document's realm is retired, whose provider admits nothing, so its
+     * navigator is heard for nothing; the kept proxy is the window it names
+     * now, whichever realm made it. */
+    door_run(page.realm, "globalThis.kept=frames[0];globalThis.keptNav=frames[0].navigator;",
+        "frames door census: the parent keeps the child's proxy and navigator");
+    os64_dom_child_t next = door_child(&page, &page.a, "https://a.test/next");
+    static char next_heard[256];
+    next_heard[0] = 0;
+    door_census(next.binding, next_heard);
+    door_check(os64_dom_context_replace(c1, 1, next.binding, &out) == OS64_JS_OK,
+        "frames door census: the child's next document replaces it");
+    door_run(page.realm,
+        "assert(keptNav.noSuchO===undefined&&!('noSuchP' in keptNav),'old navigator');"
+        "assert(!('noSuchQ' in kept)&&Object.keys(kept).length>0&&kept.noSuchR===undefined,'kept proxy');",
+        "frames door census: the parent reads the old navigator and the kept proxy");
+    door_heard_is(child_heard, "", "frames door census: a retired realm's objects are heard for nothing");
+    door_heard_is(next_heard, "?noSuchQ|list Window|noSuchR",
+        "frames door census: the kept proxy is heard as the next document's window");
+    door_check(os64_dom_depart_finish(first.binding, &out) == OS64_JS_OK,
+        "frames door census: the replaced document's departure finishes");
+    door_run(page.realm,
+        "assert(keptNav.noSuchO===undefined&&!('noSuchP' in keptNav),'old navigator');"
+        "assert(!('noSuchS' in kept)&&Object.keys(kept).length>0,'kept proxy');",
+        "frames door census: the parent asks again once the departure finished");
+    door_heard_is(child_heard, "", "frames door census: a finished departure's objects are heard for nothing");
+    door_heard_is(next_heard, "?noSuchS|list Window",
+        "frames door census: after the finish the kept proxy is still the next document's window");
+
+    /* A removed frame: the parent keeps the next document's navigator, and
+     * the context is discarded, which retires the document's realm as a
+     * navigation retires the one it replaces; its provider gate then
+     * admits nothing, so nothing is heard. */
+    door_run(page.realm, "globalThis.keptNext=frames[0].navigator;", "frames door census: the parent keeps the navigator");
+    door_check(os64_dom_context_discard(c1, 2, &out) == OS64_JS_OK, "frames door census: the frame is removed");
+    door_run(page.realm,
+        "assert(keptNext.noSuchT===undefined&&!('noSuchU' in keptNext),'removed frame navigator');"
+        "assert(kept.closed===true,'closed');",
+        "frames door census: the parent reads a removed frame's navigator");
+    door_heard_is(next_heard, "", "frames door census: a removed frame's objects are heard for nothing");
+
+    door_census(next.binding, NULL);
+    door_census(second.binding, NULL);
+    door_census(page.binding, NULL);
+    door_close(&page);
+    door_check(settled(), "frames door census: teardown returns every allocation");
 }
 
 /* A page's own script on its own window, which the own-realm paths answer
@@ -2127,6 +2276,7 @@ void dom_frames_door_cases(door_check_fn check, door_settled_fn settled, door_cu
     door_audio_cases(settled);
     door_large_cases(settled);
     door_miss_cases(settled);
+    door_census_cases(settled);
     door_own_realm_cases(settled);
     door_navigation_cases(settled);
     door_reader_name_cases(settled);
