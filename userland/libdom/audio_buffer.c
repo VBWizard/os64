@@ -222,20 +222,28 @@ static JSValue allocate_channels(os64_dom_t *dom, JSContext *ctx, JSValue object
     return object;
 }
 
-JSValue d_audio_decoded_buffer(os64_dom_t *dom, JSContext *ctx, uint32_t channels, uint32_t length, float rate,
-                               void *job)
+JSValue d_audio_render_buffer(os64_dom_t *dom, JSContext *ctx, uint32_t channels, uint32_t length, float rate,
+                              float **planes)
 {
     if (!channels || channels > D_AUDIO_CHANNELS || !length)
-        return d_error(ctx, "EncodingError", "Empty decoded audio");
+        return d_error(ctx, "EncodingError", "Invalid audio dimensions");
     JSClassID id = os64_js_class_id(&buffer_class);
     JSValue value = allocate_channels(dom, ctx, JS_NewObjectClass(ctx, id), channels, length, rate);
     if (!JS_IsException(value)) {
         AudioBuffer *buffer = JS_GetOpaque(value, id);
-        float *planes[D_AUDIO_CHANNELS];
         for (uint32_t i = 0; i < channels; ++i) planes[i] = buffer->data[i].plane->samples;
-        dom->audio_decode->copy(job, planes);
+
     }
     return value;
+}
+
+JSValue d_audio_decoded_buffer(os64_dom_t *dom, JSContext *ctx, uint32_t channels, uint32_t length, float rate,
+                               void *job)
+{
+    float *planes[D_AUDIO_CHANNELS];
+    JSValue buffer = d_audio_render_buffer(dom, ctx, channels, length, rate, planes);
+    if (!JS_IsException(buffer)) dom->audio_decode->copy(job, planes);
+    return buffer;
 }
 
 static JSValue construct(JSContext *ctx, JSValueConst target, int argc, JSValueConst *argv)
@@ -350,8 +358,8 @@ int d_audio_buffer_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     const char *names[] = {"length", "duration", "sampleRate", "numberOfChannels"};
     for (int i = LENGTH; i <= CHANNELS; i++)
         if (d_accessor(dom, ctx, prototype, names[i], member, i, false) < 0) return -1;
-    if (d_method(dom, ctx, prototype, "getChannelData", member, 1, GET_CHANNEL) < 0 ||
-        d_method(dom, ctx, prototype, "copyFromChannel", member, 2, COPY_FROM) < 0 ||
-        d_method(dom, ctx, prototype, "copyToChannel", member, 2, COPY_TO) < 0) return -1;
+    if (d_method(dom, ctx, prototype, "copyFromChannel", member, 2, COPY_FROM) < 0 ||
+        d_method(dom, ctx, prototype, "copyToChannel", member, 2, COPY_TO) < 0 ||
+        d_method(dom, ctx, prototype, "getChannelData", member, 1, GET_CHANNEL) < 0) return -1;
     return 0;
 }
