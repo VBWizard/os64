@@ -20,6 +20,7 @@
  *
  *   tools/test_yonder_media_threads_host.sh */
 
+#include <os64/media_param.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -374,6 +375,37 @@ static void repeated_notes(void)
     os64_media_graph_free(c.graph);
 }
 
+static void oscillator_wake(bool late, int16_t *pcm)
+{
+    Context c = {.rate=48000, .channels=2, .admitted=true};
+    c.graph = os64_media_graph_new(48000, 2, calloc, free);
+    os64_media_queue_init(&c.queue, c.storage, QUANTUM);
+#define CHANGE(...) check(!edit(&c, &(os64_media_graph_change_t){__VA_ARGS__}), #__VA_ARGS__)
+    CHANGE(.op=OS64_GRAPH_CREATE, .node=1, .target=OS64_GRAPH_OSCILLATOR);
+    CHANGE(.op=OS64_GRAPH_WAVE, .node=1);
+    CHANGE(.op=OS64_GRAPH_AUTOMATE, .node=1, .param=1, .target=OS64_PARAM_LINEAR, .a=880, .b=.01);
+    CHANGE(.op=OS64_GRAPH_CONNECT, .node=1);
+    CHANGE(.op=OS64_GRAPH_START, .node=1);
+#undef CHANGE
+    c.running = true;
+    for (unsigned frame = 0; frame <= 384; frame += QUANTUM) {
+        if (late && (frame == 128 || frame == 256)) continue;
+        c.elapsed_us = (frame * 1000 + 47) / 48;
+        bool ring = false;
+        if (late && frame == 384) {
+            c.resumed_us = os64_micros() + 1000;
+            check(!service(&c, &ring) && !ring && !os64_media_queue_count(&c.queue),
+                  "catch-up yields without submitting stale oscillator samples");
+        }
+        c.resumed_us = os64_micros() + 1000;
+        service(&c, &ring);
+        int64_t at;
+        check(ring && os64_media_queue_take(&c.queue, pcm, QUANTUM, &at) == QUANTUM && at == frame,
+              "live oscillator queues the requested context frame");
+    }
+    os64_media_graph_free(c.graph);
+}
+
 static void audio_notify(void) {}
 
 static void offline_driver(void)
@@ -425,6 +457,10 @@ int main(void)
     refused_helper();
     disconnected_source();
     repeated_notes();
+    int16_t steady[QUANTUM*2], late[QUANTUM*2];
+    oscillator_wake(false, steady);
+    oscillator_wake(true, late);
+    check(!memcmp(steady, late, sizeof(steady)), "late oscillator matches uninterrupted stereo PCM");
     offline_driver();
     printf("yonder media threads host: %d checks, %d failed\n", checks, failures);
     return failures ? 1 : 0;

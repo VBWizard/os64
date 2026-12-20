@@ -1,4 +1,4 @@
-#include <os64/media_param.h>
+#include "media_dsp.h"
 #include <math.h>
 
 typedef os64_media_event_t Event;
@@ -57,6 +57,22 @@ static float evaluate(const Param *p, uint32_t next, double t)
     }
     if (start * end <= 0) return start;
     return start * pow(end / start, fraction);
+}
+
+// Exclusive end of a held value. A ramp can begin before its event
+// timestamp, and a target or curve can keep changing after its own.
+double media_param_constant_until(const Param *p, double time)
+{
+    uint32_t next = after(p, time);
+    if (next) {
+        const Segment *s = &p->segments[next - 1];
+        if (s->end > time) return time;
+        if (s->event.kind == OS64_PARAM_TARGET && intrinsic(s, time) != s->event.value)
+            return time;
+    }
+    if (next == p->count) return INFINITY;
+    const Segment *s = &p->segments[next];
+    return ramp(&s->event) ? s->ramp_start : s->event.time;
 }
 
 float os64_media_param_value(const Param *p, double t)

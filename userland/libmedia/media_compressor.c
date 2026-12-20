@@ -112,7 +112,7 @@ void media_compressor_idle(MediaCompressor *s, double rate, uint64_t from, uint6
 }
 
 void media_compress(MediaCompressor *s, float rate, const float values[5], float *const *planes,
-                    unsigned channels)
+                    unsigned channels, unsigned frames)
 {
     if (!s->initialized) {
         s->envelope = 1;
@@ -124,10 +124,10 @@ void media_compress(MediaCompressor *s, float rate, const float values[5], float
     float attack = fmax(.001f, values[3]) * rate, release = values[4] * rate;
     unsigned delay = .006f * rate;
     float decay = 1 - exp(-1 / (.325 * rate));
-    for (unsigned base = 0; base < OS64_GRAPH_FRAMES; base += 32) {
+    for (unsigned base = 0; base < frames; base += 32) {
         float goal = (float)asin(s->detector) / half_pi;
         float speed = envelope_rate(s, goal, attack, release);
-        for (unsigned i = base; i < base + 32; ++i) {
+        for (unsigned i = base; i < base + 32 && i < frames; ++i) {
             if (s->pending) --s->pending;
             if (channels == 1) s->history[1][s->write] = 0;
             float peak = 0;

@@ -9,9 +9,12 @@ typedef struct {
     float table[];
 } MediaWave;
 
+double media_param_constant_until(const os64_media_param_t *, double time);
+
 // The custom format concatenates real and imaginary coefficients.
 MediaWave *media_wave_make(float rate, unsigned shape, const float *data, unsigned count,
                            bool normalize, void *(*allocate)(size_t, size_t));
+void media_wave_advance(const MediaWave *, double *phase, float frequency, uint64_t frames);
 float media_wave_sample(const MediaWave *, double *phase, float frequency);
 
 typedef struct {
@@ -25,5 +28,5 @@ typedef struct {
 void media_compressor_idle(MediaCompressor *, double rate, uint64_t from, uint64_t until,
                            const os64_media_param_t *attack, const os64_media_param_t *release);
 void media_compress(MediaCompressor *, float rate, const float values[5], float *const *planes,
-                    unsigned channels);
+                    unsigned channels, unsigned frames);
 #endif

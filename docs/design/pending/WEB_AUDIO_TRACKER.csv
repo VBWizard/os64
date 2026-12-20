@@ -53,6 +53,7 @@ WA.3,Periodic and constant sources,WA.2,review,,Compare locally rendered graphs 
 WA.3.1,ConstantSourceNode and parameter inputs,WA.2.4,done,#910,Check scheduled modulation
 WA.3.2,PeriodicWave and OscillatorNode,WA.2.4,done,#910,Built-in and custom band-limited tables with frequency and detune
 WA.3.3,Offline comparison page,WA.3.1 WA.3.2,done,#910,Record browser version and numeric differences
+WA.3.4,Advance oscillator phase across missed live frames,WA.3.2,done,#910,ADDED 2026-12-19 after PR review reproduced a phase shift when the live worker skipped a quantum
 
 WA.4,Dynamics compression,WA.3,review,,Check envelope and meter against local captures
 WA.4.1,DynamicsCompressorNode kernel and bindings,WA.3.2,done,#910,Linked channels and lookahead and reduction

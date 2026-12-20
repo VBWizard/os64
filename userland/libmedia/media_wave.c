@@ -103,6 +103,26 @@ static float interpolate(const float *table, unsigned mask, double phase, float 
     return sum;
 }
 
+static void advance(double *phase, unsigned n, double increment)
+{
+    *phase += increment;
+    *phase -= floor(*phase / n) * n;
+    if (*phase >= n) *phase = 0;
+}
+
+void media_wave_advance(const MediaWave *wave, double *phase, float frequency, uint64_t frames)
+{
+    // Use the same Float32 step as sampling. Split long runs so the
+    // product fits the double significand before reducing modulo the table.
+    double step = frequency * wave->scale;
+    while (frames) {
+        unsigned chunk = frames & 0xffffff;
+        advance(phase, wave->size, fmod(step * chunk, wave->size));
+        frames >>= 24;
+        step *= 0x1p24;
+    }
+}
+
 float media_wave_sample(const MediaWave *wave, double *phase, float frequency)
 {
     float increment = frequency * wave->scale;
@@ -114,8 +134,6 @@ float media_wave_sample(const MediaWave *wave, double *phase, float frequency)
     const float *table = wave->table + n * b;
     float a = interpolate(table, n - 1, *phase, step);
     float z = b + 1 < wave->bands ? interpolate(table + n, n - 1, *phase, step) : a;
-    *phase += increment;
-    *phase -= floor(*phase / n) * n;
-    if (*phase >= n) *phase = 0;
+    advance(phase, n, increment);
     return a + (band - b) * (z - a);
 }

@@ -93,7 +93,7 @@ static uint64_t service(Context *c, bool *ring)
     if (connected && os64_media_queue_room(&c->queue) < QUANTUM) return 3;
     float left[QUANTUM] = {0}, right[QUANTUM] = {0};
     float *stereo[] = {left, right};
-    os64_media_graph_render(c->graph, first, stereo);
+    if (!os64_media_graph_render_step(c->graph, first, stereo)) return 0;
     if (connected) {
         int16_t pcm[2 * QUANTUM];
         os64_media_channels_stereo_s16(left, right, QUANTUM, pcm);

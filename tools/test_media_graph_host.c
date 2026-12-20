@@ -261,6 +261,63 @@ static void idle_release(void)
     assert(fabs(continuous-late)<1e-5 && isfinite(b));
 }
 
+enum pitch_case { STEADY, RAMP, K_RATE_DETUNE, MODULATED, K_RATE_ONSET, NEGATIVE_STEP };
+
+static os64_media_graph_t *oscillator(unsigned start, enum pitch_case mode)
+{
+    os64_media_graph_t *g = os64_media_graph_new(48000, 1, calloc, free);
+    assert(g);
+    OK(OS64_GRAPH_CREATE, 1, OS64_GRAPH_OSCILLATOR);
+    OK(OS64_GRAPH_WAVE, 1);
+    OK(OS64_GRAPH_CONNECT, 1, 0);
+    if (mode == K_RATE_ONSET) {
+        OK(OS64_GRAPH_RATE, 1, .param=1, .a=1);
+        OK(OS64_GRAPH_AUTOMATE, 1, OS64_PARAM_SET, 1, 330, 91./48000);
+    } else if (mode == NEGATIVE_STEP) {
+        OK(OS64_GRAPH_AUTOMATE, 1, OS64_PARAM_SET, 1, -330, 0);
+        OK(OS64_GRAPH_AUTOMATE, 1, OS64_PARAM_SET, 1, 880, 256./48000);
+    } else if (mode == RAMP || mode == K_RATE_DETUNE) {
+        OK(OS64_GRAPH_AUTOMATE, 1, OS64_PARAM_SET, 1, -330, 0);
+        OK(OS64_GRAPH_AUTOMATE, 1, OS64_PARAM_LINEAR, 1, 880, 384./48000);
+        OK(OS64_GRAPH_AUTOMATE, 1, OS64_PARAM_SET, 2, 1200, 160./48000);
+        OK(OS64_GRAPH_AUTOMATE, 1, OS64_PARAM_LINEAR, 2, -600, 320./48000);
+    }
+    if (mode == K_RATE_DETUNE) OK(OS64_GRAPH_RATE, 1, .param=2, .a=1);
+    if (mode == MODULATED) {
+        OK(OS64_GRAPH_CREATE, 2, OS64_GRAPH_CONSTANT);
+        OK(OS64_GRAPH_AUTOMATE, 2, OS64_PARAM_SET, 1, 123, 0);
+        OK(OS64_GRAPH_CONNECT, 2, 1, 1);
+        OK(OS64_GRAPH_START, 2, .a=148./48000);
+        OK(OS64_GRAPH_STOP, 2, .a=271./48000);
+    }
+    OK(OS64_GRAPH_START, 1, .a=start/48000.);
+    return g;
+}
+
+static void oscillator_gap(unsigned start, unsigned resume, enum pitch_case mode, bool late_start)
+{
+    os64_media_graph_t *g = oscillator(start, mode);
+    float block[128], *out[] = {block}, expected[128];
+    for (unsigned first = 0; first < resume + 128; first += 128) {
+        os64_media_graph_render(g, first, out);
+        for (unsigned i = 0; i < 128; ++i)
+            if (first+i >= resume && first+i < resume+128) expected[first+i-resume] = block[i];
+    }
+    os64_media_graph_free(g);
+    g = oscillator(start, mode);
+    if (!late_start) os64_media_graph_render(g, 0, out);
+    os64_media_graph_render(g, resume, out);
+    for (unsigned i = 0; i < 128; ++i) assert(block[i] == expected[i]);
+    if (mode == STEADY) {
+        // The Float32 table increment at 440 Hz repeats its phase after
+        // 2^34 frames. A long held note should still take one visit.
+        uint64_t later = (UINT64_C(1) << 34) + resume;
+        assert(os64_media_graph_render_step(g, later, out));
+        for (unsigned i = 0; i < 128; ++i) assert(block[i] == expected[i]);
+    }
+    os64_media_graph_free(g);
+}
+
 static unsigned allocations, fail_at, outstanding;
 static void *limited(size_t n, size_t size)
 {
@@ -396,5 +453,12 @@ int main(void)
     bounded_loop(1,256);
     bounded_loop(.5,512);
     idle_release();
+    oscillator_gap(0, 256, STEADY, false);
+    oscillator_gap(167, 293, STEADY, true);
+    oscillator_gap(0, 256, NEGATIVE_STEP, false);
+    oscillator_gap(165, 411, RAMP, true);
+    oscillator_gap(0, 384, K_RATE_DETUNE, false);
+    oscillator_gap(0, 293, MODULATED, false);
+    oscillator_gap(101, 256, K_RATE_ONSET, true);
     puts("Web Audio graph checks passed");
 }

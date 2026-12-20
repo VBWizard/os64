@@ -560,10 +560,10 @@ static void add(Graph *g, unsigned index, unsigned param, float **out, unsigned 
     }
 }
 
-static unsigned parameter(Graph *g, unsigned index, unsigned slot, uint64_t first, float *out)
+static unsigned parameter(Graph *g, unsigned index, unsigned slot, uint64_t first, unsigned length, float *out)
 {
     Param *p = &g->node[index]->param[slot - 1];
-    unsigned frames = p->control_rate ? 1 : QUANTUM;
+    unsigned frames = p->control_rate ? 1 : length;
     os64_media_param_render(&p->timeline, first, frames, g->rate, out);
     add(g, index, slot, &out, 1, frames);
     Node *n = g->node[index];
@@ -590,13 +590,13 @@ static double wrap(double x, double lo, double hi)
     return result < hi ? result : lo;
 }
 
-static void loop_block(Node *n, double hz, uint64_t first, double step, float **out)
+static void loop_block(Node *n, double hz, uint64_t first, unsigned frames, double step, float **out)
 {
     os64_media_buffer_source_t *v = &n->voice;
     double lo = fmax(0, n->loop_start * hz), hi = fmin(v->length, n->loop_end * hz);
     if (!(lo >= 0 && hi > lo)) { lo = 0; hi = v->length; }
     uint64_t from = first > v->next_frame ? first : v->next_frame;
-    uint64_t until = first + QUANTUM;
+    uint64_t until = first + frames;
     if (v->stop_frame < until) until = v->stop_frame;
     double x = v->position + v->step * (v->next_frame - v->segment_frame);
     double skipped = step * (from - v->next_frame);
@@ -632,7 +632,7 @@ static void loop_block(Node *n, double hz, uint64_t first, double step, float **
         x += step;
         if (bounded) remaining -= fabs(step);
     }
-    if ((bounded && remaining <= 0 && from <= first + QUANTUM) || v->stop_frame <= first + QUANTUM) {
+    if ((bounded && remaining <= 0 && from <= first + frames) || v->stop_frame <= first + frames) {
         v->ended = true;
         v->ended_frame = at < v->stop_frame ? at : v->stop_frame;
     }
@@ -645,26 +645,32 @@ static void loop_block(Node *n, double hz, uint64_t first, double step, float **
     }
 }
 
-static void source(Graph *g, unsigned index, uint64_t first, float **out)
+static float oscillator_hz(double rate, float frequency, float detune)
+{
+    double hz = frequency * pow(2, detune / 1200.0);
+    return fmin(rate / 2, fmax(-rate / 2, hz));
+}
+
+static void source(Graph *g, unsigned index, uint64_t first, unsigned frames, float **out)
 {
     Node *n = g->node[index];
     os64_media_buffer_source_t *v = &n->voice;
     if (!n->started || v->ended) return;
     if (n->kind == OS64_GRAPH_BUFFER && v->length) {
         float rate, detune;
-        parameter(g, index, 1, first, &rate);
-        parameter(g, index, 2, first, &detune);
+        parameter(g, index, 1, first, frames, &rate);
+        parameter(g, index, 2, first, frames, &detune);
         if (detune > 153600) detune = 153600;
         if (detune < -153600) detune = -153600;
         double step = rate * v->rate_ratio * pow(2, detune / 1200.0);
         // The first emitted sample falls after a fractional onset. Advance
         // the playhead by the elapsed fraction at the onset quantum's rate.
-        if (n->start_fraction && v->start_frame < first + QUANTUM) {
+        if (n->start_fraction && v->start_frame < first + frames) {
             v->position += n->start_fraction * step;
             n->start_fraction = 0;
         }
         if (n->loop) {
-            loop_block(n, v->rate_ratio * g->rate, first, step, out);
+            loop_block(n, v->rate_ratio * g->rate, first, frames, step, out);
             return;
         }
         const os64_media_buffer_region_t *r = n->region.duration >= 0 ? &n->region : NULL;
@@ -673,7 +679,7 @@ static void source(Graph *g, unsigned index, uint64_t first, float **out)
             os64_media_buffer_source_render_region(v, v->next_frame, gap > UINT32_MAX ? UINT32_MAX : (uint32_t)gap,
                                                     rate, detune, r, NULL);
         }
-        os64_media_buffer_source_render_region(v, first, QUANTUM, rate, detune, r, out);
+        os64_media_buffer_source_render_region(v, first, frames, rate, detune, r, out);
         return;
     }
     uint64_t end = v->stop_frame;
@@ -681,32 +687,40 @@ static void source(Graph *g, unsigned index, uint64_t first, float **out)
     // processing. An empty source ends on the first render even for a
     // future start, as tested by audiobuffersource-start-null-buffer.html.
     if (n->kind == OS64_GRAPH_BUFFER) end = first;
-    if (end <= first + QUANTUM) { v->ended = true; v->ended_frame = end; }
-    if (end <= first || v->start_frame >= first + QUANTUM) return;
+    if (end <= first + frames) { v->ended = true; v->ended_frame = end; }
+    if (end <= first || v->start_frame >= first + frames) return;
     float values[QUANTUM];
-    unsigned count = parameter(g, index, 1, first, values);
+    unsigned count = parameter(g, index, 1, first, frames, values);
     if (n->kind == OS64_GRAPH_OSCILLATOR) {
+        // The skipped interval has constant pitch. Its value can differ
+        // from the one at the start of this block.
+        uint64_t from = g->rendered_until > v->start_frame ? g->rendered_until : v->start_frame;
+        if (from < first) {
+            float hz, cents;
+            parameter(g, index, 1, from, 1, &hz);
+            parameter(g, index, 2, from, 1, &cents);
+            media_wave_advance(n->wave, &n->phase, oscillator_hz(g->rate, hz, cents), first - from);
+        }
         float detune[QUANTUM];
-        unsigned cents = parameter(g, index, 2, first, detune);
-        for (unsigned i = 0; i < QUANTUM; ++i) {
+        unsigned cents = parameter(g, index, 2, first, frames, detune);
+        for (unsigned i = 0; i < frames; ++i) {
             if (first + i < v->start_frame || first + i >= end) continue;
-            double hz = values[count == 1 ? 0 : i] * pow(2, detune[cents == 1 ? 0 : i] / 1200.0);
-            float frequency = fmin(g->rate / 2, fmax(-g->rate / 2, hz));
+            float frequency = oscillator_hz(g->rate, values[count == 1 ? 0 : i], detune[cents == 1 ? 0 : i]);
             out[0][i] = media_wave_sample(n->wave, &n->phase, frequency);
         }
         return;
     }
-    for (unsigned i = 0; i < QUANTUM; ++i)
+    for (unsigned i = 0; i < frames; ++i)
         if (first + i >= v->start_frame && first + i < end)
             out[0][i] = values[count == 1 ? 0 : i];
 }
 
-void os64_media_graph_render(Graph *g, uint64_t first, float *const *planes)
+static void render_block(Graph *g, uint64_t first, unsigned frames, float *const *planes)
 {
-    if (g->dirty) order(g);
     g->tail = false;
     for (unsigned k = 0; k < g->size; ++k) {
         unsigned index = g->order[k];
+        if (!index && !planes) continue;
         Node *n = g->node[index];
         if (n->kind == OS64_GRAPH_GAIN || n->compressor || !index) {
             unsigned channels = 1;
@@ -725,39 +739,88 @@ void os64_media_graph_render(Graph *g, uint64_t first, float *const *planes)
         float *out[CHANNELS];
         for (unsigned c = 0; c < n->channels; ++c) {
             out[c] = index ? n->samples[c] : planes[c];
-            for (unsigned i = 0; i < QUANTUM; ++i) out[c][i] = 0;
+            for (unsigned i = 0; i < frames; ++i) out[c][i] = 0;
         }
         if (!index || n->kind == OS64_GRAPH_MERGER || n->kind == OS64_GRAPH_SPLITTER) {
-            if (!n->muted) add(g, index, 0, out, n->channels, QUANTUM);
+            if (!n->muted) add(g, index, 0, out, n->channels, frames);
         }
         else if (n->compressor) {
             if (n->muted && !n->tail) continue;
-            if (!n->muted) add(g, index, 0, out, n->channels, QUANTUM);
+            if (!n->muted) add(g, index, 0, out, n->channels, frames);
             float values[5];
-            for (unsigned j = 0; j < 5; ++j) parameter(g, index, j + 1, first, &values[j]);
+            for (unsigned j = 0; j < 5; ++j) parameter(g, index, j + 1, first, frames, &values[j]);
             if (first > g->rendered_until && n->compressor->initialized)
                 media_compressor_idle(n->compressor, g->rate, g->rendered_until, first,
                                       &n->param[3].timeline, &n->param[4].timeline);
-            media_compress(n->compressor, g->rate, values, out, n->channels);
+            media_compress(n->compressor, g->rate, values, out, n->channels, frames);
             n->tail = n->compressor->pending;
             if (n->tail) g->tail = true;
         } else if (n->kind == OS64_GRAPH_GAIN) {
             if (n->muted) continue;
-            add(g, index, 0, out, n->channels, QUANTUM);
+            add(g, index, 0, out, n->channels, frames);
             float gain[QUANTUM];
-            unsigned count = parameter(g, index, 1, first, gain);
-            os64_media_channels_gain(out, n->channels, QUANTUM, gain, count);
+            unsigned count = parameter(g, index, 1, first, frames, gain);
+            os64_media_channels_gain(out, n->channels, frames, gain, count);
         } else {
-            source(g, index, first, out);
+            source(g, index, first, frames, out);
             // source() needs storage for the buffer's planes even when a
             // silent block contributes one channel to a downstream mix.
             if (n->kind == OS64_GRAPH_BUFFER) {
                 os64_media_buffer_source_t *v = &n->voice;
-                bool playing = v->length && v->start_frame < first + QUANTUM &&
+                bool playing = v->length && v->start_frame < first + frames &&
                                (!v->ended || v->ended_frame > first);
                 n->channels = playing ? v->channels : 1;
             }
         }
     }
-    g->rendered_until = first + QUANTUM;
+    g->rendered_until = first + frames;
+}
+
+// Find the first missed quantum that needs per-frame processing. An
+// incoming parameter connection needs the actual upstream samples from
+// that interval. Reusing the current block would shift modulation in time.
+static uint64_t oscillator_work(Graph *g, uint64_t first)
+{
+    uint64_t cursor = g->rendered_until, work = first;
+    for (unsigned i = 1; i < g->size && work > cursor; ++i) {
+        Node *n = g->node[i];
+        if (n->kind != OS64_GRAPH_OSCILLATOR || !n->started || n->voice.ended) continue;
+        uint64_t start = n->voice.start_frame > cursor ? n->voice.start_frame : cursor;
+        if (start >= work || start >= n->voice.stop_frame) continue;
+        uint64_t change = start;
+        if (g->begin[i] == g->begin[i + 1]) {
+            // A k-rate control is sampled at the quantum boundary even
+            // when the oscillator starts partway through that quantum.
+            uint64_t boundary = start - (start - cursor) % QUANTUM;
+            double t = boundary / g->rate;
+            double until = fmin(media_param_constant_until(&n->param[0].timeline, t),
+                                media_param_constant_until(&n->param[1].timeline, t));
+            if (!isfinite(until)) continue;
+            change = frame(g, until);
+            if (change >= work || change >= n->voice.stop_frame) continue;
+            if (change < start) change = start;
+        }
+        work = cursor + (change - cursor) / QUANTUM * QUANTUM;
+    }
+    return work;
+}
+
+bool os64_media_graph_render_step(Graph *g, uint64_t first, float *const *planes)
+{
+    if (g->dirty) order(g);
+    if (first > g->rendered_until) {
+        uint64_t from = oscillator_work(g, first);
+        if (from < first) {
+            uint64_t gap = first - from;
+            render_block(g, from, gap > QUANTUM ? QUANTUM : (unsigned)gap, NULL);
+            if (gap > QUANTUM) return false;
+        }
+    }
+    render_block(g, first, QUANTUM, planes);
+    return true;
+}
+
+void os64_media_graph_render(Graph *g, uint64_t first, float *const *planes)
+{
+    while (!os64_media_graph_render_step(g, first, planes)) {}
 }

@@ -71,12 +71,15 @@ typedef enum {
 } os64_media_graph_result_t;
 
 // The caller serializes edits, reads and rendering. Allocation and release
-// occur on the control thread. A render writes one planar quantum.
+// occur on the control thread. A completed render writes one planar quantum.
 os64_media_graph_t *os64_media_graph_new(double rate, uint32_t channels,
         void *(*allocate)(size_t, size_t), void (*release)(void *));
 void os64_media_graph_free(os64_media_graph_t *);
 os64_media_graph_result_t os64_media_graph_edit(os64_media_graph_t *,
         os64_media_graph_change_t *, double now);
+// The live worker yields between catch-up blocks. False means the graph
+// advanced through missed input and left the output planes untouched.
+bool os64_media_graph_render_step(os64_media_graph_t *, uint64_t first, float *const *planes);
 void os64_media_graph_render(os64_media_graph_t *, uint64_t first, float *const *planes);
 // Earliest due source time, or UINT64_MAX. audible includes a connected
 // source in the requested lead interval, independent of device admission.

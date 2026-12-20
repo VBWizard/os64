@@ -113,6 +113,14 @@ links channels, uses 6 ms lookahead, 32-frame envelope updates, a soft knee,
 adaptive release and a separate reduction meter. Keep Float32 signal paths
 and disable arithmetic reassociation. Measure numerical differences.
 
+A late live render advances oscillator phase from the later of the last
+render boundary and the scheduled start. For a steady pitch the renderer
+adds the missed wavetable increments directly. When frequency or detune
+varies, or another node supplies modulation, it processes the missed input
+in graph order and discards the output. The worker yields to other contexts
+between catch-up quanta. The final partial interval ends at the requested
+frame, where the next queued block begins.
+
 When the last lookahead samples drain, the live worker can sleep. On the
 next render, the graph advances the compressor through the skipped context
 frames with silent input and scheduled attack and release values. Once the
