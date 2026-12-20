@@ -841,7 +841,7 @@ bool os64_dom_storage_walk(const void *bytes, size_t length,
  * NULL can still clear it while the binding remains open. Every census hook
  * of a window hears that window and its objects, whichever same-origin
  * window's script reached them, while the census is on in both windows;
- * a window of another origin is heard for nothing. */
+ * a script of another origin is heard for nothing, whatever it reaches. */
 void os64_dom_set_global_miss(os64_dom_t *dom, void (*heard)(void *opaque, const char *name),
                               void *opaque);
 
@@ -857,7 +857,9 @@ void os64_dom_set_global_miss(os64_dom_t *dom, void (*heard)(void *opaque, const
  * an interface with named properties, and the language's own. A page's own
  * objects, any other object whose prototype chain merely passes through
  * one of these, and a lookup that starts at one of them for another
- * receiver (a forward, `super`) are not heard.
+ * receiver (a forward, `super`) are not heard, save one that begins at an
+ * exotic prototype for a receiver whose plain chain reaches it without the
+ * name, which the engine hears as that receiver's (libjs CONTRACT.md).
  * The answer the page gets is unchanged; the names are borrowed for the
  * call, and `heard` must not enter JS. It is heard only while a global-miss
  * hook is set (os64_dom_set_global_miss). NULL stops it. Install outside

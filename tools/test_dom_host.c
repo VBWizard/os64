@@ -789,6 +789,11 @@ static void dom_member_miss_cases(void)
               "CanvasRenderingContext2D.noSuchA|DOMPoint.noSuchB|DOMPointReadOnly.noSuchB|EventTarget.noSuchC|"
               "URL.noSuchD|DOMPoint.noSuchE|",
               "member miss: an instance of a platform interface, by its own interface");
+    /* The language's own lookups count as a page's: JSON.stringify asks
+     * each instance it meets for toJSON. */
+    miss_form(&f,&m,"JSON.stringify({q:new URLSearchParams('a=1'),e:new DOMException('x')});",
+              "URLSearchParams.toJSON|DOMException.toJSON|",
+              "member miss: JSON.stringify's toJSON on an instance whose interface has none");
     /* Three families are not: a node or an event, a style declaration, and
      * an interface with named properties; nor the language's instances, a
      * page's subclass, or a page's Proxy over an instance, whose traps the
@@ -833,8 +838,9 @@ static void dom_member_miss_cases(void)
  * names them (JS_IsLanguagePrototype): driven from every constructor on
  * window, an object made over a language prototype is heard for nothing
  * and one over a platform interface's is heard, unless one of the three
- * families keeps it out. The browser's own scripts, running a stream and
- * a body to their ends, leave no instance line. */
+ * families keeps it out, some of each side pinned by name. The browser's
+ * own scripts, running a stream and a body to their ends, leave no
+ * instance line. */
 static void dom_member_instance_cases(void)
 {
     DomFixture f=fixture_new(NULL);
@@ -865,6 +871,12 @@ static void dom_member_instance_cases(void)
     uint32_t count=0;
     check(JS_GetOwnPropertyNames(ctx,&own,&count,global,JS_GPN_STRING_MASK)==0,"instances: window's own names");
     unsigned language=0,platform=0,quiet_platform=0;
+    /* Some by name, so a family wrongly kept out, or let in, is caught. */
+    static const struct { const char *name; bool heard; } kPinned[]={
+        {"DOMPoint",true},{"URL",true},{"CanvasRenderingContext2D",true},{"URLSearchParams",true},
+        {"DOMException",true},{"HTMLCollection",false},{"CSSStyleDeclaration",false},
+        {"HTMLParagraphElement",false},{"Event",false}};
+    bool pinned_met[sizeof(kPinned)/sizeof(kPinned[0])]={0};
     for(uint32_t i=0;i<count;i++){
         JSPropertyDescriptor desc;
         if(JS_GetOwnProperty(ctx,&desc,global,own[i].atom)<=0) continue;
@@ -887,6 +899,13 @@ static void dom_member_instance_cases(void)
             }
             else if(m.heard) platform++;
             else quiet_platform++;
+            for(size_t p=0;p<sizeof(kPinned)/sizeof(kPinned[0]);p++){
+                if(strcmp(name,kPinned[p].name)) continue;
+                pinned_met[p]=true;
+                if((m.heard!=0)!=kPinned[p].heard)
+                    fprintf(stderr,"instances: %s heard %u, wanted %s\n",name,m.heard,kPinned[p].heard?"heard":"quiet");
+                check((m.heard!=0)==kPinned[p].heard,"instances: a pinned interface heard or quiet as named");
+            }
             JS_FreeCString(ctx,name);
         }
         JS_FreeValue(ctx,proto);
@@ -894,6 +913,10 @@ static void dom_member_instance_cases(void)
     }
     JS_FreePropertyEnum(ctx,own,count);
     JS_FreeValue(ctx,global);
+    for(size_t p=0;p<sizeof(kPinned)/sizeof(kPinned[0]);p++){
+        if(!pinned_met[p]) fprintf(stderr,"instances: %s is not on window\n",kPinned[p].name);
+        check(pinned_met[p],"instances: each pinned interface is on window");
+    }
     if(language<20||platform<20||quiet_platform<20)
         fprintf(stderr,"instances: language %u, platform heard %u, platform not heard %u\n",language,platform,quiet_platform);
     check(language>=20&&platform>=20&&quiet_platform>=20,

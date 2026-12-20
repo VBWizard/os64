@@ -1240,13 +1240,12 @@ It now hears both, and no answer a page gets changes.
   `values`, `entries`, `getOwnPropertyNames`, `getOwnPropertyDescriptors`,
   `Reflect.ownKeys`, `for-in`, a spread, `Object.assign` and
   `JSON.stringify` list; `getOwnPropertySymbols` does not.
-- **The object asked is the object heard**, as for a read: a window (its
-  proxy, whichever same-origin window's script asks), or a watched object
-  itself, each heard by the census of the window it belongs to;
-  not an object whose chain passes through one, not a window of another
-  origin, and not a page's `Proxy` over a watched object, which is the
-  page's object. A chain a page's
-  `Proxy` is on is not heard, and none of its traps runs for the census.
+- **A question is heard as a read is**, by the object asked or, for an
+  instance of a watched interface, by that interface, in the census of the
+  window that made it and only for a script of that window's origin
+  (YONDER_DIAGNOSTICS.md says which objects). A page's `Proxy` over a
+  watched object is the page's object, a chain a page's `Proxy` is on is
+  not heard, and none of its traps runs for the census.
 - **A script is asking.** A builtin runs in the window its method came
   from, so a frame's `parent.hasOwnProperty('x')` runs in the parent, and
   the parent's census hears it (libjs patch 0064: a window's objects are
@@ -1386,11 +1385,12 @@ hears both, and no answer a page gets changes.
   reached it (libjs patch 0064), so `parent.navigator.x` is a line of the
   parent's census, and a read or a question through a window proxy is the
   window it shows now. Heard while the census is on in both windows, the
-  script's and the object's, and only what the script may lawfully reach:
-  a window of another origin refuses a read and a question, and its
-  listing gives only the names any origin may reach, so none of them is a
-  line. A removed or navigated frame's objects are heard while libdom may
-  still enter that window's provider, and its gate alone decides; a
+  script's and the object's, and only for a script of the window's own
+  origin: a window of another origin refuses a read and a question, and
+  its listing, or its `location`'s, gives only the names any origin may
+  reach, so none of them is a line. A removed or navigated frame's
+  objects are heard while libdom may still enter that window's provider,
+  and its gate alone decides; a
   removal discards the frame's document and retires its realm, so what a
   page kept of it is heard for nothing.
 - **An instance of a platform interface is heard as that interface**:
@@ -1436,11 +1436,15 @@ of a name adds its line) and reads no clock.
 
 Tests: `tools/test_js_prepare.py` (0064's placement and pins); the DOM
 host's `member-miss` part (each kind of instance heard and left out, the
-language's prototypes driven from every constructor on window, and the
+language's prototypes driven from every constructor on window with some
+of each side pinned by name, `JSON.stringify`'s `toJSON` on an instance,
+and the
 browser's own scripts run to their ends), its `frames-door` part (each
 form both ways between windows, instances in windows with an origin,
-nothing of another origin, the census off in either window, a navigated
-frame's kept proxy and a removed frame), its `web-audio` part (a live
+nothing of another origin, a cross-origin frame's `location` listed and
+asked about, the census off in either window, a navigated frame's kept
+proxy, with the window's global-miss hook set and cleared, and a removed
+frame), its `web-audio` part (a live
 context and source with the census on); and yonder's diag cases (an
 instance's lines, `then` read and asked, and with the frames' switch on a
 page's timer reading its frame's window). The page to look at is

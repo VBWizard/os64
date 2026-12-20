@@ -617,11 +617,13 @@ void os64_dom_set_global_miss(os64_dom_t *dom, void (*heard)(void *opaque, const
  * page let go is asked for only if an object this realm made at its address
  * is marked: one starts unmarked, and this binding marks only as it makes a
  * new table, which replaces the whole of the old one.
+ * A question or listing about the global or an entry is heard only for an
+ * asker that may reach it (census_asker_may).
  * A window proxy is marked from birth (d_window_proxy) and is no entry: a
  * question or listing that reaches it is about the window it names now,
  * which census_proxy_window answers whichever realm's handler it arrived
- * at, since the realm that made a context's proxy may be one of that
- * context's earlier documents. */
+ * at, since the realm that made a context's proxy need not be the window
+ * it names. */
 typedef struct DCensus {
     const void *object;
     char *name;
@@ -677,22 +679,47 @@ static void member_miss(void *opaque, JSValueConst object, const char *name)
     }
 }
 
-/* The window a marked window proxy names, when the script asking may reach
- * it: the context's current window, of the asking settings' origin. NULL
- * for a context with no window, with no settings asking, or another origin:
- * a cross-origin window's question is refused before it has an answer, and
- * its listing is of its cross-origin names, no fact about the window. */
+/* Whether the script asking (the current settings) is of `dom`'s origin:
+ * false for a window with no origin, and for an asker that cannot be named
+ * (no settings asking, or none of the cluster's live windows). */
+static bool census_asker_of_origin(os64_dom_t *dom)
+{
+    if (dom->binding_origin == NULL) return false;
+    os64_dom_t *source = d_settings_binding(dom, OS64_JS_SETTINGS_CURRENT);
+    return source != NULL && way_origin_same(dom->binding_origin, source->binding_origin);
+}
+
+/* Whether a question or listing about `dom`'s global or one of its table's
+ * objects is heard for the script asking: always for a window with no
+ * origin, which grants every window access (member_access), or in no
+ * cluster, which has no windows to name an asker among (d_settings_binding)
+ * and no window of another origin; otherwise only for an asker of its
+ * origin (census_asker_of_origin), so an asker that cannot be named is not
+ * heard. Another origin may still reach such an object, the guarded
+ * Location, whose listing for it is the cross-origin names, no fact about
+ * the window. */
+static bool census_asker_may(os64_dom_t *dom)
+{
+    return dom->binding_origin == NULL || dom->cluster == NULL || census_asker_of_origin(dom);
+}
+
+/* The window a marked window proxy names, when its census is on and the
+ * script asking may reach it: the context's current window, its global-miss
+ * hook set, of the asking settings' origin. NULL for a context with no
+ * window, a window with its global-miss hook cleared or with no origin, no
+ * settings asking, or another origin: a cross-origin window's question is
+ * refused before it has an answer, and its listing is of its cross-origin
+ * names, no fact about the window. */
 static os64_dom_t *census_proxy_window(os64_dom_t *target)
 {
-    if (target == NULL || target->binding_origin == NULL) return NULL;
-    os64_dom_t *source = d_settings_binding(target, OS64_JS_SETTINGS_CURRENT);
-    return source != NULL && way_origin_same(target->binding_origin, source->binding_origin) ? target : NULL;
+    return target != NULL && target->global_miss != NULL && census_asker_of_origin(target) ? target : NULL;
 }
 
 /* A page's question about a watched object that found a name missing
- * (os64_dom_set_member_asked), named as member_miss names a lookup's. A
- * question about a window proxy is a question about that window's global,
- * told to its own global ask hook (global_asked). */
+ * (os64_dom_set_member_asked), named as member_miss names a lookup's, heard
+ * only for an asker census_asker_may admits. A question about a window
+ * proxy is a question about that window's global, told to its own global
+ * ask hook (global_asked) when census_proxy_window names the window. */
 static void member_asked(void *opaque, JSValueConst object, const char *name)
 {
     os64_dom_t *dom = opaque;
@@ -703,7 +730,7 @@ static void member_asked(void *opaque, JSValueConst object, const char *name)
         return;
     }
     const DCensus *entry = census_find(dom, object);
-    if (entry == NULL) return;
+    if (entry == NULL || !census_asker_may(dom)) return;
     if (dom->member_asked != NULL && d_provider_enter(dom)) {
         dom->member_asked(dom->member_asked_opaque, entry->name, name, entry->statics);
         d_provider_leave(dom);
@@ -712,8 +739,9 @@ static void member_asked(void *opaque, JSValueConst object, const char *name)
 
 /* A page's listing of the own names of the global object or a watched one
  * (os64_dom_set_member_listed): the engine hands over the global object,
- * which is heard as `Window`, a marked one, which is heard as the table
- * says, or a window proxy, heard as `Window` by the window it names. */
+ * which is heard as `Window`, or a marked one, which is heard as the table
+ * says, each only for an asker census_asker_may admits; or a window proxy,
+ * heard as `Window` by the window census_proxy_window names. */
 static void member_listed(void *opaque, JSValueConst object)
 {
     os64_dom_t *dom = opaque;
@@ -724,11 +752,14 @@ static void member_listed(void *opaque, JSValueConst object)
         dom = census_proxy_window(target);
         if (dom == NULL) return;
     }
-    else if (dom->window == NULL || JS_VALUE_GET_PTR(object) != JS_VALUE_GET_PTR(dom->window->value)) {
-        const DCensus *entry = census_find(dom, object);
-        if (entry == NULL) return;
-        name = entry->name;
-        statics = entry->statics;
+    else {
+        if (dom->window == NULL || JS_VALUE_GET_PTR(object) != JS_VALUE_GET_PTR(dom->window->value)) {
+            const DCensus *entry = census_find(dom, object);
+            if (entry == NULL) return;
+            name = entry->name;
+            statics = entry->statics;
+        }
+        if (!census_asker_may(dom)) return;
     }
     if (dom->member_listed != NULL && d_provider_enter(dom)) {
         dom->member_listed(dom->member_listed_opaque, name, statics);

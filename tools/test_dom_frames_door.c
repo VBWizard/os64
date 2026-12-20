@@ -1099,9 +1099,11 @@ static void door_heard_is(char *heard, const char *wanted, const char *name)
 /* THE CENSUS ACROSS WINDOWS (libjs patch 0064, classic.c § THE MEMBER
  * CENSUS): a window's objects are heard by its own census whichever
  * window's script reads, asks or lists them, and only while both windows
- * have their census on; a cross-origin window is heard for nothing; a
+ * have their census on; a cross-origin window, and whatever a script of
+ * another origin reaches of a window, is heard for nothing; a
  * removed frame's objects are heard while its provider admits it; a
- * navigated frame's kept proxy answers for its new window. */
+ * navigated frame's kept proxy answers for its new window while that
+ * window's global-miss hook is set. */
 static void door_census_cases(door_settled_fn settled)
 {
     DoorPage page;
@@ -1179,6 +1181,29 @@ static void door_census_cases(door_settled_fn settled)
         "frames door census: a cross-origin child reaches for the parent");
     door_heard_is(parent_heard, "", "frames door census: nothing of another origin, for the parent");
     door_heard_is(cross_heard, "", "frames door census: nothing of another origin, for the cross-origin child");
+    /* The guarded Location is the one table object another origin reaches:
+     * its listing for that origin is the cross-origin names, and its other
+     * names are refused, so none of it is heard; from the window's own
+     * origin each form is heard. */
+    door_run(page.realm,
+        "const l=frames[1].location;"
+        "assert(Object.keys(l).length===0&&Object.getOwnPropertyNames(l).length===3,'cross names');"
+        "for(const k in l)throw new Error('enumerable: '+k);denied(()=>JSON.stringify(l));"
+        "denied(()=>'noSuchLa' in l);denied(()=>Object.hasOwn(l,'noSuchLb'));denied(()=>l.noSuchLc);"
+        "denied(()=>Reflect.get(l,'noSuchLd'));",
+        "frames door census: the parent lists and asks about a cross-origin child's location");
+    door_heard_is(cross_heard, "", "frames door census: a cross-origin location's listing and questions, not heard");
+    door_heard_is(parent_heard, "", "frames door census: nor heard by the asker");
+    door_run(page.realm,
+        "const l=frames[0].location;"
+        "assert(Object.keys(l).length>0&&Object.getOwnPropertyNames(l).length>0,'names');"
+        "for(const k in l);JSON.stringify(l);"
+        "assert(!('noSuchLa' in l)&&!Object.hasOwn(l,'noSuchLb')&&l.noSuchLc===undefined,'asked');",
+        "frames door census: the parent lists and asks about a same-origin child's location");
+    door_heard_is(child_heard, "list Location|list Location|list Location|Location.toJSON|list Location|"
+        "?Location.noSuchLa|?Location.noSuchLb|Location.noSuchLc",
+        "frames door census: a same-origin location's listings and questions, heard by its window");
+    door_heard_is(parent_heard, "", "frames door census: and not by the asker");
 
     /* Both windows' census, or no line: off in the child, which reads the
      * parent; then off in the parent, which the child reads. */
@@ -1229,6 +1254,15 @@ static void door_census_cases(door_settled_fn settled)
     door_heard_is(child_heard, "", "frames door census: a finished departure's objects are heard for nothing");
     door_heard_is(next_heard, "?noSuchS|list Window",
         "frames door census: after the finish the kept proxy is still the next document's window");
+    /* The kept proxy was made before the next document, whose global-miss
+     * hook, once cleared, keeps it from hearing a question or listing
+     * through that proxy, whatever its ask and list hooks say. */
+    os64_dom_set_global_miss(next.binding, NULL, NULL);
+    door_run(page.realm, "assert(!('noSuchGa' in kept)&&Object.keys(kept).length>0,'kept proxy');",
+        "frames door census: the parent asks about and lists a window whose global-miss hook is cleared");
+    door_heard_is(next_heard, "", "frames door census: a window without its global-miss hook hears nothing");
+    door_heard_is(parent_heard, "", "frames door census: nor does the asker");
+    os64_dom_set_global_miss(next.binding, door_global_heard, next_heard);
 
     /* A removed frame: the parent keeps the next document's navigator, and
      * the context is discarded, which retires the document's realm as a

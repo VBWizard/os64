@@ -155,8 +155,9 @@ with it off. **An instance of a platform interface is heard as that
 interface** (patch 0064, `JS_SetMemberInstancesHeard`): libdom marks each
 watched prototype for its instances too, so a 2D context's missing member
 is `MISSING member CanvasRenderingContext2D.x`, named for the instance's
-immediate prototype, the engine's answer one load and a bit for an object
-that is neither marked nor an instance of a marked prototype. Four kinds
+immediate prototype; for an object that is neither marked nor an
+instance of a marked prototype the engine reads the object's flags, its
+shape's prototype and that prototype's flags to answer no. Four kinds
 of instance are left out, each for a reason of its own: a node or an
 event (a page hangs its own names on them), a style declaration (what it
 lacks is a CSS property, the style engine's gap), an instance of an
@@ -217,9 +218,15 @@ and `Reflect.has` answering no; and an own-property question
 `Reflect.getOwnPropertyDescriptor`, `propertyIsEnumerable`) answering no
 for a name nothing on the object's chain has either, since
 `navigator.hasOwnProperty('userAgent')` is no in every browser (the name
-is the prototype's) and is no gap. The object asked is the object heard:
-a window (its proxy, `window`, `frames[0]`, `parent`, is that window,
-whichever window's script asks), or a watched object itself. A chain with a page's `Proxy` on it is not heard,
+is the prototype's) and is no gap. A question is heard as a read is, by
+the object asked: a window (its proxy, `window`, `frames[0]`, `parent`,
+is that window), a watched object itself, or an instance of a platform
+interface, heard as that interface (the instances above, with the same
+kinds left out). Each is heard by its window's census (the window a proxy
+shows, or the window that made the object), and only for a script of
+that window's origin, which holds for a listing too, so another origin's
+listing of a frame's `location` is heard for nothing; a window's proxy is
+heard only while that window's census is on. A chain with a page's `Proxy` on it is not heard,
 as a read it answers is not, and the census asks such a chain nothing:
 it looks for the Proxy before it asks any object on the chain for a name,
 so none of the page's traps runs. A page's `Proxy` over a watched object
@@ -287,7 +294,10 @@ What is counted and what is not:
   `Array.from` asks for `length`. So a line says a name was asked for and
   not found, by the page or by the language on its behalf; whether
   another browser has it is the comparison's to say, since `toJSON` is a
-  member of some interfaces and not of others. `then` alone is left out
+  member of some interfaces and not of others. That holds for an
+  instance too: `JSON.stringify` of a value holding a `URLSearchParams`
+  or a `DOMException` makes a `toJSON` line for its interface when the
+  interface has none, and no filter takes it out. `then` alone is left out
   of member lines, read or asked (`member_left_out`): the language asks
   it of every value a promise is resolved with, so each platform object a
   page's promise carried would be a line nobody asked for.
@@ -297,14 +307,16 @@ What is counted and what is not:
   through a watched object further up (`Object.create(navigator)`), a
   lookup that starts at a watched prototype on another object's behalf (a
   window proxy's or another exotic object's forward, `super`,
-  `Reflect.get` with another receiver, save one from an exotic prototype
-  for a receiver whose plain chain reaches it, which looks to the engine
-  as the field read's resumed walk does and is heard as it), and a page's
-  own constructors
-  (made after the census began, as is an interface a later change of agent
+  `Reflect.get` with another receiver), save one that begins at an exotic
+  prototype for a receiver whose plain chain reaches it without the name,
+  which looks to the engine as the field read's resumed walk does and is
+  heard as it, whatever made it; and a page's own constructors (made
+  after the census began, as is an interface a later change of agent
   adds); a window of another origin, which a script may not reach (a read
   or a question is refused, and its listing gives only the names any
-  origin may reach), and a window or object whose own census is off; a
+  origin may reach), and anything a script of another origin does to
+  what it may reach (a frame's `location`); and a window or object whose
+  own census is off; a
   found member, a symbol, an index; a question answered yes, and an own
   question about a name the object's chain has.
 - A name a page plainly made up for itself is left out: one that does not

@@ -1191,10 +1191,13 @@ event, a style declaration, an instance of an interface with named
 properties, or the language's (classic.c § THE INSTANCES; libdom marks
 the prototype for its instances, libjs patch 0064). A lookup on any other
 object is not heard, an element's, an event's, a page's subclass's, or
-one whose chain passes through a watched object further up, nor is a lookup that starts at a watched object
-for another receiver (a proxy's or an exotic object's forward, `super`),
-and neither are `in`, `hasOwnProperty` and a descriptor ask (the question
-census's). A lookup by another same-origin window's script is heard by
+one whose chain passes through a watched object further up, nor is a
+lookup that starts at a watched object for another receiver (a proxy's or
+an exotic object's forward, `super`), save one that begins at an exotic
+prototype for a receiver whose plain chain reaches it without the name,
+which the engine hears as that receiver's (libjs CONTRACT.md, the resumed
+walk), and neither are `in`, `hasOwnProperty` and a descriptor ask (the
+question census's). A lookup by another same-origin window's script is heard by
 the hook of the window that made the object (libjs patch 0064), while the
 census is on in both windows. The answer is unchanged, the hook must
 not enter JS, and it is heard only while the global-miss hook is set.
@@ -1228,14 +1231,20 @@ is unchanged. A window's proxy is heard as that window's `window`,
 whichever same-origin window's script asks: every proxy carries the
 engine's member mark from birth (`d_window_proxy`), and libdom answers a
 question about one for the window it names now, through that window's
-hooks (classic.c `census_proxy_window`). A question about another
-window's watched object is heard by that window's hooks. Not heard:
-a page's own object (a `Proxy` over a watched one among them), a chain a
-page's `Proxy` answers for, an object whose chain passes through a watched
-one, and a window of another origin, whose question is refused. libdom's own forwards (the window
-proxy's and a framed `location`'s reads) are lookups and stay on the miss
-hooks. Both hooks are heard only while the global-miss hook is set, must
-not enter JS, and are cleared when the binding ends.
+hooks (classic.c `census_proxy_window`), once that window's global-miss
+hook is set. A question about an instance of a watched interface is heard
+as that interface, as its miss is (§ The member census). A question about
+another window's watched object is heard by that window's hooks, and a
+question about a window or a watched object only for a script of that
+window's origin (classic.c `census_asker_may`). Not heard: a page's own
+object (a `Proxy` over a watched one among them), a chain a page's `Proxy`
+answers for, an object whose chain passes through a watched one further
+up than its immediate prototype, and any question from a script of
+another origin, which is refused or, for an object it may reach (a frame's
+guarded `location`), heard by neither window. libdom's own forwards (the
+window proxy's and a framed `location`'s reads) are lookups and stay on
+the miss hooks. Both hooks are heard only while the global-miss hook is
+set, must not enter JS, and are cleared when the binding ends.
 
 ## The listing census
 
@@ -1248,8 +1257,9 @@ the language's JSON for a page's call (`Response.json(navigator)`), which
 lists as `JSON.stringify` does. A script libdom runs in the page's window
 for its own implementation counts as the page's, as its reads do. Not
 heard: a listing of symbols alone, libdom's own enumerations with
-`JS_GetOwnPropertyNames` (making the census is one), a window of another
-origin (whose listing is only the names any origin may reach), and a
+`JS_GetOwnPropertyNames` (making the census is one), a script of another
+origin (whose listing of a window or its `location` is only the names any
+origin may reach), and a
 builtin called with no script on the stack, which is how
 a builtin a page gave a promise or a timer as its callback runs
 (`Promise.resolve(navigator).then(Object.keys)`) and looks to the engine
