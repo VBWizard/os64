@@ -21079,6 +21079,7 @@ static void frames_layout_round(bool measure) {
 #include "test_yonder_frames_fonts.inc"
 #include "test_yonder_frames_geometry.inc"
 #include "test_yonder_frames_modules.inc"
+#include "test_yonder_frames_keep.inc"
 
 /* A FRAME'S LOAD, ITS RULES AT THE EDGES: the wake, the queue's order, a
  * page departing, the pool breaking, and the ends a load meets at every
@@ -22405,11 +22406,14 @@ int main(void)
          * frame takes alone; =nav a frame's navigations alone; =modules a
          * frame's modules and import maps alone; =motion a frame's
          * animations alone; =fonts a frame's web fonts alone, and
-         * =fonts-cost what page_fonts and a text measure cost, and =left a
-         * frame's request answered after its realm retired. */
+         * =fonts-cost what page_fonts and a text measure cost, =left a
+         * frame's request answered after its realm retired, and =keep a
+         * frame's first document in the window it was born with. */
         const char *only = getenv("YONDER_FRAMES_ONLY");
         if (os64_streq(only,"input")) {
             frames_input_cases();
+        } else if (os64_streq(only,"keep")) {
+            frames_keep_cases();
         } else if (os64_streq(only,"modules")) {
             frames_module_cases();
         } else if (os64_streq(only,"nav")) {
@@ -22794,6 +22798,7 @@ int main(void)
     frames_navigation_review_cases();
     frames_input_cases();
     frames_motion_cases();
+    frames_keep_cases();
     os64_text_font_release(probe_font);
     check(os64_text_destroy(probe_text)==OS64_FONT_OK,"all layout text released");
     yonder_canvas_keeps_free(g.canvas_keeps); g.canvas_keeps=NULL;
