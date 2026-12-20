@@ -218,4 +218,8 @@ Rows in `DEBTS.md`:
 - a relative address used from script inside the born about:blank
   (`fetch`, XMLHttpRequest, an anchor's `href`, an image's `src`)
   resolves against about:blank, where other browsers resolve it against
-  the creator's base address.
+  the creator's base address;
+- a media element a script carries from the about:blank into the new
+  document plays nothing until a `load()`;
+- an XMLHttpRequest the keep cut, opened again by a script before its
+  failure's task, never fires `abort`.
