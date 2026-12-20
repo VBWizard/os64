@@ -76,8 +76,8 @@ void media_compressor_idle(MediaCompressor *s, double rate, uint64_t from, uint6
                            const os64_media_param_t *attack, const os64_media_param_t *release)
 {
     uint64_t gap = until - from;
-    // A late wake can also skip queued lookahead. Zero the overwritten
-    // ring slots so a short gap preserves samples that are still due.
+    // Write the same silence into the delay line as a continuous render.
+    // One ring traversal suffices even after a long idle interval.
     for (unsigned i = 0; i < 1024 && i < gap; ++i)
         s->history[0][(s->write + i) & 1023] = s->history[1][(s->write + i) & 1023] = 0;
     s->write = (s->write + gap) & 1023;

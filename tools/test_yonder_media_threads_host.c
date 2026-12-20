@@ -70,7 +70,8 @@ int os64_snprintf(char *out, size_t cap, const char *fmt, ...)
     return n;
 }
 int32_t os64_vsnprintf(char *out, size_t cap, const char *fmt, va_list args) { return vsnprintf(out, cap, fmt, args); }
-int64_t os64_micros(void) { static int64_t now = 1000; return now += 1000; }
+static int64_t tick_us = 1000;
+int64_t os64_micros(void) { static int64_t now = 1000; return now += tick_us; }
 int64_t os64_sleep(uint64_t ms) { (void)ms; return 0; }
 void os64_yield(void) {}
 int64_t os64_open(const char *path, const char *mode) { (void)path; (void)mode; return -1; }
@@ -291,6 +292,9 @@ static void disconnected_source(void)
     const float *planes[] = {samples};
     bool ring = false;
     os64_media_queue_init(&c.queue, c.storage, QUANTUM);
+    // Hold the synthetic clock on the boundary so the first block fills
+    // the queue and the disconnected visit has no room for a partial block.
+    tick_us = 0;
     context_run(&c, true);
 #define CHANGE(...) check(!edit(&c, &(os64_media_graph_change_t){__VA_ARGS__}), #__VA_ARGS__)
     for (unsigned id = 1; id <= 2; ++id) {
@@ -328,6 +332,7 @@ static void disconnected_source(void)
     check(!c.voice.wants && !os64_media_queue_count(&c.queue), "disconnect drops the tail on device refusal");
     os64_media_graph_change_t done = {.op=OS64_GRAPH_ENDED, .node=1};
     check(!os64_media_graph_edit(c.graph, &done, 1) && done.result, "disconnected source reaches its natural end");
+    tick_us = 1000;
     os64_media_graph_free(c.graph);
 #undef CHANGE
 }
@@ -406,6 +411,47 @@ static void oscillator_wake(bool late, int16_t *pcm)
     os64_media_graph_free(c.graph);
 }
 
+// The clock can resume anywhere inside a k-rate quantum. Compare each
+// retained stereo frame and the first complete block after each late wake.
+static void buffer_wakes(bool late, int16_t *reference)
+{
+    Context c = {.rate=48000, .channels=2, .admitted=true};
+    c.graph = os64_media_graph_new(48000, 2, calloc, free);
+    os64_media_queue_init(&c.queue, c.storage, QUANTUM);
+    float data[2048];
+    for (unsigned i = 0; i < 2048; ++i) data[i] = i / 2048.f;
+    const float *planes[] = {data};
+#define CHANGE(...) check(!edit(&c, &(os64_media_graph_change_t){__VA_ARGS__}), #__VA_ARGS__)
+    CHANGE(.op=OS64_GRAPH_CREATE, .node=1, .target=OS64_GRAPH_BUFFER);
+    CHANGE(.op=OS64_GRAPH_CONNECT, .node=1);
+    CHANGE(.op=OS64_GRAPH_AUTOMATE, .node=1, .param=1, .target=OS64_PARAM_SET, .a=2, .b=270./48000);
+    CHANGE(.op=OS64_GRAPH_AUTOMATE, .node=1, .param=2, .target=OS64_PARAM_SET, .a=-1200, .b=512./48000);
+    CHANGE(.op=OS64_GRAPH_START, .node=1, .c=-1, .planes=planes, .channels=1, .length=2048, .rate=48000);
+#undef CHANGE
+    c.running = true;
+    for (unsigned q = 0; q < 8; ++q) {
+        if (late && (q == 1 || q == 4 || q == 5)) continue;
+        unsigned first = q*QUANTUM;
+        if (late && q == 2) first += 37;
+        if (late && q == 6) first += QUANTUM-1;
+        c.elapsed_us = (first * 1000 + 47) / 48;
+        bool ring = false;
+        for (unsigned i = 0; i <= q && !ring; ++i) {
+            c.resumed_us = os64_micros() + 1000;
+            service(&c, &ring);
+        }
+        int16_t pcm[2*QUANTUM];
+        int64_t at;
+        unsigned frames = os64_media_queue_take(&c.queue, pcm, QUANTUM, &at);
+        check(ring && frames == (q+1)*QUANTUM-first && at == first && c.cursor == (q+1)*QUANTUM,
+              "late wake queues the current quantum from the requested frame");
+        if (!late) memcpy(reference+first*2, pcm, frames*2*sizeof(*pcm));
+        else check(!memcmp(reference+first*2, pcm, frames*2*sizeof(*pcm)),
+                   "late buffer pitch matches uninterrupted stereo PCM");
+    }
+    os64_media_graph_free(c.graph);
+}
+
 static void audio_notify(void) {}
 
 static void offline_driver(void)
@@ -461,6 +507,9 @@ int main(void)
     oscillator_wake(false, steady);
     oscillator_wake(true, late);
     check(!memcmp(steady, late, sizeof(steady)), "late oscillator matches uninterrupted stereo PCM");
+    int16_t reference[8*QUANTUM*2] = {0};
+    buffer_wakes(false, reference);
+    buffer_wakes(true, reference);
     offline_driver();
     printf("yonder media threads host: %d checks, %d failed\n", checks, failures);
     return failures ? 1 : 0;

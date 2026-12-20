@@ -48,6 +48,10 @@ WA.2.25,Verify empty sources with future starts,WA.2.10,done,#910,ADDED 2026-12-
 WA.2.26,Clamp initial loop offsets by playback direction,WA.2.10,done,#910,ADDED 2026-12-19 after PR review found offsets beyond the loop wrapped to the wrong sample
 WA.2.27,Check cancellation at a curve endpoint,WA.1.7,done,#910,ADDED 2026-12-19 after PR review questioned the inclusive cancellation boundary. Kept both endpoints inclusive per Web Audio 1.1
 WA.2.28,Keep the decode rate after offline completion,WA.2.4 WA.1.17,done,#910,ADDED 2026-12-19 after PR review found completed contexts decoded at 48 kHz regardless of their sample rate
+WA.2.29,Advance playbackRate and detune during missed live quanta,WA.2.28,done,#910,ADDED 2026-12-19 after PR review found the resumed pitch applied to earlier buffer frames
+WA.2.30,Compare late wakes with uninterrupted graph and worker output,WA.2.29,done,#910,ADDED 2026-12-19 after repeated PR findings about skipped frames exposed a gap in verification
+WA.2.31,Keep bounded loop completion at the exhaustion frame,WA.2.30,done,#910,ADDED 2026-12-19 after differential checks found late ended times during otherwise silent wakes
+WA.2.32,Keep live k-rate boundaries aligned after partial misses,WA.2.30,done,#910,ADDED 2026-12-19 to check and preserve the context quantum grid when the device wakes mid-block
 
 WA.3,Periodic and constant sources,WA.2,review,,Compare locally rendered graphs and surface against a captured reference
 WA.3.1,ConstantSourceNode and parameter inputs,WA.2.4,done,#910,Check scheduled modulation
@@ -59,3 +63,4 @@ WA.4,Dynamics compression,WA.3,review,,Check envelope and meter against local ca
 WA.4.1,DynamicsCompressorNode kernel and bindings,WA.3.2,done,#910,Linked channels and lookahead and reduction
 WA.4.2,Compression fixtures,WA.4.1 WA.3.3,done,#910,Compare onset and release and reduction
 WA.4.3,Compressor release during live idle intervals,WA.4.2,done,#910,ADDED 2026-12-19 after PR review found skipped silence could freeze attenuation
+WA.4.4,Preserve compressor input and lookahead across late wakes,WA.2.30,done,#910,ADDED 2026-12-19 after continuous rendering comparisons showed active input was treated as silence while catching up

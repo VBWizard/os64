@@ -318,6 +318,156 @@ static void oscillator_gap(unsigned start, unsigned resume, enum pitch_case mode
     os64_media_graph_free(g);
 }
 
+// Use continuous rendering as the reference for a fixed graph. Dropping
+// device output can change which frames are heard, but the surviving
+// samples and the source's completion time must agree.
+enum buffer_case { STEP, FREEZE, REVERSE, LINEAR, EXPONENTIAL, TARGET, CURVE,
+                   RATE_INPUT, DETUNE_INPUT, RESAMPLED, COMPRESSED, BUFFER_CASES };
+
+static os64_media_graph_t *buffer_graph(enum buffer_case mode, bool loop, bool bounded,
+                                         const float **planes)
+{
+    os64_media_graph_t *g = os64_media_graph_new(48000, 1, calloc, free);
+    assert(g);
+    OK(OS64_GRAPH_CREATE, 1, OS64_GRAPH_BUFFER);
+    OK(OS64_GRAPH_AUTOMATE, 1, OS64_PARAM_SET, 1, 1);
+    switch (mode) {
+    case STEP:
+        OK(OS64_GRAPH_AUTOMATE, 1, OS64_PARAM_SET, 1, 2, 256./48000);
+        break;
+    case FREEZE:
+        OK(OS64_GRAPH_AUTOMATE, 1, OS64_PARAM_SET, 1, 0, 129./48000);
+        OK(OS64_GRAPH_AUTOMATE, 1, OS64_PARAM_SET, 1, 1, 511./48000);
+        break;
+    case REVERSE:
+        OK(OS64_GRAPH_AUTOMATE, 1, OS64_PARAM_SET, 1, -.5, 255./48000);
+        OK(OS64_GRAPH_AUTOMATE, 1, OS64_PARAM_SET, 1, 1, 512./48000);
+        break;
+    case LINEAR:
+        OK(OS64_GRAPH_AUTOMATE, 1, OS64_PARAM_LINEAR, 1, 2, 512./48000);
+        break;
+    case EXPONENTIAL:
+        OK(OS64_GRAPH_AUTOMATE, 1, OS64_PARAM_EXPONENTIAL, 1, .25, 512./48000);
+        break;
+    case TARGET:
+        OK(OS64_GRAPH_AUTOMATE, 1, OS64_PARAM_TARGET, 2, 1200, 128./48000, 96./48000);
+        break;
+    case CURVE: {
+        float curve[] = {0, 1200, -600, 0};
+        OK(OS64_GRAPH_AUTOMATE, 1, OS64_PARAM_CURVE, 2, 0, 64./48000, 480./48000, curve, 4);
+        break;
+    }
+    case RATE_INPUT:
+    case DETUNE_INPUT:
+        OK(OS64_GRAPH_CREATE, 2, OS64_GRAPH_CONSTANT);
+        OK(OS64_GRAPH_CREATE, 3, OS64_GRAPH_GAIN);
+        OK(OS64_GRAPH_AUTOMATE, 3, OS64_PARAM_SET, 1, mode == RATE_INPUT ? .5 : 1200);
+        OK(OS64_GRAPH_CONNECT, 2, 3);
+        OK(OS64_GRAPH_CONNECT, 3, 1, mode == RATE_INPUT ? 1 : 2);
+        OK(OS64_GRAPH_START, 2, .a=124./48000);
+        OK(OS64_GRAPH_STOP, 2, .a=370./48000);
+        break;
+    case RESAMPLED: break;
+    case COMPRESSED:
+        OK(OS64_GRAPH_CREATE, 2, OS64_GRAPH_COMPRESSOR);
+        OK(OS64_GRAPH_CONNECT, 2, 0);
+        break;
+    default: abort();
+    }
+    OK(OS64_GRAPH_CONNECT, 1, mode == COMPRESSED ? 2 : 0);
+    if (loop) OK(OS64_GRAPH_LOOP, 1, .a=1, .b=64./48000, .c=320./48000);
+    OK(OS64_GRAPH_START, 1, .a=bounded ? (mode == COMPRESSED ? 291.5 : 91.5)/48000 : 0,
+       .c=bounded ? 400./48000 : -1, .planes=planes, .channels=1, .length=1024,
+       .rate=mode == RESAMPLED ? 44100 : 48000);
+    return g;
+}
+
+static unsigned ended_by(os64_media_graph_t *g, unsigned limit)
+{
+    os64_media_graph_change_t e = {OS64_GRAPH_ENDED, 1};
+    unsigned low = 0, high = limit + 1;
+    while (low < high) {
+        unsigned mid = (low + high) / 2;
+        assert(os64_media_graph_edit(g, &e, (mid + .25)/48000) == OS64_GRAPH_OK);
+        if (e.result) high = mid;
+        else low = mid + 1;
+    }
+    return low;
+}
+
+static float reduction(os64_media_graph_t *g)
+{
+    os64_media_graph_change_t meter = {OS64_GRAPH_REDUCTION, 2};
+    assert(os64_media_graph_edit(g, &meter, 0) == OS64_GRAPH_OK);
+    return meter.result;
+}
+
+static void buffer_gaps(void)
+{
+    enum { Q = OS64_GRAPH_FRAMES, BLOCKS = 10 };
+    float pcm[1024], expected[BLOCKS][Q], block[Q], *out[] = {block};
+    const float *in[] = {pcm};
+    unsigned errors = 0, trials = 0;
+    for (unsigned mode = 0; mode < BUFFER_CASES; ++mode)
+    for (unsigned loop = 0; loop <= 1; ++loop)
+    for (unsigned bounded = 0; bounded <= 1; ++bounded) {
+        for (unsigned i = 0; i < 1024; ++i) pcm[i] = mode == COMPRESSED ? i / 1024.f : i;
+        os64_media_graph_t *g = buffer_graph(mode, loop, bounded, in);
+        unsigned end[BLOCKS];
+        float meter[BLOCKS] = {0};
+        uint64_t due[BLOCKS];
+        bool audible[BLOCKS];
+        for (unsigned q = 0; q < BLOCKS; ++q) {
+            float *ref[] = {expected[q]};
+            os64_media_graph_render(g, q*Q, ref);
+            end[q] = ended_by(g, (q+1)*Q);
+            if (mode == COMPRESSED) meter[q] = reduction(g);
+            due[q] = os64_media_graph_due(g, (q+1)*Q, &audible[q]);
+        }
+        if (mode == STEP && !bounded) assert(expected[2][0] == 256);
+        os64_media_graph_free(g);
+        // Try every contiguous gap that leaves two or more blocks to
+        // check. Include a late first render and gaps after playback began.
+        unsigned before = errors;
+        for (unsigned resume = 1; resume < BLOCKS-1; ++resume)
+        for (unsigned missed = 1; missed <= resume; ++missed) {
+            unsigned skip = resume - missed;
+            ++trials;
+            g = buffer_graph(mode, loop, bounded, in);
+            for (unsigned q = 0; q < skip; ++q) os64_media_graph_render(g, q*Q, out);
+            for (unsigned q = resume; q < BLOCKS; ++q) {
+                unsigned yields = 0;
+                block[0] = -1;
+                while (!os64_media_graph_render_step(g, q*Q, out)) {
+                    ++yields;
+                    assert(yields <= missed && block[0] == -1);
+                }
+                bool active;
+                uint64_t next = os64_media_graph_due(g, (q+1)*Q, &active);
+                unsigned ended = ended_by(g, (q+1)*Q);
+                unsigned i = 0;
+                while (i < Q && fabs(block[i] - expected[q][i]) <= 1e-5) ++i;
+                float db = mode == COMPRESSED ? reduction(g) : 0;
+                if (i == Q && ended == end[q] && next == due[q] && active == audible[q] &&
+                    fabs(db - meter[q]) <= 1e-4) continue;
+                if (errors++ == before) {
+                    fprintf(stderr, "mode %u loop %u bounded %u gap [%u,%u) block %u",
+                            mode, loop, bounded, skip*Q, resume*Q, q);
+                    if (i < Q) fprintf(stderr, " frame %u got %g expected %g", q*Q+i, block[i], expected[q][i]);
+                    if (ended != end[q]) fprintf(stderr, " ended %u expected %u", ended, end[q]);
+                    if (next != due[q] || active != audible[q]) fprintf(stderr, " scheduling mismatch");
+                    if (db != meter[q]) fprintf(stderr, " meter %g expected %g", db, meter[q]);
+                    fputc('\n', stderr);
+                }
+                break;
+            }
+            os64_media_graph_free(g);
+        }
+    }
+    fprintf(stderr, "Web Audio late wakes: %u mismatches in %u trials\n", errors, trials);
+    assert(!errors);
+}
+
 static unsigned allocations, fail_at, outstanding;
 static void *limited(size_t n, size_t size)
 {
@@ -452,6 +602,7 @@ int main(void)
     loop_offset(1, 768, 127, 128, 129, 130, 0);
     bounded_loop(1,256);
     bounded_loop(.5,512);
+    buffer_gaps();
     idle_release();
     oscillator_gap(0, 256, STEADY, false);
     oscillator_gap(167, 293, STEADY, true);

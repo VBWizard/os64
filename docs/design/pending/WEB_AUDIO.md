@@ -113,13 +113,14 @@ links channels, uses 6 ms lookahead, 32-frame envelope updates, a soft knee,
 adaptive release and a separate reduction meter. Keep Float32 signal paths
 and disable arithmetic reassociation. Measure numerical differences.
 
-A late live render advances oscillator phase from the later of the last
-render boundary and the scheduled start. For a steady pitch the renderer
-adds the missed wavetable increments directly. When frequency or detune
-varies, or another node supplies modulation, it processes the missed input
-in graph order and discards the output. The worker yields to other contexts
-between catch-up quanta. The final partial interval ends at the requested
-frame, where the next queued block begins.
+The live worker renders on the context's 128-frame grid. After a late
+wake it queues the current block from the first frame still due, keeping
+k-rate sampling on the original boundaries. The graph can advance a
+steady oscillator or buffer directly. A change at the resumed boundary
+requires finishing the previous buffer interval at its earlier rate.
+For changing pitch, upstream modulation, active compressor input or
+pending lookahead, the graph processes missed quanta in dependency order
+and discards their output. The worker yields between catch-up steps.
 
 When the last lookahead samples drain, the live worker can sleep. On the
 next render, the graph advances the compressor through the skipped context
@@ -187,7 +188,26 @@ before allocator overhead.
 ### Running the checks
 
 Run `tools/test_media_graph_host.sh`, `tools/test_media_buffer_source_host.sh`
-and `tools/test_yonder_media_threads_host.sh`. The DOM Web Audio probe
+and `tools/test_yonder_media_threads_host.sh`.
+
+The graph test renders ten blocks continuously, then repeats the schedule
+with each contiguous gap that leaves at least two blocks after it.
+The 1,584 cases cover 36 gaps, looping on and off, two onset and duration
+settings, and 11 schedules or signal paths. They include signed and zero
+rates, steps, ramps, targets, curves, playbackRate and detune inputs via
+gain, resampling and compression. Compare every surviving sample (absolute
+error at most 1e-5), the meter (1e-4 dB), the first ended frame and the
+next due and audible state. A unit-rate buffer of sample indices stepping
+to double speed at frame 256 must emit 256 there even if block 128 was
+missed. The worker test also compares stereo PCM, timestamps and queue
+lengths for mid-block wakes, including a one-frame suffix.
+
+These tests isolate missed output with a fixed schedule. The Chrome
+comparison below checks uninterrupted output against another engine.
+The hardware check exercises audible continuity. Neither the synthetic
+clock nor a listening test measures device deadlines.
+
+The DOM Web Audio probe
 covers sample ownership, rejection, pause, resume, close and retirement.
 For the browser fixture use `web_audio = on` with modern scripts and
 `file:///tests/pages/web-audio-offline.html`. It should show PASS with

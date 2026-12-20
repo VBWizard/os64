@@ -1,5 +1,5 @@
 // The Window owns the contexts. Each worker holds its list lock through a
-// visit, then the context lock around one quantum. Unlinking fences the
+// visit, then the context lock around a render step. Unlinking fences the
 // worker's borrows before libdom releases input planes or private output.
 #include "media.h"
 #include <os64/audio.h>
@@ -90,20 +90,24 @@ static uint64_t service(Context *c, bool *ring)
         if (os64_media_queue_count(&c->queue) && c->cursor <= now)
             os64_media_queue_flush(&c->queue);
     }
-    if (connected && os64_media_queue_room(&c->queue) < QUANTUM) return 3;
+    // A wake can land inside a quantum. Keep control sampling and DSP
+    // on the context grid and submit the suffix that is still due.
+    unsigned missed = first % QUANTUM;
+    unsigned frames = QUANTUM - missed;
+    if (connected && os64_media_queue_room(&c->queue) < frames) return 3;
     float left[QUANTUM] = {0}, right[QUANTUM] = {0};
     float *stereo[] = {left, right};
-    if (!os64_media_graph_render_step(c->graph, first, stereo)) return 0;
+    if (!os64_media_graph_render_step(c->graph, first - missed, stereo)) return 0;
     if (connected) {
         int16_t pcm[2 * QUANTUM];
-        os64_media_channels_stereo_s16(left, right, QUANTUM, pcm);
+        os64_media_channels_stereo_s16(left + missed, right + missed, frames, pcm);
         os64_media_queue_reopen(&c->queue);
-        os64_media_queue_push(&c->queue, c->queue.generation, pcm, QUANTUM, first);
+        os64_media_queue_push(&c->queue, c->queue.generation, pcm, frames, first);
         c->voice.heard_all = false;
         c->voice.wants = true;
         *ring = true;
     }
-    c->cursor = first + QUANTUM;
+    c->cursor = first + frames;
     return 0;
 }
 

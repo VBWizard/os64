@@ -23,7 +23,7 @@ typedef struct {
     bool custom;
     uint16_t slot, tail;
     double phase, loop_start, loop_end, start_fraction;
-    bool loop;
+    bool loop, feeds_compressor;
     MediaCompressor *compressor;
     os64_media_buffer_source_t voice;
     os64_media_buffer_region_t region;
@@ -513,6 +513,12 @@ static void order(Graph *g)
         positions[i] = g->begin[i];
         g->node[i]->muted = reaches(g, i, i);
         g->node[i]->audible = reaches(g, i, 0);
+        g->node[i]->feeds_compressor = false;
+        for (unsigned k = 1; k < size; ++k)
+            if (g->node[k]->compressor && reaches(g, i, k)) {
+                g->node[i]->feeds_compressor = true;
+                break;
+            }
         unsigned j = 0;
         while (j < i && !reaches(g, i, g->order[j])) ++j;
         for (unsigned k = i; k > j; --k) g->order[k] = g->order[k - 1];
@@ -605,7 +611,19 @@ static void loop_block(Node *n, double hz, uint64_t first, unsigned frames, doub
     // A non-looping segment keeps its duration anchor at the original
     // offset. Charge its playhead movement (including fractional onset)
     // before wrapping. Each loop block rebases the anchor below.
-    if (bounded) remaining -= fabs(x - n->region.offset) + fabs(skipped);
+    if (bounded) {
+        remaining -= fabs(x - n->region.offset);
+        if (from > v->next_frame && remaining <= fabs(skipped)) {
+            // The duration expired inside a constant-rate seek. Report
+            // the first excluded frame even if the worker woke much later.
+            uint64_t end = v->next_frame;
+            if (remaining > 0) end += (uint64_t)ceil(remaining / fabs(step));
+            v->ended = true;
+            v->ended_frame = end < v->stop_frame ? end : v->stop_frame;
+            return;
+        }
+        remaining -= fabs(skipped);
+    }
     if (v->next_frame == v->start_frame) {
         // Clamp the requested offset in the initial playback direction.
         // Preserve fractional onset and late frames as elapsed playback.
@@ -776,31 +794,37 @@ static void render_block(Graph *g, uint64_t first, unsigned frames, float *const
     g->rendered_until = first + frames;
 }
 
-// Find the first missed quantum that needs per-frame processing. An
-// incoming parameter connection needs the actual upstream samples from
-// that interval. Reusing the current block would shift modulation in time.
-static uint64_t oscillator_work(Graph *g, uint64_t first)
+// Skip a span only when the sources can advance directly and the
+// compressors would receive silence. Otherwise render in graph order so
+// parameter inputs, delay lines and source cursors share the same clock.
+static uint64_t catch_up_from(Graph *g, uint64_t first)
 {
     uint64_t cursor = g->rendered_until, work = first;
     for (unsigned i = 1; i < g->size && work > cursor; ++i) {
         Node *n = g->node[i];
-        if (n->kind != OS64_GRAPH_OSCILLATOR || !n->started || n->voice.ended) continue;
+        // Feed pending lookahead through downstream nodes. A fresh
+        // compressor also needs its initial detector state before idle.
+        if (n->tail || (n->compressor && !n->muted && !n->compressor->initialized)) return cursor;
+        if (!n->started || n->voice.ended) continue;
         uint64_t start = n->voice.start_frame > cursor ? n->voice.start_frame : cursor;
         if (start >= work || start >= n->voice.stop_frame) continue;
-        uint64_t change = start;
-        if (g->begin[i] == g->begin[i + 1]) {
-            // A k-rate control is sampled at the quantum boundary even
-            // when the oscillator starts partway through that quantum.
-            uint64_t boundary = start - (start - cursor) % QUANTUM;
-            double t = boundary / g->rate;
-            double until = fmin(media_param_constant_until(&n->param[0].timeline, t),
-                                media_param_constant_until(&n->param[1].timeline, t));
-            if (!isfinite(until)) continue;
-            change = frame(g, until);
-            if (change >= work || change >= n->voice.stop_frame) continue;
-            if (change < start) change = start;
+        uint64_t boundary = start - (start - cursor) % QUANTUM;
+        if (n->kind == OS64_GRAPH_CONSTANT && !n->feeds_compressor) continue;
+        if (n->feeds_compressor || g->begin[i] != g->begin[i + 1]) {
+            work = boundary;
+            continue;
         }
-        work = cursor + (change - cursor) / QUANTUM * QUANTUM;
+        // Sample k-rate controls at the boundary even for a mid-block
+        // onset. A direct buffer seek uses the rate at the landing frame.
+        // Include the last frame before a change so a step right at
+        // resume cannot affect the preceding quantum.
+        double t = boundary / g->rate;
+        double until = fmin(media_param_constant_until(&n->param[0].timeline, t),
+                            media_param_constant_until(&n->param[1].timeline, t));
+        if (until > work / g->rate) continue;
+        uint64_t change = (uint64_t)(until * g->rate);
+        uint64_t prior = change > start ? change - 1 : start;
+        work = prior - (prior - cursor) % QUANTUM;
     }
     return work;
 }
@@ -809,7 +833,7 @@ bool os64_media_graph_render_step(Graph *g, uint64_t first, float *const *planes
 {
     if (g->dirty) order(g);
     if (first > g->rendered_until) {
-        uint64_t from = oscillator_work(g, first);
+        uint64_t from = catch_up_from(g, first);
         if (from < first) {
             uint64_t gap = first - from;
             render_block(g, from, gap > QUANTUM ? QUANTUM : (unsigned)gap, NULL);
