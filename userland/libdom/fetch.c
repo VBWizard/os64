@@ -2847,9 +2847,10 @@ os64_js_status_t os64_dom_fetch_end(os64_dom_t *dom, uint32_t token, bool ok, os
     return request_step(dom, token, STEP_END, NULL, NULL, 0, ok, false, outcome);
 }
 
-/* A cut request's failure, as its producer's network error would have come:
- * a whole answer that is no response, or, once its head came, a body that
- * ends unfinished. */
+/* A cut request's failure, through the door its producer's network error
+ * would have come by: a whole answer that is no response, or, once its head
+ * came, a body that ends unfinished. Each kind of request says what that is
+ * to a cut one (an XMLHttpRequest's are its abort steps). */
 static void request_cut_task(os64_dom_t *dom, JSValueConst held, uint32_t token, os64_js_outcome_t *outcome)
 {
     (void)held;

@@ -438,3 +438,15 @@ page's script can see them.
   snap down to the pair's first unit: `splitText` puts the whole character
   on the second side, and a deletion ending inside it leaves it whole
   (RANGE.md § 4, `h_utf16_byte`).
+- **A frame's requests that its first document leaves behind fail a task
+  later.** When a frame's born about:blank keeps its window for the
+  frame's first same-origin document (libdom `frames.h` § A FRAME'S FIRST
+  DOCUMENT), each request the about:blank still has out is cancelled, and
+  its failure comes as a task of its own on the window's queue after the
+  new document has taken the window, in the order the requests were made:
+  a fetch rejects with TypeError, an XMLHttpRequest takes its abort steps
+  (`readystatechange` at DONE with status 0, `abort`, `loadend`). Other
+  browsers fire the same events inside the commit, before the new
+  document's first script; here the commit runs no script, so the new
+  document's first script can run before them (libdom `window_keep.inc`,
+  fetch.c `d_requests_cut`).

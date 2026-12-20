@@ -2695,9 +2695,19 @@ static void door_keep_cases(door_settled_fn settled, door_cut_fn cut, door_cut_e
         "globalThis.x=new XMLHttpRequest();x.open('GET','https://a.test/x');"
         "for(const t of ['readystatechange','load','error','abort','loadend'])"
         "x.addEventListener(t,()=>ran.push('xhr-'+t+':'+x.readyState+':'+x.status));x.send();"
-        "ran.length=0;",
-        "frames door keep: the about:blank takes objects, arms a timer and a message, and starts two requests");
-    door_check(net.started == 2 && os64_dom_fetches_pending(window) == 2, "frames door keep: two requests out");
+        "globalThis.y=new XMLHttpRequest();y.open('GET','https://a.test/y');"
+        "for(const t of ['readystatechange','load','error','abort','loadend'])"
+        "y.addEventListener(t,()=>ran.push('y-'+t+':'+y.readyState+':'+y.status));y.send();",
+        "frames door keep: the about:blank takes objects, arms a timer and a message, and starts three requests");
+    door_check(net.started == 3 && os64_dom_fetches_pending(window) == 3, "frames door keep: three requests out");
+    /* The second XMLHttpRequest's head comes before the keep, so its body
+     * is what the keep cuts. */
+    os64_dom_response_t y_head = {.ok = true, .type = WAY_TYPE_BASIC, .status = 200, .status_text = "OK",
+        .url = "https://a.test/y", .has_body = true};
+    door_check(os64_dom_fetch_head(window, net.tokens[2], &y_head, &out) == OS64_JS_OK,
+        "frames door keep: the second request's head");
+    door_run(realm, "assert(ran.join()==='y-readystatechange:2:200',ran.join());ran.length=0;",
+        "frames door keep: the second request has its head");
     door_heard_is(heard, "", "frames door keep: nothing heard before");
 
     os64_dom_keep_arrival_t arrival = {"https://a.test/first", "https://a.test/parent", &page.a, OS64_DOM_NO_DATE};
@@ -2734,8 +2744,9 @@ static void door_keep_cases(door_settled_fn settled, door_cut_fn cut, door_cut_e
     door_check(!os64_dom_context_keep_prepare(blank.context, 1, window, &arrival, &out) &&
         os64_dom_context_discard(blank.context, 1, &out) == OS64_JS_BAD_ARGUMENT,
         "frames door keep: the old generation acts no more");
-    door_check(net.cancelled == 2 && net.cancelled_ids[0] != net.cancelled_ids[1] && os64_dom_fetches_pending(window) == 2,
-        "frames door keep: both requests cancelled with their producer, their failures owed");
+    door_check(net.cancelled == 3 && net.cancelled_ids[0] == net.ids[0] && net.cancelled_ids[1] == net.ids[1] &&
+        net.cancelled_ids[2] == net.ids[2] && os64_dom_fetches_pending(window) == 3,
+        "frames door keep: every request cancelled with its producer, oldest first, their failures owed");
     door_arrival_feed(parser, door_arrived_html);
 
     door_run(realm,
@@ -2778,12 +2789,15 @@ static void door_keep_cases(door_settled_fn settled, door_cut_fn cut, door_cut_e
         "frames door keep: the timer fires");
     unsigned fired = 0;
     while (os64_dom_message_fire(window, &out) && fired < 8) fired++;
-    door_check(fired == 3 && os64_dom_fetches_pending(window) == 0,
-        "frames door keep: the message and the two failures, each a task of its own");
+    door_check(fired == 4 && os64_dom_fetches_pending(window) == 0,
+        "frames door keep: the message and the three failures, each a task of its own");
+    /* A cut XMLHttpRequest takes its abort steps, before its head or in its
+     * body, as other browsers' do; a cut fetch rejects as a network error. */
     door_run(realm,
         "assert(ran.join()==='timer,message:m,fetch:TypeError,"
-        "xhr-readystatechange:4:0,xhr-error:4:0,xhr-loadend:4:0',ran.join());",
-        "frames door keep: the timer and message served; the fetch rejects, the request errs");
+        "xhr-readystatechange:4:0,xhr-abort:4:0,xhr-loadend:4:0,"
+        "y-readystatechange:4:0,y-abort:4:0,y-loadend:4:0',ran.join());",
+        "frames door keep: the timer and message served; the fetch rejects, the requests abort");
 
     /* The old document takes open, write and close as a made document does. */
     door_run(realm,

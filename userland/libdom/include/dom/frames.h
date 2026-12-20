@@ -245,9 +245,9 @@ bool os64_dom_context_keeps(const os64_dom_context_t *, uint64_t expected, const
  *   - each of the binding's requests in flight is cancelled with its
  *     producer, whose later answers for it are discarded, and fails in a
  *     task of its own on the window's message queue (os64_dom_message_fire),
- *     in the order the requests were made,
- *     a fetch rejecting and an XMLHttpRequest firing its error, as a network
- *     error does.
+ *     in the order the requests were made: a fetch rejects as on a network
+ *     error, and an XMLHttpRequest takes its abort steps (readystatechange
+ *     at DONE with status 0, then abort and loadend).
  *
  * ABANDON frees what the prepare made; NULL is ignored. */
 typedef struct os64_dom_keep os64_dom_keep_t;
