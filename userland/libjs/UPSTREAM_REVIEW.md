@@ -545,7 +545,15 @@ compare, otherwise a walk of `rt->context_list`, NULL when none matches.
 The member
 branches of `js_hear_global_miss`, `js_hear_question` and
 `js_hear_listing` call that context's handler with its opaque, and only
-when its `global_miss` and the handler are set; the global branches keep
+when its `global_miss` and the handler are set. A question's and a
+listing's member branch then fall back (`js_census_hearer`) to the asking
+script's context when it has the handler: a window proxy keeps its
+maker's `creation_context_id` for life, so a maker that never had the
+census would otherwise silence every later window the proxy names. The
+host is then handed an object another context made, a proxy or any other
+marked object; libdom answers a proxy for the window it names and looks
+every other object up in its own realm's table. The miss branch takes no
+fallback. The global branches keep
 the context the act runs in, whose global object is the only one a lookup
 or question reaches. 0063's asker test becomes `js_census_script_realm`,
 which answers the realm of the nearest bytecode frame, whatever it is, or

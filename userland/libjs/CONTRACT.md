@@ -1417,8 +1417,23 @@ and a miss on it is heard on the same terms: its context's handler, and
 the asking script's when a script is on the stack (a host's forward may
 read another window's global in that window's context). The owner is
 found by a field compare for the objects of the context the act runs in
-and by a walk of the runtime's contexts otherwise; an object whose
-context is gone is heard by nobody.
+and by a walk of the runtime's contexts otherwise; a miss on an object
+whose context is gone is heard by nobody.
+
+A question or a listing about a marked object whose maker cannot hear it
+(the context is gone, or its global-miss handler or the ask or list
+handler is not set) goes to the asking script's context instead, when that
+one has the handler. This is for a window's proxy, which keeps the context
+that made it for its life while the window it names changes: for a proxy,
+"the object's window" is the window it names now, and its maker does not
+matter, so a frame's first window with no census, whose proxy the parent
+kept, does not silence the next window's census. Any marked object takes
+that step, not only a proxy, so an ask or list handler may be handed an
+object another context made and must not take it for one of its own:
+libdom answers a proxy for the window it names and looks every other
+object up in its own realm's table (one corner of that look-up is booked
+in DEBTS.md). A miss takes no such step: a proxy answers a read through
+its own hook and tells its own miss.
 
 `JS_SetMemberInstancesHeard(proto, heard)` marks a prototype for its
 INSTANCES: a miss on, or a question about, an object whose immediate

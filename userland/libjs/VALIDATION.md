@@ -1565,6 +1565,25 @@ navigator 134 ns, against 10.1, 135, 144 and 132 before). yonder's
 scripted-page host passes frames off (30,418 checks) and on (60,633), 0
 failed.
 
+The review's second round hears a kept proxy for the window it names.
+A context's proxy is made in its first binding's realm when the context
+is made, so a frame whose first window had no census left every question
+and listing through the parent's kept proxy unheard after the frame
+navigated to a window with the census on. `js_census_hearer` hands a
+question or a listing whose maker has no handler for it to the asking
+script's context when that one has it; a miss is untouched.
+`tools/test_js_prepare.py` passes (6 tests) with pins for the hearer's
+body, the question's and the listing's use of it, and its absence from
+the miss. The frames-door part's new case (a frame's first window with no
+hook ever set, the next with every one) hears the parent's question and
+listing through the kept proxy in the next window, before and after the
+first one's departure finishes, and nothing once that window's census is
+off; a hand mutant of the fallback (`return script` made `return NULL`)
+fails it on two checks. The DOM host's `member-miss`, `frames-door` and
+`web-audio` parts pass on both profiles (1,241 checks each, 0
+failed), and yonder's scripted-page host passes frames off (30,418
+checks) and on (60,633), 0 failed.
+
 ## F.1 — shared-runtime realms (2026-11-10)
 
 The [F.1 validation record](../../docs/design/pending/IFRAME_F1_REALMS_VALIDATION.md)

@@ -1340,6 +1340,52 @@ static void door_census_cases(door_settled_fn settled)
     door_check(settled(), "frames door census: teardown returns every allocation");
 }
 
+/* A kept proxy whose maker never had the census (libjs patch 0064's
+ * js_census_hearer, classic.c § THE MEMBER CENSUS): a context's proxy is
+ * made in its first binding's realm when the context is made, before any
+ * script, and keeps that realm for its life. The frame's first binding
+ * never has a census hook; its next document, of the same origin, has
+ * every one. The parent's question and listing through the kept proxy are
+ * heard by the window the proxy names now, and with that window's census
+ * off they are heard by nobody. */
+static void door_census_maker_cases(door_settled_fn settled)
+{
+    DoorPage page;
+    os64_js_outcome_t out;
+    door_check(door_open(&page, true, true) && door_root(&page), "frames door census maker: parent and its context");
+    const os64_html_node_t *one = door_find(page.document->document, "one");
+    os64_dom_child_t first = door_child(&page, &page.a, "https://a.test/first");
+    os64_dom_context_t *c1 = os64_dom_context_create(page.cluster, page.context, first.binding, one, "first", &out).context;
+    door_check(c1 != NULL, "frames door census maker: a frame whose first window has no census");
+    static char parent_heard[256], next_heard[256];
+    parent_heard[0] = next_heard[0] = 0;
+    door_census(page.binding, parent_heard);
+    door_run(page.realm, "globalThis.kept=frames[0];", "frames door census maker: the parent keeps the proxy");
+    os64_dom_child_t next = door_child(&page, &page.a, "https://a.test/next");
+    door_census(next.binding, next_heard);
+    door_check(os64_dom_context_replace(c1, os64_dom_context_generation(c1), next.binding, &out) == OS64_JS_OK,
+        "frames door census maker: the next document, census on, replaces it");
+    door_run(page.realm, "assert(!('noSuchM1' in kept)&&Object.keys(kept).length>0,'kept proxy');",
+        "frames door census maker: the parent asks about and lists the kept proxy");
+    door_heard_is(next_heard, "?noSuchM1|list Window",
+        "frames door census maker: heard by the window the proxy names, not its maker");
+    door_heard_is(parent_heard, "", "frames door census maker: not by the asker");
+    door_check(os64_dom_depart_finish(first.binding, &out) == OS64_JS_OK,
+        "frames door census maker: the first document's departure finishes");
+    door_run(page.realm, "assert(!('noSuchM2' in kept)&&Object.keys(kept).length>0,'kept proxy');",
+        "frames door census maker: the parent asks again once the departure finished");
+    door_heard_is(next_heard, "?noSuchM2|list Window",
+        "frames door census maker: still heard by the window the proxy names");
+    door_census(next.binding, NULL);
+    door_run(page.realm, "assert(!('noSuchM3' in kept)&&Object.keys(kept).length>0,'kept proxy');",
+        "frames door census maker: the parent asks once the named window's census is off");
+    door_heard_is(next_heard, "", "frames door census maker: a named window with its census off hears nothing");
+    door_heard_is(parent_heard, "", "frames door census maker: nor does the asker");
+    door_census(page.binding, NULL);
+    door_close(&page);
+    door_check(settled(), "frames door census maker: teardown returns every allocation");
+}
+
 /* A page's own script on its own window, which the own-realm paths answer
  * without the access walk (d_own_realm), held to the answers the walk gives
  * when another realm asks: an author's accessor sees the window as `this`,
@@ -2389,6 +2435,7 @@ void dom_frames_door_cases(door_check_fn check, door_settled_fn settled, door_cu
     door_large_cases(settled);
     door_miss_cases(settled);
     door_census_cases(settled);
+    door_census_maker_cases(settled);
     door_own_realm_cases(settled);
     door_navigation_cases(settled);
     door_reader_name_cases(settled);

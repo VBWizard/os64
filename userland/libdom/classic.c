@@ -624,9 +624,17 @@ void os64_dom_set_global_miss(os64_dom_t *dom, void (*heard)(void *opaque, const
  * The engine hands each hearing to the handlers of the realm that MADE the
  * object (patch 0064), whichever window's script asked, so a frame reading
  * `parent.navigator.x` is heard in the parent's table, and the table holds
- * only objects this binding's own realm made (census_add). It is made when
- * the hook is installed and holds no reference. An entry whose object the
- * page let go is asked for only if an object this realm made at its address
+ * only objects this binding's own realm made (census_add). A question or a
+ * listing whose maker has no handler for it is handed to the asking
+ * script's realm instead (patch 0064's js_census_hearer): that is how a
+ * window proxy made by a window with no census reaches this handler, and a
+ * proxy is answered for the window it names (below). Any other object of
+ * another realm handed here is in no entry of this table, so it is heard
+ * for nothing, save the corner DEBTS.md books (an entry whose object the
+ * page let go, at whose address another realm's object, still marked from
+ * that realm's own census, was made). The table is made when the hook is
+ * installed and holds no reference. An entry whose object the page let go
+ * is otherwise asked for only if an object this realm made at its address
  * is marked: one starts unmarked, and this binding marks only as it makes a
  * new table, which replaces the whole of the old one.
  * A question or listing about the global or an entry is heard only for an

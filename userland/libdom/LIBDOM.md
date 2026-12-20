@@ -1236,8 +1236,12 @@ whichever same-origin window's script asks: every proxy carries the
 engine's member mark from birth (`d_window_proxy`), and libdom answers a
 question about one for the window it names now, through that window's
 hooks (classic.c `census_proxy_window`), once that window's global-miss
-hook is set. A question about an instance of a watched interface is heard
-as that interface, as its miss is (§ The member census). A question about
+hook is set, whichever window made the proxy: a context's proxy keeps the
+realm of its first window for life, and when that realm has no hooks the
+engine hands the question or listing to the asking script's realm (libjs
+patch 0064, `js_census_hearer`), whose hooks answer it the same way. A
+question about an instance of a watched interface is heard as that
+interface, as its miss is (§ The member census). A question about
 another window's watched object is heard by that window's hooks, and a
 question about a window or a watched object only for a script of that
 window's origin (classic.c `census_asker_may`). Not heard: a page's own
