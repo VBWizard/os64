@@ -1552,6 +1552,23 @@ static JSValue selection_ranges_member(JSContext *ctx, JSValueConst self, int ar
     return result;
 }
 
+int d_ranges_holder_fresh(os64_dom_t *dom, JSContext *ctx, DValue **out)
+{
+    *out = NULL;
+    if (dom->ranges == NULL || dom->ranges->held == NULL) return 0;
+    *out = d_retain(dom, ctx, JS_NewObjectProto(ctx, JS_NULL));
+    return *out != NULL ? 0 : -1;
+}
+
+DValue *d_ranges_holder_swap(os64_dom_t *dom, DValue *fresh)
+{
+    if (fresh == NULL) return NULL;
+    DValue *old = dom->ranges->held;
+    dom->ranges->held = fresh;
+    dom->ranges->direction = D_DIR_NONE;
+    return old;
+}
+
 /* The Selection API's members on the Selection's prototype, which
  * selection.c made and left bare with ranges on, and the object that holds
  * its range. */

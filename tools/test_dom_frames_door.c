@@ -7,6 +7,7 @@
  * DOM host's probe, which hands it the probe's check, a question about
  * whether every allocation came back, and a cut that fails one of the
  * binding's allocations. */
+#include <dom/canvas.h>
 #include <dom/dom.h>
 #include <dom/frames.h>
 #include <html/html.h>
@@ -23,7 +24,10 @@ typedef bool (*door_settled_fn)(void);
 /* The binding's `after`th allocation from now fails, and must: an arm no
  * allocation meets before the next call fails the probe at exit; 0 disarms. */
 typedef void (*door_cut_fn)(size_t after);
-void dom_frames_door_cases(door_check_fn check, door_settled_fn settled, door_cut_fn cut);
+/* Ends the arm with no complaint, for a sweep whose last cut may go
+ * unreached: whether an allocation met it. */
+typedef bool (*door_cut_end_fn)(void);
+void dom_frames_door_cases(door_check_fn check, door_settled_fn settled, door_cut_fn cut, door_cut_end_fn cut_end);
 
 static door_check_fn door_check;
 /* The outcome the script running now was given, which a host callback must
@@ -2490,9 +2494,384 @@ static void door_observer_member_cases(door_settled_fn settled, door_cut_fn cut)
     door_check(settled(), "frames door members: the second parent's teardown returns every allocation");
 }
 
-void dom_frames_door_cases(door_check_fn check, door_settled_fn settled, door_cut_fn cut)
+/* A FRAME'S FIRST DOCUMENT IN THE WINDOW IT WAS BORN WITH (dom/frames.h
+ * § THE KEEP): an initial context's about:blank takes a same-origin
+ * arrival into its own arena and keeps its window. The arrival is parsed
+ * by the arena's own parser, made between the prepare and the commit. */
+static const char door_blank_html[] = "<html><head></head><body></body></html>";
+static const char door_arrived_html[] =
+    "<!doctype html><html><head><title>arrived</title></head><body><p id=arrived>here</p></body></html>";
+
+/* A network that answers nothing by itself: it records what it was asked
+ * and what was cancelled. */
+typedef struct {
+    unsigned started, cancelled;
+    uint32_t tokens[4];
+    uint64_t ids[4], cancelled_ids[4];
+} DoorNet;
+
+static uint64_t door_net_start(void *opaque, const os64_dom_request_t *request, uint32_t token)
+{
+    (void)request;
+    DoorNet *n = opaque;
+    if (n->started >= 4) return 0;
+    n->tokens[n->started] = token;
+    n->ids[n->started] = 100 + n->started;
+    return n->ids[n->started++];
+}
+
+static void door_net_cancel(void *opaque, uint64_t id)
+{
+    DoorNet *n = opaque;
+    if (n->cancelled < 4) n->cancelled_ids[n->cancelled] = id;
+    n->cancelled++;
+}
+
+/* The about:blank a frame is born with, of origin a.test, with Range on so
+ * that the Selection holds a range, in an initial context under frame
+ * `frame` of the page. */
+typedef struct {
+    os64_dom_child_t child;
+    os64_html_document_t *document;
+    os64_dom_context_t *context;
+} DoorBlank;
+
+static DoorBlank door_blank(DoorPage *page, const char *frame)
+{
+    DoorBlank b = {0};
+    DoorDocument d = door_parse(door_blank_html);
+    b.document = d.document;
+    os64_dom_options_t options = door_options("about:blank", page->modern);
+    options.ranges = true;
+    os64_dom_installation_t installation = door_installation();
+    os64_js_outcome_t out;
+    b.child = os64_dom_create_child_with_origin(page->cluster, d.document, d.state, &options, &installation,
+        &page->a, &out);
+    door_unconsumed(&d, b.child.consumed);
+    if (b.child.state == OS64_DOM_CHILD_ACTIVE)
+        b.context = os64_dom_context_create_initial(page->cluster, page->context, b.child.binding,
+            door_find(page->document->document, frame), frame, &out).context;
+    return b;
+}
+
+static os64_html_parser_t *door_arrival_parser(os64_html_document_t *document)
+{
+    os64_html_options_t options = os64_html_options_default();
+    options.charset = "utf-8";
+    int64_t status = 0;
+    return os64_html_parser_for_arrival(document, &options, &status);
+}
+
+static void door_arrival_feed(os64_html_parser_t *parser, const char *html)
+{
+    os64_html_parser_feed(parser, html, strlen(html));
+    os64_html_parser_finish(parser);
+}
+
+/* The prepare asked while a script runs in the cluster: the frames hook,
+ * called from the parent's script. */
+typedef struct {
+    DoorBlank *blank;
+    os64_dom_keep_arrival_t *arrival;
+    bool asked, busy;
+} DoorKeepHook;
+
+static void door_keep_wanted(void *opaque, os64_dom_t *holder, const os64_html_node_t *element)
+{
+    (void)holder;
+    (void)element;
+    DoorKeepHook *h = opaque;
+    os64_js_outcome_t out;
+    h->asked = true;
+    os64_dom_keep_t *keep = os64_dom_context_keep_prepare(h->blank->context, 1, h->blank->child.binding,
+        h->arrival, &out);
+    h->busy = !keep && out.status == OS64_JS_BUSY;
+    os64_dom_context_keep_abandon(keep);
+}
+
+/* Who may keep, and each refusal of the prepare. */
+static void door_keep_refusals(door_settled_fn settled)
+{
+    DoorPage page;
+    os64_js_outcome_t out;
+    door_check(door_open(&page, true, true) && door_root(&page), "frames door keep refusals: parent");
+    door_check(!os64_dom_context_create_initial(page.cluster, NULL, page.binding, NULL, "", &out).context &&
+        out.status == OS64_JS_BAD_ARGUMENT, "frames door keep refusals: a root is never initial");
+    DoorBlank blank = door_blank(&page, "one");
+    door_check(blank.context != NULL, "frames door keep refusals: an initial context");
+    way_origin_t opaque;
+    door_check(os64_dom_cluster_opaque_origin(page.cluster, &opaque), "frames door keep refusals: an opaque origin");
+    door_check(os64_dom_context_keeps(blank.context, 1, &page.a), "frames door keep refusals: same origin keeps");
+    door_check(!os64_dom_context_keeps(blank.context, 1, &page.b) && !os64_dom_context_keeps(blank.context, 1, &opaque)
+        && !os64_dom_context_keeps(blank.context, 2, &page.a) && !os64_dom_context_keeps(blank.context, 1, NULL),
+        "frames door keep refusals: another origin, an opaque one, another generation and no origin do not");
+    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE};
+    os64_dom_keep_arrival_t other = {"https://b.test/first", NULL, &page.b, OS64_DOM_NO_DATE};
+    os64_dom_keep_arrival_t nameless = {NULL, NULL, &page.a, OS64_DOM_NO_DATE};
+    bool refused = !os64_dom_context_keep_prepare(blank.context, 2, blank.child.binding, &arrival, &out) &&
+        out.status == OS64_JS_BAD_ARGUMENT;
+    refused = refused && !os64_dom_context_keep_prepare(blank.context, 1, page.binding, &arrival, &out) &&
+        out.status == OS64_JS_BAD_ARGUMENT;
+    refused = refused && !os64_dom_context_keep_prepare(blank.context, 1, blank.child.binding, &other, &out) &&
+        out.status == OS64_JS_BAD_ARGUMENT;
+    refused = refused && !os64_dom_context_keep_prepare(blank.context, 1, blank.child.binding, &nameless, &out) &&
+        out.status == OS64_JS_BAD_ARGUMENT;
+    refused = refused && !os64_dom_context_keep_prepare(blank.context, 1, blank.child.binding, NULL, &out) &&
+        out.status == OS64_JS_BAD_ARGUMENT;
+    door_check(refused, "frames door keep refusals: generation, binding, origin, address, record");
+
+    /* Asked from inside a script (the frames hook): the cluster is busy. */
+    DoorKeepHook hook = {.blank = &blank, .arrival = &arrival};
+    door_check(os64_dom_frames_wanted(page.cluster, door_keep_wanted, &hook, &out) == OS64_JS_OK,
+        "frames door keep refusals: the hook");
+    door_run(page.realm, "document.getElementById('two').contentWindow;", "frames door keep refusals: a touch");
+    door_check(hook.asked && hook.busy, "frames door keep refusals: busy while a script runs");
+    door_check(os64_dom_frames_wanted(page.cluster, NULL, NULL, &out) == OS64_JS_OK,
+        "frames door keep refusals: the hook cleared");
+
+    /* An animation the window runs: not at rest. */
+    door_run(blank.child.realm, "globalThis.a=document.body.animate([{opacity:0},{opacity:1}],1000);",
+        "frames door keep refusals: an animation");
+    door_check(!os64_dom_context_keep_prepare(blank.context, 1, blank.child.binding, &arrival, &out) &&
+        out.status == OS64_JS_BUSY, "frames door keep refusals: busy while the window animates");
+
+    /* A context made by the plain create is not initial. */
+    os64_dom_child_t plain = door_child_showing(&page, &page.a, "about:blank", door_blank_html, NULL);
+    os64_dom_context_t *made = os64_dom_context_create(page.cluster, page.context, plain.binding,
+        door_find(page.document->document, "two"), "two", &out).context;
+    door_check(made && !os64_dom_context_keeps(made, 1, &page.a) &&
+        !os64_dom_context_keep_prepare(made, 1, plain.binding, &arrival, &out) && out.status == OS64_JS_BAD_ARGUMENT,
+        "frames door keep refusals: a context the plain create made does not keep");
+
+    /* A replace ends it, and a discard. */
+    os64_dom_child_t next = door_child(&page, &page.a, "https://a.test/next");
+    door_check(os64_dom_context_replace(blank.context, 1, next.binding, &out) == OS64_JS_OK &&
+        !os64_dom_context_keeps(blank.context, 2, &page.a), "frames door keep refusals: a replace ends it");
+    door_close(&page);
+    door_check(settled(), "frames door keep refusals: teardown returns every allocation");
+
+    /* Abandon, and a prepare under each allocation refused in turn. */
+    door_check(door_open(&page, true, true) && door_root(&page), "frames door keep sweep: parent");
+    blank = door_blank(&page, "one");
+    door_check(blank.context != NULL, "frames door keep sweep: an initial context");
+    os64_dom_keep_t *keep = os64_dom_context_keep_prepare(blank.context, 1, blank.child.binding, &arrival, &out);
+    door_check(keep != NULL, "frames door keep sweep: a prepare");
+    os64_dom_context_keep_abandon(keep);
+    os64_dom_context_keep_abandon(NULL);
+    door_check(os64_dom_context_keeps(blank.context, 1, &page.a), "frames door keep sweep: abandon changes nothing");
+    door_close(&page);
+    door_check(settled(), "frames door keep sweep: an abandoned keep returns every allocation");
+}
+
+/* The keep, and what the window answers after it. */
+static void door_keep_cases(door_settled_fn settled, door_cut_fn cut, door_cut_end_fn cut_end)
+{
+    DoorPage page;
+    os64_js_outcome_t out;
+    door_check(door_open(&page, true, true) && door_root(&page), "frames door keep: parent");
+    DoorBlank blank = door_blank(&page, "one");
+    door_check(blank.context != NULL, "frames door keep: an initial context");
+    os64_dom_t *window = blank.child.binding;
+    os64_js_realm_t *realm = blank.child.realm;
+    DoorNet net = {0};
+    os64_dom_network_t network = {.start = door_net_start, .cancel = door_net_cancel, .opaque = &net};
+    os64_dom_set_network(window, &network);
+    static char heard[256];
+    heard[0] = 0;
+    door_census(window, heard);
+
+    door_run(page.realm, "globalThis.kept=frames[0];globalThis.keptDoc=document.getElementById('one').contentDocument;",
+        "frames door keep: the parent holds the frame's proxy and document");
+    door_run(realm,
+        "globalThis.w=window;globalThis.d1=document;globalThis.E=Element;globalThis.loc=location;"
+        "globalThis.hist=history;globalThis.perf=performance;globalThis.nav=navigator;"
+        "globalThis.sel=getSelection();const p=document.createElement('p');p.id='old';p.textContent='old';"
+        "document.body.appendChild(p);sel.selectAllChildren(p);assert(window.old===p,'named before');"
+        "try{history.replaceState({a:1},'')}catch(e){}"
+        "globalThis.s1=new CSSStyleSheet();globalThis.ran=[];"
+        "setTimeout(()=>ran.push('timer'),0);"
+        "addEventListener('message',e=>ran.push('message:'+e.data));postMessage('m','*');"
+        "fetch('https://a.test/data').then(()=>ran.push('fetch-ok'),e=>ran.push('fetch:'+e.name));"
+        "globalThis.x=new XMLHttpRequest();x.open('GET','https://a.test/x');"
+        "for(const t of ['readystatechange','load','error','abort','loadend'])"
+        "x.addEventListener(t,()=>ran.push('xhr-'+t+':'+x.readyState+':'+x.status));x.send();"
+        "ran.length=0;",
+        "frames door keep: the about:blank takes objects, arms a timer and a message, and starts two requests");
+    door_check(net.started == 2 && os64_dom_fetches_pending(window) == 2, "frames door keep: two requests out");
+    door_heard_is(heard, "", "frames door keep: nothing heard before");
+
+    os64_dom_keep_arrival_t arrival = {"https://a.test/first", "https://a.test/parent", &page.a, OS64_DOM_NO_DATE};
+    /* Every allocation the prepare makes, refused in turn: each refusal
+     * leaves the window as it was. */
+    os64_dom_keep_t *keep = NULL;
+    bool swept = true;
+    for (size_t at = 1; at < 64 && !keep; at++) {
+        cut(at);
+        keep = os64_dom_context_keep_prepare(blank.context, 1, window, &arrival, &out);
+        bool met = cut_end();
+        swept = swept && (keep ? !met : met && out.status == OS64_JS_ADMISSION_REFUSED);
+    }
+    door_check(swept && keep, "frames door keep: the prepare under each allocation refused, then whole");
+    door_check(os64_dom_context_generation(blank.context) == 1 && os64_dom_context_keeps(blank.context, 1, &page.a),
+        "frames door keep: the prepare changes nothing");
+    door_run(realm, "assert(document===d1&&getSelection()===sel&&ran.length===0,'untouched');",
+        "frames door keep: the window is untouched by the prepare");
+
+    os64_html_parser_t *parser = door_arrival_parser(blank.document);
+    door_check(parser != NULL, "frames door keep: the arrival parser");
+    door_check(os64_dom_context_keep_commit(keep, NULL, &out) == OS64_JS_BAD_ARGUMENT,
+        "frames door keep: a commit with no parser is refused and the record kept");
+    /* The commit and its settle make nothing of the binding's: the census
+     * needs its wrapper, so it is off for this, and on again after. */
+    door_census(window, NULL);
+    cut(1);
+    os64_js_status_t committed = os64_dom_context_keep_commit(keep, parser, &out);
+    bool allocated = cut_end();
+    door_check(committed == OS64_JS_OK && !allocated, "frames door keep: the commit, allocating nothing");
+    door_census(window, heard);
+    door_check(os64_dom_context_generation(blank.context) == 2 && os64_dom_context_active(blank.context, 2) == window &&
+        !os64_dom_context_keeps(blank.context, 2, &page.a), "frames door keep: the generation rose; no longer initial");
+    door_check(!os64_dom_context_keep_prepare(blank.context, 1, window, &arrival, &out) &&
+        os64_dom_context_discard(blank.context, 1, &out) == OS64_JS_BAD_ARGUMENT,
+        "frames door keep: the old generation acts no more");
+    door_check(net.cancelled == 2 && net.cancelled_ids[0] != net.cancelled_ids[1] && os64_dom_fetches_pending(window) == 2,
+        "frames door keep: both requests cancelled with their producer, their failures owed");
+    door_arrival_feed(parser, door_arrived_html);
+
+    door_run(realm,
+        "assert(window===w&&globalThis===w&&Element===E&&location===loc&&history===hist,'same window');"
+        "assert(performance===perf&&navigator===nav,'same objects');"
+        "assert(document!==d1&&document.title==='arrived'&&document.getElementById('arrived'),'the arrival');"
+        "assert(window.arrived===document.getElementById('arrived')&&window.old===undefined,'named access');"
+        "assert(document.readyState==='loading'&&document.URL==='https://a.test/first','the arrival loading');"
+        "assert(location.href==='https://a.test/first'&&document.referrer==='https://a.test/parent','address');"
+        "assert(history.state===null,'state');"
+        "assert(d1.defaultView===null&&d1.readyState==='complete','the old document has no window');"
+        "assert(d1.createElement('div') instanceof Element,'its elements this realm\\'s');"
+        "assert(d1.compatMode==='BackCompat'&&document.compatMode==='CSS1Compat','modes');"
+        "assert(getSelection()!==sel&&getSelection()===document.getSelection()&&d1.getSelection()===null,'Selection');"
+        "assert(getSelection().rangeCount===0,'a fresh Selection holds no range');"
+        "const entries=performance.getEntriesByType('navigation');"
+        "assert(entries.length===1&&entries[0].name==='https://a.test/first',entries.length&&entries[0].name);"
+        "assert(isSecureContext===true,'secure');"
+        "let refused=0;try{document.adoptedStyleSheets=[s1]}catch(e){refused+=e.name==='NotAllowedError'}"
+        "const s2=new CSSStyleSheet();try{d1.adoptedStyleSheets=[s2]}catch(e){refused+=e.name==='NotAllowedError'}"
+        "document.adoptedStyleSheets=[s2];assert(refused===2,'sheets keep their documents');"
+        "assert(ran.length===0,ran.join());"
+        "assert(document.noSuchK===undefined,'census');",
+        "frames door keep: the window answers for the arrival, the old document for nothing");
+    /* The window's own mark hears `window.old` (a global's miss has no
+     * interface name), and the new document's mark its miss. */
+    door_heard_is(heard, "old|Document.noSuchK", "frames door keep: the census hears the new document");
+    door_run(page.realm,
+        "const one=document.getElementById('one');"
+        "assert(frames[0]===kept&&one.contentWindow===kept,'same proxy');"
+        "assert(one.contentDocument!==keptDoc&&one.contentDocument.title==='arrived','its new document');",
+        "frames door keep: the parent sees the same window with the new document");
+
+    /* A host's late answer for a cut request is discarded. */
+    os64_dom_response_t ok = {.ok = true, .type = WAY_TYPE_BASIC, .status = 200, .status_text = "OK",
+        .url = "https://a.test/data", .has_body = true, .body = "x", .body_length = 1};
+    door_check(os64_dom_fetched(window, net.tokens[0], &ok, &out) == OS64_JS_OK,
+        "frames door keep: a late answer is taken without complaint");
+    door_check(os64_dom_timer_fire(window, UINT64_MAX / 2, &out) && out.status == OS64_JS_OK,
+        "frames door keep: the timer fires");
+    unsigned fired = 0;
+    while (os64_dom_message_fire(window, &out) && fired < 8) fired++;
+    door_check(fired == 3 && os64_dom_fetches_pending(window) == 0,
+        "frames door keep: the message and the two failures, each a task of its own");
+    door_run(realm,
+        "assert(ran.join()==='timer,message:m,fetch:TypeError,"
+        "xhr-readystatechange:4:0,xhr-error:4:0,xhr-loadend:4:0',ran.join());",
+        "frames door keep: the timer and message served; the fetch rejects, the request errs");
+
+    /* The old document takes open, write and close as a made document does. */
+    door_run(realm,
+        "assert(d1.open()===d1,'open');d1.write('<p>x');d1.close();"
+        "assert(d1.documentElement.outerHTML==='<html><head></head><body><p>x</p></body></html>',"
+        "d1.documentElement.outerHTML);"
+        "assert(d1.readyState==='complete'&&d1.defaultView===null,'still windowless');"
+        "assert(document.title==='arrived','the window\\'s document untouched');",
+        "frames door keep: the old document is written as a made document is");
+    door_census(window, NULL);
+    door_close(&page);
+    door_check(settled(), "frames door keep: teardown returns every allocation");
+
+    /* The descendants go. */
+    door_check(door_open(&page, true, true) && door_root(&page), "frames door keep descendants: parent");
+    blank = door_blank(&page, "one");
+    door_run(blank.child.realm, "const f=document.createElement('iframe');f.id='inner';document.body.appendChild(f);",
+        "frames door keep descendants: the about:blank holds a frame");
+    os64_dom_child_t inner = door_child(&page, &page.a, "https://a.test/inner");
+    os64_dom_context_t *grand = os64_dom_context_create(page.cluster, blank.context, inner.binding,
+        door_find(blank.document->document, "inner"), "inner", &out).context;
+    door_check(grand != NULL, "frames door keep descendants: a child of the about:blank");
+    keep = os64_dom_context_keep_prepare(blank.context, 1, blank.child.binding, &arrival, &out);
+    parser = door_arrival_parser(blank.document);
+    door_check(keep && parser && os64_dom_context_keep_commit(keep, parser, &out) == OS64_JS_OK,
+        "frames door keep descendants: the keep");
+    door_check(os64_dom_context_generation(grand) == 2 && !os64_dom_context_active(grand, 2),
+        "frames door keep descendants: the child context is discarded");
+    door_arrival_feed(parser, door_arrived_html);
+    door_run(blank.child.realm, "assert(frames.length===0,'no frames');", "frames door keep descendants: none left");
+    door_close(&page);
+    door_check(settled(), "frames door keep descendants: teardown returns every allocation");
+}
+
+/* Every image is ready: the old document's images are owed their events as
+ * a made document's are (os64_dom_image_event), which HTML would not fire
+ * (DEBTS.md, "An image in a document with no window fires its load and
+ * error events"). */
+static os64_dom_image_status_t door_image_acquire(void *opaque, const os64_html_node_t *node, bool pixels,
+    os64_dom_image_view_t *view)
+{
+    (void)opaque;
+    (void)node;
+    (void)pixels;
+    memset(view, 0, sizeof(*view));
+    view->generation = 1;
+    return OS64_DOM_IMAGE_READY;
+}
+static void door_image_release(void *opaque, os64_dom_image_view_t *view) { (void)opaque; (void)view; }
+
+static void door_keep_image_cases(door_settled_fn settled)
+{
+    DoorPage page;
+    os64_js_outcome_t out;
+    door_check(door_open(&page, true, true) && door_root(&page), "frames door keep images: parent");
+    DoorBlank blank = door_blank(&page, "one");
+    door_run(blank.child.realm,
+        "globalThis.im=document.createElement('img');im.src='https://a.test/i.png';document.body.appendChild(im);"
+        "globalThis.md=document.implementation.createHTMLDocument('');globalThis.mi=md.createElement('img');"
+        "mi.src='https://a.test/j.png';md.body.appendChild(mi);",
+        "frames door keep images: an image in the about:blank and one in a made document");
+    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE};
+    os64_dom_keep_t *keep = os64_dom_context_keep_prepare(blank.context, 1, blank.child.binding, &arrival, &out);
+    os64_html_parser_t *parser = door_arrival_parser(blank.document);
+    door_check(keep && parser && os64_dom_context_keep_commit(keep, parser, &out) == OS64_JS_OK,
+        "frames door keep images: the keep");
+    door_arrival_feed(parser, door_arrived_html);
+    os64_dom_image_provider_t images = {.acquire = door_image_acquire, .release = door_image_release};
+    os64_dom_set_images(blank.child.binding, &images);
+    unsigned owed = 0, windowless = 0;
+    const os64_html_node_t *node = NULL;
+    bool failed = true;
+    while (owed < 4 && os64_dom_image_event(blank.child.binding, &node, &failed, true)) {
+        owed++;
+        windowless += node && os64_html_node_document(node) != blank.document->document && !failed;
+    }
+    door_check(owed == 2 && windowless == 2,
+        "frames door keep images: the old document's image is owed its event, as the made document's is");
+    door_close(&page);
+    door_check(settled(), "frames door keep images: teardown returns every allocation");
+}
+
+void dom_frames_door_cases(door_check_fn check, door_settled_fn settled, door_cut_fn cut, door_cut_end_fn cut_end)
 {
     door_check = check;
+    door_keep_refusals(settled);
+    door_keep_cases(settled, cut, cut_end);
+    door_keep_image_cases(settled);
     door_tree_cases(settled);
     door_secure_cases(settled);
     door_cluster_refusals(settled);

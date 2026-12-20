@@ -1101,6 +1101,36 @@ void d_media_elements_cancel(os64_dom_t *dom)
     tasks_drop(dom);
 }
 
+/* The media elements of `document`, which its window has left for another
+ * (a kept window, window_keep.inc): HTML pauses media in a document that
+ * is not fully active. Each is paused, with no event, lets go of its
+ * session, and loses the tasks queued for it: HTML runs no task of a
+ * document that is not fully active. */
+void d_media_elements_leave(os64_dom_t *dom, const os64_html_node_t *document)
+{
+    struct DMediaElements *s = dom->media_elements;
+    if (s == NULL) return;
+    for (DMediaElement *m = s->records; m != NULL; m = m->next)
+        if (os64_html_node_document(m->node) == document) {
+            session_close(dom, m);
+            m->paused = true;
+            m->autoplaying = false;
+        }
+    DMediaTask *last = NULL;
+    for (DMediaTask **at = &s->head; *at != NULL;) {
+        DMediaTask *t = *at;
+        if (t->media == NULL || os64_html_node_document(t->media->node) != document) {
+            last = t;
+            at = &t->next;
+            continue;
+        }
+        *at = t->next;
+        task_leaves(t);
+        task_free(dom, t);
+    }
+    s->tail = last;
+}
+
 void d_media_elements_drain(os64_dom_t *dom)
 {
     if (dom->media_elements == NULL) return;

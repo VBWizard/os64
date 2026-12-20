@@ -524,6 +524,28 @@ int d_message_task(os64_dom_t *dom, JSContext *ctx, const char *kind, DMessageTa
     return 0;
 }
 
+DMessage *d_message_reserve(os64_dom_t *dom)
+{
+    DMessage *message = d_alloc(dom, sizeof(*message));
+    if (message != NULL) *message = (DMessage){.source = JS_UNDEFINED, .port = JS_UNDEFINED, .held = JS_UNDEFINED};
+    return message;
+}
+
+void d_message_reserved_post(os64_dom_t *dom, DMessage *message, const char *kind, DMessageTask run,
+                             uint32_t token)
+{
+    message->posted = now_ms(dom);
+    message->run = run;
+    message->token = token;
+    message->kind = kind;
+    message_enqueue(dom, message);
+}
+
+void d_message_reserved_free(os64_dom_t *dom, DMessage *message)
+{
+    if (message != NULL) d_free(dom, message);
+}
+
 bool os64_dom_message_fire(os64_dom_t *dom, os64_js_outcome_t *outcome)
 {
     if (outcome != NULL) os64_memset(outcome, 0, sizeof(*outcome));

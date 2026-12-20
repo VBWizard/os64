@@ -12,8 +12,10 @@
  * says. React's selection tracking asks the focused field for these, and
  * without them fell through to window.getSelection().
  *
- * The page's (the Selection API): window.getSelection() and
- * document.getSelection() answer the window's one Selection. Without DOM
+ * The page's (the Selection API): window.getSelection() and the window's
+ * document's getSelection() answer the window's Selection, which is made
+ * again when a kept window takes its next document; any other document's
+ * getSelection() answers null, as one with no window's does. Without DOM
  * Range (options.ranges off) it holds nothing: rangeCount 0, type "None",
  * every node null, the reads a page makes before it acts on a selection,
  * and none of the members that would change one. With it these are left
@@ -24,8 +26,8 @@
  * One row of the Modern Web table, naming getSelection and Selection. */
 
 enum { X_START, X_END, X_DIRECTION, X_SET_RANGE, X_SELECT };
-enum { W_GET, Y_ANCHOR_NODE, Y_ANCHOR_OFFSET, Y_FOCUS_NODE, Y_FOCUS_OFFSET, Y_COLLAPSED, Y_RANGE_COUNT, Y_TYPE,
-       Y_DIRECTION, Y_GET_RANGE, Y_REMOVE_ALL, Y_TO_STRING };
+enum { W_GET, W_DOCUMENT_GET, Y_ANCHOR_NODE, Y_ANCHOR_OFFSET, Y_FOCUS_NODE, Y_FOCUS_OFFSET, Y_COLLAPSED,
+       Y_RANGE_COUNT, Y_TYPE, Y_DIRECTION, Y_GET_RANGE, Y_REMOVE_ALL, Y_TO_STRING };
 
 static const char *const kDirections[] = {"none", "forward", "backward"};
 
@@ -297,6 +299,17 @@ static JSValue selection_member(JSContext *ctx, JSValueConst this_value, int arg
     os64_dom_t *dom = d_member_callback(ctx, this_value, &magic, data, OS64_JS_ABI_ID);
     if (dom == NULL) return JS_EXCEPTION;
     if (magic == W_GET) return JS_DupValue(ctx, dom->selection->value);
+    if (magic == W_DOCUMENT_GET) {
+        /* A document's Selection is its window's: null for a document with
+         * no window (HTML's getSelection()), one a script made or one its
+         * window left for another (a kept window). */
+        const os64_html_node_t *node = d_node(dom, ctx, this_value);
+        if (node == NULL) return JS_EXCEPTION;
+        if (node->kind != OS64_HTML_DOCUMENT) return JS_ThrowTypeError(ctx, "Expected a document");
+        os64_dom_t *owner = d_owner(dom, node);
+        return node == owner->document->document && owner->selection != NULL
+                   ? JS_DupValue(ctx, owner->selection->value) : JS_NULL;
+    }
     if (JS_GetOpaque(this_value, os64_js_class_id(&selection_slot)) == NULL)
         return JS_ThrowTypeError(ctx, "Expected a Selection");
     switch (magic) {
@@ -356,10 +369,7 @@ int d_selection_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
                     d_method(dom, ctx, prototype, "empty", selection_member, 0, Y_REMOVE_ALL) < 0 ||
                     d_method(dom, ctx, prototype, "toString", selection_member, 0, Y_TO_STRING) < 0))
         return -1;
-    JSValue selection = JS_NewObjectClass(ctx, (int)id);
-    if (JS_IsException(selection)) return -1;
-    JS_SetOpaque(selection, &selection_slot);
-    dom->selection = d_retain(dom, ctx, selection);
+    dom->selection = d_selection_fresh(dom, ctx);
     if (dom->selection == NULL) return -1;
     JSValue f = d_interface_new(ctx, "Selection", 0, NULL, prototype, JS_UNDEFINED);
     if (JS_IsException(f) ||
@@ -367,6 +377,16 @@ int d_selection_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         return -1;
     return d_method(dom, ctx, global, "getSelection", selection_member, 0, W_GET) < 0 ||
                    d_method(dom, ctx, dom->prototypes[D_PROTO_DOCUMENT]->value, "getSelection", selection_member, 0,
-                            W_GET) < 0
+                            W_DOCUMENT_GET) < 0
                ? -1 : 0;
+}
+
+/* A Selection object, retained: the window's, made at install and again
+ * when a kept window takes its next document (window_keep.inc). */
+DValue *d_selection_fresh(os64_dom_t *dom, JSContext *ctx)
+{
+    JSValue selection = JS_NewObjectClass(ctx, (int)os64_js_class_id(&selection_slot));
+    if (JS_IsException(selection)) return NULL;
+    JS_SetOpaque(selection, &selection_slot);
+    return d_retain(dom, ctx, selection);
 }

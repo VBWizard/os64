@@ -533,6 +533,17 @@ void d_unretain(os64_dom_t *dom, JSContext *ctx, DValue *entry)
     d_free(dom, entry);
 }
 
+void d_unretain_found(os64_dom_t *dom, JSContext *ctx, DValue *entry)
+{
+    DValue **link = &dom->values;
+    while (*link != NULL && *link != entry) link = &(*link)->next;
+    if (*link == NULL) return;
+    *link = entry->next;
+    dom->retained--;
+    JS_FreeValue(ctx, entry->value);
+    d_free(dom, entry);
+}
+
 bool d_turn_list_room(os64_dom_t *dom, DValue ***list, size_t n, size_t *cap, size_t need)
 {
     if (need <= *cap) return true;
@@ -803,9 +814,10 @@ static int unforgeable_window(os64_dom_t *dom, JSContext *ctx, JSValueConst glob
 
 /* Legacy getters duplicate data[1] while their binding is open. Private
  * Window getters select the receiver's retained value after authorization;
- * the owner's own document is data[1] itself, the wrapper made at install,
- * since the wrapper table keeps one wrapper per node for the page's life.
- * The data root keeps the original value alive until the function is freed. */
+ * its document is the wrapper of the receiver's document as it is now (the
+ * arena's document, which a kept window changes), through the wrapper
+ * table, which keeps one wrapper per node for the page's life. The data
+ * root keeps the original value alive until the function is freed. */
 static JSValue held_get(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
                         JSValue *data)
 {
@@ -817,10 +829,9 @@ static JSValue held_get(JSContext *ctx, JSValueConst self, int argc, JSValueCons
     os64_dom_t *dom = JS_GetAnyOpaque(data[0], &id);
     if (dom == NULL || dom->closed) return d_error(ctx, "InvalidStateError", "DOM binding is closed");
     if (magic & D_WINDOW_MEMBER) {
-        os64_dom_t *owner = dom;
         dom = d_member_callback(ctx, self, &magic, data, OS64_JS_ABI_ID);
         if (!dom) return JS_EXCEPTION;
-        if (magic == 1) return dom == owner ? JS_DupValue(ctx, data[1]) : d_wrap(dom, ctx, dom->document->document);
+        if (magic == 1) return d_wrap(dom, ctx, dom->document->document);
         if (magic == 2) return JS_DupValue(ctx, dom->history->value);
         if (magic == 3) return d_custom_registry(dom, ctx);
         return JS_ThrowTypeError(ctx, "Unknown Window value getter");
@@ -1822,6 +1833,7 @@ done:
 }
 
 #include "browsing_context.inc"
+#include "window_keep.inc"
 #include "lifetime.inc"
 #include "recovery.inc"
 

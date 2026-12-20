@@ -1529,6 +1529,12 @@ void d_view_free(os64_dom_t *dom)
         media_free(dom, m);
     }
     dom->media_last = NULL;
+    d_snapshot_forget(dom);
+}
+
+/* The computed-style snapshot, of the window's document's layout. */
+void d_snapshot_forget(os64_dom_t *dom)
+{
     if (dom->snapshot != NULL) d_free(dom, dom->snapshot->text);
     d_free(dom, dom->snapshot);
     dom->snapshot = NULL;

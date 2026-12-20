@@ -305,6 +305,12 @@ bool d_fullscreen_step(os64_dom_t *dom, os64_js_outcome_t *outcome)
     return true;
 }
 
+bool d_fullscreen_held(const os64_dom_t *dom)
+{
+    const struct DFullscreen *f = dom->fullscreen;
+    return f != NULL && (f->element != NULL || f->pending != NULL || f->head != NULL);
+}
+
 void d_fullscreen_drain(os64_dom_t *dom)
 {
     struct DFullscreen *f = dom->fullscreen;

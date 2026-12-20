@@ -536,6 +536,10 @@ struct os64_dom_context {
     uint64_t generation;
     size_t charged_bytes;
     bool discarded;
+    /* The host made it showing a frame's born about:blank, whose first
+     * same-origin document may keep its window (dom/frames.h § A FRAME'S
+     * FIRST DOCUMENT); any commit through it and its discard clear it. */
+    bool initial;
     /* A child made through the door: its iframe and the binding whose
      * document held it at creation, with a counted node hold on the element
      * so a removed iframe stays readable until the link is let go. Both NULL
@@ -1347,6 +1351,10 @@ int d_member_miss_heard(os64_dom_t *, JSContext *, JSValueConst object, JSAtom n
 bool d_census_script_listens(const os64_dom_t *any, JSContext *);
 /* The member census's table, given back (binding_free; no engine call). */
 void d_member_census_free(os64_dom_t *);
+/* A kept window's mark for its new document (classic.c says how). */
+int d_census_room(os64_dom_t *dom, struct DCensus **room, char **name, uint32_t *room_count);
+void d_census_room_free(os64_dom_t *dom, struct DCensus *room, char *name);
+void d_census_mark_document(os64_dom_t *dom, JSContext *ctx, struct DCensus *room, char *name, uint32_t room_count);
 /* Every census hook of a departing binding cleared and its table given
  * back, with no engine call: libdom's handlers stay on its context, where
  * each finds its hook NULL, and a window proxy this realm made is still
@@ -1491,6 +1499,10 @@ DValue *d_retain(os64_dom_t *dom, JSContext *ctx, JSValue value);
  * must still be the registry's head, nothing retained since, and its value
  * is freed with it. */
 void d_unretain(os64_dom_t *dom, JSContext *ctx, DValue *entry);
+/* The same for a plain retained value anywhere in the registry (a walk,
+ * for a rare caller): one no wrapper, listener or node record hangs on,
+ * which nothing else names. Absent, nothing is done. */
+void d_unretain_found(os64_dom_t *dom, JSContext *ctx, DValue *entry);
 /* An entry's DValueMore to read: its own, or an empty one when it has
  * none. Never written through. */
 extern const DValueMore d_no_more;
@@ -2060,6 +2072,7 @@ int d_history_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 int d_window_objects_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 /* The view's records freed, after the engine (os64_dom_free). */
 void d_view_free(os64_dom_t *dom);
+void d_snapshot_forget(os64_dom_t *dom);
 int d_storage_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 int d_performance_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 /* PerformanceObserver (performance.c): the row, after performance's; the
@@ -2068,6 +2081,8 @@ int d_performance_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
  * of the registered list. */
 int d_performance_observers_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 void d_performance_loaded(os64_dom_t *dom, os64_js_outcome_t *outcome);
+DValue *d_performance_entry_fresh(os64_dom_t *dom, JSContext *ctx, const char *url);
+DValue *d_performance_entry_swap(os64_dom_t *dom, DValue *fresh);
 void d_performance_drain(os64_dom_t *dom);
 void d_performance_free(os64_dom_t *dom);
 int d_url_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
@@ -2154,6 +2169,7 @@ int d_media_elements_install(os64_dom_t *dom, JSContext *ctx, JSValueConst globa
  * VideoPlaybackQuality. */
 int d_video_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 void d_media_elements_cancel(os64_dom_t *dom);
+void d_media_elements_leave(os64_dom_t *dom, const os64_html_node_t *document);
 void d_media_elements_drain(os64_dom_t *dom);
 /* The Fullscreen API (fullscreen.c; dom/fullscreen.h is the host's side):
  * its row, its turn in the view step (one queued event or promise a call;
@@ -2162,6 +2178,9 @@ void d_media_elements_drain(os64_dom_t *dom);
 int d_fullscreen_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 bool d_fullscreen_step(os64_dom_t *dom, os64_js_outcome_t *outcome);
 void d_fullscreen_drain(os64_dom_t *dom);
+/* Whether an element is fullscreen, is asked to be, or a fullscreen task
+ * is queued. */
+bool d_fullscreen_held(const os64_dom_t *dom);
 void d_fullscreen_free(os64_dom_t *dom);
 void d_media_elements_free(os64_dom_t *dom);
 /* For the media session (media_session.c): the page's AUDIBLE elements
@@ -2685,6 +2704,7 @@ struct DRequest {
     void (*depart)(os64_dom_t *, DRequest *); /* native bookkeeping, no author callbacks */
     bool headed;                /* its head came: the body is under way */
     bool asked;                 /* the host has been asked for more and has not answered */
+    bool cut;                   /* cancelled with its producer by a keep, its failure queued (d_requests_cut) */
     JSValue held[3];            /* C-held: the registry's fourth list, drain releases them */
 };
 DRequest *d_request_start(os64_dom_t *dom, JSContext *ctx, const os64_dom_request_t *request, DAnswer answer);
@@ -2692,6 +2712,13 @@ DRequest *d_request_find(os64_dom_t *dom, uint32_t token);
 /* Forgets a request: cancels it with the host when it is still out
  * (`cancel`), releases what it held and frees it. */
 void d_request_end(os64_dom_t *dom, DRequest *request, bool cancel);
+/* A KEPT WINDOW'S REQUESTS (window_keep.inc): each request out is cancelled
+ * with its producer, whose answers for it are discarded from then on, and
+ * its failure is queued on `reserved[i]` (d_message_reserve), in the order
+ * the requests were made, to come in a task of its own through the door a
+ * producer's network error comes through. *used says how many of `count`
+ * were taken; false, with nothing done, when the requests outnumber them. */
+bool d_requests_cut(os64_dom_t *dom, DMessage **reserved, size_t count, size_t *used);
 /* Asks the host for the next bytes of a headed request's body, unless it
  * has been asked already (the network's `more`). */
 void d_request_more(os64_dom_t *dom, DRequest *request);
@@ -2807,6 +2834,7 @@ int d_options_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 /* The text controls' selection members and the window's Selection
  * (selection.c, 0f's P2 core). */
 int d_selection_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
+DValue *d_selection_fresh(os64_dom_t *dom, JSContext *ctx);
 /* `len` bytes of UTF-8 in UTF-16 code units, the unit a script counts a
  * string's length in (selection.c). */
 uint32_t d_utf16_length(const char *text, size_t len);
@@ -2841,6 +2869,12 @@ bool d_tree_precedes(const os64_html_node_t *a, const os64_html_node_t *b);
  * (d_insert, d_remove, d_replace) and at the next creation; d_ranges_free
  * releases the rest, before the document goes. */
 int d_ranges_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
+/* A kept window's new Selection's range holder (window_keep.inc): made
+ * beforehand, retained (*out NULL with no ranges or no Selection; -1 on no
+ * memory, with an exception pending), then swapped in, which starts the
+ * direction over and answers the old holder for the caller to let go. */
+int d_ranges_holder_fresh(os64_dom_t *dom, JSContext *ctx, DValue **out);
+DValue *d_ranges_holder_swap(os64_dom_t *dom, DValue *fresh);
 const char *d_ranges_name(size_t index);
 /* The context a fragment parse takes when it has no element of its own to
  * take (insertAdjacentHTML, createContextualFragment; mixin.c). NULL with
@@ -3226,6 +3260,13 @@ void d_message_far_end(os64_dom_t *dom);
 typedef void (*DMessageTask)(os64_dom_t *dom, JSValueConst held, uint32_t token, os64_js_outcome_t *outcome);
 int d_message_task(os64_dom_t *dom, JSContext *ctx, const char *kind, DMessageTask run, JSValueConst held,
                    uint32_t token);
+/* The same task in two steps, for a caller that may not allocate when it
+ * posts: a queue node made beforehand (NULL on no memory), then posted,
+ * holding nothing, or freed unposted (NULL is ignored). */
+DMessage *d_message_reserve(os64_dom_t *dom);
+void d_message_reserved_post(os64_dom_t *dom, DMessage *message, const char *kind, DMessageTask run,
+                             uint32_t token);
+void d_message_reserved_free(os64_dom_t *dom, DMessage *message);
 void d_idle_drain(os64_dom_t *dom);
 void d_idle_free(os64_dom_t *dom);
 /* MessageEvent (event.c): the interface, and one made for a dispatch:
