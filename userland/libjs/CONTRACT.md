@@ -1372,9 +1372,11 @@ hands the lookup to the first exotic object on the chain for the
 receiver, so a lookup that starts at an exotic object for a receiver that
 is not exotic, whose chain reaches it through plain objects none of which
 has the name, is the receiver's miss and is heard as the receiver's.
-`Reflect.get` asked of such an object for such a receiver looks the same
-and is heard the same. A marked object whose class reads its properties
-through a hook of its own (`get_property`) answers there and is not heard
+Any other lookup of that shape, whatever made it (`Reflect.get` asked of
+such an object for such a receiver, or `super` from a home object whose
+prototype is such an object), looks the same and is heard the same. A
+marked object whose class reads its properties through a hook of its own
+(`get_property`) answers there and is not heard
 by the engine; its host tells such a miss itself if it wants it counted.
 It is heard at the global-miss handler's two places and behind its one
 test, so a context with no global-miss handler hears nothing and pays
@@ -1407,8 +1409,9 @@ an object whose context is gone is heard by nobody.
 INSTANCES: a miss on, or a question about, an object whose immediate
 prototype it is goes to the member handlers with `proto`, as if `proto`
 itself had been missed or asked, so a platform object's instance is heard
-as its interface. The test is the immediate prototype's alone, one load
-and one bit for any other object: `Object.create(proto)` is heard as an
+as its interface. The test is the immediate prototype's alone, which for
+any other object reads its flags, its shape's prototype and that
+prototype's flags: `Object.create(proto)` is heard as an
 instance, a page's subclass instance (whose immediate prototype is the
 page's) is not, and a `Proxy` never is. A listing of an instance is not
 heard. The mark is a second spare bit of the same flags byte, cleared when

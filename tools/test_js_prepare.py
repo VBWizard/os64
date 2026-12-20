@@ -68,9 +68,9 @@ class PrepareTests(unittest.TestCase):
         self.assertIn('        js_hear_global_miss(ctx, obj, this_obj, prop);\n', source)
         self.assertIn('    p->script_record_is_module = 0;\n    p->member_miss_heard = 0;\n'
                       '    p->member_instances_heard = 0;\n', source)
-        # 0064's instance test is the mark, then one prototype load and a
-        # bit, before any walk, and a Proxy's prototype is never read; the
-        # flags keep their word and JSObject its size.
+        # 0064's instance test is the mark, then the shape's prototype and
+        # its flags, before any walk, and a Proxy's prototype is never read;
+        # the flags keep their word and JSObject its size.
         self.assertIn('    if (p->member_miss_heard)\n'
                       '        return p;\n'
                       '    if (!instances || p->class_id == JS_CLASS_PROXY)\n'

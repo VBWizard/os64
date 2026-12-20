@@ -1519,7 +1519,15 @@ frames on failed one check of 60,624, the diag case's SVG page, which now
 writes `member SVGCircleElement.cx` and a verdict of 4 with the switch on
 as with it off: the resumed walk, the expectation that case had held
 since CL.35 booked the gap. The case now expects the line both ways; the
-record it printed is that expectation's text.
+record it printed is that expectation's text. A later revision of 0064
+changes comments alone (what `js_census_named` reads, and what
+`js_census_resumed` tests: any lookup of the resumed walk's shape, a
+`super` from such a home object included), so its hash moved in the
+manifest; `tools/test_js_prepare.py` passes (6 tests), and with libdom's
+asker test beside it the DOM host's `member-miss`, `frames-door` and
+`web-audio` parts pass on both profiles (1211 checks each, 0 failed) and
+yonder's scripted-page host passes frames off (30,418 checks) and on
+(60,633), 0 failed.
 
 ## F.1 — shared-runtime realms (2026-11-10)
 

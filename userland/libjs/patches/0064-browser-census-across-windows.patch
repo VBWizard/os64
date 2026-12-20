@@ -220,9 +220,10 @@
 +/* os64: the object the member handlers hear `p` as, or NULL for none: `p`
 +   itself when it is marked (JS_SetMemberMissHeard); else, when `instances`,
 +   its immediate prototype when that is marked for its instances
-+   (JS_SetMemberInstancesHeard). One load and a bit for an object that is
-+   neither, which is what a miss on a page's own object pays. A Proxy is
-+   no instance, and its prototype is never asked for. */
++   (JS_SetMemberInstancesHeard). It reads the object's flags and, for an
++   object neither marked nor a Proxy, its shape's prototype and that
++   prototype's flags, which is what a miss on a page's own object pays. A
++   Proxy is no instance, and its prototype is never asked for. */
 +static JSObject *js_census_named(JSObject *p, BOOL instances)
 +{
 +    JSObject *proto;
@@ -235,18 +236,16 @@
 +    return proto != NULL && proto->member_instances_heard ? proto : NULL;
 +}
 +
-+/* os64: whether a lookup that began at `start` for `receiver` is the
-+   receiver's own walk, resumed. The inline field read (GET_FIELD_INLINE)
-+   walks plain objects itself and, at the first exotic one on the chain,
-+   goes on through JS_GetPropertyInternal from there with the receiver
-+   kept: that miss is the receiver's. It is so when `start` is exotic, the
-+   receiver is not, and the receiver's chain reaches `start` through plain
-+   objects none of which has the name, as the inline read found them.
-+   Reflect.get asked of such a start for such a receiver looks the same and
-+   is heard the same, the name being missing from the receiver's chain
-+   either way; any other forward (a proxy's, an exotic object's, `super`'s)
-+   begins at a plain object or for an exotic receiver, and is not heard.
-+   Shape lookups alone, no hook runs. */
++/* os64: whether a lookup that began at `start` for `receiver` is heard as
++   the receiver's own: `start` is exotic, the receiver is not, and the
++   receiver's chain reaches `start` through plain objects none of which has
++   the name. The inline field read (GET_FIELD_INLINE) walks plain objects
++   itself and, at the first exotic one on the chain, goes on through
++   JS_GetPropertyInternal from there with the receiver kept, which is the
++   case this test exists for; any lookup that meets it, whatever made it
++   (Reflect.get, or `super` from a home object whose prototype is such a
++   start), is heard the same, the name being missing from the receiver's
++   chain either way. Shape lookups alone, no hook runs. */
 +static BOOL js_census_resumed(JSObject *start, JSObject *receiver, JSAtom prop)
 +{
 +    JSProperty *pr;
@@ -273,11 +272,12 @@
 +   js_census_named names it (a marked object, or an instance of a prototype
 +   marked for its instances) by the member handler of the context that made
 +   that object (js_census_realm), when the lookup began at the receiver or
-+   is its walk resumed at an exotic prototype (js_census_resumed). A lookup
-+   that starts at a prototype for another receiver is otherwise a forward
-+   (a proxy's, an exotic object's, `super`'s), the miss of the object it
-+   began on and not of the prototype. A symbol or an index is not a name a
-+   page reached for. The lookup has two ends that say "not found":
++   is heard as its walk resumed at an exotic prototype (js_census_resumed).
++   Any other lookup that starts at a prototype for another receiver (a
++   proxy's forward, an exotic object's, `super`'s) is the miss of the
++   object it began on and not of the prototype, and is not heard. A symbol
++   or an index is not a name a page reached for. The lookup has two ends
++   that say "not found":
     JS_GetPropertyInternal's, and the inline field read in JS_CallInternal
     (GET_FIELD_INLINE), which never calls it when the chain is plain. Both
     come here. */

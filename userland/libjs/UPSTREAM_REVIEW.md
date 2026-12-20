@@ -553,12 +553,14 @@ flags bit, `member_instances_heard`, set by `JS_SetMemberInstancesHeard`
 and cleared beside 0052's in `JS_NewObjectFromShape`, marks a prototype
 for its instances: `js_census_named` answers the object itself when it is
 marked, else its `shape->proto` when that carries the bit and the object
-is not a `JS_CLASS_PROXY`, one load and one bit. `js_hear_global_miss`
+is not a `JS_CLASS_PROXY`, reading the object's flags, its shape's
+prototype and that prototype's flags. `js_hear_global_miss`
 takes the receiver as the object missed and names it that way; when the
 lookup did not begin at the receiver, `js_census_resumed` hears it only
 when the start is exotic, the receiver is not, and the receiver's chain
 reaches the start through plain objects that `find_own_property` finds
-without the name, which is GET_FIELD_INLINE's jump to its slow path.
+without the name, which is GET_FIELD_INLINE's jump to its slow path and
+also any other lookup of that shape (`Reflect.get`, `super`).
 `js_census_object` gains the instance case for questions (the instance's
 chain checked, its prototype heard) and none for listings.
 `js_census_chain_lacks` takes a scope in place of 0063's boolean
