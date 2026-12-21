@@ -1339,12 +1339,13 @@ void os64_dom_set_current_script(os64_dom_t *dom, const os64_html_node_t *script
 /* Whether anything on the page could hear `type`: a listener, a handler
  * property, or an on<type> content attribute in the document. O(1) unless the
  * tree moved since the last answer, when the attributes are counted again.
- * The types counted are the ones the host dispatches; the error,
- * unhandledrejection and rejectionhandled the binding fires at window;
- * readystatechange, which the binding fires at the document; and online,
- * offline, languagechange, visibilitychange and prerenderingchange, which
- * window or the document has handlers for and nothing fires. Any other type
- * is not counted and answers true. */
+ * The types counted are the binding's event kinds (libdom's internal.h
+ * names them and who fires each); any other type is not counted and
+ * answers true. animationstart, animationend, animationiteration and
+ * transitionend answer for their legacy webkit twins too
+ * (webkitAnimationStart and the rest): a trusted event of one is heard by
+ * its twin's name where nothing hears it by its own, so the twin's
+ * listener makes it worth making. */
 bool os64_dom_listens(os64_dom_t *dom, const char *type);
 /* A set of the event types os64_dom_listens counts, a bit each: GCC's
  * 128-bit integer, so `&` and `|` and a test against 0 work on it as on

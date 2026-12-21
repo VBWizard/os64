@@ -20,7 +20,7 @@ inner invoke in every case.
 | The eight new kinds, and the handler name a kind has | `libdom/event.c` (`kinds[]`, appended after the last kind), `internal.h` (`D_EVENT_*`) |
 | The legacy pass | `libdom/event.c`: `invoke_target` over an inner pass that also says whether it found a listener of the event's type |
 | A path node with no wrapper and a legacy handler attribute | `libdom/event.c` (`path_entry`) |
-| What `os64_dom_listens` answers | `libdom/event.c` (`os64_dom_listens`, over an internal by-kind count) |
+| What `os64_dom_listens` answers | `libdom/event.c` (`os64_dom_listens` over `d_event_listens`, the by-kind answer `css_listening` reads too) |
 | The handler properties on window, Document's and Element's prototypes | `libdom/webanimation.c`'s install, beside the four `onanimation...` (Modern Web switch on, as they are) |
 | `TransitionEvent` | `libdom/webanimation.c`, beside `AnimationEvent`; `createEvent`'s table in `event.c` |
 
@@ -197,41 +197,112 @@ lookups by name (`d_event_kind`) compare at most eight strings more.
 
 ## Proof
 
-- DOM host cases (`tools/test_dom_transition_names.inc`, the shape of
-  `test_dom_webanimation.inc`): every row of the table above for the CSS
-  animation events, made trusted through a fake `os64_dom_set_css_animations`
-  provider and `os64_dom_web_animations_update`; `transitionend` →
-  `webkitTransitionEnd` through a trusted plain event (`os64_dom_dispatch`,
-  `OS64_DOM_EVENT_PLAIN`), since no transition record exists yet;
-  `os64_dom_listens` for each name; the properties' places and names; an
-  SVG element's legacy attribute; `TransitionEvent`'s members and refusals.
-- The frames door suite (`tools/test_dom_frames_door.c`): fr01 to fr07, a
-  child's provider giving the child's document a CSS animation.
+- DOM host cases (`tools/test_dom_transition_names.inc`, its own part,
+  `transition-names`, and `test_dom_host.sh --transition-names`). The rows
+  of the table run through the HOST'S DOOR: a trusted `animationend` (or
+  `transitionend`, `animationstart`, `animationiteration`) dispatched by
+  `os64_dom_dispatch` at a fresh T in a fresh A, each row's listeners set
+  first, which isolates the rows and reaches `transitionend`, which nothing
+  makes yet. The rows that are about the CSS animation events themselves
+  (n16, n29, n36, n38) run through the CSS PROVIDER
+  (`os64_dom_set_css_animations`, `os64_dom_web_animations_update`), on a
+  page that listens by legacy names alone. Beside them: parsed attributes
+  on nodes no script touched (a parent's legacy attribute heard at its
+  child, an SVG element's, a failed standard one), `os64_dom_listens` for
+  each name, the properties' places and names, and `TransitionEvent`'s and
+  `AnimationEvent`'s members, conversions and refusals.
+- The frames door suite (`tools/test_dom_frames_door.c`,
+  `door_transition_names_cases`): fr01 to fr07, a child's own provider
+  giving the child's document a CSS animation and the host's door a
+  trusted `transitionend` there.
 - motion.html in yonder in QEMU: every `animation...` line and the `name`
-  lines agree with Chrome's but for the times.
-- Mutants written with the code (the capture flag counted, a removed record
-  counted, the cut ignored, an empty or errored slot miscounted, the trusted
-  gate, each map entry, the twin in `os64_dom_listens`, the lowercase name,
-  `path_entry`'s legacy attribute, the type put back), run on the
-  architect's word.
+  lines agree with Chrome's but for the times (the architect's to run).
+- Mutants written with the code (`tools/test_transition_names_mutants.py`,
+  27), run on the architect's word.
 
-## Questions
+## Rulings (2026-12-20)
 
-- **Q1.** `os64_dom_listens` folds the legacy twin into its standard type's
-  answer, so every gate (the host's input dispatch, `css_listening`, the
-  transition twin) is right with no caller changed. The other way is an
-  exact answer and each caller asking for both names. Lean: fold it.
-- **Q2.** `TransitionEvent`'s members as prototype getters, as Chrome's,
-  over the event's record (a flag and three values in `DEvent`, set by
-  webanimation.c through one event.c call), and `AnimationEvent` moved to
-  the same in this slice, so two sibling interfaces have one shape. The
-  other way is `TransitionEvent` made as `AnimationEvent` is today, own data
-  properties, and a DEBTS row for both. Lean: getters, both, now.
-- **Q3.** `createEvent('TransitionEvent')` as Chrome makes it, which DOM's
-  table does not list. Lean: yes, Chrome's table.
-- **Q4.** `pseudoTarget` and `animation` (Chrome 159, on both interfaces):
-  a DEBTS row, not this slice. Lean: book it.
-- **Q5.** Element handlers stay on Element's prototype, as all of yonder's
-  are; moving every handler to HTMLElement's, SVGElement's and
-  MathMLElement's prototypes is its own change. Lean: a DEBTS row if there
-  is none.
+- **Q1. `os64_dom_listens` answers for the standard type when either name
+  is listened for**, in one place, no caller changed. A caller asks whether
+  an event is worth making, and the legacy twin makes it worth making.
+- **Q2. Getters on the prototype for `TransitionEvent`, and
+  `AnimationEvent` moved to the same shape**, those two interfaces only.
+  The other events whose members are data properties are one DEBTS row
+  naming the class.
+- **Q3. `createEvent('TransitionEvent')` as Chrome.**
+- **Q4. A DEBTS row** for `pseudoTarget` and `animation` on both
+  interfaces.
+- **Q5. A DEBTS row**: Chrome puts element handlers on
+  `HTMLElement.prototype` and `SVGElement.prototype`, not
+  `Element.prototype`.
+- **Found** counts a slot in the FUNCTION, UNCOMPILED or ERROR state. A
+  handler holding an object that is no function stays with DEBTS.md's row
+  on it, which now says that it also decides the legacy offer.
+
+## As built (2026-12-20)
+
+**As designed**, with these to know:
+
+- `d_event_listens(dom, kind)` (internal.h) is the by-kind answer, the twin
+  folded in; `os64_dom_listens` is it behind a name lookup, and
+  `css_listening` asks it for its four kinds by index.
+- The CSS events' values live in the event's own record (`DEvent`'s
+  `css_event` and `elapsed`, the name and the pseudo-element in `detail[0]`
+  and `[1]`), set by `d_css_event_set` and read by the getters
+  `d_css_event_members` defines; each getter refuses an event of the other
+  interface or none. Both constructors read EventInit, then their own
+  members in name order (`AnimationEvent`: `animationName`, `elapsedTime`,
+  `pseudoElement`; `TransitionEvent`: `elapsedTime`, `propertyName`,
+  `pseudoElement`), as Web IDL reads a dictionary.
+- The handlers are installed from two explicit ranges of kinds
+  (`kHandlerKinds` in webanimation.c), so a kind appended later is not
+  installed by accident.
+- A handler holding an object (n22) or text that does not compile (n25)
+  is found, so the legacy pass does not run, and the dispatch reports that
+  handler's error (the DEBTS row above): the host's dispatch answers
+  `OS64_JS_EXCEPTION` for those two rows, which the cases expect.
+- A page with handler attributes and no script never gets a runtime, so it
+  gets no CSS animation event by either name. That was so before this
+  slice.
+- WPT's `dom/nodes` Document-createEvent asks that `createEvent('TransitionEvent')`
+  throw; Q3 makes one, as Chrome does, so that line left
+  `tools/wpt/expected/dom/nodes.txt`'s required and passing lists.
+- WPT's `dom/events` `webkit-*-event.html` and
+  `EventListener-invoke-legacy.html` run in yonder's headless runner: on
+  each webkit page the four tests that dispatch by script pass, and the page
+  then times out at its first test that waits for a CSS animation's event,
+  which the runner delivers by neither name (on the legacy page even the
+  plain `animationend` listener times out), and the same with a 100 ms
+  animation and non-empty keyframes. The plain listener's timeout says the
+  limit is the runner's and older than this slice; why it delivers none was
+  not found. The transition pages wait for CSS transitions.
+- invoke_at's look for a legacy attribute, on a node that had no wrapper
+  when the path was built, cannot be told from path building's: a script
+  reaches that node and its attributes only through a wrapper. It has no
+  mutant, and neither has the stop test after the first pass (a stop made
+  at an earlier object ends the invoke before either pass).
+
+**What it costs, by reading the code** (the dev box's kernel has no
+`perf`, so no instructions were counted):
+
+- *An event of another type.* `invoke_target` already looked the kind up
+  at every invoke; it now also tests `trusted` and, when set, switches on
+  the kind (`legacy_kind`, -1), and passes `found` as NULL. With `found`
+  NULL, `invoke_typed`'s loop computes what the old one did: `typed` is the
+  old `runs` without the delivery test, the strings compared are the same
+  records' (`fits || found != NULL` is `fits`), and a slot is brought up to
+  date exactly when it was (`runs || found != NULL` is `runs`). Each record
+  pays at most two more pointer tests, and each invoke one more call where
+  the compiler does not inline `invoke_typed`. `dispatch` pays one
+  `legacy_kind`; `invoke_at` one, only where a node had no wrapper.
+- *One of the four, nobody listening.* No host asks for it to be made:
+  `os64_dom_listens` answers false after one more `listens_kind` for the
+  twin (the cluster's members' counts, then the attribute mask, cached by
+  tree version). Were one dispatched anyway, each object on its path pays
+  a second `invoke_typed`: a second `slot_attribute_pending` (an attribute
+  lookup), then a return at an empty list or a second walk of the object's
+  listeners of other types, a string compare at most each; and path building a
+  second attribute test at each node with no wrapper. `d_event_kind`
+  compares at most eight more strings, and a realm's install makes 24 more
+  handler accessors and `TransitionEvent`'s three getters (`AnimationEvent`'s
+  three replace the data properties each event had).

@@ -497,19 +497,6 @@ static void event_free(os64_dom_t *dom, DWaEvent *e)
     d_free(dom, e);
 }
 
-/* An AnimationEvent's own members (CSS Animations 1 § 4.1). */
-static int css_event_fields(JSContext *ctx, JSValue event, const char *name, size_t len, double elapsed)
-{
-    if (JS_DefinePropertyValueStr(ctx, event, "animationName", JS_NewStringLen(ctx, name, len),
-                                  JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE) < 0 ||
-        JS_DefinePropertyValueStr(ctx, event, "elapsedTime", JS_NewFloat64(ctx, elapsed),
-                                  JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE) < 0 ||
-        JS_DefinePropertyValueStr(ctx, event, "pseudoElement", JS_NewString(ctx, ""),
-                                  JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE) < 0)
-        return -1;
-    return 0;
-}
-
 /* ── The procedures (§ 4.4) ──────────────────────────────────────────── */
 
 static void finish_notify(JSContext *ctx, DWaAnimation *a)
@@ -2841,11 +2828,13 @@ static DWaAnimation *css_wrap(os64_dom_t *dom, JSContext *ctx, const os64_dom_cs
 
 /* ── The CSS animation events (CSS Animations 2 § 4.2) ──────────────── */
 
+/* Whether the CSS animation events are worth making: something listens
+ * for one of the four, or for a legacy webkit name it is heard by
+ * (d_event_listens answers for the twins). */
 static bool css_listening(os64_dom_t *dom)
 {
-    static const char *const kTypes[] = {"animationstart", "animationend", "animationiteration", "animationcancel"};
-    for (size_t i = 0; i < sizeof(kTypes) / sizeof(kTypes[0]); i++)
-        if (os64_dom_listens(dom, kTypes[i])) return true;
+    for (int kind = D_EVENT_ANIMATIONSTART; kind <= D_EVENT_ANIMATIONCANCEL; kind++)
+        if (d_event_listens(dom, kind)) return true;
     return false;
 }
 
@@ -3266,49 +3255,86 @@ static JSValue playback_construct(JSContext *ctx, JSValueConst new_target, int a
     return event;
 }
 
+/* A CSS event's init member `key`, a WebIDL DOMString: *out NULL when it
+ * is absent (the caller's default), else the caller's to free. 0, or -1
+ * with an exception pending. */
+static int css_init_string(JSContext *ctx, JSValueConst init, const char *key, const char **out, size_t *len)
+{
+    *out = NULL;
+    *len = 0;
+    if (JS_IsUndefined(init)) return 0;
+    JSValue value = JS_GetPropertyStr(ctx, init, key);
+    if (JS_IsException(value)) return -1;
+    if (!JS_IsUndefined(value)) *out = JS_ToCStringLen(ctx, len, value);
+    bool failed = !JS_IsUndefined(value) && *out == NULL;
+    JS_FreeValue(ctx, value);
+    return failed ? -1 : 0;
+}
+
+/* The init's elapsedTime, a WebIDL double: finite, or a TypeError; 0 when
+ * absent. */
+static int css_init_elapsed(JSContext *ctx, JSValueConst init, double *out)
+{
+    *out = 0;
+    if (JS_IsUndefined(init)) return 0;
+    JSValue value = JS_GetPropertyStr(ctx, init, "elapsedTime");
+    if (JS_IsException(value)) return -1;
+    int got = JS_IsUndefined(value) ? 0 : JS_ToFloat64(ctx, out, value);
+    JS_FreeValue(ctx, value);
+    if (got < 0) return -1;
+    if (!isfinite(*out)) {
+        JS_ThrowTypeError(ctx, "elapsedTime is a finite number");
+        return -1;
+    }
+    return 0;
+}
+
 /* `new AnimationEvent(type, {animationName, elapsedTime, pseudoElement,
- * ...})` (CSS Animations 1 § 4.1). */
-static JSValue css_event_construct(JSContext *ctx, JSValueConst new_target, int argc, JSValueConst *argv)
+ * ...})` (CSS Animations 1 § 4.1) and `new TransitionEvent(type,
+ * {propertyName, elapsedTime, pseudoElement, ...})` (CSS Transitions 1
+ * § 6.1): EventInit's members as d_event_construct reads them, then the
+ * interface's own in name order, as WebIDL reads a dictionary, each
+ * converted as it is read. */
+static JSValue css_event_make(JSContext *ctx, JSValueConst new_target, int argc, JSValueConst *argv, int interface)
 {
     os64_dom_t *dom = d_binding(ctx);
     if (dom == NULL) return JS_EXCEPTION;
+    bool transition = interface == D_CSS_EVENT_TRANSITION;
+    DValue *own = transition ? dom->wa_transition_event_prototype : dom->wa_css_event_prototype;
     JSValue prototype = JS_GetPropertyStr(ctx, new_target, "prototype");
     if (JS_IsException(prototype)) return prototype;
-    JSValue event = d_event_construct(dom, ctx, argc, argv,
-                                      JS_IsObject(prototype) ? prototype : dom->wa_css_event_prototype->value);
+    JSValue event = d_event_construct(dom, ctx, argc, argv, JS_IsObject(prototype) ? prototype : own->value);
     JS_FreeValue(ctx, prototype);
     if (JS_IsException(event)) return event;
     JSValueConst init = argc > 1 && JS_IsObject(argv[1]) ? argv[1] : JS_UNDEFINED;
-    JSValue name = JS_IsUndefined(init) ? JS_UNDEFINED : JS_GetPropertyStr(ctx, init, "animationName");
-    JSValue elapsed = JS_IsException(name) || JS_IsUndefined(init) ? JS_UNDEFINED
-                    : JS_GetPropertyStr(ctx, init, "elapsedTime");
-    JSValue pseudo = JS_IsException(name) || JS_IsException(elapsed) || JS_IsUndefined(init) ? JS_UNDEFINED
-                   : JS_GetPropertyStr(ctx, init, "pseudoElement");
-    double t = 0;
-    const char *n = NULL, *ps = NULL;
-    size_t nlen = 0, plen = 0;
-    bool ok = !JS_IsException(name) && !JS_IsException(elapsed) && !JS_IsException(pseudo);
-    if (ok && !JS_IsUndefined(name)) ok = (n = JS_ToCStringLen(ctx, &nlen, name)) != NULL;
-    if (ok && !JS_IsUndefined(elapsed)) ok = JS_ToFloat64(ctx, &t, elapsed) == 0;
-    if (ok && !JS_IsUndefined(pseudo)) ok = (ps = JS_ToCStringLen(ctx, &plen, pseudo)) != NULL;
-    if (ok && !isfinite(t)) {
-        JS_ThrowTypeError(ctx, "An AnimationEvent's elapsedTime is a finite number");
-        ok = false;
-    }
-    if (ok) ok = css_event_fields(ctx, event, n != NULL ? n : "", nlen, t) == 0;
-    if (ok && ps != NULL)
-        ok = JS_DefinePropertyValueStr(ctx, event, "pseudoElement", JS_NewStringLen(ctx, ps, plen),
-                                       JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE) >= 0;
-    JS_FreeCString(ctx, n);
-    JS_FreeCString(ctx, ps);
-    JS_FreeValue(ctx, name);
-    JS_FreeValue(ctx, elapsed);
-    JS_FreeValue(ctx, pseudo);
+    const char *name = NULL, *pseudo = NULL;
+    size_t name_len = 0, pseudo_len = 0;
+    double elapsed = 0;
+    bool ok = transition ? css_init_elapsed(ctx, init, &elapsed) == 0 &&
+                           css_init_string(ctx, init, "propertyName", &name, &name_len) == 0
+                         : css_init_string(ctx, init, "animationName", &name, &name_len) == 0 &&
+                           css_init_elapsed(ctx, init, &elapsed) == 0;
+    if (ok) ok = css_init_string(ctx, init, "pseudoElement", &pseudo, &pseudo_len) == 0;
+    if (ok)
+        ok = d_css_event_set(dom, ctx, event, interface, name != NULL ? name : "", name_len, elapsed,
+                             pseudo != NULL ? pseudo : "", pseudo_len) == 0;
+    JS_FreeCString(ctx, name);
+    JS_FreeCString(ctx, pseudo);
     if (!ok) {
         JS_FreeValue(ctx, event);
         return JS_EXCEPTION;
     }
     return event;
+}
+
+static JSValue css_event_construct(JSContext *ctx, JSValueConst new_target, int argc, JSValueConst *argv)
+{
+    return css_event_make(ctx, new_target, argc, argv, D_CSS_EVENT_ANIMATION);
+}
+
+static JSValue transition_event_construct(JSContext *ctx, JSValueConst new_target, int argc, JSValueConst *argv)
+{
+    return css_event_make(ctx, new_target, argc, argv, D_CSS_EVENT_TRANSITION);
 }
 
 /* ── The update step (HTML's "update animations and send events") ────── */
@@ -3472,7 +3498,8 @@ bool os64_dom_web_animations_update(os64_dom_t *dom, uint64_t now, uint64_t fram
                 JSValue event = d_event_new_proto(dom, ctx, dom->wa_css_event_prototype->value, e->type, true,
                                                   false, true);
                 if (!JS_IsException(event) &&
-                    css_event_fields(ctx, event, e->name, e->name_len, e->elapsed) == 0)
+                    d_css_event_set(dom, ctx, event, D_CSS_EVENT_ANIMATION, e->name, e->name_len, e->elapsed,
+                                    "", 0) == 0)
                     (void)d_dispatch_node_task(dom, ctx, event, e->element, out);
                 JS_FreeValue(ctx, event);
             } else if (ctx != NULL && d_delivery_active(dom) && a != NULL) {
@@ -3803,27 +3830,33 @@ int d_web_animations_install(os64_dom_t *dom, JSContext *ctx, JSValueConst globa
         JS_FreeValue(ctx, event_interface);
         return -1;
     }
-    /* CSSAnimation's prototype inherits Animation's; AnimationEvent's,
-     * Event's. */
+    /* CSSAnimation's prototype inherits Animation's; AnimationEvent's and
+     * TransitionEvent's, Event's, each with its members' getters. */
     JSValue css_event_proto = JS_GetClassProto(ctx, dom->event_class);
     dom->wa_css_event_prototype = d_retain(dom, ctx, JS_NewObjectProto(ctx, css_event_proto));
+    dom->wa_transition_event_prototype = d_retain(dom, ctx, JS_NewObjectProto(ctx, css_event_proto));
     JS_FreeValue(ctx, css_event_proto);
     dom->wa_css_prototype = dom->wa_css_event_prototype != NULL ? d_retain(dom, ctx, JS_NewObjectProto(ctx, ap->value))
                                                                 : NULL;
-    if (dom->wa_css_prototype == NULL ||
-        d_accessor(dom, ctx, dom->wa_css_prototype->value, "animationName", animation_member, A_CSS_NAME, false) < 0) {
+    if (dom->wa_css_prototype == NULL || dom->wa_transition_event_prototype == NULL ||
+        d_accessor(dom, ctx, dom->wa_css_prototype->value, "animationName", animation_member, A_CSS_NAME, false) < 0 ||
+        d_css_event_members(dom, ctx, dom->wa_css_event_prototype->value, D_CSS_EVENT_ANIMATION) < 0 ||
+        d_css_event_members(dom, ctx, dom->wa_transition_event_prototype->value, D_CSS_EVENT_TRANSITION) < 0) {
         JS_FreeValue(ctx, event_interface);
         return -1;
     }
-    /* The CSS animation events' handlers, where GlobalEventHandlers puts
-     * them. */
+    /* The CSS animation and transition events' handlers, and the legacy
+     * webkit types', where GlobalEventHandlers puts them. */
     JSValueConst holders[] = {global, element, document};
-    for (int kind = D_EVENT_ANIMATIONSTART; kind <= D_EVENT_ANIMATIONCANCEL; kind++)
-        for (size_t i = 0; i < sizeof(holders) / sizeof(holders[0]); i++)
-            if (d_event_handler(dom, ctx, holders[i], kind) < 0) {
-                JS_FreeValue(ctx, event_interface);
-                return -1;
-            }
+    static const int kHandlerKinds[][2] = {{D_EVENT_ANIMATIONSTART, D_EVENT_ANIMATIONCANCEL},
+                                           {D_EVENT_TRANSITIONRUN, D_EVENT_WEBKIT_TRANSITIONEND}};
+    for (size_t r = 0; r < sizeof(kHandlerKinds) / sizeof(kHandlerKinds[0]); r++)
+        for (int kind = kHandlerKinds[r][0]; kind <= kHandlerKinds[r][1]; kind++)
+            for (size_t i = 0; i < sizeof(holders) / sizeof(holders[0]); i++)
+                if (d_event_handler(dom, ctx, holders[i], kind) < 0) {
+                    JS_FreeValue(ctx, event_interface);
+                    return -1;
+                }
     JSValue timeline_interface = d_interface_new(ctx, "AnimationTimeline", 0, NULL, atp->value, JS_UNDEFINED);
     JSValue effect_interface = d_interface_new(ctx, "AnimationEffect", 0, NULL, aep->value, JS_UNDEFINED);
     struct { const char *name; int length; JSCFunction *construct; JSValueConst proto, parent; } kInterfaces[] = {
@@ -3832,6 +3865,8 @@ int d_web_animations_install(os64_dom_t *dom, JSContext *ctx, JSValueConst globa
         {"DocumentTimeline", 0, NULL, dtp->value, timeline_interface},
         {"AnimationPlaybackEvent", 1, playback_construct, dom->wa_event_prototype->value, event_interface},
         {"AnimationEvent", 1, css_event_construct, dom->wa_css_event_prototype->value, event_interface},
+        {"TransitionEvent", 1, transition_event_construct, dom->wa_transition_event_prototype->value,
+         event_interface},
     };
     int result = JS_IsException(timeline_interface) || JS_IsException(effect_interface) ? -1 : 0;
     if (result == 0 && JS_DefinePropertyValueStr(ctx, global, "AnimationTimeline", JS_DupValue(ctx, timeline_interface),
