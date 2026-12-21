@@ -20,13 +20,14 @@ static const char kComputedPage[] =
     "#tr{transition:OPACITY 1.5s cubic-bezier(0.1,0.2,0.3,0.4) -500ms allow-discrete,"
     "-WEBKIT-TRANSFORM linear,Foo 2s}"
     "#trn{transition:none 1s}"
+    "#trunset{transition-property:unset}"
     "#mask{-webkit-mask:url(icon.svg) right 2px top 0/10px no-repeat content-box,"
     "linear-gradient(#000,transparent) exclude luminance no-clip}"
     "#mask>b{display:block;mask-image:inherit;mask-mode:inherit}"
     "</style>"
     "<div id=box>box</div><div id=hidden><p id=inner>x<span id=deep>y</span></p></div>"
     "<div id=pos>p</div><div id=grid></div><span id=face>s</span><div id=flt></div>"
-    "<div id=shadow>t</div><div id=anim>a</div><div id=tr>t<b id=trheir>h</b></div>"
+    "<div id=shadow>t</div><div id=anim>a</div><div id=tr>t<b id=trheir>h</b><i id=trunset>u</i></div>"
     "<div id=trn>n</div><div id=mask>m<b id=heir>h</b></div>";
 
 static const os64_html_node_t *computed_find(const os64_html_node_t *n, const char *id)
@@ -200,6 +201,10 @@ static void computed_cases(void)
     computed_is(c, "computed: the initial easing", GARB_TRANSITION_TIMING_FUNCTION, "ease");
     computed_is(c, "computed: the initial delay", GARB_TRANSITION_DELAY, "0s");
     computed_is(c, "computed: the initial behavior", GARB_TRANSITION_BEHAVIOR, "normal");
+    flow_computed_free(c);
+    // `unset` on a property that is not inherited is its initial value.
+    c = flow_computed_new(tree, &p.env, computed_find(root, "trunset"), NULL);
+    computed_is(c, "computed: transition-property unset is all", GARB_TRANSITION_PROPERTY, "all");
     flow_computed_free(c);
     c = flow_computed_new(tree, &p.env, computed_find(root, "trn"), NULL);
     computed_is(c, "computed: transition-property none", GARB_TRANSITION_PROPERTY, "none");
