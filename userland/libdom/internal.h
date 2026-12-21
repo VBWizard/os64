@@ -207,7 +207,13 @@ int d_proto_parent(int kind);
  * step fires them (webanimation.c); a media element's by the media row,
  * whose media turn fires them, with ERROR's (media.c); fullscreenchange's
  * and fullscreenerror's by the Fullscreen API's row, whose view-step turn
- * fires them (fullscreen.c).
+ * fires them (fullscreen.c); the CSS transition events' and the four
+ * legacy webkit types' by Web Animations' install too (webanimation.c;
+ * whether anything makes a transition event is DEBTS.md's CSS
+ * transitions row's to say).
+ * A legacy webkit type is never made: a trusted event of its standard
+ * twin is offered by that name where nothing heard it by its own
+ * (event.c § THE LEGACY TYPES).
  * READYSTATECHANGE, VISIBILITYCHANGE and PRERENDERINGCHANGE are the
  * document's alone: HTML gives them an IDL property on Document and no
  * content attribute, so no element's on<type> attribute is a handler for
@@ -230,7 +236,10 @@ enum {
     D_EVENT_LOADEDMETADATA, D_EVENT_LOADEDDATA, D_EVENT_CANPLAY, D_EVENT_CANPLAYTHROUGH, D_EVENT_PLAYING,
     D_EVENT_WAITING, D_EVENT_SEEKING, D_EVENT_SEEKED, D_EVENT_ENDED, D_EVENT_DURATIONCHANGE, D_EVENT_TIMEUPDATE,
     D_EVENT_PLAY, D_EVENT_PAUSE, D_EVENT_RATECHANGE, D_EVENT_VOLUMECHANGE,
-    D_EVENT_FULLSCREENCHANGE, D_EVENT_FULLSCREENERROR, D_EVENT_COUNT
+    D_EVENT_FULLSCREENCHANGE, D_EVENT_FULLSCREENERROR,
+    D_EVENT_TRANSITIONRUN, D_EVENT_TRANSITIONSTART, D_EVENT_TRANSITIONEND, D_EVENT_TRANSITIONCANCEL,
+    D_EVENT_WEBKIT_ANIMATIONSTART, D_EVENT_WEBKIT_ANIMATIONEND, D_EVENT_WEBKIT_ANIMATIONITERATION,
+    D_EVENT_WEBKIT_TRANSITIONEND, D_EVENT_COUNT
 };
 /* The UI event interfaces (event.c, 0f's P8): UI Events' UIEvent and the
  * interfaces that inherit it, HTML's SubmitEvent, which inherits Event,
@@ -1161,14 +1170,15 @@ struct os64_dom {
     DValue *wa_timeline, *wa_event_prototype, *wa_promise_then;
     /* CSS animations (CSSAnimation and the CSS animation events): the
      * host's (count NULL for none); the ones the last step saw, for their
-     * events; CSSAnimation's prototype and AnimationEvent's. */
+     * events; CSSAnimation's prototype, AnimationEvent's and
+     * TransitionEvent's. */
     os64_dom_css_animations_t wa_css;
     struct DWaSeen *wa_seen;
     size_t wa_nseen, wa_seen_cap;
     uint32_t wa_css_pass;
     uint64_t wa_css_version;            /* the host's version as the last step read it */
     bool wa_css_listening;              /* whether the last step heard a CSS animation event's listener */
-    DValue *wa_css_prototype, *wa_css_event_prototype;
+    DValue *wa_css_prototype, *wa_css_event_prototype, *wa_transition_event_prototype;
     DIdle *idle;
     size_t idle_count, idle_cap, idle_head, idle_split, idle_live, idle_runnable;
     uint32_t idle_handle;
@@ -1771,6 +1781,13 @@ void d_timer_cancel(os64_dom_t *dom, uint32_t id);
 int d_timer_page(os64_dom_t *dom, JSContext *ctx, JSValueConst function, JSValueConst argument);
 void d_window_free(os64_dom_t *dom);
 int d_event_kind(const char *type);
+/* os64_dom_listens for a kind (dom.h), read by index: a listener or a
+ * handler for it anywhere in the cluster, since its count stays with the
+ * binding that owned its target when it was set and an adoption can carry
+ * the target into another member's document, or a content attribute for
+ * it in this binding's document, read from the tree where it sits; or the
+ * same for its legacy twin when it has one. */
+bool d_event_listens(os64_dom_t *dom, int kind);
 /* A handler slot noticed in a content attribute must keep its place among
  * the listeners a script added before the attribute was set. */
 int d_handler_attribute_set(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node,
@@ -1858,6 +1875,20 @@ JSValue d_event_new_proto(os64_dom_t *dom, JSContext *ctx, JSValueConst prototyp
  * does before it reads the members of its own. */
 JSValue d_event_construct(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *argv,
                           JSValueConst prototype);
+/* CSS's two event interfaces, AnimationEvent (CSS Animations 1 § 4.1)
+ * and TransitionEvent (CSS Transitions 1 § 6.1): three members each, kept
+ * in the event's own record and read by getters on the interface's
+ * prototype, as other browsers keep them. */
+enum { D_CSS_EVENT_NONE, D_CSS_EVENT_ANIMATION, D_CSS_EVENT_TRANSITION };
+/* Make `event` one of `interface`'s (D_CSS_EVENT_ANIMATION or
+ * D_CSS_EVENT_TRANSITION) with its animationName or propertyName `name`,
+ * its elapsedTime and its pseudoElement. 0, or -1 with an exception
+ * pending. */
+int d_css_event_set(os64_dom_t *dom, JSContext *ctx, JSValueConst event, int interface, const char *name,
+                    size_t name_len, double elapsed, const char *pseudo, size_t pseudo_len);
+/* `interface`'s three getters on `prototype`. 0, or -1 with an exception
+ * pending. */
+int d_css_event_members(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype, int interface);
 /* One event the host dispatches as one task, as os64_dom_dispatch does: at
  * `node`, at window (both NULL), or at `plain`, a plain event target's
  * entry. `make` builds the Event inside the task (its own prototype and
