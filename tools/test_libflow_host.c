@@ -1471,6 +1471,7 @@ int main(int argc, char **argv)
         computed_round2_cases();
         computed_svg_cases();
         conic_computed_cases();
+        transition_runs_cases();
         text_teardown();
         printf("libflow: %d checks, %d failed%s\n", checks, failures,
                live != 0 ? " (AND LEAKED)" : "");

@@ -17,8 +17,10 @@ a 127.0.0.1 page (§ 11). The architect's review and rulings are in § 14.
 
 - `transition-property`, `-duration`, `-timing-function`, `-delay` and
   `-behavior`, the `transition` shorthand, and the `-webkit-` twins of all
-  six, parsed, cascaded and computed; `getComputedStyle` writes them as
-  Chrome does (§ 9), and `CSS.supports` answers for them.
+  but `-behavior` (which came after the prefix: Chrome reads no
+  `-webkit-transition-behavior`), parsed, cascaded and computed;
+  `getComputedStyle` writes them as Chrome does (§ 9), and `CSS.supports`
+  answers for them.
 - A change of a property a transition names, made by a script, a read
   between writes or a resize, moves from the old value to the new one over
   the duration, after the delay, on the easing: drawn, laid out, and
@@ -101,7 +103,8 @@ every styled element to its style as of the last style change event. So:
 
 What it costs: an element whose style names no transition with a combined
 duration above 0, and has no live record, pays one test of a flag its
-style carries (`flow_style_t.transitions`, set when its lists are read)
+style carries (`flow_style_t.transitions.runs`, set when the style is
+finished)
 and nothing else; an element whose style is reused unchanged compares
 nothing, since its before and after are the same style. An element that
 transitions pays the comparison of the named longhands (every animatable
@@ -146,7 +149,7 @@ until the frame's update after its cancel has run (`flow_timeline_settle`,
 sends its events (Chrome c08: run, start and cancel all sent for one
 cancelled by the second write).
 
-Memory: a block is two styles of 1448 bytes plus the lists they name, and
+Memory: a block is two styles of 1512 bytes plus the lists they name, and
 an element keeps at most the blocks its live records refer to (two while
 a reversed transition runs); nothing on an element without a record.
 
@@ -340,7 +343,7 @@ N2 answers from the kept tree with only PAINT pending does not lay out,
 so `pending_judge` (pending.inc), which judges one element at a time,
 answers a pending inline write RESTYLE when (ruled, § 14 Q5):
 
-- the element written has the `transitions` flag in its shown style, or a
+- the element written has the `transitions.runs` flag in its shown style, or a
   live transition record (a record makes the element's `motion`, which
   `pending_judge` already declines); or
 - the written longhand inherits (`garb_prop_inherited`) and any element of
@@ -562,6 +565,28 @@ From capture s01 to s16:
 - `-webkit-transition` is the same property as `transition`;
   `CSS.supports('transition-behavior', 'allow-discrete')` is true.
 
+From capture u01 to u32 (`t2.html`, for T1's parser):
+
+- A name is matched without case and written in its own spelling when the
+  browser reads it (`OPACITY` is `opacity`, `-WEBKIT-TRANSFORM` is
+  `-webkit-transform`, an alias stays the alias: `word-wrap`), and as
+  written otherwise (`FooBar`); a name may come twice.
+- The shorthand's parts come in any order (`linear 1s color` is
+  `color 1s linear`; `allow-discrete opacity` is valid), each at most once
+  (`opacity ease ease` and `opacity normal normal` are invalid); a time
+  needs its unit (`opacity 0` is invalid); a trailing comma is invalid; a
+  CSS-wide keyword is the whole value (`initial, opacity` is invalid); a
+  string is no name.
+- `none 1s` is valid and computes property `none`, duration `1s`.
+- No longhand inherits; `transition-duration` refuses a negative time,
+  `transition-delay` takes one.
+- There is no `-webkit-transition-behavior` (`CSS.supports` is false, and
+  no `webkitTransitionBehavior` member); the other four longhands have
+  their `-webkit-` names.
+- Chrome reads a time written as `calc()` (`calc(1s + 500ms)` is `1.5s`)
+  and writes a computed `step-start` as `steps(1, start)`; yonder does
+  neither (DEBTS.md, both booked with T1).
+
 ## 10. What transitions cost
 
 ### When nothing transitions
@@ -569,8 +594,9 @@ From capture s01 to s16:
 What it is, by construction:
 
 - Parsing: the five longhands' lists on a style that declares none are
-  empty (no allocation); `flow_style_t` gains a list pointer, a count and
-  the `transitions` flag.
+  empty (no allocation); `flow_style_t` gains `flow_transitions_t`: five
+  list pointers, five counts and the `runs` flag, 64 bytes (a style is
+  1512).
 - The style pass: one flag test per restyled element; no lookup in the
   shown tree, no scratch style, no comparison.
 - The timeline: no record, no block; a timeline with no transition record
@@ -630,7 +656,9 @@ whether its transitions are what it spent its frames on.
 README's flags, real time), wrote `t1-chrome159.json` beside it: 30 cases
 each watched for 2.5 s with listeners for the four types, and 16
 computed-style facts. The cases this file cites by number (c01 to c27,
-s01 to s16) are that file's. What it settled is cited where it is used;
+s01 to s16) are that file's. `t2.html` beside it, the same way, wrote
+`t2-chrome.json`: 32 parsing facts for T1 (u01 to u32, § 9). What it
+settled is cited where it is used;
 what it did not cover (a transition on a pseudo-element, `@starting-style`,
 a zoom, a frame) is in § 12 or follows a ruling (§ 14).
 
@@ -745,3 +773,63 @@ get (§ 6); what a running transition costs, and the reading's line
   frames, not only described there: a frame's own timeline, box, events
   and window, its own style change events (§ 6, Frames), proved in T2 and
   T3 (§ 13).
+
+## 15. As built
+
+### T1, parse and compute
+
+- **libgarb** (`props.c`, `values.h`, `cascade.c`): the five longhands sit
+  in `garb_prop_t` right after the animation longhands, so the range
+  `GARB_ANIMATION_NAME..GARB_TRANSITION_BEHAVIOR` is what no keyframe keeps
+  (`garb_key_dropped`) and what no animation sets (`motion.c`
+  `animatable`). `transition-property` is a list of STRING names,
+  `prop_spelling` giving a known name (an alias included) in the table's
+  spelling and any other as written, or `all` as a keyword, or `none`
+  alone. The shorthand is `transition_one` (parts in any order, each once,
+  the time rule of § 9) and `transition` (the five lists). The four
+  `-webkit-` twins are aliases.
+- **libflow**: `flow_style_t.transitions` is `flow_transitions_t`, the five
+  lists each at its own declared length (a reader cycles them, as Chrome's
+  computed lists do, s07), and `runs`, set in `finish()`: some item names a
+  property (or the list is the initial `all`) and has
+  `max(duration, 0) + delay > 0`, the lists cycled to the names' count.
+  That flag is the one test § 10 promises T2's style pass. The style is
+  1512 bytes (was 1448). `style_copy.inc` copies and compares the lists
+  like every other list; `computed.c` writes the five longhands.
+- **libdom** (`view.c`): `getComputedStyle(...).transition` is written from
+  the five computed texts, an item at a time (`transition_value`, Chrome's
+  rule from § 9: the lists cycled to the property count, a part left out
+  when initial, the duration kept when a delay follows, `all` left out when
+  anything else is written).
+- **Booked** (DEBTS.md): a time written as `calc()` is invalid (Chrome
+  reads it); a computed `step-start` reads `steps(1, jump-start)` (Chrome
+  writes `steps(1, start)`). Row 613 now lists `transition` among the
+  shorthands written out.
+- **Proved by**: the garb host suite (`declarations.txt`'s Transitions
+  section, the keyframes page that drops transition longhands); libflow
+  `--computed` (the computed lists, the heir's initial values, and every
+  case of `runs`); libflow's restyle cases (a kept style's lists copied, a
+  change of delay alone not taken for no change); the DOM host suite
+  (`test_dom_view.inc`'s captured shorthand cases, `test_dom_modern.inc`'s
+  `CSS.supports` and accessor facts, u31 and u32). motion.html's lines were
+  not run: they need yonder in QEMU, and the facts they check are the host
+  cases above. Mutants are written, not run: `test_garb_mutants.py`'s
+  Transitions block and `test_dom_mutants.py`'s `view` set.
+- **What it costs** (§ 10's first reading; host, `-O2`, no sanitizers,
+  800x600, `f_style_build` and `flow_layout`, the median of 20 a round,
+  five rounds interleaved before and after on one fenced CPU; the minimum
+  and the median of the rounds, in µs):
+
+  | Page | Style, before | Style, after | Layout, before | Layout, after |
+  |---|---|---|---|---|
+  | lamplighter | 34 / 35 | 35 / 36 | 126 / 128 | 127 / 131 |
+  | js-bench-startup | 529 / 546 | 533 / 572 | 9425 / 9549 | 9553 / 10241 |
+  | 3000 elements, no transition | 3845 / 4452 | 3860 / 3921 | 12013 / 13386 | 11790 / 12145 |
+  | `div,p,span{transition:all 0.2s}`, 3000 elements | 2657 / 2789 | 3628 / 3734 | 10364 / 11314 | 11707 / 11914 |
+
+  A page without transitions is within the noise. The last page costs
+  about 0.3 µs a styled element for five lists, what any declared list
+  longhand costs (it lands beside the 3000-element page, which declares
+  one inherited colour); before T1 its `transition` was dropped unread,
+  which is why it was the cheaper page then. Comparing styles at a change
+  is T2's, and is measured there.

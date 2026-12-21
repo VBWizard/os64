@@ -504,6 +504,15 @@ static bool short_is_position(const DShort *s)
            ends_with(garb_prop_name(s->props[1]), "-position-y");
 }
 
+// Whether `s` is `transition`'s five longhands, in libgarb's order.
+static bool short_is_transition(const DShort *s)
+{
+    return s->n == 5 && s->props[0] == GARB_TRANSITION_PROPERTY &&
+           s->props[1] == GARB_TRANSITION_DURATION &&
+           s->props[2] == GARB_TRANSITION_TIMING_FUNCTION &&
+           s->props[3] == GARB_TRANSITION_DELAY && s->props[4] == GARB_TRANSITION_BEHAVIOR;
+}
+
 enum {
     C_TEXT = GARB_NPROPS, C_LENGTH, C_ITEM, C_GET, C_PRIORITY, C_SET, C_REMOVE, C_PARENT_RULE,
     /* A non-longhand's member: C_SHORT plus its kShort index. */
@@ -578,6 +587,81 @@ static JSValue position_value(os64_dom_t *dom, JSContext *ctx, const char *const
     return value;
 }
 
+/* The `index`th item of a computed list, its comma outside any
+ * parentheses (an easing's are inside them), without the space after the
+ * comma before it; false past the last. */
+static bool list_item(const char *text, size_t length, int32_t index, const char **item,
+                      size_t *item_length)
+{
+    size_t start = 0;
+    int depth = 0;
+    for (size_t i = 0; i <= length; i++) {
+        if (i < length && text[i] == '(') depth++;
+        else if (i < length && text[i] == ')' && depth > 0) depth--;
+        else if (i == length || (text[i] == ',' && depth == 0)) {
+            if (index-- == 0) {
+                *item = text + start;
+                *item_length = i - start;
+                return true;
+            }
+            for (start = i + 1; start < length && text[start] == ' '; start++) {}
+        }
+    }
+    return false;
+}
+
+/* `transition` from its longhands, as Chrome writes it (TRANSITIONS.md
+ * § 9): one item for each `transition-property` names, the other lists
+ * repeated to that length; in an item the property, the duration, the
+ * easing, the delay and the behavior, each left out where it is its
+ * initial value, but the duration where the delay is written, and the
+ * property `all` where it is the only part left. */
+static JSValue transition_value(os64_dom_t *dom, JSContext *ctx, const char *const text[5],
+                                const size_t length[5])
+{
+    static const char *const kInitial[5] = {"all", "0s", "ease", "0s", "normal"};
+    int32_t counts[5];
+    size_t total = 0;
+    for (int32_t k = 0; k < 5; k++) {
+        const char *item;
+        size_t item_length;
+        for (counts[k] = 0; list_item(text[k], length[k], counts[k], &item, &item_length);) counts[k]++;
+        total += length[k] + 1;
+    }
+    // An item is no longer than every list whole with a space between,
+    // and the comma and space before it.
+    total = (total + 2) * (size_t)counts[0];
+    char *joined = d_alloc(dom, total);
+    if (joined == NULL) return d_error(ctx, "QuotaExceededError", "No room for a computed style");
+    size_t at = 0;
+    for (int32_t i = 0; i < counts[0]; i++) {
+        const char *part[5];
+        size_t part_length[5];
+        bool initial[5];
+        for (int32_t k = 0; k < 5; k++) {
+            (void)list_item(text[k], length[k], i % counts[k], &part[k], &part_length[k]);
+            initial[k] = same_text(part[k], part_length[k], kInitial[k], os64_strlen(kInitial[k]));
+        }
+        bool write[5] = {false, !initial[1] || !initial[3], !initial[2], !initial[3], !initial[4]};
+        write[0] = !initial[0] || !(write[1] || write[2] || write[3] || write[4]);
+        if (i > 0) {
+            joined[at++] = ',';
+            joined[at++] = ' ';
+        }
+        bool first = true;
+        for (int32_t k = 0; k < 5; k++) {
+            if (!write[k]) continue;
+            if (!first) joined[at++] = ' ';
+            os64_memcpy(joined + at, part[k], part_length[k]);
+            at += part_length[k];
+            first = false;
+        }
+    }
+    JSValue value = JS_NewStringLen(ctx, joined, at);
+    d_free(dom, joined);
+    return value;
+}
+
 /* A non-longhand, from its longhands' computed values, as a browser
  * serializes the shorthands this knows how to: a position's x and y paired
  * a layer at a time (`background-position: 0% 0%, 50% 100%`); grid lines
@@ -586,7 +670,8 @@ static JSValue position_value(os64_dom_t *dom, JSContext *ctx, const char *const
  * shorthand `10px 5px`); otherwise one value when every longhand agrees
  * (`overflow: visible`, `margin: 0px`); a box's sides or corners in the
  * one-to-four value form; a pair's two values in its order
- * (`overflow: hidden auto`, `gap: 8px 16px`). The rest answer
+ * (`overflow: hidden auto`, `gap: 8px 16px`); `transition` an item at a
+ * time (transition_value). The rest answer
  * "", which CSSOM allows of a shorthand and which no page can mistake for
  * a value, where a browser writes most of them out (DEBTS.md: `font`,
  * `flex`, `border`, `background`, grid lines, the elliptical corners). */
@@ -610,6 +695,7 @@ static JSValue short_value(os64_dom_t *dom, JSContext *ctx, const DComputed *c, 
         spaced = spaced || os64_memchr(text[i], ' ', length[i]) != NULL;
     }
     if (short_is_position(s)) return position_value(dom, ctx, text, length);
+    if (short_is_transition(s)) return transition_value(dom, ctx, text, length);
     if (short_is_grid_lines(s))
         return JS_NewString(ctx, same && same_text(text[0], length[0], "auto", 4) ? "auto" : "");
     if (spaced && short_is_box(s) && contains(garb_prop_name(s->props[0]), "radius"))

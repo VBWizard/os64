@@ -101,6 +101,17 @@ typedef enum {
     GARB_ANIMATION_NAME, GARB_ANIMATION_DURATION, GARB_ANIMATION_TIMING_FUNCTION,
     GARB_ANIMATION_ITERATION_COUNT, GARB_ANIMATION_DIRECTION, GARB_ANIMATION_PLAY_STATE,
     GARB_ANIMATION_DELAY, GARB_ANIMATION_FILL_MODE,
+    // Transitions 1 § 2 and 2 § 3 (TRANSITIONS.md), each a list, one item
+    // per transition, right after the animations' so that the range from
+    // GARB_ANIMATION_NAME to GARB_TRANSITION_BEHAVIOR is the longhands no
+    // keyframe keeps and no animation sets. `transition-property`: the
+    // KEYWORD none (only alone), the KEYWORD all, or a STRING: a name this
+    // library reads in its table's spelling (lowercase, an alias kept as
+    // the alias), any other identifier as written. `-duration`: a TIME,
+    // never negative. `-timing-function`: an easing, as an animation's.
+    // `-delay`: a TIME. `-behavior`: the KEYWORD normal or allow-discrete.
+    GARB_TRANSITION_PROPERTY, GARB_TRANSITION_DURATION, GARB_TRANSITION_TIMING_FUNCTION,
+    GARB_TRANSITION_DELAY, GARB_TRANSITION_BEHAVIOR,
     // Will Change 1 § 2: the KEYWORD auto, or what it names, each a STRING
     // in lowercase (a list, as the animations' are).
     GARB_WILL_CHANGE,

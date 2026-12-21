@@ -1473,14 +1473,15 @@ static int32_t key_offsets(garb_cascade_t *c, const garb_rule_t *r, double **out
 
 // Whether a keyframe drops a declaration of `name`: every longhand of
 // Animations 1 is dropped there but its timing function, which is the
-// keyframe's own easing (§ 3, § 3.1).
+// keyframe's own easing (§ 3, § 3.1), and so is every longhand of
+// Transitions 1, which is not animatable either.
 bool garb_key_dropped(const garb_decl_t *d, bool modern_off, bool *easing)
 {
     garb_prop_t props[GARB_SETS_MAX];
     int32_t n = prop_longhands(d->name, d->len, modern_off, props);
     *easing = n == 1 && props[0] == GARB_ANIMATION_TIMING_FUNCTION;
     for (int32_t k = 0; k < n && !*easing; k++)
-        if (props[k] >= GARB_ANIMATION_NAME && props[k] <= GARB_ANIMATION_FILL_MODE)
+        if (props[k] >= GARB_ANIMATION_NAME && props[k] <= GARB_TRANSITION_BEHAVIOR)
             return true;
     return false;
 }

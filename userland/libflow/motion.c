@@ -1841,12 +1841,13 @@ static bool same_value(garb_prop_t p, const flow_style_t *a, const flow_style_t 
 }
 
 // Whether an animation may set `p`: `display` builds and unbuilds boxes
-// (PILE3.md § Animations, Booked), and the animations' own longhands and
-// `will-change` are not animatable (Animations 1 § 3, Will Change 1).
+// (PILE3.md § Animations, Booked), and the animations' and transitions'
+// own longhands and `will-change` are not animatable (Animations 1 § 3,
+// Transitions 1 § 2, Will Change 1).
 static bool animatable(garb_prop_t p)
 {
     return p != GARB_DISPLAY && p != GARB_WILL_CHANGE &&
-           !(p >= GARB_ANIMATION_NAME && p <= GARB_ANIMATION_FILL_MODE);
+           !(p >= GARB_ANIMATION_NAME && p <= GARB_TRANSITION_BEHAVIOR);
 }
 
 // Property `p` at `t` between keyframe styles `a` and `b`, into `d`. False

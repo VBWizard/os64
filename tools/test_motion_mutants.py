@@ -109,7 +109,7 @@ mutants = [
      '            if (items[j].kind != GARB_ITEM_DECL || d->important || garb_decl_is_custom(d) ||',
      '            if (items[j].kind != GARB_ITEM_DECL || garb_decl_is_custom(d) ||', GARB),
     ('a-keyframe-keeps-animation-longhands', CASCADE,
-     '        if (props[k] >= GARB_ANIMATION_NAME && props[k] <= GARB_ANIMATION_FILL_MODE)\n            return true;',
+     '        if (props[k] >= GARB_ANIMATION_NAME && props[k] <= GARB_TRANSITION_BEHAVIOR)\n            return true;',
      '        if (false)\n            return true;', GARB),
     ('from-is-not-the-start', CASCADE,
      '        if (t->kind == GARB_IDENT && ieq(t->text, t->len, "from"))\n            at_[n] = 0;',
