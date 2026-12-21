@@ -1,3 +1,7 @@
+# The design record of MEMBERS.md (review 1 applied, 2026-12-20). Once slice 1 is in code, its
+# tables (libdom style.c's undrawn list, libgarb props.c's alias and flow-relative rows) are the
+# truth and this file is how it was decided. An undrawn name is the style object's under a Chrome
+# agent alone (review 1, R2); an alias and a flow-relative row are every agent's.
 # name	group	treatment	twin	Chrome 159 (initial set; supports)
 accent-color	C	undrawn		stores; yes
 additive-symbols	E	undrawn		stays empty; no

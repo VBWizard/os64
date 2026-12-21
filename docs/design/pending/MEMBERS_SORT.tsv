@@ -1,573 +1,581 @@
-# interface	member	form	kind	attribute or detail	Firefox 161	IDL
-AnimationEvent	animationName	accessor	A		own	css-animations.idl
-AnimationEvent	elapsedTime	accessor	A		own	css-animations.idl
-AnimationEvent	pseudoElement	accessor	A		own	css-animations.idl
-AnimationEvent	pseudoTarget	accessor	N		absent	-
-AnimationEvent	animation	accessor	A		own	css-animations-2.idl
-AnimationPlaybackEvent	currentTime	accessor	A		own	web-animations-2.idl
-AnimationPlaybackEvent	timelineTime	accessor	A		own	web-animations-2.idl
-CSSRule	MARGIN_RULE	accessor	K		absent	cssom.idl
-CSSRule	COUNTER_STYLE_RULE	accessor	K		static	css-counter-styles.idl
-CSSRule	FONT_FEATURE_VALUES_RULE	accessor	K		static	css-fonts.idl
-CanvasRenderingContext2D	lang	accessor	A		own	html.idl@CanvasTextDrawingStyles
-CanvasRenderingContext2D	fontKerning	accessor	A		own	html.idl@CanvasTextDrawingStyles
-CanvasRenderingContext2D	fontStretch	accessor	A		own	html.idl@CanvasTextDrawingStyles
-CanvasRenderingContext2D	fontVariantCaps	accessor	A		own	html.idl@CanvasTextDrawingStyles
-CanvasRenderingContext2D	letterSpacing	accessor	A		own	html.idl@CanvasTextDrawingStyles
-CanvasRenderingContext2D	textRendering	accessor	A		own	html.idl@CanvasTextDrawingStyles
-CanvasRenderingContext2D	wordSpacing	accessor	A		own	html.idl@CanvasTextDrawingStyles
-CanvasRenderingContext2D	filter	accessor	F:O		own	html.idl@CanvasFilters
-Document	xmlEncoding	accessor	N		absent	-
-Document	xmlVersion	accessor	N		absent	-
-Document	xmlStandalone	accessor	N		absent	-
-Document	designMode	accessor	F:O		own	html.idl
-Document	fgColor	accessor	R:custom	fgcolor; body element text attribute, LegacyNullToEmptyString	own	html.idl
-Document	linkColor	accessor	R:custom	linkcolor; body element link attribute, LegacyNullToEmptyString	own	html.idl
-Document	vlinkColor	accessor	R:custom	vlinkcolor; body element vlink attribute, LegacyNullToEmptyString	own	html.idl
-Document	alinkColor	accessor	R:custom	alinkcolor; body element alink attribute, LegacyNullToEmptyString	own	html.idl
-Document	bgColor	accessor	R:custom	bgcolor; body element bgcolor attribute, LegacyNullToEmptyString	own	html.idl
-Document	onpointerlockchange	accessor	H		own	pointerlock.idl
-Document	onpointerlockerror	accessor	H		own	pointerlock.idl
-Document	webkitVisibilityState	accessor	N		absent	-
-Document	webkitHidden	accessor	N		absent	-
-Document	onbeforecopy	accessor	N		absent	-
-Document	onbeforecut	accessor	N		absent	-
-Document	onbeforepaste	accessor	N		absent	-
-Document	onfreeze	accessor	N		absent	page-lifecycle.idl
-Document	onresume	accessor	N		absent	page-lifecycle.idl
-Document	onsearch	accessor	N		absent	-
-Document	onwebkitfullscreenchange	accessor	N		absent	-
-Document	onwebkitfullscreenerror	accessor	N		absent	-
-Document	activeViewTransition	accessor	F:O		own	css-view-transitions.idl
-Document	onbeforeinput	accessor	H		own	html.idl@GlobalEventHandlers
-Document	onbeforematch	accessor	H		own	html.idl@GlobalEventHandlers
-Document	onbeforetoggle	accessor	H		own	html.idl@GlobalEventHandlers
-Document	oncancel	accessor	H		own	html.idl@GlobalEventHandlers
-Document	onclose	accessor	H		own	html.idl@GlobalEventHandlers
-Document	oncommand	accessor	H		own	html.idl@GlobalEventHandlers
-Document	oncontentvisibilityautostatechange	accessor	H		own	-
-Document	oncontextlost	accessor	H		own	html.idl@GlobalEventHandlers
-Document	oncontextmenu	accessor	H		own	html.idl@GlobalEventHandlers
-Document	oncontextrestored	accessor	H		own	html.idl@GlobalEventHandlers
-Document	oncuechange	accessor	H		own	html.idl@GlobalEventHandlers
-Document	ondblclick	accessor	H		own	html.idl@GlobalEventHandlers
-Document	ondrag	accessor	H		own	html.idl@GlobalEventHandlers
-Document	ondragend	accessor	H		own	html.idl@GlobalEventHandlers
-Document	ondragenter	accessor	H		own	html.idl@GlobalEventHandlers
-Document	ondragleave	accessor	H		own	html.idl@GlobalEventHandlers
-Document	ondragover	accessor	H		own	html.idl@GlobalEventHandlers
-Document	ondragstart	accessor	H		own	html.idl@GlobalEventHandlers
-Document	ondrop	accessor	H		own	html.idl@GlobalEventHandlers
-Document	onformdata	accessor	H		own	html.idl@GlobalEventHandlers
-Document	onmousewheel	accessor	N		absent	-
-Document	onscrollend	accessor	H		own	html.idl@GlobalEventHandlers
-Document	onsecuritypolicyviolation	accessor	H		own	html.idl@GlobalEventHandlers
-Document	onselect	accessor	H		own	html.idl@GlobalEventHandlers
-Document	ontoggle	accessor	H		own	html.idl@GlobalEventHandlers
-Document	onwebkitanimationend	accessor	T		own	html.idl@GlobalEventHandlers
-Document	onwebkitanimationiteration	accessor	T		own	html.idl@GlobalEventHandlers
-Document	onwebkitanimationstart	accessor	T		own	html.idl@GlobalEventHandlers
-Document	onwebkittransitionend	accessor	T		own	html.idl@GlobalEventHandlers
-Document	onwheel	accessor	H		own	html.idl@GlobalEventHandlers
-Document	onselectstart	accessor	H		own	selection-api.idl@GlobalEventHandlers
-Document	onselectionchange	accessor	H		own	selection-api.idl@GlobalEventHandlers
-Document	ontransitionrun	accessor	T		own	css-transitions.idl@GlobalEventHandlers
-Document	ontransitionstart	accessor	T		own	css-transitions.idl@GlobalEventHandlers
-Document	ontransitionend	accessor	T		own	css-transitions.idl@GlobalEventHandlers
-Document	ontransitioncancel	accessor	T		own	css-transitions.idl@GlobalEventHandlers
-Document	onbeforexrselect	accessor	N		absent	webxr-dom-overlays.idl@GlobalEventHandlers
-Document	oncopy	accessor	H		own	html.idl@GlobalEventHandlers
-Document	oncut	accessor	H		own	html.idl@GlobalEventHandlers
-Document	onpaste	accessor	H		own	html.idl@GlobalEventHandlers
-Document	pointerLockElement	accessor	F:U		own	pointerlock.idl@DocumentOrShadowRoot
-Document	pictureInPictureElement	accessor	F:U		own	picture-in-picture.idl@DocumentOrShadowRoot
-Document	onpointerrawupdate	accessor	H		own	pointerevents.idl@GlobalEventHandlers
-Document	oninstallresult	accessor	N		absent	install-element.idl@GlobalEventHandlers
-Document	onscrollsnapchange	accessor	N		absent	-
-Document	onscrollsnapchanging	accessor	N		absent	-
-Element	onbeforecopy	accessor	N		absent	-
-Element	onbeforecut	accessor	N		absent	-
-Element	onbeforepaste	accessor	N		absent	-
-Element	onsearch	accessor	N		absent	-
-Element	elementTiming	accessor	R:string	elementtiming	absent	element-timing.idl
-Element	onwebkitfullscreenchange	accessor	N		absent	-
-Element	onwebkitfullscreenerror	accessor	N		absent	-
-Element	activeViewTransition	accessor	F:O		absent	css-view-transitions.idl
-Element	role	accessor	R:nullable	role; null when absent	own	wai-aria.idl@ARIAMixin
-Element	ariaAtomic	accessor	R:nullable	aria-atomic; null when absent	own	wai-aria.idl@ARIAMixin
-Element	ariaAutoComplete	accessor	R:nullable	aria-autocomplete; null when absent	own	wai-aria.idl@ARIAMixin
-Element	ariaBusy	accessor	R:nullable	aria-busy; null when absent	own	wai-aria.idl@ARIAMixin
-Element	ariaBrailleLabel	accessor	R:nullable	aria-braillelabel; null when absent	own	wai-aria.idl@ARIAMixin
-Element	ariaBrailleRoleDescription	accessor	R:nullable	aria-brailleroledescription; null when absent	own	wai-aria.idl@ARIAMixin
-Element	ariaChecked	accessor	R:nullable	aria-checked; null when absent	own	wai-aria.idl@ARIAMixin
-Element	ariaColCount	accessor	R:nullable	aria-colcount; null when absent	own	wai-aria.idl@ARIAMixin
-Element	ariaColIndex	accessor	R:nullable	aria-colindex; null when absent	own	wai-aria.idl@ARIAMixin
-Element	ariaColSpan	accessor	R:nullable	aria-colspan; null when absent	own	wai-aria.idl@ARIAMixin
-Element	ariaCurrent	accessor	R:nullable	aria-current; null when absent	own	wai-aria.idl@ARIAMixin
-Element	ariaDescription	accessor	R:nullable	aria-description; null when absent	own	wai-aria.idl@ARIAMixin
-Element	ariaDisabled	accessor	R:nullable	aria-disabled; null when absent	own	wai-aria.idl@ARIAMixin
-Element	ariaExpanded	accessor	R:nullable	aria-expanded; null when absent	own	wai-aria.idl@ARIAMixin
-Element	ariaHasPopup	accessor	R:nullable	aria-haspopup; null when absent	own	wai-aria.idl@ARIAMixin
-Element	ariaHidden	accessor	R:nullable	aria-hidden; null when absent	own	wai-aria.idl@ARIAMixin
-Element	ariaInvalid	accessor	R:nullable	aria-invalid; null when absent	own	wai-aria.idl@ARIAMixin
-Element	ariaKeyShortcuts	accessor	R:nullable	aria-keyshortcuts; null when absent	own	wai-aria.idl@ARIAMixin
-Element	ariaLabel	accessor	R:nullable	aria-label; null when absent	own	wai-aria.idl@ARIAMixin
-Element	ariaLevel	accessor	R:nullable	aria-level; null when absent	own	wai-aria.idl@ARIAMixin
-Element	ariaLive	accessor	R:nullable	aria-live; null when absent	own	wai-aria.idl@ARIAMixin
-Element	ariaModal	accessor	R:nullable	aria-modal; null when absent	own	wai-aria.idl@ARIAMixin
-Element	ariaMultiLine	accessor	R:nullable	aria-multiline; null when absent	own	wai-aria.idl@ARIAMixin
-Element	ariaMultiSelectable	accessor	R:nullable	aria-multiselectable; null when absent	own	wai-aria.idl@ARIAMixin
-Element	ariaOrientation	accessor	R:nullable	aria-orientation; null when absent	own	wai-aria.idl@ARIAMixin
-Element	ariaPlaceholder	accessor	R:nullable	aria-placeholder; null when absent	own	wai-aria.idl@ARIAMixin
-Element	ariaPosInSet	accessor	R:nullable	aria-posinset; null when absent	own	wai-aria.idl@ARIAMixin
-Element	ariaPressed	accessor	R:nullable	aria-pressed; null when absent	own	wai-aria.idl@ARIAMixin
-Element	ariaReadOnly	accessor	R:nullable	aria-readonly; null when absent	own	wai-aria.idl@ARIAMixin
-Element	ariaRelevant	accessor	R:nullable	aria-relevant; null when absent	own	wai-aria.idl@ARIAMixin
-Element	ariaRequired	accessor	R:nullable	aria-required; null when absent	own	wai-aria.idl@ARIAMixin
-Element	ariaRoleDescription	accessor	R:nullable	aria-roledescription; null when absent	own	wai-aria.idl@ARIAMixin
-Element	ariaRowCount	accessor	R:nullable	aria-rowcount; null when absent	own	wai-aria.idl@ARIAMixin
-Element	ariaRowIndex	accessor	R:nullable	aria-rowindex; null when absent	own	wai-aria.idl@ARIAMixin
-Element	ariaRowSpan	accessor	R:nullable	aria-rowspan; null when absent	own	wai-aria.idl@ARIAMixin
-Element	ariaSelected	accessor	R:nullable	aria-selected; null when absent	own	wai-aria.idl@ARIAMixin
-Element	ariaSetSize	accessor	R:nullable	aria-setsize; null when absent	own	wai-aria.idl@ARIAMixin
-Element	ariaSort	accessor	R:nullable	aria-sort; null when absent	own	wai-aria.idl@ARIAMixin
-Element	ariaValueMax	accessor	R:nullable	aria-valuemax; null when absent	own	wai-aria.idl@ARIAMixin
-Element	ariaValueMin	accessor	R:nullable	aria-valuemin; null when absent	own	wai-aria.idl@ARIAMixin
-Element	ariaValueNow	accessor	R:nullable	aria-valuenow; null when absent	own	wai-aria.idl@ARIAMixin
-Element	ariaValueText	accessor	R:nullable	aria-valuetext; null when absent	own	wai-aria.idl@ARIAMixin
-Element	currentCSSZoom	accessor	A		own	cssom-view.idl
-Element	ariaColIndexText	accessor	R:nullable	aria-colindextext; null when absent	own	wai-aria.idl@ARIAMixin
-Element	ariaRowIndexText	accessor	R:nullable	aria-rowindextext; null when absent	own	wai-aria.idl@ARIAMixin
-Element	ariaActionsElements	accessor	N		absent	-
-Element	ariaActiveDescendantElement	accessor	F:O		own	wai-aria.idl@ARIAMixin
-Element	ariaControlsElements	accessor	F:O		own	wai-aria.idl@ARIAMixin
-Element	ariaDescribedByElements	accessor	F:O		own	wai-aria.idl@ARIAMixin
-Element	ariaDetailsElements	accessor	F:O		own	wai-aria.idl@ARIAMixin
-Element	ariaErrorMessageElements	accessor	F:O		own	wai-aria.idl@ARIAMixin
-Element	ariaFlowToElements	accessor	F:O		own	wai-aria.idl@ARIAMixin
-Element	ariaLabelledByElements	accessor	F:O		own	wai-aria.idl@ARIAMixin
-HTMLAnchorElement	interestForElement	accessor	N		absent	interest-invokers.tentative.idl@InterestInvokerElement
-HTMLAreaElement	interestForElement	accessor	N		absent	interest-invokers.tentative.idl@InterestInvokerElement
-HTMLBodyElement	onafterprint	accessor	H		own	html.idl@WindowEventHandlers
-HTMLBodyElement	onbeforeprint	accessor	H		own	html.idl@WindowEventHandlers
-HTMLBodyElement	onbeforeunload	accessor	H		own	html.idl@WindowEventHandlers
-HTMLBodyElement	onpagehide	accessor	H		own	html.idl@WindowEventHandlers
-HTMLBodyElement	onpageshow	accessor	H		own	html.idl@WindowEventHandlers
-HTMLBodyElement	onstorage	accessor	H		own	html.idl@WindowEventHandlers
-HTMLBodyElement	onunload	accessor	H		own	html.idl@WindowEventHandlers
-HTMLBodyElement	ongamepadconnected	accessor	H		own	gamepad.idl@WindowEventHandlers
-HTMLBodyElement	ongamepaddisconnected	accessor	H		own	gamepad.idl@WindowEventHandlers
-HTMLButtonElement	popoverTargetElement	accessor	F:O		own	html.idl@PopoverTargetAttributes
-HTMLButtonElement	popoverTargetAction	accessor	F:O		own	html.idl@PopoverTargetAttributes
-HTMLButtonElement	commandForElement	accessor	F:O		own	html.idl
-HTMLButtonElement	command	accessor	F:O		own	html.idl
-HTMLButtonElement	interestForElement	accessor	N		absent	interest-invokers.tentative.idl@InterestInvokerElement
-HTMLCanvasElement	content	accessor	N		absent	-
-HTMLCanvasElement	onpaint	accessor	N		absent	-
-HTMLCanvasElement	onelementgeometryupdate	accessor	N		absent	-
-HTMLElement	translate	accessor	R:custom	translate; translate mode: yes/no on the element, else inherited, else true	own	html.idl
-HTMLElement	inert	accessor	F:O		own	html.idl
-HTMLElement	accessKey	accessor	R:string	accesskey	own	html.idl
-HTMLElement	draggable	accessor	R:custom	draggable; "true" true, "false" false, else true for img and a[href], false otherwise	own	html.idl
-HTMLElement	spellcheck	accessor	R:custom	spellcheck; "false" false, "true" or "" true, else inherited, else true	own	html.idl
-HTMLElement	autocapitalize	accessor	R:custom	autocapitalize; own-or-inherited hint: off/none none, on/sentences sentences, words, characters; missing "" invalid sentences	own	html.idl
-HTMLElement	editContext	accessor	F:O		absent	edit-context.idl
-HTMLElement	contentEditable	accessor	F:O		own	html.idl@ElementContentEditable
-HTMLElement	enterKeyHint	accessor	R:enum	enterkeyhint; enter done go next previous search send; missing "" invalid ""	own	html.idl@ElementContentEditable
-HTMLElement	isContentEditable	accessor	F:O		own	html.idl@ElementContentEditable
-HTMLElement	inputMode	accessor	R:enum	inputmode; none text tel url email numeric decimal search; missing "" invalid ""	own	html.idl@ElementContentEditable
-HTMLElement	virtualKeyboardPolicy	accessor	R:enum	virtualkeyboardpolicy; auto manual; missing "" invalid ""	absent	virtual-keyboard.idl@ElementContentEditable
-HTMLElement	popover	accessor	F:O		own	html.idl
-HTMLElement	writingSuggestions	accessor	R:custom	writingsuggestions; "false" false, else inherited, else "true"; reads a string	absent	html.idl
-HTMLElement	onbeforeinput	accessor	H		own	html.idl@GlobalEventHandlers
-HTMLElement	onbeforematch	accessor	H		own	html.idl@GlobalEventHandlers
-HTMLElement	onbeforetoggle	accessor	H		own	html.idl@GlobalEventHandlers
-HTMLElement	oncancel	accessor	H		own	html.idl@GlobalEventHandlers
-HTMLElement	onclose	accessor	H		own	html.idl@GlobalEventHandlers
-HTMLElement	oncommand	accessor	H		own	html.idl@GlobalEventHandlers
-HTMLElement	oncontentvisibilityautostatechange	accessor	H		own	-
-HTMLElement	oncontextlost	accessor	H		own	html.idl@GlobalEventHandlers
-HTMLElement	oncontextmenu	accessor	H		own	html.idl@GlobalEventHandlers
-HTMLElement	oncontextrestored	accessor	H		own	html.idl@GlobalEventHandlers
-HTMLElement	oncuechange	accessor	H		own	html.idl@GlobalEventHandlers
-HTMLElement	ondblclick	accessor	H		own	html.idl@GlobalEventHandlers
-HTMLElement	ondrag	accessor	H		own	html.idl@GlobalEventHandlers
-HTMLElement	ondragend	accessor	H		own	html.idl@GlobalEventHandlers
-HTMLElement	ondragenter	accessor	H		own	html.idl@GlobalEventHandlers
-HTMLElement	ondragleave	accessor	H		own	html.idl@GlobalEventHandlers
-HTMLElement	ondragover	accessor	H		own	html.idl@GlobalEventHandlers
-HTMLElement	ondragstart	accessor	H		own	html.idl@GlobalEventHandlers
-HTMLElement	ondrop	accessor	H		own	html.idl@GlobalEventHandlers
-HTMLElement	onformdata	accessor	H		own	html.idl@GlobalEventHandlers
-HTMLElement	onmousewheel	accessor	N		absent	-
-HTMLElement	onscrollend	accessor	H		own	html.idl@GlobalEventHandlers
-HTMLElement	onsecuritypolicyviolation	accessor	H		own	html.idl@GlobalEventHandlers
-HTMLElement	onselect	accessor	H		own	html.idl@GlobalEventHandlers
-HTMLElement	ontoggle	accessor	H		own	html.idl@GlobalEventHandlers
-HTMLElement	onwebkitanimationend	accessor	T		own	html.idl@GlobalEventHandlers
-HTMLElement	onwebkitanimationiteration	accessor	T		own	html.idl@GlobalEventHandlers
-HTMLElement	onwebkitanimationstart	accessor	T		own	html.idl@GlobalEventHandlers
-HTMLElement	onwebkittransitionend	accessor	T		own	html.idl@GlobalEventHandlers
-HTMLElement	onwheel	accessor	H		own	html.idl@GlobalEventHandlers
-HTMLElement	onselectstart	accessor	H		own	selection-api.idl@GlobalEventHandlers
-HTMLElement	onselectionchange	accessor	H		own	selection-api.idl@GlobalEventHandlers
-HTMLElement	ontransitionrun	accessor	T		own	css-transitions.idl@GlobalEventHandlers
-HTMLElement	ontransitionstart	accessor	T		own	css-transitions.idl@GlobalEventHandlers
-HTMLElement	ontransitionend	accessor	T		own	css-transitions.idl@GlobalEventHandlers
-HTMLElement	ontransitioncancel	accessor	T		own	css-transitions.idl@GlobalEventHandlers
-HTMLElement	onbeforexrselect	accessor	N		absent	webxr-dom-overlays.idl@GlobalEventHandlers
-HTMLElement	oncopy	accessor	H		own	html.idl@GlobalEventHandlers
-HTMLElement	oncut	accessor	H		own	html.idl@GlobalEventHandlers
-HTMLElement	onpaste	accessor	H		own	html.idl@GlobalEventHandlers
-HTMLElement	nonce	accessor	R:custom	nonce; an internal slot set from the attribute; a set writes the slot, not the attribute	own	html.idl@HTMLOrSVGOrMathMLElement
-HTMLElement	autofocus	accessor	R:boolean	autofocus	own	html.idl@HTMLOrSVGOrMathMLElement
-HTMLElement	autocorrect	accessor	R:custom	autocorrect; on/"" true, off false, else inherited, else true	own	html.idl
-HTMLElement	oninstallresult	accessor	N		absent	install-element.idl@GlobalEventHandlers
-HTMLElement	onscrollsnapchange	accessor	N		absent	-
-HTMLElement	onscrollsnapchanging	accessor	N		absent	-
-HTMLElement	focusGroupStart	accessor	N		absent	-
-HTMLElement	onpointerrawupdate	accessor	H		own	pointerevents.idl@GlobalEventHandlers
-HTMLIFrameElement	csp	accessor	F:O		absent	csp-embedded-enforcement.idl
-HTMLIFrameElement	align	accessor	R:string	align	own	html.idl
-HTMLIFrameElement	scrolling	accessor	R:string	scrolling	own	html.idl
-HTMLIFrameElement	frameBorder	accessor	R:string	frameborder	own	html.idl
-HTMLIFrameElement	longDesc	accessor	R:url	longdesc	own	html.idl
-HTMLIFrameElement	marginHeight	accessor	R:string	marginheight	own	html.idl
-HTMLIFrameElement	marginWidth	accessor	R:string	marginwidth	own	html.idl
-HTMLIFrameElement	credentialless	accessor	N		absent	anonymous-iframe.idl
-HTMLIFrameElement	allowPaymentRequest	accessor	N		absent	-
-HTMLIFrameElement	privateToken	accessor	N		absent	trust-token-api.idl
-HTMLImageElement	alt	accessor	R:string	alt	own	html.idl
-HTMLImageElement	useMap	accessor	R:string	usemap	own	html.idl
-HTMLImageElement	isMap	accessor	R:boolean	ismap	own	html.idl
-HTMLImageElement	referrerPolicy	accessor	R:enum	referrerpolicy; referrer policies; missing "" invalid ""	own	html.idl
-HTMLImageElement	decoding	accessor	R:enum	decoding; async sync auto; missing auto invalid auto	own	html.idl
-HTMLImageElement	fetchPriority	accessor	R:enum	fetchpriority; high low auto; missing auto invalid auto	own	html.idl
-HTMLImageElement	loading	accessor	R:enum	loading; lazy eager; missing eager invalid eager (Chrome 159 reads auto: see questions)	own	html.idl
-HTMLImageElement	lowsrc	accessor	R:url	lowsrc	own	html.idl
-HTMLImageElement	align	accessor	R:string	align	own	html.idl
-HTMLImageElement	hspace	accessor	R:unsigned	hspace; default 0	own	html.idl
-HTMLImageElement	vspace	accessor	R:unsigned	vspace; default 0	own	html.idl
-HTMLImageElement	longDesc	accessor	R:url	longdesc	own	html.idl
-HTMLImageElement	border	accessor	R:string	border	own	html.idl
-HTMLImageElement	x	accessor	A		own	cssom-view.idl
-HTMLImageElement	y	accessor	A		own	cssom-view.idl
-HTMLInputElement	list	accessor	A		own	html.idl
-HTMLInputElement	webkitdirectory	accessor	R:boolean	webkitdirectory	own	entries-api.idl
-HTMLInputElement	incremental	accessor	N		absent	-
-HTMLInputElement	popoverTargetElement	accessor	F:O		own	html.idl@PopoverTargetAttributes
-HTMLInputElement	popoverTargetAction	accessor	F:O		own	html.idl@PopoverTargetAttributes
-HTMLLinkElement	disabled	accessor	R:boolean	disabled	own	html.idl
-HTMLLinkElement	hreflang	accessor	R:string	hreflang	own	html.idl
-HTMLLinkElement	fetchPriority	accessor	R:enum	fetchpriority; high low auto; missing auto invalid auto	own	html.idl
-HTMLLinkElement	imageSrcset	accessor	R:string	imagesrcset	own	html.idl
-HTMLLinkElement	imageSizes	accessor	R:string	imagesizes	own	html.idl
-HTMLLinkElement	charset	accessor	R:string	charset	own	html.idl
-HTMLLinkElement	rev	accessor	R:string	rev	own	html.idl
-HTMLLinkElement	target	accessor	R:string	target	own	html.idl
-HTMLMediaElement	webkitAudioDecodedByteCount	accessor	N		absent	-
-HTMLMediaElement	webkitVideoDecodedByteCount	accessor	N		absent	-
-HTMLMediaElement	onencrypted	accessor	H		own	encrypted-media.idl
-HTMLMediaElement	onwaitingforkey	accessor	H		own	encrypted-media.idl
-HTMLMediaElement	srcObject	accessor	F:O		own	html.idl
-HTMLMediaElement	loading	accessor	R:enum	loading; lazy eager; missing eager invalid eager	absent	html.idl
-HTMLMediaElement	sinkId	accessor	A		own	audio-output.idl
-HTMLMediaElement	disableRemotePlayback	accessor	R:boolean	disableremoteplayback	absent	remote-playback.idl
-HTMLMediaElement	mediaKeys	accessor	F:U		own	encrypted-media.idl
-HTMLScriptElement	charset	accessor	R:string	charset	own	html.idl
-HTMLScriptElement	async	accessor	R:custom	async; the force-async flag or the attribute; a parser-made script reads false, a script-made one true	own	html.idl
-HTMLScriptElement	crossOrigin	accessor	R:enum	crossorigin; nullable: anonymous use-credentials; missing null invalid anonymous	own	html.idl
-HTMLScriptElement	referrerPolicy	accessor	R:enum	referrerpolicy; referrer policies; missing "" invalid ""	own	html.idl
-HTMLScriptElement	fetchPriority	accessor	R:enum	fetchpriority; high low auto; missing auto invalid auto	own	html.idl
-HTMLScriptElement	event	accessor	R:string	event	own	html.idl
-HTMLScriptElement	htmlFor	accessor	R:string	for	own	html.idl
-HTMLScriptElement	integrity	accessor	R:string	integrity	own	html.idl
-HTMLSourceElement	width	accessor	R:unsigned	width; default 0	own	html.idl
-HTMLSourceElement	height	accessor	R:unsigned	height; default 0	own	html.idl
-HTMLStyleElement	disabled	accessor	A		own	html.idl
-HTMLTemplateElement	shadowRootMode	accessor	R:enum	shadowrootmode; open closed; missing "" invalid ""	own	html.idl
-HTMLTemplateElement	shadowRootDelegatesFocus	accessor	R:boolean	shadowrootdelegatesfocus	own	html.idl
-HTMLTemplateElement	shadowRootClonable	accessor	R:boolean	shadowrootclonable	own	html.idl
-HTMLTemplateElement	shadowRootSerializable	accessor	R:boolean	shadowrootserializable	own	html.idl
-HTMLTemplateElement	shadowRootCustomElementRegistry	accessor	R:string	shadowrootcustomelementregistry	own	html.idl
-HTMLTemplateElement	htmlFor	accessor	R:string	for	absent	html.idl
-HTMLTemplateElement	shadowRootSlotAssignment	accessor	R:enum	shadowrootslotassignment; named manual; missing named invalid named	own	html.idl
-HTMLTemplateElement	shadowRootReferenceTarget	accessor	N		absent	-
-HTMLVideoElement	webkitDecodedFrameCount	accessor	N		absent	-
-HTMLVideoElement	webkitDroppedFrameCount	accessor	N		absent	-
-HTMLVideoElement	onenterpictureinpicture	accessor	H		own	picture-in-picture.idl
-HTMLVideoElement	onleavepictureinpicture	accessor	H		own	picture-in-picture.idl
-HTMLVideoElement	disablePictureInPicture	accessor	R:boolean	disablepictureinpicture	own	picture-in-picture.idl
-HashChangeEvent	oldURL	accessor	A		own	html.idl
-HashChangeEvent	newURL	accessor	A		own	html.idl
-MediaQueryListEvent	media	accessor	A		own	cssom-view.idl
-MediaQueryListEvent	matches	accessor	A		own	cssom-view.idl
-MessageEvent	userActivation	accessor	N		absent	-
-MouseEvent	offsetX	accessor	A		own	cssom-view.idl
-MouseEvent	offsetY	accessor	A		own	cssom-view.idl
-MouseEvent	movementX	accessor	A		own	pointerlock.idl
-MouseEvent	movementY	accessor	A		own	pointerlock.idl
-MouseEvent	fromElement	accessor	N		absent	-
-MouseEvent	toElement	accessor	N		absent	-
-MouseEvent	layerX	accessor	A		inherited:UIEvent	pointerevents.idl
-MouseEvent	layerY	accessor	A		inherited:UIEvent	pointerevents.idl
-Navigator	globalPrivacyControl	accessor	A		own	gpc.idl@GlobalPrivacyControl
-Performance	interactionCount	accessor	A		own	event-timing.idl
-PerformanceNavigation	TYPE_RESERVED	accessor	K		static	navigation-timing.idl
-PointerEvent	persistentDeviceId	accessor	A		own	pointerevents.idl
-PopStateEvent	state	accessor	A		own	html.idl
-PopStateEvent	hasUAVisualTransition	accessor	A		own	html.idl
-SVGAElement	download	accessor	R:string	download	own	SVG.idl
-SVGAElement	ping	accessor	R:string	ping	own	SVG.idl
-SVGAElement	rel	accessor	R:string	rel	own	SVG.idl
-SVGAElement	referrerPolicy	accessor	R:enum	referrerpolicy; referrer policies; missing "" invalid ""	own	SVG.idl
-SVGAElement	hreflang	accessor	R:string	hreflang	own	html.idl@HyperlinkElementUtils
-SVGAElement	type	accessor	R:string	type	own	html.idl@HyperlinkElementUtils
-SVGAElement	interestForElement	accessor	N		absent	interest-invokers.tentative.idl@InterestInvokerElement
-SVGElement	ownerSVGElement	accessor	A		own	SVG.idl
-SVGElement	viewportElement	accessor	A		own	SVG.idl
-SVGElement	onbeforeinput	accessor	H		own	html.idl@GlobalEventHandlers
-SVGElement	onbeforematch	accessor	H		own	html.idl@GlobalEventHandlers
-SVGElement	onbeforetoggle	accessor	H		own	html.idl@GlobalEventHandlers
-SVGElement	oncancel	accessor	H		own	html.idl@GlobalEventHandlers
-SVGElement	onclose	accessor	H		own	html.idl@GlobalEventHandlers
-SVGElement	oncommand	accessor	H		own	html.idl@GlobalEventHandlers
-SVGElement	oncontentvisibilityautostatechange	accessor	H		own	-
-SVGElement	oncontextlost	accessor	H		own	html.idl@GlobalEventHandlers
-SVGElement	oncontextmenu	accessor	H		own	html.idl@GlobalEventHandlers
-SVGElement	oncontextrestored	accessor	H		own	html.idl@GlobalEventHandlers
-SVGElement	oncuechange	accessor	H		own	html.idl@GlobalEventHandlers
-SVGElement	ondblclick	accessor	H		own	html.idl@GlobalEventHandlers
-SVGElement	ondrag	accessor	H		own	html.idl@GlobalEventHandlers
-SVGElement	ondragend	accessor	H		own	html.idl@GlobalEventHandlers
-SVGElement	ondragenter	accessor	H		own	html.idl@GlobalEventHandlers
-SVGElement	ondragleave	accessor	H		own	html.idl@GlobalEventHandlers
-SVGElement	ondragover	accessor	H		own	html.idl@GlobalEventHandlers
-SVGElement	ondragstart	accessor	H		own	html.idl@GlobalEventHandlers
-SVGElement	ondrop	accessor	H		own	html.idl@GlobalEventHandlers
-SVGElement	onformdata	accessor	H		own	html.idl@GlobalEventHandlers
-SVGElement	onmousewheel	accessor	N		absent	-
-SVGElement	onscrollend	accessor	H		own	html.idl@GlobalEventHandlers
-SVGElement	onsecuritypolicyviolation	accessor	H		own	html.idl@GlobalEventHandlers
-SVGElement	onselect	accessor	H		own	html.idl@GlobalEventHandlers
-SVGElement	ontoggle	accessor	H		own	html.idl@GlobalEventHandlers
-SVGElement	onwebkitanimationend	accessor	T		own	html.idl@GlobalEventHandlers
-SVGElement	onwebkitanimationiteration	accessor	T		own	html.idl@GlobalEventHandlers
-SVGElement	onwebkitanimationstart	accessor	T		own	html.idl@GlobalEventHandlers
-SVGElement	onwebkittransitionend	accessor	T		own	html.idl@GlobalEventHandlers
-SVGElement	onwheel	accessor	H		own	html.idl@GlobalEventHandlers
-SVGElement	onselectstart	accessor	H		own	selection-api.idl@GlobalEventHandlers
-SVGElement	onselectionchange	accessor	H		own	selection-api.idl@GlobalEventHandlers
-SVGElement	ontransitionrun	accessor	T		own	css-transitions.idl@GlobalEventHandlers
-SVGElement	ontransitionstart	accessor	T		own	css-transitions.idl@GlobalEventHandlers
-SVGElement	ontransitionend	accessor	T		own	css-transitions.idl@GlobalEventHandlers
-SVGElement	ontransitioncancel	accessor	T		own	css-transitions.idl@GlobalEventHandlers
-SVGElement	onbeforexrselect	accessor	N		absent	webxr-dom-overlays.idl@GlobalEventHandlers
-SVGElement	oncopy	accessor	H		own	html.idl@GlobalEventHandlers
-SVGElement	oncut	accessor	H		own	html.idl@GlobalEventHandlers
-SVGElement	onpaste	accessor	H		own	html.idl@GlobalEventHandlers
-SVGElement	nonce	accessor	R:custom	nonce; as HTMLElement.nonce	own	html.idl@HTMLOrSVGOrMathMLElement
-SVGElement	autofocus	accessor	R:boolean	autofocus	own	html.idl@HTMLOrSVGOrMathMLElement
-SVGElement	oninstallresult	accessor	N		absent	install-element.idl@GlobalEventHandlers
-SVGElement	onscrollsnapchange	accessor	N		absent	-
-SVGElement	onscrollsnapchanging	accessor	N		absent	-
-SVGElement	focusGroupStart	accessor	N		absent	-
-SVGElement	onpointerrawupdate	accessor	H		own	pointerevents.idl@GlobalEventHandlers
-SVGGraphicsElement	nearestViewportElement	accessor	N		absent	-
-SVGGraphicsElement	farthestViewportElement	accessor	N		absent	-
-SVGImageElement	decoding	accessor	R:enum	decoding; async sync auto; missing auto invalid auto	own	-
-SVGImageElement	crossOrigin	accessor	R:enum	crossorigin; nullable: anonymous use-credentials; missing null invalid anonymous	own	SVG.idl
-SVGSVGElement	currentScale	accessor	A		own	SVG.idl
-SVGSVGElement	zoomAndPan	accessor	A		own	-
-Screen	onchange	accessor	F:O		absent	window-management.idl
-Screen	isExtended	accessor	A		absent	window-management.idl
-Selection	baseNode	accessor	N		absent	-
-Selection	baseOffset	accessor	N		absent	-
-Selection	extentNode	accessor	N		absent	-
-Selection	extentOffset	accessor	N		absent	-
-UIEvent	sourceCapabilities	accessor	N		absent	input-device-capabilities.idl
-UIEvent	pseudoTarget	accessor	N		absent	-
-WheelEvent	wheelDeltaX	accessor	A		own	-
-WheelEvent	wheelDeltaY	accessor	A		own	-
-WheelEvent	wheelDelta	accessor	A		own	-
-WheelEvent	momentum	accessor	A		absent	pointerevents.idl
-Window	TEMPORARY	accessor	N		absent	-
-Window	PERSISTENT	accessor	N		absent	-
-CharacterData	afterHTML	method	M		absent	html.idl@NonDocumentTypeChildNode
-CharacterData	afterHTMLUnsafe	method	M		absent	html.idl@NonDocumentTypeChildNode
-CharacterData	beforeHTML	method	M		absent	html.idl@NonDocumentTypeChildNode
-CharacterData	beforeHTMLUnsafe	method	M		absent	html.idl@NonDocumentTypeChildNode
-CharacterData	replaceWithHTML	method	M		absent	html.idl@NonDocumentTypeChildNode
-CharacterData	replaceWithHTMLUnsafe	method	M		absent	html.idl@NonDocumentTypeChildNode
-CharacterData	streamAfterHTML	method	N		absent	-
-CharacterData	streamAfterHTMLUnsafe	method	N		absent	-
-CharacterData	streamBeforeHTML	method	N		absent	-
-CharacterData	streamBeforeHTMLUnsafe	method	N		absent	-
-CharacterData	streamReplaceWithHTML	method	N		absent	-
-CharacterData	streamReplaceWithHTMLUnsafe	method	N		absent	-
-Document	caretPositionFromPoint	method	F:O		own	cssom-view.idl
-Document	caretRangeFromPoint	method	F:O		own	-
-Document	createExpression	method	F:O		own	dom.idl@XPathEvaluatorBase
-Document	createNSResolver	method	F:O		own	dom.idl@XPathEvaluatorBase
-Document	evaluate	method	F:O		own	dom.idl@XPathEvaluatorBase
-Document	execCommand	method	F:U		own	html.idl
-Document	exitPictureInPicture	method	F:U		own	picture-in-picture.idl
-Document	exitPointerLock	method	F:U		own	pointerlock.idl
-Document	hasStorageAccess	method	M		own	storage-access.idl
-Document	hasUnpartitionedCookieAccess	method	N		absent	saa-non-cookie-storage.idl
-Document	moveBefore	method	M		own	dom.idl@ParentNode
-Document	queryCommandEnabled	method	F:U		own	html.idl
-Document	queryCommandIndeterm	method	F:U		own	html.idl
-Document	queryCommandState	method	F:U		own	html.idl
-Document	queryCommandSupported	method	F:U		own	html.idl
-Document	queryCommandValue	method	F:U		own	html.idl
-Document	requestStorageAccess	method	M		own	storage-access.idl
-Document	hasPrivateToken	method	N		absent	trust-token-api.idl
-Document	hasRedemptionRecord	method	N		absent	trust-token-api.idl
-Document	ariaNotify	method	F:O		own	wai-aria.idl@ARIANotifyMixin
-DocumentFragment	moveBefore	method	M		own	dom.idl@ParentNode
-Element	checkVisibility	method	M		own	cssom-view.idl
-Element	computedStyleMap	method	F:O		own	css-typed-om.idl
-Element	getHTML	method	M		own	html.idl
-Element	moveBefore	method	M		own	dom.idl@ParentNode
-Element	requestPointerLock	method	F:U		own	pointerlock.idl
-Element	scrollIntoView	method	M		own	cssom-view.idl
-Element	scrollIntoViewIfNeeded	method	N		absent	-
-Element	setHTMLUnsafe	method	M		own	html.idl
-Element	webkitMatchesSelector	method	M		own	dom.idl
-Element	afterHTML	method	M		absent	html.idl@NonDocumentTypeChildNode
-Element	afterHTMLUnsafe	method	M		absent	html.idl@NonDocumentTypeChildNode
-Element	appendHTML	method	M		absent	html.idl
-Element	appendHTMLUnsafe	method	M		absent	html.idl
-Element	beforeHTML	method	M		absent	html.idl@NonDocumentTypeChildNode
-Element	beforeHTMLUnsafe	method	M		absent	html.idl@NonDocumentTypeChildNode
-Element	prependHTML	method	M		absent	html.idl
-Element	prependHTMLUnsafe	method	M		absent	html.idl
-Element	replaceWithHTML	method	M		absent	html.idl@NonDocumentTypeChildNode
-Element	replaceWithHTMLUnsafe	method	M		absent	html.idl@NonDocumentTypeChildNode
-Element	streamAfterHTML	method	N		absent	-
-Element	streamAfterHTMLUnsafe	method	N		absent	-
-Element	streamAppendHTML	method	N		absent	-
-Element	streamAppendHTMLUnsafe	method	N		absent	-
-Element	streamBeforeHTML	method	N		absent	-
-Element	streamBeforeHTMLUnsafe	method	N		absent	-
-Element	streamHTML	method	N		absent	-
-Element	streamHTMLUnsafe	method	N		absent	-
-Element	streamPrependHTML	method	N		absent	-
-Element	streamPrependHTMLUnsafe	method	N		absent	-
-Element	streamReplaceWithHTML	method	N		absent	-
-Element	streamReplaceWithHTMLUnsafe	method	N		absent	-
-Element	ariaNotify	method	F:O		own	wai-aria.idl@ARIANotifyMixin
-Element	pseudo	method	F:O		absent	css-pseudo.idl
-Element	setHTML	method	F:O		own	html.idl
-EventTarget	when	method	N		absent	observable.idl
-HTMLCanvasElement	captureStream	method	F:O		own	mediacapture-fromelement.idl
-HTMLCanvasElement	toBlob	method	M		own	html.idl
-HTMLCanvasElement	transferControlToOffscreen	method	F:O		own	html.idl
-HTMLCanvasElement	captureElementImage	method	N		absent	-
-HTMLCanvasElement	clearElementGeometry	method	N		absent	-
-HTMLCanvasElement	getElementImageDefaultSize	method	N		absent	-
-HTMLCanvasElement	getElementTransform	method	N		absent	-
-HTMLCanvasElement	requestPaint	method	N		absent	-
-HTMLCanvasElement	updateElementGeometry	method	N		absent	-
-HTMLElement	attachInternals	method	F:O		own	html.idl
-HTMLElement	blur	method	M		own	html.idl@HTMLOrSVGOrMathMLElement
-HTMLElement	click	method	M		own	html.idl
-HTMLElement	focus	method	M		own	html.idl@HTMLOrSVGOrMathMLElement
-HTMLElement	hidePopover	method	F:O		own	html.idl
-HTMLElement	showPopover	method	F:O		own	html.idl
-HTMLElement	togglePopover	method	F:O		own	html.idl
-HTMLImageElement	decode	method	M		own	html.idl
-HTMLInputElement	showPicker	method	F:U		own	html.idl
-HTMLInputElement	createValueRange	method	N		absent	-
-HTMLMediaElement	addTextTrack	method	F:O		own	html.idl
-HTMLMediaElement	captureStream	method	F:O		own	mediacapture-fromelement.idl
-HTMLMediaElement	setSinkId	method	F:U		own	audio-output.idl
-HTMLMediaElement	setMediaKeys	method	F:U		own	encrypted-media.idl
-HTMLSelectElement	showPicker	method	F:U		own	html.idl
-HTMLTextAreaElement	createValueRange	method	N		absent	-
-HTMLVideoElement	cancelVideoFrameCallback	method	F:O		own	video-rvfc.idl
-HTMLVideoElement	requestPictureInPicture	method	F:U		own	picture-in-picture.idl
-HTMLVideoElement	requestVideoFrameCallback	method	F:O		own	video-rvfc.idl
-Node	isDefaultNamespace	method	M		own	dom.idl
-Node	lookupNamespaceURI	method	M		own	dom.idl
-Node	lookupPrefix	method	M		own	dom.idl
-PointerEvent	getPredictedEvents	method	M		own	pointerevents.idl
-PointerEvent	getCoalescedEvents	method	M		own	pointerevents.idl
-ProcessingInstruction	getAttribute	method	F:O		absent	dom.idl
-ProcessingInstruction	getAttributeNames	method	F:O		absent	dom.idl
-ProcessingInstruction	hasAttribute	method	F:O		absent	dom.idl
-ProcessingInstruction	hasAttributes	method	F:O		absent	dom.idl
-ProcessingInstruction	removeAttribute	method	F:O		absent	dom.idl
-ProcessingInstruction	setAttribute	method	F:O		absent	dom.idl
-ProcessingInstruction	toggleAttribute	method	F:O		absent	dom.idl
-Range	expand	method	N		absent	-
-SVGAnimationElement	beginElement	method	F:O		own	svg-animations.idl
-SVGAnimationElement	beginElementAt	method	F:O		own	svg-animations.idl
-SVGAnimationElement	endElement	method	F:O		own	svg-animations.idl
-SVGAnimationElement	endElementAt	method	F:O		own	svg-animations.idl
-SVGAnimationElement	getCurrentTime	method	F:O		own	svg-animations.idl
-SVGAnimationElement	getSimpleDuration	method	F:O		own	svg-animations.idl
-SVGAnimationElement	getStartTime	method	F:O		own	svg-animations.idl
-SVGElement	blur	method	M		own	html.idl@HTMLOrSVGOrMathMLElement
-SVGElement	focus	method	M		own	html.idl@HTMLOrSVGOrMathMLElement
-SVGFEDropShadowElement	setStdDeviation	method	F:O		own	filter-effects.idl
-SVGFEGaussianBlurElement	setStdDeviation	method	F:O		own	filter-effects.idl
-SVGGeometryElement	getPointAtLength	method	F:O		own	SVG.idl
-SVGGeometryElement	getTotalLength	method	F:O		own	SVG.idl
-SVGGeometryElement	isPointInStroke	method	F:O		own	SVG.idl
-SVGGraphicsElement	getBBox	method	F:O		own	SVG.idl
-SVGGraphicsElement	getCTM	method	F:O		own	SVG.idl
-SVGGraphicsElement	getScreenCTM	method	F:O		own	SVG.idl
-SVGImageElement	decode	method	M		own	-
-SVGMarkerElement	setOrientToAngle	method	F:O		own	SVG.idl
-SVGMarkerElement	setOrientToAuto	method	F:O		own	SVG.idl
-SVGSVGElement	animationsPaused	method	F:O		own	svg-animations.idl
-SVGSVGElement	checkEnclosure	method	F:O		absent	SVG.idl
-SVGSVGElement	checkIntersection	method	F:O		absent	SVG.idl
-SVGSVGElement	createSVGAngle	method	F:O		own	SVG.idl
-SVGSVGElement	createSVGLength	method	F:O		own	SVG.idl
-SVGSVGElement	createSVGMatrix	method	F:O		own	SVG.idl
-SVGSVGElement	createSVGNumber	method	F:O		own	SVG.idl
-SVGSVGElement	createSVGPoint	method	F:O		own	SVG.idl
-SVGSVGElement	createSVGRect	method	F:O		own	SVG.idl
-SVGSVGElement	createSVGTransform	method	F:O		own	SVG.idl
-SVGSVGElement	createSVGTransformFromMatrix	method	F:O		own	SVG.idl
-SVGSVGElement	deselectAll	method	M		own	SVG.idl
-SVGSVGElement	forceRedraw	method	M		own	SVG.idl
-SVGSVGElement	getCurrentTime	method	F:O		own	svg-animations.idl
-SVGSVGElement	getElementById	method	M		own	SVG.idl
-SVGSVGElement	getEnclosureList	method	F:O		absent	SVG.idl
-SVGSVGElement	getIntersectionList	method	F:O		absent	SVG.idl
-SVGSVGElement	pauseAnimations	method	F:O		own	svg-animations.idl
-SVGSVGElement	setCurrentTime	method	F:O		own	svg-animations.idl
-SVGSVGElement	suspendRedraw	method	M		own	SVG.idl
-SVGSVGElement	unpauseAnimations	method	F:O		own	svg-animations.idl
-SVGSVGElement	unsuspendRedraw	method	M		own	SVG.idl
-SVGSVGElement	unsuspendRedrawAll	method	M		own	SVG.idl
-SVGTextContentElement	getCharNumAtPosition	method	F:O		own	SVG.idl
-SVGTextContentElement	getComputedTextLength	method	F:O		own	SVG.idl
-SVGTextContentElement	getEndPositionOfChar	method	F:O		own	SVG.idl
-SVGTextContentElement	getExtentOfChar	method	F:O		own	SVG.idl
-SVGTextContentElement	getNumberOfChars	method	F:O		own	SVG.idl
-SVGTextContentElement	getRotationOfChar	method	F:O		own	SVG.idl
-SVGTextContentElement	getStartPositionOfChar	method	F:O		own	SVG.idl
-SVGTextContentElement	getSubStringLength	method	F:O		own	SVG.idl
-SVGTextContentElement	selectSubString	method	F:O		own	SVG.idl
-Selection	getComposedRanges	method	M		own	selection-api.idl
-Selection	modify	method	F:O		own	selection-api.idl
-ShadowRoot	getAnimations	method	M		own	web-animations.idl@DocumentOrShadowRoot
-ShadowRoot	getHTML	method	M		own	html.idl
-ShadowRoot	getSelection	method	N		absent	-
-ShadowRoot	setHTMLUnsafe	method	M		own	html.idl
-ShadowRoot	appendHTML	method	M		absent	html.idl
-ShadowRoot	appendHTMLUnsafe	method	M		absent	html.idl
-ShadowRoot	prependHTML	method	M		absent	html.idl
-ShadowRoot	prependHTMLUnsafe	method	M		absent	html.idl
-ShadowRoot	streamAppendHTML	method	N		absent	-
-ShadowRoot	streamAppendHTMLUnsafe	method	N		absent	-
-ShadowRoot	streamHTML	method	N		absent	-
-ShadowRoot	streamHTMLUnsafe	method	N		absent	-
-ShadowRoot	streamPrependHTML	method	N		absent	-
-ShadowRoot	streamPrependHTMLUnsafe	method	N		absent	-
-ShadowRoot	setHTML	method	F:O		own	html.idl
+# The design record of MEMBERS.md (review 1 applied, 2026-12-20). Once a slice's table is in
+# code, the table is the truth and this file is how it was decided.
+# interface	member	form	kind	attribute or detail	Firefox 161	IDL	sampled	review 1	agent	slice
+AnimationEvent	animationName	accessor	A		own	css-animations.idl		as sorted	all	4
+AnimationEvent	elapsedTime	accessor	A		own	css-animations.idl		as sorted	all	4
+AnimationEvent	pseudoElement	accessor	A		own	css-animations.idl		as sorted	all	4
+AnimationEvent	pseudoTarget	accessor	N		absent	-		as sorted		
+AnimationEvent	animation	accessor	A		own	css-animations-2.idl		as sorted	all	4
+AnimationPlaybackEvent	currentTime	accessor	A		own	web-animations-2.idl		as sorted	all	4
+AnimationPlaybackEvent	timelineTime	accessor	A		own	web-animations-2.idl		as sorted	all	4
+CSSRule	MARGIN_RULE	accessor	K		absent	cssom.idl		as sorted	all	4
+CSSRule	COUNTER_STYLE_RULE	accessor	K		static	css-counter-styles.idl		as sorted	all	4
+CSSRule	FONT_FEATURE_VALUES_RULE	accessor	K		static	css-fonts.idl		as sorted	all	4
+CanvasRenderingContext2D	lang	accessor	A		own	html.idl@CanvasTextDrawingStyles		as sorted	all	4
+CanvasRenderingContext2D	fontKerning	accessor	A		own	html.idl@CanvasTextDrawingStyles		as sorted	all	4
+CanvasRenderingContext2D	fontStretch	accessor	A		own	html.idl@CanvasTextDrawingStyles		as sorted	all	4
+CanvasRenderingContext2D	fontVariantCaps	accessor	A		own	html.idl@CanvasTextDrawingStyles		as sorted	all	4
+CanvasRenderingContext2D	letterSpacing	accessor	A		own	html.idl@CanvasTextDrawingStyles		as sorted	all	4
+CanvasRenderingContext2D	textRendering	accessor	A		own	html.idl@CanvasTextDrawingStyles		as sorted	all	4
+CanvasRenderingContext2D	wordSpacing	accessor	A		own	html.idl@CanvasTextDrawingStyles		as sorted	all	4
+CanvasRenderingContext2D	filter	accessor	F:O		own	html.idl@CanvasFilters		as sorted		
+Document	xmlEncoding	accessor	N		absent	-		as sorted		
+Document	xmlVersion	accessor	N		absent	-		as sorted		
+Document	xmlStandalone	accessor	N		absent	-		as sorted		
+Document	designMode	accessor	F:O		own	html.idl		as sorted		
+Document	fgColor	accessor	R:custom	fgcolor; body element text attribute, LegacyNullToEmptyString	own	html.idl		as sorted	all	2
+Document	linkColor	accessor	R:custom	linkcolor; body element link attribute, LegacyNullToEmptyString	own	html.idl		as sorted	all	2
+Document	vlinkColor	accessor	R:custom	vlinkcolor; body element vlink attribute, LegacyNullToEmptyString	own	html.idl		as sorted	all	2
+Document	alinkColor	accessor	R:custom	alinkcolor; body element alink attribute, LegacyNullToEmptyString	own	html.idl		as sorted	all	2
+Document	bgColor	accessor	R:custom	bgcolor; body element bgcolor attribute, LegacyNullToEmptyString	own	html.idl		as sorted	all	2
+Document	onpointerlockchange	accessor	H		own	pointerlock.idl		as sorted	all	3
+Document	onpointerlockerror	accessor	H		own	pointerlock.idl		as sorted	all	3
+Document	webkitVisibilityState	accessor	N		absent	-		as sorted		
+Document	webkitHidden	accessor	N		absent	-		as sorted		
+Document	onbeforecopy	accessor	N		absent	-		as sorted		
+Document	onbeforecut	accessor	N		absent	-		as sorted		
+Document	onbeforepaste	accessor	N		absent	-		as sorted		
+Document	onfreeze	accessor	N		absent	page-lifecycle.idl		as sorted		
+Document	onresume	accessor	N		absent	page-lifecycle.idl		as sorted		
+Document	onsearch	accessor	N		absent	-		as sorted		
+Document	onwebkitfullscreenchange	accessor	N		absent	-		as sorted		
+Document	onwebkitfullscreenerror	accessor	N		absent	-		as sorted		
+Document	activeViewTransition	accessor	F:O		own	css-view-transitions.idl		as sorted		
+Document	onbeforeinput	accessor	H		own	html.idl@GlobalEventHandlers		as sorted	all	3
+Document	onbeforematch	accessor	H		own	html.idl@GlobalEventHandlers		as sorted	all	3
+Document	onbeforetoggle	accessor	H		own	html.idl@GlobalEventHandlers		as sorted	all	3
+Document	oncancel	accessor	H		own	html.idl@GlobalEventHandlers		as sorted	all	3
+Document	onclose	accessor	H		own	html.idl@GlobalEventHandlers		as sorted	all	3
+Document	oncommand	accessor	H		own	html.idl@GlobalEventHandlers		as sorted	all	3
+Document	oncontentvisibilityautostatechange	accessor	H		own	-		as sorted	all	3
+Document	oncontextlost	accessor	H		own	html.idl@GlobalEventHandlers		as sorted	all	3
+Document	oncontextmenu	accessor	H		own	html.idl@GlobalEventHandlers		as sorted	all	3
+Document	oncontextrestored	accessor	H		own	html.idl@GlobalEventHandlers		as sorted	all	3
+Document	oncuechange	accessor	H		own	html.idl@GlobalEventHandlers		as sorted	all	3
+Document	ondblclick	accessor	H		own	html.idl@GlobalEventHandlers		as sorted	all	3
+Document	ondrag	accessor	H		own	html.idl@GlobalEventHandlers		as sorted	all	3
+Document	ondragend	accessor	H		own	html.idl@GlobalEventHandlers		as sorted	all	3
+Document	ondragenter	accessor	H		own	html.idl@GlobalEventHandlers		as sorted	all	3
+Document	ondragleave	accessor	H		own	html.idl@GlobalEventHandlers		as sorted	all	3
+Document	ondragover	accessor	H		own	html.idl@GlobalEventHandlers		as sorted	all	3
+Document	ondragstart	accessor	H		own	html.idl@GlobalEventHandlers		as sorted	all	3
+Document	ondrop	accessor	H		own	html.idl@GlobalEventHandlers		as sorted	all	3
+Document	onformdata	accessor	H		own	html.idl@GlobalEventHandlers		as sorted	all	3
+Document	onmousewheel	accessor	N		absent	-		as sorted		
+Document	onscrollend	accessor	H		own	html.idl@GlobalEventHandlers		as sorted	all	3
+Document	onsecuritypolicyviolation	accessor	H		own	html.idl@GlobalEventHandlers		as sorted	all	3
+Document	onselect	accessor	H		own	html.idl@GlobalEventHandlers		as sorted	all	3
+Document	ontoggle	accessor	H		own	html.idl@GlobalEventHandlers		as sorted	all	3
+Document	onwebkitanimationend	accessor	T		own	html.idl@GlobalEventHandlers		as sorted		transitions
+Document	onwebkitanimationiteration	accessor	T		own	html.idl@GlobalEventHandlers		as sorted		transitions
+Document	onwebkitanimationstart	accessor	T		own	html.idl@GlobalEventHandlers		as sorted		transitions
+Document	onwebkittransitionend	accessor	T		own	html.idl@GlobalEventHandlers		as sorted		transitions
+Document	onwheel	accessor	H		own	html.idl@GlobalEventHandlers		as sorted	all	3
+Document	onselectstart	accessor	H		own	selection-api.idl@GlobalEventHandlers		as sorted	all	3
+Document	onselectionchange	accessor	H		own	selection-api.idl@GlobalEventHandlers		as sorted	all	3
+Document	ontransitionrun	accessor	T		own	css-transitions.idl@GlobalEventHandlers		as sorted		transitions
+Document	ontransitionstart	accessor	T		own	css-transitions.idl@GlobalEventHandlers		as sorted		transitions
+Document	ontransitionend	accessor	T		own	css-transitions.idl@GlobalEventHandlers		as sorted		transitions
+Document	ontransitioncancel	accessor	T		own	css-transitions.idl@GlobalEventHandlers		as sorted		transitions
+Document	onbeforexrselect	accessor	N		absent	webxr-dom-overlays.idl@GlobalEventHandlers		as sorted		
+Document	oncopy	accessor	H		own	html.idl@GlobalEventHandlers		as sorted	all	3
+Document	oncut	accessor	H		own	html.idl@GlobalEventHandlers		as sorted	all	3
+Document	onpaste	accessor	H		own	html.idl@GlobalEventHandlers		as sorted	all	3
+Document	pointerLockElement	accessor	F:U		own	pointerlock.idl@DocumentOrShadowRoot		as sorted	all	6
+Document	pictureInPictureElement	accessor	F:U		own	picture-in-picture.idl@DocumentOrShadowRoot		as sorted	all	6
+Document	onpointerrawupdate	accessor	H		own	pointerevents.idl@GlobalEventHandlers		as sorted	all	3
+Document	oninstallresult	accessor	N		absent	install-element.idl@GlobalEventHandlers		as sorted		
+Document	onscrollsnapchange	accessor	N		absent	-		as sorted		
+Document	onscrollsnapchanging	accessor	N		absent	-		as sorted		
+Element	onbeforecopy	accessor	N		absent	-	yes	H: an uncounted handler	chrome	5
+Element	onbeforecut	accessor	N		absent	-	yes	H: an uncounted handler	chrome	5
+Element	onbeforepaste	accessor	N		absent	-	yes	H: an uncounted handler	chrome	5
+Element	onsearch	accessor	N		absent	-	yes	H: an uncounted handler	chrome	5
+Element	elementTiming	accessor	R:string	elementtiming	absent	element-timing.idl	yes	as sorted	all	2
+Element	onwebkitfullscreenchange	accessor	N		absent	-	yes	H: an uncounted handler	chrome	5
+Element	onwebkitfullscreenerror	accessor	N		absent	-	yes	H: an uncounted handler	chrome	5
+Element	activeViewTransition	accessor	F:O		absent	css-view-transitions.idl	yes	null	chrome	5
+Element	role	accessor	R:nullable	role; null when absent	own	wai-aria.idl@ARIAMixin	yes	as sorted	all	2
+Element	ariaAtomic	accessor	R:nullable	aria-atomic; null when absent	own	wai-aria.idl@ARIAMixin	yes	as sorted	all	2
+Element	ariaAutoComplete	accessor	R:nullable	aria-autocomplete; null when absent	own	wai-aria.idl@ARIAMixin	yes	as sorted	all	2
+Element	ariaBusy	accessor	R:nullable	aria-busy; null when absent	own	wai-aria.idl@ARIAMixin	yes	as sorted	all	2
+Element	ariaBrailleLabel	accessor	R:nullable	aria-braillelabel; null when absent	own	wai-aria.idl@ARIAMixin	yes	as sorted	all	2
+Element	ariaBrailleRoleDescription	accessor	R:nullable	aria-brailleroledescription; null when absent	own	wai-aria.idl@ARIAMixin	yes	as sorted	all	2
+Element	ariaChecked	accessor	R:nullable	aria-checked; null when absent	own	wai-aria.idl@ARIAMixin	yes	as sorted	all	2
+Element	ariaColCount	accessor	R:nullable	aria-colcount; null when absent	own	wai-aria.idl@ARIAMixin	yes	as sorted	all	2
+Element	ariaColIndex	accessor	R:nullable	aria-colindex; null when absent	own	wai-aria.idl@ARIAMixin	yes	as sorted	all	2
+Element	ariaColSpan	accessor	R:nullable	aria-colspan; null when absent	own	wai-aria.idl@ARIAMixin	yes	as sorted	all	2
+Element	ariaCurrent	accessor	R:nullable	aria-current; null when absent	own	wai-aria.idl@ARIAMixin	yes	as sorted	all	2
+Element	ariaDescription	accessor	R:nullable	aria-description; null when absent	own	wai-aria.idl@ARIAMixin	yes	as sorted	all	2
+Element	ariaDisabled	accessor	R:nullable	aria-disabled; null when absent	own	wai-aria.idl@ARIAMixin	yes	as sorted	all	2
+Element	ariaExpanded	accessor	R:nullable	aria-expanded; null when absent	own	wai-aria.idl@ARIAMixin	yes	as sorted	all	2
+Element	ariaHasPopup	accessor	R:nullable	aria-haspopup; null when absent	own	wai-aria.idl@ARIAMixin	yes	as sorted	all	2
+Element	ariaHidden	accessor	R:nullable	aria-hidden; null when absent	own	wai-aria.idl@ARIAMixin	yes	as sorted	all	2
+Element	ariaInvalid	accessor	R:nullable	aria-invalid; null when absent	own	wai-aria.idl@ARIAMixin	yes	as sorted	all	2
+Element	ariaKeyShortcuts	accessor	R:nullable	aria-keyshortcuts; null when absent	own	wai-aria.idl@ARIAMixin	yes	as sorted	all	2
+Element	ariaLabel	accessor	R:nullable	aria-label; null when absent	own	wai-aria.idl@ARIAMixin	yes	as sorted	all	2
+Element	ariaLevel	accessor	R:nullable	aria-level; null when absent	own	wai-aria.idl@ARIAMixin	yes	as sorted	all	2
+Element	ariaLive	accessor	R:nullable	aria-live; null when absent	own	wai-aria.idl@ARIAMixin	yes	as sorted	all	2
+Element	ariaModal	accessor	R:nullable	aria-modal; null when absent	own	wai-aria.idl@ARIAMixin	yes	as sorted	all	2
+Element	ariaMultiLine	accessor	R:nullable	aria-multiline; null when absent	own	wai-aria.idl@ARIAMixin	yes	as sorted	all	2
+Element	ariaMultiSelectable	accessor	R:nullable	aria-multiselectable; null when absent	own	wai-aria.idl@ARIAMixin	yes	as sorted	all	2
+Element	ariaOrientation	accessor	R:nullable	aria-orientation; null when absent	own	wai-aria.idl@ARIAMixin	yes	as sorted	all	2
+Element	ariaPlaceholder	accessor	R:nullable	aria-placeholder; null when absent	own	wai-aria.idl@ARIAMixin	yes	as sorted	all	2
+Element	ariaPosInSet	accessor	R:nullable	aria-posinset; null when absent	own	wai-aria.idl@ARIAMixin	yes	as sorted	all	2
+Element	ariaPressed	accessor	R:nullable	aria-pressed; null when absent	own	wai-aria.idl@ARIAMixin	yes	as sorted	all	2
+Element	ariaReadOnly	accessor	R:nullable	aria-readonly; null when absent	own	wai-aria.idl@ARIAMixin	yes	as sorted	all	2
+Element	ariaRelevant	accessor	R:nullable	aria-relevant; null when absent	own	wai-aria.idl@ARIAMixin	yes	as sorted	all	2
+Element	ariaRequired	accessor	R:nullable	aria-required; null when absent	own	wai-aria.idl@ARIAMixin	yes	as sorted	all	2
+Element	ariaRoleDescription	accessor	R:nullable	aria-roledescription; null when absent	own	wai-aria.idl@ARIAMixin	yes	as sorted	all	2
+Element	ariaRowCount	accessor	R:nullable	aria-rowcount; null when absent	own	wai-aria.idl@ARIAMixin	yes	as sorted	all	2
+Element	ariaRowIndex	accessor	R:nullable	aria-rowindex; null when absent	own	wai-aria.idl@ARIAMixin	yes	as sorted	all	2
+Element	ariaRowSpan	accessor	R:nullable	aria-rowspan; null when absent	own	wai-aria.idl@ARIAMixin	yes	as sorted	all	2
+Element	ariaSelected	accessor	R:nullable	aria-selected; null when absent	own	wai-aria.idl@ARIAMixin	yes	as sorted	all	2
+Element	ariaSetSize	accessor	R:nullable	aria-setsize; null when absent	own	wai-aria.idl@ARIAMixin	yes	as sorted	all	2
+Element	ariaSort	accessor	R:nullable	aria-sort; null when absent	own	wai-aria.idl@ARIAMixin	yes	as sorted	all	2
+Element	ariaValueMax	accessor	R:nullable	aria-valuemax; null when absent	own	wai-aria.idl@ARIAMixin	yes	as sorted	all	2
+Element	ariaValueMin	accessor	R:nullable	aria-valuemin; null when absent	own	wai-aria.idl@ARIAMixin	yes	as sorted	all	2
+Element	ariaValueNow	accessor	R:nullable	aria-valuenow; null when absent	own	wai-aria.idl@ARIAMixin	yes	as sorted	all	2
+Element	ariaValueText	accessor	R:nullable	aria-valuetext; null when absent	own	wai-aria.idl@ARIAMixin	yes	as sorted	all	2
+Element	currentCSSZoom	accessor	A		own	cssom-view.idl	yes	as sorted	all	4
+Element	ariaColIndexText	accessor	R:nullable	aria-colindextext; null when absent	own	wai-aria.idl@ARIAMixin	yes	as sorted	all	2
+Element	ariaRowIndexText	accessor	R:nullable	aria-rowindextext; null when absent	own	wai-aria.idl@ARIAMixin	yes	as sorted	all	2
+Element	ariaActionsElements	accessor	N		absent	-	yes	R:element (a frozen list)	chrome	5
+Element	ariaActiveDescendantElement	accessor	F:O		own	wai-aria.idl@ARIAMixin	yes	R:element (an element or a frozen list)	all	2
+Element	ariaControlsElements	accessor	F:O		own	wai-aria.idl@ARIAMixin	yes	R:element (an element or a frozen list)	all	2
+Element	ariaDescribedByElements	accessor	F:O		own	wai-aria.idl@ARIAMixin	yes	R:element (an element or a frozen list)	all	2
+Element	ariaDetailsElements	accessor	F:O		own	wai-aria.idl@ARIAMixin	yes	R:element (an element or a frozen list)	all	2
+Element	ariaErrorMessageElements	accessor	F:O		own	wai-aria.idl@ARIAMixin	yes	R:element (an element or a frozen list)	all	2
+Element	ariaFlowToElements	accessor	F:O		own	wai-aria.idl@ARIAMixin	yes	R:element (an element or a frozen list)	all	2
+Element	ariaLabelledByElements	accessor	F:O		own	wai-aria.idl@ARIAMixin	yes	R:element (an element or a frozen list)	all	2
+HTMLAnchorElement	interestForElement	accessor	N		absent	interest-invokers.tentative.idl@InterestInvokerElement		as sorted		
+HTMLAreaElement	interestForElement	accessor	N		absent	interest-invokers.tentative.idl@InterestInvokerElement		as sorted		
+HTMLBodyElement	onafterprint	accessor	H		own	html.idl@WindowEventHandlers		as sorted	all	3
+HTMLBodyElement	onbeforeprint	accessor	H		own	html.idl@WindowEventHandlers		as sorted	all	3
+HTMLBodyElement	onbeforeunload	accessor	H		own	html.idl@WindowEventHandlers		as sorted	all	3
+HTMLBodyElement	onpagehide	accessor	H		own	html.idl@WindowEventHandlers		as sorted	all	3
+HTMLBodyElement	onpageshow	accessor	H		own	html.idl@WindowEventHandlers		as sorted	all	3
+HTMLBodyElement	onstorage	accessor	H		own	html.idl@WindowEventHandlers		as sorted	all	3
+HTMLBodyElement	onunload	accessor	H		own	html.idl@WindowEventHandlers		as sorted	all	3
+HTMLBodyElement	ongamepadconnected	accessor	H		own	gamepad.idl@WindowEventHandlers		as sorted	all	3
+HTMLBodyElement	ongamepaddisconnected	accessor	H		own	gamepad.idl@WindowEventHandlers		as sorted	all	3
+HTMLButtonElement	popoverTargetElement	accessor	F:O		own	html.idl@PopoverTargetAttributes		as sorted		
+HTMLButtonElement	popoverTargetAction	accessor	F:O		own	html.idl@PopoverTargetAttributes		as sorted		
+HTMLButtonElement	commandForElement	accessor	F:O		own	html.idl		as sorted		
+HTMLButtonElement	command	accessor	F:O		own	html.idl		as sorted		
+HTMLButtonElement	interestForElement	accessor	N		absent	interest-invokers.tentative.idl@InterestInvokerElement		as sorted		
+HTMLCanvasElement	content	accessor	N		absent	-		as sorted		
+HTMLCanvasElement	onpaint	accessor	N		absent	-		as sorted		
+HTMLCanvasElement	onelementgeometryupdate	accessor	N		absent	-		as sorted		
+HTMLElement	translate	accessor	R:custom	translate; translate mode: yes/no on the element, else inherited, else true	own	html.idl	yes	as sorted	all	2
+HTMLElement	inert	accessor	F:O		own	html.idl	yes	out until its feature (R3)		
+HTMLElement	accessKey	accessor	R:string	accesskey	own	html.idl	yes	as sorted	all	2
+HTMLElement	draggable	accessor	R:custom	draggable; "true" true, "false" false, else true for img and a[href], false otherwise	own	html.idl	yes	as sorted	all	2
+HTMLElement	spellcheck	accessor	R:custom	spellcheck; "false" false, "true" or "" true, else inherited, else true	own	html.idl	yes	as sorted	all	2
+HTMLElement	autocapitalize	accessor	R:custom	autocapitalize; own-or-inherited hint: off/none none, on/sentences sentences, words, characters; missing "" invalid sentences	own	html.idl	yes	as sorted	all	2
+HTMLElement	editContext	accessor	F:O		absent	edit-context.idl	yes	null	chrome	5
+HTMLElement	contentEditable	accessor	F:O		own	html.idl@ElementContentEditable	yes	R:custom contenteditable	all	2
+HTMLElement	enterKeyHint	accessor	R:enum	enterkeyhint; enter done go next previous search send; missing "" invalid ""	own	html.idl@ElementContentEditable	yes	as sorted	all	2
+HTMLElement	isContentEditable	accessor	F:O		own	html.idl@ElementContentEditable	yes	A: false	all	2
+HTMLElement	inputMode	accessor	R:enum	inputmode; none text tel url email numeric decimal search; missing "" invalid ""	own	html.idl@ElementContentEditable	yes	as sorted	all	2
+HTMLElement	virtualKeyboardPolicy	accessor	R:enum	virtualkeyboardpolicy; auto manual; missing "" invalid ""	absent	virtual-keyboard.idl@ElementContentEditable	yes	as sorted	all	2
+HTMLElement	popover	accessor	F:O		own	html.idl	yes	out until its feature (R3)		
+HTMLElement	writingSuggestions	accessor	R:custom	writingsuggestions; "false" false, else inherited, else "true"; reads a string	absent	html.idl	yes	as sorted	all	2
+HTMLElement	onbeforeinput	accessor	H		own	html.idl@GlobalEventHandlers	yes	as sorted	all	3
+HTMLElement	onbeforematch	accessor	H		own	html.idl@GlobalEventHandlers	yes	as sorted	all	3
+HTMLElement	onbeforetoggle	accessor	H		own	html.idl@GlobalEventHandlers	yes	as sorted	all	3
+HTMLElement	oncancel	accessor	H		own	html.idl@GlobalEventHandlers	yes	as sorted	all	3
+HTMLElement	onclose	accessor	H		own	html.idl@GlobalEventHandlers	yes	as sorted	all	3
+HTMLElement	oncommand	accessor	H		own	html.idl@GlobalEventHandlers	yes	as sorted	all	3
+HTMLElement	oncontentvisibilityautostatechange	accessor	H		own	-	yes	as sorted	all	3
+HTMLElement	oncontextlost	accessor	H		own	html.idl@GlobalEventHandlers	yes	as sorted	all	3
+HTMLElement	oncontextmenu	accessor	H		own	html.idl@GlobalEventHandlers	yes	as sorted	all	3
+HTMLElement	oncontextrestored	accessor	H		own	html.idl@GlobalEventHandlers	yes	as sorted	all	3
+HTMLElement	oncuechange	accessor	H		own	html.idl@GlobalEventHandlers	yes	as sorted	all	3
+HTMLElement	ondblclick	accessor	H		own	html.idl@GlobalEventHandlers	yes	as sorted	all	3
+HTMLElement	ondrag	accessor	H		own	html.idl@GlobalEventHandlers	yes	as sorted	all	3
+HTMLElement	ondragend	accessor	H		own	html.idl@GlobalEventHandlers	yes	as sorted	all	3
+HTMLElement	ondragenter	accessor	H		own	html.idl@GlobalEventHandlers	yes	as sorted	all	3
+HTMLElement	ondragleave	accessor	H		own	html.idl@GlobalEventHandlers	yes	as sorted	all	3
+HTMLElement	ondragover	accessor	H		own	html.idl@GlobalEventHandlers	yes	as sorted	all	3
+HTMLElement	ondragstart	accessor	H		own	html.idl@GlobalEventHandlers	yes	as sorted	all	3
+HTMLElement	ondrop	accessor	H		own	html.idl@GlobalEventHandlers	yes	as sorted	all	3
+HTMLElement	onformdata	accessor	H		own	html.idl@GlobalEventHandlers	yes	as sorted	all	3
+HTMLElement	onmousewheel	accessor	N		absent	-	yes	H: an uncounted handler	chrome	5
+HTMLElement	onscrollend	accessor	H		own	html.idl@GlobalEventHandlers	yes	as sorted	all	3
+HTMLElement	onsecuritypolicyviolation	accessor	H		own	html.idl@GlobalEventHandlers	yes	as sorted	all	3
+HTMLElement	onselect	accessor	H		own	html.idl@GlobalEventHandlers	yes	as sorted	all	3
+HTMLElement	ontoggle	accessor	H		own	html.idl@GlobalEventHandlers	yes	as sorted	all	3
+HTMLElement	onwebkitanimationend	accessor	T		own	html.idl@GlobalEventHandlers	yes	as sorted		transitions
+HTMLElement	onwebkitanimationiteration	accessor	T		own	html.idl@GlobalEventHandlers	yes	as sorted		transitions
+HTMLElement	onwebkitanimationstart	accessor	T		own	html.idl@GlobalEventHandlers	yes	as sorted		transitions
+HTMLElement	onwebkittransitionend	accessor	T		own	html.idl@GlobalEventHandlers	yes	as sorted		transitions
+HTMLElement	onwheel	accessor	H		own	html.idl@GlobalEventHandlers	yes	as sorted	all	3
+HTMLElement	onselectstart	accessor	H		own	selection-api.idl@GlobalEventHandlers	yes	as sorted	all	3
+HTMLElement	onselectionchange	accessor	H		own	selection-api.idl@GlobalEventHandlers	yes	as sorted	all	3
+HTMLElement	ontransitionrun	accessor	T		own	css-transitions.idl@GlobalEventHandlers	yes	as sorted		transitions
+HTMLElement	ontransitionstart	accessor	T		own	css-transitions.idl@GlobalEventHandlers	yes	as sorted		transitions
+HTMLElement	ontransitionend	accessor	T		own	css-transitions.idl@GlobalEventHandlers	yes	as sorted		transitions
+HTMLElement	ontransitioncancel	accessor	T		own	css-transitions.idl@GlobalEventHandlers	yes	as sorted		transitions
+HTMLElement	onbeforexrselect	accessor	N		absent	webxr-dom-overlays.idl@GlobalEventHandlers	yes	H: an uncounted handler	chrome	5
+HTMLElement	oncopy	accessor	H		own	html.idl@GlobalEventHandlers	yes	as sorted	all	3
+HTMLElement	oncut	accessor	H		own	html.idl@GlobalEventHandlers	yes	as sorted	all	3
+HTMLElement	onpaste	accessor	H		own	html.idl@GlobalEventHandlers	yes	as sorted	all	3
+HTMLElement	nonce	accessor	R:custom	nonce; an internal slot set from the attribute; a set writes the slot, not the attribute	own	html.idl@HTMLOrSVGOrMathMLElement	yes	as sorted	all	2
+HTMLElement	autofocus	accessor	R:boolean	autofocus	own	html.idl@HTMLOrSVGOrMathMLElement	yes	as sorted	all	2
+HTMLElement	autocorrect	accessor	R:custom	autocorrect; on/"" true, off false, else inherited, else true	own	html.idl	yes	as sorted	all	2
+HTMLElement	oninstallresult	accessor	N		absent	install-element.idl@GlobalEventHandlers	yes	H: an uncounted handler	chrome	5
+HTMLElement	onscrollsnapchange	accessor	N		absent	-	yes	H: an uncounted handler	chrome	5
+HTMLElement	onscrollsnapchanging	accessor	N		absent	-	yes	H: an uncounted handler	chrome	5
+HTMLElement	focusGroupStart	accessor	N		absent	-	yes	R:boolean focusgroupstart	chrome	5
+HTMLElement	onpointerrawupdate	accessor	H		own	pointerevents.idl@GlobalEventHandlers	yes	as sorted	all	3
+HTMLIFrameElement	csp	accessor	F:O		absent	csp-embedded-enforcement.idl		as sorted		
+HTMLIFrameElement	align	accessor	R:string	align	own	html.idl		as sorted	all	2
+HTMLIFrameElement	scrolling	accessor	R:string	scrolling	own	html.idl		as sorted	all	2
+HTMLIFrameElement	frameBorder	accessor	R:string	frameborder	own	html.idl		as sorted	all	2
+HTMLIFrameElement	longDesc	accessor	R:url	longdesc	own	html.idl		as sorted	all	2
+HTMLIFrameElement	marginHeight	accessor	R:string	marginheight	own	html.idl		as sorted	all	2
+HTMLIFrameElement	marginWidth	accessor	R:string	marginwidth	own	html.idl		as sorted	all	2
+HTMLIFrameElement	credentialless	accessor	N		absent	anonymous-iframe.idl		as sorted		
+HTMLIFrameElement	allowPaymentRequest	accessor	N		absent	-		as sorted		
+HTMLIFrameElement	privateToken	accessor	N		absent	trust-token-api.idl		as sorted		
+HTMLImageElement	alt	accessor	R:string	alt	own	html.idl	yes	as sorted	all	2
+HTMLImageElement	useMap	accessor	R:string	usemap	own	html.idl	yes	as sorted	all	2
+HTMLImageElement	isMap	accessor	R:boolean	ismap	own	html.idl	yes	as sorted	all	2
+HTMLImageElement	referrerPolicy	accessor	R:enum	referrerpolicy; referrer policies; missing "" invalid ""	own	html.idl	yes	as sorted	all	2
+HTMLImageElement	decoding	accessor	R:enum	decoding; async sync auto; missing auto invalid auto	own	html.idl	yes	as sorted	all	2
+HTMLImageElement	fetchPriority	accessor	R:enum	fetchpriority; high low auto; missing auto invalid auto	own	html.idl	yes	as sorted	all	2
+HTMLImageElement	loading	accessor	R:enum	loading; lazy eager; missing eager invalid eager (Chrome 159 reads auto: see questions)	own	html.idl	yes	as sorted	all	2
+HTMLImageElement	lowsrc	accessor	R:url	lowsrc	own	html.idl	yes	as sorted	all	2
+HTMLImageElement	align	accessor	R:string	align	own	html.idl	yes	as sorted	all	2
+HTMLImageElement	hspace	accessor	R:unsigned	hspace; default 0	own	html.idl	yes	as sorted	all	2
+HTMLImageElement	vspace	accessor	R:unsigned	vspace; default 0	own	html.idl	yes	as sorted	all	2
+HTMLImageElement	longDesc	accessor	R:url	longdesc	own	html.idl	yes	as sorted	all	2
+HTMLImageElement	border	accessor	R:string	border	own	html.idl	yes	as sorted	all	2
+HTMLImageElement	x	accessor	A		own	cssom-view.idl	yes	as sorted	all	4
+HTMLImageElement	y	accessor	A		own	cssom-view.idl	yes	as sorted	all	4
+HTMLInputElement	list	accessor	A		own	html.idl		as sorted	all	4
+HTMLInputElement	webkitdirectory	accessor	R:boolean	webkitdirectory	own	entries-api.idl		as sorted	all	2
+HTMLInputElement	incremental	accessor	N		absent	-		as sorted		
+HTMLInputElement	popoverTargetElement	accessor	F:O		own	html.idl@PopoverTargetAttributes		as sorted		
+HTMLInputElement	popoverTargetAction	accessor	F:O		own	html.idl@PopoverTargetAttributes		as sorted		
+HTMLLinkElement	disabled	accessor	R:boolean	disabled	own	html.idl		as sorted	all	2
+HTMLLinkElement	hreflang	accessor	R:string	hreflang	own	html.idl		as sorted	all	2
+HTMLLinkElement	fetchPriority	accessor	R:enum	fetchpriority; high low auto; missing auto invalid auto	own	html.idl		as sorted	all	2
+HTMLLinkElement	imageSrcset	accessor	R:string	imagesrcset	own	html.idl		as sorted	all	2
+HTMLLinkElement	imageSizes	accessor	R:string	imagesizes	own	html.idl		as sorted	all	2
+HTMLLinkElement	charset	accessor	R:string	charset	own	html.idl		as sorted	all	2
+HTMLLinkElement	rev	accessor	R:string	rev	own	html.idl		as sorted	all	2
+HTMLLinkElement	target	accessor	R:string	target	own	html.idl		as sorted	all	2
+HTMLMediaElement	webkitAudioDecodedByteCount	accessor	N		absent	-		as sorted		
+HTMLMediaElement	webkitVideoDecodedByteCount	accessor	N		absent	-		as sorted		
+HTMLMediaElement	onencrypted	accessor	H		own	encrypted-media.idl		as sorted	all	3
+HTMLMediaElement	onwaitingforkey	accessor	H		own	encrypted-media.idl		as sorted	all	3
+HTMLMediaElement	srcObject	accessor	F:O		own	html.idl		as sorted		
+HTMLMediaElement	loading	accessor	R:enum	loading; lazy eager; missing eager invalid eager	absent	html.idl		as sorted	all	2
+HTMLMediaElement	sinkId	accessor	A		own	audio-output.idl		as sorted	all	4
+HTMLMediaElement	disableRemotePlayback	accessor	R:boolean	disableremoteplayback	absent	remote-playback.idl		as sorted	all	2
+HTMLMediaElement	mediaKeys	accessor	F:U		own	encrypted-media.idl		as sorted	all	6
+HTMLScriptElement	charset	accessor	R:string	charset	own	html.idl		as sorted	all	2
+HTMLScriptElement	async	accessor	R:custom	async; the force-async flag or the attribute; a parser-made script reads false, a script-made one true	own	html.idl		as sorted	all	2
+HTMLScriptElement	crossOrigin	accessor	R:enum	crossorigin; nullable: anonymous use-credentials; missing null invalid anonymous	own	html.idl		as sorted	all	2
+HTMLScriptElement	referrerPolicy	accessor	R:enum	referrerpolicy; referrer policies; missing "" invalid ""	own	html.idl		as sorted	all	2
+HTMLScriptElement	fetchPriority	accessor	R:enum	fetchpriority; high low auto; missing auto invalid auto	own	html.idl		as sorted	all	2
+HTMLScriptElement	event	accessor	R:string	event	own	html.idl		as sorted	all	2
+HTMLScriptElement	htmlFor	accessor	R:string	for	own	html.idl		as sorted	all	2
+HTMLScriptElement	integrity	accessor	R:string	integrity	own	html.idl		as sorted	all	2
+HTMLSourceElement	width	accessor	R:unsigned	width; default 0	own	html.idl		as sorted	all	2
+HTMLSourceElement	height	accessor	R:unsigned	height; default 0	own	html.idl		as sorted	all	2
+HTMLStyleElement	disabled	accessor	A		own	html.idl		as sorted	all	4
+HTMLTemplateElement	shadowRootMode	accessor	R:enum	shadowrootmode; open closed; missing "" invalid ""	own	html.idl		as sorted	all	2
+HTMLTemplateElement	shadowRootDelegatesFocus	accessor	R:boolean	shadowrootdelegatesfocus	own	html.idl		as sorted	all	2
+HTMLTemplateElement	shadowRootClonable	accessor	R:boolean	shadowrootclonable	own	html.idl		as sorted	all	2
+HTMLTemplateElement	shadowRootSerializable	accessor	R:boolean	shadowrootserializable	own	html.idl		as sorted	all	2
+HTMLTemplateElement	shadowRootCustomElementRegistry	accessor	R:string	shadowrootcustomelementregistry	own	html.idl		as sorted	all	2
+HTMLTemplateElement	htmlFor	accessor	R:string	for	absent	html.idl		as sorted	all	2
+HTMLTemplateElement	shadowRootSlotAssignment	accessor	R:enum	shadowrootslotassignment; named manual; missing named invalid named	own	html.idl		as sorted	all	2
+HTMLTemplateElement	shadowRootReferenceTarget	accessor	N		absent	-		as sorted		
+HTMLVideoElement	webkitDecodedFrameCount	accessor	N		absent	-		as sorted		
+HTMLVideoElement	webkitDroppedFrameCount	accessor	N		absent	-		as sorted		
+HTMLVideoElement	onenterpictureinpicture	accessor	H		own	picture-in-picture.idl		as sorted	all	3
+HTMLVideoElement	onleavepictureinpicture	accessor	H		own	picture-in-picture.idl		as sorted	all	3
+HTMLVideoElement	disablePictureInPicture	accessor	R:boolean	disablepictureinpicture	own	picture-in-picture.idl		as sorted	all	2
+HashChangeEvent	oldURL	accessor	A		own	html.idl		as sorted	all	4
+HashChangeEvent	newURL	accessor	A		own	html.idl		as sorted	all	4
+MediaQueryListEvent	media	accessor	A		own	cssom-view.idl		as sorted	all	4
+MediaQueryListEvent	matches	accessor	A		own	cssom-view.idl		as sorted	all	4
+MessageEvent	userActivation	accessor	N		absent	-		as sorted		
+MouseEvent	offsetX	accessor	A		own	cssom-view.idl	yes	as sorted	all	4
+MouseEvent	offsetY	accessor	A		own	cssom-view.idl	yes	as sorted	all	4
+MouseEvent	movementX	accessor	A		own	pointerlock.idl	yes	as sorted	all	4
+MouseEvent	movementY	accessor	A		own	pointerlock.idl	yes	as sorted	all	4
+MouseEvent	fromElement	accessor	N		absent	-	yes	A: from the target and relatedTarget	chrome	5
+MouseEvent	toElement	accessor	N		absent	-	yes	A: from the target and relatedTarget	chrome	5
+MouseEvent	layerX	accessor	A		inherited:UIEvent	pointerevents.idl	yes	as sorted	all	4
+MouseEvent	layerY	accessor	A		inherited:UIEvent	pointerevents.idl	yes	as sorted	all	4
+Navigator	globalPrivacyControl	accessor	A		own	gpc.idl@GlobalPrivacyControl		as sorted	all	4
+Performance	interactionCount	accessor	A		own	event-timing.idl		as sorted	all	4
+PerformanceNavigation	TYPE_RESERVED	accessor	K		static	navigation-timing.idl		as sorted	all	4
+PointerEvent	persistentDeviceId	accessor	A		own	pointerevents.idl		as sorted	all	4
+PopStateEvent	state	accessor	A		own	html.idl		as sorted	all	4
+PopStateEvent	hasUAVisualTransition	accessor	A		own	html.idl		as sorted	all	4
+SVGAElement	download	accessor	R:string	download	own	SVG.idl		as sorted	all	2
+SVGAElement	ping	accessor	R:string	ping	own	SVG.idl		as sorted	all	2
+SVGAElement	rel	accessor	R:string	rel	own	SVG.idl		as sorted	all	2
+SVGAElement	referrerPolicy	accessor	R:enum	referrerpolicy; referrer policies; missing "" invalid ""	own	SVG.idl		as sorted	all	2
+SVGAElement	hreflang	accessor	R:string	hreflang	own	html.idl@HyperlinkElementUtils		as sorted	all	2
+SVGAElement	type	accessor	R:string	type	own	html.idl@HyperlinkElementUtils		as sorted	all	2
+SVGAElement	interestForElement	accessor	N		absent	interest-invokers.tentative.idl@InterestInvokerElement		as sorted		
+SVGElement	ownerSVGElement	accessor	A		own	SVG.idl		as sorted	all	4
+SVGElement	viewportElement	accessor	A		own	SVG.idl		as sorted	all	4
+SVGElement	onbeforeinput	accessor	H		own	html.idl@GlobalEventHandlers		as sorted	all	3
+SVGElement	onbeforematch	accessor	H		own	html.idl@GlobalEventHandlers		as sorted	all	3
+SVGElement	onbeforetoggle	accessor	H		own	html.idl@GlobalEventHandlers		as sorted	all	3
+SVGElement	oncancel	accessor	H		own	html.idl@GlobalEventHandlers		as sorted	all	3
+SVGElement	onclose	accessor	H		own	html.idl@GlobalEventHandlers		as sorted	all	3
+SVGElement	oncommand	accessor	H		own	html.idl@GlobalEventHandlers		as sorted	all	3
+SVGElement	oncontentvisibilityautostatechange	accessor	H		own	-		as sorted	all	3
+SVGElement	oncontextlost	accessor	H		own	html.idl@GlobalEventHandlers		as sorted	all	3
+SVGElement	oncontextmenu	accessor	H		own	html.idl@GlobalEventHandlers		as sorted	all	3
+SVGElement	oncontextrestored	accessor	H		own	html.idl@GlobalEventHandlers		as sorted	all	3
+SVGElement	oncuechange	accessor	H		own	html.idl@GlobalEventHandlers		as sorted	all	3
+SVGElement	ondblclick	accessor	H		own	html.idl@GlobalEventHandlers		as sorted	all	3
+SVGElement	ondrag	accessor	H		own	html.idl@GlobalEventHandlers		as sorted	all	3
+SVGElement	ondragend	accessor	H		own	html.idl@GlobalEventHandlers		as sorted	all	3
+SVGElement	ondragenter	accessor	H		own	html.idl@GlobalEventHandlers		as sorted	all	3
+SVGElement	ondragleave	accessor	H		own	html.idl@GlobalEventHandlers		as sorted	all	3
+SVGElement	ondragover	accessor	H		own	html.idl@GlobalEventHandlers		as sorted	all	3
+SVGElement	ondragstart	accessor	H		own	html.idl@GlobalEventHandlers		as sorted	all	3
+SVGElement	ondrop	accessor	H		own	html.idl@GlobalEventHandlers		as sorted	all	3
+SVGElement	onformdata	accessor	H		own	html.idl@GlobalEventHandlers		as sorted	all	3
+SVGElement	onmousewheel	accessor	N		absent	-		as sorted		
+SVGElement	onscrollend	accessor	H		own	html.idl@GlobalEventHandlers		as sorted	all	3
+SVGElement	onsecuritypolicyviolation	accessor	H		own	html.idl@GlobalEventHandlers		as sorted	all	3
+SVGElement	onselect	accessor	H		own	html.idl@GlobalEventHandlers		as sorted	all	3
+SVGElement	ontoggle	accessor	H		own	html.idl@GlobalEventHandlers		as sorted	all	3
+SVGElement	onwebkitanimationend	accessor	T		own	html.idl@GlobalEventHandlers		as sorted		transitions
+SVGElement	onwebkitanimationiteration	accessor	T		own	html.idl@GlobalEventHandlers		as sorted		transitions
+SVGElement	onwebkitanimationstart	accessor	T		own	html.idl@GlobalEventHandlers		as sorted		transitions
+SVGElement	onwebkittransitionend	accessor	T		own	html.idl@GlobalEventHandlers		as sorted		transitions
+SVGElement	onwheel	accessor	H		own	html.idl@GlobalEventHandlers		as sorted	all	3
+SVGElement	onselectstart	accessor	H		own	selection-api.idl@GlobalEventHandlers		as sorted	all	3
+SVGElement	onselectionchange	accessor	H		own	selection-api.idl@GlobalEventHandlers		as sorted	all	3
+SVGElement	ontransitionrun	accessor	T		own	css-transitions.idl@GlobalEventHandlers		as sorted		transitions
+SVGElement	ontransitionstart	accessor	T		own	css-transitions.idl@GlobalEventHandlers		as sorted		transitions
+SVGElement	ontransitionend	accessor	T		own	css-transitions.idl@GlobalEventHandlers		as sorted		transitions
+SVGElement	ontransitioncancel	accessor	T		own	css-transitions.idl@GlobalEventHandlers		as sorted		transitions
+SVGElement	onbeforexrselect	accessor	N		absent	webxr-dom-overlays.idl@GlobalEventHandlers		as sorted		
+SVGElement	oncopy	accessor	H		own	html.idl@GlobalEventHandlers		as sorted	all	3
+SVGElement	oncut	accessor	H		own	html.idl@GlobalEventHandlers		as sorted	all	3
+SVGElement	onpaste	accessor	H		own	html.idl@GlobalEventHandlers		as sorted	all	3
+SVGElement	nonce	accessor	R:custom	nonce; as HTMLElement.nonce	own	html.idl@HTMLOrSVGOrMathMLElement		as sorted	all	2
+SVGElement	autofocus	accessor	R:boolean	autofocus	own	html.idl@HTMLOrSVGOrMathMLElement		as sorted	all	2
+SVGElement	oninstallresult	accessor	N		absent	install-element.idl@GlobalEventHandlers		as sorted		
+SVGElement	onscrollsnapchange	accessor	N		absent	-		as sorted		
+SVGElement	onscrollsnapchanging	accessor	N		absent	-		as sorted		
+SVGElement	focusGroupStart	accessor	N		absent	-		as sorted		
+SVGElement	onpointerrawupdate	accessor	H		own	pointerevents.idl@GlobalEventHandlers		as sorted	all	3
+SVGGraphicsElement	nearestViewportElement	accessor	N		absent	-		as sorted		
+SVGGraphicsElement	farthestViewportElement	accessor	N		absent	-		as sorted		
+SVGImageElement	decoding	accessor	R:enum	decoding; async sync auto; missing auto invalid auto	own	-		as sorted	all	2
+SVGImageElement	crossOrigin	accessor	R:enum	crossorigin; nullable: anonymous use-credentials; missing null invalid anonymous	own	SVG.idl		as sorted	all	2
+SVGSVGElement	currentScale	accessor	A		own	SVG.idl		as sorted	all	4
+SVGSVGElement	zoomAndPan	accessor	A		own	-		as sorted	all	4
+Screen	onchange	accessor	F:O		absent	window-management.idl		as sorted		
+Screen	isExtended	accessor	A		absent	window-management.idl		as sorted	all	4
+Selection	baseNode	accessor	N		absent	-		as sorted		
+Selection	baseOffset	accessor	N		absent	-		as sorted		
+Selection	extentNode	accessor	N		absent	-		as sorted		
+Selection	extentOffset	accessor	N		absent	-		as sorted		
+UIEvent	sourceCapabilities	accessor	N		absent	input-device-capabilities.idl	yes	A: null	chrome	5
+UIEvent	pseudoTarget	accessor	N		absent	-	yes	A: null	chrome	5
+WheelEvent	wheelDeltaX	accessor	A		own	-		as sorted	all	4
+WheelEvent	wheelDeltaY	accessor	A		own	-		as sorted	all	4
+WheelEvent	wheelDelta	accessor	A		own	-		as sorted	all	4
+WheelEvent	momentum	accessor	A		absent	pointerevents.idl		as sorted	all	4
+Window	TEMPORARY	accessor	N		absent	-		as sorted		
+Window	PERSISTENT	accessor	N		absent	-		as sorted		
+CharacterData	afterHTML	method	M		absent	html.idl@NonDocumentTypeChildNode		F:O: needs a sanitizer		
+CharacterData	afterHTMLUnsafe	method	M		absent	html.idl@NonDocumentTypeChildNode		as sorted	all	4
+CharacterData	beforeHTML	method	M		absent	html.idl@NonDocumentTypeChildNode		F:O: needs a sanitizer		
+CharacterData	beforeHTMLUnsafe	method	M		absent	html.idl@NonDocumentTypeChildNode		as sorted	all	4
+CharacterData	replaceWithHTML	method	M		absent	html.idl@NonDocumentTypeChildNode		F:O: needs a sanitizer		
+CharacterData	replaceWithHTMLUnsafe	method	M		absent	html.idl@NonDocumentTypeChildNode		as sorted	all	4
+CharacterData	streamAfterHTML	method	N		absent	-		as sorted		
+CharacterData	streamAfterHTMLUnsafe	method	N		absent	-		as sorted		
+CharacterData	streamBeforeHTML	method	N		absent	-		as sorted		
+CharacterData	streamBeforeHTMLUnsafe	method	N		absent	-		as sorted		
+CharacterData	streamReplaceWithHTML	method	N		absent	-		as sorted		
+CharacterData	streamReplaceWithHTMLUnsafe	method	N		absent	-		as sorted		
+Document	caretPositionFromPoint	method	F:O		own	cssom-view.idl		as sorted		
+Document	caretRangeFromPoint	method	F:O		own	-		as sorted		
+Document	createExpression	method	F:O		own	dom.idl@XPathEvaluatorBase		as sorted		
+Document	createNSResolver	method	F:O		own	dom.idl@XPathEvaluatorBase		as sorted		
+Document	evaluate	method	F:O		own	dom.idl@XPathEvaluatorBase		as sorted		
+Document	execCommand	method	F:U		own	html.idl		as sorted	all	6
+Document	exitPictureInPicture	method	F:U		own	picture-in-picture.idl		as sorted	all	6
+Document	exitPointerLock	method	F:U		own	pointerlock.idl		as sorted	all	6
+Document	hasStorageAccess	method	M		own	storage-access.idl		as sorted	all	4
+Document	hasUnpartitionedCookieAccess	method	N		absent	saa-non-cookie-storage.idl		as sorted		
+Document	moveBefore	method	M		own	dom.idl@ParentNode		as sorted	all	4
+Document	queryCommandEnabled	method	F:U		own	html.idl		as sorted	all	6
+Document	queryCommandIndeterm	method	F:U		own	html.idl		as sorted	all	6
+Document	queryCommandState	method	F:U		own	html.idl		as sorted	all	6
+Document	queryCommandSupported	method	F:U		own	html.idl		as sorted	all	6
+Document	queryCommandValue	method	F:U		own	html.idl		as sorted	all	6
+Document	requestStorageAccess	method	M		own	storage-access.idl		as sorted	all	4
+Document	hasPrivateToken	method	N		absent	trust-token-api.idl		as sorted		
+Document	hasRedemptionRecord	method	N		absent	trust-token-api.idl		as sorted		
+Document	ariaNotify	method	F:O		own	wai-aria.idl@ARIANotifyMixin		as sorted		
+DocumentFragment	moveBefore	method	M		own	dom.idl@ParentNode		as sorted	all	4
+Element	checkVisibility	method	M		own	cssom-view.idl	yes	as sorted	all	4
+Element	computedStyleMap	method	F:O		own	css-typed-om.idl	yes	throws NotSupportedError	chrome	5
+Element	getHTML	method	M		own	html.idl	yes	as sorted	all	4
+Element	moveBefore	method	M		own	dom.idl@ParentNode	yes	as sorted	all	4
+Element	requestPointerLock	method	F:U		own	pointerlock.idl	yes	as sorted	all	6
+Element	scrollIntoView	method	M		own	cssom-view.idl	yes	as sorted	all	4
+Element	scrollIntoViewIfNeeded	method	N		absent	-	yes	M: scrollIntoView's seam, if needed	chrome	5
+Element	setHTMLUnsafe	method	M		own	html.idl	yes	as sorted	all	4
+Element	webkitMatchesSelector	method	M		own	dom.idl	yes	as sorted	all	4
+Element	afterHTML	method	M		absent	html.idl@NonDocumentTypeChildNode	yes	throws NotSupportedError	chrome	5
+Element	afterHTMLUnsafe	method	M		absent	html.idl@NonDocumentTypeChildNode	yes	as sorted	all	4
+Element	appendHTML	method	M		absent	html.idl	yes	throws NotSupportedError	chrome	5
+Element	appendHTMLUnsafe	method	M		absent	html.idl	yes	as sorted	all	4
+Element	beforeHTML	method	M		absent	html.idl@NonDocumentTypeChildNode	yes	throws NotSupportedError	chrome	5
+Element	beforeHTMLUnsafe	method	M		absent	html.idl@NonDocumentTypeChildNode	yes	as sorted	all	4
+Element	prependHTML	method	M		absent	html.idl	yes	throws NotSupportedError	chrome	5
+Element	prependHTMLUnsafe	method	M		absent	html.idl	yes	as sorted	all	4
+Element	replaceWithHTML	method	M		absent	html.idl@NonDocumentTypeChildNode	yes	throws NotSupportedError	chrome	5
+Element	replaceWithHTMLUnsafe	method	M		absent	html.idl@NonDocumentTypeChildNode	yes	as sorted	all	4
+Element	streamAfterHTML	method	N		absent	-	yes	throws NotSupportedError	chrome	5
+Element	streamAfterHTMLUnsafe	method	N		absent	-	yes	throws NotSupportedError	chrome	5
+Element	streamAppendHTML	method	N		absent	-	yes	throws NotSupportedError	chrome	5
+Element	streamAppendHTMLUnsafe	method	N		absent	-	yes	throws NotSupportedError	chrome	5
+Element	streamBeforeHTML	method	N		absent	-	yes	throws NotSupportedError	chrome	5
+Element	streamBeforeHTMLUnsafe	method	N		absent	-	yes	throws NotSupportedError	chrome	5
+Element	streamHTML	method	N		absent	-	yes	throws NotSupportedError	chrome	5
+Element	streamHTMLUnsafe	method	N		absent	-	yes	throws NotSupportedError	chrome	5
+Element	streamPrependHTML	method	N		absent	-	yes	throws NotSupportedError	chrome	5
+Element	streamPrependHTMLUnsafe	method	N		absent	-	yes	throws NotSupportedError	chrome	5
+Element	streamReplaceWithHTML	method	N		absent	-	yes	throws NotSupportedError	chrome	5
+Element	streamReplaceWithHTMLUnsafe	method	N		absent	-	yes	throws NotSupportedError	chrome	5
+Element	ariaNotify	method	F:O		own	wai-aria.idl@ARIANotifyMixin	yes	M: does nothing	chrome	5
+Element	pseudo	method	F:O		absent	css-pseudo.idl	yes	null	chrome	5
+Element	setHTML	method	F:O		own	html.idl	yes	throws NotSupportedError	chrome	5
+EventTarget	when	method	N		absent	observable.idl	yes	throws NotSupportedError	chrome	5
+HTMLCanvasElement	captureStream	method	F:O		own	mediacapture-fromelement.idl		as sorted		
+HTMLCanvasElement	toBlob	method	M		own	html.idl		as sorted	all	4
+HTMLCanvasElement	transferControlToOffscreen	method	F:O		own	html.idl		as sorted		
+HTMLCanvasElement	captureElementImage	method	N		absent	-		as sorted		
+HTMLCanvasElement	clearElementGeometry	method	N		absent	-		as sorted		
+HTMLCanvasElement	getElementImageDefaultSize	method	N		absent	-		as sorted		
+HTMLCanvasElement	getElementTransform	method	N		absent	-		as sorted		
+HTMLCanvasElement	requestPaint	method	N		absent	-		as sorted		
+HTMLCanvasElement	updateElementGeometry	method	N		absent	-		as sorted		
+HTMLElement	attachInternals	method	F:O		own	html.idl	yes	throws NotSupportedError	chrome	5
+HTMLElement	blur	method	M		own	html.idl@HTMLOrSVGOrMathMLElement	yes	as sorted	all	4
+HTMLElement	click	method	M		own	html.idl	yes	as sorted	all	4
+HTMLElement	focus	method	M		own	html.idl@HTMLOrSVGOrMathMLElement	yes	as sorted	all	4
+HTMLElement	hidePopover	method	F:O		own	html.idl	yes	out until its feature (R3)		
+HTMLElement	showPopover	method	F:O		own	html.idl	yes	out until its feature (R3)		
+HTMLElement	togglePopover	method	F:O		own	html.idl	yes	out until its feature (R3)		
+HTMLImageElement	decode	method	M		own	html.idl	yes	as sorted	all	4
+HTMLInputElement	showPicker	method	F:U		own	html.idl		as sorted	all	6
+HTMLInputElement	createValueRange	method	N		absent	-		as sorted		
+HTMLMediaElement	addTextTrack	method	F:O		own	html.idl		as sorted		
+HTMLMediaElement	captureStream	method	F:O		own	mediacapture-fromelement.idl		as sorted		
+HTMLMediaElement	setSinkId	method	F:U		own	audio-output.idl		as sorted	all	6
+HTMLMediaElement	setMediaKeys	method	F:U		own	encrypted-media.idl		as sorted	all	6
+HTMLSelectElement	showPicker	method	F:U		own	html.idl		as sorted	all	6
+HTMLTextAreaElement	createValueRange	method	N		absent	-		as sorted		
+HTMLVideoElement	cancelVideoFrameCallback	method	F:O		own	video-rvfc.idl		as sorted		
+HTMLVideoElement	requestPictureInPicture	method	F:U		own	picture-in-picture.idl		as sorted	all	6
+HTMLVideoElement	requestVideoFrameCallback	method	F:O		own	video-rvfc.idl		as sorted		
+Node	isDefaultNamespace	method	M		own	dom.idl	yes	as sorted	all	4
+Node	lookupNamespaceURI	method	M		own	dom.idl	yes	as sorted	all	4
+Node	lookupPrefix	method	M		own	dom.idl	yes	as sorted	all	4
+PointerEvent	getPredictedEvents	method	M		own	pointerevents.idl		as sorted	all	4
+PointerEvent	getCoalescedEvents	method	M		own	pointerevents.idl		as sorted	all	4
+ProcessingInstruction	getAttribute	method	F:O		absent	dom.idl		as sorted		
+ProcessingInstruction	getAttributeNames	method	F:O		absent	dom.idl		as sorted		
+ProcessingInstruction	hasAttribute	method	F:O		absent	dom.idl		as sorted		
+ProcessingInstruction	hasAttributes	method	F:O		absent	dom.idl		as sorted		
+ProcessingInstruction	removeAttribute	method	F:O		absent	dom.idl		as sorted		
+ProcessingInstruction	setAttribute	method	F:O		absent	dom.idl		as sorted		
+ProcessingInstruction	toggleAttribute	method	F:O		absent	dom.idl		as sorted		
+Range	expand	method	N		absent	-		as sorted		
+SVGAnimationElement	beginElement	method	F:O		own	svg-animations.idl		as sorted		
+SVGAnimationElement	beginElementAt	method	F:O		own	svg-animations.idl		as sorted		
+SVGAnimationElement	endElement	method	F:O		own	svg-animations.idl		as sorted		
+SVGAnimationElement	endElementAt	method	F:O		own	svg-animations.idl		as sorted		
+SVGAnimationElement	getCurrentTime	method	F:O		own	svg-animations.idl		as sorted		
+SVGAnimationElement	getSimpleDuration	method	F:O		own	svg-animations.idl		as sorted		
+SVGAnimationElement	getStartTime	method	F:O		own	svg-animations.idl		as sorted		
+SVGElement	blur	method	M		own	html.idl@HTMLOrSVGOrMathMLElement		as sorted	all	4
+SVGElement	focus	method	M		own	html.idl@HTMLOrSVGOrMathMLElement		as sorted	all	4
+SVGFEDropShadowElement	setStdDeviation	method	F:O		own	filter-effects.idl		as sorted		
+SVGFEGaussianBlurElement	setStdDeviation	method	F:O		own	filter-effects.idl		as sorted		
+SVGGeometryElement	getPointAtLength	method	F:O		own	SVG.idl		as sorted		
+SVGGeometryElement	getTotalLength	method	F:O		own	SVG.idl		as sorted		
+SVGGeometryElement	isPointInStroke	method	F:O		own	SVG.idl		as sorted		
+SVGGraphicsElement	getBBox	method	F:O		own	SVG.idl		as sorted		
+SVGGraphicsElement	getCTM	method	F:O		own	SVG.idl		as sorted		
+SVGGraphicsElement	getScreenCTM	method	F:O		own	SVG.idl		as sorted		
+SVGImageElement	decode	method	M		own	-		as sorted	all	4
+SVGMarkerElement	setOrientToAngle	method	F:O		own	SVG.idl		as sorted		
+SVGMarkerElement	setOrientToAuto	method	F:O		own	SVG.idl		as sorted		
+SVGSVGElement	animationsPaused	method	F:O		own	svg-animations.idl		as sorted		
+SVGSVGElement	checkEnclosure	method	F:O		absent	SVG.idl		as sorted		
+SVGSVGElement	checkIntersection	method	F:O		absent	SVG.idl		as sorted		
+SVGSVGElement	createSVGAngle	method	F:O		own	SVG.idl		as sorted		
+SVGSVGElement	createSVGLength	method	F:O		own	SVG.idl		as sorted		
+SVGSVGElement	createSVGMatrix	method	F:O		own	SVG.idl		as sorted		
+SVGSVGElement	createSVGNumber	method	F:O		own	SVG.idl		as sorted		
+SVGSVGElement	createSVGPoint	method	F:O		own	SVG.idl		as sorted		
+SVGSVGElement	createSVGRect	method	F:O		own	SVG.idl		as sorted		
+SVGSVGElement	createSVGTransform	method	F:O		own	SVG.idl		as sorted		
+SVGSVGElement	createSVGTransformFromMatrix	method	F:O		own	SVG.idl		as sorted		
+SVGSVGElement	deselectAll	method	M		own	SVG.idl		as sorted	all	4
+SVGSVGElement	forceRedraw	method	M		own	SVG.idl		as sorted	all	4
+SVGSVGElement	getCurrentTime	method	F:O		own	svg-animations.idl		as sorted		
+SVGSVGElement	getElementById	method	M		own	SVG.idl		as sorted	all	4
+SVGSVGElement	getEnclosureList	method	F:O		absent	SVG.idl		as sorted		
+SVGSVGElement	getIntersectionList	method	F:O		absent	SVG.idl		as sorted		
+SVGSVGElement	pauseAnimations	method	F:O		own	svg-animations.idl		as sorted		
+SVGSVGElement	setCurrentTime	method	F:O		own	svg-animations.idl		as sorted		
+SVGSVGElement	suspendRedraw	method	M		own	SVG.idl		as sorted	all	4
+SVGSVGElement	unpauseAnimations	method	F:O		own	svg-animations.idl		as sorted		
+SVGSVGElement	unsuspendRedraw	method	M		own	SVG.idl		as sorted	all	4
+SVGSVGElement	unsuspendRedrawAll	method	M		own	SVG.idl		as sorted	all	4
+SVGTextContentElement	getCharNumAtPosition	method	F:O		own	SVG.idl		as sorted		
+SVGTextContentElement	getComputedTextLength	method	F:O		own	SVG.idl		as sorted		
+SVGTextContentElement	getEndPositionOfChar	method	F:O		own	SVG.idl		as sorted		
+SVGTextContentElement	getExtentOfChar	method	F:O		own	SVG.idl		as sorted		
+SVGTextContentElement	getNumberOfChars	method	F:O		own	SVG.idl		as sorted		
+SVGTextContentElement	getRotationOfChar	method	F:O		own	SVG.idl		as sorted		
+SVGTextContentElement	getStartPositionOfChar	method	F:O		own	SVG.idl		as sorted		
+SVGTextContentElement	getSubStringLength	method	F:O		own	SVG.idl		as sorted		
+SVGTextContentElement	selectSubString	method	F:O		own	SVG.idl		as sorted		
+Selection	getComposedRanges	method	M		own	selection-api.idl		as sorted	all	4
+Selection	modify	method	F:O		own	selection-api.idl		as sorted		
+ShadowRoot	getAnimations	method	M		own	web-animations.idl@DocumentOrShadowRoot		as sorted	all	4
+ShadowRoot	getHTML	method	M		own	html.idl		as sorted	all	4
+ShadowRoot	getSelection	method	N		absent	-		as sorted		
+ShadowRoot	setHTMLUnsafe	method	M		own	html.idl		as sorted	all	4
+ShadowRoot	appendHTML	method	M		absent	html.idl		F:O: needs a sanitizer		
+ShadowRoot	appendHTMLUnsafe	method	M		absent	html.idl		as sorted	all	4
+ShadowRoot	prependHTML	method	M		absent	html.idl		F:O: needs a sanitizer		
+ShadowRoot	prependHTMLUnsafe	method	M		absent	html.idl		as sorted	all	4
+ShadowRoot	streamAppendHTML	method	N		absent	-		as sorted		
+ShadowRoot	streamAppendHTMLUnsafe	method	N		absent	-		as sorted		
+ShadowRoot	streamHTML	method	N		absent	-		as sorted		
+ShadowRoot	streamHTMLUnsafe	method	N		absent	-		as sorted		
+ShadowRoot	streamPrependHTML	method	N		absent	-		as sorted		
+ShadowRoot	streamPrependHTMLUnsafe	method	N		absent	-		as sorted		
+ShadowRoot	setHTML	method	F:O		own	html.idl		as sorted		
+Element	getElementsByTagNameNS	method	M		own	dom.idl	yes	as sorted	all	4
+Element	part	accessor	R:custom	part (a DOMTokenList)	own	css-shadow.idl	yes	as sorted	all	2
+Element	customElementRegistry	accessor	A	the node document's registry, or null	own	dom.idl	yes	as sorted	all	4
+HTMLElement	focusGroup	accessor	N	focusgroup (a DOMTokenList)	absent		yes	R:custom focusgroup (a DOMTokenList)	chrome	5
+HTMLElement	attributeStyleMap	accessor	F:O	CSS Typed OM	own	css-typed-om.idl	yes	null (question 1)	chrome	5
+Element	startViewTransition	method	F:O	scoped view transitions	absent	css-view-transitions.idl	yes	throws NotSupportedError	chrome	5

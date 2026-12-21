@@ -3,7 +3,7 @@
 The design state for building, for real, the DOM members and style names
 that the experiment's hollow stand-ins proved pages look for. It settles
 what the brief (the kit's `chrome-like/MEMBERS_BRIEF.md`) asks to settle
-before code. No code is written until the architect has reviewed it.
+before code, as the architect's first review amended it.
 
 Chris's rulings (2026-12-20) are the frame, and every section answers to
 them:
@@ -23,13 +23,24 @@ them:
 7. A member goes in only if it is in the HTML, DOM, CSSOM or another
    standard's IDL, or two engines ship it.
 
-Two files beside this one carry the data, one row per member or name:
+The architect's first review (the kit's `members/DESIGN_REVIEW_1.md`,
+2026-12-20) accepted the architecture and ruled which members go in and in
+what order. Its rulings R1 to R10 are applied below: the sampled set and
+its forms (§ The sampled set), the Chrome agent's key (§ What is keyed on
+the Chrome agent), one shape for the style object (§ The style object),
+the order (§ Slices), and the answers to the first round's questions.
+
+Two files beside this one carry the data, one row per member or name.
+They are the design's record: once a slice's table is in code, the table
+is the truth.
 
 - `MEMBERS_SORT.tsv`: every accessor, constant and method of the
   experiment's lists (394 accessors and constants and 178 methods, the
-  experiment's duplicates removed) with its kind, its content attribute
-  and reflection rule, whether Firefox 161 has it, and the IDL file that
-  defines it.
+  experiment's duplicates removed), and the six names of the sampled set
+  the experiment did not list, with its kind, its content attribute and
+  reflection rule, whether Firefox 161 has it, the IDL file that defines
+  it, and (review 1) whether it is on the sampled set, what it becomes
+  there, which agent has it, and its slice.
 - `MEMBERS_STYLE.tsv`: the experiment's 441 style names with their group,
   their treatment here, the twin of an alias, and what Chrome 159 does with
   `initial` and `CSS.supports`.
@@ -48,9 +59,160 @@ on 2026-12-20:
 | `reports/firefox161.txt` | Firefox 161 headless on the same probe: 673 interfaces |
 | `reports/yonder.txt` | yonder on the same probe, run in its headless WPT runner (an ASan build of this branch's base), split into pages small enough for the runner |
 | `captures/table.tsv`, `captures/sort.tsv` | The join of those with the IDL index made from the pinned WPT checkout's `interfaces/*.idl` (`idl_index.py`) and the sort's judgments (`sort.py`) |
+| `reports/chrome159-review1.txt` | Chrome 159 on `pages/review1.html` (review 1): the sampled set's walk, a style object's own names and every verb on one, the computed declaration, `fromElement` and `toElement` across event types, `focusGroup` and `focusGroupStart`, the numbers a mouse event carries on a page of known boxes, UIEvent's two nullable members, `contentEditable`, the aria element reflections, and the forms R3 names |
+| `reports/chrome159-review1b.txt`, `-review1c.txt` | The style names Chrome lists and does not enumerate, the list's order once declarations exist, and the names it lists and has no property for |
 
 The tools that made and read them (`serve.py`, `probe.js`, `compare.py`,
-`sort_table.py`, `sort.py`, `mk_tsv.py`) are beside the captures.
+`sort_table.py`, `sort.py`, `mk_tsv.py`, `r7.py`, `review1_tsv.py`) are
+beside the captures. The capture test reads its own copies under
+`tools/members/` (§ Proof).
+
+## The sampled set
+
+The architect's bench records (names and counts only) show what a page that
+judges browsers reads of yonder's own objects: one to three style names on a
+new `div`'s style, and one or two members on an `img` element it makes and
+on a `MouseEvent` it makes with `createEvent`, each drawn from a current
+Chrome's whole list. A drawn name that is absent turns the run away. So
+the **sampled set** is every name reachable on those three objects: the
+chains HTMLImageElement, HTMLElement, Element, Node, EventTarget;
+MouseEvent, UIEvent, Event; and a style object. Nothing else is known to be
+read, and off the sampled set the sort stands as written (R1).
+
+**The rule on the sampled set: every name Chrome 159 lists exists**, built
+for real, or in one of R3's honest forms (null, or throwing
+NotSupportedError), except five protective names that wait for their
+features. A name that is not real, or that exists only because Chrome
+lists it, is installed under a Chrome agent alone (§ What is keyed on the
+Chrome agent).
+
+The walk, as the host test makes it (§ Proof): every own name of every
+prototype on the chain, Object.prototype and `constructor` left out, with
+yonder's default options (the Modern Web and shadow trees on). On this
+branch's base, under yonder's agent and under Chrome's alike (no member of
+these chains is agent-keyed today):
+
+| Chain | Chrome 159 | yonder | Chrome has, yonder lacks | yonder has, Chrome lacks |
+|---|---:|---:|---:|---:|
+| an `img` element | 396 | 209 | 187 | 0 |
+| a `MouseEvent` (createEvent) | 52 | 42 | 10 | 0 |
+
+The 197 absences, by what this design makes of them (`MEMBERS_SORT.tsv`'s
+`sampled` rows, which also carry `blur`, `click` and `focus`, present on
+Element today):
+
+| What | Names | Agent | Slice |
+|---|---:|---|---|
+| Reflections (R): `role`, the 43 ARIA strings, `elementTiming`, HTMLElement's 12 and img's 13 | 70 | every | 2 |
+| The seven aria element reflections (R3) | 7 | every | 2 |
+| `contentEditable` (a reflection) and `isContentEditable` (false) (R3) | 2 | every | 2 |
+| `part` (a DOMTokenList over `part`; not in the experiment's lists) | 1 | every | 2 |
+| Handlers (H) of the standards | 31 | every | 3 |
+| Simple attributes (A): img's `x`, `y`, `currentCSSZoom`, MouseEvent's six numbers (§ The numbers a mouse event carries), `customElementRegistry` | 10 | every | 4 |
+| Simple methods (M): the namespace walk, `webkitMatchesSelector`, `getHTML`, `setHTMLUnsafe` and the five `Unsafe` partial updates, `moveBefore`, `checkVisibility`, `scrollIntoView`, `decode`, `getElementsByTagNameNS` | 16 | every | 4 |
+| R3's Chrome-keyed forms, and the safe partial updates, `focusGroup`, `attributeStyleMap` and `startViewTransition` (the table below) | 46 | Chrome | 5 |
+| `requestPointerLock` (F:U) | 1 | every | 6 |
+| The transition handlers (T) | 8 | | the transitions builders |
+| `inert`, `popover`, `showPopover`, `hidePopover`, `togglePopover` | 5 | | out until their features (R3) |
+
+After slice 5 the sampled set's absences under a Chrome agent are the five
+protective names and the transition handlers until that builder lands;
+under yonder's own agent they are those and the 46 Chrome-keyed names.
+
+**R3's forms, by name** (all Chrome-keyed; Chrome 159's answers from
+`reports/chrome159-review1.txt`):
+
+| Names | Form |
+|---|---|
+| `onbeforecopy`, `onbeforecut`, `onbeforepaste`, `onsearch`, `onwebkitfullscreenchange`, `onwebkitfullscreenerror` (Element); `onmousewheel`, `onbeforexrselect`, `oninstallresult`, `onscrollsnapchange`, `onscrollsnapchanging` (HTMLElement) | Handler properties of the uncounted range (§ Handler types beyond the mask), exactly as an H row: a slot, a content attribute, `dispatchEvent` runs it |
+| `MouseEvent.fromElement`, `toElement` | Real, from the event's target and relatedTarget, read when asked. For `mouseout`, `mouseleave` and the pointer pair's out and leave, `fromElement` is the target and `toElement` the relatedTarget; for every other type the other way round. Before a dispatch the target is null, so one of the two is null; `initMouseEvent`'s relatedTarget counts as a dictionary's does (Chrome: `mouseover` with a relatedTarget reads `inner/null` before dispatch and `inner/box` during and after) |
+| `UIEvent.sourceCapabilities`, `UIEvent.pseudoTarget` | null, read-only, on every event (Chrome: null on UIEvent, MouseEvent, PointerEvent, FocusEvent and a created event). TRANSITION_NAMES.md's DEBTS row books `pseudoTarget` on TransitionEvent and AnimationEvent; this one is UIEvent's, installed here, and that row's text says so when both land |
+| `Element.scrollIntoViewIfNeeded` | Real: `scrollIntoView`'s seam (§ The numbers a mouse event carries, and scrolling) with the if-needed test, centring when it scrolls (its argument defaults to true); length 0 |
+| `HTMLElement.focusGroupStart` | A boolean reflection of `focusgroupstart` (Chrome: false, a set writes the attribute empty, `"no"` reads true) |
+| `HTMLElement.focusGroup` | A DOMTokenList over `focusgroup`, set by its value (Chrome: `{0: "toolbar", 1: "wrap"}` after a set of `"toolbar wrap"`); not in the experiment's lists |
+| `ariaActionsElements` | A reflection of a list of elements (the seven's design below), over `aria-actions` |
+| `activeViewTransition` (Element; Document's is off the set), `Element.pseudo()`, `HTMLElement.editContext` | null. `pseudo()` with no argument throws TypeError as any one-argument method does; Chrome answers a CSSPseudoElement for `::before`, a feature yonder lacks (difference 15). A set of `editContext` to anything but null throws TypeError (Chrome: "Failed to convert value to 'EditContext'") |
+| `ariaNotify` | Does nothing and answers undefined |
+| `EventTarget.when`, `Element.computedStyleMap`, `Element.setHTML`, `HTMLElement.attachInternals`, the twelve `stream…HTML` names on Element, the five safe partial updates on Element (`afterHTML`, `appendHTML`, `beforeHTML`, `prependHTML`, `replaceWithHTML`), and `Element.startViewTransition` | Exist and throw NotSupportedError when called: never a pretended success, never an unsanitized insert. `attachInternals` on an element that is no custom element throws exactly that in HTML already (Chrome does). One DEBTS row for the family names each feature. `startViewTransition` (scoped view transitions, W3C's CSS draft, absent from Firefox) joins it because `activeViewTransition` is null beside it |
+| `HTMLElement.attributeStyleMap` | CSS Typed OM, which yonder lacks (Firefox and Chrome have it). Not a method, so it cannot throw when called; the question at the end proposes null |
+| `inert`, `popover`, `showPopover`, `hidePopover`, `togglePopover` | **Out**, as R3 rules: they come with their features, `inert` together with the `interactivity` style property, then popover, as slices after slice 6 |
+
+Six names of the sampled set were in none of the experiment's lists:
+`getElementsByTagNameNS` (DOM, in Firefox: an M row), `part` (CSS Shadow
+Parts, in Firefox: a DOMTokenList reflection), `customElementRegistry`
+(DOM, in Firefox: the element's registry, `customElements` for an element
+of the window's document, null for one of a document with none),
+`focusGroup`, `attributeStyleMap` and `startViewTransition` (above). Each
+has a row in `MEMBERS_SORT.tsv`, and the first question asks the
+architect to rule on them.
+
+### The aria element reflections
+
+HTML's reflection of an element and of a list of elements (§ 2.6.1,
+"Element" and "FrozenArray<Element>" reflections) is attribute reflection,
+which rule 1 builds; the 43 ARIA strings have no accessibility tree behind
+them either. Chrome 159's answers on `pages/review1.html` are the rules:
+
+- **One element** (`ariaActiveDescendantElement`): null with no attribute.
+  A set of an element writes the attribute as `""` and keeps the element
+  as the explicitly set one; a set of null removes the attribute and the
+  element; a set of anything else throws TypeError. A read answers the
+  explicitly set element when it is in the same tree as the reflecting
+  element (an element not yet in the document reads null, and reads as
+  itself once inserted); with none set, the element the attribute's id
+  names in that tree (`getElementById`'s answer), else null.
+- **A list** (the other six and `ariaActionsElements`): the same, each
+  item an element, a set of a list writing `""`; a read answers a frozen
+  array, **the same array** while the elements it would hold are the same
+  ones (Chrome: `l1 === l2`), and a new one once they differ (a set, or
+  the attribute changed to other ids). A list holding something that is
+  no element throws TypeError.
+- **Storage.** The explicitly set element is held by a weak reference: it
+  must not keep the element, or a detached subtree, alive. The binding
+  keeps it as an engine weak reference in the reflecting element's
+  wrapper data, beside the cached frozen array and the list of elements it
+  was made from, both made at the first read. A page that never reads one
+  pays nothing.
+- **Proof.** WPT's `aria-element-reflection.html` moves from `[excluded]`
+  to running; the host cases are the capture's answers above, in a frame's
+  realm too.
+
+### contentEditable
+
+A real reflection as HTML says, for every agent: `"true"`, `"false"`,
+`"plaintext-only"` and `"inherit"` read back as written (lowercase), a
+set of `"inherit"` removes the attribute, a set of anything else throws
+SyntaxError; the attribute reads `"true"` when empty, `"inherit"` when
+invalid. `isContentEditable` is false, always: an element with the
+attribute is not editable in yonder, which is the gap yonder has today
+(DEBTS.md gains the row if there is none). Chrome answers true where it
+edits (difference 14).
+
+### The numbers a mouse event carries, and scrolling
+
+A member whose honest value cannot be computed is not an A row (R8). Each
+of MouseEvent's six numbers, where it comes from, and Chrome 159's answers
+on a box at left 50, top 40, border 3, padding 7 (`pages/review1.html`, no
+scroll):
+
+| Member | Where it comes from | Chrome 159 |
+|---|---|---|
+| `offsetX`, `offsetY` | While the event has a target with a box: the event's page position (client position plus the view's scroll, `os64_dom_view_t`) less the target's padding edge, which is the geometry provider's rectangle (`x`, `y`) plus its client offsets (`client_left`, `client_top`, the border); read when asked. With no target, or a target with no box: the page position | 17, 17 at client 70, 60; -2, -2 on the border at 51, 41; 4, 7 on a static child at 75, 70; 10, 10 on an absolutely placed span; client position before dispatch and on a detached target |
+| `layerX`, `layerY` | The page position less the border edge of the target, if positioned, or of its nearest positioned ancestor (the computed `position`, from the computed style provider); the page position when there is none | 20, 20 on the box; 25, 30 on its static child (the box's layer); 10, 10 on the span; 20, 30 on the root |
+| `movementX`, `movementY` | A constructed event's dictionary (Chrome: 5, -3 as given); a host `mousemove` the difference of its screen position from the last host `mousemove` the binding dispatched (Pointer Lock's definition), 0 for its first and for any other type. The binding keeps the last screen position; `os64_dom_event_t` already carries it | 0 on any event made without them |
+
+The host case asserts Chrome's numbers on the same boxes through the
+fixture's geometry provider.
+
+**`scrollIntoView`'s seam** is the view provider's: the target's rectangle
+from the geometry provider, then for each scroll container from the
+target outward `scroll_element` with `by` set to the distance that brings
+the rectangle into the container's view by CSSOM View's block and inline
+alignment (`start`, `center`, `end`, `nearest`), and last the viewport's
+`scroll`. The if-needed test of `scrollIntoViewIfNeeded` asks first
+whether the rectangle is wholly inside each one, and moves only one that
+it is not inside. A binding with no `scroll_element` scrolls the viewport
+alone, as `scrollTo` does today.
 
 ## The sort
 
@@ -199,13 +361,15 @@ tree, the parser, or state yonder already keeps, in one function. The 53:
 - `lookupNamespaceURI`, `lookupPrefix`, `isDefaultNamespace` (DOM's
   namespace walk over the tree).
 - `webkitMatchesSelector` (DOM names it as `matches`' other name).
-- `getHTML`, `setHTMLUnsafe` (Element and ShadowRoot), and the partial
-  updates `beforeHTML`, `afterHTML`, `replaceWithHTML`, `appendHTML`,
-  `prependHTML` and their `Unsafe` twins on Element, CharacterData and
-  ShadowRoot: the fragment parser and the insertion steps
-  `insertAdjacentHTML` already uses. The safe forms run the default
-  sanitizer configuration; see the questions, since yonder has no
-  sanitizer.
+- `getHTML`, `setHTMLUnsafe` (Element and ShadowRoot), and the `Unsafe`
+  partial updates `beforeHTMLUnsafe`, `afterHTMLUnsafe`,
+  `replaceWithHTMLUnsafe`, `appendHTMLUnsafe` and `prependHTMLUnsafe` on
+  Element, CharacterData and ShadowRoot: the fragment parser and the
+  insertion steps `insertAdjacentHTML` already uses. The safe forms run
+  the HTML Sanitizer's default configuration, which yonder lacks: on the
+  sampled set they throw NotSupportedError under a Chrome agent, and off
+  it they are F:O (R6). They are counted under M in the sort's table and
+  marked in the TSV's review columns.
 - `moveBefore` (Element, Document, DocumentFragment): DOM's move steps,
   with their refusals (Chrome and Firefox both throw HierarchyRequestError
   for a node of another root, `calls.html`).
@@ -257,19 +421,25 @@ first and is told no keeps its own fallback, which is the point.
 
 ### F:O: left out until the feature is built
 
-None of these is added. Each family's reason:
+Off the sampled set none of these is added (R1). Their rows on the sampled
+set (the aria element reflections, `contentEditable`, `isContentEditable`,
+`editContext`, `activeViewTransition`, `pseudo`, `ariaNotify`,
+`computedStyleMap`, `setHTML`, `attachInternals`) take the forms § The
+sampled set gives them, and the safe partial updates off the sampled set
+(CharacterData's and ShadowRoot's) join this table (R6, question 4).
+Each family's reason:
 
 | Members | Why not now |
 |---|---|
 | `inert`, `popover`, `showPopover`, `hidePopover`, `togglePopover`, `popoverTargetElement`, `popoverTargetAction`, `command`, `commandForElement` | A page that finds these trusts the browser to lock, hide and light-dismiss content. A member with no behaviour would leave the locked page live and the hidden content showing. Chris's concern about protective features applies directly. They are a feature to build (the top layer, inertness), not a member to add |
-| `contentEditable`, `isContentEditable`, `designMode`, `editContext`, `Selection.modify` | Editing. A page that finds them edits through them. `isContentEditable` and `designMode` could read honest values (false, `"off"`), but setting `contentEditable` must make the element editable, so the family waits for editing |
-| The seven `aria...Element(s)` element reflections | Element reflection keeps references to elements in other trees; yonder has no accessibility tree to give them meaning, and the specification has no unavailable path. Their string twins (`aria-labelledby`'s ids) are reflected through the attributes |
+| `designMode`, `Selection.modify` (and `contentEditable`, `isContentEditable` and `editContext` off the sampled set, where they do not occur) | Editing. A page that finds them edits through them. On the sampled set R3 builds `contentEditable` as a reflection and `isContentEditable` as false for every agent, with a DEBTS row for "not editable" (§ contentEditable), and `editContext` as a Chrome-keyed null |
+| The seven `aria...Element(s)` element reflections | Moved by R3: built for real in slice 2, for every agent (§ The aria element reflections); they are attribute reflection, which needs no accessibility tree |
 | `evaluate`, `createExpression`, `createNSResolver` | XPath. Nothing in the specification fails: a page calls `evaluate` and uses its result. An XPath engine is its own arc |
 | `caretPositionFromPoint`, `caretRangeFromPoint` | Hit testing to a text position, which yonder's layout does not answer |
 | `getBBox`, `getCTM`, `getScreenCTM`, `getTotalLength`, `getPointAtLength`, `isPointInStroke`, `setStdDeviation`, `setOrientToAngle`, `setOrientToAuto`, the nine SVGTextContentElement methods, the seven SVGAnimationElement methods, SVGSVGElement's `createSVG...` factories, `checkEnclosure`, `checkIntersection`, `getEnclosureList`, `getIntersectionList`, `pauseAnimations`, `unpauseAnimations`, `animationsPaused`, `getCurrentTime`, `setCurrentTime` | SVG geometry, SVG text metrics, SMIL and the SVG value types (SVGMatrix, SVGPoint and the rest are name-only interfaces in yonder). Each returns numbers a page draws with; there is no failure to give. libsvg computes much of the geometry, so an "SVG geometry" arc could build the first group for real |
 | `attachInternals` | Form-associated custom elements: ElementInternals does not exist |
 | `computedStyleMap` | CSS Typed OM |
-| `setHTML` (Element, ShadowRoot) | The safe form needs a sanitizer; see the questions |
+| `setHTML` (Element, ShadowRoot), and the safe partial updates off the sampled set | The safe form needs a sanitizer (R6, question 4); Element's throw NotSupportedError under a Chrome agent (§ The sampled set) |
 | `captureStream` (canvas, media), `srcObject`, `transferControlToOffscreen`, `requestVideoFrameCallback`, `cancelVideoFrameCallback`, `addTextTrack` | Media capture, OffscreenCanvas, the video frame callback and text tracks: each returns an object of a feature that does not exist |
 | `CanvasRenderingContext2D.filter` | It stores a filter the canvas would then not draw. Unlike the text settings, a filter can be how a page blurs something on purpose |
 | `HTMLIFrameElement.csp` | Reflecting it tells the page the frame's policy is enforced. It is not, and a security policy must not be pretended |
@@ -285,7 +455,10 @@ it comes from a WHATWG standard, a W3C working group's draft or a CSS
 working group's draft (the IDL file's `Source:` line names which). An
 incubation (WICG, Privacy CG, Immersive Web) or a `.tentative` IDL does
 not count by itself; such a member goes in only if Firefox 161 also has
-it. The 106 rows proposed to leave out:
+it (R6 answered yes, and WebKit's members stay out off the sampled set
+until a capture shows two engines). The 106 rows left out; the 31 of
+them on the sampled set take the forms § The sampled set gives them,
+under a Chrome agent:
 
 | Members | Reason |
 |---|---|
@@ -297,8 +470,8 @@ it. The 106 rows proposed to leave out:
 | `webkitHidden`, `webkitVisibilityState` | Prefixed twins of `hidden` and `visibilityState` (which yonder has); absent from Firefox |
 | `Window.TEMPORARY`, `Window.PERSISTENT` | The old file-system API's constants; in no IDL |
 | `Selection.baseNode`, `baseOffset`, `extentNode`, `extentOffset` | In no IDL (Selection API names `anchorNode` and the rest, which yonder has) |
-| `MouseEvent.fromElement`, `toElement` | In no IDL; absent from Firefox. WebKit has them; see the questions |
-| `Element.scrollIntoViewIfNeeded` | In no IDL; absent from Firefox. WebKit has it; see the questions |
+| `MouseEvent.fromElement`, `toElement` | In no IDL; absent from Firefox. On the sampled set: real, Chrome-keyed (R3) |
+| `Element.scrollIntoViewIfNeeded` | In no IDL; absent from Firefox. On the sampled set: real, Chrome-keyed (R3) |
 | `SVGGraphicsElement.nearestViewportElement`, `farthestViewportElement` | Removed in SVG 2 |
 | `HTMLCanvasElement.content`, `onpaint`, `onelementgeometryupdate`, `requestPaint`, `captureElementImage`, `clearElementGeometry`, `getElementImageDefaultSize`, `getElementTransform`, `updateElementGeometry` | An experiment of Chrome's (HTML in canvas); in no IDL |
 | `interestForElement` (a, area, button, SVG a) | Interest invokers: a `.tentative` IDL, absent from Firefox |
@@ -363,8 +536,8 @@ can change unnoticed:
    property of each document, and its setter takes no receiver**:
    `Object.getOwnPropertyDescriptor(Document.prototype, 'location').set.call({}, x)`
    navigates the page. Found while probing (the probe had to skip that
-   call). This one is a brand-check hole and is the one I would fix
-   first, in its own slice.
+   call). The receiver check is slice 0 and takes the second half of
+   this item away when it lands; the prototype placement stays listed.
 7. **[LegacyLenientThis] is not honoured**: Document's
    `onreadystatechange`, `onmouseenter` and `onmouseleave` answer undefined
    to a wrong receiver in Chrome and throw in yonder.
@@ -392,7 +565,27 @@ can change unnoticed:
     (Firefox's shape, on its CSSStyleProperties). Chrome makes every name
     an own data property of the declaration, `{value: "", writable,
     enumerable, configurable}`, in all three spellings, listing only the
-    camel-case one (`calls.html`'s SP lines).
+    camel-case one (`calls.html`'s SP lines). Slice 1 takes Chrome's
+    shape (§ The style object), and this item leaves the list when it
+    lands.
+
+Review 1 adds the differences its forms make on purpose:
+
+14. **`isContentEditable` is false** on an element Chrome would edit
+    (Chrome: true for `contenteditable=""`, `"true"`, `"plaintext-only"`
+    and their descendants, attached or not).
+15. **`Element.pseudo('::before')` is null**; Chrome answers a
+    CSSPseudoElement. Both answer null for a pseudo-element that does not
+    exist.
+16. **`HTMLImageElement.loading` reads `"eager"`** with no attribute,
+    HTML's default; Chrome 159 reads `"auto"` (R6, question 10).
+17. **The style object's listing leaves out nine `epub…` names** Chrome
+    lists (`epubCaptionSide` and the rest) and has no property for:
+    `'epubCaptionSide' in style` is false in Chrome, its value undefined.
+    yonder lists only names it answers for.
+18. **`maskPositionX` and `maskPositionY`** are style names yonder draws
+    and lists that Chrome 159 has not (libgarb reads the `mask-position-x`
+    and `-y` longhands).
 
 ## One table, not four hundred functions
 
@@ -417,8 +610,8 @@ typedef struct {
     uint16_t detail;    /* the form's own index: a DReflection row, a
                          * handler type, a state member, a constant, a
                          * method's magic */
-    uint8_t gate;       /* the switch it waits on: none, Modern Web,
-                         * shadow trees */
+    uint8_t gate;       /* what it waits on: none, Modern Web, shadow
+                         * trees, or a Chrome agent */
 } DMember;
 ```
 
@@ -450,7 +643,41 @@ setter unless the form or the reflection is readonly) or one method
 prototype; a constant goes on the prototype and the constructor. The
 handler rows for window go on the global, and the body's WindowEventHandlers
 rows read and write window's slots, as the existing nine do. Nothing else
-runs at start-up: no per-node state, no per-document state.
+runs at start-up: no per-node state, no per-document state. A row gated
+on a Chrome agent is skipped here (next section).
+
+### What is keyed on the Chrome agent
+
+R2: a member built for real (R, H, A, K, M, F:U) is every agent's; a name
+that exists only because a current Chrome lists it (R3's forms, the
+Chrome-only handler names, the undrawn style names) is there only while
+the binding's agent claims Chrome, and under yonder's own agent it is
+absent, so every feature question stays as honest as it is today.
+
+- **The agent** is `d_agent_changed`'s state (classic.c): the host sets
+  it after the binding is made and again whenever it changes, and
+  `d_chrome_agent` (chrome.c) brings the binding's Chrome-only members to
+  it, recording the major in `dom->chrome_major` only once they all match
+  it.
+- **A table row** gated `G_CHROME` is put in place by `put_in_place` and
+  taken away by `take_away`, through one call each into members.c
+  (`d_members_chrome(dom, ctx, bool shown)`), which walks the table for
+  `G_CHROME` rows and defines or deletes each on its prototype. Both are
+  all or nothing, as chrome.c's own members are: a refused definition
+  takes every one of them away again.
+- **The style names** need no install: the style object's exotic lookup
+  (§ The style object) answers an undrawn name only while
+  `dom->chrome_major` is not 0, and lists those names only then. A page
+  holding a style object sees them appear and go with the agent.
+- **A frame's realm** takes its root's agent (yonder's scripts.c gives a
+  frame the root's provider) and is brought to it with the root at every
+  change (`yonder_scripts_agent_changed` sets each live frame's), so a
+  frame's binding runs `d_chrome_agent` for itself. **A second window**
+  (`window.open`) is a yonder of its own with scripts of its own, which
+  set its binding's agent by the same call. Neither inherits the opener's
+  members: each binding installs its own.
+- **The capture test runs both ways** (§ Proof): its differences file
+  names the agent a difference is expected under.
 
 ### Handler types beyond the mask
 
@@ -500,9 +727,13 @@ This design installs about 290 accessor pairs (120 reflections, 43 simple
 attributes, 4 constants, and about 120 handler pairs once each handler
 name is placed on Element.prototype, Document.prototype, window and the
 body) and 53 methods: **about 157 KB a realm, 5.7% of the base's held
-bytes**, a little over the 5% line the SVG-names slice used. The style
-names cost nothing per realm (next section), which is where the
-experiment's largest cost was.
+bytes**, a little over the 5% line the SVG-names slice used, before
+review 1's additions (the sampled set's 46 Chrome-keyed rows cost only
+under a Chrome agent). The undrawn style names cost nothing per realm,
+and R4 removes the drawn names' accessors (about 900 in three spellings
+on the style prototype, and the computed prototype's set), which is
+where the experiment's largest cost was; slice 1 measures what that gives
+back.
 
 After start-up, a member nobody reads costs nothing: it is a property on a
 prototype, it adds no field to a node, a wrapper or a document, and a
@@ -518,44 +749,111 @@ deciding on the measured number.
 
 ## The style object
 
-### How undrawn names are held
+### One shape, Chrome's (R4)
+
+Every style name is an **own data property** of the declaration,
+`{value, writable, enumerable, configurable}`, answered by its exotic
+methods (`d_style_exotic`, style.c), which already answer its indices.
+Drawn names are read and written through libgarb exactly as their
+accessors read and write them today; undrawn names read `""` and keep
+nothing. CSSStyleDeclaration.prototype keeps its nine members and nothing
+else: `cssText`, `length`, `parentRule`, `cssFloat` (an accessor, as
+Chrome's is), and the five methods. The three spellings of every drawn
+name stop being accessors on the prototype, which gives back their
+function objects and properties in every realm (§ Slices, slice 1's
+measurement).
+
+Chrome 159's answers on `pages/review1.html`, which are the rules:
+
+| Verb | Chrome 159 | Here |
+|---|---|---|
+| read a name, any spelling | own, `ecw`, the value | the drawn name's value as `getPropertyValue` reads it; `""` for an undrawn one |
+| set a name | the value is set, `cssText` follows | a drawn name: the setter's work (the same `write`); an undrawn name: the value converted to a string and nothing kept |
+| set `null` | the name emptied | as the setter does today |
+| `defineProperty` with a plain value | runs the set | the set |
+| `defineProperty` with a getter, or `writable: false` | an ordinary own property that shadows the name from then on | the same: defined on the object with the exotic methods passed by, which the engine reads before them |
+| `delete` | true, nothing changes | true, nothing changes; a shadowing own property is deleted |
+| `'color' in CSSStyleDeclaration.prototype` | false | false |
+| an expando | own, `ecw` | the same, ordinary |
+| `Object.keys`, `for…in` | the indices, then the camel names (`webkitFoo` for a `-webkit-` name, `float`, not `cssFloat`); `for…in` adds the prototype's enumerable members | the same set |
+
+**Spellings.** A name is found by turning its spelling into the dashed
+name in a stack buffer: a dashed spelling as it is (lowercase only, so
+`Color` is no name); a camel spelling by each capital becoming a dash and
+its lowercase letter, `Webkit` or `webkit` at the start becoming
+`-webkit`. `cssFloat` is the prototype's accessor and no own name, as in
+Chrome; `float` is the own name.
+
+**The lookup.** The engine gives the exotic methods an atom. Its text is
+taken with `JS_ToCStringLen`, which for an ASCII string answers the
+string's own bytes and allocates nothing (the index test already does
+exactly this on every property read of a style object), turned into the
+dashed name, and found by binary search in two sorted tables:
+
+- the **drawn** names: every name `garb_prop_name_at` enumerates
+  (longhands, shorthands, aliases, flow-relative names) that
+  `garb_prop_known` knows under the binding's Modern Web switch, as
+  16-bit indices sorted by name, made once when the binding is made
+  (about 340 entries, 680 bytes, one sort);
+- the **undrawn** names, one static table in style.c sorted by dashed
+  name, consulted only while `dom->chrome_major` is not 0 (§ What is keyed
+  on the Chrome agent). Under yonder's own agent an undrawn name is no
+  property at all, as today.
+
+An index, a symbol, a name too long for every table, and a name with a
+character no style name has are answered before any search. A name that
+is neither falls through to the prototype, so `style.setProperty` and an
+expando cost the index test, the conversion and two searches of about
+nine comparisons each.
+
+The exotic methods take `get_property` and `set_property` as well as the
+four the indices use, so a read of a name produces its value without a
+descriptor and a write runs the setter's work once; without them the
+engine would make a write a read and then a definition. A miss in either
+passes the read or write to the prototype with the receiver, as
+storage.c's `storage_set` does.
+
+**Listing** costs a read of every name: `get_own_property_names` lists
+the indices and then the names, and the engine then asks
+`get_own_property` for each one's descriptor to learn whether it is
+enumerable (quickjs.c, `JS_GetOwnPropertyNamesInternal`), which fills in
+the value. `Object.keys(style)` and `for…in` therefore read every drawn
+name of the declaration. Chrome's listing is a list of 750 names a page
+walks rarely; slice 1 measures `Object.keys(style)` before and after, and
+if it is slow the read gets a cache of the declaration's parse for the
+length of one listing.
+
+### The computed declaration
+
+`getComputedStyle`'s declaration takes the same shape, as Chrome's has:
+
+- Its prototype is CSSStyleDeclaration.prototype itself; the extra
+  prototype view.c makes today, with its read-only accessors for every
+  name and its indices, goes. The prototype's members answer for either
+  receiver: an inline or rule style, or a computed declaration, read
+  through `computed_member` as today (`cssText` reads, `setProperty`,
+  `removeProperty` and a `cssText` set throw NoModificationAllowedError,
+  as Chrome does).
+- Every name is own data, `ecw`, in every spelling (Chrome lists 1230 own
+  properties: the indices and the names, and the dashed and `Webkit`
+  spellings among them, unlike the inline style); `cssFloat` is not own.
+  A read is `computed_member`'s longhand or shorthand read.
+- A set of a name throws NoModificationAllowedError ("These styles are
+  computed, and therefore … read-only", Chrome's message), and so does
+  `defineProperty` with a value.
+- Indices are own data, `{enumerable, configurable}`, not writable.
+- Undrawn names read `""` there under a Chrome agent, as on the inline
+  style.
+
+### What the undrawn names are
 
 The 390 undrawn names (groups A, B, C and E, and the eight group D names
-that are no alias; `MEMBERS_STYLE.tsv`'s `undrawn` rows) are **not
-accessors**. They are answered by the style object's exotic methods
-(`d_style_exotic`, style.c), which already answer its indices:
-
-- `get_own_property` for a name in the list, in any of its three
-  spellings (camel case, `Webkit...` for a `-webkit-` name, dashed),
-  answers a data property `{value: "", writable, enumerable, configurable}`.
-  That is Chrome's own shape for these names (`calls.html`: own data,
-  `ecw`, all three spellings).
-- `define_own_property` (a set, or `defineProperty` with a value) converts
-  the value to a string as a set would and keeps nothing, answering true:
-  rule 3's "a set leaves it empty".
-- `get_own_property_names` lists the camel-case spelling of each, after
-  the indices, as Chrome lists its camel names and not the others.
-- `delete_property` answers true and changes nothing.
-
-The list is one static table, sorted by dashed name: `{name, group}`. A
-spelling is turned into the dashed name (the same conversion style.c makes
-for its accessors) in a stack buffer, then found by binary search; an
-index, or a name whose length is outside the table's, is answered before
-any search. There are no atoms and no allocation: the cost is per realm
-zero, and per lookup a conversion and about nine comparisons on a style
-object's own-property question, which the exotic methods are asked today
-on every property read of a style object. Slice 1 measures a script that
-reads and writes drawn style names in a loop before and after; the
-fast rejections keep a drawn name's path to a length check.
-
-Everything else about these names already holds, because libgarb does not
-know them: `setProperty` and `cssText` drop them, `getPropertyValue`
-answers `""`, a sheet's declaration of one is dropped by the parser, and
-`CSS.supports` and `@supports` answer no. A computed declaration is a
-class of its own (view.c) whose prototype inherits the style prototype and
-which has no exotic methods today; it gains the same `get_own_property`
-lookup, so an undrawn name reads `""` there too, and a set is refused as
-its other names' sets are, since the computed declaration is read-only.
+that are no alias; `MEMBERS_STYLE.tsv`'s `undrawn` rows) need nothing
+from libgarb, because libgarb does not know them: `setProperty` and
+`cssText` drop them, `getPropertyValue` answers `""`, a sheet's
+declaration of one is dropped by the parser, and `CSS.supports` and
+`@supports` answer no, under every agent. Only their presence as
+properties is the Chrome agent's.
 
 Each name's group names its debt in DEBTS.md, one row per group, written
 in slice 1:
@@ -582,21 +880,20 @@ names each twin): `grid-column-gap` and `grid-row-gap` (`column-gap`,
 logical names (`-webkit-margin-start` is `margin-inline-start`,
 `-webkit-border-after-color` is `border-block-end-color`,
 `-webkit-logical-width` is `inline-size`, and so on). They become rows of
-libgarb's `kAliases` and answer yes (rule 4). Thirty of them name a
-flow-relative property, which is itself a `kLogical` row; `unalias` follows
-the alias and then the logical row, once each, so `-webkit-margin-start`
-reaches `margin-left` in yonder's one writing mode.
+libgarb's `kAliases`, drawn names for every agent (rule 4). Thirty of them
+name a flow-relative property, which is itself a `kLogical` row; `unalias`
+follows the alias and then the logical row, once each, so
+`-webkit-margin-start` reaches `margin-left` in yonder's one writing mode.
 
 Six more are flow-relative longhands Chrome keeps as properties of their
 own, not aliases: `border-start-start-radius`, `border-start-end-radius`,
 `border-end-start-radius`, `border-end-end-radius`, `overflow-block` and
 `overflow-inline`. They map to a physical property in yonder's one writing
 mode exactly as `kLogical`'s rows do (`border-top-left-radius` and the
-rest, `overflow-y`, `overflow-x`), so I propose them as `kLogical` rows,
-which answer yes. If the architect would rather keep rule 4 to aliases
-only, they join the undrawn list instead.
+rest, `overflow-y`, `overflow-x`), and become `kLogical` rows (R6,
+question 6).
 
-The remaining eight are in the undrawn list above.
+The remaining eight are in the undrawn list.
 
 ### How a name leaves the list, and the test that it does
 
@@ -611,9 +908,11 @@ A host test enforces it, in the DOM host suite's style part:
   and a value set through the alias reads back through the twin and the
   alias.
 - For every undrawn name, in all three spellings, on an inline style and a
-  rule's style: the descriptor is own data `""`, a set leaves `""`,
-  `cssText` does not change, `getPropertyValue` is `""`, `CSS.supports` is
-  false, and a sheet declaring it leaves no trace in the rule's `cssText`.
+  rule's style, under a Chrome agent: the descriptor is own data `""`, a
+  set leaves `""`, `cssText` does not change, `getPropertyValue` is `""`,
+  `CSS.supports` is false, and a sheet declaring it leaves no trace in the
+  rule's `cssText`. Under yonder's own agent the name is no property, and
+  `CSS.supports` and the sheet are as before.
 - The transition names are in neither the undrawn list nor the alias rows
   (so the transitions builders' change and this one cannot both claim
   one).
@@ -621,35 +920,50 @@ A host test enforces it, in the DOM host suite's style part:
 ## Frames and windows
 
 Every member is installed by `install_binding`, which every realm goes
-through. The proof is two cases added to existing host fixtures:
+through, and a Chrome-keyed row by `d_chrome_agent`, which every realm's
+binding runs for itself (§ What is keyed on the Chrome agent). The proof
+is cases added to existing host fixtures:
 
 - `tools/test_dom_own_realm.inc`: for every row of the table (the test
   walks the table itself, so a row added later is covered), the member
   exists on the frame's prototype, is the frame's own function (not the
   parent's), and, called by the parent through the frame's window on a
   frame element, returns and throws in the frame's realm. A reflection set
-  through the frame's prototype writes the frame's element's attribute.
+  through the frame's prototype writes the frame's element's attribute. A
+  Chrome-keyed row is present in the frame when the root's agent is
+  Chrome's and absent when it is yonder's, and moves with the agent.
 - `tools/test_dom_window_open.inc`: the same presence check on a second
   window, and one call per form.
-- The style list is checked in a frame's realm in the same case: an
-  undrawn name on a frame element's style reads `""`.
+- The style object is checked in a frame's realm in the same case: a drawn
+  name is own data there, and an undrawn name reads `""` under a Chrome
+  agent and is absent under yonder's.
 
 ## Proof
 
+- **The sampled set's walk (R7).** `tools/test_dom_members_sampled.inc`
+  walks the img and MouseEvent chains in a host fixture, under yonder's
+  own agent and under Chrome 159's, and compares with Chrome 159's walk
+  (`tools/members/chrome159_sampled.tsv`, names only: chain, prototype,
+  name, form). Every name one has and the other lacks must be listed in
+  `tools/members/differences.txt` (agent, chain, side, name, reason); a
+  difference not listed fails, and a listed one that no longer differs
+  also fails, so the list cannot go stale. The style object's own names
+  are compared the same way against `tools/members/chrome159_style_names.txt`
+  (Chrome's 750, in its order). The counts on this branch's base are in
+  § The sampled set; each slice's commit shortens the file.
 - **A capture test.** `tools/members/chrome159.tsv` holds, for every row
   of the sort that goes in, the shape Chrome 159 had (interface, form,
   descriptor, getter and setter names and lengths, and for a reflection
   the attribute a set writes). The DOM host suite runs the probe's checks
-  in yonder's binding and compares. `tools/members/differences.txt` lists
-  every known difference with its reason: the thirteen above, the F:O and
-  N rows, the T rows until the transitions builders land. A difference not
-  listed fails; a listed difference that no longer differs also fails, so
-  the list cannot go stale.
+  in yonder's binding, under both agents, and compares through the same
+  differences file: the differences above, the F:O and N rows, the T rows
+  until the transitions builders land, and every Chrome-keyed row under
+  yonder's agent.
 - **Reflection rules tested per kind, not per member.** One host case per
   `DReflection` kind and per step function, run over every row of that
   kind, using WPT's `reflection.js` values (the same run of strings,
   numbers, null and objects the WPT pages use). The nullable string kind
-  gets its own case.
+  and the element reflections get their own cases.
 - **WPT.** The runner's `html/dom/reflection-*.html` pages already run,
   with thousands of passing lines; each slice adds the lines that newly
   pass (`accessKey`, `autofocus`, img's, link's, script's, iframe's and
@@ -659,96 +973,114 @@ through. The proof is two cases added to existing host fixtures:
   `ariaColIndexText`, `ariaDescription` and `ariaRowIndexText`, all in the
   sort) move from `[excluded]` to running, with their lines under
   `[required]`; `aria-attribute-reflection-enumerated.tentative.html` is
-  read in slice 2 and moves only if what it tests is in the sort; the
-  element-reflection pages stay excluded (F:O).
+  read in slice 2 and moves only if what it tests is in the sort;
+  `aria-element-reflection.html` moves to running with slice 2.
 - **The handlers.** One host case per handler range: a property holds a
   function and coerces a non-object to null, a content attribute compiles,
   `dispatchEvent` of the type runs it, the body's WindowEventHandlers
   members are window's, and the counted range's mask is unchanged by the
-  uncounted names.
-- **The unavailable features.** One case per F:U row, asserting exactly
-  the answer in the table above.
+  uncounted names. A DEBTS row lists the event types a handler can be set
+  for that yonder never raises (R9), written with slice 3.
+- **The mouse numbers.** One host case on the boxes of § The numbers a
+  mouse event carries, asserting Chrome 159's numbers.
+- **The unavailable features.** One case per F:U row and per R3 form,
+  asserting exactly the answer in its table.
 - **Mutants** are written with each slice's code (the brand check, the
-  nullable kind, each step function, the exotic's set and list, the
-  in-both test) and not run until the architect says.
+  nullable kind, each step function, the exotic's set, define and list,
+  the agent key, the in-both test) and not run until the architect says.
 
 ## Slices
 
-Each slice is buildable, testable and reviewable alone, in the brief's
-order.
+Each slice is buildable, testable and reviewable alone, and mergeable
+alone (R10), in R5's order.
 
-1. **Style names.** The undrawn list on the style object's exotic methods,
-   the 34 aliases and 6 flow-relative rows in libgarb, the in-both test,
-   the style part of the capture test, the DEBTS rows by group.
-   Proof: the style host cases, `garb_prop_known` checks, a frame's style,
-   WPT's CSSOM pages unchanged or better.
-2. **Reflections.** `members.c` with the table and its installer, the
-   brand check, `K_STRING_NULLABLE`, the 106 plain reflections and the 14
-   step functions. Proof: the capture test's R rows, the per-kind cases,
-   new WPT reflection lines and the ARIA page under `[required]`, the
-   frame and second-window cases, the cost measured.
-3. **Handlers.** The uncounted handler-type range, the 46 names on their
-   includers and window's four, content attributes, the body's
-   WindowEventHandlers reflecting window. Proof: the handler cases, the
-   capture test's H rows, window's handler list against Chrome's.
-4. **Simple attributes, constants and methods.** The 43 A rows (the event
-   fields moved to prototype accessors), the 4 constants, the 53 methods.
-   Proof: the capture test's A, K and M rows, one host case per method
+0. **`Document.location`'s receiver** (difference 6): the document
+   prototype's accessor refuses any receiver that is not a document of
+   this binding's cluster, as the window's is refused by
+   `d_member_callback`; a document answers for its own binding's window.
+   The unforgeable placement (difference 6's other half) stays a listed
+   difference. Proof: a host case that the getter and setter called on a
+   plain object throw TypeError and navigate nowhere, and that
+   `document.location` and its set still work.
+1. **Style.** R4's one shape on the inline and rule style and on the
+   computed declaration, the drawn names' accessors removed, the undrawn
+   list keyed on the Chrome agent, the 34 aliases and 6 flow-relative rows
+   in libgarb, the in-both test, the style part of the walk, the DEBTS
+   rows by group. It is slice 1 if a loop that reads and writes drawn
+   names is no slower within noise; otherwise the shape waits for slice 1b
+   and slice 1 is the undrawn list on today's shape. Proof: the style host
+   cases, `garb_prop_known` checks, a frame's style, WPT's CSSOM pages
+   unchanged or better, the loop, `Object.keys(style)` and the cost per
+   realm measured before and after. Difference 13 leaves the list.
+2. **Reflections, the sampled set first.** `members.c` with the table and
+   its installer, the brand check, `K_STRING_NULLABLE`, the element
+   reflections, and the sampled set's 80 reflection rows (Element's,
+   HTMLElement's and img's, `contentEditable` and `isContentEditable`,
+   `part`) complete; then the other interfaces' reflections and the 14
+   step functions. Proof: the walk's absences shrink by the set's rows,
+   the per-kind cases, new WPT reflection lines and the ARIA pages under
+   `[required]`, the frame and second-window cases, the cost measured.
+3. **Handlers, the sampled set first.** The uncounted handler-type range;
+   Element's and HTMLElement's 31 standard handlers complete, then the
+   rest of the 46 on their includers and window's four, content
+   attributes, the body's WindowEventHandlers reflecting window, and the
+   never-raised DEBTS row. Proof: the handler cases, the walk, window's
+   handler list against Chrome's.
+4. **Simple attributes, constants and methods, the sampled set first.**
+   MouseEvent's six numbers, img's `x` and `y`, `currentCSSZoom`,
+   `customElementRegistry` and the sampled set's 16 methods complete
+   (`scrollIntoView` through its seam); then the other A, K and M rows.
+   Proof: the walk, the mouse numbers' case, one host case per method
    family, WPT's DOM and HTML pages for them.
-5. **Unavailable features.** The 17 F:U rows, each failing as its table
+5. **R3's Chrome-keyed forms.** The 46 rows of § The sampled set's form
+   table, gated on the Chrome agent, and their DEBTS rows (the
+   NotSupportedError family, `pseudoTarget` on UIEvent beside
+   TRANSITION_NAMES.md's row). Proof: one case each, under both agents;
+   the walk's absences under a Chrome agent are the five protective names
+   and the transition handlers.
+6. **Unavailable features.** The 17 F:U rows, each failing as its table
    row says. Proof: one case each, both browsers' captured answers beside
    them in the test's comments.
 
-The F:O and N lists are not slices: they go to the architect now, and
-anything moved out of them becomes a row in a slice.
+After slice 6, as slices of their own: `inert` with the `interactivity`
+style property, then the popover family (R3).
+
+## The first round's questions, as answered (R6)
+
+1. **Rule 7's line**: yes, a W3C working group's draft is a standard's
+   IDL and an incubation is not; off the sampled set the N table stands.
+   The six sampled names the experiment did not list are proposed in
+   § The sampled set; question 1 of the next round asks for a ruling on
+   them, and on `attributeStyleMap` as null.
+2. **WebKit's members**: off the sampled set they stay out; on it,
+   `scrollIntoViewIfNeeded` and `fromElement`/`toElement` are Chrome-keyed
+   and real (R3).
+3. **The protective F:O members**: out. `CanvasRenderingContext2D.filter`
+   and `iframe.csp` stay out; `inert` and the popover family come after
+   slice 6; `contentEditable` is built for real (it hides nothing).
+4. **The safe HTML methods**: not M. On the sampled set they throw
+   NotSupportedError, Chrome-keyed; off it they are F:O; the `Unsafe`
+   forms are real.
+5. **The style names' listing**: yes, under a Chrome agent for the
+   undrawn names.
+6. **The six flow-relative D names**: `kLogical`.
+7. **Group A under rule 3**: as ruled, narrowed to the Chrome agent: under
+   yonder's own agent `'webkitTextSecurity' in style` is false.
+8. **The cost**: build and measure.
+9. **`Document.location`**: slice 0, alone.
+10. **`HTMLImageElement.loading`**: `eager`, listed as difference 16.
+11. **The canvas text settings**: yes, with DEBTS rows.
 
 ## Questions for the architect, each with my lean
 
-1. **Rule 7's line.** Is a W3C working group's draft a
-   "standard's IDL" for rule 7, and an incubation (WICG and the like) not?
-   *Lean: yes, as the N table applies it.*
-2. **WebKit's members.** `scrollIntoViewIfNeeded` and `MouseEvent`'s
-   `fromElement`/`toElement` are in Chrome and, I believe, Safari, which
-   would make two engines; no Safari runs here to capture. *Lean: leave
-   them out until a capture shows it.*
-3. **The protective F:O members** (`inert`, the popover family,
-   `contentEditable`, `CanvasRenderingContext2D.filter`, `iframe.csp`).
-   *Lean: out until built, for the reason Chris gave about blurring;
-   `inert` and the popover family as the first feature arc after this
-   one.*
-4. **The safe HTML methods** (`appendHTML` and the rest without
-   `Unsafe`, and `setHTML`). They run the HTML Sanitizer's default
-   configuration, which yonder lacks. *Lean: the `Unsafe` forms are M; the
-   safe partial updates are F:O with `setHTML` until a sanitizer exists,
-   since a "safe" method that does not sanitize is the worst kind of
-   pretence. The sort currently files them as M; this question moves 10
-   rows if the lean is taken.*
-5. **The style names' listing.** Own-names lists the 390 camel spellings
-   (Chrome's behaviour), so `for...in` and `Object.keys` over a style
-   object gain them. *Lean: list them; a script that copies a style by
-   enumeration copies `""` for each, which is harmless.*
-6. **The six flow-relative D names** as `kLogical` rows answering yes, or
-   in the undrawn list. *Lean: `kLogical`; it is the same mapping libgarb
-   already makes for 34 names.*
-7. **Group A under rule 3.** The protective names (`-webkit-text-security`
-   above all) now exist as members, so a page testing
-   `'webkitTextSecurity' in style` is told yes while `CSS.supports` says
-   no. Chris ruled that this puts the onus on the page; his earlier ask was
-   to see these names before agreeing, and the group A table is the list
-   to show him. *Lean: as ruled, and the five build-first names become the
-   first style features to draw.*
-8. **The cost.** About 5.7% held bytes a realm against the 5% line.
-   *Lean: build, measure each slice on a quiet machine, and write the lazy
-   accessor patch only if the measured number asks for it.*
-9. **`Document.location`'s unchecked setter** (difference 6). *Lean: fix
-   it first, alone, before slice 1; it is a brand-check hole, not a missing
-   member.*
-10. **`HTMLImageElement.loading`.** HTML's default is `eager`; Chrome 159
-    reads `auto` with no attribute. The pinned WPT checkout's reflection
-    data lists `loading` for audio and video (default `eager`) and not for
-    img. *Lean: HTML's (`eager`), the media elements' default in WPT's
-    data too.*
-11. **The canvas text settings** (A) store values yonder does not draw.
-    *Lean: build them as the standard says, with a DEBTS row for each
-    setting's drawing; none of them hides
-    anything.*
+1. **The six sampled names outside the experiment's lists**
+   (`getElementsByTagNameNS`, `part`, `customElementRegistry`,
+   `focusGroup`, `attributeStyleMap`, `startViewTransition`). *Lean: the
+   first three real, for every agent (Firefox has them); `focusGroup` a
+   Chrome-keyed DOMTokenList reflection beside `focusGroupStart`;
+   `attributeStyleMap` Chrome-keyed null, since a getter cannot throw
+   NotSupportedError without throwing on every walk that reads it;
+   `startViewTransition` Chrome-keyed and throwing NotSupportedError.*
+2. **The undrawn style names on a computed declaration** under a Chrome
+   agent read `""`, as on the inline style, where Chrome computes a value
+   for each. *Lean: `""`, the same honest answer the inline style gives.*
