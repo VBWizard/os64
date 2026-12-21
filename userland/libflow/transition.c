@@ -117,13 +117,12 @@ void f_transitions_change(FTrChange *c)
         double duration, delay;
         garb_easing_t easing;
         item_timing(tr, item[p], &duration, &delay, &easing);
-        if ((duration > 0 ? duration : 0) + delay <= 0)
-            continue;
-        bool ended = false;
-        for (int32_t j = 0; j < c->nold && !ended; j++)
-            ended = c->old[j].prop == (garb_prop_t)p && c->old[j].state == F_TR_FINISHED &&
-                    c->fate[j] == F_TR_KEEP;
-        if (ended || !f_interpolates((garb_prop_t)p, c->before, c->after, c->alloc, c->ctx))
+        // A finished record whose end is the new value lays that end into
+        // `before` (f_transitions_before), so `before` already equals
+        // `after` for it; an outdated one lays nothing, and a change from
+        // the value its element took since starts one.
+        if ((duration > 0 ? duration : 0) + delay <= 0 ||
+            !f_interpolates((garb_prop_t)p, c->before, c->after, c->alloc, c->ctx))
             continue;
         c->starts[c->nstarts++] = (FTrStart){.prop = (garb_prop_t)p, .reverses = -1, .factor = 1,
                                              .duration_ms = duration, .delay_ms = delay, .easing = easing};

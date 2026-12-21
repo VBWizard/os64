@@ -110,7 +110,10 @@ struct FRecord {
     bool transition;
     garb_prop_t prop;
     FTrState state;
-    bool born_finished, reported;
+    // reported: a frame's update has seen it finished or cancelled.
+    // outdated: a layout that did not compare left it finished with its
+    // end not its element's value (F_TR_OUTDATE).
+    bool born_finished, reported, outdated;
     double factor, cancel_ms;
     garb_easing_t easing;
     FTransitionStyles *block, *rblock;
@@ -553,6 +556,7 @@ static FRecord *tr_carry(flow_timeline_t *t, const FRecord *was)
     r->state = was->state;
     r->born_finished = was->born_finished;
     r->reported = was->reported;
+    r->outdated = was->outdated;
     r->factor = was->factor;
     r->cancel_ms = was->cancel_ms;
     r->easing = was->easing;
@@ -596,9 +600,11 @@ void f_transitions_before(const flow_timeline_t *t, const os64_html_node_t *n, d
         return;
     // A longhand has one record that is not cancelled: a change that starts
     // another drops a finished one whose end is not the new value (§ 5),
-    // and one whose end is the new value starts nothing.
+    // and one whose end is the new value starts nothing. An outdated one
+    // lays nothing: the element's value is the one it took since, which
+    // the tree on screen holds.
     for (const FRecord *r = f_map_get(&t->from->transitions, n); r != NULL; r = r->next)
-        if (r->state != F_TR_CANCELLED)
+        if (r->state != F_TR_CANCELLED && !r->outdated)
             (void)f_transition_value(r, now, before, alloc, ctx);
 }
 
@@ -677,6 +683,8 @@ bool f_timeline_transitions_put(flow_timeline_t *t, const os64_html_node_t *n, d
         FRecord *r = tr_carry(t, was);
         if (r == NULL)
             return false;
+        if (fate[i] == F_TR_OUTDATE)
+            r->outdated = true;
         if (fate[i] == F_TR_CANCEL && (state == F_TR_PENDING || state == F_TR_RUNNING)) {
             r->state = F_TR_CANCELLED;
             r->cancel_ms = now;
@@ -3522,16 +3530,25 @@ double f_motion_next_of(const FMotion *m, double now, const FProps *only, FNext 
 
 // ── What the transitions' rules ask of the values (transition.c) ────────
 
+// A colour that is currentColor in both is one computed value (CSS Color 4
+// § 4.4: the keyword), whatever each resolved it to: a colour that moves
+// leaves its border's currentColor where it was, and starts no transition
+// of the border's own.
 bool f_value_same(garb_prop_t p, const flow_style_t *a, const flow_style_t *b)
 {
-    return same_value(p, a, b);
+    uint8_t current = p == GARB_TEXT_FILL_COLOR     ? FLOW_CURRENT_FILL
+                    : p == GARB_BACKGROUND_COLOR    ? FLOW_CURRENT_BACKGROUND
+                    : p == GARB_OUTLINE_COLOR       ? FLOW_CURRENT_OUTLINE
+                    : p == GARB_BORDER_TOP_COLOR    ? FLOW_CURRENT_BORDER(0)
+                    : p == GARB_BORDER_RIGHT_COLOR  ? FLOW_CURRENT_BORDER(1)
+                    : p == GARB_BORDER_BOTTOM_COLOR ? FLOW_CURRENT_BORDER(2)
+                    : p == GARB_BORDER_LEFT_COLOR   ? FLOW_CURRENT_BORDER(3) : 0;
+    return (a->current_colours & b->current_colours & current) != 0 || same_value(p, a, b);
 }
 
-void f_props_differ(const flow_style_t *a, const flow_style_t *b, const FProps *among, FProps *out)
+bool f_value_take(garb_prop_t p, const flow_style_t *from, flow_style_t *to, FAlloc alloc, void *ctx)
 {
-    for (int p = 0; p < GARB_NPROPS; p++)
-        if (f_props_has(among, (garb_prop_t)p) && !same_value((garb_prop_t)p, a, b))
-            f_props_add(out, (garb_prop_t)p);
+    return mix_prop(p, from, from, 1, to, alloc, ctx, NULL);
 }
 
 bool f_interpolates(garb_prop_t p, const flow_style_t *a, const flow_style_t *b, FAlloc alloc, void *ctx)

@@ -40,10 +40,11 @@ STYLE = 'userland/libflow/style.c'
 PENDING = 'userland/libflow/pending.inc'
 RESTYLE = 'userland/libflow/restyle.inc'
 YONDER = 'userland/apps/yonder/yonder.c'
+GARB = 'userland/libgarb/cascade.c'
 
 TRANS = 'bash tools/test_libflow_host.sh --transitions'
 REST = 'bash tools/test_libflow_host.sh --restyle'
-WINDOW = 'bash tools/test_yonder_scripts_host.sh'
+WINDOW = 'YONDER_TRANSITIONS_ONLY=1 bash tools/test_yonder_scripts_host.sh'
 CASE_SECONDS = 900
 
 # (name, file, old, new, cases). Each breaks one rule the design states.
@@ -90,11 +91,8 @@ mutants = [
      '        if (live(c->old[j].state) && c->fate[j] == F_TR_KEEP)',
      '        if (false)', TRANS),
     ('no-time-starts-anyway', TRANSITION,
-     '        if ((duration > 0 ? duration : 0) + delay <= 0)\n            continue;\n        bool ended',
-     '        bool ended', TRANS),
-    ('a-finished-one-starts-again', TRANSITION,
-     '        if (ended || !f_interpolates((garb_prop_t)p, c->before, c->after, c->alloc, c->ctx))',
-     '        if (!f_interpolates((garb_prop_t)p, c->before, c->after, c->alloc, c->ctx))', TRANS),
+     '        if ((duration > 0 ? duration : 0) + delay <= 0 ||\n            !f_interpolates(',
+     '        if (!f_interpolates(', TRANS),
     # style.c: the transitions' step.
     ('names-never-run', STYLE,
      '        bool names = t->nproperty == 0 || t->property[i].text != NULL;',
@@ -120,11 +118,42 @@ mutants = [
     ('a-zoom-finishes-nothing', STYLE,
      '    bool finish = c->env->animations_off || c->env->transitions_finish;',
      '    bool finish = c->env->animations_off;', TRANS),
+    ('a-layout-that-does-not-compare-outdates-nothing', STYLE,
+     '        fate[i] = shown == NULL && ends &&',
+     '        fate[i] = false && ends &&', TRANS),
+    ('a-running-one-is-outdated', STYLE,
+     '        bool ends = old[i].state == F_TR_FINISHED ||',
+     '        bool ends = true ||', TRANS),
+    # What an ancestor's motion hands down (FMovedDown).
+    ('an-ancestors-animation-is-compared', STYLE,
+     '        if (moved->anim != NULL)\n            skip = *moved->anim;',
+     '        if (false)\n            skip = *moved->anim;', TRANS),
+    ('the-after-change-style-inherits-the-transition', STYLE,
+     '    if (transitions && moved->tr != NULL) {',
+     '    if (false) {', TRANS),
+    ('a-transition-hands-down-nothing', STYLE,
+     '        if (!(a < m->ntr ? moved_join(c, &moved->tr, &m->anims[a].props)',
+     '        if (!(a < m->ntr ? true', TRANS),
+    ('an-own-colour-hands-down-the-ancestors', STYLE,
+     '            if (f_props_has(&less, st.sets[i].prop) && !takes_parent(&st.sets[i])) {',
+     '            if (false) {', TRANS),
+    ('a-current-colour-moves-with-its-colour', MOTION,
+     '    return (a->current_colours & b->current_colours & current) != 0 || same_value(p, a, b);',
+     '    return same_value(p, a, b);', TRANS),
     # motion.c: the records and their clock.
     ('a-finished-one-leaves-its-half-on-screen', MOTION,
-     '        if (r->state != F_TR_CANCELLED)\n            (void)f_transition_value(r, now, before, alloc, ctx);',
-     '        if (r->state != F_TR_CANCELLED && tr_state(r, now) != F_TR_FINISHED)\n'
+     '        if (r->state != F_TR_CANCELLED && !r->outdated)\n            (void)f_transition_value(r, now, before, alloc, ctx);',
+     '        if (r->state != F_TR_CANCELLED && !r->outdated && tr_state(r, now) != F_TR_FINISHED)\n'
      '            (void)f_transition_value(r, now, before, alloc, ctx);', TRANS),
+    ('an-outdated-end-is-laid-in', MOTION,
+     '        if (r->state != F_TR_CANCELLED && !r->outdated)\n',
+     '        if (r->state != F_TR_CANCELLED)\n', TRANS),
+    ('nothing-is-outdated', MOTION,
+     '        if (fate[i] == F_TR_OUTDATE)\n            r->outdated = true;',
+     '        (void)0;', TRANS),
+    ('outdated-is-forgotten', MOTION,
+     '    r->outdated = was->outdated;\n',
+     '', TRANS),
     ('a-cancel-is-not-kept', MOTION,
      '        if (fate[i] == F_TR_CANCEL && (state == F_TR_PENDING || state == F_TR_RUNNING)) {\n'
      '            r->state = F_TR_CANCELLED;',
@@ -158,12 +187,12 @@ mutants = [
      '        double end = r->start + tr_end(r) / r->rate;',
      '        double end = r->start;', TRANS),
     # N2 and N1.
-    ('a-read-beside-a-transition-paints', PENDING,
-     '    if (rec->style.transitions.runs)\n        return pending_restyle(why, cap, "a transition");',
+    ('a-read-in-a-document-with-transitions-paints', PENDING,
+     '    if (garb_cascade_declares_transitions(cascade))\n        return pending_restyle(why, cap, "a transition declared");',
      '', REST),
-    ('an-inherited-change-paints', PENDING,
-     '        if (garb_prop_inherited(c->prop) && pending_transitions(tree))',
-     '        if (false)', REST),
+    ('a-sheet-declares-no-transition', GARB,
+     '        c->declares_transitions |= sets[k].prop >= GARB_TRANSITION_PROPERTY && sets[k].prop <= GARB_TRANSITION_BEHAVIOR;',
+     '        (void)k;', REST),
     ('a-transition-is-restyled-in-place', RESTYLE,
      '    if (was->style.transitions.runs || is->style.transitions.runs)\n'
      '        return keep_declined(k, FLOW_RESTYLE_MOTION, node, "a transition");',
@@ -184,6 +213,12 @@ mutants = [
     ('a-transition-is-never-due', YONDER,
      '    if ((next = transitions_next()) < due)\n        due = next;',
      '    (void)transitions_next();', WINDOW),
+    ('a-turn-short-of-the-update-steps-settles', YONDER,
+     '    return ready && (s_update_steps_ran || !g.scripts_on || g.page.scripts == NULL);',
+     '    return ready;', WINDOW),
+    ('a-rebuilt-cascade-forgets-its-transitions', YONDER,
+     '        garb_cascade_declares_transitions_from(cascade, p->cascade);\n',
+     '', WINDOW),
 ]
 
 caught, missed, unbuilt = [], [], []

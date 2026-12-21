@@ -3644,6 +3644,7 @@ static bool page_lay_out_over(Page *p, int32_t width, int32_t height, uint32_t z
         page_show(p, fresh);
     }
     if (cascade != p->cascade) {
+        garb_cascade_declares_transitions_from(cascade, p->cascade);
         garb_cascade_free(p->cascade);
         p->cascade = cascade;
     }
@@ -28243,9 +28244,12 @@ static bool frames_animation_frames(PassClock *clock, uint64_t frame_us, FramesR
 // in an open frame of the display, the due Web Animations update steps,
 // the root's and then its frames', and the due animation callbacks in the
 // same order; then one rendering step. Each task and callback has its own
-// microtask checkpoint.
+// microtask checkpoint. `s_update_steps_ran` says whether the turn reached
+// the open frame's update steps.
+static bool s_update_steps_ran;
 static bool script_turn(void)
 {
+    s_update_steps_ran = false;
     // A font-capacity retry may have released the old tree. Keep retrying
     // its owed DOM version before allowing another task to run.
     if (g.page.tree == NULL && (page_doc(&g.page) == NULL ||
@@ -28303,6 +28307,7 @@ static bool script_turn(void)
     tr_call(YONDER_TR_FRAMES);
     uint64_t frame_us = s_frames.open ? animation_time_us() : 0;
     bool framing = s_frames.open && !g.covered && !g.raf_painting;
+    s_update_steps_ran = framing;
     if (framing && yonder_scripts_web_animations_next(g.page.scripts) <= pass_ms(clock)) {
         int64_t step_began = task_begin(g.page.scripts);
         if (yonder_scripts_web_animations_update(g.page.scripts, pass_ms(clock), frame_us, &out)) {
@@ -33395,9 +33400,8 @@ static uint64_t transitions_next(void)
 
 // In an open frame of the display, before its update steps, layouts and
 // ticks: every pending transition takes the frame's time as its start,
-// which changes no value shown. True when the frame's update steps run in
-// this pass (script_turn's `framing`), after which transitions_settle is
-// owed.
+// which changes no value shown. True for a frame whose update steps may
+// run in this pass (script_turn's `framing`).
 static bool transitions_ready(void)
 {
     if (!s_frames.open || g.covered)
@@ -33409,7 +33413,18 @@ static bool transitions_ready(void)
 }
 
 // After the frame's update steps: every transition cancelled, or finished
-// by the frame's time, is seen, and the next layout leaves it out.
+// by the frame's time, is seen, and the next layout leaves it out. Owed
+// when the turn reached those steps (`s_update_steps_ran`), which are
+// where a transition's events are sent; on a page no script hears, at
+// every frame transitions_ready opened, as there are no events to lose. A
+// turn that stopped before them (a rebuild retried, a realm's own task, a
+// batch of callbacks waiting for its paint) leaves the transitions for the
+// frame that reaches them.
+static bool transitions_settle_owed(bool ready)
+{
+    return ready && (s_update_steps_ran || !g.scripts_on || g.page.scripts == NULL);
+}
+
 static void transitions_settle(void)
 {
     uint64_t now = animation_time_ms();
@@ -33470,10 +33485,11 @@ static void dark_use(bool dark)
 // `prefers-reduced-motion` answers, so the cascade is judged again, as for
 // dark pages. Run animations off lays the page out with its CSS animations
 // carried and not run (flow_env_t.animations_off): its elements take the
-// styles their rules give them, and nothing is due. Turned on again its
-// animations are as far along as their start times say. A transition
+// styles their rules give them, and no animation is due. Turned on again
+// its animations are as far along as their start times say. A transition
 // running when it is turned off finishes at once, and one that would
-// start is born finished (TRANSITIONS.md § 6).
+// start is born finished (TRANSITIONS.md § 6), which owes the frame whose
+// update sees it end.
 static void motion_use(bool run, bool reduce)
 {
     if (run == s_animations && reduce == s_reduce_motion)
@@ -37985,9 +38001,9 @@ int main(int argc, char **argv)
         bool coming_more = coming_turn();
         lt_step(YONDER_LT_SCRIPTS);
         tr_call(YONDER_TR_OWED);    // script_turn names its own calls after
-        bool settle = transitions_ready();
+        bool ready = transitions_ready();
         bool scripts_ready = script_turn();
-        if (settle)
+        if (transitions_settle_owed(ready))
             transitions_settle();
         lt_step(YONDER_LT_MEDIA);
         tr_call(YONDER_TR_BODIES);

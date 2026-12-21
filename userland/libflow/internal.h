@@ -418,6 +418,22 @@ static inline void f_props_remove(FProps *p, garb_prop_t prop)
     p->w[prop / 64] &= ~((uint64_t)1 << (prop % 64));
 }
 
+// The inherited longhands motion moves down an element's subtree, for its
+// descendants' transitions (TRANSITIONS.md § 3, Transitions 1 § 3: an
+// after-change style inherits from the parent's after-change style).
+// `anim` those a CSS animation or a script's effect sets: the event's
+// before- and after-change styles both hold the animation's value at its
+// time, so a descendant that inherits one does not compare it. `tr` those
+// a transition sets, which leaves the parent's after-change style out: a
+// descendant that inherits one takes its after-change value from
+// `tr_after`, the after-change style they came down from. Each NULL for
+// none, a layout's arena memory, shared down until an element adds one or
+// declares a value of its own.
+typedef struct {
+    const FProps *anim, *tr;
+    const flow_style_t *tr_after;
+} FMovedDown;
+
 // The timeline's record of one running animation: when it started, and
 // while it is paused, the time it holds (motion.c).
 typedef struct FRecord FRecord;
@@ -664,8 +680,12 @@ typedef struct {
 
 // What one style change event does to a record (§ 5): carries it on,
 // drops it (a finished one whose end is not the new value), or cancels
-// it (rules 3 and 4).
-typedef enum { F_TR_KEEP, F_TR_DROP, F_TR_CANCEL } FTrFate;
+// it (rules 3 and 4). And what a layout that does not compare does to one
+// it leaves finished whose end is not its element's value (TRANSITIONS.md
+// § 6): carries it on OUTDATED, laying nothing into a before-change style
+// (f_transitions_before), which then holds the value that layout's tree
+// shows.
+typedef enum { F_TR_KEEP, F_TR_DROP, F_TR_CANCEL, F_TR_OUTDATE } FTrFate;
 
 // A transition one style change event starts: its longhand, the old
 // record it reverses (rule 4b) or -1, its factor, and its timing — the
@@ -680,8 +700,9 @@ typedef struct {
 // One element at one style change event (Transitions 1 § 3, TRANSITIONS.md
 // § 5): `before`, the before-change style with each of its records' value
 // at the layout's time laid in; `after`, the after-change style, whose
-// `transition-*` lists decide; `skip`, longhands not compared (a live
-// animation sets them, or they follow an ancestor's animation down); its
+// `transition-*` lists decide; `skip`, longhands not compared (an
+// animation of the element's own sets them, now or on screen, or the
+// element inherits them from an ancestor's animation, FMovedDown); its
 // records `old`; `modern_off`, the names read as the cascade read them
 // (garb_env_t). Out: each record's fate, and the transitions started, in
 // `starts` (room for GARB_NPROPS), the start value of each `before`'s. `alloc` and `ctx` give a test of
@@ -734,7 +755,8 @@ bool f_transition_value(const FRecord *r, double now, flow_style_t *out, FAlloc 
 // a seen one's too. The tree on screen may hold a value from earlier than
 // its end, a tick's or a layout's, and a finished transition's own end is
 // what the element shows once it ends (Transitions 1 § 3); a cancelled one
-// left no value behind.
+// left no value behind, and an outdated one's end is no longer the value
+// (F_TR_OUTDATE).
 void f_transitions_before(const flow_timeline_t *t, const os64_html_node_t *n, double now, flow_style_t *before,
                           FAlloc alloc, void *ctx);
 // The element's transitions as this layout leaves them: each record of
@@ -750,12 +772,12 @@ bool f_timeline_transitions_put(flow_timeline_t *t, const os64_html_node_t *n, d
                                 bool finish, FArena *arena, FAnimation *live, int32_t *nlive);
 
 // Whether `a` and `b` give longhand `p` one value, as the motion compares
-// values (same_value); each longhand of `among` whose value differs between
-// the two, added to `out`; and whether `p` interpolates between them,
-// rather than flipping as a discrete value does (a list with no room in
-// `alloc` does not).
+// values (same_value); `from`'s value of `p` written into `to` (false when
+// a list found no room in `alloc`, and `to` keeps its own); and whether
+// `p` interpolates between them, rather than flipping as a discrete value
+// does (a list with no room in `alloc` does not).
 bool f_value_same(garb_prop_t p, const flow_style_t *a, const flow_style_t *b);
-void f_props_differ(const flow_style_t *a, const flow_style_t *b, const FProps *among, FProps *out);
+bool f_value_take(garb_prop_t p, const flow_style_t *from, flow_style_t *to, FAlloc alloc, void *ctx);
 bool f_interpolates(garb_prop_t p, const flow_style_t *a, const flow_style_t *b, FAlloc alloc, void *ctx);
 // Whether an animation or a transition may set `p` (motion.c).
 bool f_animatable(garb_prop_t p);
@@ -843,6 +865,9 @@ typedef struct {
     // declaration or any keyframe of its animations: a value an ancestor
     // hands down to a box it does not hold (flow_motion_due).
     FProps taken;
+    // The inherited longhands motion moves down to its descendants, its
+    // own or an ancestor's, for their transitions' step (FMovedDown).
+    FMovedDown moved;
     // Its ::before and ::after (GENERATED_CONTENT.md § 4): each a synthetic
     // element node of pass 1's arena, its parent this element and its one
     // child the content's text, styled in the map as any element is; NULL

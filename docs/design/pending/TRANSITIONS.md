@@ -97,6 +97,20 @@ every styled element to its style as of the last style change event. So:
   on; the shown tree holds that value at an older time, so comparing it
   would start a transition nobody asked for. Chrome c10: `transition: all`
   beside an animation of `opacity` transitions `color` alone.
+- **The after-change style inherits from the parent's after-change
+  style** (Transitions 1 § 3), not from the value the parent's motion
+  gives at this layout's time. The style pass carries down the walk
+  (`FMovedDown`, style.c) the inherited longhands an ancestor's motion
+  moves, cut where an element declares its own value: those a CSS
+  animation or a script's effect moves are not compared (equal on both
+  sides, as above), and those a transition moves take, on the after-change
+  side, the ancestor's after-change value. So a parent's animation starts
+  nothing in a child that inherits the value, and a parent's transition
+  starts the child's once, at the change, and not again at each frame. A
+  colour that is `currentColor` on both sides is the same value whatever
+  colour it resolves to (`f_value_same`), so under `transition: all` an
+  inherited colour's border and outline do not start transitions of their
+  own.
 - `FStyles.previous`, which style reuse reads, is not this: it is dropped
   on any change of the environment, and the before-change style is wanted
   across a resize. `transitions_from` is its own input (§ 6).
@@ -254,6 +268,15 @@ says; the layout-reason tags, `lt_why`, are a record and not a switch).
 - **One task's writes are one change**: they reach the layout together
   (Chrome c09: `opacity: 0` then `opacity: 1` with no read between starts
   nothing; c20: `0.5` then `0` fades to 0 from 1).
+- **A layout that compares nothing keeps the next one honest.** A finished
+  record lays its end into the next before-change style (§ 4), because the
+  tree on screen may hold a value from before it. A layout that is no style
+  change event may change that value under it: a zoom finishes a running
+  record at its pre-zoom end, a parser's sheet changes what the cascade
+  gives. Such a layout marks every record it leaves finished whose end is
+  not the element's new value OUTDATED (`F_TR_OUTDATE`), and an outdated
+  record lays nothing in, so the next event compares from the value the
+  tree took and starts nothing.
 
 ### Sheets: the parser's and a script's
 
@@ -341,22 +364,29 @@ so a page waiting for it waits) is not this arc's: DEBTS.md gets a row.
 **A read between writes is a change** (Chrome c08 for `offsetWidth`, c09b
 for `getComputedStyle`: the first write's transition runs, starts and is
 cancelled by the second). A read that lays out already does it. A read
-N2 answers from the kept tree with only PAINT pending does not lay out,
-so `pending_judge` (pending.inc), which judges one element at a time,
-answers a pending inline write RESTYLE when (ruled, § 14 Q5):
+N2 answers from the kept tree with only PAINT pending does not lay out.
+The idiom that needs it most writes the start value, reads, then names
+the transition: `el.style.opacity = 0; el.offsetWidth;
+el.classList.add('shown')`, where nothing about the element named a
+transition at the read (Chrome t4 q01: 0 at once, 0.47 to 0.48 half way,
+1 at the end; with no read, q04, 1 throughout). So the test is the
+document's, not the element's (ruled with the T2 review, replacing § 14
+Q5's per-element test): **in a document that declares a transition
+anywhere, every pending inline write is RESTYLE** at a read, so the read
+runs the style change event (the restyle in place). The cascade keeps the
+mark (`garb_cascade_declares_transitions`): set when it reads a
+declaration of any `transition-*` longhand in any sheet or inline style,
+and never cleared for the document's life (yonder carries it into each
+cascade it rebuilds, `garb_cascade_declares_transitions_from`), since
+the sheet that declared one may be gone by the read while its record
+runs on.
 
-- the element written has the `transitions.runs` flag in its shown style, or a
-  live transition record (a record makes the element's `motion`, which
-  `pending_judge` already declines); or
-- the written longhand inherits (`garb_prop_inherited`) and any element of
-  the tree has the flag or a record: there a flag of the tree is the cheap
-  bound, since a descendant may transition the inherited value.
-
-Every other PAINT answer stands, so a page with one transition somewhere
-keeps N2 for the reads a script makes in a loop. pending.inc's comment on
-transitions becomes this rule. T2 measures it: the count of reads N2 still
-answers without a restyle on the tree's largest scripted page, before and
-after.
+A document that declares no transition pays nothing: every PAINT answer
+stands (the graft's sweep over `tools/pages`: none of the pages that
+declare no transition has the mark). One shape is left out: a document
+with no transition declared anywhere until after the read, which then
+names one inline. Its read is PAINT, so the write's value is never laid
+out and nothing starts (§ 12, DEBTS.md).
 
 **N1 declines** a restyle in place when any element it would restyle (an
 inheriting descendant as much as the written one) has an old or new style
@@ -503,7 +533,13 @@ window. Transitions ride the same paths:
   where the CSS animation events are), never from inside a layout or a
   script's read. After the step yonder calls `flow_timeline_settle`, which
   marks the cancelled and finished records the step has seen as reported;
-  the next layout drops them.
+  the next layout drops them. The settle follows the step, not the frame:
+  a turn that stops short of the frame's update steps (a realm's task
+  that said, a rebuild retried, a batch of callbacks waiting for its
+  paint) says so (`s_update_steps_ran`), and the records wait, unsettled,
+  for the frame whose step sees them (`transitions_settle_owed`). A page
+  no script hears settles at every frame, since nothing would send its
+  events.
 
 ## 8. The events, the handlers, the legacy types
 
@@ -679,6 +715,9 @@ a zoom, a frame) is in § 12 or follows a ruling (§ 14).
 | A transition through `auto` (`interpolate-size`) | Discrete: nothing starts (Chrome does the same without `interpolate-size`) |
 | A custom property (DEBTS.md row): nothing registers one, `@property` and `CSS.registerProperty` included | `transition: --x 1s` starts nothing; the value changes at once |
 | `transition-*` on the SVG documents yonder shows as pages | As the HTML page's, untested |
+| An inherited value a parent's CSS animation moves (Chrome t4 p01, p03) | The child's transition of it starts nothing: the after-change style inherits from the parent's after-change style, Transitions 1 § 3. Chrome restarts the child's transition about once a duration (4 runs in 60 frames under an infinite 1 s colour animation, one at a time) |
+| An inherited value a parent's transition moves (Chrome t4 p02) | The child's transition starts once, as Chrome's; when it ends while the parent's still runs, the next starts a layout after the end, where Chrome's starts at the end's frame (by 1100 ms of a 1 s parent and a 300 ms child: 3 runs, Chrome 4) |
+| A read between writes in a document that declares no transition until after the read, then names one inline (§ 6, DEBTS.md row) | The read lays nothing out, so the write's value is never the start and nothing starts |
 
 DEBTS.md's row "There are no CSS transitions" goes in the slice that makes
 it false (T2 for the running half, T3 for the events), with these rows
@@ -766,8 +805,10 @@ get (§ 6); what a running transition costs, and the reading's line
   all four types (§ 7).
 - **Q4, `transition: opacity -1s`**: Chrome's reading, the negative time
   is the delay (§ 9).
-- **Q5, N2's test**: per element, with the tree's flag only for an
-  inheriting longhand (§ 6).
+- **Q5, N2's test**: per document, ruled with the T2 review (§ 6): a
+  pending inline write is RESTYLE in a document that has declared a
+  transition anywhere. The per-element test first ruled missed the
+  write-read-then-name idiom.
 - **Q6, which layouts compare**: the caller says (§ 6), sheets as § 6's
   "the parser's and a script's" says.
 - **Q7, animated properties**: not compared on either side (§ 3); the
@@ -882,11 +923,10 @@ get (§ 6); what a running transition costs, and the reading's line
   copy writes when they are equal (`spans_found`), which is every answer
   for an element that did not change.
 - **N2 and N1** (`pending.inc`, `restyle.inc`): § 6 as written. A
-  pending inline write is RESTYLE on an element whose style has `runs` or
-  which has a record, and for an inherited longhand when any element of
-  the tree has either (`pending_transitions`, asked once a tree); N1
-  declines a restyle in place over an element whose old or new style
-  names a transition or which has a record, as `motion`.
+  pending inline write is RESTYLE in a document whose cascade has read a
+  transition declaration (`garb_cascade_declares_transitions`, libgarb's
+  `read_decl`); N1 declines a restyle in place over an element whose old
+  or new style names a transition or which has a record, as `motion`.
 - **yonder**: every layout of a Page is a style change event, handed the
   tree on screen, but a zoom's (which finishes what runs) and one made
   while a sheet the parser named has arrived since the last layout
@@ -957,10 +997,31 @@ get (§ 6); what a running transition costs, and the reading's line
   styles copied with their lists, and its records. That copy is the row
   "Starting a transition copies two whole styles".
 - **N2's count**: the reads N2 answers without a restyle are unchanged on
-  the tree's largest scripted page, `lamplighter.html`, by construction:
-  it declares no transition, so no element has `runs` or a record and
-  `pending_transitions` answers no, and every new RESTYLE answer needs
-  one of the three. Not counted in a run.
+  every page that declares no transition, by construction: the graft's
+  sweep reads each of `tools/pages`' pages without `transition` in its
+  text and finds the document mark set on none, and every new RESTYLE
+  answer needs it.
+- **The T2 review's fixes** (one commit on T2's branch): the after-change
+  style inherits from the parent's after-change style (`FMovedDown`, § 3:
+  under an infinite parent colour animation a child's transition starts
+  0 times in 60 frames, and frames 31 to 60 allocate no more than the
+  same page whose child transitions another longhand); a layout that
+  compares nothing outdates the finished records whose end it changed
+  (§ 6, the zoom's and the parser's sheet's cases); the settle follows the
+  frame's update steps (§ 7); N2's test is the document's (§ 6, the
+  forced-read idiom at Chrome's values); rule 1's test of a finished
+  record went, since the before-change style already holds its end and an
+  outdated record must not block a start; `f_props_differ` went, having no
+  caller. Cases: libflow `--transitions` gained the inherited shapes, the
+  two outdating shapes, the coordinated lists (a longhand named twice, a
+  shorthand named, names past the durations and delays), a second
+  reversal, a finished record dropped by a change before its frame, a
+  seen cancel dropped, and the frames case now lays the parent and the
+  frame out in turn through one environment; the scripts host gained
+  `tools/test_yonder_transitions.inc` (`YONDER_TRANSITIONS_ONLY=1`): a
+  zoom, a parser's sheet and a script's sheet, the frame that readies and
+  settles, a turn short of the update steps, the forced-read idiom, and
+  the document's mark across a rebuilt cascade.
 - **Mutants written, not run**: `tools/test_transitions_mutants.py`, 42
   breaks of transition.c, the step, the records and their clock, N2, N1
   and yonder's style change events, every anchor found once.
