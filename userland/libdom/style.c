@@ -348,7 +348,16 @@ static int64_t listed(const Store *store, JSContext *ctx, uint32_t want, JSValue
  * attribute, the webkit-cased one of a `-webkit-` name, and the dashed
  * one) is a key of one hash table, made with them, so a property key is
  * found by its own bytes, with no conversion and, for most keys that are
- * no name, no comparison. */
+ * no name, no comparison.
+ *
+ * The tables are the process's, learned by the first install and read
+ * after it with no lock. That is sound because only a window's binding
+ * installs the style object (CSSStyleDeclaration is [Exposed=Window], so
+ * a worker's binding, on a thread of its own, never does: WORKERS.md),
+ * and a program makes its windows' bindings on the one thread that owns
+ * them, so the thread that reads the tables is the one that learned them.
+ * A second thread making window bindings would need the learning under a
+ * lock, or done before that thread starts. */
 #include "style_undrawn.h"
 #define DRAWN_MAX 512
 #define UNDRAWN_COUNT ((int32_t)(sizeof(kUndrawn) / sizeof(kUndrawn[0])))

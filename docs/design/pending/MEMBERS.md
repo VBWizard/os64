@@ -820,9 +820,8 @@ the indices and then the names, and the engine then asks
 enumerable (quickjs.c, `JS_GetOwnPropertyNamesInternal`), which fills in
 the value. `Object.keys(style)` and `for…in` therefore read every drawn
 name of the declaration. Chrome's listing is a list of 750 names a page
-walks rarely; slice 1 measures `Object.keys(style)` before and after, and
-if it is slow the read gets a cache of the declaration's parse for the
-length of one listing. The names are listed in Chrome's order, which is
+walks rarely; what it costs here, and the engine patch that removes the
+reads, are in § As measured. The names are listed in Chrome's order, which is
 strcmp's order of the listed spelling (`webkitAppRegion` among the `w`s),
 so each table keeps that order, made once with it, and a listing merges
 the two.
@@ -849,8 +848,10 @@ Every loop allocates exactly what it did. The read and write loops are
 the same within noise, so the shape is slice 1, not 1b (R4). The
 spellings loop is 7% slower: a `webkitTransform` was a shape's hash hit
 on the prototype and is now the name table's. A listing reads every drawn
-name's value, two milliseconds a listing here; the cache of one parse a
-listing (§ One shape) is the cure if a page is found that lists.
+name's value, because the engine reads each listed key's descriptor to
+learn that it is enumerable: about 2.1 ms and 6,250 allocations a listing
+here. DEBTS.md's row "Listing a style object's keys reads every name's
+value" holds it and its cure, an engine patch.
 
 The filter: the first round of measurement had the slice 20% slower on
 every loop, the prototype member's included, which no name lookup could

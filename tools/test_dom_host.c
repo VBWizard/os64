@@ -19,6 +19,10 @@ void d_free(os64_dom_t *, void *);
 void dom_frames_door_cases(void (*check)(int, const char *), bool (*settled)(void), void (*cut)(size_t),
                            bool (*cut_end)(void));
 
+/* Which profile this probe is (tools/test_dom_host.sh links one answer into
+ * each): true where every engine allocation reaches the count. */
+extern const bool dom_host_engine_counts_every_allocation;
+
 /* Internal installation seam, exercised without exposing child bindings in Yonder. */
 os64_dom_t *d_create_in_realm(os64_js_runtime_t *, os64_js_realm_t *,
     os64_html_document_t *, os64_page_state_t *, const os64_dom_options_t *, os64_js_outcome_t *);
