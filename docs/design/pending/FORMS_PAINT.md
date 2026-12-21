@@ -172,8 +172,9 @@ already running keeps its copy until restarted.
 - **P3, the field's look from its CSS**: the page's `frame()` draws the
   border and background and the widget only the content box's text,
   selection and caret; colour and font from the computed style; disabled
-  as Chrome draws it; readonly focusable, selectable and not editable.
-  Acceptance: fp1 E, F and G, and t10 at rest.
+  as Chrome draws it; readonly focusable, selectable and not editable; an
+  unfocused field showing its value's start (DEBTS).
+  Acceptance: fp1 E, F, G and H, and t10 at rest.
 - **Then the other kinds** (check, button, select) in one slice. An open
   dropdown's list stays on libui's layer above the page, as a popup does in
   other browsers.
