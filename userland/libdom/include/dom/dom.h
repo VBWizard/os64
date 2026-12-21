@@ -1588,7 +1588,11 @@ typedef struct {
  * when the style change event that made it was; whether that
  * event made it finished (the host's animations off: it ran at once);
  * whether it has a start (none while pending, nor for one cancelled then)
- * and that start; its delay, its active duration and when it was
+ * and its clock as an animation's is given, which its CSSTransition may
+ * have driven (local time = (now - start_ms) * rate, or hold_ms while
+ * `paused`); its delay, its active duration, its timing function as the
+ * computed style writes it (cut at `easing`'s size, so a longer one, a
+ * long `linear()`, reads back as no easing at all), and when it was
  * cancelled. Every time is on now_ms's clock. */
 enum { OS64_DOM_TRANSITION_PENDING, OS64_DOM_TRANSITION_RUNNING, OS64_DOM_TRANSITION_FINISHED,
        OS64_DOM_TRANSITION_CANCELLED };
@@ -1598,8 +1602,9 @@ typedef struct {
     const char *property;
     size_t property_len;
     int32_t state;
-    bool settled, born_finished, started;
-    double made_ms, start_ms, delay_ms, active_ms, cancel_ms;
+    bool settled, born_finished, started, paused;
+    double made_ms, start_ms, hold_ms, rate, delay_ms, active_ms, cancel_ms;
+    char easing[160];
 } os64_dom_css_transition_t;
 typedef struct {
     /* How many there are, in composite order, the style made current first
@@ -1610,7 +1615,10 @@ typedef struct {
     bool (*at)(void *opaque, int32_t i, os64_dom_css_animation_t *out);
     /* A script drives `id` from now on: its clock is the one given (as
      * `at` reads it), shown at once, and animation-play-state no longer
-     * moves it — the binding answers that property's changes itself. False
+     * moves it — the binding answers that property's changes itself. A
+     * transition's id is driven by its CSSTransition, and its cancel
+     * gives, in start_ms and hold_ms, when it was made and the local time
+     * reached then (TRANSITIONS.md § 7, A script's CSSTransition). False
      * when no animation has that id. */
     bool (*drive)(void *opaque, uint64_t id, bool paused, bool canceled, double start_ms, double hold_ms,
                   double rate);

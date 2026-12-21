@@ -87,7 +87,10 @@ every styled element to its style as of the last style change event. So:
   itself, never a mix at progress 0 or 1, which is not always that value
   (a colour going to `currentColor` loses the mark, a rotation going to a
   translation blends): a finished record's end read back as anything else
-  is a change nobody made, and starts another transition.
+  is a change nobody made, and starts another transition. A record a
+  script cancelled lays its end too, unless a newer record of the same
+  longhand is listed (§ 7, A script's `CSSTransition`); one the style
+  cancelled lays nothing.
 - An element the shown tree did not style (new, or inside a `display:
   none` element, whose children the style pass does not walk) has no
   before-change style and starts nothing, and nor does one the shown tree
@@ -300,7 +303,7 @@ sent before anything that replaced it.
 | The element leaves the document | — | CANCELLED | CANCELLED: cancel | CANCELLED: cancel, at the removed element (Chrome c19) | superseded: its end if unsent, no cancel | its cancel is still sent |
 | `display: none` on it or an ancestor | — | CANCELLED | CANCELLED: cancel | CANCELLED: cancel (Chrome c06) | superseded: its end if unsent, no cancel | sent |
 | `display: none` to shown, with a change | nothing starts (Chrome c07) | — | — | — | — | — |
-| A script cancels its `CSSTransition` (T4) | — | CANCELLED: cancel | CANCELLED: cancel | CANCELLED: cancel | nothing sent (§ 7) | — |
+| A script cancels its `CSSTransition` (T4) | — | CANCELLED: run, start (with no positive delay), cancel | CANCELLED: cancel | CANCELLED: cancel, at the local time it held (Chrome t7 g05) | stays FINISHED: nothing more sent (§ 7, Chrome t7 g06) | — |
 | The zoom changes | nothing starts | FINISHED at once: run, start, end (full duration) | FINISHED: start, end | FINISHED: end (full duration) | — | — |
 | The document goes away (navigation, a frame's document replaced) | — | the timeline goes with the page: no events | no events | no events | — | unsent events are dropped |
 | The window is covered, then shown | — | stays PENDING: no frame, no start | the clock runs on | the clock runs on; the first frame after shows its value now, and its update sends what was crossed, in order (for one finished while covered: start, end) | — | sent at the first frame |
@@ -641,6 +644,64 @@ window. Transitions ride the same paths:
   no script hears settles at every frame, since nothing would send its
   events.
 
+### A script's `CSSTransition` (T4)
+
+Chrome's answers are `captures/t7-chrome.json` (g01 to g10, a width
+transition of 1 s, linear unless said).
+
+- **What it is.** `getAnimations()` makes a `CSSTransition` the first
+  time it answers a record that is relevant (pending, or before or in its
+  active interval, and not cancelled), and the same object every time
+  after, while the record lives; the transitions come before the CSS
+  animations, in their composite order (§ 7; Chrome g08:
+  `CSSTransition:opacity, CSSTransition:width, CSSAnimation:spin`). Its
+  `transitionProperty` is the longhand; its effect is a `KeyframeEffect`
+  at the element with the record's timing: `duration` the record's
+  duration (the factor in it), `delay`, `fill: "backwards"`, `easing` the
+  transition's timing function, one iteration (g01: `ease-in` on the
+  effect, linear keyframes). A pending record's object is `running` and
+  `pending`, at `currentTime` 0 with no `startTime` (g09), and its start
+  comes at the next step, as any pending play's does; the host's frame
+  gives the record the same time (§ 7, `flow_timeline_ready`).
+- **A script drives the record** (`flow_timeline_drive`, as a
+  `CSSAnimation` drives its CSS animation): every change of the object's
+  clock goes to the host, the record takes it, and the tree shows the
+  value at once. A pending record so driven has its start. Its state
+  follows the clock it was given: `pause()` holds the value and sends
+  nothing (g02); a seek moves the value at once, and its end comes where
+  the new clock puts it (g03: `currentTime = 500` at 100 ms, the end at
+  600); `finish()` puts the record at its end, so the next step sends its
+  `transitionend` at the full duration and it is no longer relevant (g04);
+  a rate moves the end (g07).
+- **A script's cancel** is the host's at the time it is made: a record
+  short of its end is CANCELLED there, its clock held at the local time it
+  had reached, which its `transitioncancel` carries (g05: 0.183, the
+  `currentTime` then); one at or past its end stays FINISHED and sends no
+  cancel (g06). Either way it applies nothing from then on, so the
+  element shows its style's value (g05: 300px), and later layouts carry it
+  as it is until a step has listed it (§ 8), and start nothing (g05: a
+  color changed after, the width still 300px). That needs a rule of § 3's:
+  the tree on screen may still show the value the record had reached
+  (a script reads the style straight after its cancel, before any frame),
+  so a record a script cancelled lays its end into the before-change
+  style, the element's own value, unless a newer record of its longhand
+  is listed after it.
+- **The style's own end of it.** A record the style cancels (a retarget,
+  a reversal, `display: none`, the longhand leaving the list) cancels its
+  object at the next step: `idle`, no owning element (g09, g10); the new
+  record, if any, is a new object. A record that goes from the list
+  finished leaves its object `finished`. A reversal of a paused transition
+  shortens by the progress it holds (g10: held at 0.2, the reversed one's
+  end 0.200).
+- **Booked** (§ 12): the effect's `getKeyframes()` answers none, as a
+  `CSSAnimation`'s does, where Chrome's has the two values (g01); a
+  `CSSTransition` played again after its end is not designed: a record
+  that ended by its own clock moves again while it is kept, and one
+  cancelled, or finished by a cancel past its end or by the style, stays
+  as it ended, its object running as a script's animation with no effect
+  on the element; a clock run backwards past its start leaves the record
+  running.
+
 ## 8. The events, the handlers, the legacy types
 
 - **The host lists transition records to libdom** as it lists CSS
@@ -872,9 +933,13 @@ a zoom, a frame) is in § 12 or follows a ruling (§ 14).
 | A value read while a transition runs (DEBTS.md row) | A read answers from the tree on screen, which the last tick laid out; a frame's scripts, `requestAnimationFrame` callbacks among them, run before its tick, so they read the frame before's values, a frame behind Chrome (a page of its own, an 80 ms fade read by timers: `16: 1, 22: 1, 41: 0.806, 64: 0.57, 105: 0.409, 207: 0.4`) |
 | A style changed before the page is first laid out to be shown (DEBTS.md row) | A read at load is answered by a measured layout, which starts no transition, and the first layout to be shown compares with no tree: nothing starts. WPT's event pages change their styles at load, so none of their transitions run (`tools/wpt/expected/css/css-transitions.txt`) |
 | The transition handlers on an element | Own properties of `Element.prototype`, as every handler libdom gives an element is; Chrome's are `HTMLElement.prototype`'s (WPT `idlharness.html`'s four `HTMLElement interface: attribute ontransition*` lines) |
+| A `CSSTransition`'s keyframes (§ 7, A script's `CSSTransition`; DEBTS.md row) | `effect.getKeyframes()` answers an empty list, as a `CSSAnimation`'s does; Chrome's has the two values, linear (t7 g01) |
+| A `CSSTransition` played again after its end (§ 7; DEBTS.md row, with the next) | One whose record ended by its own clock moves the element again while the record is kept; one cancelled, or finished by a cancel past its end or by the style, runs as a script's animation and moves nothing |
+| A `CSSTransition` whose clock a script runs backwards past its start (§ 7) | Its record stays running, filling backwards at its start value (not captured in Chrome) |
 
 DEBTS.md's row "There are no CSS transitions" went in the slices that made
-it false (T2 for the running half, T3 for the events), with these rows
+it false (T2 for the running half, T3 for the events, T4 for the
+`CSSTransition` objects), with these rows
 written in its place.
 
 ## 13. The slices
@@ -933,10 +998,11 @@ made from records after T2, on top of that branch.
   `CSSTransition`s in composite order, `transitionProperty`, and a script's
   pause, seek, finish and cancel through `flow_timeline_drive` (a cancelled
   one stays cancelled through later layouts, and sends `transitioncancel`
-  unless it had finished). Proof: libdom host tests; WPT
-  `getAnimations.html` un-excluded in
-  `tools/wpt/expected/web-animations.txt` (its "Triggers a style change
-  event" test waits for a `transitionrun`, which T3 sends).
+  unless it had finished). Proof: the libdom, libflow and window host
+  tests. WPT `getAnimations.html` stays excluded in
+  `tools/wpt/expected/web-animations.txt`: its proof waits on the WPT
+  runner opening display frames, without which no update step runs there
+  and the page times out before its "Triggers a style change event" test.
 
 ## 14. Rulings
 
@@ -1360,3 +1426,70 @@ get (§ 6); what a running transition costs, and the reading's line
   T2 review changed the lines; 15 of its anchors, and 48 of
   `test_motion_mutants.py`'s, were already stale where this branch began
   and are left as they were.
+
+### T4, `CSSTransition` in `getAnimations()`
+
+- **The host hands libdom the record's clock** as a CSS animation's is
+  handed: `os64_dom_css_transition_t` gained `paused`, `hold_ms`, `rate`
+  and `easing` (the timing function as the computed style writes it,
+  `flow_easing_text`, libflow's own serializer), from libflow's
+  `flow_css_transition_t`, which gained the same. `started` is
+  `tr_started`: a record cancelled while pending has no start, and one a
+  script holds keeps the one it has.
+- **libflow drives a transition's record** (`flow_timeline_drive` →
+  `tr_drive`): the script's clock from then on, out of PENDING with it,
+  `flow_timeline_ready` and the frame leaving it alone. A canceled clock
+  is a cancel at `start_ms` where the local time had reached `hold_ms`:
+  CANCELLED there with `canceled` set (the tree built before applies
+  nothing from then on), or finished there at or past its end. Every
+  cancel, the style's and the script's, goes through `tr_cancel`, which
+  keeps a held or re-rated clock as the local time it had reached, from a
+  start at rate 1, so `transitioncancel`'s elapsed time is read the one
+  way. `flow_timeline_transitions_due` owes no end to a held clock or
+  one run back.
+- **libdom's `CSSTransition`** (`webanimation.c` § CSS transitions):
+  `tr_wrap` makes it on first sight of a relevant record (pending, or
+  running short of its end, or running back) and `css_find` finds it
+  again by the record's id; `getAnimations()` lists the transitions
+  first, in the host's composite order. One whose record the host has
+  cancelled is cancelled (`css_vanish`) after the host's loan, since a
+  cancel may run a page's getter; `css_vanish` leaves a finished one
+  finished. Its cancel keeps the current time it had (`css_cancel_local`),
+  which `css_push` sends with the time of the cancel. The step's seen
+  table reads the clock it is handed (`tr_seen_local`, `tr_when`), so a
+  held transition sends its end when a script moves it there and a rate
+  moves when it is sent. `transitionProperty` answers the longhand, and
+  `animationName` refuses a `CSSTransition`, on a prototype of its own
+  (`wa_tr_prototype`).
+- **Found by the window case**: a script's cancel followed at once by a
+  read of the style laid the element out against the tree on screen,
+  which still showed the value the record had reached, and so started a
+  second transition from there (the log read `idle:120px:1`, then a
+  second run and start). § 3's rule since: a record a script cancelled
+  lays its end into the before-change style, unless a newer record of
+  its longhand is listed, which the libflow cases pin both ways.
+- **Chrome's answers, captured** (t7, `captures/t7-chrome.json` in the
+  kit's transitions folder, g01 to g10): § 7's subsection cites each.
+- **Cases**: libdom `--web-animations` gained `wa_tr_objects` (the
+  order and the same objects, the timing, the drive, pause, seek, finish,
+  cancel at the time reached, finish then cancel, the host's cancel
+  turning its object idle and the new record's object pending); libflow
+  `--transitions` gained `transition_driven_cases` (held at 0 out of
+  pending and owing no frame, the script's start, a pause and a seek
+  shown at once, a rate's end, a cancel where it had reached carried
+  through a layout and counted, a restyle at the cancel starting
+  nothing, a newer record speaking over the cancelled one, a cancel past
+  the end finishing, a pending one cancelled with no start, the style
+  cancelling a held one where it held); the scripts host's
+  `transitions_object_cases` runs a page whose timers pause and cancel
+  the `CSSTransition` in the window loop.
+- **WPT `getAnimations.html` stays excluded**: the WPT runner opens no
+  display frame, so no update step runs there and the page times out
+  before its "Triggers a style change event" test (DEBTS.md's row for the
+  exclusion).
+- **Mutants written, not run**: `tools/test_transitions_mutants.py`
+  gained 28 breaks of the drive, the cancel, the before-change rule, the
+  hand-out, yonder's copy and libdom's object, clock and cancel (125 in
+  all), with the T2 and T3 anchors T4's lines moved put back where the
+  lines are now, and one name made unique; every anchor found once. No
+  other mutant harness has an anchor T4's lines moved.

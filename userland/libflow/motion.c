@@ -82,7 +82,9 @@ struct FTransitionStyles {
 // its reversing factor, its delay and its easing; its start and end values
 // are `block`'s two styles, its reversing-adjusted start value style
 // `rfrom` of `rblock` (TRANSITIONS.md § 4); while PENDING it is
-// paused at local time 0; `cancel_ms` is when it was cancelled;
+// paused at local time 0, and a script's CSSTransition driving its clock
+// (`scripted`, tr_drive) takes it out of PENDING with the clock it gives,
+// paused or not; `cancel_ms` is when it was cancelled;
 // `reported` when a frame's update has seen it finished or cancelled
 // (flow_timeline_settle), and the next layout leaves it out; `made_ms`
 // the time of the style change event that made it, and `generation` that
@@ -93,7 +95,7 @@ struct FRecord {
     garb_pseudo_t pseudo;       // GARB_PSEUDO_NONE for the element's own
     double start;               // on the face's clock, ms
     double hold;                // paused: how far it had run
-    double rate;                // 1, unless a script's CSSAnimation set another
+    double rate;                // 1, unless a script's CSSAnimation or CSSTransition set another
     bool paused;
     bool canceled;              // a script canceled it: it applies nothing
     uint64_t id;                // the same through every layout it lives through
@@ -105,7 +107,8 @@ struct FRecord {
     // animation-play-state as the last layout read it; and whether a
     // script's CSSAnimation drives the clock (flow_timeline_drive), which
     // then answers that property's changes itself (CSS Animations 2: they
-    // pause and play the CSSAnimation), so a layout leaves the clock alone.
+    // pause and play the CSSAnimation), so a layout leaves the clock alone;
+    // for a transition, whether a script's CSSTransition has driven it.
     bool style_paused, scripted;
     int32_t place;              // its place in its element's list
     int32_t index;              // its place in its timeline's records
@@ -224,12 +227,18 @@ bool flow_timeline_at(const flow_timeline_t *t, int32_t i, flow_css_animation_t 
     return true;
 }
 
+static void tr_drive(FRecord *r, const flow_css_clock_t *clock);
+
 bool flow_timeline_drive(flow_timeline_t *t, uint64_t id, const flow_css_clock_t *clock)
 {
     for (int32_t i = 0; t != NULL && i < t->n; i++) {
         FRecord *r = t->records[i];
         if (r->id != id)
             continue;
+        if (r->transition) {
+            tr_drive(r, clock);
+            return true;
+        }
         r->scripted = true;
         r->paused = clock->paused;
         r->canceled = clock->canceled;
@@ -544,6 +553,59 @@ static void tr_finish(FRecord *r, double now)
     r->start = now - tr_end(r);
 }
 
+// Cancelled at `now`. One with a start keeps the local time it had
+// reached as a clock running from `start` at rate 1, which is what its
+// transitioncancel's elapsed time is read from; a pending one keeps no
+// start (tr_started).
+static void tr_cancel(FRecord *r, double now)
+{
+    if (r->state == F_TR_RUNNING && (r->paused || r->rate != 1)) {
+        r->start = now - local_time(r, now);
+        r->paused = false;
+        r->rate = 1;
+    }
+    r->state = F_TR_CANCELLED;
+    r->cancel_ms = now;
+}
+
+// Whether it has a start: not while pending, nor once cancelled while it
+// was. A script's CSSTransition holding it keeps the start it has.
+static bool tr_started(const FRecord *r)
+{
+    return r->state != F_TR_PENDING && !(r->state == F_TR_CANCELLED && r->paused);
+}
+
+// A script's CSSTransition drives it (flow_timeline_drive). A cancel short
+// of the end cancels it where the script's clock had reached, and sets
+// `canceled`, the mark of a script's cancel: the tree already built
+// applies nothing from then on, and a later layout's before-change style
+// takes the record's end (f_transitions_before); at or past the end, it
+// finishes there.
+static void tr_drive(FRecord *r, const flow_css_clock_t *clock)
+{
+    if (r->state == F_TR_FINISHED || r->state == F_TR_CANCELLED)
+        return;
+    r->scripted = true;
+    if (clock->canceled) {
+        if (r->state == F_TR_RUNNING && clock->hold_ms >= tr_end(r)) {
+            tr_finish(r, clock->start_ms);
+            return;
+        }
+        if (r->state == F_TR_RUNNING) {
+            r->paused = true;
+            r->hold = clock->hold_ms;
+        }
+        tr_cancel(r, clock->start_ms);
+        r->canceled = true;
+        return;
+    }
+    r->state = F_TR_RUNNING;
+    r->paused = clock->paused;
+    r->start = clock->start_ms;
+    r->hold = clock->hold_ms;
+    r->rate = clock->rate;
+}
+
 void f_transition_styles_release(FTransitionStyles *b)
 {
     styles_release(b);
@@ -616,10 +678,24 @@ void f_transitions_before(const flow_timeline_t *t, const os64_html_node_t *n, d
     // change that starts another outdates a finished one whose end is not
     // the new value (§ 5), and one whose end is the new value starts
     // nothing. An outdated one lays nothing: the element's value is the
-    // one it took since, which the tree on screen holds.
-    for (const FRecord *r = f_map_get(&t->from->transitions, n); r != NULL; r = r->next)
-        if (r->state != F_TR_CANCELLED && !r->outdated)
+    // one it took since, which the tree on screen holds. One a script
+    // cancelled lays its end, the element's own value as of the change
+    // that made it, unless a newer record of its longhand speaks instead
+    // (the list is newest first): the tree on screen may have been laid
+    // out while it ran, and its value read back is a change nobody made
+    // (Chrome t7 g05: a cancel starts nothing).
+    const FRecord *head = f_map_get(&t->from->transitions, n);
+    for (const FRecord *r = head; r != NULL; r = r->next) {
+        if (r->state == F_TR_CANCELLED && r->canceled) {
+            const FRecord *newer = head;
+            while (newer != r && newer->prop != r->prop)
+                newer = newer->next;
+            if (newer == r)
+                f_value_take(r->prop, &r->block->styles[1].style, before);
+        } else if (r->state != F_TR_CANCELLED && !r->outdated) {
             (void)f_transition_value(r, now, before, alloc, ctx);
+        }
+    }
 }
 
 FTransitionStyles *f_transition_styles_new(const flow_style_t *before, const flow_style_t *after)
@@ -698,8 +774,7 @@ bool f_timeline_transitions_put(flow_timeline_t *t, const os64_html_node_t *n, d
         if (fate[i] == F_TR_OUTDATE)
             r->outdated = true;
         if (fate[i] == F_TR_CANCEL && (state == F_TR_PENDING || state == F_TR_RUNNING)) {
-            r->state = F_TR_CANCELLED;
-            r->cancel_ms = now;
+            tr_cancel(r, now);
         } else if (finish && (state == F_TR_PENDING || state == F_TR_RUNNING)) {
             tr_finish(r, now);
         }
@@ -831,8 +906,7 @@ bool f_timeline_end(flow_timeline_t *t, bool complete)
             if (ok && complete && state == F_TR_FINISHED) {
                 r->outdated = true;
             } else if (ok && complete && state != F_TR_CANCELLED) {
-                r->state = F_TR_CANCELLED;
-                r->cancel_ms = t->now;
+                tr_cancel(r, t->now);
             }
             continue;
         }
@@ -931,9 +1005,10 @@ bool flow_timeline_transition_at(const flow_timeline_t *t, int32_t i, flow_css_t
     const FRecord *r = t->records[t->tr_order[i]];
     *out = (flow_css_transition_t){.id = r->id, .node = r->node, .property = r->name, .property_len = r->len,
                                    .state = (flow_transition_state_t)r->state, .reported = r->reported,
-                                   .born_finished = r->born_finished, .started = !r->paused,
-                                   .made_ms = r->made_ms, .start_ms = r->start, .delay_ms = r->delay_ms,
-                                   .active_ms = r->duration_ms, .cancel_ms = r->cancel_ms};
+                                   .born_finished = r->born_finished, .started = tr_started(r),
+                                   .paused = r->paused, .made_ms = r->made_ms, .start_ms = r->start,
+                                   .hold_ms = r->hold, .rate = r->rate, .delay_ms = r->delay_ms,
+                                   .active_ms = r->duration_ms, .cancel_ms = r->cancel_ms, .easing = r->easing};
     return true;
 }
 

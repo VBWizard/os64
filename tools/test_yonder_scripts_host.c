@@ -22600,6 +22600,7 @@ int main(void)
     if(getenv("YONDER_TRANSITIONS_ONLY")) {
         transitions_window_cases();
         transitions_event_cases();
+        transitions_object_cases();
         os64_text_font_release(probe_font);
         check(os64_text_destroy(probe_text)==OS64_FONT_OK,"transitions: text released");
         check(live==0,"transitions: heap empty");
@@ -22680,6 +22681,7 @@ int main(void)
     animation_window_cases();
     transitions_window_cases();
     transitions_event_cases();
+    transitions_object_cases();
     classic_browser_cases();
     address_key_cases();
     interface_font_cases();

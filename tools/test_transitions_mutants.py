@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """One deliberate break at a time to CSS transitions running and sending
-their events (TRANSITIONS.md §§ 5-8, slices T2 and T3): transition.c's
+their events (TRANSITIONS.md §§ 5-8, slices T2 to T4): transition.c's
 rules, the records on the timeline and their clock, the transitions' step
 in libflow's styles, the reads between writes that must restyle (N2) and
 the restyles that must decline (N1), yonder's choice of which layouts are
-style change events, and libdom's seen table, phase table and order of
-the events — against the cases that state those rules: libflow's
---transitions and --restyle runs, the yonder window's host, and the DOM
-host's web animations and frames door parts. A mutant
-is CAUGHT when they fail, MISSED when they pass, which means a test is
-missing and gets written. A build failure is neither.
+style change events, libdom's seen table, phase table and order of the
+events, and a script's CSSTransition driving its record — against the
+cases that state those rules: libflow's --transitions and --restyle runs,
+the yonder window's host, and the DOM host's web animations and frames
+door parts. A mutant is CAUGHT when they fail, MISSED when they pass,
+which means a test is missing and gets written. A build failure is
+neither.
 
 The shape is test_motion_mutants.py's: each mutant is applied to the
 worktree's copy of its file, its cases are run, and the file is put back
@@ -160,12 +161,13 @@ mutants = [
      '    return same_value(p, a, b);', TRANS),
     # motion.c: the records and their clock.
     ('a-finished-one-leaves-its-half-on-screen', MOTION,
-     '        if (r->state != F_TR_CANCELLED && !r->outdated)\n            (void)f_transition_value(r, now, before, alloc, ctx);',
-     '        if (r->state != F_TR_CANCELLED && !r->outdated && tr_state(r, now) != F_TR_FINISHED)\n'
+     '        } else if (r->state != F_TR_CANCELLED && !r->outdated) {\n'
+     '            (void)f_transition_value(r, now, before, alloc, ctx);',
+     '        } else if (r->state != F_TR_CANCELLED && !r->outdated && tr_state(r, now) != F_TR_FINISHED) {\n'
      '            (void)f_transition_value(r, now, before, alloc, ctx);', TRANS),
     ('an-outdated-end-is-laid-in', MOTION,
-     '        if (r->state != F_TR_CANCELLED && !r->outdated)\n',
-     '        if (r->state != F_TR_CANCELLED)\n', TRANS),
+     '        } else if (r->state != F_TR_CANCELLED && !r->outdated) {\n',
+     '        } else if (r->state != F_TR_CANCELLED) {\n', TRANS),
     ('nothing-is-outdated', MOTION,
      '        if (fate[i] == F_TR_OUTDATE)\n            r->outdated = true;',
      '        (void)0;', TRANS),
@@ -174,7 +176,7 @@ mutants = [
      '', TRANS),
     ('a-cancel-is-not-kept', MOTION,
      '        if (fate[i] == F_TR_CANCEL && (state == F_TR_PENDING || state == F_TR_RUNNING)) {\n'
-     '            r->state = F_TR_CANCELLED;',
+     '            tr_cancel(r, now);',
      '        if (fate[i] == F_TR_CANCEL && (state == F_TR_PENDING || state == F_TR_RUNNING)) {\n'
      '            r->state = F_TR_FINISHED;', TRANS),
     ('a-start-is-not-pending', MOTION,
@@ -208,8 +210,8 @@ mutants = [
      '        FTrState state = tr_state(was, now);\n        if (fate[i] == F_TR_OUTDATE && state == F_TR_FINISHED)\n'
      '            continue;\n        FRecord *r = tr_carry(t, was);', TRANS + ' && ' + WINDOW),
     ('born-finished-is-not-handed-on', MOTION,
-     '                                   .born_finished = r->born_finished, .started = !r->paused,',
-     '                                   .started = !r->paused,', WINDOW),
+     '                                   .born_finished = r->born_finished, .started = tr_started(r),',
+     '                                   .started = tr_started(r),', WINDOW),
     ('settle-counts-nothing-cancelled', MOTION,
      '        if (state == F_TR_CANCELLED)\n            t->counts.cancelled++;',
      '        if (state == F_TR_CANCELLED)\n            (void)0;', TRANS),
@@ -292,7 +294,7 @@ mutants = [
      '    if ((was == TR_IDLE || was == TR_BEFORE) && phase != TR_BEFORE)',
      '    if (was == TR_IDLE || was == TR_BEFORE)', DOM),
     ('a-start-is-at-the-run', WA,
-     '    double start_at = run_at + (s->started ? fmax(s->delay, 0) : 0);',
+     '    double start_at = s->started ? tr_when(s, fmax(s->delay, 0), now) : run_at;',
      '    double start_at = run_at;', DOM),
     ('a-negative-delay-elapses-nothing', WA,
      '    double from = fmin(fmax(-s->delay, 0), s->active);',
@@ -310,7 +312,12 @@ mutants = [
      '            tr_queue(dom, first, "transitioncancel", tr_active_at(first, now), now);',
      '            (void)first;', DOM),
     ('a-step-nobody-hears-lists-nothing', WA,
-     '        if (r.id > dom->wa_tr_listed) dom->wa_tr_listed = r.id;\n        if (!listening) continue;',
+     '        if (r.id > dom->wa_tr_listed) dom->wa_tr_listed = r.id;\n'
+     '        DWaAnimation *a = css_find(dom, r.id);\n'
+     '        if (a != NULL && r.state != OS64_DOM_TRANSITION_CANCELLED) a->css_pass = pass;\n'
+     '        if (!listening) continue;',
+     '        DWaAnimation *a = css_find(dom, r.id);\n'
+     '        if (a != NULL && r.state != OS64_DOM_TRANSITION_CANCELLED) a->css_pass = pass;\n'
      '        if (!listening) continue;\n        if (r.id > dom->wa_tr_listed) dom->wa_tr_listed = r.id;', DOM),
     ('seeding-hears-what-a-step-listed', WA,
      '        tr_events(dom, &r, i, now, seeding && (r.id <= listed || r.settled));',
@@ -334,12 +341,12 @@ mutants = [
     ('a-listener-hears-the-past', WA,
      '        tr_events(dom, &r, i, now, seeding && (r.id <= listed || r.settled));',
      '        tr_events(dom, &r, i, now, false);', DOM),
-    ('a-pending-one-is-not-due', WA,
+    ('a-pending-step-is-not-due', WA,
      '    if (tr_heard && dom->wa_tr_pending) return 0;',
      '', DOM),
     ('a-transition-end-is-not-due', WA,
-     '    return s->start + s->delay + s->active;\n}',
-     '    return INFINITY;\n}', DOM),
+     '    double b = s->rate > 0 ? (local < s->delay ? s->delay : local < end ? end : NAN)',
+     '    double b = s->rate > 0 ? (local < s->delay ? s->delay : NAN)', DOM),
     ('events-sorted-unstably', WA,
      '        while (*at != NULL && !(event_when(e) < event_when(*at))) at = &(*at)->next;',
      '        while (*at != NULL && event_when(*at) < event_when(e)) at = &(*at)->next;', DOM),
@@ -364,6 +371,96 @@ mutants = [
     ('yonder-settles-what-the-step-never-saw', YONDER,
      '        if (flow_timeline_transitions(p->timeline) == 0 || p->tr_stepped == s_tr_frame)',
      '        if (flow_timeline_transitions(p->timeline) == 0)', WINDOW),
+
+    # T4: a script's CSSTransition (§ 7, A script's CSSTransition). libflow:
+    # the drive of a transition's record and the before-change value of
+    # one a script cancelled.
+    ('a-transition-is-driven-as-an-animation', MOTION,
+     '            tr_drive(r, clock);\n            return true;',
+     '            r->scripted = true;\n            return true;', TRANS + ' && ' + WINDOW),
+    ('a-cancel-past-the-end-cancels', MOTION,
+     '        if (r->state == F_TR_RUNNING && clock->hold_ms >= tr_end(r)) {',
+     '        if (false) {', TRANS),
+    ('a-script-cancel-leaves-no-mark', MOTION,
+     '        tr_cancel(r, clock->start_ms);\n        r->canceled = true;',
+     '        tr_cancel(r, clock->start_ms);', TRANS + ' && ' + WINDOW),
+    ('a-script-cancel-forgets-where-it-reached', MOTION,
+     '            r->paused = true;\n            r->hold = clock->hold_ms;\n        }\n        tr_cancel',
+     '            r->paused = true;\n        }\n        tr_cancel', TRANS + ' && ' + WINDOW),
+    ('a-cancel-forgets-a-held-clock', MOTION,
+     '    if (r->state == F_TR_RUNNING && (r->paused || r->rate != 1)) {',
+     '    if (false) {', TRANS),
+    ('a-pending-one-cancelled-has-a-start', MOTION,
+     '    return r->state != F_TR_PENDING && !(r->state == F_TR_CANCELLED && r->paused);',
+     '    return r->state != F_TR_PENDING;', TRANS),
+    ('a-driven-one-is-never-held', MOTION,
+     '    r->state = F_TR_RUNNING;\n    r->paused = clock->paused;',
+     '    r->state = F_TR_RUNNING;\n    r->paused = false;', TRANS + ' && ' + WINDOW),
+    ('a-script-cancel-lays-nothing-before', MOTION,
+     '            if (newer == r)\n                f_value_take',
+     '            if (0)\n                f_value_take', TRANS + ' && ' + WINDOW),
+    ('a-script-cancel-speaks-over-a-newer-record', MOTION,
+     '            while (newer != r && newer->prop != r->prop)',
+     '            while (newer != r)', TRANS),
+    ('the-hand-out-says-a-cancelled-pending-one-started', MOTION,
+     '.started = tr_started(r),',
+     '.started = r->state != F_TR_PENDING,', DOM + ' && ' + TRANS),
+    # yonder: the clock handed to libdom.
+    ('yonder-hands-on-no-hold', YONDER,
+     '                                       .start_ms = t.start_ms, .hold_ms = t.hold_ms, .rate = t.rate,',
+     '                                       .start_ms = t.start_ms, .rate = t.rate,', WINDOW),
+    ('yonder-hands-on-no-easing', YONDER,
+     '    (void)flow_easing_text(&t.easing, out->easing, sizeof(out->easing));',
+     '    out->easing[0] = 0;', WINDOW + ' && ' + DOM),
+    # libdom: the CSSTransition, its clock and its cancel.
+    ('getanimations-lists-no-transition', WA,
+     '        if (a == NULL && mine && tr_record_relevant(dom, &r)) a = tr_wrap(dom, ctx, &r);',
+     '        if (false) a = tr_wrap(dom, ctx, &r);', DOM + ' && ' + WINDOW),
+    ('getanimations-keeps-a-cancelled-transition', WA,
+     '        if (a != NULL && r.state == OS64_DOM_TRANSITION_CANCELLED) {',
+     '        if (false) {', DOM),
+    ('a-pending-record-is-not-pending', WA,
+     '    if (r->state == OS64_DOM_TRANSITION_PENDING) {\n        a->held = 0;\n        a->pending_play = true;',
+     '    if (r->state == OS64_DOM_TRANSITION_PENDING) {\n        a->held = 0;\n        a->pending_play = false;', DOM),
+    ('a-held-record-runs', WA,
+     '    } else if (r->paused) {\n        a->held = r->hold_ms;',
+     '    } else if (false) {\n        a->held = r->hold_ms;', DOM),
+    ('a-wrapped-transition-has-no-delay', WA,
+     '    t.delay_ms = r->delay_ms;\n    t.iterations = 1;',
+     '    t.iterations = 1;', DOM),
+    ('a-wrapped-transition-fills-nothing', WA,
+     '    t.fill = GARB_FILL_BACKWARDS;\n    /* What',
+     '    t.fill = GARB_FILL_NONE;\n    /* What', DOM),
+    ('a-wrapped-transition-is-linear', WA,
+     '    if (!easing_read(r->easing, os64_strlen(r->easing), &t.easing)) os64_memset(&t.easing, 0, sizeof(t.easing));',
+     '    os64_memset(&t.easing, 0, sizeof(t.easing));', DOM),
+    ('a-finished-record-is-relevant', WA,
+     '    return r->rate < 0 || tr_local(r, css_face_now(dom)) < r->delay_ms + r->active_ms;',
+     '    return true;', DOM),
+    ('a-script-cancel-says-no-time', WA,
+     '        start = css_face_now(dom);\n        hold = a->css_cancel_local;',
+     '        hold = a->css_cancel_local;', DOM + ' && ' + WINDOW),
+    ('a-script-cancel-says-nowhere', WA,
+     '        a->css_cancel_local = isnan(t) ? 0 : t;',
+     '        a->css_cancel_local = 0;', DOM + ' && ' + WINDOW),
+    ('a-finished-transition-is-cancelled-when-it-goes', WA,
+     '    if (!a->css_transition || play_state(a) != WA_FINISHED) css_quietly(ctx, cancel(ctx, a));',
+     '    css_quietly(ctx, cancel(ctx, a));', DOM),
+    ('the-step-finds-no-transition', WA,
+     '        if (a != NULL && r.state != OS64_DOM_TRANSITION_CANCELLED) a->css_pass = pass;',
+     '        (void)a;', DOM),
+    ('a-css-transition-has-no-property', WA,
+     '"Expected a CSSTransition");\n        return JS_NewStringLen(ctx, a->css_name, a->css_name_len);',
+     '"Expected a CSSTransition");\n        return JS_NewStringLen(ctx, "", 0);', DOM + ' && ' + WINDOW),
+    ('a-held-clock-is-due', MOTION,
+     '        if (r->paused || r->rate <= 0)\n            continue;           // a clock held',
+     '        if (r->rate <= 0)\n            continue;           // a clock held', TRANS),
+    ('a-held-transition-sends-its-end-by-the-clock', WA,
+     '    if (!s->started || s->phase == TR_CANCELLED || s->paused || s->rate == 0) return INFINITY;',
+     '    if (!s->started || s->phase == TR_CANCELLED) return INFINITY;', DOM),
+    ('the-seen-clock-ignores-the-rate', WA,
+     '    return s->paused ? s->hold : (at - s->start) * s->rate;',
+     '    return s->paused ? s->hold : (at - s->start);', DOM),
 ]
 
 caught, missed, unbuilt = [], [], []
