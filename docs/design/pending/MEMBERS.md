@@ -819,7 +819,10 @@ else: `cssText`, `length`, `parentRule`, `cssFloat` (an accessor, as
 Chrome's is), and the five methods. The three spellings of every drawn
 name stop being accessors on the prototype, which gives back their
 function objects and properties in every realm (§ Slices, slice 1's
-measurement).
+measurement). Two WPT pages in css/cssom assert the standard's shape, an
+attribute on the prototype, and fail here as they fail in Chrome 159:
+`cssstyledeclaration-properties.html` and the `CSSPageDescriptors ... must
+inherit property "margin…"` lines of `idlharness.html`.
 
 Chrome 159's answers on `pages/review1.html`, which are the rules:
 
@@ -1488,6 +1491,10 @@ handlers, and kept for `offset*`, `focus`, `blur` and `click`.
   `members/pages/wattr.html`). On the body, Chrome compiles no
   `onunhandledrejection` or `onrejectionhandled` attribute (its property
   is there); Firefox and HTML do, and so does yonder, which raises both.
+  Chrome alone treats the outer `<svg>` like a body: its `onerror`,
+  `onresize` and `onscroll` attributes set window's handler. Firefox and
+  the standard do not, and neither does yonder; it is not built and has
+  no DEBTS row.
 - **The media holders**: `onencrypted` and `onwaitingforkey` on
   HTMLMediaElement, `onenterpictureinpicture` and `onleavepictureinpicture`
   on HTMLVideoElement, each with its holder's brand check.

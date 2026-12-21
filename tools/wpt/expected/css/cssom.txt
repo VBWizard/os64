@@ -6,7 +6,6 @@
 # Slice 1b: getComputedStyle's declaration: live, read-only, empty for a
 # detached element, in CSSOM's order, resolved values. Each fails with the
 # switch off.
-cssstyledeclaration-properties.html	CSS Test: CSSStyleDeclaration properties are defined as WebIDL attributes, not using getOwnPropertyNames()
 computed-style-001.html	inherited_property_values
 computed-style-001.html	property_values
 computed-style-001.html	relative_property_values
@@ -498,7 +497,6 @@ cssstyledeclaration-mutability.html	getComputedStyle's CSSStyleDeclaration is no
 cssstyledeclaration-mutationrecord-001.html	CSSStyleDeclaration.setPropertyValue queues a mutation record when serialization is changed
 cssstyledeclaration-mutationrecord-002.html	CSSStyleDeclaration.setPropertyValue doesn't queue a mutation record when setting invalid values
 cssstyledeclaration-mutationrecord-005.html	CSSStyleDeclaration.setPropertyValue doesn't queue a mutation record when setting invalid values
-cssstyledeclaration-properties.html	CSS Test: CSSStyleDeclaration properties are defined as WebIDL attributes, not using getOwnPropertyNames()
 cssstyledeclaration-removeProperty-all.html	CSSStyleDeclaration.removeProperty("all") 1
 cssstyledeclaration-setter-attr.html	Setting an invalid property via the declaration setter doesn't create a declaration
 cssstyledeclaration-setter-attr.html	Setting an invalid value via the declaration setter doesn't create a declaration
@@ -896,15 +894,6 @@ idlharness.html	CSSImportRule interface: existence and properties of interface p
 idlharness.html	CSSImportRule interface: existence and properties of interface prototype object's "constructor" property
 idlharness.html	CSSImportRule interface: existence and properties of interface prototype object's @@unscopables property
 idlharness.html	CSSImportRule must be primary interface of sheet.cssRules[0]
-idlharness.html	CSSPageDescriptors interface: sheet.cssRules[2].style must inherit property "margin" with the proper type
-idlharness.html	CSSPageDescriptors interface: sheet.cssRules[2].style must inherit property "margin-bottom" with the proper type
-idlharness.html	CSSPageDescriptors interface: sheet.cssRules[2].style must inherit property "margin-left" with the proper type
-idlharness.html	CSSPageDescriptors interface: sheet.cssRules[2].style must inherit property "margin-right" with the proper type
-idlharness.html	CSSPageDescriptors interface: sheet.cssRules[2].style must inherit property "margin-top" with the proper type
-idlharness.html	CSSPageDescriptors interface: sheet.cssRules[2].style must inherit property "marginBottom" with the proper type
-idlharness.html	CSSPageDescriptors interface: sheet.cssRules[2].style must inherit property "marginLeft" with the proper type
-idlharness.html	CSSPageDescriptors interface: sheet.cssRules[2].style must inherit property "marginRight" with the proper type
-idlharness.html	CSSPageDescriptors interface: sheet.cssRules[2].style must inherit property "marginTop" with the proper type
 idlharness.html	CSSPageRule interface: sheet.cssRules[2] must inherit property "selectorText" with the proper type
 idlharness.html	CSSPageRule interface: sheet.cssRules[2] must inherit property "style" with the proper type
 idlharness.html	CSSRule interface object length
