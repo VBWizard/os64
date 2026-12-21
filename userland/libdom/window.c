@@ -720,10 +720,7 @@ static int reset(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *form)
  * followed, a form submitted or reset (not by a disabled button). Both
  * element.click() and script-dispatched clicks of MouseEvent and its heirs
  * come here, as do native pointer clicks. Legacy host clicks retain host defaults.
- * A label with a labelled control has one too, for a click whose target is
- * not inside interactive content within the label (the control itself
- * included, which has its own): it focuses the control and clicks it
- * (Chrome's d05 and p09). */
+ * A label's is d_activation_for's, since it depends on the click. */
 bool d_activation_has(const os64_html_node_t *node)
 {
     if (html_element(node, OS64_HTML_TAG_A) || html_element(node, OS64_HTML_TAG_AREA))
@@ -734,15 +731,29 @@ bool d_activation_has(const os64_html_node_t *node)
          type_is(node, "image", false) || type_is(node, "reset", false) || type_is(node, "button", false));
 }
 
-/* HTML's interactive content, as far as a label's activation asks. */
+/* HTML's interactive content, as Chrome's label activation reads it: a
+ * click on any of these inside a label is its own and not the label's
+ * (FOCUS.md p09, and a capture of details, audio and video with controls,
+ * and img with usemap). Chrome does not count an object with usemap, so
+ * neither does this. */
 static bool interactive(const os64_html_node_t *node)
 {
     if (d_activation_has(node)) return true;
     if (html_element(node, OS64_HTML_TAG_INPUT)) return !type_is(node, "hidden", false);
+    if (html_element(node, OS64_HTML_TAG_AUDIO) || html_element(node, OS64_HTML_TAG_VIDEO))
+        return os64_html_attr_ns(node, NULL, "controls") != NULL;
+    if (html_element(node, OS64_HTML_TAG_IMG)) return os64_html_attr_ns(node, NULL, "usemap") != NULL;
     return html_element(node, OS64_HTML_TAG_SELECT) || html_element(node, OS64_HTML_TAG_TEXTAREA) ||
-        html_element(node, OS64_HTML_TAG_IFRAME) || html_element(node, OS64_HTML_TAG_LABEL);
+        html_element(node, OS64_HTML_TAG_IFRAME) || html_element(node, OS64_HTML_TAG_LABEL) ||
+        html_element(node, OS64_HTML_TAG_DETAILS);
 }
 
+/* Whether `node` has activation behaviour for a click whose target is
+ * `target`: d_activation_has's answer, except for a label. A label with a
+ * labelled control has one for a click whose target is not inside
+ * interactive content within the label (the control itself included, which
+ * has its own): it focuses the control and clicks it (Chrome's d05 and
+ * p09). */
 bool d_activation_for(const os64_html_node_t *node, const os64_html_node_t *target)
 {
     if (!html_element(node, OS64_HTML_TAG_LABEL)) return d_activation_has(node);

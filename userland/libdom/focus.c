@@ -188,43 +188,51 @@ static int fire(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, c
     return d_event_in_task(dom, ctx, node, &ev, &prevented, outcome) < 0 ? -1 : 0;
 }
 
-/* The steps, for `target` (an element this binding's window tree holds,
- * found focusable by the caller), or NULL to unfocus. 0, or -1 with an
- * exception pending when the binding refused its own storage. */
-static int steps(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *target, os64_js_outcome_t *outcome)
+/* The steps' second half, once `old` has been let go: `target` takes the
+ * focus, unless the listeners took it out of the tree. */
+static int steps_to(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *old,
+                    const os64_html_node_t *target, os64_js_outcome_t *outcome)
 {
-    const os64_html_node_t *old = d_focus_now(dom);
-    if (target == old) return 0;
-    if (old != NULL) {
-        /* Held across its own events: a listener may move it, or remove it. */
-        os64_html_hold(dom->document, old);
-        focus_set(dom, NULL);
-        int result = 0;
-        if (commit(dom, old, true))
-            result = fire(dom, ctx, old, "change", true, OS64_DOM_EVENT_PLAIN, NULL, outcome);
-        if (result == 0) result = fire(dom, ctx, old, "blur", false, OS64_DOM_EVENT_FOCUS, target, outcome);
-        bool moved = d_focus_now(dom) != NULL;
-        if (result == 0)
-            result = fire(dom, ctx, old, "focusout", true, OS64_DOM_EVENT_FOCUS, moved ? NULL : target, outcome);
-        moved = moved || d_focus_now(dom) != NULL;
-        if (!moved && target == NULL) ask(dom, old, OS64_DOM_ACTIVATE_BLUR);
-        os64_html_release(dom->document, old);
-        if (result < 0 || moved || target == NULL) return result;
-        /* The listeners may have taken the target out of the tree. */
-        if (!d_in_window_tree(dom, target)) {
-            ask(dom, old, OS64_DOM_ACTIVATE_BLUR);
-            return 0;
-        }
+    if (!d_in_window_tree(dom, target)) {
+        if (old != NULL) ask(dom, old, OS64_DOM_ACTIVATE_BLUR);
+        return 0;
     }
-    if (target == NULL) return 0;
     focus_set(dom, target);
     (void)commit(dom, target, false);
-    os64_html_hold(dom->document, target);
     int result = fire(dom, ctx, target, "focus", false, OS64_DOM_EVENT_FOCUS, old, outcome);
     if (result == 0 && d_focus_now(dom) == target)
         result = fire(dom, ctx, target, "focusin", true, OS64_DOM_EVENT_FOCUS, old, outcome);
     if (d_focus_now(dom) == target) ask(dom, target, OS64_DOM_ACTIVATE_FOCUS);
-    os64_html_release(dom->document, target);
+    return result;
+}
+
+/* The steps, for `target` (an element this binding's window tree holds,
+ * found focusable by the caller), or NULL to unfocus. 0, or -1 with an
+ * exception pending when the binding refused its own storage. Both
+ * elements are held from entry to every return: a listener may move the
+ * focus, or take either out of the tree and drop the last other hold. */
+static int steps(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *target, os64_js_outcome_t *outcome)
+{
+    const os64_html_node_t *old = d_focus_now(dom);
+    if (target == old) return 0;
+    if (old != NULL) os64_html_hold(dom->document, old);
+    if (target != NULL) os64_html_hold(dom->document, target);
+    int result = 0;
+    bool moved = false;
+    if (old != NULL) {
+        focus_set(dom, NULL);
+        if (commit(dom, old, true))
+            result = fire(dom, ctx, old, "change", true, OS64_DOM_EVENT_PLAIN, NULL, outcome);
+        if (result == 0) result = fire(dom, ctx, old, "blur", false, OS64_DOM_EVENT_FOCUS, target, outcome);
+        moved = d_focus_now(dom) != NULL;
+        if (result == 0)
+            result = fire(dom, ctx, old, "focusout", true, OS64_DOM_EVENT_FOCUS, moved ? NULL : target, outcome);
+        moved = moved || d_focus_now(dom) != NULL;
+        if (!moved && target == NULL) ask(dom, old, OS64_DOM_ACTIVATE_BLUR);
+    }
+    if (result == 0 && !moved && target != NULL) result = steps_to(dom, ctx, old, target, outcome);
+    if (target != NULL) os64_html_release(dom->document, target);
+    if (old != NULL) os64_html_release(dom->document, old);
     return result;
 }
 
@@ -308,6 +316,15 @@ os64_js_status_t os64_dom_focus_at(os64_dom_t *dom, const os64_html_node_t *node
         JS_FreeValue(ctx, error);
     }
     return d_task_finish(dom, outcome);
+}
+
+bool os64_dom_focus_adopt(os64_dom_t *dom, const os64_html_node_t *node)
+{
+    if (dom == NULL || dom->closed || node == NULL || !d_delivery_active(dom) ||
+        !os64_html_owns_node(dom->document, node) || !d_focusable(dom, node, true))
+        return false;
+    focus_set(dom, node);
+    return true;
 }
 
 void d_focus_drain(os64_dom_t *dom)

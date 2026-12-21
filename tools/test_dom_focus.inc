@@ -308,6 +308,17 @@ static void dom_focus_press_cases(void)
         /* p09: a click on a field inside its label is the field's alone. */
         "const w=document.createElement('label');w.innerHTML='w <input id=w>';document.body.append(w);"
         "$('w').addEventListener('click',c);$('w').click();is(clicks,2,'p09 one click at the field');"
+        /* f5 (Chrome 159): a click on a summary, on an audio or video with
+         * controls, or on an img with usemap inside a label is its own; on
+         * a video without controls, a plain img or an object with usemap it
+         * is the label's. */
+        "{const L=document.createElement('label');document.body.append(L);"
+        "const k=document.createElement('input');L.append(k);let n=0;k.addEventListener('click',()=>n++);"
+        "for(const [h,own] of [['<details><summary>s</summary></details>',1],['<audio controls></audio>',1],"
+        "['<video controls></video>',1],['<img usemap=#m>',1],['<video></video>',0],['<img>',0],"
+        "['<object usemap=#m></object>',0]]){const s=document.createElement('span');s.innerHTML=h;L.prepend(s);"
+        "const t=s.querySelector('summary')||s.firstChild;const was=n;t.click();"
+        "is(n-was,own?0:1,'f5 '+h);s.remove()}L.remove()}"
         /* A label whose click is cancelled does nothing. */
         "$('b').focus();take();const stop=e=>e.preventDefault();$('lab').addEventListener('click',stop);$('lab').click();"
         "is(document.activeElement,$('b'),'a cancelled label click');is(clicks,2,'no click at its control');"
@@ -324,8 +335,35 @@ static void dom_focus_press_cases(void)
     fixture_free(&f);
 }
 
+/* A blur listener that takes both elements out of the tree, the one left
+ * and the one the focus was going to (a delegate no wrapper holds): the
+ * steps hold both to their end, and nothing is focused after. */
+static void dom_focus_detach_case(void)
+{
+    DomFixture f = focus_fixture(true);
+    if (!fixture_ready(&f)) return;
+    focus_asks_focus = focus_asks_blur = 0;
+    dom_script(&f, STORAGE_ASSERT FOCUS_LOG
+        "{const box=document.createElement('div');document.body.appendChild(box);"
+        "box.innerHTML='<input id=left><div id=dhost></div>';"
+        "$('dhost').attachShadow({mode:'open',delegatesFocus:true}).innerHTML='<input>';"
+        "$('left').focus();take();"
+        "$('left').addEventListener('blur',()=>{box.textContent=''});"
+        "let out=0;$('left').addEventListener('focusout',()=>out++);"
+        "$('dhost').focus();is(out,1,'detached: its focusout at the element');"
+        "is(document.activeElement,document.body,'detached: nothing focused');"
+        /* The log listens at the document: the blur is heard there before
+         * its listener detaches the box, the focusout's path no longer
+         * reaches it. */
+        "is(take(),'blur left rel dhost act body','detached: the blur, and nothing at the shadow input')}",
+        "focus: a blur listener detaches both elements");
+    check(focus_asks_focus == 1 && focus_asks_blur == 1, "focus: the detached move asks the host to let go");
+    fixture_free(&f);
+}
+
 static void dom_focus_cases(void)
 {
+    dom_focus_detach_case();
     dom_focus_step_cases();
     dom_focus_reentry_cases();
     dom_focus_shape_cases();
