@@ -97,11 +97,14 @@ An element is focusable when every test passes, cheapest first:
 
 1. It is connected, in a document with a browsing context.
 2. It is a FOCUSABLE KIND (c07): `input` but not `type=hidden`; `button`,
-   `select`, `textarea`; `a` and `area` with `href` in no namespace (an
-   `area` in a `map` an image uses), SVG `a` with `href`; `iframe`;
-   `summary` that is its `details`' first summary; `audio` and `video`
-   with `controls`; an element whose `tabindex` parses as an integer
-   (`-1` included, d08); an editing host (`contenteditable`). Readonly
+   `select`, `textarea`; `a` and `area` with `href` in no namespace (any
+   `area` with `href`, whether or not an image uses its `map`), SVG `a`
+   with `href`; `iframe`; `summary` that is its `details`' first summary;
+   `audio` and `video` with `controls`; an element whose `tabindex` parses
+   as an integer (`-1` included, d08); an editing host as the code reads
+   one: `contenteditable` true or `plaintext-only` on an element whose
+   parent does not carry the attribute itself (editability inherited from
+   further up, or `false` between, is not read; a DEBTS row). Readonly
    inputs and radios are focusable. `label`, `body` and `html` are not
    (c07, d01).
 3. It is not disabled: its own `disabled`, or a disabled `fieldset`
@@ -150,8 +153,11 @@ stands then (`os64_dom_focused`, new) and puts its keyboard focus there:
 - NONE: the view takes the focus, as a press on empty page does today.
 
 Asks coalesce by reading the state, so a script that calls `focus()` a
-hundred times in one task moves the widget once, and the eight-ask limit
-(`g.asks`) no longer loses a focus. **Following never runs a step**: yonder
+hundred times in one task moves the widget once, and inside the focused
+document the eight-ask limit (`g.asks`) no longer loses a focus: the
+reconcile reads the state whether an ask arrived or not. A `focus()` into
+another document still needs its ask to arrive, since the reconcile reads
+only the focused document's. **Following never runs a step**: yonder
 setting a widget's focus because libdom asked must not send events back,
 which today's `focus_follow` would (it queues IN_BLUR and IN_FOCUS from any
 widget focus change). The follow records the widget it set as the one the
@@ -163,11 +169,28 @@ step anyway, so a missed suppression costs nothing but the request.
 **RECONCILING, ASK OR NO ASK.** A follow driven by asks alone misses the
 moves that run no step: a press whose `mousedown` was prevented (p01), or
 whose focus a listener took away again (p02), may have moved libui's focus
-inside the press, and no ask comes to put it back. So after every press
-task and every Tab, yonder RECONCILES: it reads libdom's state and puts its
-keyboard focus where § 3's rules say, whether or not an ask was queued. A
-widget already holding the focus it should have is left alone, caret and
-all. The reconcile is the same function the ask's performance calls.
+inside the press, and no ask comes to put it back. So at the end of every
+window event's inputs (`inputs_run`), presses and Tabs among them, yonder
+RECONCILES: it reads the focused document's state and puts its keyboard
+focus where § 3's rules say, whether or not an ask was queued. A widget
+already holding the focus it should have is left alone, caret and all. The
+reconcile is the same function the ask's performance calls
+(`focus_to_dom`).
+
+**The keyboard moves only while it is the page's.** While the person is in
+the window's own controls (the address field, the bar), neither a
+reconcile nor a script's `focus()` takes the keyboard from them, as in
+other browsers: the document's focused element is recorded, and it has the
+keyboard when the person comes back to the page.
+
+**A binding is never born not knowing the window's focus.** A page's
+runtime can be made after the person focused a field (its first keyup
+heard by an `onkeyup` attribute). The new binding takes the element the
+window follows as focused with no events (`os64_dom_focus_adopt`, asked of
+yonder through the scripts host's `keyboard_at`), so the reconcile that
+follows does not read "nothing focused" and take the field's keyboard. A
+runtime made by a focus move itself takes the move as its first word
+instead.
 
 **A control's uncommitted edit** (HTML's focus update steps: a text field
 the person changed since it took focus fires `change` before `blur`) is the
@@ -381,11 +404,16 @@ and IN_FOCUS events. Instead:
   Tab lands on a page widget, yonder asks libdom to focus that widget's
   element (`OS64_DOM_FOCUS_KEY`). When the view takes the focus from a
   page widget with no press (Escape in a field), yonder asks libdom to let
-  that element go (`OS64_DOM_FOCUS_LET_GO`).
+  that element go (`OS64_DOM_FOCUS_LET_GO`). **What Tab may land on is
+  libdom's answer**: a Tab whose KEY move libdom refuses (no task ran, and
+  its focus is elsewhere: a control inside an `inert` subtree has a widget
+  libui orders) carries on to the next widget in the same direction
+  (`tab_carry_on`), stopping where it began when every candidate is
+  refused.
 - A press on a widget, or Tab onto one, may already have moved libui's
-  focus. After every press task and every Tab yonder reconciles (§ 3), so a
-  prevented `mousedown` leaves the focus and the caret where they were
-  (p01) and a listener that took the focus away wins (p02).
+  focus. At the end of every window event's inputs yonder reconciles
+  (§ 3), so a prevented `mousedown` leaves the focus and the caret where
+  they were (p01) and a listener that took the focus away wins (p02).
 - **Keys from the view go to the focused element**: `keydown`, `keypress`
   and `keyup` dispatched by the view target the DOM's focused element, or
   the body with none, which is what lets a `tabindex` element or a link
@@ -452,13 +480,20 @@ p04); keys from the view to the focused element and their default actions
 (§ 8); a label's click, `label.click()` and a person's (d05, p09). Enter
 and Space on what has no widget are booked (§ 11).
 
-*Frames in F1.* Each document's focused element is libdom's; a move from
-one document to another is completed by yonder as today (the element's
-`blur` in the document left, the windows' `blur` and `focus`, then the
-element's steps in the document reached), the person's moves inside the
-press task and a script's after its task. An ancestor's `activeElement`
-is the iframe holding the focus, answered through `options.focus` as
-today. F3 moves all of it into libdom.
+*Frames in F1.* Each document's focused element is libdom's. A person's
+move from one document to another is completed by yonder as today, inside
+the press task: the element's `blur` in the document left, the windows'
+`blur` and `focus`, then the element's steps in the document reached. A
+SCRIPT's move into another document runs in the other order: the reached
+element's steps run in the call (its `focus` and `focusin` fire first),
+and the `blur` in the document left and the windows' events come after the
+task, at the next window event (focus_to_dom's IN_BLUR and
+focus_page_move); until then the parent's `activeElement` still names its
+old element. That order is booked in DEBTS.md for F3, as is the one
+`change` such a move loses (one commit value, `g.commit_node`, for the
+whole window). An ancestor's `activeElement` is the iframe holding the
+focus, answered through `options.focus` as today. F3 moves all of it into
+libdom.
 
 Host tests: a new `tools/test_dom_focus.inc` with one case per row of § 1
 that F1 covers (c01 to c13, c16, c17, c21, d01 to d06, d10) and § 2's
@@ -509,11 +544,17 @@ leaves it out.
 - **Sequential navigation in libdom**: links, `tabindex` elements and
   editing hosts in Tab's order, positive `tabindex` ordering, Shift+Tab
   through them. Tab stays libui's widget order.
-- **`autofocus`**, and the dialog and popover focusing steps.
+- **`autofocus`**, and the dialog and popover focusing steps (booked in
+  F1).
 - **A focus scroll in a nested scroll container or a frame's parent**
   (DEBTS's scroll-into-view row).
 - **A caret in an editing host**: it takes focus and its key events, but
-  no caret or typing.
+  no caret or typing, and Space and the arrows at it scroll the page;
+  editability inherited from above its parent is not read (§ 2).
+- **Keys at a control whose widget is hidden** go to the view and, not
+  prevented, scroll the page (§ 3).
+- **A script's `focus()` into another document**: its order, and the
+  `change` it loses (§ 10 Frames in F1); F3 pays both.
 - **`:hover` and `:active`**: the existing row narrows to them.
 - **A `:focus-within` rule left of a combinator** restyles subtrees, the
   page's when it sits on the root (§ 6's honest cost).
