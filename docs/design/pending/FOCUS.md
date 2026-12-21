@@ -118,7 +118,8 @@ An element is focusable when every test passes, cheapest first:
 5. It is not inside a closed `details`, outside its summary (c07).
 6. It is BEING RENDERED and visible: neither it nor an ancestor is
    `display: none`, the `hidden` attribute included through the UA sheet,
-   and it is `visibility: visible` (c07).
+   it is not `display: contents` itself (no box of its own; Chrome's f15
+   E), and it is `visibility: visible` (c07).
 
 Test 6 is the only one that needs style, and it goes last so a `focus()` on
 a `div`, a `span` or a disabled control costs no style at all. **libdom asks
@@ -131,7 +132,13 @@ the priming call sees the change. A loop of `focus()` calls with no tree
 change between them pays one lookup each; one that changes the tree each
 time pays what an `offsetWidth` read would. A frame's document asks its own
 binding's provider. With no provider, test 6 passes (a host with no style
-cannot hide anything).
+cannot hide anything). A person's press or key names an element the host
+shows, so test 6 is not asked of THAT element; an element reached from it,
+a shadow root's delegate or an ancestor the press climbs to, is asked as a
+script's `focus()` would ask it (Chrome's f15: a `display: none` or
+`visibility: hidden` first input is passed over for the visible one after
+it, and a press on a visible child does not focus a `tabindex` box round
+it that is `visibility: hidden` or `display: contents`).
 
 ## 3. The two states, and who owns each
 

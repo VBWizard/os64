@@ -99,9 +99,9 @@ mutants = [
      '    if (n->first_child != NULL) return n->first_child;\n', CASES),
     ('delegate-plain-host-not-itself', FOCUS,
      '    if (node->shadow_root != NULL && (node->shadow_root->shadow & OS64_HTML_SHADOW_DELEGATES_FOCUS) != 0)\n'
-     '        return delegate(dom, node, person);\n',
+     '        return delegate(dom, node);\n    return d_focusable',
      '    if (node->shadow_root != NULL)\n'
-     '        return delegate(dom, node, person);\n', CASES),
+     '        return delegate(dom, node);\n    return d_focusable', CASES),
     ('delegate-no-autofocus-step', FOCUS,
      '        if (at->kind != OS64_HTML_ELEMENT || os64_html_attr_ns(at, NULL, "autofocus") == NULL) continue;\n',
      '        if (at->kind != OS64_HTML_ELEMENT || os64_html_attr_ns(at, NULL, "autofocus") == NULL || 1) continue;\n',
@@ -109,8 +109,22 @@ mutants = [
     ('delegate-nested-delegate-ignored', FOCUS,
      '    if (node->kind != OS64_HTML_ELEMENT) return NULL;\n'
      '    if (node->shadow_root != NULL && (node->shadow_root->shadow & OS64_HTML_SHADOW_DELEGATES_FOCUS) != 0)\n'
-     '        return delegate(dom, node, person);\n',
-     '    if (node->kind != OS64_HTML_ELEMENT) return NULL;\n', CASES),
+     '        return delegate(dom, node);\n    return d_focusable',
+     '    if (node->kind != OS64_HTML_ELEMENT) return NULL;\n    return d_focusable', CASES),
+    # A person's press skips the rendered test for the element it hit alone
+    # (Chrome's f15).
+    ('delegate-takes-the-press-skip', FOCUS,
+     '    return d_focusable(dom, node, false) ? node : NULL;\n}\n\n/* HTML\'s focus delegate',
+     '    return d_focusable(dom, node, true) ? node : NULL;\n}\n\n/* HTML\'s focus delegate', CASES),
+    ('contents-box-focusable', FOCUS,
+     '(facts.rendered && facts.visible && facts.display != OS64_DOM_TEXT_CONTENTS);',
+     '(facts.rendered && facts.visible);', CASES),
+    ('press-climb-skips-for-ancestors', FOCUS,
+     '            target = focus_target(dom, at, at == node);\n',
+     '            target = focus_target(dom, at, true);\n', CASES),
+    ('press-hit-asked', FOCUS,
+     '            target = focus_target(dom, at, at == node);\n',
+     '            target = focus_target(dom, at, false);\n', CASES),
     ('delegating-host-moves-a-focus-inside', FOCUS,
      '        if (now != NULL && os64_html_retarget(now, node) == node && now != node) return now;\n',
      '        (void)now;\n', CASES),

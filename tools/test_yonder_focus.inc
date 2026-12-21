@@ -449,6 +449,52 @@ static void focus_blur_reads_value_case(void) {
     probe_drop();
 }
 
+/* f15 (Chrome 159): a person's press skips the rendered test for the
+ * element it hit and for nothing reached from it. A press on a delegating
+ * host's background focuses the first VISIBLE input of its root, passing
+ * a display:none or visibility:hidden one, also through a nested
+ * delegating host and past a hidden autofocus input; a press on a visible
+ * child of a visibility:hidden or display:contents tabindex box focuses
+ * nothing, and of a plain one, the box. `want` is the id the focus lands
+ * on, deep in the shadow trees, or "-" for nothing. */
+static void focus_press_reached_case(void) {
+#define F15_LOG "<p id=log>-</p><script>document.addEventListener('focusin',e=>{" \
+    "document.getElementById('log').textContent=e.composedPath()[0].id||'?'});" \
+    "function mk(id,inner){const h=document.getElementById(id);" \
+    "h.attachShadow({mode:'open',delegatesFocus:true}).innerHTML=inner;return h}"
+#define F15_HOST "<div id=h style=display:block;width:300px;padding:20px;background:#eef></div>"
+    static const struct { const char *name, *html, *press, *want; } rows[]={
+        {"A display:none first", F15_HOST F15_LOG "mk('h','<input id=x style=display:none><input id=v>')</script>","h","v"},
+        {"B visibility:hidden first", F15_HOST F15_LOG "mk('h','<input id=x style=visibility:hidden><input id=v>')</script>","h","v"},
+        {"C through a nested delegating host", F15_HOST F15_LOG
+         "mk('h','<div id=n style=display:block;margin:30px;width:200px></div>');"
+         "document.getElementById('h').shadowRoot.getElementById('n').attachShadow({mode:'open',delegatesFocus:true})"
+         ".innerHTML='<input id=x style=display:none><input id=v>'</script>","h","v"},
+        {"F a hidden autofocus input", F15_HOST F15_LOG "mk('h','<input id=x autofocus style=display:none><input id=v>')</script>","h","v"},
+        {"D a visibility:hidden box", "<div id=box tabindex=0 style=visibility:hidden><span id=s style=visibility:visible>child</span></div>"
+         F15_LOG "</script>","s","-"},
+        {"E a display:contents box", "<div id=box tabindex=0 style=display:contents><span id=s>child</span></div>" F15_LOG "</script>","s","-"},
+        {"G a plain box", "<div id=box tabindex=0><span id=s>child</span></div>" F15_LOG "</script>","s","box"},
+    };
+#undef F15_HOST
+#undef F15_LOG
+    bool had=s_shadow_dom;
+    s_shadow_dom=true;
+    for (size_t i=0;i<sizeof(rows)/sizeof(rows[0]);i++) {
+        char name[160];
+        probe_page(rows[i].html,true);
+        script_turn();
+        input_click_at(rows[i].press);
+        inputs_run();
+        const char *got=probe_text_of("log");
+        if (!os64_streq(got,rows[i].want)) fprintf(stderr,"press reached %s: %s\n",rows[i].name,got);
+        snprintf(name,sizeof(name),"press reached (f15 %s): the focus lands where Chrome's does",rows[i].name);
+        check(os64_streq(got,rows[i].want),name);
+        probe_drop();
+    }
+    s_shadow_dom=had;
+}
+
 static void focus_cases(void) {
     focus_count_case();
     focus_move_makes_binding_case();
@@ -469,4 +515,5 @@ static void focus_cases(void) {
     focus_box_press_case();
     focus_box_keys_case();
     focus_label_press_case();
+    focus_press_reached_case();
 }

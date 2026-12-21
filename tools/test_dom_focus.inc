@@ -40,6 +40,7 @@ static bool focus_text_style(void *opaque, const os64_html_node_t *element, os64
     for (const os64_html_node_t *at = element; at != NULL; at = at->parent)
         if (at->kind == OS64_HTML_ELEMENT && os64_html_attr(at, "data-hidden") != NULL) out->rendered = false;
     if (os64_html_attr(element, "data-invisible") != NULL) out->visible = false;
+    if (os64_html_attr(element, "data-contents") != NULL) out->display = OS64_DOM_TEXT_CONTENTS;
     return true;
 }
 
@@ -562,6 +563,58 @@ static void dom_focus_label_origin_case(void)
     }
 }
 
+/* f15 (Chrome 159): a person's press skips the rendered test for the
+ * element the hit named and for nothing reached from it. The fixture's
+ * style provider hides by `data-hidden` (with its subtree), makes an
+ * element alone invisible by `data-invisible` and `display: contents` by
+ * `data-contents`. A press on a delegating host focuses the first input of
+ * its root that is shown, through a nested delegating host and past a
+ * hidden autofocus input; a press on a span whose tabindex box is
+ * invisible or display:contents focuses nothing, and neither does a
+ * script's focus() on the latter; a press on the hidden input itself,
+ * which the hit named, focuses it. */
+static void dom_focus_press_reached_case(void)
+{
+    DomFixture f = focus_fixture(true);
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, STORAGE_ASSERT FOCUS_LOG
+        "function mk(id,inner){const h=document.createElement('div');h.id=id;document.body.append(h);"
+        "h.attachShadow({mode:'open',delegatesFocus:true}).innerHTML=inner;return h}"
+        "mk('pa','<input id=x data-hidden><input id=v>');mk('pb','<input id=x data-invisible><input id=v>');"
+        "mk('pc','<div id=n></div>').shadowRoot.getElementById('n').attachShadow({mode:'open',delegatesFocus:true})"
+        ".innerHTML='<input id=x data-hidden><input id=v>';"
+        "mk('pf','<input id=x autofocus data-hidden><input id=v>');"
+        "document.body.insertAdjacentHTML('beforeend','<div id=pd tabindex=0 data-invisible><span id=pds>s</span></div>"
+        "<input id=ph data-hidden><div id=pe tabindex=0 data-contents><span id=pes>s</span></div>');"
+        /* f15 E: a display:contents box is no focusable area for a script. */
+        "$('b').focus();$('pe').focus();is(document.activeElement,$('b'),'f15 E script');"
+        "globalThis.deep=()=>{let a=document.activeElement,s=(a&&a.id)||'-';"
+        "while(a&&a.shadowRoot&&a.shadowRoot.activeElement){a=a.shadowRoot.activeElement;s+='>'+a.id}return s}",
+        "focus: f15's page");
+    os64_html_node_t *root = f.document->document;
+    static const struct { const char *at, *want, *name; } rows[] = {
+        {"pa", "pa>v", "focus: f15 A a press on a delegating host passes its display:none first input"},
+        {"pb", "pb>v", "focus: f15 B a press on a delegating host passes its visibility:hidden first input"},
+        {"pc", "pc>n>v", "focus: f15 C a press passes a hidden input through a nested delegating host"},
+        {"pf", "pf>v", "focus: f15 F a press passes a hidden autofocus input"},
+        {"pds", "-", "focus: f15 D a press on a visible child of an invisible tabindex box focuses nothing"},
+        {"pes", "-", "focus: f15 E a press on a child of a display:contents tabindex box focuses nothing"},
+        {"ph", "ph", "focus: a press on a hidden input focuses it, since the hit named it"},
+    };
+    for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        os64_js_outcome_t out;
+        bool ran = false;
+        const os64_html_node_t *at = native_id(root, rows[i].at);
+        char code[256];
+        (void)os64_dom_focus_at(f.binding, NULL, OS64_DOM_FOCUS_POINTER, &ran, &out);
+        check(at != NULL && os64_dom_focus_at(f.binding, at, OS64_DOM_FOCUS_POINTER, &ran, &out) == OS64_JS_OK,
+              rows[i].name);
+        snprintf(code, sizeof(code), STORAGE_ASSERT "is(deep(),'%s','%s')", rows[i].want, rows[i].at);
+        dom_script(&f, code, rows[i].name);
+    }
+    fixture_free(&f);
+}
+
 static void dom_focus_cases(void)
 {
     dom_focus_detach_case();
@@ -572,4 +625,5 @@ static void dom_focus_cases(void)
     dom_focus_shape_cases();
     dom_focus_person_cases();
     dom_focus_press_cases();
+    dom_focus_press_reached_case();
 }

@@ -1317,7 +1317,10 @@ const os64_html_node_t *os64_dom_focused(os64_dom_t *dom);
  * window's view taking the focus from a widget does. POINTER: a primary
  * press nobody cancelled at `node`, which focuses its nearest focusable
  * inclusive ancestor in the flat tree, or, with none, lets the focused
- * element go; `node` may be NULL, a press on no element. */
+ * element go; `node` may be NULL, a press on no element. The host names
+ * an element it shows (its hit, or a shown widget's element), so `node`
+ * is not asked whether it is rendered and visible; an ancestor the press
+ * climbs to and a shadow root's delegate are asked. */
 typedef enum {
     OS64_DOM_FOCUS_KEY,
     OS64_DOM_FOCUS_LET_GO,

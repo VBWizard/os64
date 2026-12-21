@@ -2223,9 +2223,10 @@ void d_fullscreen_drain(os64_dom_t *dom);
 bool d_fullscreen_held(const os64_dom_t *dom);
 void d_fullscreen_free(os64_dom_t *dom);
 /* THE FOCUS (focus.c; dom.h's os64_dom_focused and os64_dom_focus_at are the
- * host's side). d_focusable: HTML's focusable area test for an element,
- * with `person` for a press or a key, which reached something on screen,
- * so its being rendered is not asked. d_focus_now: the focused element, or
+ * host's side). d_focusable: HTML's focusable area test for an element;
+ * `person` says the host's hit or a key named this very element, which is
+ * therefore rendered and visible, so that is not asked of it (focus.c's
+ * d_focusable says what reaches it). d_focus_now: the focused element, or
  * NULL, letting go of one that left the window's tree. d_focus_element
  * and d_blur_element: a script's focus() and blur(), the steps run in the
  * call; -1 with an exception pending when the binding refused its own

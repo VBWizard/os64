@@ -23,9 +23,11 @@
  *
  * WHAT IS FOCUSABLE (§ 2), cheapest test first: in the window's tree; of a
  * focusable kind; not disabled; not inert; not inside a closed details
- * outside its summary; and, for a script's focus(), being rendered and
- * visible, which the text-style provider answers (dom/text_style.h). A
- * person's press or Tab reached an element on screen, so it is not asked.
+ * outside its summary; and being rendered and visible with a box of its
+ * own, which the text-style provider answers (dom/text_style.h). The
+ * element a person's
+ * press or key named is on screen, so it is not asked of that element;
+ * an element reached from it is asked (d_focusable's `person`).
  *
  * A focused element that leaves the window's tree reads as NONE and is let
  * go when next looked at; the events a removal sends are the fixup's
@@ -122,7 +124,11 @@ static bool shut_away(const os64_html_document_t *doc, const os64_html_node_t *n
 /* Being rendered and visible, as the host's style says: its priming call
  * makes the style current (a layout only when the tree changed since), and
  * one lookup answers. With no provider, or one that cannot answer, nothing
- * is hidden: a host with no style hides nothing. */
+ * is hidden: a host with no style hides nothing. An element that is
+ * `display: contents` has no box of its own, so it is not a focusable
+ * area, though the provider calls it rendered for innerText's sake, its
+ * children having boxes (Chrome's f15 E: neither a press on its child nor
+ * a script's focus() focuses a tabindex one). */
 static bool shown(os64_dom_t *dom, const os64_html_node_t *node)
 {
     if (dom->text_style == NULL || !d_provider_enter(dom)) return true;
@@ -130,9 +136,16 @@ static bool shown(os64_dom_t *dom, const os64_html_node_t *node)
     bool primed = dom->text_style(dom->text_style_opaque, NULL, &facts);
     bool answered = primed && dom->text_style(dom->text_style_opaque, node, &facts);
     d_provider_leave(dom);
-    return !answered || (facts.rendered && facts.visible);
+    return !answered || (facts.rendered && facts.visible && facts.display != OS64_DOM_TEXT_CONTENTS);
 }
 
+/* `person` promises that `node` itself is the element a person's press hit
+ * or a key's widget stands for, which the host shows: rendered and visible,
+ * so shown() is not asked. The promise is that node's alone. An element
+ * reached FROM it is judged as a script's focus() would judge it: a
+ * delegate's candidates, which nobody hit (Chrome's f15 A to C and F), and
+ * the ancestors a press climbs to, which may be hidden round a visible
+ * child or have no box of their own (f15 D and E). */
 bool d_focusable(os64_dom_t *dom, const os64_html_node_t *node, bool person)
 {
     return node != NULL && node->kind == OS64_HTML_ELEMENT && d_in_window_tree(dom, node) &&
@@ -151,19 +164,21 @@ static const os64_html_node_t *delegate_next(const os64_html_node_t *root, const
     return NULL;
 }
 
-static const os64_html_node_t *delegate(os64_dom_t *dom, const os64_html_node_t *host, bool person);
+static const os64_html_node_t *delegate(os64_dom_t *dom, const os64_html_node_t *host);
 
 /* HTML's "get the focusable area" as far as a delegate asks it: what a
  * host's root delegates to when it delegates, as focus() on the host
  * would give it (focus_target), else `node` when it is focusable, else
  * NULL. A host whose root does not delegate gives itself or nothing, so
- * the walk never enters its shadow tree (Chrome's f13 A and C). */
-static const os64_html_node_t *focusable_area(os64_dom_t *dom, const os64_html_node_t *node, bool person)
+ * the walk never enters its shadow tree (Chrome's f13 A and C). Nobody
+ * hit a candidate, so each is judged as a script's focus() judges it,
+ * rendered and visible (d_focusable's `person`). */
+static const os64_html_node_t *focusable_area(os64_dom_t *dom, const os64_html_node_t *node)
 {
     if (node->kind != OS64_HTML_ELEMENT) return NULL;
     if (node->shadow_root != NULL && (node->shadow_root->shadow & OS64_HTML_SHADOW_DELEGATES_FOCUS) != 0)
-        return delegate(dom, node, person);
-    return d_focusable(dom, node, person) ? node : NULL;
+        return delegate(dom, node);
+    return d_focusable(dom, node, false) ? node : NULL;
 }
 
 /* HTML's focus delegate for a shadow host whose root delegates focus; NULL
@@ -173,17 +188,17 @@ static const os64_html_node_t *focusable_area(os64_dom_t *dom, const os64_html_n
  * descendant that has one. Both walk the root's descendants in tree order
  * (delegate_next), and a nested host answers through its own root only
  * when that delegates too (f13 B, D and F). */
-static const os64_html_node_t *delegate(os64_dom_t *dom, const os64_html_node_t *host, bool person)
+static const os64_html_node_t *delegate(os64_dom_t *dom, const os64_html_node_t *host)
 {
     const os64_html_node_t *root = host->shadow_root;
     if (root == NULL || (root->shadow & OS64_HTML_SHADOW_DELEGATES_FOCUS) == 0) return NULL;
     for (const os64_html_node_t *at = delegate_next(root, root); at != NULL; at = delegate_next(root, at)) {
         if (at->kind != OS64_HTML_ELEMENT || os64_html_attr_ns(at, NULL, "autofocus") == NULL) continue;
-        const os64_html_node_t *area = focusable_area(dom, at, person);
+        const os64_html_node_t *area = focusable_area(dom, at);
         if (area != NULL) return area;
     }
     for (const os64_html_node_t *at = delegate_next(root, root); at != NULL; at = delegate_next(root, at)) {
-        const os64_html_node_t *area = focusable_area(dom, at, person);
+        const os64_html_node_t *area = focusable_area(dom, at);
         if (area != NULL) return area;
     }
     return NULL;
@@ -286,14 +301,15 @@ static int steps(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *target
 
 /* What focus() on `node` focuses: the node, or the element its shadow root
  * delegates to, or NULL for nothing. A focus already inside a delegating
- * host's shadow tree stays where it is. */
+ * host's shadow tree stays where it is. `person` is d_focusable's, for
+ * `node` alone: the delegate is judged as a script's focus() would. */
 static const os64_html_node_t *focus_target(os64_dom_t *dom, const os64_html_node_t *node, bool person)
 {
     if (node == NULL || node->kind != OS64_HTML_ELEMENT) return NULL;
     if (node->shadow_root != NULL && (node->shadow_root->shadow & OS64_HTML_SHADOW_DELEGATES_FOCUS) != 0) {
         const os64_html_node_t *now = d_focus_now(dom);
         if (now != NULL && os64_html_retarget(now, node) == node && now != node) return now;
-        return delegate(dom, node, person);
+        return delegate(dom, node);
     }
     return d_focusable(dom, node, person) ? node : NULL;
 }
@@ -343,10 +359,12 @@ os64_js_status_t os64_dom_focus_at(os64_dom_t *dom, const os64_html_node_t *node
     bool blur;
     if (how == OS64_DOM_FOCUS_POINTER) {
         /* Chrome's p04: the press focuses what holds the point, a span's
-         * tabindex box; with nothing focusable there, the focus goes. */
+         * tabindex box; with nothing focusable there, the focus goes. The
+         * hit named `node` alone: an ancestor is judged rendered and visible
+         * as a script's focus() would judge it (f15 D and E). */
         for (const os64_html_node_t *at = node; at != NULL && target == NULL;
              at = os64_html_flat_parent(dom->document, at))
-            target = focus_target(dom, at, true);
+            target = focus_target(dom, at, at == node);
         blur = target == NULL;
     } else {
         blur = how == OS64_DOM_FOCUS_LET_GO;
@@ -371,6 +389,8 @@ os64_js_status_t os64_dom_focus_at(os64_dom_t *dom, const os64_html_node_t *node
     return d_task_finish(dom, outcome);
 }
 
+/* `node` is the element the person left the keyboard at, which the host's
+ * widget stood for on screen, so d_focusable's `person` holds for it. */
 bool os64_dom_focus_adopt(os64_dom_t *dom, const os64_html_node_t *node)
 {
     if (dom == NULL || dom->closed || node == NULL || !d_delivery_active(dom) ||
