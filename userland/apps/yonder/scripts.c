@@ -1415,14 +1415,20 @@ static void binding_options(yonder_scripts_t *s, os64_dom_options_t *options)
     options->blobs = blobs_of(s);
 }
 
+static bool frame_media_activated(void *opaque)
+{
+    return yonder_scripts_activated(opaque);
+}
+
 // The providers of the document's presentation: its layout's answers, its
-// canvases' sources, its CSS animations, and a root's media, full screen
-// and history.
+// canvases' sources, CSS animations and Web Audio, plus a root's media
+// elements, full screen and history.
 static void binding_presenters(yonder_scripts_t *s)
 {
     bool root = s->frame == NULL;
+    os64_dom_set_audio_graph(s->dom, s->options.audio_graph);
+    os64_dom_set_audio_decode(s->dom, s->options.audio_decode);
     if (root) {
-        os64_dom_set_audio_decode(s->dom, s->options.audio_decode);
         os64_dom_set_audio_source_duration(s->dom, s->options.audio_source_duration);
     }
     os64_dom_set_geometry(s->dom, s->options.geometry, s->options.opaque);
@@ -1443,6 +1449,12 @@ static void binding_presenters(yonder_scripts_t *s)
             os64_dom_set_fed(s->dom, &s->options.fed);
         if (s->options.fullscreen.enter != NULL)
             os64_dom_set_fullscreen(s->dom, &s->options.fullscreen);
+    } else {
+        // Web Audio checks the gesture on this Window. The parent's
+        // media element sessions and activation belong to its document.
+        os64_dom_set_media(s->dom, &(os64_dom_media_provider_t){
+            .opaque=s, .activated=frame_media_activated
+        });
     }
     os64_dom_set_text(s->dom,&s->options.canvas_text);
     if (root && s->options.history.update != NULL)
@@ -2038,8 +2050,8 @@ static os64_dom_child_t frame_binding(yonder_scripts_t *s, yonder_scripts_t *m, 
                                             .now_ms = now_ms(m), .now_us = yonder_now_us(), .timing = m->timing,
                                             .birth = realm_birth(s)};
     os64_js_outcome_t out;
-    os64_dom_child_t child = os64_dom_create_child_with_origin(s->kept->cluster, m->doc, m->state, &options,
-                                                               &installation, origin, &out);
+    os64_dom_child_t child = os64_dom_create_child_with_origin_and_audio(s->kept->cluster, m->doc,
+        m->state, &options, &installation, origin, m->options.web_audio, &out);
     *why = YONDER_FRAME_ADMITTED;
     if (child.state != OS64_DOM_CHILD_ACTIVE) {
         if (child.state == OS64_DOM_CHILD_RUNTIME_FAILED)
@@ -2360,7 +2372,8 @@ uint64_t yonder_frame_task_next(const yonder_frame_t *f)
 {
     if (!yonder_frame_serves(f))
         return UINT64_MAX;
-    if (yonder_scripts_pending(f->own) || f->own->owed_next < f->own->owed_count)
+    if (yonder_scripts_pending(f->own) || f->own->owed_next < f->own->owed_count ||
+        yonder_scripts_media_pending(f->own))
         return 0;
     uint64_t timer = os64_dom_timer_next(f->binding), message = os64_dom_message_next(f->binding);
     return timer < message ? timer : message;
@@ -2439,6 +2452,11 @@ bool yonder_frame_animation_fire(yonder_frame_t *f, uint64_t now, uint64_t frame
 bool yonder_frame_web_animations_update(yonder_frame_t *f, uint64_t now, uint64_t frame_us, os64_js_outcome_t *out)
 {
     return frame_task_begin(f, out) && yonder_scripts_web_animations_update(f->own, now, frame_us, out);
+}
+
+bool yonder_frame_media_fire(yonder_frame_t *f, os64_js_outcome_t *out)
+{
+    return frame_task_begin(f, out) && yonder_scripts_media_fire(f->own, out);
 }
 
 bool yonder_frame_owed_fire(yonder_frame_t *f, os64_js_outcome_t *out)
