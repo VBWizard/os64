@@ -83,7 +83,11 @@ every styled element to its style as of the last style change event. So:
   same node (`f_style_of`), with each property a live transition record
   moves replaced by that record's value at the layout's time (mixed into a
   scratch style in the layout's arena, only for an element that has such a
-  record).
+  record). At either end of its run a record lays the stored value
+  itself, never a mix at progress 0 or 1, which is not always that value
+  (a colour going to `currentColor` loses the mark, a rotation going to a
+  translation blends): a finished record's end read back as anything else
+  is a change nobody made, and starts another transition.
 - An element the shown tree did not style (new, or inside a `display:
   none` element, whose children the style pass does not walk) has no
   before-change style and starts nothing, and nor does one the shown tree
@@ -91,22 +95,32 @@ every styled element to its style as of the last style change event. So:
   `display: none` to shown with a changed value, starts nothing. On the
   after-change side the same: an element styled `display: none` runs no
   transitions, as it runs no CSS animations (`animate`).
-- A property a live CSS animation or script effect sets, before the change
+- A property a CSS animation or script effect supplies, before the change
   or after it, is not compared. The spec gives it the animation's value at
   the current time on both sides, which are equal while the animation goes
   on; the shown tree holds that value at an older time, so comparing it
   would start a transition nobody asked for. Chrome c10: `transition: all`
-  beside an animation of `opacity` transitions `color` alone.
+  beside an animation of `opacity` transitions `color` alone. SUPPLIES
+  means in effect, active or filling: on the after side at the layout's
+  time, on the before side in the tree on screen (`FMotion.effect`, which
+  a tick never makes false, since a tick stops at a phase edge and the
+  layout moves on from it). An animation that has finished with no fill,
+  or waits in a delay it does not fill, supplies nothing, though its name
+  is still declared: a fade-in that has ended leaves `opacity` to a hover
+  transition.
 - **The after-change style inherits from the parent's after-change
   style** (Transitions 1 § 3), not from the value the parent's motion
   gives at this layout's time. The style pass carries down the walk
-  (`FMovedDown`, style.c) the inherited longhands an ancestor's motion
-  moves, cut where an element declares its own value: those a CSS
-  animation or a script's effect moves are not compared (equal on both
-  sides, as above), and those a transition moves take, on the after-change
-  side, the ancestor's after-change value. So a parent's animation starts
-  nothing in a child that inherits the value, and a parent's transition
-  starts the child's once, at the change, and not again at each frame.
+  (`FMovedDown`, style.c) the longhands an ancestor's motion moves, and
+  each element keeps those it takes from its parent: one inherited by
+  default that it declares no value of its own for, or any it declares by
+  `inherit` (a child that writes `opacity: inherit` takes its parent's
+  moving opacity). Those a CSS animation or a script's effect supplies are
+  not compared (equal on both sides, as above), and those a pending or
+  running transition moves take, on the after-change side, the ancestor's
+  after-change value. So a parent's animation starts nothing in a child
+  that takes the value, and a parent's transition starts the child's once,
+  at the change, and not again at each frame.
   What the tree on screen shows because of an animation, the element's own
   or one above, is never a before-change value: an animation taken off
   since still names its longhands in the shown element's `FMovedDown`,
@@ -115,7 +129,8 @@ every styled element to its style as of the last style change event. So:
   keeps no mark of which lengths were worked from it (a value in `em`
   also comes by inheritance, through `calc()`, a keyframe or `var()`). So
   `FMovedDown` follows the font size apart (`font`, `font_here`): while an
-  element's font size is one an animation or a transition moves, above it
+  element's font size is one an animation in effect or a pending or
+  running transition moves, above it
   or by its own animation (its own `font-size` declaration cutting the
   chain only when it is absolute, `font_size_follows`), no longhand of it
   that may hold a length (`may_hold_length`) is compared, and none is at
@@ -1053,8 +1068,25 @@ get (§ 6); what a running transition costs, and the reading's line
   transitioning font size above (its own transition only, the width
   following it, nothing at its end), a colour animation taken off one
   level and two levels up, and a font-size animation taken off.
-- **Mutants written, not run**: `tools/test_transitions_mutants.py`, 58
-  breaks (the review's and Codex's fixes included) of transition.c, the
+- **Codex's second round on T2** (one commit on T2's branch): a longhand
+  is kept from the comparison only while an animation supplies it (§ 3,
+  `FMotion.effect`, `f_motion_in_effect`), which needs the CSS
+  animations' records on the layout's timeline before the transitions'
+  step (`animate` makes them first now); what motion above moves reaches
+  an element for the longhands it takes from its parent, `inherit` on one
+  that does not inherit included (`moved_inherit` keeps them,
+  `moved_join` carries every longhand); and a record at either end lays
+  its stored value (`f_transition_value`, `f_value_take` copies the value
+  whole). Cases, libflow's: a finished fade with no fill, the same
+  filling forwards, a delay not yet begun with no fill and filling
+  backwards, an ancestor's finished colour animation; a child taking a
+  transitioning opacity by `inherit` (one start, following it) with a
+  grandchild that does not, the same under an animated opacity (none); a
+  colour going to `currentColor`, a rotation going to a translation (with
+  no delay, a delay, a negative one, and born finished), each one start
+  over its whole run and no frame owed after.
+- **Mutants written, not run**: `tools/test_transitions_mutants.py`, 62
+  breaks (the review's and both Codex rounds' fixes included) of transition.c, the
   step, the records and their clock, N2, N1, yonder's style change events
   and its sheets, every anchor found once.
   `test_motion_mutants.py` and `test_web_animations_mutants.py` have
