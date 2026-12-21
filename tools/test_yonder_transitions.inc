@@ -368,11 +368,15 @@ static void transitions_event_cases(void) {
     check(os64_streq(probe_text_of("log"),"-transitionrun:width:0|transitionstart:width:0|transitionend:width:0.1|"),
           "transitions events off: run, start and end in one frame");
     probe_drop();
-    /* And a listener's read inside the step makes another, born finished:
-     * its run, start and end come at the next frame's step. */
+    /* And a listener's read inside the step makes another, born finished,
+     * which the step never listed; the listener's next write is laid out
+     * by the turn's rendering step before the next frame, and a record
+     * settled would go with that layout. Its run, start and end come at
+     * the next frame's step. */
     now_ms=1000;
     probe_page(TR_TWO_PAGE "document.getElementById('a').addEventListener('transitionend',()=>{"
-               "var b=document.getElementById('b');b.style.width='50px';void b.offsetWidth;});</script>",true);
+               "var b=document.getElementById('b');b.style.width='50px';void b.offsetWidth;b.title='x';});"
+               "</script>",true);
     script_turn();
     check(os64_html_set_attr(g.page.way.doc,probe_id("a"),"class","off",3)==OS64_HTML_OK && script_rebuild(),
           "transitions events off, read in a step: a class change is laid out");

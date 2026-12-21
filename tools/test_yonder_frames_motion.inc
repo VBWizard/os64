@@ -2428,6 +2428,62 @@ static size_t frames_motion_controls(void) {
     return live-before;
 }
 
+/* A FRAME'S TRANSITION EVENTS, the reset idiom in its own realm
+ * (TRANSITIONS.md § 8): a listener on #a's transitionend that reads layout
+ * lays the frame out inside the frame's update step, which cancels #b's
+ * transition; that step never listed the cancel, so the frame's Page is
+ * not settled (transitions_stepped), and the next display frame's step
+ * sends #b's cancel at the time it was cancelled, after #a's end. A pass
+ * here is the window's: the frame's start, the turn, the settle, the
+ * layouts and the paint. */
+static void frames_tr_pass(uint64_t at) {
+    now_ms=at;
+    host_frame();
+    bool ready=transitions_ready();
+    (void)turns_pass();
+    if (transitions_settle_owed(ready)) transitions_settle();
+    (void)frames_lay_all();
+    motion_tick();
+    ticks_before_paint();
+    host_paint(1000);
+    motion_painted();
+    frame_close();
+}
+static size_t frames_motion_transition_events(void) {
+    size_t before=live;
+    fake_answer(NULL,"https://fixture.test/f.html",200,"Content-Type: text/html\r\n",
+        "<style>html,body{margin:0}#a{transition:width 100ms linear;width:100px;height:10px}"
+        "#b{transition:width 200ms linear;width:100px;height:10px}.off{width:300px}</style>"
+        "<div id=a></div><div id=b></div><p id=log>-</p><script>var L=document.getElementById('log');"
+        "for(const id of ['a','b'])for(const t of ['transitionrun','transitionstart','transitionend',"
+        "'transitioncancel'])document.getElementById(id).addEventListener(t,e=>{L.textContent+=id+'.'+"
+        "e.type.slice(10)+':'+e.elapsedTime+'|'});"
+        "document.getElementById('a').addEventListener('transitionend',()=>{var b=document.getElementById('b');"
+        "b.style.transition='none';b.style.width='100px';void b.offsetWidth;b.style.transition='';});</script>");
+    frames_load_page(FRAMES_PAINT_PARENT "<iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_motion_settle();
+    uint64_t at=now_ms;
+    check(frames_js("var d=document.getElementById('a').contentWindow.document;"
+                    "d.getElementById('a').className='off';d.getElementById('b').className='off'"),
+          "frames motion transitions: the frame's two class changes");
+    for (int i=1;i<=20;i++) {
+        frames_tr_pass(at+(uint64_t)i*20);
+        Page *d=frames_of(&g.page,"a");
+        flow_transition_counts_t dc={0};
+        if (d!=NULL) flow_timeline_transition_counts(d->timeline,&dc);
+        fprintf(stderr,"DBGF %d tl %p started %llu live %d log %s\n",i,d?(void*)d->timeline:NULL,
+                (unsigned long long)dc.started,dc.live,d?frames_text_in(d,"log"):"-");
+    }
+    Page *a=frames_of(&g.page,"a");
+    const char *got=a!=NULL ? frames_text_in(a,"log") : "(no frame)";
+    check(os64_streq(got,"-a.run:0|a.start:0|b.run:0|b.start:0|a.end:0.1|b.cancel:0.1|"),
+          "frames motion transitions: the cancel a listener's read made, at its time, after the end");
+    if (!os64_streq(got,"-a.run:0|a.start:0|b.run:0|b.start:0|a.end:0.1|b.cancel:0.1|"))
+        printf("  log %s\n",got);
+    frames_load_drop();
+    return live-before;
+}
+
 static void frames_motion_cases(void) {
     if (!s_frames_switch) {
         /* Frames off: no Page, no member, nothing of it drawn. */
@@ -2449,7 +2505,8 @@ static void frames_motion_cases(void) {
         frames_motion_unrecorded,frames_motion_own_last,frames_motion_refused_layout,frames_motion_owed_later,frames_motion_counts,
         frames_motion_struck,frames_motion_came_in_refused,frames_motion_step_script,frames_motion_asked_in_step,
         frames_motion_scrolls,frames_motion_two_levels,frames_motion_stamp_view,frames_motion_grouped,
-        frames_motion_resets,frames_motion_forced,frames_motion_charged,frames_motion_answered,frames_motion_controls};
+        frames_motion_resets,frames_motion_forced,frames_motion_charged,frames_motion_answered,frames_motion_controls,
+        frames_motion_transition_events};
     static const char *const names[]={"frames motion: the effects' drop returns the heap",
         "frames motion: the navigated frame's drop returns the heap",
         "frames motion: the buried effects' drop returns the heap",
@@ -2489,7 +2546,8 @@ static void frames_motion_cases(void) {
         "frames motion: the forced whole views' drop returns the heap",
         "frames motion: the charged whole views' drop returns the heap",
         "frames motion: the answered trees' drop returns the heap",
-        "frames motion: the moving controls' drop returns the heap"};
+        "frames motion: the moving controls' drop returns the heap",
+        "frames motion: the transition events' drop returns the heap"};
     /* Each run twice: the second returns the heap (the first may make what
      * the program keeps once made). */
     for (size_t i=0;i<sizeof(cases)/sizeof(cases[0]);i++) {

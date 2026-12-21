@@ -2282,7 +2282,7 @@ static uint64_t s_trees_given, s_ticks_moved, s_scrolls_moved, s_places_struck;
 // The display frames transitions_ready has served, counted, so a Page can
 // say its update step ran in this one (Page.tr_stepped).
 static uint64_t s_tr_frame;
-static void transitions_stepped(Page *p, uint64_t given);
+static void transitions_stepped(Page *p, bool listed);
 
 // An animation's work is on the stack: a tick, or a layout an animation
 // asked for, and everything either calls, whatever page it marks. Set
@@ -28270,7 +28270,7 @@ static bool frames_rendering_part(PassClock *clock, uint64_t frame_us, bool call
                 // that came in its place was laid out, never listed.
                 Page *stepped = page_of_host(yonder_frame_member(f));
                 if (stepped != NULL)
-                    transitions_stepped(stepped, stepped == stepping ? given : stepped->tree_given + 1);
+                    transitions_stepped(stepped, stepped == stepping && stepped->tree_given == given);
             }
             ran = true;
             s_task_realm = yonder_frame_member(f);
@@ -28365,7 +28365,7 @@ static bool script_turn(void)
         uint64_t given = g.page.tree_given;
         if (yonder_scripts_web_animations_update(g.page.scripts, pass_ms(clock), frame_us, &out)) {
             pass_after_task(clock);
-            transitions_stepped(&g.page, given);
+            transitions_stepped(&g.page, g.page.tree_given == given);
             ran = true;
             task_said(g.page.scripts, true, "web-animations", &out, step_began);
         }
@@ -33483,20 +33483,20 @@ static bool transitions_step_owed(const Page *p, uint64_t now)
     return s != NULL && yonder_scripts_web_animations_next(s) <= now;
 }
 
-// `p`'s update step ran in this frame, given `p` the tree `given` named
-// (Page.tree_given) when it began: every transition cancelled, or finished
-// by the frame's time, has been listed by it, and is settled, which the
-// next layout leaves out. Settled at once, because the turn's rendering
-// step comes after the update steps: a layout it makes may cancel a record
-// the step never listed. And not at all when the step itself laid `p` out
-// (a listener that read layout): that layout's records the step never
-// listed either. Either way the records wait, unsettled, for the next
-// frame's step, which sends a cancel at the time it was made; the turn's
-// end leaves a stepped Page alone (transitions_settle).
-static void transitions_stepped(Page *p, uint64_t given)
+// `p`'s update step ran in this frame, and `listed` when `p` holds the
+// tree it held when the step began: every transition cancelled, or
+// finished by the frame's time, has then been listed by the step, and is
+// settled, which the next layout leaves out. Settled at once, because the
+// turn's rendering step comes after the update steps: a layout it makes
+// may cancel a record the step never listed. And not at all when the step
+// itself laid `p` out (a listener that read layout): that layout's records
+// the step never listed either. Either way the records wait, unsettled,
+// for the next frame's step, which sends a cancel at the time it was made;
+// the turn's end leaves a stepped Page alone (transitions_settle).
+static void transitions_stepped(Page *p, bool listed)
 {
     p->tr_stepped = s_tr_frame;
-    if (p->tree_given == given)
+    if (listed)
         flow_timeline_settle(p->timeline, animation_time_ms());
 }
 
