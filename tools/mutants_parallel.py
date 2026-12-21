@@ -20,7 +20,7 @@ mutants whose cases build the JS runtime into catches that ran no check. The
 suites are what the harness names: `bash tools/<suite>.sh` or `python3
 tools/<suite>.py` with any --flags, or a bare quoted 'tools/<suite>.sh' or
 '.py' it runs by path; a harness that names none is refused. A worker's
-suites run in turn against ONE deadline, the shortest timeout the harness
+suites run in turn against ONE deadline, by default the shortest timeout the harness
 gives its own case runs, because a harness may run several of them under one
 case timeout. A `timeout=` names a number or a variable; for a variable, the
 numbers assigned to it count. A harness whose timeout cannot be read that way
@@ -28,6 +28,14 @@ is refused, and one that sets none gets BASELINE_SECONDS. A baseline that fails 
 group is killed, and its mutants are summarized as "baseline failed": a
 baseline more patient than the harness would pass suites whose cases the
 harness then times out and counts as caught.
+
+--baseline-deadline SECONDS gives the baseline a deadline of its own instead.
+A baseline runs every suite the harness names, whichever mutants --only
+picked, while a case runs only the suites its mutant names, so a harness
+whose suites together outgrew its case timeout fails every baseline though
+each case fits. The case timeout stays the harness's: raising it to fit the
+baseline would let a case that stalls run longer before a harness counts its
+timeout as caught.
 
 A harness's mutants are its `mutants = [` list, split into as many balanced
 shares as there are workers, and each is run with `--only <name>`. The
@@ -128,6 +136,9 @@ parser.add_argument('--file-mib', type=int, default=FILE_MIB,
                     help='the largest file a suite or a mutant may write (default %(default)s)')
 parser.add_argument('--memory-gib', type=int, default=MEMORY_GIB,
                     help="the most memory one worker's processes may hold (default %(default)s)")
+parser.add_argument('--baseline-deadline', type=int, metavar='SECONDS',
+                    help="how long a worker's baseline may run (default: the harness's shortest case "
+                         "timeout); a baseline runs every suite the harness names, a case only its own")
 args = parser.parse_args()
 only = set(filter(None, (args.only or '').split(','))) or None
 
@@ -180,7 +191,7 @@ def plan(spec):
     suites = sorted(suites)
     if not names or not suites:
         sys.exit(f'mutants_parallel: {harness} names no mutants or no suites to check first')
-    limit = case_limit(harness, text)
+    limit = args.baseline_deadline or case_limit(harness, text)
     workers = max(1, min(int(n or 1), len(names)))
     share, extra = divmod(len(names), workers)
     jobs, at = [], 0
