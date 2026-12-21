@@ -30,6 +30,82 @@ static const char *const kinds[D_EVENT_COUNT] = {
 _Static_assert(D_EVENT_COUNT <= 128, "the handler-attribute mask holds a bit per event kind");
 #define HANDLER_BIT(kind) ((os64_dom_handler_mask_t)1 << (kind))
 
+/* UNCOUNTED HANDLER TYPES (MEMBERS.md § Handler types beyond the mask).
+ * A type with a handler property whose listeners the host never asks
+ * about, because it never raises the type or asks by its string (where an
+ * unknown type answers yes, os64_dom_listens), has a handler kind past
+ * D_EVENT_COUNT: no D_EVENT_* number, no listen_counts entry and no mask
+ * bit. Its slot, its content attribute and its dispatch are a counted
+ * kind's, keyed by its type string as every slot is. Moving a type to the
+ * counted range is a row moved and a bit spent; neither range renumbers
+ * the other. T_ATTRIBUTE: an HTML, SVG or MathML element's on<type> content
+ * attribute is a handler for it. T_REFLECTS: a body's handler for it is
+ * window's (window_reflecting). Each flag is Chrome 159's answer, captured
+ * in the kit's members/reports/hattr-*.txt beside Firefox 161's. */
+enum {
+    T_BEFOREINPUT = D_EVENT_COUNT, T_BEFOREMATCH, T_BEFORETOGGLE, T_CANCEL, T_CLOSE, T_COMMAND,
+    T_CONTENTVISIBILITYAUTOSTATECHANGE, T_CONTEXTLOST, T_CONTEXTMENU, T_CONTEXTRESTORED, T_CUECHANGE,
+    T_DBLCLICK, T_DRAG, T_DRAGEND, T_DRAGENTER, T_DRAGLEAVE, T_DRAGOVER, T_DRAGSTART, T_DROP, T_FORMDATA,
+    T_SCROLLEND, T_SECURITYPOLICYVIOLATION, T_SELECT, T_SELECTSTART, T_SELECTIONCHANGE, T_TOGGLE, T_WHEEL,
+    T_COPY, T_CUT, T_PASTE, T_POINTERRAWUPDATE,
+    T_POINTERLOCKCHANGE, T_POINTERLOCKERROR,
+    T_AFTERPRINT, T_BEFOREPRINT, T_BEFOREUNLOAD, T_PAGEHIDE, T_PAGESHOW, T_STORAGE, T_UNLOAD,
+    T_GAMEPADCONNECTED, T_GAMEPADDISCONNECTED,
+    T_PAGEREVEAL, T_PAGESWAP, T_DEVICEMOTION, T_DEVICEORIENTATION,
+    T_ENCRYPTED, T_WAITINGFORKEY, T_ENTERPICTUREINPICTURE, T_LEAVEPICTUREINPICTURE,
+    HANDLER_KINDS
+};
+enum { T_ATTRIBUTE = 1, T_REFLECTS = 2 };
+#define U(kind) [(kind) - D_EVENT_COUNT]
+static const struct { const char *type; uint8_t flags; } kUncounted[HANDLER_KINDS - D_EVENT_COUNT] = {
+    /* GlobalEventHandlers' and DocumentAndElementEventHandlers'. Chrome
+     * compiles no onbeforematch attribute (Firefox does). */
+    U(T_BEFOREINPUT) = {"beforeinput", T_ATTRIBUTE}, U(T_BEFOREMATCH) = {"beforematch", 0},
+    U(T_BEFORETOGGLE) = {"beforetoggle", T_ATTRIBUTE}, U(T_CANCEL) = {"cancel", T_ATTRIBUTE},
+    U(T_CLOSE) = {"close", T_ATTRIBUTE}, U(T_COMMAND) = {"command", T_ATTRIBUTE},
+    U(T_CONTENTVISIBILITYAUTOSTATECHANGE) = {"contentvisibilityautostatechange", T_ATTRIBUTE},
+    U(T_CONTEXTLOST) = {"contextlost", T_ATTRIBUTE}, U(T_CONTEXTMENU) = {"contextmenu", T_ATTRIBUTE},
+    U(T_CONTEXTRESTORED) = {"contextrestored", T_ATTRIBUTE}, U(T_CUECHANGE) = {"cuechange", T_ATTRIBUTE},
+    U(T_DBLCLICK) = {"dblclick", T_ATTRIBUTE}, U(T_DRAG) = {"drag", T_ATTRIBUTE},
+    U(T_DRAGEND) = {"dragend", T_ATTRIBUTE}, U(T_DRAGENTER) = {"dragenter", T_ATTRIBUTE},
+    U(T_DRAGLEAVE) = {"dragleave", T_ATTRIBUTE}, U(T_DRAGOVER) = {"dragover", T_ATTRIBUTE},
+    U(T_DRAGSTART) = {"dragstart", T_ATTRIBUTE}, U(T_DROP) = {"drop", T_ATTRIBUTE},
+    U(T_FORMDATA) = {"formdata", T_ATTRIBUTE}, U(T_SCROLLEND) = {"scrollend", T_ATTRIBUTE},
+    U(T_SECURITYPOLICYVIOLATION) = {"securitypolicyviolation", T_ATTRIBUTE},
+    U(T_SELECT) = {"select", T_ATTRIBUTE}, U(T_SELECTSTART) = {"selectstart", T_ATTRIBUTE},
+    U(T_SELECTIONCHANGE) = {"selectionchange", T_ATTRIBUTE}, U(T_TOGGLE) = {"toggle", T_ATTRIBUTE},
+    U(T_WHEEL) = {"wheel", T_ATTRIBUTE}, U(T_COPY) = {"copy", T_ATTRIBUTE}, U(T_CUT) = {"cut", T_ATTRIBUTE},
+    U(T_PASTE) = {"paste", T_ATTRIBUTE}, U(T_POINTERRAWUPDATE) = {"pointerrawupdate", T_ATTRIBUTE},
+    /* Pointer Lock's, Document's own: no content attribute. */
+    U(T_POINTERLOCKCHANGE) = {"pointerlockchange", 0}, U(T_POINTERLOCKERROR) = {"pointerlockerror", 0},
+    /* WindowEventHandlers', window's and a body's. Chrome compiles no
+     * onunload attribute (Firefox does), and neither compiles the
+     * gamepad pair's. */
+    U(T_AFTERPRINT) = {"afterprint", T_ATTRIBUTE | T_REFLECTS},
+    U(T_BEFOREPRINT) = {"beforeprint", T_ATTRIBUTE | T_REFLECTS},
+    U(T_BEFOREUNLOAD) = {"beforeunload", T_ATTRIBUTE | T_REFLECTS},
+    U(T_PAGEHIDE) = {"pagehide", T_ATTRIBUTE | T_REFLECTS}, U(T_PAGESHOW) = {"pageshow", T_ATTRIBUTE | T_REFLECTS},
+    U(T_STORAGE) = {"storage", T_ATTRIBUTE | T_REFLECTS}, U(T_UNLOAD) = {"unload", T_REFLECTS},
+    U(T_GAMEPADCONNECTED) = {"gamepadconnected", T_REFLECTS},
+    U(T_GAMEPADDISCONNECTED) = {"gamepaddisconnected", T_REFLECTS},
+    /* Window's alone, in Chrome: no body property and no attribute. */
+    U(T_PAGEREVEAL) = {"pagereveal", 0}, U(T_PAGESWAP) = {"pageswap", 0},
+    U(T_DEVICEMOTION) = {"devicemotion", 0}, U(T_DEVICEORIENTATION) = {"deviceorientation", 0},
+    /* A media element's (Encrypted Media) and a video's (Picture-in-
+     * Picture). Chrome compiles none of their attributes (Firefox compiles
+     * the first two). */
+    U(T_ENCRYPTED) = {"encrypted", 0}, U(T_WAITINGFORKEY) = {"waitingforkey", 0},
+    U(T_ENTERPICTUREINPICTURE) = {"enterpictureinpicture", 0},
+    U(T_LEAVEPICTUREINPICTURE) = {"leavepictureinpicture", 0},
+};
+#undef U
+
+/* A handler kind's type: a counted kind's or an uncounted one's. */
+static const char *kind_type(int kind)
+{
+    return kind < D_EVENT_COUNT ? kinds[kind] : kUncounted[kind - D_EVENT_COUNT].type;
+}
+
 enum { PHASE_NONE, PHASE_CAPTURING, PHASE_AT_TARGET, PHASE_BUBBLING };
 
 /* Where a UI event keeps its values in the record's detail[]. */
@@ -125,6 +201,16 @@ int d_event_kind(const char *type)
     return -1;
 }
 
+/* A type's handler kind: its counted kind, else its uncounted one, else
+ * -1. */
+static int type_kind(const char *type)
+{
+    int kind = d_event_kind(type);
+    for (int i = D_EVENT_COUNT; kind < 0 && i < HANDLER_KINDS; i++)
+        if (os64_strcmp(kUncounted[i - D_EVENT_COUNT].type, type) == 0) kind = i;
+    return kind;
+}
+
 /* THE LEGACY TYPES (DOM § 2.10, inner invoke). Four standard types have a
  * webkit-prefixed twin, older pages' spelling of them. When a trusted
  * event of one is invoked at an object whose listeners hold nothing of
@@ -147,14 +233,16 @@ static int legacy_kind(int kind)
  * HTML names every handler, so onwebkitanimationend hears
  * webkitAnimationEnd. The property, the content attribute (an SVG
  * element's too, whose attribute names are not folded) and a compiled
- * attribute handler's function all take their name from here. */
-#define D_HANDLER_NAME 32
+ * attribute handler's function all take their name from here, which has
+ * room for "on" and any type in the two tables; a longer one would be cut,
+ * and the walk against Chrome's names would show the cut name. */
+#define D_HANDLER_NAME 48
 static void handler_name(int kind, char name[D_HANDLER_NAME])
 {
     name[0] = 'o';
     name[1] = 'n';
     size_t at = 2;
-    for (const char *c = kinds[kind]; *c != '\0' && at < D_HANDLER_NAME - 1; c++)
+    for (const char *c = kind_type(kind); *c != '\0' && at < D_HANDLER_NAME - 1; c++)
         name[at++] = *c >= 'A' && *c <= 'Z' ? (char)(*c + ('a' - 'A')) : *c;
     name[at] = '\0';
 }
@@ -166,17 +254,19 @@ static bool has_handler_name(int kind)
 
 /* Whether an element's on<type> content attribute is a handler for the
  * type: not for the document's own types (internal.h), which HTML gives an
- * IDL property on Document and no content attribute. */
+ * IDL property on Document and no content attribute, nor for an uncounted
+ * type without T_ATTRIBUTE. */
 static bool content_attribute(int kind)
 {
+    if (kind >= D_EVENT_COUNT) return (kUncounted[kind - D_EVENT_COUNT].flags & T_ATTRIBUTE) != 0;
     return has_handler_name(kind) && kind != D_EVENT_READYSTATECHANGE && kind != D_EVENT_VISIBILITYCHANGE &&
         kind != D_EVENT_PRERENDERINGCHANGE;
 }
 
-/* Whether on<type> is a handler on this page: the arc's types (SCROLL on)
- * only with the Modern Web switch on, so a content attribute for one is
- * an ordinary attribute with it off, as it was before the arc; slotchange
- * only with shadow trees' too. */
+/* Whether on<type> is a handler on this page: the arc's types (SCROLL on,
+ * the uncounted ones among them) only with the Modern Web switch on, so a
+ * content attribute for one is an ordinary attribute with it off, as it
+ * was before the arc; slotchange only with shadow trees' too. */
 static bool handler_on(const os64_dom_t *dom, int kind)
 {
     return has_handler_name(kind) && (kind < D_EVENT_SCROLL || dom->options.modern) &&
@@ -184,14 +274,15 @@ static bool handler_on(const os64_dom_t *dom, int kind)
 }
 
 /* HTML's "window-reflecting body element event handler set" and the body's
- * WindowEventHandlers, as far as the types named here reach: the body's
- * onload, onfocus and onblur are window's, and so are its onscroll,
- * onresize, onpopstate, onhashchange, ononline, onoffline,
- * onlanguagechange, onerror, onunhandledrejection, onrejectionhandled,
- * onmessage and onmessageerror (handlers only with the switch on,
+ * WindowEventHandlers: the body's onload, onfocus and onblur are window's,
+ * and so are its onscroll, onresize, onpopstate, onhashchange, ononline,
+ * onoffline, onlanguagechange, onerror, onunhandledrejection,
+ * onrejectionhandled, onmessage and onmessageerror, and the uncounted
+ * types marked T_REFLECTS (handlers only with the switch on,
  * handler_on). */
 static bool window_reflecting(int kind)
 {
+    if (kind >= D_EVENT_COUNT) return (kUncounted[kind - D_EVENT_COUNT].flags & T_REFLECTS) != 0;
     return kind == D_EVENT_LOAD || kind == D_EVENT_FOCUS || kind == D_EVENT_BLUR ||
         kind == D_EVENT_SCROLL || kind == D_EVENT_RESIZE || kind == D_EVENT_POPSTATE ||
         kind == D_EVENT_HASHCHANGE || kind == D_EVENT_ONLINE || kind == D_EVENT_OFFLINE ||
@@ -215,64 +306,103 @@ static bool handler_element(const os64_html_node_t *node)
 
 /* WHERE A HANDLER PROPERTY IS, AND WHOSE IT IS (MEMBERS.md § Slice 3's
  * design state). GlobalEventHandlers' names are on HTMLElement's,
- * SVGElement's and MathMLElement's prototypes, Document's and window, an
- * accessor pair on each, installed together in the order Chrome 159 lists
- * them (kGlobalHandlers); WindowEventHandlers' are window's and
- * HTMLBodyElement's, and Document's own come before its
- * GlobalEventHandlers', each table in Chrome's order too. A handler
- * accessor's magic carries its kind in
- * the low seven bits and its holder in the five above (below D_SET), and
- * handler_property refuses a receiver the holder's interface does not
- * cover before anything else, as WebIDL's brand check does: HTMLElement's
- * onclick throws on an svg element and on document. A holder is H_ANY (a
- * plain target's prototype: any event target of the binding), window,
- * ShadowRoot's prototype, or a node prototype of kHolderKinds, whose
- * receivers are the nodes of that kind or of a kind inheriting it. */
+ * SVGElement's and MathMLElement's prototypes, Document's and window,
+ * DocumentAndElementEventHandlers' on the same but window,
+ * WindowEventHandlers' on window and HTMLBodyElement's prototype, and each
+ * holder's own beside them: an accessor pair on each holder, installed in
+ * the order Chrome 159 lists that holder's names (the runs below). A
+ * handler accessor's magic carries its kind in the low eight bits and its
+ * holder in the bits above (below D_SET), and handler_property refuses a
+ * receiver the holder's interface does not cover before anything else, as
+ * WebIDL's brand check does: HTMLElement's onclick throws on an svg
+ * element and on document. A holder is H_ANY (a plain target's prototype:
+ * any event target of the binding), window, ShadowRoot's prototype, or a
+ * node prototype of kHolderKinds, whose receivers are the nodes of that
+ * kind or of a kind inheriting it. */
 enum { H_ANY, H_WINDOW, H_ROOT, H_NODE };
 static const struct { int kind; const char *miss; } kHolderKinds[] = {
     {D_PROTO_ELEMENT, "Expected an Element"}, {D_PROTO_HTML_ELEMENT, "Expected an HTMLElement"},
     {D_PROTO_SVG, "Expected an SVGElement"}, {D_PROTO_MATHML, "Expected a MathMLElement"},
     {D_PROTO_DOCUMENT, "Expected a Document"}, {D_PROTO_BODY, "Expected an HTMLBodyElement"},
+    {D_PROTO_MEDIA, "Expected an HTMLMediaElement"}, {D_PROTO_VIDEO, "Expected an HTMLVideoElement"},
 };
-#define HANDLER_KIND_MASK 0x7f
-#define HANDLER_HOLDER_SHIFT 7
-_Static_assert(D_EVENT_COUNT <= HANDLER_KIND_MASK + 1, "a handler's kind fits its magic's low bits");
+#define HANDLER_KIND_MASK 0xff
+#define HANDLER_HOLDER_SHIFT 8
+_Static_assert(HANDLER_KINDS <= HANDLER_KIND_MASK + 1, "a handler's kind fits its magic's low bits");
 _Static_assert((((H_NODE + sizeof(kHolderKinds) / sizeof(kHolderKinds[0]) - 1) << HANDLER_HOLDER_SHIFT) |
                 HANDLER_KIND_MASK) < D_SET, "a handler's holder fits its magic below D_SET");
 
-/* GlobalEventHandlers' names the binding has, in the order Chrome 159 lists
- * them on HTMLElement.prototype (tools/members/chrome159_handler_order.txt),
- * each installed only while handler_on says it is a handler. */
+/* THE RUNS. A holder's handler names are runs of kinds laid end to end, in
+ * the order Chrome 159 lists that holder's own on<type> names
+ * (tools/members/chrome159_handler_order.txt), each kind installed only
+ * while handler_on says it is a handler. Holders that share a run list its
+ * names in the same order, and a name Chrome lists in a different place on
+ * different holders (onpointerrawupdate) is a run of its own. */
+typedef struct { const int *kinds; size_t count; } HandlerRun;
+#define RUN(table) {table, sizeof(table) / sizeof(table[0])}
+
+/* GlobalEventHandlers' names but the late one, as HTMLElement.prototype
+ * lists them. */
 static const int kGlobalHandlers[] = {
-    D_EVENT_ABORT, D_EVENT_BLUR, D_EVENT_CANPLAY, D_EVENT_CANPLAYTHROUGH, D_EVENT_CHANGE, D_EVENT_CLICK,
-    D_EVENT_DURATIONCHANGE, D_EVENT_EMPTIED, D_EVENT_ENDED, D_EVENT_ERROR, D_EVENT_FOCUS, D_EVENT_INPUT,
-    D_EVENT_INVALID, D_EVENT_KEYDOWN, D_EVENT_KEYPRESS, D_EVENT_KEYUP, D_EVENT_LOAD, D_EVENT_LOADEDDATA,
-    D_EVENT_LOADEDMETADATA, D_EVENT_LOADSTART, D_EVENT_MOUSEDOWN, D_EVENT_MOUSEENTER, D_EVENT_MOUSELEAVE,
-    D_EVENT_MOUSEMOVE, D_EVENT_MOUSEOUT, D_EVENT_MOUSEOVER, D_EVENT_MOUSEUP, D_EVENT_PAUSE, D_EVENT_PLAY,
-    D_EVENT_PLAYING, D_EVENT_PROGRESS, D_EVENT_RATECHANGE, D_EVENT_RESET, D_EVENT_RESIZE, D_EVENT_SCROLL,
-    D_EVENT_SEEKED, D_EVENT_SEEKING, D_EVENT_SLOTCHANGE, D_EVENT_STALLED, D_EVENT_SUBMIT, D_EVENT_SUSPEND,
-    D_EVENT_TIMEUPDATE, D_EVENT_VOLUMECHANGE, D_EVENT_WAITING, D_EVENT_WEBKIT_ANIMATIONEND,
-    D_EVENT_WEBKIT_ANIMATIONITERATION, D_EVENT_WEBKIT_ANIMATIONSTART, D_EVENT_WEBKIT_TRANSITIONEND,
+    D_EVENT_ABORT, T_BEFOREINPUT, T_BEFOREMATCH, T_BEFORETOGGLE, D_EVENT_BLUR, T_CANCEL, D_EVENT_CANPLAY,
+    D_EVENT_CANPLAYTHROUGH, D_EVENT_CHANGE, D_EVENT_CLICK, T_CLOSE, T_COMMAND, T_CONTENTVISIBILITYAUTOSTATECHANGE,
+    T_CONTEXTLOST, T_CONTEXTMENU, T_CONTEXTRESTORED, T_CUECHANGE, T_DBLCLICK, T_DRAG, T_DRAGEND, T_DRAGENTER,
+    T_DRAGLEAVE, T_DRAGOVER, T_DRAGSTART, T_DROP, D_EVENT_DURATIONCHANGE, D_EVENT_EMPTIED, D_EVENT_ENDED,
+    D_EVENT_ERROR, D_EVENT_FOCUS, T_FORMDATA, D_EVENT_INPUT, D_EVENT_INVALID, D_EVENT_KEYDOWN, D_EVENT_KEYPRESS,
+    D_EVENT_KEYUP, D_EVENT_LOAD, D_EVENT_LOADEDDATA, D_EVENT_LOADEDMETADATA, D_EVENT_LOADSTART, D_EVENT_MOUSEDOWN,
+    D_EVENT_MOUSEENTER, D_EVENT_MOUSELEAVE, D_EVENT_MOUSEMOVE, D_EVENT_MOUSEOUT, D_EVENT_MOUSEOVER,
+    D_EVENT_MOUSEUP, D_EVENT_PAUSE, D_EVENT_PLAY, D_EVENT_PLAYING, D_EVENT_PROGRESS, D_EVENT_RATECHANGE,
+    D_EVENT_RESET, D_EVENT_RESIZE, D_EVENT_SCROLL, T_SCROLLEND, T_SECURITYPOLICYVIOLATION, D_EVENT_SEEKED,
+    D_EVENT_SEEKING, T_SELECT, D_EVENT_SLOTCHANGE, D_EVENT_STALLED, D_EVENT_SUBMIT, D_EVENT_SUSPEND,
+    D_EVENT_TIMEUPDATE, T_TOGGLE, D_EVENT_VOLUMECHANGE, D_EVENT_WAITING, D_EVENT_WEBKIT_ANIMATIONEND,
+    D_EVENT_WEBKIT_ANIMATIONITERATION, D_EVENT_WEBKIT_ANIMATIONSTART, D_EVENT_WEBKIT_TRANSITIONEND, T_WHEEL,
     D_EVENT_AUXCLICK, D_EVENT_GOTPOINTERCAPTURE, D_EVENT_LOSTPOINTERCAPTURE, D_EVENT_POINTERDOWN,
     D_EVENT_POINTERMOVE, D_EVENT_POINTERUP, D_EVENT_POINTERCANCEL, D_EVENT_POINTEROVER, D_EVENT_POINTEROUT,
-    D_EVENT_POINTERENTER, D_EVENT_POINTERLEAVE, D_EVENT_ANIMATIONCANCEL, D_EVENT_ANIMATIONEND,
-    D_EVENT_ANIMATIONITERATION, D_EVENT_ANIMATIONSTART, D_EVENT_TRANSITIONRUN, D_EVENT_TRANSITIONSTART,
-    D_EVENT_TRANSITIONEND, D_EVENT_TRANSITIONCANCEL,
+    D_EVENT_POINTERENTER, D_EVENT_POINTERLEAVE, T_SELECTSTART, T_SELECTIONCHANGE, D_EVENT_ANIMATIONCANCEL,
+    D_EVENT_ANIMATIONEND, D_EVENT_ANIMATIONITERATION, D_EVENT_ANIMATIONSTART, D_EVENT_TRANSITIONRUN,
+    D_EVENT_TRANSITIONSTART, D_EVENT_TRANSITIONEND, D_EVENT_TRANSITIONCANCEL,
 };
-
-/* WindowEventHandlers' names the binding has, window's and a body's, in
- * the order Chrome 159 lists them after GlobalEventHandlers'. */
+/* DocumentAndElementEventHandlers', on the element holders and Document. */
+static const int kClipboardHandlers[] = {T_COPY, T_CUT, T_PASTE};
+/* The GlobalEventHandlers name each holder lists later than the rest. */
+static const int kGlobalLate[] = {T_POINTERRAWUPDATE};
+/* WindowEventHandlers' names, window's and a body's. */
 static const int kWindowHandlers[] = {
-    D_EVENT_HASHCHANGE, D_EVENT_LANGUAGECHANGE, D_EVENT_MESSAGE, D_EVENT_MESSAGEERROR, D_EVENT_OFFLINE,
-    D_EVENT_ONLINE, D_EVENT_POPSTATE, D_EVENT_REJECTIONHANDLED, D_EVENT_UNHANDLEDREJECTION,
+    T_AFTERPRINT, T_BEFOREPRINT, T_BEFOREUNLOAD, D_EVENT_HASHCHANGE, D_EVENT_LANGUAGECHANGE, D_EVENT_MESSAGE,
+    D_EVENT_MESSAGEERROR, D_EVENT_OFFLINE, D_EVENT_ONLINE, T_PAGEHIDE, T_PAGESHOW, D_EVENT_POPSTATE,
+    D_EVENT_REJECTIONHANDLED, T_STORAGE, D_EVENT_UNHANDLEDREJECTION, T_UNLOAD,
 };
-
-/* Document's own handlers the binding has, in the order Chrome 159 lists
- * them before GlobalEventHandlers'. */
+static const int kGamepadHandlers[] = {T_GAMEPADCONNECTED, T_GAMEPADDISCONNECTED};
+/* Window's own, in the three places Chrome lists them. */
+static const int kWindowFirst[] = {T_PAGEREVEAL};
+static const int kWindowDevice[] = {T_DEVICEMOTION, T_DEVICEORIENTATION};
+static const int kWindowLate[] = {T_PAGESWAP};
+/* HTMLBodyElement's GlobalEventHandlers names, redeclared as its own and
+ * window's (window_reflecting). */
+static const int kBodyHandlers[] = {
+    D_EVENT_BLUR, D_EVENT_ERROR, D_EVENT_FOCUS, D_EVENT_LOAD, D_EVENT_RESIZE, D_EVENT_SCROLL,
+};
+/* Document's own. */
 static const int kDocumentHandlers[] = {
-    D_EVENT_READYSTATECHANGE, D_EVENT_PRERENDERINGCHANGE, D_EVENT_VISIBILITYCHANGE, D_EVENT_FULLSCREENCHANGE,
-    D_EVENT_FULLSCREENERROR,
+    D_EVENT_READYSTATECHANGE, T_POINTERLOCKCHANGE, T_POINTERLOCKERROR, D_EVENT_PRERENDERINGCHANGE,
+    D_EVENT_VISIBILITYCHANGE, D_EVENT_FULLSCREENCHANGE, D_EVENT_FULLSCREENERROR,
 };
+/* HTMLMediaElement's and HTMLVideoElement's own. */
+static const int kMediaHandlers[] = {T_ENCRYPTED, T_WAITINGFORKEY};
+static const int kVideoHandlers[] = {T_ENTERPICTUREINPICTURE, T_LEAVEPICTUREINPICTURE};
+
+static const HandlerRun kElementRuns[] = {RUN(kGlobalHandlers), RUN(kClipboardHandlers), RUN(kGlobalLate)};
+static const HandlerRun kDocumentRuns[] = {
+    RUN(kDocumentHandlers), RUN(kGlobalHandlers), RUN(kClipboardHandlers), RUN(kGlobalLate),
+};
+static const HandlerRun kWindowRuns[] = {
+    RUN(kWindowFirst), RUN(kGlobalHandlers), RUN(kWindowHandlers), RUN(kWindowDevice), RUN(kGlobalLate),
+    RUN(kWindowLate), RUN(kGamepadHandlers),
+};
+static const HandlerRun kBodyRuns[] = {RUN(kBodyHandlers), RUN(kWindowHandlers), RUN(kGamepadHandlers)};
+static const HandlerRun kMediaRuns[] = {RUN(kMediaHandlers)};
+static const HandlerRun kVideoRuns[] = {RUN(kVideoHandlers)};
+#undef RUN
 
 static void event_finalizer(JSRuntime *rt, JSValue value)
 {
@@ -403,14 +533,16 @@ void d_report_named(os64_dom_t *dom, JSContext *ctx, JSValueConst error, uint32_
  * them and they go with it. Any other target's are the registry's values,
  * which listeners_held counts. Drain releases both. A plain target's are
  * also left out of listen_counts (DListener.uncounted), as the host never
- * dispatches to such a target. */
+ * dispatches to such a target, and so is any record of an uncounted
+ * type's, whose kind has no count. */
 
 static void listeners_changed(os64_dom_t *dom, DValue *entry);
 
 static void count(os64_dom_t *dom, const DListener *listener, int delta)
 {
     dom = listener->owner;
-    if (listener->kind >= 0 && !listener->uncounted) dom->listen_counts[listener->kind] += (uint32_t)delta;
+    if (listener->kind >= 0 && listener->kind < D_EVENT_COUNT && !listener->uncounted)
+        dom->listen_counts[listener->kind] += (uint32_t)delta;
 }
 
 static void set_callback_record(os64_dom_t *dom, DListener *listener, JSValue value,
@@ -559,7 +691,7 @@ static DListener *listener_new(os64_dom_t *dom, JSContext *ctx, DValue *entry, c
     listener->owner = dom;
     listener->callback_owner = dom;
     listener->type = copy;
-    listener->kind = d_event_kind(type);
+    listener->kind = type_kind(type);
     listener->callback = JS_UNDEFINED;
     listener->captured = (os64_js_callback_t)OS64_JS_CALLBACK_INIT;
     listener->engine = entry->engine_held || d_node_wrapper(entry);
@@ -659,9 +791,9 @@ static int slot_refresh(os64_dom_t *dom, JSContext *ctx, DValue *entry, DListene
  * the body was parsed among them. */
 static DListener *slot_for(os64_dom_t *dom, JSContext *ctx, DValue *entry, int kind, bool at_head)
 {
-    DListener *slot = slot_find(entry, kinds[kind]);
+    DListener *slot = slot_find(entry, kind_type(kind));
     if (slot != NULL) return slot;
-    slot = listener_new(dom, ctx, entry, kinds[kind], at_head);
+    slot = listener_new(dom, ctx, entry, kind_type(kind), at_head);
     if (slot != NULL) slot->handler = D_SLOT_EMPTY;
     return slot;
 }
@@ -669,7 +801,7 @@ static DListener *slot_for(os64_dom_t *dom, JSContext *ctx, DValue *entry, int k
 static int slot_attribute_pending(os64_dom_t *dom, JSContext *ctx, DValue *entry, int kind)
 {
     const os64_html_node_t *source = attribute_source(dom, entry, kind);
-    if (source == NULL || slot_find(entry, kinds[kind]) != NULL ||
+    if (source == NULL || slot_find(entry, kind_type(kind)) != NULL ||
         handler_attribute(source, kind) == NULL) return 0;
     return slot_for(dom, ctx, entry, kind, entry != dom->window) != NULL ? 0 : -1;
 }
@@ -679,9 +811,9 @@ static int slot_attribute_pending(os64_dom_t *dom, JSContext *ctx, DValue *entry
 static int handler_kind(const char *name)
 {
     if ((name[0] | 0x20) != 'o' || (name[1] | 0x20) != 'n') return -1;
-    for (int kind = 0; kind < D_EVENT_COUNT; kind++) {
+    for (int kind = 0; kind < HANDLER_KINDS; kind++) {
         if (!content_attribute(kind)) continue;
-        const char *a = name + 2, *b = kinds[kind];
+        const char *a = name + 2, *b = kind_type(kind);
         while (*a != '\0' && *b != '\0' && (*a | 0x20) == (*b | 0x20)) { a++; b++; }
         if (*a == '\0' && *b == '\0') return kind;
     }
@@ -1327,7 +1459,7 @@ static int invoke_target(Dispatch *d, DValue *entry, uint8_t phase, bool capture
 {
     DEvent *event = d->event;
     if (entry == NULL || event->stop) return 0;
-    int kind = d_event_kind(event->type);
+    int kind = type_kind(event->type);
     int legacy = event->trusted ? legacy_kind(kind) : -1;
     bool found = false;
     int result = invoke_typed(d, entry, kind, phase, capture, legacy >= 0 ? &found : NULL);
@@ -1434,7 +1566,7 @@ static int invoke_at(Dispatch *d, DValue **path, const os64_html_node_t *const *
         event->detail[U_RELATED] = JS_DupValue(d->ctx, d->related[i]);
     }
     if (path[i] == NULL && i < depth) {
-        int kind = d_event_kind(event->type);
+        int kind = type_kind(event->type);
         if (path_entry(d->dom, d->ctx, nodes[i], kind, event->trusted ? legacy_kind(kind) : -1, &path[i]) < 0) {
             report_pending(d->dom, d->ctx);
             return 0;
@@ -1619,7 +1751,7 @@ static int dispatch(Dispatch *d, const os64_html_node_t *node)
     os64_dom_t *dom = d->dom;
     JSContext *ctx = d->ctx;
     DEvent *event = d->event;
-    int kind = d_event_kind(event->type);
+    int kind = type_kind(event->type);
     int legacy = event->trusted ? legacy_kind(kind) : -1;
     if (d->plain != NULL) node = NULL;
     const os64_html_node_t *related = NULL;
@@ -2020,7 +2152,7 @@ os64_dom_handler_mask_t os64_dom_handler_attributes(const os64_html_document_t *
         if (handler_element(at))
             for (const os64_html_attr_t *attr = at->attrs; attr != NULL; attr = attr->next) {
                 int kind = handler_kind(attr->name);
-                if (kind >= 0) mask |= HANDLER_BIT(kind);
+                if (kind >= 0 && kind < D_EVENT_COUNT) mask |= HANDLER_BIT(kind);
             }
     return mask;
 }
@@ -2258,7 +2390,7 @@ static JSValue target_method_on(os64_dom_t *dom, JSContext *ctx, JSValueConst se
     if (magic == M_REMOVE) {
         if (found != NULL) remove_listener(dom, entry, found);
     } else if (found == NULL) {
-        for (int kind = 0; entry == dom->window && kind < D_EVENT_COUNT; kind++)
+        for (int kind = 0; entry == dom->window && kind < HANDLER_KINDS; kind++)
             if (window_reflecting(kind) && slot_attribute_pending(dom, ctx, entry, kind) < 0) {
                 result = JS_EXCEPTION;
                 goto done;
@@ -2325,10 +2457,10 @@ static JSValue handler_property(JSContext *ctx, JSValueConst self, int argc, JSV
     if (target > 0) entry = dom->window;
     if (entry == dom->window && !d_member_access(dom, ctx, false)) return JS_EXCEPTION;
     if (!set) {
-        DListener *slot = slot_find(entry, kinds[kind]);
+        DListener *slot = slot_find(entry, kind_type(kind));
         if (slot == NULL) {
             if (slot_attribute_pending(dom, ctx, entry, kind) < 0) return JS_EXCEPTION;
-            slot = slot_find(entry, kinds[kind]);
+            slot = slot_find(entry, kind_type(kind));
             if (slot == NULL) return JS_NULL;
         }
         JSValue value = slot_value(dom, ctx, entry, slot);
@@ -2343,7 +2475,7 @@ static JSValue handler_property(JSContext *ctx, JSValueConst self, int argc, JSV
         }
         return value;
     }
-    return handler_assign(dom, ctx, entry, kinds[kind], kind, argc > 0 ? argv[0] : JS_UNDEFINED);
+    return handler_assign(dom, ctx, entry, kind_type(kind), kind, argc > 0 ? argv[0] : JS_UNDEFINED);
 }
 
 enum {
@@ -2648,27 +2780,26 @@ static int trusted_getter(os64_dom_t *dom, JSContext *ctx)
     return dom->event_trusted_get == NULL ? -1 : 0;
 }
 
-/* The handlers of `kinds` on each of `holders`, kind by kind in the
- * table's order, so every holder lists them in that order; a kind only
+/* The handlers of `runs` (THE RUNS) on each of `holders`, run by run and
+ * kind by kind, so every holder lists them in that order; a kind only
  * while handler_on says it is a handler. */
-static int handler_set(os64_dom_t *dom, JSContext *ctx, const int *kinds, size_t kind_count,
+static int handler_set(os64_dom_t *dom, JSContext *ctx, const HandlerRun *runs, size_t run_count,
                        const JSValueConst *holders, size_t count)
 {
-    for (size_t k = 0; k < kind_count; k++) {
-        if (!handler_on(dom, kinds[k])) continue;
-        for (size_t i = 0; i < count; i++)
-            if (d_event_handler(dom, ctx, holders[i], kinds[k]) < 0) return -1;
-    }
+    for (size_t r = 0; r < run_count; r++)
+        for (size_t k = 0; k < runs[r].count; k++) {
+            int kind = runs[r].kinds[k];
+            if (!handler_on(dom, kind)) continue;
+            for (size_t i = 0; i < count; i++)
+                if (d_event_handler(dom, ctx, holders[i], kind) < 0) return -1;
+        }
     return 0;
 }
 
 int d_event_document_install(os64_dom_t *dom, JSContext *ctx)
 {
     JSValueConst document = dom->prototypes[D_PROTO_DOCUMENT]->value;
-    return handler_set(dom, ctx, kDocumentHandlers, sizeof(kDocumentHandlers) / sizeof(kDocumentHandlers[0]),
-                       &document, 1) < 0 ||
-        handler_set(dom, ctx, kGlobalHandlers, sizeof(kGlobalHandlers) / sizeof(kGlobalHandlers[0]), &document, 1) < 0
-        ? -1 : 0;
+    return handler_set(dom, ctx, kDocumentRuns, sizeof(kDocumentRuns) / sizeof(kDocumentRuns[0]), &document, 1);
 }
 
 int d_event_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
@@ -2750,16 +2881,18 @@ int d_event_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         JS_SetPrototype(ctx, dom->prototypes[D_PROTO_NODE]->value, target) < 0 ||
         JS_SetPrototype(ctx, global, dom->window_prototype->value) < 0)
         return -1;
-    /* GlobalEventHandlers' names, the element holders' and window's, then
-     * WindowEventHandlers', window's and a body's, as Chrome lists them;
-     * Document's come after its own handlers (d_event_document_install). */
-    JSValueConst holders[] = {dom->prototypes[D_PROTO_HTML_ELEMENT]->value, dom->prototypes[D_PROTO_SVG]->value,
-                              dom->prototypes[D_PROTO_MATHML]->value, global};
-    JSValueConst windows[] = {global, dom->prototypes[D_PROTO_BODY]->value};
-    if (handler_set(dom, ctx, kGlobalHandlers, sizeof(kGlobalHandlers) / sizeof(kGlobalHandlers[0]), holders,
-                    sizeof(holders) / sizeof(holders[0])) < 0 ||
-        handler_set(dom, ctx, kWindowHandlers, sizeof(kWindowHandlers) / sizeof(kWindowHandlers[0]), windows,
-                    sizeof(windows) / sizeof(windows[0])) < 0)
+    /* Each holder's runs (THE RUNS); Document's are
+     * d_event_document_install's. */
+    JSValueConst elements[] = {dom->prototypes[D_PROTO_HTML_ELEMENT]->value, dom->prototypes[D_PROTO_SVG]->value,
+                               dom->prototypes[D_PROTO_MATHML]->value};
+    JSValueConst body = dom->prototypes[D_PROTO_BODY]->value, media = dom->prototypes[D_PROTO_MEDIA]->value,
+                 video = dom->prototypes[D_PROTO_VIDEO]->value;
+    if (handler_set(dom, ctx, kElementRuns, sizeof(kElementRuns) / sizeof(kElementRuns[0]), elements,
+                    sizeof(elements) / sizeof(elements[0])) < 0 ||
+        handler_set(dom, ctx, kWindowRuns, sizeof(kWindowRuns) / sizeof(kWindowRuns[0]), &global, 1) < 0 ||
+        handler_set(dom, ctx, kBodyRuns, sizeof(kBodyRuns) / sizeof(kBodyRuns[0]), &body, 1) < 0 ||
+        handler_set(dom, ctx, kMediaRuns, sizeof(kMediaRuns) / sizeof(kMediaRuns[0]), &media, 1) < 0 ||
+        handler_set(dom, ctx, kVideoRuns, sizeof(kVideoRuns) / sizeof(kVideoRuns[0]), &video, 1) < 0)
         return -1;
     return d_method(dom, ctx, dom->prototypes[D_PROTO_DOCUMENT]->value, "createEvent", event_construct, 1, 1);
 }

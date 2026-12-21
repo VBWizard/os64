@@ -8,38 +8,8 @@ yonder	img	absent	decode	slice 4: M
 yonder	img	absent	inert	left out until its feature is built (R3)
 yonder	img	absent	editContext	slice 5: null
 yonder	img	absent	popover	left out until its feature is built (R3)
-yonder	img	absent	onbeforeinput	slice 3: H
-yonder	img	absent	onbeforematch	slice 3: H
-yonder	img	absent	onbeforetoggle	slice 3: H
-yonder	img	absent	oncancel	slice 3: H
-yonder	img	absent	onclose	slice 3: H
-yonder	img	absent	oncommand	slice 3: H
-yonder	img	absent	oncontentvisibilityautostatechange	slice 3: H
-yonder	img	absent	oncontextlost	slice 3: H
-yonder	img	absent	oncontextmenu	slice 3: H
-yonder	img	absent	oncontextrestored	slice 3: H
-yonder	img	absent	oncuechange	slice 3: H
-yonder	img	absent	ondblclick	slice 3: H
-yonder	img	absent	ondrag	slice 3: H
-yonder	img	absent	ondragend	slice 3: H
-yonder	img	absent	ondragenter	slice 3: H
-yonder	img	absent	ondragleave	slice 3: H
-yonder	img	absent	ondragover	slice 3: H
-yonder	img	absent	ondragstart	slice 3: H
-yonder	img	absent	ondrop	slice 3: H
-yonder	img	absent	onformdata	slice 3: H
 yonder	img	absent	onmousewheel	slice 5: H: an uncounted handler
-yonder	img	absent	onscrollend	slice 3: H
-yonder	img	absent	onsecuritypolicyviolation	slice 3: H
-yonder	img	absent	onselect	slice 3: H
-yonder	img	absent	ontoggle	slice 3: H
-yonder	img	absent	onwheel	slice 3: H
-yonder	img	absent	onselectstart	slice 3: H
-yonder	img	absent	onselectionchange	slice 3: H
 yonder	img	absent	onbeforexrselect	slice 5: H: an uncounted handler
-yonder	img	absent	oncopy	slice 3: H
-yonder	img	absent	oncut	slice 3: H
-yonder	img	absent	onpaste	slice 3: H
 yonder	img	absent	attributeStyleMap	slice 5: null (question 1)
 yonder	img	absent	attachInternals	slice 5: throws NotSupportedError
 yonder	img	absent	hidePopover	left out until its feature is built (R3)
@@ -50,7 +20,6 @@ yonder	img	absent	onscrollsnapchange	slice 5: H: an uncounted handler
 yonder	img	absent	onscrollsnapchanging	slice 5: H: an uncounted handler
 yonder	img	absent	focusGroup	slice 5: R:custom focusgroup (a DOMTokenList)
 yonder	img	absent	focusGroupStart	slice 5: R:boolean focusgroupstart
-yonder	img	absent	onpointerrawupdate	slice 3: H
 yonder	img	absent	onbeforecopy	slice 5: H: an uncounted handler
 yonder	img	absent	onbeforecut	slice 5: H: an uncounted handler
 yonder	img	absent	onbeforepaste	slice 5: H: an uncounted handler
@@ -529,38 +498,8 @@ chrome	img	absent	decode	slice 4: M
 chrome	img	absent	inert	left out until its feature is built (R3)
 chrome	img	absent	editContext	slice 5: null
 chrome	img	absent	popover	left out until its feature is built (R3)
-chrome	img	absent	onbeforeinput	slice 3: H
-chrome	img	absent	onbeforematch	slice 3: H
-chrome	img	absent	onbeforetoggle	slice 3: H
-chrome	img	absent	oncancel	slice 3: H
-chrome	img	absent	onclose	slice 3: H
-chrome	img	absent	oncommand	slice 3: H
-chrome	img	absent	oncontentvisibilityautostatechange	slice 3: H
-chrome	img	absent	oncontextlost	slice 3: H
-chrome	img	absent	oncontextmenu	slice 3: H
-chrome	img	absent	oncontextrestored	slice 3: H
-chrome	img	absent	oncuechange	slice 3: H
-chrome	img	absent	ondblclick	slice 3: H
-chrome	img	absent	ondrag	slice 3: H
-chrome	img	absent	ondragend	slice 3: H
-chrome	img	absent	ondragenter	slice 3: H
-chrome	img	absent	ondragleave	slice 3: H
-chrome	img	absent	ondragover	slice 3: H
-chrome	img	absent	ondragstart	slice 3: H
-chrome	img	absent	ondrop	slice 3: H
-chrome	img	absent	onformdata	slice 3: H
 chrome	img	absent	onmousewheel	slice 5: H: an uncounted handler
-chrome	img	absent	onscrollend	slice 3: H
-chrome	img	absent	onsecuritypolicyviolation	slice 3: H
-chrome	img	absent	onselect	slice 3: H
-chrome	img	absent	ontoggle	slice 3: H
-chrome	img	absent	onwheel	slice 3: H
-chrome	img	absent	onselectstart	slice 3: H
-chrome	img	absent	onselectionchange	slice 3: H
 chrome	img	absent	onbeforexrselect	slice 5: H: an uncounted handler
-chrome	img	absent	oncopy	slice 3: H
-chrome	img	absent	oncut	slice 3: H
-chrome	img	absent	onpaste	slice 3: H
 chrome	img	absent	attributeStyleMap	slice 5: null (question 1)
 chrome	img	absent	attachInternals	slice 5: throws NotSupportedError
 chrome	img	absent	hidePopover	left out until its feature is built (R3)
@@ -571,7 +510,6 @@ chrome	img	absent	onscrollsnapchange	slice 5: H: an uncounted handler
 chrome	img	absent	onscrollsnapchanging	slice 5: H: an uncounted handler
 chrome	img	absent	focusGroup	slice 5: R:custom focusgroup (a DOMTokenList)
 chrome	img	absent	focusGroupStart	slice 5: R:boolean focusgroupstart
-chrome	img	absent	onpointerrawupdate	slice 3: H
 chrome	img	absent	onbeforecopy	slice 5: H: an uncounted handler
 chrome	img	absent	onbeforecut	slice 5: H: an uncounted handler
 chrome	img	absent	onbeforepaste	slice 5: H: an uncounted handler

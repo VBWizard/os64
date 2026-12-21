@@ -193,8 +193,10 @@ JSValue d_reflection_set(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t
  * HTMLElement and SVG, HTMLElement's for the HTML kinds; -1 for Node, which
  * inherits Object's. */
 int d_proto_parent(int kind);
-/* The event types the binding names, which are the ones on<type> names and
- * os64_dom_listens count: the ones the host dispatches; the three the
+/* The counted event types, the ones os64_dom_listens counts and the
+ * handler-attribute mask has a bit for (event.c names the uncounted
+ * handler types, kUncounted, past D_EVENT_COUNT): the ones the host
+ * dispatches; the three the
  * binding fires at window for a script's failures (report.c);
  * readystatechange, which the binding fires itself (document.c); message
  * and messageerror, which a posted message's task fires at window
@@ -204,11 +206,12 @@ int d_proto_parent(int kind);
  * them (browsing.c and document.c say why). A script may listen for any
  * other type. The handler
  * properties of the ones from SCROLL on are the Modern Web arc's, there
- * only with its switch on. GlobalEventHandlers', WindowEventHandlers' and
- * Document's own are installed together by event.c on all their holders,
- * in Chrome's order (kGlobalHandlers and its siblings), SLOTCHANGE's only
- * with shadow trees' switch too (observer.c fires it), and the rest by the
- * rows of their features: Element's fullscreenchange and fullscreenerror
+ * only with its switch on. GlobalEventHandlers', WindowEventHandlers',
+ * the body's, Document's own and the media elements' are installed
+ * together by event.c on all their holders, in Chrome's order (§ THE
+ * RUNS), SLOTCHANGE's only with shadow trees' switch too (observer.c fires
+ * it), and the rest by the rows of their features: Element's
+ * fullscreenchange and fullscreenerror
  * by the Fullscreen API's row, whose view-step turn fires them
  * (fullscreen.c).
  * Web Animations' update step fires the CSS animation events
@@ -447,6 +450,8 @@ struct DListener {
     /* Handler slots only: the content attribute's text when last looked at
      * (NULL: absent), so a changed or removed attribute is noticed. */
     char *seen;
+    /* Its type's handler kind (event.c's type_kind): a counted D_EVENT_*,
+     * an uncounted type's past D_EVENT_COUNT, or -1. */
     int kind;
     uint8_t handler;
     bool capture, once, removed;
@@ -1761,9 +1766,9 @@ bool d_geometry_read(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *el
 int d_element_scroll_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 int d_node_install(os64_dom_t *dom, JSContext *ctx);
 int d_event_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
-/* Document.prototype's handlers, its own then GlobalEventHandlers', as
- * Chrome lists them, after every row has given it its other members
- * (event.c). */
+/* Document.prototype's handlers, its own, then GlobalEventHandlers' and
+ * DocumentAndElementEventHandlers', as Chrome lists them, after every row
+ * has given it its other members (event.c). */
 int d_event_document_install(os64_dom_t *dom, JSContext *ctx);
 int d_timer_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 int d_window_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);

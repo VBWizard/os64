@@ -709,6 +709,51 @@ selection-start-end-extra.html	Setting textContent in a textarea should NOT move
 selection-start-end-extra.html	Setting the same value (with different newlines) in a textarea should NOT update selection{Start,End}
 selection-start-end-extra.html	Setting value to a shorter string than defaultValue should correct the cursor position
 selection-start-end-extra.html	Shortening value by turning the input type into 'url' should correct selection{Start,End}
+selection-start-end.html	Initial .value set on input-appended should set selectionEnd to end of value
+selection-start-end.html	Initial .value set on input-appended should set selectionStart to end of value
+selection-start-end.html	Initial .value set on input-appended-prefocused should set selectionEnd to end of value
+selection-start-end.html	Initial .value set on input-appended-prefocused should set selectionStart to end of value
+selection-start-end.html	Initial .value set on input-not-appended should set selectionEnd to end of value
+selection-start-end.html	Initial .value set on input-not-appended should set selectionStart to end of value
+selection-start-end.html	Initial .value set on input-not-appended-prefocused should set selectionEnd to end of value
+selection-start-end.html	Initial .value set on input-not-appended-prefocused should set selectionStart to end of value
+selection-start-end.html	Initial .value set on textarea-appended should set selectionEnd to end of value
+selection-start-end.html	Initial .value set on textarea-appended should set selectionStart to end of value
+selection-start-end.html	Initial .value set on textarea-appended-prefocused should set selectionEnd to end of value
+selection-start-end.html	Initial .value set on textarea-appended-prefocused should set selectionStart to end of value
+selection-start-end.html	Initial .value set on textarea-not-appended should set selectionEnd to end of value
+selection-start-end.html	Initial .value set on textarea-not-appended should set selectionStart to end of value
+selection-start-end.html	Initial .value set on textarea-not-appended-prefocused should set selectionEnd to end of value
+selection-start-end.html	Initial .value set on textarea-not-appended-prefocused should set selectionStart to end of value
+selection-start-end.html	Sanity check for testValue length; if this fails, variou absolute offsets in the test below need to be adjusted to be less than testValue.length
+selection-start-end.html	Setting selectionEnd to a value smaller than selectionStart should decrease selectionStart
+selection-start-end.html	Setting selectionStart to a value larger than selectionEnd should increase selectionEnd
+selection-start-end.html	onselect should fire when selectionEnd is changed
+selection-start-end.html	onselect should fire when selectionEnd is changed on 
+selection-start-end.html	onselect should fire when selectionEnd is changed on input-appended
+selection-start-end.html	onselect should fire when selectionEnd is changed on input-appended-prefocused
+selection-start-end.html	onselect should fire when selectionEnd is changed on input-not-appended
+selection-start-end.html	onselect should fire when selectionEnd is changed on input-not-appended-prefocused
+selection-start-end.html	onselect should fire when selectionEnd is changed on textarea-appended
+selection-start-end.html	onselect should fire when selectionEnd is changed on textarea-appended-prefocused
+selection-start-end.html	onselect should fire when selectionEnd is changed on textarea-not-appended
+selection-start-end.html	onselect should fire when selectionEnd is changed on textarea-not-appended-prefocused
+selection-start-end.html	onselect should fire when selectionStart is changed
+selection-start-end.html	onselect should fire when selectionStart is changed on 
+selection-start-end.html	onselect should fire when selectionStart is changed on input-appended
+selection-start-end.html	onselect should fire when selectionStart is changed on input-appended-prefocused
+selection-start-end.html	onselect should fire when selectionStart is changed on input-not-appended
+selection-start-end.html	onselect should fire when selectionStart is changed on input-not-appended-prefocused
+selection-start-end.html	onselect should fire when selectionStart is changed on textarea-appended
+selection-start-end.html	onselect should fire when selectionStart is changed on textarea-appended-prefocused
+selection-start-end.html	onselect should fire when selectionStart is changed on textarea-not-appended
+selection-start-end.html	onselect should fire when selectionStart is changed on textarea-not-appended-prefocused
+selection-start-end.html	selectionEnd edge-case values
+selection-start-end.html	selectionEnd should be clamped by the current value length
+selection-start-end.html	selectionStart and selectionEnd should remain the same when selectionDirection is changed
+selection-start-end.html	selectionStart edge-case values
+selection-start-end.html	selectionStart should be clamped by the current value length
+selection-start-end.html	setSelectionRange should be clamped by the current value length
 selection-value-interactions.html	selection is collapsed to the end after changing values on input
 selection-value-interactions.html	selection is collapsed to the end after changing values on textarea
 selection-value-interactions.html	selection is not collapsed to the end when value is set to its existing value on input

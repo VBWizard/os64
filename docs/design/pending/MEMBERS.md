@@ -568,15 +568,14 @@ can change unnoticed:
 4. **The Event constants are not enumerable** (`NONE`, `CAPTURING_PHASE`,
    `AT_TARGET`, `BUBBLING_PHASE`, on the prototype and the constructor),
    and **Event.prototype has no `Symbol.toStringTag`**.
-5. **GlobalEventHandlers and some HTMLElement members live on
-   Element.prototype**: 163 members of shared interfaces are on another
-   level of the chain. The handlers, `offsetParent`/`offsetTop`/
-   `offsetLeft`/`offsetWidth`/`offsetHeight`, `blur`, `focus` and `click`
-   are on Element (Chrome: HTMLElement and SVGElement), Attr carries Node's
-   members itself (26), and **the body's window-reflecting handlers**
-   (`onblur`, `onerror`, `onfocus`, `onload`, `onresize`, `onscroll`) are
-   Element's ordinary ones, so `document.body.onload = f` does not set
-   window's.
+5. **Some HTMLElement members live on Element.prototype**:
+   `offsetParent`/`offsetTop`/`offsetLeft`/`offsetWidth`/`offsetHeight`,
+   `blur`, `focus` and `click` are on Element (Chrome: HTMLElement,
+   SVGElement and MathMLElement), and Attr carries Node's members itself
+   (26). The handlers were on Element too, and the body's window-reflecting
+   ones (`onblur`, `onerror`, `onfocus`, `onload`, `onresize`, `onscroll`)
+   were Element's ordinary ones; slice 3 moved them to Chrome's places
+   (§ Slice 3's design state), so this item is the rest.
 6. **`Document.location` is on the prototype, not an unforgeable own
    property of each document, and its setter takes no receiver**:
    `Object.getOwnPropertyDescriptor(Document.prototype, 'location').set.call({}, x)`
@@ -1148,7 +1147,9 @@ alone (R10), in R5's order.
    rest of the 46 on their includers and window's four, content
    attributes, the body's WindowEventHandlers reflecting window, and the
    never-raised DEBTS row. Proof: the handler cases, the walk, window's
-   handler list against Chrome's.
+   handler list against Chrome's. **Built** as slice 3 (§ Slice 3's design
+   state and its two as-built parts), with every holder's names in
+   Chrome's places and the body's own six reflecting window.
 4. **Simple attributes, constants and methods, the sampled set first.**
    MouseEvent's six numbers, img's `x` and `y`, `currentCSSZoom`,
    `customElementRegistry` and the sampled set's 16 methods complete
@@ -1450,6 +1451,71 @@ handlers, and kept for `offset*`, `focus`, `blur` and `click`.
   MathMLElement and the handlers on SVGElement and MathMLElement;
   `html/webappapis/scripting` 47; `pointerevents` 10). `svg` and `mathml`
   have no expectation files.
+
+#### As built: the rest of the slice
+
+- **The uncounted range** is § Handler types beyond the mask as written:
+  event.c's `kUncounted` names 50 types past `D_EVENT_COUNT` (the 31
+  standard names, Pointer Lock's two, the body's nine, window's four, the
+  media elements' four), each with two flags, whether an element's
+  `on<type>` content attribute is a handler for it and whether a body's
+  property for it is window's. A record's kind is `type_kind`'s: the
+  counted kind, else the uncounted one; `listen_counts` and the mask take
+  the counted range alone. A handler accessor's magic gave its kind one
+  more bit (eight) for them.
+- **Each holder's names are runs in Chrome 159's order** (event.c § THE
+  RUNS): a run is a table of kinds, and a holder is the runs it lists, so
+  GlobalEventHandlers' table is written once for the three element
+  prototypes, Document and window, and `onpointerrawupdate`, which Chrome
+  lists after the clipboard trio on the elements and Document and before
+  `onpageswap` on window, is a run of its own.
+- **The body's own six** (`onblur`, `onerror`, `onfocus`, `onload`,
+  `onresize`, `onscroll`) are on `HTMLBodyElement.prototype`, first, as
+  Chrome lists them, and reflect window's as HTML says
+  (`document.body.onload = f` sets window's), beside the WindowEventHandlers
+  run and the gamepad pair. That ends the body's part of difference 5.
+  yonder has no HTMLFrameSetElement interface, so a frameset's names are
+  not built; its content attributes reflect window's, as a body's do.
+- **The media holders**: `onencrypted` and `onwaitingforkey` on
+  HTMLMediaElement, `onenterpictureinpicture` and `onleavepictureinpicture`
+  on HTMLVideoElement, each with its holder's brand check.
+- **Where Chrome and Firefox differ, Chrome's answer** (the kit's
+  `members/reports/hattr-chrome.txt` and `hattr-firefox.txt`, one page,
+  `members/pages/hattr.html`, in both): Chrome compiles no `onbeforematch`
+  content attribute and no body `onunload` one, and none for the media
+  four; Firefox compiles all of those. Neither compiles the body's gamepad
+  pair, and Pointer Lock's two and window's four have no content attribute
+  in either.
+- **The modern table** gains a row with no installer listing window's new
+  names (event.c installs them under the switch), and the selection row
+  lists `onselect`, the one new type a feature of yonder's raises.
+- **The walk**: the sampled set's handler absences fell to the
+  Chrome-keyed names slice 5 builds, under both agents, and `tools/members/differences.txt`
+  lost the 62 lines of the 31; the order capture gained the two media
+  holders' lines, and the order test holds them.
+- The DEBTS rows: the one for handlers on Element.prototype is paid
+  (TRANSITION_NAMES.md's Q5 says so); difference 5's rest (`offset*`,
+  `click`, `focus`, `blur`) and the never-raised handlers are booked;
+  SVGElement's row says it now has members of its own.
+- **The realm, measured again** as the first commit's was, against it
+  (c4927bda3), taking turns, eight runs each: held after start 2,154,529
+  before and 2,241,865 after (+87,336, +4.1%: 186 accessor pairs, 31 on
+  each element prototype, 33 on Document, 41 on window, 15 on the body,
+  two each on the media holders, about 470 bytes a pair); binding a
+  page, median 3.73 ms before and 3.72 ms after, the two sets of runs
+  overlapping across their whole
+  spread (this machine was busier than for the first commit's runs, so
+  neither median compares with those).
+- **WPT**, the first commit's directories with `html/interaction/focus`
+  and `html/semantics/forms/textfieldselection`, each run on this tree and
+  on c4927bda3: no pass lost that c4927bda3 does not lose too, and 525
+  passes added that only this tree has (`html/webappapis/scripting` 400,
+  the event-handler pages for the body, frameset and window and every
+  global handler; `html/dom` 54, the idlharness's new handlers;
+  `textfieldselection` 45, its pages that wait for `onselect`;
+  `the-window-object` 19, window's new handler names; `pointerevents` 6,
+  `onpointerrawupdate`; `dom/nodes` 1). Passes both trees have and the
+  expectations lack were left out.
 
 ## The first round's questions, as answered (R6)
 

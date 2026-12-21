@@ -16,7 +16,8 @@
  * WindowEventHandlers name a row lists is the exception: event.c
  * installs those together, in the
  * order other browsers list them, under the same switch (handler_on), and
- * the row of the feature that fires the event lists it. The names are the
+ * the row of the feature that fires the event lists it, or a row with no
+ * installer lists it when no feature's row does. The names are the
  * row's whole promise: the DOM host holds every row to them, comparing
  * window's own names with the option set and clear
  * (tools/test_dom_modern.inc), so a name a row installs without listing,
@@ -218,8 +219,9 @@ static const DModernRow kModern[] = {
     /* After the interfaces row, whose HTMLCollection its
      * HTMLOptionsCollection inherits. */
     {(const char *const[]){"Option", "HTMLOptionsCollection", NULL}, d_options_install},
-    /* 0f's P2 core: the text controls' members, and the Selection. */
-    {(const char *const[]){"getSelection", "Selection", NULL}, d_selection_install},
+    /* 0f's P2 core: the text controls' members, and the Selection; their
+     * selection sets fire select. */
+    {(const char *const[]){"getSelection", "Selection", "onselect", NULL}, d_selection_install},
     /* 0f's P3a: the controls' reflections and state, members of the
      * interfaces row's control prototypes and none of window's. */
     {(const char *const[]){NULL}, d_controls_install},
@@ -271,6 +273,17 @@ static const DModernRow kModern[] = {
     {(const char *const[]){"onpointerdown", "onpointerup", "onpointermove", "onpointerover", "onpointerout",
         "onpointerenter", "onpointerleave", "onpointercancel", "ongotpointercapture", "onlostpointercapture",
         "onmouseenter", "onmouseleave", "onauxclick", NULL}, d_pointer_install},
+    /* MEMBERS.md's slice 3: window's handlers for the uncounted types
+     * (event.c's kUncounted), whose events no feature of yonder's raises
+     * but a script's, or whose feature has no row. event.c installs them,
+     * so the row lists them and installs nothing. */
+    {(const char *const[]){"onbeforeinput", "onbeforematch", "onbeforetoggle", "oncancel", "onclose", "oncommand",
+        "oncontentvisibilityautostatechange", "oncontextlost", "oncontextmenu", "oncontextrestored", "oncuechange",
+        "ondblclick", "ondrag", "ondragend", "ondragenter", "ondragleave", "ondragover", "ondragstart", "ondrop",
+        "onformdata", "onscrollend", "onsecuritypolicyviolation", "onselectstart", "onselectionchange",
+        "ontoggle", "onwheel", "onpointerrawupdate", "onafterprint", "onbeforeprint", "onbeforeunload", "onpagehide",
+        "onpageshow", "onstorage", "onunload", "ongamepadconnected", "ongamepaddisconnected", "onpagereveal",
+        "onpageswap", "ondevicemotion", "ondeviceorientation", NULL}, NULL},
     /* 0f's P1b: last, since every interface whose prototype inherits
      * EventTarget.prototype is made to inherit EventTarget. */
     {(const char *const[]){"EventTarget", "Window", NULL}, d_targets_install},
@@ -304,7 +317,8 @@ int d_modern_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         if (kModern[i].install == d_custom_install && dom->options.ranges &&
             (d_ranges_install(dom, ctx, global) < 0 || JS_HasException(ctx)))
             return -1;
-        if (kModern[i].install(dom, ctx, global) < 0 || JS_HasException(ctx)) return -1;
+        if (kModern[i].install != NULL && (kModern[i].install(dom, ctx, global) < 0 || JS_HasException(ctx)))
+            return -1;
     }
     if (dom->web_audio.reserve_samples &&
         (d_audio_buffer_install(dom, ctx, global) < 0 || JS_HasException(ctx))) return -1;

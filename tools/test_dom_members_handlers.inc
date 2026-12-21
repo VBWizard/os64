@@ -1,10 +1,12 @@
 /* THE HANDLERS' PLACE (MEMBERS.md § Slice 3's design state):
  * GlobalEventHandlers' names on HTMLElement's, SVGElement's and
  * MathMLElement's prototypes, Document's and window, an accessor pair each,
- * in the order Chrome 159 lists them (tools/members/chrome159_handler_order.txt);
- * each pair refusing a receiver its interface does not cover; a content
- * attribute a handler on an HTML, SVG or MathML element alone; and
- * MathMLElement whole. */
+ * and every other holder's (the body's, Document's own, window's own, the
+ * media elements'), in the order Chrome 159 lists them
+ * (tools/members/chrome159_handler_order.txt); each pair refusing a
+ * receiver its interface does not cover; a content attribute a handler on
+ * an HTML, SVG or MathML element alone; the handler types past the mask
+ * (MEMBERS.md § Handler types beyond the mask); and MathMLElement whole. */
 
 /* Each holder's on<type> names as yonder lists them against Chrome's, by
  * the names both have: "<holder>\t<same|differs>\t<names yonder has and
@@ -29,7 +31,8 @@ static char *members_handler_order(DomFixture *f)
     snprintf(source + used, cap - used,
         "var holders={Element:Element.prototype,HTMLElement:HTMLElement.prototype,SVGElement:SVGElement.prototype,"
         "MathMLElement:MathMLElement.prototype,Document:Document.prototype,window:window,"
-        "HTMLBodyElement:HTMLBodyElement.prototype},out=[];"
+        "HTMLBodyElement:HTMLBodyElement.prototype,HTMLMediaElement:HTMLMediaElement.prototype,"
+        "HTMLVideoElement:HTMLVideoElement.prototype},out=[];"
         "function on(o){return Object.getOwnPropertyNames(o).filter(function(k){return /^on/.test(k);});}"
         "Object.keys(holders).forEach(function(h){var ours=on(holders[h]),theirs=chrome[h],"
         "t=new Set(theirs),o=new Set(ours),a=ours.filter(function(k){return t.has(k);}).join(),"
@@ -107,13 +110,23 @@ static void members_handler_place_cases(void)
         check(members_order_same(report, "Document"), "members: Document's handlers, in Chrome's order");
         check(members_order_same(report, "window"), "members: window's handlers, in Chrome's order");
         check(members_order_same(report, "HTMLBodyElement"), "members: a body's handlers, in Chrome's order");
+        check(members_order_same(report, "HTMLMediaElement"), "members: a media element's own handlers, Chrome's");
+        check(members_order_same(report, "HTMLVideoElement"), "members: a video's own handlers, Chrome's");
         if (getenv("MEMBERS_PRINT") != NULL) printf("MEMBERS-H\n%s\n", report);
         free(report);
     }
     dom_script(&f, MEMBERS_ASSERT
         "assert(Object.getOwnPropertyNames(Element.prototype).filter(function(k){return /^on/.test(k);}).join()==="
         "'onfullscreenchange,onfullscreenerror','Element keeps the fullscreen pair');"
-        "assert(!window.hasOwnProperty('oncopy')&&!HTMLElement.prototype.hasOwnProperty('oncopy'));"
+        "assert(!window.hasOwnProperty('oncopy')&&HTMLElement.prototype.hasOwnProperty('oncopy')&&"
+        "Document.prototype.hasOwnProperty('oncopy'),'the clipboard trio: the elements\\' and Document\\'s');"
+        "assert(window.hasOwnProperty('onpagereveal')&&!HTMLBodyElement.prototype.hasOwnProperty('onpagereveal')&&"
+        "!HTMLElement.prototype.hasOwnProperty('onpagereveal'),'pagereveal: window\\'s own');"
+        "assert(Document.prototype.hasOwnProperty('onpointerlockchange')&&!window.hasOwnProperty('onpointerlockchange'));"
+        "assert(Object.getOwnPropertyNames(HTMLMediaElement.prototype).filter(function(k){return /^on/.test(k);}).join()==="
+        "'onencrypted,onwaitingforkey'&&Object.getOwnPropertyNames(HTMLVideoElement.prototype).filter(function(k){"
+        "return /^on/.test(k);}).join()==='onenterpictureinpicture,onleavepictureinpicture','the media holders');"
+        "assert(!HTMLAudioElement.prototype.hasOwnProperty('onenterpictureinpicture'),'a video\\'s alone');"
         "var hs=Object.getOwnPropertyNames(HTMLElement.prototype).filter(function(k){return /^on/.test(k);});"
         "assert(hs.join()===Object.getOwnPropertyNames(SVGElement.prototype).filter(function(k){return /^on/.test(k);}).join()&&"
         "hs.join()===Object.getOwnPropertyNames(MathMLElement.prototype).filter(function(k){return /^on/.test(k);}).join(),"
@@ -155,6 +168,71 @@ static void members_handler_place_cases(void)
         "assert(message==='Illegal invocation','Blink\\'s words: '+message);",
         "members: a handler's brand check, Chrome's agent");
     chrome_agent = NULL;
+    fixture_free(&f);
+}
+
+/* THE HANDLER TYPES PAST THE MASK (MEMBERS.md § Handler types beyond the
+ * mask): a property and a content attribute each a handler the same way a
+ * counted type's is, a content attribute only where Chrome makes one, the
+ * body's redeclared names window's, and none of it in the mask. */
+static void members_uncounted_cases(void)
+{
+    os64_dom_options_t options = os64_dom_default_options();
+    DomFixture f = fixture_new(&options);
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, MEMBERS_ASSERT
+        "window.L=[];var d=document.body.appendChild(document.createElement('div'));"
+        "assert(d.ondblclick===null&&d.oncopy===null,'null before');"
+        "var f=function(e){L.push('p'+e.type);};d.ondblclick=f;assert(d.ondblclick===f);"
+        "var l=function(){L.push('l');};d.addEventListener('dblclick',l);"
+        "d.dispatchEvent(new Event('dblclick'));d.ondblclick=null;d.dispatchEvent(new Event('dblclick'));"
+        "assert(L.join()==='pdblclick,l,l','the property, in its place among the listeners: '+L.join());"
+        "d.removeEventListener('dblclick',l);"
+        "L=[];d.setAttribute('ondblclick','L.push(event.type)');d.dispatchEvent(new Event('dblclick'));"
+        "assert(L.join()==='dblclick','the attribute fires: '+L.join());"
+        "assert(typeof d.ondblclick==='function'&&d.ondblclick.name==='ondblclick','the attribute\\'s function: '+d.ondblclick);"
+        "d.setAttribute('ondblclick','L.push(2)');d.dispatchEvent(new Event('dblclick'));"
+        "d.removeAttribute('ondblclick');d.dispatchEvent(new Event('dblclick'));"
+        "assert(L.join()==='dblclick,2'&&d.ondblclick===null,'a changed and a removed attribute: '+L.join());"
+        "L=[];d.setAttribute('onbeforematch','L.push(1)');d.dispatchEvent(new Event('beforematch'));"
+        "assert(L.length===0&&d.onbeforematch===null,'beforematch: no content attribute, as Chrome');"
+        "d.onbeforematch=function(){L.push(2);};d.dispatchEvent(new Event('beforematch'));"
+        "assert(L.join()==='2','but a property');"
+        "L=[];var p=d.appendChild(document.createElement('p'));d.oncut=function(e){L.push(e.eventPhase);};"
+        "p.dispatchEvent(new Event('cut',{bubbles:true}));assert(L.join()==='3','it bubbles to a handler');"
+        "d.remove();",
+        "members: an uncounted handler, property and attribute");
+    dom_script(&f, MEMBERS_ASSERT
+        "window.L=[];var b=document.body,f=function(){L.push('load');};"
+        "b.onload=f;assert(window.onload===f&&b.onload===f,'the body\\'s onload is window\\'s');"
+        "window.dispatchEvent(new Event('load'));assert(L.join()==='load');window.onload=null;"
+        "var g=function(){};b.onscroll=g;assert(window.onscroll===g,'onscroll too');window.onscroll=null;"
+        "b.onpageshow=g;assert(window.onpageshow===g&&b.onpageshow===g,'pageshow: window\\'s');window.onpageshow=null;"
+        "b.ongamepadconnected=g;assert(window.ongamepadconnected===g,'the gamepad pair');window.ongamepadconnected=null;"
+        "b.onclick=g;assert(window.onclick===null&&b.onclick===g,'onclick stays the body\\'s');b.onclick=null;"
+        "L=[];b.setAttribute('onstorage','L.push(1)');window.dispatchEvent(new Event('storage'));"
+        "assert(L.join()==='1'&&typeof window.onstorage==='function','a body\\'s onstorage attribute is window\\'s');"
+        "b.removeAttribute('onstorage');"
+        "L=[];b.setAttribute('onunload','L.push(1)');window.dispatchEvent(new Event('unload'));"
+        "assert(L.length===0&&window.onunload===null,'unload: no content attribute, as Chrome');"
+        "b.removeAttribute('onunload');",
+        "members: the body's handlers are window's");
+    dom_script(&f, MEMBERS_ASSERT
+        "function refused(g){try{g();}catch(e){return e instanceof TypeError;}return false;}"
+        "var m=Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype,'onencrypted'),"
+        "v=Object.getOwnPropertyDescriptor(HTMLVideoElement.prototype,'onenterpictureinpicture');"
+        "var a=document.createElement('audio'),vd=document.createElement('video'),dv=document.createElement('div');"
+        "assert(m.get.call(a)===null&&m.get.call(vd)===null&&v.get.call(vd)===null,'their own receivers');"
+        "assert(refused(function(){m.get.call(dv);})&&refused(function(){v.get.call(a);}),'a brand check each');"
+        "window.L=[];vd.onenterpictureinpicture=function(){L.push(1);};vd.dispatchEvent(new Event('enterpictureinpicture'));"
+        "vd.setAttribute('onleavepictureinpicture','L.push(2)');vd.dispatchEvent(new Event('leavepictureinpicture'));"
+        "assert(L.join()==='1','a property, and no content attribute, as Chrome: '+L.join());",
+        "members: the media elements' own handlers");
+    dom_script(&f,
+        "var w=document.body.appendChild(document.createElement('div'));w.id='mask-un';"
+        "w.setAttribute('ondblclick','1');w.setAttribute('oncopy','1');",
+        "members: uncounted handler attributes");
+    check(os64_dom_handler_attributes(f.document) == 0, "members: an uncounted type's attribute has no mask bit");
     fixture_free(&f);
 }
 

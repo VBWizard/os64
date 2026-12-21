@@ -733,5 +733,6 @@ static void dom_members_cases(void)
     dom_members_aria_scope_cases();
     dom_members_aria_prototype_cases();
     members_handler_place_cases();
+    members_uncounted_cases();
     members_mathml_cases();
 }

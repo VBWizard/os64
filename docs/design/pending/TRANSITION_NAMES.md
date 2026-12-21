@@ -242,7 +242,8 @@ lookups by name (`d_event_kind`) compare at most eight strings more.
   interfaces.
 - **Q5. A DEBTS row**: Chrome puts element handlers on
   `HTMLElement.prototype` and `SVGElement.prototype`, not
-  `Element.prototype`.
+  `Element.prototype`. Paid by MEMBERS.md's slice 3, which moved them
+  there and onto `MathMLElement.prototype`.
 - **Found** counts a slot in the FUNCTION, UNCOMPILED or ERROR state. A
   handler holding an object that is no function stays with DEBTS.md's row
   on it, which now says that it also decides the legacy offer.

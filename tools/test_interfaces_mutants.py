@@ -798,8 +798,8 @@ mutants = [
     ('title-text-unset', ELEMENTS_C, '    JSValue result = d_content_set(dom, ctx, node, D_TEXT_CONTENT, text);',
      '    JSValue result = JS_UNDEFINED;\n    (void)d_content_set;', (DOM,)),
     ('window-handlers-off-the-body', EVENT_C,
-     '    JSValueConst windows[] = {global, dom->prototypes[D_PROTO_BODY]->value};',
-     '    JSValueConst windows[] = {global, dom->prototypes[D_PROTO_HTML_ELEMENT]->value};', (DOM,)),
+     'static const HandlerRun kBodyRuns[] = {RUN(kBodyHandlers), RUN(kWindowHandlers), RUN(kGamepadHandlers)};',
+     'static const HandlerRun kBodyRuns[] = {RUN(kBodyHandlers), RUN(kGamepadHandlers)};', (DOM,)),
     # P6b. the tables' collections and tree verbs
     ('rows-in-tree-order', COLLECTION_C, '    unsigned groups = query->kind == D_QUERY_TABLE_ROWS ? 3 : 1;',
      '    unsigned groups = query->kind == D_QUERY_TABLE_ROWS ? 1 : 1;', (DOM,)),

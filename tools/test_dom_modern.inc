@@ -87,6 +87,13 @@ static char *modern_chain_shape(DomFixture *f)
         "|^on(pointerdown|pointerup|pointermove|pointerover|pointerout|pointerenter|pointerleave|pointercancel|gotpointercapture|lostpointercapture|mouseenter|mouseleave|auxclick|animationstart|animationend|animationiteration|animationcancel"
         "|transitionrun|transitionstart|transitionend|transitioncancel"
         "|webkitanimationstart|webkitanimationend|webkitanimationiteration|webkittransitionend)$"
+        /* MEMBERS.md's slice 3: the uncounted handler types (event.c's kUncounted) */
+        "|^on(beforeinput|beforematch|beforetoggle|cancel|close|command|contentvisibilityautostatechange|contextlost"
+        "|contextmenu|contextrestored|cuechange|dblclick|drag|dragend|dragenter|dragleave|dragover|dragstart|drop"
+        "|formdata|scrollend|securitypolicyviolation|select|selectstart|selectionchange|toggle|wheel|copy|cut|paste"
+        "|pointerrawupdate|pointerlockchange|pointerlockerror|afterprint|beforeprint|beforeunload|pagehide|pageshow"
+        "|storage|unload|gamepadconnected|gamepaddisconnected|pagereveal|pageswap|devicemotion|deviceorientation"
+        "|encrypted|waitingforkey|enterpictureinpicture|leavepictureinpicture)$"
         "|^on(loadstart|progress|suspend|abort|emptied|stalled|loadedmetadata|loadeddata|canplay|canplaythrough|playing|waiting|seeking|seeked|ended|durationchange|timeupdate|play|pause|ratechange|volumechange)$"
         "|^(setPointerCapture|releasePointerCapture|hasPointerCapture)$|^(animate|getAnimations)$"
         "|^(requestFullscreen|webkitRequestFullscreen|webkitRequestFullScreen|onfullscreenchange|onfullscreenerror)$"

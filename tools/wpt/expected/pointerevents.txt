@@ -48,6 +48,7 @@ idlharness.https.window.html	Document interface: attribute onpointerleave
 idlharness.https.window.html	Document interface: attribute onpointermove
 idlharness.https.window.html	Document interface: attribute onpointerout
 idlharness.https.window.html	Document interface: attribute onpointerover
+idlharness.https.window.html	Document interface: attribute onpointerrawupdate
 idlharness.https.window.html	Document interface: attribute onpointerup
 idlharness.https.window.html	Document interface: document must inherit property "ongotpointercapture" with the proper type
 idlharness.https.window.html	Document interface: document must inherit property "onlostpointercapture" with the proper type
@@ -58,6 +59,7 @@ idlharness.https.window.html	Document interface: document must inherit property 
 idlharness.https.window.html	Document interface: document must inherit property "onpointermove" with the proper type
 idlharness.https.window.html	Document interface: document must inherit property "onpointerout" with the proper type
 idlharness.https.window.html	Document interface: document must inherit property "onpointerover" with the proper type
+idlharness.https.window.html	Document interface: document must inherit property "onpointerrawupdate" with the proper type
 idlharness.https.window.html	Document interface: document must inherit property "onpointerup" with the proper type
 idlharness.https.window.html	Element includes ChildNode: member names are unique
 idlharness.https.window.html	Element includes NonDocumentTypeChildNode: member names are unique
@@ -81,6 +83,7 @@ idlharness.https.window.html	HTMLElement interface: attribute onpointerleave
 idlharness.https.window.html	HTMLElement interface: attribute onpointermove
 idlharness.https.window.html	HTMLElement interface: attribute onpointerout
 idlharness.https.window.html	HTMLElement interface: attribute onpointerover
+idlharness.https.window.html	HTMLElement interface: attribute onpointerrawupdate
 idlharness.https.window.html	HTMLElement interface: attribute onpointerup
 idlharness.https.window.html	MouseEvent interface object length
 idlharness.https.window.html	MouseEvent interface object name
@@ -203,6 +206,7 @@ idlharness.https.window.html	Window interface: attribute onpointerleave
 idlharness.https.window.html	Window interface: attribute onpointermove
 idlharness.https.window.html	Window interface: attribute onpointerout
 idlharness.https.window.html	Window interface: attribute onpointerover
+idlharness.https.window.html	Window interface: attribute onpointerrawupdate
 idlharness.https.window.html	Window interface: attribute onpointerup
 idlharness.https.window.html	Window interface: window must inherit property "ongotpointercapture" with the proper type
 idlharness.https.window.html	Window interface: window must inherit property "onlostpointercapture" with the proper type
@@ -213,9 +217,11 @@ idlharness.https.window.html	Window interface: window must inherit property "onp
 idlharness.https.window.html	Window interface: window must inherit property "onpointermove" with the proper type
 idlharness.https.window.html	Window interface: window must inherit property "onpointerout" with the proper type
 idlharness.https.window.html	Window interface: window must inherit property "onpointerover" with the proper type
+idlharness.https.window.html	Window interface: window must inherit property "onpointerrawupdate" with the proper type
 idlharness.https.window.html	Window interface: window must inherit property "onpointerup" with the proper type
 idlharness.https.window.html	idl_test setup
 idlharness.https.window.html	idl_test validation
+pointerevent_pointerrawupdate.https.html	onpointerrawupdate is exposed
 pointerevent_tiltX_tiltY_to_azimuth_altitude.html	If one of the values in both sets is provided, the other value in the set is initialized with the default value
 pointerevent_tiltX_tiltY_to_azimuth_altitude.html	If only one of the values (tiltX, tiltY) or (azimuthAngle, altitudeAngle) is available the other one is set to the default value
 pointerevent_tiltX_tiltY_to_azimuth_altitude.html	azimuth/altitude to tiltX/tiltY when azimuth=0 and altitude=0
