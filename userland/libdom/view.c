@@ -314,11 +314,18 @@ JSValue d_computed_color(os64_dom_t *dom,JSContext *ctx,const os64_html_node_t *
  * element it reads (its wrapper, which holds the node), and `empty` for a
  * pseudo-element's, which answers nothing until generated content is laid
  * out. Engine memory, traced by the collector, so a page that asks in a
- * loop holds only what it keeps. */
+ * loop holds only what it keeps. `dom` holds no count and needs none: a
+ * binding's memory is freed only after its engine is destroyed, and with
+ * the engine every object a realm of it made (dom.h's order: drain, the
+ * engine's destruction, then the free; a cluster frees its members with
+ * itself, under the same order), so a declaration never outlives the
+ * binding it names. A closed binding is still there to be asked whether
+ * it is closed. `shadow` holds its D_STYLE_* bits (d_style_names). */
 typedef struct {
     os64_dom_t *dom;
     JSValue element;
     bool empty;
+    uint8_t shadow;
 } DComputed;
 
 static void computed_finalizer(JSRuntime *rt, JSValue value)
@@ -423,8 +430,10 @@ static int shorts_learn(os64_dom_t *dom)
         garb_free(&parsed);
     }
     d_free(dom, sets);
-    // A table too small to hold every name would leave one answering
-    // through the inline style's member; refuse it rather than ship that.
+    // A name the table had no room for would read "" here, and d_longhands
+    // would give it no longhands, so an inline style's setProperty and
+    // removeProperty would no longer reach the longhands it stands for;
+    // refuse the table rather than ship that.
     if (name != NULL) return -1;
     kShortCount = count;
     return 0;
@@ -703,22 +712,40 @@ JSValue d_computed_member(os64_dom_t *dom, JSContext *ctx, JSValueConst self, in
  * NoModificationAllowedError; each index an own, read-only one naming a
  * longhand in kOrder's order while the declaration is not empty. A name
  * yonder does not draw reads "" under a Chrome agent, as an element's
- * style's does. */
-static DComputed *computed_receiver(JSContext *ctx, JSValueConst object)
+ * style's does.
+ *
+ * Each hook classifies the key first, which asks only the binding's
+ * switches, and wants the binding open only for an index or a name, so a
+ * declaration whose binding has closed (a removed frame's) still answers
+ * for everything its prototype and its ordinary keys hold: `constructor`,
+ * String(), an await's `then` probe, an expando. */
+static DComputed *computed_of(JSValueConst object)
 {
     JSClassID id;
-    DComputed *c = JS_GetAnyOpaque(object, &id);
-    if (c == NULL || c->dom == NULL) { d_error(ctx, "InvalidStateError", "Computed style object is closed"); return NULL; }
-    return d_context(c->dom, ctx, OS64_JS_ABI_ID) ? c : NULL;
+    return JS_GetAnyOpaque(object, &id);
+}
+
+/* What `atom` is to the declaration; D_STYLE_NONE for an object with no
+ * record yet. -1 with an exception pending. */
+static int computed_key(JSContext *ctx, const DComputed *c, JSAtom atom, DStyleKey *key)
+{
+    *key = (DStyleKey){.kind = D_STYLE_NONE, .at = -1};
+    return c != NULL ? d_style_key(c->dom, ctx, atom, key) : 0;
+}
+
+static bool computed_open(JSContext *ctx, const DComputed *c)
+{
+    if (c == NULL) { d_error(ctx, "InvalidStateError", "Computed style object is closed"); return false; }
+    return d_context(c->dom, ctx, OS64_JS_ABI_ID);
 }
 
 static int computed_own_property(JSContext *ctx, JSPropertyDescriptor *desc, JSValueConst object, JSAtom atom)
 {
-    DComputed *c = computed_receiver(ctx, object);
-    if (c == NULL) return -1;
+    DComputed *c = computed_of(object);
     DStyleKey key;
-    if (d_style_key(c->dom, ctx, atom, &key) < 0) return -1;
+    if (computed_key(ctx, c, atom, &key) < 0) return -1;
     if (key.kind == D_STYLE_NONE) return 0;
+    if (!computed_open(ctx, c)) return -1;
     if (key.kind == D_STYLE_INDEX && (key.index >= GARB_NPROPS || computed_empty(c->dom, ctx, c))) return 0;
     if (desc == NULL) return 1;
     JSValue value = key.kind == D_STYLE_INDEX ? JS_NewString(ctx, garb_prop_name((garb_prop_t)kOrder[key.index]))
@@ -733,19 +760,25 @@ static int computed_own_property(JSContext *ctx, JSPropertyDescriptor *desc, JSV
 
 static int computed_own_names(JSContext *ctx, JSPropertyEnum **table, uint32_t *length, JSValueConst object)
 {
-    DComputed *c = computed_receiver(ctx, object);
-    if (c == NULL) return -1;
-    return d_style_names(c->dom, ctx, computed_empty(c->dom, ctx, c) ? 0 : GARB_NPROPS, table, length);
+    DComputed *c = computed_of(object);
+    if (c != NULL && (c->shadow & D_STYLE_LISTING)) {
+        *table = NULL;
+        *length = 0;
+        return 0;
+    }
+    if (!computed_open(ctx, c)) return -1;
+    return d_style_names(c->dom, ctx, object, &c->shadow, computed_empty(c->dom, ctx, c) ? 0 : GARB_NPROPS,
+                         table, length);
 }
 
 static int computed_set(JSContext *ctx, JSValueConst object, JSAtom atom, JSValueConst value,
                         JSValueConst receiver, int flags)
 {
-    DComputed *c = computed_receiver(ctx, object);
-    if (c == NULL) return -1;
+    DComputed *c = computed_of(object);
     DStyleKey key;
-    if (d_style_key(c->dom, ctx, atom, &key) < 0) return -1;
+    if (computed_key(ctx, c, atom, &key) < 0) return -1;
     bool own = JS_IsObject(receiver) && JS_VALUE_GET_PTR(receiver) == JS_VALUE_GET_PTR(object);
+    if (own && key.kind != D_STYLE_NONE && !computed_open(ctx, c)) return -1;
     if (own && (key.kind == D_STYLE_DRAWN || key.kind == D_STYLE_UNDRAWN)) {
         d_error(ctx, "NoModificationAllowedError", READ_ONLY);
         return -1;
@@ -767,30 +800,36 @@ static int computed_set(JSContext *ctx, JSValueConst object, JSAtom atom, JSValu
 static int computed_define(JSContext *ctx, JSValueConst object, JSAtom atom, JSValueConst value,
                            JSValueConst getter, JSValueConst setter, int flags)
 {
-    DComputed *c = computed_receiver(ctx, object);
-    if (c == NULL) return -1;
+    DComputed *c = computed_of(object);
     DStyleKey key;
-    if (d_style_key(c->dom, ctx, atom, &key) < 0) return -1;
-    if (key.kind == D_STYLE_INDEX)
-        return JS_DefineProperty(ctx, c->dom->index_guard->value, atom, value, getter, setter, flags);
-    // A name given a value is a set, refused; an accessor or a read-only
-    // value is an ordinary property over the name, as an element's
-    // style's is (MEMBERS.md § One shape, Chrome's).
-    if (key.kind != D_STYLE_NONE && !(flags & (JS_PROP_HAS_GET | JS_PROP_HAS_SET)) &&
-        !((flags & JS_PROP_HAS_WRITABLE) && !(flags & JS_PROP_WRITABLE))) {
-        if (!(flags & JS_PROP_HAS_VALUE)) return 1;
+    if (computed_key(ctx, c, atom, &key) < 0) return -1;
+    bool accessor = (flags & (JS_PROP_HAS_GET | JS_PROP_HAS_SET)) != 0;
+    if (key.kind == D_STYLE_INDEX || (key.kind != D_STYLE_NONE && !accessor)) {
+        if (!computed_open(ctx, c)) return -1;
+        if (key.kind == D_STYLE_INDEX)
+            return JS_DefineProperty(ctx, c->dom->index_guard->value, atom, value, getter, setter, flags);
+        // As Chrome answers (the kit's cold-read capture): a define that
+        // asks nothing succeeds; one that gives a value or asks for any
+        // attribute is a change, refused.
+        if (!(flags & (JS_PROP_HAS_VALUE | JS_PROP_HAS_WRITABLE | JS_PROP_HAS_ENUMERABLE |
+                       JS_PROP_HAS_CONFIGURABLE)))
+            return 1;
         d_error(ctx, "NoModificationAllowedError", READ_ONLY);
         return -1;
     }
-    return JS_DefineProperty(ctx, object, atom, value, getter, setter, flags | JS_PROP_NO_EXOTIC);
+    // An accessor over a name is an ordinary property until it is deleted,
+    // as on an element's style (MEMBERS.md § One shape, Chrome's), and the
+    // listing leaves the name to the engine's ordinary keys.
+    int result = JS_DefineProperty(ctx, object, atom, value, getter, setter, d_style_over_name(&key, flags));
+    if (result > 0 && key.spelled) c->shadow |= D_STYLE_SHADOWED;
+    return result;
 }
 
 static int computed_delete(JSContext *ctx, JSValueConst object, JSAtom atom)
 {
-    DComputed *c = computed_receiver(ctx, object);
-    if (c == NULL) return -1;
+    DComputed *c = computed_of(object);
     DStyleKey key;
-    if (d_style_key(c->dom, ctx, atom, &key) < 0) return -1;
+    if (computed_key(ctx, c, atom, &key) < 0) return -1;
     if (key.kind != D_STYLE_INDEX) return 1;
     int present = computed_own_property(ctx, NULL, object, atom);
     return present < 0 ? -1 : !present;
@@ -799,6 +838,7 @@ static int computed_delete(JSContext *ctx, JSValueConst object, JSAtom atom)
 JSClassExoticMethods d_computed_exotic = {
     .get_own_property = computed_own_property, .get_own_property_names = computed_own_names,
     .define_own_property = computed_define, .delete_property = computed_delete, .set_property = computed_set,
+    .prevent_extensions = d_style_prevent_extensions,
 };
 
 static JSValue get_computed_style(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv,

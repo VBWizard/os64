@@ -171,6 +171,118 @@ static void members_computed_cases(void)
     fixture_free(&f);
 }
 
+/* DEFINES AND INTEGRITY, as Chrome 159 answers them (the kit's cold-read
+ * capture), on an element's style (`s`) and a computed declaration (`cs`):
+ * an accessor over a name is an ordinary property listed once until it is
+ * deleted; any other define on a name sets a value given (s) or is refused
+ * unless it asks nothing (cs), and changes no attribute; preventExtensions,
+ * seal and freeze are refused. Where an expando and a symbol sit against
+ * the indices is the engine's order (DEBTS.md's row "A style object's
+ * expandos list ahead of its indices"). */
+#define MEMBERS_DEFINES \
+    "function count(o,n){var g=Object.getOwnPropertyNames(o).filter(k=>k===n).length," \
+    "k=Object.keys(o).filter(k=>k===n).length,f=0;for(var i in o)if(i===n)f++;" \
+    "var r=Reflect.ownKeys(o).filter(k=>k===n).length;return g+','+k+','+f+','+r;}" \
+    "function same(o,n,v){var c=Object.getOwnPropertyDescriptor(o,n);" \
+    "return c&&c.value===v&&c.writable&&c.enumerable&&c.configurable&&!c.get;}" \
+    "function sealing(o,why){for(var verb of ['seal','freeze','preventExtensions'])" \
+    "throws('TypeError',()=>Object[verb](o));" \
+    "assert(Reflect.preventExtensions(o)===false,why+': Reflect refuses');" \
+    "assert(Object.isExtensible(o)&&!Object.isSealed(o)&&!Object.isFrozen(o),why+': still extensible');" \
+    "o.zz=1;assert(o.zz===1,why+': an expando after');delete o.zz;}"
+
+static void members_style_define_cases(void)
+{
+    DomFixture f = view_fixture(true, "http://view.test/page.html");
+    if (!fixture_ready(&f)) return;
+    ComputedFake c = {.document = f.document};
+    os64_dom_set_computed(f.binding, fake_computed, &c);
+    dom_script(&f, MEMBERS_ASSERT MEMBERS_DEFINES
+        "function fresh(){var e=document.body.appendChild(document.createElement('p'));e.style.color='red';return e.style}"
+        "var s=fresh();"
+        "Object.defineProperty(s,'color',{get(){return 'x'},configurable:true});"
+        "assert(s.color==='x'&&count(s,'color')==='1,1,1,1','an accessor is listed once: '+count(s,'color'));"
+        "assert(delete s.color&&same(s,'color','red')&&count(s,'color')==='1,1,1,1','deleted, the name again');"
+        "for(var ask of [{configurable:false},{enumerable:false},{writable:false},{}]){s=fresh();"
+        "assert(Reflect.defineProperty(s,'color',ask)===true,'succeeds: '+JSON.stringify(ask));"
+        "assert(same(s,'color','red')&&count(s,'color')==='1,1,1,1','applies nothing: '+JSON.stringify(ask));}"
+        "s=fresh();Object.defineProperty(s,'color',{value:'green',configurable:false,writable:false});"
+        "assert(same(s,'color','green'),'a value is set, the attributes kept');"
+        "sealing(fresh(),'s');assert(same(s,'color','green'),'a refused seal changes no name');"
+        "s=fresh();s.foo=1;s[Symbol.for('x')]=1;var keys=Reflect.ownKeys(s);"
+        "assert(keys[0]==='foo'&&keys[1]===Symbol.for('x')&&keys[2]==='0'&&keys[3]!=='foo','the engine\\'s order: '+"
+        "keys.slice(0,4).map(String).join());"
+        "var cs=getComputedStyle(document.body);"
+        "Object.defineProperty(cs,'color',{get(){return 'x'},configurable:true});"
+        "assert(cs.color==='x'&&count(cs,'color')==='1,1,1,1','computed: an accessor is listed once: '+count(cs,'color'));"
+        "assert(delete cs.color&&same(cs,'color','rgb(1, 2, 3)'),'computed: deleted, the name again');"
+        "for(var ask of [{configurable:false},{enumerable:false},{writable:false},{value:'red'}]){"
+        "throws('NoModificationAllowedError',()=>Object.defineProperty(cs,'color',ask));"
+        "throws('NoModificationAllowedError',()=>Reflect.defineProperty(cs,'color',ask));"
+        "assert(same(cs,'color','rgb(1, 2, 3)'),'computed: nothing applied');}"
+        "assert(Reflect.defineProperty(cs,'color',{})===true,'computed: asking nothing succeeds');"
+        "sealing(getComputedStyle(document.body),'cs');"
+        "window.shadowed=fresh();Object.defineProperty(shadowed,'accentColor',{get(){return 2},configurable:true,enumerable:true});"
+        "assert(count(shadowed,'accentColor')==='1,1,1,1','an undrawn spelling is ordinary here');",
+        "members: defines and integrity on the style objects");
+    /* An undrawn name keeps nothing, an empty value no more than another:
+     * the element gains no style attribute. An accessor a page put over a
+     * spelling before the agent made it a name is still listed once. */
+    chrome_agent = MEMBERS_UA_CHROME;
+    os64_dom_set_user_agent(f.binding, chrome_agent_of, NULL);
+    dom_script(&f, MEMBERS_ASSERT MEMBERS_DEFINES
+        "var e=document.createElement('div');e.style.accentColor='';"
+        "assert(!e.hasAttribute('style'),'an empty undrawn value writes no attribute');"
+        "e.style.accentColor=null;assert(!e.hasAttribute('style')&&e.style.cssText==='','nor does null');"
+        "Object.defineProperty(e.style,'accentColor',{get(){return 1},configurable:true});"
+        "assert(count(e.style,'accentColor')==='1,1,1,1','an undrawn name shadowed is listed once');"
+        "assert(shadowed.accentColor===2&&count(shadowed,'accentColor')==='1,1,1,1',"
+        "'shadowed before the agent made it a name, still listed once');",
+        "members: an empty undrawn value under Chrome's agent");
+    chrome_agent = NULL;
+    os64_dom_set_user_agent(f.binding, chrome_agent_of, NULL);
+    fixture_free(&f);
+}
+
+/* A computed declaration a page keeps from a frame that has departed:
+ * whatever its prototype and its ordinary keys answer still answers, and
+ * a name, which asks the departed binding, does as it did before. */
+static void members_computed_departed_cases(void)
+{
+    ChildInstallFixture f;
+    int policy = OS64_JS_TEARDOWN_FATAL;
+    if (!child_install_open(&f, policy, true)) {
+        child_install_close(&f, policy);
+        return;
+    }
+    os64_dom_child_t child = chrome_frame_made(&f);
+    ComputedFake c = {0};
+    if (child.state == OS64_DOM_CHILD_ACTIVE) {
+        os64_dom_set_computed(child.binding, fake_computed, &c);
+        os64_js_outcome_t out;
+        JSContext *top = os64_js_realm_context(f.parent, OS64_JS_ABI_ID, &out);
+        JSContext *framed = os64_js_realm_context(child.realm, OS64_JS_ABI_ID, &out);
+        JSValue global = JS_GetGlobalObject(top);
+        check(JS_SetPropertyStr(top, global, "kid", JS_GetGlobalObject(framed)) >= 0,
+              "members: the frame's window handed to the top one");
+        JS_FreeValue(top, global);
+        realm_script(f.parent, "var keptCs=kid.getComputedStyle(kid.document.body);keptCs.mine=7;"
+            "var before=(function(){try{return typeof keptCs.color}catch(e){return 'throws '+e.name}})();delete window.kid;",
+            "members: the top window keeps the frame's computed declaration");
+        check(os64_dom_depart(child.binding, &out) == OS64_JS_OK &&
+              os64_dom_depart_finish(child.binding, &out) == OS64_JS_OK, "members: the frame departs");
+        realm_script(f.parent, MEMBERS_ASSERT
+            "function got(f){try{return f()}catch(e){return 'throws '+e.name}}"
+            "assert(typeof got(()=>keptCs.constructor)==='function','constructor');"
+            "assert(got(()=>String(keptCs))==='[object CSSStyleDeclaration]','String(): '+got(()=>String(keptCs)));"
+            "assert(got(()=>keptCs.mine)===7&&got(()=>keptCs.then)===undefined,'an expando and a then probe');"
+            "var now=got(()=>typeof keptCs.color);"
+            "assert(before==='string'&&now==='throws InvalidStateError','a name asks the binding: '+before+' / '+now);",
+            "members: a departed frame's computed declaration");
+    }
+    child_install_close(&f, policy);
+}
+
 /* A frame takes its top window's agent (CHROME_LIKE.md § 4), and with it
  * the undrawn names; a style object answers by its own binding's agent. */
 static void members_style_frame_cases(void)
@@ -201,8 +313,8 @@ static void members_style_frame_cases(void)
 }
 
 /* HOW A NAME LEAVES THE UNDRAWN LIST (MEMBERS.md § How a name leaves the
- * list): the table is in strcmp's order with no name twice (style.c
- * searches it), libgarb knows none of its names under either switch, the
+ * list): the table holds no name twice (kept in strcmp's order, a twin is
+ * its neighbour), libgarb knows none of its names under either switch, the
  * transition names are in neither it nor libgarb's alias rows, and the
  * aliases and flow-relative names group D became are known. */
 #include "../userland/libdom/style_undrawn.h"
@@ -267,6 +379,8 @@ static void dom_members_cases(void)
     members_location_receiver_cases();
     members_style_cases();
     members_computed_cases();
+    members_style_define_cases();
+    members_computed_departed_cases();
     members_style_frame_cases();
     members_undrawn_table_cases();
     members_alias_cases();

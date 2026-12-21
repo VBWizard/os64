@@ -508,6 +508,7 @@ int d_style_key(os64_dom_t *dom, JSContext *ctx, JSAtom atom, DStyleKey *key)
     key->kind = D_STYLE_NONE;
     key->index = 0;
     key->at = -1;
+    key->spelled = false;
     JSValue text = JS_AtomToValue(ctx,atom);
     if (JS_IsException(text)) return -1;
     if (JS_IsSymbol(text)) { JS_FreeValue(ctx,text);return 0; }
@@ -523,6 +524,7 @@ int d_style_key(os64_dom_t *dom, JSContext *ctx, JSAtom atom, DStyleKey *key)
         else if ((index = index * 10 + (unsigned)(name[i] - '0')) >= UINT32_MAX) numeric = false;
     }
     const DStyleName *found = numeric || kDrawnCount < 0 ? NULL : name_find(name,length);
+    key->spelled = found != NULL;
     if (numeric) {
         key->kind = D_STYLE_INDEX;
         key->index = (uint32_t)index;
@@ -537,12 +539,47 @@ int d_style_key(os64_dom_t *dom, JSContext *ctx, JSAtom atom, DStyleKey *key)
     return 0;
 }
 
-int d_style_names(os64_dom_t *dom, JSContext *ctx, uint32_t indices, JSPropertyEnum **table, uint32_t *length)
+/* `object`'s ordinary keys that spell a name, under this agent or another
+ * (DStyleKey.spelled), in place at the front of the
+ * table the engine hands back (*ordinary, which the caller frees with
+ * JS_FreePropertyEnum, all *total of it); how many, or -1 with an exception
+ * pending. The own-names hook answers nothing while D_STYLE_LISTING is set,
+ * so the engine lists the shape's keys alone. */
+static int64_t ordinary_names(os64_dom_t *dom, JSContext *ctx, JSValueConst object, uint8_t *shadow,
+                              JSPropertyEnum **ordinary, uint32_t *total)
+{
+    *shadow |= D_STYLE_LISTING;
+    int got = JS_GetOwnPropertyNames(ctx,ordinary,total,object,JS_GPN_STRING_MASK);
+    *shadow &= (uint8_t)~D_STYLE_LISTING;
+    if (got < 0) return -1;
+    uint32_t names = 0;
+    for (uint32_t i = 0; i < *total; i++) {
+        DStyleKey key;
+        if (d_style_key(dom,ctx,(*ordinary)[i].atom,&key) < 0) return -1;
+        if (!key.spelled) continue;
+        JSPropertyEnum held = (*ordinary)[names];
+        (*ordinary)[names++] = (*ordinary)[i];
+        (*ordinary)[i] = held;
+    }
+    return names;
+}
+
+int d_style_names(os64_dom_t *dom, JSContext *ctx, JSValueConst object, uint8_t *shadow, uint32_t indices,
+                  JSPropertyEnum **table, uint32_t *length)
 {
     bool undrawn = dom->chrome_major != 0;
+    JSPropertyEnum *ordinary = NULL;
+    uint32_t total = 0;
+    int64_t over = 0;
+    if (*shadow & D_STYLE_SHADOWED) {
+        over = ordinary_names(dom,ctx,object,shadow,&ordinary,&total);
+        if (over < 0) { JS_FreePropertyEnum(ctx,ordinary,total);return -1; }
+        // None left over a name: the next listing reads no ordinary keys.
+        if (over == 0) *shadow &= (uint8_t)~D_STYLE_SHADOWED;
+    }
     size_t count = indices + (size_t)(kDrawnCount > 0 ? kDrawnCount : 0) + (undrawn ? UNDRAWN_COUNT : 0);
     JSPropertyEnum *entries = js_malloc(ctx,(count ? count : 1) * sizeof(*entries));
-    if (entries == NULL) return -1;
+    if (entries == NULL) { JS_FreePropertyEnum(ctx,ordinary,total);return -1; }
     uint32_t used = 0;
     for (; used < indices; used++) {
         entries[used].is_enumerable = true;
@@ -560,14 +597,19 @@ int d_style_names(os64_dom_t *dom, JSContext *ctx, uint32_t indices, JSPropertyE
         else u++;
         entries[used].is_enumerable = true;
         if ((entries[used].atom = JS_NewAtom(ctx,take)) == JS_ATOM_NULL) goto fail;
-        used++;
+        bool listed = true;
+        for (int64_t i = 0; listed && i < over; i++) listed = ordinary[i].atom != entries[used].atom;
+        if (listed) used++;
+        else JS_FreeAtom(ctx,entries[used].atom);
     }
+    JS_FreePropertyEnum(ctx,ordinary,total);
     *table = entries;
     *length = used;
     return 0;
 fail:
     while (used != 0) JS_FreeAtom(ctx,entries[--used].atom);
     js_free(ctx,entries);
+    JS_FreePropertyEnum(ctx,ordinary,total);
     return -1;
 }
 
@@ -657,8 +699,13 @@ static int style_own_property(JSContext *ctx, JSPropertyDescriptor *desc, JSValu
 
 static int style_own_names(JSContext *ctx, JSPropertyEnum **table, uint32_t *length, JSValueConst object)
 {
-    DValue *entry = style_receiver(ctx,object);
-    if (entry == NULL) return -1;
+    DValue *entry = style_entry(object);
+    if (entry != NULL && (entry->style_shadow & D_STYLE_LISTING)) {
+        *table = NULL;
+        *length = 0;
+        return 0;
+    }
+    if ((entry = style_receiver(ctx,object)) == NULL) return -1;
     JSValue none = JS_UNDEFINED;
     Store store = store_of(entry->dom,entry);
     int64_t count = listed(&store,ctx,UINT32_MAX,&none);
@@ -667,7 +714,7 @@ static int style_own_names(JSContext *ctx, JSPropertyEnum **table, uint32_t *len
         d_error(ctx,"QuotaExceededError","Too many declarations");
         return -1;
     }
-    return d_style_names(entry->dom,ctx,(uint32_t)count,table,length);
+    return d_style_names(entry->dom,ctx,object,&entry->style_shadow,(uint32_t)count,table,length);
 }
 
 /* A set writes a name through the declaration, once (without this hook the
@@ -698,22 +745,52 @@ static int style_set(JSContext *ctx, JSValueConst object, JSAtom atom, JSValueCo
     return result;
 }
 
-/* defineProperty: an index is refused (the guard), a name given a value is
- * set, a name given an accessor or a read-only value becomes an ordinary
- * property over it from then on, as in Chrome; anything else is ordinary. */
+/* defineProperty, as Chrome answers it (the kit's cold-read capture): an
+ * index is refused (the guard). A name given an accessor becomes an
+ * ordinary property over it until that is deleted, enumerable and
+ * configurable unless the define says otherwise (d_style_over_name), and
+ * the listing leaves the name to the engine's ordinary keys
+ * (D_STYLE_SHADOWED). A name given
+ * anything else is set when a value is given, and the define succeeds with
+ * the name's attributes as they were: configurable, enumerable and
+ * writable stay true whatever was asked. Any other key is ordinary. */
 static int style_define(JSContext *ctx, JSValueConst object, JSAtom atom, JSValueConst value,
                         JSValueConst getter, JSValueConst setter, int flags)
 {
-    DValue *entry = style_receiver(ctx,object);
-    if (entry == NULL) return -1;
-    DStyleKey key;
-    if (d_style_key(entry->dom,ctx,atom,&key) < 0) return -1;
-    if (key.kind == D_STYLE_INDEX)
-        return JS_DefineProperty(ctx,entry->dom->index_guard->value,atom,value,getter,setter,flags | JS_PROP_NO_EXOTIC);
-    if (key.kind != D_STYLE_NONE && !(flags & (JS_PROP_HAS_GET | JS_PROP_HAS_SET)) &&
-        !((flags & JS_PROP_HAS_WRITABLE) && !(flags & JS_PROP_WRITABLE)))
+    DValue *entry = style_entry(object);
+    DStyleKey key = {.kind = D_STYLE_NONE};
+    if (entry != NULL && d_style_key(entry->dom,ctx,atom,&key) < 0) return -1;
+    bool accessor = (flags & (JS_PROP_HAS_GET | JS_PROP_HAS_SET)) != 0;
+    if (key.kind == D_STYLE_INDEX || (key.kind != D_STYLE_NONE && !accessor)) {
+        if ((entry = style_receiver(ctx,object)) == NULL) return -1;
+        if (key.kind == D_STYLE_INDEX)
+            return JS_DefineProperty(ctx,entry->dom->index_guard->value,atom,value,getter,setter,
+                                     flags | JS_PROP_NO_EXOTIC);
         return flags & JS_PROP_HAS_VALUE ? name_write(entry,ctx,&key,value) : 1;
-    return JS_DefineProperty(ctx,object,atom,value,getter,setter,flags | JS_PROP_NO_EXOTIC);
+    }
+    int result = JS_DefineProperty(ctx,object,atom,value,getter,setter,d_style_over_name(&key,flags));
+    if (result > 0 && key.spelled) entry->style_shadow |= D_STYLE_SHADOWED;
+    return result;
+}
+
+int d_style_over_name(const DStyleKey *key, int flags)
+{
+    flags |= JS_PROP_NO_EXOTIC;
+    if (key->kind != D_STYLE_DRAWN && key->kind != D_STYLE_UNDRAWN) return flags;
+    if (!(flags & JS_PROP_HAS_ENUMERABLE)) flags |= JS_PROP_HAS_ENUMERABLE | JS_PROP_ENUMERABLE;
+    if (!(flags & JS_PROP_HAS_CONFIGURABLE)) flags |= JS_PROP_HAS_CONFIGURABLE | JS_PROP_CONFIGURABLE;
+    return flags;
+}
+
+/* Object.preventExtensions, seal and freeze are refused (TypeError; false
+ * to Reflect), as Chrome refuses them, on a style object and a computed
+ * declaration alike: the names and indices are the declaration's to
+ * change, and an object that says it can take no new key while the
+ * declaration it stands for may gain an index would be telling a lie. */
+int d_style_prevent_extensions(JSContext *ctx, JSValueConst object)
+{
+    (void)ctx; (void)object;
+    return 0;
 }
 
 /* delete: a name answers true and stays; an index that is there refuses. */
@@ -731,6 +808,7 @@ static int style_delete(JSContext *ctx, JSValueConst object, JSAtom atom)
 JSClassExoticMethods d_style_exotic = {
     .get_own_property = style_own_property, .get_own_property_names = style_own_names,
     .define_own_property = style_define, .delete_property = style_delete, .set_property = style_set,
+    .prevent_extensions = d_style_prevent_extensions,
 };
 
 static JSValue member(JSContext *ctx, JSValueConst self, int argc,

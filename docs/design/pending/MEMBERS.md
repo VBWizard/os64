@@ -771,10 +771,13 @@ Chrome 159's answers on `pages/review1.html`, which are the rules:
 | set a name | the value is set, `cssText` follows | a drawn name: the setter's work (the same `write`); an undrawn name: the value converted to a string and nothing kept |
 | set `null` | the name emptied | as the setter does today |
 | `defineProperty` with a plain value | runs the set | the set |
-| `defineProperty` with a getter, or `writable: false` | an ordinary own property that shadows the name from then on | the same: defined on the object with the exotic methods passed by, which the engine reads before them |
+| `defineProperty` with a getter or setter | an ordinary own property that shadows the name until it is deleted, listed once | the same: defined on the object with the exotic methods passed by, which the engine reads before them; the listing leaves the name to the engine's ordinary keys (`D_STYLE_SHADOWED`) |
+| `defineProperty` asking `configurable`, `enumerable` or `writable` false (the kit's `pages/cold1.html`) | succeeds, `Reflect.defineProperty` true; a value given is set, and every attribute stays true | the same. A computed declaration refuses any of them, and a value, with NoModificationAllowedError, and lets `{}` succeed, as Chrome's does |
+| `Object.preventExtensions`, `seal`, `freeze` | TypeError (`Reflect.preventExtensions` false); the object stays extensible | the same (the exotic `prevent_extensions` refuses), on both declarations |
 | `delete` | true, nothing changes | true, nothing changes; a shadowing own property is deleted |
 | `'color' in CSSStyleDeclaration.prototype` | false | false |
 | an expando | own, `ecw` | the same, ordinary |
+| where an expando and a symbol sit in `Reflect.ownKeys` (`pages/cold1.html`) | after the indices, ahead of the names | ahead of the indices, as the engine lists an exotic object's keys after its ordinary ones: DEBTS.md's row "A style object's expandos list ahead of its indices" |
 | `Object.keys`, `for…in` | the indices, then the camel names (`webkitFoo` for a `-webkit-` name, `float`, not `cssFloat`); `for…in` adds the prototype's enumerable members | the same set |
 
 **Spellings.** A name answers to its dashed spelling (lowercase only, so

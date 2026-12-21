@@ -327,6 +327,9 @@ struct DValue {
     /* An element's record that some Attr has been attached to (attr.c), so
      * its mark looks for them; never cleared. */
     bool attrs_attached;
+    /* A style object's own entry: its D_STYLE_SHADOWED and
+     * D_STYLE_LISTING bits (d_style_names). */
+    uint8_t style_shadow;
     /* A plain target's entry IN THE OBJECT (d_event_target_init): this
      * record is the first member of the object's own state, outside the
      * registry; `value` is the object itself, not a reference; its
@@ -3378,20 +3381,42 @@ extern JSClassExoticMethods d_node_exotic, d_style_exotic;
  * binding under a Chrome agent answers to (`at` indexes style.c's undrawn
  * table), or nothing of the declaration's, which its prototype answers. A
  * key is read without allocating for an ASCII name; no spelling of a name
- * is D_STYLE_NAME_CAP bytes long. */
+ * is D_STYLE_NAME_CAP bytes long. `spelled` says the key spells a name of
+ * either table whatever this binding answers to (an agent's or switch's
+ * change can make it one). */
 typedef enum { D_STYLE_NONE, D_STYLE_INDEX, D_STYLE_DRAWN, D_STYLE_UNDRAWN } DStyleKind;
 #define D_STYLE_NAME_CAP 64
 typedef struct {
     DStyleKind kind;
     uint32_t index;
     int32_t at;
+    bool spelled;
 } DStyleKey;
 /* -1 with an exception pending, else 0 with *key filled. */
 int d_style_key(os64_dom_t *dom, JSContext *ctx, JSAtom atom, DStyleKey *key);
+/* A declaration's shadow bits (DValue.style_shadow, a computed
+ * declaration's own): D_STYLE_SHADOWED from a define that let an ordinary
+ * property over a name (a page's accessor) until a listing finds none
+ * there; D_STYLE_LISTING while d_style_names reads the object's ordinary
+ * keys, when the object's own-names hook answers none. */
+enum { D_STYLE_SHADOWED = 1, D_STYLE_LISTING = 2 };
 /* A declaration's own keys: `indices` indices, then every name `dom`
  * answers to in its listed spelling (camel case, `webkitFoo` for a
- * `-webkit-` name). */
-int d_style_names(os64_dom_t *dom, JSContext *ctx, uint32_t indices, JSPropertyEnum **table, uint32_t *length);
+ * `-webkit-` name), less a name an ordinary property of `object` stands
+ * over: the engine lists that one with the object's ordinary keys, and a
+ * key is listed once. Only a declaration with D_STYLE_SHADOWED in
+ * `*shadow` reads its ordinary keys to learn which. */
+int d_style_names(os64_dom_t *dom, JSContext *ctx, JSValueConst object, uint8_t *shadow, uint32_t indices,
+                  JSPropertyEnum **table, uint32_t *length);
+/* The flags a define over `key` takes to the object's ordinary property,
+ * the exotic methods passed by: over a name, which is enumerable and
+ * configurable, an attribute the define leaves out stays true, as
+ * ECMAScript keeps an existing property's when a define turns its data
+ * into an accessor (Chrome: an accessor defined over `color` with only
+ * `configurable` lists). */
+int d_style_over_name(const DStyleKey *key, int flags);
+/* The exotic prevent_extensions of both declarations: 0, a refusal. */
+int d_style_prevent_extensions(JSContext *ctx, JSValueConst object);
 /* The CSSStyleDeclaration members a computed declaration answers (view.c),
  * asked by the prototype the two share (style.c): `name_at` for D_DECL_NAME,
  * the garb_prop_name_at index of the name asked. */

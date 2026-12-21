@@ -1,7 +1,9 @@
 /* The style names yonder does not draw (MEMBERS.md § The style object,
  * § What the undrawn names are; MEMBERS_STYLE.tsv's `undrawn` rows), by
- * dashed name in strcmp's order, which style.c's binary search needs and
- * the host suite's style case holds. Under a Chrome agent each is an own
+ * dashed name in strcmp's order. Nothing searches it in that order (style.c
+ * hashes every spelling and sorts the listing itself); the order is kept so
+ * a name written twice sits beside its twin, where the host suite's table
+ * case finds it. Under a Chrome agent each is an own
  * data property of a style object that reads "" and keeps nothing; libgarb
  * knows none of them, which the same case holds, so a name libgarb learns
  * leaves this table in the change that teaches it. */

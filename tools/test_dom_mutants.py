@@ -677,6 +677,40 @@ mutants = [
     ('members-computed-undrawn-read', 'members', 'view',
      ': key.kind == D_STYLE_DRAWN ? computed_name(c->dom, ctx, c, key.at) : JS_NewString(ctx, "");',
      ': computed_name(c->dom, ctx, c, key.at);'),
+    # The cold read: a name an accessor shadows is listed once, both
+    # declarations refuse preventExtensions, a define's attributes change
+    # nothing, and a computed declaration answers its prototype's keys
+    # after its binding closed.
+    ('members-style-shadow-listed', 'members', 'style',
+     'for (int64_t i = 0; listed && i < over; i++) listed = ordinary[i].atom != entries[used].atom;',
+     'for (int64_t i = 0; false && i < over; i++) listed = ordinary[i].atom != entries[used].atom;'),
+    ('members-style-shadow-unmarked', 'members', 'style',
+     'if (result > 0 && key.spelled) entry->style_shadow |= D_STYLE_SHADOWED;',
+     'if (false) entry->style_shadow |= D_STYLE_SHADOWED;'),
+    ('members-style-shadow-forgets', 'members', 'style',
+     'if (!key.spelled) continue;',
+     'if (key.kind == D_STYLE_NONE) continue;'),
+    ('members-style-over-name-hidden', 'members', 'style',
+     'if (!(flags & JS_PROP_HAS_ENUMERABLE)) flags |= JS_PROP_HAS_ENUMERABLE | JS_PROP_ENUMERABLE;',
+     ''),
+    ('members-style-extensible', 'members', 'style',
+     '    (void)ctx; (void)object;\n    return 0;',
+     '    (void)ctx; (void)object;\n    return 1;'),
+    ('members-style-define-attributes', 'members', 'style',
+     'if (key.kind == D_STYLE_INDEX || (key.kind != D_STYLE_NONE && !accessor)) {\n        if ((entry = style_receiver(ctx,object)) == NULL) return -1;',
+     'if (key.kind == D_STYLE_INDEX || (key.kind != D_STYLE_NONE && !accessor && (flags & JS_PROP_WRITABLE))) {\n        if ((entry = style_receiver(ctx,object)) == NULL) return -1;'),
+    ('members-computed-shadow-unmarked', 'members', 'view',
+     'if (result > 0 && key.spelled) c->shadow |= D_STYLE_SHADOWED;',
+     'if (false) c->shadow |= D_STYLE_SHADOWED;'),
+    ('members-computed-define-asks-nothing', 'members', 'view',
+     '                       JS_PROP_HAS_CONFIGURABLE)))\n            return 1;',
+     '                       JS_PROP_HAS_CONFIGURABLE)))\n            return 0;'),
+    ('members-computed-define-attribute-kept', 'members', 'view',
+     'if (!(flags & (JS_PROP_HAS_VALUE | JS_PROP_HAS_WRITABLE | JS_PROP_HAS_ENUMERABLE |',
+     'if (!(flags & (JS_PROP_HAS_VALUE | JS_PROP_HAS_WRITABLE |'),
+    ('members-computed-closed-first', 'members', 'view',
+     '    if (computed_key(ctx, c, atom, &key) < 0) return -1;\n    if (key.kind == D_STYLE_NONE) return 0;\n    if (!computed_open(ctx, c)) return -1;',
+     '    if (!computed_open(ctx, c)) return -1;\n    if (computed_key(ctx, c, atom, &key) < 0) return -1;\n    if (key.kind == D_STYLE_NONE) return 0;'),
 ]
 
 # Runtime output is bounded independently of compiler object sizes. Never read
