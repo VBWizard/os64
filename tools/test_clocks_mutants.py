@@ -5,7 +5,8 @@ signals (d_event_new_at), the floor at the time origin (d_performance_at),
 a message stamped at its post, a pointer cancel stamped as it is made, and
 yonder's one input, one stamp (input_us) and load events at their
 milestones. Against the DOM host's performance, pointer and frame message
-cases and the scripted-page host's pointer cases: a mutant is CAUGHT when
+cases and the scripted-page host's pointer cases (a frame's load events,
+against its frame clock cases): a mutant is CAUGHT when
 they fail, MISSED when they pass, which means a test is missing and gets
 written. A build failure is neither. Each verdict names the first case
 that failed.
@@ -40,6 +41,7 @@ DOM = 'bash tools/test_dom_host.sh --performance'
 DOM_POINTER = 'bash tools/test_dom_host.sh --pointer'
 DOM_MESSAGES = 'bash tools/test_dom_host.sh --frame-message'
 YONDER_POINTER = 'YONDER_POINTER_ONLY=1 bash tools/test_yonder_scripts_host.sh'
+YONDER_FRAMES_CLOCK = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=clock bash tools/test_yonder_scripts_host.sh'
 
 # (name, file, old, new, harness). Each breaks one rule the clocks keep;
 # none supplies a replacement expectation.
@@ -91,8 +93,8 @@ mutants = [
      '    s_event_us = 0;\n    // A key or a mouse event',
      '    // A key or a mouse event', YONDER_POINTER),
     ('window-news-is-an-input', YONDER,
-     '    s_event_open = event->type >= OS64_GUI_EVENT_KEY_DOWN && event->type <= OS64_GUI_EVENT_MOUSE_BUTTON_UP;',
-     '    s_event_open = true;', YONDER_POINTER),
+     '    s_event_open = event->type == OS64_GUI_EVENT_KEY_DOWN || event->type == OS64_GUI_EVENT_KEY_UP ||\n',
+     '    s_event_open = true ||\n', YONDER_POINTER),
     ('input-left-open', YONDER,
      '    window_event_handle(event);\n    s_event_open = false;\n',
      '    window_event_handle(event);\n', YONDER_POINTER),
@@ -115,13 +117,13 @@ mutants = [
      '        page_mark(host, OS64_DOM_TIMING_DOM_COMPLETE);\n'
      '        page_mark(host, OS64_DOM_TIMING_LOAD_START);', YONDER_POINTER),
     ('frame-load-at-its-dispatch', YONDER,
-     '        loaded.at_us = page_mark(m, OS64_DOM_TIMING_DOM_COMPLETE);\n'
-     '        yonder_scripts_mark(m, OS64_DOM_TIMING_LOAD_START, loaded.at_us);',
-     '        page_mark(m, OS64_DOM_TIMING_DOM_COMPLETE);\n'
-     '        page_mark(m, OS64_DOM_TIMING_LOAD_START);', YONDER_POINTER),
+     '    loaded.at_us = frame_mark(c, OS64_DOM_TIMING_DOM_COMPLETE);\n'
+     '    frame_mark_at(c, OS64_DOM_TIMING_LOAD_START, loaded.at_us);',
+     '    frame_mark(c, OS64_DOM_TIMING_DOM_COMPLETE);\n'
+     '    frame_mark(c, OS64_DOM_TIMING_LOAD_START);', YONDER_FRAMES_CLOCK),
     ('frame-dcl-at-its-dispatch', YONDER,
-     '    loaded.at_us = page_mark(m, OS64_DOM_TIMING_DOM_CONTENT_LOADED_START);',
-     '    page_mark(m, OS64_DOM_TIMING_DOM_CONTENT_LOADED_START);', YONDER_POINTER),
+     '    loaded.at_us = frame_mark(c, OS64_DOM_TIMING_DOM_CONTENT_LOADED_START);',
+     '    frame_mark(c, OS64_DOM_TIMING_DOM_CONTENT_LOADED_START);', YONDER_FRAMES_CLOCK),
 ]
 
 caught, missed, unbuilt = [], [], []
