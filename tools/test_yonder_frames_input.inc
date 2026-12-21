@@ -168,6 +168,8 @@ static void fi_widget_cost(bool modern);
 static void fi_still(bool modern);
 static void fi_span_button(bool modern);
 static void fi_scriptless(bool modern);
+static void fi_late_change(bool modern);
+static void fi_tab_admits(bool modern);
 static void fi_door_gesture(bool modern);
 static void fi_validate(bool modern);
 static void fi_form_door(bool modern);
@@ -201,6 +203,8 @@ static void fi_round(bool modern) {
     fi_still(modern);
     fi_span_button(modern);
     fi_scriptless(modern);
+    fi_late_change(modern);
+    fi_tab_admits(modern);
     fi_door_gesture(modern);
     fi_validate(modern);
     fi_form_door(modern);
@@ -2166,6 +2170,59 @@ static void fi_scriptless(bool modern) {
         }
         frames_load_drop();
     }
+}
+
+/* A frame's field focused before its frame had a host keeps the keyboard
+ * and its `change` (member_bound's adoption, focus_window_takes): the
+ * press finds no handler a control's input fires, the first keyup admits
+ * the frame and installs onchange, and Tab away hears one change with the
+ * typed value, or none when the key was taken back. */
+static void fi_late_change(bool modern) {
+    if (!modern) return;
+    char name[240];
+    static const char child[]="<style>html,body{margin:0}input{display:block;width:100px;height:25px;margin:0;border:0}"
+                              "</style><input id=t onkeyup=\"this.onchange=()=>{const n=document.getElementById('n');"
+                              "n.textContent+=(n.textContent?'|':'')+'change '+this.value}\"><input id=u><p id=n></p>";
+    for (int edited=1;edited>=0;edited--) {
+        Page *a=fi_page_around("","","https://fixture.test/f.html",child,modern);
+        fi_ui_click(110,60);
+        check(a!=NULL && a->frame_host==NULL && fi_focused(a,"t"),
+              fi_name(name,sizeof(name),"a press focuses a frame's field and makes it no host"));
+        fi_key('x');
+        check(a!=NULL && a->frame_host!=NULL && fi_focused(a,"t"),
+              fi_name(name,sizeof(name),"the keyup that admits a frame leaves its field the keyboard"));
+        if (!edited) fi_key('\b');
+        fi_tab(false);
+        const char *got=a!=NULL ? frames_text_in(a,"n") : "", *want=edited ? "change x" : "";
+        if (!os64_streq(got,want)) fprintf(stderr,"frame late change: '%s'\n",got);
+        check(fi_focused(a,"u") && os64_streq(got,want),
+              fi_name(name,sizeof(name),edited ? "a frame's field focused before its host hears one change"
+                                               : "a frame's field focused before its host, left unedited, hears none"));
+        frames_load_drop();
+    }
+}
+
+/* Tab into a frame no host serves, its field's onfocus the only handler:
+ * the move admits the frame and is its binding's first word on the focus,
+ * so the field hears its focus (s_focus_admitting) and keeps the
+ * keyboard. */
+static void fi_tab_admits(bool modern) {
+    if (!modern) return;
+    char name[240];
+    static const char child[]="<style>html,body{margin:0}input{display:block;width:100px;height:25px;margin:0;border:0}"
+                              "</style><input id=t onfocus=\"document.getElementById('n').textContent+='focus '\">"
+                              "<p id=n></p>";
+    Page *a=fi_page_around("<style>body>input{position:absolute;left:400px;width:100px;height:20px;margin:0}</style>"
+                           "<input id=p1 style=top:20px>","","https://fixture.test/f.html",child,modern);
+    fi_ui_click(410,25);
+    check(a!=NULL && a->frame_host==NULL && fi_focused(&g.page,"p1"),
+          fi_name(name,sizeof(name),"a frame with only onfocus has no host, the parent's field the focus"));
+    fi_tab(false);
+    const char *got=a!=NULL ? frames_text_in(a,"n") : "";
+    if (!os64_streq(got,"focus ")) fprintf(stderr,"frame tab admits: '%s'\n",got);
+    check(a!=NULL && a->frame_host!=NULL && fi_focused(a,"t") && os64_streq(got,"focus "),
+          fi_name(name,sizeof(name),"Tab into a frame admits it, and its field hears the focus once"));
+    frames_load_drop();
 }
 
 /* ONE DOOR A GESTURE (press_door_types, s_gesture_native): in a frame no

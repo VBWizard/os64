@@ -1,9 +1,11 @@
 /* THE FOCUS (libdom/focus.c; docs/design/pending/FOCUS.md): a case per row
  * of FOCUS.md § 1 that F1 covers, each named by the Chrome capture it
- * matches (c01 to c13, c16, c17, c21, d01 to d06, d10, and a person's
- * presses p04, p08 and p09); § 2's test of what is focusable, the style
- * asked last and primed once a call; the person's door (os64_dom_focus_at)
- * with the host's `commit`; and the asks the host follows. */
+ * matches (c01 to c13, c16, c17, c21, d01 to d06, d10, b01 to b03, and a
+ * person's presses p04, p08, p09 and p10); § 2's test of what is
+ * focusable, the style asked last and primed once a call; the person's
+ * door (os64_dom_focus_at) with the host's `commit`; and the asks the host
+ * follows. */
+#include <dom/pointer.h>
 
 /* The host's side, faked: the asks it was given, the style's answers (an
  * element with a data-hidden attribute is not rendered, one with
@@ -361,9 +363,102 @@ static void dom_focus_detach_case(void)
     fixture_free(&f);
 }
 
+/* b01 to b03 (Chrome 159): host.blur() lets the focus go when it stands
+ * inside the host's shadow tree, the root delegating (b01) or not (b02):
+ * blur and focusout at the shadow element (seen at the document as the
+ * host), nothing focused, and the host asked to let it go; with the focus
+ * elsewhere it does nothing (b03). */
+static void dom_focus_host_blur_case(void)
+{
+    DomFixture f = focus_fixture(true);
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, STORAGE_ASSERT FOCUS_LOG
+        "{const box=document.createElement('div');document.body.appendChild(box);"
+        "box.innerHTML='<div id=dh></div><div id=nh></div><input id=away>';"
+        "const din=$('dh').attachShadow({mode:'open',delegatesFocus:true});din.innerHTML='<input id=di>';"
+        "const nin=$('nh').attachShadow({mode:'open'});nin.innerHTML='<input id=ni>';"
+        "let heard='';din.getElementById('di').addEventListener('blur',()=>heard+='di ');"
+        "nin.getElementById('ni').addEventListener('blur',()=>heard+='ni ');"
+        "$('dh').focus();take();$('dh').blur();"
+        "is(take(),'blur dh rel - act body|focusout dh rel - act body','b01');"
+        "is(document.activeElement,document.body,'b01 nothing focused');"
+        "nin.getElementById('ni').focus();take();$('nh').blur();"
+        "is(take(),'blur nh rel - act body|focusout nh rel - act body','b02');"
+        "is(document.activeElement,document.body,'b02 nothing focused');is(heard,'di ni ','b01 b02 at the shadow input');"
+        "$('away').focus();take();$('dh').blur();$('nh').blur();"
+        "is(take(),'','b03');is(document.activeElement,$('away'),'b03 the focus stays')}",
+        "focus: b01, b02, b03");
+    check(focus_asks_blur == 2, "focus: host.blur() asks the host to let the focus go");
+    fixture_free(&f);
+}
+
+/* A person's press at `id`, down then up, as the window sends it. */
+static void focus_press_native(DomFixture *f, const char *id)
+{
+    for (int i = 0; i < 2; i++) {
+        os64_dom_pointer_sample_t sample = {.action = i == 0 ? OS64_DOM_POINTER_DOWN : OS64_DOM_POINTER_UP,
+            .hit = native_id(f->document->document, id),
+            .event = {.client_x = 10.0/3, .client_y = 20.0/3, .button = 0, .buttons = i == 0 ? 1 : 0}};
+        os64_js_outcome_t out;
+        check(os64_dom_pointer_dispatch(f->binding, &sample, NULL, NULL, NULL, &out) == OS64_JS_OK,
+              "focus: a person's press completes");
+    }
+}
+
+/* p10 (Chrome 159): a label's control hears the click the label heard. A
+ * person's press on a label is trusted at its control too, with the
+ * label's detail and place, and a labelled submit's navigation is the
+ * person's; label.click()'s is untrusted at the control, and its
+ * navigation the page's. */
+static void dom_focus_label_origin_case(void)
+{
+    for (int person = 1; person >= 0; person--) {
+        DomFixture f = focus_fixture(true);
+        if (!fixture_ready(&f)) return;
+        dom_script(&f, STORAGE_ASSERT
+            "{const box=document.createElement('div');document.body.appendChild(box);"
+            "box.innerHTML='<form action=next.html><label id=ls for=sb>send</label><button id=sb>go</button></form>"
+            "<label id=lc>box <input id=cb type=checkbox></label>';"
+            "globalThis.heard=[];const say=e=>e.isTrusted+' '+e.detail+' '+Math.round(e.clientX*3)+' '+e.button;"
+            "for(const id of ['ls','sb','lc','cb'])document.getElementById(id).addEventListener('click',"
+            "e=>{if(e.target.id===id)heard.push(id+' '+say(e))})}", "p10: the page");
+        if (person) {
+            focus_press_native(&f, "lc");
+            focus_press_native(&f, "ls");
+        } else {
+            dom_script(&f, "document.getElementById('lc').click();document.getElementById('ls').click()",
+                       "p10: label.click()");
+        }
+#define P10_CHECK(want) STORAGE_ASSERT "const want='" want "';" \
+            "assert(heard.join('|')===want,'p10 heard '+heard.join('|'));" \
+            "assert(document.getElementById('cb').checked,'p10 the box checked');" \
+            "assert(document.activeElement===document.getElementById('sb'),'p10 the submit focused')"
+        if (person)
+            dom_script(&f, P10_CHECK("lc true 1 10 0|cb true 1 10 0|ls true 1 10 0|sb true 1 10 0"),
+                       "p10: a person's press on a label is the person's at its control");
+        else
+            dom_script(&f, P10_CHECK("lc false 0 0 0|cb false 0 0 0|ls false 0 0 0|sb false 0 0 0"),
+                       "p10: label.click() is the script's at its control");
+#undef P10_CHECK
+        os64_dom_navigation_t ask;
+        bool asked = os64_dom_take_navigation(f.binding, &ask);
+        check(asked && ask.kind == OS64_DOM_NAVIGATE_SUBMIT && ask.user_activated == (person != 0),
+              person ? "p10: a labelled submit's navigation is the person's"
+                     : "p10: label.click()'s submission is the page's");
+        if (asked) {
+            if (ask.node != NULL) os64_html_release(f.document, ask.node);
+            if (ask.submitter != NULL) os64_html_release(f.document, ask.submitter);
+            if (ask.blob != NULL) os64_dom_blob_release(ask.blob);
+        }
+        fixture_free(&f);
+    }
+}
+
 static void dom_focus_cases(void)
 {
     dom_focus_detach_case();
+    dom_focus_host_blur_case();
+    dom_focus_label_origin_case();
     dom_focus_step_cases();
     dom_focus_reentry_cases();
     dom_focus_shape_cases();

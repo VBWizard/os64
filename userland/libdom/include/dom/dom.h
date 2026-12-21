@@ -1333,8 +1333,10 @@ os64_js_status_t os64_dom_focus_at(os64_dom_t *dom, const os64_html_node_t *node
 /* The window's focus already stands at `node` (an element of the binding's
  * window document a person could focus): the binding takes it as its
  * focused element with no events, no task and no ask, so a binding made
- * after the person focused a field answers activeElement with it. True
- * when it took it; false leaves the binding's focus as it was. */
+ * after the person focused a field answers activeElement with it. It asks
+ * no `commit`: the value a field's `change` is judged against is the one
+ * the host kept when its focus reached the field. True when it took it;
+ * false leaves the binding's focus as it was. */
 bool os64_dom_focus_adopt(os64_dom_t *dom, const os64_html_node_t *node);
 /* How many listeners and event handlers the host's dispatches have called
  * since the binding was made: read before and after a dispatch, it says

@@ -753,7 +753,9 @@ static bool interactive(const os64_html_node_t *node)
  * labelled control has one for a click whose target is not inside
  * interactive content within the label (the control itself included, which
  * has its own): it focuses the control and clicks it (Chrome's d05 and
- * p09). */
+ * p09), with the click the label heard: a person's click is the person's
+ * at the control, trusted and activating as theirs, and label.click()'s is
+ * the script's (Chrome's p10, click_activate). */
 bool d_activation_for(const os64_html_node_t *node, const os64_html_node_t *target)
 {
     if (!html_element(node, OS64_HTML_TAG_LABEL)) return d_activation_has(node);
@@ -763,13 +765,14 @@ bool d_activation_for(const os64_html_node_t *node, const os64_html_node_t *targ
     return true;
 }
 
-static int click(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node);
+static int click(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, const DActivation *from);
 
 int d_activation_before(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, DActivation *saved)
 {
     bool radio = html_element(node, OS64_HTML_TAG_INPUT) && type_is(node, "radio", false);
     bool checkbox = html_element(node, OS64_HTML_TAG_INPUT) && type_is(node, "checkbox", false);
-    *saved = (DActivation){.checkable = (radio || checkbox) && !d_control_disabled(node), .checkbox = checkbox};
+    *saved = (DActivation){.checkable = (radio || checkbox) && !d_control_disabled(node), .checkbox = checkbox,
+                           .origin = JS_UNDEFINED};
     if (!saved->checkable) return 0;
     int64_t status = os64_page_node_checked(d_owner(dom, node)->state, node, &saved->was);
     if (status >= 0) status = os64_page_node_indeterminate(d_owner(dom, node)->state, node, &saved->was_indeterminate);
@@ -806,7 +809,7 @@ int d_activation_after(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *
         const os64_html_node_t *control = d_label_control(node);
         if (control == NULL) return 1;
         os64_html_hold(dom->document, control);
-        int result = d_focus_element(dom, ctx, control) < 0 ? -1 : click(dom, ctx, control);
+        int result = d_focus_element(dom, ctx, control) < 0 ? -1 : click(dom, ctx, control, saved);
         os64_html_release(dom->document, control);
         return result;
     }
@@ -828,15 +831,25 @@ int d_activation_after(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *
     return 1;
 }
 
-/* element.click() is a synthetic click. With the switch on it is a
- * PointerEvent (d_click_event_new), whose dispatch runs the activation, the
- * element's or, for one with none, its nearest ancestor's. With it off it
- * is a plain Event, which no dispatch activates, so the element's own
- * activation runs here, around it, as before the arc. */
-static int click_activate(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node)
+/* A click at `node`: element.click()'s with `from` NULL, or the one a
+ * label's activation forwards to its control, standing for the click the
+ * label heard (`from`'s origin, dispatched as that click was: a person's,
+ * trusted and in the host's task, is the person's at the control too). With
+ * the switch on it is a PointerEvent (d_click_event_new), whose dispatch
+ * runs the activation, the element's or, for one with none, its nearest
+ * ancestor's. With it off it is a plain Event, which no dispatch
+ * activates, so the element's own activation runs here, around it, as
+ * before the arc. */
+static int click_activate(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, const DActivation *from)
 {
-    if (dom->ui_prototypes[D_UI_MOUSE] != NULL)
-        return fire_made(dom, ctx, node, d_click_event_new(dom, ctx, node));
+    if (dom->ui_prototypes[D_UI_MOUSE] != NULL) {
+        JSValue event = d_click_event_new(dom, ctx, node, from != NULL ? from->origin : JS_UNDEFINED);
+        if (JS_IsException(event)) return -1;
+        int result = from != NULL && from->host != NULL ? d_dispatch_node_task(dom, ctx, event, node, from->host)
+                                                        : d_dispatch(dom, ctx, event, node);
+        JS_FreeValue(ctx, event);
+        return result;
+    }
     DActivation saved;
     if (d_activation_before(dom, ctx, node, &saved) < 0) return -1;
     int result = fire(dom, ctx, node, "click", true, true);
@@ -848,7 +861,7 @@ static int click_activate(os64_dom_t *dom, JSContext *ctx, const os64_html_node_
  * returns at once instead of recursing until the engine's stack gives out.
  * A different element may still be clicked from inside the listener. The
  * flag is a link in a chain on the C stack, so every exit clears it. */
-static int click(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node)
+static int click(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, const DActivation *from)
 {
     if (d_control_disabled(node)) return 1;
     os64_dom_t *guard = d_creation_owner(dom, node);
@@ -856,7 +869,7 @@ static int click(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node)
         if (at->node == node) return 1;
     struct DClicking self = {node, guard->clicking};
     guard->clicking = &self;
-    int result = click_activate(dom, ctx, node);
+    int result = click_activate(dom, ctx, node, from);
     guard->clicking = self.next;
     return result;
 }
@@ -865,7 +878,7 @@ JSValue d_element_action(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t
 {
     int result = 1;
     switch (action) {
-    case A_CLICK: result = click(dom, ctx, node); break;
+    case A_CLICK: result = click(dom, ctx, node, NULL); break;
     case A_FOCUS: result = d_focus_element(dom, ctx, node) < 0 ? -1 : 1; break;
     case A_BLUR: result = d_blur_element(dom, ctx, node) < 0 ? -1 : 1; break;
     case A_SUBMIT: result = submit(dom, ctx, node, NULL, false, false); break;

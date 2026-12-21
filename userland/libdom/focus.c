@@ -258,10 +258,15 @@ int d_focus_element(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *nod
     return target != NULL ? steps(dom, ctx, target, NULL) : 0;
 }
 
+/* blur() lets the focus go when it stands at `node` or inside its shadow
+ * tree, whether or not the root delegates (Chrome's b01 and b02: the
+ * focused element retargeted against `node` is `node`); a focus anywhere
+ * else stays (b03). */
 int d_blur_element(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node)
 {
     dom = d_owner(dom, node);
-    if (!d_delivery_active(dom) || d_focus_now(dom) != node) return 0;
+    const os64_html_node_t *now = d_focus_now(dom);
+    if (!d_delivery_active(dom) || now == NULL || os64_html_retarget(now, node) != node) return 0;
     return steps(dom, ctx, NULL, NULL);
 }
 

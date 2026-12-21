@@ -143,6 +143,29 @@ static void focus_late_binding_case(void) {
     probe_drop();
 }
 
+/* A field focused before its page had a runtime keeps its `change`: the
+ * window takes the value it holds as the one `change` is judged by, and the
+ * binding a keyup makes later keeps it. Its only handler, onkeyup, installs
+ * onchange; Tab away after typing hears one change with the typed value,
+ * and after typing and taking it back again hears none. */
+static void focus_late_change_case(bool edited) {
+    probe_page("<input id=f onkeyup=\"this.onchange=()=>{const n=document.getElementById('n');"
+               "n.textContent+=(n.textContent?'|':'')+'change '+this.value}\"><input id=g><p id=n></p>",true);
+    os64_ui_set_focus(&g.ui,probe_field("f")->w);
+    inputs_run();
+    const os64_html_node_t *focused=NULL;
+    check(!yonder_scripts_focused(g.page.scripts,&focused),"late change: no runtime before the first key");
+    focus_key_both('x');
+    if(!edited) focus_key_both('\b');
+    os64_ui_set_focus(&g.ui,probe_field("g")->w);
+    inputs_run();
+    const char *got=probe_text_of("n"), *want=edited ? "change x" : "";
+    if(strcmp(got,want)!=0) fprintf(stderr,"late change (%s): '%s'\n",edited?"edited":"unedited",got);
+    check(strcmp(got,want)==0,edited ? "late change: the field left hears one change with its value"
+                                     : "late change: the field left unedited hears none");
+    probe_drop();
+}
+
 /* The page's log, its events and the element each happened at: the script's
  * text, for a page's one script (script_turn runs one). */
 #define FOCUS_LOG_JS \
@@ -186,6 +209,37 @@ static void focus_window_controls_case(void) {
     if(strcmp(got,want)!=0) fprintf(stderr,"window controls: %s\n",got);
     check(strcmp(got,want)==0,"window controls: no event more for the press, and the key reaches the box");
     probe_drop();
+}
+
+/* A script click at `id`, its asks performed and the inputs run. */
+static void focus_script_click(const char *id) {
+    os64_dom_event_t click={.type="click",.bubbles=true};
+    os64_js_outcome_t outcome;
+    yonder_scripts_dispatch(g.page.scripts,probe_id(id),&click,NULL,&outcome);
+    if(script_rebuild()) asks_perform(g.page.scripts,page_doc(&g.page),true);
+    inputs_run();
+}
+
+/* b01: host.blur() with the focus inside a delegating host's shadow tree
+ * lets it go, and the window's keyboard leaves the shadow field's widget
+ * for the view. */
+static void focus_host_blur_case(void) {
+    bool had=s_shadow_dom;
+    s_shadow_dom=true;
+    probe_page("<div id=h></div><p id=fo>f</p><p id=bl>b</p><script>const h=document.getElementById('h');"
+               "h.attachShadow({mode:'open',delegatesFocus:true}).innerHTML='<input>';"
+               "document.getElementById('fo').onclick=()=>h.focus();"
+               "document.getElementById('bl').onclick=()=>h.blur();</script>",true);
+    script_turn();
+    focus_script_click("fo");
+    const os64_html_node_t *focused=NULL;
+    check(yonder_scripts_focused(g.page.scripts,&focused) && focused!=NULL && g.ui.focus!=&g.view &&
+          page_widget_node(g.ui.focus)==focused,"host blur: the host's focus gives its shadow field the keyboard");
+    focus_script_click("bl");
+    check(yonder_scripts_focused(g.page.scripts,&focused) && focused==NULL && g.ui.focus==&g.view,
+          "host blur: host.blur() lets the field go, and the view takes the keyboard");
+    probe_drop();
+    s_shadow_dom=had;
 }
 
 /* Tab, Shift+Tab with `shift`, as the window hands it. */
@@ -283,8 +337,11 @@ static void focus_cases(void) {
     focus_prevented_press_case();
     focus_refused_press_case();
     focus_late_binding_case();
+    focus_late_change_case(true);
+    focus_late_change_case(false);
     focus_window_controls_case();
     focus_tab_refused_case();
+    focus_host_blur_case();
     focus_person_path_case();
     focus_box_press_case();
     focus_box_keys_case();

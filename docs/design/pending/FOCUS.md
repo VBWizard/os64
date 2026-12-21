@@ -12,9 +12,12 @@ Every "Chrome" below was captured in the kit's headless Chrome 159 on a
 a04), `f2.html` with `f2frame.html` (k01 to k08, a parent and a
 same-origin frame) and `f3.html` (d01 to d10, e01 to e04), answers in
 `f1-chrome.json`, `f2-chrome.json` and `f3-chrome.json` beside them. A
-person's presses and keys are `f4.html` (p01 to p08), driven with trusted
+person's presses and keys are `f4.html` (p01 to p09), driven with trusted
 input through Chrome's debugging pipe by `drive.py`, answers in
-`f4-chrome.json`. Every capture is headless. The
+`f4-chrome.json`; what a click inside a label is the label's is `f5.html`
+(`drive5.py`, `f5-chrome.json`); whose click a label's control hears
+(p10) and `blur()` on a shadow host (b01 to b03) are `f6.html`
+(`drive6.py`, `f6-chrome.json`). Every capture is headless. The
 case that started this is the settle page's three `focus()` calls
 (`~/os64-opus-kit/chrome-like/settle/motion.html`): in Chrome each fires
 `focus` and `focusin` during the call and `activeElement` is the field when
@@ -59,7 +62,8 @@ the target. relatedTarget is written `(rel x)`.
 | `new.focus()`, nothing focused | focus | `focus` new (rel null), `focusin` new (rel null) | focused = new | c01 |
 | `new.focus()`, old focused | unfocus old, focus new | `blur` old (rel new), `focusout` old (rel new), `focus` new (rel old), `focusin` new (rel old) | focused = new | c02 |
 | `old.blur()` | unfocus old | `blur` old (rel null), `focusout` old (rel null) | focused = NONE; activeElement body | c03 |
-| `x.blur()` on an element not focused; `old.focus()` again; `focus()` on something not focusable; `body.focus()`, `html.focus()`, `body.blur()` | nothing | none | unchanged | c04, c05, c06, c07, c08, d01 |
+| `host.blur()` with the focus inside its shadow tree, its root delegating or not | unfocus the focused element | `blur` it (rel null), `focusout` it (rel null) | focused = NONE; activeElement body | b01, b02 |
+| `x.blur()` on an element not focused, a host whose tree does not hold the focus (b03); `old.focus()` again; `focus()` on something not focusable; `body.focus()`, `html.focus()`, `body.blur()` | nothing | none | unchanged | c04, c05, c06, c07, c08, d01 |
 | A listener for `blur` or `focusout` of old moves focus to c | the inner steps run whole; the outer target is ABANDONED | `blur` old (rel new), [`focus` c (rel null), `focusin` c (rel null)], `focusout` old (rel null) | focused = c; new never focused | c11, c12 |
 | A listener for `focus` of new moves focus to b | the inner steps run whole; the outer `focusin` is SKIPPED | `focus` new, [`blur` new (rel b), `focusout` new (rel b), `focus` b (rel new), `focusin` b (rel new)] | focused = b | c10 |
 | `new.blur()` inside new's own `focus` listener | inner unfocus; outer `focusin` skipped | `focus` new, [`blur` new (rel null), `focusout` new (rel null)] | focused = NONE | c13 |
@@ -184,13 +188,13 @@ other browsers: the document's focused element is recorded, and it has the
 keyboard when the person comes back to the page.
 
 **A binding is never born not knowing the window's focus.** A page's
-runtime can be made after the person focused a field (its first keyup
-heard by an `onkeyup` attribute). The new binding takes the element the
-window follows as focused with no events (`os64_dom_focus_adopt`, asked of
-yonder through the scripts host's `keyboard_at`), so the reconcile that
-follows does not read "nothing focused" and take the field's keyboard. A
-runtime made by a focus move itself takes the move as its first word
-instead.
+runtime, or a frame's host, can be made after the person focused a field
+(its first keyup heard by an `onkeyup` attribute). The new binding takes
+the element the window follows as focused with no events
+(`os64_dom_focus_adopt`, asked of yonder through the scripts host's
+`keyboard_at`), so the reconcile that follows does not read "nothing
+focused" and take the field's keyboard. A runtime or a frame's host made
+by a focus move itself takes the move as its first word instead.
 
 **A control's uncommitted edit** (HTML's focus update steps: a text field
 the person changed since it took focus fires `change` before `blur`) is the
@@ -201,7 +205,10 @@ as it is then; with `leaving` true in the unfocusing steps, where the host
 answers whether the value differs from the one kept, and keeps the new one.
 libdom sends `change` on a true answer, before `blur` (p03). This is what
 today's IN_CHANGE does for the person's own focus moves; through the hook a
-script's `blur()` and a fixup commit too.
+script's `blur()` and a fixup commit too. A person's move no binding hears
+(no runtime yet) keeps the value in the window, as the hook would have;
+a binding made later adopts the focus and asks no `commit`, so the field's
+`change` is judged from the value it held when the person reached it.
 
 ## 4. The steps
 
@@ -400,6 +407,10 @@ and IN_FOCUS events. Instead:
   p09): libdom's activation for a label, which `label.click()` and a
   person's click both reach. A click whose target is interactive content
   inside the label, the control itself included, is that content's alone.
+  The control hears the click the label heard (p10): a person's is
+  trusted at the control, with the press's detail and place, and what it
+  activates is the person's (a labelled submit's navigation is
+  user-activated); `label.click()`'s is untrusted, as the script's.
 - **Tab** keeps libui's order over the widgets (`os64_ui_focus_next`). When
   Tab lands on a page widget, yonder asks libdom to focus that widget's
   element (`OS64_DOM_FOCUS_KEY`). When the view takes the focus from a

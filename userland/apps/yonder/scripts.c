@@ -2172,6 +2172,10 @@ static void member_bound(yonder_scripts_t *m, const os64_dom_child_t *child, os6
     binding_services(m);
     if (m->options.modern)
         m->modules = module_map_new(m);
+    // The window's focus, as a root's binding takes it (ensure_runtime): a
+    // frame's field focused before its frame had a host keeps the keyboard.
+    if (m->options.keyboard_at != NULL)
+        (void)os64_dom_focus_adopt(m->dom, m->options.keyboard_at(m->options.opaque));
 }
 
 // A member ended and its storage freed. Its map is dropped here when no

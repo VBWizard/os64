@@ -3334,20 +3334,29 @@ JSValue d_message_event_new(os64_dom_t *dom, JSContext *ctx, const char *type, J
 /* ── 0f's P8: the UI event interfaces (event.c; INTERFACES_FORMS.md § P8,
  * LIBDOM.md § Events). ── */
 int d_ui_events_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
-/* The events a script's own action fires (window.c), untrusted, as HTML
- * makes them: element.click()'s, a MouseEvent whose view is the window when
- * `node` is in the window's document; and a submission's SubmitEvent, its
- * submitter `submitter` (NULL: none). A plain Event of the type with the
- * switch off. */
-JSValue d_click_event_new(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node);
+/* The events an element's action fires (window.c), as HTML makes them:
+ * a click at `node`, a PointerEvent whose view is the window when `node`
+ * is in the window's document, untrusted (element.click()'s) unless it
+ * stands for the click `origin` (a label's forwarded to its control): then
+ * it carries that click's trust, its native activation and its pointer's
+ * attributes, as Chrome's simulated click does; JS_UNDEFINED for none. And
+ * a submission's SubmitEvent, its submitter `submitter` (NULL: none). A
+ * plain Event of the type with the switch off. */
+JSValue d_click_event_new(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, JSValueConst origin);
 JSValue d_submit_event_new(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *submitter);
 /* A click's activation (window.c, which says what each half does): whether
  * an element has activation behaviour (d_activation_for: for a click whose
  * target is `target`, which a label's asks), and the halves before and
  * after the click's listeners, the second told whether the click was
  * cancelled and given what the first kept. Each -1 with an exception
- * pending. */
-typedef struct { bool checkable, checkbox, was, was_indeterminate, native; } DActivation;
+ * pending. `origin` and `host` are the click being dispatched and its
+ * dispatch's host outcome (NULL for a script's), borrowed for the
+ * dispatch's length, which a label hands on to its control's click. */
+typedef struct {
+    bool checkable, checkbox, was, was_indeterminate, native;
+    JSValue origin;
+    os64_js_outcome_t *host;
+} DActivation;
 bool d_activation_has(const os64_html_node_t *node);
 bool d_activation_for(const os64_html_node_t *node, const os64_html_node_t *target);
 int d_activation_before(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, DActivation *saved);

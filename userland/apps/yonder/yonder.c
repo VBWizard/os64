@@ -4208,7 +4208,7 @@ static struct {
     // element focused in the focused document as the window follows it
     // (focus_node, held in focus_doc: its document's own focus, FOCUS.md,
     // widget or none), the control whose value `change` is judged by and
-    // that value (commit_node, held in commit_doc; script_commit), and the
+    // that value (commit_node, held in commit_doc; commit_take), and the
     // VT100 burst a key belongs to.
     Input inputs[INPUTS_MAX];
     int32_t ninputs;
@@ -23719,10 +23719,14 @@ static bool script_focus(void *opaque, const os64_html_node_t **focused)
     return focus_chain_answer(opaque, focused);
 }
 // The element of `opaque`'s document the window follows as focused, for a
-// binding made after the person focused it (scripts.h keyboard_at).
+// binding made after the person focused it (scripts.h keyboard_at). None
+// while a person's move of the focus admits a frame (page_focus_in): the
+// move, which follows at once, is that binding's first word on the focus,
+// as a root's (yonder_scripts_focus).
+static bool s_focus_admitting;
 static const os64_html_node_t *script_keyboard_at(void *opaque)
 {
-    return g.focus_node != NULL && g.focus_doc == opaque ? g.focus_node : NULL;
+    return !s_focus_admitting && g.focus_node != NULL && g.focus_doc == opaque ? g.focus_node : NULL;
 }
 static bool script_commit(void *opaque, const os64_html_node_t *node, bool leaving);
 
@@ -28760,19 +28764,42 @@ static bool page_event_in(Page *p, const os64_dom_event_t *ev, const os64_html_n
     return prevented;
 }
 
+static void commit_take(const os64_html_document_t *doc, const os64_html_node_t *node);
+
+// A person's move of the focus to `node` in document `p` that no binding
+// heard: with none there, the window took it alone, so `change` is judged
+// from the value the field holds now, as a binding's steps would have
+// recorded it (script_commit), and a binding made later keeps it
+// (os64_dom_focus_adopt). A binding that refused the move keeps its own.
+static void focus_window_takes(Page *p, const os64_html_node_t *node, os64_dom_focus_how_t how)
+{
+    const os64_html_node_t *now;
+    if (how == OS64_DOM_FOCUS_KEY && !yonder_scripts_focused(page_host(p), &now))
+        commit_take(page_doc(p), node);
+}
+
 // A person's move of the focus in document `p` of the tree, `how` at
 // `node`, by the document's own steps (yonder_scripts_focus,
 // os64_dom_focus_at), as one task of the page's or the frame's judged as
 // page_event_in judges one; its asks reach the page on screen as a root
-// task's do. A frame gone for input hears nothing. True when a task ran.
+// task's do. A frame gone for input hears nothing; a move no binding heard
+// is the window's alone (focus_window_takes). True when a task ran.
 static bool page_focus_in(Page *p, const os64_html_node_t *node, os64_dom_focus_how_t how)
 {
     yonder_scripts_t *root = g.page.scripts;
     if (!scripts_live() || !os64_html_owns_node(page_doc(p), node))
         return false;
     yonder_frame_t *f = NULL;
-    if (p != &g.page && (page_gone_for_input(p) || (f = frame_door(p, control_types())) == NULL))
+    if (p != &g.page && !page_gone_for_input(p)) {
+        s_focus_admitting = true;
+        f = frame_door(p, control_types());
+        s_focus_admitting = false;
+    }
+    if (p != &g.page && f == NULL) {
+        if (!page_gone_for_input(p))
+            focus_window_takes(p, node, how);
         return false;
+    }
     forms_flush();
     os64_js_outcome_t out;
     int64_t began = task_begin(root);
@@ -28781,6 +28808,8 @@ static bool page_focus_in(Page *p, const os64_html_node_t *node, os64_dom_focus_
         if (f != NULL)
             s_task_realm = yonder_frame_member(f);
         task_said(root, true, how == OS64_DOM_FOCUS_LET_GO ? "blur" : "focus", &out, began);
+    } else {
+        focus_window_takes(p, node, how);
     }
     if (script_rebuild())
         asks_perform(root, page_doc(&g.page), true);
@@ -28895,16 +28924,13 @@ static bool commit_edited(const os64_html_node_t *node)
     return true;
 }
 
-// A document's word that the focus is taking `node` (its value, judged by
-// at the next leaving, is kept) or leaving it (whether `change` is owed),
-// os64_dom_options_t.commit's, for the document `opaque`.
-static bool script_commit(void *opaque, const os64_html_node_t *node, bool leaving)
+// The focus is taking `node` of the document `doc`: `change` is judged by
+// it from now on, against the value its editor holds now.
+static void commit_take(const os64_html_document_t *doc, const os64_html_node_t *node)
 {
-    if (leaving)
-        return commit_edited(node);
     if (g.commit_node != NULL)
         os64_html_release(g.commit_doc, g.commit_node);
-    g.commit_doc = opaque;
+    g.commit_doc = doc;
     g.commit_node = node;
     os64_html_hold(g.commit_doc, g.commit_node);
     const char *text;
@@ -28913,6 +28939,16 @@ static bool script_commit(void *opaque, const os64_html_node_t *node, bool leavi
         text = "";
     g.focus_len = len < sizeof(g.focus_value) ? len : sizeof(g.focus_value) - 1;
     os64_memcpy(g.focus_value, text, g.focus_len);
+}
+
+// A document's word that the focus is taking `node` (commit_take) or
+// leaving it (whether `change` is owed), os64_dom_options_t.commit's, for
+// the document `opaque`.
+static bool script_commit(void *opaque, const os64_html_node_t *node, bool leaving)
+{
+    if (leaving)
+        return commit_edited(node);
+    commit_take(opaque, node);
     return false;
 }
 
