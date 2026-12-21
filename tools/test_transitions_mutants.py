@@ -226,7 +226,7 @@ mutants = [
     ('an-element-leaving-cancels-a-finished-one', MOTION,
      '            if (ok && complete && state == F_TR_FINISHED) {\n                r->outdated = true;\n'
      '            } else if',
-     '            if (', TRANS + ' && ' + WINDOW),
+     '            if', TRANS + ' && ' + WINDOW),
     ('a-superseded-record-is-dropped-unlisted', MOTION,
      '        FTrState state = tr_state(was, now);\n        FRecord *r = tr_carry(t, was);',
      '        FTrState state = tr_state(was, now);\n        if (fate[i] == F_TR_OUTDATE && state == F_TR_FINISHED)\n'
@@ -320,7 +320,7 @@ mutants = [
     ('nobody-listens-for-a-transition', WA,
      '    for (int kind = D_EVENT_TRANSITIONRUN; kind <= D_EVENT_TRANSITIONCANCEL; kind++)\n'
      '        if (d_event_listens(dom, kind)) return true;',
-     '    for (int kind = D_EVENT_TRANSITIONRUN; kind <= D_EVENT_TRANSITIONCANCEL; kind++)\n'
+     '    (void)dom;\n    for (int kind = D_EVENT_TRANSITIONRUN; kind <= D_EVENT_TRANSITIONCANCEL; kind++)\n'
      '        (void)kind;', DOM),
     ('an-end-alone-is-not-listening', WA,
      '    for (int kind = D_EVENT_TRANSITIONRUN; kind <= D_EVENT_TRANSITIONCANCEL; kind++)',
@@ -361,10 +361,10 @@ mutants = [
      '        if (!listening) continue;\n        if (r.id > dom->wa_tr_listed) dom->wa_tr_listed = r.id;', DOM),
     ('seeding-hears-what-a-step-listed', WA,
      '        tr_events(dom, &r, i, now, seeding && (r.id <= listed || r.settled));',
-     '        tr_events(dom, &r, i, now, seeding && r.settled);', DOM),
+     '        (void)listed;\n        tr_events(dom, &r, i, now, seeding && r.settled);', DOM),
     ('seeding-quiets-what-this-step-lists', WA,
      '        tr_events(dom, &r, i, now, seeding && (r.id <= listed || r.settled));',
-     '        tr_events(dom, &r, i, now, seeding && (r.id <= dom->wa_tr_listed || r.settled));',
+     '        (void)listed;\n        tr_events(dom, &r, i, now, seeding && (r.id <= dom->wa_tr_listed || r.settled));',
      DOM + ' && ' + WINDOW),
     ('one-gone-unlisted-is-not-counted', WA,
      '            dom->wa_tr_unlisted++;',

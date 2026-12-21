@@ -727,6 +727,23 @@ static void transition_put_on_cases(void)
     expect_int("transitions: and shows its own colour at once", trans_red(&t, "a"), 0);
     close_trans(&t);
 
+    // An animation above replaced by another on the same property: the
+    // longhand is supplied before and now, so it is taken for a tick and
+    // the child jumps (Chrome t14 p15 starts one, Firefox jumps; § 12 and
+    // the DEBTS.md row "An animation above replaced by another on the same
+    // property starts no transition in the element that takes it", whose
+    // fix makes this case start one).
+    trans_open(&t, TR_STYLE TR_RED "@keyframes blue2{from,to{color:rgb(0,0,200)}}#p{color:rgb(0,0,255)}"
+                            "#p.on{animation:red 10s}#p.swap{animation:blue2 10s}#c{transition:color 1s linear}"
+                            "</style><div id=p class=on><span id=c>x</span></div>", 0);
+    trans_frames(&t, 16, 48);
+    trans_set(&t, "p", "class", "swap", 56);
+    trans_frames(&t, 64, 512);
+    expect_int("transitions: an animation above replaced on the same property starts nothing",
+               (long)trans_counts(&t).started, 0);
+    expect_int("transitions: and the child shows the replacement's value at once", trans_red(&t, "c"), 0);
+    close_trans(&t);
+
     // An animation whose first value is the child's own, put on above:
     // no change at the style change, and its frames start nothing (p04:
     // Chrome starts one at the first frame, § 12).
