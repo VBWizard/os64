@@ -783,7 +783,7 @@ static int slot_compile_body(os64_dom_t *dom, JSContext *ctx, DValue *entry, DLi
     JS_FreeValue(ctx, factory);
     if (!JS_IsException(function) && !JS_IsFunction(ctx, function)) {
         JS_FreeValue(ctx, function);
-        function = JS_ThrowSyntaxError(ctx, "on%s handler is not a function body", slot->type);
+        function = JS_ThrowSyntaxError(ctx, "%.*s handler is not a function body", (int)name_length, name);
     }
     if (JS_IsException(function)) {
         d_free(dom, source);

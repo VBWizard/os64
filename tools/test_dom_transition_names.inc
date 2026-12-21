@@ -178,6 +178,27 @@ static void tn_rows(void)
     tn_row_answers(&f, "T.setAttribute('onanimationend','L.push(');T.addEventListener('webkitAnimationEnd',rec('leg'));",
                    "animationend", OS64_JS_EXCEPTION, "''",
                    "transition names n25: an attribute that does not compile is still a handler");
+    /* A body that compiles as a function body but closes the function
+     * early, so the wrapper hands back an object: the twin's slot fails,
+     * and its report names the handler as HTML does, in lowercase. */
+    {
+        p2b_script(&f, "document.getElementById('ra')?.remove();globalThis.L=[];"
+                       "globalThis.A=document.createElement('div');A.id='ra';"
+                       "globalThis.T=document.createElement('p');T.id='rt';A.append(T);document.body.append(A);"
+                       "T.setAttribute('onwebkitanimationend','}, 5, {');",
+                   "transition names: a twin's attribute that is no function body");
+        os64_dom_event_t event = {0};
+        event.type = "animationend";
+        event.bubbles = true;
+        os64_js_outcome_t outcome = {0};
+        bool prevented = false;
+        os64_js_status_t got = os64_dom_dispatch(f.binding, native_id(f.document->document, "rt"), &event,
+                                                 &prevented, &outcome);
+        bool named = strstr(outcome.message, "onwebkitanimationend handler is not a function body") != NULL;
+        if (!named) fprintf(stderr, "twin's failed body reported: %d '%s'\n", got, outcome.message);
+        check(got == OS64_JS_EXCEPTION && named,
+              "transition names: a twin's failed body is reported under its handler's lowercase name");
+    }
     tn_row(&f, "T.setAttribute('onWebkitAnimationEnd',\"L.push('attr:'+event.type+':'+event.eventPhase)\");",
            "animationend", "'attr:webkitAnimationEnd:2'",
            "transition names n26: a legacy content attribute, its name in any case");
