@@ -1,9 +1,9 @@
 /* THE FOCUS (libdom/focus.c; docs/design/pending/FOCUS.md): a case per row
  * of FOCUS.md § 1 that F1 covers, each named by the Chrome capture it
- * matches (c01 to c13, c16, c17, c21, d01 to d04, d06, d10); § 2's test
- * of what is focusable, the style asked last and primed once a call; the
- * person's door (os64_dom_focus_at) with the host's `commit`; and the asks
- * the host follows. */
+ * matches (c01 to c13, c16, c17, c21, d01 to d06, d10, and a person's
+ * presses p04, p08 and p09); § 2's test of what is focusable, the style
+ * asked last and primed once a call; the person's door (os64_dom_focus_at)
+ * with the host's `commit`; and the asks the host follows. */
 
 /* The host's side, faked: the asks it was given, the style's answers (an
  * element with a data-hidden attribute is not rendered, one with
@@ -268,10 +268,67 @@ static void dom_focus_person_cases(void)
     fixture_free(&f);
 }
 
+/* A person's press (OS64_DOM_FOCUS_POINTER) and a label's activation. */
+static void dom_focus_press_cases(void)
+{
+    DomFixture f = focus_fixture(true);
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, STORAGE_ASSERT FOCUS_LOG, "focus: the press's log");
+    os64_html_node_t *root = f.document->document;
+    const os64_html_node_t *a = native_id(root, "a"), *d = native_id(root, "d"), *ds = native_id(root, "ds");
+    const os64_html_node_t *plain = native_id(root, "plain");
+    os64_js_outcome_t out;
+    bool ran = false;
+    /* p08: a press on empty page with nothing focused does nothing. */
+    check(os64_dom_focus_at(f.binding, plain, OS64_DOM_FOCUS_POINTER, &ran, &out) == OS64_JS_OK && !ran &&
+          os64_dom_focused(f.binding) == NULL, "focus: p08 a press on empty page with nothing focused runs no task");
+    (void)os64_dom_focus_at(f.binding, a, OS64_DOM_FOCUS_KEY, &ran, &out);
+    /* p04: a press on a span inside a tabindex box focuses the box. */
+    check(os64_dom_focus_at(f.binding, ds, OS64_DOM_FOCUS_POINTER, &ran, &out) == OS64_JS_OK && ran &&
+          os64_dom_focused(f.binding) == d, "focus: p04 a press on a span focuses its tabindex box");
+    check(os64_dom_focus_at(f.binding, ds, OS64_DOM_FOCUS_POINTER, &ran, &out) == OS64_JS_OK && !ran,
+          "focus: a second press inside the focused box runs no task");
+    /* p04 then: a press on what nothing focusable holds lets the box go,
+     * and so does a press on no element. */
+    check(os64_dom_focus_at(f.binding, plain, OS64_DOM_FOCUS_POINTER, &ran, &out) == OS64_JS_OK && ran &&
+          os64_dom_focused(f.binding) == NULL, "focus: p04 a press on empty page lets the box go");
+    (void)os64_dom_focus_at(f.binding, a, OS64_DOM_FOCUS_KEY, &ran, &out);
+    check(os64_dom_focus_at(f.binding, NULL, OS64_DOM_FOCUS_POINTER, &ran, &out) == OS64_JS_OK && ran &&
+          os64_dom_focused(f.binding) == NULL, "focus: a press on no element lets the field go");
+    check(os64_dom_focus_at(f.binding, NULL, OS64_DOM_FOCUS_KEY, &ran, &out) == OS64_JS_BAD_ARGUMENT && !ran,
+          "focus: only a press may name no element");
+    dom_script(&f, STORAGE_ASSERT
+        "is(take(),'focus a rel - act a|focusin a rel - act a|blur a rel d act body|focusout a rel d act body|"
+        "focus d rel a act d|focusin d rel a act d|blur d rel - act body|focusout d rel - act body|"
+        "focus a rel - act a|focusin a rel - act a|blur a rel - act body|focusout a rel - act body','p04');"
+        /* d05: label.click() focuses its control, and clicks it. */
+        "$('b').focus();take();{let clicks=0;const c=()=>clicks++;$('a').addEventListener('click',c);"
+        "$('lab').click();is(take(),'blur b rel a act body|focusout b rel a act body|focus a rel b act a|focusin a rel b act a','d05');"
+        "is(document.activeElement,$('a'),'d05 after');is(clicks,1,'d05 the control clicked');"
+        /* p09: a click on a field inside its label is the field's alone. */
+        "const w=document.createElement('label');w.innerHTML='w <input id=w>';document.body.append(w);"
+        "$('w').addEventListener('click',c);$('w').click();is(clicks,2,'p09 one click at the field');"
+        /* A label whose click is cancelled does nothing. */
+        "$('b').focus();take();const stop=e=>e.preventDefault();$('lab').addEventListener('click',stop);$('lab').click();"
+        "is(document.activeElement,$('b'),'a cancelled label click');is(clicks,2,'no click at its control');"
+        "$('lab').removeEventListener('click',stop)}",
+        "focus: p04, d05, p09");
+    fixture_free(&f);
+    /* With the Modern Web off, label.click() focuses its control too. */
+    f = focus_fixture(false);
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, STORAGE_ASSERT
+        "let focused=0;document.getElementById('a').addEventListener('focus',()=>focused++);"
+        "document.getElementById('lab').click();assert(focused===1,'classic d05');",
+        "focus: the classic label");
+    fixture_free(&f);
+}
+
 static void dom_focus_cases(void)
 {
     dom_focus_step_cases();
     dom_focus_reentry_cases();
     dom_focus_shape_cases();
     dom_focus_person_cases();
+    dom_focus_press_cases();
 }

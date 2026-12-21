@@ -1,8 +1,9 @@
-/* THE FOCUS IN THE WINDOW (docs/design/pending/FOCUS.md §§ 3, 8 and 9):
- * what a script's focus() costs the window, and the window following and
- * reconciling with libdom's focused element. */
+/* THE FOCUS IN THE WINDOW (docs/design/pending/FOCUS.md §§ 3, 6 and 8):
+ * what a script's focus() costs the window, the window following and
+ * reconciling with libdom's focused element, and a person's presses and
+ * keys. */
 
-/* § 9's first count: a hundred focus() calls alternating between two
+/* § 6's first count: a hundred focus() calls alternating between two
  * fields, with no focus rule in the sheets, lay nothing out and restyle
  * nothing: no layout, no cascade update, the document's version unmoved.
  * The window follows once, to the last field's widget. */
@@ -61,6 +62,24 @@ static void focus_prevented_press_case(void) {
     probe_drop();
 }
 
+/* p02: a press on b whose focus listener blurs it leaves nothing focused,
+ * the view holding the keyboard focus, and the next key types nowhere. */
+static void focus_refused_press_case(void) {
+    probe_page("<input id=a><input id=b>"
+        "<script>document.getElementById('b').addEventListener('focus',function(){this.blur()});</script>",true);
+    script_turn();
+    ui_click_on("a");
+    ui_click_on("b");
+    const os64_html_node_t *focused=NULL;
+    check(yonder_scripts_focused(g.page.scripts,&focused) && focused==NULL,
+          "focus refused press: nothing is focused");
+    check(g.ui.focus==&g.view,"focus refused press: the view holds the keyboard focus");
+    input_key('y');
+    check(probe_field("a")->text[0]=='\0' && probe_field("b")->text[0]=='\0',
+          "focus refused press: the next key types into no field");
+    probe_drop();
+}
+
 /* p03, the plain person's path: click a field, type, Tab to the next, type,
  * click empty page. The events in Chrome 159's order, the change before
  * the blur. */
@@ -88,8 +107,85 @@ static void focus_person_path_case(void) {
     probe_drop();
 }
 
+/* The page's log, its events and the element each happened at: the script's
+ * text, for a page's one script (script_turn runs one). */
+#define FOCUS_LOG_JS \
+    "var log=[];const nm=n=>n?(n.id||n.nodeName.toLowerCase()):'-';" \
+    "function note(s){log.push(s);document.getElementById('log').textContent=log.join('|');}" \
+    "for(const t of ['focus','blur','keydown'])document.addEventListener(t,e=>note(t+' '+nm(e.target)+" \
+    "(t==='keydown'?' '+e.key:' '+nm(e.relatedTarget))),true);"
+#define FOCUS_PAGE_LOG "<script>" FOCUS_LOG_JS "</script>"
+
+/* p04: a press on a span inside a tabindex box, which has no widget,
+ * focuses the box, naming it as the field's relatedTarget; the view holds
+ * the keyboard focus. A press on empty page then lets the box go. */
+static void focus_box_press_case(void) {
+    probe_page("<input id=a><div id=box tabindex=0><span id=inner>inner</span></div><p id=empty>empty</p>"
+               "<p id=log>-</p>" FOCUS_PAGE_LOG,true);
+    script_turn();
+    ui_click_on("a");
+    input_click_at("inner");
+    const os64_html_node_t *focused=NULL;
+    check(yonder_scripts_focused(g.page.scripts,&focused) && focused==probe_id("box"),
+          "focus box: a press on a span focuses its tabindex box");
+    check(g.ui.focus==&g.view,"focus box: the view holds the keyboard focus");
+    input_click_at("empty");
+    check(yonder_scripts_focused(g.page.scripts,&focused) && focused==NULL,
+          "focus box: a press on empty page lets the box go");
+    const char *got=probe_text_of("log"), *want="focus a -|blur a box|focus box a|blur box -";
+    if(strcmp(got,want)!=0) fprintf(stderr,"focus box: %s\n",got);
+    check(strcmp(got,want)==0,"focus box: p04's events, each relatedTarget named");
+    probe_drop();
+}
+
+/* p05 and p06: with the tabindex box focused, its keys are its own, and a
+ * Space nobody prevents scrolls the page as it did with the body as
+ * target; one the box prevents does not. */
+static void focus_box_keys_case(void) {
+    for (int stop=0; stop<2; stop++) {
+        char html[1024];
+        snprintf(html,sizeof(html),"<p id=log>-</p><div id=box tabindex=0>box</div><div style=height:3000px></div>"
+                 "<script>" FOCUS_LOG_JS "document.getElementById('box').addEventListener('keydown',e=>{"
+                 "if(e.key===' '&&%s)e.preventDefault()});</script>",stop?"true":"false");
+        probe_page(html,true);
+        script_turn();
+        input_click_at("box");
+        int32_t sy=g.sy;
+        input_key(' ');
+        if(stop) check(g.sy==sy,"focus keys: p06 a Space the box prevents scrolls nothing");
+        else check(g.sy>sy,"focus keys: p05 a Space at the focused box scrolls the page");
+        const char *got=probe_text_of("log"), *want="focus box -|keydown box  ";
+        if(strcmp(got,want)!=0) fprintf(stderr,"focus keys: %s\n",got);
+        check(strcmp(got,want)==0,"focus keys: the key goes to the focused box");
+        probe_drop();
+    }
+}
+
+/* p09: a person's press on a label lets the field go, and the label's
+ * click focuses its control, whose widget takes the keyboard focus. */
+static void focus_label_press_case(void) {
+    probe_page("<input id=a><label id=lab for=c>label for c</label><input id=c><p id=log>-</p>" FOCUS_PAGE_LOG,true);
+    script_turn();
+    ui_click_on("a");
+    input_click_at("lab");
+    const os64_html_node_t *focused=NULL;
+    check(yonder_scripts_focused(g.page.scripts,&focused) && focused==probe_id("c"),
+          "focus label: a press on a label focuses its control");
+    check(g.ui.focus==probe_field("c")->w,"focus label: the control's widget takes the keyboard focus");
+    input_key('q');
+    check(os64_streq(probe_field("c")->text,"q"),"focus label: the next key types into the control");
+    const char *got=probe_text_of("log"), *want="focus a -|blur a -|focus c -|keydown c q";
+    if(strcmp(got,want)!=0) fprintf(stderr,"focus label: %s\n",got);
+    check(strcmp(got,want)==0,"focus label: p09's events");
+    probe_drop();
+}
+
 static void focus_cases(void) {
     focus_count_case();
     focus_prevented_press_case();
+    focus_refused_press_case();
     focus_person_path_case();
+    focus_box_press_case();
+    focus_box_keys_case();
+    focus_label_press_case();
 }

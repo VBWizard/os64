@@ -1480,7 +1480,7 @@ static void path_walk(const Dispatch *d, const os64_html_node_t *node, const os6
     p->clear = false;
     if (now == target && related != target) return;
     path_step(p, target, target, now, false);
-    if (activation && d_activation_has(target)) p->activation = target;
+    if (activation && d_activation_for(target, node)) p->activation = target;
     /* DOM's slottable: the assigned node the path last climbed from, whose
      * parent on the path is its slot. */
     const os64_html_node_t *slottable = assigned(dom, target) ? target : NULL;
@@ -1496,7 +1496,7 @@ static void path_walk(const Dispatch *d, const os64_html_node_t *node, const os6
         now = plain ? related : os64_html_retarget(related, parent);
         bool inside = !(previous == home && os64_html_shadow_host(home) == parent);
         if (inside) {
-            if (activation && d->event->bubbles && p->activation == NULL && d_activation_has(parent))
+            if (activation && d->event->bubbles && p->activation == NULL && d_activation_for(parent, node))
                 p->activation = parent;
             path_step(p, parent, NULL, now, closed_slot);
         } else if (parent == now) {
@@ -1504,7 +1504,7 @@ static void path_walk(const Dispatch *d, const os64_html_node_t *node, const os6
         } else {
             target = parent;
             home = tree_root(target);
-            if (activation && p->activation == NULL && d_activation_has(target)) p->activation = target;
+            if (activation && p->activation == NULL && d_activation_for(target, node)) p->activation = target;
             path_step(p, parent, parent, now, closed_slot);
         }
         previous = parent;

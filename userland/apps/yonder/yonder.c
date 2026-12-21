@@ -3824,6 +3824,7 @@ typedef enum {
     IN_MOUSEDOWN, IN_MOUSEUP, IN_CLICK, IN_OVER, IN_OUT, IN_MOVE, IN_BUTTON, IN_IMPLICIT,
     IN_CHECK, IN_LIST, IN_INPUT,
     IN_FOCUS, IN_BLUR,                  // a person's move of the focus (focus_follow, page_focus_in)
+    IN_PRESS,                           // a press's move of the focus off any widget (focus_press)
     IN_WFOCUS, IN_WBLUR                 // at the document's window (focus_page_move)
 } InputKind;
 
@@ -28933,9 +28934,14 @@ static void focus_node_set(Page *p, const os64_html_node_t *node)
 // focused in its own: the order is the left element's blur, the window blur
 // of the document left, the window focus of the one reached, the reached
 // element's focus. A document no longer on screen (a going frame's) hears
-// nothing.
+// nothing. A press off any widget (focus_press) moves the focus inside its
+// own document by its own steps, which name the element it reaches as the
+// one left's relatedTarget, and leave the focus where it was when its
+// mousedown is cancelled, so the element it leaves there is not let go here.
 static void focus_follow(void)
 {
+    Page *press = s_focus_press;
+    s_focus_press = NULL;
     bool moved = g.ui.focus != g.focus_seen;
     if (!moved && s_focus_want == NULL)
         return;
@@ -28952,7 +28958,7 @@ static void focus_follow(void)
     // reaches an element there.
     bool leave = moved ? reached == NULL || rp != from : to != from;
     Page *lp = g.focus_node != NULL ? shown_page_of_doc(g.focus_doc) : NULL;
-    if (leave && lp != NULL)
+    if (leave && lp != NULL && !(reached == NULL && lp == press && to == press))
         input_queue_in(lp, IN_BLUR, g.focus_node, NULL, 0, 0, NULL, 0);
     if (leave)
         focus_node_set(NULL, NULL);
@@ -28962,6 +28968,23 @@ static void focus_follow(void)
         focus_node_set(rp, reached);
         input_queue_in(rp, IN_FOCUS, reached, NULL, 0, 0, NULL, 0);
     }
+}
+
+// A primary press nobody cancelled at `node` of `p`'s document (NULL: on no
+// element, which is a press at the document) that left the keyboard focus
+// off every page widget: the document focuses what holds the point, or lets
+// its focused element go (OS64_DOM_FOCUS_POINTER), after the inputs already
+// waiting. A press that reached a widget is that widget's focus
+// (focus_follow).
+static void focus_press(Page *p, const os64_html_node_t *node)
+{
+    const os64_html_document_t *doc = page_doc(p);
+    if (page_widget_node(g.ui.focus) != NULL || doc == NULL)
+        return;
+    int32_t waiting = g.ninputs;
+    input_queue_in(p, IN_PRESS, node != NULL ? node : doc->document, NULL, 0, 0, NULL, 0);
+    if (g.ninputs > waiting)
+        s_focus_press = p;
 }
 
 // The widget that stands for `node` of `p`'s document, shown: its control's
@@ -29055,6 +29078,9 @@ static void frame_input_run(const Input *in)
     case IN_FOCUS: case IN_BLUR:
         page_focus_in(p, in->node, in->kind == IN_BLUR ? OS64_DOM_FOCUS_LET_GO : OS64_DOM_FOCUS_KEY);
         break;
+    case IN_PRESS:
+        page_focus_in(p, in->node, OS64_DOM_FOCUS_POINTER);
+        break;
     case IN_CHECK: case IN_LIST: {
         if (in->kind == IN_CHECK) {
             os64_dom_event_t click = mouse_event("click", true, in);
@@ -29146,8 +29172,10 @@ static void frame_input_run(const Input *in)
         ev.related = in->kind == IN_OVER || in->kind == IN_OUT ? in->related : NULL;
         bool prevented = page_event_in(p, &ev, in->node, in->kind == IN_MOVE || in->kind == IN_OVER ||
                                        in->kind == IN_OUT ? 0 : press_types());
-        if (in->kind == IN_MOUSEDOWN && !prevented && frame_input_still(p, id, commits, doc))
+        if (in->kind == IN_MOUSEDOWN && !prevented && frame_input_still(p, id, commits, doc)) {
             s_focus_want = p;
+            focus_press(p, in->node);
+        }
         break;
     }
     case IN_CLICK: {
@@ -29204,9 +29232,13 @@ static void inputs_run(void)
             os64_dom_event_t ev = mouse_event(names[in.kind], in.kind != IN_MOVE, &in);
             ev.related = in.kind == IN_OVER || in.kind == IN_OUT ? in.related : NULL;
             // A mousedown nobody cancelled brings the focus back from a
-            // frame's document (view_press_frames).
-            if (!page_event(&ev, in.node) && in.kind == IN_MOUSEDOWN && s_focus_page != NULL)
-                s_focus_want = &g.page;
+            // frame's document (view_press_frames), and moves it in the
+            // root's.
+            if (!page_event(&ev, in.node) && in.kind == IN_MOUSEDOWN) {
+                if (s_focus_page != NULL)
+                    s_focus_want = &g.page;
+                focus_press(&g.page, in.node);
+            }
             break;
         }
         case IN_CLICK: {
@@ -29301,6 +29333,9 @@ static void inputs_run(void)
         case IN_FOCUS: case IN_BLUR:
             page_focus_in(&g.page, in.node, in.kind == IN_BLUR ? OS64_DOM_FOCUS_LET_GO : OS64_DOM_FOCUS_KEY);
             break;
+        case IN_PRESS:
+            page_focus_in(&g.page, in.node, OS64_DOM_FOCUS_POINTER);
+            break;
         case IN_WFOCUS: case IN_WBLUR: {
             // A window's, any document's of the tree (focus_page_move).
             os64_dom_event_t ev = {.type = in.kind == IN_WFOCUS ? "focus" : "blur", .kind = OS64_DOM_EVENT_FOCUS};
@@ -29386,14 +29421,18 @@ static bool key_event(const os64_gui_event_t *ev)
     // document, as a native control's are in other browsers: the page hears
     // them, may prevent them, and they are the person's activation, which a
     // play asked by the key needs. With the view holding focus they are the
-    // focused document's (focus_page), a frame's as much as the root's.
+    // focused document's (focus_page), a frame's as much as the root's: at
+    // its focused element, one with no widget (a link, a tabindex box), else
+    // at its body. One nobody prevents is the view's to act on, scrolling
+    // the page (FOCUS.md § 8).
     Page *p = NULL;
     const os64_html_node_t *target = page_widget_node_in(g.ui.focus, &p);
     if (target == NULL && g.ui.focus != NULL && g.ui.focus != &g.view)
         return false;
     if (target == NULL) {
         p = focus_page();
-        target = page_doc(p)->body != NULL ? page_doc(p)->body : page_doc(p)->document;
+        if (!yonder_scripts_focused(page_host(p), &target) || target == NULL)
+            target = page_doc(p)->body != NULL ? page_doc(p)->body : page_doc(p)->document;
     }
     if (down && p != &g.page)
         frames_touch(p);
@@ -33681,6 +33720,9 @@ static void view_press_frames(const os64_gui_event_t *ev)
     } else if (at != NULL) {
         input_queue_in(inner, IN_MOUSEDOWN, at, NULL, ev->mouse.x, ev->mouse.y, &h.at[h.n - 1], 0);
     }
+    // Its mousedown decides the focus in its document (focus_press).
+    if (at != NULL)
+        s_focus_press = inner;
 }
 
 // The release that ends view_press_frames' press. With page scripts it is
@@ -33888,6 +33930,10 @@ static bool view_event(os64_ui_widget_t *w, os64_ui_t *ui, const os64_gui_event_
             if (at != NULL)
                 os64_html_hold(g.pointer_doc, at);
             input_queue(IN_MOUSEDOWN, at, NULL, ev->mouse.x, ev->mouse.y, false);
+            // Its mousedown decides the focus (focus_press), not the view's
+            // taking it.
+            if (at != NULL)
+                s_focus_press = &g.page;
         }
         return true;
     case OS64_GUI_EVENT_MOUSE_BUTTON_UP: {

@@ -366,7 +366,17 @@ and IN_FOCUS events. Instead:
   inclusive ancestor in the flat tree that is focusable is the target, and
   with none the target is NULL (focus leaves the focused element, as a
   press on empty page does in other browsers). A press in a frame runs it in
-  the frame's document; the frames steps do the rest.
+  the frame's document; the frames steps do the rest. As built, yonder
+  queues it (`focus_press`) after a primary `mousedown` nobody cancelled
+  that left the keyboard focus off every page widget; a press that reached
+  a widget is that widget's move, as Tab's is. The view taking the keyboard
+  focus for the press sends nothing of its own in the press's document:
+  the press's steps let go of the element left there, so its
+  `relatedTarget` names the element the press reached (p04).
+- **A label's click** focuses its labelled control and clicks it (d05,
+  p09): libdom's activation for a label, which `label.click()` and a
+  person's click both reach. A click whose target is interactive content
+  inside the label, the control itself included, is that content's alone.
 - **Tab** keeps libui's order over the widgets (`os64_ui_focus_next`). When
   Tab lands on a page widget, yonder asks libdom to focus that widget's
   element (`OS64_DOM_FOCUS_KEY`). When the view takes the focus from a
@@ -384,15 +394,14 @@ and IN_FOCUS events. Instead:
   still does what it does today with the body as target: Space and
   Shift+Space, the arrows, PageUp and PageDown, Home and End scroll the
   page (p05); one a listener prevented does not (p06).
-- **Enter and Space activate what has no widget.** Enter on a focused link
-  is a click at it from the person (p07a: `keydown`, `click`, the link
-  followed); Enter on a focused button clicks it at `keydown`, Space at
-  `keyup` (p07b). A button with a widget keeps its widget's own handling.
-  Both go through the click libdom runs for a person's click at the
-  element, so the link's following and the button's activation are what a
-  press would do. If that is more than the click and a key test over the
-  existing dispatch, it is a DEBTS row beside sequential navigation
-  (§ 11).
+- **Enter and Space on what has no widget are booked** (§ 11). Other
+  browsers make Enter on a focused link a click at it from the person
+  (p07a: `keydown`, `click`, the link followed), and Enter on a focused
+  button a click at `keydown`, Space at `keyup` (p07b). It is more than a
+  few lines over the existing dispatch: libdom has no door for a trusted
+  click a key makes, with its activation, and Space's click waits for a
+  `keyup` whose `keydown` nobody prevented. A button with a widget keeps
+  its widget's own handling.
 
 What Tab does not reach is booked (§ 11): links, `tabindex` elements and
 editing hosts are not in libui's order, and a positive `tabindex` orders
@@ -439,8 +448,9 @@ focus moves (a press on a widget, Tab) routed into the same steps. After
 and frames input passes with only the event order changed.
 
 *F1 (b).* A press on a focusable element that has no widget (§ 8's press,
-p04); keys from the view to the focused element, their default actions,
-Enter and Space (§ 8); `label.click()` (d05).
+p04); keys from the view to the focused element and their default actions
+(§ 8); a label's click, `label.click()` and a person's (d05, p09). Enter
+and Space on what has no widget are booked (§ 11).
 
 *Frames in F1.* Each document's focused element is libdom's; a move from
 one document to another is completed by yonder as today (the element's
@@ -457,7 +467,7 @@ the synchronous answer; `test_yonder_frames_input.inc`'s `fi_widgets` order
 cases (`:1241`) and `test_yonder_scripts_host.c`'s `input_activation` and
 `input_ui_events` move to the four-event order; p01 (a prevented
 `mousedown` leaves `activeElement` and the caret), p02, p03, p04, p05 (one
-default key action), p07; the count of § 6's first line, which F1 meets
+default key action), p06, p08, p09; the count of § 6's first line, which F1 meets
 with no bits: a hundred `focus()` calls alternating between two fields, 0
 layouts and 0 elements restyled.
 Page: `tools/pages/focus-order.html`, judged by eye in QEMU: each case's
@@ -509,8 +519,8 @@ leaves it out.
   page's when it sits on the root (§ 6's honest cost).
 - **Focus from a frame of another origin** with no gate (§ 12 Q4), saying
   what Chrome does, from F3's capture.
-- **Enter and Space on a widgetless link or button**, if § 8's activation
-  is more than a few lines over the existing click.
+- **Enter and Space on a widgetless link or button** (§ 8), booked in
+  F1 (b) beside sequential navigation.
 - **`visibilityState`** and the window's `focus` and `blur` on the GUI
   window's own focus (the `hasFocus()` row, narrowed to that).
 

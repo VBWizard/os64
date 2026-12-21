@@ -255,8 +255,10 @@ static Page *gesture_end(void)
 // focus_follow moves it with the window events, focus_quiet with none when
 // there are no page scripts. A frame that goes gives it to the document
 // round it with no event, at its mark (input_going) and again at its free
-// (input_scrub).
-static Page *s_focus_page, *s_focus_want;
+// (input_scrub). s_focus_press is the document a press off any widget
+// moves the focus in (focus_press): that press's own steps let go of the
+// element it leaves, inside that document, so focus_follow does not.
+static Page *s_focus_page, *s_focus_want, *s_focus_press;
 
 // The focused document as input and script see it: s_focus_page, unless it
 // or a frame round it is gone for input, going or its element out of its

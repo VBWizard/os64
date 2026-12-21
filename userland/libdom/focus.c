@@ -265,11 +265,11 @@ const os64_html_node_t *os64_dom_focused(os64_dom_t *dom)
 os64_js_status_t os64_dom_focus_at(os64_dom_t *dom, const os64_html_node_t *node, os64_dom_focus_how_t how,
                                    bool *ran, os64_js_outcome_t *outcome)
 {
-    bool blur = how == OS64_DOM_FOCUS_LET_GO;
     if (ran != NULL) *ran = false;
     if (outcome == NULL) return OS64_JS_BAD_ARGUMENT;
     os64_memset(outcome, 0, sizeof(*outcome));
-    if (dom == NULL || node == NULL || !os64_html_owns_node(dom->document, node)) {
+    if (dom == NULL || (node == NULL && how != OS64_DOM_FOCUS_POINTER) ||
+        (node != NULL && !os64_html_owns_node(dom->document, node))) {
         outcome->status = OS64_JS_BAD_ARGUMENT;
         return outcome->status;
     }
@@ -278,9 +278,22 @@ os64_js_status_t os64_dom_focus_at(os64_dom_t *dom, const os64_html_node_t *node
         return outcome->status;
     }
     if (!d_delivery_active(dom)) return outcome->status;
-    const os64_html_node_t *target = blur ? NULL : focus_target(dom, node, true);
-    /* Nothing to change costs no task. */
-    if (blur ? d_focus_now(dom) != node : target == NULL || target == d_focus_now(dom)) return outcome->status;
+    const os64_html_node_t *target = NULL, *now = d_focus_now(dom);
+    bool blur;
+    if (how == OS64_DOM_FOCUS_POINTER) {
+        /* Chrome's p04: the press focuses what holds the point, a span's
+         * tabindex box; with nothing focusable there, the focus goes. */
+        for (const os64_html_node_t *at = node; at != NULL && target == NULL;
+             at = os64_html_flat_parent(dom->document, at))
+            target = focus_target(dom, at, true);
+        blur = target == NULL;
+    } else {
+        blur = how == OS64_DOM_FOCUS_LET_GO;
+        if (!blur) target = focus_target(dom, node, true);
+    }
+    /* Nothing to change costs no task: a key to nothing focusable is one. */
+    if (how == OS64_DOM_FOCUS_LET_GO ? now != node : blur ? now == NULL : target == NULL || target == now)
+        return outcome->status;
     os64_js_outcome_t begin;
     if (os64_js_realm_task_begin(dom->realm, OS64_JS_ABI_ID, blur ? "blur" : "focus", &begin) != OS64_JS_OK) {
         *outcome = begin;

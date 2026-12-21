@@ -1314,10 +1314,14 @@ const os64_html_node_t *os64_dom_focused(os64_dom_t *dom);
  * as Tab or a widget taking the focus does (a focusable element of the
  * window's document, or the element a shadow root that delegates focus
  * gives it to). LET_GO: away from `node`, if it is the one focused, as the
- * window's view taking the focus from a widget does. */
+ * window's view taking the focus from a widget does. POINTER: a primary
+ * press nobody cancelled at `node`, which focuses its nearest focusable
+ * inclusive ancestor in the flat tree, or, with none, lets the focused
+ * element go; `node` may be NULL, a press on no element. */
 typedef enum {
     OS64_DOM_FOCUS_KEY,
-    OS64_DOM_FOCUS_LET_GO
+    OS64_DOM_FOCUS_LET_GO,
+    OS64_DOM_FOCUS_POINTER
 } os64_dom_focus_how_t;
 /* A person's move of the focus, `how` at `node`, as one task of the
  * page's. The steps are HTML's, with `change`, `blur`, `focusout`, `focus`

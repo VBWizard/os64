@@ -3342,11 +3342,14 @@ int d_ui_events_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 JSValue d_click_event_new(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node);
 JSValue d_submit_event_new(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *submitter);
 /* A click's activation (window.c, which says what each half does): whether
- * an element has activation behaviour, and the halves before and after the
- * click's listeners, the second told whether the click was cancelled and
- * given what the first kept. Each -1 with an exception pending. */
+ * an element has activation behaviour (d_activation_for: for a click whose
+ * target is `target`, which a label's asks), and the halves before and
+ * after the click's listeners, the second told whether the click was
+ * cancelled and given what the first kept. Each -1 with an exception
+ * pending. */
 typedef struct { bool checkable, checkbox, was, was_indeterminate, native; } DActivation;
 bool d_activation_has(const os64_html_node_t *node);
+bool d_activation_for(const os64_html_node_t *node, const os64_html_node_t *target);
 int d_activation_before(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, DActivation *saved);
 int d_activation_after(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, bool canceled,
                        const DActivation *saved);

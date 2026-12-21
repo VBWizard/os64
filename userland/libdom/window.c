@@ -719,7 +719,11 @@ static int reset(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *form)
  * activation behaviour: a changed box's input and change, a link
  * followed, a form submitted or reset (not by a disabled button). Both
  * element.click() and script-dispatched clicks of MouseEvent and its heirs
- * come here, as do native pointer clicks. Legacy host clicks retain host defaults. */
+ * come here, as do native pointer clicks. Legacy host clicks retain host defaults.
+ * A label with a labelled control has one too, for a click whose target is
+ * not inside interactive content within the label (the control itself
+ * included, which has its own): it focuses the control and clicks it
+ * (Chrome's d05 and p09). */
 bool d_activation_has(const os64_html_node_t *node)
 {
     if (html_element(node, OS64_HTML_TAG_A) || html_element(node, OS64_HTML_TAG_AREA))
@@ -729,6 +733,26 @@ bool d_activation_has(const os64_html_node_t *node)
         (type_is(node, "checkbox", false) || type_is(node, "radio", false) || type_is(node, "submit", false) ||
          type_is(node, "image", false) || type_is(node, "reset", false) || type_is(node, "button", false));
 }
+
+/* HTML's interactive content, as far as a label's activation asks. */
+static bool interactive(const os64_html_node_t *node)
+{
+    if (d_activation_has(node)) return true;
+    if (html_element(node, OS64_HTML_TAG_INPUT)) return !type_is(node, "hidden", false);
+    return html_element(node, OS64_HTML_TAG_SELECT) || html_element(node, OS64_HTML_TAG_TEXTAREA) ||
+        html_element(node, OS64_HTML_TAG_IFRAME) || html_element(node, OS64_HTML_TAG_LABEL);
+}
+
+bool d_activation_for(const os64_html_node_t *node, const os64_html_node_t *target)
+{
+    if (!html_element(node, OS64_HTML_TAG_LABEL)) return d_activation_has(node);
+    if (d_label_control(node) == NULL) return false;
+    for (const os64_html_node_t *at = target; at != NULL && at != node; at = at->parent)
+        if (interactive(at)) return false;
+    return true;
+}
+
+static int click(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node);
 
 int d_activation_before(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, DActivation *saved)
 {
@@ -767,6 +791,14 @@ int d_activation_after(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *
         return result;
     }
     if (canceled || d_control_disabled(node)) return 0;
+    if (html_element(node, OS64_HTML_TAG_LABEL)) {
+        const os64_html_node_t *control = d_label_control(node);
+        if (control == NULL) return 1;
+        os64_html_hold(dom->document, control);
+        int result = d_focus_element(dom, ctx, control) < 0 ? -1 : click(dom, ctx, control);
+        os64_html_release(dom->document, control);
+        return result;
+    }
     if ((html_element(node, OS64_HTML_TAG_A) || html_element(node, OS64_HTML_TAG_AREA)) &&
         os64_html_attr_ns(node, NULL, "href") != NULL) {
         /* A link in a document with no window cannot navigate. */
