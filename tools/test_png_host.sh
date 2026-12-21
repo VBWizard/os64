@@ -312,7 +312,11 @@ bad_ancillary_gap = (signature + ihdr(5, 5, 8, 6) +
                      bad_crc_chunk(b"gAMA", struct.pack(">I", 45455)) +
                      chunk(b"IDAT", base_z[3:]) + chunk(b"IEND"))
 fixture("bad_ancillary_gap", bad_ancillary_gap)
-fixture("after_iend", base + b"x")
+# Bytes after IEND are not the image's: the picture decodes as it would
+# without them, whether they are padding or anything else.
+exact("after_iend", base + b"x", base_rgba)
+exact("after_iend_padded", base + bytes(654), base_rgba)
+exact("after_iend_chunk", base + chunk(b"IDAT", b"not read"), base_rgba)
 fixture("zero_width", signature + ihdr(0, 1, 8, 6) +
         chunk(b"IDAT", zstream(b"")) + chunk(b"IEND"))
 fixture("too_wide", assemble(16385, 1, 1, 0, [[0] * 16385])[0])
@@ -386,7 +390,9 @@ run mutate "$work/adam7_split.png"
 echo "PNG Adam7 passes, filters, split chunks and size checks       PASS"
 run "$work/nonconsecutive.png" - 0 0 0 "malformed PNG" 0
 run "$work/bad_ancillary_gap.png" - 0 0 0 "malformed PNG" 0
-run "$work/after_iend.png" - 0 0 0 "malformed PNG" 0
+run "$work/after_iend.png" "$work/after_iend.rgba" 5 5 0 ok any
+run "$work/after_iend_padded.png" "$work/after_iend_padded.rgba" 5 5 0 ok any
+run "$work/after_iend_chunk.png" "$work/after_iend_chunk.rgba" 5 5 0 ok any
 run "$work/zero_width.png" - 0 0 0 "malformed PNG" 0
 run "$work/too_wide.png" - 0 0 0 "decoded image exceeds limit" 0
 run "$work/too_tall.png" - 0 0 0 "decoded image exceeds limit" 0
