@@ -222,6 +222,15 @@ static void transitions_window_cases(void) {
     "for(const t of ['transitionrun','transitionstart','transitionend','transitioncancel'])" \
     "document.getElementById('a').addEventListener(t,e=>{L.textContent+=e.type+':'+e.propertyName+':'+" \
     "e.elapsedTime+'|'});"
+/* Two elements, #a (100 ms) and #b (200 ms), whose events write #log as
+ * `id.kind:elapsed|`. */
+#define TR_TWO_PAGE \
+    "<!doctype html><style>body{margin:0}#a{transition:width 100ms linear;width:100px;height:10px}" \
+    "#b{transition:width 200ms linear;width:100px;height:10px}#a.off,#b.off{width:300px}</style>" \
+    "<div id=a></div><div id=b></div><p id=log>-</p><script>var L=document.getElementById('log');" \
+    "for(const id of ['a','b'])for(const t of ['transitionrun','transitionstart','transitionend'," \
+    "'transitioncancel'])document.getElementById(id).addEventListener(t,e=>{L.textContent+=id+'.'+" \
+    "e.type.slice(10)+':'+e.elapsedTime+'|'});"
 static void transitions_event_cases(void) {
     bool was_animations=s_animations;
     s_animations=true;
@@ -297,11 +306,12 @@ static void transitions_event_cases(void) {
           "transitions events reversed: the cancel and the shortened end agree");
     probe_drop();
 
-    /* The same reversal made by a timer that runs in a frame's turn, after
-     * that frame's update step: the turn's layout cancels the old one, and
-     * the cancel waits for the next frame's step (transitions_stepped
-     * settles only what the step saw), sent at the change's time, before
-     * the new one's run. #b's end makes that frame's step due. */
+    /* The same reversal made by a timer in a frame's turn: the timer runs
+     * before the update steps, and the layout its change owes comes after
+     * them, in the turn's rendering step, which cancels the old one. The
+     * cancel waits for the next frame's step (transitions_stepped settles
+     * only what the step listed), sent at the change's time, before the new
+     * one's run. #b's end makes that frame's step due. */
     now_ms=1000;
     probe_page(TR_EVENTS_PAGE "setTimeout(()=>document.getElementById('a').className='',66);</script>"
                "<div id=b style='transition:width 50ms linear;width:10px;height:10px'></div>",true);
@@ -327,6 +337,25 @@ static void transitions_event_cases(void) {
           "transitions events reversed in a frame: the cancel at the change, before the new run");
     probe_drop();
 
+    /* A listener that reads layout inside the step (the reset idiom, in
+     * #a's transitionend): that layout cancels #b's, which the step never
+     * listed, so the step settles nothing (transitions_stepped) and the
+     * next frame's step sends #b's cancel, at the time it was cancelled. */
+    now_ms=1000;
+    probe_page(TR_TWO_PAGE "document.getElementById('a').addEventListener('transitionend',()=>{"
+               "var b=document.getElementById('b');b.style.transition='none';b.style.width='100px';"
+               "void b.offsetWidth;b.style.transition='';});</script>",true);
+    script_turn();
+    check(os64_html_set_attr(g.page.way.doc,probe_id("a"),"class","off",3)==OS64_HTML_OK &&
+          os64_html_set_attr(g.page.way.doc,probe_id("b"),"class","off",3)==OS64_HTML_OK && script_rebuild(),
+          "transitions events read in a step: two class changes are laid out");
+    tr_window_pass(1016);
+    tr_window_pass(1116);
+    tr_window_pass(1132);
+    check(os64_streq(probe_text_of("log"),"-a.run:0|a.start:0|b.run:0|b.start:0|a.end:0.1|b.cancel:0.1|"),
+          "transitions events read in a step: the cancel its layout made, at its time, the frame after");
+    probe_drop();
+
     /* Animations off (§ 6): born finished, and its three events at once. */
     s_animations=false;
     now_ms=1000;
@@ -339,7 +368,21 @@ static void transitions_event_cases(void) {
     check(os64_streq(probe_text_of("log"),"-transitionrun:width:0|transitionstart:width:0|transitionend:width:0.1|"),
           "transitions events off: run, start and end in one frame");
     probe_drop();
+    /* And a listener's read inside the step makes another, born finished:
+     * its run, start and end come at the next frame's step. */
+    now_ms=1000;
+    probe_page(TR_TWO_PAGE "document.getElementById('a').addEventListener('transitionend',()=>{"
+               "var b=document.getElementById('b');b.style.width='50px';void b.offsetWidth;});</script>",true);
+    script_turn();
+    check(os64_html_set_attr(g.page.way.doc,probe_id("a"),"class","off",3)==OS64_HTML_OK && script_rebuild(),
+          "transitions events off, read in a step: a class change is laid out");
+    tr_window_pass(1016);
+    tr_window_pass(1032);
+    check(os64_streq(probe_text_of("log"),"-a.run:0|a.start:0|a.end:0.1|b.run:0|b.start:0|b.end:0.2|"),
+          "transitions events off, read in a step: the read's transition is heard whole");
+    probe_drop();
 
     s_animations=was_animations;
 }
 #undef TR_EVENTS_PAGE
+#undef TR_TWO_PAGE
