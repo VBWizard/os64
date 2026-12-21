@@ -387,16 +387,8 @@ cssimportrule.html	Type of CSSRule#type and constant values
 cssimportrule.html	Values of CSSRule attributes
 cssom-cssstyledeclaration-set.html	CSSStyleDeclaration on HTMLElement represents inline style changes
 cssom-fontfacerule-constructors.html	@font-face declarations are instances of CSSFontFaceRule
-cssom-getPropertyValue-common-checks.html	All aliases can serialize target property set to 'initial'
-cssom-getPropertyValue-common-checks.html	All aliases can serialize target property set to its initial value
 cssom-getPropertyValue-common-checks.html	All properties (except 'all') can serialize their initial value (specified)
 cssom-getPropertyValue-common-checks.html	All properties can serialize 'initial'
-cssom-getPropertyValue-common-checks.html	All shorthands (except 'all') can serialize their longhands set to their initial value
-cssom-getPropertyValue-common-checks.html	All shorthands can serialize their longhands set to 'initial'
-cssom-getPropertyValue-common-checks.html	Can't serialize shorthand set to 'initial' when some longhand is missing
-cssom-getPropertyValue-common-checks.html	Can't serialize shorthand set to initial value when some longhand is missing
-cssom-getPropertyValue-common-checks.html	Can't serialize shorthand when longhands are set to different css-wide keywords
-cssom-getPropertyValue-common-checks.html	Can't serialize shorthand when longhands have different priority
 cssom-ruleTypeAndOrder.html	Type of #s-1 is expected to be @import rule
 cssom-ruleTypeAndOrder.html	Type of #s-2 is expected to be style rule
 cssom-ruleTypeAndOrder.html	Type of #s-4 is expected to be @font-face rule
