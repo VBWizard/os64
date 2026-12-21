@@ -195,7 +195,8 @@ os64_dom_context_result_t os64_dom_context_create_initial(os64_dom_cluster_t *,
  * its origin (required, read only to judge the keep), its Last-Modified
  * (OS64_DOM_NO_DATE for none) and its navigation timing as options.timing
  * will give it (copied at the prepare, the window's sample of it from the
- * commit; NULL keeps the window's clock and gives no milestone). */
+ * commit when its origin is the window's or becomes it; NULL keeps the
+ * window's clock and gives no milestone). */
 typedef struct {
     const char *url;
     const char *referrer;
@@ -251,7 +252,8 @@ bool os64_dom_context_keeps(const os64_dom_context_t *, uint64_t expected, const
  *     (CLOCKS.md § 5: a navigation begun after the window was made) gives
  *     the window that origin: window.performance is a new Performance,
  *     with new `timing` and `navigation` objects and no marks or measures,
- *     every time a script reads from then on is on the new origin, and an
+ *     every time a script reads from then on is on the new origin
+ *     (document.timeline's among them, which starts again there), and an
  *     old Performance a script still holds reads the window's clock too
  *     (DEBTS.md § Clocks). One whose origin is the window's keeps its
  *     Performance;

@@ -2968,6 +2968,19 @@ static void door_keep_clock_cases(door_settled_fn settled, door_cut_fn cut, door
         "assert(performance.getEntriesByType('mark').length===1,'its marks');"
         "assert(performance.now()===1000&&performance.timeOrigin===1234000,'the same clock');",
         "frames door keep clock: the window's origin keeps the Performance");
+    /* The act after a keep: the placement stamp the binding compares is the
+     * arena's, which the promote moves and nothing moves back, so the
+     * arrived document's first iframe is stamped. */
+    door_check(os64_dom_frames_wanted(page.cluster, door_act_wanted, NULL, &out) == OS64_JS_OK,
+        "frames door keep clock: the hook");
+    door_clock_us = 2700000;
+    door_run(blank.child.realm,
+        "const f=document.createElement('iframe');f.id='after';document.body.appendChild(f);globalThis.after=f;",
+        "frames door keep clock: an iframe appended to the arrived document");
+    door_check(os64_dom_frame_act_take(blank.child.binding,
+                   door_find(blank.document->document, "after")) == 2700000,
+        "frames door keep clock: the arrived document's first iframe is stamped");
+    door_clock_us = 2000000;
     door_close(&page);
     door_check(settled(), "frames door keep clock: teardown returns every allocation");
 
@@ -2977,7 +2990,8 @@ static void door_keep_clock_cases(door_settled_fn settled, door_cut_fn cut, door
     door_run(blank.child.realm,
         "globalThis.perf=performance;globalThis.tim=performance.timing;globalThis.nav=performance.navigation;"
         "globalThis.heard=0;perf.addEventListener('resourcetimingbufferfull',()=>heard++);"
-        "performance.mark('before');",
+        "performance.mark('before');"
+        "assert(document.timeline.currentTime===1000,String(document.timeline.currentTime));",
         "frames door keep clock again: the blank's objects held, a listener on its Performance");
     arrival.timing = &later;
     keep = NULL;
@@ -3007,6 +3021,8 @@ static void door_keep_clock_cases(door_settled_fn settled, door_cut_fn cut, door
         "assert(performance.timing.fetchStart===1234600,String(performance.timing.fetchStart));"
         "const e=performance.getEntriesByType('navigation');"
         "assert(e.length===1&&e[0].name==='https://a.test/first'&&e[0].fetchStart===100,e.length&&e[0].fetchStart);"
+        /* The timeline's sample was on the old origin, 500 ms ahead. */
+        "assert(document.timeline.currentTime===500,String(document.timeline.currentTime));"
         /* The held Performance reads the window's clock (DEBTS.md § Clocks). */
         "assert(perf.now()===500&&perf.getEntriesByType('mark').length===0,'the held one reads the window');"
         "perf.dispatchEvent(new Event('resourcetimingbufferfull'));assert(heard===1,'its listener kept');",

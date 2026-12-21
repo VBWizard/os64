@@ -45,8 +45,8 @@ struct os64_dom_keep {
     int64_t origin_epoch_us;
     DValue *performance[D_PERFORMANCE_OBJECTS];
     /* The arrival's timing, copied, when it gave one: the window's last
-     * sample of it from the commit, which is all a host with no timing
-     * callback shows. */
+     * sample of it from the commit when its origin is the window's then
+     * (keep_swap), which is all a host with no timing callback shows. */
     bool timed;
     os64_dom_timing_t timing;
     /* The census's room (d_census_room); taken by the settle's mark. */
@@ -226,10 +226,18 @@ static void keep_swap(os64_dom_keep_t *keep)
     }
     keep->holder = d_ranges_holder_swap(dom, keep->holder);
     if (keep->entry) keep->entry = d_performance_entry_swap(dom, keep->entry);
-    if (keep->timed) dom->timing_seen = keep->timing;
+    /* The arrival's milestones are offsets from its own origin, so they
+     * are the window's sample only on that origin: the window's already,
+     * or the one the re-origin gives it. The document timeline's sample is
+     * a time on the old origin, which the timeline never goes back from,
+     * so the re-origin forgets it and the next read samples the new one
+     * (CLOCKS.md § 5, the re-origin's sweep). */
+    if (keep->timed && (keep->reorigin || keep->timing.origin_us == dom->time_origin_us))
+        dom->timing_seen = keep->timing;
     if (keep->reorigin) {
         d_performance_reorigin(dom, keep->performance, keep->origin_us, keep->origin_epoch_us);
         for (int i = 0; i < D_PERFORMANCE_OBJECTS; i++) keep->performance[i] = NULL;
+        dom->wa_sampled = false;
     }
     d_pointer_drain(dom);
     d_snapshot_forget(dom);

@@ -207,10 +207,11 @@ static const os64_html_node_t *wa_target(const DWaAnimation *a)
  * batch sampled (HTML gives both one time: the host's frame, as a
  * d_frame_instant), and the face's clock at that same instant — read now,
  * less how long ago the instant was — so an effect's start can be told on
- * the face's clock (wa_publish). The first read samples it. The time never
- * goes back: a script that read the timeline before the host's frame
- * sampled it at that moment, and the frame's instant may be earlier, so a
- * sample earlier than the one held keeps the one held. */
+ * the face's clock (wa_publish). The first read samples it. On one time
+ * origin the time never goes back: a script that read the timeline before
+ * the host's frame sampled it at that moment, and the frame's instant may
+ * be earlier, so a sample earlier than the one held keeps the one held. A
+ * kept window given another origin forgets the sample (window_keep.inc). */
 static void wa_sample_at(os64_dom_t *dom, uint64_t at_us)
 {
     if (!d_delivery_active(dom)) return;

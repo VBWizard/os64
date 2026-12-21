@@ -277,6 +277,23 @@ set after an about:blank committed gets a new window, and with it a
 Performance of its own on the src set's origin (DIVERGENCES.md, a
 frame's first document).
 
+**The re-origin's sweep**: what in the window holds a time when the
+origin moves under it (libdom `window_keep.inc` `keep_swap`).
+
+| What holds a time | On | What the commit does |
+|---|---|---|
+| the time origin, monotonic and epoch | itself | the arrival's (`d_performance_reorigin`) |
+| marks and measures | the old origin | a new, empty buffer |
+| the timing sample (`timing_seen`) | offsets from its origin | the arrival's, taken only with that origin, so its offsets and the origin agree; a host's later samples are the member's timing, which yonder copies from the same Page timing at the renew |
+| the navigation entry | reads the sample | a new one |
+| `document.timeline`'s sample (`wa_time`, `wa_face`) | the old origin | forgotten: the next read samples on the new origin, so the timeline steps back to it (`wa_sampled`) |
+| Web Animations; CSS animations and transitions (start and hold times, the seen table) | the timeline | none exists: the keep is refused while the window holds one (`keep_restless`) |
+| a queued `requestAnimationFrame` | due on the host's clock | nothing: its argument is the timeline's sample at the frame, on the new origin |
+| idle periods and deadlines, timers | the host's clock | nothing: `timeRemaining()` is computed at the call |
+| an event's `timeStamp` | set at creation | nothing: an event libdom dispatches is made at dispatch from an instant on the host's clock (a message's post, an input's stamp), so it reads the new origin, 0 for an instant before it; one a script made and holds keeps its time, as an event does anywhere |
+| a held old Performance | reads the window | reads the new origin (DEBTS § Clocks, ruled) |
+| PerformanceObserver and IntersectionObserver entries queued and not yet delivered | the old origin | kept: delivered after the commit with their old times (DEBTS § Clocks) |
+
 **One source for the legacy interface**: `performance.timing` and the
 navigation entry read the same sample (`timing_read`) and the same origin,
 so they agree member for member, `domLoading` included; an entry's 0 is a
@@ -292,15 +309,17 @@ on its origin as Chrome's does (libdom `performance.c` `retired_time`
 reads the clock through a member of the cluster that still delivers);
 an addressed frame's initial about:blank, read before its
 document arrives, names its entry `about:blank`, where Chrome names it
-`""`; the unload pair stays 0 (ruled 2026-12-21);
+`""`; observer entries queued across a re-origin keep their old times;
+the unload pair stays 0 (ruled 2026-12-21);
 `fetchStart` reads 0 when the request leaves within 100 µs of the origin.
 
 **Host cases**: `tools/test_dom_frames_door.c` (`door_act_cases`: the
 stamp at an append, a placed subtree with a shadow tree, a src set and
 removed, none for markup, a disconnected element or no hook, and the
 request's `asked_us`; `door_keep_clock_cases`: a keep on the window's
-origin keeps the objects, one on another makes new ones on it, under each
-allocation refused, the held object's listener kept);
+origin keeps the objects and stamps the arrived document's first iframe,
+one on another makes new ones on it, under each allocation refused, the
+held object's listener kept and the timeline sampled again);
 `tools/test_yonder_frames_clock.inc` (`YONDER_FRAMES_ONLY=clock`: born with
 src and kept, read by the parent before and after its load, across a
 navigation and at its removal; a second navigation before the commit
