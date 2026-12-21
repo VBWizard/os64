@@ -1457,9 +1457,11 @@ handlers, and kept for `offset*`, `focus`, `blur` and `click`.
 - **The uncounted range** is § Handler types beyond the mask as written:
   event.c's `kUncounted` names 50 types past `D_EVENT_COUNT` (the 31
   standard names, Pointer Lock's two, the body's nine, window's four, the
-  media elements' four), each with two flags, whether an element's
-  `on<type>` content attribute is a handler for it and whether a body's
-  property for it is window's. A record's kind is `type_kind`'s: the
+  media elements' four), each with two flags, whether an `on<type>`
+  content attribute is a handler for it and whether it is a
+  WindowEventHandlers name and no GlobalEventHandlers one (window's and a
+  body's, below). A record's kind is `type_kind`'s, found once a dispatch
+  and carried through its steps: the
   counted kind, else the uncounted one; `listen_counts` and the mask take
   the counted range alone. A handler accessor's magic gave its kind one
   more bit (eight) for them.
@@ -1476,6 +1478,16 @@ handlers, and kept for `offset*`, `focus`, `blur` and `click`.
   run and the gamepad pair. That ends the body's part of difference 5.
   yonder has no HTMLFrameSetElement interface, so a frameset's names are
   not built; its content attributes reflect window's, as a body's do.
+- **A window-only name's content attribute is a handler on a body-like
+  element alone** (`window_handler`, `attribute_holder`), counted or not:
+  `<div onpageshow>` or `<div onpopstate>` is an ordinary attribute, as a
+  div has no such property, and the handler-attribute mask does not count
+  it. The body's six are global handlers too, so their attributes stay
+  every element's own. Chrome 159 and Firefox 161 agree on a div, an SVG
+  element and a MathML element (the kit's `members/reports/wattr-*.txt`,
+  `members/pages/wattr.html`). On the body, Chrome compiles no
+  `onunhandledrejection` or `onrejectionhandled` attribute (its property
+  is there); Firefox and HTML do, and so does yonder, which raises both.
 - **The media holders**: `onencrypted` and `onwaitingforkey` on
   HTMLMediaElement, `onenterpictureinpicture` and `onleavepictureinpicture`
   on HTMLVideoElement, each with its holder's brand check.

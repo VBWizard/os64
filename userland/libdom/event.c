@@ -38,10 +38,13 @@ _Static_assert(D_EVENT_COUNT <= 128, "the handler-attribute mask holds a bit per
  * bit. Its slot, its content attribute and its dispatch are a counted
  * kind's, keyed by its type string as every slot is. Moving a type to the
  * counted range is a row moved and a bit spent; neither range renumbers
- * the other. T_ATTRIBUTE: an HTML, SVG or MathML element's on<type> content
- * attribute is a handler for it. T_REFLECTS: a body's handler for it is
- * window's (window_reflecting). Each flag is Chrome 159's answer, captured
- * in the kit's members/reports/hattr-*.txt beside Firefox 161's. */
+ * the other. T_ATTRIBUTE: an on<type> content attribute is a handler for
+ * it, on the elements whose attributes are handlers (attribute_holder).
+ * T_WINDOW: it is a WindowEventHandlers name and no GlobalEventHandlers
+ * one (window_handler): window's and a body's, whose content attribute is
+ * a handler on a body-like element alone. Each flag is Chrome 159's
+ * answer, captured in the kit's members/reports/hattr-*.txt and
+ * wattr-*.txt beside Firefox 161's. */
 enum {
     T_BEFOREINPUT = D_EVENT_COUNT, T_BEFOREMATCH, T_BEFORETOGGLE, T_CANCEL, T_CLOSE, T_COMMAND,
     T_CONTENTVISIBILITYAUTOSTATECHANGE, T_CONTEXTLOST, T_CONTEXTMENU, T_CONTEXTRESTORED, T_CUECHANGE,
@@ -55,7 +58,7 @@ enum {
     T_ENCRYPTED, T_WAITINGFORKEY, T_ENTERPICTUREINPICTURE, T_LEAVEPICTUREINPICTURE,
     HANDLER_KINDS
 };
-enum { T_ATTRIBUTE = 1, T_REFLECTS = 2 };
+enum { T_ATTRIBUTE = 1, T_WINDOW = 2 };
 #define U(kind) [(kind) - D_EVENT_COUNT]
 static const struct { const char *type; uint8_t flags; } kUncounted[HANDLER_KINDS - D_EVENT_COUNT] = {
     /* GlobalEventHandlers' and DocumentAndElementEventHandlers'. Chrome
@@ -81,13 +84,13 @@ static const struct { const char *type; uint8_t flags; } kUncounted[HANDLER_KIND
     /* WindowEventHandlers', window's and a body's. Chrome compiles no
      * onunload attribute (Firefox does), and neither compiles the
      * gamepad pair's. */
-    U(T_AFTERPRINT) = {"afterprint", T_ATTRIBUTE | T_REFLECTS},
-    U(T_BEFOREPRINT) = {"beforeprint", T_ATTRIBUTE | T_REFLECTS},
-    U(T_BEFOREUNLOAD) = {"beforeunload", T_ATTRIBUTE | T_REFLECTS},
-    U(T_PAGEHIDE) = {"pagehide", T_ATTRIBUTE | T_REFLECTS}, U(T_PAGESHOW) = {"pageshow", T_ATTRIBUTE | T_REFLECTS},
-    U(T_STORAGE) = {"storage", T_ATTRIBUTE | T_REFLECTS}, U(T_UNLOAD) = {"unload", T_REFLECTS},
-    U(T_GAMEPADCONNECTED) = {"gamepadconnected", T_REFLECTS},
-    U(T_GAMEPADDISCONNECTED) = {"gamepaddisconnected", T_REFLECTS},
+    U(T_AFTERPRINT) = {"afterprint", T_ATTRIBUTE | T_WINDOW},
+    U(T_BEFOREPRINT) = {"beforeprint", T_ATTRIBUTE | T_WINDOW},
+    U(T_BEFOREUNLOAD) = {"beforeunload", T_ATTRIBUTE | T_WINDOW},
+    U(T_PAGEHIDE) = {"pagehide", T_ATTRIBUTE | T_WINDOW}, U(T_PAGESHOW) = {"pageshow", T_ATTRIBUTE | T_WINDOW},
+    U(T_STORAGE) = {"storage", T_ATTRIBUTE | T_WINDOW}, U(T_UNLOAD) = {"unload", T_WINDOW},
+    U(T_GAMEPADCONNECTED) = {"gamepadconnected", T_WINDOW},
+    U(T_GAMEPADDISCONNECTED) = {"gamepaddisconnected", T_WINDOW},
     /* Window's alone, in Chrome: no body property and no attribute. */
     U(T_PAGEREVEAL) = {"pagereveal", 0}, U(T_PAGESWAP) = {"pageswap", 0},
     U(T_DEVICEMOTION) = {"devicemotion", 0}, U(T_DEVICEORIENTATION) = {"deviceorientation", 0},
@@ -273,28 +276,39 @@ static bool handler_on(const os64_dom_t *dom, int kind)
         (kind != D_EVENT_SLOTCHANGE || dom->options.shadow_trees);
 }
 
-/* HTML's "window-reflecting body element event handler set" and the body's
- * WindowEventHandlers: the body's onload, onfocus and onblur are window's,
- * and so are its onscroll, onresize, onpopstate, onhashchange, ononline,
- * onoffline, onlanguagechange, onerror, onunhandledrejection,
- * onrejectionhandled, onmessage and onmessageerror, and the uncounted
- * types marked T_REFLECTS (handlers only with the switch on,
- * handler_on). */
-static bool window_reflecting(int kind)
+/* A WindowEventHandlers name that is no GlobalEventHandlers one: window's
+ * and a body's, and no other element's. HTMLElement, SVGElement and
+ * MathMLElement have no property for it, so an on<type> attribute for it
+ * is a handler only on a body-like element (attribute_holder), where it
+ * is window's: otherwise the attribute would run where the IDL says no
+ * handler is. Chrome 159 and Firefox 161 agree (wattr-*.txt). */
+static bool window_handler(int kind)
 {
-    if (kind >= D_EVENT_COUNT) return (kUncounted[kind - D_EVENT_COUNT].flags & T_REFLECTS) != 0;
-    return kind == D_EVENT_LOAD || kind == D_EVENT_FOCUS || kind == D_EVENT_BLUR ||
-        kind == D_EVENT_SCROLL || kind == D_EVENT_RESIZE || kind == D_EVENT_POPSTATE ||
-        kind == D_EVENT_HASHCHANGE || kind == D_EVENT_ONLINE || kind == D_EVENT_OFFLINE ||
-        kind == D_EVENT_LANGUAGECHANGE || kind == D_EVENT_ERROR || kind == D_EVENT_UNHANDLEDREJECTION ||
+    if (kind >= D_EVENT_COUNT) return (kUncounted[kind - D_EVENT_COUNT].flags & T_WINDOW) != 0;
+    return kind == D_EVENT_POPSTATE || kind == D_EVENT_HASHCHANGE || kind == D_EVENT_ONLINE ||
+        kind == D_EVENT_OFFLINE || kind == D_EVENT_LANGUAGECHANGE || kind == D_EVENT_UNHANDLEDREJECTION ||
         kind == D_EVENT_REJECTIONHANDLED || kind == D_EVENT_MESSAGE || kind == D_EVENT_MESSAGEERROR;
 }
 
-/* Whether an element's on<type> content attributes are handlers: an HTML,
- * SVG or MathML element's, whose interfaces include GlobalEventHandlers.
- * An element of any other namespace has neither the properties nor the
- * attributes, as in other browsers. One comparison past the kind, since
- * the handler-attribute mask asks it of every element
+/* HTML's "window-reflecting body element event handler set" and the body's
+ * WindowEventHandlers: a body's handler for one of these is window's. The
+ * first set is GlobalEventHandlers names the body redeclares (onblur,
+ * onerror, onfocus, onload, onresize, onscroll), whose attributes are an
+ * element's own handlers anywhere else; the second is window_handler's
+ * (handlers only with the switch on, handler_on, for the uncounted
+ * ones). */
+static bool window_reflecting(int kind)
+{
+    return kind == D_EVENT_LOAD || kind == D_EVENT_FOCUS || kind == D_EVENT_BLUR || kind == D_EVENT_SCROLL ||
+        kind == D_EVENT_RESIZE || kind == D_EVENT_ERROR || window_handler(kind);
+}
+
+/* Whether an element's on<type> content attributes can be handlers: an
+ * HTML, SVG or MathML element's, whose interfaces include
+ * GlobalEventHandlers (which of its attributes are is attribute_holder's
+ * answer). An element of any other namespace has neither the properties
+ * nor the attributes, as in other browsers. One comparison past the kind,
+ * since the handler-attribute mask asks it of every element
  * (os64_dom_handler_attributes). */
 _Static_assert(OS64_HTML_NS_HTML < OS64_HTML_NS_MATHML && OS64_HTML_NS_SVG < OS64_HTML_NS_MATHML &&
                OS64_HTML_NS_NONE > OS64_HTML_NS_MATHML && OS64_HTML_NS_OTHER > OS64_HTML_NS_MATHML,
@@ -737,13 +751,22 @@ static bool body_like(const os64_html_node_t *node)
         (node->tag == OS64_HTML_TAG_BODY || node->tag == OS64_HTML_TAG_FRAMESET);
 }
 
+/* Whether an element's on<type> content attribute is a handler (for its
+ * own target or, reflected, window's): an element whose attributes can be
+ * handlers (handler_element), and for a window_handler type a body-like
+ * one. */
+static bool attribute_holder(const os64_html_node_t *node, int kind)
+{
+    return handler_element(node) && (!window_handler(kind) || body_like(node));
+}
+
 /* The element whose content attribute feeds this target's slot. */
 static const os64_html_node_t *attribute_source(os64_dom_t *dom, DValue *entry, int kind)
 {
     if (!handler_on(dom, kind) || !content_attribute(kind)) return NULL;
     if (entry == dom->window) return window_reflecting(kind) ? body_element(dom) : NULL;
     const os64_html_node_t *node = entry->node;
-    if (node == NULL || !handler_element(node)) return NULL;
+    if (node == NULL || !attribute_holder(node, kind)) return NULL;
     /* The body's window-reflecting attributes belong to window, not to it. */
     if (body_like(node) && window_reflecting(kind)) return NULL;
     return node;
@@ -836,7 +859,7 @@ int d_handler_attribute_set(os64_dom_t *dom, JSContext *ctx, const os64_html_nod
 {
     dom = d_owner(dom, node);
     int kind = handler_kind(name);
-    if (kind < 0 || !handler_on(dom, kind) || !handler_element(node)) return 0;
+    if (kind < 0 || !handler_on(dom, kind) || !attribute_holder(node, kind)) return 0;
     int target = reflected(dom, node, kind);
     if (target < 0) return 0;
     DValue *entry = target > 0 ? dom->window : d_find(dom, node);
@@ -1325,6 +1348,12 @@ typedef struct {
     JSValue *targets, *related;
     const os64_html_node_t *const *adjusted;
     size_t depth;
+    /* The event's handler kind (type_kind) and, for a trusted event, its
+     * legacy twin's (else -1), found once by dispatch and read at every
+     * step and phase: finding a kind is a scan of every type's name, and
+     * the type cannot change while the event dispatches (initEvent does
+     * nothing then, and the twin's pass puts the event's own type back). */
+    int kind, legacy;
 } Dispatch;
 
 /* One invoke of the target under the event's current type, of `kind`: the
@@ -1459,10 +1488,9 @@ static int invoke_target(Dispatch *d, DValue *entry, uint8_t phase, bool capture
 {
     DEvent *event = d->event;
     if (entry == NULL || event->stop) return 0;
-    int kind = type_kind(event->type);
-    int legacy = event->trusted ? legacy_kind(kind) : -1;
+    int legacy = d->legacy;
     bool found = false;
-    int result = invoke_typed(d, entry, kind, phase, capture, legacy >= 0 ? &found : NULL);
+    int result = invoke_typed(d, entry, d->kind, phase, capture, legacy >= 0 ? &found : NULL);
     if (result < 0 || legacy < 0 || found || event->stop) return result;
     char *own = event->type;
     event->type = (char *)kinds[legacy];
@@ -1473,7 +1501,7 @@ static int invoke_target(Dispatch *d, DValue *entry, uint8_t phase, bool capture
 
 static bool element_has_handler(const os64_dom_t *dom, const os64_html_node_t *node, int kind)
 {
-    return handler_on(dom, kind) && content_attribute(kind) && handler_element(node) &&
+    return handler_on(dom, kind) && content_attribute(kind) && attribute_holder(node, kind) &&
         !(body_like(node) && window_reflecting(kind)) && handler_attribute(node, kind) != NULL;
 }
 
@@ -1566,8 +1594,7 @@ static int invoke_at(Dispatch *d, DValue **path, const os64_html_node_t *const *
         event->detail[U_RELATED] = JS_DupValue(d->ctx, d->related[i]);
     }
     if (path[i] == NULL && i < depth) {
-        int kind = type_kind(event->type);
-        if (path_entry(d->dom, d->ctx, nodes[i], kind, event->trusted ? legacy_kind(kind) : -1, &path[i]) < 0) {
+        if (path_entry(d->dom, d->ctx, nodes[i], d->kind, d->legacy, &path[i]) < 0) {
             report_pending(d->dom, d->ctx);
             return 0;
         }
@@ -1751,8 +1778,8 @@ static int dispatch(Dispatch *d, const os64_html_node_t *node)
     os64_dom_t *dom = d->dom;
     JSContext *ctx = d->ctx;
     DEvent *event = d->event;
-    int kind = type_kind(event->type);
-    int legacy = event->trusted ? legacy_kind(kind) : -1;
+    int kind = d->kind = type_kind(event->type);
+    int legacy = d->legacy = event->trusted ? legacy_kind(kind) : -1;
     if (d->plain != NULL) node = NULL;
     const os64_html_node_t *related = NULL;
     if (node != NULL && has_related(event)) {
@@ -1902,14 +1929,14 @@ static int dispatch(Dispatch *d, const os64_html_node_t *node)
 int d_dispatch(os64_dom_t *dom, JSContext *ctx, JSValueConst object, const os64_html_node_t *node)
 {
     if (node) dom = d_owner(dom, node);
-    Dispatch d = {dom, ctx, (JSValue)object, JS_GetOpaque(object, dom->event_class), NULL, false, NULL, NULL, NULL, NULL, 0};
+    Dispatch d = {dom, ctx, (JSValue)object, JS_GetOpaque(object, dom->event_class), NULL, false, NULL, NULL, NULL, NULL, 0, -1, -1};
     if (d.event == NULL) { JS_ThrowTypeError(ctx, "Expected an Event"); return -1; }
     return dispatch(&d, node);
 }
 
 int d_dispatch_plain(os64_dom_t *dom, JSContext *ctx, JSValueConst object, DValue *target)
 {
-    Dispatch d = {dom, ctx, (JSValue)object, JS_GetOpaque(object, dom->event_class), NULL, false, target, NULL, NULL, NULL, 0};
+    Dispatch d = {dom, ctx, (JSValue)object, JS_GetOpaque(object, dom->event_class), NULL, false, target, NULL, NULL, NULL, 0, -1, -1};
     if (d.event == NULL) { JS_ThrowTypeError(ctx, "Expected an Event"); return -1; }
     return dispatch(&d, NULL);
 }
@@ -1917,14 +1944,14 @@ int d_dispatch_plain(os64_dom_t *dom, JSContext *ctx, JSValueConst object, DValu
 int d_dispatch_plain_task(os64_dom_t *dom, JSContext *ctx, JSValueConst object, DValue *target,
                           os64_js_outcome_t *outcome)
 {
-    Dispatch d = {dom, ctx, (JSValue)object, JS_GetOpaque(object, dom->event_class), outcome, false, target, NULL, NULL, NULL, 0};
+    Dispatch d = {dom, ctx, (JSValue)object, JS_GetOpaque(object, dom->event_class), outcome, false, target, NULL, NULL, NULL, 0, -1, -1};
     if (d.event == NULL) { JS_ThrowTypeError(ctx, "Expected an Event"); return -1; }
     return dispatch(&d, NULL);
 }
 
 int d_dispatch_window_task(os64_dom_t *dom, JSContext *ctx, JSValueConst object, os64_js_outcome_t *outcome)
 {
-    Dispatch d = {dom, ctx, (JSValue)object, JS_GetOpaque(object, dom->event_class), outcome, false, NULL, NULL, NULL, NULL, 0};
+    Dispatch d = {dom, ctx, (JSValue)object, JS_GetOpaque(object, dom->event_class), outcome, false, NULL, NULL, NULL, NULL, 0, -1, -1};
     if (d.event == NULL) { JS_ThrowTypeError(ctx, "Expected an Event"); return -1; }
     return dispatch(&d, NULL);
 }
@@ -1933,7 +1960,7 @@ int d_dispatch_node_task(os64_dom_t *dom, JSContext *ctx, JSValueConst object, c
                          os64_js_outcome_t *outcome)
 {
     if (node) dom = d_owner(dom, node);
-    Dispatch d = {dom, ctx, (JSValue)object, JS_GetOpaque(object, dom->event_class), outcome, false, NULL, NULL, NULL, NULL, 0};
+    Dispatch d = {dom, ctx, (JSValue)object, JS_GetOpaque(object, dom->event_class), outcome, false, NULL, NULL, NULL, NULL, 0, -1, -1};
     if (d.event == NULL) { JS_ThrowTypeError(ctx, "Expected an Event"); return -1; }
     return dispatch(&d, node);
 }
@@ -2019,7 +2046,7 @@ os64_js_status_t d_host_dispatch(os64_dom_t *dom, const os64_html_node_t *node, 
     JSValue object = make(dom, ctx, arg);
     if (JS_IsException(object)) { discard(ctx); return d_task_finish(dom, outcome); }
     Dispatch d = {dom, ctx, object, JS_GetOpaque(object, dom->event_class), outcome,
-                  plain == NULL && node == NULL && d_event_kind(type) == D_EVENT_LOAD, plain, NULL, NULL, NULL, 0};
+                  plain == NULL && node == NULL && d_event_kind(type) == D_EVENT_LOAD, plain, NULL, NULL, NULL, 0, -1, -1};
     /* Engine refusals between the wrapper's calls are latched by libjs and
      * reported by task_end; the binding's own refusal is reported here. */
     if (dispatch(&d, node) < 0 && JS_HasException(ctx)) {
@@ -2081,7 +2108,7 @@ int d_event_in_task(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *nod
     if (!activate && !os64_dom_listens(dom, ev->type)) return 0;
     JSValue object = host_event(dom, ctx, (void *)ev);
     if (JS_IsException(object)) return -1;
-    Dispatch d = {dom, ctx, object, JS_GetOpaque(object, dom->event_class), out, false, NULL, NULL, NULL, NULL, 0};
+    Dispatch d = {dom, ctx, object, JS_GetOpaque(object, dom->event_class), out, false, NULL, NULL, NULL, NULL, 0, -1, -1};
     d.event->native_activation = activate;
     int result = dispatch(&d, node);
     *prevented = d.event->canceled;
@@ -2141,8 +2168,8 @@ os64_js_status_t os64_dom_dispatch(os64_dom_t *dom, const os64_html_node_t *node
 }
 
 /* Attributes are counted once per tree version: a walk of the connected
- * tree, shadow trees included, for on<type> names on the elements whose
- * attributes are handlers (handler_element). Listener and property counts
+ * tree, shadow trees included, for on<type> names that are handlers on the
+ * element holding them (attribute_holder). Listener and property counts
  * are kept as they change. */
 os64_dom_handler_mask_t os64_dom_handler_attributes(const os64_html_document_t *doc)
 {
@@ -2152,7 +2179,7 @@ os64_dom_handler_mask_t os64_dom_handler_attributes(const os64_html_document_t *
         if (handler_element(at))
             for (const os64_html_attr_t *attr = at->attrs; attr != NULL; attr = attr->next) {
                 int kind = handler_kind(attr->name);
-                if (kind >= 0 && kind < D_EVENT_COUNT) mask |= HANDLER_BIT(kind);
+                if (kind >= 0 && kind < D_EVENT_COUNT && attribute_holder(at, kind)) mask |= HANDLER_BIT(kind);
             }
     return mask;
 }

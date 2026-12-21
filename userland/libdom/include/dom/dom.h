@@ -1351,8 +1351,10 @@ bool os64_dom_listens(os64_dom_t *dom, const char *type);
  * 128-bit integer, so `&` and `|` and a test against 0 work on it as on
  * any integer. */
 __extension__ typedef unsigned __int128 os64_dom_handler_mask_t;
-/* Which event types the document's on<type> content attributes name, as a
- * mask os64_dom_handler_bit reads: the walk os64_dom_listens counts with.
+/* Which event types the document's on<type> content attributes name, each
+ * counted where it is a handler (a window-only one, popstate's say, on a
+ * body alone), as a mask os64_dom_handler_bit reads: the walk
+ * os64_dom_listens counts with.
  * It needs no runtime, so a host can ask before making one. It knows no
  * binding, so it names the Modern Web arc's types whatever the switch
  * says; os64_dom_listens counts them only with the switch on. */

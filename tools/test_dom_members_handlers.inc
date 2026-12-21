@@ -217,6 +217,50 @@ static void members_uncounted_cases(void)
         "assert(L.length===0&&window.onunload===null,'unload: no content attribute, as Chrome');"
         "b.removeAttribute('onunload');",
         "members: the body's handlers are window's");
+    /* A WindowEventHandlers name that is no GlobalEventHandlers one is a
+     * handler attribute on a body alone, counted or not; the body's six
+     * redeclared names are every element's own (the kit's wattr-*.txt:
+     * Chrome 159 and Firefox 161 agree, except that Chrome compiles no
+     * body attribute for the two rejection types, which HTML and Firefox
+     * do, as yonder does). */
+    dom_script(&f, MEMBERS_ASSERT
+        "window.L=[];var S='http://www.w3.org/2000/svg',M='http://www.w3.org/1998/Math/MathML';"
+        "var svg=document.body.appendChild(document.createElementNS(S,'svg'));"
+        "var els={div:document.body.appendChild(document.createElement('div')),"
+        "g:svg.appendChild(document.createElementNS(S,'g')),"
+        "mi:document.body.appendChild(document.createElementNS(M,'mi'))};"
+        "var win=['popstate','hashchange','message','messageerror','online','offline','languagechange',"
+        "'unhandledrejection','rejectionhandled','afterprint','beforeprint','beforeunload','pagehide','pageshow','storage'];"
+        "Object.keys(els).forEach(function(k){var e=els[k];win.forEach(function(t){"
+        "L=[];e.setAttribute('on'+t,'L.push(1)');e.dispatchEvent(new Event(t));"
+        "assert(L.length===0,k+' on'+t+': no handler');assert(!(('on'+t) in e),k+' has no on'+t);"
+        "assert(window['on'+t]===null,k+' on'+t+' is not window\\'s');e.removeAttribute('on'+t);});"
+        "['load','error','focus','blur','resize','scroll'].forEach(function(t){"
+        "L=[];e.setAttribute('on'+t,'L.push(1)');e.dispatchEvent(new Event(t));"
+        "assert(L.join()==='1'&&typeof e['on'+t]==='function',k+' on'+t+': its own handler');e.removeAttribute('on'+t);});});"
+        "var b=document.body;['popstate','hashchange','message','messageerror','online','offline','languagechange',"
+        "'unhandledrejection','rejectionhandled',"
+        "'afterprint','beforeprint','beforeunload','pagehide','pageshow','storage'].forEach(function(t){"
+        "L=[];b.setAttribute('on'+t,'L.push(1)');b.dispatchEvent(new Event(t));"
+        "assert(L.length===0,'the body\\'s on'+t+' is not its own');"
+        "window.dispatchEvent(new Event(t));"
+        "assert(L.join()==='1'&&typeof window['on'+t]==='function',"
+        "'the body\\'s on'+t+' attribute is window\\'s');b.removeAttribute('on'+t);});"
+        "svg.remove();els.div.remove();els.mi.remove();",
+        "members: a window-only handler's attribute, on a body alone");
+    dom_script(&f,
+        "var w=document.body.appendChild(document.createElement('div'));w.id='mask-win';"
+        "w.setAttribute('onpopstate','1');w.setAttribute('onmessage','1');",
+        "members: window-only handler attributes on a div");
+    check((os64_dom_handler_attributes(f.document) &
+           (os64_dom_handler_bit("popstate") | os64_dom_handler_bit("message"))) == 0,
+          "members: a div's window-only attribute has no mask bit");
+    dom_script(&f,
+        "document.getElementById('mask-win').remove();document.body.setAttribute('onpopstate','1');",
+        "members: a window-only handler attribute on the body");
+    check((os64_dom_handler_attributes(f.document) & os64_dom_handler_bit("popstate")) != 0,
+          "members: the body's window-only attribute has its mask bit");
+    dom_script(&f, "document.body.removeAttribute('onpopstate');", "members: the body's attribute removed");
     dom_script(&f, MEMBERS_ASSERT
         "function refused(g){try{g();}catch(e){return e instanceof TypeError;}return false;}"
         "var m=Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype,'onencrypted'),"

@@ -210,10 +210,11 @@ int d_proto_parent(int kind);
  * the body's, Document's own and the media elements' are installed
  * together by event.c on all their holders, in Chrome's order (§ THE
  * RUNS), SLOTCHANGE's only with shadow trees' switch too (observer.c fires
- * it), and the rest by the rows of their features: Element's
- * fullscreenchange and fullscreenerror
- * by the Fullscreen API's row, whose view-step turn fires them
- * (fullscreen.c).
+ * it). A handler defined by a standard that has an install of its own
+ * here, on an interface of its own or in a partial one, is installed by
+ * that install with the rest of its members, so it exists exactly when
+ * they do; one whose standard has none is event.c's.
+ * Fullscreen's view-step turn fires its two events (fullscreen.c).
  * Web Animations' update step fires the CSS animation events
  * (webanimation.c), and a media element's turn fires its media events
  * (media.c); whether anything makes a transition event is DEBTS.md's CSS

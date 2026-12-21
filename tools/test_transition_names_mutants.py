@@ -85,8 +85,8 @@ mutants = [
      '    if (result < 0 || legacy < 0 || event->stop) return result;\n'),
     # THE TRUSTED GATE AND THE MAP.
     ('untrusted-offered', EV,
-     '    int legacy = event->trusted ? legacy_kind(kind) : -1;\n    bool found = false;\n',
-     '    int legacy = legacy_kind(kind);\n    bool found = false;\n'),
+     '    int legacy = d->legacy = event->trusted ? legacy_kind(kind) : -1;\n',
+     '    int legacy = d->legacy = legacy_kind(kind);\n'),
     ('no-start-twin', EV,
      '    case D_EVENT_ANIMATIONSTART: return D_EVENT_WEBKIT_ANIMATIONSTART;\n',
      '    case D_EVENT_ANIMATIONSTART: return -1;\n'),
