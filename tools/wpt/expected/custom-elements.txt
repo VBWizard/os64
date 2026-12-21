@@ -56,7 +56,10 @@ reactions/ParentNode.html	prepend on ParentNode must enqueue a connected reactio
 reactions/ParentNode.html	prepend on ParentNode must enqueue a disconnected reaction, an adopted reaction, and a connected reaction when the custom element was in another document
 [excluded]
 [passing]
+CustomElementRegistry-constructor-and-callbacks-are-held-strongly.html	attributeChangedCallback
+CustomElementRegistry-constructor-and-callbacks-are-held-strongly.html	connectedCallback
 CustomElementRegistry-constructor-and-callbacks-are-held-strongly.html	constructor
+CustomElementRegistry-constructor-and-callbacks-are-held-strongly.html	disconnectedCallback
 CustomElementRegistry-getName.html	customElements.getName must return null when the registry does not contain an entry with the given constructor
 CustomElementRegistry-getName.html	customElements.getName must throw when the element interface is not a constructor
 CustomElementRegistry-getName.html	customElements.getName returns the name of the entry with the given constructor when there is a matching entry.

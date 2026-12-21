@@ -88,4 +88,5 @@ button-validation.html	reset type attribute
 button-validation.html	submit type attribute
 button-validationmessage.html	Forms
 button-validity.html	Forms
+button-willvalidate-readonly-attribute.html	Button element with "readonly" attribute shouldn't be barred from constraint validation
 button-willvalidate.html	Forms

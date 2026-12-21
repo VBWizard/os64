@@ -54,12 +54,16 @@ customizable-select/select-input-parsing.tentative.html	Input tags should close 
 customizable-select/select-multiple-removed.html	Removing the multiple attribute should not crash.
 customizable-select/select-parsing.html	JS added nested <select> should be ignored
 customizable-select/select-parsing.html	JS added nested <select>s should be ignored
+customizable-select/select-parsing.html	JS added nested select should be ignored
+customizable-select/select-parsing.html	JS added nested selects should be ignored
 customizable-select/select-parsing.html	Nested selects should be retained 1
 customizable-select/select-parsing.html	Nested selects should be retained 2
 customizable-select/select-parsing.html	The last test should not leave any tags open after parsing
 customizable-select/select-parsing.html	hr should generate implied end tags inside select
 customizable-select/select-parsing.html	optgroup should generate implied end tags inside select
 customizable-select/select-parsing.html	option inside optgroup should close previous option
+customizable-select/select-picker-pseudo-box-type.html	A select rendering as a list box because of multiple has no ::picker(select).
+customizable-select/select-picker-pseudo-box-type.html	A select rendering as a list box because of size has no ::picker(select).
 customizable-select/select-size-change.html	Changing the size attribute should not crash.
 customizable-select/select-value-selectedOption.html	Test that HTMLOption.value updates select.value
 customizable-select/select-value-selectedOption.html	Test that HTMLselect with no options has empty string for value and null for selectedOption
@@ -80,6 +84,7 @@ option-selectedness-script-mutation.html	multi-select responds to option.selecte
 option-selectedness-script-mutation.html	single-select responds to removing selected attribute from script
 option-selectedness-script-mutation.html	single-select responds to setting option.selected from script
 option-selectedness-script-mutation.html	single-select responds to setting selected attribute from script
+select-add-optgroup.html	select.add() with an index should work when the target is inside an optgroup.
 select-add.html	test that HTMLSelectElement.add method can add option element
 select-add.html	test that HierarchyRequestError exception must be thrown when element is an ancestor of the element into which it is to be inserted
 select-ancestor-subtree-removal.html	Removing an ancestor of a select keeps its options associated with it.
@@ -98,6 +103,7 @@ select-attribute-change-reset.html	Removing an option's selected attribute falls
 select-attribute-change-reset.html	Removing the selected attribute from a dirty option does not change selectedness.
 select-clear-reappend.tentative.html	select.value should stay the same after clearing and re-appending options.
 select-defineProperty.html	Defining properties on a HTMLSelectElement
+select-insertion-inherited-style.html	Inherited property changed on the parent
 select-multiple.html	Removing multiple attribute reduces the number of selected OPTIONs to 1
 select-multiple.html	multiple selected options exist, both set from markup
 select-multiple.html	multiple selected options exist, one set from script
@@ -142,10 +148,12 @@ select-validity.html	Remove and add back the placeholder label option
 select-validity.html	Validation on selects with display size set as more than one
 select-validity.html	Validation on selects with multiple set
 select-validity.html	Validation on selects with non-empty disabled option
+select-value-option.tentative.html	select.value should reflect option.value
 select-value.html	no options
 select-value.html	optgroups
 select-value.html	option is child of div
 select-value.html	options
+select-willvalidate-readonly-attribute.html	Select element with "readonly" attribute shouldn't be barred from constraint validation
 selected-index.html	get default
 selected-index.html	get disabled
 selected-index.html	get display:none
