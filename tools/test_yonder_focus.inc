@@ -449,6 +449,58 @@ static void focus_blur_reads_value_case(void) {
     probe_drop();
 }
 
+/* A press on a field the document refuses (inside an inert subtree) moves
+ * libui's focus onto its widget, and no ask follows: the reconcile after
+ * the inputs gives the keyboard back to the field the document holds. */
+static void focus_refused_widget_press_case(void) {
+    probe_page("<input id=a><div inert><input id=mid></div><input id=c><script>void 0</script>",true);
+    script_turn();
+    ui_click_on("a");
+    ui_click_on("mid");
+    const os64_html_node_t *focused=NULL;
+    check(yonder_scripts_focused(g.page.scripts,&focused) && focused==probe_id("a") &&
+          g.ui.focus==probe_field("a")->w,"refused widget press: the field the document holds keeps the keyboard");
+    probe_drop();
+}
+
+/* A Tab on a page with no page scripts moves nothing a document refuses,
+ * and leaves no mark: a press on a scripted page's refused field after it
+ * is no Tab, so it does not carry on to the next field, and nothing is
+ * focused. */
+static void focus_quiet_tab_case(void) {
+    probe_page("<input id=a><input id=b>",false);
+    ui_click_on("a");
+    focus_tab(false);
+    inputs_run();
+    check(g.ui.focus==probe_field("b")->w,"quiet tab: Tab on a page with no scripts takes the next field");
+    probe_drop();
+    probe_page("<input id=a><div inert><input id=mid></div><input id=c><script>void 0</script>",true);
+    script_turn();
+    ui_click_on("mid");
+    const os64_html_node_t *focused=NULL;
+    check(yonder_scripts_focused(g.page.scripts,&focused) && focused==NULL && g.ui.focus!=probe_field("c")->w,
+          "quiet tab: a later press on a refused field carries on nowhere, as a Tab would");
+    probe_drop();
+}
+
+/* A script's focus() on a field whose widget is hidden (an element covers
+ * it): the document focuses it, and the keyboard goes to the view, since a
+ * hidden widget is no place for keys. */
+static void focus_hidden_widget_case(void) {
+    probe_page("<style>#cover{position:absolute;left:0;top:0;width:400px;height:60px;background:white}</style>"
+               "<input id=a style=position:absolute;left:0;top:100px><input id=c style=position:absolute;left:0;top:10px>"
+               "<div id=cover></div><p id=go style=position:absolute;top:200px>go</p>"
+               "<script>document.getElementById('go').onclick=()=>document.getElementById('c').focus();</script>",true);
+    script_turn();
+    ui_click_on("a");
+    check(probe_field("c")->w->hidden,"hidden widget: the covered field's widget is hidden");
+    focus_script_click("go");
+    const os64_html_node_t *focused=NULL;
+    check(yonder_scripts_focused(g.page.scripts,&focused) && focused==probe_id("c") && g.ui.focus==&g.view,
+          "hidden widget: focus() on a covered field focuses it, the view holding the keyboard");
+    probe_drop();
+}
+
 /* f15 (Chrome 159): a person's press skips the rendered test for the
  * element it hit and for nothing reached from it. A press on a delegating
  * host's background focuses the first VISIBLE input of its root, passing
@@ -515,5 +567,8 @@ static void focus_cases(void) {
     focus_box_press_case();
     focus_box_keys_case();
     focus_label_press_case();
+    focus_refused_widget_press_case();
+    focus_quiet_tab_case();
+    focus_hidden_widget_case();
     focus_press_reached_case();
 }

@@ -964,6 +964,9 @@ mutants = [
      '    if (html_element(node, OS64_HTML_TAG_BUTTON)) return false;', (DOM,)),
     ('canceled-box-kept', WINDOW_C, '        if (canceled) {\n            int64_t status = os64_page_node_set_checked',
      '        if (false) {\n            int64_t status = os64_page_node_set_checked', (DOM,)),
+    # DEFENSIVE, expected MISSED: the dispatch refuses a click on a disabled
+    # control before click_activate, so no path the suites drive reaches
+    # this check with one; it stays so the activation never depends on that.
     ('disabled-button-submits', WINDOW_C, '    if (form == NULL || d_control_disabled(node)) return 1;',
      '    if (form == NULL) return 1;', (DOM,)),
     ('click-plain-with-switch', WINDOW_C,

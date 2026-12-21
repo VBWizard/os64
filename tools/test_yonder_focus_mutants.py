@@ -19,6 +19,14 @@ One rule has no mutant: Tab's carrying on stopping where it began
 (tab_carry_on's s_tab_first). With the stop gone a Tab over controls that
 all refuse goes round for ever, which the harness would count as caught
 only at its timeout, a worker's forty minutes.
+
+Two breaks have no mutant because nothing could tell them from the code:
+carrying a Tab on past a control that accepted (tab_carry_on runs only
+when no task ran, so the control the Tab reached is never the focused
+one), and a commit taken by a node other than the frame's field (a frame
+joins the focus at page_focus_in by its control types, `change` among
+them, so a document with a change listener has a binding whose steps take
+the commit, and one with none has nothing to hear a change).
 """
 import argparse
 import pathlib
@@ -73,6 +81,10 @@ mutants = [
      '            fired |= os64_dom_handler_bit("focusin")',
      '        if (true)\n'
      '            fired |= os64_dom_handler_bit("focusin")', CASES),
+    # EQUIVALENT, expected MISSED: member_end and retire set a binding's dom
+    # to NULL in the same call that marks it dead, so the dom test answers
+    # for a dead one too; the dead test stays so the answer never depends
+    # on that.
     ('focused-of-a-dead-binding', SCRIPTS,
      '    *focused = NULL;\n    if (s == NULL || s->dead || s->dom == NULL)\n        return false;',
      '    *focused = NULL;\n    if (s == NULL || s->dom == NULL)\n        return false;', CASES),
@@ -100,9 +112,6 @@ mutants = [
     ('focus-task-asks-not-performed', YONDER,
      '    if (script_rebuild())\n        asks_perform(root, page_doc(&g.page), true);\n    return ran;',
      '    (void)script_rebuild();\n    return ran;', CASES),
-    ('commit-any-node', YONDER,
-     '    if (node == NULL || node != g.commit_node || !editor_text(node, &text, &len) ||',
-     '    if (node == NULL || !editor_text(node, &text, &len) ||', CASES),
     ('commit-take-keeps-the-old-value', YONDER,
      '    os64_memcpy(g.focus_value, text, g.focus_len);\n}',
      '}', CASES),
@@ -126,9 +135,6 @@ mutants = [
     ('tab-not-carried-on', YONDER,
      '    os64_ui_focus_next(&g.ui, back, true);',
      '', CASES),
-    ('tab-carried-past-an-accepted', YONDER,
-     '    if (!yonder_scripts_focused(page_host(p), &focused) || focused == node || w == NULL || g.ui.focus != w)',
-     '    if (!yonder_scripts_focused(page_host(p), &focused) || w == NULL || g.ui.focus != w)', CASES),
     ('tab-mark-ignores-shift', YONDER,
      '        s_tab_moved = (ev.key.modifiers & OS64_GUI_MOD_SHIFT) != 0 ? -1 : 1;',
      '        s_tab_moved = 1;', CASES),
@@ -145,6 +151,10 @@ mutants = [
     ('frame-press-unmarked', YONDER,
      '    if (at != NULL)\n        s_focus_press = inner;',
      '', CASES),
+    # MODERN-ONLY, expected MISSED: the root's press is marked here on the
+    # classic input alone, where a FocusEvent carries no relatedTarget and
+    # the window's blur lands in the order the document's steps would give
+    # it, so nothing the classic surface shows changes.
     ('root-press-unmarked', YONDER,
      '            if (at != NULL)\n                s_focus_press = &g.page;',
      '', CASES),
@@ -164,6 +174,10 @@ mutants = [
     ('window-controls-are-the-page', YONDER,
      '    return g.ui.focus == NULL || g.ui.focus == &g.view || page_widget_node(g.ui.focus) != NULL;',
      '    return true;', CASES),
+    # EQUIVALENT, expected MISSED: a reconcile without `take` follows a
+    # BLUR ask, which leaves its document focused on nothing unless a later
+    # step of the same task focused an element there, and that step's
+    # FOCUS ask moves the page itself.
     ('to-dom-takes-without-a-script', YONDER,
      '        if (!take || focused == NULL)\n            return;',
      '        if ((void)take, focused == NULL)\n            return;', CASES),
