@@ -601,7 +601,13 @@ window. Transitions ride the same paths:
   script's read. Right after a document's step yonder calls
   `flow_timeline_settle` (`transitions_stepped`), which marks the
   cancelled and finished records the step has seen as reported; the next
-  layout drops them. It is called there and not at the end of the turn
+  layout drops them. When the step itself laid the document out (a
+  listener that read layout, the reset idiom in a `transitionend`
+  listener), that layout made a new tree and timeline whose cancelled and
+  born-finished records the step never listed, so the settle runs only
+  when the document still holds the tree its step began with
+  (`Page.tree_given`); otherwise the records wait, unsettled, for the
+  next frame's step. It is called there and not at the end of the turn
   because the turn's rendering step comes after the update steps: a task's
   change laid out then may cancel a record the step never listed, and that
   record must wait, listed, for the next frame's step, which sends its
