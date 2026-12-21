@@ -827,9 +827,18 @@ mutants = [
      '        bool names = t->nproperty == 0 || t->property[i].text != NULL;',
      '        bool names = true;', FLOW_COMPUTED),
     ('transitions-run-past-the-names', STYLE,
-     '    int32_t items = t->nproperty > 0 ? t->nproperty : 1;',
      '    int32_t items = t->nproperty > 0 ? t->nproperty : 1;\n'
-     '    items = items > t->nduration ? items : t->nduration;', FLOW_COMPUTED),
+     '    for (int32_t i = 0; i < items; i++) {\n'
+     '        double duration = t->nduration > 0 ? t->duration[i % t->nduration] : 0;\n'
+     '        double delay = t->ndelay > 0 ? t->delay[i % t->ndelay] : 0;\n'
+     '        bool names = t->nproperty == 0 || t->property[i].text != NULL;',
+     '    int32_t items = t->nproperty > 0 ? t->nproperty : 1;\n'
+     '    items = items > t->nduration ? items : t->nduration;\n'
+     '    for (int32_t i = 0; i < items; i++) {\n'
+     '        double duration = t->nduration > 0 ? t->duration[i % t->nduration] : 0;\n'
+     '        double delay = t->ndelay > 0 ? t->delay[i % t->ndelay] : 0;\n'
+     '        bool names = t->nproperty == 0 || t->property[i % t->nproperty].text != NULL;',
+     FLOW_COMPUTED),
     ('transitions-never-run', STYLE,
      '    s->transitions.runs = transitions_run(&s->transitions);',
      '    s->transitions.runs = false;', FLOW_COMPUTED),

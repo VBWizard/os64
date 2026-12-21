@@ -620,11 +620,15 @@ typedef struct {
 // spelling, any other name as written), durations and delays in
 // milliseconds, easings, and whether a discrete property transitions
 // (`allow-discrete`). A list whose count is 0 stands for the property's
-// initial value, one item long. `runs`: an item names a property, not
-// none, with a combined duration (`max(duration, 0) + delay`) above 0,
-// each list repeated to `transition-property`'s length; a style without it
-// starts no transition, so the flag is all a style without transitions is
-// asked at a style change (TRANSITIONS.md § 3).
+// initial value, one item long. `runs`: some item's name is not `none`
+// (`all`, a known name or an unknown one: it may say yes for a list whose
+// names name nothing) and its combined duration (`max(duration, 0) +
+// delay`) is above 0, each list repeated to `transition-property`'s
+// length. A style without it starts no transition: at a style change an
+// element whose new style lacks it and that has no live transition record
+// is compared no further, while one with a live record is visited whatever
+// its new style says, since that record may be cancelled (TRANSITIONS.md
+// § 3, § 5).
 typedef struct {
     const flow_name_t *property;
     const double *duration, *delay;

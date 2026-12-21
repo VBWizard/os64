@@ -780,20 +780,27 @@ get (§ 6); what a running transition costs, and the reading's line
 
 - **libgarb** (`props.c`, `values.h`, `cascade.c`): the five longhands sit
   in `garb_prop_t` right after the animation longhands, so the range
-  `GARB_ANIMATION_NAME..GARB_TRANSITION_BEHAVIOR` is what no keyframe keeps
-  (`garb_key_dropped`) and what no animation sets (`motion.c`
-  `animatable`). `transition-property` is a list of STRING names,
-  `prop_spelling` giving a known name (an alias included) in the table's
+  `GARB_ANIMATION_NAME..GARB_TRANSITION_BEHAVIOR` is what no animation sets
+  (`motion.c` `animatable`) and, but for `animation-timing-function` (a
+  keyframe's own easing), what no keyframe keeps (`garb_key_dropped`).
+  `transition-property` is a list of STRING names, `prop_spelling` giving
+  a known name (an alias included) in the table's
   spelling and any other as written, or `all` as a keyword, or `none`
   alone. The shorthand is `transition_one` (parts in any order, each once,
-  the time rule of § 9) and `transition` (the five lists). The four
-  `-webkit-` twins are aliases.
+  the time rule of § 9) and `transition` (the five lists).
+  `-webkit-transition`, `-webkit-transition-property`,
+  `-webkit-transition-duration`, `-webkit-transition-timing-function` and
+  `-webkit-transition-delay` are aliases.
 - **libflow**: `flow_style_t.transitions` is `flow_transitions_t`, the five
   lists each at its own declared length (a reader cycles them, as Chrome's
-  computed lists do, s07), and `runs`, set in `finish()`: some item names a
-  property (or the list is the initial `all`) and has
+  computed lists do, s07), and `runs`, set in `finish()`: some item's name
+  is not `none` (the initial list is `all`; an unknown name counts too, so
+  the flag may say yes for names that name nothing) and has
   `max(duration, 0) + delay > 0`, the lists cycled to the names' count.
-  That flag is the one test § 10 promises T2's style pass. The style is
+  That flag is the one test § 10 promises T2's style pass for an element
+  with no live transition record; an element with one is visited whatever
+  its new style says, since a style that names no transition cancels it
+  (§ 5, rules 3 and 4a). The style is
   1512 bytes (was 1448). `style_copy.inc` copies and compares the lists
   like every other list; `computed.c` writes the five longhands.
 - **libdom** (`view.c`): `getComputedStyle(...).transition` is written from

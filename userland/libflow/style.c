@@ -3385,10 +3385,11 @@ static bool author_transitions(const Author *a, flow_style_t *s, garb_prop_t p, 
     return true;
 }
 
-// Whether a style's `transition-*` lists start anything (flow_transitions_t
-// .runs): an item naming a property, each list repeated to the names'
-// length, with a combined duration above 0. No list of names is the
-// initial one, `all` alone.
+// Whether a style's `transition-*` lists can start anything
+// (flow_transitions_t.runs): an item whose name is not `none`, each list
+// repeated to the names' length, with a combined duration above 0. An
+// unknown name counts, so it may say yes for names that name nothing. No
+// list of names is the initial one, `all` alone.
 static bool transitions_run(const flow_transitions_t *t)
 {
     int32_t items = t->nproperty > 0 ? t->nproperty : 1;
