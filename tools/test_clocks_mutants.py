@@ -1,0 +1,178 @@
+#!/usr/bin/env python3
+"""One deliberate break at a time to the page's time for an event
+(CLOCKS.md §§ 3 and 4, K1): libdom's stamp at the occurrence an event
+signals (d_event_new_at), the floor at the time origin (d_performance_at),
+a message stamped at its post, a pointer cancel stamped as it is made, and
+yonder's one input, one stamp (input_us) and load events at their
+milestones. Against the DOM host's performance, pointer and frame message
+cases and the scripted-page host's pointer cases: a mutant is CAUGHT when
+they fail, MISSED when they pass, which means a test is missing and gets
+written. A build failure is neither. Each verdict names the first case
+that failed.
+
+The shape is test_yonder_frames_input_mutants.py's: each mutant is applied
+to the tree's copy of its file, its cases are run, and the file is put back
+from the bytes read before the change, checked byte for byte, whatever
+happens. Run it through tools/mutants_parallel.py; the per-mutant logs are
+in --logs.
+"""
+import argparse
+import pathlib
+import re
+import subprocess
+import sys
+
+parser = argparse.ArgumentParser()
+parser.add_argument('--logs', type=pathlib.Path, default=pathlib.Path('/tmp/clocks-mutants'))
+parser.add_argument('--only', help='run the mutants whose name contains this')
+args = parser.parse_args()
+root = pathlib.Path(__file__).resolve().parent.parent
+args.logs.mkdir(parents=True, exist_ok=True)
+
+EVENT = 'userland/libdom/event.c'
+PERFORMANCE = 'userland/libdom/performance.c'
+MESSAGE = 'userland/libdom/message.c'
+LANES = 'userland/libdom/lanes.inc'
+POINTER_C = 'userland/libdom/pointer.c'
+YONDER = 'userland/apps/yonder/yonder.c'
+POINTER_INPUT = 'userland/apps/yonder/pointer_input.inc'
+DOM = 'bash tools/test_dom_host.sh --performance'
+DOM_POINTER = 'bash tools/test_dom_host.sh --pointer'
+DOM_MESSAGES = 'bash tools/test_dom_host.sh --frame-message'
+YONDER_POINTER = 'YONDER_POINTER_ONLY=1 bash tools/test_yonder_scripts_host.sh'
+
+# (name, file, old, new, harness). Each breaks one rule the clocks keep;
+# none supplies a replacement expectation.
+mutants = [
+    # An event's timeStamp is its occurrence on the page's timeline.
+    ('event-stamped-at-its-making', EVENT,
+     '    double time = d_performance_at(dom, at_us != 0 ? at_us : d_host_now_us(dom));',
+     '    double time = d_performance_at(dom, d_host_now_us(dom));', DOM),
+    ('host-event-unstamped', EVENT,
+     'ev->type, ev->bubbles, ev->cancelable, true, ev->at_us);',
+     'ev->type, ev->bubbles, ev->cancelable, true, 0);', DOM),
+    ('ui-event-unstamped', EVENT,
+     '                                    ev->cancelable, true, ev->at_us);',
+     '                                    ev->cancelable, true, 0);', DOM_POINTER + ' && ' + YONDER_POINTER),
+    ('message-event-unstamped', EVENT,
+     'dom->message_prototype->value, type, false, false, true, posted_us);',
+     'dom->message_prototype->value, type, false, false, true, 0);', DOM),
+    ('before-the-origin-negative', PERFORMANCE,
+     '    return at_us > dom->time_origin_us ? coarse((int64_t)(at_us - dom->time_origin_us)) : 0;',
+     '    return coarse((int64_t)(at_us - dom->time_origin_us));', DOM),
+    # A message is stamped at its post.
+    ('window-post-unstamped', MESSAGE,
+     '    uint64_t posted_us = converted > 0 ? d_host_now_us(target) : 0;',
+     '    uint64_t posted_us = 0;', DOM),
+    ('window-message-at-delivery', MESSAGE,
+     '"message", data, origin, source, ports, message->posted_us);',
+     '"message", data, origin, source, ports, 0);', DOM),
+    ('messageerror-at-delivery', MESSAGE,
+     '    return d_message_event_new(dom, ctx, "messageerror", JS_NULL, origin, source, JS_UNDEFINED, message->posted_us);',
+     '    return d_message_event_new(dom, ctx, "messageerror", JS_NULL, origin, source, JS_UNDEFINED, 0);', DOM),
+    ('port-post-unstamped', MESSAGE,
+     '    uint64_t posted_us = clone != NULL ? d_host_now_us(dom) : 0;',
+     '    uint64_t posted_us = 0;', DOM_MESSAGES),
+    ('lane-arrival-unstamped', LANES,
+     '                          .posted_us = d_host_now_us(home)};',
+     '                          .posted_us = 0};', DOM_MESSAGES),
+    # A cancel is no input of the person's.
+    ('cancel-at-the-last-sample', POINTER_C,
+     '    q->event.at_us = 0;\n',
+     '', DOM_POINTER),
+    # One input, one stamp (yonder).
+    ('input-read-at-every-event', YONDER,
+     '    if (s_event_us == 0)\n        s_event_us = yonder_now_us();\n    return s_event_us;',
+     '    return yonder_now_us();', YONDER_POINTER),
+    ('input-outside-an-event', YONDER,
+     '    if (!s_event_open)\n        return 0;\n',
+     '', YONDER_POINTER),
+    ('input-stamp-kept-across-events', YONDER,
+     '    s_event_us = 0;\n    // A key or a mouse event',
+     '    // A key or a mouse event', YONDER_POINTER),
+    ('window-news-is-an-input', YONDER,
+     '    s_event_open = event->type >= OS64_GUI_EVENT_KEY_DOWN && event->type <= OS64_GUI_EVENT_MOUSE_BUTTON_UP;',
+     '    s_event_open = true;', YONDER_POINTER),
+    ('input-left-open', YONDER,
+     '    window_event_handle(event);\n    s_event_open = false;\n',
+     '    window_event_handle(event);\n', YONDER_POINTER),
+    ('what-an-input-causes-shares-its-stamp', YONDER,
+     'is_input ? input_us() : 0}',
+     'input_us()}', YONDER_POINTER),
+    ('mouse-event-unstamped', YONDER,
+     '.kind = OS64_DOM_EVENT_MOUSE, .at_us = in->at_us};',
+     '.kind = OS64_DOM_EVENT_MOUSE};', YONDER_POINTER),
+    ('key-unstamped', YONDER,
+     '.kind = OS64_DOM_EVENT_KEY, .at_us = input_us(),',
+     '.kind = OS64_DOM_EVENT_KEY,', YONDER_POINTER),
+    ('pointer-sample-unstamped', POINTER_INPUT,
+     '.buttons = s_pointer_buttons, .at_us = input_us(),',
+     '.buttons = s_pointer_buttons,', YONDER_POINTER),
+    # A load event at its milestone (yonder).
+    ('root-load-at-its-dispatch', YONDER,
+     '        loaded.at_us = page_mark(host, OS64_DOM_TIMING_DOM_COMPLETE);\n'
+     '        yonder_scripts_mark(host, OS64_DOM_TIMING_LOAD_START, loaded.at_us);',
+     '        page_mark(host, OS64_DOM_TIMING_DOM_COMPLETE);\n'
+     '        page_mark(host, OS64_DOM_TIMING_LOAD_START);', YONDER_POINTER),
+    ('frame-load-at-its-dispatch', YONDER,
+     '        loaded.at_us = page_mark(m, OS64_DOM_TIMING_DOM_COMPLETE);\n'
+     '        yonder_scripts_mark(m, OS64_DOM_TIMING_LOAD_START, loaded.at_us);',
+     '        page_mark(m, OS64_DOM_TIMING_DOM_COMPLETE);\n'
+     '        page_mark(m, OS64_DOM_TIMING_LOAD_START);', YONDER_POINTER),
+    ('frame-dcl-at-its-dispatch', YONDER,
+     '    loaded.at_us = page_mark(m, OS64_DOM_TIMING_DOM_CONTENT_LOADED_START);',
+     '    page_mark(m, OS64_DOM_TIMING_DOM_CONTENT_LOADED_START);', YONDER_POINTER),
+]
+
+caught, missed, unbuilt = [], [], []
+for name, rel, old, new, harness in mutants:
+    if args.only and args.only not in name:
+        continue
+    path = root / rel
+    original = path.read_bytes()
+    text = original.decode()
+    if text.count(old) != 1:
+        print(f'{name}: the text to break is not found once in {rel}', file=sys.stderr)
+        unbuilt.append(name)
+        continue
+    log = args.logs / f'{name}.log'
+    try:
+        path.write_text(text.replace(old, new))
+        with log.open('w') as out:
+            try:
+                result = subprocess.run(['bash', '-c', harness], cwd=root, stdout=out, stderr=out, timeout=2400)
+                code = result.returncode
+            except subprocess.TimeoutExpired:
+                code = 'timeout'
+    finally:
+        path.write_bytes(original)
+        if path.read_bytes() != original:
+            print(f'{name}: {rel} WAS NOT RESTORED', file=sys.stderr)
+            sys.exit(2)
+    body = log.read_text(errors='replace')
+    # A compiler's error, not a sanitizer's "runtime error:", which is a catch.
+    built = re.search(r'\.(c|h|inc):\d+:\d+: error:', body) is None and 'undefined reference' not in body
+    by = ''
+    if not built:
+        unbuilt.append(name)
+        verdict = 'did not build'
+    elif code != 0:
+        caught.append(name)
+        first = re.search(r'^FAIL: (.*)$', body, re.M)
+        sanitizer = re.search(r'^(==\d+==ERROR: .*|.*runtime error: .*)$', body, re.M)
+        seen = min((m for m in (first, sanitizer) if m is not None), key=lambda m: m.start(), default=None)
+        verdict = 'caught'
+        by = '\n    by ' + (seen.group(1) if seen is not None else f'exit {code}')
+    else:
+        missed.append(name)
+        verdict = 'MISSED'
+    # The verdict line alone is what tools/mutants_parallel.py reads (its
+    # VERDICT pattern); the case that caught it follows on a line of its own.
+    print(f'{name}: {verdict}{by}', flush=True)
+
+print(f'\nclocks mutants: {len(caught)} caught, {len(missed)} missed, {len(unbuilt)} did not build')
+if missed:
+    print('missed: ' + ', '.join(missed))
+if unbuilt:
+    print('did not build: ' + ', '.join(unbuilt))
+sys.exit(1 if missed or unbuilt else 0)
