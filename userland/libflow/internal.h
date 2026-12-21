@@ -418,27 +418,34 @@ static inline void f_props_remove(FProps *p, garb_prop_t prop)
     p->w[prop / 64] &= ~((uint64_t)1 << (prop % 64));
 }
 
-// The inherited longhands motion moves down an element's subtree, for its
+// The longhands motion moves down an element's subtree, for its
 // descendants' transitions (TRANSITIONS.md § 3, Transitions 1 § 3: an
 // after-change style inherits from the parent's after-change style).
-// `anim` those a CSS animation or a script's effect sets: the event's
-// before- and after-change styles both hold the animation's value at its
-// time, so a descendant that inherits one does not compare it. `tr` those
-// a transition sets, which leaves the parent's after-change style out: a
-// descendant that inherits one takes its after-change value from
-// `tr_after`, the after-change style they came down from. Each NULL for
-// none, a layout's arena memory, shared down until an element adds one or
-// declares a value of its own.
+// `anim` those a CSS animation or a script's effect supplies at the
+// layout's time (FMotion.effect): the event's before- and after-change
+// styles both hold the animation's value at its time, so a descendant
+// that takes one from its parent does not compare it. `tr` those a pending
+// or running transition sets, which leaves the parent's after-change style
+// out: a descendant that takes one takes its after-change value from
+// `tr_after`, the after-change style they came down from. An element
+// takes a longhand from its parent when it inherits by default and the
+// element declares no value of its own, or when the element declares it by
+// a keyword that takes the parent's (`inherit`), whatever the longhand:
+// each set holds every longhand of the motion that reaches the element so,
+// and stops at one that takes it not (moved_inherit). Each NULL for none,
+// a layout's arena memory, shared down until an element adds one or takes
+// less.
 //
 // A length in `em` moves with the font size it was worked from, and the
 // computed style keeps no mark of which lengths those were. So the font
 // size is followed apart: `font` says the element's font size is one that
-// motion moves, an animation's or a transition's, its own or one above
-// (with a font-size of its own, only one worked from its parent's,
-// font_size_follows). Its children's font sizes start from it. `font_here`
-// is `font` before the element's own transitions joined it: while it is
-// set, no longhand of the element that may hold a length is compared
-// (may_hold_length), as the inherited ones above are not.
+// motion moves, an animation's in effect or a pending or running
+// transition's, its own or one above (with a font-size of its own, only
+// one worked from its parent's, font_size_follows). Its children's font
+// sizes start from it. `font_here` is `font` before the element's own
+// transitions joined it: while it is set, no longhand of the element that
+// may hold a length is compared (may_hold_length), as those it takes of
+// motion above are not.
 typedef struct {
     const FProps *anim, *tr;
     const flow_style_t *tr_after;
@@ -532,9 +539,15 @@ typedef struct FResolved {
 // it a frame may draw, which is what the view's question asks
 // (flow_motion_due). 0 for any other: one that is not in place is due
 // wherever its element is, and asks the view nothing.
+// `effect`: the longhands its animations and script effects supply at the
+// layout's time (f_motion_in_effect), which are what its style shows of
+// them for as long as the tree is on screen: a tick never takes it past a
+// phase edge, which the layout moves on from (flow_motion_tick). A later
+// layout's transitions do not compare them (transitions_step).
 typedef struct {
     flow_style_t base;
     FAnimation *anims;
+    FProps effect;
     int32_t nanims, ntr, ncss;
     int32_t text_reach;
     bool in_place;
@@ -587,6 +600,12 @@ bool f_motion_style(const FMotion *m, double now, flow_style_t *out, FAlloc allo
 // Of FLOW_WILL_*, what an animation that is current or in effect at `now`
 // animates (Web Animations 1 § 5.6).
 uint8_t f_motion_effects(const FMotion *m, double now);
+// The longhands `m`'s animations and script effects (not its transitions)
+// supply a value for at `now`, joined to `into`: those of each one in
+// effect (active, or filling either side), none of one cancelled. A CSS
+// animation answers once its record is on the layout's timeline
+// (f_timeline_element).
+void f_motion_in_effect(const FMotion *m, double now, FProps *into);
 // Whether every property `m`'s animations set only repaints where the
 // element, and what it holds, already draw — colours, opacity,
 // visibility, a background's or a mask's position and size, the corners'
@@ -757,8 +776,9 @@ int32_t f_timeline_transitions_of(const flow_timeline_t *t, const os64_html_node
 // any of element `n`'s.
 bool f_timeline_has_transitions(const flow_timeline_t *t, const os64_html_node_t *n);
 // Record `r`'s value at `now` laid into `out`: its start value before its
-// active interval, its end value at and past its end, the two mixed on its
-// easing between. False when a list found no room, `out` as it was.
+// active interval, its end value at and past its end, each the stored
+// value itself (f_value_take), the two mixed on its easing between. False
+// when a list found no room, `out` as it was.
 bool f_transition_value(const FRecord *r, double now, flow_style_t *out, FAlloc alloc, void *ctx);
 // Element `n`'s before-change style at `now` from the style the tree on
 // screen gave it (`before`, written over): each of its records' value laid
@@ -783,12 +803,12 @@ bool f_timeline_transitions_put(flow_timeline_t *t, const os64_html_node_t *n, d
                                 bool finish, FArena *arena, FAnimation *live, int32_t *nlive);
 
 // Whether `a` and `b` give longhand `p` one value, as the motion compares
-// values (same_value); `from`'s value of `p` written into `to` (false when
-// a list found no room in `alloc`, and `to` keeps its own); and whether
-// `p` interpolates between them, rather than flipping as a discrete value
-// does (a list with no room in `alloc` does not).
+// values (same_value); `from`'s value of `p` written into `to` whole, its
+// lists (shared, not copied) and its currentColor mark with it; and
+// whether `p` interpolates between them, rather than flipping as a
+// discrete value does (a list with no room in `alloc` does not).
 bool f_value_same(garb_prop_t p, const flow_style_t *a, const flow_style_t *b);
-bool f_value_take(garb_prop_t p, const flow_style_t *from, flow_style_t *to, FAlloc alloc, void *ctx);
+void f_value_take(garb_prop_t p, const flow_style_t *from, flow_style_t *to);
 bool f_interpolates(garb_prop_t p, const flow_style_t *a, const flow_style_t *b, FAlloc alloc, void *ctx);
 // Whether an animation or a transition may set `p` (motion.c).
 bool f_animatable(garb_prop_t p);
@@ -876,8 +896,8 @@ typedef struct {
     // declaration or any keyframe of its animations: a value an ancestor
     // hands down to a box it does not hold (flow_motion_due).
     FProps taken;
-    // The inherited longhands motion moves down to its descendants, its
-    // own or an ancestor's, for their transitions' step (FMovedDown).
+    // The longhands motion moves down to its children, its own or an
+    // ancestor's, for their transitions' step (FMovedDown).
     FMovedDown moved;
     // Its ::before and ::after (GENERATED_CONTENT.md § 4): each a synthetic
     // element node of pass 1's arena, its parent this element and its one

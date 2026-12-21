@@ -740,6 +740,151 @@ static void transition_inherit_cases(void)
     close_trans(&t);
 }
 
+// ── What an animation keeps from the transitions (Codex #921) ───────────
+//
+// A longhand is left out of the comparison only while an animation
+// supplies its value: in effect now (active, or filling) for the after
+// side, in effect in the tree on screen for the before side. And what
+// motion above moves reaches an element for the longhands it takes from
+// its parent: inherited and not declared, or declared by `inherit`.
+
+#define TR_FADE "@keyframes fade{from{opacity:0}to{opacity:1}}"
+
+// A fade on #a whose `animation` is `anim`, frames to 112 ms, a layout at
+// 200, and #a's opacity changed at 300: how many started.
+static long trans_after_fade(const char *anim)
+{
+    char html[512];
+    snprintf(html, sizeof(html),
+             TR_STYLE TR_FADE "#a{animation:%s;transition:opacity 1s linear}#a.off{opacity:0.5}"
+                              "</style><div id=a></div>",
+             anim);
+    Trans t;
+    trans_open(&t, html, 0);
+    for (uint64_t now = 16; now <= 112; now += 16)
+        trans_frame(&t, now);
+    trans_frame(&t, 200);
+    trans_set(&t, "a", "class", "off", 300);
+    long started = (long)trans_counts(&t).started;
+    close_trans(&t);
+    return started;
+}
+
+static void transition_effect_cases(void)
+{
+    expect_int("transitions: a finished fade, fill none, leaves its longhand to transition",
+               trans_after_fade("fade 100ms linear"), 1);
+    expect_int("transitions: a finished fade that fills forwards keeps it", trans_after_fade("fade 100ms linear forwards"),
+               0);
+    expect_int("transitions: a fade whose delay has not begun, fill none, leaves it",
+               trans_after_fade("fade 100ms linear 1s"), 1);
+    expect_int("transitions: a fade whose delay fills backwards keeps it",
+               trans_after_fade("fade 100ms linear 1s backwards"), 0);
+
+    // An ancestor's finished animation of an inherited longhand: the
+    // child's change of it transitions.
+    Trans t;
+    trans_open(&t, TR_STYLE "@keyframes red{from,to{color:rgb(255,0,0)}}#p{color:rgb(0,0,0);animation:red 100ms}"
+                            "#p.on{color:rgb(0,0,255)}#c{transition:color 1s linear}</style>"
+                            "<div id=p><span id=c>x</span></div>", 0);
+    for (uint64_t now = 16; now <= 112; now += 16)
+        trans_frame(&t, now);
+    trans_frame(&t, 200);
+    trans_set(&t, "p", "class", "on", 300);
+    expect_int("transitions: an ancestor's finished animation leaves the child's change to transition",
+               (long)trans_counts(&t).started, 1);
+    close_trans(&t);
+
+    // A child that takes a transitioning longhand that does not inherit,
+    // by `inherit`: its after-change value is the parent's, so one starts
+    // and it follows. The grandchild does not take it: the chain ends.
+    trans_open(&t, TR_STYLE "#p{transition:opacity 1s linear}#p.off{opacity:0}"
+                            "#c{opacity:inherit;transition:opacity 1s linear}#g{transition:opacity 1s linear}"
+                            "</style><div id=p><div id=c><div id=g></div></div></div>", 0);
+    trans_set(&t, "p", "class", "off", 0);
+    for (uint64_t now = 16; now <= 160; now += 16)
+        trans_frame(&t, now);
+    expect_int("transitions: a child taking a transitioning opacity by inherit starts one",
+               (long)trans_counts(&t).started, 2);
+    expect_near("transitions: and follows the parent", trans_opacity(&t, "c"), trans_opacity(&t, "p"), 1);
+    expect_int("transitions: a grandchild that does not take it is left alone", trans_opacity(&t, "g"), 1000);
+    close_trans(&t);
+    // Under an animated parent, the child that takes it starts nothing.
+    trans_open(&t, TR_STYLE "@keyframes out{from{opacity:1}to{opacity:0}}#p{animation:out 1s linear infinite}"
+                            "#c{opacity:inherit;transition:opacity 1s linear}</style>"
+                            "<div id=p><div id=c></div></div>", 0);
+    for (uint64_t now = 16; now <= 160; now += 16)
+        trans_frame(&t, now);
+    expect_int("transitions: a child taking an animated opacity by inherit starts nothing",
+               (long)trans_counts(&t).started, 0);
+    expect_near("transitions: and shows the parent's", trans_opacity(&t, "c"), trans_opacity(&t, "p"), 1);
+    close_trans(&t);
+}
+#undef TR_FADE
+
+// ── A finished record's end (Codex #921) ────────────────────────────────
+//
+// What a finished record lays into a before-change style is its end, the
+// stored value itself: a mix at progress 1 is not always it, and the
+// unchanged target would read as a change.
+
+// The page laid out every frame from `from` to `to`: how many started over
+// the whole run, and whether a frame is owed after it.
+static void trans_run_once(Trans *t, const char *what, uint64_t from, uint64_t to, long want)
+{
+    for (uint64_t now = from; now <= to; now += 16)
+        trans_frame(t, now);
+    char name[160];
+    snprintf(name, sizeof(name), "transitions: %s starts one over the run", what);
+    expect_int(name, (long)trans_counts(t).started, want);
+    snprintf(name, sizeof(name), "transitions: %s owes no frame after its end", what);
+    expect(name, flow_timeline_transitions_due(t->m.tl, to + 16) == FLOW_NEVER &&
+                     flow_motion_due(t->m.tree, (os64_gui_rect_t){0, 0, 800, 600}, (flow_point_t){0, 0}) ==
+                         FLOW_NEVER,
+           NULL);
+}
+
+static void transition_end_cases(void)
+{
+    Trans t;
+    // A colour going to currentColor: its end keeps the mark.
+    trans_open(&t, TR_STYLE "#a{border:2px solid rgb(255,0,0);color:rgb(0,0,255);"
+                            "transition:border-top-color 100ms linear}#a.on{border-top-color:currentColor}"
+                            "</style><div id=a></div>", 0);
+    trans_set(&t, "a", "class", "on", 0);
+    trans_run_once(&t, "a colour going to currentColor", 16, 600, 1);
+    close_trans(&t);
+    // A rotation going to a translation: its end is the list itself, not a
+    // blend of the two at 1.
+    trans_open(&t, TR_STYLE "#a{transform:rotate(30deg);transition:transform 100ms linear}"
+                            "#a.on{transform:translateX(20px)}</style><div id=a></div>", 0);
+    trans_set(&t, "a", "class", "on", 0);
+    trans_run_once(&t, "a rotation going to a translation", 16, 600, 1);
+    close_trans(&t);
+    // The same with a delay before it.
+    trans_open(&t, TR_STYLE "#a{transform:rotate(30deg);transition:transform 100ms linear 50ms}"
+                            "#a.on{transform:translateX(20px)}</style><div id=a></div>", 0);
+    trans_set(&t, "a", "class", "on", 0);
+    trans_run_once(&t, "a delayed rotation going to a translation", 16, 600, 1);
+    close_trans(&t);
+    // A negative delay part way in, and one past the end, which starts
+    // nothing (a combined duration of 0 or less, Transitions 1 § 3).
+    trans_open(&t, TR_STYLE "#a{transform:rotate(30deg);transition:transform 100ms linear -50ms}"
+                            "#b{transform:rotate(30deg);transition:transform 100ms linear -200ms}"
+                            ".on{transform:translateX(20px)!important}</style><div id=a></div><div id=b></div>", 0);
+    trans_set(&t, "a", "class", "on", 0);
+    trans_set(&t, "b", "class", "on", 0);
+    trans_run_once(&t, "a negative delay", 16, 600, 1);
+    close_trans(&t);
+    // Born finished, with the animations off (§ 6).
+    trans_open(&t, TR_STYLE "#a{transform:rotate(30deg);transition:transform 100ms linear}"
+                            "#a.on{transform:translateX(20px)}</style><div id=a></div>", 0);
+    t.m.p.env.animations_off = true;
+    trans_set(&t, "a", "class", "on", 0);
+    trans_run_once(&t, "a rotation born finished", 16, 600, 1);
+    close_trans(&t);
+}
+
 // ── A frame's document (TRANSITIONS.md § 6, Frames) ─────────────────────
 //
 // A frame is a document of its own with a timeline of its own: libflow
@@ -831,6 +976,8 @@ static void transition_cases(void)
     transition_life_cases();
     transition_listing_cases();
     transition_inherit_cases();
+    transition_effect_cases();
+    transition_end_cases();
     transition_frame_cases();
     expect("transitions: nothing left", live == held, NULL);
 }

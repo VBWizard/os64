@@ -3329,6 +3329,17 @@ uint8_t f_motion_effects(const FMotion *m, double now)
     return bits;
 }
 
+void f_motion_in_effect(const FMotion *m, double now, FProps *into)
+{
+    for (int32_t a = m->ntr; a < m->nanims; a++) {
+        const FAnimation *an = &m->anims[a];
+        if (!anim_live(an) || !anim_clock(an, now).in_effect)
+            continue;
+        for (int w = 0; w < F_PROP_WORDS; w++)
+            into->w[w] |= an->props.w[w];
+    }
+}
+
 // ── When a value next changes ───────────────────────────────────────────
 //
 // The middle ground (PILE3.md § Animations, both slices, Contracts): while
@@ -3624,9 +3635,12 @@ bool f_value_same(garb_prop_t p, const flow_style_t *a, const flow_style_t *b)
     return (a->current_colours & b->current_colours & current) != 0 || same_value(p, a, b);
 }
 
-bool f_value_take(garb_prop_t p, const flow_style_t *from, flow_style_t *to, FAlloc alloc, void *ctx)
+// The stored value whole, lists and currentColor marks included: a value
+// mixed with itself is not always the same value (a transform list blends,
+// a mark goes), and the next comparison would read it as a change.
+void f_value_take(garb_prop_t p, const flow_style_t *from, flow_style_t *to)
 {
-    return mix_prop(p, from, from, 1, to, alloc, ctx, NULL);
+    copy_prop(p, to, from);
 }
 
 bool f_interpolates(garb_prop_t p, const flow_style_t *a, const flow_style_t *b, FAlloc alloc, void *ctx)
@@ -3643,6 +3657,15 @@ bool f_animatable(garb_prop_t p)
 
 bool f_transition_value(const FRecord *r, double now, flow_style_t *out, FAlloc alloc, void *ctx)
 {
-    return mix_prop(r->prop, &r->block->styles[0].style, &r->block->styles[1].style, tr_progress(r, now),
-                    out, alloc, ctx, NULL);
+    // At either end the stored value itself (f_value_take): a mix there
+    // need not be it, and a finished record's end read back as anything
+    // else is a change nobody made, which starts another transition. Only
+    // AT the ends: an easing that overshoots goes past them on the way.
+    double progress = tr_progress(r, now);
+    if (progress == 1 || progress == 0) {
+        f_value_take(r->prop, &r->block->styles[progress == 1 ? 1 : 0].style, out);
+        return true;
+    }
+    return mix_prop(r->prop, &r->block->styles[0].style, &r->block->styles[1].style, progress, out, alloc, ctx,
+                    NULL);
 }
