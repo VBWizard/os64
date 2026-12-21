@@ -107,6 +107,42 @@ static void focus_person_path_case(void) {
     probe_drop();
 }
 
+/* A key down and up at whatever holds the keyboard. */
+static void focus_key_both(char ascii) {
+    os64_gui_event_t ev={.type=OS64_GUI_EVENT_KEY_DOWN,.key={.ascii=ascii}};
+    if(!key_event(&ev)) os64_ui_dispatch(&g.ui,&ev);
+    inputs_run();
+    ev.type=OS64_GUI_EVENT_KEY_UP;
+    if(!key_event(&ev)) os64_ui_dispatch(&g.ui,&ev);
+    inputs_run();
+}
+
+/* A binding made after the person focused a field: a page with no script
+ * whose textarea counts its characters on keyup. The first keyup makes the
+ * runtime, which takes the window's focus with no events, so the field
+ * keeps the keyboard, the second key types into it, and activeElement
+ * names it. */
+static void focus_late_binding_case(void) {
+    probe_page("<textarea id=t onkeyup=\"document.getElementById('n').textContent="
+               "this.value.length+' '+(document.activeElement===this)\"></textarea><p id=n>-</p>",true);
+    /* Focused with no press (a press's pointer events would make the
+     * runtime first, under the Modern Web), as Tab focuses it. */
+    os64_ui_set_focus(&g.ui,probe_field("t")->w);
+    inputs_run();
+    const os64_html_node_t *focused=NULL;
+    check(!yonder_scripts_focused(g.page.scripts,&focused),"late binding: no runtime before the first key");
+    focus_key_both('a');
+    focus_key_both('b');
+    check(g.ui.focus==probe_field("t")->w,"late binding: the field keeps the keyboard");
+    check(strcmp(probe_field("t")->text,"ab")==0,"late binding: both keys type into the field");
+    check(yonder_scripts_focused(g.page.scripts,&focused) && focused==probe_id("t"),
+          "late binding: the binding knows the field is focused");
+    const char *got=probe_text_of("n");
+    if(strcmp(got,"2 true")!=0) fprintf(stderr,"late binding: %s\n",got);
+    check(strcmp(got,"2 true")==0,"late binding: the counter counts both, and activeElement names the field");
+    probe_drop();
+}
+
 /* The page's log, its events and the element each happened at: the script's
  * text, for a page's one script (script_turn runs one). */
 #define FOCUS_LOG_JS \
@@ -115,6 +151,68 @@ static void focus_person_path_case(void) {
     "for(const t of ['focus','blur','keydown'])document.addEventListener(t,e=>note(t+' '+nm(e.target)+" \
     "(t==='keydown'?' '+e.key:' '+nm(e.relatedTarget))),true);"
 #define FOCUS_PAGE_LOG "<script>" FOCUS_LOG_JS "</script>"
+
+/* A script's focus() while the address field holds the keyboard: the
+ * document's focus moves (a field, then a tabindex box), the keyboard
+ * stays in the address field, and a press on the box then gives the page
+ * the keyboard where the script left the focus, with no event more. */
+static void focus_window_controls_case(void) {
+    probe_page("<input id=f><div id=box tabindex=0>box</div><p id=go>go</p><p id=log>-</p>"
+               "<script>" FOCUS_LOG_JS "document.getElementById('go').onclick=()=>{"
+               "document.getElementById('f').focus();document.getElementById('box').focus()};</script>",true);
+    script_turn();
+    /* The probe's window has no bar: the address field is made, as the
+     * window makes it, for this page. */
+    os64_ui_textfield(&g.field,g.field_buf,sizeof(g.field_buf),NULL,NULL,NULL);
+    os64_ui_add_child(&g.root,&g.field.w);
+    os64_ui_set_focus(&g.ui,&g.field.w);
+    inputs_run();
+    check(g.ui.focus==&g.field.w,"window controls: the address field holds the keyboard");
+    os64_dom_event_t click={.type="click",.bubbles=true};
+    os64_js_outcome_t outcome;
+    yonder_scripts_dispatch(g.page.scripts,probe_id("go"),&click,NULL,&outcome);
+    check(outcome.status==OS64_JS_OK && script_rebuild(),"window controls: the script runs");
+    asks_perform(g.page.scripts,page_doc(&g.page),true);
+    inputs_run();
+    const os64_html_node_t *focused=NULL;
+    check(yonder_scripts_focused(g.page.scripts,&focused) && focused==probe_id("box"),
+          "window controls: the document's focus is the box");
+    check(g.ui.focus==&g.field.w,"window controls: the address field keeps the keyboard");
+    input_click_at("box");
+    check(g.ui.focus==&g.view && yonder_scripts_focused(g.page.scripts,&focused) && focused==probe_id("box"),
+          "window controls: a press on the box gives the page the keyboard at the box");
+    input_key('x');
+    const char *got=probe_text_of("log"), *want="focus f -|blur f box|focus box f|keydown box x";
+    if(strcmp(got,want)!=0) fprintf(stderr,"window controls: %s\n",got);
+    check(strcmp(got,want)==0,"window controls: no event more for the press, and the key reaches the box");
+    probe_drop();
+}
+
+/* Tab, Shift+Tab with `shift`, as the window hands it. */
+static void focus_tab(bool shift) {
+    g.root.bounds=g.view.bounds; g.view.cls=&kViewClass; g.running=true;
+    os64_gui_event_t ev={.type=OS64_GUI_EVENT_KEY_DOWN,.key={.ascii='\t',.modifiers=shift ? OS64_GUI_MOD_SHIFT : 0}};
+    window_event(NULL,&ev);
+    ev.type=OS64_GUI_EVENT_KEY_UP;
+    window_event(NULL,&ev);
+}
+
+/* What Tab may land on is the document's answer: a control inside an inert
+ * subtree has a widget, but the document refuses it, so Tab from the first
+ * field passes over it to the third, and Shift+Tab comes back. */
+static void focus_tab_refused_case(void) {
+    probe_page("<input id=a><div inert><input id=mid></div><input id=c><script>void 0</script>",true);
+    script_turn();
+    ui_click_on("a");
+    focus_tab(false);
+    const os64_html_node_t *focused=NULL;
+    check(yonder_scripts_focused(g.page.scripts,&focused) && focused==probe_id("c") &&
+          g.ui.focus==probe_field("c")->w,"tab refused: Tab passes over the inert field to the third");
+    focus_tab(true);
+    check(yonder_scripts_focused(g.page.scripts,&focused) && focused==probe_id("a") &&
+          g.ui.focus==probe_field("a")->w,"tab refused: Shift+Tab passes over it back to the first");
+    probe_drop();
+}
 
 /* p04: a press on a span inside a tabindex box, which has no widget,
  * focuses the box, naming it as the field's relatedTarget; the view holds
@@ -184,6 +282,9 @@ static void focus_cases(void) {
     focus_count_case();
     focus_prevented_press_case();
     focus_refused_press_case();
+    focus_late_binding_case();
+    focus_window_controls_case();
+    focus_tab_refused_case();
     focus_person_path_case();
     focus_box_press_case();
     focus_box_keys_case();

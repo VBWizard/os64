@@ -325,6 +325,12 @@ typedef struct {
     // links filed under its frames are severed then, whatever becomes of
     // each frame's own ending. NULL tells nothing.
     void (*retiring)(void *opaque, const yonder_scripts_t *root);
+    // The element of this page's document the window's keyboard focus
+    // stands for, or NULL, asked with `opaque` when the page's binding is
+    // made, which takes it with no events (os64_dom_focus_adopt): a binding
+    // made after the person focused a field knows where the focus is. NULL
+    // asks nothing.
+    const os64_html_node_t *(*keyboard_at)(void *opaque);
 } yonder_scripts_options_t;
 
 // Where every realm's console writes (os64_js_install_output's handle),

@@ -131,6 +131,10 @@ struct yonder_scripts {
     uint64_t view_asked_ms;
     bool cleanup_yield;             // alternate cleanup with ordinary ready work
     bool dead;                      // a sticky outcome retired the runtime
+    // A person's focus move is making the runtime (focus_move): the move
+    // itself tells the new binding where the focus goes, so ensure_runtime
+    // hands it nothing first.
+    bool focus_moving;
     // A navigation will replace this host's document (yonder_scripts_supersede):
     // it asks for no script more, and a src script it prepares fails as
     // one whose address cannot be fetched (src_fetch).
@@ -1626,6 +1630,11 @@ static bool ensure_runtime(yonder_scripts_t *s, os64_js_outcome_t *out)
     // the page's modules failing, not its classic scripts.
     if (s->options.modern)
         s->modules = module_map_new(s);
+    // The window's focus, before any author script: a binding is never born
+    // not knowing where the person left it (a field focused before the
+    // page's first script, an on<type> attribute's first event).
+    if (!s->focus_moving && s->options.keyboard_at != NULL)
+        (void)os64_dom_focus_adopt(s->dom, s->options.keyboard_at(s->options.opaque));
     return true;
 }
 
@@ -3812,8 +3821,10 @@ os64_js_status_t yonder_scripts_dispatch(yonder_scripts_t *s, const os64_html_no
 // A person's move of the focus in the page's document (os64_dom_focus_at),
 // within whatever task the caller is running: true when it ran one, which
 // is when it is counted and judged. A page with no runtime makes one only
-// when an on<type> attribute names an event the move may fire; with none,
-// nothing on the page can ask where the focus is.
+// when an on<type> attribute names an event the move may fire, and the
+// move itself is the new binding's first word on the focus. With none, the
+// move is the window's alone, and a binding made later takes the focus
+// from the window (ensure_runtime's keyboard_at).
 static bool focus_move(yonder_scripts_t *s, const os64_html_node_t *node, os64_dom_focus_how_t how,
                        os64_js_outcome_t *out)
 {
@@ -3825,7 +3836,10 @@ static bool focus_move(yonder_scripts_t *s, const os64_html_node_t *node, os64_d
                                         os64_dom_handler_bit("change");
         if ((handler_types(s) & fired) == 0)
             return false;
-        if (!ensure_runtime(s, out)) {
+        s->focus_moving = true;
+        bool made = ensure_runtime(s, out);
+        s->focus_moving = false;
+        if (!made) {
             retire(s);
             return false;
         }
