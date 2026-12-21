@@ -2271,6 +2271,7 @@ static int media_depth(void)
 #include "test_garb_shadow.inc"
 #include "test_garb_oracle.inc"
 #include "test_garb_writers.inc"
+#include "test_garb_val_write.inc"
 
 // CSS.supports's doors (garb_supports, garb_supports_property): the same
 // judgment as a sheet's @supports, in both of CSSOM's forms, the second
@@ -2376,6 +2377,8 @@ int main(int argc, char **argv)
         return sweep(argv[2]);
     if (argc == 2 && strcmp(argv[1], "--writers") == 0)
         return writers();
+    if (argc == 2 && strcmp(argv[1], "--val-write") == 0)
+        return val_write_walk();
     if (argc != 2) {
         fprintf(stderr, "usage: garb_driver MODE < records | --sweep FILE\n");
         return 2;

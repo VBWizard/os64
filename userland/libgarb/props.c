@@ -4987,28 +4987,34 @@ int32_t garb_read_declaration(garb_parsed_t *owner, const garb_decl_t *decl, gar
 }
 
 // ── Writing a value back ────────────────────────────────────────────────
+//
+// One walk of a value, in two modes. The DUMP (garb_val_dump) is for the
+// harnesses and the logs: six decimal places, an image by its function's
+// name. The WRITER (garb_val_write) writes CSS text that libgarb reads
+// back, as the same longhand, to the same value: a number exactly, a name
+// escaped, a name and a string each where the longhand's grammar reads it
+// as one. It is faithful by construction. The host suite's round-trip
+// walk (`test_garb_host.sh --val-write`) reads back everything it writes,
+// for every longhand it writes, and the writer refuses the rest rather
+// than write something near it: an image, a colour rgb() would clamp, a
+// NaN, a kind no written longhand holds, and every longhand outside the
+// walk.
 
 typedef struct {
-    char *out;
-    size_t cap, len;
+    garb_out_t o;
+    bool exact;             // the writer's mode
+    bool refused;           // the writer met something it cannot write
+    garb_prop_t prop;       // the writer's longhand, which decides how a name is written
 } Out;
 
 static void put(Out *o, const char *s)
 {
-    for (; *s != '\0'; s++, o->len++)
-        if (o->len + 1 < o->cap)
-            o->out[o->len] = *s;
-    if (o->cap > 0)
-        o->out[o->len < o->cap ? o->len : o->cap - 1] = '\0';
+    garb_out_text(&o->o, s);
 }
 
 static void put_n(Out *o, const char *s, size_t n)
 {
-    for (size_t k = 0; k < n; k++, o->len++)
-        if (o->len + 1 < o->cap)
-            o->out[o->len] = s[k];
-    if (o->cap > 0)
-        o->out[o->len < o->cap ? o->len : o->cap - 1] = '\0';
+    garb_out_bytes(&o->o, s, n);
 }
 
 // A number to six decimal places, the zeros after them trimmed — how
@@ -5047,6 +5053,184 @@ static void num(Out *o, double v)
     put(o, b);
 }
 
+static uint64_t double_bits(double v)
+{
+    uint64_t bits;
+    os64_memcpy(&bits, &v, sizeof(bits));
+    return bits;
+}
+
+// A number's digits written out in full: up to 20 of them, up to 308
+// zeros after them or 340 before them, a sign and a point.
+#define NUMBER_TEXT_MAX 400
+
+// `m` times ten to the `k`, as text, `m`'s zeros at its end taken off
+// first when `strip` says. Plain from a ten-thousandth (`0.0001234`) to
+// below 1e21 (`2500`); outside that, plain or with an exponent, whichever
+// is shorter (`2.5e-7`, `1e300`). A whole number where `whole` says is
+// plain at any size, every digit (1e23 as 24 of them): a grammar that
+// takes only an integer (a grid line, steps()) reads only an integer
+// token, which a point or an exponent is not. `m` is not 0.
+static size_t number_text(uint64_t m, int32_t k, bool neg, bool strip, bool whole,
+                          char b[NUMBER_TEXT_MAX])
+{
+    while (strip && m % 10 == 0) {
+        m /= 10;
+        k++;
+    }
+    char d[24];
+    int32_t nd = 0;
+    for (uint64_t r = m; r != 0; r /= 10)
+        d[nd++] = (char)('0' + r % 10);
+    for (int32_t i = 0; i < nd / 2; i++) {
+        char t = d[i];
+        d[i] = d[nd - 1 - i];
+        d[nd - 1 - i] = t;
+    }
+    // Plain: the digits, then k zeros; or a point k digits from the end,
+    // with zeros before the digits when k reaches past them.
+    char plain[NUMBER_TEXT_MAX];
+    size_t np = 0;
+    bool fits = true;
+    if (neg)
+        plain[np++] = '-';
+    if (k >= 0) {
+        fits = (size_t)nd + (size_t)k + np < sizeof(plain);
+        for (int32_t i = 0; fits && i < nd; i++)
+            plain[np++] = d[i];
+        for (int32_t i = 0; fits && i < k; i++)
+            plain[np++] = '0';
+    } else {
+        int32_t before = nd + k;    // digits before the point
+        fits = (size_t)(before > 0 ? nd + 1 : 2 - before + nd) + np < sizeof(plain);
+        if (fits && before <= 0) {
+            plain[np++] = '0';
+            plain[np++] = '.';
+            for (int32_t i = 0; i < -before; i++)
+                plain[np++] = '0';
+            for (int32_t i = 0; i < nd; i++)
+                plain[np++] = d[i];
+        }
+        for (int32_t i = 0; fits && before > 0 && i < nd; i++) {
+            if (i == before)
+                plain[np++] = '.';
+            plain[np++] = d[i];
+        }
+    }
+    // With an exponent: one digit, the rest after a point, then `e`.
+    char sci[NUMBER_TEXT_MAX];
+    size_t ns = 0;
+    if (neg)
+        sci[ns++] = '-';
+    sci[ns++] = d[0];
+    if (nd > 1) {
+        sci[ns++] = '.';
+        for (int32_t i = 1; i < nd; i++)
+            sci[ns++] = d[i];
+    }
+    ns += (size_t)os64_snprintf(sci + ns, sizeof(sci) - ns, "e%d", (int)(k + nd - 1));
+    int32_t exponent = k + nd - 1;
+    bool prefer_plain = (k >= 0 && whole) || (exponent >= -4 && exponent < 21);
+    const char *pick = fits && (prefer_plain || np <= ns) ? plain : sci;
+    size_t n = pick == plain ? np : ns;
+    os64_memcpy(b, pick, n);
+    return n;
+}
+
+// Whether `b` (`n` bytes) reads back as exactly `v`, bit for bit.
+static bool number_reads(const char *b, size_t n, double v)
+{
+    return double_bits(garb_number_value(b, n)) == double_bits(v);
+}
+
+// The longhands holding a number their grammar takes only as an integer:
+// a grid line's, and steps()' count in an easing.
+static bool integer_prop(garb_prop_t prop)
+{
+    return prop == GARB_GRID_ROW_START || prop == GARB_GRID_ROW_END ||
+           prop == GARB_GRID_COLUMN_START || prop == GARB_GRID_COLUMN_END ||
+           prop == GARB_ANIMATION_TIMING_FUNCTION;
+}
+
+// The text of `m` times ten to the `k`, written if it reads back as `v`.
+static bool number_try(Out *o, uint64_t m, int32_t k, bool neg, bool strip, double v)
+{
+    char b[NUMBER_TEXT_MAX];
+    size_t n = number_text(m, k, neg, strip, integer_prop(o->prop), b);
+    if (!number_reads(b, n, v))
+        return false;
+    put_n(o, b, n);
+    return true;
+}
+
+// A number exactly: the fewest digits whose text the tokenizer's own
+// reading (garb_number_value) takes back to this double, bit for bit.
+// That reading is not correctly rounded: it makes a double of the digits,
+// rounding past 2^53, and scales it by a power of ten, rounding again. So
+// the digits are searched for, not worked out, and every candidate is
+// tried through the reading itself.
+//
+// Up to sixteen digits, which a double holds exactly, the candidates are
+// the value scaled to that many digits, worked in doubles and so perhaps
+// a few units out, and the integers around it. From seventeen to the
+// nineteen the reading keeps, the digits are a double already (the
+// reading rounds them to one), so the candidates are the doubles around
+// the scaled value, each written as its integer, with its zeros and
+// without. An infinity is written as a number past the reading's range,
+// which it reads as the same infinity. False for NaN and for a number no
+// candidate reads back as.
+static bool exact_num(Out *o, double v)
+{
+    if (v != v)
+        return false;
+    if (v > __DBL_MAX__ || v < -__DBL_MAX__) {
+        const char *past = v > 0 ? "1e999" : "-1e999";
+        if (!number_reads(past, os64_strlen(past), v))
+            return false;
+        put(o, past);
+        return true;
+    }
+    if (v == 0) {
+        put(o, double_bits(v) >> 63 ? "-0" : "0");
+        return true;
+    }
+    bool neg = v < 0;
+    double a = neg ? -v : v;
+    int32_t e10 = 0;
+    for (double t = a; t >= 10.0; t /= 10.0)
+        e10++;
+    for (double t = a; t < 1.0; t *= 10.0)
+        e10--;
+    for (int32_t digits = 1; digits <= 19; digits++) {
+        int32_t k = e10 - (digits - 1);         // the place of the last digit
+        double q = k >= 0 ? a / garb_pow10(k) : k < -300 ? a * 1e300 * garb_pow10(-k - 300)
+                                                         : a * garb_pow10(-k);
+        if (!(q >= 0.5 && q < 1e19))
+            continue;
+        if (digits <= 16) {
+            uint64_t guess = (uint64_t)(q + 0.5);
+            uint64_t lo = guess > 8 ? guess - 8 : 1, hi = guess + 8;
+            for (uint64_t m = lo; m <= hi; m++)
+                if (number_try(o, m, k, neg, true, v))
+                    return true;
+            continue;
+        }
+        uint64_t bits = double_bits(q);
+        for (int32_t step = 0; step <= 64; step++)
+            for (int32_t side = step == 0 ? 1 : -1; side <= 1; side += 2) {
+                uint64_t near = bits + (uint64_t)(int64_t)(side * step);
+                double candidate;
+                os64_memcpy(&candidate, &near, sizeof(candidate));
+                if (!(candidate >= 1 && candidate < 1e19))
+                    continue;
+                uint64_t m = (uint64_t)candidate;
+                if (number_try(o, m, k, neg, false, v) || number_try(o, m, k, neg, true, v))
+                    return true;
+            }
+    }
+    return false;
+}
+
 static const char *const kUnitNames[] = {"px", "em", "rem", "ex", "ch", "vw", "vh", "vmin",
                                          "vmax", "pt", "pc", "cm", "mm", "in", "q", "fr",
                                          "deg", "grad", "rad", "turn", "s", "ms"};
@@ -5062,7 +5246,11 @@ static void calc(Out *o, const garb_calc_t *c, At at)
 {
     switch (c->op) {
     case GARB_CALC_LEAF:
+        // The writer keeps a lone leaf in its calc(): bare, it would read
+        // back as the plain value, a different kind.
+        put(o, o->exact && at == AT_TOP ? "calc(" : "");
         val(o, &c->leaf);
+        put(o, o->exact && at == AT_TOP ? ")" : "");
         return;
     case GARB_CALC_SUM:
     case GARB_CALC_PRODUCT:
@@ -5087,10 +5275,119 @@ static void calc(Out *o, const garb_calc_t *c, At at)
     }
 }
 
+// A number: the dump's six places, or the writer's exact digits.
+static void number(Out *o, double v)
+{
+    if (!o->exact)
+        num(o, v);
+    else if (!exact_num(o, v))
+        o->refused = true;
+}
+
+// A keyword as the writer writes it: each word an identifier, so libgarb's
+// own words come back unchanged. A list marker's keyword is not one of
+// libgarb's words but the identifier the text gave, lowercased, a counter
+// style's name, which may hold any character, a space among them: it is
+// written whole, as one identifier, escaped where it must be.
+static void keyword_words(Out *o, const char *k)
+{
+    if (o->prop == GARB_LIST_STYLE_TYPE) {
+        garb_out_ident(&o->o, k, os64_strlen(k));
+        return;
+    }
+    while (*k != '\0') {
+        size_t n = 0;
+        while (k[n] != '\0' && k[n] != ' ')
+            n++;
+        garb_out_ident(&o->o, k, n);
+        k += n;
+        if (*k == ' ') {
+            put(o, " ");
+            k++;
+        }
+    }
+}
+
+static bool word_in(const char *s, size_t n, const char *const *table)
+{
+    for (int k = 0; table[k] != NULL; k++)
+        if (ieq(s, n, table[k]))
+            return true;
+    return false;
+}
+
+// A STRING as the writer's longhand reads one back. A grid line's name
+// came from an identifier, and an identifier is all its grammar takes. An
+// animation's name came from either, and both read as the same name, so
+// it is an identifier unless that identifier would be read as a word
+// (`none`, a CSS-wide keyword, `default`), and then a string. A list
+// marker came from a string. No other written longhand holds one.
+static void string_val(Out *o, const garb_val_t *v)
+{
+    switch (o->prop) {
+    case GARB_GRID_ROW_START: case GARB_GRID_ROW_END:
+    case GARB_GRID_COLUMN_START: case GARB_GRID_COLUMN_END:
+        if (v->len == 0 || ieq(v->text, v->len, "span") || ieq(v->text, v->len, "auto") ||
+            word_in(v->text, v->len, kWide))
+            o->refused = true;
+        else
+            garb_out_ident(&o->o, v->text, v->len);
+        return;
+    case GARB_ANIMATION_NAME:
+        if (v->len == 0)
+            o->refused = true;
+        else if (ieq(v->text, v->len, "none") || word_in(v->text, v->len, kNotCustom))
+            garb_out_string(&o->o, v->text, v->len);
+        else
+            garb_out_ident(&o->o, v->text, v->len);
+        return;
+    case GARB_LIST_STYLE_TYPE:
+        garb_out_string(&o->o, v->text, v->len);
+        return;
+    default:
+        o->refused = true;
+        return;
+    }
+}
+
+// A colour as the writer writes it: rgb() or rgba() with each channel
+// exact, which reads back as itself only inside the range rgb() clamps to.
+static void color_val(Out *o, const garb_color_t *c)
+{
+    if (c->current) {
+        put(o, "currentcolor");
+        return;
+    }
+    const double ch[4] = {c->r, c->g, c->b, c->a};
+    for (int k = 0; k < 4; k++)
+        if (!(ch[k] >= 0 && ch[k] <= (k < 3 ? 255 : 1))) {
+            o->refused = true;
+            return;
+        }
+    put(o, c->a != 1 ? "rgba(" : "rgb(");
+    for (int k = 0; k < (c->a != 1 ? 4 : 3); k++) {
+        if (k > 0)
+            put(o, ", ");
+        number(o, ch[k]);
+    }
+    put(o, ")");
+}
+
 static void val(Out *o, const garb_val_t *v)
 {
-    // An image is written by its function's name alone, whatever a gradient
-    // carries of itself.
+    if (o->refused)
+        return;
+    // The writer writes no image (a gradient's tree is not all its text
+    // said, and image-set keeps nothing), and no kind outside what a
+    // written longhand holds: a track list, a transform or filter list, a
+    // ratio.
+    if (o->exact && (v->kind == GARB_V_IMAGE || v->kind == GARB_V_TRACKS ||
+                     v->kind == GARB_V_FUNCTIONS || v->kind == GARB_V_RATIO)) {
+        o->refused = true;
+        return;
+    }
+    // The dump writes an image by its function's name alone, whatever a
+    // gradient carries of itself.
     if (v->kind == GARB_V_IMAGE) {
         put_n(o, v->text, v->len);
         put(o, "(...)");
@@ -5099,6 +5396,13 @@ static void val(Out *o, const garb_val_t *v)
     if (v->kind == GARB_V_FUNCTION && os64_streq(v->keyword, "span")) {
         put(o, "span ");            // a keyword and its argument, not a call
         val(o, &v->items[0]);
+        return;
+    }
+    // The writer's functions are an easing's; the others live in track
+    // lists and filter lists, which it refuses.
+    if (o->exact && v->kind == GARB_V_FUNCTION && !os64_streq(v->keyword, "cubic-bezier") &&
+        !os64_streq(v->keyword, "steps")) {
+        o->refused = true;
         return;
     }
     if (v->kind == GARB_V_FUNCTION) {
@@ -5129,14 +5433,27 @@ static void val(Out *o, const garb_val_t *v)
         }
         return;
     }
+    if (o->exact) {
+        switch (v->kind) {
+        case GARB_V_KEYWORD: case GARB_V_WIDE: keyword_words(o, v->keyword); return;
+        case GARB_V_COLOR: color_val(o, &v->color); return;
+        case GARB_V_URL:
+            put(o, "url(");
+            garb_out_string(&o->o, v->text, v->len);
+            put(o, ")");
+            return;
+        case GARB_V_STRING: string_val(o, v); return;
+        default: break;             // as the dump writes them, with exact numbers
+        }
+    }
     switch (v->kind) {
     case GARB_V_KEYWORD:
     case GARB_V_WIDE: put(o, v->keyword); break;
     case GARB_V_LENGTH:
     case GARB_V_ANGLE:
-    case GARB_V_TIME: num(o, v->number); put(o, kUnitNames[v->unit]); break;
-    case GARB_V_PERCENTAGE: num(o, v->number); put(o, "%"); break;
-    case GARB_V_NUMBER: num(o, v->number); break;
+    case GARB_V_TIME: number(o, v->number); put(o, kUnitNames[v->unit]); break;
+    case GARB_V_PERCENTAGE: number(o, v->number); put(o, "%"); break;
+    case GARB_V_NUMBER: number(o, v->number); break;
     case GARB_V_COLOR:
         if (v->color.current) {
             put(o, "currentcolor");
@@ -5166,9 +5483,63 @@ static void val(Out *o, const garb_val_t *v)
 
 size_t garb_val_dump(const garb_val_t *v, char *out, size_t cap)
 {
-    Out o = {out, cap, 0};
-    if (cap > 0)
-        out[0] = '\0';
+    Out o = {{out, cap, 0}, false, false, GARB_NPROPS};
     val(&o, v);
-    return o.len;
+    return garb_out_finish(&o.o);
+}
+
+// A shorthand whose reading drops a part its grammar accepts: splitting a
+// declaration of it into its longhands would lose that part. `font` drops
+// a stretch, `background` an attachment, and `text-decoration` keeps only
+// the line, dropping its colour, style and thickness.
+static bool shorthand_drops(Shorthand sh)
+{
+    return sh == SH_FONT || sh == SH_BACKGROUND || sh == SH_TEXT_DECORATION;
+}
+
+// Whether the writer writes `prop`: a longhand some shorthand sets whose
+// reading drops nothing. A longhand no such shorthand sets is never taken
+// out of a shorthand, so the walk does not prove it, and the writer
+// refuses it.
+static bool written_longhand(garb_prop_t prop)
+{
+    garb_prop_t props[GARB_SETS_MAX];
+    for (size_t k = 0; k < sizeof(kShorthands) / sizeof(kShorthands[0]); k++) {
+        if (shorthand_drops(kShorthands[k].sh))
+            continue;
+        int n = shorthand_longhands(kShorthands[k].sh, props);
+        for (int j = 0; j < n; j++)
+            if (props[j] == prop)
+                return true;
+    }
+    return false;
+}
+
+size_t garb_val_write(garb_prop_t prop, const garb_val_t *v, char *out, size_t cap)
+{
+    Out o = {{out, cap, 0}, true, false, prop};
+    // A CSS-wide keyword is the same word to every longhand.
+    if (v->kind != GARB_V_WIDE && (prop >= GARB_NPROPS || !written_longhand(prop)))
+        o.refused = true;
+    else
+        val(&o, v);
+    size_t len = garb_out_finish(&o.o);
+    if (o.refused) {
+        if (cap > 0)
+            out[0] = '\0';
+        return GARB_WRITE_REFUSED;
+    }
+    return len;
+}
+
+bool garb_decl_splits(const garb_decl_t *decl, bool modern_off, const garb_set_t *sets, int32_t n)
+{
+    int sh = longhand_named(decl->name, decl->len, modern_off) == NULL
+                 ? shorthand_named(decl->name, decl->len, modern_off) : -1;
+    if (sh < 0 || !shorthand_drops((Shorthand)sh))
+        return true;
+    for (int32_t k = 0; k < n; k++)
+        if (sets[k].value.kind != GARB_V_WIDE)
+            return false;
+    return n > 0;
 }
