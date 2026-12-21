@@ -34,7 +34,8 @@ sheet's rules (`sheets`, against the --sheet-rules probe,
 test_dom_sheet_rules.inc, SHEET_RULES.md § 5); and the name-only interfaces,
 SVG's tags and the census that names them (`names`, against the --name-only
 probe, test_dom_name_only.inc and the member-miss cases, LIBDOM.md § The
-name-only interfaces).
+name-only interfaces); and the members other browsers have (`members`,
+against the --members probe, test_dom_members.inc, MEMBERS.md).
 """
 import argparse
 import os
@@ -59,6 +60,7 @@ parser.add_argument('--birth',action='store_true',help="run the mutants of what 
 parser.add_argument('--methods',action='store_true',help="run the mutants the classic-methods cases catch")
 parser.add_argument('--sheets',action='store_true',help="run the mutants of a style sheet's rules")
 parser.add_argument('--names',action='store_true',help="run the mutants of the name-only interfaces and their census")
+parser.add_argument('--members',action='store_true',help="run the mutants of the members other browsers have")
 parser.add_argument('--only',default='',help='run only the mutants whose names hold this text, from every set')
 parser.add_argument('--probe',default='',help='select an existing host probe, e.g. --probe=--clone')
 args=parser.parse_args()
@@ -70,7 +72,7 @@ args.logs.mkdir(parents=True,exist_ok=True)
 SUITE='bash tools/test_dom_host.sh --core'
 SUITE_TIMEOUT=2400
 PROBE_SECONDS='45'
-PROBES={'base':'--mutants','reclaim':'--reclaim','events':'--events','realms':'--realms','turn':'--canvas','fullscreen':'--fullscreen','mse':'--mse','messages':'--frame-message','made':'--made-write','birth':'--frame-birth-cases','methods':'--classic-methods','sheets':'--sheet-rules','names':'--name-only'}
+PROBES={'base':'--mutants','reclaim':'--reclaim','events':'--events','realms':'--realms','turn':'--canvas','fullscreen':'--fullscreen','mse':'--mse','messages':'--frame-message','made':'--made-write','birth':'--frame-birth-cases','methods':'--classic-methods','sheets':'--sheet-rules','names':'--name-only','members':'--members'}
 
 # Each mutation breaks a separately specified visible rule; it does not supply
 # replacement expectations derived from the library's implementation.
@@ -630,6 +632,14 @@ mutants = [
      '    if (!d_string(dom, ctx, argv[0], &text)) return JS_EXCEPTION;\n'
      '    if (argc > 1 && JS_ToUint32(ctx, &index, argv[1]) < 0) {\n'
      '        d_string_free(dom, &text);\n        return JS_EXCEPTION;\n    }\n'),
+    # The members other browsers have (MEMBERS.md). Slice 0: Document's
+    # location refuses a receiver that is not a document.
+    ('members-location-any-receiver', 'members', 'window',
+     'if (node == NULL || node->kind != OS64_HTML_DOCUMENT || !d_same_cluster(entry->dom, dom))',
+     'if (false)'),
+    ('members-location-document-as-window', 'members', 'window',
+     'd_accessor(dom, ctx, document_prototype, "location", location_property, LOCATION_OF_DOCUMENT, true) < 0',
+     'd_accessor(dom, ctx, document_prototype, "location", location_property, LOCATION_OF_WINDOW, true) < 0'),
 ]
 
 # Runtime output is bounded independently of compiler object sizes. Never read
@@ -645,7 +655,7 @@ def child_limits():
 if args.only:
     mutants=[m for m in mutants if args.only in m[0]]
 else:
-    chosen='realms' if args.realms else 'reclaim' if args.reclaim else 'events' if args.events else 'turn' if args.turn else 'fullscreen' if args.fullscreen else 'mse' if args.mse else 'messages' if args.messages else 'made' if args.made else 'birth' if args.birth else 'methods' if args.methods else 'sheets' if args.sheets else 'names' if args.names else 'base'
+    chosen='realms' if args.realms else 'reclaim' if args.reclaim else 'events' if args.events else 'turn' if args.turn else 'fullscreen' if args.fullscreen else 'mse' if args.mse else 'messages' if args.messages else 'made' if args.made else 'birth' if args.birth else 'methods' if args.methods else 'sheets' if args.sheets else 'names' if args.names else 'members' if args.members else 'base'
     mutants=[m for m in mutants if m[1]==chosen]
 
 def mode_of(m): return args.probe or PROBES[m[1]]

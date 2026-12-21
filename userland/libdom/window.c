@@ -514,12 +514,28 @@ static JSValue window_member(JSContext *ctx, JSValueConst self, int argc, JSValu
 
 /* location itself: reading answers the object, assigning navigates, on
  * window and on document alike. A document with no window has none: it
- * reads null, and assigning to it is assigning to null's href. */
+ * reads null, and assigning to it is assigning to null's href. Window's
+ * accessor has its receiver checked as every window member's is
+ * (d_member_callback); Document.prototype's answers for a document of
+ * this binding cluster and refuses anything else, as WebIDL refuses a
+ * receiver that does not implement the interface, so the setter taken off
+ * the prototype cannot navigate the page from a plain object. A document
+ * answers for the window of the cluster member that owns it. */
+enum { LOCATION_OF_WINDOW, LOCATION_OF_DOCUMENT };
 static JSValue location_property(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv,
                                  int magic, JSValue *data)
 {
     os64_dom_t *dom = d_member_callback(ctx, self, &magic, data, OS64_JS_ABI_ID);
     if (dom == NULL) return JS_EXCEPTION;
+    if ((magic & ~D_SET) == LOCATION_OF_DOCUMENT) {
+        DValue *entry = JS_GetOpaque(self, dom->node_class);
+        const os64_html_node_t *node = entry != NULL ? entry->node : NULL;
+        if (node == NULL || node->kind != OS64_HTML_DOCUMENT || !d_same_cluster(entry->dom, dom))
+            return d_throw_receiver(ctx, "Expected a Document receiver");
+        // A document no member of the cluster owns is windowless, below.
+        os64_dom_t *owner = d_owner(dom, node);
+        if (owner != NULL) dom = owner;
+    }
     if (windowless(dom, self))
         return magic & D_SET ? JS_ThrowTypeError(ctx, "This document has no location") : JS_NULL;
     if (!d_member_access(dom, ctx, true)) return JS_EXCEPTION;
@@ -908,8 +924,8 @@ int d_window_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     /* history is a read-only accessor (HTML § Window): an assignment to it
      * is ignored outside strict mode, a TypeError in it. Its getter answers
      * the receiver's retained History object through d_held_getter. */
-    if (d_accessor(dom, ctx, global, "location", location_property, 0, true) < 0 ||
-        d_accessor(dom, ctx, document_prototype, "location", location_property, 0, true) < 0 ||
+    if (d_accessor(dom, ctx, global, "location", location_property, LOCATION_OF_WINDOW, true) < 0 ||
+        d_accessor(dom, ctx, document_prototype, "location", location_property, LOCATION_OF_DOCUMENT, true) < 0 ||
         d_held_getter(dom, ctx, global, "history", dom->history->value,
                       JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE) < 0 ||
         d_accessor(dom, ctx, global, "status", window_member, W_STATUS, true) < 0 ||
