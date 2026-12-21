@@ -516,6 +516,35 @@ static void transitions_event_cases(void) {
           "transitions events from a frame's callback: run, start and end, though made at the step's time");
     probe_drop();
 
+    /* A listener that comes after a transition was cancelled unheard: the
+     * host settles the record at the next frame, no step being owed, and
+     * nothing lays the page out again to drop it, so the step the listener
+     * brings lists it settled and takes it where it stands (§ 8's
+     * seeding): nothing of it is sent. */
+    now_ms=1000;
+    probe_page("<!doctype html><style>body{margin:0}#a{transition:width 1s linear;width:100px;height:10px}"
+               "#a.off{width:300px}</style><div id=a></div><p id=log>-</p><script>"
+               "var L=document.getElementById('log'),a=document.getElementById('a');"
+               "setTimeout(()=>{for(const t of ['transitionrun','transitionstart','transitionend','transitioncancel'])"
+               "a.addEventListener(t,e=>{L.textContent+=e.type+':'+e.elapsedTime+'|'});},100);</script>",true);
+    script_turn();
+    check(os64_html_set_attr(g.page.way.doc,probe_id("a"),"class","off",3)==OS64_HTML_OK && script_rebuild(),
+          "transitions events heard late: a class change is laid out");
+    tr_window_pass(1016);
+    now_ms=1050;
+    check(os64_html_set_attr(g.page.way.doc,probe_id("a"),"style","display:none",12)==OS64_HTML_OK && script_rebuild(),
+          "transitions events heard late: hidden, unheard");
+    for(uint64_t at=1064;at<=1096;at+=16)
+        tr_window_pass(at);
+    flow_css_transition_t settled={0};
+    check(flow_timeline_transition_at(g.page.timeline,0,&settled) && settled.reported,
+          "transitions events heard late: cancelled unheard, the record settled and still listed");
+    tr_window_pass(1112);
+    tr_window_pass(1128);
+    check(os64_streq(probe_text_of("log"),"-"),
+          "transitions events heard late: a listener after the cancel hears nothing of it");
+    probe_drop();
+
     /* Animations off (§ 6): born finished, and its three events at once. */
     s_animations=false;
     now_ms=1000;

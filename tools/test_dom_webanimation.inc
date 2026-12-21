@@ -1324,6 +1324,20 @@ static void wa_tr_events(void)
         "transitionend:opacity:0.3:two,transitionend:opacity:0.2:one',log.join());log.length=0;",
         "web animations: transitions: a delay's run then start; a negative delay's elapsed time");
     wa_tr_clear(&f, 4400);
+    /* Frames held off: one with a delay of 100 started at 4416 and one
+     * with none started at 4466 are first seen by one step, at 4600. The
+     * delayed one's start is at its delay's end, 4516, so the other's run
+     * and start, at 4466, come between its run and its start. */
+    p2b_ms = 4600; p2b_us = 4600000;
+    wa_tr_add(33, one, "opacity", 4410, 4416, 100, 300);
+    wa_tr_add(34, two, "opacity", 4460, 4466, 0, 300);
+    wa_step(&f, "web animations: transitions: two first seen by one step");
+    p2b_script(&f,
+        "assert(log.map(s=>s.split(':').slice(0,4).join(':')).join()==='transitionrun:opacity:0:one,"
+        "transitionrun:opacity:0:two,transitionstart:opacity:0:two,transitionstart:opacity:0:one',"
+        "log.join());log.length=0;",
+        "web animations: transitions: a delayed start comes at its delay's end, after a later run");
+    wa_tr_clear(&f, 4900);
     /* Chrome o10, o11: display:none or removal cancels, at the active time
      * then. The host keeps the cancelled record listed until a step has
      * listed it so; one cancelled by a layout after a step (a timer's

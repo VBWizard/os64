@@ -350,7 +350,7 @@ mutants = [
     # ── C: a pseudo-element's CSS animations ────────────────────────────
     ('pseudo-not-animated', STYLE_C,
      '    if (!animate(c, el, which, &sp, &ua, &of->style, of->lays_out_items, false, &moved, &motion))\n        return false;\n',
-     '', [FLOW_MOTION]),
+     '    (void)moved;\n', [FLOW_MOTION]),
     ('pseudo-records-seen-by-scripts', MOTION_C,
      '        FRecord *r = record_add(t, n, pseudo, an->timing.name.text, an->timing.name.len, was,\n'
      '                                pseudo == GARB_PSEUDO_NONE);',

@@ -380,7 +380,7 @@ mutants = [
      '        tr_events(dom, &r, i, now, seeding && r.id <= listed);', DOM),
     ('a-listener-hears-the-past', WA,
      '        tr_events(dom, &r, i, now, seeding && (r.id <= listed || r.settled));',
-     '        tr_events(dom, &r, i, now, false);', DOM),
+     '        (void)listed; (void)seeding;\n        tr_events(dom, &r, i, now, false);', DOM),
     ('a-pending-step-is-not-due', WA,
      '    if (tr_heard && dom->wa_tr_pending) return 0;',
      '', DOM),
