@@ -422,9 +422,13 @@ static inline void f_props_remove(FProps *p, garb_prop_t prop)
 // descendants' transitions (TRANSITIONS.md § 3, Transitions 1 § 3: an
 // after-change style inherits from the parent's after-change style).
 // `anim` those a CSS animation or a script's effect supplies at the
-// layout's time (FMotion.effect): the event's before- and after-change
-// styles both hold the animation's value at its time, so a descendant
-// that takes one from its parent does not compare it. `tr` those a pending
+// layout's time (FMotion.effect), and `attached` those of every animation
+// and effect still on an element, in effect or not (f_motion_attached).
+// What a descendant takes of an animation changes like any other value at
+// a style change, so putting one on above or taking it off transitions;
+// what changes because an animation's time moved — while one still on
+// above supplied the longhand, on screen or now — starts nothing
+// (transitions_step). `tr` those a pending
 // or running transition sets, which leaves the parent's after-change style
 // out: a descendant that takes one takes its after-change value from
 // `tr_after`, the after-change style they came down from. An element
@@ -443,18 +447,22 @@ static inline void f_props_remove(FProps *p, garb_prop_t prop)
 // transition's, its own or one above (with a font-size of its own, only
 // one worked from its parent's, font_size_follows). Its children's font
 // sizes start from it. `font_here` is `font` before the element's own
-// transitions joined it: while it is set, no longhand of the element that
-// may hold a length is compared (may_hold_length), as those it takes of
-// motion above are not. A length in `rem` moves with the ROOT element's
-// font size instead, whatever font sizes lie between: `root_font` says
-// motion moves that one (`font` at the root, its own transitions joined),
-// and it is handed down unchanged, no descendant's own font size cutting
-// it; while it is set, no longhand that may hold a length is compared
-// below the root.
+// transitions joined it: while the tree on screen had it set, no longhand
+// of the element that may hold a length starts a transition
+// (may_hold_length, transitions_step).
+// `font_attached` says, as `font` reaches the element, that an animation
+// on an element above or its own moves its font size or would, in effect
+// or not. A length in `rem` moves with the ROOT element's font size
+// instead, whatever font sizes lie between: `root_font` says motion moves
+// that one (`font` at the root, its own transitions joined) and
+// `root_attached` is `font_attached` at the root, both handed down
+// unchanged, no descendant's own font size cutting them; while the tree on
+// screen had `root_font` set, no longhand that may hold a length starts a
+// transition below the root.
 typedef struct {
-    const FProps *anim, *tr;
+    const FProps *anim, *tr, *attached;
     const flow_style_t *tr_after;
-    bool font, font_here, root_font;
+    bool font, font_here, root_font, font_attached, root_attached;
 } FMovedDown;
 
 // The timeline's record of one running animation: when it started, and
@@ -611,6 +619,10 @@ uint8_t f_motion_effects(const FMotion *m, double now);
 // animation answers once its record is on the layout's timeline
 // (f_timeline_element).
 void f_motion_in_effect(const FMotion *m, double now, FProps *into);
+// The longhands `m`'s animations and script effects (not its transitions)
+// animate, joined to `into`: those of each one not cancelled, in effect or
+// not — what stays on the element until a style change takes it off.
+void f_motion_attached(const FMotion *m, FProps *into);
 // Whether every property `m`'s animations set only repaints where the
 // element, and what it holds, already draw — colours, opacity,
 // visibility, a background's or a mask's position and size, the corners'
@@ -736,17 +748,21 @@ typedef struct {
 // § 5): `before`, the before-change style with each of its records' value
 // at the layout's time laid in; `after`, the after-change style, whose
 // `transition-*` lists decide; `skip`, longhands not compared (an
-// animation of the element's own sets them, now or on screen, or the
-// element inherits them from an ancestor's animation, FMovedDown); its
-// records `old`; `modern_off`, the names read as the cascade read them
-// (garb_env_t). Out: each record's fate, and the transitions started, in
+// animation of the element's own sets them, now or on screen, or one above
+// supplied them on screen or supplies them now while it stays on,
+// FMovedDown); `stale`, those whose before-change value is a frame behind
+// (transitions_step): rule 1 starts none of them, while rule 4 answers a
+// live record of one; `held`, those the element takes of motion above
+// now, whose live records are left as they are (rule 4 answers none of
+// them, Chrome t14 p06) while rule 1 compares them; its records `old`;
+// `modern_off`, the names read as the cascade read them (garb_env_t). Out: each record's fate, and the transitions started, in
 // `starts` (room for GARB_NPROPS), the start value of each `before`'s. `alloc` and `ctx` give a test of
 // whether two values interpolate the room its lists take, which is
 // counted against the style pass's budget (a value with no room left does
 // not interpolate, and starts nothing).
 typedef struct {
     const flow_style_t *before, *after;
-    const FProps *skip;
+    const FProps *skip, *stale, *held;
     bool modern_off;
     const FTrOld *old;
     int32_t nold;

@@ -78,8 +78,8 @@ void f_transitions_change(FTrChange *c)
             c->fate[j] = F_TR_CANCEL;   // rule 3
             continue;
         }
-        if (f_props_has(c->skip, p) || f_value_same(p, o->end, c->after))
-            continue;                   // rule 5, or not compared
+        if (f_props_has(c->skip, p) || f_props_has(c->held, p) || f_value_same(p, o->end, c->after))
+            continue;                   // rule 5, not compared, or held by motion above
         // Rule 4: `before` holds the record's value now.
         f_props_add(&handled, p);
         c->fate[j] = F_TR_CANCEL;
@@ -112,7 +112,8 @@ void f_transitions_change(FTrChange *c)
             f_props_add(&carried, c->old[j].prop);
     for (int p = 0; p < GARB_NPROPS; p++) {
         if (item[p] < 0 || f_props_has(&handled, (garb_prop_t)p) || f_props_has(&carried, (garb_prop_t)p) ||
-            f_props_has(c->skip, (garb_prop_t)p) || f_value_same((garb_prop_t)p, c->before, c->after))
+            f_props_has(c->skip, (garb_prop_t)p) || f_props_has(c->stale, (garb_prop_t)p) ||
+            f_value_same((garb_prop_t)p, c->before, c->after))
             continue;
         double duration, delay;
         garb_easing_t easing;

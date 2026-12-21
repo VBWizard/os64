@@ -513,6 +513,246 @@ static int trans_red(const Trans *t, const char *id)
     return s != NULL ? (int)((s->color >> 16) & 0xff) : -1;
 }
 
+// Frames every 16 ms from `from` to `to`.
+static void trans_frames(Trans *t, uint64_t from, uint64_t to)
+{
+    for (uint64_t now = from; now <= to; now += 16)
+        trans_frame(t, now);
+}
+
+// ── An animation put on above, or taken off ─────────────────────────────
+//
+// What an element takes of an animation above changes like any other
+// value at a style change: putting the animation on starts the element's
+// transition once, and taking it off starts another; the frames between,
+// the animation's time moving, start nothing (TRANSITIONS.md § 3, Chrome
+// t14 p01, p02, p07, p09, p12, p13). A live record is left as it is when
+// an animation arrives above it (p06), and what an element's own
+// animation supplied never transitions (p05, p08), nor do the lengths
+// its own font size's animation moves (p14). The lengths worked
+// from a font size an animation moved start nothing when it is taken off,
+// where Chrome starts one (§ 12, p10, p11).
+
+#define TR_RED "@keyframes red{from,to{color:rgb(255,0,0)}}"
+
+static void transition_put_on_cases(void)
+{
+    Trans t;
+    // A colour animation put on the parent, then taken off.
+    trans_open(&t, TR_STYLE TR_RED "#p{color:rgb(0,0,255)}#p.on{animation:red 10s}"
+                            "#c{transition:color 1s linear}</style><div id=p><span id=c>x</span></div>", 0);
+    trans_frame(&t, 16);
+    trans_set(&t, "p", "class", "on", 24);
+    expect_int("transitions: an animation put on above starts one", (long)trans_counts(&t).started, 1);
+    trans_frames(&t, 32, 512);
+    // Started at the frame after, 32 ms: 480 ms in at 512.
+    expect_near("transitions: the child runs to the animation's colour", trans_red(&t, "c"), 122, 2);
+    trans_frames(&t, 528, 1200);
+    expect_int("transitions: the animation's frames start nothing more", (long)trans_counts(&t).started, 1);
+    expect_int("transitions: the child shows the parent's animation", trans_red(&t, "c"), 255);
+    trans_set(&t, "p", "class", "", 1208);
+    expect_int("transitions: an animation taken off above starts one", (long)trans_counts(&t).started, 2);
+    expect_int("transitions: the child starts from the animation's colour", trans_red(&t, "c"), 255);
+    trans_frames(&t, 1216, 1696);
+    expect_near("transitions: and runs to the parent's own", trans_red(&t, "c"), 133, 2);
+    close_trans(&t);
+
+    // Taken off two levels up, through a parent with no transition.
+    trans_open(&t, TR_STYLE TR_RED "#p{color:rgb(0,0,255)}#p.on{animation:red 10s}"
+                            "#c{transition:color 1s linear}</style>"
+                            "<div id=p class=on><div id=m><span id=c>x</span></div></div>", 0);
+    trans_frames(&t, 16, 48);
+    expect_int("transitions: an animation on above from the first layout starts nothing",
+               (long)trans_counts(&t).started, 0);
+    trans_set(&t, "p", "class", "", 56);
+    expect_int("transitions: an animation taken off two levels up starts one", (long)trans_counts(&t).started, 1);
+    trans_frames(&t, 64, 544);
+    expect_near("transitions: the grandchild runs to the parent's own colour", trans_red(&t, "c"), 133, 2);
+    close_trans(&t);
+    // The parent between transitioning too: both start (p12).
+    trans_open(&t, TR_STYLE TR_RED "#p{color:rgb(0,0,255)}#p.on{animation:red 10s}"
+                            "#m,#c{transition:color 1s linear}</style>"
+                            "<div id=p class=on><div id=m><span id=c>x</span></div></div>", 0);
+    trans_frames(&t, 16, 48);
+    trans_set(&t, "p", "class", "", 56);
+    expect_int("transitions: taken off two levels up, the parent between starts one too",
+               (long)trans_counts(&t).started, 2);
+    close_trans(&t);
+
+    // Its own animation taken off over its own transition: nothing
+    // starts, its own colour at once (p08).
+    trans_open(&t, TR_STYLE TR_RED "#a{color:rgb(0,0,255);transition:color 1s linear}#a.on{animation:red 10s}"
+                            "</style><div id=a class=on>x</div>", 0);
+    trans_frames(&t, 16, 48);
+    trans_set(&t, "a", "class", "", 56);
+    expect_int("transitions: its own animation taken off starts nothing", (long)trans_counts(&t).started, 0);
+    expect_int("transitions: and shows its own colour at once", trans_red(&t, "a"), 0);
+    close_trans(&t);
+
+    // An animation whose first value is the child's own, put on above:
+    // no change at the style change, and its frames start nothing (p04:
+    // Chrome starts one at the first frame, § 12).
+    trans_open(&t, TR_STYLE "@keyframes tored{to{color:rgb(255,0,0)}}#p{color:rgb(0,0,255)}"
+                            "#p.on{animation:tored 1s linear}#c{transition:color 1s linear}</style>"
+                            "<div id=p><span id=c>x</span></div>", 0);
+    trans_frame(&t, 16);
+    trans_set(&t, "p", "class", "on", 24);
+    trans_frames(&t, 32, 512);
+    expect_int("transitions: an animation from the child's own value starts nothing",
+               (long)trans_counts(&t).started, 0);
+    expect_int("transitions: the child follows the parent's animation", trans_red(&t, "c"), trans_red(&t, "p"));
+    close_trans(&t);
+
+    // Put on above in a delay it does not fill: nothing changes at the
+    // style change, and its first frame after the delay starts nothing.
+    trans_open(&t, TR_STYLE TR_RED "#p{color:rgb(0,0,255)}#p.on{animation:red 10s 100ms}"
+                            "#c{transition:color 1s linear}</style><div id=p><span id=c>x</span></div>", 0);
+    trans_frame(&t, 16);
+    trans_set(&t, "p", "class", "on", 24);
+    trans_frames(&t, 32, 400);
+    expect_int("transitions: an animation's delay ending above starts nothing", (long)trans_counts(&t).started, 0);
+    expect_int("transitions: the child shows it", trans_red(&t, "c"), 255);
+    close_trans(&t);
+
+    // A brief animation put on above, ending with no fill: its end starts
+    // nothing in the frame it comes. The record the put-on started is
+    // reversed at the next frame, back to the parent's own colour, where
+    // Chrome lets it run to its end and then shows that colour at once
+    // (p13, § 12).
+    trans_open(&t, TR_STYLE TR_RED "#p{color:rgb(0,0,255)}#p.on{animation:red 100ms}"
+                            "#c{transition:color 1s linear}</style><div id=p><span id=c>x</span></div>", 0);
+    trans_frame(&t, 16);
+    trans_set(&t, "p", "class", "on", 24);
+    trans_frames(&t, 32, 128);
+    expect_int("transitions: an animation above ending with no fill starts nothing",
+               (long)trans_counts(&t).started, 1);
+    trans_frame(&t, 144);
+    expect_int("transitions: the next frame reverses the put-on's record", (long)trans_counts(&t).started, 2);
+    trans_frames(&t, 160, 1200);
+    expect_int("transitions: past it, the parent's own colour", trans_red(&t, "c"), 0);
+    expect_int("transitions: and nothing more started", (long)trans_counts(&t).started, 2);
+    close_trans(&t);
+
+    // Put on above while the child's transition of that colour runs: the
+    // record is left, and runs on to its end beneath the animation's value
+    // (p06).
+    trans_open(&t, TR_STYLE TR_RED "#p{color:rgb(0,0,255)}#p.green{color:rgb(0,255,0)}"
+                            "#p.green.on{animation:red 10s}#c{transition:color 1s linear}</style>"
+                            "<div id=p><span id=c>x</span></div>", 0);
+    trans_frame(&t, 16);
+    trans_set(&t, "p", "class", "green", 24);
+    trans_frames(&t, 32, 256);
+    trans_set(&t, "p", "class", "green on", 264);
+    expect_int("transitions: an animation put on above a running transition starts nothing",
+               (long)trans_counts(&t).started, 1);
+    expect_int("transitions: the record runs on", trans_counts(&t).live, 1);
+    trans_frames(&t, 272, 1104);
+    expect_int("transitions: and ends", trans_counts(&t).live, 0);
+    expect_int("transitions: having started nothing more", (long)trans_counts(&t).started, 1);
+    close_trans(&t);
+
+    // A font size's animation put on above: the lengths worked from it
+    // start one; its frames, moving the font size on, start nothing;
+    // taken off, they start nothing and stand at the font size's own at
+    // once (§ 12).
+    trans_open(&t, TR_STYLE "@keyframes fs{from{font-size:30px}to{font-size:40px}}#p{font-size:10px}"
+                            "#p.on{animation:fs 10s linear}#c{width:10em;transition:width 1s linear}</style>"
+                            "<div id=p><div id=c></div></div>", 0);
+    trans_frame(&t, 16);
+    trans_set(&t, "p", "class", "on", 24);
+    expect_int("transitions: a font size's animation put on above starts one", (long)trans_counts(&t).started, 1);
+    trans_frames(&t, 32, 512);
+    expect_near("transitions: a length in em runs to the animated font size's", trans_width(&t, "c"), 196, 2);
+    trans_frames(&t, 528, 1200);
+    expect_int("transitions: the font size's frames start nothing more", (long)trans_counts(&t).started, 1);
+    // 30 px and a tenth of 10 px a second, 1176 ms in.
+    expect_near("transitions: a length in em under an animated font size", trans_width(&t, "c"), 311, 1);
+    trans_set(&t, "p", "class", "", 1208);
+    expect_int("transitions: a font size's animation taken off above starts nothing",
+               (long)trans_counts(&t).started, 1);
+    expect_int("transitions: its lengths stand at the font size's own at once", trans_width(&t, "c"), 100);
+    close_trans(&t);
+    // Taken off while the length's record runs: the record answers the
+    // change as any does, reversed to the font size's own.
+    trans_open(&t, TR_STYLE "@keyframes fs{from,to{font-size:30px}}#p{font-size:10px}#p.on{animation:fs 10s}"
+                            "#c{width:10em;transition:width 1s linear}</style>"
+                            "<div id=p><div id=c></div></div>", 0);
+    trans_frame(&t, 16);
+    trans_set(&t, "p", "class", "on", 24);
+    trans_frames(&t, 32, 256);
+    trans_set(&t, "p", "class", "", 264);
+    expect_int("transitions: taken off while its length runs, the record is reversed",
+               (long)trans_counts(&t).started, 2);
+    trans_frames(&t, 272, 1104);
+    expect_int("transitions: and the length ends at the font size's own", trans_width(&t, "c"), 100);
+    close_trans(&t);
+
+    // Its own font size's animation put on: its lengths in em start
+    // nothing (p14, Chrome and Firefox both).
+    trans_open(&t, TR_STYLE "@keyframes fs{from,to{font-size:30px}}#a{font-size:10px;width:10em;"
+                            "transition:width 1s linear}#a.on{animation:fs 10s}</style><div id=a></div>", 0);
+    trans_frame(&t, 16);
+    trans_set(&t, "a", "class", "on", 24);
+    trans_frames(&t, 32, 200);
+    expect_int("transitions: its own font size's animation starts nothing in its lengths",
+               (long)trans_counts(&t).started, 0);
+    close_trans(&t);
+
+    // Put on above while the length's own transition runs: the record is
+    // left, as a colour's is (p06).
+    trans_open(&t, TR_STYLE "@keyframes fs{from,to{font-size:30px}}#p{font-size:10px}#p.on{animation:fs 10s}"
+                            "#c{width:10em;transition:width 1s linear}#c.w{width:20em}</style>"
+                            "<div id=p><div id=c></div></div>", 0);
+    trans_frame(&t, 16);
+    trans_set(&t, "c", "class", "w", 24);
+    trans_frames(&t, 32, 256);
+    trans_set(&t, "p", "class", "on", 264);
+    expect_int("transitions: a font size's animation put on above a running length starts nothing",
+               (long)trans_counts(&t).started, 1);
+    close_trans(&t);
+    // Put on above in a delay it does not fill, and the root's the same:
+    // the first frame after the delay starts nothing in the lengths.
+    trans_open(&t, TR_STYLE "@keyframes fs{from,to{font-size:30px}}#p{font-size:10px}"
+                            "#p.on{animation:fs 10s 100ms}#c{width:10em;transition:width 1s linear}</style>"
+                            "<div id=p><div id=c></div></div>", 0);
+    trans_frame(&t, 16);
+    trans_set(&t, "p", "class", "on", 24);
+    trans_frames(&t, 32, 400);
+    expect_int("transitions: a font size's delay ending above starts nothing", (long)trans_counts(&t).started, 0);
+    expect_int("transitions: the length follows it", trans_width(&t, "c"), 300);
+    close_trans(&t);
+    trans_open(&t, "<!doctype html><html id=r><style>body{margin:0} div{width:100px;height:40px}"
+                   "@keyframes fs{from,to{font-size:30px}}html{font-size:10px}html.on{animation:fs 10s 100ms}"
+                   "body{font-size:16px}#c{width:10rem;transition:width 1s linear}</style><div id=c></div>", 0);
+    trans_frame(&t, 16);
+    trans_set(&t, "r", "class", "on", 24);
+    trans_frames(&t, 32, 400);
+    expect_int("transitions: the root's font size delay ending starts nothing in rem",
+               (long)trans_counts(&t).started, 0);
+    expect_int("transitions: the length in rem follows it", trans_width(&t, "c"), 300);
+    close_trans(&t);
+
+    // The root's font size animation put on: a length in rem starts one,
+    // then taken off, starts nothing.
+    trans_open(&t, "<!doctype html><html id=r><style>body{margin:0} div{width:100px;height:40px}"
+                   "@keyframes fs{from,to{font-size:30px}}html{font-size:10px}html.on{animation:fs 10s}"
+                   "body{font-size:16px}#c{width:10rem;transition:width 1s linear}</style><div id=c></div>", 0);
+    trans_frame(&t, 16);
+    trans_set(&t, "r", "class", "on", 24);
+    expect_int("transitions: the root's font size animation put on starts one in rem",
+               (long)trans_counts(&t).started, 1);
+    trans_frames(&t, 32, 512);
+    expect_near("transitions: a length in rem runs to the root's animated font size", trans_width(&t, "c"), 196, 2);
+    trans_frames(&t, 528, 1200);
+    expect_int("transitions: the root's frames start nothing more", (long)trans_counts(&t).started, 1);
+    trans_set(&t, "r", "class", "", 1208);
+    expect_int("transitions: the root's animation taken off starts nothing in rem",
+               (long)trans_counts(&t).started, 1);
+    expect_int("transitions: a length in rem stands at the root's own at once", trans_width(&t, "c"), 100);
+    close_trans(&t);
+}
+#undef TR_RED
+
 static void transition_inherit_cases(void)
 {
     Trans t;
@@ -630,45 +870,7 @@ static void transition_inherit_cases(void)
     expect_int("transitions: and stand at the end font size's", trans_width(&t, "c"), 300);
     close_trans(&t);
 
-    // An animation taken off the parent: what it set is no before-change
-    // value (Codex #921). The child shows the parent's colour at once.
-    trans_open(&t, TR_STYLE "@keyframes red{from,to{color:rgb(255,0,0)}}#p{color:rgb(0,0,255)}"
-                            "#p.on{animation:red 10s}#c{transition:color 1s linear}</style>"
-                            "<div id=p class=on><span id=c>x</span></div>", 0);
-    trans_frame(&t, 16);
-    trans_frame(&t, 32);
-    expect_int("transitions: the child shows the parent's animation", trans_red(&t, "c"), 255);
-    trans_set(&t, "p", "class", "", 48);
-    expect_int("transitions: an animation taken off above starts nothing", (long)trans_counts(&t).started, 0);
-    expect_int("transitions: the child shows the parent's own colour at once", trans_red(&t, "c"), 0);
-    close_trans(&t);
-    // Two levels up.
-    trans_open(&t, TR_STYLE "@keyframes red{from,to{color:rgb(255,0,0)}}#p{color:rgb(0,0,255)}"
-                            "#p.on{animation:red 10s}#c{transition:color 1s linear}</style>"
-                            "<div id=p class=on><div id=m><span id=c>x</span></div></div>", 0);
-    trans_frame(&t, 16);
-    trans_frame(&t, 32);
-    trans_set(&t, "p", "class", "", 48);
-    expect_int("transitions: an animation taken off two levels up starts nothing", (long)trans_counts(&t).started,
-               0);
-    expect_int("transitions: the grandchild shows its colour at once", trans_red(&t, "c"), 0);
-    close_trans(&t);
-    // A font size's animation put on above, then taken off: the lengths
-    // worked from it are compared at neither change.
-    trans_open(&t, TR_STYLE "@keyframes fs{from,to{font-size:30px}}#p{font-size:10px}#p.on{animation:fs 10s}"
-                            "#c{width:10em;transition:width 1s linear}</style>"
-                            "<div id=p><div id=c></div></div>", 0);
-    trans_frame(&t, 16);
-    trans_set(&t, "p", "class", "on", 24);
-    expect_int("transitions: a font size's animation put on above starts nothing", (long)trans_counts(&t).started,
-               0);
-    trans_frame(&t, 32);
-    expect_int("transitions: a length in em under an animated font size", trans_width(&t, "c"), 300);
-    trans_set(&t, "p", "class", "", 48);
-    expect_int("transitions: a font size's animation taken off above starts nothing", (long)trans_counts(&t).started,
-               0);
-    expect_int("transitions: its lengths stand at the font size's own at once", trans_width(&t, "c"), 100);
-    close_trans(&t);
+    transition_put_on_cases();
 
     // A length in `rem` moves with the root's font size, whatever font
     // size lies between (Codex #921): the root animating it, body's own in
