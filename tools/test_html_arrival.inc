@@ -86,6 +86,9 @@ static void t_arrival_construction(void)
     check(os64_html_parser_abandon(p) == doc, "abandon answers the arena");
     check(arena_same(before, arena_read(doc)) && d->writers == 0 && d->arrival == NULL && d->parser == NULL,
           "an abandon before the promote leaves the arena as it read, its accounting too");
+    check(os64_html_document_may_promote(doc, NULL) == OS64_HTML_BAD_ARGUMENT &&
+              os64_html_document_promote(doc, NULL) == OS64_HTML_BAD_ARGUMENT,
+          "no parser is refused in an arena with no arrival");
     expect_tree(doc->document, "#document[<html>[<head><body>]]", "the born document is untouched");
     links_ok(d, doc->document, 0);
     // The arenas this driver cannot build, an XML document's and a

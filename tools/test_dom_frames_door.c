@@ -2528,8 +2528,8 @@ static void door_net_cancel(void *opaque, uint64_t id)
 }
 
 /* The about:blank a frame is born with, of origin a.test, with Range on so
- * that the Selection holds a range, in an initial context under frame
- * `frame` of the page. */
+ * that the Selection holds a range, its load done, in an initial context
+ * under frame `frame` of the page. */
 typedef struct {
     os64_dom_child_t child;
     os64_html_document_t *document;
@@ -2543,6 +2543,7 @@ static DoorBlank door_blank(DoorPage *page, const char *frame)
     b.document = d.document;
     os64_dom_options_t options = door_options("about:blank", page->modern);
     options.ranges = true;
+    options.readiness = OS64_DOM_COMPLETE;
     os64_dom_installation_t installation = door_installation();
     os64_js_outcome_t out;
     b.child = os64_dom_create_child_with_origin(page->cluster, d.document, d.state, &options, &installation,
@@ -2685,6 +2686,7 @@ static void door_keep_cases(door_settled_fn settled, door_cut_fn cut, door_cut_e
     door_run(realm,
         "globalThis.w=window;globalThis.d1=document;globalThis.E=Element;globalThis.loc=location;"
         "globalThis.hist=history;globalThis.perf=performance;globalThis.nav=navigator;"
+        "assert(document.readyState==='complete','the about:blank has loaded');"
         "globalThis.sel=getSelection();const p=document.createElement('p');p.id='old';p.textContent='old';"
         "document.body.appendChild(p);sel.selectAllChildren(p);assert(window.old===p,'named before');"
         "try{history.replaceState({a:1},'')}catch(e){}"
@@ -2954,6 +2956,66 @@ static void door_keep_timeout_cases(door_settled_fn settled)
     door_check(settled(), "frames door keep timeout: teardown returns every allocation");
 }
 
+/* The commit refuses an arrival whose parse has begun, a request started
+ * since the prepare, and a record whose context has moved on to another
+ * document, and a refusal changes nothing. The census, on throughout, is
+ * told of the arrived document by the commit that brings it. */
+static void door_keep_commit_refusals(door_settled_fn settled)
+{
+    DoorPage page;
+    os64_js_outcome_t out;
+    door_check(door_open(&page, true, true) && door_root(&page), "frames door keep commit refusals: parent");
+    DoorBlank blank = door_blank(&page, "one");
+    os64_dom_t *window = blank.child.binding;
+    DoorNet net = {0};
+    os64_dom_network_t network = {.start = door_net_start, .cancel = door_net_cancel, .opaque = &net};
+    os64_dom_set_network(window, &network);
+    static char heard[256];
+    heard[0] = 0;
+    door_census(window, heard);
+    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE};
+    os64_dom_keep_t *keep = os64_dom_context_keep_prepare(blank.context, 1, window, &arrival, &out);
+    os64_dom_keep_t *outlived = os64_dom_context_keep_prepare(blank.context, 1, window, &arrival, &out);
+    door_check(keep && outlived, "frames door keep commit refusals: two records");
+    os64_html_parser_t *parser = door_arrival_parser(blank.document);
+    door_check(parser && os64_html_parser_feed(parser, "<", 1) == OS64_HTML_OK &&
+        os64_dom_context_keep_commit(keep, parser, &out) == OS64_JS_BAD_ARGUMENT,
+        "frames door keep commit refusals: an arrival whose parse has begun");
+    os64_html_parser_abandon(parser);
+    door_run(blank.child.realm, "globalThis.ran=[];fetch('https://a.test/late').catch(e=>ran.push(e.name));",
+        "frames door keep commit refusals: a request after the prepare");
+    parser = door_arrival_parser(blank.document);
+    door_check(net.started == 1 && parser && os64_dom_context_keep_commit(keep, parser, &out) == OS64_JS_BAD_ARGUMENT,
+        "frames door keep commit refusals: a request started since the prepare");
+    door_check(os64_dom_context_generation(blank.context) == 1 && os64_dom_context_keeps(blank.context, 1, &page.a) &&
+        net.cancelled == 0, "frames door keep commit refusals: neither changed anything");
+    os64_dom_context_keep_abandon(keep);
+    keep = os64_dom_context_keep_prepare(blank.context, 1, window, &arrival, &out);
+    door_check(keep && os64_dom_context_keep_commit(keep, parser, &out) == OS64_JS_OK && net.cancelled == 1,
+        "frames door keep commit refusals: a record prepared with the request out commits");
+    door_arrival_feed(parser, door_arrived_html);
+    unsigned fired = 0;
+    while (os64_dom_message_fire(window, &out) && fired < 4) fired++;
+    door_check(fired == 1 && os64_dom_fetches_pending(window) == 0, "frames door keep commit refusals: its failure");
+    /* Nothing is out and the arena's parse is over, so only the record's
+     * own context refuses it. */
+    parser = door_arrival_parser(blank.document);
+    door_check(parser && os64_dom_context_keep_commit(outlived, parser, &out) == OS64_JS_BAD_ARGUMENT &&
+        os64_dom_context_generation(blank.context) == 2,
+        "frames door keep commit refusals: a record its context outlived");
+    os64_html_parser_abandon(parser);
+    os64_dom_context_keep_abandon(outlived);
+    door_run(blank.child.realm,
+        "assert(ran.join()==='TypeError'&&document.getElementById('arrived'),ran.join());",
+        "frames door keep commit refusals: the window shows the arrival, its request cut");
+    heard[0] = 0;
+    door_run(blank.child.realm, "void document.noSuchK;", "frames door keep commit refusals: a miss on the arrival");
+    door_heard_is(heard, "Document.noSuchK", "frames door keep commit refusals: the census hears the arrived document");
+    door_census(window, NULL);
+    door_close(&page);
+    door_check(settled(), "frames door keep commit refusals: teardown returns every allocation");
+}
+
 void dom_frames_door_cases(door_check_fn check, door_settled_fn settled, door_cut_fn cut, door_cut_end_fn cut_end)
 {
     door_check = check;
@@ -2964,6 +3026,7 @@ void dom_frames_door_cases(door_check_fn check, door_settled_fn settled, door_cu
     door_keep_cases(settled, cut, cut_end);
     door_keep_image_cases(settled);
     door_keep_timeout_cases(settled);
+    door_keep_commit_refusals(settled);
     door_tree_cases(settled);
     door_secure_cases(settled);
     door_cluster_refusals(settled);
