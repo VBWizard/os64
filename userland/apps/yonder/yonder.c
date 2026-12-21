@@ -3843,12 +3843,33 @@ typedef struct {
     uint8_t was;                        // IN_CHECK: the box before the click (WAS_*)
     bool held;                          // the primary button was down as it was queued
     uint64_t tick;                      // the window event's enqueue tick, 0 if none (s_event_tick)
+    uint64_t at_us;                     // the input's instant (input_us) for the mouse's own events, else 0
 } Input;
 
 // The window event being handled (window_event): its enqueue tick, which
 // the inputs it queues carry, so what they do can be timed from when the
 // person did it rather than from when the loop got to it; 0 between events.
 static uint64_t s_event_tick;
+// THE INPUT'S INSTANT (CLOCKS.md § 4): while a key or mouse event of the
+// window is handled (s_event_open), input_us reads yonder_now_us once, at
+// the first DOM event made for it, and every DOM event that IS that input
+// carries the same instant as its timeStamp, as other browsers give a
+// pointer's, a mouse's and a click's one stamp. s_event_us is 0 until it is
+// asked for; outside such an event input_us answers 0, and an event is
+// stamped as it is made. The kernel's enqueue tick is 10 ms and drifts from
+// micros(), so the time the event waited in yonder's queue is not in it
+// (DEBTS.md § Clocks).
+static uint64_t s_event_us;
+static bool s_event_open;
+
+static uint64_t input_us(void)
+{
+    if (!s_event_open)
+        return 0;
+    if (s_event_us == 0)
+        s_event_us = yonder_now_us();
+    return s_event_us;
+}
 // Whether the last Tab the window was given was Shift+Tab: a focus that
 // arrives by the keyboard after one came backwards (strips_turn).
 static bool s_tab_back;
@@ -4415,7 +4436,7 @@ static void frame_parse_over(Page *c);
 typedef enum { FRAME_LEAVES_LOADED, FRAME_LEAVES_DEPARTED, FRAME_LEAVES_WAIT_RAN_OUT } frame_leaves_t;
 static void frame_count_leave(Page *c, frame_leaves_t why);
 static void frame_count_join(Page *c);
-static void page_mark(yonder_scripts_t *host, os64_dom_milestone_t which);
+static uint64_t page_mark(yonder_scripts_t *host, os64_dom_milestone_t which);
 static void frame_document_of(Page *c, yonder_frame_document_t *document, char *referrer, size_t cap);
 static uint64_t counter_per_ms(void);
 static uint64_t cost_layout_ticks(void);
@@ -11454,10 +11475,15 @@ static void page_departs(void)
 }
 
 // A milestone of a page's navigation timing (stream_mark's, for a page
-// past its stream, whose host is its own now), reached now.
-static void page_mark(yonder_scripts_t *host, os64_dom_milestone_t which)
+// past its stream, whose host is its own now), reached now. It returns the
+// instant, which the event the milestone begins carries
+// (os64_dom_event_t.at_us), so that event's timeStamp is the milestone
+// exactly, as other browsers give a load's.
+static uint64_t page_mark(yonder_scripts_t *host, os64_dom_milestone_t which)
 {
-    yonder_scripts_mark(host, which, yonder_now_us());
+    uint64_t at = yonder_now_us();
+    yonder_scripts_mark(host, which, at);
+    return at;
 }
 
 // A page is shown: laid out BESIDE the one on screen and swapped in only
@@ -11494,9 +11520,9 @@ static void page_load_fire(Page *p, bool shown)
         os64_js_outcome_t out;
         int64_t began = task_begin(host);
         const os64_html_document_t *doc = page_doc(p);
-        // The document is complete as its load event begins.
-        page_mark(host, OS64_DOM_TIMING_DOM_COMPLETE);
-        page_mark(host, OS64_DOM_TIMING_LOAD_START);
+        // The document is complete as its load event begins: one instant.
+        loaded.at_us = page_mark(host, OS64_DOM_TIMING_DOM_COMPLETE);
+        yonder_scripts_mark(host, OS64_DOM_TIMING_LOAD_START, loaded.at_us);
         yonder_scripts_dispatch(host, NULL, &loaded, NULL, &out);
         page_mark(host, OS64_DOM_TIMING_LOAD_END);
         task_said(host, true, "load", &out, began);
@@ -25936,7 +25962,7 @@ static bool frame_loaded_task(Page *c, uint64_t now, const char **what, os64_js_
     if (c->way.doc == NULL)
         return false;
     os64_dom_event_t loaded = {.type = "DOMContentLoaded", .bubbles = true};
-    page_mark(m, OS64_DOM_TIMING_DOM_CONTENT_LOADED_START);
+    loaded.at_us = page_mark(m, OS64_DOM_TIMING_DOM_CONTENT_LOADED_START);
     bool ran = yonder_frame_dispatch_fire(f, c->way.doc->document, &loaded, out);
     page_mark(m, OS64_DOM_TIMING_DOM_CONTENT_LOADED_END);
     return ran;
@@ -25961,8 +25987,8 @@ static bool frame_load_task(Page *c, const char **what, os64_js_outcome_t *out)
     bool ran = false;
     if (yonder_scripts_alive(m) && c->way.doc != NULL) {
         os64_dom_event_t loaded = {.type = "load"};
-        page_mark(m, OS64_DOM_TIMING_DOM_COMPLETE);
-        page_mark(m, OS64_DOM_TIMING_LOAD_START);
+        loaded.at_us = page_mark(m, OS64_DOM_TIMING_DOM_COMPLETE);
+        yonder_scripts_mark(m, OS64_DOM_TIMING_LOAD_START, loaded.at_us);
         ran = yonder_frame_dispatch_fire(f, NULL, &loaded, out);
         page_mark(m, OS64_DOM_TIMING_LOAD_END);
     }
@@ -28449,10 +28475,16 @@ static void input_queue_in(Page *p, InputKind kind, const os64_html_node_t *node
     // its click are queued before the press is let go.
     bool pressed = p == &g.page ? g.pressed_node != NULL : s_press_page == p;
     bool held = pressed && kind != IN_MOUSEUP && kind != IN_CLICK;
+    // The mouse's own events carry the input's instant; what the input
+    // causes (an edit's input and change, a focus move, an implicit
+    // submission) is stamped when it is made, as other browsers stamp an
+    // `input` after a key (CLOCKS.md § 4).
+    bool is_input = kind == IN_MOUSEDOWN || kind == IN_MOUSEUP || kind == IN_CLICK || kind == IN_OVER ||
+                    kind == IN_OUT || kind == IN_MOVE || kind == IN_BUTTON || kind == IN_CHECK;
     g.inputs[g.ninputs++] = (Input){kind, p, node, related, doc, x, y,
                                     at != NULL ? at->view_x : 0, at != NULL ? at->view_y : 0,
                                     at != NULL ? at->doc_x : 0, at != NULL ? at->doc_y : 0,
-                                    was, held, s_event_tick};
+                                    was, held, s_event_tick, is_input ? input_us() : 0};
 }
 
 static void input_queue(InputKind kind, const os64_html_node_t *node, const os64_html_node_t *related,
@@ -28654,11 +28686,12 @@ static const os64_html_node_t *element_cut(const PageHit *h, const Page *p, cons
 // press, a release and a click count one click (UIEvent's detail), and the
 // button is in `buttons` while it is held. A frame's client and page points
 // are its own viewport's and document's (a frame is laid out at its root's
-// zoom); the screen point is the window's.
+// zoom); the screen point is the window's. Its time is the input's own
+// (Input.at_us; 0, stamped as it is made).
 static os64_dom_event_t mouse_event(const char *type, bool cancelable, const Input *in)
 {
     os64_dom_event_t ev = {.type = type, .bubbles = true, .cancelable = cancelable,
-                           .kind = OS64_DOM_EVENT_MOUSE};
+                           .kind = OS64_DOM_EVENT_MOUSE, .at_us = in->at_us};
     bool press = in->kind == IN_MOUSEDOWN || in->kind == IN_MOUSEUP || in->kind == IN_CLICK ||
                  in->kind == IN_BUTTON || in->kind == IN_CHECK;
     ev.detail = press ? 1 : 0;
@@ -29296,7 +29329,7 @@ static bool key_event(const os64_gui_event_t *ev)
     char name[8];
     if (printable)
         name[os64_utf8_encode(a, name)] = '\0';
-    os64_dom_event_t key = {.bubbles = true, .cancelable = true, .kind = OS64_DOM_EVENT_KEY,
+    os64_dom_event_t key = {.bubbles = true, .cancelable = true, .kind = OS64_DOM_EVENT_KEY, .at_us = input_us(),
                             .key = arrow ? arrow : printable ? name : a == '\t' ? "Tab" : a == '\b' || a == 0x7f
                                    ? "Backspace" : "Enter",
                             .key_code = arrow ? arrow_code : a >= 'a' && a <= 'z' ? (uint32_t)(a - 'a' + 'A')
@@ -29781,7 +29814,7 @@ static void stream_finish(os64_fetch_status_t fetch, const char *reason)
         g.finishing.cap = sizeof(fragment);
         g.finishing.has_fragment = &has_fragment;
         g.finishing.kind = kind;
-        page_mark(fresh.scripts, OS64_DOM_TIMING_DOM_CONTENT_LOADED_START);
+        loaded.at_us = page_mark(fresh.scripts, OS64_DOM_TIMING_DOM_CONTENT_LOADED_START);
         yonder_scripts_dispatch(fresh.scripts, doc->document, &loaded, NULL, &out);
         page_mark(fresh.scripts, OS64_DOM_TIMING_DOM_CONTENT_LOADED_END);
         task_said(fresh.scripts, true, "DOMContentLoaded", &out, began);
@@ -37282,7 +37315,12 @@ static void window_event(void *user, const os64_gui_event_t *event)
     if (event->type == OS64_GUI_EVENT_KEY_DOWN && event->key.ascii == '\t')
         s_tab_back = (event->key.modifiers & OS64_GUI_MOD_SHIFT) != 0;
     s_event_tick = event->tick;
+    s_event_us = 0;
+    // A key or a mouse event is a person's input (input_us); a window's
+    // own news (a resize, focus, a frame) is not.
+    s_event_open = event->type >= OS64_GUI_EVENT_KEY_DOWN && event->type <= OS64_GUI_EVENT_MOUSE_BUTTON_UP;
     window_event_handle(event);
+    s_event_open = false;
     s_event_tick = 0;
     if (event->type == OS64_GUI_EVENT_KEY_DOWN && event->key.ascii == '\t')
         for (int32_t i = 0; i < g.nplayers; i++)

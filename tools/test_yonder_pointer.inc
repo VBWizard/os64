@@ -190,8 +190,41 @@ static void pointer_chrome_motion(void)
         probe_drop();
     }
 }
+/* ONE INPUT, ONE STAMP (CLOCKS.md § 4): every DOM event a person's press
+ * makes carries the instant yonder took it, so the pointer's, the mouse's
+ * and the click's timeStamps agree, while what the input causes (a field's
+ * `input`) is stamped when it is made. The clock moves a millisecond at
+ * every read, so a second read would show. */
+static void pointer_clock_cases(void)
+{
+    probe_page("<!doctype html><style>body{margin:0}#pad{width:100px;height:80px}</style>"
+        "<div id=pad></div><input id=t><p id=out>-</p><script>var pad=document.getElementById('pad'),s={};"
+        "for(let type of ['pointerdown','mousedown','pointerup','mouseup','click'])"
+        "pad.addEventListener(type,e=>{s[type]=e.timeStamp;verdict()});"
+        "var t=document.getElementById('t');for(let type of ['keydown','keypress','input'])"
+        "t.addEventListener(type,e=>{s[type]=e.timeStamp;verdict()});"
+        "function verdict(){document.getElementById('out').textContent="
+        "s.pointerdown===s.mousedown&&s.pointerup===s.mouseup&&s.mouseup===s.click&&s.pointerdown<s.pointerup"
+        "&&s.keydown===s.keypress&&s.input>s.keydown&&s.pointerdown>0&&s.pointerdown<=performance.now()"
+        "?'one stamp':JSON.stringify(s)}</script>",true);
+    check(script_turn(),"pointer clock: page initializes");
+    now_step=1;
+    pointer_window(OS64_GUI_EVENT_MOUSE_BUTTON_DOWN,10,10,0,1);
+    inputs_run();
+    pointer_window(OS64_GUI_EVENT_MOUSE_BUTTON_UP,10,10,0,0);
+    inputs_run();
+    os64_ui_set_focus(&g.ui,probe_field("t")->w);
+    os64_gui_event_t key={.type=OS64_GUI_EVENT_KEY_DOWN,.key={.ascii='a'}};
+    window_event(NULL,&key);
+    inputs_run();
+    now_step=0;
+    check(probe_text_is("out","one stamp"),"pointer clock: one input's events share its stamp; what it causes is later");
+    if(!probe_text_is("out","one stamp")) fprintf(stderr,"pointer clock: %s\n",probe_text_of("out"));
+    probe_drop();
+}
 static void pointer_window_cases(void)
 {
+    pointer_clock_cases();
     pointer_link_policy();
     pointer_chrome_motion();
     pointer_disabled_fieldsets();

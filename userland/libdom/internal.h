@@ -855,7 +855,7 @@ struct os64_dom {
     DValue *event_target_prototype, *window_prototype;
     /* isTrusted's getter, "get isTrusted", made once at d_event_install and
      * shared by every event of this realm: isTrusted is [LegacyUnforgeable],
-     * so each event holds it as an own accessor (d_event_new_proto). */
+     * so each event holds it as an own accessor (d_event_new_at). */
     DValue *event_trusted_get;
     bool sweep_pending;
     DListener *invoking;
@@ -1810,11 +1810,19 @@ JSValue d_event_new(os64_dom_t *dom, JSContext *ctx, const char *type, bool bubb
  * fires so (a checkbox's input). */
 void d_event_set_composed(os64_dom_t *dom, JSValueConst event);
 /* d_event_new with the event's prototype `prototype` when it is an object
- * (an Event interface's own, PopStateEvent's and the rest), else Event's.
- * Every event libdom makes, the host's and a script's, is made here, and
- * given its own isTrusted here. */
+ * (an Event interface's own, PopStateEvent's and the rest), else Event's,
+ * stamped now. Every event libdom makes, the host's and a script's, is
+ * made by d_event_new_at below, which gives it its timeStamp and its own
+ * isTrusted. */
 JSValue d_event_new_proto(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype, const char *type,
                           bool bubbles, bool cancelable, bool trusted);
+/* d_event_new_proto for the occurrence at `at_us` on the host's microsecond
+ * clock (0: now). DOM § 2.5 stamps an event with the time of the occurrence
+ * it signals, on the origin of the realm that makes it: a person's input,
+ * a posted message and a load milestone each carry the instant the host or
+ * the poster already read, and its timeStamp is d_performance_at of that. */
+JSValue d_event_new_at(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype, const char *type,
+                       bool bubbles, bool cancelable, bool trusted, uint64_t at_us);
 /* `new Event(type, {bubbles, cancelable})`'s steps, the event's prototype
  * `prototype` (d_event_new_proto): what an Event interface's constructor
  * does before it reads the members of its own. */
@@ -3212,7 +3220,11 @@ int d_clone_objects(JSContext *ctx, const JSValue *list, size_t count);
 int d_clone_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 int d_message_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 double d_performance_now(const os64_dom_t *dom);
-/* performance.now() at `at_us` on the host's microsecond clock. */
+/* THE PAGE'S TIME (HR-Time § 4): instant `at_us` on the host's microsecond
+ * clock as a relative coarse time, milliseconds after the time origin
+ * floored to 100 microseconds, and 0 for an instant before the origin.
+ * Every DOMHighResTimeStamp libdom hands a script takes its value here, so
+ * all of them share one timeline and one floor (CLOCKS.md § 3). */
 double d_performance_at(const os64_dom_t *dom, uint64_t at_us);
 /* The navigation's timing as performance has it: timeOrigin, each
  * milestone in milliseconds after it (-1 for one that has not happened,
@@ -3273,11 +3285,12 @@ void d_idle_drain(os64_dom_t *dom);
 void d_idle_free(os64_dom_t *dom);
 /* MessageEvent (event.c): the interface, and one made for a dispatch:
  * trusted, not bubbling or cancelable, `data` taken, `origin` copied,
- * `source` held, lastEventId "", and `ports` taken: a frozen array
- * (d_clone_ports), or JS_UNDEFINED for an empty one. */
+ * `source` held, lastEventId "", `ports` taken: a frozen array
+ * (d_clone_ports), or JS_UNDEFINED for an empty one, and stamped at
+ * `posted_us`, the post's instant (0: now). */
 int d_message_event_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 JSValue d_message_event_new(os64_dom_t *dom, JSContext *ctx, const char *type, JSValue data, const char *origin,
-                            JSValueConst source, JSValue ports);
+                            JSValueConst source, JSValue ports, uint64_t posted_us);
 /* ── 0f's P8: the UI event interfaces (event.c; INTERFACES_FORMS.md § P8,
  * LIBDOM.md § Events). ── */
 int d_ui_events_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);

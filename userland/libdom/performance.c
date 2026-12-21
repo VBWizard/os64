@@ -120,7 +120,7 @@ double d_performance_now(const os64_dom_t *dom)
 
 double d_performance_at(const os64_dom_t *dom, uint64_t at_us)
 {
-    return coarse((int64_t)(at_us - dom->time_origin_us));
+    return at_us > dom->time_origin_us ? coarse((int64_t)(at_us - dom->time_origin_us)) : 0;
 }
 
 uint64_t d_frame_instant(const os64_dom_t *dom, uint64_t frame_us)

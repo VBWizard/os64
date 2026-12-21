@@ -170,6 +170,9 @@ static bool pointer_default(void *opaque, const os64_html_node_t *node,
     return p->serial == g.page_serial;
 }
 
+// A sample's event at window point (x, y), stamped with the input's instant
+// (input_us: 0 outside a window event's input, where libdom stamps each
+// event as it is made).
 static os64_dom_event_t pointer_coordinates(int32_t x, int32_t y, unsigned modifiers)
 {
     double scale = 1000.0 / (g.zoom ? g.zoom : 1000);
@@ -181,7 +184,7 @@ static os64_dom_event_t pointer_coordinates(int32_t x, int32_t y, unsigned modif
         .page_x = ((double)x - g.view.bounds.x + g.sx) * scale,
         .page_y = ((double)y - g.view.bounds.y + g.sy) * scale,
         .screen_x = (double)content.x + x, .screen_y = (double)content.y + y,
-        .page_coordinates = true, .button = -1, .buttons = s_pointer_buttons,
+        .page_coordinates = true, .button = -1, .buttons = s_pointer_buttons, .at_us = input_us(),
         .shift = (modifiers & OS64_GUI_MOD_SHIFT) != 0,
         .ctrl = (modifiers & OS64_GUI_MOD_CTRL) != 0,
         .alt = (modifiers & OS64_GUI_MOD_ALT) != 0};
