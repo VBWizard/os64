@@ -311,9 +311,10 @@ static os64_png_status_t parse_chunks(const uint8_t *data, size_t length,
         } else if (type == PNG_IEND) {
             if (!seen_idat || chunk_length != 0)
                 return OS64_PNG_MALFORMED;
-            offset += PNG_CHUNK_OVERHEAD;
-            if (offset != length)
-                return OS64_PNG_MALFORMED;
+            // IEND ends the image, and bytes that follow it are not the
+            // image's: an image server pads a file to a size of its
+            // choosing, and a decoder that refused the padding refused a
+            // picture every other decoder shows. Nothing after IEND is read.
             return unsupported ? OS64_PNG_UNSUPPORTED : OS64_PNG_OK;
         } else {
             if ((type_bytes[0] & 0x20u) == 0)
