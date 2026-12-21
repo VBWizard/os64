@@ -965,7 +965,8 @@ int64_t os64_html_normalize(os64_html_document_t *doc, os64_html_node_t *node);
  * renders changed; like `set_ce` it tells no listener, as DOM queues no
  * mutation record for it.
  *
- * `shadow_host` is a shadow root's host, and NULL for any other node.
+ * `shadow_host` is a shadow root's host, and NULL for any other node;
+ * `template_host` is the same for a template's contents and its template.
  * `shadow_including_parent` is a node's parent, or for a shadow root its
  * host: one step of the climb a question about inheritance through hosts
  * (directionality, language) takes. `shadow_including_root` climbs it to
@@ -986,6 +987,7 @@ bool os64_html_valid_shadow_host(const os64_html_node_t *element);
 os64_html_node_t *os64_html_attach_shadow(os64_html_document_t *doc, os64_html_node_t *host,
                                           uint8_t options, int64_t *status);
 const os64_html_node_t *os64_html_shadow_host(const os64_html_node_t *node);
+const os64_html_node_t *os64_html_template_host(const os64_html_node_t *node);
 const os64_html_node_t *os64_html_shadow_including_parent(const os64_html_node_t *node);
 const os64_html_node_t *os64_html_shadow_including_root(const os64_html_node_t *node);
 const os64_html_node_t *os64_html_shadow_including_next(const os64_html_node_t *root,

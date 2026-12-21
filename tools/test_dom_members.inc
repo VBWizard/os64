@@ -561,6 +561,10 @@ static void members_steps_cases(void)
         "e.removeAttribute('nonce');assert(e.nonce==='','and its removal');"
         "var q=document.createElement('div');q.nonce='x';q.removeAttribute('nonce');q.removeAttributeNS(null,'nonce');"
         "q.toggleAttribute('nonce',false);assert(q.nonce==='x','a removal of no attribute leaves the slot');"
+        "var w=document.createElement('div');w.setAttributeNS('urn:x','nonce','attr');w.nonce='slot';w.setAttribute('nonce','v');"
+        "assert(w.nonce==='slot'&&w.getAttributeNS('urn:x','nonce')==='v','a qualified name finding a namespaced one leaves the slot');"
+        "w.removeAttribute('nonce');assert(w.nonce==='slot'&&!w.hasAttributeNS('urn:x','nonce'),'as its removal does');"
+        "var v=document.createElement('div');v.setAttributeNS('urn:x','nonce','a');assert(v.nonce==='','a namespaced one is not read');"
         "var g=document.createElementNS('http://www.w3.org/2000/svg','g');g.nonce='s';assert(g.nonce==='s','an SVG element');"
         "g.setAttribute('nonce','');g.nonce='a\\0b';"
         "assert(g.nonce==='a\\0b'&&g.cloneNode().nonce==='a\\0b','a NUL in the slot, and in its copy');",
@@ -574,6 +578,10 @@ static void members_steps_cases(void)
         "assert(t.async===false,'setting the attribute and removing it clear it');"
         "var u=document.createElement('script');u.removeAttribute('async');u.removeAttributeNS(null,'async');"
         "u.toggleAttribute('async',false);assert(u.async===true,'a removal of no attribute leaves it');"
+        "var x=document.createElement('script');x.setAttributeNS('urn:x','async','');x.setAttribute('async','');"
+        "assert(x.async===true&&!x.hasAttributeNS(null,'async'),'a qualified name finding a namespaced one leaves it');"
+        "x.removeAttribute('async');assert(x.async===true&&!x.hasAttributeNS('urn:x','async'),'as its removal does');"
+        "x.async=false;x.setAttributeNS('urn:x','async','');assert(x.async===false,'a namespaced one is not read');"
         "var n=document.createElementNS('http://www.w3.org/1999/xhtml','script');assert(n.async===true,'createElementNS');"
         "var h=document.createElement('div');h.innerHTML='<script><\\/script>';assert(h.firstChild.async===false,'nor one innerHTML parses');"
         "assert(h.cloneNode(true).firstChild.async===true,'but its copy does');",
@@ -641,6 +649,11 @@ static void members_steps_cases(void)
         "assert(e.ariaLabelledByElements===m,'cached');"
         "throws('TypeError',()=>{e.ariaLabelledByElements=[u,{}]});assert(e.ariaLabelledByElements===m,'a refused set changes nothing');"
         "throws('TypeError',()=>{e.ariaLabelledByElements=5});"
+        "var asked=0,shut=0,it={[Symbol.iterator](){var i=0;return{next(){i++;if(i>1)asked++;"
+        "return i===1?{value:{},done:false}:{value:t,done:i>3};},return(){shut++;return{};}};}};"
+        "throws('TypeError',()=>{e.ariaLabelledByElements=it});"
+        "assert(asked===0&&shut===0&&e.ariaLabelledByElements===m,'a value that is no Element stops the iterable at once, "
+        "unclosed, as Chrome: asked '+asked+', closed '+shut+', same '+(e.ariaLabelledByElements===m));"
         "e.ariaLabelledByElements=undefined;e.ariaActiveDescendantElement=u;e.ariaActiveDescendantElement=undefined;"
         "assert(e.ariaLabelledByElements===null&&!e.hasAttribute('aria-labelledby')&&"
         "e.ariaActiveDescendantElement===null&&!e.hasAttribute('aria-activedescendant'),'undefined removes, as null');"
@@ -651,9 +664,10 @@ static void members_steps_cases(void)
         "assert(e.ariaActiveDescendantElement===null,'a shadow tree\\'s element from the light tree is not');"
         "e.remove();t.remove();u.remove();host.remove();",
         "members: the aria element reflections");
-    /* A clone copies a clonable shadow root, and with it its elements'
-     * nonce slots and its scripts' FORCE ASYNC (Chrome 159, the kit's
-     * clonenonce captures; the nonce attribute is there because Chrome
+    /* A clone copies a clonable shadow root and a template's contents,
+     * and with them their elements' nonce slots and their scripts' FORCE
+     * ASYNC (Chrome 159, the kit's clonenonce and clonetemplate captures;
+     * the nonce attribute is there because Chrome
      * carries no slot of an element never given an attribute: DEBTS, "A
      * clone carries every nonce slot"). */
     dom_script(&f, MEMBERS_ASSERT
@@ -664,8 +678,16 @@ static void members_steps_cases(void)
         "var o=document.createElement('section');o.appendChild(h);"
         "assert(o.cloneNode(true).firstChild.shadowRoot.firstChild.nonce==='sl','a host inside the copy');"
         "var s=document.createElement('div'),sr=s.attachShadow({mode:'open',clonable:true});sr.innerHTML='<script><\\/script>';"
-        "assert(sr.firstChild.async===false&&s.cloneNode().shadowRoot.firstChild.async===true,'a copied shadow root\\'s script forces async');",
-        "members: a clone's shadow root");
+        "assert(sr.firstChild.async===false&&s.cloneNode().shadowRoot.firstChild.async===true,'a copied shadow root\\'s script forces async');"
+        "var tp=document.createElement('template'),tn=tp.content.appendChild(document.createElement('p'));"
+        "tn.setAttribute('nonce','at');tn.nonce='tm';tp.content.appendChild(document.createElement('i')).innerHTML='<script><\\/script>';"
+        "var tq=tp.cloneNode(true).content;"
+        "assert(tq.firstChild.nonce==='tm','a template\\'s contents carry the slot');"
+        "assert(tp.content.lastChild.firstChild.async===false&&tq.lastChild.firstChild.async===true,'and force async');"
+        "var to=document.createElement('section');to.appendChild(tp);to.appendChild(document.createElement('b')).setAttribute('nonce','');"
+        "to.lastChild.nonce='after';var tr=to.cloneNode(true);"
+        "assert(tr.firstChild.content.firstChild.nonce==='tm'&&tr.lastChild.nonce==='after','and the walk climbs back out');",
+        "members: a clone's shadow root and template contents");
     fixture_free(&f);
 }
 

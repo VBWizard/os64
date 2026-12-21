@@ -1896,9 +1896,9 @@ void d_report(os64_dom_t *dom, JSContext *ctx, JSValueConst error);
 int d_script_mark(os64_dom_t *dom, const os64_html_node_t *node);
 int d_script_mark_tree(os64_dom_t *dom, const os64_html_node_t *root);
 int d_script_copy_marks(os64_dom_t *dom, const os64_html_node_t *from, const os64_html_node_t *to);
-/* The node after `at` among `root`'s descendants in the order a clone
- * copies them: tree order, entering a clonable shadow root before the
- * host's children; NULL past the last (window.c). */
+/* The node after `at` among everything a deep clone of `root` copies: tree
+ * order, entering a clonable shadow root or a template's contents before
+ * the owner's children; NULL past the last (window.c). */
 const os64_html_node_t *d_clone_walk_next(const os64_html_node_t *root, const os64_html_node_t *at);
 /* -1 with an exception pending when a script run inside the verb was
  * stopped for good (a sticky failure); the scripts after it are neither
@@ -2603,6 +2603,12 @@ JSValue d_dom_exception(os64_dom_t *dom, JSContext *ctx, const char *name, const
  * -1 with an exception pending. */
 #define D_SEQUENCE_MAX 65536
 int d_sequence(os64_dom_t *dom, JSContext *ctx, JSValueConst value, size_t max, JSValue **out, size_t *count);
+/* WebIDL's sequence<Element>: the same, each value checked as it is
+ * yielded, so a value that is no Element of this binding cluster is a
+ * TypeError before the iterator is asked again; the iterator is not
+ * closed, as WebIDL's conversion does not close it (blob.c). */
+int d_element_sequence(os64_dom_t *dom, JSContext *ctx, JSValueConst value, size_t max, JSValue **out,
+                       size_t *count);
 void d_sequence_free(JSContext *ctx, JSValue *items, size_t count);
 /* encoding.c's buffer sources for the other rows: 1 with the bytes a
  * BufferSource holds now (borrowed), 0 for a value that is not one, -1
@@ -2893,16 +2899,17 @@ int d_elements_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 /* THE MEMBERS OTHER BROWSERS HAVE (members.c, MEMBERS.md § One table):
  * the Modern Web row that puts the table's members on their interfaces'
  * prototypes. The hooks its slots need: d_members_attr_changed, from
- * libdom's one door for attributes (attr.c) after an attribute is set or
- * removed, which returns a nonce, an async attribute or an aria element
+ * libdom's one door for attributes (attr.c) after an attribute in no
+ * namespace, `name`, is set or removed, which returns a nonce, an async
+ * attribute or an aria element
  * reflection to following its attribute; d_members_made, for an element
  * or subtree libdom makes at a script's asking, since HTML gives every
  * script so made FORCE ASYNC, where the parser makes its own without;
  * d_members_cloned, after a clone, which carries each nonce slot a script
- * set from `from`'s tree to `to`'s (the two have one shape, clonable
- * shadow roots included). */
+ * set from `from`'s tree to `to`'s (the two have one shape, what
+ * d_clone_walk_next visits). */
 int d_members_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
-void d_members_attr_changed(os64_dom_t *dom, const os64_html_node_t *node, const char *ns, const char *name);
+void d_members_attr_changed(os64_dom_t *dom, const os64_html_node_t *node, const char *name);
 void d_members_made(const os64_html_node_t *made);
 int d_members_cloned(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *from, const os64_html_node_t *to);
 /* The tables' tree verbs and collections, and a map's areas (tables.c,

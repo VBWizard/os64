@@ -178,7 +178,10 @@ them either. Chrome 159's answers on `pages/review1.html` are the rules:
   the same ones (Chrome: `l1 === l2`), and a new one once they differ (a
   set, or the attribute changed to other ids, or an id renamed). A list
   holding something that is no element throws TypeError and changes
-  nothing.
+  nothing; each value is checked as the iterable yields it, so the
+  iterable is asked for nothing after the first that is no element, and
+  is not closed (WebIDL's sequence conversion, and Chrome's on
+  `pages/ariaiter.html`).
 - **Storage, as built** (libdom `members.c`). The explicitly set element is
   kept through a `WeakRef`, so the reflection adds no hold of its own on
   it. (Every node wrapper is held by its binding until the binding is
@@ -313,14 +316,18 @@ when absent, `"sentences"` for an invalid value and `"none"` for `off`;
 `nonce` is an internal slot, so a set writes no attribute and keeps the
 string as given, a NUL included (a script reads it back; no native text
 does), and a clone carries it as DOM says, into a clonable shadow root's
-copy too (Chrome carries less: DEBTS, "A clone carries every nonce
-slot"); a script made by a script, or copied by a clone, reads `async`
-true with no attribute (the force-async flag; a parsed script's is
+copy and a template's contents too (Chrome carries less: DEBTS, "A clone
+carries every nonce slot"); a script made by a script, or copied by a
+clone, reads `async` true with no attribute (the force-async flag; a
+parsed script's is
 DEBTS, "A parsed script reads `async` false"). A set or removal of the
-`nonce` attribute returns the slot to following it, and one of `async`
-clears the flag; a removal of an attribute the element does not have
-does neither, since DOM runs no change steps for it (Chrome's on
-`pages/removenone.html`);
+`nonce` attribute in no namespace returns the slot to following it, and
+one of `async` clears the flag; both read only the attribute in no
+namespace. A removal of an attribute the element does not have does
+neither, since DOM runs no change steps for it, and nor does a change
+by qualified name that finds an attribute of that name in a namespace
+(Chrome's on `pages/removenone.html`, `clonetemplate.html` and
+`nsread.html`);
 Document's colours are the body element's attributes. Each gets a function
 of its own, called from its row.
 

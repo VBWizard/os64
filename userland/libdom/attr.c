@@ -361,6 +361,12 @@ static JSValue attr_get(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t 
 static int64_t door(os64_dom_t *dom, const os64_html_node_t *node, const os64_html_attr_t *a, bool by_ns,
                     const char *ns, const char *name, const char *value, size_t length, bool remove)
 {
+    /* HTML's attribute change steps are for the attribute the change
+     * touches, so whether it is in no namespace is taken before the
+     * change retires it: the one found, whatever namespace a qualified
+     * name found it in, or the one a set adds. A removal that finds
+     * nothing changes nothing, and DOM runs no change steps for it. */
+    bool steps = a != NULL ? a->ns == NULL : !remove && (!by_ns || ns == NULL);
     DAttr *rec = remove && a != NULL ? record_for(dom, node, a) : NULL;
     size_t kept_length = rec != NULL ? os64_strlen(a->value) : 0;
     char *kept = rec != NULL ? copy_bytes(dom, a->value, kept_length) : NULL;
@@ -372,10 +378,7 @@ static int64_t door(os64_dom_t *dom, const os64_html_node_t *node, const os64_ht
         return status;
     }
     if (rec != NULL) detach(dom, rec, kept, kept_length);
-    /* A removal that finds nothing changes nothing, and DOM runs no
-     * attribute change steps for it. */
-    if (!remove || a != NULL)
-        d_members_attr_changed(dom, node, by_ns ? ns : NULL, by_ns ? d_attr_local(name, ns) : name);
+    if (steps) d_members_attr_changed(dom, node, name);
     return status;
 }
 

@@ -375,12 +375,13 @@ static JSValue set_content_editable(os64_dom_t *dom, JSContext *ctx, const os64_
 
 /* ── The [[CryptographicNonce]] slot ────────────────────────────────── */
 
-/* Its reading: what a script set, else the attribute, else "". */
+/* Its reading: what a script set, else the attribute in no namespace (the
+ * one whose changes fill the slot), else "". */
 static JSValue nonce_get(JSContext *ctx, const os64_html_node_t *node, const DValue *entry)
 {
     const DValueMore *more = d_more_peek(entry);
     if (more->nonce_set) return JS_NewStringLen(ctx, more->nonce, more->nonce_length);
-    const os64_html_attr_t *attr = os64_html_attr(node, "nonce");
+    const os64_html_attr_t *attr = os64_html_attr_ns(node, NULL, "nonce");
     return JS_NewString(ctx, attr != NULL ? attr->value : "");
 }
 
@@ -427,9 +428,10 @@ int d_members_cloned(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *fr
     for (size_t i = 0; !any && dom->cluster != NULL && i < dom->cluster->count; i++)
         any = dom->cluster->members[i]->nonce_slots != 0;
     if (!any) return 0;
-    /* The copy has the source's shape, its clonable shadow roots included,
-     * so the two walk in step; where one walk ends and the other goes on
-     * (a shallow copy's missing children) the walk stops. */
+    /* The copy has the source's shape, its clonable shadow roots and
+     * template contents included, so the two walk in step; where one walk
+     * ends and the other goes on (a shallow copy's missing children) the
+     * walk stops. */
     for (const os64_html_node_t *a = from, *b = to; a != NULL && b != NULL;) {
         const DValue *was = a->kind == OS64_HTML_ELEMENT ? d_find(dom, a) : NULL;
         if (d_more_peek(was)->nonce_set) {
@@ -685,12 +687,7 @@ static JSValue aria_set(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t 
     JSValue *items = NULL;
     size_t count = 0;
     if (list) {
-        if (d_sequence(dom, ctx, value, D_SEQUENCE_MAX, &items, &count) < 0) return JS_EXCEPTION;
-        for (size_t i = 0; i < count; i++)
-            if (element_of(dom, items[i]) == NULL) {
-                d_sequence_free(ctx, items, count);
-                return JS_ThrowTypeError(ctx, "Expected a sequence of Elements");
-            }
+        if (d_element_sequence(dom, ctx, value, D_SEQUENCE_MAX, &items, &count) < 0) return JS_EXCEPTION;
     } else if (element_of(dom, value) == NULL) {
         return JS_ThrowTypeError(ctx, "Expected an Element");
     }
@@ -779,7 +776,7 @@ static JSValue steps(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *no
     case S_NONCE:
         return set ? nonce_set(ctx, entry, value) : nonce_get(ctx, node, entry);
     case S_ASYNC: {
-        if (!set) return JS_NewBool(ctx, (node->binding & D_BINDING_FORCE_ASYNC) || os64_html_attr(node, name));
+        if (!set) return JS_NewBool(ctx, (node->binding & D_BINDING_FORCE_ASYNC) || os64_html_attr_ns(node, NULL, name));
         int on = JS_ToBool(ctx, value);
         if (on < 0) return JS_EXCEPTION;
         os64_html_set_binding(node, (uint8_t)(node->binding & ~D_BINDING_FORCE_ASYNC));
@@ -826,9 +823,9 @@ void d_members_made(const os64_html_node_t *made)
             os64_html_set_binding(at, (uint8_t)(at->binding | D_BINDING_FORCE_ASYNC));
 }
 
-void d_members_attr_changed(os64_dom_t *dom, const os64_html_node_t *node, const char *ns, const char *name)
+void d_members_attr_changed(os64_dom_t *dom, const os64_html_node_t *node, const char *name)
 {
-    if (ns != NULL || name == NULL || node->kind != OS64_HTML_ELEMENT) return;
+    if (name == NULL || node->kind != OS64_HTML_ELEMENT) return;
     /* Most changes are to none of these: the first letter passes them by
      * before anything is looked up. */
     if (name[0] != 'a' && name[0] != 'n') return;

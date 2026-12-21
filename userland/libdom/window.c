@@ -1906,20 +1906,24 @@ int os64_dom_script_start(os64_dom_t *dom, const os64_html_node_t *node)
 }
 
 /* Shadow-including preorder over `root`'s subtree, a script in a shadow
- * tree being one a verb connects with its host. With `clonable_only` it
- * enters only the shadow roots a clone copies, so it walks an original
- * and its clone in step. */
+ * tree being one a verb connects with its host. With `clone_walk` it
+ * visits what a deep clone copies, the shadow roots a clone copies and a
+ * template's contents included, so it walks an original and its clone in
+ * step. A fragment it enters comes before its owner's children, and the
+ * walk climbs back out of one through its owner. */
 static const os64_html_node_t *subtree_next(const os64_html_node_t *root, const os64_html_node_t *at,
-                                            bool clonable_only)
+                                            bool clone_walk)
 {
-    if (at->shadow_root != NULL && (!clonable_only || (at->shadow_root->shadow & OS64_HTML_SHADOW_CLONABLE)))
+    if (at->shadow_root != NULL && (!clone_walk || (at->shadow_root->shadow & OS64_HTML_SHADOW_CLONABLE)))
         return at->shadow_root;
+    if (clone_walk && at->template_contents != NULL) return at->template_contents;
     if (at->first_child != NULL) return at->first_child;
     while (at != root) {
         if (at->next != NULL) return at->next;
-        const os64_html_node_t *host = os64_html_shadow_host(at);
-        if (host != NULL && host->first_child != NULL) return host->first_child;
-        at = host != NULL ? host : at->parent;
+        const os64_html_node_t *owner = os64_html_shadow_host(at);
+        if (owner == NULL && clone_walk) owner = os64_html_template_host(at);
+        if (owner != NULL && owner->first_child != NULL) return owner->first_child;
+        at = owner != NULL ? owner : at->parent;
     }
     return NULL;
 }

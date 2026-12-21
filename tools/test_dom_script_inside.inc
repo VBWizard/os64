@@ -314,6 +314,8 @@ static void inside_verb_cases(bool settings)
         "document.body.append(t.content.cloneNode(true));document.body.append(document.importNode(t.content,true));"
         "assert(log.length===0,'a template clone and import');"
         "document.body.append(m.cloneNode(true));assert(log.length===0,'a clone of a started script');"
+        "const t2=document.createElement('template');t2.content.append(m);"
+        "document.body.append(t2.cloneNode(true).content);assert(log.length===0,'and of one in a template\\'s contents');"
         "const u=S(`log.push('u')`);document.body.append(u.cloneNode(true));"
         "assert(log.join()==='u','a clone of an unstarted script runs');",
         "inside-never.js");

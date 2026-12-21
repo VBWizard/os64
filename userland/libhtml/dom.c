@@ -2681,6 +2681,12 @@ const os64_html_node_t *os64_html_shadow_host(const os64_html_node_t *n)
     return owner && owner->shadow_root == n ? owner : NULL;
 }
 
+const os64_html_node_t *os64_html_template_host(const os64_html_node_t *n)
+{
+    const HNode *owner = n && n->kind == FRAGMENT ? host(n) : NULL;
+    return owner && owner->template_contents == n ? owner : NULL;
+}
+
 const os64_html_node_t *os64_html_shadow_including_parent(const os64_html_node_t *n)
 {
     return !n ? NULL : n->parent ? n->parent : os64_html_shadow_host(n);
