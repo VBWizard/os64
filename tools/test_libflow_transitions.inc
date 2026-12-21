@@ -138,6 +138,16 @@ static void transition_start_cases(void)
     expect_int("transitions: a seen finished record is gone", f_timeline_records(t.m.tl), 0);
     close_trans(&t);
 
+    // An item of no time beside one with time (Chrome t14 p03): only the
+    // one with time starts; the other's value is the new one at once.
+    trans_open(&t, TR_STYLE "#a{transition:opacity 0s,width 1s linear}#a.go{opacity:0;width:200px}</style>"
+                            "<div id=a></div>", 0);
+    trans_set(&t, "a", "class", "go", 10);
+    expect_int("transitions: an item of no time starts nothing beside one with time",
+               (long)trans_counts(&t).started, 1);
+    expect_int("transitions: and its value is the new one", trans_opacity(&t, "a"), 0);
+    close_trans(&t);
+
     // Nothing starts: a duration of 0, `none`.
     trans_open(&t, TR_STYLE "#a{transition:opacity 0s}#b{transition:none}.off{opacity:0}</style>"
                             "<div id=a></div><div id=b></div>", 0);
@@ -488,6 +498,23 @@ static void transition_life_cases(void)
     trans_frame(&t, 200);
     expect_int("transitions: after the sheet the old end starts nothing", (long)trans_counts(&t).started, 1);
     expect_int("transitions: after the sheet the value stays", trans_opacity(&t, "a"), 500);
+    close_trans(&t);
+
+    // The sheet lands while the record runs: it is not left finished, so
+    // not outdated, and the next event compares from its value then (400
+    // ms in, 600), retargeting to the sheet's half.
+    trans_open(&t, TR_STYLE "#a{transition:opacity 1s linear}.off{opacity:0}.off.half{opacity:0.5}</style>"
+                            "<div id=a></div>", 0);
+    trans_set(&t, "a", "class", "off", 0);
+    trans_frame(&t, 0);
+    os64_html_set_attr(t.m.p.doc, (os64_html_node_t *)motion_find(t.m.p.doc->document, "a"), "class", "off half",
+                       8);
+    expect("transitions: the cascade follows the sheet", garb_cascade_update(t.m.p.cascade), NULL);
+    trans_layout(&t, 250, false);
+    trans_frame(&t, 400);
+    expect_int("transitions: a sheet over a running one retargets from its value then", trans_opacity(&t, "a"),
+               600);
+    expect_int("transitions: and starts one more", (long)trans_counts(&t).started, 2);
     close_trans(&t);
 
     // The tree on screen last laid out halfway: a layout past the end, seen

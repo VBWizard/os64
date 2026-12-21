@@ -1543,6 +1543,21 @@ static void motion_timeline_cases(void)
                   (const double[6]){1, 0, 0, 1, 75, 0});
     moving_close(&m);
 
+    // Animations off with the timeline laid, as yonder's face lays it: the
+    // complete layout styles no animation and keeps its record, so turned
+    // on again, the animation runs on from its start.
+    moving_open(&m, MOTION_STYLE
+        "@keyframes mv{from{transform:translateX(0)}to{transform:translateX(100px)}}"
+        "</style><div id=a style='animation:mv 1s linear'></div>", 1000);
+    m.p.env.animations_off = true;
+    moving_again(&m, 1500);
+    expect_matrix("motion: animations off, its rules' style", &m, "a", (const double[6]){1, 0, 0, 1, 0, 0});
+    m.p.env.animations_off = false;
+    moving_again(&m, 1750);
+    expect_matrix("motion: animations on again, it runs on from its start", &m, "a",
+                  (const double[6]){1, 0, 0, 1, 75, 0});
+    moving_close(&m);
+
     // Animations 1 § 2's matching, and the records' lives, told directly:
     // each layout begun from the timeline shown and, when it comes through,
     // shown (timeline_layout); a record's start read as when its ten
