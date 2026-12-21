@@ -1194,16 +1194,16 @@ style property, then the popover family (R3).
 10. **`HTMLImageElement.loading`**: `eager`, listed as difference 16.
 11. **The canvas text settings**: yes, with DEBTS rows.
 
-## Questions for the architect, each with my lean
+## The second round's questions, as answered (2026-12-21)
 
-1. **The six sampled names outside the experiment's lists**
-   (`getElementsByTagNameNS`, `part`, `customElementRegistry`,
-   `focusGroup`, `attributeStyleMap`, `startViewTransition`). *Lean: the
-   first three real, for every agent (Firefox has them); `focusGroup` a
-   Chrome-keyed DOMTokenList reflection beside `focusGroupStart`;
-   `attributeStyleMap` Chrome-keyed null, since a getter cannot throw
-   NotSupportedError without throwing on every walk that reads it;
-   `startViewTransition` Chrome-keyed and throwing NotSupportedError.*
+1. **The six sampled names outside the experiment's lists**:
+   `getElementsByTagNameNS`, `part` and `customElementRegistry` are real,
+   for every agent; `focusGroup` is Chrome-keyed (a DOMTokenList
+   reflection beside `focusGroupStart`); `attributeStyleMap` is
+   Chrome-keyed and null, since a getter cannot throw NotSupportedError
+   without throwing on every walk that reads it; `startViewTransition` is
+   Chrome-keyed and throws NotSupportedError.
 2. **The undrawn style names on a computed declaration** under a Chrome
    agent read `""`, as on the inline style, where Chrome computes a value
-   for each. *Lean: `""`, the same honest answer the inline style gives.*
+   for each: the name exists and nothing more, as ruled for the style
+   object.
