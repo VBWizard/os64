@@ -309,9 +309,10 @@ typedef struct DValueMore {
     bool nonce_set;
     /* An element's `part` DOMTokenList, made once ([SameObject], mixin.c). */
     DValue *part_list;
-    /* An element's aria element reflections (members.c): a plain array,
-     * made at the first read or set of one, of the explicitly set
-     * elements' weak references and the cached frozen arrays. A bit of
+    /* An element's aria element reflections (members.c): an object with
+     * no prototype, made at the first read or set of one, holding by
+     * index the explicitly set elements' weak references and the cached
+     * frozen arrays. A bit of
      * `aria_cleared` per slot says its attribute changed since an element
      * was set there, which clears what was set. */
     DValue *aria;
@@ -487,9 +488,11 @@ struct DTimer {
  * sheets' listener tells a record about it by one load; cleared when the
  * object Detaches. SHEET_RUN: SHEET's FRAME_RUN, a node of a removed run
  * the sheets' listener is reading. FORCE_ASYNC: a script's FORCE ASYNC
- * (HTML § 4.12.1), set on a script libdom makes (createElement,
- * createElementNS, a clone) and cleared by any change of its async
- * attribute through libdom's door; a parser's script never has it. */
+ * (HTML § 4.12.1), set on a script libdom makes for a script and cleared
+ * when its async attribute is set or removed through libdom's door (a
+ * removal that finds no attribute changes nothing); a parser's script
+ * never has it (HTML sets it when one is prepared: DEBTS, "A parsed
+ * script reads `async` false"). */
 enum { D_BINDING_STARTED = 1, D_BINDING_FRAME_REFUSED = 2, D_BINDING_FRAME_RUN = 4, D_BINDING_SHEET = 8,
        D_BINDING_SHEET_RUN = 16, D_BINDING_FORCE_ASYNC = 32 };
 /* The rule interfaces a listed rule can be (rules.c's kKinds). */
@@ -1095,9 +1098,10 @@ struct os64_dom {
     /* The engine's WeakRef and WeakRef.prototype.deref, taken before any
      * page ran: an aria element reflection's weak references (members.c). */
     DValue *weak_ref[2];
-    /* How many times a script filled an element's empty nonce slot; never
-     * lowered, so zero says no slot of this binding holds a script's text
-     * and a clone has none to carry (members.c). */
+    /* How many times a script filled the empty nonce slot of a wrapper
+     * this binding made; never lowered, so zero in every binding of a
+     * cluster says no slot holds a script's text and a clone has none to
+     * carry (members.c). */
     uint32_t nonce_slots;
     /* P1-Da, the document's state (document.c): its readiness, moved by
      * the host's DOMContentLoaded and load dispatches; the referrer the
@@ -1892,6 +1896,10 @@ void d_report(os64_dom_t *dom, JSContext *ctx, JSValueConst error);
 int d_script_mark(os64_dom_t *dom, const os64_html_node_t *node);
 int d_script_mark_tree(os64_dom_t *dom, const os64_html_node_t *root);
 int d_script_copy_marks(os64_dom_t *dom, const os64_html_node_t *from, const os64_html_node_t *to);
+/* The node after `at` among `root`'s descendants in the order a clone
+ * copies them: tree order, entering a clonable shadow root before the
+ * host's children; NULL past the last (window.c). */
+const os64_html_node_t *d_clone_walk_next(const os64_html_node_t *root, const os64_html_node_t *at);
 /* -1 with an exception pending when a script run inside the verb was
  * stopped for good (a sticky failure); the scripts after it are neither
  * marked nor run. 0 otherwise. */
@@ -2885,13 +2893,14 @@ int d_elements_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 /* THE MEMBERS OTHER BROWSERS HAVE (members.c, MEMBERS.md § One table):
  * the Modern Web row that puts the table's members on their interfaces'
  * prototypes. The hooks its slots need: d_members_attr_changed, from
- * libdom's one door for attributes (attr.c) after a change, which returns
- * a nonce, an async attribute or an aria element reflection to following
- * its attribute; d_members_made, from the doors that make an element for
- * a script (createElement, createElementNS, a clone), which marks each
- * HTML script in `made` FORCE ASYNC; d_members_cloned, after a clone,
- * which carries each nonce slot a script set from `from`'s subtree to
- * `to`'s (the two have one shape). */
+ * libdom's one door for attributes (attr.c) after an attribute is set or
+ * removed, which returns a nonce, an async attribute or an aria element
+ * reflection to following its attribute; d_members_made, for an element
+ * or subtree libdom makes at a script's asking, since HTML gives every
+ * script so made FORCE ASYNC, where the parser makes its own without;
+ * d_members_cloned, after a clone, which carries each nonce slot a script
+ * set from `from`'s tree to `to`'s (the two have one shape, clonable
+ * shadow roots included). */
 int d_members_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 void d_members_attr_changed(os64_dom_t *dom, const os64_html_node_t *node, const char *ns, const char *name);
 void d_members_made(const os64_html_node_t *made);

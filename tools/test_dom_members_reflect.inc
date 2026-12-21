@@ -176,3 +176,30 @@ static void dom_members_aria_scope_cases(void)
     free(ours);
     free(capture);
 }
+
+/* What the aria element reflections keep for themselves is reachable by no
+ * prototype a page can change: with a getter and a setter on
+ * Array.prototype for every index the reflections use, every reading and
+ * set answers as before and neither accessor is ever called. */
+static void dom_members_aria_prototype_cases(void)
+{
+    DomFixture f = event_fixture(event_html, "http://fixture.test/dir/page.html");
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, MEMBERS_ASSERT
+        "var hits=0,taken=0,fake={length:Math.pow(2,32)+1};"
+        "for(var i=0;i<16;i++)Object.defineProperty(Array.prototype,i,{configurable:true,"
+        "get:function(){hits++;return fake;},set:function(){taken++;}});"
+        "try{var b=document.body,t=b.appendChild(document.createElement('span'));t.id='pt';"
+        "var e=b.appendChild(document.createElement('div'));e.setAttribute('aria-labelledby','pt');"
+        "var l=e.ariaLabelledByElements;assert(l.length===1&&l[0]===t,'a list by ID');"
+        "assert(e.ariaLabelledByElements===l,'read twice, the same list');"
+        "assert(e.ariaDescribedByElements===null,'an untouched list reads null');"
+        "e.ariaLabelledByElements=[t,t];var m=e.ariaLabelledByElements;assert(m.length===1&&m[0]===t,'a list set');"
+        "assert(e.ariaLabelledByElements===m,'and read twice');"
+        "e.ariaActiveDescendantElement=t;assert(e.ariaActiveDescendantElement===t,'an element set');"
+        "e.ariaControlsElements=[];assert(e.ariaControlsElements.length===0,'an empty list set');"
+        "assert(hits===0&&taken===0,'Array.prototype was asked: '+hits+' gets, '+taken+' sets');"
+        "}finally{for(var j=0;j<16;j++)delete Array.prototype[j];}",
+        "members: the aria reflections ask no prototype a page can change");
+    fixture_free(&f);
+}

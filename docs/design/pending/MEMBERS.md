@@ -166,7 +166,9 @@ them either. Chrome 159's answers on `pages/review1.html` are the rules:
   and not the other way; one in no tree but the reflecting element's own
   detached subtree reads null, and reads as itself once inserted. With
   none set, the element the attribute's id names in the reflecting
-  element's own tree (`getElementById`'s answer), else null.
+  element's own tree (`getElementById`'s answer), else null; an empty
+  value names nothing, since an empty id attribute gives an element no ID
+  (Chrome's on `pages/removenone.html`).
 - **A list** (the other six, and `ariaActionsElements` when slice 5
   builds it): the same,
   each item an element, a set of a list writing `""` and keeping each
@@ -178,15 +180,21 @@ them either. Chrome 159's answers on `pages/review1.html` are the rules:
   holding something that is no element throws TypeError and changes
   nothing.
 - **Storage, as built** (libdom `members.c`). The explicitly set element is
-  held by a weak reference: it must not keep the element, or a detached
-  subtree, alive. Each reflecting element that is ever set or read gains
-  one array in its wrapper data (`DValueMore.aria`): slot *i* holds row
-  *i*'s `WeakRef` (an array of them for a list), slot `D_ARIA_SLOTS + i`
-  the cached frozen array. An attribute change marks the slot cleared
-  (`aria_cleared`, a bit a row) instead of touching the array, so the
-  attribute door does no engine work. `WeakRef` and its `deref` are the
-  realm's own, captured at install before a page can replace them. A page
-  that never touches one pays nothing.
+  kept through a `WeakRef`, so the reflection adds no hold of its own on
+  it. (Every node wrapper is held by its binding until the binding is
+  freed, so no test can see the reference let go; what is proved is that
+  nothing else is added.) Each reflecting element that is ever set or read
+  gains one store in its wrapper data (`DValueMore.aria`): slot *i* holds
+  row *i*'s `WeakRef` (an array of them for a list), slot
+  `D_ARIA_SLOTS + i` the cached frozen array. The store is an object with
+  no prototype and every slot of it, and of a kept list, is written by
+  definition, so nothing it keeps is reachable through a prototype a page
+  can change (an index accessor on `Array.prototype` sees none of it). An
+  attribute change marks the slot cleared (`aria_cleared`, a bit a row)
+  instead of touching the store, so the attribute door does no engine
+  work. `WeakRef` and its `deref` are the realm's own, captured at install
+  before a page can replace them. A page that never touches one pays
+  nothing.
 - **Proof.** The host cases run the ariascope probe against Chrome's
   lines (`tools/members/chrome159_aria_scope.txt`) and the steps of each
   rule (`members_steps_cases`). WPT's `aria-element-reflection*.html` and
@@ -304,8 +312,15 @@ and Chrome's R lines show those algorithms working: `translate` reads
 when absent, `"sentences"` for an invalid value and `"none"` for `off`;
 `nonce` is an internal slot, so a set writes no attribute and keeps the
 string as given, a NUL included (a script reads it back; no native text
-does); a script made by
-a script reads `async` true with no attribute (the force-async flag);
+does), and a clone carries it as DOM says, into a clonable shadow root's
+copy too (Chrome carries less: DEBTS, "A clone carries every nonce
+slot"); a script made by a script, or copied by a clone, reads `async`
+true with no attribute (the force-async flag; a parsed script's is
+DEBTS, "A parsed script reads `async` false"). A set or removal of the
+`nonce` attribute returns the slot to following it, and one of `async`
+clears the flag; a removal of an attribute the element does not have
+does neither, since DOM runs no change steps for it (Chrome's on
+`pages/removenone.html`);
 Document's colours are the body element's attributes. Each gets a function
 of its own, called from its row.
 
@@ -1061,10 +1076,10 @@ is cases added to existing host fixtures:
   with thousands of passing lines; each slice adds the lines that newly
   pass (`accessKey`, `autofocus`, img's, link's, script's, iframe's and
   source's members) to `tools/wpt/expected/html/dom.txt`'s `[passing]`
-  section; slice 2 added 10,854. `aria-attribute-reflection.html` and
+  section. `aria-attribute-reflection.html` and
   `aria-attribute-reflection.tentative.html` (which tests
   `ariaColIndexText`, `ariaDescription` and `ariaRowIndexText`, all in the
-  sort) run, their 44 lines under `[required]`, each failing with the
+  sort) run, their lines under `[required]`, each failing with the
   switch off. `aria-attribute-reflection-enumerated.tentative.html` stays
   in `[excluded]`: it reads the ARIA strings as enumerated keywords, and
   Chrome 159 reads them as written. The `aria-element-reflection*.html`

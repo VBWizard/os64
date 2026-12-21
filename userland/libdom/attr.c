@@ -372,7 +372,10 @@ static int64_t door(os64_dom_t *dom, const os64_html_node_t *node, const os64_ht
         return status;
     }
     if (rec != NULL) detach(dom, rec, kept, kept_length);
-    d_members_attr_changed(dom, node, by_ns ? ns : NULL, by_ns ? d_attr_local(name, ns) : name);
+    /* A removal that finds nothing changes nothing, and DOM runs no
+     * attribute change steps for it. */
+    if (!remove || a != NULL)
+        d_members_attr_changed(dom, node, by_ns ? ns : NULL, by_ns ? d_attr_local(name, ns) : name);
     return status;
 }
 

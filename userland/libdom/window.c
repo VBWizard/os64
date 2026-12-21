@@ -1924,6 +1924,11 @@ static const os64_html_node_t *subtree_next(const os64_html_node_t *root, const 
     return NULL;
 }
 
+const os64_html_node_t *d_clone_walk_next(const os64_html_node_t *root, const os64_html_node_t *at)
+{
+    return subtree_next(root, at, true);
+}
+
 /* A script parsed for innerHTML never runs: it is born started. */
 int d_script_mark_tree(os64_dom_t *dom, const os64_html_node_t *root)
 {

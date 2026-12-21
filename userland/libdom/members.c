@@ -420,33 +420,49 @@ static JSValue nonce_set(JSContext *ctx, DValue *entry, JSValueConst value)
 
 int d_members_cloned(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *from, const os64_html_node_t *to)
 {
-    os64_dom_t *source = d_owner(dom, from);
-    if (dom->nonce_slots == 0 && (source == NULL || source->nonce_slots == 0)) return 0;
-    /* The copy has the source's shape, so the two walk in step; a shallow
-     * copy stops the walk at its root. */
-    for (const os64_html_node_t *a = from, *b = to; a != NULL && b != NULL;
-         a = d_walk_next(from, a), b = d_walk_next(to, b)) {
+    /* A slot is counted on the binding that made its wrapper, which an
+     * adoption can leave in no relation to either document, so every
+     * binding sharing the wrappers is asked. */
+    bool any = dom->nonce_slots != 0;
+    for (size_t i = 0; !any && dom->cluster != NULL && i < dom->cluster->count; i++)
+        any = dom->cluster->members[i]->nonce_slots != 0;
+    if (!any) return 0;
+    /* The copy has the source's shape, its clonable shadow roots included,
+     * so the two walk in step; where one walk ends and the other goes on
+     * (a shallow copy's missing children) the walk stops. */
+    for (const os64_html_node_t *a = from, *b = to; a != NULL && b != NULL;) {
         const DValue *was = a->kind == OS64_HTML_ELEMENT ? d_find(dom, a) : NULL;
-        if (!d_more_peek(was)->nonce_set) continue;
-        JSValue made = d_wrap(dom, ctx, b);
-        if (JS_IsException(made)) return -1;
-        JS_FreeValue(ctx, made);
-        DValue *now = d_find(dom, b);
-        const DValueMore *slot = d_more_peek(was);
-        if (now == NULL || !nonce_put(ctx, now, slot->nonce, slot->nonce_length)) return -1;
+        if (d_more_peek(was)->nonce_set) {
+            JSValue made = d_wrap(dom, ctx, b);
+            if (JS_IsException(made)) return -1;
+            JS_FreeValue(ctx, made);
+            DValue *now = d_find(dom, b);
+            const DValueMore *slot = d_more_peek(was);
+            if (now == NULL || !nonce_put(ctx, now, slot->nonce, slot->nonce_length)) return -1;
+        }
+        const os64_html_node_t *next_a = d_clone_walk_next(from, a), *next_b = d_clone_walk_next(to, b);
+        if ((next_a == NULL) != (next_b == NULL)) break;
+        a = next_a;
+        b = next_b;
     }
     return 0;
 }
 
 /* ── The aria element reflections ───────────────────────────────────── */
 
-/* The length of an array this file made. -1 with an exception pending. */
+/* The length of an array this file made: a kept list, every index of it
+ * defined, or a frozen list from d_frozen_array. Its `length` is its own,
+ * so the read asks no prototype; clamped to D_SEQUENCE_MAX, the most a set
+ * can keep. -1 with an exception pending. */
 static int array_length(JSContext *ctx, JSValueConst array, int64_t *length)
 {
     JSValue value = JS_GetPropertyStr(ctx, array, "length");
     int status = JS_IsException(value) ? -1 : JS_ToInt64(ctx, length, value);
     JS_FreeValue(ctx, value);
-    return status < 0 ? -1 : 0;
+    if (status < 0) return -1;
+    if (*length < 0) *length = 0;
+    if (*length > D_SEQUENCE_MAX) *length = D_SEQUENCE_MAX;
+    return 0;
 }
 
 /* A node's root, by parents. */
@@ -470,9 +486,11 @@ static bool in_scope(const os64_html_node_t *node, const os64_html_node_t *candi
     return false;
 }
 
-/* The first element in tree order of `node`'s tree whose ID is `id`. */
+/* The first element in tree order of `node`'s tree whose ID is `id`; none
+ * for an empty one, since an empty id attribute gives an element no ID. */
 static const os64_html_node_t *by_id(const os64_html_node_t *node, const char *id, size_t length)
 {
+    if (length == 0) return NULL;
     const os64_html_node_t *root = tree_root(node);
     for (const os64_html_node_t *at = root; at != NULL; at = d_walk_next(root, at)) {
         if (at->kind != OS64_HTML_ELEMENT) continue;
@@ -492,15 +510,23 @@ static const os64_html_node_t *element_of(os64_dom_t *dom, JSValueConst value)
 }
 
 /* The element's store, made when `make`; NULL with none (and an exception
- * pending when one could not be made). */
+ * pending when one could not be made). It is an object with no prototype,
+ * written only by definition, so a slot never set reads undefined and no
+ * prototype a page can change is asked by a read or a write of it. */
 static DValue *aria_store(JSContext *ctx, DValue *entry, bool make)
 {
     if (entry->more != NULL && entry->more->aria != NULL) return entry->more->aria;
     if (!make) return NULL;
     DValueMore *more = d_more(entry->dom, ctx, entry);
     if (more == NULL) return NULL;
-    more->aria = d_retain(entry->dom, ctx, JS_NewArray(ctx));
+    more->aria = d_retain(entry->dom, ctx, JS_NewObjectProto(ctx, JS_NULL));
     return more->aria;
+}
+
+/* Slot `at` of the store becomes `value`, which this takes. */
+static int aria_store_put(JSContext *ctx, DValue *store, uint32_t at, JSValue value)
+{
+    return JS_DefinePropertyValueUint32(ctx, store->value, at, value, JS_PROP_C_W_E);
 }
 
 /* Slot `slot`'s explicitly set element or elements: a WeakRef, an array
@@ -637,7 +663,7 @@ static JSValue aria_elements_get(os64_dom_t *dom, JSContext *ctx, const os64_htm
     JS_FreeValue(ctx, cached);
     JSValue frozen = d_frozen_array(ctx, items, count);
     items_free(dom, ctx, items, count);
-    if (JS_IsException(frozen) || JS_SetPropertyUint32(ctx, store->value, at, JS_DupValue(ctx, frozen)) < 0) {
+    if (JS_IsException(frozen) || aria_store_put(ctx, store, at, JS_DupValue(ctx, frozen)) < 0) {
         JS_FreeValue(ctx, frozen);
         return JS_EXCEPTION;
     }
@@ -646,8 +672,9 @@ static JSValue aria_elements_get(os64_dom_t *dom, JSContext *ctx, const os64_htm
 
 /* A set: null, or undefined, which WebIDL converts to null for a nullable
  * type, removes the attribute and what was set; an element, or a sequence
- * of them, writes the attribute empty and is kept by weak reference after
- * it, since the attribute's change is what clears the slot. Anything else
+ * of them, writes the attribute empty and is kept after it, since the
+ * attribute's change is what clears the slot; kept by WeakRef, so the
+ * reflection adds no hold of its own on an element. Anything else
  * is a TypeError, before anything changes. */
 static JSValue aria_set(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, DValue *entry,
                         const DMember *row, JSValueConst value)
@@ -676,7 +703,9 @@ static JSValue aria_set(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t 
         for (size_t j = 0; !again && j < i; j++) again = element_of(dom, items[j]) == element_of(dom, items[i]);
         if (again) continue;
         JSValue weak = JS_CallConstructor(ctx, dom->weak_ref[0]->value, 1, &items[i]);
-        if (JS_IsException(weak) || JS_SetPropertyUint32(ctx, kept, held++, weak) < 0) {
+        /* Defined, never assigned: an assignment asks Array.prototype,
+         * where a page's index setter would take the reference. */
+        if (JS_IsException(weak) || JS_DefinePropertyValueUint32(ctx, kept, held++, weak, JS_PROP_C_W_E) < 0) {
             JS_FreeValue(ctx, kept);
             kept = JS_EXCEPTION;
         }
@@ -689,7 +718,7 @@ static JSValue aria_set(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t 
         JS_FreeValue(ctx, kept);
         return written;
     }
-    if (JS_SetPropertyUint32(ctx, store->value, slot, kept) < 0) return JS_EXCEPTION;
+    if (aria_store_put(ctx, store, slot, kept) < 0) return JS_EXCEPTION;
     entry->more->aria_cleared &= (uint8_t)~(1u << slot);
     return JS_UNDEFINED;
 }
@@ -792,7 +821,7 @@ static JSValue member(JSContext *ctx, JSValueConst self, int argc, JSValueConst 
 
 void d_members_made(const os64_html_node_t *made)
 {
-    for (const os64_html_node_t *at = made; at != NULL; at = d_walk_next(made, at))
+    for (const os64_html_node_t *at = made; at != NULL; at = d_clone_walk_next(made, at))
         if (html_is(at, OS64_HTML_TAG_SCRIPT))
             os64_html_set_binding(at, (uint8_t)(at->binding | D_BINDING_FORCE_ASYNC));
 }
