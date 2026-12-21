@@ -1168,6 +1168,246 @@ alone (R10), in R5's order.
 After slice 6, as slices of their own: `inert` with the `interactivity`
 style property, then the popover family (R3).
 
+### Slice 3's design state: where the handlers go
+
+Ruled 2026-12-21: Chrome's place for every handler, old and new. A
+GlobalEventHandlers name goes on HTMLElement.prototype, SVGElement.prototype,
+MathMLElement.prototype, Document.prototype and window. A
+DocumentAndElementEventHandlers name (`oncopy`, `oncut`, `onpaste`) goes on
+the same holders except window. Element.prototype keeps only what Chrome
+keeps there. The body's and frameset's WindowEventHandlers stay as they are.
+This ends difference 5's first half for the handlers.
+
+**What Chrome 159 has, captured** on 2026-12-21 (`hplace.html`, names and
+counts in `hplace-chrome159.txt`, yonder's in `hplace-yonder-members.txt`,
+all in the kit's `members/` folder):
+
+| Holder | Chrome 159 `on…` | yonder today |
+|---|---:|---:|
+| Element.prototype | 8 (`onbeforecopy`, `onbeforecut`, `onbeforepaste`, `onfullscreenchange`, `onfullscreenerror`, `onsearch`, `onwebkitfullscreenchange`, `onwebkitfullscreenerror`) | 68 |
+| HTMLElement.prototype | 103 | 0 |
+| SVGElement.prototype | 103, the same names | 0 |
+| MathMLElement.prototype | 103, the same names | no interface |
+| Document.prototype | 118 | 71 |
+| window (own) | 127 (no `oncopy`, `oncut` or `onpaste`) | 77 |
+| HTMLBodyElement / HTMLFrameSetElement | 24 each | 9 / no interface |
+
+Every holder has its own accessor functions. HTMLElement's and SVGElement's
+`onclick` getters are different objects, and each is named `get onclick`.
+A getter taken from one holder throws TypeError on an object the holder's
+interface does not cover: HTMLElement's on an svg, a MathML or a urn:x
+element, on document or on window; Document's on a div; SVGElement's on a
+div. Element's `onfullscreenchange` reads null on a urn:x element.
+(`brand.html`, `brand-chrome159.txt`)
+
+Of yonder's 68 names on Element, the two fullscreen names stay. The other 66
+move, and every one of them is a Chrome HTMLElement name. Chrome's
+HTMLElement has 37 names yonder lacks:
+- 31 are § H's standard handlers;
+- five are the Chrome-keyed R3 names (`onmousewheel`, `onbeforexrselect`,
+  `oninstallresult`, `onscrollsnapchange`, `onscrollsnapchanging`);
+- one is `onslotchange`, behind the shadow-tree switch.
+
+#### 1. Cost per realm, measured
+
+The measurement follows § What it costs: `frames_cost.sh`, `--start`,
+`START_NEED=1`, frames on, one paragraph's page 200 times, CPU 10, before
+and after on the same tree.
+
+The experiment ran on a scratch copy of 988069fbf and was not committed. It
+moved every Element handler but the two fullscreen ones to three holders:
+HTMLElement, SVGElement and a third prototype standing in for MathMLElement.
+That is 66 names, so 132 accessors more than today.
+
+| Build | held after start | binding ms a page (median of 8) |
+|---|---:|---:|
+| today | 2,095,537 | 3.05 |
+| three holders, an accessor pair each (Chrome's shape) | 2,151,689 (+56,152, +2.7%) | 3.12 (+2%, inside the runs' own spread of 2.92 to 3.14) |
+| three holders sharing one pair (measured over 3 runs) | 2,102,569 (+7,032, +0.3%) | no difference |
+
+A pair costs about 425 bytes. Chrome's full set is 103 names on three
+element holders where today's shape would put them on one. That is 206
+pairs more than that shape, about 88 KB a realm, or 4.2%. Sharing one pair
+across the three holders would cost about 11 KB (0.5%). Document and window
+hold their own pairs in either shape, as they do today.
+
+**Sharing would be visible to script in two ways.**
+- `Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'onclick').get
+  === Object.getOwnPropertyDescriptor(SVGElement.prototype, 'onclick').get`
+  would be true where Chrome says false.
+- A shared getter cannot know which holder it was taken from, so it cannot
+  throw as Chrome's does when HTMLElement's getter is called on an svg
+  element.
+
+**Lean: Chrome's shape**, an accessor pair per holder, for 4.2% of a realm
+when all 103 names are in. That is about what § As measured (slice 2) paid
+for the sampled set's reflections. The cost comes from the number of
+function objects and not from the move itself. If it ever has to come down,
+every pair yonder makes would shrink with it, so it is not this slice's
+lever.
+
+#### The brand check the move needs
+
+Today a handler getter takes any event target of the binding
+(`handler_property` → `target_entry`), whichever holder it was taken from.
+Once the handlers are on four holders, that is a shape difference a walk can
+see.
+
+The holder's interface goes into the accessor's magic as a small code beside
+the kind and `D_SET`. The codes are: any target (a plain target's own
+handlers: AbortSignal, FileReader and the like), an HTML, SVG or MathML
+element, Document, window, any element (Element's own handlers), and
+ShadowRoot. `handler_property` checks the receiver against the code before
+anything else and throws TypeError otherwise. That costs one comparison a
+call and nothing a realm. Window keeps its own path: a call with no receiver
+and a WindowProxy both resolve to window, as they do today.
+
+#### 2. MathMLElement: whole
+
+Chrome 159's MathMLElement:
+- Its chain is MathMLElement → Element → Node → EventTarget.
+- `new MathMLElement()` throws TypeError.
+- Every element in the MathML namespace is one, whatever its name (`math`,
+  `mi`, `semantics`, `annotation-xml`, an unknown `foo`, `MI` in another
+  case).
+- Its `tabIndex` reads -1.
+
+Its own members, 114:
+- the 103 handlers;
+- `autofocus`, `dataset`, `nonce`, `tabIndex` (HTMLOrSVGElement);
+- `focus`, `blur`, `style`;
+- `constructor`;
+- `attributeStyleMap`, `focusGroup`, `focusGroupStart`.
+
+SVGElement's own list is the same plus `className`, `ownerSVGElement` and
+`viewportElement`.
+
+**Everything it needs already exists for HTML and SVG**, so it is built
+whole in this slice:
+- **A prototype kind.** `D_PROTO_MATHML`, whose parent is Element
+  (`d_proto_parent`). `d_proto_kind` answers it for `OS64_HTML_NS_MATHML`,
+  as it answers `D_PROTO_SVG` for SVG.
+- **The interface.** `MathMLElement` joins classic.c's table, illegal to
+  construct as SVGElement is.
+- **HTMLOrSVGElement's members.** mixin.c's `HTML_OR_SVG` mask (`tabIndex`,
+  `dataset`) takes MathML's kind, and its name becomes the mixin's,
+  `HTML_OR_SVG_OR_MATHML`. members.c gains `nonce` and `autofocus` rows for
+  `D_PROTO_MATHML` beside SVG's. `tabIndex` reads -1 with no attribute,
+  because a MathML element is not `focusable` in yonder. Chrome agrees.
+- **`focus`, `blur` and `style`** are on Element in yonder, for HTML and SVG
+  alike. That is difference 5's shape (and `style`'s place beside it), so a MathML element
+  reaches them as an HTML element does, through the chain and not as its
+  own. The walk counts them on another level, as it does for HTMLElement.
+- **`attributeStyleMap`, `focusGroup` and `focusGroupStart`** are slice 5's
+  Chrome-keyed forms. Their rows name HTMLElement, SVGElement and
+  MathMLElement together when that slice lands, so all three stay alike in
+  the meantime.
+- **The handlers.** All 103 of them.
+
+MathMLElement's own members in yonder after this slice: the handlers yonder
+has at that commit, plus `autofocus`, `dataset`, `nonce`, `tabIndex` and
+`constructor`. With every handler in, that is **108 against Chrome's 114**.
+The six missing are the three on Element and the three slice 5 adds.
+
+#### 3. What the move can break
+
+**The installers.** Each installer that names Element.prototype as a holder
+of a GlobalEventHandlers name (event.c's table, media, pointer, validity,
+view's `onscroll` and `onresize`, webanimation's CSS event handlers,
+report's `onerror`, shadow's `onslotchange`) is changed to call one
+function. That function installs a name on GlobalEventHandlers' includers
+(the three element prototypes, Document and window). A second function
+installs DocumentAndElementEventHandlers' names on the same holders without
+window. The includer list then lives in one place. fullscreen.c keeps Element
+and Document, where Chrome has them.
+
+**An element of no namespace yonder knows** (`createElementNS('urn:x', …)`,
+`createElementNS(null, …)`, an element in an XML document made by
+`createDocument`):
+- Today: plain Element with `onclick`, and a content attribute `onclick`
+  compiles and fires on `dispatchEvent`.
+- After: plain Element with no `onclick` (Chrome's answer), and its content
+  attribute stops firing (Chrome's answer, captured).
+
+The content-attribute rule changes with the move, so the IDL and the
+attribute agree. `element_has_handler` and `d_handler_attribute_set` compile
+a handler attribute only on an HTML, SVG or MathML element. That includes
+Element's own fullscreen pair: Chrome reads null for a urn:x element's
+`onfullscreenchange` after setting the attribute. `os64_dom_handler_attributes`,
+the mask yonder uses to decide whether a type has listeners, asks the same
+question, so an attribute on a urn:x element stops counting as a listener.
+
+**A MathML element:**
+- Today: plain Element, with `onclick`, no `dataset` and `tabIndex`
+  undefined.
+- After: MathMLElement with all four. Its content attribute `onclick` fires
+  before and after.
+
+**An XML document's HTML-namespace element** (`h:p`) is
+HTMLParagraphElement in both browsers already and keeps its handlers.
+**An XMLDocument itself** keeps them through Document.prototype. Yonder's
+DOMParser has no XML, so only `createDocument` reaches these.
+
+**A custom element before upgrade** is HTMLElement (`d_proto_kind`'s
+custom-name branch) and keeps every handler. **An undefined name in the HTML
+namespace** is HTMLUnknownElement and keeps them too. Chrome agrees with
+both.
+
+**Yonder (the application)** reaches no handler through a prototype. It
+hears events through libdom's dispatch and the handler mask, never by
+property. The mask change above is its one exposure.
+
+**The tests:**
+- `test_dom_transition_names.inc` asserts the eight transition and webkit
+  names on `Element.prototype`. That becomes HTMLElement and SVGElement, and
+  a negative on Element.
+- `test_dom_name_only.inc` asserts a parsed MathML element's constructor is
+  Element. That becomes MathMLElement.
+- `test_dom_report.inc`'s `'onerror' in HTMLElement.prototype` passes
+  before and after.
+- Nothing else in the host suites names a handler on Element.prototype or
+  reads one from an element of an unknown namespace.
+
+The slice adds cases for each row above, under both agents:
+- the walk on `img`, an svg element and a MathML element;
+- the brand-check throws;
+- a urn:x element with no `onclick` whose attribute does not fire;
+- MathMLElement's chain, constructor and `tabIndex`;
+- the getters being distinct objects;
+- window having no `oncopy`.
+
+The directories that run before the move lands are `html/dom` (idlharness),
+`html/webappapis`, `dom/events`, `svg` and `mathml` where they exist. Their
+expectations move by additions only.
+
+#### Which names move in the first commit
+
+The sampled set is the `img` chain, and every name yonder has on Element is
+on it. A move from Element to HTMLElement keeps the walk's count for `img`
+the same and changes only the level.
+
+**The first commit moves all 66 at once**, through the one install function,
+together with MathMLElement, the brand check and the content-attribute rule.
+Moving part of a family would leave a type's handlers on two levels in one
+build, and the install function is one change whichever way it is split.
+
+Its proof:
+- the `img` walk's absences are unchanged in count;
+- Element.prototype holds the two fullscreen names;
+- the svg and MathML chains reach all 66;
+- the cases above pass;
+- the realm cost is measured again against this section's table.
+
+The commits after it follow the slice as written:
+- the 31 standard names complete on their includers (the sampled set's 37
+  absences fall to six: the five Chrome-keyed names and `onslotchange`
+  without its switch);
+- then the uncounted range, window's four, and the never-raised DEBTS row.
+
+A DEBTS row is not needed for MathML, because it is built whole. The one row
+the slice writes for this section is difference 5's: struck for the
+handlers, and kept for `offset*`, `focus`, `blur` and `click`.
+
 ## The first round's questions, as answered (R6)
 
 1. **Rule 7's line**: yes, a W3C working group's draft is a standard's
