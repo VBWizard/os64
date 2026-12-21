@@ -317,9 +317,9 @@ static const os64_html_document_t *arriving_doc(void)
 // until it is shown; no document of the page on screen has it, nor any
 // frame's of the arriving page. With none arriving, a
 // document on the focus chain, the focused one or one of its frames'
-// ancestors, has the focus, and its active element is the focused control
-// (g.focus_node, of whichever document g.focus_doc names) or, above the
-// focused document, the frame element the focus is inside.
+// ancestors, has the focus. Above the focused document, the active element
+// is the frame element the focus is inside; a document's own focused
+// element is its binding's (os64_dom_focused), which libdom reads first.
 // Any other document has neither.
 static bool focus_chain_answer(const void *opaque, const os64_html_node_t **focused)
 {
@@ -331,8 +331,6 @@ static bool focus_chain_answer(const void *opaque, const os64_html_node_t **focu
         if (page_doc(p) == opaque) {
             if (below != NULL)
                 *focused = below->frame;
-            else if (g.focus_node != NULL && g.focus_doc == opaque)
-                *focused = g.focus_node;
             return true;
         }
     return false;
@@ -441,6 +439,10 @@ static void input_scrub(Page *c, bool freed)
     if (g.focus_node != NULL && g.focus_doc == page_doc(c)) {
         os64_html_release(g.focus_doc, g.focus_node);
         g.focus_node = NULL;
+    }
+    if (g.commit_node != NULL && g.commit_doc == page_doc(c)) {
+        os64_html_release(g.commit_doc, g.commit_node);
+        g.commit_node = NULL;
     }
     forms_scrub(c, false);
     for (int32_t k = 1; k < s_nhover; k++)

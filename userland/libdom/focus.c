@@ -1,0 +1,304 @@
+#include "internal.h"
+
+/* THE FOCUS (docs/design/pending/FOCUS.md): HTML's focusing and unfocusing
+ * steps, run in the call that asks for them, so a script's focus() and
+ * blur() have taken effect when they return. The binding keeps its window
+ * document's FOCUSED ELEMENT (`dom->focused`, held), which activeElement
+ * and ShadowRoot.activeElement read; the host follows it after the task
+ * (the ask, OS64_DOM_ACTIVATE_FOCUS or BLUR, whose performance reads
+ * os64_dom_focused), and asks for a person's moves through os64_dom_focus_at.
+ *
+ * THE ORDER (Chrome 159's, FOCUS.md § 1): moving from A to B, `change` at A
+ * when the host says the person edited it (options.commit), `blur` at A
+ * (relatedTarget B), `focusout` at A (B), `focus` at B (A), `focusin` at B
+ * (A). The focused element is NONE while A's two run and B while B's run,
+ * which is what activeElement reads inside them. A listener may move the
+ * focus again; the inner steps run whole, and two comparisons decide what
+ * is left of the outer: after A's `blur`, a focus that is no longer NONE
+ * ABANDONS B (A's `focusout` names no relatedTarget, and B is never
+ * focused); after B's `focus`, a focus that is no longer B SKIPS B's
+ * `focusin`. Each event is made only when something listens for its kind
+ * (d_event_in_task). focus and blur do not bubble, focusin and focusout
+ * do; all four are composed FocusEvents with the Modern Web switch on.
+ *
+ * WHAT IS FOCUSABLE (§ 2), cheapest test first: in the window's tree; of a
+ * focusable kind; not disabled; not inert; not inside a closed details
+ * outside its summary; and, for a script's focus(), being rendered and
+ * visible, which the text-style provider answers (dom/text_style.h). A
+ * person's press or Tab reached an element on screen, so it is not asked.
+ *
+ * A focused element that leaves the window's tree reads as NONE and is let
+ * go when next looked at; the events a removal sends are the fixup's
+ * (FOCUS.md § 5). The state bits :focus reads are not written here: they
+ * arrive with the cascade's gate for them (§ 6). */
+
+static bool html_named(const os64_html_node_t *node, os64_html_tag_t tag)
+{
+    return node != NULL && node->kind == OS64_HTML_ELEMENT && node->ns == OS64_HTML_NS_HTML && node->tag == tag;
+}
+
+static bool attr_true(const os64_html_node_t *node, const char *name)
+{
+    const os64_html_attr_t *a = os64_html_attr_ns(node, NULL, name);
+    return a != NULL && (a->value[0] == '\0' || os64_streq_nocase(a->value, "true") ||
+                         os64_streq_nocase(a->value, "plaintext-only"));
+}
+
+/* An editing host (HTML § 6.8.1): contenteditable true or plaintext-only,
+ * on an element whose parent is not editable itself. */
+static bool editing_host(const os64_html_node_t *node)
+{
+    if (node->ns != OS64_HTML_NS_HTML || !attr_true(node, "contenteditable")) return false;
+    const os64_html_node_t *parent = node->parent;
+    return parent == NULL || parent->kind != OS64_HTML_ELEMENT || !attr_true(parent, "contenteditable");
+}
+
+/* A summary that is its details' summary: the details' first summary
+ * child, which is what toggles it. */
+static bool details_summary(const os64_html_node_t *node)
+{
+    if (!html_named(node->parent, OS64_HTML_TAG_DETAILS)) return false;
+    const os64_html_node_t *first = node->parent->first_child;
+    while (first != NULL && !html_named(first, OS64_HTML_TAG_SUMMARY)) first = first->next;
+    return first == node;
+}
+
+/* The focusable kinds (FOCUS.md § 2, Chrome's c07): a control, a link with
+ * an address, an iframe, a details' summary, a media element with
+ * controls, an element whose tabindex parses, an editing host. */
+static bool focusable_kind(const os64_html_node_t *node)
+{
+    int32_t index;
+    const os64_html_attr_t *tabindex = os64_html_attr_ns(node, NULL, "tabindex");
+    if (tabindex != NULL && d_parse_integer(tabindex->value, &index)) return true;
+    if (node->ns == OS64_HTML_NS_SVG)
+        return node->name != NULL && os64_streq(node->name, "a") &&
+               (os64_html_attr_ns(node, NULL, "href") != NULL ||
+                os64_html_attr_ns(node, "http://www.w3.org/1999/xlink", "href") != NULL);
+    if (node->ns != OS64_HTML_NS_HTML) return false;
+    switch (node->tag) {
+    case OS64_HTML_TAG_INPUT: {
+        const os64_html_attr_t *type = os64_html_attr_ns(node, NULL, "type");
+        return type == NULL || !os64_streq_nocase(type->value, "hidden");
+    }
+    case OS64_HTML_TAG_BUTTON: case OS64_HTML_TAG_SELECT: case OS64_HTML_TAG_TEXTAREA:
+    case OS64_HTML_TAG_IFRAME:
+        return true;
+    case OS64_HTML_TAG_A: case OS64_HTML_TAG_AREA: return os64_html_attr_ns(node, NULL, "href") != NULL;
+    case OS64_HTML_TAG_SUMMARY: return details_summary(node);
+    case OS64_HTML_TAG_AUDIO: case OS64_HTML_TAG_VIDEO: return os64_html_attr_ns(node, NULL, "controls") != NULL;
+    default: return editing_host(node);
+    }
+}
+
+/* Inert (an `inert` ancestor, through shadow hosts) or hidden by a closed
+ * details: the climb both tests take, once. */
+static bool shut_away(const os64_html_node_t *node)
+{
+    for (const os64_html_node_t *below = node, *up = node; up != NULL;
+         below = up, up = os64_html_shadow_including_parent(up)) {
+        if (up->kind != OS64_HTML_ELEMENT) continue;
+        if (up->ns == OS64_HTML_NS_HTML && os64_html_attr_ns(up, NULL, "inert") != NULL) return true;
+        if (up != node && html_named(up, OS64_HTML_TAG_DETAILS) && below->parent == up &&
+            os64_html_attr_ns(up, NULL, "open") == NULL &&
+            !(html_named(below, OS64_HTML_TAG_SUMMARY) && details_summary(below)))
+            return true;
+    }
+    return false;
+}
+
+/* Being rendered and visible, as the host's style says: its priming call
+ * makes the style current (a layout only when the tree changed since), and
+ * one lookup answers. With no provider, or one that cannot answer, nothing
+ * is hidden: a host with no style hides nothing. */
+static bool shown(os64_dom_t *dom, const os64_html_node_t *node)
+{
+    if (dom->text_style == NULL || !d_provider_enter(dom)) return true;
+    os64_dom_text_style_t facts = {0};
+    bool primed = dom->text_style(dom->text_style_opaque, NULL, &facts);
+    bool answered = primed && dom->text_style(dom->text_style_opaque, node, &facts);
+    d_provider_leave(dom);
+    return !answered || (facts.rendered && facts.visible);
+}
+
+bool d_focusable(os64_dom_t *dom, const os64_html_node_t *node, bool person)
+{
+    return node != NULL && node->kind == OS64_HTML_ELEMENT && d_in_window_tree(dom, node) &&
+           focusable_kind(node) && !d_control_disabled(node) && !shut_away(node) &&
+           (person || shown(dom, node));
+}
+
+/* A shadow host whose root delegates focus gives it to the first focusable
+ * element in its shadow tree, in shadow-including tree order (Chrome's
+ * d04); NULL for none. */
+static const os64_html_node_t *delegate(os64_dom_t *dom, const os64_html_node_t *host, bool person)
+{
+    const os64_html_node_t *root = host->shadow_root;
+    if (root == NULL || (root->shadow & OS64_HTML_SHADOW_DELEGATES_FOCUS) == 0) return NULL;
+    for (const os64_html_node_t *at = os64_html_shadow_including_next(root, root); at != NULL;
+         at = os64_html_shadow_including_next(root, at))
+        if (d_focusable(dom, at, person)) return at;
+    return NULL;
+}
+
+/* The focused element, or NULL: one that has left the window's tree is let
+ * go here. */
+const os64_html_node_t *d_focus_now(os64_dom_t *dom)
+{
+    if (dom->focused != NULL && !d_in_window_tree(dom, dom->focused)) {
+        os64_html_release(dom->document, dom->focused);
+        dom->focused = NULL;
+    }
+    return dom->focused;
+}
+
+static void focus_set(os64_dom_t *dom, const os64_html_node_t *node)
+{
+    if (node != NULL) os64_html_hold(dom->document, node);
+    if (dom->focused != NULL) os64_html_release(dom->document, dom->focused);
+    dom->focused = node;
+}
+
+/* The host's word on a control the focus is leaving (`leaving`: whether
+ * the person changed its value since it took the focus) or taking (the
+ * host keeps the value it has now). */
+static bool commit(os64_dom_t *dom, const os64_html_node_t *node, bool leaving)
+{
+    if (dom->options.commit == NULL || !d_provider_enter(dom)) return false;
+    bool owed = dom->options.commit(dom->options.host_opaque, node, leaving);
+    d_provider_leave(dom);
+    return leaving && owed && d_delivery_active(dom);
+}
+
+/* The host's ask after the task: it puts its keyboard focus where the
+ * focus now is (FOCUS.md § 3). */
+static void ask(os64_dom_t *dom, const os64_html_node_t *node, os64_dom_activation_t what)
+{
+    if (dom->options.activate != NULL && d_provider_enter(dom)) {
+        dom->options.activate(dom->options.host_opaque, node, what);
+        d_provider_leave(dom);
+    }
+}
+
+static int fire(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, const char *type, bool bubbles,
+                os64_dom_event_kind_t kind, const os64_html_node_t *related, os64_js_outcome_t *outcome)
+{
+    os64_dom_event_t ev = {.type = type, .bubbles = bubbles, .kind = kind, .related = related};
+    bool prevented;
+    return d_event_in_task(dom, ctx, node, &ev, &prevented, outcome) < 0 ? -1 : 0;
+}
+
+/* The steps, for `target` (an element this binding's window tree holds,
+ * found focusable by the caller), or NULL to unfocus. 0, or -1 with an
+ * exception pending when the binding refused its own storage. */
+static int steps(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *target, os64_js_outcome_t *outcome)
+{
+    const os64_html_node_t *old = d_focus_now(dom);
+    if (target == old) return 0;
+    if (old != NULL) {
+        /* Held across its own events: a listener may move it, or remove it. */
+        os64_html_hold(dom->document, old);
+        focus_set(dom, NULL);
+        int result = 0;
+        if (commit(dom, old, true))
+            result = fire(dom, ctx, old, "change", true, OS64_DOM_EVENT_PLAIN, NULL, outcome);
+        if (result == 0) result = fire(dom, ctx, old, "blur", false, OS64_DOM_EVENT_FOCUS, target, outcome);
+        bool moved = d_focus_now(dom) != NULL;
+        if (result == 0)
+            result = fire(dom, ctx, old, "focusout", true, OS64_DOM_EVENT_FOCUS, moved ? NULL : target, outcome);
+        moved = moved || d_focus_now(dom) != NULL;
+        if (!moved && target == NULL) ask(dom, old, OS64_DOM_ACTIVATE_BLUR);
+        os64_html_release(dom->document, old);
+        if (result < 0 || moved || target == NULL) return result;
+        /* The listeners may have taken the target out of the tree. */
+        if (!d_in_window_tree(dom, target)) {
+            ask(dom, old, OS64_DOM_ACTIVATE_BLUR);
+            return 0;
+        }
+    }
+    if (target == NULL) return 0;
+    focus_set(dom, target);
+    (void)commit(dom, target, false);
+    os64_html_hold(dom->document, target);
+    int result = fire(dom, ctx, target, "focus", false, OS64_DOM_EVENT_FOCUS, old, outcome);
+    if (result == 0 && d_focus_now(dom) == target)
+        result = fire(dom, ctx, target, "focusin", true, OS64_DOM_EVENT_FOCUS, old, outcome);
+    if (d_focus_now(dom) == target) ask(dom, target, OS64_DOM_ACTIVATE_FOCUS);
+    os64_html_release(dom->document, target);
+    return result;
+}
+
+/* What focus() on `node` focuses: the node, or the element its shadow root
+ * delegates to, or NULL for nothing. A focus already inside a delegating
+ * host's shadow tree stays where it is. */
+static const os64_html_node_t *focus_target(os64_dom_t *dom, const os64_html_node_t *node, bool person)
+{
+    if (node == NULL || node->kind != OS64_HTML_ELEMENT) return NULL;
+    if (node->shadow_root != NULL && (node->shadow_root->shadow & OS64_HTML_SHADOW_DELEGATES_FOCUS) != 0) {
+        const os64_html_node_t *now = d_focus_now(dom);
+        if (now != NULL && os64_html_retarget(now, node) == node && now != node) return now;
+        return delegate(dom, node, person);
+    }
+    return d_focusable(dom, node, person) ? node : NULL;
+}
+
+int d_focus_element(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node)
+{
+    dom = d_owner(dom, node);
+    if (!d_delivery_active(dom) || !d_window_document(dom, node)) return 0;
+    const os64_html_node_t *target = focus_target(dom, node, false);
+    return target != NULL ? steps(dom, ctx, target, NULL) : 0;
+}
+
+int d_blur_element(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node)
+{
+    dom = d_owner(dom, node);
+    if (!d_delivery_active(dom) || d_focus_now(dom) != node) return 0;
+    return steps(dom, ctx, NULL, NULL);
+}
+
+const os64_html_node_t *os64_dom_focused(os64_dom_t *dom)
+{
+    return dom != NULL && !dom->closed && d_delivery_active(dom) ? d_focus_now(dom) : NULL;
+}
+
+os64_js_status_t os64_dom_focus_at(os64_dom_t *dom, const os64_html_node_t *node, os64_dom_focus_how_t how,
+                                   bool *ran, os64_js_outcome_t *outcome)
+{
+    bool blur = how == OS64_DOM_FOCUS_LET_GO;
+    if (ran != NULL) *ran = false;
+    if (outcome == NULL) return OS64_JS_BAD_ARGUMENT;
+    os64_memset(outcome, 0, sizeof(*outcome));
+    if (dom == NULL || node == NULL || !os64_html_owns_node(dom->document, node)) {
+        outcome->status = OS64_JS_BAD_ARGUMENT;
+        return outcome->status;
+    }
+    if (dom->closed) {
+        outcome->status = OS64_JS_FAILED_RUNTIME;
+        return outcome->status;
+    }
+    if (!d_delivery_active(dom)) return outcome->status;
+    const os64_html_node_t *target = blur ? NULL : focus_target(dom, node, true);
+    /* Nothing to change costs no task. */
+    if (blur ? d_focus_now(dom) != node : target == NULL || target == d_focus_now(dom)) return outcome->status;
+    os64_js_outcome_t begin;
+    if (os64_js_realm_task_begin(dom->realm, OS64_JS_ABI_ID, blur ? "blur" : "focus", &begin) != OS64_JS_OK) {
+        *outcome = begin;
+        return outcome->status;
+    }
+    if (ran != NULL) *ran = true;
+    os64_js_outcome_t access;
+    JSContext *ctx = os64_js_realm_context(dom->realm, OS64_JS_ABI_ID, &access);
+    if (ctx != NULL && steps(dom, ctx, target, outcome) < 0 && JS_HasException(ctx)) {
+        JSValue error = JS_GetException(ctx);
+        if (d_exception_catchable(ctx)) d_report(dom, ctx, error);
+        JS_FreeValue(ctx, error);
+    }
+    return d_task_finish(dom, outcome);
+}
+
+void d_focus_drain(os64_dom_t *dom)
+{
+    if (dom->focused != NULL) os64_html_release(dom->document, dom->focused);
+    dom->focused = NULL;
+}

@@ -1,0 +1,277 @@
+/* THE FOCUS (libdom/focus.c; docs/design/pending/FOCUS.md): a case per row
+ * of FOCUS.md § 1 that F1 covers, each named by the Chrome capture it
+ * matches (c01 to c13, c16, c17, c21, d01 to d04, d06, d10); § 2's test
+ * of what is focusable, the style asked last and primed once a call; the
+ * person's door (os64_dom_focus_at) with the host's `commit`; and the asks
+ * the host follows. */
+
+/* The host's side, faked: the asks it was given, the style's answers (an
+ * element with a data-hidden attribute is not rendered, one with
+ * data-invisible is not visible) with a count of priming calls, and the
+ * `commit` hook, which owes `change` for the element named by
+ * focus_edited when it is left. */
+static unsigned focus_asks_focus, focus_asks_blur;
+static const os64_html_node_t *focus_asked;
+static unsigned focus_primes, focus_lookups;
+static unsigned focus_commits_taking, focus_commits_leaving;
+static const char *focus_edited;
+
+static void focus_activate(void *opaque, const os64_html_node_t *node, os64_dom_activation_t what)
+{
+    (void)opaque;
+    if (what == OS64_DOM_ACTIVATE_FOCUS) focus_asks_focus++;
+    if (what == OS64_DOM_ACTIVATE_BLUR) focus_asks_blur++;
+    focus_asked = node;
+}
+
+static bool focus_text_style(void *opaque, const os64_html_node_t *element, os64_dom_text_style_t *out)
+{
+    (void)opaque;
+    if (element == NULL) {
+        focus_primes++;
+        return true;
+    }
+    focus_lookups++;
+    out->rendered = true;
+    out->visible = true;
+    for (const os64_html_node_t *at = element; at != NULL; at = at->parent)
+        if (at->kind == OS64_HTML_ELEMENT && os64_html_attr(at, "data-hidden") != NULL) out->rendered = false;
+    if (os64_html_attr(element, "data-invisible") != NULL) out->visible = false;
+    return true;
+}
+
+static bool focus_commit(void *opaque, const os64_html_node_t *node, bool leaving)
+{
+    (void)opaque;
+    if (!leaving) {
+        focus_commits_taking++;
+        return false;
+    }
+    focus_commits_leaving++;
+    const os64_html_attr_t *id = os64_html_attr(node, "id");
+    return focus_edited != NULL && id != NULL && strcmp(id->value, focus_edited) == 0;
+}
+
+static const char focus_html[] =
+    "<!doctype html><html><body>"
+    "<input id=a><input id=b><input id=c>"
+    "<div id=d tabindex=0>d<span id=ds>s</span></div><div id=neg tabindex=-1>n</div><div id=plain>p</div>"
+    "<a id=link href=#x>l</a><a id=nolink>n</a><button id=btn>b</button>"
+    "<input id=hid type=hidden><input id=dis disabled><input id=ro readonly><input id=radio type=radio>"
+    "<fieldset disabled><legend><input id=leg></legend><input id=fs></fieldset>"
+    "<div inert><input id=inert></div>"
+    "<details><summary id=sum>s</summary><summary id=sum2>t</summary><input id=closed></details>"
+    "<details open><input id=open></details>"
+    "<div id=ce contenteditable>e</div><label id=lab for=a>L</label><select id=sel></select><textarea id=ta></textarea>"
+    "<audio id=au controls></audio><video id=vi></video>"
+    "<input id=gone data-hidden><input id=ghost data-invisible><div data-hidden><input id=under></div>"
+    "<div id=host></div><div id=host2></div><p id=out></p>"
+    "</body></html>";
+
+/* The log the cases read: each focus event at the document's capture, as
+ * "type target rel related act active", ids or tag names. */
+#define FOCUS_LOG \
+    "globalThis.log=[];const name=n=>n?(n.id||n.nodeName.toLowerCase()):'-';" \
+    "for(const t of ['focus','blur','focusin','focusout','change'])" \
+    "document.addEventListener(t,e=>log.push(t+' '+name(e.target)+' rel '+name(e.relatedTarget)+' act '+name(document.activeElement)),true);" \
+    "globalThis.take=()=>{const s=log.join('|');log.length=0;return s};" \
+    "globalThis.$=id=>document.getElementById(id);" \
+    "globalThis.is=(got,want,m)=>assert(got===want,(m||'')+': got '+got+', wanted '+want);"
+
+static DomFixture focus_fixture(bool modern)
+{
+    os64_dom_options_t options = os64_dom_default_options();
+    options.url = DOCUMENT_URL;
+    options.modern = modern;
+    options.shadow_trees = modern;
+    options.activate = focus_activate;
+    options.commit = focus_commit;
+    DomFixture f = document_fixture(focus_html, "utf-8", &options);
+    if (f.binding != NULL) os64_dom_set_text_style(f.binding, focus_text_style, NULL);
+    focus_asks_focus = focus_asks_blur = 0;
+    focus_asked = NULL;
+    focus_primes = focus_lookups = focus_commits_taking = focus_commits_leaving = 0;
+    focus_edited = NULL;
+    return f;
+}
+
+static void dom_focus_step_cases(void)
+{
+    DomFixture f = focus_fixture(true);
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, STORAGE_ASSERT FOCUS_LOG
+        /* c01: nothing focused. d10: focus() answers undefined. */
+        "is(document.activeElement,document.body,'c01 before');"
+        "is($('a').focus(),undefined,'d10');"
+        "is(take(),'focus a rel - act a|focusin a rel - act a','c01');is(document.activeElement,$('a'),'c01 after');"
+        /* c02: from a to b, activeElement the body while a's two run. */
+        "$('b').focus();"
+        "is(take(),'blur a rel b act body|focusout a rel b act body|focus b rel a act b|focusin b rel a act b','c02');"
+        /* c03: blur. */
+        "is($('b').blur(),undefined,'d10 blur');"
+        "is(take(),'blur b rel - act body|focusout b rel - act body','c03');is(document.activeElement,document.body,'c03 after');"
+        /* c04 to c08, d01: nothing. */
+        "$('a').focus();take();$('c').blur();$('a').focus();document.body.blur();"
+        "document.body.focus();document.documentElement.focus();"
+        "is(take(),'','c04 c05 c08 d01');is(document.activeElement,$('a'),'c04 c05 unchanged');",
+        "focus: c01 to c05, c08, d01, d10");
+    check(focus_asks_focus == 3 && focus_asks_blur == 1 && focus_asked == native_id(f.document->document, "a"),
+          "focus: each move asks the host once, the last ask for a");
+    dom_script(&f, STORAGE_ASSERT
+        /* c06, c07: what is focusable, and what is not. */
+        "for(const id of ['plain','nolink','hid','dis','fs','inert','closed','sum2','lab','vi','gone','ghost','under']){"
+        "$('c').focus();take();$(id).focus();is(document.activeElement,$('c'),'c07 not '+id);is(take(),'','c07 quiet '+id)}"
+        "for(const id of ['a','d','neg','link','btn','ro','radio','leg','sum','open','ce','sel','ta','au']){"
+        "$('c').focus();$(id).focus();is(document.activeElement,$(id),'c07 '+id)}"
+        /* c09: shown earlier in the same task, the style read fresh. */
+        "$('c').focus();$('gone').removeAttribute('data-hidden');$('gone').focus();is(document.activeElement,$('gone'),'c09');"
+        "$('gone').setAttribute('data-hidden','');$('a').focus();",
+        "focus: c06, c07, c09");
+    /* The style is asked last, once a call, primed first: a div with no
+     * tabindex asks nothing at all. */
+    unsigned primes = focus_primes, lookups = focus_lookups;
+    dom_script(&f, "document.getElementById('plain').focus();document.getElementById('dis').focus()",
+               "focus: no style for what fails earlier");
+    check(focus_primes == primes && focus_lookups == lookups, "focus: § 2's cheaper tests ask no style");
+    dom_script(&f, "for(let i=0;i<100;i++)document.getElementById(i%2?'a':'b').focus()", "focus: a hundred moves");
+    check(focus_primes == primes + 100 && focus_lookups == lookups + 100,
+          "focus: a hundred focus() calls prime the style once each and look once each");
+    fixture_free(&f);
+}
+
+static void dom_focus_reentry_cases(void)
+{
+    DomFixture f = focus_fixture(true);
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, STORAGE_ASSERT FOCUS_LOG
+        /* c10: b's focus listener moves the focus to c: b's focusin is skipped. */
+        "$('a').focus();take();"
+        "{const l=()=>$('c').focus();$('b').addEventListener('focus',l);$('b').focus();$('b').removeEventListener('focus',l)}"
+        "is(take(),'blur a rel b act body|focusout a rel b act body|focus b rel a act b|"
+        "blur b rel c act body|focusout b rel c act body|focus c rel b act c|focusin c rel b act c','c10');"
+        "is(document.activeElement,$('c'),'c10 after');"
+        /* c11: a's blur listener moves the focus to b: c's move is abandoned,
+         * and a's focusout names nobody. */
+        "$('a').focus();take();"
+        "{const l=()=>$('b').focus();$('a').addEventListener('blur',l);$('c').focus();$('a').removeEventListener('blur',l)}"
+        "is(take(),'blur a rel c act body|focus b rel - act b|focusin b rel - act b|focusout a rel - act b','c11');"
+        "is(document.activeElement,$('b'),'c11 after');"
+        /* c12: the same from a's focusout. */
+        "$('a').focus();take();"
+        "{const l=()=>$('b').focus();$('a').addEventListener('focusout',l);$('c').focus();$('a').removeEventListener('focusout',l)}"
+        "is(take(),'blur a rel c act body|focusout a rel c act body|focus b rel - act b|focusin b rel - act b','c12');"
+        "is(document.activeElement,$('b'),'c12 after');"
+        /* c13: b blurs itself in its own focus listener. */
+        "$('a').focus();take();"
+        "{const l=()=>$('b').blur();$('b').addEventListener('focus',l);$('b').focus();$('b').removeEventListener('focus',l)}"
+        "is(take(),'blur a rel b act body|focusout a rel b act body|focus b rel a act b|blur b rel - act body|focusout b rel - act body','c13');"
+        "is(document.activeElement,document.body,'c13 after');"
+        /* c17: preventDefault in focus and focusin changes nothing. */
+        "{const p=e=>e.preventDefault();$('a').addEventListener('focus',p);$('a').addEventListener('focusin',p);"
+        "$('a').focus();is(document.activeElement,$('a'),'c17');$('a').removeEventListener('focus',p);$('a').removeEventListener('focusin',p)}"
+        /* c21: an untrusted FocusEvent is an event, not a move. */
+        "take();$('b').dispatchEvent(new FocusEvent('focus'));is(document.activeElement,$('a'),'c21');"
+        /* d06: a button's click is nothing for the focus. */
+        "$('btn').click();is(document.activeElement,$('a'),'d06');"
+        /* A focused element taken out of the tree reads as none (its
+         * events are F2's, at the verb). */
+        "take();$('a').remove();is(document.activeElement,document.body,'removed');document.body.prepend($('a'));"
+        "is(document.activeElement,document.body,'put back, not refocused');",
+        "focus: c10 to c13, c17, c21, d06");
+    fixture_free(&f);
+}
+
+static void dom_focus_shape_cases(void)
+{
+    DomFixture f = focus_fixture(true);
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, STORAGE_ASSERT FOCUS_LOG
+        /* c16, d02: the four are trusted, composed FocusEvents that cannot be
+         * cancelled; focus and blur do not bubble, focusin and focusout do. */
+        "globalThis.seen=[];for(const t of ['focus','blur','focusin','focusout'])"
+        "$('a').addEventListener(t,e=>seen.push([t,e instanceof FocusEvent,e.isTrusted,e.composed,e.cancelable,e.bubbles,"
+        "e.view===window,e.detail].join()));"
+        "$('a').focus();$('a').blur();"
+        "is(seen.join('|'),'focus,true,true,true,false,false,true,0|focusin,true,true,true,false,true,true,0|"
+        "blur,true,true,true,false,false,true,0|focusout,true,true,true,false,true,true,0','c16');"
+        /* No on<type> for focusin or focusout. */
+        "is('onfocusin' in document.body,false,'no onfocusin');is('onfocusout' in window,false,'no onfocusout');"
+        /* d03: inside a shadow tree, the document sees the host. */
+        "{const r=$('host').attachShadow({mode:'open'});r.innerHTML='<input id=inner>';const i=r.getElementById('inner');"
+        "i.focus();is(document.activeElement,$('host'),'d03 document');is(r.activeElement,i,'d03 root');"
+        "i.blur();is(r.activeElement,null,'d03 after');is(document.activeElement,document.body,'d03 document after')}"
+        /* d04: a host whose root delegates focus gives it to its first
+         * focusable element; a focus already inside stays. */
+        "{const r=$('host2').attachShadow({mode:'open',delegatesFocus:true});r.innerHTML='<span>x</span><input id=i1><input id=i2>';"
+        "$('host2').focus();is(r.activeElement,r.getElementById('i1'),'d04');"
+        "r.getElementById('i2').focus();$('host2').focus();is(r.activeElement,r.getElementById('i2'),'d04 stays')}",
+        "focus: c16, d02, d03, d04");
+    fixture_free(&f);
+    /* With the Modern Web off they are plain Events, and the steps the same. */
+    f = focus_fixture(false);
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, STORAGE_ASSERT
+        "const log=[],field=id=>document.getElementById(id);"
+        "for(const t of ['focus','blur','focusin','focusout'])"
+        "document.addEventListener(t,e=>log.push(t+' '+e.target.id+' '+(typeof FocusEvent==='function'&&e instanceof FocusEvent)),true);"
+        "field('a').focus();field('b').focus();"
+        "assert(log.join('|')==='focus a false|focusin a false|blur a false|focusout a false|focus b false|focusin b false',"
+        "'classic: '+log.join('|'));",
+        "focus: the classic DOM");
+    fixture_free(&f);
+}
+
+static void dom_focus_person_cases(void)
+{
+    DomFixture f = focus_fixture(true);
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, STORAGE_ASSERT FOCUS_LOG, "focus: the person's log");
+    os64_html_node_t *root = f.document->document;
+    const os64_html_node_t *a = native_id(root, "a"), *b = native_id(root, "b"), *plain = native_id(root, "plain");
+    const os64_html_node_t *gone = native_id(root, "gone");
+    os64_js_outcome_t out;
+    bool ran = false;
+    check(os64_dom_focus_at(f.binding, a, OS64_DOM_FOCUS_KEY, &ran, &out) == OS64_JS_OK && ran && os64_dom_focused(f.binding) == a,
+          "focus: a person's move is a task, and the element is focused");
+    check(os64_dom_focus_at(f.binding, a, OS64_DOM_FOCUS_KEY, &ran, &out) == OS64_JS_OK && !ran,
+          "focus: a person's move that changes nothing runs no task");
+    check(os64_dom_focus_at(f.binding, plain, OS64_DOM_FOCUS_KEY, &ran, &out) == OS64_JS_OK && !ran && os64_dom_focused(f.binding) == a,
+          "focus: a person cannot focus what is not focusable");
+    check(os64_dom_focus_at(f.binding, gone, OS64_DOM_FOCUS_KEY, &ran, &out) == OS64_JS_OK && ran && os64_dom_focused(f.binding) == gone,
+          "focus: a person's press reached something on screen, so its style is not asked");
+    (void)os64_dom_focus_at(f.binding, a, OS64_DOM_FOCUS_KEY, &ran, &out);
+    /* p03: the person edited a, then Tab: change before blur. */
+    focus_edited = "a";
+    unsigned leaving = focus_commits_leaving, taking = focus_commits_taking;
+    check(os64_dom_focus_at(f.binding, b, OS64_DOM_FOCUS_KEY, &ran, &out) == OS64_JS_OK && ran && os64_dom_focused(f.binding) == b,
+          "focus: Tab to b");
+    check(focus_commits_leaving == leaving + 1 && focus_commits_taking == taking + 1,
+          "focus: the host is told the focus leaves a and takes b");
+    focus_edited = NULL;
+    dom_script(&f, STORAGE_ASSERT
+        "is(take(),'focus a rel - act a|focusin a rel - act a|blur a rel gone act body|focusout a rel gone act body|"
+        "focus gone rel a act gone|focusin gone rel a act gone|blur gone rel a act body|focusout gone rel a act body|"
+        "focus a rel gone act a|focusin a rel gone act a|"
+        "change a rel - act body|blur a rel b act body|focusout a rel b act body|focus b rel a act b|focusin b rel a act b',"
+        "'p03');",
+        "focus: the person's events, change before blur");
+    check(os64_dom_focus_at(f.binding, a, OS64_DOM_FOCUS_LET_GO, &ran, &out) == OS64_JS_OK && !ran && os64_dom_focused(f.binding) == b,
+          "focus: letting go of an element not focused changes nothing");
+    check(os64_dom_focus_at(f.binding, b, OS64_DOM_FOCUS_LET_GO, &ran, &out) == OS64_JS_OK && ran && os64_dom_focused(f.binding) == NULL,
+          "focus: a press on empty page lets the focused element go");
+    /* A script's blur commits too. */
+    dom_script(&f, "document.getElementById('a').focus()", "focus: a script's focus");
+    focus_edited = "a";
+    dom_script(&f, STORAGE_ASSERT "take();$('a').blur();is(take(),'change a rel - act body|blur a rel - act body|focusout a rel - act body','blur commits')",
+               "focus: a script's blur sends the change owed");
+    focus_edited = NULL;
+    fixture_free(&f);
+}
+
+static void dom_focus_cases(void)
+{
+    dom_focus_step_cases();
+    dom_focus_reentry_cases();
+    dom_focus_shape_cases();
+    dom_focus_person_cases();
+}

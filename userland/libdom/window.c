@@ -611,7 +611,7 @@ const os64_html_node_t *d_form_owner(const os64_html_node_t *node)
     return NULL;
 }
 
-static bool disabled(const os64_html_node_t *node)
+bool d_control_disabled(const os64_html_node_t *node)
 {
     if (!form_associated(node) || node->tag == OS64_HTML_TAG_OBJECT || node->tag == OS64_HTML_TAG_OUTPUT)
         return false;
@@ -647,12 +647,11 @@ static int fire(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, c
     return fire_made(dom, ctx, node, d_event_new(dom, ctx, type, bubbles, cancelable, false));
 }
 
-/* What the host performs for an element: focus and blur, which move the
- * window's focus, and a form's reset, which the host carries out on the
- * page's model and widgets. Only for an element of the window's document:
- * a document with no window has nothing on screen to focus, and no model,
- * so a form's reset there fires its event and resets no control (DEBTS.md
- * § Classic browser scripting). */
+/* What the host performs for an element: a form's reset, which the host
+ * carries out on the page's model and widgets. Only for an element of the
+ * window's document: a document with no window has no model, so a form's
+ * reset there fires its event and resets no control (DEBTS.md § Classic
+ * browser scripting). Focus and blur ask through focus.c's steps. */
 static void notify(os64_dom_t *dom, const os64_html_node_t *node, os64_dom_activation_t what)
 {
     dom = d_owner(dom, node);
@@ -735,7 +734,7 @@ int d_activation_before(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t 
 {
     bool radio = html_element(node, OS64_HTML_TAG_INPUT) && type_is(node, "radio", false);
     bool checkbox = html_element(node, OS64_HTML_TAG_INPUT) && type_is(node, "checkbox", false);
-    *saved = (DActivation){.checkable = (radio || checkbox) && !disabled(node), .checkbox = checkbox};
+    *saved = (DActivation){.checkable = (radio || checkbox) && !d_control_disabled(node), .checkbox = checkbox};
     if (!saved->checkable) return 0;
     int64_t status = os64_page_node_checked(d_owner(dom, node)->state, node, &saved->was);
     if (status >= 0) status = os64_page_node_indeterminate(d_owner(dom, node)->state, node, &saved->was_indeterminate);
@@ -767,7 +766,7 @@ int d_activation_after(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *
         }
         return result;
     }
-    if (canceled || disabled(node)) return 0;
+    if (canceled || d_control_disabled(node)) return 0;
     if ((html_element(node, OS64_HTML_TAG_A) || html_element(node, OS64_HTML_TAG_AREA)) &&
         os64_html_attr_ns(node, NULL, "href") != NULL) {
         /* A link in a document with no window cannot navigate. */
@@ -780,7 +779,7 @@ int d_activation_after(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *
     bool button = html_element(node, OS64_HTML_TAG_BUTTON);
     bool input = html_element(node, OS64_HTML_TAG_INPUT);
     const os64_html_node_t *form = d_form_owner(node);
-    if (form == NULL || disabled(node)) return 1;
+    if (form == NULL || d_control_disabled(node)) return 1;
     if (submit_button(node)) return submit(dom, ctx, form, node, true, saved->native);
     if ((button || input) && type_is(node, "reset", false)) return reset(dom, ctx, form);
     return 1;
@@ -808,7 +807,7 @@ static int click_activate(os64_dom_t *dom, JSContext *ctx, const os64_html_node_
  * flag is a link in a chain on the C stack, so every exit clears it. */
 static int click(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node)
 {
-    if (disabled(node)) return 1;
+    if (d_control_disabled(node)) return 1;
     os64_dom_t *guard = d_creation_owner(dom, node);
     for (const struct DClicking *at = guard->clicking; at != NULL; at = at->next)
         if (at->node == node) return 1;
@@ -824,8 +823,8 @@ JSValue d_element_action(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t
     int result = 1;
     switch (action) {
     case A_CLICK: result = click(dom, ctx, node); break;
-    case A_FOCUS: notify(dom, node, OS64_DOM_ACTIVATE_FOCUS); break;
-    case A_BLUR: notify(dom, node, OS64_DOM_ACTIVATE_BLUR); break;
+    case A_FOCUS: result = d_focus_element(dom, ctx, node) < 0 ? -1 : 1; break;
+    case A_BLUR: result = d_blur_element(dom, ctx, node) < 0 ? -1 : 1; break;
     case A_SUBMIT: result = submit(dom, ctx, node, NULL, false, false); break;
     case A_REQUEST_SUBMIT: result = submit(dom, ctx, node, NULL, true, false); break;
     case A_RESET: result = reset(dom, ctx, node); break;

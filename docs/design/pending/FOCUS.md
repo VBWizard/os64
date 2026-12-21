@@ -154,11 +154,11 @@ hundred times in one task moves the widget once, and the eight-ask limit
 (`g.asks`) no longer loses a focus. **Following never runs a step**: yonder
 setting a widget's focus because libdom asked must not send events back,
 which today's `focus_follow` would (it queues IN_BLUR and IN_FOCUS from any
-widget focus change). The ask carries libdom's FOCUS GENERATION, a count the
-steps move; `focus_follow` sends nothing for a widget change it made to
-match that generation. A request that reaches libdom for the element
-already focused is a no-op by § 4's first step anyway, so a missed
-suppression costs nothing but the request.
+widget focus change). The follow records the widget it set as the one the
+window has already followed (`g.focus_seen`), so `focus_follow` sees no
+move and sends nothing for it; the ask needs no generation. A request that
+reaches libdom for the element already focused is a no-op by § 4's first
+step anyway, so a missed suppression costs nothing but the request.
 
 **RECONCILING, ASK OR NO ASK.** A follow driven by asks alone misses the
 moves that run no step: a press whose `mousedown` was prevented (p01), or
@@ -193,12 +193,12 @@ come here.
 2. If `target` is in another document of the cluster than the focused one,
    run the FRAMES steps (§ 7) and return.
 3. old = the focused element. If old is not NULL: set focused to NONE,
-   move the generation, update the state bits; ask `commit` and send
+   update the state bits; ask `commit` and send
    `change` if owed; send `blur` at old (rel target); send `focusout` at old
    (rel target if focused is still NONE, else null). If focused is no
    longer NONE, a listener moved focus: return.
 4. If `target` is NULL, queue the ask and return.
-5. Set focused to target, move the generation, update the state bits;
+5. Set focused to target, update the state bits;
    scroll it into view unless `preventScroll` (§ 10's F4); send `focus` at
    target (rel old). If focused is no longer target, return. Send `focusin`
    at target (rel old). Queue the ask.
@@ -349,8 +349,8 @@ false).
 events, the focused document becomes NONE, and the parent's activeElement
 is its body and `hasFocus()` false, until the next focus change. § 12 Q3.
 
-**The host** follows the focused document as it follows an element: the
-ask names the generation, and yonder's `focus_page_move` and
+**The host** follows the focused document as it follows an element, by
+reading libdom's state at the ask: yonder's `focus_page_move` and
 `focus_chain_answer` read libdom's focused document instead of `g.focus_doc`
 and `g.focus_node`, which retire.
 
@@ -369,7 +369,9 @@ and IN_FOCUS events. Instead:
   the frame's document; the frames steps do the rest.
 - **Tab** keeps libui's order over the widgets (`os64_ui_focus_next`). When
   Tab lands on a page widget, yonder asks libdom to focus that widget's
-  element (`OS64_DOM_FOCUS_KEY`).
+  element (`OS64_DOM_FOCUS_KEY`). When the view takes the focus from a
+  page widget with no press (Escape in a field), yonder asks libdom to let
+  that element go (`OS64_DOM_FOCUS_LET_GO`).
 - A press on a widget, or Tab onto one, may already have moved libui's
   focus. After every press task and every Tab yonder reconciles (§ 3), so a
   prevented `mousedown` leaves the focus and the caret where they were
@@ -428,10 +430,10 @@ WPT focus directory's update, and a QEMU page load of its page.
 **F1, the steps in one document, in two commits** so a regression in
 typing can be found by bisecting. F1 and F3 stay out of libgarb and libflow.
 
-*F1 (a).* libdom's focused element and generation; § 2's test; § 4's steps
-and the two new event kinds; `focus()`, `blur()`, `activeElement`,
-`ShadowRoot.activeElement`; the ask carrying the generation, yonder
-following and reconciling (§ 3); the `commit` hook; the person's existing
+*F1 (a).* libdom's focused element; § 2's test; § 4's steps and the two
+new event kinds; `focus()`, `blur()`, `activeElement`,
+`ShadowRoot.activeElement`; the ask, yonder following and reconciling
+(§ 3); the `commit` hook; the person's existing
 focus moves (a press on a widget, Tab) routed into the same steps. After
 (a) every existing host case about typing, Tab order, change-before-blur
 and frames input passes with only the event order changed.

@@ -340,6 +340,7 @@ static void dom_warm_process(const char *family)
 #include "test_dom_audio_buffer.inc"
 #include "test_dom_mse.inc"
 #include "test_dom_fullscreen.inc"
+#include "test_dom_focus.inc"
 #include "test_dom_walker.inc"
 #include "test_dom_pointer.inc"
 #include "test_dom_importmap.inc"
@@ -1398,6 +1399,7 @@ int main(int argc, char **argv)
     if(dom_part("mse")){dom_mse_cases();}
     if(dom_part("mse-frame")){dom_mse_frame_cases();}
     if(dom_part("fullscreen")){dom_fullscreen_cases();}
+    if(dom_part("focus")){dom_focus_cases();}
     if(dom_part("fullscreen-host")){dom_fullscreen_host_cases();}
     if(dom_part("fullscreen-frame")){dom_fullscreen_frame_cases();}
     if(dom_part("own-realm")){dom_own_realm_cases();}

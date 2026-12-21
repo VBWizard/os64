@@ -80,7 +80,9 @@ typedef enum {
 #define OS64_DOM_NO_DATE INT64_MIN
 
 /* What a script asked the host to do to a node, after its task. These reach
- * widgets and the model, which a script's task must not. */
+ * widgets and the model, which a script's task must not. FOCUS and BLUR
+ * follow the binding's own focus (os64_dom_focused), which has already
+ * moved: the host puts its keyboard focus where that now is. */
 typedef enum {
     OS64_DOM_ACTIVATE_FOCUS = 1,
     OS64_DOM_ACTIVATE_BLUR,
@@ -271,16 +273,25 @@ typedef struct {
      * last_modified: the response's Last-Modified, seconds since the Unix
      * epoch, OS64_DOM_NO_DATE when it said none (document.lastModified
      * then reads the time it is asked, as HTML says).
-     * focus: what has focus, asked at every read of document.activeElement
-     * and hasFocus(): the element focused in the window's document, or
-     * NULL, into *focused (borrowed for the call), answering whether the
-     * document has the system's focus. On the owner thread, inside a
-     * script's task; it must not enter JS. NULL: nothing has focus, and
-     * neither has the document. */
+     * focus: the window's word on the focus, asked at every read of
+     * hasFocus() and of an activeElement the binding's own focus does not
+     * answer (os64_dom_focused, docs/design/pending/FOCUS.md): an element
+     * in the window's document, or NULL, into *focused (borrowed for the
+     * call; a frame's element when the focus is inside that frame),
+     * answering whether the document has the system's focus. On the owner
+     * thread, inside a script's task; it must not enter JS. NULL: neither
+     * has the document.
+     * commit: the focus is leaving `node` (`leaving`), and the answer is
+     * whether the person changed its value since it took the focus, which
+     * HTML's `change` is owed for (the host keeps the value it has now); or
+     * the focus is taking `node`, and the host keeps the value it has. On
+     * the owner thread, inside the focus's task; it must not enter JS.
+     * NULL: no `change` is ever owed. */
     os64_dom_readiness_t readiness;
     const char *referrer;
     int64_t last_modified;
     bool (*focus)(void *opaque, const os64_html_node_t **focused);
+    bool (*commit)(void *opaque, const os64_html_node_t *node, bool leaving);
     void *host_opaque;
     /* The page's blob URL store (BLOB_URLS.md), the host's, living as long
      * as the binding may name, take or revoke through it: while its scripts
@@ -1294,6 +1305,27 @@ os64_js_status_t os64_dom_dispatch(os64_dom_t *dom, const os64_html_node_t *node
  * script ran): `from` replaces `into` when `into` is OK, or when `from` is
  * sticky and `into` is not; an OK or MORE_JOBS `from` changes nothing. */
 void os64_dom_outcome_fold(os64_js_outcome_t *into, const os64_js_outcome_t *from);
+/* THE FOCUS (docs/design/pending/FOCUS.md): the element focused in the
+ * binding's window document, or NULL for none (borrowed; NULL for a NULL
+ * or closed binding too). A script's focus() and blur() move it in the
+ * call; the host follows it after the task (the FOCUS and BLUR asks). */
+const os64_html_node_t *os64_dom_focused(os64_dom_t *dom);
+/* How a person moved the focus (os64_dom_focus_at). KEY: to `node` itself,
+ * as Tab or a widget taking the focus does (a focusable element of the
+ * window's document, or the element a shadow root that delegates focus
+ * gives it to). LET_GO: away from `node`, if it is the one focused, as the
+ * window's view taking the focus from a widget does. */
+typedef enum {
+    OS64_DOM_FOCUS_KEY,
+    OS64_DOM_FOCUS_LET_GO
+} os64_dom_focus_how_t;
+/* A person's move of the focus, `how` at `node`, as one task of the
+ * page's. The steps are HTML's, with `change`, `blur`, `focusout`, `focus`
+ * and `focusin` in Chrome's order. A move that changes nothing runs no
+ * task. `*ran` says whether one ran, which is when `outcome` is the
+ * task's. */
+os64_js_status_t os64_dom_focus_at(os64_dom_t *dom, const os64_html_node_t *node, os64_dom_focus_how_t how,
+                                   bool *ran, os64_js_outcome_t *outcome);
 /* How many listeners and event handlers the host's dispatches have called
  * since the binding was made: read before and after a dispatch, it says
  * whether anything heard it, where os64_dom_listens says only that

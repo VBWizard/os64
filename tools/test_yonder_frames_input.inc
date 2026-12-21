@@ -1427,8 +1427,11 @@ static void fi_widget_forms(bool modern) {
               fi_name(name,sizeof(name),"a script's value and focus() in a frame are its widgets' after the task"));
     }
     /* The frame navigated while its field has the focus: the old
-     * document's widgets go with it, the new one's come at its layout. */
-    fi_ui_click(110,60);
+     * document's widgets go with it, the new one's come at its layout.
+     * The press lands on cf's widget wherever it is: the records above
+     * count on the badge, which lays the window's rows out and moves the
+     * view once a task reports. */
+    if (cf!=NULL) fi_ui_click(cf->w->bounds.x+6,cf->w->bounds.y+6);
     check(fi_focused(a,"cf"),fi_name(name,sizeof(name),"the frame's field has the focus before its frame navigates"));
     fake_answer(NULL,"https://fixture.test/g.html",200,FI_HTML_TYPE,
                 FI_W_CHILD "<input id=g1><p id=log></p>");
@@ -2360,7 +2363,11 @@ static void fi_form_door(bool modern) {
             char frame_status[sizeof(g.status_text)];
             memcpy(frame_status,g.status_text,sizeof(frame_status));
             unsigned long frame_times=frames_record_times(line);
-            /* Then the root's: rf at 20..45, rs below. */
+            /* Then the root's: rf at 20..45, rs below. The frame's record
+             * counts on the badge, which lays the window out at the next
+             * task's report, a focus's included, and would move the view
+             * under the clicks: fi_view settles it first. */
+            fi_view();
             fi_ui_click(410,25);
             if (button) fi_ui_click(410,50); else fi_key('\r');
             bool root_focus=fi_focused(&g.page,"rf");

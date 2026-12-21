@@ -23,7 +23,8 @@ static const char *const kinds[D_EVENT_COUNT] = {
     "canplaythrough", "playing", "waiting", "seeking", "seeked", "ended", "durationchange", "timeupdate", "play",
     "pause", "ratechange", "volumechange", "fullscreenchange", "fullscreenerror",
     "transitionrun", "transitionstart", "transitionend", "transitioncancel",
-    "webkitAnimationStart", "webkitAnimationEnd", "webkitAnimationIteration", "webkitTransitionEnd"
+    "webkitAnimationStart", "webkitAnimationEnd", "webkitAnimationIteration", "webkitTransitionEnd",
+    "focusin", "focusout"
 };
 /* A page's handler attributes are a bit per kind in an
  * os64_dom_handler_mask_t (os64_dom_handler_attributes, attribute_mask). */
@@ -161,7 +162,7 @@ static void handler_name(int kind, char name[D_HANDLER_NAME])
 
 static bool has_handler_name(int kind)
 {
-    return kind >= 0 && kind != D_EVENT_DOM_CONTENT_LOADED;
+    return kind >= 0 && kind != D_EVENT_DOM_CONTENT_LOADED && kind != D_EVENT_FOCUSIN && kind != D_EVENT_FOCUSOUT;
 }
 
 /* Whether an element's on<type> content attribute is a handler for the

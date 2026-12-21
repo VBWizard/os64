@@ -1110,6 +1110,14 @@ static bool focus(void *opaque, const os64_html_node_t **focused)
     return s->options.focus(s->options.opaque, focused);
 }
 
+// HTML's `change` owed when the focus leaves a control: the window's word,
+// for this page's document.
+static bool commit(void *opaque, const os64_html_node_t *node, bool leaving)
+{
+    yonder_scripts_t *s = opaque;
+    return s->options.commit(s->options.opaque, node, leaving);
+}
+
 // crypto.getRandomValues' and randomUUID's bytes: the system's entropy, read
 // by the door every TLS handshake draws from (libtls's os64_tls_entropy).
 static bool entropy(void *opaque, uint8_t *out, size_t length)
@@ -1421,6 +1429,7 @@ static void binding_options(yonder_scripts_t *s, os64_dom_options_t *options)
     options->referrer = s->referrer;
     options->last_modified = s->options.last_modified != 0 ? s->options.last_modified : OS64_DOM_NO_DATE;
     options->focus = s->options.focus != NULL ? focus : NULL;
+    options->commit = s->options.commit != NULL ? commit : NULL;
     options->host_opaque = s;
     options->blobs = blobs_of(s);
 }
@@ -3798,6 +3807,71 @@ os64_js_status_t yonder_scripts_dispatch(yonder_scripts_t *s, const os64_html_no
     if (dispatch_event(s, node, event, prevented, out))
         judged(s, out);
     return out->status;
+}
+
+// A person's move of the focus in the page's document (os64_dom_focus_at),
+// within whatever task the caller is running: true when it ran one, which
+// is when it is counted and judged. A page with no runtime makes one only
+// when an on<type> attribute names an event the move may fire; with none,
+// nothing on the page can ask where the focus is.
+static bool focus_move(yonder_scripts_t *s, const os64_html_node_t *node, os64_dom_focus_how_t how,
+                       os64_js_outcome_t *out)
+{
+    os64_memset(out, 0, sizeof(*out));
+    if (s->dead)
+        return false;
+    if (s->dom == NULL) {
+        os64_dom_handler_mask_t fired = os64_dom_handler_bit("focus") | os64_dom_handler_bit("blur") |
+                                        os64_dom_handler_bit("change");
+        if ((handler_types(s) & fired) == 0)
+            return false;
+        if (!ensure_runtime(s, out)) {
+            retire(s);
+            return false;
+        }
+    }
+    bool ran = false;
+    os64_dom_focus_at(s->dom, node, how, &ran, out);
+    return ran;
+}
+
+bool yonder_scripts_focus(yonder_scripts_t *s, const os64_html_node_t *node, os64_dom_focus_how_t how,
+                          os64_js_outcome_t *out)
+{
+    os64_memset(out, 0, sizeof(*out));
+    if (s == NULL)
+        return false;
+    s->task_address = NULL;
+    s->task_us = -1;
+    s->written = 0;
+    if (!focus_move(s, node, how, out))
+        return false;
+    judged(s, out);
+    return true;
+}
+
+bool yonder_frame_focus_fire(yonder_frame_t *f, const os64_html_node_t *node, os64_dom_focus_how_t how,
+                             os64_js_outcome_t *out)
+{
+    if (!frame_task_begin(f, out))
+        return false;
+    yonder_scripts_t *m = f->own;
+    m->task_address = NULL;
+    m->task_us = -1;
+    m->written = 0;
+    if (!focus_move(m, node, how, out))
+        return false;
+    judged(m, out);
+    return true;
+}
+
+bool yonder_scripts_focused(const yonder_scripts_t *s, const os64_html_node_t **focused)
+{
+    *focused = NULL;
+    if (s == NULL || s->dead || s->dom == NULL)
+        return false;
+    *focused = os64_dom_focused(s->dom);
+    return true;
 }
 
 bool yonder_scripts_form_validate(yonder_scripts_t *s, const os64_html_node_t *form,
