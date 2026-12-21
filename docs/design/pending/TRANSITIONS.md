@@ -1223,7 +1223,7 @@ get (§ 6); what a running transition costs, and the reading's line
   ASan in the WPT run), with cases in `tools/test_fmt_host.c`.
 - **Mutants written, not run**: `tools/test_transitions_mutants.py`
   gained 21 breaks of the step, the seen table, the scheduling, the sort,
-  the keep, yonder's listing and its settle (79 in all), every anchor
+  the keep, yonder's listing and its settle (83 in all), every anchor
   found once.
   `test_web_animations_mutants.py` has its anchors moved where T3 and the
   T2 review changed the lines; 15 of its anchors, and 48 of
