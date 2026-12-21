@@ -662,6 +662,82 @@ static void transition_inherit_cases(void)
     expect("transitions: a transitioning parent's child, run by run",
            !strcmp(got, "runs 1 1 1 2 3 red 255 133 10 35 0"), got);
     close_trans(&t);
+
+    // A length in `em` moves with an animated font size above it (Codex
+    // #921): not compared, so nothing starts, and it follows the font. The
+    // middle element's font size is worked from its parent's, so it moves
+    // too; the third box's own font size in px does not.
+    trans_open(&t, TR_STYLE "@keyframes fs{from{font-size:10px}to{font-size:30px}}"
+                            "#p{animation:fs 1s linear infinite}#m{font-size:1em}"
+                            "#c,#d{width:10em;transition:width 1s linear}#d{font-size:20px}"
+                            "</style><div id=p><div id=m><div id=c></div><div id=d></div></div></div>", 0);
+    for (uint64_t f = 1; f <= 10; f++)
+        trans_frame(&t, f * 16);
+    expect_int("transitions: an animated font size above starts nothing in its lengths",
+               (long)trans_counts(&t).started, 0);
+    const flow_style_t *pf = moving_style(&t.m, "p");
+    expect_near("transitions: a length in em follows the animated font size", trans_width(&t, "c"),
+                pf != NULL ? pf->font_size * 10 / FLOW_UNITS_PER_PX : -1, 1);
+    expect_int("transitions: a font size of its own is not moved", trans_width(&t, "d"), 200);
+    close_trans(&t);
+
+    // A transitioning font size above: the child's lengths are not compared
+    // while it runs, and follow it; then the end, with nothing started.
+    trans_open(&t, TR_STYLE "#p{transition:font-size 1s linear;font-size:10px}#p.big{font-size:30px}"
+                            "#c{width:10em;transition:width 300ms linear}</style>"
+                            "<div id=p><div id=c></div></div>", 0);
+    trans_set(&t, "p", "class", "big", 0);
+    expect_int("transitions: a transitioning font size starts its own transition only",
+               (long)trans_counts(&t).started, 1);
+    for (uint64_t now = 16; now <= 496; now += 16)
+        trans_frame(&t, now);
+    expect_near("transitions: a length in em follows the transitioning font size", trans_width(&t, "c"), 198, 2);
+    for (uint64_t now = 512; now <= 1104; now += 16)
+        trans_frame(&t, now);
+    expect_int("transitions: past the font size's end, its lengths started nothing", (long)trans_counts(&t).started,
+               1);
+    expect_int("transitions: and stand at the end font size's", trans_width(&t, "c"), 300);
+    close_trans(&t);
+
+    // An animation taken off the parent: what it set is no before-change
+    // value (Codex #921). The child shows the parent's colour at once.
+    trans_open(&t, TR_STYLE "@keyframes red{from,to{color:rgb(255,0,0)}}#p{color:rgb(0,0,255)}"
+                            "#p.on{animation:red 10s}#c{transition:color 1s linear}</style>"
+                            "<div id=p class=on><span id=c>x</span></div>", 0);
+    trans_frame(&t, 16);
+    trans_frame(&t, 32);
+    expect_int("transitions: the child shows the parent's animation", trans_red(&t, "c"), 255);
+    trans_set(&t, "p", "class", "", 48);
+    expect_int("transitions: an animation taken off above starts nothing", (long)trans_counts(&t).started, 0);
+    expect_int("transitions: the child shows the parent's own colour at once", trans_red(&t, "c"), 0);
+    close_trans(&t);
+    // Two levels up.
+    trans_open(&t, TR_STYLE "@keyframes red{from,to{color:rgb(255,0,0)}}#p{color:rgb(0,0,255)}"
+                            "#p.on{animation:red 10s}#c{transition:color 1s linear}</style>"
+                            "<div id=p class=on><div id=m><span id=c>x</span></div></div>", 0);
+    trans_frame(&t, 16);
+    trans_frame(&t, 32);
+    trans_set(&t, "p", "class", "", 48);
+    expect_int("transitions: an animation taken off two levels up starts nothing", (long)trans_counts(&t).started,
+               0);
+    expect_int("transitions: the grandchild shows its colour at once", trans_red(&t, "c"), 0);
+    close_trans(&t);
+    // A font size's animation put on above, then taken off: the lengths
+    // worked from it are compared at neither change.
+    trans_open(&t, TR_STYLE "@keyframes fs{from,to{font-size:30px}}#p{font-size:10px}#p.on{animation:fs 10s}"
+                            "#c{width:10em;transition:width 1s linear}</style>"
+                            "<div id=p><div id=c></div></div>", 0);
+    trans_frame(&t, 16);
+    trans_set(&t, "p", "class", "on", 24);
+    expect_int("transitions: a font size's animation put on above starts nothing", (long)trans_counts(&t).started,
+               0);
+    trans_frame(&t, 32);
+    expect_int("transitions: a length in em under an animated font size", trans_width(&t, "c"), 300);
+    trans_set(&t, "p", "class", "", 48);
+    expect_int("transitions: a font size's animation taken off above starts nothing", (long)trans_counts(&t).started,
+               0);
+    expect_int("transitions: its lengths stand at the font size's own at once", trans_width(&t, "c"), 100);
+    close_trans(&t);
 }
 
 // ── A frame's document (TRANSITIONS.md § 6, Frames) ─────────────────────

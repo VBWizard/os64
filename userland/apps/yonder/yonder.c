@@ -992,8 +992,9 @@ typedef struct Sheet {
     // gathering made when its document's parse ended (Page.parse_over), a
     // mark a later table keeps when it takes the entry over, and an
     // @import's its importer's. And whether the table it was taken over
-    // from had it ready already (`kept_ready`): its readiness then is no
-    // sheet arriving.
+    // from had it ready already (`kept_ready`), or had ready the parse it
+    // reuses (sheet_fetch, which is how an @import is taken over): its
+    // readiness then is no sheet arriving.
     bool parser, kept_ready;
     os64_work_id_t id;
     const os64_html_node_t *node;   // a sheet the page names: its element, held; NULL otherwise
@@ -13101,6 +13102,10 @@ static void sheet_fetch(Page *p, Sheet *sh, const char *url)
             sh->url = final;
             sh->source = source->source;
             ++sh->source->refs;
+            // A parse the replaced table had ready is as ready as it was:
+            // no parser's sheet arriving (Sheet.kept_ready), which an
+            // @import, made again with each table, learns only here.
+            sh->kept_ready = true;
             sheet_ready(p, sh->at);
             return;
         }

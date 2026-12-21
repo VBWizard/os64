@@ -4787,16 +4787,79 @@ static bool moved_join(Ctx *c, const FProps **set, const FProps *add)
     return true;
 }
 
+// Whether a font-size declaration is worked from the parent's font size:
+// any but an absolute length or an absolute-size keyword, a calc() or a
+// unit relative to something else included, which may follow it too.
+static bool font_size_follows(const garb_set_t *set)
+{
+    const garb_val_t *v = &set->value;
+    if (v->kind == GARB_V_LENGTH)
+        return v->unit != GARB_U_PX && v->unit != GARB_U_PT && v->unit != GARB_U_PC && v->unit != GARB_U_CM &&
+               v->unit != GARB_U_MM && v->unit != GARB_U_IN && v->unit != GARB_U_Q;
+    if (v->kind == GARB_V_KEYWORD)
+        return os64_streq(v->keyword, "larger") || os64_streq(v->keyword, "smaller");
+    return true;
+}
+
+// Whether longhand `p`'s computed value may hold a length, which an `em`
+// works from the font size (FMovedDown.font_here): every longhand but
+// those whose values are keywords, colours, numbers, names or a picture's
+// address. One left off this list is only compared less (while the font
+// size moves), never more.
+static bool may_hold_length(garb_prop_t p)
+{
+    switch (p) {
+    case GARB_DISPLAY: case GARB_COLOR: case GARB_BACKGROUND_COLOR: case GARB_BACKGROUND_REPEAT:
+    case GARB_BACKGROUND_ORIGIN: case GARB_BACKGROUND_CLIP:
+    case GARB_BORDER_TOP_STYLE: case GARB_BORDER_RIGHT_STYLE: case GARB_BORDER_BOTTOM_STYLE:
+    case GARB_BORDER_LEFT_STYLE: case GARB_BORDER_TOP_COLOR: case GARB_BORDER_RIGHT_COLOR:
+    case GARB_BORDER_BOTTOM_COLOR: case GARB_BORDER_LEFT_COLOR: case GARB_BOX_SIZING:
+    case GARB_FONT_FAMILY: case GARB_FONT_WEIGHT: case GARB_FONT_STYLE: case GARB_FONT_VARIANT:
+    case GARB_TEXT_ALIGN: case GARB_WHITE_SPACE: case GARB_TEXT_DECORATION_LINE: case GARB_TEXT_TRANSFORM:
+    case GARB_VISIBILITY: case GARB_LIST_STYLE_TYPE: case GARB_LIST_STYLE_POSITION: case GARB_LIST_STYLE_IMAGE:
+    case GARB_BORDER_COLLAPSE: case GARB_CAPTION_SIDE: case GARB_TABLE_LAYOUT: case GARB_FLOAT: case GARB_CLEAR:
+    case GARB_OVERFLOW_X: case GARB_OVERFLOW_Y: case GARB_POSITION: case GARB_Z_INDEX: case GARB_OPACITY:
+    case GARB_POINTER_EVENTS: case GARB_FLEX_DIRECTION: case GARB_FLEX_WRAP: case GARB_JUSTIFY_CONTENT:
+    case GARB_ALIGN_ITEMS: case GARB_ALIGN_SELF: case GARB_ALIGN_CONTENT: case GARB_FLEX_GROW:
+    case GARB_FLEX_SHRINK: case GARB_ORDER: case GARB_GRID_TEMPLATE_AREAS: case GARB_GRID_AUTO_FLOW:
+    case GARB_GRID_COLUMN_START: case GARB_GRID_COLUMN_END: case GARB_GRID_ROW_START: case GARB_GRID_ROW_END:
+    case GARB_JUSTIFY_ITEMS: case GARB_JUSTIFY_SELF: case GARB_IMAGE_RENDERING: case GARB_ROTATE:
+    case GARB_SCALE: case GARB_TEXT_FILL_COLOR: case GARB_WILL_CHANGE: case GARB_CURSOR: case GARB_USER_SELECT:
+    case GARB_WORD_BREAK: case GARB_OVERFLOW_WRAP: case GARB_TEXT_OVERFLOW: case GARB_OUTLINE_STYLE:
+    case GARB_OUTLINE_COLOR: case GARB_OBJECT_FIT: case GARB_ASPECT_RATIO: case GARB_FILL: case GARB_STROKE:
+    case GARB_FILL_OPACITY: case GARB_STROKE_OPACITY: case GARB_FILL_RULE: case GARB_STROKE_LINECAP:
+    case GARB_STROKE_LINEJOIN: case GARB_STROKE_MITERLIMIT: case GARB_VECTOR_EFFECT:
+    case GARB_COLOR_INTERPOLATION: case GARB_CLIP_RULE: case GARB_STOP_COLOR: case GARB_STOP_OPACITY:
+    case GARB_MIX_BLEND_MODE: case GARB_ISOLATION:
+        return false;
+    default:
+        return true;
+    }
+}
+
+// Every longhand that may hold a length joined to `set`.
+static void props_add_lengths(FProps *set)
+{
+    for (int p = 0; p < GARB_NPROPS; p++)
+        if (may_hold_length((garb_prop_t)p))
+            f_props_add(set, (garb_prop_t)p);
+}
+
 // What reaches element `n` of its parent's FMovedDown (`up`): each set less
 // the longhands `n` declares a value of its own for, since it then hands
-// down its own (one that takes the parent's by keyword keeps it). False on
-// no memory.
+// down its own (one that takes the parent's by keyword keeps it); and
+// `font` while its font size is the parent's moving one, or worked from it
+// (font_size_follows). False on no memory.
 static bool moved_inherit(Ctx *c, const os64_html_node_t *n, const FMovedDown *up, FMovedDown *out)
 {
-    *out = up != NULL ? *up : (FMovedDown){NULL, NULL, NULL};
-    if ((out->anim == NULL && out->tr == NULL) || c->env->cascade == NULL)
+    *out = up != NULL ? *up : (FMovedDown){NULL, NULL, NULL, false, false};
+    out->font_here = out->font;
+    if ((out->anim == NULL && out->tr == NULL && !out->font) || c->env->cascade == NULL)
         return true;
     garb_style_t st = garb_style_for(c->env->cascade, n);
+    for (int32_t i = 0; out->font && i < st.n; i++)
+        if (st.sets[i].prop == GARB_FONT_SIZE && !takes_parent(&st.sets[i]) && !font_size_follows(&st.sets[i]))
+            out->font = out->font_here = false;
     const FProps **sets[2] = {&out->anim, &out->tr};
     for (int k = 0; k < 2; k++) {
         if (*sets[k] == NULL)
@@ -4830,9 +4893,13 @@ static bool moved_inherit(Ctx *c, const os64_html_node_t *n, const FMovedDown *u
 // style change event (flow_env_t.transitions_from) and the tree on screen
 // styled the element shown — its before-change style that tree's, each of
 // its records' value at the layout's time laid in; `after` its
-// after-change style; `skip` the longhands its animations set, which are
-// not compared — and carried into the layout's timeline, every one
-// finished at once when the face says so; a layout that does not compare
+// after-change style; `skip` the longhands not compared (animate: those its
+// animations set, those it inherits of an animation above, and while its
+// font size moves, every one that may hold a length), to which the step
+// joins what the tree on screen shows because of an animation (its own,
+// or one above, taken off since or not) — and carried into the layout's
+// timeline, every one finished at once when the face says so; a layout
+// that does not compare
 // outdates each it leaves finished whose end is not `after`'s
 // (F_TR_OUTDATE). Its
 // pending and running ones
@@ -4888,11 +4955,18 @@ static bool transitions_step(Ctx *c, const os64_html_node_t *n, const flow_style
             after = kept;
         }
         f_transitions_before(tl, n, now, before, transition_alloc, c);
-        // What the animations on screen set is not compared either.
+        // Nor is what the tree on screen shows because of an animation:
+        // the longhands its own set, those it inherited of one above (its
+        // FMovedDown, which an animation taken off since still names), and
+        // while its font size moved, every one that may hold a length.
         FProps unseen = *skip;
         for (int32_t a = was->motion != NULL ? was->motion->ntr : 0; was->motion != NULL && a < was->motion->nanims; a++)
             for (int w = 0; w < F_PROP_WORDS; w++)
                 unseen.w[w] |= was->motion->anims[a].props.w[w];
+        for (int w = 0; was->moved.anim != NULL && w < F_PROP_WORDS; w++)
+            unseen.w[w] |= was->moved.anim->w[w];
+        if (was->moved.font_here)
+            props_add_lengths(&unseen);
         FTrChange change = {.before = before, .after = after, .skip = &unseen,
                             .modern_off = c->env->cascade != NULL && garb_cascade_env(c->env->cascade).modern_off,
                             .old = old, .nold = nold, .fate = fate, .starts = starts,
@@ -5049,11 +5123,17 @@ static bool animate(Ctx *c, const os64_html_node_t *n, garb_pseudo_t which, Spec
         an->nframes = x->nframes;
         m->nanims++;
     }
+    // Its own animations moving its font size move its lengths in `em`.
+    for (int32_t a = 0; a < m->nanims && !moved->font_here; a++)
+        moved->font_here = f_props_has(&anims[a].props, GARB_FONT_SIZE);
     // The transitions' after-change style is the element's computed one
     // (base, before the sides keep their own widths), each longhand it
     // inherits of a transition above taken from that transition's
-    // after-change style (FMovedDown); what this layout's animations set, and
-    // what it inherits of an animation above, is not compared.
+    // after-change style (FMovedDown). Not compared (`skip`): what this
+    // layout's animations set, what it inherits of an animation above, and
+    // while its font size moves by an animation or a transition above or
+    // its own animation (FMovedDown.font_here), every longhand that may
+    // hold a length.
     const flow_style_t *after = &base.s;
     if (transitions && moved->tr != NULL) {
         flow_style_t *taken = f_arena_alloc(&c->out->arena, sizeof(*taken));
@@ -5075,6 +5155,8 @@ static bool animate(Ctx *c, const os64_html_node_t *n, garb_pseudo_t which, Spec
         for (int32_t a = 0; a < m->nanims; a++)
             for (int w = 0; w < F_PROP_WORDS; w++)
                 skip.w[w] |= anims[a].props.w[w];
+        if (moved->font_here)
+            props_add_lengths(&skip);
         FAnimation *live;
         int32_t nlive;
         if (!transitions_step(c, n, after, m->base.outline_width, &skip, &live, &nlive))
@@ -5091,12 +5173,16 @@ static bool animate(Ctx *c, const os64_html_node_t *n, garb_pseudo_t which, Spec
         }
     }
     // What its own motion moves down: its transitions' inherited longhands
-    // with its after-change style, its animations' and effects'.
+    // with its after-change style, its animations' and effects', and a
+    // font size any of them moves.
     const FProps *tr_was = moved->tr;
     for (int32_t a = 0; a < m->nanims; a++)
         if (!(a < m->ntr ? moved_join(c, &moved->tr, &m->anims[a].props)
                          : moved_join(c, &moved->anim, &m->anims[a].props)))
             return false;
+    moved->font = moved->font_here;
+    for (int32_t a = 0; a < m->ntr && !moved->font; a++)
+        moved->font = f_props_has(&m->anims[a].props, GARB_FONT_SIZE);
     if (moved->tr != tr_was) {
         if (after == &base.s) {
             flow_style_t *kept = f_arena_alloc(&c->out->arena, sizeof(*kept));

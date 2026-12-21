@@ -106,7 +106,21 @@ every styled element to its style as of the last style change event. So:
   sides, as above), and those a transition moves take, on the after-change
   side, the ancestor's after-change value. So a parent's animation starts
   nothing in a child that inherits the value, and a parent's transition
-  starts the child's once, at the change, and not again at each frame. A
+  starts the child's once, at the change, and not again at each frame.
+  What the tree on screen shows because of an animation, the element's own
+  or one above, is never a before-change value: an animation taken off
+  since still names its longhands in the shown element's `FMovedDown`,
+  and they are not compared at that change either.
+- **A length in `em` moves with its font size**, and the computed style
+  keeps no mark of which lengths were worked from it (a value in `em`
+  also comes by inheritance, through `calc()`, a keyframe or `var()`). So
+  `FMovedDown` follows the font size apart (`font`, `font_here`): while an
+  element's font size is one an animation or a transition moves, above it
+  or by its own animation (its own `font-size` declaration cutting the
+  chain only when it is absolute, `font_size_follows`), no longhand of it
+  that may hold a length (`may_hold_length`) is compared, and none is at
+  the change after that motion ends or is taken off. The lengths follow
+  the font size as it moves (§ 12 has what this leaves out). A
   colour that is `currentColor` on both sides is the same value whatever
   colour it resolves to (`f_value_same`), so under `transition: all` an
   inherited colour's border and outline do not start transitions of their
@@ -759,6 +773,7 @@ a zoom, a frame) is in § 12 or follows a ruling (§ 14).
 | `transition-*` on the SVG documents yonder shows as pages | As the HTML page's, untested |
 | An inherited value a parent's CSS animation moves (Chrome t4 p01, p03) | The child's transition of it starts nothing: the after-change style inherits from the parent's after-change style, Transitions 1 § 3. Chrome restarts the child's transition about once a duration (4 runs in 60 frames under an infinite 1 s colour animation, one at a time) |
 | An inherited value a parent's transition moves (Chrome t4 p02) | The child's transition starts once, as Chrome's; when it ends while the parent's still runs, the next starts a layout after the end, where Chrome's starts at the end's frame (by 1100 ms of a 1 s parent and a 300 ms child: 3 runs, Chrome 4) |
+| A length while its element's font size moves, by an animation or a transition above it or its own animation (§ 3, DEBTS.md row) | Not compared, whether or not it is in `em`: it follows the font size and starts nothing. A change of it made while the font size moves (a class that widens a box in `px`) jumps. Under a transitioning font size above, the specification's after-change style would start the element's own transition of an `em` length once, to the value at the end font size; yonder's follows the font size instead |
 | A read between writes in a document that declares no transition until after the read, then names one inline (§ 6, DEBTS.md row) | The read lays nothing out, so the write's value is never the start and nothing starts |
 | The order of `transitionrun` and `transitionstart` among records one frame sends (§ 7) | yonder's composite order (tree order, then the order made, then the longhand by code point); Chrome's differs, and for elements is not the same from one load to the next (t3 o01 to o05) |
 | A transition and a CSS animation one change starts on one element (Chrome t3 o07, o08) | The animation's `animationstart` comes before the transition's run and start, and its `animationend` before the `transitionend` of one as long: a CSS animation's clock starts at the change, a transition's at the frame after, and the sort is by those times. Chrome sends the transition's first |
@@ -1070,9 +1085,26 @@ get (§ 6); what a running transition costs, and the reading's line
   zoom, a parser's sheet and a script's sheet, the frame that readies and
   settles, a turn short of the update steps, the forced-read idiom, and
   the document's mark across a rebuilt cascade.
-- **Mutants written, not run**: `tools/test_transitions_mutants.py`, 53
-  breaks (the review's fixes included) of transition.c, the step, the records and their clock, N2, N1
-  and yonder's style change events, every anchor found once.
+- **Codex's first round on T2** (one commit on T2's branch): an
+  `@import` a rebuild's table takes over with the parse the replaced
+  table had ready is no parser's sheet arriving (`Sheet.kept_ready`, set
+  in `sheet_fetch`'s reuse, which is how an import is taken over: a
+  `style` or `link` already had it from `sheet_add`); a length while its
+  font size moves is not compared (§ 3, the conservative rule, chosen
+  because the computed style cannot say which lengths were in `em`: an
+  exact answer would need a dependency walk through inheritance,
+  `calc()`, keyframes and `var()`); and what an animation taken off since
+  showed is not compared (§ 3). Cases: the scripts host's parser sheet
+  with a landed `@import`, a rebuild and a class change that transitions;
+  libflow's animated font size above (no start in ten frames, the `em`
+  width following it, a font size of its own in `px` unmoved), a
+  transitioning font size above (its own transition only, the width
+  following it, nothing at its end), a colour animation taken off one
+  level and two levels up, and a font-size animation taken off.
+- **Mutants written, not run**: `tools/test_transitions_mutants.py`, 58
+  breaks (the review's and Codex's fixes included) of transition.c, the
+  step, the records and their clock, N2, N1, yonder's style change events
+  and its sheets, every anchor found once.
   `test_motion_mutants.py` and `test_web_animations_mutants.py` have
   their anchors moved where T2 changed the lines.
 
@@ -1159,7 +1191,7 @@ get (§ 6); what a running transition costs, and the reading's line
   ASan in the WPT run), with cases in `tools/test_fmt_host.c`.
 - **Mutants written, not run**: `tools/test_transitions_mutants.py`
   gained 21 breaks of the step, the seen table, the scheduling, the sort,
-  the keep, yonder's listing and its settle (74 in all), every anchor
+  the keep, yonder's listing and its settle (79 in all), every anchor
   found once.
   `test_web_animations_mutants.py` has its anchors moved where T3 and the
   T2 review changed the lines; 15 of its anchors, and 48 of

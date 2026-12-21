@@ -429,9 +429,20 @@ static inline void f_props_remove(FProps *p, garb_prop_t prop)
 // `tr_after`, the after-change style they came down from. Each NULL for
 // none, a layout's arena memory, shared down until an element adds one or
 // declares a value of its own.
+//
+// A length in `em` moves with the font size it was worked from, and the
+// computed style keeps no mark of which lengths those were. So the font
+// size is followed apart: `font` says the element's font size is one that
+// motion moves, an animation's or a transition's, its own or one above
+// (with a font-size of its own, only one worked from its parent's,
+// font_size_follows). Its children's font sizes start from it. `font_here`
+// is `font` before the element's own transitions joined it: while it is
+// set, no longhand of the element that may hold a length is compared
+// (may_hold_length), as the inherited ones above are not.
 typedef struct {
     const FProps *anim, *tr;
     const flow_style_t *tr_after;
+    bool font, font_here;
 } FMovedDown;
 
 // The timeline's record of one running animation: when it started, and
