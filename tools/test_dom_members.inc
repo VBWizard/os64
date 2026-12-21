@@ -713,6 +713,7 @@ static void members_steps_cases(void)
 
 #include "test_dom_members_sampled.inc"
 #include "test_dom_members_reflect.inc"
+#include "test_dom_members_handlers.inc"
 
 static void dom_members_cases(void)
 {
@@ -731,4 +732,6 @@ static void dom_members_cases(void)
     dom_members_reflect_cases();
     dom_members_aria_scope_cases();
     dom_members_aria_prototype_cases();
+    members_handler_place_cases();
+    members_mathml_cases();
 }

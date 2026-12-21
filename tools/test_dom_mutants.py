@@ -515,7 +515,7 @@ mutants = [
     ('made-closed-mode-kept', 'made', 'implementation', '                                                    : (os64_html_quirks_t)document->quirks;', '                                                    : OS64_HTML_NO_QUIRKS;'),
     ('made-erase-descendants', 'made', 'event', 'at = os64_html_shadow_including_next(document, at)) {\n        DValue *entry = d_find(dom, at);', 'at = NULL) {\n        DValue *entry = d_find(dom, at);'),
     ('made-erase-handlers', 'made', 'event', '                slot_state(dom, slot, D_SLOT_EMPTY);', '                (void)slot;'),
-    ('made-erase-ready-attributes', 'made', 'event', '        if (at->kind != OS64_HTML_ELEMENT) continue;\n        DValue *entry = NULL;', '        if (true) continue;\n        DValue *entry = NULL;'),
+    ('made-erase-ready-attributes', 'made', 'event', '        if (!handler_element(at)) continue;\n        DValue *entry = NULL;', '        if (true) continue;\n        DValue *entry = NULL;'),
     ('made-foreign-refused', 'made', 'window', '    if (foreign) return d_error(ctx, "InvalidStateError", WRITE_FOREIGN);', '    (void)foreign;'),
     ('made-window-document-not-made', 'made', 'window', '    if (node != owner->document->document) return node;', '    return node;'),
     ('made-ready-state', 'made', 'document', 'kStates[window ? dom->readiness : d_made_readiness(dom, document)]', 'kStates[dom->readiness]'),

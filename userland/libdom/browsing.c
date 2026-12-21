@@ -409,13 +409,13 @@ int d_browsing_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         if (d_accessor(dom, ctx, global, kAttributes[i].name, browsing_member, kAttributes[i].magic,
                        kAttributes[i].writable) < 0)
             return -1;
+    /* ononline, onoffline and onlanguagechange are WindowEventHandlers',
+     * which event.c installs. */
     for (size_t i = 0; i < sizeof(kMethods) / sizeof(kMethods[0]); i++)
         if (d_method(dom, ctx, global, kMethods[i].name, browsing_member, kMethods[i].length,
                      kMethods[i].magic) < 0)
             return -1;
-    return d_event_handler(dom, ctx, global, D_EVENT_ONLINE) < 0 ||
-           d_event_handler(dom, ctx, global, D_EVENT_OFFLINE) < 0 ||
-           d_event_handler(dom, ctx, global, D_EVENT_LANGUAGECHANGE) < 0 ? -1 : 0;
+    return 0;
 }
 
 int d_bars_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)

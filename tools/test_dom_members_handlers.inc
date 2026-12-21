@@ -1,0 +1,206 @@
+/* THE HANDLERS' PLACE (MEMBERS.md § Slice 3's design state):
+ * GlobalEventHandlers' names on HTMLElement's, SVGElement's and
+ * MathMLElement's prototypes, Document's and window, an accessor pair each,
+ * in the order Chrome 159 lists them (tools/members/chrome159_handler_order.txt);
+ * each pair refusing a receiver its interface does not cover; a content
+ * attribute a handler on an HTML, SVG or MathML element alone; and
+ * MathMLElement whole. */
+
+/* Each holder's on<type> names as yonder lists them against Chrome's, by
+ * the names both have: "<holder>\t<same|differs>\t<names yonder has and
+ * Chrome lacks>\t<ours>\t<theirs>", a line a holder. */
+static char *members_handler_order(DomFixture *f)
+{
+    char *capture = members_file("chrome159_handler_order.txt");
+    if (capture == NULL) return NULL;
+    size_t cap = strlen(capture) * 2 + 4096, used = 0;
+    char *source = malloc(cap);
+    if (source == NULL) abort();
+    /* Inside a function, so the page keeps no global named for the
+     * capture: a global `chrome` would hold Chrome's own name down. */
+    used += (size_t)snprintf(source + used, cap - used, "(function(){var chrome={};");
+    char *at = capture, *line, holder[64];
+    while ((line = members_line(&at)) != NULL) {
+        char *names = strchr(line, '\t');
+        if (names != NULL && members_field(line, 0, holder, sizeof(holder)))
+            used += (size_t)snprintf(source + used, cap - used, "chrome['%s']='%s'.split(',');", holder, names + 1);
+    }
+    free(capture);
+    snprintf(source + used, cap - used,
+        "var holders={Element:Element.prototype,HTMLElement:HTMLElement.prototype,SVGElement:SVGElement.prototype,"
+        "MathMLElement:MathMLElement.prototype,Document:Document.prototype,window:window,"
+        "HTMLBodyElement:HTMLBodyElement.prototype},out=[];"
+        "function on(o){return Object.getOwnPropertyNames(o).filter(function(k){return /^on/.test(k);});}"
+        "Object.keys(holders).forEach(function(h){var ours=on(holders[h]),theirs=chrome[h],"
+        "t=new Set(theirs),o=new Set(ours),a=ours.filter(function(k){return t.has(k);}).join(),"
+        "b=theirs.filter(function(k){return o.has(k);}).join();"
+        "out.push([h,a===b?'same':'differs',ours.filter(function(k){return !t.has(k);}).join(),a,b].join('\\t'));});"
+        "var d=document.createElement('div');d.id='members-order';d.setAttribute('data-out',out.join('\\n'));"
+        "document.body.appendChild(d);})();");
+    char *result = NULL;
+    if (dom_script(f, source, "members: the handlers' order")) {
+        os64_html_node_t *node = native_id(f->document->document, "members-order");
+        const os64_html_attr_t *attr = node != NULL ? os64_html_attr(node, "data-out") : NULL;
+        if (attr != NULL) result = strdup(attr->value);
+        if (node != NULL) dom_script(f, "document.getElementById('members-order').remove();", "members: order out");
+    }
+    free(source);
+    return result;
+}
+
+/* Whether `holder`'s line in members_handler_order's report says the same
+ * order and no name Chrome lacks. */
+static bool members_order_same(const char *report, const char *holder)
+{
+    char want[96];
+    snprintf(want, sizeof(want), "%s\tsame\t\t", holder);
+    const char *at = report;
+    while (at != NULL && *at != 0) {
+        if (strncmp(at, want, strlen(want)) == 0) return true;
+        at = strchr(at, '\n');
+        if (at != NULL) at++;
+    }
+    fprintf(stderr, "members: %s's handlers are not Chrome's, in order:\n%s\n", holder, report);
+    return false;
+}
+
+#define MEMBERS_HANDLER_BRAND \
+    "var M='http://www.w3.org/1998/Math/MathML',S='http://www.w3.org/2000/svg';" \
+    "var div=document.createElement('div'),svg=document.createElementNS(S,'g')," \
+    "mi=document.createElementNS(M,'mi'),ux=document.createElementNS('urn:x','u');" \
+    "function pair(o,k){return Object.getOwnPropertyDescriptor(o,k);}" \
+    "var h=pair(HTMLElement.prototype,'onclick'),sv=pair(SVGElement.prototype,'onclick')," \
+    "mm=pair(MathMLElement.prototype,'onclick'),dc=pair(Document.prototype,'onclick'),w=pair(window,'onclick');" \
+    "assert(h&&sv&&mm&&dc&&w,'onclick on each holder');" \
+    "assert(h.get!==sv.get&&sv.get!==mm.get&&h.get!==dc.get&&h.set!==sv.set,'a pair of its own each');" \
+    "assert(h.get.name==='get onclick'&&sv.set.name==='set onclick'&&h.enumerable&&h.configurable);" \
+    "assert(!Element.prototype.hasOwnProperty('onclick')&&!('onclick' in ux)&&ux.onclick===undefined,'none on Element');" \
+    "function refused(f){try{f();}catch(e){assert(e instanceof TypeError,'a TypeError');return e.message;}" \
+    "throw Error('no refusal');}" \
+    "assert(h.get.call(div)===null&&sv.get.call(svg)===null&&mm.get.call(mi)===null&&dc.get.call(document)===null);" \
+    "[svg,mi,ux,document,window].forEach(function(r){refused(function(){h.get.call(r);});" \
+    "refused(function(){h.set.call(r,null);});});" \
+    "[div,mi,document].forEach(function(r){refused(function(){sv.get.call(r);});});" \
+    "[div,svg,document].forEach(function(r){refused(function(){mm.get.call(r);});});" \
+    "[div,svg,window].forEach(function(r){refused(function(){dc.get.call(r);});});" \
+    "refused(function(){w.get.call(div);});" \
+    "refused(function(){pair(Document.prototype,'onreadystatechange').get.call(div);});" \
+    "refused(function(){pair(HTMLBodyElement.prototype,'onpopstate').get.call(div);});" \
+    "refused(function(){pair(Element.prototype,'onfullscreenchange').get.call(document);});" \
+    "assert(pair(Element.prototype,'onfullscreenchange').get.call(ux)===null,'Element\\'s answers any element');" \
+    "var message=refused(function(){h.get.call(svg);});"
+
+/* The holders, the brand check and the attribute rule, under each agent. */
+static void members_handler_place_cases(void)
+{
+    os64_dom_options_t options = os64_dom_default_options();
+    options.shadow_trees = true;
+    DomFixture f = fixture_new(&options);
+    if (!fixture_ready(&f)) return;
+    char *report = members_handler_order(&f);
+    check(report != NULL, "members: the handlers' order reports");
+    if (report != NULL) {
+        check(members_order_same(report, "Element"), "members: Element.prototype's handlers are Chrome's");
+        check(members_order_same(report, "HTMLElement"), "members: HTMLElement's handlers, in Chrome's order");
+        check(members_order_same(report, "SVGElement"), "members: SVGElement's handlers, in Chrome's order");
+        check(members_order_same(report, "MathMLElement"), "members: MathMLElement's handlers, in Chrome's order");
+        check(members_order_same(report, "Document"), "members: Document's handlers, in Chrome's order");
+        check(members_order_same(report, "window"), "members: window's handlers, in Chrome's order");
+        check(members_order_same(report, "HTMLBodyElement"), "members: a body's handlers, in Chrome's order");
+        if (getenv("MEMBERS_PRINT") != NULL) printf("MEMBERS-H\n%s\n", report);
+        free(report);
+    }
+    dom_script(&f, MEMBERS_ASSERT
+        "assert(Object.getOwnPropertyNames(Element.prototype).filter(function(k){return /^on/.test(k);}).join()==="
+        "'onfullscreenchange,onfullscreenerror','Element keeps the fullscreen pair');"
+        "assert(!window.hasOwnProperty('oncopy')&&!HTMLElement.prototype.hasOwnProperty('oncopy'));"
+        "var hs=Object.getOwnPropertyNames(HTMLElement.prototype).filter(function(k){return /^on/.test(k);});"
+        "assert(hs.join()===Object.getOwnPropertyNames(SVGElement.prototype).filter(function(k){return /^on/.test(k);}).join()&&"
+        "hs.join()===Object.getOwnPropertyNames(MathMLElement.prototype).filter(function(k){return /^on/.test(k);}).join(),"
+        "'the three element holders list the same names');",
+        "members: the element holders");
+    dom_script(&f, MEMBERS_ASSERT MEMBERS_HANDLER_BRAND
+        "assert(message==='Expected an HTMLElement','yonder\\'s words: '+message);",
+        "members: a handler's brand check, yonder's agent");
+    /* The content attribute: an HTML, SVG or MathML element's is a
+     * handler, another namespace's is an attribute and no more. */
+    dom_script(&f, MEMBERS_ASSERT
+        "window.L=[];var M='http://www.w3.org/1998/Math/MathML',S='http://www.w3.org/2000/svg';"
+        "var made=[document.createElementNS(M,'mi'),document.createElementNS(S,'g'),document.createElementNS('urn:x','u'),"
+        "document.createElementNS(null,'n'),document.createElement('p')];"
+        "made.forEach(function(e,i){e.setAttribute('onclick','L.push('+i+')');document.body.appendChild(e);"
+        "e.dispatchEvent(new Event('click'));});"
+        "assert(L.join()==='0,1,4','a handler on HTML, SVG and MathML alone: '+L.join());"
+        "var ux=document.createElementNS('urn:x','v');ux.setAttribute('onfullscreenchange','L.push(9)');"
+        "assert(Object.getOwnPropertyDescriptor(Element.prototype,'onfullscreenchange').get.call(ux)===null,"
+        "'nor Element\\'s pair');"
+        "made.forEach(function(e){e.remove();});",
+        "members: a handler content attribute, by namespace");
+    /* The mask: an on<type> attribute counts only where it is a handler. */
+    dom_script(&f,
+        "var q=document.body.appendChild(document.createElementNS('urn:x','q'));q.setAttribute('id','mask-ux');"
+        "q.setAttribute('onwaiting','1');",
+        "members: a foreign handler attribute");
+    os64_dom_handler_mask_t mask = os64_dom_handler_attributes(f.document);
+    check((mask & os64_dom_handler_bit("waiting")) == 0, "members: a foreign element's attribute is no listener");
+    dom_script(&f,
+        "var r=document.body.appendChild(document.createElementNS('http://www.w3.org/1998/Math/MathML','mo'));"
+        "r.setAttribute('onwaiting','1');",
+        "members: a MathML handler attribute");
+    mask = os64_dom_handler_attributes(f.document);
+    check((mask & os64_dom_handler_bit("waiting")) != 0, "members: a MathML element's attribute is a listener");
+    chrome_agent = MEMBERS_UA_CHROME;
+    os64_dom_set_user_agent(f.binding, chrome_agent_of, NULL);
+    dom_script(&f, MEMBERS_ASSERT MEMBERS_HANDLER_BRAND
+        "assert(message==='Illegal invocation','Blink\\'s words: '+message);",
+        "members: a handler's brand check, Chrome's agent");
+    chrome_agent = NULL;
+    fixture_free(&f);
+}
+
+/* MathMLElement (MEMBERS.md § Slice 3's design state, 2): every element in
+ * the MathML namespace, whatever its name; Illegal to construct; its own
+ * names Chrome's but for the six its design names. */
+static void members_mathml_cases(void)
+{
+    char *capture = members_file("chrome159_handler_order.txt");
+    if (capture == NULL) return;
+    const char *own = strstr(capture, "MathMLElement.own\t");
+    char *names = own != NULL ? strndup(own + strlen("MathMLElement.own\t"), strcspn(own, "\n") - strlen("MathMLElement.own\t"))
+                              : NULL;
+    free(capture);
+    check(names != NULL, "members: the capture holds MathMLElement's own names");
+    if (names == NULL) return;
+    size_t cap = strlen(names) + 4096;
+    char *source = malloc(cap);
+    if (source == NULL) abort();
+    snprintf(source, cap, MEMBERS_ASSERT
+        "var theirs=new Set('%s'.split(',')),ours=Object.getOwnPropertyNames(MathMLElement.prototype),M='http://www.w3.org/1998/Math/MathML';"
+        "assert(ours.filter(function(k){return !theirs.has(k);}).length===0,'none Chrome lacks: '+ours.filter(function(k){return !theirs.has(k);}));"
+        "var lacking=Array.from(theirs).filter(function(k){return ours.indexOf(k)<0&&!/^on/.test(k);}).sort().join();"
+        "assert(lacking==='attributeStyleMap,blur,focus,focusGroup,focusGroupStart,style','the six: '+lacking);"
+        "assert(Object.getPrototypeOf(MathMLElement.prototype)===Element.prototype&&Object.getPrototypeOf(MathMLElement)===Element);"
+        "assert(MathMLElement.prototype.constructor===MathMLElement&&MathMLElement.name==='MathMLElement');"
+        "var r;try{new MathMLElement();}catch(e){r=e;}assert(r instanceof TypeError,'illegal to construct');"
+        "['math','mi','semantics','annotation-xml','foo','MI'].forEach(function(n){var e=document.createElementNS(M,n);"
+        "assert(e instanceof MathMLElement&&e.constructor===MathMLElement,n);});"
+        "var h=document.createElement('div');h.innerHTML='<math><mi id=m>x</mi></math>';"
+        "var m=h.querySelector('mi');assert(m.constructor===MathMLElement&&m.parentNode.constructor===MathMLElement,'parsed');"
+        "assert(m.tabIndex===-1&&m.nonce===''&&m.autofocus===false&&typeof m.dataset==='object','HTMLOrSVGElement\\'s');"
+        "m.dataset.fooBar='1';assert(m.getAttribute('data-foo-bar')==='1','dataset writes');"
+        "m.autofocus=true;assert(m.hasAttribute('autofocus'),'autofocus reflects');"
+        "m.tabIndex=3;assert(m.tabIndex===3&&m.getAttribute('tabindex')==='3','tabIndex reflects');"
+        "assert(Object.prototype.toString.call(m)==='[object MathMLElement]');"
+        "assert(!(document.createElementNS('urn:x','mi') instanceof MathMLElement)&&"
+        "!(document.createElement('math') instanceof MathMLElement),'its namespace alone');",
+        names);
+    free(names);
+    os64_dom_options_t options = os64_dom_default_options();
+    options.shadow_trees = true;
+    DomFixture f = fixture_new(&options);
+    if (fixture_ready(&f)) {
+        dom_script(&f, source, "members: MathMLElement");
+        fixture_free(&f);
+    }
+    free(source);
+}

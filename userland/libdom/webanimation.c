@@ -3845,18 +3845,6 @@ int d_web_animations_install(os64_dom_t *dom, JSContext *ctx, JSValueConst globa
         JS_FreeValue(ctx, event_interface);
         return -1;
     }
-    /* The CSS animation and transition events' handlers, and the legacy
-     * webkit types', where GlobalEventHandlers puts them. */
-    JSValueConst holders[] = {global, element, document};
-    static const int kHandlerKinds[][2] = {{D_EVENT_ANIMATIONSTART, D_EVENT_ANIMATIONCANCEL},
-                                           {D_EVENT_TRANSITIONRUN, D_EVENT_WEBKIT_TRANSITIONEND}};
-    for (size_t r = 0; r < sizeof(kHandlerKinds) / sizeof(kHandlerKinds[0]); r++)
-        for (int kind = kHandlerKinds[r][0]; kind <= kHandlerKinds[r][1]; kind++)
-            for (size_t i = 0; i < sizeof(holders) / sizeof(holders[0]); i++)
-                if (d_event_handler(dom, ctx, holders[i], kind) < 0) {
-                    JS_FreeValue(ctx, event_interface);
-                    return -1;
-                }
     JSValue timeline_interface = d_interface_new(ctx, "AnimationTimeline", 0, NULL, atp->value, JS_UNDEFINED);
     JSValue effect_interface = d_interface_new(ctx, "AnimationEffect", 0, NULL, aep->value, JS_UNDEFINED);
     struct { const char *name; int length; JSCFunction *construct; JSValueConst proto, parent; } kInterfaces[] = {

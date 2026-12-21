@@ -201,6 +201,7 @@ int d_node_kind(const os64_html_node_t *node)
         return kind != 0 ? kind : D_PROTO_HTML_ELEMENT;
     }
     if (node->ns == OS64_HTML_NS_SVG) return D_PROTO_SVG;
+    if (node->ns == OS64_HTML_NS_MATHML) return D_PROTO_MATHML;
     return D_PROTO_ELEMENT;
 }
 
@@ -872,7 +873,7 @@ int d_proto_parent(int kind)
     case D_PROTO_FRAGMENT: case D_PROTO_DOCTYPE: case D_PROTO_ATTR:
         return D_PROTO_NODE;
     case D_PROTO_TEXT: case D_PROTO_COMMENT: return D_PROTO_CHARACTER_DATA;
-    case D_PROTO_HTML_ELEMENT: case D_PROTO_SVG: return D_PROTO_ELEMENT;
+    case D_PROTO_HTML_ELEMENT: case D_PROTO_SVG: case D_PROTO_MATHML: return D_PROTO_ELEMENT;
     case D_PROTO_AUDIO: case D_PROTO_VIDEO: return D_PROTO_MEDIA;
     default: return D_PROTO_HTML_ELEMENT;
     }

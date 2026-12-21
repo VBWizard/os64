@@ -1260,16 +1260,12 @@ int d_report_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     dom->error_constructor = dom->report_fire != NULL ? d_retain(dom, ctx, JS_GetPropertyStr(ctx, global, "Error"))
                                                       : NULL;
     if (dom->error_constructor == NULL || muting_install(dom, ctx, global) < 0) return -1;
-    /* onerror is GlobalEventHandlers', so window, Document and every element
-     * have it (HTML § 8.1.8.2): an element's is the plain one-argument
+    /* onerror is GlobalEventHandlers', which event.c installs with the
+     * rest of them (HTML § 8.1.8.2): an element's is the plain one-argument
      * handler for an error event dispatched at it, and a body's or
      * frameset's is window's, the five-argument one (event.c,
-     * window_reflecting). */
+     * window_reflecting). The two rejection handlers are
+     * WindowEventHandlers', which event.c installs too. */
     return d_error_events_install(dom, ctx, global) < 0 ||
-        d_event_handler(dom, ctx, global, D_EVENT_ERROR) < 0 ||
-        d_event_handler(dom, ctx, global, D_EVENT_UNHANDLEDREJECTION) < 0 ||
-        d_event_handler(dom, ctx, global, D_EVENT_REJECTIONHANDLED) < 0 ||
-        d_event_handler(dom, ctx, dom->prototypes[D_PROTO_DOCUMENT]->value, D_EVENT_ERROR) < 0 ||
-        d_event_handler(dom, ctx, dom->prototypes[D_PROTO_ELEMENT]->value, D_EVENT_ERROR) < 0 ||
         d_method(dom, ctx, global, "reportError", report_error, 1, 0) < 0 ? -1 : 0;
 }

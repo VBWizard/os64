@@ -106,7 +106,8 @@ typedef struct DActiveEvent { struct DActiveEvent *previous; JSValue value; } DA
  * HTML_ELEMENT, or one of the HTML kinds when it has one of its own; an
  * element in the SVG namespace is an SVG, its wrapper's prototype refined
  * to its tag's interface by svg_geometry.c from the name-only table's
- * (name_only.c); an element of another namespace is an ELEMENT. A text
+ * (name_only.c); an element in the MathML namespace is a MATHML, whatever
+ * its name; an element of another namespace is an ELEMENT. A text
  * node is a TEXT and a comment a COMMENT, each under CHARACTER_DATA,
  * which no node is itself. ATTR is Attr's, which is a Node
  * and no tree node: no Node member is installed on it, and it shadows
@@ -128,7 +129,9 @@ enum {
     D_PROTO_SOURCE,
     /* HTMLMediaElement's and HTMLAudioElement's (media.c), and
      * HTMLVideoElement's (video.c), the media row's. */
-    D_PROTO_MEDIA, D_PROTO_AUDIO, D_PROTO_VIDEO, D_PROTO_COUNT
+    D_PROTO_MEDIA, D_PROTO_AUDIO, D_PROTO_VIDEO,
+    /* MathMLElement's, under Element as SVGElement's is. */
+    D_PROTO_MATHML, D_PROTO_COUNT
 };
 /* A set of kinds is a d_kinds_t, bit `kind` for each (D_KIND): the tables
  * that put a member on some kinds' prototypes. GCC's 128-bit integer, so a
@@ -200,17 +203,18 @@ int d_proto_parent(int kind);
  * prerenderingchange, whose handlers exist though nothing here ever fires
  * them (browsing.c and document.c say why). A script may listen for any
  * other type. The handler
- * properties of the ones from SCROLL on are the Modern Web arc's, installed
- * by its table's rows (d_event_handler), not with the rest; SLOTCHANGE's
- * by shadow trees' install, with that switch (shadow.c, observer.c fires
- * it); the CSS animation events' by Web Animations' install, whose update
- * step fires them (webanimation.c); a media element's by the media row,
- * whose media turn fires them, with ERROR's (media.c); fullscreenchange's
- * and fullscreenerror's by the Fullscreen API's row, whose view-step turn
- * fires them (fullscreen.c); the CSS transition events' and the four
- * legacy webkit types' by Web Animations' install too (webanimation.c;
- * whether anything makes a transition event is DEBTS.md's CSS
- * transitions row's to say).
+ * properties of the ones from SCROLL on are the Modern Web arc's, there
+ * only with its switch on. GlobalEventHandlers', WindowEventHandlers' and
+ * Document's own are installed together by event.c on all their holders,
+ * in Chrome's order (kGlobalHandlers and its siblings), SLOTCHANGE's only
+ * with shadow trees' switch too (observer.c fires it), and the rest by the
+ * rows of their features: Element's fullscreenchange and fullscreenerror
+ * by the Fullscreen API's row, whose view-step turn fires them
+ * (fullscreen.c).
+ * Web Animations' update step fires the CSS animation events
+ * (webanimation.c), and a media element's turn fires its media events
+ * (media.c); whether anything makes a transition event is DEBTS.md's CSS
+ * transitions row's to say.
  * A legacy webkit type is never made: a trusted event of its standard
  * twin is offered by that name where nothing heard it by its own
  * (event.c § THE LEGACY TYPES).
@@ -1757,6 +1761,10 @@ bool d_geometry_read(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *el
 int d_element_scroll_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 int d_node_install(os64_dom_t *dom, JSContext *ctx);
 int d_event_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
+/* Document.prototype's handlers, its own then GlobalEventHandlers', as
+ * Chrome lists them, after every row has given it its other members
+ * (event.c). */
+int d_event_document_install(os64_dom_t *dom, JSContext *ctx);
 int d_timer_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 int d_window_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 void d_event_drain(os64_dom_t *dom);
@@ -1857,6 +1865,11 @@ int d_event_composed_install(os64_dom_t *dom, JSContext *ctx);
 int d_event_target(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype, JSClassID class_id,
                    int (*resolve)(os64_dom_t *dom, JSContext *ctx, JSValueConst self, bool make,
                                   DValue **entry));
+/* on<kind> on `prototype`, an accessor pair of its own. Its getter and
+ * setter answer only for a receiver of the holder's interface when the
+ * holder is window, Document's, Element's, an element interface's that
+ * holds handlers (event.c's kHolderKinds) or ShadowRoot's; on any other
+ * prototype, for any event target of the binding. */
 int d_event_handler(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype, int kind);
 int d_dispatch_plain(os64_dom_t *dom, JSContext *ctx, JSValueConst event, DValue *target);
 JSValue d_event_new(os64_dom_t *dom, JSContext *ctx, const char *type, bool bubbles,

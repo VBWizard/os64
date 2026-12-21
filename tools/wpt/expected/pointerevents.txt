@@ -72,6 +72,16 @@ idlharness.https.window.html	Element interface: document.body must inherit prope
 idlharness.https.window.html	HTMLElement includes ElementContentEditable: member names are unique
 idlharness.https.window.html	HTMLElement includes GlobalEventHandlers: member names are unique
 idlharness.https.window.html	HTMLElement includes HTMLOrSVGOrMathMLElement: member names are unique
+idlharness.https.window.html	HTMLElement interface: attribute ongotpointercapture
+idlharness.https.window.html	HTMLElement interface: attribute onlostpointercapture
+idlharness.https.window.html	HTMLElement interface: attribute onpointercancel
+idlharness.https.window.html	HTMLElement interface: attribute onpointerdown
+idlharness.https.window.html	HTMLElement interface: attribute onpointerenter
+idlharness.https.window.html	HTMLElement interface: attribute onpointerleave
+idlharness.https.window.html	HTMLElement interface: attribute onpointermove
+idlharness.https.window.html	HTMLElement interface: attribute onpointerout
+idlharness.https.window.html	HTMLElement interface: attribute onpointerover
+idlharness.https.window.html	HTMLElement interface: attribute onpointerup
 idlharness.https.window.html	MouseEvent interface object length
 idlharness.https.window.html	MouseEvent interface object name
 idlharness.https.window.html	MouseEvent interface: attribute altKey

@@ -33,17 +33,9 @@ yonder	img	absent	onscrollend	slice 3: H
 yonder	img	absent	onsecuritypolicyviolation	slice 3: H
 yonder	img	absent	onselect	slice 3: H
 yonder	img	absent	ontoggle	slice 3: H
-yonder	img	absent	onwebkitanimationend	the transitions builders: T
-yonder	img	absent	onwebkitanimationiteration	the transitions builders: T
-yonder	img	absent	onwebkitanimationstart	the transitions builders: T
-yonder	img	absent	onwebkittransitionend	the transitions builders: T
 yonder	img	absent	onwheel	slice 3: H
 yonder	img	absent	onselectstart	slice 3: H
 yonder	img	absent	onselectionchange	slice 3: H
-yonder	img	absent	ontransitionrun	the transitions builders: T
-yonder	img	absent	ontransitionstart	the transitions builders: T
-yonder	img	absent	ontransitionend	the transitions builders: T
-yonder	img	absent	ontransitioncancel	the transitions builders: T
 yonder	img	absent	onbeforexrselect	slice 5: H: an uncounted handler
 yonder	img	absent	oncopy	slice 3: H
 yonder	img	absent	oncut	slice 3: H
@@ -562,17 +554,9 @@ chrome	img	absent	onscrollend	slice 3: H
 chrome	img	absent	onsecuritypolicyviolation	slice 3: H
 chrome	img	absent	onselect	slice 3: H
 chrome	img	absent	ontoggle	slice 3: H
-chrome	img	absent	onwebkitanimationend	the transitions builders: T
-chrome	img	absent	onwebkitanimationiteration	the transitions builders: T
-chrome	img	absent	onwebkitanimationstart	the transitions builders: T
-chrome	img	absent	onwebkittransitionend	the transitions builders: T
 chrome	img	absent	onwheel	slice 3: H
 chrome	img	absent	onselectstart	slice 3: H
 chrome	img	absent	onselectionchange	slice 3: H
-chrome	img	absent	ontransitionrun	the transitions builders: T
-chrome	img	absent	ontransitionstart	the transitions builders: T
-chrome	img	absent	ontransitionend	the transitions builders: T
-chrome	img	absent	ontransitioncancel	the transitions builders: T
 chrome	img	absent	onbeforexrselect	slice 5: H: an uncounted handler
 chrome	img	absent	oncopy	slice 3: H
 chrome	img	absent	oncut	slice 3: H

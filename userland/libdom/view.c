@@ -1213,7 +1213,6 @@ int d_view_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     for (int i = 0; i < V_ACCESSORS; i++)
         if (d_accessor(dom, ctx, global, kViewNames[i], view_member, i, true) < 0) return -1;
     JSValueConst document = dom->prototypes[D_PROTO_DOCUMENT]->value;
-    JSValueConst element = dom->prototypes[D_PROTO_ELEMENT]->value;
     if (d_method(dom, ctx, global, "scroll", view_member, 0, V_SCROLL_TO) < 0 ||
         d_method(dom, ctx, global, "scrollTo", view_member, 0, V_SCROLL_TO) < 0 ||
         d_method(dom, ctx, global, "scrollBy", view_member, 0, V_SCROLL_BY) < 0 ||
@@ -1221,13 +1220,6 @@ int d_view_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         d_method(dom, ctx, global, "blur", view_member, 0, V_FOCUS) < 0 ||
         d_accessor(dom, ctx, document, "scrollingElement", view_member, V_SCROLLING_ELEMENT, false) < 0)
         return -1;
-    // onscroll and onresize are every element's, the document's and
-    // window's (HTML's GlobalEventHandlers); the body's are window's.
-    JSValueConst holders[] = {element, document, global};
-    for (size_t i = 0; i < sizeof(holders) / sizeof(holders[0]); i++)
-        if (d_event_handler(dom, ctx, holders[i], D_EVENT_SCROLL) < 0 ||
-            d_event_handler(dom, ctx, holders[i], D_EVENT_RESIZE) < 0)
-            return -1;
     return 0;
 }
 

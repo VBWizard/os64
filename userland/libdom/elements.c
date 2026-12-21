@@ -192,18 +192,7 @@ int d_elements_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     if (d_accessor(dom, ctx, dom->prototypes[D_PROTO_SCRIPT]->value, "text", element_member, E_SCRIPT_TEXT,
                    true) < 0)
         return -1;
-    if (d_accessor(dom, ctx, dom->prototypes[D_PROTO_LINK]->value, "crossOrigin", element_member,
-                   E_LINK_CORS, true) < 0)
-        return -1;
-    /* WindowEventHandlers, which a body has as window has them: the
-     * handlers of window's events that GlobalEventHandlers (every
-     * element's) does not name. */
-    static const int kWindowHandlers[] = {
-        D_EVENT_POPSTATE, D_EVENT_HASHCHANGE, D_EVENT_ONLINE, D_EVENT_OFFLINE, D_EVENT_LANGUAGECHANGE,
-        D_EVENT_MESSAGE, D_EVENT_MESSAGEERROR, D_EVENT_UNHANDLEDREJECTION, D_EVENT_REJECTIONHANDLED,
-    };
-    JSValueConst body = dom->prototypes[D_PROTO_BODY]->value;
-    for (size_t i = 0; i < sizeof(kWindowHandlers) / sizeof(kWindowHandlers[0]); i++)
-        if (d_event_handler(dom, ctx, body, kWindowHandlers[i]) < 0) return -1;
-    return 0;
+    /* A body's WindowEventHandlers are event.c's, with window's. */
+    return d_accessor(dom, ctx, dom->prototypes[D_PROTO_LINK]->value, "crossOrigin", element_member,
+                      E_LINK_CORS, true) < 0 ? -1 : 0;
 }

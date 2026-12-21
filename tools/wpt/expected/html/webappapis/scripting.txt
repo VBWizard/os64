@@ -387,82 +387,129 @@ events/uncompiled_event_handler_with_scripting_disabled.html	when scripting is d
 event-loops/microtask_after_script.html	Microtask immediately after script
 event-loops/task_microtask_ordering.html	Basic task and microtask ordering
 events/body-onload.html	body.onload should set the window.onload handler
+events/event-handler-all-global-events.html	onabort: must be on the appropriate locations for GlobalEventHandlers
+events/event-handler-all-global-events.html	onauxclick: must be on the appropriate locations for GlobalEventHandlers
 events/event-handler-all-global-events.html	onblur: dispatching an Event at a <meta> element must trigger element.onblur
+events/event-handler-all-global-events.html	onblur: must be on the appropriate locations for GlobalEventHandlers
 events/event-handler-all-global-events.html	onblur: the content attribute must be compiled into a function as the corresponding property
 events/event-handler-all-global-events.html	onblur: the content attribute must execute when an event is dispatched
 events/event-handler-all-global-events.html	onblur: the default value must be null
+events/event-handler-all-global-events.html	oncanplay: must be on the appropriate locations for GlobalEventHandlers
+events/event-handler-all-global-events.html	oncanplaythrough: must be on the appropriate locations for GlobalEventHandlers
 events/event-handler-all-global-events.html	onchange: dispatching an Event at a <meta> element must trigger element.onchange
+events/event-handler-all-global-events.html	onchange: must be on the appropriate locations for GlobalEventHandlers
 events/event-handler-all-global-events.html	onchange: the content attribute must be compiled into a function as the corresponding property
 events/event-handler-all-global-events.html	onchange: the content attribute must execute when an event is dispatched
 events/event-handler-all-global-events.html	onchange: the default value must be null
 events/event-handler-all-global-events.html	onclick: dispatching an Event at a <meta> element must trigger element.onclick
+events/event-handler-all-global-events.html	onclick: must be on the appropriate locations for GlobalEventHandlers
 events/event-handler-all-global-events.html	onclick: the content attribute must be compiled into a function as the corresponding property
 events/event-handler-all-global-events.html	onclick: the content attribute must execute when an event is dispatched
 events/event-handler-all-global-events.html	onclick: the default value must be null
+events/event-handler-all-global-events.html	ondurationchange: must be on the appropriate locations for GlobalEventHandlers
+events/event-handler-all-global-events.html	onemptied: must be on the appropriate locations for GlobalEventHandlers
+events/event-handler-all-global-events.html	onended: must be on the appropriate locations for GlobalEventHandlers
 events/event-handler-all-global-events.html	onfocus: dispatching an Event at a <meta> element must trigger element.onfocus
+events/event-handler-all-global-events.html	onfocus: must be on the appropriate locations for GlobalEventHandlers
 events/event-handler-all-global-events.html	onfocus: the content attribute must be compiled into a function as the corresponding property
 events/event-handler-all-global-events.html	onfocus: the content attribute must execute when an event is dispatched
 events/event-handler-all-global-events.html	onfocus: the default value must be null
 events/event-handler-all-global-events.html	oninput: dispatching an Event at a <meta> element must trigger element.oninput
+events/event-handler-all-global-events.html	oninput: must be on the appropriate locations for GlobalEventHandlers
 events/event-handler-all-global-events.html	oninput: the content attribute must be compiled into a function as the corresponding property
 events/event-handler-all-global-events.html	oninput: the content attribute must execute when an event is dispatched
 events/event-handler-all-global-events.html	oninput: the default value must be null
 events/event-handler-all-global-events.html	oninvalid: dispatching an Event at a <meta> element must trigger element.oninvalid
+events/event-handler-all-global-events.html	oninvalid: must be on the appropriate locations for GlobalEventHandlers
 events/event-handler-all-global-events.html	oninvalid: the content attribute must be compiled into a function as the corresponding property
 events/event-handler-all-global-events.html	oninvalid: the content attribute must execute when an event is dispatched
 events/event-handler-all-global-events.html	oninvalid: the default value must be null
 events/event-handler-all-global-events.html	onkeydown: dispatching an Event at a <meta> element must trigger element.onkeydown
+events/event-handler-all-global-events.html	onkeydown: must be on the appropriate locations for GlobalEventHandlers
 events/event-handler-all-global-events.html	onkeydown: the content attribute must be compiled into a function as the corresponding property
 events/event-handler-all-global-events.html	onkeydown: the content attribute must execute when an event is dispatched
 events/event-handler-all-global-events.html	onkeydown: the default value must be null
 events/event-handler-all-global-events.html	onkeypress: dispatching an Event at a <meta> element must trigger element.onkeypress
+events/event-handler-all-global-events.html	onkeypress: must be on the appropriate locations for GlobalEventHandlers
 events/event-handler-all-global-events.html	onkeypress: the content attribute must be compiled into a function as the corresponding property
 events/event-handler-all-global-events.html	onkeypress: the content attribute must execute when an event is dispatched
 events/event-handler-all-global-events.html	onkeypress: the default value must be null
 events/event-handler-all-global-events.html	onkeyup: dispatching an Event at a <meta> element must trigger element.onkeyup
+events/event-handler-all-global-events.html	onkeyup: must be on the appropriate locations for GlobalEventHandlers
 events/event-handler-all-global-events.html	onkeyup: the content attribute must be compiled into a function as the corresponding property
 events/event-handler-all-global-events.html	onkeyup: the content attribute must execute when an event is dispatched
 events/event-handler-all-global-events.html	onkeyup: the default value must be null
 events/event-handler-all-global-events.html	onload: dispatching an Event at a <meta> element must trigger element.onload
+events/event-handler-all-global-events.html	onload: must be on the appropriate locations for GlobalEventHandlers
 events/event-handler-all-global-events.html	onload: the content attribute must be compiled into a function as the corresponding property
 events/event-handler-all-global-events.html	onload: the content attribute must execute when an event is dispatched
 events/event-handler-all-global-events.html	onload: the default value must be null
+events/event-handler-all-global-events.html	onloadeddata: must be on the appropriate locations for GlobalEventHandlers
+events/event-handler-all-global-events.html	onloadedmetadata: must be on the appropriate locations for GlobalEventHandlers
+events/event-handler-all-global-events.html	onloadstart: must be on the appropriate locations for GlobalEventHandlers
 events/event-handler-all-global-events.html	onmousedown: dispatching an Event at a <meta> element must trigger element.onmousedown
+events/event-handler-all-global-events.html	onmousedown: must be on the appropriate locations for GlobalEventHandlers
 events/event-handler-all-global-events.html	onmousedown: the content attribute must be compiled into a function as the corresponding property
 events/event-handler-all-global-events.html	onmousedown: the content attribute must execute when an event is dispatched
 events/event-handler-all-global-events.html	onmousedown: the default value must be null
+events/event-handler-all-global-events.html	onmouseenter: must be on the appropriate locations for GlobalEventHandlers
+events/event-handler-all-global-events.html	onmouseleave: must be on the appropriate locations for GlobalEventHandlers
 events/event-handler-all-global-events.html	onmousemove: dispatching an Event at a <meta> element must trigger element.onmousemove
+events/event-handler-all-global-events.html	onmousemove: must be on the appropriate locations for GlobalEventHandlers
 events/event-handler-all-global-events.html	onmousemove: the content attribute must be compiled into a function as the corresponding property
 events/event-handler-all-global-events.html	onmousemove: the content attribute must execute when an event is dispatched
 events/event-handler-all-global-events.html	onmousemove: the default value must be null
 events/event-handler-all-global-events.html	onmouseout: dispatching an Event at a <meta> element must trigger element.onmouseout
+events/event-handler-all-global-events.html	onmouseout: must be on the appropriate locations for GlobalEventHandlers
 events/event-handler-all-global-events.html	onmouseout: the content attribute must be compiled into a function as the corresponding property
 events/event-handler-all-global-events.html	onmouseout: the content attribute must execute when an event is dispatched
 events/event-handler-all-global-events.html	onmouseout: the default value must be null
 events/event-handler-all-global-events.html	onmouseover: dispatching an Event at a <meta> element must trigger element.onmouseover
+events/event-handler-all-global-events.html	onmouseover: must be on the appropriate locations for GlobalEventHandlers
 events/event-handler-all-global-events.html	onmouseover: the content attribute must be compiled into a function as the corresponding property
 events/event-handler-all-global-events.html	onmouseover: the content attribute must execute when an event is dispatched
 events/event-handler-all-global-events.html	onmouseover: the default value must be null
 events/event-handler-all-global-events.html	onmouseup: dispatching an Event at a <meta> element must trigger element.onmouseup
+events/event-handler-all-global-events.html	onmouseup: must be on the appropriate locations for GlobalEventHandlers
 events/event-handler-all-global-events.html	onmouseup: the content attribute must be compiled into a function as the corresponding property
 events/event-handler-all-global-events.html	onmouseup: the content attribute must execute when an event is dispatched
 events/event-handler-all-global-events.html	onmouseup: the default value must be null
+events/event-handler-all-global-events.html	onpause: must be on the appropriate locations for GlobalEventHandlers
+events/event-handler-all-global-events.html	onplay: must be on the appropriate locations for GlobalEventHandlers
+events/event-handler-all-global-events.html	onplaying: must be on the appropriate locations for GlobalEventHandlers
+events/event-handler-all-global-events.html	onprogress: must be on the appropriate locations for GlobalEventHandlers
+events/event-handler-all-global-events.html	onratechange: must be on the appropriate locations for GlobalEventHandlers
 events/event-handler-all-global-events.html	onreset: dispatching an Event at a <meta> element must trigger element.onreset
+events/event-handler-all-global-events.html	onreset: must be on the appropriate locations for GlobalEventHandlers
 events/event-handler-all-global-events.html	onreset: the content attribute must be compiled into a function as the corresponding property
 events/event-handler-all-global-events.html	onreset: the content attribute must execute when an event is dispatched
 events/event-handler-all-global-events.html	onreset: the default value must be null
 events/event-handler-all-global-events.html	onresize: dispatching an Event at a <meta> element must trigger element.onresize
+events/event-handler-all-global-events.html	onresize: must be on the appropriate locations for GlobalEventHandlers
 events/event-handler-all-global-events.html	onresize: the content attribute must be compiled into a function as the corresponding property
 events/event-handler-all-global-events.html	onresize: the content attribute must execute when an event is dispatched
 events/event-handler-all-global-events.html	onresize: the default value must be null
 events/event-handler-all-global-events.html	onscroll: dispatching an Event at a <meta> element must trigger element.onscroll
+events/event-handler-all-global-events.html	onscroll: must be on the appropriate locations for GlobalEventHandlers
 events/event-handler-all-global-events.html	onscroll: the content attribute must be compiled into a function as the corresponding property
 events/event-handler-all-global-events.html	onscroll: the content attribute must execute when an event is dispatched
 events/event-handler-all-global-events.html	onscroll: the default value must be null
+events/event-handler-all-global-events.html	onseeked: must be on the appropriate locations for GlobalEventHandlers
+events/event-handler-all-global-events.html	onseeking: must be on the appropriate locations for GlobalEventHandlers
+events/event-handler-all-global-events.html	onstalled: must be on the appropriate locations for GlobalEventHandlers
 events/event-handler-all-global-events.html	onsubmit: dispatching an Event at a <meta> element must trigger element.onsubmit
+events/event-handler-all-global-events.html	onsubmit: must be on the appropriate locations for GlobalEventHandlers
 events/event-handler-all-global-events.html	onsubmit: the content attribute must be compiled into a function as the corresponding property
 events/event-handler-all-global-events.html	onsubmit: the content attribute must execute when an event is dispatched
 events/event-handler-all-global-events.html	onsubmit: the default value must be null
+events/event-handler-all-global-events.html	onsuspend: must be on the appropriate locations for GlobalEventHandlers
+events/event-handler-all-global-events.html	ontimeupdate: must be on the appropriate locations for GlobalEventHandlers
+events/event-handler-all-global-events.html	onvolumechange: must be on the appropriate locations for GlobalEventHandlers
+events/event-handler-all-global-events.html	onwaiting: must be on the appropriate locations for GlobalEventHandlers
+events/event-handler-all-global-events.html	onwebkitanimationend: must be on the appropriate locations for GlobalEventHandlers
+events/event-handler-all-global-events.html	onwebkitanimationiteration: must be on the appropriate locations for GlobalEventHandlers
+events/event-handler-all-global-events.html	onwebkitanimationstart: must be on the appropriate locations for GlobalEventHandlers
+events/event-handler-all-global-events.html	onwebkittransitionend: must be on the appropriate locations for GlobalEventHandlers
 events/event-handler-attributes-body-alt.html	not shadowed change (document.createElement("body"))
 events/event-handler-attributes-body-alt.html	not shadowed click (document.createElement("body"))
 events/event-handler-attributes-body-alt.html	not shadowed input (document.createElement("body"))

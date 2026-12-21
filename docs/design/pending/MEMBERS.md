@@ -1285,7 +1285,7 @@ SVGElement's own list is the same plus `className`, `ownerSVGElement` and
 **Everything it needs already exists for HTML and SVG**, so it is built
 whole in this slice:
 - **A prototype kind.** `D_PROTO_MATHML`, whose parent is Element
-  (`d_proto_parent`). `d_proto_kind` answers it for `OS64_HTML_NS_MATHML`,
+  (`d_proto_parent`). `d_node_kind` answers it for `OS64_HTML_NS_MATHML`,
   as it answers `D_PROTO_SVG` for SVG.
 - **The interface.** `MathMLElement` joins classic.c's table, illegal to
   construct as SVGElement is.
@@ -1348,7 +1348,7 @@ HTMLParagraphElement in both browsers already and keeps its handlers.
 **An XMLDocument itself** keeps them through Document.prototype. Yonder's
 DOMParser has no XML, so only `createDocument` reaches these.
 
-**A custom element before upgrade** is HTMLElement (`d_proto_kind`'s
+**A custom element before upgrade** is HTMLElement (`d_node_kind`'s
 custom-name branch) and keeps every handler. **An undefined name in the HTML
 namespace** is HTMLUnknownElement and keeps them too. Chrome agrees with
 both.
@@ -1407,6 +1407,49 @@ The commits after it follow the slice as written:
 A DEBTS row is not needed for MathML, because it is built whole. The one row
 the slice writes for this section is difference 5's: struck for the
 handlers, and kept for `offset*`, `focus`, `blur` and `click`.
+
+#### As built: the first commit
+
+- **One place installs them, by table, not one function each installer
+  calls.** event.c holds three tables in Chrome 159's order:
+  `kGlobalHandlers` (on the three element prototypes, Document and window),
+  `kWindowHandlers` (window and HTMLBodyElement) and `kDocumentHandlers`
+  (Document's own, which Chrome lists before its GlobalEventHandlers).
+  Each name is installed while `handler_on` says it is a handler, the
+  switch every row's name answered to. The feature rows (media, pointer,
+  validity, view, webanimation, report, browsing, message, history,
+  document, elements) no longer install handlers; their rows still list
+  window's names, which the modern test holds. fullscreen.c keeps
+  Element's pair; Document's is in `kDocumentHandlers`.
+- **WindowEventHandlers and Document's own handlers moved too**, which the
+  design state left as they were. The proof of order the slice owes
+  (a holder's `on…` names in Chrome's order, `tools/members/chrome159_handler_order.txt`)
+  could not pass without it: window and the body listed
+  WindowEventHandlers in their installers' order, and Document listed the
+  fullscreen pair before `onreadystatechange`.
+- **The brand check's words** are `d_throw_receiver`'s: `Illegal invocation`
+  under a Chrome agent, `Expected an HTMLElement` (the holder's interface)
+  under yonder's.
+- **The handler mask** asks `handler_element` of each element: one
+  comparison of its namespace more than before, no allocation, and the walk
+  is still made once per tree version.
+- `tools/members/differences.txt` lost sixteen lines it should have lost
+  at the transitions merge: the eight transition names are on the img
+  chain since that merge, under both agents.
+- **The realm, measured again** as § 1 measured it, before (472fa6e22) and
+  after taking turns, eight runs each: held after start 2,095,537 before
+  and 2,154,529 after (+58,992, +2.8%: the experiment's +56,152, then
+  MathMLElement's interface and rows); binding a page, median 3.04 ms
+  before and 3.24 ms after (+0.20 ms, +6.6%; the two sets of runs overlap
+  only at their edges). § 1's +2% was inside that experiment's spread;
+  this difference is not.
+- **WPT**, the directories § 3 names that have expectations, beside
+  `dom/nodes`, `html/browsers/the-window-object`, `uievents`,
+  `pointerevents` and `custom-elements`: no pass lost that 472fa6e22 does
+  not lose too, and 153 passes added (`html/dom` 96, the idlharness's
+  MathMLElement and the handlers on SVGElement and MathMLElement;
+  `html/webappapis/scripting` 47; `pointerevents` 10). `svg` and `mathml`
+  have no expectation files.
 
 ## The first round's questions, as answered (R6)
 

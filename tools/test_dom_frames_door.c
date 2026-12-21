@@ -3075,7 +3075,7 @@ static void door_transition_names_cases(door_settled_fn settled)
         "for(const n of ['ontransitionrun','ontransitionstart','ontransitionend','ontransitioncancel',"
         "'onwebkitanimationstart','onwebkitanimationend','onwebkitanimationiteration','onwebkittransitionend']){"
         "assert(Object.getOwnPropertyDescriptor(window,n)&&Object.getOwnPropertyDescriptor(Document.prototype,n)&&"
-        "Object.getOwnPropertyDescriptor(Element.prototype,n),n+' in the frame');"
+        "Object.getOwnPropertyDescriptor(HTMLElement.prototype,n),n+' in the frame');"
         "assert(window[n]===null&&document[n]===null&&document.body[n]===null,n+' reads null');}",
         "frames door transition names fr01: the frame's handler properties");
     door_run(page.realm,

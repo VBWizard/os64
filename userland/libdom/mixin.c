@@ -1180,7 +1180,8 @@ JSValue d_dataset(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node)
 #define CHILDREN (D_KIND(D_PROTO_ELEMENT) | D_KIND(D_PROTO_CHARACTER_DATA) | D_KIND(D_PROTO_DOCTYPE))
 #define ELEMENTS D_KIND(D_PROTO_ELEMENT)
 #define HTML_ELEMENTS D_KIND(D_PROTO_HTML_ELEMENT)
-#define HTML_OR_SVG (D_KIND(D_PROTO_HTML_ELEMENT) | D_KIND(D_PROTO_SVG))
+/* The interfaces that include HTMLOrSVGElement, MathMLElement's among them. */
+#define HTML_OR_SVG_OR_MATHML (D_KIND(D_PROTO_HTML_ELEMENT) | D_KIND(D_PROTO_SVG) | D_KIND(D_PROTO_MATHML))
 
 int d_url_reflection(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype, const char *name)
 {
@@ -1238,14 +1239,14 @@ int d_mixin_install(os64_dom_t *dom, JSContext *ctx)
     };
     static const struct { const char *name; int magic; bool writable; d_kinds_t on; } reflections[] = {
         {"isConnected", R_CONNECTED, false, D_KIND(D_PROTO_NODE)},
-        // HTMLElement's own, and HTMLOrSVGElement's (HTMLElement's and
-        // SVGElement's), where HTML puts them: Svelte sets a member as a
+        // HTMLElement's own, and HTMLOrSVGElement's (HTMLElement's,
+        // SVGElement's and MathMLElement's), where HTML puts them: Svelte sets a member as a
         // property only when it finds its setter below Element.prototype,
         // and as an attribute otherwise, so `hidden = false` on Element's
         // became the attribute hidden="false", which hides.
         {"hidden", R_HIDDEN, true, HTML_ELEMENTS}, {"lang", R_LANG, true, HTML_ELEMENTS},
-        {"dir", R_DIR, true, HTML_ELEMENTS}, {"tabIndex", R_TAB_INDEX, true, HTML_OR_SVG},
-        {"classList", R_CLASS_LIST, true, ELEMENTS}, {"dataset", R_DATASET, false, HTML_OR_SVG},
+        {"dir", R_DIR, true, HTML_ELEMENTS}, {"tabIndex", R_TAB_INDEX, true, HTML_OR_SVG_OR_MATHML},
+        {"classList", R_CLASS_LIST, true, ELEMENTS}, {"dataset", R_DATASET, false, HTML_OR_SVG_OR_MATHML},
         {"src", R_URL, true, D_KIND(D_PROTO_SCRIPT)},
         // What a loader sets before it connects a script (`type = 'module'`
         // makes it a module, MODERN_WEB.md § Slice 3); `async`, with HTML's

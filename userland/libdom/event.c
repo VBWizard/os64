@@ -199,6 +199,81 @@ static bool window_reflecting(int kind)
         kind == D_EVENT_REJECTIONHANDLED || kind == D_EVENT_MESSAGE || kind == D_EVENT_MESSAGEERROR;
 }
 
+/* Whether an element's on<type> content attributes are handlers: an HTML,
+ * SVG or MathML element's, whose interfaces include GlobalEventHandlers.
+ * An element of any other namespace has neither the properties nor the
+ * attributes, as in other browsers. One comparison past the kind, since
+ * the handler-attribute mask asks it of every element
+ * (os64_dom_handler_attributes). */
+_Static_assert(OS64_HTML_NS_HTML < OS64_HTML_NS_MATHML && OS64_HTML_NS_SVG < OS64_HTML_NS_MATHML &&
+               OS64_HTML_NS_NONE > OS64_HTML_NS_MATHML && OS64_HTML_NS_OTHER > OS64_HTML_NS_MATHML,
+               "the namespaces whose elements have handlers are the first three");
+static bool handler_element(const os64_html_node_t *node)
+{
+    return node->kind == OS64_HTML_ELEMENT && node->ns <= OS64_HTML_NS_MATHML;
+}
+
+/* WHERE A HANDLER PROPERTY IS, AND WHOSE IT IS (MEMBERS.md § Slice 3's
+ * design state). GlobalEventHandlers' names are on HTMLElement's,
+ * SVGElement's and MathMLElement's prototypes, Document's and window, an
+ * accessor pair on each, installed together in the order Chrome 159 lists
+ * them (kGlobalHandlers); WindowEventHandlers' are window's and
+ * HTMLBodyElement's, and Document's own come before its
+ * GlobalEventHandlers', each table in Chrome's order too. A handler
+ * accessor's magic carries its kind in
+ * the low seven bits and its holder in the five above (below D_SET), and
+ * handler_property refuses a receiver the holder's interface does not
+ * cover before anything else, as WebIDL's brand check does: HTMLElement's
+ * onclick throws on an svg element and on document. A holder is H_ANY (a
+ * plain target's prototype: any event target of the binding), window,
+ * ShadowRoot's prototype, or a node prototype of kHolderKinds, whose
+ * receivers are the nodes of that kind or of a kind inheriting it. */
+enum { H_ANY, H_WINDOW, H_ROOT, H_NODE };
+static const struct { int kind; const char *miss; } kHolderKinds[] = {
+    {D_PROTO_ELEMENT, "Expected an Element"}, {D_PROTO_HTML_ELEMENT, "Expected an HTMLElement"},
+    {D_PROTO_SVG, "Expected an SVGElement"}, {D_PROTO_MATHML, "Expected a MathMLElement"},
+    {D_PROTO_DOCUMENT, "Expected a Document"}, {D_PROTO_BODY, "Expected an HTMLBodyElement"},
+};
+#define HANDLER_KIND_MASK 0x7f
+#define HANDLER_HOLDER_SHIFT 7
+_Static_assert(D_EVENT_COUNT <= HANDLER_KIND_MASK + 1, "a handler's kind fits its magic's low bits");
+_Static_assert((((H_NODE + sizeof(kHolderKinds) / sizeof(kHolderKinds[0]) - 1) << HANDLER_HOLDER_SHIFT) |
+                HANDLER_KIND_MASK) < D_SET, "a handler's holder fits its magic below D_SET");
+
+/* GlobalEventHandlers' names the binding has, in the order Chrome 159 lists
+ * them on HTMLElement.prototype (tools/members/chrome159_handler_order.txt),
+ * each installed only while handler_on says it is a handler. */
+static const int kGlobalHandlers[] = {
+    D_EVENT_ABORT, D_EVENT_BLUR, D_EVENT_CANPLAY, D_EVENT_CANPLAYTHROUGH, D_EVENT_CHANGE, D_EVENT_CLICK,
+    D_EVENT_DURATIONCHANGE, D_EVENT_EMPTIED, D_EVENT_ENDED, D_EVENT_ERROR, D_EVENT_FOCUS, D_EVENT_INPUT,
+    D_EVENT_INVALID, D_EVENT_KEYDOWN, D_EVENT_KEYPRESS, D_EVENT_KEYUP, D_EVENT_LOAD, D_EVENT_LOADEDDATA,
+    D_EVENT_LOADEDMETADATA, D_EVENT_LOADSTART, D_EVENT_MOUSEDOWN, D_EVENT_MOUSEENTER, D_EVENT_MOUSELEAVE,
+    D_EVENT_MOUSEMOVE, D_EVENT_MOUSEOUT, D_EVENT_MOUSEOVER, D_EVENT_MOUSEUP, D_EVENT_PAUSE, D_EVENT_PLAY,
+    D_EVENT_PLAYING, D_EVENT_PROGRESS, D_EVENT_RATECHANGE, D_EVENT_RESET, D_EVENT_RESIZE, D_EVENT_SCROLL,
+    D_EVENT_SEEKED, D_EVENT_SEEKING, D_EVENT_SLOTCHANGE, D_EVENT_STALLED, D_EVENT_SUBMIT, D_EVENT_SUSPEND,
+    D_EVENT_TIMEUPDATE, D_EVENT_VOLUMECHANGE, D_EVENT_WAITING, D_EVENT_WEBKIT_ANIMATIONEND,
+    D_EVENT_WEBKIT_ANIMATIONITERATION, D_EVENT_WEBKIT_ANIMATIONSTART, D_EVENT_WEBKIT_TRANSITIONEND,
+    D_EVENT_AUXCLICK, D_EVENT_GOTPOINTERCAPTURE, D_EVENT_LOSTPOINTERCAPTURE, D_EVENT_POINTERDOWN,
+    D_EVENT_POINTERMOVE, D_EVENT_POINTERUP, D_EVENT_POINTERCANCEL, D_EVENT_POINTEROVER, D_EVENT_POINTEROUT,
+    D_EVENT_POINTERENTER, D_EVENT_POINTERLEAVE, D_EVENT_ANIMATIONCANCEL, D_EVENT_ANIMATIONEND,
+    D_EVENT_ANIMATIONITERATION, D_EVENT_ANIMATIONSTART, D_EVENT_TRANSITIONRUN, D_EVENT_TRANSITIONSTART,
+    D_EVENT_TRANSITIONEND, D_EVENT_TRANSITIONCANCEL,
+};
+
+/* WindowEventHandlers' names the binding has, window's and a body's, in
+ * the order Chrome 159 lists them after GlobalEventHandlers'. */
+static const int kWindowHandlers[] = {
+    D_EVENT_HASHCHANGE, D_EVENT_LANGUAGECHANGE, D_EVENT_MESSAGE, D_EVENT_MESSAGEERROR, D_EVENT_OFFLINE,
+    D_EVENT_ONLINE, D_EVENT_POPSTATE, D_EVENT_REJECTIONHANDLED, D_EVENT_UNHANDLEDREJECTION,
+};
+
+/* Document's own handlers the binding has, in the order Chrome 159 lists
+ * them before GlobalEventHandlers'. */
+static const int kDocumentHandlers[] = {
+    D_EVENT_READYSTATECHANGE, D_EVENT_PRERENDERINGCHANGE, D_EVENT_VISIBILITYCHANGE, D_EVENT_FULLSCREENCHANGE,
+    D_EVENT_FULLSCREENERROR,
+};
+
 static void event_finalizer(JSRuntime *rt, JSValue value)
 {
     DEvent *event = JS_GetOpaque(value, event_slot);
@@ -536,7 +611,7 @@ static const os64_html_node_t *attribute_source(os64_dom_t *dom, DValue *entry, 
     if (!handler_on(dom, kind) || !content_attribute(kind)) return NULL;
     if (entry == dom->window) return window_reflecting(kind) ? body_element(dom) : NULL;
     const os64_html_node_t *node = entry->node;
-    if (node == NULL || node->kind != OS64_HTML_ELEMENT) return NULL;
+    if (node == NULL || !handler_element(node)) return NULL;
     /* The body's window-reflecting attributes belong to window, not to it. */
     if (body_like(node) && window_reflecting(kind)) return NULL;
     return node;
@@ -629,7 +704,7 @@ int d_handler_attribute_set(os64_dom_t *dom, JSContext *ctx, const os64_html_nod
 {
     dom = d_owner(dom, node);
     int kind = handler_kind(name);
-    if (kind < 0 || !handler_on(dom, kind) || node->kind != OS64_HTML_ELEMENT) return 0;
+    if (kind < 0 || !handler_on(dom, kind) || !handler_element(node)) return 0;
     int target = reflected(dom, node, kind);
     if (target < 0) return 0;
     DValue *entry = target > 0 ? dom->window : d_find(dom, node);
@@ -1266,7 +1341,7 @@ static int invoke_target(Dispatch *d, DValue *entry, uint8_t phase, bool capture
 
 static bool element_has_handler(const os64_dom_t *dom, const os64_html_node_t *node, int kind)
 {
-    return handler_on(dom, kind) && content_attribute(kind) && node->kind == OS64_HTML_ELEMENT &&
+    return handler_on(dom, kind) && content_attribute(kind) && handler_element(node) &&
         !(body_like(node) && window_reflecting(kind)) && handler_attribute(node, kind) != NULL;
 }
 
@@ -1301,7 +1376,7 @@ int d_handlers_erase_ready(os64_dom_t *dom, JSContext *ctx, const os64_html_node
 {
     dom = d_owner(dom, document);
     for (const os64_html_node_t *at = document; at != NULL; at = os64_html_shadow_including_next(document, at)) {
-        if (at->kind != OS64_HTML_ELEMENT) continue;
+        if (!handler_element(at)) continue;
         DValue *entry = NULL;
         for (const os64_html_attr_t *attr = at->attrs; attr != NULL; attr = attr->next) {
             int kind = attr->ns == NULL ? handler_kind(attr->name) : -1;
@@ -1934,14 +2009,15 @@ os64_js_status_t os64_dom_dispatch(os64_dom_t *dom, const os64_html_node_t *node
 }
 
 /* Attributes are counted once per tree version: a walk of the connected
- * tree, shadow trees included, for on<type> names. Listener and property
- * counts are kept as they change. */
+ * tree, shadow trees included, for on<type> names on the elements whose
+ * attributes are handlers (handler_element). Listener and property counts
+ * are kept as they change. */
 os64_dom_handler_mask_t os64_dom_handler_attributes(const os64_html_document_t *doc)
 {
     os64_dom_handler_mask_t mask = 0;
     const os64_html_node_t *root = doc != NULL ? doc->document : NULL;
     for (const os64_html_node_t *at = root; at != NULL; at = os64_html_shadow_including_next(root, at))
-        if (at->kind == OS64_HTML_ELEMENT)
+        if (handler_element(at))
             for (const os64_html_attr_t *attr = at->attrs; attr != NULL; attr = attr->next) {
                 int kind = handler_kind(attr->name);
                 if (kind >= 0) mask |= HANDLER_BIT(kind);
@@ -2015,6 +2091,40 @@ static int plain_entry(os64_dom_t *dom, JSContext *ctx, JSValueConst self, bool 
     return 0;
 }
 
+/* Window's listener record when `self` is a window of the binding's
+ * cluster, by itself or its proxy, or is no object at all (a bare call);
+ * else NULL. */
+static DValue *window_entry(os64_dom_t *dom, JSValueConst self)
+{
+    if (JS_IsUndefined(self) || JS_IsNull(self) ||
+        (JS_IsObject(self) && JS_VALUE_GET_PTR(self) == JS_VALUE_GET_PTR(dom->window->value)))
+        return dom->window;
+    if (dom->cluster && JS_IsObject(self))
+        for (size_t i = 0; i < dom->cluster->count; ++i) {
+            DValue *window = dom->cluster->members[i]->window;
+            if (window && JS_VALUE_GET_PTR(self) == JS_VALUE_GET_PTR(window->value)) return window;
+        }
+    os64_dom_t *window = d_window_proxy_target(self);
+    return d_same_cluster(dom, window) ? window->window : NULL;
+}
+
+/* Whether `self` is a receiver a handler of `holder` (H_*, the accessor's
+ * magic) answers for: a window for window's, a shadow root for
+ * ShadowRoot's, a node of the holder's kind or one inheriting it for a
+ * node prototype's, anything for H_ANY (target_entry judges it). */
+static bool holder_admits(os64_dom_t *dom, JSValueConst self, int holder)
+{
+    if (holder == H_ANY) return true;
+    if (holder == H_WINDOW) return window_entry(dom, self) != NULL;
+    DValue *entry = JS_GetOpaque(self, dom->node_class);
+    const os64_html_node_t *node = entry != NULL ? entry->node : NULL;
+    if (node == NULL) return false;
+    if (holder == H_ROOT) return node->kind == OS64_HTML_FRAGMENT && os64_html_shadow_host(node) != NULL;
+    for (int kind = d_node_kind(node); kind >= 0; kind = d_proto_parent(kind))
+        if (kind == kHolderKinds[holder - H_NODE].kind) return true;
+    return false;
+}
+
 /* The listener record of the target `self`: window's, a node's, or a plain
  * target's. A plain target whose entry is made on demand gets one only
  * when `make` (something is added to it, or it is dispatched at); else
@@ -2022,19 +2132,8 @@ static int plain_entry(os64_dom_t *dom, JSContext *ctx, JSValueConst self, bool 
  * 0, or -1 with an exception pending. */
 static int target_entry(os64_dom_t *dom, JSContext *ctx, JSValueConst self, bool make, DValue **out)
 {
-    *out = NULL;
-    if (JS_IsUndefined(self) || JS_IsNull(self) ||
-        (JS_IsObject(self) && JS_VALUE_GET_PTR(self) == JS_VALUE_GET_PTR(dom->window->value))) {
-        *out = dom->window;
-        return 0;
-    }
-    if (dom->cluster && JS_IsObject(self))
-        for (size_t i = 0; i < dom->cluster->count; ++i) {
-            DValue *window = dom->cluster->members[i]->window;
-            if (window && JS_VALUE_GET_PTR(self) == JS_VALUE_GET_PTR(window->value)) { *out = window; return 0; }
-        }
-    os64_dom_t *window = d_window_proxy_target(self);
-    if (d_same_cluster(dom, window)) { *out = window->window; return 0; }
+    *out = window_entry(dom, self);
+    if (*out != NULL) return 0;
     int found = plain_entry(dom, ctx, self, make, out);
     if (found != 0) return found > 0 ? 0 : -1;
     const os64_html_node_t *node = d_node(dom, ctx, self);
@@ -2198,7 +2297,8 @@ static JSValue target_method(JSContext *ctx, JSValueConst self, int argc, JSValu
 }
 
 /* on<type> for an element, the document, window or a plain target (a
- * MediaQueryList's or screen.orientation's onchange). The body's
+ * MediaQueryList's or screen.orientation's onchange), refusing a receiver
+ * its holder does not answer for (holder_admits). The body's
  * window-reflecting handlers are window's, whichever object is asked; a
  * body of a document with no window has none, reads null and ignores an
  * assignment. */
@@ -2208,7 +2308,12 @@ static JSValue handler_property(JSContext *ctx, JSValueConst self, int argc, JSV
     os64_dom_t *dom = d_member_callback(ctx, self, &magic, data, OS64_JS_ABI_ID);
     if (dom == NULL) return JS_EXCEPTION;
     bool set = (magic & D_SET) != 0;
-    int kind = magic & ~D_SET;
+    int kind = magic & HANDLER_KIND_MASK;
+    int holder = (magic & ~D_SET) >> HANDLER_HOLDER_SHIFT;
+    if (!holder_admits(dom, self, holder))
+        return d_throw_receiver(ctx, holder == H_WINDOW ? "Expected a Window"
+                                     : holder == H_ROOT ? "Expected a ShadowRoot"
+                                                        : kHolderKinds[holder - H_NODE].miss);
     // A plain target made on demand gets its entry for a handler set, and
     // reads null, or is set to nothing, without one.
     DValue *entry;
@@ -2543,6 +2648,29 @@ static int trusted_getter(os64_dom_t *dom, JSContext *ctx)
     return dom->event_trusted_get == NULL ? -1 : 0;
 }
 
+/* The handlers of `kinds` on each of `holders`, kind by kind in the
+ * table's order, so every holder lists them in that order; a kind only
+ * while handler_on says it is a handler. */
+static int handler_set(os64_dom_t *dom, JSContext *ctx, const int *kinds, size_t kind_count,
+                       const JSValueConst *holders, size_t count)
+{
+    for (size_t k = 0; k < kind_count; k++) {
+        if (!handler_on(dom, kinds[k])) continue;
+        for (size_t i = 0; i < count; i++)
+            if (d_event_handler(dom, ctx, holders[i], kinds[k]) < 0) return -1;
+    }
+    return 0;
+}
+
+int d_event_document_install(os64_dom_t *dom, JSContext *ctx)
+{
+    JSValueConst document = dom->prototypes[D_PROTO_DOCUMENT]->value;
+    return handler_set(dom, ctx, kDocumentHandlers, sizeof(kDocumentHandlers) / sizeof(kDocumentHandlers[0]),
+                       &document, 1) < 0 ||
+        handler_set(dom, ctx, kGlobalHandlers, sizeof(kGlobalHandlers) / sizeof(kGlobalHandlers[0]), &document, 1) < 0
+        ? -1 : 0;
+}
+
 int d_event_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
 {
     dom->event_class = os64_js_class_id(&event_slot);
@@ -2622,12 +2750,17 @@ int d_event_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         JS_SetPrototype(ctx, dom->prototypes[D_PROTO_NODE]->value, target) < 0 ||
         JS_SetPrototype(ctx, global, dom->window_prototype->value) < 0)
         return -1;
-    JSValueConst holders[] = {dom->prototypes[D_PROTO_ELEMENT]->value, dom->prototypes[D_PROTO_DOCUMENT]->value, global};
-    for (int kind = 0; kind < D_EVENT_SCROLL; kind++) {
-        if (!has_handler_name(kind)) continue;
-        for (size_t i = 0; i < sizeof(holders) / sizeof(holders[0]); i++)
-            if (d_event_handler(dom, ctx, holders[i], kind) < 0) return -1;
-    }
+    /* GlobalEventHandlers' names, the element holders' and window's, then
+     * WindowEventHandlers', window's and a body's, as Chrome lists them;
+     * Document's come after its own handlers (d_event_document_install). */
+    JSValueConst holders[] = {dom->prototypes[D_PROTO_HTML_ELEMENT]->value, dom->prototypes[D_PROTO_SVG]->value,
+                              dom->prototypes[D_PROTO_MATHML]->value, global};
+    JSValueConst windows[] = {global, dom->prototypes[D_PROTO_BODY]->value};
+    if (handler_set(dom, ctx, kGlobalHandlers, sizeof(kGlobalHandlers) / sizeof(kGlobalHandlers[0]), holders,
+                    sizeof(holders) / sizeof(holders[0])) < 0 ||
+        handler_set(dom, ctx, kWindowHandlers, sizeof(kWindowHandlers) / sizeof(kWindowHandlers[0]), windows,
+                    sizeof(windows) / sizeof(windows[0])) < 0)
+        return -1;
     return d_method(dom, ctx, dom->prototypes[D_PROTO_DOCUMENT]->value, "createEvent", event_construct, 1, 1);
 }
 
@@ -2842,11 +2975,26 @@ JSValue d_listener_change(os64_dom_t *dom, JSContext *ctx, JSValueConst self, JS
     return result;
 }
 
+/* The holder (H_*) a handler on `prototype` answers for. */
+static int holder_of(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype)
+{
+    const void *at = JS_VALUE_GET_PTR(prototype);
+    JSValue global = JS_GetGlobalObject(ctx);
+    bool window = JS_VALUE_GET_PTR(global) == at;
+    JS_FreeValue(ctx, global);
+    if (window) return H_WINDOW;
+    if (dom->shadow_root_proto != NULL && JS_VALUE_GET_PTR(dom->shadow_root_proto->value) == at) return H_ROOT;
+    for (size_t i = 0; i < sizeof(kHolderKinds) / sizeof(kHolderKinds[0]); i++)
+        if (JS_VALUE_GET_PTR(dom->prototypes[kHolderKinds[i].kind]->value) == at) return H_NODE + (int)i;
+    return H_ANY;
+}
+
 int d_event_handler(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype, int kind)
 {
     char name[D_HANDLER_NAME];
     handler_name(kind, name);
-    return d_accessor(dom, ctx, prototype, name, handler_property, kind, true);
+    int holder = holder_of(dom, ctx, prototype);
+    return d_accessor(dom, ctx, prototype, name, handler_property, kind | holder << HANDLER_HOLDER_SHIFT, true);
 }
 
 /* A PLAIN TARGET'S ENTRY IN THE OBJECT (internal.h, A PLAIN EVENT TARGET).

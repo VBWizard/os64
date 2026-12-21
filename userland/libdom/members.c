@@ -124,11 +124,13 @@ static const DMember kMembers[] = {
     ENUM(D_PROTO_HTML_ELEMENT, "enterKeyHint", "enterkeyhint", kEnterKeyHints, "", ""),
     ENUM(D_PROTO_HTML_ELEMENT, "inputMode", "inputmode", kInputModes, "", ""),
     ENUM(D_PROTO_HTML_ELEMENT, "virtualKeyboardPolicy", "virtualkeyboardpolicy", kKeyboardPolicies, "", ""),
-    /* HTMLOrSVGElement's, on both. */
+    /* HTMLOrSVGElement's, on each interface that includes it. */
     STEPS(D_PROTO_HTML_ELEMENT, "nonce", "nonce", S_NONCE),
     BOOLEAN(D_PROTO_HTML_ELEMENT, "autofocus", "autofocus"),
     STEPS(D_PROTO_SVG, "nonce", "nonce", S_NONCE),
     BOOLEAN(D_PROTO_SVG, "autofocus", "autofocus"),
+    STEPS(D_PROTO_MATHML, "nonce", "nonce", S_NONCE),
+    BOOLEAN(D_PROTO_MATHML, "autofocus", "autofocus"),
 
     /* HTMLImageElement's. `loading` reads HTML's default, "eager" (MEMBERS.md
      * difference 16). */

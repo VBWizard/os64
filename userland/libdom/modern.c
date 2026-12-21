@@ -12,13 +12,17 @@
  * the prototype chain's levels are the same with it on or off.
  *
  * A row is the names it puts on window and the installer that puts them
- * there; a slice adds its file and its row. The names are the row's whole
- * promise: the DOM host holds every row to them, comparing window's own
- * names with the option set and clear (tools/test_dom_modern.inc), so a
- * name a row installs without listing, or lists without installing, fails
- * the suite. The rows run in order, once, at creation, after the classic
- * window is whole; a row that fails fails the creation, as every installer
- * does. */
+ * there; a slice adds its file and its row. A GlobalEventHandlers or
+ * WindowEventHandlers name a row lists is the exception: event.c
+ * installs those together, in the
+ * order other browsers list them, under the same switch (handler_on), and
+ * the row of the feature that fires the event lists it. The names are the
+ * row's whole promise: the DOM host holds every row to them, comparing
+ * window's own names with the option set and clear
+ * (tools/test_dom_modern.inc), so a name a row installs without listing,
+ * or lists without installing, fails the suite. The rows run in order,
+ * once, at creation, after the classic window is whole; a row that fails
+ * fails the creation, as every installer does. */
 
 typedef struct {
     const char *const *names;   /* NULL-terminated */
@@ -28,7 +32,7 @@ typedef struct {
 static const DModernRow kModern[] = {
     {(const char *const[]){"Node", "CharacterData", "Text", "Comment", "DocumentFragment", "Document",
                            "DocumentType", "Attr", "NamedNodeMap", "NodeList", "HTMLCollection",
-                           "DOMTokenList", "DOMStringMap", "Element", "SVGElement",
+                           "DOMTokenList", "DOMStringMap", "Element", "SVGElement", "MathMLElement",
                            "HTMLElement", "HTMLFormElement", "HTMLInputElement",
                            "HTMLTextAreaElement", "HTMLSelectElement", "HTMLOptionElement",
                            "HTMLOptGroupElement", "HTMLTemplateElement", "HTMLButtonElement",

@@ -1228,12 +1228,11 @@ static int channel_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
 
 int d_message_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
 {
-    if (d_clone_setup(dom, ctx, global) < 0 || d_message_event_install(dom, ctx, global) < 0 ||
+    /* onmessage and onmessageerror are WindowEventHandlers', which event.c
+     * installs. */
+    return d_clone_setup(dom, ctx, global) < 0 || d_message_event_install(dom, ctx, global) < 0 ||
         d_method(dom, ctx, global, "postMessage", post_message, 1, 0) < 0 ||
-        channel_install(dom, ctx, global) < 0)
-        return -1;
-    return d_event_handler(dom, ctx, global, D_EVENT_MESSAGE) < 0 ||
-           d_event_handler(dom, ctx, global, D_EVENT_MESSAGEERROR) < 0 ? -1 : 0;
+        channel_install(dom, ctx, global) < 0 ? -1 : 0;
 }
 
 #include "lanes.inc"

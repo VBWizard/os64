@@ -1340,6 +1340,7 @@ static int install_binding(os64_dom_t *dom, JSContext *ctx)
     if (installed >= 0) installed = d_timer_install(dom, ctx, global);
     if (installed >= 0) installed = d_window_install(dom, ctx, global);
     if (installed >= 0) installed = d_modern_install(dom, ctx, global);
+    if (installed >= 0) installed = d_event_document_install(dom, ctx);
     if (installed >= 0) installed = d_location_exotic_install(dom, ctx, global);
     if (installed >= 0) installed = d_window_open_install(dom, ctx, global);
     JS_FreeValue(ctx, global);

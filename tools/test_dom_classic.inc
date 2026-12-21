@@ -39,7 +39,7 @@ static void dom_classic_cases(void)
         "assert(svg instanceof SVGElement&&svg.firstChild instanceof SVGElement&&!(b instanceof SVGElement));"
         "assert(Object.getPrototypeOf(SVGElement)===Element&&Object.getPrototypeOf(SVGElement.prototype)===Element.prototype);"
         "holder.innerHTML='<math><mi>x</mi></math>';var mathml=holder.firstChild.firstChild;"
-        "assert(mathml.constructor===Element&&!(mathml instanceof SVGElement));"
+        "assert(mathml.constructor===MathMLElement&&!(mathml instanceof SVGElement));"
         "var bad=false;try{new Element()}catch(e){bad=e instanceof TypeError&&e.message==='Illegal constructor'}assert(bad);"
         "bad=false;try{Element()}catch(e){bad=e instanceof TypeError}assert(bad);"
         "assert(Element.length===0&&Element.name==='Element');"

@@ -381,12 +381,10 @@ int d_document_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         if (d_accessor(dom, ctx, prototype, kAttributes[i].name, document_member, kAttributes[i].magic,
                        kAttributes[i].writable) < 0)
             return -1;
-    if (d_method(dom, ctx, prototype, "hasFocus", document_member, 0, P_HAS_FOCUS) < 0 ||
-        d_method(dom, ctx, prototype, "clear", document_member, 0, P_CLEAR) < 0)
-        return -1;
-    return d_event_handler(dom, ctx, prototype, D_EVENT_READYSTATECHANGE) < 0 ||
-           d_event_handler(dom, ctx, prototype, D_EVENT_VISIBILITYCHANGE) < 0 ||
-           d_event_handler(dom, ctx, prototype, D_EVENT_PRERENDERINGCHANGE) < 0 ? -1 : 0;
+    /* onreadystatechange, onvisibilitychange and onprerenderingchange are
+     * event.c's, with the rest of Document's handlers. */
+    return d_method(dom, ctx, prototype, "hasFocus", document_member, 0, P_HAS_FOCUS) < 0 ||
+        d_method(dom, ctx, prototype, "clear", document_member, 0, P_CLEAR) < 0 ? -1 : 0;
 }
 
 /* document.body's setter (HTML § 3.1.4, the body element), every page's: a

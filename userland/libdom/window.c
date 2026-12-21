@@ -1497,9 +1497,7 @@ int d_history_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     if (d_method(dom, ctx, history, "pushState", history_member, 2, HS_PUSH) < 0 ||
         d_method(dom, ctx, history, "replaceState", history_member, 2, HS_REPLACE) < 0 ||
         d_accessor(dom, ctx, history, "state", history_member, HS_STATE, false) < 0 ||
-        d_accessor(dom, ctx, history, "scrollRestoration", history_member, HS_RESTORATION, true) < 0 ||
-        d_event_handler(dom, ctx, global, D_EVENT_POPSTATE) < 0 ||
-        d_event_handler(dom, ctx, global, D_EVENT_HASHCHANGE) < 0)
+        d_accessor(dom, ctx, history, "scrollRestoration", history_member, HS_RESTORATION, true) < 0)
         return -1;
     JSValue event_prototype = JS_GetClassProto(ctx, dom->event_class);
     JSValue event = JS_GetPropertyStr(ctx, global, "Event");

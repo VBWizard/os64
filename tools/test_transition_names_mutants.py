@@ -119,9 +119,10 @@ mutants = [
     ('path-ignores-legacy-attribute', EV,
      '        (element_has_handler(dom, at, kind) || (legacy >= 0 && element_has_handler(dom, at, legacy)))) {\n',
      '        element_has_handler(dom, at, kind)) {\n        (void)legacy;\n'),
-    ('no-legacy-handlers', WA,
-     '                                           {D_EVENT_TRANSITIONRUN, D_EVENT_WEBKIT_TRANSITIONEND}};\n',
-     '                                           {D_EVENT_TRANSITIONRUN, D_EVENT_TRANSITIONCANCEL}};\n'),
+    ('no-legacy-handlers', EV,
+     '    D_EVENT_TIMEUPDATE, D_EVENT_VOLUMECHANGE, D_EVENT_WAITING, D_EVENT_WEBKIT_ANIMATIONEND,\n'
+     '    D_EVENT_WEBKIT_ANIMATIONITERATION, D_EVENT_WEBKIT_ANIMATIONSTART, D_EVENT_WEBKIT_TRANSITIONEND,\n',
+     '    D_EVENT_TIMEUPDATE, D_EVENT_VOLUMECHANGE, D_EVENT_WAITING,\n'),
     # THE INTERFACES.
     ('getter-any-css-event', EV,
      '    if (event == NULL || event->css_event != interface)\n',
