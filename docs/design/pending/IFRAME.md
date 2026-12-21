@@ -210,10 +210,12 @@ otherwise stated; function names are search anchors.
   DEBTS.md's frames row) are where 10/23 left them; `opener` and
   `window.open` are WINDOW_OPEN.md's since.
 - **Still open from 0e:** P3a (`window.name`, `open` with a target,
-  `stop`) and P3c (window named access) have not landed; their DEBTS
-  rows stand ("`window.name` and `Node.baseURI` are absent"; "Window
-  named access is absent"). The sentences § What the open slices do now
-  gives them still bind whoever builds them, before or after F1.
+  `stop`) has not landed; its DEBTS row stands ("`window.name` and
+  `Node.baseURI` are absent"). P3c (window named access) has: the Window's
+  named properties are every binding's since 2026-12-21, and its DEBTS
+  row ("Window named access is absent") is paid. The sentences § What the
+  open slices do now gives P3a still bind whoever builds it, before or
+  after F1.
 
 - **Runtime state is more than a context.** `libjs/runtime/runtime.c`
   keeps one context, script host, module loader, rejection registry,
@@ -2068,11 +2070,11 @@ not a claim that the remaining changes are one-line extensions.
   context's name, and `open` with `_self`/`_parent`/`_top`
   is a navigation ask that takes a stable target context. DEBTS: "`window.name`
   and `Node.baseURI` are absent".
-- **0e P3c — NOT LANDED.** When it is: named access on the window
-  resolves frames by name first (the standard's order: the child
-  contexts, then the tree's named elements), so the global-miss hook
-  (patch 0008, `os64_dom_set_global_miss`) takes the context, not the
-  global. DEBTS: "Window named access is absent".
+- **0e P3c — LANDED** (F.4's WindowProperties, every binding's since
+  2026-12-21): named access on the window resolves frames by name first
+  (the standard's order: the child contexts, then the tree's named
+  elements); a binding with no origin has no child contexts, and its
+  elements alone answer. DEBTS: "Window named access is absent", paid.
 - **Slice 3 (modules) — LANDED, map per host.** `struct yonder_modules`
   hangs off the page's script host with the runtime, the import map and
   the record's compile totals. Since F.7.20 a frame's member host has a
