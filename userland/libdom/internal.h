@@ -1265,8 +1265,11 @@ JSValueConst d_window_this(os64_dom_t *);
 int d_window_identity_prepare(JSContext *, os64_dom_t *, DBrowsingContext *);
 bool d_window_identity_fit(os64_dom_t *);
 bool d_browsing_context_rename(DBrowsingContext *, uint64_t, os64_dom_t *, const char *, size_t);
-/* Bootstrap prototypes for private origin-bearing Windows; undefined selects
- * Object.prototype for the EventTarget prototype's parent. */
+/* The global's bootstrap prototypes: the immutable-prototype object a private
+ * origin-bearing Window's chain uses (an ordinary one without an origin;
+ * undefined selects Object.prototype for the EventTarget prototype's
+ * parent), and WindowProperties, the object between Window.prototype and
+ * `parent`, which every Window has. */
 JSValue d_global_prototype(os64_dom_t *, JSContext *, JSValueConst);
 JSValue d_window_named_prototype(os64_dom_t *, JSContext *, JSValueConst);
 JSValue d_binding_global(os64_dom_t *, JSContext *);

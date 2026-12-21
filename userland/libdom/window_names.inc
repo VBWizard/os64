@@ -3,7 +3,14 @@
  * opaque DValue holds the ordinary class-string backing and its document
  * owner through grouped teardown; the exotic itself has no own engine slots.
  * Which elements supply a name is the name index's to answer
- * (window_index.inc); what is visible and what a hit returns is here. */
+ * (window_index.inc); what is visible and what a hit returns is here. Every
+ * binding's Window has the object, with an origin or without: named access
+ * to the document's elements is the Window's own. A binding with no origin
+ * (yonder's frames off) has no browsing context, so no child and no frame
+ * is ever found for it, and its elements alone answer. The object's own
+ * prototype link is immutable in every binding (WebIDL § named properties
+ * object); the links of the prototypes around it are immutable only in an
+ * origin-bearing one (d_global_prototype). */
 static JSClassID window_names_slot, global_prototype_slot;
 
 /* The first child with a name decides whether that name is supported. A
@@ -46,7 +53,8 @@ static int window_names_supplied(os64_dom_t *dom, JSContext *ctx, DWindowKey *ke
         if (window_frame_by_name(ctx, context, key->text, key->length, child, frame) < 0) return -1;
         if (*frame) return 1;
     }
-    return *count || (*child && way_origin_same(dom->binding_origin, (*child)->window->binding_origin));
+    return *count || (*child && dom->binding_origin && (*child)->window->binding_origin &&
+                      way_origin_same(dom->binding_origin, (*child)->window->binding_origin));
 }
 
 /* Visibility inspects own descriptors, never getters. Named-properties objects
@@ -189,7 +197,6 @@ JSValue d_global_prototype(os64_dom_t *dom, JSContext *ctx, JSValueConst prototy
 
 JSValue d_window_named_prototype(os64_dom_t *dom, JSContext *ctx, JSValueConst parent)
 {
-    if (!dom->binding_origin) return JS_NewObjectProto(ctx, parent);
     JSClassID id = os64_js_class_id(&window_names_slot);
     const JSClassDef definition = {.class_name = "WindowProperties", .exotic = &window_names_methods};
     if (!JS_IsRegisteredClass(dom->engine, id) && JS_NewClass(dom->engine, id, &definition) < 0)

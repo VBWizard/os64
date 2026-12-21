@@ -349,13 +349,13 @@ P5 (its RESULT lines go to yonder's standard output, so `yonder
 --exit-when-loaded /tests/pages/js-bench.html > /tmp/js-bench.txt`
 keeps them). A record made with frames on replays with the switch off
 (DEBTS.md, the replay corpus).
-With frames on the window has named properties (an element's id, or a
-form's, image's, embed's or object's name, read as `window.x`, which the
-standalone binding does not offer), so a
-name the window lacks is asked of the window's name index however it is
-read, and twice read as `window.x` when the page has a record (the miss
-census); with frames off a miss asks nothing (js-bench's misses parts
-price it).
+The window has named properties (an element's id, or a form's, image's,
+embed's or object's name, read as `window.x`), with frames on or off: they
+are the Window's, not the switch's (since 2026-12-21; until then only a
+frames-on binding offered them). So a name the window lacks is asked of the
+window's name index however it is read, and twice read as `window.x` when
+the page has a record (the miss census); js-bench's misses parts price it.
+With frames off no frame is ever found, and the elements alone answer.
 
 **As built, F.7.10 (#842): a binding asks its hot questions through a
 pass.** The questions a binding asks on every call (which realm a context

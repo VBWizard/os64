@@ -5673,9 +5673,8 @@ static void loop_write_order(void) {
 /* The Window's name index (window_index.inc): built by the first script's
  * lookup, then kept by what the parser appends and what a script writes;
  * the build's cross-check holds every answer to a walk. Named access is
- * the cluster binding's, so frames on alone. */
+ * the Window's, so frames off and on alike. */
 static void loop_names_parsed(void) {
-    if (!s_frames_switch) return;
     loop_page("<p id=out>start</p><script>var seen=[typeof later,typeof missing];</script>"
         "<i id=later>later</i><script>document.write('<b id=written>written</b>');</script>"
         "<script>seen.push(typeof later,typeof written,typeof missing);later.id='renamed';"

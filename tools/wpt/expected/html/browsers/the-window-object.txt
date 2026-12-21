@@ -33,6 +33,15 @@ accessing-other-browsing-contexts/window_length.html	iframe not inserted into th
 historical.window.html	showModalDialog() has been removed from the platform
 named-access-on-the-window-object/basics.html	A named property must not be enumerable
 named-access-on-the-window-object/basics.html	A named property must not be set if the element is not reachable from the Document
+named-access-on-the-window-object/basics.html	A named property must return an element as-is if its name attribute matches
+named-access-on-the-window-object/basics.html	A named property must return any element for which the id attribute matches
+named-access-on-the-window-object/basics.html	A non element node in the document should not cause errors
+named-access-on-the-window-object/basics.html	An element with identical name and id attributes should occur in the HTMLCollection once, not twice
+named-access-on-the-window-object/changing.html	Changing an attribute must not remove the named properties if a different attribute still matches (id)
+named-access-on-the-window-object/changing.html	Changing an attribute must not remove the named properties if a different attribute still matches (name)
+named-access-on-the-window-object/changing.html	Changing an attribute must update the named properties (id)
+named-access-on-the-window-object/changing.html	Changing an attribute must update the named properties (name)
+named-access-on-the-window-object/changing.html	Changing an attribute that is not id or name must not cause errors
 named-access-on-the-window-object/doc-no-window.html	A document without a Window must not cause errors
 named-access-on-the-window-object/existing-prop.html	A named property must not be set if a property already exists
 named-access-on-the-window-object/existing-prop.html	A named property must not be set if a property already exists, even if undefined
@@ -45,25 +54,44 @@ named-access-on-the-window-object/id-non-html-elements.html	An element in a name
 named-access-on-the-window-object/id-non-html-elements.html	An element in a namespace other than HTML, SVG, and MathML whose local name is form is not exposed by its name attribute
 named-access-on-the-window-object/id-non-html-elements.html	An element in a namespace other than HTML, SVG, and MathML whose local name is img is not exposed by its name attribute
 named-access-on-the-window-object/id-non-html-elements.html	An element in a namespace other than HTML, SVG, and MathML whose local name is object is not exposed by its name attribute
+named-access-on-the-window-object/id-non-html-elements.html	An element in a namespace other than HTML, SVG, and MathML with an id is exposed
 named-access-on-the-window-object/id-non-html-elements.html	An element in the MathML namespace whose local name is embed is not exposed by its name attribute
 named-access-on-the-window-object/id-non-html-elements.html	An element in the MathML namespace whose local name is form is not exposed by its name attribute
 named-access-on-the-window-object/id-non-html-elements.html	An element in the MathML namespace whose local name is img is not exposed by its name attribute
 named-access-on-the-window-object/id-non-html-elements.html	An element in the MathML namespace whose local name is object is not exposed by its name attribute
+named-access-on-the-window-object/id-non-html-elements.html	An element in the MathML namespace with an id is exposed
 named-access-on-the-window-object/id-non-html-elements.html	An element in the SVG namespace whose local name is embed is not exposed by its name attribute
 named-access-on-the-window-object/id-non-html-elements.html	An element in the SVG namespace whose local name is form is not exposed by its name attribute
+named-access-on-the-window-object/id-non-html-elements.html	An element in the SVG namespace whose local name is img is exposed by its id
 named-access-on-the-window-object/id-non-html-elements.html	An element in the SVG namespace whose local name is img is not exposed by its name attribute
+named-access-on-the-window-object/id-non-html-elements.html	An element in the SVG namespace whose local name is img is not kept exposed by its name attribute
 named-access-on-the-window-object/id-non-html-elements.html	An element in the SVG namespace whose local name is object is not exposed by its name attribute
+named-access-on-the-window-object/id-non-html-elements.html	An element in the SVG namespace with an id is exposed
 named-access-on-the-window-object/id-non-html-elements.html	An element in the null namespace whose local name is embed is not exposed by its name attribute
 named-access-on-the-window-object/id-non-html-elements.html	An element in the null namespace whose local name is form is not exposed by its name attribute
 named-access-on-the-window-object/id-non-html-elements.html	An element in the null namespace whose local name is img is not exposed by its name attribute
 named-access-on-the-window-object/id-non-html-elements.html	An element in the null namespace whose local name is object is not exposed by its name attribute
+named-access-on-the-window-object/id-non-html-elements.html	An element in the null namespace with an id is exposed
 named-access-on-the-window-object/id-non-html-elements.html	An id attribute in a namespace other than null is not exposed
 named-access-on-the-window-object/id-non-html-elements.html	An xml:id attribute is not exposed
+named-access-on-the-window-object/id-non-html-elements.html	Named access for a non-HTML element is updated as it is inserted, changed, and removed
+named-access-on-the-window-object/id-non-html-elements.html	Non-HTML elements are included in the HTMLCollection returned for multiple matches
+named-access-on-the-window-object/id-non-html-elements.html	Parsed svg and math elements with an id are exposed
+named-access-on-the-window-object/live-collection.html	A retained named-access collection becomes empty when all matches are removed
+named-access-on-the-window-object/multi-match.html	A named property must return a HTMLCollection if there are multiple matches
+named-access-on-the-window-object/name-attribute-elements.html	Only elements with specific local names may be returned if their name attribute matches
 named-access-on-the-window-object/name-attribute-elements.html	Only elements with specific local names may be returned if their name attribute matches (negative test)
-named-access-on-the-window-object/nested-context.html	A named property that matches any element that contains a nested browsing context, must return the WindowProxy of that context
+named-access-on-the-window-object/name-attribute-elements.html	Removing an element for which the name attribute is not tracked, must not cause errors upon removing it
+named-access-on-the-window-object/nested-context.html	A named property that matches an element that contains a nested browsing context must return the element if using id
+named-access-on-the-window-object/prototype.html	Property on EventTarget.prototype.
 named-access-on-the-window-object/prototype.html	Property on Object.prototype.
+named-access-on-the-window-object/removing.html	Removing a non-element node must not cause errors
+named-access-on-the-window-object/removing.html	Removing an element must update the named properties
+named-access-on-the-window-object/scoped-to-associated-document.html	Elements adopted into the associated document become exposed
+named-access-on-the-window-object/scoped-to-associated-document.html	Elements adopted out of the associated document stop being exposed
 named-access-on-the-window-object/scoped-to-associated-document.html	Elements of a document created by DOMParser are not exposed
 named-access-on-the-window-object/scoped-to-associated-document.html	Elements of a document created by createHTMLDocument() are not exposed
+named-access-on-the-window-object/scoped-to-associated-document.html	Elements of the window's associated document are exposed
 named-access-on-the-window-object/scoped-to-associated-document.html	Ids set after insertion into another document are not exposed
 named-access-on-the-window-object/strict-mode-redefine-readonly-property.html	Adding/removing form with a name referring to a non-configurable property
 named-access-on-the-window-object/window-null-names.html	Named access with null characters
@@ -88,13 +116,9 @@ proxy-getOwnPropertyDescriptor.html	Window target, forwarding trap, [LegacyUnfor
 window-aliases.html	frames should be the global object
 window-aliases.html	self should be the global object
 window-aliases.html	window should be the global object
-window-indexed-access-vs-named-access.html	Window prototype: document-tree child navigable with target name 1 (named access)
-window-indexed-access-vs-named-access.html	Window prototype: document-tree child navigable with target name 2 (named access)
-window-indexed-access-vs-named-access.html	Window prototype: document-tree child navigable with target name 3 (named access)
-window-indexed-access-vs-named-access.html	WindowProxy: document-tree child navigable with index 0 (indexed access)
-window-indexed-access-vs-named-access.html	WindowProxy: document-tree child navigable with index 1 (indexed access)
-window-indexed-access-vs-named-access.html	WindowProxy: document-tree child navigable with index 2 (indexed access)
-window-indexed-access-vs-named-access.html	WindowProxy: document-tree child navigable with target name 3 (named access)
+window-indexed-access-vs-named-access.html	Window prototype: element with id 0 (named access)
+window-indexed-access-vs-named-access.html	Window prototype: element with id 4 (named access)
+window-indexed-access-vs-named-access.html	WindowProxy: element with id 4 (named access)
 window-indexed-properties-strict.html	Borderline numeric key: 2 ** 32 - 1 is not an index (strict mode)
 window-indexed-properties-strict.html	Indexed properties of the window object (strict mode)
 window-indexed-properties-strict.html	Indexed properties of the window object (strict mode) 3
@@ -190,6 +214,7 @@ window-properties.https.html	Window readonly attribute: history
 window-properties.https.html	Window readonly attribute: localStorage
 window-properties.https.html	Window readonly attribute: navigator
 window-properties.https.html	Window readonly attribute: sessionStorage
+window-properties.https.html	Window readonly getter: window
 window-properties.https.html	Window replaceable attribute: devicePixelRatio
 window-properties.https.html	Window replaceable attribute: external
 window-properties.https.html	Window replaceable attribute: innerHeight
@@ -214,5 +239,8 @@ window-properties.https.html	Window unforgeable attribute: document
 window-properties.https.html	Window unforgeable attribute: top
 window-properties.https.html	Window unforgeable attribute: window
 window-properties.https.html	constructor
+window-prototype-chain.html	EventTarget.prototype
+window-prototype-chain.html	Global scope polluter
+window-prototype-chain.html	Object.prototype
 window-prototype-chain.html	Window.prototype
 window-prototype-chain.html	window object

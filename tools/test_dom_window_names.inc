@@ -1,5 +1,6 @@
 /* Raw globals, native context records and explicit DOM queries are independent
- * oracles for the private Window named-property/prototype integration. */
+ * oracles for the Window's named-property/prototype integration, a private
+ * Window's and an ordinary binding's. */
 extern JSValue __real_d_window_named_prototype(os64_dom_t *, JSContext *, JSValueConst);
 static bool window_names_install_armed, window_names_native;
 static size_t window_names_cut, window_names_allocations;
@@ -177,9 +178,12 @@ static void window_index_cases(void)
             "im.name='other';assert(window.same===im&&window.other===im);im.id='other';"
             "assert(window.same===undefined&&window.other===im);im.removeAttribute('name');assert(window.other===im);"
             "im.removeAttribute('id');assert(window.other===undefined);"
-            "let ns=document.createElement('p');b.append(ns);ns.setAttributeNS('urn:x','id','nsid');assert(window.nsid===ns);"
-            "ns.setAttribute('id','renamed');assert(window.nsid===undefined&&window.renamed===ns);"
-            "ns.setAttributeNS(null,'id','plain');assert(window.renamed===ns&&window.plain===undefined);"
+            // DOM's ID is the null-namespace id attribute: one in another
+            // namespace supplies nothing, whatever it is renamed to, and
+            // the null one beside it answers as soon as it is set.
+            "let ns=document.createElement('p');b.append(ns);ns.setAttributeNS('urn:x','id','nsid');assert(window.nsid===undefined);"
+            "ns.setAttribute('id','renamed');assert(window.nsid===undefined&&window.renamed===undefined);"
+            "ns.setAttributeNS(null,'id','plain');assert(window.renamed===undefined&&window.plain===ns);"
             "ns.removeAttributeNS('urn:x','id');assert(window.renamed===undefined&&window.plain===ns);ns.remove();"
             "assert(window.plain===undefined);",
             "name index: id and name set, changed and removed on every tag that counts and one that does not");
@@ -423,8 +427,41 @@ static void window_index_parser_case(void)
     check(live == 0 && dom_live == 0 && !dom_allocations, "name index, parser: teardown returns every allocation");
 }
 
+/* A binding with no origin (yonder's frames off) has the Window's named
+ * access too: it is the Window's, not the frames switch's. It has no
+ * browsing context, so its elements alone answer; an id or a name set in
+ * another namespace supplies nothing, as DOM's ID is the null-namespace id
+ * attribute and the name content attribute is null-namespace too. */
+static void window_names_without_origin_case(void)
+{
+    DomFixture f = fixture_new(NULL);
+    if (!fixture_ready(&f)) return;
+    check(f.binding->binding_origin == NULL, "Window names, no origin: the binding has none");
+    dom_script(&f, "function assert(x,m){if(!x)throw Error(m||'assertion');}"
+        "const np=Object.getPrototypeOf(Window.prototype);"
+        "assert(Object.prototype.toString.call(np)==='[object WindowProperties]','the named properties object');"
+        "assert(Object.getPrototypeOf(np)===EventTarget.prototype,'between Window.prototype and EventTarget.prototype');"
+        "assert(!Reflect.setPrototypeOf(np,{})&&Object.getPrototypeOf(np)===EventTarget.prototype,'its own link is immutable');"
+        "assert(!Reflect.preventExtensions(np)&&Object.isExtensible(np),'it cannot be made inextensible');"
+        "assert(window.box===document.getElementById('box')&&box===window.box,'an id');"
+        "assert('form' in window&&!Object.hasOwn(window,'form')&&window.form===document.getElementById('form'),'not an own property');"
+        "const img=document.createElement('img');img.name='pictured';document.body.append(img);"
+        "assert(window.pictured===img,'an img by its name');img.remove();assert(window.pictured===undefined,'gone when removed');"
+        "document.body.insertAdjacentHTML('beforeend','<div id=twice></div><form name=twice></form>');"
+        "assert(window.twice instanceof HTMLCollection&&window.twice.length===2,'more than one match is a collection');"
+        "for(const [tag,qualified,slug] of [['div','id','ns-id'],['div','example:id','prefixed-id'],"
+        "['img','name','ns-name'],['img','example:name','prefixed-name']]){"
+        "const e=document.createElement(tag);e.setAttributeNS('http://example.test/ns',qualified,slug);"
+        "document.body.append(e);assert(!(slug in window),slug+' is not exposed');e.remove();}"
+        "const xml=document.createElement('div');xml.setAttributeNS('http://www.w3.org/XML/1998/namespace','xml:id','xml-id');"
+        "document.body.append(xml);assert(!('xml-id' in window),'xml:id is not exposed');xml.remove();",
+        "window-names-no-origin.js");
+    fixture_free(&f);
+}
+
 static void dom_window_names_cases(void)
 {
+    window_names_without_origin_case();
     window_index_cases();
     window_index_parser_case();
     window_names_failure_cases();

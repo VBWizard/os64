@@ -2461,8 +2461,9 @@ int d_event_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     /* EVENTTARGET.PROTOTYPE (DOM § 2.7) holds the listener methods once,
      * and every target inherits them: Node.prototype, each plain target's
      * prototype (d_event_target), and the global through Window.prototype
-     * (HTML § 7.2). Private Windows also interpose WindowProperties and use
-     * immutable prototype links along that chain. The methods tell the target by
+     * (HTML § 7.2), with WindowProperties between them (window_names.inc).
+     * Private Windows also use immutable prototype links along that chain
+     * (d_global_prototype). The methods tell the target by
      * `this`, the global's included when a bare call gives none. */
     dom->event_target_prototype = d_retain(dom, ctx, d_global_prototype(dom, ctx, JS_UNDEFINED));
     if (dom->event_target_prototype == NULL) return -1;
