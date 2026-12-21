@@ -771,6 +771,7 @@ ChildNode-replaceWith.html	Text.replaceWith() with undefined as an argument.
 ChildNode-replaceWith.html	Text.replaceWith() without any argument.
 DOMImplementation-createDocument-no-browsing-context.html	createDocument: defaultView is null
 DOMImplementation-createDocument-no-browsing-context.html	createHTMLDocument: defaultView is null
+DOMImplementation-createDocument-no-browsing-context.html	createHTMLDocument: iframe should not load in a document without a browsing context
 DOMImplementation-createDocument-no-browsing-context.html	new DOMImplementation() throws
 DOMImplementation-createDocument.html	DOMImplementation.createDocument(namespace, qualifiedName, doctype)
 DOMImplementation-createDocument.html	createDocument test: "",":foo",null,"INVALID_CHARACTER_ERR"
@@ -1325,6 +1326,7 @@ DOMImplementation-hasFeature.html	hasFeature("xml", null)
 DOMImplementation-hasFeature.html	hasFeature()
 DOMImplementation-hasFeature.html	hasFeature(null, "")
 DOMImplementation-hasFeature.html	hasFeature(undefined, "")
+Document-adoptNode-DocumentFragment-with-host.window.html	adoptNode() <template> element: content follows via template adopting steps
 Document-adoptNode-DocumentFragment-with-host.window.html	adoptNode() nested <template> elements: all owner documents update
 Document-adoptNode-DocumentFragment-with-host.window.html	adoptNode() plain DocumentFragment (no host): adopts and returns it
 Document-adoptNode-DocumentFragment-with-host.window.html	adoptNode() template.content into browsing-context document
@@ -3704,6 +3706,7 @@ Node-cloneNode.html	createElement(address)
 Node-cloneNode.html	createElement(area)
 Node-cloneNode.html	createElement(article)
 Node-cloneNode.html	createElement(aside)
+Node-cloneNode.html	createElement(audio)
 Node-cloneNode.html	createElement(b)
 Node-cloneNode.html	createElement(base)
 Node-cloneNode.html	createElement(bdi)
@@ -3783,6 +3786,7 @@ Node-cloneNode.html	createElement(script)
 Node-cloneNode.html	createElement(section)
 Node-cloneNode.html	createElement(select)
 Node-cloneNode.html	createElement(small)
+Node-cloneNode.html	createElement(source)
 Node-cloneNode.html	createElement(spacer)
 Node-cloneNode.html	createElement(span)
 Node-cloneNode.html	createElement(strike)
@@ -3804,6 +3808,7 @@ Node-cloneNode.html	createElement(u)
 Node-cloneNode.html	createElement(ul)
 Node-cloneNode.html	createElement(unknown)
 Node-cloneNode.html	createElement(var)
+Node-cloneNode.html	createElement(video)
 Node-cloneNode.html	createElement(wbr)
 Node-cloneNode.html	createElementNS HTML
 Node-cloneNode.html	createElementNS non-HTML
@@ -7936,7 +7941,9 @@ Text-splitText.html	Split text at beginning
 Text-splitText.html	Split text at end
 Text-wholeText.html	wholeText returns text of all Text nodes logically adjacent to the node, in document order.
 adoption.window.html	adoptNode() and DocumentFragment
+adoption.window.html	adoptNode() and DocumentFragment with host
 adoption.window.html	appendChild() and DocumentFragment
+adoption.window.html	appendChild() and DocumentFragment with host
 attributes-namednodemap-cross-document.window.html	Moving an attribute between documents
 attributes-namednodemap-cross-document.window.html	Replacing an attribute across documents
 attributes-namednodemap.html	an attribute set by setAttribute should be accessible as a field on the `attributes` field of an Element

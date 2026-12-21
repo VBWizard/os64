@@ -10097,6 +10097,8 @@ idlharness.https.html?exclude=(Document|Window|HTML.+)	Storage must be primary i
 idlharness.https.html?exclude=(Document|Window|HTML.+)	Storage must be primary interface of sessionStorage
 idlharness.https.html?exclude=(Document|Window|HTML.+)	Stringification of document.createElement("canvas").getContext("2d")
 idlharness.https.html?exclude=(Document|Window|HTML.+)	Stringification of document.createElement("input").validity
+idlharness.https.html?exclude=(Document|Window|HTML.+)	Stringification of document.createElement("video").buffered
+idlharness.https.html?exclude=(Document|Window|HTML.+)	Stringification of document.createElement("video").textTracks
 idlharness.https.html?exclude=(Document|Window|HTML.+)	Stringification of document.head.dataset
 idlharness.https.html?exclude=(Document|Window|HTML.+)	Stringification of localStorage
 idlharness.https.html?exclude=(Document|Window|HTML.+)	Stringification of new DOMParser()
@@ -10121,12 +10123,29 @@ idlharness.https.html?exclude=(Document|Window|HTML.+)	TextMetrics interface: ex
 idlharness.https.html?exclude=(Document|Window|HTML.+)	TextMetrics interface: existence and properties of interface prototype object
 idlharness.https.html?exclude=(Document|Window|HTML.+)	TextMetrics interface: existence and properties of interface prototype object's "constructor" property
 idlharness.https.html?exclude=(Document|Window|HTML.+)	TextMetrics interface: existence and properties of interface prototype object's @@unscopables property
+idlharness.https.html?exclude=(Document|Window|HTML.+)	TextTrackList interface object length
+idlharness.https.html?exclude=(Document|Window|HTML.+)	TextTrackList interface object name
+idlharness.https.html?exclude=(Document|Window|HTML.+)	TextTrackList interface: calling getTrackById(DOMString) on document.createElement("video").textTracks with too few arguments must throw TypeError
+idlharness.https.html?exclude=(Document|Window|HTML.+)	TextTrackList interface: document.createElement("video").textTracks must inherit property "getTrackById(DOMString)" with the proper type
+idlharness.https.html?exclude=(Document|Window|HTML.+)	TextTrackList interface: document.createElement("video").textTracks must inherit property "length" with the proper type
+idlharness.https.html?exclude=(Document|Window|HTML.+)	TextTrackList interface: document.createElement("video").textTracks must inherit property "onaddtrack" with the proper type
+idlharness.https.html?exclude=(Document|Window|HTML.+)	TextTrackList interface: document.createElement("video").textTracks must inherit property "onchange" with the proper type
+idlharness.https.html?exclude=(Document|Window|HTML.+)	TextTrackList interface: document.createElement("video").textTracks must inherit property "onremovetrack" with the proper type
+idlharness.https.html?exclude=(Document|Window|HTML.+)	TextTrackList interface: existence and properties of interface object
+idlharness.https.html?exclude=(Document|Window|HTML.+)	TextTrackList interface: existence and properties of interface prototype object
+idlharness.https.html?exclude=(Document|Window|HTML.+)	TextTrackList interface: existence and properties of interface prototype object's "constructor" property
+idlharness.https.html?exclude=(Document|Window|HTML.+)	TextTrackList interface: existence and properties of interface prototype object's @@unscopables property
+idlharness.https.html?exclude=(Document|Window|HTML.+)	TextTrackList must be primary interface of document.createElement("video").textTracks
 idlharness.https.html?exclude=(Document|Window|HTML.+)	TimeRanges interface object length
 idlharness.https.html?exclude=(Document|Window|HTML.+)	TimeRanges interface object name
+idlharness.https.html?exclude=(Document|Window|HTML.+)	TimeRanges interface: document.createElement("video").buffered must inherit property "end(unsigned long)" with the proper type
+idlharness.https.html?exclude=(Document|Window|HTML.+)	TimeRanges interface: document.createElement("video").buffered must inherit property "length" with the proper type
+idlharness.https.html?exclude=(Document|Window|HTML.+)	TimeRanges interface: document.createElement("video").buffered must inherit property "start(unsigned long)" with the proper type
 idlharness.https.html?exclude=(Document|Window|HTML.+)	TimeRanges interface: existence and properties of interface object
 idlharness.https.html?exclude=(Document|Window|HTML.+)	TimeRanges interface: existence and properties of interface prototype object
 idlharness.https.html?exclude=(Document|Window|HTML.+)	TimeRanges interface: existence and properties of interface prototype object's "constructor" property
 idlharness.https.html?exclude=(Document|Window|HTML.+)	TimeRanges interface: existence and properties of interface prototype object's @@unscopables property
+idlharness.https.html?exclude=(Document|Window|HTML.+)	TimeRanges must be primary interface of document.createElement("video").buffered
 idlharness.https.html?exclude=(Document|Window|HTML.+)	ValidityState interface object length
 idlharness.https.html?exclude=(Document|Window|HTML.+)	ValidityState interface object name
 idlharness.https.html?exclude=(Document|Window|HTML.+)	ValidityState interface: document.createElement("input").validity must inherit property "badInput" with the proper type
@@ -12018,7 +12037,44 @@ reflection-embedded.html	embed.title: setAttribute() to object "test-valueOf"
 reflection-embedded.html	embed.title: setAttribute() to true
 reflection-embedded.html	embed.title: setAttribute() to undefined
 reflection-embedded.html	embed.title: typeof IDL attribute
+reflection-embedded.html	iframe.allowFullscreen: IDL get with DOM attribute unset
+reflection-embedded.html	iframe.allowFullscreen: IDL set to " foo "
+reflection-embedded.html	iframe.allowFullscreen: IDL set to ""
+reflection-embedded.html	iframe.allowFullscreen: IDL set to "+100"
+reflection-embedded.html	iframe.allowFullscreen: IDL set to ".5"
+reflection-embedded.html	iframe.allowFullscreen: IDL set to "5%"
+reflection-embedded.html	iframe.allowFullscreen: IDL set to "\\0"
+reflection-embedded.html	iframe.allowFullscreen: IDL set to -Infinity
+reflection-embedded.html	iframe.allowFullscreen: IDL set to 1.5
+reflection-embedded.html	iframe.allowFullscreen: IDL set to 7
+reflection-embedded.html	iframe.allowFullscreen: IDL set to Infinity
+reflection-embedded.html	iframe.allowFullscreen: IDL set to NaN
+reflection-embedded.html	iframe.allowFullscreen: IDL set to false
+reflection-embedded.html	iframe.allowFullscreen: IDL set to null
+reflection-embedded.html	iframe.allowFullscreen: IDL set to object "[object Object]"
+reflection-embedded.html	iframe.allowFullscreen: IDL set to object "test-toString"
+reflection-embedded.html	iframe.allowFullscreen: IDL set to object "test-valueOf"
 reflection-embedded.html	iframe.allowFullscreen: IDL set to true
+reflection-embedded.html	iframe.allowFullscreen: IDL set to undefined
+reflection-embedded.html	iframe.allowFullscreen: setAttribute() to " foo "
+reflection-embedded.html	iframe.allowFullscreen: setAttribute() to ""
+reflection-embedded.html	iframe.allowFullscreen: setAttribute() to "+100"
+reflection-embedded.html	iframe.allowFullscreen: setAttribute() to ".5"
+reflection-embedded.html	iframe.allowFullscreen: setAttribute() to "5%"
+reflection-embedded.html	iframe.allowFullscreen: setAttribute() to "allowFullscreen"
+reflection-embedded.html	iframe.allowFullscreen: setAttribute() to -Infinity
+reflection-embedded.html	iframe.allowFullscreen: setAttribute() to 1.5
+reflection-embedded.html	iframe.allowFullscreen: setAttribute() to 7
+reflection-embedded.html	iframe.allowFullscreen: setAttribute() to Infinity
+reflection-embedded.html	iframe.allowFullscreen: setAttribute() to NaN
+reflection-embedded.html	iframe.allowFullscreen: setAttribute() to false
+reflection-embedded.html	iframe.allowFullscreen: setAttribute() to null
+reflection-embedded.html	iframe.allowFullscreen: setAttribute() to object "[object Object]"
+reflection-embedded.html	iframe.allowFullscreen: setAttribute() to object "test-toString"
+reflection-embedded.html	iframe.allowFullscreen: setAttribute() to object "test-valueOf"
+reflection-embedded.html	iframe.allowFullscreen: setAttribute() to true
+reflection-embedded.html	iframe.allowFullscreen: setAttribute() to undefined
+reflection-embedded.html	iframe.allowFullscreen: typeof IDL attribute
 reflection-embedded.html	iframe.autofocus: IDL set to true
 reflection-embedded.html	iframe.className (<iframe class>): IDL get with DOM attribute unset
 reflection-embedded.html	iframe.className (<iframe class>): IDL set to ""
@@ -12112,6 +12168,40 @@ reflection-embedded.html	iframe.dir: setAttribute() to object "test-valueOf"
 reflection-embedded.html	iframe.dir: setAttribute() to true
 reflection-embedded.html	iframe.dir: setAttribute() to undefined
 reflection-embedded.html	iframe.dir: typeof IDL attribute
+reflection-embedded.html	iframe.height: IDL get with DOM attribute unset
+reflection-embedded.html	iframe.height: IDL set to ""
+reflection-embedded.html	iframe.height: IDL set to "+100"
+reflection-embedded.html	iframe.height: IDL set to ".5"
+reflection-embedded.html	iframe.height: IDL set to "5%"
+reflection-embedded.html	iframe.height: IDL set to -Infinity
+reflection-embedded.html	iframe.height: IDL set to 1.5
+reflection-embedded.html	iframe.height: IDL set to 7
+reflection-embedded.html	iframe.height: IDL set to Infinity
+reflection-embedded.html	iframe.height: IDL set to NaN
+reflection-embedded.html	iframe.height: IDL set to false
+reflection-embedded.html	iframe.height: IDL set to null
+reflection-embedded.html	iframe.height: IDL set to object "[object Object]"
+reflection-embedded.html	iframe.height: IDL set to object "test-toString"
+reflection-embedded.html	iframe.height: IDL set to object "test-valueOf"
+reflection-embedded.html	iframe.height: IDL set to true
+reflection-embedded.html	iframe.height: IDL set to undefined
+reflection-embedded.html	iframe.height: setAttribute() to ""
+reflection-embedded.html	iframe.height: setAttribute() to "+100"
+reflection-embedded.html	iframe.height: setAttribute() to ".5"
+reflection-embedded.html	iframe.height: setAttribute() to "5%"
+reflection-embedded.html	iframe.height: setAttribute() to -Infinity
+reflection-embedded.html	iframe.height: setAttribute() to 1.5
+reflection-embedded.html	iframe.height: setAttribute() to 7
+reflection-embedded.html	iframe.height: setAttribute() to Infinity
+reflection-embedded.html	iframe.height: setAttribute() to NaN
+reflection-embedded.html	iframe.height: setAttribute() to false
+reflection-embedded.html	iframe.height: setAttribute() to null
+reflection-embedded.html	iframe.height: setAttribute() to object "[object Object]"
+reflection-embedded.html	iframe.height: setAttribute() to object "test-toString"
+reflection-embedded.html	iframe.height: setAttribute() to object "test-valueOf"
+reflection-embedded.html	iframe.height: setAttribute() to true
+reflection-embedded.html	iframe.height: setAttribute() to undefined
+reflection-embedded.html	iframe.height: typeof IDL attribute
 reflection-embedded.html	iframe.hidden: IDL get with DOM attribute unset
 reflection-embedded.html	iframe.hidden: IDL set to " foo "
 reflection-embedded.html	iframe.hidden: IDL set to ""
@@ -12185,6 +12275,148 @@ reflection-embedded.html	iframe.lang: setAttribute() to object "test-valueOf"
 reflection-embedded.html	iframe.lang: setAttribute() to true
 reflection-embedded.html	iframe.lang: setAttribute() to undefined
 reflection-embedded.html	iframe.lang: typeof IDL attribute
+reflection-embedded.html	iframe.name: IDL get with DOM attribute unset
+reflection-embedded.html	iframe.name: IDL set to ""
+reflection-embedded.html	iframe.name: IDL set to "+100"
+reflection-embedded.html	iframe.name: IDL set to ".5"
+reflection-embedded.html	iframe.name: IDL set to "5%"
+reflection-embedded.html	iframe.name: IDL set to -Infinity
+reflection-embedded.html	iframe.name: IDL set to 1.5
+reflection-embedded.html	iframe.name: IDL set to 7
+reflection-embedded.html	iframe.name: IDL set to Infinity
+reflection-embedded.html	iframe.name: IDL set to NaN
+reflection-embedded.html	iframe.name: IDL set to false
+reflection-embedded.html	iframe.name: IDL set to null
+reflection-embedded.html	iframe.name: IDL set to object "[object Object]"
+reflection-embedded.html	iframe.name: IDL set to object "test-toString"
+reflection-embedded.html	iframe.name: IDL set to object "test-valueOf"
+reflection-embedded.html	iframe.name: IDL set to true
+reflection-embedded.html	iframe.name: IDL set to undefined
+reflection-embedded.html	iframe.name: setAttribute() to ""
+reflection-embedded.html	iframe.name: setAttribute() to "+100"
+reflection-embedded.html	iframe.name: setAttribute() to ".5"
+reflection-embedded.html	iframe.name: setAttribute() to "5%"
+reflection-embedded.html	iframe.name: setAttribute() to -Infinity
+reflection-embedded.html	iframe.name: setAttribute() to 1.5
+reflection-embedded.html	iframe.name: setAttribute() to 7
+reflection-embedded.html	iframe.name: setAttribute() to Infinity
+reflection-embedded.html	iframe.name: setAttribute() to NaN
+reflection-embedded.html	iframe.name: setAttribute() to false
+reflection-embedded.html	iframe.name: setAttribute() to null
+reflection-embedded.html	iframe.name: setAttribute() to object "[object Object]"
+reflection-embedded.html	iframe.name: setAttribute() to object "test-toString"
+reflection-embedded.html	iframe.name: setAttribute() to object "test-valueOf"
+reflection-embedded.html	iframe.name: setAttribute() to true
+reflection-embedded.html	iframe.name: setAttribute() to undefined
+reflection-embedded.html	iframe.name: typeof IDL attribute
+reflection-embedded.html	iframe.referrerPolicy: IDL get with DOM attribute unset
+reflection-embedded.html	iframe.referrerPolicy: IDL set to ""
+reflection-embedded.html	iframe.referrerPolicy: IDL set to "+100"
+reflection-embedded.html	iframe.referrerPolicy: IDL set to ".5"
+reflection-embedded.html	iframe.referrerPolicy: IDL set to "5%"
+reflection-embedded.html	iframe.referrerPolicy: IDL set to "NO-REFERRER"
+reflection-embedded.html	iframe.referrerPolicy: IDL set to "NO-REFERRER-WHEN-DOWNGRADE"
+reflection-embedded.html	iframe.referrerPolicy: IDL set to "ORIGIN"
+reflection-embedded.html	iframe.referrerPolicy: IDL set to "ORIGIN-WHEN-CROSS-ORIGIN"
+reflection-embedded.html	iframe.referrerPolicy: IDL set to "SAME-ORIGIN"
+reflection-embedded.html	iframe.referrerPolicy: IDL set to "STRICT-ORIGIN"
+reflection-embedded.html	iframe.referrerPolicy: IDL set to "STRICT-ORIGIN-WHEN-CROSS-ORIGIN"
+reflection-embedded.html	iframe.referrerPolicy: IDL set to "UNSAFE-URL"
+reflection-embedded.html	iframe.referrerPolicy: IDL set to "ame-origin"
+reflection-embedded.html	iframe.referrerPolicy: IDL set to "no-referrer"
+reflection-embedded.html	iframe.referrerPolicy: IDL set to "no-referrer-when-downgrade"
+reflection-embedded.html	iframe.referrerPolicy: IDL set to "nsafe-url"
+reflection-embedded.html	iframe.referrerPolicy: IDL set to "o-referrer"
+reflection-embedded.html	iframe.referrerPolicy: IDL set to "o-referrer-when-downgrade"
+reflection-embedded.html	iframe.referrerPolicy: IDL set to "origin"
+reflection-embedded.html	iframe.referrerPolicy: IDL set to "origin-when-cross-origin"
+reflection-embedded.html	iframe.referrerPolicy: IDL set to "origin-when-croſſ-origin"
+reflection-embedded.html	iframe.referrerPolicy: IDL set to "rigin"
+reflection-embedded.html	iframe.referrerPolicy: IDL set to "rigin-when-cross-origin"
+reflection-embedded.html	iframe.referrerPolicy: IDL set to "same-origin"
+reflection-embedded.html	iframe.referrerPolicy: IDL set to "strict-origin"
+reflection-embedded.html	iframe.referrerPolicy: IDL set to "strict-origin-when-cross-origin"
+reflection-embedded.html	iframe.referrerPolicy: IDL set to "trict-origin"
+reflection-embedded.html	iframe.referrerPolicy: IDL set to "trict-origin-when-cross-origin"
+reflection-embedded.html	iframe.referrerPolicy: IDL set to "unsafe-url"
+reflection-embedded.html	iframe.referrerPolicy: IDL set to "unſafe-url"
+reflection-embedded.html	iframe.referrerPolicy: IDL set to "xno-referrer"
+reflection-embedded.html	iframe.referrerPolicy: IDL set to "xno-referrer-when-downgrade"
+reflection-embedded.html	iframe.referrerPolicy: IDL set to "xorigin"
+reflection-embedded.html	iframe.referrerPolicy: IDL set to "xorigin-when-cross-origin"
+reflection-embedded.html	iframe.referrerPolicy: IDL set to "xsame-origin"
+reflection-embedded.html	iframe.referrerPolicy: IDL set to "xstrict-origin"
+reflection-embedded.html	iframe.referrerPolicy: IDL set to "xstrict-origin-when-cross-origin"
+reflection-embedded.html	iframe.referrerPolicy: IDL set to "xunsafe-url"
+reflection-embedded.html	iframe.referrerPolicy: IDL set to "ſame-origin"
+reflection-embedded.html	iframe.referrerPolicy: IDL set to "ſtrict-origin"
+reflection-embedded.html	iframe.referrerPolicy: IDL set to "ſtrict-origin-when-croſſ-origin"
+reflection-embedded.html	iframe.referrerPolicy: IDL set to -Infinity
+reflection-embedded.html	iframe.referrerPolicy: IDL set to 1.5
+reflection-embedded.html	iframe.referrerPolicy: IDL set to 7
+reflection-embedded.html	iframe.referrerPolicy: IDL set to Infinity
+reflection-embedded.html	iframe.referrerPolicy: IDL set to NaN
+reflection-embedded.html	iframe.referrerPolicy: IDL set to false
+reflection-embedded.html	iframe.referrerPolicy: IDL set to null
+reflection-embedded.html	iframe.referrerPolicy: IDL set to object "[object Object]"
+reflection-embedded.html	iframe.referrerPolicy: IDL set to object "test-toString"
+reflection-embedded.html	iframe.referrerPolicy: IDL set to object "test-valueOf"
+reflection-embedded.html	iframe.referrerPolicy: IDL set to true
+reflection-embedded.html	iframe.referrerPolicy: IDL set to undefined
+reflection-embedded.html	iframe.referrerPolicy: setAttribute() to ""
+reflection-embedded.html	iframe.referrerPolicy: setAttribute() to "+100"
+reflection-embedded.html	iframe.referrerPolicy: setAttribute() to ".5"
+reflection-embedded.html	iframe.referrerPolicy: setAttribute() to "5%"
+reflection-embedded.html	iframe.referrerPolicy: setAttribute() to "NO-REFERRER"
+reflection-embedded.html	iframe.referrerPolicy: setAttribute() to "NO-REFERRER-WHEN-DOWNGRADE"
+reflection-embedded.html	iframe.referrerPolicy: setAttribute() to "ORIGIN"
+reflection-embedded.html	iframe.referrerPolicy: setAttribute() to "ORIGIN-WHEN-CROSS-ORIGIN"
+reflection-embedded.html	iframe.referrerPolicy: setAttribute() to "SAME-ORIGIN"
+reflection-embedded.html	iframe.referrerPolicy: setAttribute() to "STRICT-ORIGIN"
+reflection-embedded.html	iframe.referrerPolicy: setAttribute() to "STRICT-ORIGIN-WHEN-CROSS-ORIGIN"
+reflection-embedded.html	iframe.referrerPolicy: setAttribute() to "UNSAFE-URL"
+reflection-embedded.html	iframe.referrerPolicy: setAttribute() to "ame-origin"
+reflection-embedded.html	iframe.referrerPolicy: setAttribute() to "no-referrer"
+reflection-embedded.html	iframe.referrerPolicy: setAttribute() to "no-referrer-when-downgrade"
+reflection-embedded.html	iframe.referrerPolicy: setAttribute() to "nsafe-url"
+reflection-embedded.html	iframe.referrerPolicy: setAttribute() to "o-referrer"
+reflection-embedded.html	iframe.referrerPolicy: setAttribute() to "o-referrer-when-downgrade"
+reflection-embedded.html	iframe.referrerPolicy: setAttribute() to "origin"
+reflection-embedded.html	iframe.referrerPolicy: setAttribute() to "origin-when-cross-origin"
+reflection-embedded.html	iframe.referrerPolicy: setAttribute() to "origin-when-croſſ-origin"
+reflection-embedded.html	iframe.referrerPolicy: setAttribute() to "rigin"
+reflection-embedded.html	iframe.referrerPolicy: setAttribute() to "rigin-when-cross-origin"
+reflection-embedded.html	iframe.referrerPolicy: setAttribute() to "same-origin"
+reflection-embedded.html	iframe.referrerPolicy: setAttribute() to "strict-origin"
+reflection-embedded.html	iframe.referrerPolicy: setAttribute() to "strict-origin-when-cross-origin"
+reflection-embedded.html	iframe.referrerPolicy: setAttribute() to "trict-origin"
+reflection-embedded.html	iframe.referrerPolicy: setAttribute() to "trict-origin-when-cross-origin"
+reflection-embedded.html	iframe.referrerPolicy: setAttribute() to "unsafe-url"
+reflection-embedded.html	iframe.referrerPolicy: setAttribute() to "unſafe-url"
+reflection-embedded.html	iframe.referrerPolicy: setAttribute() to "xno-referrer"
+reflection-embedded.html	iframe.referrerPolicy: setAttribute() to "xno-referrer-when-downgrade"
+reflection-embedded.html	iframe.referrerPolicy: setAttribute() to "xorigin"
+reflection-embedded.html	iframe.referrerPolicy: setAttribute() to "xorigin-when-cross-origin"
+reflection-embedded.html	iframe.referrerPolicy: setAttribute() to "xsame-origin"
+reflection-embedded.html	iframe.referrerPolicy: setAttribute() to "xstrict-origin"
+reflection-embedded.html	iframe.referrerPolicy: setAttribute() to "xstrict-origin-when-cross-origin"
+reflection-embedded.html	iframe.referrerPolicy: setAttribute() to "xunsafe-url"
+reflection-embedded.html	iframe.referrerPolicy: setAttribute() to "ſame-origin"
+reflection-embedded.html	iframe.referrerPolicy: setAttribute() to "ſtrict-origin"
+reflection-embedded.html	iframe.referrerPolicy: setAttribute() to "ſtrict-origin-when-croſſ-origin"
+reflection-embedded.html	iframe.referrerPolicy: setAttribute() to -Infinity
+reflection-embedded.html	iframe.referrerPolicy: setAttribute() to 1.5
+reflection-embedded.html	iframe.referrerPolicy: setAttribute() to 7
+reflection-embedded.html	iframe.referrerPolicy: setAttribute() to Infinity
+reflection-embedded.html	iframe.referrerPolicy: setAttribute() to NaN
+reflection-embedded.html	iframe.referrerPolicy: setAttribute() to false
+reflection-embedded.html	iframe.referrerPolicy: setAttribute() to null
+reflection-embedded.html	iframe.referrerPolicy: setAttribute() to object "[object Object]"
+reflection-embedded.html	iframe.referrerPolicy: setAttribute() to object "test-toString"
+reflection-embedded.html	iframe.referrerPolicy: setAttribute() to object "test-valueOf"
+reflection-embedded.html	iframe.referrerPolicy: setAttribute() to true
+reflection-embedded.html	iframe.referrerPolicy: setAttribute() to undefined
+reflection-embedded.html	iframe.referrerPolicy: typeof IDL attribute
 reflection-embedded.html	iframe.src: IDL get with DOM attribute unset
 reflection-embedded.html	iframe.src: IDL set to " foo "
 reflection-embedded.html	iframe.src: IDL set to ""
@@ -12225,6 +12457,40 @@ reflection-embedded.html	iframe.src: setAttribute() to object "test-valueOf"
 reflection-embedded.html	iframe.src: setAttribute() to true
 reflection-embedded.html	iframe.src: setAttribute() to undefined
 reflection-embedded.html	iframe.src: typeof IDL attribute
+reflection-embedded.html	iframe.srcdoc: IDL get with DOM attribute unset
+reflection-embedded.html	iframe.srcdoc: IDL set to ""
+reflection-embedded.html	iframe.srcdoc: IDL set to "+100"
+reflection-embedded.html	iframe.srcdoc: IDL set to ".5"
+reflection-embedded.html	iframe.srcdoc: IDL set to "5%"
+reflection-embedded.html	iframe.srcdoc: IDL set to -Infinity
+reflection-embedded.html	iframe.srcdoc: IDL set to 1.5
+reflection-embedded.html	iframe.srcdoc: IDL set to 7
+reflection-embedded.html	iframe.srcdoc: IDL set to Infinity
+reflection-embedded.html	iframe.srcdoc: IDL set to NaN
+reflection-embedded.html	iframe.srcdoc: IDL set to false
+reflection-embedded.html	iframe.srcdoc: IDL set to null
+reflection-embedded.html	iframe.srcdoc: IDL set to object "[object Object]"
+reflection-embedded.html	iframe.srcdoc: IDL set to object "test-toString"
+reflection-embedded.html	iframe.srcdoc: IDL set to object "test-valueOf"
+reflection-embedded.html	iframe.srcdoc: IDL set to true
+reflection-embedded.html	iframe.srcdoc: IDL set to undefined
+reflection-embedded.html	iframe.srcdoc: setAttribute() to ""
+reflection-embedded.html	iframe.srcdoc: setAttribute() to "+100"
+reflection-embedded.html	iframe.srcdoc: setAttribute() to ".5"
+reflection-embedded.html	iframe.srcdoc: setAttribute() to "5%"
+reflection-embedded.html	iframe.srcdoc: setAttribute() to -Infinity
+reflection-embedded.html	iframe.srcdoc: setAttribute() to 1.5
+reflection-embedded.html	iframe.srcdoc: setAttribute() to 7
+reflection-embedded.html	iframe.srcdoc: setAttribute() to Infinity
+reflection-embedded.html	iframe.srcdoc: setAttribute() to NaN
+reflection-embedded.html	iframe.srcdoc: setAttribute() to false
+reflection-embedded.html	iframe.srcdoc: setAttribute() to null
+reflection-embedded.html	iframe.srcdoc: setAttribute() to object "[object Object]"
+reflection-embedded.html	iframe.srcdoc: setAttribute() to object "test-toString"
+reflection-embedded.html	iframe.srcdoc: setAttribute() to object "test-valueOf"
+reflection-embedded.html	iframe.srcdoc: setAttribute() to true
+reflection-embedded.html	iframe.srcdoc: setAttribute() to undefined
+reflection-embedded.html	iframe.srcdoc: typeof IDL attribute
 reflection-embedded.html	iframe.tabIndex: IDL set to -1
 reflection-embedded.html	iframe.tabIndex: IDL set to -2147483648
 reflection-embedded.html	iframe.tabIndex: IDL set to -36
@@ -12287,6 +12553,40 @@ reflection-embedded.html	iframe.title: setAttribute() to object "test-valueOf"
 reflection-embedded.html	iframe.title: setAttribute() to true
 reflection-embedded.html	iframe.title: setAttribute() to undefined
 reflection-embedded.html	iframe.title: typeof IDL attribute
+reflection-embedded.html	iframe.width: IDL get with DOM attribute unset
+reflection-embedded.html	iframe.width: IDL set to ""
+reflection-embedded.html	iframe.width: IDL set to "+100"
+reflection-embedded.html	iframe.width: IDL set to ".5"
+reflection-embedded.html	iframe.width: IDL set to "5%"
+reflection-embedded.html	iframe.width: IDL set to -Infinity
+reflection-embedded.html	iframe.width: IDL set to 1.5
+reflection-embedded.html	iframe.width: IDL set to 7
+reflection-embedded.html	iframe.width: IDL set to Infinity
+reflection-embedded.html	iframe.width: IDL set to NaN
+reflection-embedded.html	iframe.width: IDL set to false
+reflection-embedded.html	iframe.width: IDL set to null
+reflection-embedded.html	iframe.width: IDL set to object "[object Object]"
+reflection-embedded.html	iframe.width: IDL set to object "test-toString"
+reflection-embedded.html	iframe.width: IDL set to object "test-valueOf"
+reflection-embedded.html	iframe.width: IDL set to true
+reflection-embedded.html	iframe.width: IDL set to undefined
+reflection-embedded.html	iframe.width: setAttribute() to ""
+reflection-embedded.html	iframe.width: setAttribute() to "+100"
+reflection-embedded.html	iframe.width: setAttribute() to ".5"
+reflection-embedded.html	iframe.width: setAttribute() to "5%"
+reflection-embedded.html	iframe.width: setAttribute() to -Infinity
+reflection-embedded.html	iframe.width: setAttribute() to 1.5
+reflection-embedded.html	iframe.width: setAttribute() to 7
+reflection-embedded.html	iframe.width: setAttribute() to Infinity
+reflection-embedded.html	iframe.width: setAttribute() to NaN
+reflection-embedded.html	iframe.width: setAttribute() to false
+reflection-embedded.html	iframe.width: setAttribute() to null
+reflection-embedded.html	iframe.width: setAttribute() to object "[object Object]"
+reflection-embedded.html	iframe.width: setAttribute() to object "test-toString"
+reflection-embedded.html	iframe.width: setAttribute() to object "test-valueOf"
+reflection-embedded.html	iframe.width: setAttribute() to true
+reflection-embedded.html	iframe.width: setAttribute() to undefined
+reflection-embedded.html	iframe.width: typeof IDL attribute
 reflection-embedded.html	img.autofocus: IDL set to true
 reflection-embedded.html	img.className (<img class>): IDL get with DOM attribute unset
 reflection-embedded.html	img.className (<img class>): IDL set to ""
@@ -14270,7 +14570,44 @@ reflection-embedded.html	track.title: setAttribute() to true
 reflection-embedded.html	track.title: setAttribute() to undefined
 reflection-embedded.html	track.title: typeof IDL attribute
 reflection-embedded.html	video.autofocus: IDL set to true
+reflection-embedded.html	video.autoplay: IDL get with DOM attribute unset
+reflection-embedded.html	video.autoplay: IDL set to " foo "
+reflection-embedded.html	video.autoplay: IDL set to ""
+reflection-embedded.html	video.autoplay: IDL set to "+100"
+reflection-embedded.html	video.autoplay: IDL set to ".5"
+reflection-embedded.html	video.autoplay: IDL set to "5%"
+reflection-embedded.html	video.autoplay: IDL set to "\\0"
+reflection-embedded.html	video.autoplay: IDL set to -Infinity
+reflection-embedded.html	video.autoplay: IDL set to 1.5
+reflection-embedded.html	video.autoplay: IDL set to 7
+reflection-embedded.html	video.autoplay: IDL set to Infinity
+reflection-embedded.html	video.autoplay: IDL set to NaN
+reflection-embedded.html	video.autoplay: IDL set to false
+reflection-embedded.html	video.autoplay: IDL set to null
+reflection-embedded.html	video.autoplay: IDL set to object "[object Object]"
+reflection-embedded.html	video.autoplay: IDL set to object "test-toString"
+reflection-embedded.html	video.autoplay: IDL set to object "test-valueOf"
 reflection-embedded.html	video.autoplay: IDL set to true
+reflection-embedded.html	video.autoplay: IDL set to undefined
+reflection-embedded.html	video.autoplay: setAttribute() to " foo "
+reflection-embedded.html	video.autoplay: setAttribute() to ""
+reflection-embedded.html	video.autoplay: setAttribute() to "+100"
+reflection-embedded.html	video.autoplay: setAttribute() to ".5"
+reflection-embedded.html	video.autoplay: setAttribute() to "5%"
+reflection-embedded.html	video.autoplay: setAttribute() to "autoplay"
+reflection-embedded.html	video.autoplay: setAttribute() to -Infinity
+reflection-embedded.html	video.autoplay: setAttribute() to 1.5
+reflection-embedded.html	video.autoplay: setAttribute() to 7
+reflection-embedded.html	video.autoplay: setAttribute() to Infinity
+reflection-embedded.html	video.autoplay: setAttribute() to NaN
+reflection-embedded.html	video.autoplay: setAttribute() to false
+reflection-embedded.html	video.autoplay: setAttribute() to null
+reflection-embedded.html	video.autoplay: setAttribute() to object "[object Object]"
+reflection-embedded.html	video.autoplay: setAttribute() to object "test-toString"
+reflection-embedded.html	video.autoplay: setAttribute() to object "test-valueOf"
+reflection-embedded.html	video.autoplay: setAttribute() to true
+reflection-embedded.html	video.autoplay: setAttribute() to undefined
+reflection-embedded.html	video.autoplay: typeof IDL attribute
 reflection-embedded.html	video.className (<video class>): IDL get with DOM attribute unset
 reflection-embedded.html	video.className (<video class>): IDL set to ""
 reflection-embedded.html	video.className (<video class>): IDL set to "+100"
@@ -14305,8 +14642,135 @@ reflection-embedded.html	video.className (<video class>): setAttribute() to obje
 reflection-embedded.html	video.className (<video class>): setAttribute() to true
 reflection-embedded.html	video.className (<video class>): setAttribute() to undefined
 reflection-embedded.html	video.className (<video class>): typeof IDL attribute
+reflection-embedded.html	video.controls: IDL get with DOM attribute unset
+reflection-embedded.html	video.controls: IDL set to " foo "
+reflection-embedded.html	video.controls: IDL set to ""
+reflection-embedded.html	video.controls: IDL set to "+100"
+reflection-embedded.html	video.controls: IDL set to ".5"
+reflection-embedded.html	video.controls: IDL set to "5%"
+reflection-embedded.html	video.controls: IDL set to "\\0"
+reflection-embedded.html	video.controls: IDL set to -Infinity
+reflection-embedded.html	video.controls: IDL set to 1.5
+reflection-embedded.html	video.controls: IDL set to 7
+reflection-embedded.html	video.controls: IDL set to Infinity
+reflection-embedded.html	video.controls: IDL set to NaN
+reflection-embedded.html	video.controls: IDL set to false
+reflection-embedded.html	video.controls: IDL set to null
+reflection-embedded.html	video.controls: IDL set to object "[object Object]"
+reflection-embedded.html	video.controls: IDL set to object "test-toString"
+reflection-embedded.html	video.controls: IDL set to object "test-valueOf"
 reflection-embedded.html	video.controls: IDL set to true
+reflection-embedded.html	video.controls: IDL set to undefined
+reflection-embedded.html	video.controls: setAttribute() to " foo "
+reflection-embedded.html	video.controls: setAttribute() to ""
+reflection-embedded.html	video.controls: setAttribute() to "+100"
+reflection-embedded.html	video.controls: setAttribute() to ".5"
+reflection-embedded.html	video.controls: setAttribute() to "5%"
+reflection-embedded.html	video.controls: setAttribute() to "controls"
+reflection-embedded.html	video.controls: setAttribute() to -Infinity
+reflection-embedded.html	video.controls: setAttribute() to 1.5
+reflection-embedded.html	video.controls: setAttribute() to 7
+reflection-embedded.html	video.controls: setAttribute() to Infinity
+reflection-embedded.html	video.controls: setAttribute() to NaN
+reflection-embedded.html	video.controls: setAttribute() to false
+reflection-embedded.html	video.controls: setAttribute() to null
+reflection-embedded.html	video.controls: setAttribute() to object "[object Object]"
+reflection-embedded.html	video.controls: setAttribute() to object "test-toString"
+reflection-embedded.html	video.controls: setAttribute() to object "test-valueOf"
+reflection-embedded.html	video.controls: setAttribute() to true
+reflection-embedded.html	video.controls: setAttribute() to undefined
+reflection-embedded.html	video.controls: typeof IDL attribute
+reflection-embedded.html	video.crossOrigin: IDL get with DOM attribute unset
+reflection-embedded.html	video.crossOrigin: IDL set to ""
+reflection-embedded.html	video.crossOrigin: IDL set to "+100"
+reflection-embedded.html	video.crossOrigin: IDL set to ".5"
+reflection-embedded.html	video.crossOrigin: IDL set to "5%"
+reflection-embedded.html	video.crossOrigin: IDL set to "ANONYMOUS"
+reflection-embedded.html	video.crossOrigin: IDL set to "USE-CREDENTIALS"
+reflection-embedded.html	video.crossOrigin: IDL set to "anonymous"
+reflection-embedded.html	video.crossOrigin: IDL set to "anonymouſ"
+reflection-embedded.html	video.crossOrigin: IDL set to "nonymous"
+reflection-embedded.html	video.crossOrigin: IDL set to "se-credentials"
+reflection-embedded.html	video.crossOrigin: IDL set to "use-credentials"
+reflection-embedded.html	video.crossOrigin: IDL set to "uſe-credentialſ"
+reflection-embedded.html	video.crossOrigin: IDL set to "xanonymous"
+reflection-embedded.html	video.crossOrigin: IDL set to "xuse-credentials"
+reflection-embedded.html	video.crossOrigin: IDL set to -Infinity
+reflection-embedded.html	video.crossOrigin: IDL set to 1.5
+reflection-embedded.html	video.crossOrigin: IDL set to 7
+reflection-embedded.html	video.crossOrigin: IDL set to Infinity
+reflection-embedded.html	video.crossOrigin: IDL set to NaN
+reflection-embedded.html	video.crossOrigin: IDL set to false
+reflection-embedded.html	video.crossOrigin: IDL set to null
+reflection-embedded.html	video.crossOrigin: IDL set to object "[object Object]"
+reflection-embedded.html	video.crossOrigin: IDL set to object "test-toString"
+reflection-embedded.html	video.crossOrigin: IDL set to object "test-valueOf"
+reflection-embedded.html	video.crossOrigin: IDL set to true
+reflection-embedded.html	video.crossOrigin: setAttribute() to ""
+reflection-embedded.html	video.crossOrigin: setAttribute() to "+100"
+reflection-embedded.html	video.crossOrigin: setAttribute() to ".5"
+reflection-embedded.html	video.crossOrigin: setAttribute() to "5%"
+reflection-embedded.html	video.crossOrigin: setAttribute() to "ANONYMOUS"
+reflection-embedded.html	video.crossOrigin: setAttribute() to "USE-CREDENTIALS"
+reflection-embedded.html	video.crossOrigin: setAttribute() to "anonymous"
+reflection-embedded.html	video.crossOrigin: setAttribute() to "anonymouſ"
+reflection-embedded.html	video.crossOrigin: setAttribute() to "nonymous"
+reflection-embedded.html	video.crossOrigin: setAttribute() to "se-credentials"
+reflection-embedded.html	video.crossOrigin: setAttribute() to "use-credentials"
+reflection-embedded.html	video.crossOrigin: setAttribute() to "uſe-credentialſ"
+reflection-embedded.html	video.crossOrigin: setAttribute() to "xanonymous"
+reflection-embedded.html	video.crossOrigin: setAttribute() to "xuse-credentials"
+reflection-embedded.html	video.crossOrigin: setAttribute() to -Infinity
+reflection-embedded.html	video.crossOrigin: setAttribute() to 1.5
+reflection-embedded.html	video.crossOrigin: setAttribute() to 7
+reflection-embedded.html	video.crossOrigin: setAttribute() to Infinity
+reflection-embedded.html	video.crossOrigin: setAttribute() to NaN
+reflection-embedded.html	video.crossOrigin: setAttribute() to false
+reflection-embedded.html	video.crossOrigin: setAttribute() to null
+reflection-embedded.html	video.crossOrigin: setAttribute() to object "[object Object]"
+reflection-embedded.html	video.crossOrigin: setAttribute() to object "test-toString"
+reflection-embedded.html	video.crossOrigin: setAttribute() to object "test-valueOf"
+reflection-embedded.html	video.crossOrigin: setAttribute() to true
+reflection-embedded.html	video.crossOrigin: setAttribute() to undefined
+reflection-embedded.html	video.crossOrigin: typeof IDL attribute
+reflection-embedded.html	video.defaultMuted (<video muted>): IDL get with DOM attribute unset
+reflection-embedded.html	video.defaultMuted (<video muted>): IDL set to " foo "
+reflection-embedded.html	video.defaultMuted (<video muted>): IDL set to ""
+reflection-embedded.html	video.defaultMuted (<video muted>): IDL set to "+100"
+reflection-embedded.html	video.defaultMuted (<video muted>): IDL set to ".5"
+reflection-embedded.html	video.defaultMuted (<video muted>): IDL set to "5%"
+reflection-embedded.html	video.defaultMuted (<video muted>): IDL set to "\\0"
+reflection-embedded.html	video.defaultMuted (<video muted>): IDL set to -Infinity
+reflection-embedded.html	video.defaultMuted (<video muted>): IDL set to 1.5
+reflection-embedded.html	video.defaultMuted (<video muted>): IDL set to 7
+reflection-embedded.html	video.defaultMuted (<video muted>): IDL set to Infinity
+reflection-embedded.html	video.defaultMuted (<video muted>): IDL set to NaN
+reflection-embedded.html	video.defaultMuted (<video muted>): IDL set to false
+reflection-embedded.html	video.defaultMuted (<video muted>): IDL set to null
+reflection-embedded.html	video.defaultMuted (<video muted>): IDL set to object "[object Object]"
+reflection-embedded.html	video.defaultMuted (<video muted>): IDL set to object "test-toString"
+reflection-embedded.html	video.defaultMuted (<video muted>): IDL set to object "test-valueOf"
 reflection-embedded.html	video.defaultMuted (<video muted>): IDL set to true
+reflection-embedded.html	video.defaultMuted (<video muted>): IDL set to undefined
+reflection-embedded.html	video.defaultMuted (<video muted>): setAttribute() to " foo "
+reflection-embedded.html	video.defaultMuted (<video muted>): setAttribute() to ""
+reflection-embedded.html	video.defaultMuted (<video muted>): setAttribute() to "+100"
+reflection-embedded.html	video.defaultMuted (<video muted>): setAttribute() to ".5"
+reflection-embedded.html	video.defaultMuted (<video muted>): setAttribute() to "5%"
+reflection-embedded.html	video.defaultMuted (<video muted>): setAttribute() to "muted"
+reflection-embedded.html	video.defaultMuted (<video muted>): setAttribute() to -Infinity
+reflection-embedded.html	video.defaultMuted (<video muted>): setAttribute() to 1.5
+reflection-embedded.html	video.defaultMuted (<video muted>): setAttribute() to 7
+reflection-embedded.html	video.defaultMuted (<video muted>): setAttribute() to Infinity
+reflection-embedded.html	video.defaultMuted (<video muted>): setAttribute() to NaN
+reflection-embedded.html	video.defaultMuted (<video muted>): setAttribute() to false
+reflection-embedded.html	video.defaultMuted (<video muted>): setAttribute() to null
+reflection-embedded.html	video.defaultMuted (<video muted>): setAttribute() to object "[object Object]"
+reflection-embedded.html	video.defaultMuted (<video muted>): setAttribute() to object "test-toString"
+reflection-embedded.html	video.defaultMuted (<video muted>): setAttribute() to object "test-valueOf"
+reflection-embedded.html	video.defaultMuted (<video muted>): setAttribute() to true
+reflection-embedded.html	video.defaultMuted (<video muted>): setAttribute() to undefined
+reflection-embedded.html	video.defaultMuted (<video muted>): typeof IDL attribute
 reflection-embedded.html	video.dir: IDL get with DOM attribute unset
 reflection-embedded.html	video.dir: IDL set to ""
 reflection-embedded.html	video.dir: IDL set to "+100"
@@ -14365,6 +14829,77 @@ reflection-embedded.html	video.dir: setAttribute() to object "test-valueOf"
 reflection-embedded.html	video.dir: setAttribute() to true
 reflection-embedded.html	video.dir: setAttribute() to undefined
 reflection-embedded.html	video.dir: typeof IDL attribute
+reflection-embedded.html	video.height: IDL get with DOM attribute unset
+reflection-embedded.html	video.height: IDL set to "-0"
+reflection-embedded.html	video.height: IDL set to 0
+reflection-embedded.html	video.height: IDL set to 1
+reflection-embedded.html	video.height: IDL set to 2147483647
+reflection-embedded.html	video.height: IDL set to 2147483648
+reflection-embedded.html	video.height: IDL set to 257
+reflection-embedded.html	video.height: IDL set to 4294967295
+reflection-embedded.html	video.height: setAttribute() to " 7"
+reflection-embedded.html	video.height: setAttribute() to " \\v7"
+reflection-embedded.html	video.height: setAttribute() to ""
+reflection-embedded.html	video.height: setAttribute() to "+"
+reflection-embedded.html	video.height: setAttribute() to "+100"
+reflection-embedded.html	video.height: setAttribute() to "-"
+reflection-embedded.html	video.height: setAttribute() to "-0"
+reflection-embedded.html	video.height: setAttribute() to "-1"
+reflection-embedded.html	video.height: setAttribute() to ".5"
+reflection-embedded.html	video.height: setAttribute() to "0"
+reflection-embedded.html	video.height: setAttribute() to "1"
+reflection-embedded.html	video.height: setAttribute() to "5%"
+reflection-embedded.html	video.height: setAttribute() to "7\\v"
+reflection-embedded.html	video.height: setAttribute() to "\\f7"
+reflection-embedded.html	video.height: setAttribute() to "\\f\\v7"
+reflection-embedded.html	video.height: setAttribute() to "\\n7"
+reflection-embedded.html	video.height: setAttribute() to "\\n\\v7"
+reflection-embedded.html	video.height: setAttribute() to "\\r7"
+reflection-embedded.html	video.height: setAttribute() to "\\r\\v7"
+reflection-embedded.html	video.height: setAttribute() to "\\t7"
+reflection-embedded.html	video.height: setAttribute() to "\\t\\v7"
+reflection-embedded.html	video.height: setAttribute() to "\\v7"
+reflection-embedded.html	video.height: setAttribute() to " 7"
+reflection-embedded.html	video.height: setAttribute() to " 7"
+reflection-embedded.html	video.height: setAttribute() to "᠎7"
+reflection-embedded.html	video.height: setAttribute() to " 7"
+reflection-embedded.html	video.height: setAttribute() to " 7"
+reflection-embedded.html	video.height: setAttribute() to " 7"
+reflection-embedded.html	video.height: setAttribute() to " 7"
+reflection-embedded.html	video.height: setAttribute() to " 7"
+reflection-embedded.html	video.height: setAttribute() to " 7"
+reflection-embedded.html	video.height: setAttribute() to " 7"
+reflection-embedded.html	video.height: setAttribute() to " 7"
+reflection-embedded.html	video.height: setAttribute() to " 7"
+reflection-embedded.html	video.height: setAttribute() to " 7"
+reflection-embedded.html	video.height: setAttribute() to " 7"
+reflection-embedded.html	video.height: setAttribute() to " 7"
+reflection-embedded.html	video.height: setAttribute() to " 7"
+reflection-embedded.html	video.height: setAttribute() to " 7"
+reflection-embedded.html	video.height: setAttribute() to "　7"
+reflection-embedded.html	video.height: setAttribute() to "﻿7"
+reflection-embedded.html	video.height: setAttribute() to -1
+reflection-embedded.html	video.height: setAttribute() to -2147483648
+reflection-embedded.html	video.height: setAttribute() to -2147483649
+reflection-embedded.html	video.height: setAttribute() to -36
+reflection-embedded.html	video.height: setAttribute() to -Infinity
+reflection-embedded.html	video.height: setAttribute() to 0
+reflection-embedded.html	video.height: setAttribute() to 1
+reflection-embedded.html	video.height: setAttribute() to 1.5
+reflection-embedded.html	video.height: setAttribute() to 2147483647
+reflection-embedded.html	video.height: setAttribute() to 2147483648
+reflection-embedded.html	video.height: setAttribute() to 257
+reflection-embedded.html	video.height: setAttribute() to 4294967295
+reflection-embedded.html	video.height: setAttribute() to 4294967296
+reflection-embedded.html	video.height: setAttribute() to Infinity
+reflection-embedded.html	video.height: setAttribute() to NaN
+reflection-embedded.html	video.height: setAttribute() to false
+reflection-embedded.html	video.height: setAttribute() to object "2"
+reflection-embedded.html	video.height: setAttribute() to object "3"
+reflection-embedded.html	video.height: setAttribute() to object "[object Object]"
+reflection-embedded.html	video.height: setAttribute() to true
+reflection-embedded.html	video.height: setAttribute() to undefined
+reflection-embedded.html	video.height: typeof IDL attribute
 reflection-embedded.html	video.hidden: IDL get with DOM attribute unset
 reflection-embedded.html	video.hidden: IDL set to " foo "
 reflection-embedded.html	video.hidden: IDL set to ""
@@ -14438,8 +14973,220 @@ reflection-embedded.html	video.lang: setAttribute() to object "test-valueOf"
 reflection-embedded.html	video.lang: setAttribute() to true
 reflection-embedded.html	video.lang: setAttribute() to undefined
 reflection-embedded.html	video.lang: typeof IDL attribute
+reflection-embedded.html	video.loop: IDL get with DOM attribute unset
+reflection-embedded.html	video.loop: IDL set to " foo "
+reflection-embedded.html	video.loop: IDL set to ""
+reflection-embedded.html	video.loop: IDL set to "+100"
+reflection-embedded.html	video.loop: IDL set to ".5"
+reflection-embedded.html	video.loop: IDL set to "5%"
+reflection-embedded.html	video.loop: IDL set to "\\0"
+reflection-embedded.html	video.loop: IDL set to -Infinity
+reflection-embedded.html	video.loop: IDL set to 1.5
+reflection-embedded.html	video.loop: IDL set to 7
+reflection-embedded.html	video.loop: IDL set to Infinity
+reflection-embedded.html	video.loop: IDL set to NaN
+reflection-embedded.html	video.loop: IDL set to false
+reflection-embedded.html	video.loop: IDL set to null
+reflection-embedded.html	video.loop: IDL set to object "[object Object]"
+reflection-embedded.html	video.loop: IDL set to object "test-toString"
+reflection-embedded.html	video.loop: IDL set to object "test-valueOf"
 reflection-embedded.html	video.loop: IDL set to true
+reflection-embedded.html	video.loop: IDL set to undefined
+reflection-embedded.html	video.loop: setAttribute() to " foo "
+reflection-embedded.html	video.loop: setAttribute() to ""
+reflection-embedded.html	video.loop: setAttribute() to "+100"
+reflection-embedded.html	video.loop: setAttribute() to ".5"
+reflection-embedded.html	video.loop: setAttribute() to "5%"
+reflection-embedded.html	video.loop: setAttribute() to "loop"
+reflection-embedded.html	video.loop: setAttribute() to -Infinity
+reflection-embedded.html	video.loop: setAttribute() to 1.5
+reflection-embedded.html	video.loop: setAttribute() to 7
+reflection-embedded.html	video.loop: setAttribute() to Infinity
+reflection-embedded.html	video.loop: setAttribute() to NaN
+reflection-embedded.html	video.loop: setAttribute() to false
+reflection-embedded.html	video.loop: setAttribute() to null
+reflection-embedded.html	video.loop: setAttribute() to object "[object Object]"
+reflection-embedded.html	video.loop: setAttribute() to object "test-toString"
+reflection-embedded.html	video.loop: setAttribute() to object "test-valueOf"
+reflection-embedded.html	video.loop: setAttribute() to true
+reflection-embedded.html	video.loop: setAttribute() to undefined
+reflection-embedded.html	video.loop: typeof IDL attribute
+reflection-embedded.html	video.playsInline: IDL get with DOM attribute unset
+reflection-embedded.html	video.playsInline: IDL set to " foo "
+reflection-embedded.html	video.playsInline: IDL set to ""
+reflection-embedded.html	video.playsInline: IDL set to "+100"
+reflection-embedded.html	video.playsInline: IDL set to ".5"
+reflection-embedded.html	video.playsInline: IDL set to "5%"
+reflection-embedded.html	video.playsInline: IDL set to "\\0"
+reflection-embedded.html	video.playsInline: IDL set to -Infinity
+reflection-embedded.html	video.playsInline: IDL set to 1.5
+reflection-embedded.html	video.playsInline: IDL set to 7
+reflection-embedded.html	video.playsInline: IDL set to Infinity
+reflection-embedded.html	video.playsInline: IDL set to NaN
+reflection-embedded.html	video.playsInline: IDL set to false
+reflection-embedded.html	video.playsInline: IDL set to null
+reflection-embedded.html	video.playsInline: IDL set to object "[object Object]"
+reflection-embedded.html	video.playsInline: IDL set to object "test-toString"
+reflection-embedded.html	video.playsInline: IDL set to object "test-valueOf"
 reflection-embedded.html	video.playsInline: IDL set to true
+reflection-embedded.html	video.playsInline: IDL set to undefined
+reflection-embedded.html	video.playsInline: setAttribute() to " foo "
+reflection-embedded.html	video.playsInline: setAttribute() to ""
+reflection-embedded.html	video.playsInline: setAttribute() to "+100"
+reflection-embedded.html	video.playsInline: setAttribute() to ".5"
+reflection-embedded.html	video.playsInline: setAttribute() to "5%"
+reflection-embedded.html	video.playsInline: setAttribute() to "playsInline"
+reflection-embedded.html	video.playsInline: setAttribute() to -Infinity
+reflection-embedded.html	video.playsInline: setAttribute() to 1.5
+reflection-embedded.html	video.playsInline: setAttribute() to 7
+reflection-embedded.html	video.playsInline: setAttribute() to Infinity
+reflection-embedded.html	video.playsInline: setAttribute() to NaN
+reflection-embedded.html	video.playsInline: setAttribute() to false
+reflection-embedded.html	video.playsInline: setAttribute() to null
+reflection-embedded.html	video.playsInline: setAttribute() to object "[object Object]"
+reflection-embedded.html	video.playsInline: setAttribute() to object "test-toString"
+reflection-embedded.html	video.playsInline: setAttribute() to object "test-valueOf"
+reflection-embedded.html	video.playsInline: setAttribute() to true
+reflection-embedded.html	video.playsInline: setAttribute() to undefined
+reflection-embedded.html	video.playsInline: typeof IDL attribute
+reflection-embedded.html	video.poster: IDL get with DOM attribute unset
+reflection-embedded.html	video.poster: IDL set to " foo "
+reflection-embedded.html	video.poster: IDL set to ""
+reflection-embedded.html	video.poster: IDL set to "+100"
+reflection-embedded.html	video.poster: IDL set to ".5"
+reflection-embedded.html	video.poster: IDL set to "//site.example/path???@#l"
+reflection-embedded.html	video.poster: IDL set to "5%"
+reflection-embedded.html	video.poster: IDL set to "http://site.example/"
+reflection-embedded.html	video.poster: IDL set to -Infinity
+reflection-embedded.html	video.poster: IDL set to 1.5
+reflection-embedded.html	video.poster: IDL set to 7
+reflection-embedded.html	video.poster: IDL set to Infinity
+reflection-embedded.html	video.poster: IDL set to NaN
+reflection-embedded.html	video.poster: IDL set to false
+reflection-embedded.html	video.poster: IDL set to null
+reflection-embedded.html	video.poster: IDL set to object "[object Object]"
+reflection-embedded.html	video.poster: IDL set to object "test-toString"
+reflection-embedded.html	video.poster: IDL set to object "test-valueOf"
+reflection-embedded.html	video.poster: IDL set to true
+reflection-embedded.html	video.poster: IDL set to undefined
+reflection-embedded.html	video.poster: setAttribute() to " foo "
+reflection-embedded.html	video.poster: setAttribute() to ""
+reflection-embedded.html	video.poster: setAttribute() to "+100"
+reflection-embedded.html	video.poster: setAttribute() to ".5"
+reflection-embedded.html	video.poster: setAttribute() to "//site.example/path???@#l"
+reflection-embedded.html	video.poster: setAttribute() to "5%"
+reflection-embedded.html	video.poster: setAttribute() to "http://site.example/"
+reflection-embedded.html	video.poster: setAttribute() to -Infinity
+reflection-embedded.html	video.poster: setAttribute() to 1.5
+reflection-embedded.html	video.poster: setAttribute() to 7
+reflection-embedded.html	video.poster: setAttribute() to Infinity
+reflection-embedded.html	video.poster: setAttribute() to NaN
+reflection-embedded.html	video.poster: setAttribute() to false
+reflection-embedded.html	video.poster: setAttribute() to null
+reflection-embedded.html	video.poster: setAttribute() to object "[object Object]"
+reflection-embedded.html	video.poster: setAttribute() to object "test-toString"
+reflection-embedded.html	video.poster: setAttribute() to object "test-valueOf"
+reflection-embedded.html	video.poster: setAttribute() to true
+reflection-embedded.html	video.poster: setAttribute() to undefined
+reflection-embedded.html	video.poster: typeof IDL attribute
+reflection-embedded.html	video.preload: IDL get with DOM attribute unset
+reflection-embedded.html	video.preload: IDL set to ""
+reflection-embedded.html	video.preload: IDL set to "+100"
+reflection-embedded.html	video.preload: IDL set to ".5"
+reflection-embedded.html	video.preload: IDL set to "5%"
+reflection-embedded.html	video.preload: IDL set to "AUTO"
+reflection-embedded.html	video.preload: IDL set to "METADATA"
+reflection-embedded.html	video.preload: IDL set to "NONE"
+reflection-embedded.html	video.preload: IDL set to "auto"
+reflection-embedded.html	video.preload: IDL set to "etadata"
+reflection-embedded.html	video.preload: IDL set to "metadata"
+reflection-embedded.html	video.preload: IDL set to "none"
+reflection-embedded.html	video.preload: IDL set to "one"
+reflection-embedded.html	video.preload: IDL set to "uto"
+reflection-embedded.html	video.preload: IDL set to "xauto"
+reflection-embedded.html	video.preload: IDL set to "xmetadata"
+reflection-embedded.html	video.preload: IDL set to "xnone"
+reflection-embedded.html	video.preload: IDL set to -Infinity
+reflection-embedded.html	video.preload: IDL set to 1.5
+reflection-embedded.html	video.preload: IDL set to 7
+reflection-embedded.html	video.preload: IDL set to Infinity
+reflection-embedded.html	video.preload: IDL set to NaN
+reflection-embedded.html	video.preload: IDL set to false
+reflection-embedded.html	video.preload: IDL set to null
+reflection-embedded.html	video.preload: IDL set to object "[object Object]"
+reflection-embedded.html	video.preload: IDL set to object "test-toString"
+reflection-embedded.html	video.preload: IDL set to object "test-valueOf"
+reflection-embedded.html	video.preload: IDL set to true
+reflection-embedded.html	video.preload: IDL set to undefined
+reflection-embedded.html	video.preload: setAttribute() to ""
+reflection-embedded.html	video.preload: setAttribute() to "+100"
+reflection-embedded.html	video.preload: setAttribute() to ".5"
+reflection-embedded.html	video.preload: setAttribute() to "5%"
+reflection-embedded.html	video.preload: setAttribute() to "AUTO"
+reflection-embedded.html	video.preload: setAttribute() to "METADATA"
+reflection-embedded.html	video.preload: setAttribute() to "NONE"
+reflection-embedded.html	video.preload: setAttribute() to "auto"
+reflection-embedded.html	video.preload: setAttribute() to "etadata"
+reflection-embedded.html	video.preload: setAttribute() to "metadata"
+reflection-embedded.html	video.preload: setAttribute() to "none"
+reflection-embedded.html	video.preload: setAttribute() to "one"
+reflection-embedded.html	video.preload: setAttribute() to "uto"
+reflection-embedded.html	video.preload: setAttribute() to "xauto"
+reflection-embedded.html	video.preload: setAttribute() to "xmetadata"
+reflection-embedded.html	video.preload: setAttribute() to "xnone"
+reflection-embedded.html	video.preload: setAttribute() to -Infinity
+reflection-embedded.html	video.preload: setAttribute() to 1.5
+reflection-embedded.html	video.preload: setAttribute() to 7
+reflection-embedded.html	video.preload: setAttribute() to Infinity
+reflection-embedded.html	video.preload: setAttribute() to NaN
+reflection-embedded.html	video.preload: setAttribute() to false
+reflection-embedded.html	video.preload: setAttribute() to null
+reflection-embedded.html	video.preload: setAttribute() to object "[object Object]"
+reflection-embedded.html	video.preload: setAttribute() to object "test-toString"
+reflection-embedded.html	video.preload: setAttribute() to object "test-valueOf"
+reflection-embedded.html	video.preload: setAttribute() to true
+reflection-embedded.html	video.preload: setAttribute() to undefined
+reflection-embedded.html	video.preload: typeof IDL attribute
+reflection-embedded.html	video.src: IDL get with DOM attribute unset
+reflection-embedded.html	video.src: IDL set to " foo "
+reflection-embedded.html	video.src: IDL set to ""
+reflection-embedded.html	video.src: IDL set to "+100"
+reflection-embedded.html	video.src: IDL set to ".5"
+reflection-embedded.html	video.src: IDL set to "//site.example/path???@#l"
+reflection-embedded.html	video.src: IDL set to "5%"
+reflection-embedded.html	video.src: IDL set to "http://site.example/"
+reflection-embedded.html	video.src: IDL set to -Infinity
+reflection-embedded.html	video.src: IDL set to 1.5
+reflection-embedded.html	video.src: IDL set to 7
+reflection-embedded.html	video.src: IDL set to Infinity
+reflection-embedded.html	video.src: IDL set to NaN
+reflection-embedded.html	video.src: IDL set to false
+reflection-embedded.html	video.src: IDL set to null
+reflection-embedded.html	video.src: IDL set to object "[object Object]"
+reflection-embedded.html	video.src: IDL set to object "test-toString"
+reflection-embedded.html	video.src: IDL set to object "test-valueOf"
+reflection-embedded.html	video.src: IDL set to true
+reflection-embedded.html	video.src: IDL set to undefined
+reflection-embedded.html	video.src: setAttribute() to " foo "
+reflection-embedded.html	video.src: setAttribute() to ""
+reflection-embedded.html	video.src: setAttribute() to "+100"
+reflection-embedded.html	video.src: setAttribute() to ".5"
+reflection-embedded.html	video.src: setAttribute() to "//site.example/path???@#l"
+reflection-embedded.html	video.src: setAttribute() to "5%"
+reflection-embedded.html	video.src: setAttribute() to "http://site.example/"
+reflection-embedded.html	video.src: setAttribute() to -Infinity
+reflection-embedded.html	video.src: setAttribute() to 1.5
+reflection-embedded.html	video.src: setAttribute() to 7
+reflection-embedded.html	video.src: setAttribute() to Infinity
+reflection-embedded.html	video.src: setAttribute() to NaN
+reflection-embedded.html	video.src: setAttribute() to false
+reflection-embedded.html	video.src: setAttribute() to null
+reflection-embedded.html	video.src: setAttribute() to object "[object Object]"
+reflection-embedded.html	video.src: setAttribute() to object "test-toString"
+reflection-embedded.html	video.src: setAttribute() to object "test-valueOf"
+reflection-embedded.html	video.src: setAttribute() to true
+reflection-embedded.html	video.src: setAttribute() to undefined
+reflection-embedded.html	video.src: typeof IDL attribute
 reflection-embedded.html	video.tabIndex: IDL set to -1
 reflection-embedded.html	video.tabIndex: IDL set to -2147483648
 reflection-embedded.html	video.tabIndex: IDL set to -36
@@ -14502,6 +15249,77 @@ reflection-embedded.html	video.title: setAttribute() to object "test-valueOf"
 reflection-embedded.html	video.title: setAttribute() to true
 reflection-embedded.html	video.title: setAttribute() to undefined
 reflection-embedded.html	video.title: typeof IDL attribute
+reflection-embedded.html	video.width: IDL get with DOM attribute unset
+reflection-embedded.html	video.width: IDL set to "-0"
+reflection-embedded.html	video.width: IDL set to 0
+reflection-embedded.html	video.width: IDL set to 1
+reflection-embedded.html	video.width: IDL set to 2147483647
+reflection-embedded.html	video.width: IDL set to 2147483648
+reflection-embedded.html	video.width: IDL set to 257
+reflection-embedded.html	video.width: IDL set to 4294967295
+reflection-embedded.html	video.width: setAttribute() to " 7"
+reflection-embedded.html	video.width: setAttribute() to " \\v7"
+reflection-embedded.html	video.width: setAttribute() to ""
+reflection-embedded.html	video.width: setAttribute() to "+"
+reflection-embedded.html	video.width: setAttribute() to "+100"
+reflection-embedded.html	video.width: setAttribute() to "-"
+reflection-embedded.html	video.width: setAttribute() to "-0"
+reflection-embedded.html	video.width: setAttribute() to "-1"
+reflection-embedded.html	video.width: setAttribute() to ".5"
+reflection-embedded.html	video.width: setAttribute() to "0"
+reflection-embedded.html	video.width: setAttribute() to "1"
+reflection-embedded.html	video.width: setAttribute() to "5%"
+reflection-embedded.html	video.width: setAttribute() to "7\\v"
+reflection-embedded.html	video.width: setAttribute() to "\\f7"
+reflection-embedded.html	video.width: setAttribute() to "\\f\\v7"
+reflection-embedded.html	video.width: setAttribute() to "\\n7"
+reflection-embedded.html	video.width: setAttribute() to "\\n\\v7"
+reflection-embedded.html	video.width: setAttribute() to "\\r7"
+reflection-embedded.html	video.width: setAttribute() to "\\r\\v7"
+reflection-embedded.html	video.width: setAttribute() to "\\t7"
+reflection-embedded.html	video.width: setAttribute() to "\\t\\v7"
+reflection-embedded.html	video.width: setAttribute() to "\\v7"
+reflection-embedded.html	video.width: setAttribute() to " 7"
+reflection-embedded.html	video.width: setAttribute() to " 7"
+reflection-embedded.html	video.width: setAttribute() to "᠎7"
+reflection-embedded.html	video.width: setAttribute() to " 7"
+reflection-embedded.html	video.width: setAttribute() to " 7"
+reflection-embedded.html	video.width: setAttribute() to " 7"
+reflection-embedded.html	video.width: setAttribute() to " 7"
+reflection-embedded.html	video.width: setAttribute() to " 7"
+reflection-embedded.html	video.width: setAttribute() to " 7"
+reflection-embedded.html	video.width: setAttribute() to " 7"
+reflection-embedded.html	video.width: setAttribute() to " 7"
+reflection-embedded.html	video.width: setAttribute() to " 7"
+reflection-embedded.html	video.width: setAttribute() to " 7"
+reflection-embedded.html	video.width: setAttribute() to " 7"
+reflection-embedded.html	video.width: setAttribute() to " 7"
+reflection-embedded.html	video.width: setAttribute() to " 7"
+reflection-embedded.html	video.width: setAttribute() to " 7"
+reflection-embedded.html	video.width: setAttribute() to "　7"
+reflection-embedded.html	video.width: setAttribute() to "﻿7"
+reflection-embedded.html	video.width: setAttribute() to -1
+reflection-embedded.html	video.width: setAttribute() to -2147483648
+reflection-embedded.html	video.width: setAttribute() to -2147483649
+reflection-embedded.html	video.width: setAttribute() to -36
+reflection-embedded.html	video.width: setAttribute() to -Infinity
+reflection-embedded.html	video.width: setAttribute() to 0
+reflection-embedded.html	video.width: setAttribute() to 1
+reflection-embedded.html	video.width: setAttribute() to 1.5
+reflection-embedded.html	video.width: setAttribute() to 2147483647
+reflection-embedded.html	video.width: setAttribute() to 2147483648
+reflection-embedded.html	video.width: setAttribute() to 257
+reflection-embedded.html	video.width: setAttribute() to 4294967295
+reflection-embedded.html	video.width: setAttribute() to 4294967296
+reflection-embedded.html	video.width: setAttribute() to Infinity
+reflection-embedded.html	video.width: setAttribute() to NaN
+reflection-embedded.html	video.width: setAttribute() to false
+reflection-embedded.html	video.width: setAttribute() to object "2"
+reflection-embedded.html	video.width: setAttribute() to object "3"
+reflection-embedded.html	video.width: setAttribute() to object "[object Object]"
+reflection-embedded.html	video.width: setAttribute() to true
+reflection-embedded.html	video.width: setAttribute() to undefined
+reflection-embedded.html	video.width: typeof IDL attribute
 reflection-forms.html	button.autofocus: IDL set to true
 reflection-forms.html	button.className (<button class>): IDL get with DOM attribute unset
 reflection-forms.html	button.className (<button class>): IDL set to ""

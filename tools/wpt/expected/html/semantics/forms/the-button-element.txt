@@ -54,6 +54,7 @@ button-click-submits.html	clicking a button inside a disabled fieldset's legend 
 button-click-submits.html	clicking a button that cancels the event should not trigger a submit
 button-click-submits.html	clicking a button with .click() should not trigger a submit (form disconnected)
 button-click-submits.html	clicking a button with .click() should trigger a submit (form connected)
+button-click-submits.html	clicking a disabled button (via ancestor fieldset) should not trigger submit
 button-click-submits.html	clicking a disabled button (via disabled attribute) should not trigger submit
 button-click-submits.html	clicking the child of a button by dispatching a bubbling event should trigger a submit
 button-click-submits.html	clicking the child of a button by dispatching a non-bubbling event should not trigger submit

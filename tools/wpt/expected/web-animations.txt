@@ -1142,6 +1142,9 @@ animation-model/animation-types/accumulation-per-property-002.html	stroke-linejo
 animation-model/animation-types/accumulation-per-property-002.html	stroke-linejoin: "miter" onto "round"
 animation-model/animation-types/accumulation-per-property-002.html	stroke-miterlimit (type: positiveNumber) has testAccumulation function
 animation-model/animation-types/accumulation-per-property-002.html	stroke-opacity (type: opacity) has testAccumulation function
+animation-model/animation-types/accumulation-per-property-002.html	table-layout (type: discrete) has testAccumulation function
+animation-model/animation-types/accumulation-per-property-002.html	table-layout: "auto" onto "fixed"
+animation-model/animation-types/accumulation-per-property-002.html	table-layout: "fixed" onto "auto"
 animation-model/animation-types/accumulation-per-property-002.html	text-align (type: discrete) has testAccumulation function
 animation-model/animation-types/accumulation-per-property-002.html	text-align: "start" onto "end"
 animation-model/animation-types/accumulation-per-property-002.html	text-decoration (type: discrete) has testAccumulation function
@@ -1464,6 +1467,9 @@ animation-model/animation-types/addition-per-property-002.html	stroke-linejoin (
 animation-model/animation-types/addition-per-property-002.html	stroke-linejoin: "miter" onto "round"
 animation-model/animation-types/addition-per-property-002.html	stroke-miterlimit (type: positiveNumber) has testAddition function
 animation-model/animation-types/addition-per-property-002.html	stroke-opacity (type: opacity) has testAddition function
+animation-model/animation-types/addition-per-property-002.html	table-layout (type: discrete) has testAddition function
+animation-model/animation-types/addition-per-property-002.html	table-layout: "auto" onto "fixed"
+animation-model/animation-types/addition-per-property-002.html	table-layout: "fixed" onto "auto"
 animation-model/animation-types/addition-per-property-002.html	text-align (type: discrete) has testAddition function
 animation-model/animation-types/addition-per-property-002.html	text-align: "start" onto "end"
 animation-model/animation-types/addition-per-property-002.html	text-decoration (type: discrete) has testAddition function
@@ -1862,6 +1868,10 @@ animation-model/animation-types/interpolation-per-property-002.html	stroke-linec
 animation-model/animation-types/interpolation-per-property-002.html	stroke-linejoin (type: discrete) has testInterpolation function
 animation-model/animation-types/interpolation-per-property-002.html	stroke-miterlimit (type: positiveNumber) has testInterpolation function
 animation-model/animation-types/interpolation-per-property-002.html	stroke-opacity (type: opacity) has testInterpolation function
+animation-model/animation-types/interpolation-per-property-002.html	table-layout (type: discrete) has testInterpolation function
+animation-model/animation-types/interpolation-per-property-002.html	table-layout uses discrete animation when animating between "auto" and "fixed" with effect easing
+animation-model/animation-types/interpolation-per-property-002.html	table-layout uses discrete animation when animating between "auto" and "fixed" with keyframe easing
+animation-model/animation-types/interpolation-per-property-002.html	table-layout uses discrete animation when animating between "auto" and "fixed" with linear easing
 animation-model/animation-types/interpolation-per-property-002.html	text-align (type: discrete) has testInterpolation function
 animation-model/animation-types/interpolation-per-property-002.html	text-decoration (type: discrete) has testInterpolation function
 animation-model/animation-types/interpolation-per-property-002.html	text-decoration-line (type: discrete) has testInterpolation function

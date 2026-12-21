@@ -28,6 +28,8 @@ DOMParser-parseFromString-html.html	script is found synchronously even when ther
 DOMParser-parseFromString-stylesheets.html	DOMParser-created document should expose multiple style elements in styleSheets
 DOMParser-parseFromString-stylesheets.html	DOMParser-created document should have accessible styleSheets collection with one style element
 DOMParser-parseFromString-stylesheets.html	DOMParser-created document styleSheets should contain CSSStyleSheet objects
+DOMParser-parseFromString-stylesheets.html	DOMParser-created document styleSheets should have accessible cssRules
+DOMParser-parseFromString-stylesheets.html	DOMParser-created document with full HTML structure should have accessible styleSheets
 DOMParser-parseFromString-stylesheets.html	DOMParser-created document without style elements should have empty styleSheets collection
 DOMParser-parseFromString-xml-scripting-support-disabled.html	parseFromString as HTML, append importNode result
 DOMParser-parseFromString-xml-scripting-support-disabled.html	parseFromString as HTML, appendChild
@@ -43,6 +45,7 @@ XMLSerializer-serializeToString.html	Check if start tag serialization takes into
 createContextualFragment.html	<html> and <body> must work the same, 1
 createContextualFragment.html	<html> and <body> must work the same, 2
 createContextualFragment.html	<html> in a different namespace shouldn't be special
+createContextualFragment.html	<script>s should be run when appended to the document (but not before)
 createContextualFragment.html	Don't auto-create <body> when applied to <html>
 createContextualFragment.html	Implicit <body> creation
 createContextualFragment.html	Must not throw INVALID_STATE_ERR for a detached node.

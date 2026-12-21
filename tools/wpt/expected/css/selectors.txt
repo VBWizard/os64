@@ -5,6 +5,538 @@
 [required]
 [excluded]
 [passing]
+attribute-selector-escape.html	Attribute selectors using CSS-escaped spaces
+attribute-selectors/attribute-case/cssom.html	[*|foo="bar" i] getting CSSRule#cssText
+attribute-selectors/attribute-case/cssom.html	[*|foo="bar" i] getting CSSStyleRule#selectorText
+attribute-selectors/attribute-case/cssom.html	[*|foo="bar" i] insertRule
+attribute-selectors/attribute-case/cssom.html	[*|foo="bar" i] setting CSSStyleRule#selectorText
+attribute-selectors/attribute-case/cssom.html	[*|foo="bar" s] getting CSSRule#cssText
+attribute-selectors/attribute-case/cssom.html	[*|foo="bar" s] getting CSSStyleRule#selectorText
+attribute-selectors/attribute-case/cssom.html	[*|foo="bar" s] insertRule
+attribute-selectors/attribute-case/cssom.html	[*|foo="bar" s] setting CSSStyleRule#selectorText
+attribute-selectors/attribute-case/cssom.html	[class~="bar" i] getting CSSRule#cssText
+attribute-selectors/attribute-case/cssom.html	[class~="bar" i] getting CSSStyleRule#selectorText
+attribute-selectors/attribute-case/cssom.html	[class~="bar" i] insertRule
+attribute-selectors/attribute-case/cssom.html	[class~="bar" i] setting CSSStyleRule#selectorText
+attribute-selectors/attribute-case/cssom.html	[class~="bar" s] getting CSSRule#cssText
+attribute-selectors/attribute-case/cssom.html	[class~="bar" s] getting CSSStyleRule#selectorText
+attribute-selectors/attribute-case/cssom.html	[class~="bar" s] insertRule
+attribute-selectors/attribute-case/cssom.html	[class~="bar" s] setting CSSStyleRule#selectorText
+attribute-selectors/attribute-case/cssom.html	[class~="bar"] getting CSSRule#cssText
+attribute-selectors/attribute-case/cssom.html	[class~="bar"] getting CSSStyleRule#selectorText
+attribute-selectors/attribute-case/cssom.html	[class~="bar"] insertRule
+attribute-selectors/attribute-case/cssom.html	[class~="bar"] setting CSSStyleRule#selectorText
+attribute-selectors/attribute-case/cssom.html	[foo="bar" /**/ i] getting CSSRule#cssText
+attribute-selectors/attribute-case/cssom.html	[foo="bar" /**/ i] getting CSSStyleRule#selectorText
+attribute-selectors/attribute-case/cssom.html	[foo="bar" /**/ i] insertRule
+attribute-selectors/attribute-case/cssom.html	[foo="bar" /**/ i] setting CSSStyleRule#selectorText
+attribute-selectors/attribute-case/cssom.html	[foo="bar" /**/ s] getting CSSRule#cssText
+attribute-selectors/attribute-case/cssom.html	[foo="bar" /**/ s] getting CSSStyleRule#selectorText
+attribute-selectors/attribute-case/cssom.html	[foo="bar" /**/ s] insertRule
+attribute-selectors/attribute-case/cssom.html	[foo="bar" /**/ s] setting CSSStyleRule#selectorText
+attribute-selectors/attribute-case/cssom.html	[foo="bar" i] getting CSSRule#cssText
+attribute-selectors/attribute-case/cssom.html	[foo="bar" i] getting CSSStyleRule#selectorText
+attribute-selectors/attribute-case/cssom.html	[foo="bar" i] insertRule
+attribute-selectors/attribute-case/cssom.html	[foo="bar" i] setting CSSStyleRule#selectorText
+attribute-selectors/attribute-case/cssom.html	[foo="bar" s] getting CSSRule#cssText
+attribute-selectors/attribute-case/cssom.html	[foo="bar" s] getting CSSStyleRule#selectorText
+attribute-selectors/attribute-case/cssom.html	[foo="bar" s] insertRule
+attribute-selectors/attribute-case/cssom.html	[foo="bar" s] setting CSSStyleRule#selectorText
+attribute-selectors/attribute-case/cssom.html	[foo="bar"/**/i] getting CSSRule#cssText
+attribute-selectors/attribute-case/cssom.html	[foo="bar"/**/i] getting CSSStyleRule#selectorText
+attribute-selectors/attribute-case/cssom.html	[foo="bar"/**/i] insertRule
+attribute-selectors/attribute-case/cssom.html	[foo="bar"/**/i] setting CSSStyleRule#selectorText
+attribute-selectors/attribute-case/cssom.html	[foo="bar"/**/s] getting CSSRule#cssText
+attribute-selectors/attribute-case/cssom.html	[foo="bar"/**/s] getting CSSStyleRule#selectorText
+attribute-selectors/attribute-case/cssom.html	[foo="bar"/**/s] insertRule
+attribute-selectors/attribute-case/cssom.html	[foo="bar"/**/s] setting CSSStyleRule#selectorText
+attribute-selectors/attribute-case/cssom.html	[foo="bar"] /* sanity check */ getting CSSRule#cssText
+attribute-selectors/attribute-case/cssom.html	[foo="bar"] /* sanity check */ getting CSSStyleRule#selectorText
+attribute-selectors/attribute-case/cssom.html	[foo="bar"] /* sanity check */ insertRule
+attribute-selectors/attribute-case/cssom.html	[foo="bar"] /* sanity check */ setting CSSStyleRule#selectorText
+attribute-selectors/attribute-case/semantics.html	[*|foo='bar' i] <div foo="BAR" {a}foo="x" {b}foo="x" {c}foo="x"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[*|foo='bar' i] <div foo="BAR" {a}foo="x" {b}foo="x" {c}foo="x"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[*|foo='bar' i] <div foo="x" {a}foo="x" {b}foo="BAR" {c}foo="x"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[*|foo='bar' i] <div foo="x" {a}foo="x" {b}foo="BAR" {c}foo="x"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[*|foo='bar' s] <div foo="BAR" {a}foo="x" {b}foo="x" {c}foo="x"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[*|foo='bar' s] <div foo="BAR" {a}foo="x" {b}foo="x" {c}foo="x"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[*|foo='bar' s] <div foo="bar" {a}foo="x" {b}foo="x" {c}foo="x"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[*|foo='bar' s] <div foo="bar" {a}foo="x" {b}foo="x" {c}foo="x"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[*|foo='bar' s] <div foo="x" {a}foo="x" {b}foo="BAR" {c}foo="x"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[*|foo='bar' s] <div foo="x" {a}foo="x" {b}foo="BAR" {c}foo="x"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[*|foo='bar' s] <div foo="x" {a}foo="x" {b}foo="bar" {c}foo="x"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[*|foo='bar' s] <div foo="x" {a}foo="x" {b}foo="bar" {c}foo="x"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[*|lang='A' i] <div {http://www.w3.org/XML/1998/namespace}lang="a"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[*|lang='A' i] <div {http://www.w3.org/XML/1998/namespace}lang="a"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[*|lang='A' s] <div {http://www.w3.org/XML/1998/namespace}lang="A"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[*|lang='A' s] <div {http://www.w3.org/XML/1998/namespace}lang="A"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[*|lang='A' s] <div {http://www.w3.org/XML/1998/namespace}lang="a"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[*|lang='A' s] <div {http://www.w3.org/XML/1998/namespace}lang="a"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[*|lang='a' i] <div {http://www.w3.org/XML/1998/namespace}lang="A"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[*|lang='a' i] <div {http://www.w3.org/XML/1998/namespace}lang="A"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[*|lang='a' s] <div {http://www.w3.org/XML/1998/namespace}lang="A"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[*|lang='a' s] <div {http://www.w3.org/XML/1998/namespace}lang="A"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[*|lang='a' s] <div {http://www.w3.org/XML/1998/namespace}lang="a"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[*|lang='a' s] <div {http://www.w3.org/XML/1998/namespace}lang="a"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[align='LEFT' i] <div align="left"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[align='LEFT' i] <div align="left"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[align='LEFT' s] <div align="LEFT"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[align='LEFT' s] <div align="LEFT"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[align='LEFT' s] <div align="left"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[align='LEFT' s] <div align="left"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[align='LEFT'] /* sanity check (match HTML) */ <div align="left"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[align='LEFT'] /* sanity check (match HTML) */ <div align="left"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[align='left' i] <div align="LEFT"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[align='left' i] <div align="LEFT"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[align='left' s] <div align="LEFT"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[align='left' s] <div align="LEFT"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[align='left' s] <div align="left"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[align='left' s] <div align="left"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[align='left'] /* sanity check (match HTML) */ <div align="LEFT"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[align='left'] /* sanity check (match HTML) */ <div align="LEFT"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[align='left'] /* sanity check (match) */ <div align="left"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[align='left'] /* sanity check (match) */ <div align="left"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[class~='A' i] <div class="x a b"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[class~='A' i] <div class="x a b"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[class~='A' s] <div class="X A B"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[class~='A' s] <div class="X A B"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[class~='A' s] <div class="x a b"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[class~='A' s] <div class="x a b"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[class~='A'] /* sanity check (match) */ <div class="x A B"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[class~='A'] /* sanity check (match) */ <div class="x A B"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[class~='A'] /* sanity check (no match) */ <div class="x a b"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[class~='A'] /* sanity check (no match) */ <div class="x a b"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[class~='a' i] <div class="X A B"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[class~='a' i] <div class="X A B"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[class~='a' s] <div class="X A B"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[class~='a' s] <div class="X A B"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[class~='a' s] <div class="x a b"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[class~='a' s] <div class="x a b"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[class~='a'] /* sanity check (match) */ <div class="X a b"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[class~='a'] /* sanity check (match) */ <div class="X a b"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[class~='a'] /* sanity check (no match) */ <div class="X A B"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[class~='a'] /* sanity check (no match) */ <div class="X A B"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo$='Ä' i] /* COMBINING in selector */ <div foo="ä"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo$='Ä' i] /* COMBINING in selector */ <div foo="ä"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo$='Ä' s] /* COMBINING in selector */ <div foo="ä"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo$='Ä' s] /* COMBINING in selector */ <div foo="ä"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo$='É' i] <div foo="é"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo$='É' i] <div foo="é"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo$='é' i] <div foo="É"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo$='é' i] <div foo="É"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo*='É' i] <div foo="é"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo*='É' i] <div foo="é"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo*='ä' i] /* COMBINING in attribute */ <div foo="ä"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo*='ä' i] /* COMBINING in attribute */ <div foo="ä"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo*='ä' s] /* COMBINING in attribute */ <div foo="ä"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo*='ä' s] /* COMBINING in attribute */ <div foo="ä"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo*='é' i] <div foo="É"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo*='é' i] <div foo="É"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo=' ' i] /* tab in attribute */ <div foo="\t"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo=' ' i] /* tab in attribute */ <div foo="\t"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo=' ' s] /* tab in attribute */ <div foo="\t"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo=' ' s] /* tab in attribute */ <div foo="\t"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='' i] /* \\0 in attribute */ <div foo="\0"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='' i] /* \\0 in attribute */ <div foo="\0"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='' i] <div foo=""> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='' i] <div foo=""> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='' i] <div foo="BAR"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='' i] <div foo="BAR"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='' s] /* \\0 in attribute */ <div foo="\0"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='' s] /* \\0 in attribute */ <div foo="\0"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='' s] <div foo=""> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='' s] <div foo=""> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='' s] <div foo="BAR"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='' s] <div foo="BAR"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='A' i] /* COMBINING in attribute */ <div foo="Ä"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='A' i] /* COMBINING in attribute */ <div foo="Ä"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='A' i] /* COMBINING in attribute */ <div foo="ä"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='A' i] /* COMBINING in attribute */ <div foo="ä"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='A' s] /* COMBINING in attribute */ <div foo="Ä"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='A' s] /* COMBINING in attribute */ <div foo="Ä"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='A' s] /* COMBINING in attribute */ <div foo="ä"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='A' s] /* COMBINING in attribute */ <div foo="ä"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='Ä' i] /* COMBINING in both */ <div foo="ä"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='Ä' i] /* COMBINING in both */ <div foo="ä"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='Ä' i] /* COMBINING in selector */ <div foo="A"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='Ä' i] /* COMBINING in selector */ <div foo="A"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='Ä' i] /* COMBINING in selector */ <div foo="a"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='Ä' i] /* COMBINING in selector */ <div foo="a"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='Ä' s] /* COMBINING in both */ <div foo="ä"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='Ä' s] /* COMBINING in both */ <div foo="ä"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='Ä' s] /* COMBINING in selector */ <div foo="A"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='Ä' s] /* COMBINING in selector */ <div foo="A"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='Ä' s] /* COMBINING in selector */ <div foo="a"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='Ä' s] /* COMBINING in selector */ <div foo="a"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='BAR' s][foo='BAR' s] <div foo="BAR"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='BAR' s][foo='BAR' s] <div foo="BAR"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='BAR' s][foo='bar'] <div foo="BAR"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='BAR' s][foo='bar'] <div foo="BAR"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='BAR'] /* sanity check (match) */ <div foo="BAR"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='BAR'] /* sanity check (match) */ <div foo="BAR"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='BAR'][foo='bar' i] <div foo="BAR"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='BAR'][foo='bar' i] <div foo="BAR"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='BAR'][foo='bar' s] <div foo="BAR"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='BAR'][foo='bar' s] <div foo="BAR"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='I' i] <div foo="İ"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='I' i] <div foo="İ"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='I' i] <div foo="ı"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='I' i] <div foo="ı"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='I' s] <div foo="İ"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='I' s] <div foo="İ"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='I' s] <div foo="ı"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='I' s] <div foo="ı"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='\0' i] /* \\0 in selector */ <div foo=""> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='\0' i] /* \\0 in selector */ <div foo=""> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='\0' s] /* \\0 in selector */ <div foo=""> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='\0' s] /* \\0 in selector */ <div foo=""> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='\t' i] /* tab in selector */ <div foo=" "> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='\t' i] /* tab in selector */ <div foo=" "> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='\t' s] /* tab in selector */ <div foo=" "> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='\t' s] /* tab in selector */ <div foo=" "> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='a' i] /* COMBINING in attribute */ <div foo="Ä"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='a' i] /* COMBINING in attribute */ <div foo="Ä"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='a' i] /* COMBINING in attribute */ <div foo="ä"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='a' i] /* COMBINING in attribute */ <div foo="ä"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='a' s] /* COMBINING in attribute */ <div foo="Ä"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='a' s] /* COMBINING in attribute */ <div foo="Ä"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='a' s] /* COMBINING in attribute */ <div foo="ä"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='a' s] /* COMBINING in attribute */ <div foo="ä"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='ä' i] /* COMBINING in both */ <div foo="Ä"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='ä' i] /* COMBINING in both */ <div foo="Ä"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='ä' i] /* COMBINING in selector */ <div foo="A"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='ä' i] /* COMBINING in selector */ <div foo="A"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='ä' i] /* COMBINING in selector */ <div foo="a"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='ä' i] /* COMBINING in selector */ <div foo="a"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='ä' i] /* COMBINING in selector */ <div foo="Ä"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='ä' i] /* COMBINING in selector */ <div foo="Ä"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='ä' s] /* COMBINING in both */ <div foo="Ä"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='ä' s] /* COMBINING in both */ <div foo="Ä"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='ä' s] /* COMBINING in both */ <div foo="ä"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='ä' s] /* COMBINING in both */ <div foo="ä"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='ä' s] /* COMBINING in selector */ <div foo="A"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='ä' s] /* COMBINING in selector */ <div foo="A"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='ä' s] /* COMBINING in selector */ <div foo="a"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='ä' s] /* COMBINING in selector */ <div foo="a"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='ä' s] /* COMBINING in selector */ <div foo="Ä"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='ä' s] /* COMBINING in selector */ <div foo="Ä"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='bar' i] <div baz="BAR"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='bar' i] <div baz="BAR"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='bar' i] <div foo="BAR"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='bar' i] <div foo="BAR"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='bar' i] <div foo="x" {a}foo="BAR"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='bar' i] <div foo="x" {a}foo="BAR"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='bar' i][foo='BAR'] <div foo="BAR"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='bar' i][foo='BAR'] <div foo="BAR"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='bar' i][foo='bar' i] <div foo="BAR"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='bar' i][foo='bar' i] <div foo="BAR"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='bar' i][foo='bar'] <div foo="BAR"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='bar' i][foo='bar'] <div foo="BAR"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='bar' s] <div baz="BAR"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='bar' s] <div baz="BAR"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='bar' s] <div foo="BAR"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='bar' s] <div foo="BAR"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='bar' s] <div foo="bar"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='bar' s] <div foo="bar"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='bar' s] <div foo="x" {a}foo="BAR"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='bar' s] <div foo="x" {a}foo="BAR"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='bar' s][foo='BAR'] <div foo="bar"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='bar' s][foo='BAR'] <div foo="bar"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='bar' s][foo='bar' s] <div foo="BAR"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='bar' s][foo='bar' s] <div foo="BAR"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='bar' s][foo='bar'] <div foo="BAR"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='bar' s][foo='bar'] <div foo="BAR"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='bar'] /* sanity check (match) */ <div foo="bar"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='bar'] /* sanity check (match) */ <div foo="bar"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='bar'] /* sanity check (no match) */ <div foo="BAR"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='bar'] /* sanity check (no match) */ <div foo="BAR"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='bar'][foo='BAR' s] <div foo="BAR"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='bar'][foo='BAR' s] <div foo="BAR"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='i' i] <div foo="İ"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='i' i] <div foo="İ"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='i' i] <div foo="ı"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='i' i] <div foo="ı"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='i' s] <div foo="İ"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='i' s] <div foo="İ"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='i' s] <div foo="ı"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='i' s] <div foo="ı"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='Ä' i] /* COMBINING in attribute */ <div foo="Ä"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='Ä' i] /* COMBINING in attribute */ <div foo="Ä"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='Ä' i] /* COMBINING in attribute */ <div foo="ä"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='Ä' i] /* COMBINING in attribute */ <div foo="ä"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='Ä' i] <div foo="ä"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='Ä' i] <div foo="ä"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='Ä' s] /* COMBINING in attribute */ <div foo="Ä"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='Ä' s] /* COMBINING in attribute */ <div foo="Ä"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='Ä' s] /* COMBINING in attribute */ <div foo="ä"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='Ä' s] /* COMBINING in attribute */ <div foo="ä"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='Ä' s] <div foo="ä"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='Ä' s] <div foo="ä"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='ä' i] <div foo="Ä"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='ä' i] <div foo="Ä"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='ä' s] <div foo="Ä"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='ä' s] <div foo="Ä"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='İ' i] <div foo="I"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='İ' i] <div foo="I"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='İ' i] <div foo="i"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='İ' i] <div foo="i"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='İ' s] <div foo="I"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='İ' s] <div foo="I"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='İ' s] <div foo="i"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='İ' s] <div foo="i"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='ı' i] <div foo="I"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='ı' i] <div foo="I"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='ı' i] <div foo="i"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='ı' i] <div foo="i"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='ı' s] <div foo="I"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='ı' s] <div foo="I"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='ı' s] <div foo="i"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo='ı' s] <div foo="i"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo^='Ä' i] /* COMBINING in selector */ <div foo="Ä"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo^='Ä' i] /* COMBINING in selector */ <div foo="Ä"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo^='Ä' s] /* COMBINING in selector */ <div foo="Ä"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo^='Ä' s] /* COMBINING in selector */ <div foo="Ä"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo^='É' i] <div foo="é"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo^='É' i] <div foo="é"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo^='é' i] <div foo="É"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo^='é' i] <div foo="É"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo|='É' i] <div foo="é"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo|='É' i] <div foo="é"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo|='ä' i] /* COMBINING in attribute */ <div foo="Ä"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo|='ä' i] /* COMBINING in attribute */ <div foo="Ä"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo|='ä' s] /* COMBINING in attribute */ <div foo="Ä"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo|='ä' s] /* COMBINING in attribute */ <div foo="Ä"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo|='é' i] <div foo="É"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo|='é' i] <div foo="É"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo~='ä' i] /* COMBINING in selector */ <div foo="ä"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo~='ä' i] /* COMBINING in selector */ <div foo="ä"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo~='ä' s] /* COMBINING in selector */ <div foo="ä"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[foo~='ä' s] /* COMBINING in selector */ <div foo="ä"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[id$='A' i] <div id="xa"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[id$='A' i] <div id="xa"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[id$='A' s] <div id="XA"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[id$='A' s] <div id="XA"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[id$='A' s] <div id="xa"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[id$='A' s] <div id="xa"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[id$='A'] /* sanity check (match) */ <div id="XA"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[id$='A'] /* sanity check (match) */ <div id="XA"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[id$='A'] <div id="xa"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[id$='A'] <div id="xa"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[id^='a' i] <div id="AB"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[id^='a' i] <div id="AB"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[id^='a' s] <div id="AB"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[id^='a' s] <div id="AB"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[id^='a' s] <div id="ab"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[id^='a' s] <div id="ab"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[id^='a'] /* sanity check (match) */ <div id="ab"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[id^='a'] /* sanity check (match) */ <div id="ab"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[id^='a'] /* sanity check (no match) */ <div id="AB"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[id^='a'] /* sanity check (no match) */ <div id="AB"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[lang*='A' i] <div lang="xab"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[lang*='A' i] <div lang="xab"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[lang*='A' s] <div lang="XAB"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[lang*='A' s] <div lang="XAB"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[lang*='A' s] <div lang="xab"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[lang*='A' s] <div lang="xab"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[lang*='A'] /* sanity check (match HTML) */ <div lang="xab"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[lang*='A'] /* sanity check (match HTML) */ <div lang="xab"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[lang*='A'] /* sanity check (match) */ <div lang="XAB"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[lang*='A'] /* sanity check (match) */ <div lang="XAB"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[lang|='a' i] <div lang="A-B"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[lang|='a' i] <div lang="A-B"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[lang|='a' s] <div lang="A-B"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[lang|='a' s] <div lang="A-B"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[lang|='a' s] <div lang="a-b"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[lang|='a' s] <div lang="a-b"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[lang|='a'] /* sanity check (match HTML) */ <div lang="A-B"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[lang|='a'] /* sanity check (match HTML) */ <div lang="A-B"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[lang|='a'] /* sanity check (match) */ <div lang="a-b"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[lang|='a'] /* sanity check (match) */ <div lang="a-b"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[missingattr] /* sanity check (no match) */ <div foo="BAR"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[missingattr] /* sanity check (no match) */ <div foo="BAR"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[|foo='bar' i] <div foo="x" {a}foo="BAR"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[|foo='bar' i] <div foo="x" {a}foo="BAR"> with querySelector in standards mode
+attribute-selectors/attribute-case/semantics.html	[|foo='bar' s] <div foo="x" {a}foo="BAR"> in standards mode
+attribute-selectors/attribute-case/semantics.html	[|foo='bar' s] <div foo="x" {a}foo="BAR"> with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[*|baz='quux' s] in standards mode
+attribute-selectors/attribute-case/syntax.html	[*|baz='quux' s] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[*|foo='bar' i] in standards mode
+attribute-selectors/attribute-case/syntax.html	[*|foo='bar' i] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[baz$='quux' s] in standards mode
+attribute-selectors/attribute-case/syntax.html	[baz$='quux' s] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[baz*='quux' s] in standards mode
+attribute-selectors/attribute-case/syntax.html	[baz*='quux' s] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[baz="quux" s] in standards mode
+attribute-selectors/attribute-case/syntax.html	[baz="quux" s] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[baz='quux' /**/ s] in standards mode
+attribute-selectors/attribute-case/syntax.html	[baz='quux' /**/ s] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[baz='quux' S] in standards mode
+attribute-selectors/attribute-case/syntax.html	[baz='quux' S] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[baz='quux' \\53] in standards mode
+attribute-selectors/attribute-case/syntax.html	[baz='quux' \\53] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[baz='quux' \\73] in standards mode
+attribute-selectors/attribute-case/syntax.html	[baz='quux' \\73] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[baz='quux' \\s] in standards mode
+attribute-selectors/attribute-case/syntax.html	[baz='quux' \\s] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[baz='quux' s /**/ ] in standards mode
+attribute-selectors/attribute-case/syntax.html	[baz='quux' s /**/ ] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[baz='quux' s ] in standards mode
+attribute-selectors/attribute-case/syntax.html	[baz='quux' s ] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[baz='quux' s] in standards mode
+attribute-selectors/attribute-case/syntax.html	[baz='quux' s] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[baz='quux'/**/s/**/] in standards mode
+attribute-selectors/attribute-case/syntax.html	[baz='quux'/**/s/**/] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[baz='quux'\ns\n] /* \\n */ in standards mode
+attribute-selectors/attribute-case/syntax.html	[baz='quux'\ns\n] /* \\n */ with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[baz='quux'\rs\r] /* \\r */ in standards mode
+attribute-selectors/attribute-case/syntax.html	[baz='quux'\rs\r] /* \\r */ with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[baz='quux'\ts\t] /* \\t */ in standards mode
+attribute-selectors/attribute-case/syntax.html	[baz='quux'\ts\t] /* \\t */ with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[baz='quux'] /* sanity check (valid) */ in standards mode
+attribute-selectors/attribute-case/syntax.html	[baz='quux'] /* sanity check (valid) */ with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[baz='quux's ] in standards mode
+attribute-selectors/attribute-case/syntax.html	[baz='quux's ] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[baz='quux's] in standards mode
+attribute-selectors/attribute-case/syntax.html	[baz='quux's] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[baz=quux s] in standards mode
+attribute-selectors/attribute-case/syntax.html	[baz=quux s] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[baz=quux/**/s] in standards mode
+attribute-selectors/attribute-case/syntax.html	[baz=quux/**/s] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[baz^='quux' s] in standards mode
+attribute-selectors/attribute-case/syntax.html	[baz^='quux' s] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[baz|='quux' s] in standards mode
+attribute-selectors/attribute-case/syntax.html	[baz|='quux' s] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[baz~='quux' s] in standards mode
+attribute-selectors/attribute-case/syntax.html	[baz~='quux' s] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo i ='bar'] in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo i ='bar'] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo i] in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo i] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo$='bar' i] in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo$='bar' i] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo*='bar' i] in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo*='bar' i] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo/**/i] in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo/**/i] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo= i 'bar'] in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo= i 'bar'] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo="bar" i] in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo="bar" i] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='BAR'] /* sanity check (valid) */ in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='BAR'] /* sanity check (valid) */ with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' 'i'] in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' 'i'] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' () i] in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' () i] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' (i)] in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' (i)] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' *] in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' *] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' *|i] in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' *|i] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' ,i] in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' ,i] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' /**/ i] in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' /**/ i] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' 1] in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' 1] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' 1i] in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' 1i] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' I] in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' I] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' [] i] in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' [] i] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' [i]] in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' [i]] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' \\*] in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' \\*] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' \\*|i] in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' \\*|i] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' \\49] in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' \\49] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' \\69] in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' \\69] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' \\\\69] in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' \\\\69] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' \\\\i] in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' \\\\i] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' \\i] in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' \\i] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' \\|i] in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' \\|i] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' i ()] in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' i ()] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' i /**/ ] in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' i /**/ ] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' i []] in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' i []] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' i ] in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' i ] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' i i] in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' i i] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' i {}] in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' i {}] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' i()] in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' i()] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' i,] in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' i,] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' i\0] /* \\0 */ in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' i\0] /* \\0 */ with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' i] in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' i] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' ii] in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' ii] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' ij] in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' ij] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' j] in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' j] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' url(i)] in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' url(i)] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' {i}] in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' {i}] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' {} i] in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' {} i] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' |i] in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' |i] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' İ] in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' İ] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' ı] in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar' ı] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar'/**/i/**/] in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar'/**/i/**/] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar'\ni\n] /* \\n */ in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar'\ni\n] /* \\n */ with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar'\ri\r] /* \\r */ in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar'\ri\r] /* \\r */ with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar'\ti\t] /* \\t */ in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar'\ti\t] /* \\t */ with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar']i in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar']i with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar'i ] in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar'i ] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar'i] in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo='bar'i] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo=bar i] in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo=bar i] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo=bar/**/i] in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo=bar/**/i] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo[ /* sanity check (invalid) */ in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo[ /* sanity check (invalid) */ with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo^='bar' i] in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo^='bar' i] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo|='bar' i] in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo|='bar' i] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo~='bar' i] in standards mode
+attribute-selectors/attribute-case/syntax.html	[foo~='bar' i] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[i foo='bar'] in standards mode
+attribute-selectors/attribute-case/syntax.html	[i foo='bar'] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[|baz='quux' s] in standards mode
+attribute-selectors/attribute-case/syntax.html	[|baz='quux' s] with querySelector in standards mode
+attribute-selectors/attribute-case/syntax.html	[|foo='bar' i] in standards mode
+attribute-selectors/attribute-case/syntax.html	[|foo='bar' i] with querySelector in standards mode
+attribute-selectors/attribute-case/value-case-sensitivity-svg.html	Empty-namespace element matches legacy attribute value case-sensitively.
+attribute-selectors/attribute-case/value-case-sensitivity-svg.html	HTML element matches legacy attribute value case-insensitively.
+attribute-selectors/attribute-case/value-case-sensitivity-svg.html	SVG element matches legacy attribute value case-sensitively (no match).
 attribute-selectors/style-attribute-selector.html	Dynamically change style with Element.setAttribute
 attribute-selectors/style-attribute-selector.html	Dynamically change style with Element.style
 attribute-selectors/style-attribute-selector.html	Dynamically change style with Element.style.property
@@ -16,6 +548,75 @@ attribute-selectors/style-attribute-selector.html	Initially no style attribute t
 attribute-selectors/style-attribute-selector.html	Match style attribute with background value
 attribute-selectors/style-attribute-selector.html	Match style attribute with empty value
 attribute-selectors/style-attribute-selector.html	Match style attribute with no value
+child-indexed-during-parse.html	:last-child against an element still being parsed
+child-indexed-during-parse.html	:last-of-type against an element still being parsed
+child-indexed-during-parse.html	:nth-last-child(1) against an element still being parsed
+child-indexed-during-parse.html	:nth-last-of-type(1) against an element still being parsed
+child-indexed-during-parse.html	:only-child against an element still being parsed
+child-indexed-during-parse.html	:only-of-type against an element still being parsed
+child-indexed-pseudo-class.html	Expected DIV element to match :first-child with matches
+child-indexed-pseudo-class.html	Expected DIV element to match :first-child with matches, querySelector(), and querySelectorAll()
+child-indexed-pseudo-class.html	Expected DIV element to match :first-of-type with matches
+child-indexed-pseudo-class.html	Expected DIV element to match :first-of-type with matches, querySelector(), and querySelectorAll()
+child-indexed-pseudo-class.html	Expected DIV element to match :last-child with matches
+child-indexed-pseudo-class.html	Expected DIV element to match :last-child with matches, querySelector(), and querySelectorAll()
+child-indexed-pseudo-class.html	Expected DIV element to match :last-of-type with matches
+child-indexed-pseudo-class.html	Expected DIV element to match :last-of-type with matches, querySelector(), and querySelectorAll()
+child-indexed-pseudo-class.html	Expected DIV element to match :nth-child(1) with matches
+child-indexed-pseudo-class.html	Expected DIV element to match :nth-child(1) with matches, querySelector(), and querySelectorAll()
+child-indexed-pseudo-class.html	Expected DIV element to match :nth-child(n) with matches
+child-indexed-pseudo-class.html	Expected DIV element to match :nth-child(n) with matches, querySelector(), and querySelectorAll()
+child-indexed-pseudo-class.html	Expected DIV element to match :nth-last-child(1) with matches
+child-indexed-pseudo-class.html	Expected DIV element to match :nth-last-child(1) with matches, querySelector(), and querySelectorAll()
+child-indexed-pseudo-class.html	Expected DIV element to match :nth-last-child(n) with matches
+child-indexed-pseudo-class.html	Expected DIV element to match :nth-last-child(n) with matches, querySelector(), and querySelectorAll()
+child-indexed-pseudo-class.html	Expected DIV element to match :nth-last-of-type(1) with matches
+child-indexed-pseudo-class.html	Expected DIV element to match :nth-last-of-type(1) with matches, querySelector(), and querySelectorAll()
+child-indexed-pseudo-class.html	Expected DIV element to match :nth-last-of-type(n) with matches
+child-indexed-pseudo-class.html	Expected DIV element to match :nth-last-of-type(n) with matches, querySelector(), and querySelectorAll()
+child-indexed-pseudo-class.html	Expected DIV element to match :nth-of-type(1) with matches
+child-indexed-pseudo-class.html	Expected DIV element to match :nth-of-type(1) with matches, querySelector(), and querySelectorAll()
+child-indexed-pseudo-class.html	Expected DIV element to match :nth-of-type(n) with matches
+child-indexed-pseudo-class.html	Expected DIV element to match :nth-of-type(n) with matches, querySelector(), and querySelectorAll()
+child-indexed-pseudo-class.html	Expected DIV element to match :only-child with matches
+child-indexed-pseudo-class.html	Expected DIV element to match :only-child with matches, querySelector(), and querySelectorAll()
+child-indexed-pseudo-class.html	Expected DIV element to match :only-of-type with matches
+child-indexed-pseudo-class.html	Expected DIV element to match :only-of-type with matches, querySelector(), and querySelectorAll()
+child-indexed-pseudo-class.html	Expected DIV element to not match :nth-child(0) with matches
+child-indexed-pseudo-class.html	Expected DIV element to not match :nth-child(0) with matches, querySelector(), and querySelectorAll()
+child-indexed-pseudo-class.html	Expected DIV element to not match :nth-child(2) with matches
+child-indexed-pseudo-class.html	Expected DIV element to not match :nth-child(2) with matches, querySelector(), and querySelectorAll()
+child-indexed-pseudo-class.html	Expected DIV element to not match :nth-last-child(2) with matches
+child-indexed-pseudo-class.html	Expected DIV element to not match :nth-last-child(2) with matches, querySelector(), and querySelectorAll()
+child-indexed-pseudo-class.html	Expected DIV element to not match :nth-last-of-type(2) with matches
+child-indexed-pseudo-class.html	Expected DIV element to not match :nth-last-of-type(2) with matches, querySelector(), and querySelectorAll()
+child-indexed-pseudo-class.html	Expected DIV element to not match :nth-of-type(2) with matches
+child-indexed-pseudo-class.html	Expected DIV element to not match :nth-of-type(2) with matches, querySelector(), and querySelectorAll()
+child-indexed-pseudo-class.html	Expected HTML element to match :first-child with matches, querySelector(), and querySelectorAll()
+child-indexed-pseudo-class.html	Expected HTML element to match :first-of-type with matches, querySelector(), and querySelectorAll()
+child-indexed-pseudo-class.html	Expected HTML element to match :last-child with matches, querySelector(), and querySelectorAll()
+child-indexed-pseudo-class.html	Expected HTML element to match :last-of-type with matches, querySelector(), and querySelectorAll()
+child-indexed-pseudo-class.html	Expected HTML element to match :nth-child(1) with matches, querySelector(), and querySelectorAll()
+child-indexed-pseudo-class.html	Expected HTML element to match :nth-child(n) with matches, querySelector(), and querySelectorAll()
+child-indexed-pseudo-class.html	Expected HTML element to match :nth-last-child(1) with matches, querySelector(), and querySelectorAll()
+child-indexed-pseudo-class.html	Expected HTML element to match :nth-last-child(n) with matches, querySelector(), and querySelectorAll()
+child-indexed-pseudo-class.html	Expected HTML element to match :nth-last-of-type(1) with matches, querySelector(), and querySelectorAll()
+child-indexed-pseudo-class.html	Expected HTML element to match :nth-last-of-type(n) with matches, querySelector(), and querySelectorAll()
+child-indexed-pseudo-class.html	Expected HTML element to match :nth-of-type(1) with matches, querySelector(), and querySelectorAll()
+child-indexed-pseudo-class.html	Expected HTML element to match :nth-of-type(n) with matches, querySelector(), and querySelectorAll()
+child-indexed-pseudo-class.html	Expected HTML element to match :only-child with matches, querySelector(), and querySelectorAll()
+child-indexed-pseudo-class.html	Expected HTML element to match :only-of-type with matches, querySelector(), and querySelectorAll()
+child-indexed-pseudo-class.html	Expected HTML element to not match :nth-child(0) with matches, querySelector(), and querySelectorAll()
+child-indexed-pseudo-class.html	Expected HTML element to not match :nth-child(2) with matches, querySelector(), and querySelectorAll()
+child-indexed-pseudo-class.html	Expected HTML element to not match :nth-last-child(2) with matches, querySelector(), and querySelectorAll()
+child-indexed-pseudo-class.html	Expected HTML element to not match :nth-last-of-type(2) with matches, querySelector(), and querySelectorAll()
+child-indexed-pseudo-class.html	Expected HTML element to not match :nth-of-type(2) with matches, querySelector(), and querySelectorAll()
+class-prefix-selector-matching-quirks.tentative.html	sanity check: a regular class selector matches case-insensitively in quirks mode, regardless of the case used in the selector or the markup
+class-prefix-selector-matching-quirks.tentative.html	this test runs in quirks mode
+class-selector-change.html	toggle class sync
+class-selector-escape-exclamation.html	Class selector with escaped exclamation mark should parse correctly
+dir-pseudo-on-bdi-element.html	bdi element with dir=ltr content attribute
+dir-pseudo-on-bdi-element.html	bdi element with dir=rtl content attribute
 dir-selector-auto.html	Initial  directionality of element div1 is ltr
 dir-selector-auto.html	Initial  directionality of element div1_1 is ltr
 dir-selector-auto.html	Initial  directionality of element div3 is ltr
@@ -30,8 +631,28 @@ dir-selector-auto.html	Updated  directionality of element div1 is ltr
 dir-selector-auto.html	Updated  directionality of element div1_1 is ltr
 dir-selector-auto.html	Updated  directionality of element div2 is ltr
 dir-selector-auto.html	Updated  directionality of element div3 is ltr
+dir-selector-querySelector.html	:dir() allows any ident value but strings other than ltr/rtl don't match
 dir-selector-querySelector.html	:dir() works in complex selectors
 dir-selector-querySelector.html	:dir() works in compound selectors
+first-child.html	A comment node should be ignored.
+first-child.html	Non-whitespace text node should be ignored.
+first-child.html	The second child should not be matched.
+first-child.html	There is the second child element.
+first-child.html	Whitespace nodes should be ignored.
+first-of-type.html	A child of the previous element should not affect.
+first-of-type.html	A previous element of the parent should not affect.
+first-of-type.html	Dynamic insertion and removal
+first-of-type.html	The parent element of the same type should not affect.
+first-of-type.html	The second child element of the same type should not match, the first child has case-different tag name.
+first-of-type.html	The second child element of the same type should not match.
+first-of-type.html	There is a prior child element of another type.
+first-of-type.html	Thre is another child element of the same type.
+first-of-type.html	Whitespace nodes should be ignored.
+focus-visible-024.html	":focus-visible" should be a valid selector
+focus-within-009.html	Detach 'container1' from the document
+focus-within-009.html	Initial State
+focus-within-009.html	Move 'target1' in 'container2'
+focus-within-009.html	Try to focus 'target1'
 has-argument-with-explicit-scope.html	.a:has(:scope) .c and :is(.a :scope .c) returns same elements on scope2
 has-argument-with-explicit-scope.html	.a:has(:scope) .c matches expected elements on scope2
 has-argument-with-explicit-scope.html	.c:has(:is(:scope .d)) and .c:has(.d) returns same elements on scope1
@@ -109,6 +730,47 @@ has-relative-argument.html	.y:has(.g .h) matches expected elements
 has-relative-argument.html	.y:has(> .g .h) .i matches expected elements
 has-relative-argument.html	.y:has(> .g .h) matches expected elements
 has-where-computed.html	getComputedStyle()
+i18n/css3-selectors-lang-001.html	A :lang value that matches an identical lang attribute value on the same element will produce styling.
+i18n/css3-selectors-lang-002.html	A :lang value that matches an identical lang attribute value on a parent element will produce styling.
+i18n/css3-selectors-lang-004.html	A :lang value will match a lang attribute value regardless of case differences.
+i18n/css3-selectors-lang-005.html	A :lang value will match a lang attribute value when the latter contains additional subtags.
+i18n/css3-selectors-lang-006.html	A :lang value will NOT match a lang attribute value when the former contains more subtags.
+i18n/css3-selectors-lang-007.html	When the :lang value uses a single subtag, it will NOT match against an attribute value where it appears in a different position.
+i18n/css3-selectors-lang-008.html	A :lang value with language and region subtags will match a lang attribute value with the same subtags.
+i18n/css3-selectors-lang-009.html	A :lang value with a multiple subtags will match a lang attribute value with multiple subtags as long as the first part is the same.
+i18n/css3-selectors-lang-010.html	A :lang value and a lang attribute value will NOT match if their region subtags differ.
+i18n/css3-selectors-lang-011.html	A :lang value with language, script and region subtags will match a lang attribute value with the same language, script and region subtags.
+i18n/css3-selectors-lang-012.html	A :lang value with language, script and region subtags will NOT match a lang attribute value with the script subtag missing.
+i18n/css3-selectors-lang-014.html	A :lang value with language and region subtags will match a lang attribute value with language, script and region subtags under CSS Selectors 4, but not Selectors 3.
+i18n/css3-selectors-lang-015.html	A :lang value will match a lang attribute value regardless of case differences in the script tag.
+i18n/css3-selectors-lang-021.html	A lang|= value that matches an identical lang attribute value on the same element will produce styling.
+i18n/css3-selectors-lang-022.html	A lang|= value that matches an identical lang attribute value on the parent element will NOT produce styling.
+i18n/css3-selectors-lang-024.html	A lang|= value will match a lang attribute value regardless of case differences.
+i18n/css3-selectors-lang-025.html	A lang|= value will match a lang attribute value when the latter contains additional subtags.
+i18n/css3-selectors-lang-026.html	A lang|= value will NOT match a lang attribute value when the former contains more subtags.
+i18n/css3-selectors-lang-027.html	When the lang|= value uses a single subtag, it will NOT match against an attribute value where it appears in a different position.
+i18n/css3-selectors-lang-028.html	A lang|= value with language and region subtags will match a lang attribute value with the same subtags.
+i18n/css3-selectors-lang-029.html	A lang|= value with a multiple subtags will match a lang attribute value with multiple subtags as long as the first part is the same.
+i18n/css3-selectors-lang-030.html	A lang|= value and a lang attribute value will NOT match if their region subtags differ.
+i18n/css3-selectors-lang-031.html	A lang|= value with language, script and region subtags will match a lang attribute value with the same language, script and region subtags.
+i18n/css3-selectors-lang-032.html	A lang|= value with language, script and region subtags will NOT match a lang attribute value with the script subtag missing.
+i18n/css3-selectors-lang-034.html	A lang|= value with language and region subtags will NOT match a lang attribute value with language, script and region subtags.
+i18n/css3-selectors-lang-035.html	A lang|= value will match a lang attribute value regardless of case differences in the script tag.
+i18n/css3-selectors-lang-036.html	A [lang|='es'] value that matches an identical xml:lang attribute value will NOT produce styling in pages served as HTML.
+i18n/css3-selectors-lang-041.html	A lang= value that matches an identical lang attribute value on the same element will produce styling.
+i18n/css3-selectors-lang-042.html	A lang|= value that matches an identical lang attribute value on the parent element will NOT produce styling.
+i18n/css3-selectors-lang-044.html	A lang= value will match a lang attribute value regardless of case differences.
+i18n/css3-selectors-lang-045.html	A lang= value will NOT match a lang attribute value when the latter contains additional subtags.
+i18n/css3-selectors-lang-046.html	A lang= value will NOT match a lang attribute value when the former contains more subtags.
+i18n/css3-selectors-lang-047.html	When the lang= value uses a single subtag, it will NOT match against an attribute value where it appears in a different position.
+i18n/css3-selectors-lang-048.html	A lang= value with language and region subtags will match a lang attribute value with the same subtags.
+i18n/css3-selectors-lang-049.html	A lang= value with multiple subtags will NOT match a lang attribute value with multiple subtags if the latter has more subtags, even if the first two subtags are the same.
+i18n/css3-selectors-lang-050.html	A lang= value and a lang attribute value will NOT match if their region subtags differ.
+i18n/css3-selectors-lang-051.html	A lang= value with language, script and region subtags will match a lang attribute value with the same language, script and region subtags.
+i18n/css3-selectors-lang-052.html	A lang= value with language, script and region subtags will NOT match a lang attribute value with the script subtag missing.
+i18n/css3-selectors-lang-054.html	A lang= value with language and region subtags will NOT match a lang attribute value with language, script and region subtags.
+i18n/css3-selectors-lang-055.html	A lang= value will match a lang attribute value regardless of case differences in the script tag.
+i18n/css3-selectors-lang-056.html	A [lang='es'] value that matches an identical xml:lang attribute value will NOT produce styling in pages served as HTML.
 i18n/lang-pseudo-class-disconnected.html	:lang pseudo class should work in a disconnected subtree
 invalidation/any-link-pseudo.html	Style was recalculated for the :any-link pseudo class.
 invalidation/attribute-or-elemental-selectors-in-has.html	add "div > descendant" to #div_subject: div#div_subject.color
@@ -238,6 +900,8 @@ invalidation/empty-pseudo-in-has.html	Remove div from div.#child
 invalidation/empty-pseudo-in-has.html	Remove text from div.#child
 invalidation/enabled-disabled.html	Element updates when disabled
 invalidation/enabled-disabled.html	Element updates when enabled
+invalidation/first-child-last-child.html	Adding multiple nodes at once should invalidate :first-child correctly.
+invalidation/first-child-last-child.html	Adding multiple nodes at once should invalidate :last-child correctly.
 invalidation/has-css-nesting-shared.html	remove .test from trigger1 - check subject1_1
 invalidation/has-css-nesting-shared.html	remove .test from trigger1 - check subject1_2
 invalidation/has-css-nesting-shared.html	remove .test from trigger2 - check subject2_1
@@ -1733,6 +2397,10 @@ invalidation/host-has-shadow-tree-element-at-subject-position.html	Initial color
 invalidation/input-pseudo-classes-in-has.html	:disabled invalidation
 invalidation/input-pseudo-classes-in-has.html	:read-only invalidation
 invalidation/input-pseudo-classes-in-has.html	:required invalidation
+invalidation/insert-sibling-001.html	Remove/Insert earlier sibling
+invalidation/insert-sibling-002.html	Remove/Insert adjacent sibling of parent
+invalidation/insert-sibling-003.html	Remove/Insert earlier sibling of ancestor
+invalidation/insert-sibling-004.html	Remove/Insert earlier sibling of parent
 invalidation/is-pseudo-containing-complex-in-has.html	[ .blue:has(~ #indirect_next:is(.p + .f_has_scope ~ .g)) ] #direct_next.classList.add('f_has_scope') : check #has_scope color
 invalidation/is-pseudo-containing-complex-in-has.html	[ .blue:has(~ #indirect_next:is(.p + .f_has_scope ~ .g)) ] #direct_next.classList.add('f_has_scope') : check matches (true)
 invalidation/is-pseudo-containing-complex-in-has.html	[ .blue:has(~ #indirect_next:is(.p + .f_has_scope ~ .g)) ] #direct_next.classList.remove('f_has_scope') : check #has_scope color
@@ -2217,6 +2885,8 @@ invalidation/is.html	Test specificity of :is().
 invalidation/link-pseudo-class-in-has.html	:any-link & :link pseudo-class invalidation with an HTML link
 invalidation/link-pseudo-in-has.html	CSS Selectors Invalidation: :link, :visited :any-link, pseudo-class in :has() argument
 invalidation/location-pseudo-classes-in-has.html	CSS Selectors Invalidation: location pseudo classes in :has() argument
+invalidation/not-001.html	Invalidation of sibling combinators in :not()
+invalidation/not-001.html	precondition
 invalidation/not-002.html	Invalidate :not() for complex selector arguments.
 invalidation/not-002.html	Invalidate :not() for compound selector arguments.
 invalidation/not-002.html	Invalidate :not() for simple selector arguments.
@@ -2642,6 +3312,8 @@ invalidation/not-pseudo-containing-sibling-relationship-in-has.html	Initially re
 invalidation/nth-child-whole-subtree.html	CSS Selectors Invalidation: :nth-child(... of :not()) combined with whole subtree invalidation
 invalidation/placeholder-shown.html	Initially no placeholder text
 invalidation/placeholder-shown.html	Removed placeholder attribute
+invalidation/quirks-mode-stylesheet-dynamic-add-001.html	Style should've changed to a green background
+invalidation/selectorText-dynamic-001.html	Style should be recomputed correctly when the selector it depends on changes
 invalidation/sheet-going-away-001.html	Style should be recomputed correctly when the stylesheet it depends on goes away
 invalidation/sibling.html	Adjacent class
 invalidation/sibling.html	Adjacent universal
@@ -2795,6 +3467,20 @@ is-where-not.html	:not(:is(svg|div)) matches expected elements
 is-where-not.html	:not(:where(#b)) matches expected elements
 is-where-not.html	:not(:where(:root #c)) matches expected elements
 is-where-pseudo-classes.html	:is() combined with pseudo-classes
+last-child.html	A comment node should be ignored.
+last-child.html	Non-whitespace text node should be ignored.
+last-child.html	The first child should not be matched.
+last-child.html	There is a prior child element.
+last-child.html	Whitespace nodes should be ignored.
+last-of-type.html	A child of the next element should not affect.
+last-of-type.html	A next element of the parent should not affect.
+last-of-type.html	Dynamic insertion and removal
+last-of-type.html	The first child element of the same type should not match, the last child has a case-different tag name.
+last-of-type.html	The first child element of the same type should not match.
+last-of-type.html	The parent element of the same type should not affect.
+last-of-type.html	There is a posterior child element of another type.
+last-of-type.html	Thre is another child element of the same type.
+last-of-type.html	Whitespace nodes should be ignored.
 missing-right-token.html	attribute selectors with missing right tokens succeed
 not-complex.html	:not(#a #d) matches expected elements
 not-complex.html	:not(#a) matches expected elements
@@ -2816,8 +3502,371 @@ not-complex.html	:not(div, span) matches expected elements
 not-complex.html	:not(div:nth-child(1)) matches expected elements
 not-complex.html	:not(main > div) matches expected elements
 not-complex.html	:not(span, p) matches expected elements
+nth-child-large-anplusb-clamp.html	a term (DimensionToken path) is clamped to INT_MAX
+nth-child-large-anplusb-clamp.html	b term (NumberToken path) is clamped to INT_MAX
+nth-child-large-anplusb-clamp.html	b term following an a coefficient is clamped to INT_MAX
 nth-last-child-invalid.html	CSS Selectors: :nth-last-child() with no argument
 nth-of-type-namespace.html	:nth-of-type selectors matching takes element namespace into account (http://www.w3.org/1999/xhtml)
+only-child.html	A comment node should be ignored.
+only-child.html	Dynamic addition and removal
+only-child.html	Non-whitespace text node should be ignored.
+only-child.html	There is another child element.
+only-child.html	Whitespace nodes should be ignored.
+only-of-type.html	A comment node should be ignored.
+only-of-type.html	Dynamic addition and removal
+only-of-type.html	Non-whitespace text node should be ignored.
+only-of-type.html	There is another child element of a different type.
+only-of-type.html	Whitespace nodes should be ignored.
+parsing/invalid-pseudos.html	":-internal-animating-full-screen-transition" should be an invalid selector
+parsing/invalid-pseudos.html	":-internal-fullscreen-document" should be an invalid selector
+parsing/invalid-pseudos.html	":-internal-html-document" should be an invalid selector
+parsing/invalid-pseudos.html	":-internal-media-document" should be an invalid selector
+parsing/invalid-pseudos.html	":-khtml-drag" should be an invalid selector
+parsing/invalid-pseudos.html	":-webkit-animating-full-screen-transition" should be an invalid selector
+parsing/invalid-pseudos.html	":-webkit-full-page-media" should be an invalid selector
+parsing/invalid-pseudos.html	":-webkit-full-screen-ancestor" should be an invalid selector
+parsing/invalid-pseudos.html	":-webkit-full-screen-controls-hidden" should be an invalid selector
+parsing/invalid-pseudos.html	":-webkit-full-screen-document" should be an invalid selector
+parsing/invalid-pseudos.html	"::-apple-attachment-controls-container" should be an invalid selector
+parsing/invalid-pseudos.html	"::-internal-loading-auto-fill-button" should be an invalid selector
+parsing/parse-anplusb.html	:nth-child(  12 n ) should not parse
+parsing/parse-anplusb.html	:nth-child(  N- 123) should be parsed and serialized correctly
+parsing/parse-anplusb.html	:nth-child(  n +12 3) should not parse
+parsing/parse-anplusb.html	:nth-child( +n + 7 ) should be parsed and serialized correctly
+parsing/parse-anplusb.html	:nth-child( 23n\n\n+\n\n123 ) should be parsed and serialized correctly
+parsing/parse-anplusb.html	:nth-child(+ 1n) should not parse
+parsing/parse-anplusb.html	:nth-child(+ n + 7) should not parse
+parsing/parse-anplusb.html	:nth-child(+12 N ) should not parse
+parsing/parse-anplusb.html	:nth-child(+12N -- 1) should not parse
+parsing/parse-anplusb.html	:nth-child(+12n-0+1) should not parse
+parsing/parse-anplusb.html	:nth-child(+n+3) should be parsed and serialized correctly
+parsing/parse-anplusb.html	:nth-child(-1n- b1) should not parse
+parsing/parse-anplusb.html	:nth-child(-n -b1) should not parse
+parsing/parse-anplusb.html	:nth-child(-n) should be parsed and serialized correctly
+parsing/parse-anplusb.html	:nth-child(-n+0) should be parsed and serialized correctly
+parsing/parse-anplusb.html	:nth-child(-n+n) should not parse
+parsing/parse-anplusb.html	:nth-child(-n-+1) should not parse
+parsing/parse-anplusb.html	:nth-child(-n-13b1) should not parse
+parsing/parse-anplusb.html	:nth-child(-n\n- 1) should be parsed and serialized correctly
+parsing/parse-anplusb.html	:nth-child(1n+0) should be parsed and serialized correctly
+parsing/parse-anplusb.html	:nth-child(N) should be parsed and serialized correctly
+parsing/parse-anplusb.html	:nth-child(n) should be parsed and serialized correctly
+parsing/parse-anplusb.html	:nth-child(n+0) should be parsed and serialized correctly
+parsing/parse-anplusb.html	:nth-child(n- 1 2) should not parse
+parsing/parse-anplusb.html	:nth-child(n- 10) should be parsed and serialized correctly
+parsing/parse-anplusb.html	:nth-child(n-+1) should not parse
+parsing/parse-anplusb.html	:nth-child(n-1n) should not parse
+parsing/parse-anplusb.html	:nth-child(n-b1) should not parse
+parsing/parse-anplusb.html	:nth-last-child(  12 n ) should not parse
+parsing/parse-anplusb.html	:nth-last-child(  N- 123) should be parsed and serialized correctly
+parsing/parse-anplusb.html	:nth-last-child(  n +12 3) should not parse
+parsing/parse-anplusb.html	:nth-last-child( +n + 7 ) should be parsed and serialized correctly
+parsing/parse-anplusb.html	:nth-last-child( 23n\n\n+\n\n123 ) should be parsed and serialized correctly
+parsing/parse-anplusb.html	:nth-last-child(+ 1n) should not parse
+parsing/parse-anplusb.html	:nth-last-child(+ n + 7) should not parse
+parsing/parse-anplusb.html	:nth-last-child(+12 N ) should not parse
+parsing/parse-anplusb.html	:nth-last-child(+12N -- 1) should not parse
+parsing/parse-anplusb.html	:nth-last-child(+12n-0+1) should not parse
+parsing/parse-anplusb.html	:nth-last-child(+n+3) should be parsed and serialized correctly
+parsing/parse-anplusb.html	:nth-last-child(-1n- b1) should not parse
+parsing/parse-anplusb.html	:nth-last-child(-n -b1) should not parse
+parsing/parse-anplusb.html	:nth-last-child(-n) should be parsed and serialized correctly
+parsing/parse-anplusb.html	:nth-last-child(-n+0) should be parsed and serialized correctly
+parsing/parse-anplusb.html	:nth-last-child(-n+n) should not parse
+parsing/parse-anplusb.html	:nth-last-child(-n-+1) should not parse
+parsing/parse-anplusb.html	:nth-last-child(-n-13b1) should not parse
+parsing/parse-anplusb.html	:nth-last-child(-n\n- 1) should be parsed and serialized correctly
+parsing/parse-anplusb.html	:nth-last-child(1n+0) should be parsed and serialized correctly
+parsing/parse-anplusb.html	:nth-last-child(N) should be parsed and serialized correctly
+parsing/parse-anplusb.html	:nth-last-child(n) should be parsed and serialized correctly
+parsing/parse-anplusb.html	:nth-last-child(n+0) should be parsed and serialized correctly
+parsing/parse-anplusb.html	:nth-last-child(n- 1 2) should not parse
+parsing/parse-anplusb.html	:nth-last-child(n- 10) should be parsed and serialized correctly
+parsing/parse-anplusb.html	:nth-last-child(n-+1) should not parse
+parsing/parse-anplusb.html	:nth-last-child(n-1n) should not parse
+parsing/parse-anplusb.html	:nth-last-child(n-b1) should not parse
+parsing/parse-anplusb.html	:nth-last-of-type(  12 n ) should not parse
+parsing/parse-anplusb.html	:nth-last-of-type(  N- 123) should be parsed and serialized correctly
+parsing/parse-anplusb.html	:nth-last-of-type(  n +12 3) should not parse
+parsing/parse-anplusb.html	:nth-last-of-type( +n + 7 ) should be parsed and serialized correctly
+parsing/parse-anplusb.html	:nth-last-of-type( 23n\n\n+\n\n123 ) should be parsed and serialized correctly
+parsing/parse-anplusb.html	:nth-last-of-type(+ 1n) should not parse
+parsing/parse-anplusb.html	:nth-last-of-type(+ n + 7) should not parse
+parsing/parse-anplusb.html	:nth-last-of-type(+12 N ) should not parse
+parsing/parse-anplusb.html	:nth-last-of-type(+12N -- 1) should not parse
+parsing/parse-anplusb.html	:nth-last-of-type(+12n-0+1) should not parse
+parsing/parse-anplusb.html	:nth-last-of-type(+n+3) should be parsed and serialized correctly
+parsing/parse-anplusb.html	:nth-last-of-type(-1n- b1) should not parse
+parsing/parse-anplusb.html	:nth-last-of-type(-n -b1) should not parse
+parsing/parse-anplusb.html	:nth-last-of-type(-n) should be parsed and serialized correctly
+parsing/parse-anplusb.html	:nth-last-of-type(-n+0) should be parsed and serialized correctly
+parsing/parse-anplusb.html	:nth-last-of-type(-n+n) should not parse
+parsing/parse-anplusb.html	:nth-last-of-type(-n-+1) should not parse
+parsing/parse-anplusb.html	:nth-last-of-type(-n-13b1) should not parse
+parsing/parse-anplusb.html	:nth-last-of-type(-n\n- 1) should be parsed and serialized correctly
+parsing/parse-anplusb.html	:nth-last-of-type(1n+0) should be parsed and serialized correctly
+parsing/parse-anplusb.html	:nth-last-of-type(N) should be parsed and serialized correctly
+parsing/parse-anplusb.html	:nth-last-of-type(n) should be parsed and serialized correctly
+parsing/parse-anplusb.html	:nth-last-of-type(n+0) should be parsed and serialized correctly
+parsing/parse-anplusb.html	:nth-last-of-type(n- 1 2) should not parse
+parsing/parse-anplusb.html	:nth-last-of-type(n- 10) should be parsed and serialized correctly
+parsing/parse-anplusb.html	:nth-last-of-type(n-+1) should not parse
+parsing/parse-anplusb.html	:nth-last-of-type(n-1n) should not parse
+parsing/parse-anplusb.html	:nth-last-of-type(n-b1) should not parse
+parsing/parse-anplusb.html	:nth-of-type(  12 n ) should not parse
+parsing/parse-anplusb.html	:nth-of-type(  N- 123) should be parsed and serialized correctly
+parsing/parse-anplusb.html	:nth-of-type(  n +12 3) should not parse
+parsing/parse-anplusb.html	:nth-of-type( +n + 7 ) should be parsed and serialized correctly
+parsing/parse-anplusb.html	:nth-of-type( 23n\n\n+\n\n123 ) should be parsed and serialized correctly
+parsing/parse-anplusb.html	:nth-of-type(+ 1n) should not parse
+parsing/parse-anplusb.html	:nth-of-type(+ n + 7) should not parse
+parsing/parse-anplusb.html	:nth-of-type(+12 N ) should not parse
+parsing/parse-anplusb.html	:nth-of-type(+12N -- 1) should not parse
+parsing/parse-anplusb.html	:nth-of-type(+12n-0+1) should not parse
+parsing/parse-anplusb.html	:nth-of-type(+n+3) should be parsed and serialized correctly
+parsing/parse-anplusb.html	:nth-of-type(-1n- b1) should not parse
+parsing/parse-anplusb.html	:nth-of-type(-n -b1) should not parse
+parsing/parse-anplusb.html	:nth-of-type(-n) should be parsed and serialized correctly
+parsing/parse-anplusb.html	:nth-of-type(-n+0) should be parsed and serialized correctly
+parsing/parse-anplusb.html	:nth-of-type(-n+n) should not parse
+parsing/parse-anplusb.html	:nth-of-type(-n-+1) should not parse
+parsing/parse-anplusb.html	:nth-of-type(-n-13b1) should not parse
+parsing/parse-anplusb.html	:nth-of-type(-n\n- 1) should be parsed and serialized correctly
+parsing/parse-anplusb.html	:nth-of-type(1n+0) should be parsed and serialized correctly
+parsing/parse-anplusb.html	:nth-of-type(N) should be parsed and serialized correctly
+parsing/parse-anplusb.html	:nth-of-type(n) should be parsed and serialized correctly
+parsing/parse-anplusb.html	:nth-of-type(n+0) should be parsed and serialized correctly
+parsing/parse-anplusb.html	:nth-of-type(n- 1 2) should not parse
+parsing/parse-anplusb.html	:nth-of-type(n- 10) should be parsed and serialized correctly
+parsing/parse-anplusb.html	:nth-of-type(n-+1) should not parse
+parsing/parse-anplusb.html	:nth-of-type(n-1n) should not parse
+parsing/parse-anplusb.html	:nth-of-type(n-b1) should not parse
+parsing/parse-attribute.html	"[*|att]" should be a valid selector
+parsing/parse-attribute.html	"[att$=val]" should be a valid selector
+parsing/parse-attribute.html	"[att*=val]" should be a valid selector
+parsing/parse-attribute.html	"[att=val]" should be a valid selector
+parsing/parse-attribute.html	"[att]" should be a valid selector
+parsing/parse-attribute.html	"[att^=val]" should be a valid selector
+parsing/parse-attribute.html	"[att|=val]" should be a valid selector
+parsing/parse-attribute.html	"[att~=val]" should be a valid selector
+parsing/parse-attribute.html	"[|att]" should be a valid selector
+parsing/parse-attribute.html	"a[href$=\\".html\\"]" should be a valid selector
+parsing/parse-attribute.html	"a[hreflang=fr]" should be a valid selector
+parsing/parse-attribute.html	"a[hreflang|='en']" should be a valid selector
+parsing/parse-attribute.html	"h1[title]" should be a valid selector
+parsing/parse-attribute.html	"object[type^=\\"image/\\"]" should be a valid selector
+parsing/parse-attribute.html	"p[title*=\\"hello\\"]" should be a valid selector
+parsing/parse-attribute.html	"span[class='example']" should be a valid selector
+parsing/parse-child.html	"body > p" should be a valid selector
+parsing/parse-child.html	"div ol>li p" should be a valid selector
+parsing/parse-class-prefix.tentative.html	".*" should be an invalid selector
+parsing/parse-class-prefix.tentative.html	".-*" should be an invalid selector
+parsing/parse-class-prefix.tentative.html	".foo*" should be an invalid selector
+parsing/parse-class-prefix.tentative.html	".foo- *" should be a valid selector
+parsing/parse-class-prefix.tentative.html	".foo-**" should be an invalid selector
+parsing/parse-class.html	"*.pastoral" should be a valid selector
+parsing/parse-class.html	".pastoral" should be a valid selector
+parsing/parse-class.html	"h1.pastoral" should be a valid selector
+parsing/parse-class.html	"p.pastoral.marine" should be a valid selector
+parsing/parse-descendant.html	"div * p" should be a valid selector
+parsing/parse-descendant.html	"div p *[href]" should be a valid selector
+parsing/parse-descendant.html	"h1 em" should be a valid selector
+parsing/parse-focus-visible.html	":focus-visible" should be a valid selector
+parsing/parse-focus-visible.html	":focus:not(:focus-visible)" should be a valid selector
+parsing/parse-focus-visible.html	"a:focus-visible" should be a valid selector
+parsing/parse-has-class-prefix.tentative.html	":has(.foo*)" should be an invalid selector
+parsing/parse-has-class-prefix.tentative.html	":has(.foo-*, .bar*)" should be an invalid selector
+parsing/parse-has-disallow-nesting-has-inside-has.html	".a:has(.b:has(.c))" should be an invalid selector
 parsing/parse-has-disallow-nesting-has-inside-has.html	CSS Selectors: The relational pseudo-class (disallow nesting :has() inside :has())
+parsing/parse-has-slotted.tentative.html	"::has-slotted(foo)" should be an invalid selector
+parsing/parse-has-slotted.tentative.html	":has-slotted()" should be an invalid selector
+parsing/parse-has-slotted.tentative.html	":has-slotted(0)" should be an invalid selector
+parsing/parse-has-slotted.tentative.html	":has-slotted(div > span)" should be an invalid selector
+parsing/parse-has.html	"*:has(.a)" should be a valid selector
+parsing/parse-has.html	".a .b:has(.c .d) .e" should be a valid selector
+parsing/parse-has.html	".a .b:has(.c .d)" should be a valid selector
+parsing/parse-has.html	".a .b:has(.c)" should be a valid selector
+parsing/parse-has.html	".a:has b" should be an invalid selector
+parsing/parse-has.html	".a:has" should be an invalid selector
+parsing/parse-has.html	".a:has(+ .b)" should be a valid selector
+parsing/parse-has.html	".a:has(.b) .c" should be a valid selector
+parsing/parse-has.html	".a:has(.b)" should be a valid selector
+parsing/parse-has.html	".a:has(.b):has(.c)" should be a valid selector
+parsing/parse-has.html	".a:has(.b:is(.c .d))" should be a valid selector
+parsing/parse-has.html	".a:has(:not(.b))" should be a valid selector
+parsing/parse-has.html	".a:has(> .b)" should be a valid selector
+parsing/parse-has.html	".a:has(~ .b)" should be a valid selector
+parsing/parse-has.html	".a:is(.b:has(.c) .d)" should be a valid selector
+parsing/parse-has.html	".a:not(:has(.b))" should be a valid selector
+parsing/parse-has.html	":has" should be an invalid selector
+parsing/parse-has.html	":has(#a)" should be a valid selector
+parsing/parse-has.html	":has()" should be an invalid selector
+parsing/parse-has.html	":has(*|*)" should be a valid selector
+parsing/parse-has.html	":has(.a)" should be a valid selector
+parsing/parse-has.html	":has(.a, 123)" should be an invalid selector
+parsing/parse-has.html	":has(123)" should be an invalid selector
+parsing/parse-has.html	":has(:hover)" should be a valid selector
+parsing/parse-has.html	":has([a=\\"b\\"])" should be a valid selector
+parsing/parse-has.html	":has([a])" should be a valid selector
+parsing/parse-has.html	":has([a|=\\"b\\"])" should be a valid selector
+parsing/parse-has.html	":has(a)" should be a valid selector
+parsing/parse-heading.html	":heading()" should be an invalid selector
+parsing/parse-heading.html	":heading(-n+3)" should be an invalid selector
+parsing/parse-heading.html	":heading(1.0)" should be an invalid selector
+parsing/parse-heading.html	":heading(1.4)" should be an invalid selector
+parsing/parse-heading.html	":heading(2 of .foo)" should be an invalid selector
+parsing/parse-heading.html	":heading(2, 3n)" should be an invalid selector
+parsing/parse-heading.html	":heading(2n of .foo)" should be an invalid selector
+parsing/parse-heading.html	":heading(2n)" should be an invalid selector
+parsing/parse-heading.html	":heading(2n+1)" should be an invalid selector
+parsing/parse-heading.html	":heading(2n+2)" should be an invalid selector
+parsing/parse-heading.html	":heading(2n, 3n)" should be an invalid selector
+parsing/parse-heading.html	":heading(calc(1))" should be an invalid selector
+parsing/parse-heading.html	":heading(even)" should be an invalid selector
+parsing/parse-heading.html	":heading(max(1, 2))" should be an invalid selector
+parsing/parse-heading.html	":heading(min(1, 2)" should be an invalid selector
+parsing/parse-heading.html	":heading(n)" should be an invalid selector
+parsing/parse-heading.html	":heading(odd)" should be an invalid selector
+parsing/parse-heading.html	":heading(var(--level))" should be an invalid selector
+parsing/parse-id.html	"#chapter1" should be a valid selector
+parsing/parse-id.html	"*#z98y" should be a valid selector
+parsing/parse-id.html	"h1#chapter1" should be a valid selector
+parsing/parse-is-where.html	":host(:is(div ))" should be a valid selector
+parsing/parse-is-where.html	":host(:is(div))" should be a valid selector
+parsing/parse-is-where.html	":host(:where(div ))" should be a valid selector
+parsing/parse-is-where.html	":host(:where(div))" should be a valid selector
+parsing/parse-is-where.html	":is(:hover, :active)" should be a valid selector
+parsing/parse-is-where.html	":is(:is(div))" should be a valid selector
+parsing/parse-is-where.html	":is(:where(div))" should be a valid selector
+parsing/parse-is-where.html	":is(div )" should be a valid selector
+parsing/parse-is-where.html	":is(div + bar, div ~ .baz)" should be a valid selector
+parsing/parse-is-where.html	":is(div) + bar" should be a valid selector
+parsing/parse-is-where.html	":is(div)::before" should be a valid selector
+parsing/parse-is-where.html	":is(div):hover" should be a valid selector
+parsing/parse-is-where.html	":not(:is(div .foo))" should be a valid selector
+parsing/parse-is-where.html	":not(:is(div))" should be a valid selector
+parsing/parse-is-where.html	":not(:where(div .foo))" should be a valid selector
+parsing/parse-is-where.html	":not(:where(div))" should be a valid selector
+parsing/parse-is-where.html	":where(:hover, :active)" should be a valid selector
+parsing/parse-is-where.html	":where(:is(div))" should be a valid selector
+parsing/parse-is-where.html	":where(:where(div))" should be a valid selector
+parsing/parse-is-where.html	":where(div )" should be a valid selector
+parsing/parse-is-where.html	":where(div + bar, div ~ .baz)" should be a valid selector
+parsing/parse-is-where.html	":where(div) + bar" should be a valid selector
+parsing/parse-is-where.html	":where(div)::before" should be a valid selector
+parsing/parse-is-where.html	":where(div):hover" should be a valid selector
+parsing/parse-is.html	".a.b ~ .c.d:is(span.e + .f, .g.h > .i.j .k)" should be a valid selector
+parsing/parse-is.html	".a.b ~ :is(.c.d ~ .e.f)" should be a valid selector
+parsing/parse-is.html	":is(#a)" should be a valid selector
+parsing/parse-is.html	":is(:hover,:focus)" should be a valid selector
+parsing/parse-is.html	":is(ul,ol,.list) > [hidden]" should be a valid selector
+parsing/parse-is.html	"a:is(:not(:hover))" should be a valid selector
+parsing/parse-not.html	"*:not(foo)" should be a valid selector
+parsing/parse-not.html	":host(:not(.a))" should be a valid selector
+parsing/parse-not.html	":not()" should be an invalid selector
+parsing/parse-not.html	":not(*|*)" should be a valid selector
+parsing/parse-not.html	":not(.a + .b)" should be a valid selector
+parsing/parse-not.html	":not(.a .b ~ c)" should be a valid selector
+parsing/parse-not.html	":not(.a .b ~ c, .d .e)" should be a valid selector
+parsing/parse-not.html	":not(.a .b)" should be a valid selector
+parsing/parse-not.html	":not(.a, :unknownpseudo)" should be an invalid selector
+parsing/parse-not.html	":not(::before)" should be an invalid selector
+parsing/parse-not.html	":not(:host(.a))" should be a valid selector
+parsing/parse-not.html	":not(:host(:not(.a)))" should be a valid selector
+parsing/parse-not.html	":not(:host)" should be a valid selector
+parsing/parse-not.html	":not(:hover)" should be a valid selector
+parsing/parse-not.html	":not(:link):not(:visited)" should be a valid selector
+parsing/parse-not.html	":not(:not())" should be an invalid selector
+parsing/parse-not.html	":not(:not(foo))" should be a valid selector
+parsing/parse-not.html	":not(:unknownpseudo)" should be an invalid selector
+parsing/parse-not.html	":not(:unknownpseudo, .a)" should be an invalid selector
+parsing/parse-not.html	":not([disabled],[selected])" should be a valid selector
+parsing/parse-not.html	":not([disabled][selected])" should be a valid selector
+parsing/parse-not.html	":not(span.a, div.b)" should be a valid selector
+parsing/parse-not.html	"button:not([disabled])" should be a valid selector
+parsing/parse-not.html	"foo:not(bar)" should be a valid selector
+parsing/parse-part.html	"::part(foo) + ::part(bar)" should be an invalid selector
+parsing/parse-part.html	"::part(foo):has(li)" should be an invalid selector
+parsing/parse-part.html	":part('foo')" should be an invalid selector
+parsing/parse-part.html	":part()" should be an invalid selector
+parsing/parse-part.html	":part(0)" should be an invalid selector
+parsing/parse-part.html	":part([foo])" should be an invalid selector
+parsing/parse-sibling.html	"h1 ~ pre" should be a valid selector
+parsing/parse-sibling.html	"h1.opener + h2" should be a valid selector
+parsing/parse-sibling.html	"math + p" should be a valid selector
+parsing/parse-slotted.html	"::slotted" should be an invalid selector
+parsing/parse-slotted.html	"::slotted()" should be an invalid selector
+parsing/parse-slotted.html	"::slotted(*)" should be a valid selector
+parsing/parse-slotted.html	"::slotted(.class)" should be a valid selector
+parsing/parse-slotted.html	"::slotted(0)" should be an invalid selector
+parsing/parse-slotted.html	"::slotted(:first-child)" should be a valid selector
+parsing/parse-slotted.html	"::slotted(:has(:first-child:last-child))" should be a valid selector
+parsing/parse-slotted.html	"::slotted(:hover)" should be a valid selector
+parsing/parse-slotted.html	"::slotted(:not(:nth-last-of-type(2)):not([slot=\\"foo\\"]))" should be a valid selector
+parsing/parse-slotted.html	"::slotted(:not(foo))" should be a valid selector
+parsing/parse-slotted.html	"::slotted([attr=\\"foo\\"])" should be a valid selector
+parsing/parse-slotted.html	"::slotted(bar)" should be a valid selector
+parsing/parse-slotted.html	"::slotted(foo) + ::slotted(bar)" should be an invalid selector
+parsing/parse-slotted.html	"::slotted(foo):dir(ltr)" should be an invalid selector
+parsing/parse-slotted.html	"::slotted(foo):first-child" should be an invalid selector
+parsing/parse-slotted.html	"::slotted(foo):lang(en)" should be an invalid selector
+parsing/parse-slotted.html	":slotted(foo)" should be an invalid selector
+parsing/parse-state.html	"::part(inner):state(bar)::after:state(foo)" should be an invalid selector
+parsing/parse-state.html	"::part(inner):state(bar)::before:state(foo)" should be an invalid selector
+parsing/parse-state.html	"::slotted(foo):state(foo)" should be an invalid selector
+parsing/parse-state.html	":state" should be an invalid selector
+parsing/parse-state.html	":state(" should be an invalid selector
+parsing/parse-state.html	":state()" should be an invalid selector
+parsing/parse-state.html	":state(0)" should be an invalid selector
+parsing/parse-state.html	":state(0rem)" should be an invalid selector
+parsing/parse-state.html	":state(:host)" should be an invalid selector
+parsing/parse-state.html	":state(foo(1))" should be an invalid selector
+parsing/parse-state.html	":state(url())" should be an invalid selector
+parsing/parse-state.html	"my-input::after:state(foo)" should be an invalid selector
+parsing/parse-state.html	"my-input::first-letter:state(foo)" should be an invalid selector
+parsing/parse-universal.html	"*" should be a valid selector
+parsing/parse-universal.html	"div *:first-child" should be a valid selector
+parsing/parse-universal.html	"div :first-child" should be a valid selector
+parsing/parse-where.html	".a.b ~ .c.d:where(span.e + .f, .g.h > .i.j .k)" should be a valid selector
+parsing/parse-where.html	".a.b ~ :where(.c.d ~ .e.f)" should be a valid selector
+parsing/parse-where.html	":where(#a)" should be a valid selector
+parsing/parse-where.html	":where(:hover,:focus)" should be a valid selector
+parsing/parse-where.html	":where(ul,ol,.list) > [hidden]" should be a valid selector
+parsing/parse-where.html	"a:where(:not(:hover))" should be a valid selector
+pseudo-enabled-disabled.html	:disabled should match to enabled controls
+pseudo-enabled-disabled.html	:enabeld should match to enabled controls
+pseudo-enabled-disabled.html	:not(:disabled) should match to enabled controls and non-controls
+pseudo-enabled-disabled.html	:not(:enabeld) should match to disabled controls and non-controls
+query/query-is.html	Selector '.a :is(.b, .c)" should find the expected elements
+query/query-is.html	Selector '.a :is(.c#d, .e)" should find the expected elements
+query/query-is.html	Selector '.a :is(.e+.f, .g>.b, .h)" should find the expected elements
+query/query-is.html	Selector '.a :is(:where(:where(.b ~ .c)))" should find the expected elements
+query/query-is.html	Selector '.a+:is(.b+.f, :is(.c>.e, .g))" should find the expected elements
+query/query-is.html	Selector '.b + :is(.c + .c + .c, .b + .c:not(span), .b + .c + .e) ~ .h" should find the expected elements
+query/query-where.html	Selector '.a :where(.b, .c)" should find the expected elements
+query/query-where.html	Selector '.a :where(.c#d, .e)" should find the expected elements
+query/query-where.html	Selector '.a :where(.e+.f, .g>.b, .h)" should find the expected elements
+query/query-where.html	Selector '.a :where(:is(:is(.b ~ .c)))" should find the expected elements
+query/query-where.html	Selector '.a+:where(.b+.f, :where(.c>.e, .g))" should find the expected elements
+query/query-where.html	Selector '.b + :where(.c + .c + .c, .b + .c:not(span), .b + .c + .e) ~ .h" should find the expected elements
+quirks-mode-import.html	Importing quirks mode element into standards mode document
+selector-after-font-family.html	:empty is a valid selector
+selector-specificity.html	!important flag
+selector-specificity.html	Basic
+selector-specificity.html	Logical :is()
+selector-specificity.html	Logical :where()
+selectors-4/lang-singleton-subtag-matching.html	:lang(cocoa-1) matches lang="cocoa-1-bar" (singleton "1" matches)
+selectors-4/lang-singleton-subtag-matching.html	:lang(cocoa-a) matches lang="cocoa-a-bar" (singleton "a" matches)
+selectors-4/lang-singleton-subtag-matching.html	:lang(cocoa-bar) does not match lang="cocoa-1-bar" (cannot skip past singleton "1")
+selectors-4/lang-singleton-subtag-matching.html	:lang(en-private) does not match lang="en-x-private" (cannot skip past singleton "x")
+selectors-4/lang-singleton-subtag-matching.html	:lang(en-x) matches lang="en-x-private" (private-use singleton)
+selectors-4/lang-singleton-subtag-matching.html	:lang(fr-standard) only matches lang="fr-standard" (not lang="fr-x-standard")
+selectors-4/lang-singleton-subtag-matching.html	:lang(fr-x) matches lang="fr-x" and lang="fr-x-standard" (singleton "x" matches)
+selectors-4/lang-singleton-subtag-matching.html	:lang(fr-x) matches the correct elements
+selectors-4/lang-singleton-subtag-matching.html	:lang(zh-x) matches both lang="zh-x" and lang="zh-x-foobar"
+selectors-attr-many-2.html	Selectors: Many attribute selectors, and one that is only set
 selectors-case-sensitive-001.html	CSS selector should match for Unicode uppercase element
 selectors-case-sensitive-001.html	`querySelector` should not use Unicode case-folding
+user-invalid.html	:user-error selector should not be supported
+webkit-pseudo-element.html	Nested pseudos are invalid
+x-pseudo-element.html	x-prefixed pseudo-elements should make the whole rule invalid
