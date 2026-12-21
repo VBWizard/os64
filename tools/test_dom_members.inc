@@ -664,6 +664,26 @@ static void members_steps_cases(void)
         "assert(e.ariaActiveDescendantElement===null,'a shadow tree\\'s element from the light tree is not');"
         "e.remove();t.remove();u.remove();host.remove();",
         "members: the aria element reflections");
+    /* A set of null clears what was set before it removes the attribute,
+     * so the element goes even when no attribute in no namespace is there
+     * to remove (Chrome 159 reads null at the end of both). The set writes
+     * by qualified name, so here it changes the namespaced attribute where
+     * Chrome makes a plain one beside it: `plain` reads Chrome's true the
+     * day DEBTS' "A reflection reads and writes its attribute by qualified
+     * name, in any namespace" is paid. */
+    dom_script(&f, MEMBERS_ASSERT
+        "var b=document.body,t=b.appendChild(document.createElement('i')),e=b.appendChild(document.createElement('b'));"
+        "e.setAttributeNS('urn:x','aria-activedescendant','');e.ariaActiveDescendantElement=t;"
+        "var plain=e.hasAttributeNS(null,'aria-activedescendant');"
+        "e.removeAttributeNS('urn:x','aria-activedescendant');"
+        "assert(!plain&&e.ariaActiveDescendantElement===t,'kept past the namespaced attribute\\'s removal');"
+        "e.ariaActiveDescendantElement=null;assert(e.ariaActiveDescendantElement===null,'null clears it');"
+        "e.setAttributeNS('urn:x','aria-labelledby','');e.ariaLabelledByElements=[t];"
+        "plain=e.hasAttributeNS(null,'aria-labelledby');e.removeAttributeNS('urn:x','aria-labelledby');"
+        "assert(!plain&&e.ariaLabelledByElements[0]===t,'a list kept past it');"
+        "e.ariaLabelledByElements=null;assert(e.ariaLabelledByElements===null,'and cleared by null');"
+        "e.remove();t.remove();",
+        "members: a set of null clears what was set, with no plain attribute to remove");
     /* A clone copies a clonable shadow root and a template's contents,
      * and with them their elements' nonce slots and their scripts' FORCE
      * ASYNC (Chrome 159, the kit's clonenonce and clonetemplate captures;

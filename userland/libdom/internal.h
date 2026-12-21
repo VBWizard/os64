@@ -313,8 +313,9 @@ typedef struct DValueMore {
      * no prototype, made at the first read or set of one, holding by
      * index the explicitly set elements' weak references and the cached
      * frozen arrays. A bit of
-     * `aria_cleared` per slot says its attribute changed since an element
-     * was set there, which clears what was set. */
+     * `aria_cleared` per slot says what was set there is cleared: its
+     * attribute changed, or the reflection was set to null, since an
+     * element was set there. */
     DValue *aria;
     uint8_t aria_cleared;
 } DValueMore;

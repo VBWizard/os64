@@ -195,9 +195,12 @@ them either. Chrome 159's answers on `pages/review1.html` are the rules:
   can change (an index accessor on `Array.prototype` sees none of it). An
   attribute change marks the slot cleared (`aria_cleared`, a bit a row)
   instead of touching the store, so the attribute door does no engine
-  work. `WeakRef` and its `deref` are the realm's own, captured at install
-  before a page can replace them. A page that never touches one pays
-  nothing.
+  work; a set of null marks it too, before it removes the attribute, as
+  HTML's setter clears the element first: the removal's change steps run
+  only for an attribute in no namespace, and there may be none (Chrome's
+  on `pages/arianull.html`). `WeakRef` and its `deref` are the realm's
+  own, captured at install before a page can replace them. A page that
+  never touches one pays nothing.
 - **Proof.** The host cases run the ariascope probe against Chrome's
   lines (`tools/members/chrome159_aria_scope.txt`) and the steps of each
   rule (`members_steps_cases`). WPT's `aria-element-reflection*.html` and

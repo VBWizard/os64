@@ -532,8 +532,8 @@ static int aria_store_put(JSContext *ctx, DValue *store, uint32_t at, JSValue va
 }
 
 /* Slot `slot`'s explicitly set element or elements: a WeakRef, an array
- * of them, or undefined for none, which an attribute change made so
- * (`aria_cleared`) or nothing ever set. */
+ * of them, or undefined for none: cleared (`aria_cleared`) or nothing
+ * ever set. */
 static JSValue aria_explicit(JSContext *ctx, DValue *entry, unsigned slot)
 {
     DValue *store = aria_store(ctx, entry, false);
@@ -673,16 +673,21 @@ static JSValue aria_elements_get(os64_dom_t *dom, JSContext *ctx, const os64_htm
 }
 
 /* A set: null, or undefined, which WebIDL converts to null for a nullable
- * type, removes the attribute and what was set; an element, or a sequence
- * of them, writes the attribute empty and is kept after it, since the
- * attribute's change is what clears the slot; kept by WeakRef, so the
+ * type, clears what was set and then removes the attribute, as HTML's
+ * setter does: the removal's change steps alone would leave the slot when
+ * there is no attribute in no namespace to remove; an element, or a
+ * sequence of them, writes the attribute empty and is kept after it, since
+ * the attribute's change is what clears the slot; kept by WeakRef, so the
  * reflection adds no hold of its own on an element. Anything else
  * is a TypeError, before anything changes. */
 static JSValue aria_set(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, DValue *entry,
                         const DMember *row, JSValueConst value)
 {
     unsigned slot = row->rule.number >> 8;
-    if (JS_IsNull(value) || JS_IsUndefined(value)) return set_text(dom, ctx, node, row->rule.attribute, NULL);
+    if (JS_IsNull(value) || JS_IsUndefined(value)) {
+        if (entry->more != NULL) entry->more->aria_cleared |= (uint8_t)(1u << slot);
+        return set_text(dom, ctx, node, row->rule.attribute, NULL);
+    }
     bool list = (row->rule.number & 0xFF) == S_ARIA_ELEMENTS;
     JSValue *items = NULL;
     size_t count = 0;
