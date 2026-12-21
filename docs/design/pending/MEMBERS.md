@@ -560,14 +560,12 @@ can change unnoticed:
     between AbstractRange and Range and puts CSSConditionRule and
     CSSGroupingRule above the rules that inherit them;
     `IntersectionObserverEntry.length` is 1 in yonder and 0 in Chrome.
-13. **The style object's names**: yonder puts its drawn names on
-    CSSStyleDeclaration.prototype as accessors in three spellings
-    (Firefox's shape, on its CSSStyleProperties). Chrome makes every name
-    an own data property of the declaration, `{value: "", writable,
-    enumerable, configurable}`, in all three spellings, listing only the
-    camel-case one (`calls.html`'s SP lines). Slice 1 takes Chrome's
-    shape (§ The style object), and this item leaves the list when it
-    lands.
+13. **The style object's names**: left the list with slice 1, which
+    took Chrome's shape (§ The style object). One part of it stays: an
+    expando on a style object lists before its indices, where Chrome lists
+    the indices first, because the engine lists an exotic object's own
+    names after its ordinary ones (every libdom collection's indices do
+    the same).
 
 Review 1 adds the differences its forms make on purpose:
 
@@ -732,8 +730,10 @@ review 1's additions (the sampled set's 46 Chrome-keyed rows cost only
 under a Chrome agent). The undrawn style names cost nothing per realm,
 and R4 removes the drawn names' accessors (about 900 in three spellings
 on the style prototype, and the computed prototype's set), which is
-where the experiment's largest cost was; slice 1 measures what that gives
-back.
+where the experiment's largest cost was. Slice 1 measured what that gave
+back (§ The style object, as measured): 726,816 B a realm, a quarter of
+the base, which pays for every member this design adds more than four
+times over.
 
 After start-up, a member nobody reads costs nothing: it is a property on a
 prototype, it adds no field to a node, a wrapper or a document, and a
@@ -777,41 +777,42 @@ Chrome 159's answers on `pages/review1.html`, which are the rules:
 | an expando | own, `ecw` | the same, ordinary |
 | `Object.keys`, `for…in` | the indices, then the camel names (`webkitFoo` for a `-webkit-` name, `float`, not `cssFloat`); `for…in` adds the prototype's enumerable members | the same set |
 
-**Spellings.** A name is found by turning its spelling into the dashed
-name in a stack buffer: a dashed spelling as it is (lowercase only, so
-`Color` is no name); a camel spelling by each capital becoming a dash and
-its lowercase letter, `Webkit` or `webkit` at the start becoming
-`-webkit`. `cssFloat` is the prototype's accessor and no own name, as in
-Chrome; `float` is the own name.
+**Spellings.** A name answers to its dashed spelling (lowercase only, so
+`Color` is no name), its camel-cased one, and a `-webkit-` name to both
+`Webkit` and `webkit` before its camel case. `cssFloat` is the
+prototype's accessor and no own name, as in Chrome; `float` is the own
+name.
 
 **The lookup.** The engine gives the exotic methods an atom. Its text is
 taken with `JS_ToCStringLen`, which for an ASCII string answers the
 string's own bytes and allocates nothing (the index test already does
-exactly this on every property read of a style object), turned into the
-dashed name, and found by binary search in two sorted tables:
+exactly this on every property read of a style object), and found, as it
+is, in one hash table whose keys are every spelling of every name in two
+tables:
 
 - the **drawn** names: every name `garb_prop_name_at` enumerates
   (longhands, shorthands, aliases, flow-relative names) that
-  `garb_prop_known` knows under the binding's Modern Web switch, as
-  16-bit indices sorted by name, made once when the binding is made
-  (about 340 entries, 680 bytes, one sort);
-- the **undrawn** names, one static table in style.c sorted by dashed
-  name, consulted only while `dom->chrome_major` is not 0 (§ What is keyed
-  on the Chrome agent). Under yonder's own agent an undrawn name is no
-  property at all, as today.
+  `garb_prop_known` knows with the Modern Web switch on, each marked
+  when only the switch knows it, so one table answers either switch
+  (about 360 names; `kDrawn`, style.c);
+- the **undrawn** names, one static table (`style_undrawn.h`) sorted by
+  dashed name, answered only while `dom->chrome_major` is not 0 (§ What
+  is keyed on the Chrome agent). Under yonder's own agent an undrawn name
+  is no property at all, as before.
 
-An index, a symbol, a name too long for every table, and a name with a
-character no style name has are answered before any search. A name that
-is neither falls through to the prototype, so `style.setProperty` and an
-expando cost the index test, the conversion and two searches of about
-nine comparisons each.
+The table and its spellings are made once in the process, at the first
+binding's install. An index and a symbol are answered before the search.
+A key that is no name falls through to the prototype, so
+`style.setProperty` and an expando cost the index test and one hash of
+their bytes, and seldom a comparison.
 
-The exotic methods take `get_property` and `set_property` as well as the
-four the indices use, so a read of a name produces its value without a
-descriptor and a write runs the setter's work once; without them the
-engine would make a write a read and then a definition. A miss in either
-passes the read or write to the prototype with the receiver, as
-storage.c's `storage_set` does.
+The exotic methods take `set_property` as well as the four the indices
+use, so a write runs the setter's work once; without it the engine would
+make a write a read and then a definition. A miss passes the write to
+the prototype with the receiver, as storage.c's `storage_set` does. A
+read needs no `get_property`: the engine asks `get_own_property` for the
+descriptor, which is the value and three flags, and a miss there goes on
+to the prototype by itself.
 
 **Listing** costs a read of every name: `get_own_property_names` lists
 the indices and then the names, and the engine then asks
@@ -821,7 +822,48 @@ the value. `Object.keys(style)` and `for…in` therefore read every drawn
 name of the declaration. Chrome's listing is a list of 750 names a page
 walks rarely; slice 1 measures `Object.keys(style)` before and after, and
 if it is slow the read gets a cache of the declaration's parse for the
-length of one listing.
+length of one listing. The names are listed in Chrome's order, which is
+strcmp's order of the listed spelling (`webkitAppRegion` among the `w`s),
+so each table keeps that order, made once with it, and a listing merges
+the two.
+
+### As measured (slice 1)
+
+`tools/frames_cost.sh` on the host, `taskset -c 10`, nine rounds of each
+part of a loop file (`style_cost.js`, kept with the kit's captures),
+median round, three builds side by side on one quiet hour: the slice's
+base, the base with one change of the slice's libgarb half alone (below),
+and the slice.
+
+| Loop (a round) | Base | Base + filter | Slice 1 | Slice 1 against base + filter |
+|---|---:|---:|---:|---:|
+| drawn names read and written (`left`, `top`, `backgroundColor`), 20,000 | 1595.6 ms | 1137.1 ms | 1156.2 ms | +1.7% |
+| drawn names read, 60,000 x 3 | 1458.4 ms | 1044.7 ms | 1040.7 ms | -0.4% |
+| drawn names written, 30,000 x 2 | 1009.4 ms | 694.7 ms | 703.1 ms | +1.2% |
+| a prototype member (`getPropertyValue`, `cssText`, `length`), 60,000 x 3 | 860.3 ms | 505.0 ms | 497.8 ms | -1.4% |
+| dashed and webkit spellings, 30,000 x 3 | 1136.2 ms | 746.3 ms | 799.8 ms | +7.2% |
+| `Object.keys(style)`, 200 | 9.9 ms | 6.0 ms | 415.6 ms | 70 times |
+| a prototype method looked up alone, 60,000 | 2.43 ms | 2.39 ms | 3.08 ms | +11 ns a lookup |
+
+Every loop allocates exactly what it did. The read and write loops are
+the same within noise, so the shape is slice 1, not 1b (R4). The
+spellings loop is 7% slower: a `webkitTransform` was a shape's hash hit
+on the prototype and is now the name table's. A listing reads every drawn
+name's value, two milliseconds a listing here; the cache of one parse a
+listing (§ One shape) is the cure if a page is found that lists.
+
+The filter: the first round of measurement had the slice 20% slower on
+every loop, the prototype member's included, which no name lookup could
+explain. It was libgarb: every declaration's name, at every parse, walks
+the alias and flow-relative rows with a case-folding compare, and the
+slice's forty rows lengthened that walk by half. `unalias` now passes by
+a row whose first letter differs before comparing it, which is what made
+the base + filter build 30% faster than the base; the slice keeps it.
+
+The cost per realm (`--start`, one paragraph, 200 pages, under yonder's
+agent): held after start 2,749,739 B on the base and 2,022,923 B with
+slice 1, the binding 5.8 ms and 3.4 ms a page (two runs each). The first
+binding in a process also makes the name table, once.
 
 ### The computed declaration
 
@@ -830,14 +872,14 @@ length of one listing.
 - Its prototype is CSSStyleDeclaration.prototype itself; the extra
   prototype view.c makes today, with its read-only accessors for every
   name and its indices, goes. The prototype's members answer for either
-  receiver: an inline or rule style, or a computed declaration, read
-  through `computed_member` as today (`cssText` reads, `setProperty`,
+  receiver: an inline or rule style, or a computed declaration, which
+  view.c answers (`d_computed_member`: `cssText` reads, `setProperty`,
   `removeProperty` and a `cssText` set throw NoModificationAllowedError,
   as Chrome does).
-- Every name is own data, `ecw`, in every spelling (Chrome lists 1230 own
-  properties: the indices and the names, and the dashed and `Webkit`
-  spellings among them, unlike the inline style); `cssFloat` is not own.
-  A read is `computed_member`'s longhand or shorthand read.
+- Every name is own data, `ecw`, in every spelling, and listed once, by
+  the inline style's spelling and order, after the indices (Chrome lists
+  1230 own properties for its indices and names); `cssFloat` is not
+  own. A read is view.c's longhand or shorthand read.
 - A set of a name throws NoModificationAllowedError ("These styles are
   computed, and therefore … read-only", Chrome's message), and so does
   `defineProperty` with a value.
@@ -905,8 +947,10 @@ A host test enforces it, in the DOM host suite's style part:
   is false. A name that is in both fails the test, naming the name.
 - For every alias and flow-relative row of group D, `garb_prop_known` is
   true, `CSS.supports(name, value)` answers yes for a value its twin takes,
-  and a value set through the alias reads back through the twin and the
-  alias.
+  and a value set through the alias reads back through the alias. Read
+  back through the twin it does not, nor does `cssText` name the twin as
+  Chrome's does: an inline style keeps its text as written, which is
+  DEBTS.md's row on serialization and every alias's already.
 - For every undrawn name, in all three spellings, on an inline style and a
   rule's style, under a Chrome agent: the descriptor is own data `""`, a
   set leaves `""`, `cssText` does not change, `getPropertyValue` is `""`,
@@ -1012,6 +1056,7 @@ alone (R10), in R5's order.
    cases, `garb_prop_known` checks, a frame's style, WPT's CSSOM pages
    unchanged or better, the loop, `Object.keys(style)` and the cost per
    realm measured before and after. Difference 13 leaves the list.
+   **Built** as slice 1 (§ As measured).
 2. **Reflections, the sampled set first.** `members.c` with the table and
    its installer, the brand check, `K_STRING_NULLABLE`, the element
    reflections, and the sampled set's 80 reflection rows (Element's,

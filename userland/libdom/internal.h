@@ -929,7 +929,7 @@ struct os64_dom {
     void *text_style_opaque;
     struct os64_dom_computed *snapshot;
     JSClassID computed_class, media_class;
-    DValue *computed_prototype, *media_prototype, *media_event_prototype;
+    DValue *media_prototype, *media_event_prototype;
     /* The page's MediaQueryLists, in the order they were made (view.c's
      * DMedia): a list is the binding's while its object lives, and while a
      * listener holds it. */
@@ -3372,6 +3372,36 @@ int d_style_install(os64_dom_t *dom, JSContext *ctx);
 JSValue d_style_write(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, const char *name,
                       const char *value);
 extern JSClassExoticMethods d_node_exotic, d_style_exotic;
+/* What a property key is to a CSSStyleDeclaration (style.c; MEMBERS.md
+ * § The style object): one of its indices, a name libgarb reads (`at` is
+ * its garb_prop_name_at index), a name yonder does not draw, which only a
+ * binding under a Chrome agent answers to (`at` indexes style.c's undrawn
+ * table), or nothing of the declaration's, which its prototype answers. A
+ * key is read without allocating for an ASCII name; no spelling of a name
+ * is D_STYLE_NAME_CAP bytes long. */
+typedef enum { D_STYLE_NONE, D_STYLE_INDEX, D_STYLE_DRAWN, D_STYLE_UNDRAWN } DStyleKind;
+#define D_STYLE_NAME_CAP 64
+typedef struct {
+    DStyleKind kind;
+    uint32_t index;
+    int32_t at;
+} DStyleKey;
+/* -1 with an exception pending, else 0 with *key filled. */
+int d_style_key(os64_dom_t *dom, JSContext *ctx, JSAtom atom, DStyleKey *key);
+/* A declaration's own keys: `indices` indices, then every name `dom`
+ * answers to in its listed spelling (camel case, `webkitFoo` for a
+ * `-webkit-` name). */
+int d_style_names(os64_dom_t *dom, JSContext *ctx, uint32_t indices, JSPropertyEnum **table, uint32_t *length);
+/* The CSSStyleDeclaration members a computed declaration answers (view.c),
+ * asked by the prototype the two share (style.c): `name_at` for D_DECL_NAME,
+ * the garb_prop_name_at index of the name asked. */
+typedef enum {
+    D_DECL_TEXT, D_DECL_LENGTH, D_DECL_ITEM, D_DECL_GET, D_DECL_PRIORITY, D_DECL_SET, D_DECL_REMOVE,
+    D_DECL_PARENT, D_DECL_NAME
+} DDeclMember;
+JSValue d_computed_member(os64_dom_t *dom, JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv,
+                          DDeclMember what, int32_t name_at, bool set);
+extern JSClassExoticMethods d_computed_exotic;
 /* The longhands (libgarb's garb_prop_t indices) the property `name` stands
  * for, its `length` bytes compared ASCII case folded, into `props` (at
  * least D_LONGHANDS_MAX): a longhand stands for itself, a shorthand, alias

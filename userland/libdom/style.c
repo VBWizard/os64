@@ -335,30 +335,311 @@ static int64_t listed(const Store *store, JSContext *ctx, uint32_t want, JSValue
     return count;
 }
 
-static DValue *style_receiver(JSContext *ctx, JSValueConst object)
+/* THE NAMES (MEMBERS.md § The style object): every name a declaration
+ * answers to is its own data property, {value, writable, enumerable,
+ * configurable}, as Chrome's are, made by the exotic methods below when
+ * asked and never stored: a drawn name's value is what getPropertyValue
+ * reads, an undrawn name's "". Two tables hold the names: kDrawn, every
+ * name garb_prop_name_at enumerates that libgarb knows, learned once
+ * (libgarb's own table, not a copy of it), `modern` marking one known only
+ * with the Modern Web switch on; and kUndrawn (style_undrawn.h), answered
+ * only under a Chrome agent (MEMBERS.md § What is keyed on the Chrome
+ * agent). Every spelling of every name (CSSOM § 6.6.1: the camel-cased
+ * attribute, the webkit-cased one of a `-webkit-` name, and the dashed
+ * one) is a key of one hash table, made with them, so a property key is
+ * found by its own bytes, with no conversion and, for most keys that are
+ * no name, no comparison. */
+#include "style_undrawn.h"
+#define DRAWN_MAX 512
+#define UNDRAWN_COUNT ((int32_t)(sizeof(kUndrawn) / sizeof(kUndrawn[0])))
+typedef struct {
+    int16_t at;
+    bool modern;
+    uint16_t listed;    /* its listed spelling, in kSpellings */
+} DDrawn;
+static DDrawn kDrawn[DRAWN_MAX];
+static int32_t kDrawnCount = -1;
+static uint16_t kUndrawnListed[UNDRAWN_COUNT];
+
+/* The spellings, NUL-terminated, one after another, and the hash table of
+ * them: an entry is the name's table (drawn or undrawn), its index there,
+ * and where its spelling starts; `length` 0 is an empty slot. */
+#define SPELLINGS_CAP 49152
+#define KEYS_CAP 4096
+static char kSpellings[SPELLINGS_CAP];
+static uint32_t kSpellingsUsed;
+typedef struct {
+    uint32_t hash;
+    uint16_t spelling;
+    uint8_t length;
+    bool undrawn;
+    int16_t at;         /* kDrawn's index, or kUndrawn's */
+} DStyleName;
+static DStyleName kKeys[KEYS_CAP];
+
+static uint32_t name_hash(const char *s, size_t n)
+{
+    uint32_t h = 2166136261u;
+    for (size_t i = 0; i < n; i++) h = (h ^ (uint8_t)s[i]) * 16777619u;
+    return h;
+}
+
+/* `dashed` spelled camel case into `out` (at least D_STYLE_NAME_CAP), its
+ * `-webkit-` prefix as `Webkit`, or with `webkit` as `webkit`. */
+static void spelled(const char *dashed, char *out, bool webkit)
+{
+    size_t at = 0, i = 0;
+    if (os64_memcmp(dashed,"-webkit-",8) == 0) { os64_memcpy(out,webkit ? "webkit" : "Webkit",6);at = 6;i = 7; }
+    for (; dashed[i] != '\0'; i++) {
+        if (dashed[i] == '-' && dashed[i+1] != '\0') out[at++] = (char)(dashed[++i] - ('a'-'A'));
+        else out[at++] = dashed[i];
+    }
+    out[at] = '\0';
+}
+
+/* A spelling kept, -1 when the store is full. */
+static int32_t spelling_keep(const char *text)
+{
+    size_t n = os64_strlen(text) + 1;
+    if (kSpellingsUsed + n > SPELLINGS_CAP || kSpellingsUsed > UINT16_MAX) return -1;
+    os64_memcpy(kSpellings + kSpellingsUsed,text,n);
+    kSpellingsUsed += (uint32_t)n;
+    return (int32_t)(kSpellingsUsed - n);
+}
+
+/* A key added, or found already there; its spelling's start, -1 when the
+ * tables are full. */
+static int32_t key_add(const char *text, bool undrawn, int32_t at)
+{
+    size_t n = os64_strlen(text);
+    uint32_t hash = name_hash(text,n);
+    for (uint32_t probe = 0; probe < KEYS_CAP; probe++) {
+        DStyleName *slot = &kKeys[(hash + probe) & (KEYS_CAP - 1)];
+        if (slot->length == 0) {
+            int32_t spelling = spelling_keep(text);
+            if (spelling < 0) return -1;
+            *slot = (DStyleName){hash, (uint16_t)spelling, (uint8_t)n, undrawn, (int16_t)at};
+            return spelling;
+        }
+        // One name's camel and dashed spellings are the same word when it
+        // has no dash: it is one key.
+        if (slot->hash == hash && slot->length == n && os64_memcmp(kSpellings + slot->spelling,text,n) == 0)
+            return slot->spelling;
+    }
+    return -1;
+}
+
+/* Every spelling of one name, and where its listed one (Chrome lists the
+ * camel-cased one, a `-webkit-` name's webkit-cased) starts in `listed`. */
+static int name_add(const char *dashed, bool undrawn, int32_t at, uint16_t *listed)
+{
+    char camel[D_STYLE_NAME_CAP];
+    if (os64_strlen(dashed) >= D_STYLE_NAME_CAP - 1) return -1;
+    spelled(dashed,camel,false);
+    if (key_add(dashed,undrawn,at) < 0 || key_add(camel,undrawn,at) < 0) return -1;
+    spelled(dashed,camel,true);
+    int32_t kept = key_add(camel,undrawn,at);
+    if (kept < 0) return -1;
+    *listed = (uint16_t)kept;
+    return 0;
+}
+
+static const DStyleName *name_find(const char *text, size_t n)
+{
+    if (n == 0 || n >= D_STYLE_NAME_CAP) return NULL;
+    uint32_t hash = name_hash(text,n);
+    for (uint32_t probe = 0; probe < KEYS_CAP; probe++) {
+        const DStyleName *slot = &kKeys[(hash + probe) & (KEYS_CAP - 1)];
+        if (slot->length == 0) return NULL;
+        if (slot->hash == hash && slot->length == n && os64_memcmp(kSpellings + slot->spelling,text,n) == 0) return slot;
+    }
+    return NULL;
+}
+
+/* The listing's order (Chrome's): by listed spelling, as strcmp orders
+ * them; kDrawnOrder and kUndrawnOrder index the two tables so. */
+static int16_t kDrawnOrder[DRAWN_MAX];
+static int16_t kUndrawnOrder[UNDRAWN_COUNT];
+
+static const char *drawn_listed(int32_t k) { return kSpellings + kDrawn[k].listed; }
+static const char *undrawn_listed(int32_t k) { return kSpellings + kUndrawnListed[k]; }
+
+static void order_learn(int16_t *order, int32_t count, const char *(*listed)(int32_t))
+{
+    for (int32_t k = 0; k < count; k++) {
+        int32_t at = k;
+        while (at > 0 && os64_strcmp(listed(order[at-1]),listed(k)) > 0) { order[at] = order[at-1];at--; }
+        order[at] = (int16_t)k;
+    }
+}
+
+static int drawn_learn(void)
+{
+    if (kDrawnCount >= 0) return 0;
+    int32_t count = 0;
+    const char *name;
+    for (int32_t k = 0; (name = garb_prop_name_at(k)) != NULL; k++) {
+        size_t length = os64_strlen(name);
+        if (count == DRAWN_MAX || k > INT16_MAX) return -1;
+        if (!garb_prop_known(name,length,false)) continue;
+        kDrawn[count] = (DDrawn){(int16_t)k, !garb_prop_known(name,length,true), 0};
+        if (name_add(name,false,count,&kDrawn[count].listed) < 0) return -1;
+        count++;
+    }
+    for (int32_t k = 0; k < UNDRAWN_COUNT; k++)
+        if (name_add(kUndrawn[k],true,k,&kUndrawnListed[k]) < 0) return -1;
+    order_learn(kDrawnOrder,count,drawn_listed);
+    order_learn(kUndrawnOrder,UNDRAWN_COUNT,undrawn_listed);
+    kDrawnCount = count;
+    return 0;
+}
+
+int d_style_key(os64_dom_t *dom, JSContext *ctx, JSAtom atom, DStyleKey *key)
+{
+    key->kind = D_STYLE_NONE;
+    key->index = 0;
+    key->at = -1;
+    JSValue text = JS_AtomToValue(ctx,atom);
+    if (JS_IsException(text)) return -1;
+    if (JS_IsSymbol(text)) { JS_FreeValue(ctx,text);return 0; }
+    size_t length;
+    const char *name = JS_ToCStringLen(ctx,&length,text);
+    JS_FreeValue(ctx,text);
+    if (name == NULL) return -1;
+    // WebIDL's array index: digits, no leading zero, below 2^32 - 1.
+    uint64_t index = 0;
+    bool numeric = length != 0 && !(name[0] == '0' && length != 1);
+    for (size_t i = 0; numeric && i < length; i++) {
+        if (name[i] < '0' || name[i] > '9' || index > (UINT32_MAX - 1u) / 10u) numeric = false;
+        else if ((index = index * 10 + (unsigned)(name[i] - '0')) >= UINT32_MAX) numeric = false;
+    }
+    const DStyleName *found = numeric || kDrawnCount < 0 ? NULL : name_find(name,length);
+    if (numeric) {
+        key->kind = D_STYLE_INDEX;
+        key->index = (uint32_t)index;
+    } else if (found != NULL && !found->undrawn && (dom->options.modern || !kDrawn[found->at].modern)) {
+        key->kind = D_STYLE_DRAWN;
+        key->at = kDrawn[found->at].at;
+    } else if (found != NULL && found->undrawn && dom->chrome_major != 0) {
+        key->kind = D_STYLE_UNDRAWN;
+        key->at = found->at;
+    }
+    JS_FreeCString(ctx,name);
+    return 0;
+}
+
+int d_style_names(os64_dom_t *dom, JSContext *ctx, uint32_t indices, JSPropertyEnum **table, uint32_t *length)
+{
+    bool undrawn = dom->chrome_major != 0;
+    size_t count = indices + (size_t)(kDrawnCount > 0 ? kDrawnCount : 0) + (undrawn ? UNDRAWN_COUNT : 0);
+    JSPropertyEnum *entries = js_malloc(ctx,(count ? count : 1) * sizeof(*entries));
+    if (entries == NULL) return -1;
+    uint32_t used = 0;
+    for (; used < indices; used++) {
+        entries[used].is_enumerable = true;
+        if ((entries[used].atom = JS_NewAtomUInt32(ctx,used)) == JS_ATOM_NULL) goto fail;
+    }
+    /* The names in the listing's order: the two tables' orders merged. */
+    int32_t d = 0, u = 0;
+    for (;;) {
+        while (d < kDrawnCount && !dom->options.modern && kDrawn[kDrawnOrder[d]].modern) d++;
+        const char *a = d < kDrawnCount ? drawn_listed(kDrawnOrder[d]) : NULL;
+        const char *b = undrawn && u < UNDRAWN_COUNT ? undrawn_listed(kUndrawnOrder[u]) : NULL;
+        if (a == NULL && b == NULL) break;
+        const char *take = a != NULL && (b == NULL || os64_strcmp(a,b) < 0) ? a : b;
+        if (take == a) d++;
+        else u++;
+        entries[used].is_enumerable = true;
+        if ((entries[used].atom = JS_NewAtom(ctx,take)) == JS_ATOM_NULL) goto fail;
+        used++;
+    }
+    *table = entries;
+    *length = used;
+    return 0;
+fail:
+    while (used != 0) JS_FreeAtom(ctx,entries[--used].atom);
+    js_free(ctx,entries);
+    return -1;
+}
+
+/* A style object's entry, NULL for one whose binding has let it go: what
+ * a key is to it needs only the binding's switches, and only a key that is
+ * the declaration's needs the binding open (style_receiver). */
+static DValue *style_entry(JSValueConst object)
 {
     JSClassID id;
-    DValue *entry = JS_GetAnyOpaque(object,&id);
+    return JS_GetAnyOpaque(object,&id);
+}
+
+static DValue *style_receiver(JSContext *ctx, JSValueConst object)
+{
+    DValue *entry = style_entry(object);
     if (entry == NULL) { d_error(ctx,"InvalidStateError","Inline style object is closed");return NULL; }
     return d_context(entry->dom,ctx,OS64_JS_ABI_ID) ? entry : NULL;
 }
 
+/* A name's value: what getPropertyValue reads for a drawn one, "" for an
+ * undrawn one. */
+static JSValue name_read(DValue *entry, JSContext *ctx, const DStyleKey *key)
+{
+    if (key->kind == D_STYLE_UNDRAWN) return JS_NewString(ctx,"");
+    if (!budget(entry->dom,ctx)) return JS_EXCEPTION;
+    Store store = store_of(entry->dom,entry);
+    return read(&store,ctx,garb_prop_name_at(key->at),false);
+}
+
+/* A name set, as CSSOM's attribute setter: the value converted to a
+ * string, null to the empty string ([LegacyNullToEmptyString]), and
+ * written as setProperty writes it; an undrawn name keeps nothing. */
+static int name_write(DValue *entry, JSContext *ctx, const DStyleKey *key, JSValueConst value)
+{
+    os64_dom_t *dom = entry->dom;
+    if (!budget(dom,ctx)) return -1;
+    DString text = {0};
+    if (!JS_IsNull(value) && !d_string(dom,ctx,value,&text)) return -1;
+    JSValue result = JS_UNDEFINED;
+    // CSSOM makes the attributes [CEReactions]: what the write queues on
+    // the element runs before the set returns, as a wrapped setter's does.
+    if (key->kind == D_STYLE_DRAWN && d_reactions_push(dom,ctx) == 0) {
+        Store store = store_of(dom,entry);
+        result = write(&store,ctx,garb_prop_name_at(key->at),text.data != NULL ? text.data : "","");
+        if (d_reactions_pop(dom,ctx) < 0 && !JS_IsException(result)) {
+            JS_FreeValue(ctx,result);
+            result = JS_EXCEPTION;
+        }
+    } else if (key->kind == D_STYLE_DRAWN) {
+        result = JS_EXCEPTION;
+    }
+    d_string_free(dom,&text);
+    if (JS_IsException(result)) return -1;
+    JS_FreeValue(ctx,result);
+    return 1;
+}
+
 /* The list's indices (WebIDL's indexed getter), read-only and live, as
- * classList's are. */
+ * classList's are, and the names. */
 static int style_own_property(JSContext *ctx, JSPropertyDescriptor *desc, JSValueConst object, JSAtom atom)
 {
-    uint32_t index;
-    int numeric = d_index_key(ctx,atom,&index);
-    if (numeric <= 0) return numeric;
-    DValue *entry = style_receiver(ctx,object);
-    if (entry == NULL) return -1;
+    DValue *entry = style_entry(object);
+    DStyleKey key;
+    if (entry == NULL) return 0;
+    if (d_style_key(entry->dom,ctx,atom,&key) < 0) return -1;
+    if (key.kind == D_STYLE_NONE) return 0;
+    if ((entry = style_receiver(ctx,object)) == NULL) return -1;
     JSValue value = JS_UNDEFINED;
-    Store store = store_of(entry->dom,entry);
-    int64_t count = listed(&store,ctx,index,&value);
-    if (count < 0 || JS_IsException(value)) { JS_FreeValue(ctx,value);return -1; }
-    if (index >= count) return 0;
-    if (desc == NULL) { JS_FreeValue(ctx,value);return 1; }
-    desc->flags = JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE;
+    if (key.kind == D_STYLE_INDEX) {
+        Store store = store_of(entry->dom,entry);
+        int64_t count = listed(&store,ctx,key.index,&value);
+        if (count < 0 || JS_IsException(value)) { JS_FreeValue(ctx,value);return -1; }
+        if (key.index >= count) return 0;
+        if (desc == NULL) { JS_FreeValue(ctx,value);return 1; }
+        desc->flags = JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE;
+    } else {
+        if (desc == NULL) return 1;
+        value = name_read(entry,ctx,&key);
+        if (JS_IsException(value)) return -1;
+        desc->flags = JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE;
+    }
     desc->value = value;
     desc->getter = JS_UNDEFINED;
     desc->setter = JS_UNDEFINED;
@@ -372,33 +653,75 @@ static int style_own_names(JSContext *ctx, JSPropertyEnum **table, uint32_t *len
     JSValue none = JS_UNDEFINED;
     Store store = store_of(entry->dom,entry);
     int64_t count = listed(&store,ctx,UINT32_MAX,&none);
-    return count < 0 ? -1 : d_index_names(ctx,(size_t)count,table,length);
+    if (count < 0) return -1;
+    if (count > UINT32_MAX - 2 * DRAWN_MAX - UNDRAWN_COUNT) {
+        d_error(ctx,"QuotaExceededError","Too many declarations");
+        return -1;
+    }
+    return d_style_names(entry->dom,ctx,(uint32_t)count,table,length);
 }
 
+/* A set writes a name through the declaration, once (without this hook the
+ * engine would read the name's value to learn it is writable, then
+ * define it); anything else is the prototype's, as storage.c's set is. */
+static int style_set(JSContext *ctx, JSValueConst object, JSAtom atom, JSValueConst value,
+                     JSValueConst receiver, int flags)
+{
+    DValue *entry = style_entry(object);
+    DStyleKey key = {.kind = D_STYLE_NONE};
+    if (entry != NULL && d_style_key(entry->dom,ctx,atom,&key) < 0) return -1;
+    bool own = JS_IsObject(receiver) && JS_VALUE_GET_PTR(receiver) == JS_VALUE_GET_PTR(object);
+    if (own && key.kind != D_STYLE_NONE) {
+        if ((entry = style_receiver(ctx,object)) == NULL) return -1;
+        if (key.kind == D_STYLE_INDEX)
+            return JS_DefineProperty(ctx,entry->dom->index_guard->value,atom,value,JS_UNDEFINED,JS_UNDEFINED,
+                                     JS_PROP_HAS_VALUE | (flags & (JS_PROP_THROW | JS_PROP_THROW_STRICT)));
+        return name_write(entry,ctx,&key,value);
+    }
+    JSValue prototype = JS_GetPrototype(ctx,object);
+    if (JS_IsException(prototype)) return -1;
+    if (JS_IsNull(prototype))
+        return JS_DefineProperty(ctx,receiver,atom,value,JS_UNDEFINED,JS_UNDEFINED,
+                                 JS_PROP_C_W_E | JS_PROP_HAS_VALUE | JS_PROP_HAS_WRITABLE |
+                                 JS_PROP_HAS_ENUMERABLE | JS_PROP_HAS_CONFIGURABLE | (flags & JS_PROP_THROW));
+    int result = JS_SetPropertyInternal(ctx,prototype,atom,JS_DupValue(ctx,value),receiver,flags);
+    JS_FreeValue(ctx,prototype);
+    return result;
+}
+
+/* defineProperty: an index is refused (the guard), a name given a value is
+ * set, a name given an accessor or a read-only value becomes an ordinary
+ * property over it from then on, as in Chrome; anything else is ordinary. */
 static int style_define(JSContext *ctx, JSValueConst object, JSAtom atom, JSValueConst value,
                         JSValueConst getter, JSValueConst setter, int flags)
 {
     DValue *entry = style_receiver(ctx,object);
     if (entry == NULL) return -1;
-    uint32_t index;
-    int numeric = d_index_key(ctx,atom,&index);
-    if (numeric < 0) return -1;
-    return JS_DefineProperty(ctx,numeric ? entry->dom->index_guard->value : object,atom,
-                             value,getter,setter,flags | JS_PROP_NO_EXOTIC);
+    DStyleKey key;
+    if (d_style_key(entry->dom,ctx,atom,&key) < 0) return -1;
+    if (key.kind == D_STYLE_INDEX)
+        return JS_DefineProperty(ctx,entry->dom->index_guard->value,atom,value,getter,setter,flags | JS_PROP_NO_EXOTIC);
+    if (key.kind != D_STYLE_NONE && !(flags & (JS_PROP_HAS_GET | JS_PROP_HAS_SET)) &&
+        !((flags & JS_PROP_HAS_WRITABLE) && !(flags & JS_PROP_WRITABLE)))
+        return flags & JS_PROP_HAS_VALUE ? name_write(entry,ctx,&key,value) : 1;
+    return JS_DefineProperty(ctx,object,atom,value,getter,setter,flags | JS_PROP_NO_EXOTIC);
 }
 
+/* delete: a name answers true and stays; an index that is there refuses. */
 static int style_delete(JSContext *ctx, JSValueConst object, JSAtom atom)
 {
-    uint32_t index;
-    int numeric = d_index_key(ctx,atom,&index);
-    if (numeric <= 0) return numeric < 0 ? -1 : 1;
+    DValue *entry = style_entry(object);
+    DStyleKey key;
+    if (entry == NULL) return 1;
+    if (d_style_key(entry->dom,ctx,atom,&key) < 0) return -1;
+    if (key.kind != D_STYLE_INDEX) return 1;
     int present = style_own_property(ctx,NULL,object,atom);
     return present < 0 ? -1 : !present;
 }
 
 JSClassExoticMethods d_style_exotic = {
     .get_own_property = style_own_property, .get_own_property_names = style_own_names,
-    .define_own_property = style_define, .delete_property = style_delete,
+    .define_own_property = style_define, .delete_property = style_delete, .set_property = style_set,
 };
 
 static JSValue member(JSContext *ctx, JSValueConst self, int argc,
@@ -407,9 +730,19 @@ static JSValue member(JSContext *ctx, JSValueConst self, int argc,
     os64_dom_t *dom = d_callback(ctx,data,OS64_JS_ABI_ID);
     if (dom == NULL) return JS_EXCEPTION;
     DValue *entry = JS_GetOpaque(self,dom->style_class);
+    bool set = (magic & D_SET) != 0; magic &= ~D_SET;
+    // A computed declaration shares this prototype and answers for itself.
+    if (entry == NULL && JS_GetOpaque(self,dom->computed_class) != NULL) {
+        static const DDeclMember kComputed[] = {
+            [S_TEXT - S_TEXT] = D_DECL_TEXT, [S_GET - S_TEXT] = D_DECL_GET, [S_SET - S_TEXT] = D_DECL_SET,
+            [S_REMOVE - S_TEXT] = D_DECL_REMOVE, [S_PRIORITY - S_TEXT] = D_DECL_PRIORITY,
+            [S_LENGTH - S_TEXT] = D_DECL_LENGTH, [S_ITEM - S_TEXT] = D_DECL_ITEM, [S_PARENT - S_TEXT] = D_DECL_PARENT,
+        };
+        return d_computed_member(dom,ctx,self,argc,argv,magic < S_TEXT ? D_DECL_NAME : kComputed[magic - S_TEXT],
+                                 magic,set);
+    }
     if (entry == NULL) return JS_ThrowTypeError(ctx,"Expected an inline style object");
     if (!budget(dom,ctx)) return JS_EXCEPTION;
-    bool set = (magic & D_SET) != 0; magic &= ~D_SET;
     Store store = store_of(dom,entry);
     dom = store.dom;
     // An inline style belongs to no rule; a rule's style to its rule.
@@ -466,6 +799,9 @@ static JSValue member(JSContext *ctx, JSValueConst self, int argc,
     else {
         int value_at = magic == S_SET ? 1 : 0;
         if (argc <= value_at) result = JS_ThrowTypeError(ctx,"Missing CSS property value");
+        // A name's attribute takes null as the empty string (CSSOM's
+        // [LegacyNullToEmptyString]), which removes the declaration.
+        else if (set && JS_IsNull(argv[value_at])) result = write(&store,ctx,property,"","");
         else if (!d_string(dom,ctx,argv[value_at],&value)) result = JS_EXCEPTION;
         else if (magic == S_SET && argc > 2 && !d_string(dom,ctx,argv[2],&priority)) result = JS_EXCEPTION;
         else result = write(&store,ctx,property,value.data,priority.data != NULL ? priority.data : "");
@@ -503,36 +839,12 @@ int d_style_install(os64_dom_t *dom, JSContext *ctx)
     dom->style_prototype = d_retain(dom,ctx,prototype);
     if (dom->style_prototype == NULL) return -1;
     JS_SetClassProto(ctx,dom->style_class,JS_DupValue(ctx,prototype));
-    /* Each property name libgarb reads is a member three ways (CSSOM §
-     * 6.6.1): camel-cased (`marginInlineStart`, `WebkitTransform`),
-     * webkit-cased for a `-webkit-` name (`webkitTransform`) and dashed as
-     * written (`margin-inline-start`), shorthands and aliases as well as
-     * longhands. One the Modern Web arc added goes with the switch, as its
-     * name does from every declaration (`'aspectRatio' in el.style` is how
-     * pages ask). */
-    const char *name;
-    for (int32_t i = 0; (name = garb_prop_name_at(i)) != NULL; i++) {
-        size_t length = os64_strlen(name);
-        if (i >= S_TEXT || length >= 128) return -1;
-        if (!garb_prop_known(name,length,!dom->options.modern)) continue;
-        char camel[128], webkit[128];size_t at = 0, wat = 0;
-        bool upper = false, prefixed = length > 8 && os64_memcmp(name,"-webkit-",8) == 0;
-        for (size_t j = 0; j < length; j++) {
-            if (name[j] == '-') { upper = true;continue; }
-            char c = upper && name[j] >= 'a' && name[j] <= 'z' ? name[j] - ('a'-'A') : name[j];
-            upper = false;
-            camel[at++] = c;
-            if (prefixed) { webkit[wat] = wat == 0 && c >= 'A' && c <= 'Z' ? c + ('a'-'A') : c;wat++; }
-        }
-        camel[at] = '\0';webkit[wat] = '\0';
-        if (d_accessor(dom,ctx,prototype,camel,member,i,true) < 0) return -1;
-        if (prefixed && d_accessor(dom,ctx,prototype,webkit,member,i,true) < 0) return -1;
-        if (at != length && d_accessor(dom,ctx,prototype,name,member,i,true) < 0) return -1;
-        // `float` is a word JavaScript once reserved, so CSSOM names its
-        // member cssFloat as well.
-        if (os64_strcmp(name,"float") == 0 && d_accessor(dom,ctx,prototype,"cssFloat",member,i,true) < 0)
-            return -1;
-    }
+    /* Every name is the declaration's own (THE NAMES, above), so the
+     * prototype holds CSSStyleDeclaration's members alone, cssFloat among
+     * them: `float` is a word JavaScript once reserved, so CSSOM names its
+     * attribute cssFloat as well, and Chrome keeps it on the prototype. */
+    if (drawn_learn() < 0) return -1;
+    if (d_accessor(dom,ctx,prototype,"cssFloat",member,GARB_FLOAT,true) < 0) return -1;
     // The list (listed): its length, item() and an iterator over it; and
     // parentRule, which an inline style has none of.
     if (d_accessor(dom,ctx,prototype,"length",member,S_LENGTH,false) < 0 ||

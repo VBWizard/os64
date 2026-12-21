@@ -310,11 +310,13 @@ JSValue d_computed_property(os64_dom_t *dom,JSContext *ctx,const os64_html_node_
 JSValue d_computed_color(os64_dom_t *dom,JSContext *ctx,const os64_html_node_t *node)
 { return d_computed_property(dom,ctx,node,GARB_COLOR,"#000000"); }
 
-/* A declaration getComputedStyle made: the element it reads (its wrapper,
- * which holds the node), and `empty` for a pseudo-element's, which answers
- * nothing until generated content is laid out. Engine memory, traced by
- * the collector, so a page that asks in a loop holds only what it keeps. */
+/* A declaration getComputedStyle made: the binding that made it, the
+ * element it reads (its wrapper, which holds the node), and `empty` for a
+ * pseudo-element's, which answers nothing until generated content is laid
+ * out. Engine memory, traced by the collector, so a page that asks in a
+ * loop holds only what it keeps. */
 typedef struct {
+    os64_dom_t *dom;
     JSValue element;
     bool empty;
 } DComputed;
@@ -504,12 +506,6 @@ static bool short_is_position(const DShort *s)
            ends_with(garb_prop_name(s->props[1]), "-position-y");
 }
 
-enum {
-    C_TEXT = GARB_NPROPS, C_LENGTH, C_ITEM, C_GET, C_PRIORITY, C_SET, C_REMOVE, C_PARENT_RULE,
-    /* A non-longhand's member: C_SHORT plus its kShort index. */
-    C_SHORT
-};
-
 #define READ_ONLY "This declaration is a computed style, which a script cannot change"
 
 /* Whether a declaration answers nothing: a pseudo-element's, or an
@@ -641,32 +637,52 @@ static JSValue short_value(os64_dom_t *dom, JSContext *ctx, const DComputed *c, 
     return value;
 }
 
-static JSValue computed_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv,
-                               int magic, JSValue *data)
+/* A non-longhand's entry in kShort by its garb_prop_name_at index, which
+ * shorts_learn stores in rising order. */
+static const DShort *short_at(int32_t at)
 {
-    os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);
-    if (dom == NULL) return JS_EXCEPTION;
+    int32_t low = 0, high = kShortCount;
+    while (low < high) {
+        int32_t mid = low + (high - low) / 2;
+        if (kShort[mid].name_at == at) return &kShort[mid];
+        if (kShort[mid].name_at < at) low = mid + 1;
+        else high = mid;
+    }
+    return NULL;
+}
+
+/* The value a name libgarb reads has here, by its garb_prop_name_at index. */
+static JSValue computed_name(os64_dom_t *dom, JSContext *ctx, const DComputed *c, int32_t at)
+{
+    if (at < GARB_NPROPS) return computed_value(dom, ctx, c, at);
+    const DShort *s = short_at(at);
+    return s != NULL ? short_value(dom, ctx, c, s) : JS_NewString(ctx, "");
+}
+
+/* A computed declaration's answer to CSSStyleDeclaration's members, which
+ * it shares with an element's style (style.c's prototype asks): every read
+ * from the element's current style, every change refused. */
+JSValue d_computed_member(os64_dom_t *dom, JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv,
+                          DDeclMember what, int32_t name_at, bool set)
+{
     DComputed *c = JS_GetOpaque(self, dom->computed_class);
     if (c == NULL) return JS_ThrowTypeError(ctx, "Expected a computed CSSStyleDeclaration");
-    bool set = (magic & D_SET) != 0;
-    magic &= ~D_SET;
-    if (set || magic == C_SET || magic == C_REMOVE)
+    if (set || what == D_DECL_SET || what == D_DECL_REMOVE)
         return d_error(ctx, "NoModificationAllowedError", READ_ONLY);
-    if (magic < GARB_NPROPS) return computed_value(dom, ctx, c, magic);
-    if (magic >= C_SHORT) return short_value(dom, ctx, c, &kShort[magic - C_SHORT]);
-    switch (magic) {
-    case C_TEXT: return JS_NewString(ctx, "");
-    case C_LENGTH: return JS_NewInt32(ctx, computed_empty(dom, ctx, c) ? 0 : GARB_NPROPS);
-    case C_PARENT_RULE: return JS_NULL;
-    case C_PRIORITY: return JS_NewString(ctx, "");
-    case C_ITEM: {
+    switch (what) {
+    case D_DECL_NAME: return computed_name(dom, ctx, c, name_at);
+    case D_DECL_TEXT: return JS_NewString(ctx, "");
+    case D_DECL_LENGTH: return JS_NewInt32(ctx, computed_empty(dom, ctx, c) ? 0 : GARB_NPROPS);
+    case D_DECL_PARENT: return JS_NULL;
+    case D_DECL_PRIORITY: return JS_NewString(ctx, "");
+    case D_DECL_ITEM: {
         uint32_t index = 0;
         if (argc < 1) return JS_ThrowTypeError(ctx, "item needs an index");
         if (JS_ToUint32(ctx, &index, argv[0]) < 0) return JS_EXCEPTION;
         if (index >= GARB_NPROPS || computed_empty(dom, ctx, c)) return JS_NewString(ctx, "");
         return JS_NewString(ctx, garb_prop_name((garb_prop_t)kOrder[index]));
     }
-    case C_GET: {
+    case D_DECL_GET: {
         if (argc < 1) return JS_ThrowTypeError(ctx, "getPropertyValue needs a property name");
         DString name = {0};
         if (!d_string(dom, ctx, argv[0], &name)) return JS_EXCEPTION;
@@ -680,6 +696,110 @@ static JSValue computed_member(JSContext *ctx, JSValueConst self, int argc, JSVa
     default: return JS_ThrowTypeError(ctx, "Unknown CSSStyleDeclaration member");
     }
 }
+
+/* THE NAMES AND INDICES, Chrome's shape (MEMBERS.md § The computed
+ * declaration): every name the binding answers to is an own data property,
+ * writable as CSSOM's attributes are and refusing every change with
+ * NoModificationAllowedError; each index an own, read-only one naming a
+ * longhand in kOrder's order while the declaration is not empty. A name
+ * yonder does not draw reads "" under a Chrome agent, as an element's
+ * style's does. */
+static DComputed *computed_receiver(JSContext *ctx, JSValueConst object)
+{
+    JSClassID id;
+    DComputed *c = JS_GetAnyOpaque(object, &id);
+    if (c == NULL || c->dom == NULL) { d_error(ctx, "InvalidStateError", "Computed style object is closed"); return NULL; }
+    return d_context(c->dom, ctx, OS64_JS_ABI_ID) ? c : NULL;
+}
+
+static int computed_own_property(JSContext *ctx, JSPropertyDescriptor *desc, JSValueConst object, JSAtom atom)
+{
+    DComputed *c = computed_receiver(ctx, object);
+    if (c == NULL) return -1;
+    DStyleKey key;
+    if (d_style_key(c->dom, ctx, atom, &key) < 0) return -1;
+    if (key.kind == D_STYLE_NONE) return 0;
+    if (key.kind == D_STYLE_INDEX && (key.index >= GARB_NPROPS || computed_empty(c->dom, ctx, c))) return 0;
+    if (desc == NULL) return 1;
+    JSValue value = key.kind == D_STYLE_INDEX ? JS_NewString(ctx, garb_prop_name((garb_prop_t)kOrder[key.index]))
+                  : key.kind == D_STYLE_DRAWN ? computed_name(c->dom, ctx, c, key.at) : JS_NewString(ctx, "");
+    if (JS_IsException(value)) return -1;
+    desc->flags = JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE | (key.kind == D_STYLE_INDEX ? 0 : JS_PROP_WRITABLE);
+    desc->value = value;
+    desc->getter = JS_UNDEFINED;
+    desc->setter = JS_UNDEFINED;
+    return 1;
+}
+
+static int computed_own_names(JSContext *ctx, JSPropertyEnum **table, uint32_t *length, JSValueConst object)
+{
+    DComputed *c = computed_receiver(ctx, object);
+    if (c == NULL) return -1;
+    return d_style_names(c->dom, ctx, computed_empty(c->dom, ctx, c) ? 0 : GARB_NPROPS, table, length);
+}
+
+static int computed_set(JSContext *ctx, JSValueConst object, JSAtom atom, JSValueConst value,
+                        JSValueConst receiver, int flags)
+{
+    DComputed *c = computed_receiver(ctx, object);
+    if (c == NULL) return -1;
+    DStyleKey key;
+    if (d_style_key(c->dom, ctx, atom, &key) < 0) return -1;
+    bool own = JS_IsObject(receiver) && JS_VALUE_GET_PTR(receiver) == JS_VALUE_GET_PTR(object);
+    if (own && (key.kind == D_STYLE_DRAWN || key.kind == D_STYLE_UNDRAWN)) {
+        d_error(ctx, "NoModificationAllowedError", READ_ONLY);
+        return -1;
+    }
+    if (own && key.kind == D_STYLE_INDEX)
+        return JS_DefineProperty(ctx, c->dom->index_guard->value, atom, value, JS_UNDEFINED, JS_UNDEFINED,
+                                 JS_PROP_HAS_VALUE | (flags & (JS_PROP_THROW | JS_PROP_THROW_STRICT)));
+    JSValue prototype = JS_GetPrototype(ctx, object);
+    if (JS_IsException(prototype)) return -1;
+    if (JS_IsNull(prototype))
+        return JS_DefineProperty(ctx, receiver, atom, value, JS_UNDEFINED, JS_UNDEFINED,
+                                 JS_PROP_C_W_E | JS_PROP_HAS_VALUE | JS_PROP_HAS_WRITABLE |
+                                 JS_PROP_HAS_ENUMERABLE | JS_PROP_HAS_CONFIGURABLE | (flags & JS_PROP_THROW));
+    int result = JS_SetPropertyInternal(ctx, prototype, atom, JS_DupValue(ctx, value), receiver, flags);
+    JS_FreeValue(ctx, prototype);
+    return result;
+}
+
+static int computed_define(JSContext *ctx, JSValueConst object, JSAtom atom, JSValueConst value,
+                           JSValueConst getter, JSValueConst setter, int flags)
+{
+    DComputed *c = computed_receiver(ctx, object);
+    if (c == NULL) return -1;
+    DStyleKey key;
+    if (d_style_key(c->dom, ctx, atom, &key) < 0) return -1;
+    if (key.kind == D_STYLE_INDEX)
+        return JS_DefineProperty(ctx, c->dom->index_guard->value, atom, value, getter, setter, flags);
+    // A name given a value is a set, refused; an accessor or a read-only
+    // value is an ordinary property over the name, as an element's
+    // style's is (MEMBERS.md § One shape, Chrome's).
+    if (key.kind != D_STYLE_NONE && !(flags & (JS_PROP_HAS_GET | JS_PROP_HAS_SET)) &&
+        !((flags & JS_PROP_HAS_WRITABLE) && !(flags & JS_PROP_WRITABLE))) {
+        if (!(flags & JS_PROP_HAS_VALUE)) return 1;
+        d_error(ctx, "NoModificationAllowedError", READ_ONLY);
+        return -1;
+    }
+    return JS_DefineProperty(ctx, object, atom, value, getter, setter, flags | JS_PROP_NO_EXOTIC);
+}
+
+static int computed_delete(JSContext *ctx, JSValueConst object, JSAtom atom)
+{
+    DComputed *c = computed_receiver(ctx, object);
+    if (c == NULL) return -1;
+    DStyleKey key;
+    if (d_style_key(c->dom, ctx, atom, &key) < 0) return -1;
+    if (key.kind != D_STYLE_INDEX) return 1;
+    int present = computed_own_property(ctx, NULL, object, atom);
+    return present < 0 ? -1 : !present;
+}
+
+JSClassExoticMethods d_computed_exotic = {
+    .get_own_property = computed_own_property, .get_own_property_names = computed_own_names,
+    .define_own_property = computed_define, .delete_property = computed_delete, .set_property = computed_set,
+};
 
 static JSValue get_computed_style(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv,
                                   int magic, JSValue *data)
@@ -708,29 +828,11 @@ static JSValue get_computed_style(JSContext *ctx, JSValueConst self, int argc, J
         JS_FreeValue(ctx, object);
         return JS_EXCEPTION;
     }
+    c->dom = dom;
     c->element = JS_DupValue(ctx, argv[0]);
     c->empty = empty;
     JS_SetOpaque(object, c);
     return object;
-}
-
-// A property's camel-cased attribute (`background-color` is
-// `backgroundColor`, `-webkit-text-fill-color` is `WebkitTextFillColor`),
-// or with `webkit` its webkit-cased one (`webkitTextFillColor`).
-static void camel(const char *name, char *out, size_t cap, bool webkit)
-{
-    size_t at = 0;
-    size_t j = 0;
-    if (webkit) {
-        os64_strcopy(out, cap, "webkit");
-        at = 6;
-        j = 7;              // past "-webkit"
-    }
-    for (; name[j] != '\0' && at + 1 < cap; j++) {
-        if (name[j] == '-' && name[j + 1] != '\0') out[at++] = (char)(name[++j] - ('a' - 'A'));
-        else out[at++] = name[j];
-    }
-    out[at] = '\0';
 }
 
 // document.defaultView: the window, which is where a page that reaches
@@ -754,69 +856,16 @@ int d_computed_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
 {
     dom->computed_class = os64_js_class_id(&computed_slot);
     const JSClassDef definition = {.class_name = "CSSStyleDeclaration", .finalizer = computed_finalizer,
-                                   .gc_mark = computed_mark};
+                                   .gc_mark = computed_mark, .exotic = &d_computed_exotic};
     if (!JS_IsRegisteredClass(dom->engine, dom->computed_class) && JS_NewClass(dom->engine, dom->computed_class, &definition) < 0) return -1;
     /* A computed declaration and an element's style are one interface,
-     * CSSStyleDeclaration (CSSOM), whose interface object names the style
-     * object's prototype: the computed one inherits it, shadowing every
-     * member with its read-only own (the longhands, then every other name
-     * below), so `instanceof` answers truly for both and no read reaches
-     * a member that only an element's style can answer. */
-    JSValue prototype = JS_NewObjectProto(ctx, dom->style_prototype->value);
-    dom->computed_prototype = d_retain(dom, ctx, prototype);
-    if (dom->computed_prototype == NULL) return -1;
-    JS_SetClassProto(ctx, dom->computed_class, JS_DupValue(ctx, prototype));
+     * CSSStyleDeclaration (CSSOM), with one prototype, whose members ask
+     * d_computed_member of a computed receiver; its names and indices are
+     * its own (the exotic methods above), so `instanceof` answers truly for
+     * both and no read reaches what only an element's style can answer. */
+    JS_SetClassProto(ctx, dom->computed_class, JS_DupValue(ctx, dom->style_prototype->value));
     order_properties();
-    for (int32_t i = 0; i < GARB_NPROPS; i++) {
-        const char *name = garb_prop_name((garb_prop_t)i);
-        char attribute[128];
-        camel(name, attribute, sizeof(attribute), false);
-        if (d_accessor(dom, ctx, prototype, attribute, computed_member, i, true) < 0) return -1;
-        if (os64_strchr(name, '-') != NULL && d_accessor(dom, ctx, prototype, name, computed_member, i, true) < 0)
-            return -1;
-        if (os64_strlen(name) > 8 && os64_memcmp(name, "-webkit-", 8) == 0) {
-            camel(name, attribute, sizeof(attribute), true);
-            if (d_accessor(dom, ctx, prototype, attribute, computed_member, i, true) < 0) return -1;
-        }
-        if (os64_strcmp(name, "float") == 0 &&
-            d_accessor(dom, ctx, prototype, "cssFloat", computed_member, i, true) < 0) return -1;
-        // Its index, as a read-only property of the prototype: every
-        // computed declaration lists the same names in the same order.
-        JSValue listed = JS_NewString(ctx, garb_prop_name((garb_prop_t)kOrder[i]));
-        if (JS_IsException(listed) ||
-            JS_DefinePropertyValueUint32(ctx, prototype, (uint32_t)i, listed, JS_PROP_ENUMERABLE) < 0)
-            return -1;
-    }
-    /* Every other name an element's style answers to, as it is spelled
-     * there and under the same switch, read
-     * from the longhands (short_value): none reaches the inline style's
-     * member, which a computed declaration is not. */
     if (shorts_learn(dom) < 0) return -1;
-    for (int32_t k = 0; k < kShortCount; k++) {
-        const char *name = garb_prop_name_at(kShort[k].name_at);
-        if (!garb_prop_known(name, os64_strlen(name), !dom->options.modern)) continue;
-        int magic = C_SHORT + k;
-        if (magic >= D_SET) return -1;
-        char attribute[128];
-        camel(name, attribute, sizeof(attribute), false);
-        if (d_accessor(dom, ctx, prototype, attribute, computed_member, magic, true) < 0) return -1;
-        if (os64_strchr(name, '-') != NULL && d_accessor(dom, ctx, prototype, name, computed_member, magic, true) < 0)
-            return -1;
-        if (os64_strlen(name) > 8 && os64_memcmp(name, "-webkit-", 8) == 0) {
-            camel(name, attribute, sizeof(attribute), true);
-            if (d_accessor(dom, ctx, prototype, attribute, computed_member, magic, true) < 0) return -1;
-        }
-    }
-    if (d_accessor(dom, ctx, prototype, "cssText", computed_member, C_TEXT, true) < 0 ||
-        d_accessor(dom, ctx, prototype, "length", computed_member, C_LENGTH, false) < 0 ||
-        d_accessor(dom, ctx, prototype, "parentRule", computed_member, C_PARENT_RULE, false) < 0 ||
-        d_method(dom, ctx, prototype, "item", computed_member, 1, C_ITEM) < 0 ||
-        d_method(dom, ctx, prototype, "getPropertyValue", computed_member, 1, C_GET) < 0 ||
-        d_method(dom, ctx, prototype, "getPropertyPriority", computed_member, 1, C_PRIORITY) < 0 ||
-        d_method(dom, ctx, prototype, "setProperty", computed_member, 2, C_SET) < 0 ||
-        d_method(dom, ctx, prototype, "removeProperty", computed_member, 1, C_REMOVE) < 0 ||
-        d_iterable(ctx, prototype, false) < 0)
-        return -1;
     if (d_accessor(dom, ctx, dom->prototypes[D_PROTO_DOCUMENT]->value, "defaultView", default_view, 0, false) < 0 ||
         expose(ctx, global, "CSSStyleDeclaration", 0, NULL, dom->style_prototype->value, JS_UNDEFINED) < 0)
         return -1;

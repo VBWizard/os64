@@ -1,5 +1,8 @@
 /* The members other browsers have (docs/design/pending/MEMBERS.md). */
 
+#define MEMBERS_UA_CHROME "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) " \
+                          "Chrome/159.0.0.0 Safari/537.36"
+
 #define MEMBERS_ASSERT "function assert(x,m){if(!x)throw Error(m||'assertion');}" \
     "function throws(n,f){let caught=false;try{f()}catch(e){caught=true;" \
     "assert(e.name===n,'wanted '+n+' got '+e.name+': '+e.message)}assert(caught,'no '+n);}"
@@ -35,7 +38,237 @@ static void members_location_receiver_cases(void)
     fixture_free(&f);
 }
 
+/* THE STYLE OBJECT (slice 1; MEMBERS.md § The style object): every name is
+ * the declaration's own data property, read and written through the
+ * declaration in any of its three spellings, and the prototype holds
+ * CSSStyleDeclaration's members alone; the names yonder does not draw are
+ * there under a Chrome agent alone and keep nothing. */
+#define MEMBERS_STYLE_SHAPE \
+    "var s=document.body.appendChild(document.createElement('p')).style,P=CSSStyleDeclaration.prototype,d=Object.getOwnPropertyDescriptor;" \
+    "assert(!P.hasOwnProperty('color')&&!P.hasOwnProperty('backgroundColor')&&!P.hasOwnProperty('background-color')," \
+    "'the prototype holds no name');" \
+    "assert(typeof d(P,'cssFloat').get==='function'&&typeof d(P,'cssText').get==='function','its members');" \
+    "var c=d(s,'color');" \
+    "assert(c&&c.value===''&&c.writable&&c.enumerable&&c.configurable&&!c.get&&!c.set,'a name is own data');" \
+    "s.color='red';assert(d(s,'color').value==='red'&&s.getPropertyValue('color')==='red','a set writes');" \
+    "s['background-color']='blue';assert(s.backgroundColor==='blue'&&d(s,'background-color').value==='blue','dashed');" \
+    "s.WebkitTextFillColor='green';assert(s.webkitTextFillColor==='green'&&s['-webkit-text-fill-color']==='green','webkit');" \
+    "assert(s.float===s.cssFloat&&'float' in s,'float');" \
+    "s.color=null;assert(s.color===''&&s.cssText.indexOf('color: red')<0,'null empties a name');" \
+    "assert(s.length===2&&s[0]==='background-color'&&d(s,'0').value==='background-color'&&!d(s,'0').writable);" \
+    "var k=Object.keys(s);assert(k[0]==='0'&&k[1]==='1'&&k[2]!=='2','the indices, then the names');" \
+    "var n=Object.getOwnPropertyNames(s).slice(2);assert(n.join()===n.slice().sort().join(),'by spelling');" \
+    "assert(n.indexOf('float')>=0&&n.indexOf('cssFloat')<0&&n.indexOf('background-color')<0&&n.indexOf('WebkitTextFillColor')<0," \
+    "'one spelling each');" \
+    "assert(new Set(n).size===n.length,'no name twice');" \
+    "assert(!('Color' in s)&&!('backgroundcolor' in s)&&!('-Webkit-text-fill-color' in s)&&!('bogusName' in s),'not a name');" \
+    "s.bogusName=1;assert(s.bogusName===1&&s.hasOwnProperty('bogusName'),'anything else is ordinary');" \
+    "throws('TypeError',()=>{'use strict';s[0]='x'});s[0]='x';assert(s[0]==='background-color','an index refuses');" \
+    "Object.defineProperty(s,'color',{value:'teal'});" \
+    "assert(s.color==='teal'&&s.getPropertyValue('color')==='teal'&&!s.hasOwnProperty('teal'),'defineProperty with a value sets');" \
+    "Object.defineProperty(s,'color',{get(){return 'mine'},configurable:true});assert(s.color==='mine','an accessor over it');" \
+    "var o=Object.create(s);o.margin='1px';assert(o.hasOwnProperty('margin')&&s.margin==='','a set through another receiver');" \
+    "s.cssText='';"
+
+static void members_style_cases(void)
+{
+    DomFixture f = event_fixture(event_html, "http://fixture.test/dir/page.html");
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, MEMBERS_ASSERT MEMBERS_STYLE_SHAPE
+        "assert(!('accentColor' in s)&&!('accent-color' in s)&&d(s,'accentColor')===undefined,'undrawn: not under yonder\\'s agent');"
+        "s.accentColor='red';assert(s.accentColor==='red'&&s.hasOwnProperty('accentColor')&&s.cssText==='','an ordinary property');"
+        "delete s.accentColor;",
+        "members: the style object under yonder's agent");
+    chrome_agent = MEMBERS_UA_CHROME;
+    os64_dom_set_user_agent(f.binding, chrome_agent_of, NULL);
+    dom_script(&f, MEMBERS_ASSERT MEMBERS_STYLE_SHAPE
+        "assert('accentColor' in s&&'accent-color' in s&&'webkitAppRegion' in s&&'-webkit-app-region' in s,'undrawn: there');"
+        "var a=d(s,'accentColor');assert(a&&a.value===''&&a.writable&&a.enumerable&&a.configurable,'undrawn: own data');"
+        "s.accentColor='red';s['accent-color']='red';assert(s.accentColor===''&&s.cssText===''&&s.length===0,'undrawn: keeps nothing');"
+        "s.setProperty('accent-color','red');assert(s.getPropertyValue('accent-color')==='','nor through setProperty');"
+        "assert(Object.keys(s).indexOf('accentColor')>=0,'undrawn: listed');"
+        "assert(!CSS.supports('accent-color','red')&&!CSS.supports('accent-color: red'),'undrawn: not supported');"
+        "var st=document.createElement('style');st.textContent='p{accent-color:red;color:red}';document.head.appendChild(st);"
+        "var rs=st.sheet.cssRules[0].style;assert(rs.color==='red'&&'accentColor' in rs&&rs.accentColor===''&&"
+        "rs.cssText.indexOf('accent')<0,'undrawn: a rule\\'s style, and the sheet keeps no trace: '+rs.cssText);"
+        "rs.accentColor='blue';assert(rs.accentColor===''&&rs.cssText.indexOf('accent')<0);st.remove();",
+        "members: the style object under Chrome's agent");
+    /* A name's set is [CEReactions] (CSSOM), as the accessor it replaced
+     * was: the element's attributeChangedCallback runs before it returns. */
+    custom_script(&f, MEMBERS_ASSERT
+        "window.L=[];class MR extends HTMLElement{static get observedAttributes(){return['style']}"
+        "attributeChangedCallback(n,o,v){L.push(n+'='+v)}};customElements.define('x-members',MR);"
+        "var r=document.createElement('x-members');document.body.appendChild(r);"
+        "r.style.color='red';assert(L.length===1&&/^style=/.test(L[0]),'a name\\'s set runs its reactions: '+L);"
+        "L=[];r.style['background-color']='blue';assert(L.length===1,'dashed too: '+L);r.remove();",
+        "members: a name's set runs the element's reactions");
+    /* Every name drawn keeps a value and every name undrawn keeps none, so
+     * no name is in both tables; the drawn ones are every agent's. */
+    static const char kBoth[] =
+        "function kept(){var s=document.createElement('div').style,out={kept:[],not:[]};"
+        "for(var n of Object.getOwnPropertyNames(s)){if(/^[0-9]+$/.test(n))continue;s.cssText='';s[n]='inherit';"
+        "(s[n]==='inherit'?out.kept:out.not).push(n);}return out;}";
+    char source[4096];
+    snprintf(source, sizeof(source), MEMBERS_ASSERT "%s"
+        "var r=kept();globalThis.membersChrome=r;"
+        "assert(r.not.length>300&&r.not.indexOf('accentColor')>=0&&r.not.indexOf('color')<0,'chrome: '+r.not.length);",
+        kBoth);
+    dom_script(&f, source, "members: the in-both test under Chrome's agent");
+    chrome_agent = NULL;
+    os64_dom_set_user_agent(f.binding, chrome_agent_of, NULL);
+    snprintf(source, sizeof(source), MEMBERS_ASSERT "%s"
+        "var r=kept(),c=globalThis.membersChrome;"
+        "assert(r.not.length===0,'yonder: every name keeps: '+r.not.slice(0,5).join());"
+        "assert(r.kept.join()===c.kept.join(),'the drawn names are the same under both agents');"
+        "assert(!('accentColor' in document.body.style),'the agent changed back takes the undrawn away');",
+        kBoth);
+    dom_script(&f, source, "members: the in-both test under yonder's agent");
+    fixture_free(&f);
+    /* A name the Modern Web arc added goes with its switch, from the
+     * names and the listing alike. */
+    f = view_fixture(false, "http://view.test/page.html");
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, MEMBERS_ASSERT "var s=document.body.style;"
+        "assert(!('aspectRatio' in s)&&!('aspect-ratio' in s)&&Object.keys(s).indexOf('aspectRatio')<0&&'color' in s,"
+        "'a marked name is not there with the switch off');",
+        "members: the style object with the Modern Web switch off");
+    fixture_free(&f);
+}
+
+/* The computed declaration shares the style object's shape: its names own
+ * data that refuse every change, its indices read-only, the undrawn names
+ * reading "" under a Chrome agent alone. */
+static void members_computed_cases(void)
+{
+    DomFixture f = view_fixture(true, "http://view.test/page.html");
+    if (!fixture_ready(&f)) return;
+    ComputedFake c = {.document = f.document};
+    os64_dom_set_computed(f.binding, fake_computed, &c);
+    static const char kShape[] =
+        "var cs=getComputedStyle(document.body),d=Object.getOwnPropertyDescriptor;"
+        "assert(Object.getPrototypeOf(cs)===CSSStyleDeclaration.prototype,'one prototype');"
+        "var c=d(cs,'color');assert(c.value==='rgb(1, 2, 3)'&&c.writable&&c.enumerable&&c.configurable,'own data');"
+        "var i=d(cs,'0');assert(i&&!i.writable&&i.enumerable&&i.configurable&&i.value===cs.item(0),'an index');"
+        "throws('NoModificationAllowedError',()=>{cs.color='red'});"
+        "throws('NoModificationAllowedError',()=>{cs['background-color']='red'});"
+        "throws('NoModificationAllowedError',()=>Object.defineProperty(cs,'color',{value:'red'}));"
+        "throws('TypeError',()=>{'use strict';cs[0]='x'});"
+        "var k=Object.keys(cs);assert(k[0]==='0'&&k[cs.length]!==String(cs.length)&&k.indexOf('color')>=0,'indices, then names');"
+        "cs.bogusName=1;assert(cs.bogusName===1,'anything else is ordinary');";
+    char source[4096];
+    snprintf(source, sizeof(source), MEMBERS_ASSERT "%s"
+        "assert(!('accentColor' in cs)&&cs.accentColor===undefined,'undrawn: not under yonder\\'s agent');", kShape);
+    dom_script(&f, source, "members: the computed declaration under yonder's agent");
+    chrome_agent = MEMBERS_UA_CHROME;
+    os64_dom_set_user_agent(f.binding, chrome_agent_of, NULL);
+    snprintf(source, sizeof(source), MEMBERS_ASSERT "%s"
+        "var a=d(cs,'accentColor');assert(a&&a.value===''&&a.writable,'undrawn: reads empty');"
+        "throws('NoModificationAllowedError',()=>{cs.accentColor='red'});"
+        "assert(k.indexOf('accentColor')>=0,'undrawn: listed');", kShape);
+    dom_script(&f, source, "members: the computed declaration under Chrome's agent");
+    chrome_agent = NULL;
+    os64_dom_set_user_agent(f.binding, chrome_agent_of, NULL);
+    fixture_free(&f);
+}
+
+/* A frame takes its top window's agent (CHROME_LIKE.md § 4), and with it
+ * the undrawn names; a style object answers by its own binding's agent. */
+static void members_style_frame_cases(void)
+{
+    ChildInstallFixture f;
+    int policy = OS64_JS_TEARDOWN_FATAL;
+    if (!child_install_open(&f, policy, true)) {
+        child_install_close(&f, policy);
+        return;
+    }
+    chrome_agent = MEMBERS_UA_CHROME;
+    os64_dom_set_user_agent(f.binding, chrome_agent_of, NULL);
+    os64_dom_child_t child = chrome_frame_made(&f);
+    if (child.state == OS64_DOM_CHILD_ACTIVE) {
+        realm_script(child.realm, MEMBERS_ASSERT
+            "var s=document.createElement('div').style;"
+            "assert('accentColor' in s&&s.accentColor===''&&'color' in s,'a frame under Chrome\\'s agent');",
+            "members: a frame's style object under Chrome's agent");
+        chrome_agent = NULL;
+        os64_dom_set_user_agent(child.binding, chrome_agent_of, NULL);
+        realm_script(child.realm, MEMBERS_ASSERT
+            "assert(!('accentColor' in document.createElement('div').style),'its own agent changed');",
+            "members: a frame's style object under yonder's agent");
+    }
+    chrome_agent = NULL;
+    os64_dom_set_user_agent(f.binding, chrome_agent_of, NULL);
+    child_install_close(&f, policy);
+}
+
+/* HOW A NAME LEAVES THE UNDRAWN LIST (MEMBERS.md § How a name leaves the
+ * list): the table is in strcmp's order with no name twice (style.c
+ * searches it), libgarb knows none of its names under either switch, the
+ * transition names are in neither it nor libgarb's alias rows, and the
+ * aliases and flow-relative names group D became are known. */
+#include "../userland/libdom/style_undrawn.h"
+#include <garb/values.h>
+
+static void members_undrawn_table_cases(void)
+{
+    size_t count = sizeof(kUndrawn) / sizeof(kUndrawn[0]);
+    unsigned unsorted = 0, known = 0;
+    for (size_t i = 0; i < count; i++) {
+        if (i != 0 && strcmp(kUndrawn[i-1], kUndrawn[i]) >= 0) {
+            fprintf(stderr, "members: the undrawn table is out of order at %s\n", kUndrawn[i]);
+            unsorted++;
+        }
+        if (garb_prop_known(kUndrawn[i], strlen(kUndrawn[i]), false) ||
+            garb_prop_known(kUndrawn[i], strlen(kUndrawn[i]), true)) {
+            fprintf(stderr, "members: libgarb knows %s, which is in the undrawn table\n", kUndrawn[i]);
+            known++;
+        }
+        check(strstr(kUndrawn[i], "transition") == NULL || strstr(kUndrawn[i], "view-transition") != NULL,
+              "members: no transition name is undrawn");
+    }
+    check(count == 390, "members: the undrawn table holds what MEMBERS_STYLE.tsv decided");
+    check(unsorted == 0, "members: the undrawn table is in strcmp's order, each name once");
+    check(known == 0, "members: libgarb knows no undrawn name");
+    static const char *const kGroupD[] = {
+        "grid-column-gap", "grid-row-gap", "-webkit-column-gap", "-webkit-opacity", "-webkit-margin-start",
+        "-webkit-border-after-color", "-webkit-logical-width", "-webkit-max-logical-height",
+        "border-start-start-radius", "border-end-end-radius", "overflow-block", "overflow-inline"};
+    for (size_t i = 0; i < sizeof(kGroupD) / sizeof(kGroupD[0]); i++) {
+        bool is = garb_prop_known(kGroupD[i], strlen(kGroupD[i]), false);
+        if (!is) fprintf(stderr, "members: libgarb does not know %s\n", kGroupD[i]);
+        check(is, "members: group D's aliases and flow-relative names are known");
+    }
+}
+
+/* A group D alias is a name of every agent's: set through it, it reads
+ * back through it, and CSS.supports answers for it as for its twin. Read
+ * back through the twin it is not yet (DEBTS.md: an inline style keeps its
+ * text as written), so neither is checked here. */
+static void members_alias_cases(void)
+{
+    DomFixture f = event_fixture(event_html, "http://fixture.test/dir/page.html");
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, MEMBERS_ASSERT "var s=document.createElement('p').style;"
+        "[['gridColumnGap','grid-column-gap','4px'],['webkitColumnGap','-webkit-column-gap','5px'],"
+        "['webkitOpacity','-webkit-opacity','0.5'],['webkitMarginStart','-webkit-margin-start','6px'],"
+        "['webkitBorderAfterColor','-webkit-border-after-color','red'],['webkitLogicalWidth','-webkit-logical-width','7px'],"
+        "['borderStartStartRadius','border-start-start-radius','8px'],['overflowBlock','overflow-block','hidden'],"
+        "['overflowInline','overflow-inline','hidden']].forEach(function(t){"
+        "assert(t[0] in s&&t[1] in s,t[0]+' is a name');s.cssText='';s[t[0]]=t[2];"
+        "assert(s[t[0]]===t[2]&&s[t[1]]===t[2],t[0]+' reads back: '+s[t[0]]);"
+        "assert(CSS.supports(t[1],t[2]),t[1]+' is supported');});",
+        "members: group D's aliases and flow-relative names");
+    fixture_free(&f);
+}
+
+#include "test_dom_members_sampled.inc"
+
 static void dom_members_cases(void)
 {
     members_location_receiver_cases();
+    members_style_cases();
+    members_computed_cases();
+    members_style_frame_cases();
+    members_undrawn_table_cases();
+    members_alias_cases();
+    dom_members_sampled_cases();
 }

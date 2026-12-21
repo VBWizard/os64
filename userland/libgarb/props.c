@@ -4706,10 +4706,50 @@ static const struct {
     {"-webkit-flex-wrap", "flex-wrap", true},
     {"-webkit-justify-content", "justify-content", true},
     {"-webkit-order", "order", true},
+    // Every engine's spellings of the gaps (CSS Box Alignment 3 § 8.3.1
+    // keeps the grid names as aliases), the prefixed opacity, and WebKit's
+    // flow-relative names, each its CSS Logical twin, which kLogical then
+    // maps (MEMBERS.md § Group D).
+    {"grid-column-gap", "column-gap", true},
+    {"grid-row-gap", "row-gap", true},
+    {"-webkit-column-gap", "column-gap", true},
+    {"-webkit-opacity", "opacity", true},
+    {"-webkit-border-after", "border-block-end", true},
+    {"-webkit-border-after-color", "border-block-end-color", true},
+    {"-webkit-border-after-style", "border-block-end-style", true},
+    {"-webkit-border-after-width", "border-block-end-width", true},
+    {"-webkit-border-before", "border-block-start", true},
+    {"-webkit-border-before-color", "border-block-start-color", true},
+    {"-webkit-border-before-style", "border-block-start-style", true},
+    {"-webkit-border-before-width", "border-block-start-width", true},
+    {"-webkit-border-end", "border-inline-end", true},
+    {"-webkit-border-end-color", "border-inline-end-color", true},
+    {"-webkit-border-end-style", "border-inline-end-style", true},
+    {"-webkit-border-end-width", "border-inline-end-width", true},
+    {"-webkit-border-start", "border-inline-start", true},
+    {"-webkit-border-start-color", "border-inline-start-color", true},
+    {"-webkit-border-start-style", "border-inline-start-style", true},
+    {"-webkit-border-start-width", "border-inline-start-width", true},
+    {"-webkit-logical-height", "block-size", true},
+    {"-webkit-logical-width", "inline-size", true},
+    {"-webkit-margin-after", "margin-block-end", true},
+    {"-webkit-margin-before", "margin-block-start", true},
+    {"-webkit-margin-end", "margin-inline-end", true},
+    {"-webkit-margin-start", "margin-inline-start", true},
+    {"-webkit-max-logical-height", "max-block-size", true},
+    {"-webkit-max-logical-width", "max-inline-size", true},
+    {"-webkit-min-logical-height", "min-block-size", true},
+    {"-webkit-min-logical-width", "min-inline-size", true},
+    {"-webkit-padding-after", "padding-block-end", true},
+    {"-webkit-padding-before", "padding-block-start", true},
+    {"-webkit-padding-end", "padding-inline-end", true},
+    {"-webkit-padding-start", "padding-inline-start", true},
 };
 
-// CSS Logical 1's flow-relative longhands (§ 4) and the border sides'
-// shorthands, each the physical name it maps to in a horizontal,
+// CSS Logical 1's flow-relative longhands (§§ 4 to 6, the corners'
+// radii among them), the border sides' shorthands, and CSS Overflow 4's
+// flow-relative overflow (§ 2.1), each the physical name it maps to in a
+// horizontal,
 // left-to-right writing mode — the only one libflow lays out — so the
 // cascade orders a flow-relative declaration against its physical twin by
 // importance, specificity and order as one property, which is what the
@@ -4742,6 +4782,11 @@ static const struct {
     {"border-inline-end-color", "border-right-color"},
     {"border-block-start-color", "border-top-color"},
     {"border-block-end-color", "border-bottom-color"},
+    {"border-start-start-radius", "border-top-left-radius"},
+    {"border-start-end-radius", "border-top-right-radius"},
+    {"border-end-start-radius", "border-bottom-left-radius"},
+    {"border-end-end-radius", "border-bottom-right-radius"},
+    {"overflow-block", "overflow-y"}, {"overflow-inline", "overflow-x"},
 };
 
 // Whether a name is a flow-relative one (kLogical's, or a pair's): the
@@ -4749,6 +4794,13 @@ static const struct {
 // alone, so a declaration by one of these names is read without them.
 static bool logical_name(const char *name, size_t len)
 {
+    // An alias names what its twin names.
+    for (size_t k = 0; k < sizeof(kAliases) / sizeof(kAliases[0]); k++)
+        if (ieq(name, len, kAliases[k].name)) {
+            name = kAliases[k].twin;
+            len = os64_strlen(name);
+            break;
+        }
     for (size_t k = 0; k < sizeof(kLogical) / sizeof(kLogical[0]); k++)
         if (ieq(name, len, kLogical[k].name))
             return true;
@@ -4760,18 +4812,27 @@ static bool logical_name(const char *name, size_t len)
 }
 
 // The name a declaration's name stands for: its twin's when it is an
-// alias or a flow-relative longhand, else itself. False for one marked
+// alias or a flow-relative longhand, else itself; an alias whose twin is
+// flow-relative goes on to that twin's twin, once. False for one marked
 // modern when those are not known, which names nothing.
 static bool unalias(const char **name, size_t *len, bool modern_off)
 {
+    // Every declaration's name passes here, and few are aliases: a row
+    // whose first letter differs is passed by before ieq measures it.
+    char first = *len != 0 && (*name)[0] >= 'A' && (*name)[0] <= 'Z' ? (char)((*name)[0] - 'A' + 'a')
+               : *len != 0 ? (*name)[0] : '\0';
     for (size_t k = 0; k < sizeof(kAliases) / sizeof(kAliases[0]); k++)
-        if (ieq(*name, *len, kAliases[k].name)) {
+        if (kAliases[k].name[0] == first && ieq(*name, *len, kAliases[k].name)) {
             *name = kAliases[k].twin;
             *len = os64_strlen(kAliases[k].twin);
-            return !(modern_off && marked(kAliases[k].name, kAliases[k].modern));
+            if (modern_off && marked(kAliases[k].name, kAliases[k].modern))
+                return false;
+            break;
         }
+    first = *len != 0 && (*name)[0] >= 'A' && (*name)[0] <= 'Z' ? (char)((*name)[0] - 'A' + 'a')
+          : *len != 0 ? (*name)[0] : '\0';
     for (size_t k = 0; k < sizeof(kLogical) / sizeof(kLogical[0]); k++)
-        if (ieq(*name, *len, kLogical[k].name)) {
+        if (kLogical[k].name[0] == first && ieq(*name, *len, kLogical[k].name)) {
             *name = kLogical[k].twin;
             *len = os64_strlen(kLogical[k].twin);
             return !(modern_off && marked(kLogical[k].name, true));

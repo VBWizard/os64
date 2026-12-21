@@ -165,7 +165,7 @@ static void dom_classic_cases(void)
         "assert('webkitTransform' in style&&'WebkitTransform' in style&&'-webkit-transform' in style);"
         "style.webkitTransform='none';assert(style['-webkit-transform']==='none'&&style.WebkitTransform==='none');"
         "assert('gridGap' in style&&'grid-gap' in style&&!('-webkit-margin' in style));"
-        "assert(!('display-x' in style)&&!Object.prototype.hasOwnProperty.call(style,'margin'));",
+        "assert(!('display-x' in style)&&Object.prototype.hasOwnProperty.call(style,'margin'),'a name is the declaration\\'s own');",
         "classic-inline-style-names");
     /* CSSOM's list of an inline style's declarations: valid ones in order,
      * a shorthand as its longhands, a custom property by its name, each
@@ -183,7 +183,8 @@ static void dom_classic_cases(void)
         "assert(style.length===6&&style[0]==='color'&&style.item(1)==='margin-top'&&style[4]==='margin-left');"
         "assert(style[5]==='--Brand'&&style.item(6)===''&&style[6]===undefined&&style.item(-1)==='');"
         "assert([...style].join()==='color,margin-top,margin-right,margin-bottom,margin-left,--Brand');"
-        "assert(Object.keys(style).join()==='0,1,2,3,4,5'&&(5 in style)&&!(6 in style));"
+        "var keys=Object.keys(style);assert(keys.slice(0,6).join()==='0,1,2,3,4,5'&&isNaN(keys[6])&&(5 in style)&&!(6 in style),"
+        "'the indices, then the names');"
         "style[0]='width';assert(style[0]==='color');var refused=false;"
         "try{(function(){'use strict';style[0]='width'})()}catch(e){refused=e instanceof TypeError}"
         "assert(refused&&style[0]==='color');"
