@@ -4845,21 +4845,22 @@ static void props_add_lengths(FProps *set)
 // the longhands `n` takes from its parent — one inherited by default that
 // it declares no value of its own for, or any it declares by a keyword
 // that takes the parent's (takes_parent) — since of any other it hands
-// down its own; `font` while its font size is the parent's moving
-// one, or worked from it (font_size_follows); and `root_font` as it is.
-// False on no memory.
+// down its own; `font` and `font_attached` while its font size is the
+// parent's, or worked from it (font_size_follows); and `root_font` and
+// `root_attached` as they are. False on no memory.
 static bool moved_inherit(Ctx *c, const os64_html_node_t *n, const FMovedDown *up, FMovedDown *out)
 {
-    *out = up != NULL ? *up : (FMovedDown){NULL, NULL, NULL, false, false, false};
+    *out = up != NULL ? *up : (FMovedDown){0};
     out->font_here = out->font;
-    if ((out->anim == NULL && out->tr == NULL && !out->font) || c->env->cascade == NULL)
+    if ((out->anim == NULL && out->tr == NULL && out->attached == NULL && !out->font && !out->font_attached) ||
+        c->env->cascade == NULL)
         return true;
     garb_style_t st = garb_style_for(c->env->cascade, n);
-    for (int32_t i = 0; out->font && i < st.n; i++)
+    for (int32_t i = 0; (out->font || out->font_attached) && i < st.n; i++)
         if (st.sets[i].prop == GARB_FONT_SIZE && !takes_parent(&st.sets[i]) && !font_size_follows(&st.sets[i]))
-            out->font = out->font_here = false;
-    const FProps **sets[2] = {&out->anim, &out->tr};
-    for (int k = 0; k < 2; k++) {
+            out->font = out->font_here = out->font_attached = false;
+    const FProps **sets[3] = {&out->anim, &out->tr, &out->attached};
+    for (int k = 0; k < 3; k++) {
         if (*sets[k] == NULL)
             continue;
         FProps less = **sets[k];
@@ -4902,17 +4903,32 @@ static bool moved_inherit(Ctx *c, const os64_html_node_t *n, const FMovedDown *u
     return true;
 }
 
+// What the transitions' step is told of an element's motion at the
+// layout's time (animate). `skip`: the longhands not compared — those its
+// own animations supply, and while its own animation moves its font size,
+// every one that may hold a length. `held`: those it takes of motion above
+// — of an animation above that supplies it (`anim`), and while its font
+// size moves by motion above (`lengths_above`), every one that may hold a
+// length — which are compared, but whose live records are left as they
+// are (FTrChange). `attached`: the longhands of every animation still on
+// it or above it that reaches it, in effect or not (FMovedDown), and
+// `lengths_attached` whether one is on that moves its font size or the
+// root's.
+typedef struct {
+    FProps skip, held, attached;
+    const FProps *anim;
+    bool lengths_above, lengths_attached;
+} TrNow;
+
 // The transitions' step for element `n` (TRANSITIONS.md §§ 3, 5, 6): its
 // records on the timeline the layout reads, compared when the layout is a
 // style change event (flow_env_t.transitions_from) and the tree on screen
 // styled the element shown — its before-change style that tree's, each of
 // its records' value at the layout's time laid in; `after` its
-// after-change style; `skip` the longhands not compared (animate: those its
-// animations supply now, those it takes of an animation above that
-// supplies them, and while its font size or the root's moves, every one
-// that may hold a length), to which the step joins what the tree on screen shows because
-// of an animation (its own in effect there, FMotion.effect, or one above,
-// taken off since or not) — and carried into the layout's
+// after-change style; `now_moved` what its motion is at the layout's time
+// (TrNow), to whose `skip` the step joins what the tree on screen shows
+// because of an animation and what changed only because one's time moved
+// — and carried into the layout's
 // timeline, every one finished at once when the face says so; a layout
 // that does not compare
 // outdates each it leaves finished whose end is not `after`'s
@@ -4925,7 +4941,7 @@ static bool moved_inherit(Ctx *c, const os64_html_node_t *n, const FMovedDown *u
 // element that transitions would start an outline it never drew. False on
 // no memory.
 static bool transitions_step(Ctx *c, const os64_html_node_t *n, const flow_style_t *after, flow_unit_t own_outline,
-                             const FProps *skip, FAnimation **live, int32_t *nlive)
+                             const TrNow *now_moved, FAnimation **live, int32_t *nlive)
 {
     flow_timeline_t *tl = c->out->timeline;
     double now = (double)c->env->now_ms;
@@ -4970,19 +4986,40 @@ static bool transitions_step(Ctx *c, const os64_html_node_t *n, const flow_style
             after = kept;
         }
         f_transitions_before(tl, n, now, before, transition_alloc, c);
-        // Nor is what the tree on screen shows because of an animation:
-        // the longhands its own supplied there (FMotion.effect), those it
-        // took of one above that supplied them (its FMovedDown, which an
-        // animation taken off since still names), and while its font size
-        // or the root's moved, every one that may hold a length.
-        FProps unseen = *skip;
+        // Nor is what the tree on screen shows because of an animation of
+        // its own (FMotion.effect there): a value its own animation
+        // supplied never transitions, taken off since or not (Chrome t14
+        // p08). Its FMovedDown names those too, beside what it took of an
+        // animation above. What it takes of an animation above changes
+        // like any other value when the animation is put on or taken off
+        // (p01, p07), and not when only the animation's time moved: while
+        // one stays on, a longhand one supplied on screen, or supplies
+        // now, is not compared — its first frame after a delay, its end
+        // with no fill, and every frame between (p13). The lengths follow
+        // the font size they were worked from in the same way: not
+        // compared while an animation that moves its font size or the
+        // root's stays on and one of them moved on screen or moves now.
+        // Where the font size's motion on screen has ended since, or was
+        // a transition's, every longhand that may hold a length is
+        // `stale`: the tree's lengths are a frame behind its font size
+        // there, so nothing starts from them, while a live record of one
+        // is answered as any record is, from its own value now (§ 12).
+        FProps unseen = now_moved->skip, stale;
+        os64_memset(&stale, 0, sizeof(stale));
         for (int w = 0; was->motion != NULL && w < F_PROP_WORDS; w++)
             unseen.w[w] |= was->motion->effect.w[w];
         for (int w = 0; was->moved.anim != NULL && w < F_PROP_WORDS; w++)
-            unseen.w[w] |= was->moved.anim->w[w];
-        if (was->moved.font_here || was->moved.root_font)
+            unseen.w[w] |= was->moved.anim->w[w] & now_moved->attached.w[w];
+        for (int w = 0; now_moved->anim != NULL && was->moved.attached != NULL && w < F_PROP_WORDS; w++)
+            unseen.w[w] |= now_moved->anim->w[w] & was->moved.attached->w[w];
+        bool font_was = was->moved.font_here || was->moved.root_font;
+        if (now_moved->lengths_attached &&
+            (font_was || (now_moved->lengths_above && (was->moved.font_attached || was->moved.root_attached))))
             props_add_lengths(&unseen);
-        FTrChange change = {.before = before, .after = after, .skip = &unseen,
+        else if (font_was)
+            props_add_lengths(&stale);
+        FTrChange change = {.before = before, .after = after, .skip = &unseen, .stale = &stale,
+                            .held = &now_moved->held,
                             .modern_off = c->env->cascade != NULL && garb_cascade_env(c->env->cascade).modern_off,
                             .old = old, .nold = nold, .fate = fate, .starts = starts,
                             .alloc = transition_alloc, .ctx = c};
@@ -5147,18 +5184,31 @@ static bool animate(Ctx *c, const os64_html_node_t *n, garb_pseudo_t which, Spec
     if (m->ncss > 0 && !f_timeline_element(tl, n, which, m, now))
         return false;
     f_motion_in_effect(m, now, &m->effect);
+    FProps own_attached;
+    os64_memset(&own_attached, 0, sizeof(own_attached));
+    f_motion_attached(m, &own_attached);
     // Its own animations moving its font size move its lengths in `em`.
-    if (f_props_has(&m->effect, GARB_FONT_SIZE))
+    bool own_font = f_props_has(&m->effect, GARB_FONT_SIZE);
+    TrNow trn = {.skip = m->effect, .anim = moved->anim, .attached = own_attached,
+                 .lengths_above = moved->font_here || moved->root_font,
+                 .lengths_attached = moved->font_attached || moved->root_attached ||
+                                     f_props_has(&own_attached, GARB_FONT_SIZE)};
+    if (own_font)
         moved->font_here = true;
     // The transitions' after-change style is the element's computed one
     // (base, before the sides keep their own widths), each longhand it
     // takes of a transition above taken from that transition's
-    // after-change style (FMovedDown). Not compared (`skip`): what this
-    // layout's animations supply, what it takes of an animation above
-    // that supplies it, and while its font size moves by an animation or a
-    // transition above or its own animation (FMovedDown.font_here), or the
-    // root's font size moves (FMovedDown.root_font), every longhand that
-    // may hold a length.
+    // after-change style (FMovedDown). Not compared (TrNow.skip): what
+    // this layout's own animations supply, and while its own animation
+    // moves its font size, every longhand that may hold a length. A value
+    // it takes of motion above (TrNow.held: what it takes of an animation
+    // above that supplies it, and while its font size moves by an
+    // animation or a transition above, FMovedDown.font_here, or the root's
+    // font size moves, FMovedDown.root_font, every longhand that may hold
+    // a length) changes like any other at a style change, so an animation
+    // put on above starts the element's transition; it leaves a live
+    // record of that longhand as it is (TRANSITIONS.md § 3, Chrome t14
+    // p01, p06).
     const flow_style_t *after = &base.s;
     if (transitions && moved->tr != NULL) {
         flow_style_t *taken = f_arena_alloc(&c->out->arena, sizeof(*taken));
@@ -5171,14 +5221,17 @@ static bool animate(Ctx *c, const os64_html_node_t *n, garb_pseudo_t which, Spec
         after = taken;
     }
     if (transitions) {
-        FProps skip = m->effect;
+        for (int w = 0; moved->attached != NULL && w < F_PROP_WORDS; w++)
+            trn.attached.w[w] |= moved->attached->w[w];
         for (int w = 0; moved->anim != NULL && w < F_PROP_WORDS; w++)
-            skip.w[w] |= moved->anim->w[w];
-        if (moved->font_here || moved->root_font)
-            props_add_lengths(&skip);
+            trn.held.w[w] = moved->anim->w[w];
+        if (own_font)
+            props_add_lengths(&trn.skip);
+        else if (trn.lengths_above)
+            props_add_lengths(&trn.held);
         FAnimation *live;
         int32_t nlive;
-        if (!transitions_step(c, n, after, m->base.outline_width, &skip, &live, &nlive))
+        if (!transitions_step(c, n, after, m->base.outline_width, &trn, &live, &nlive))
             return false;
         if (nlive > 0) {
             FAnimation *all = f_arena_alloc(&c->out->arena, (size_t)(nlive + m->nanims) * sizeof(*all));
@@ -5193,20 +5246,24 @@ static bool animate(Ctx *c, const os64_html_node_t *n, garb_pseudo_t which, Spec
     }
     // What its own motion moves down: its pending and running transitions'
     // longhands with its after-change style, those its animations and
-    // effects supply, and a font size any of them moves, which at the root
-    // is the root's font size too. Each child keeps what it takes of them
+    // effects supply and those they animate in effect or not, and a font
+    // size any of them moves or would, which at the root is the root's
+    // font size too. Each child keeps what it takes of them
     // (moved_inherit).
     const FProps *tr_was = moved->tr;
     for (int32_t a = 0; a < m->ntr; a++)
         if (!moved_join(c, &moved->tr, &m->anims[a].props))
             return false;
-    if (!moved_join(c, &moved->anim, &m->effect))
+    if (!moved_join(c, &moved->anim, &m->effect) || !moved_join(c, &moved->attached, &own_attached))
         return false;
     moved->font = moved->font_here;
     for (int32_t a = 0; a < m->ntr && !moved->font; a++)
         moved->font = f_props_has(&m->anims[a].props, GARB_FONT_SIZE);
-    if (root)
+    moved->font_attached = moved->font_attached || f_props_has(&own_attached, GARB_FONT_SIZE);
+    if (root) {
         moved->root_font = moved->font;
+        moved->root_attached = moved->font_attached;
+    }
     if (moved->tr != tr_was) {
         if (after == &base.s) {
             flow_style_t *kept = f_arena_alloc(&c->out->arena, sizeof(*kept));

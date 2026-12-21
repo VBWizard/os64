@@ -3448,6 +3448,13 @@ void f_motion_in_effect(const FMotion *m, double now, FProps *into)
     }
 }
 
+void f_motion_attached(const FMotion *m, FProps *into)
+{
+    for (int32_t a = m->ntr; a < m->nanims; a++)
+        for (int w = 0; anim_live(&m->anims[a]) && w < F_PROP_WORDS; w++)
+            into->w[w] |= m->anims[a].props.w[w];
+}
+
 // ── When a value next changes ───────────────────────────────────────────
 //
 // The middle ground (PILE3.md § Animations, both slices, Contracts): while
