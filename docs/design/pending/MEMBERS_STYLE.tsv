@@ -1,0 +1,442 @@
+# name	group	treatment	twin	Chrome 159 (initial set; supports)
+accent-color	C	undrawn		stores; yes
+additive-symbols	E	undrawn		stays empty; no
+alignment-baseline	C	undrawn		stores; yes
+all	C	undrawn		stores; yes
+anchor-name	B	undrawn		stores; yes
+anchor-scope	B	undrawn		stores; yes
+animation-composition	C	undrawn		stores; yes
+animation-range	B	undrawn		stores; yes
+animation-range-end	B	undrawn		stores; yes
+animation-range-start	B	undrawn		stores; yes
+animation-timeline	B	undrawn		stores; yes
+animation-trigger	B	undrawn		stores; yes
+app-region	E	undrawn		stores; yes
+appearance	C	undrawn		stores; yes
+ascent-override	E	undrawn		stays empty; no
+backface-visibility	A	undrawn		stores; yes
+background-attachment	C	undrawn		stores; yes
+background-blend-mode	C	undrawn		stores; yes
+base-palette	E	undrawn		stays empty; no
+baseline-shift	C	undrawn		stores; yes
+baseline-source	C	undrawn		stores; yes
+border-end-end-radius	D	flow-relative	border-bottom-right-radius	stores; yes
+border-end-start-radius	D	flow-relative	border-bottom-left-radius	stores; yes
+border-image	C	undrawn		stores; yes
+border-image-outset	C	undrawn		stores; yes
+border-image-repeat	C	undrawn		stores; yes
+border-image-slice	C	undrawn		stores; yes
+border-image-source	C	undrawn		stores; yes
+border-image-width	C	undrawn		stores; yes
+border-shape	C	undrawn		stores; yes
+border-start-end-radius	D	flow-relative	border-top-right-radius	stores; yes
+border-start-start-radius	D	flow-relative	border-top-left-radius	stores; yes
+box-decoration-break	C	undrawn		stores; yes
+break-after	C	undrawn		stores; yes
+break-before	C	undrawn		stores; yes
+break-inside	C	undrawn		stores; yes
+buffered-rendering	C	undrawn		stores; yes
+caret-animation	C	undrawn		stores; yes
+caret-color	C	undrawn		stores; yes
+caret-shape	C	undrawn		stores; yes
+color-interpolation-filters	C	undrawn		stores; yes
+color-rendering	C	undrawn		stores; yes
+color-scheme	C	undrawn		stores; yes
+column-count	C	undrawn		stores; yes
+column-fill	C	undrawn		stores; yes
+column-height	C	undrawn		stores; yes
+column-rule	C	undrawn		stores; yes
+column-rule-break	C	undrawn		stores; yes
+column-rule-color	C	undrawn		stores; yes
+column-rule-inset	C	undrawn		stores; yes
+column-rule-inset-cap	C	undrawn		stores; yes
+column-rule-inset-cap-end	C	undrawn		stores; yes
+column-rule-inset-cap-start	C	undrawn		stores; yes
+column-rule-inset-end	C	undrawn		stores; yes
+column-rule-inset-junction	C	undrawn		stores; yes
+column-rule-inset-junction-end	C	undrawn		stores; yes
+column-rule-inset-junction-start	C	undrawn		stores; yes
+column-rule-inset-start	C	undrawn		stores; yes
+column-rule-style	C	undrawn		stores; yes
+column-rule-visibility-items	C	undrawn		stores; yes
+column-rule-width	C	undrawn		stores; yes
+column-span	C	undrawn		stores; yes
+column-width	C	undrawn		stores; yes
+column-wrap	C	undrawn		stores; yes
+columns	C	undrawn		stores; yes
+contain	A	undrawn		stores; yes
+contain-intrinsic-block-size	B	undrawn		stores; yes
+contain-intrinsic-height	B	undrawn		stores; yes
+contain-intrinsic-inline-size	B	undrawn		stores; yes
+contain-intrinsic-size	B	undrawn		stores; yes
+contain-intrinsic-width	B	undrawn		stores; yes
+container	B	undrawn		stores; yes
+container-name	B	undrawn		stores; yes
+container-type	B	undrawn		stores; yes
+content-visibility	A	undrawn		stores; yes
+corner-block-end-shape	C	undrawn		stores; yes
+corner-block-start-shape	C	undrawn		stores; yes
+corner-bottom-left-shape	C	undrawn		stores; yes
+corner-bottom-right-shape	C	undrawn		stores; yes
+corner-bottom-shape	C	undrawn		stores; yes
+corner-end-end-shape	C	undrawn		stores; yes
+corner-end-start-shape	C	undrawn		stores; yes
+corner-inline-end-shape	C	undrawn		stores; yes
+corner-inline-start-shape	C	undrawn		stores; yes
+corner-left-shape	C	undrawn		stores; yes
+corner-right-shape	C	undrawn		stores; yes
+corner-shape	C	undrawn		stores; yes
+corner-start-end-shape	C	undrawn		stores; yes
+corner-start-start-shape	C	undrawn		stores; yes
+corner-top-left-shape	C	undrawn		stores; yes
+corner-top-right-shape	C	undrawn		stores; yes
+corner-top-shape	C	undrawn		stores; yes
+d	C	undrawn		stores; yes
+descent-override	E	undrawn		stays empty; no
+direction	B	undrawn		stores; yes
+dominant-baseline	C	undrawn		stores; yes
+dynamic-range-limit	C	undrawn		stores; yes
+empty-cells	C	undrawn		stores; yes
+fallback	E	undrawn		stays empty; no
+field-sizing	C	undrawn		stores; yes
+flex-line-count	A	undrawn		stores; yes
+flood-color	C	undrawn		stores; yes
+flood-opacity	C	undrawn		stores; yes
+font-display	E	undrawn		stays empty; no
+font-feature-settings	C	undrawn		stores; yes
+font-kerning	C	undrawn		stores; yes
+font-language-override	C	undrawn		stores; yes
+font-optical-sizing	C	undrawn		stores; yes
+font-palette	C	undrawn		stores; yes
+font-size-adjust	C	undrawn		stores; yes
+font-stretch	C	undrawn		stores; yes
+font-synthesis	C	undrawn		stores; yes
+font-synthesis-small-caps	C	undrawn		stores; yes
+font-synthesis-style	C	undrawn		stores; yes
+font-synthesis-weight	C	undrawn		stores; yes
+font-variant-alternates	C	undrawn		stores; yes
+font-variant-caps	C	undrawn		stores; yes
+font-variant-east-asian	C	undrawn		stores; yes
+font-variant-emoji	C	undrawn		stores; yes
+font-variant-ligatures	C	undrawn		stores; yes
+font-variant-numeric	C	undrawn		stores; yes
+font-variant-position	C	undrawn		stores; yes
+font-variation-settings	C	undrawn		stores; yes
+forced-color-adjust	C	undrawn		stores; yes
+frame-sizing	B	undrawn		stores; yes
+grid	D	undrawn		stores; yes
+grid-column-gap	D	alias	column-gap	stores; yes
+grid-row-gap	D	alias	row-gap	stores; yes
+grid-template	D	undrawn		stores; yes
+hyphenate-character	C	undrawn		stores; yes
+hyphenate-limit-chars	C	undrawn		stores; yes
+hyphens	C	undrawn		stores; yes
+image-orientation	C	undrawn		stores; yes
+inherits	E	undrawn		stays empty; no
+initial-letter	C	undrawn		stores; yes
+initial-value	E	undrawn		stays empty; no
+interactivity	A	undrawn		stores; yes
+interest-delay	B	undrawn		stores; yes
+interest-delay-end	B	undrawn		stores; yes
+interest-delay-start	B	undrawn		stores; yes
+interpolate-size	C	undrawn		stores; yes
+lighting-color	C	undrawn		stores; yes
+line-break	C	undrawn		stores; yes
+line-gap-override	E	undrawn		stays empty; no
+margin-trim	C	undrawn		stores; yes
+marker	C	undrawn		stores; yes
+marker-end	C	undrawn		stores; yes
+marker-mid	C	undrawn		stores; yes
+marker-start	C	undrawn		stores; yes
+mask-type	A	undrawn		stores; yes
+math-depth	C	undrawn		stores; yes
+math-shift	C	undrawn		stores; yes
+math-style	C	undrawn		stores; yes
+navigation	E	undrawn		stays empty; no
+negative	E	undrawn		stays empty; no
+object-view-box	A	undrawn		stores; yes
+offset	C	undrawn		stores; yes
+offset-anchor	C	undrawn		stores; yes
+offset-distance	C	undrawn		stores; yes
+offset-path	C	undrawn		stores; yes
+offset-position	C	undrawn		stores; yes
+offset-rotate	C	undrawn		stores; yes
+orphans	C	undrawn		stores; yes
+overflow-anchor	B	undrawn		stores; yes
+overflow-block	D	flow-relative	overflow-y	stores; yes
+overflow-clip-margin	C	undrawn		stores; yes
+overflow-inline	D	flow-relative	overflow-x	stores; yes
+overlay	E	undrawn		stores; yes
+override-colors	E	undrawn		stays empty; no
+overscroll-behavior	B	undrawn		stores; yes
+overscroll-behavior-block	B	undrawn		stores; yes
+overscroll-behavior-inline	B	undrawn		stores; yes
+overscroll-behavior-x	B	undrawn		stores; yes
+overscroll-behavior-y	B	undrawn		stores; yes
+pad	E	undrawn		stays empty; no
+page	C	undrawn		stores; yes
+page-break-after	C	undrawn		stores; yes
+page-break-before	C	undrawn		stores; yes
+page-break-inside	C	undrawn		stores; yes
+page-margin-safety	E	undrawn		stores; yes
+page-orientation	E	undrawn		stores; yes
+paint-order	C	undrawn		stores; yes
+perspective	C	undrawn		stores; yes
+perspective-origin	C	undrawn		stores; yes
+position-anchor	B	undrawn		stores; yes
+position-area	B	undrawn		stores; yes
+position-try	B	undrawn		stores; yes
+position-try-fallbacks	B	undrawn		stores; yes
+position-try-order	B	undrawn		stores; yes
+position-visibility	B	undrawn		stores; yes
+prefix	E	undrawn		stays empty; no
+print-color-adjust	C	undrawn		stores; yes
+range	E	undrawn		stays empty; no
+reading-flow	B	undrawn		stores; yes
+reading-order	B	undrawn		stores; yes
+resize	B	undrawn		stores; yes
+result	E	undrawn		stays empty; no
+row-rule	C	undrawn		stores; yes
+row-rule-break	C	undrawn		stores; yes
+row-rule-color	C	undrawn		stores; yes
+row-rule-inset	C	undrawn		stores; yes
+row-rule-inset-cap	C	undrawn		stores; yes
+row-rule-inset-cap-end	C	undrawn		stores; yes
+row-rule-inset-cap-start	C	undrawn		stores; yes
+row-rule-inset-end	C	undrawn		stores; yes
+row-rule-inset-junction	C	undrawn		stores; yes
+row-rule-inset-junction-end	C	undrawn		stores; yes
+row-rule-inset-junction-start	C	undrawn		stores; yes
+row-rule-inset-start	C	undrawn		stores; yes
+row-rule-style	C	undrawn		stores; yes
+row-rule-visibility-items	C	undrawn		stores; yes
+row-rule-width	C	undrawn		stores; yes
+ruby-align	C	undrawn		stores; yes
+ruby-overhang	C	undrawn		stores; yes
+ruby-position	C	undrawn		stores; yes
+rule	C	undrawn		stores; yes
+rule-break	C	undrawn		stores; yes
+rule-color	C	undrawn		stores; yes
+rule-inset	C	undrawn		stores; yes
+rule-inset-cap	C	undrawn		stores; yes
+rule-inset-end	C	undrawn		stores; yes
+rule-inset-junction	C	undrawn		stores; yes
+rule-inset-start	C	undrawn		stores; yes
+rule-overlap	C	undrawn		stores; yes
+rule-style	C	undrawn		stores; yes
+rule-visibility-items	C	undrawn		stores; yes
+rule-width	C	undrawn		stores; yes
+scroll-axis-lock	B	undrawn		stores; yes
+scroll-behavior	B	undrawn		stores; yes
+scroll-initial-target	B	undrawn		stores; yes
+scroll-margin	B	undrawn		stores; yes
+scroll-margin-block	B	undrawn		stores; yes
+scroll-margin-block-end	B	undrawn		stores; yes
+scroll-margin-block-start	B	undrawn		stores; yes
+scroll-margin-bottom	B	undrawn		stores; yes
+scroll-margin-inline	B	undrawn		stores; yes
+scroll-margin-inline-end	B	undrawn		stores; yes
+scroll-margin-inline-start	B	undrawn		stores; yes
+scroll-margin-left	B	undrawn		stores; yes
+scroll-margin-right	B	undrawn		stores; yes
+scroll-margin-top	B	undrawn		stores; yes
+scroll-marker-group	B	undrawn		stores; yes
+scroll-padding	B	undrawn		stores; yes
+scroll-padding-block	B	undrawn		stores; yes
+scroll-padding-block-end	B	undrawn		stores; yes
+scroll-padding-block-start	B	undrawn		stores; yes
+scroll-padding-bottom	B	undrawn		stores; yes
+scroll-padding-inline	B	undrawn		stores; yes
+scroll-padding-inline-end	B	undrawn		stores; yes
+scroll-padding-inline-start	B	undrawn		stores; yes
+scroll-padding-left	B	undrawn		stores; yes
+scroll-padding-right	B	undrawn		stores; yes
+scroll-padding-top	B	undrawn		stores; yes
+scroll-snap-align	B	undrawn		stores; yes
+scroll-snap-stop	B	undrawn		stores; yes
+scroll-snap-type	B	undrawn		stores; yes
+scroll-target-group	B	undrawn		stores; yes
+scroll-timeline	B	undrawn		stores; yes
+scroll-timeline-axis	B	undrawn		stores; yes
+scroll-timeline-name	B	undrawn		stores; yes
+scrollbar-color	C	undrawn		stores; yes
+scrollbar-gutter	C	undrawn		stores; yes
+scrollbar-width	C	undrawn		stores; yes
+shape-image-threshold	C	undrawn		stores; yes
+shape-margin	C	undrawn		stores; yes
+shape-outside	C	undrawn		stores; yes
+shape-rendering	C	undrawn		stores; yes
+size	E	undrawn		stores; yes
+size-adjust	E	undrawn		stays empty; no
+speak	E	undrawn		stores; yes
+speak-as	E	undrawn		stays empty; no
+src	E	undrawn		stays empty; no
+suffix	E	undrawn		stays empty; no
+symbols	E	undrawn		stays empty; no
+syntax	E	undrawn		stays empty; no
+system	E	undrawn		stays empty; no
+tab-size	C	undrawn		stores; yes
+text-align-last	C	undrawn		stores; yes
+text-anchor	C	undrawn		stores; yes
+text-autospace	C	undrawn		stores; yes
+text-box	C	undrawn		stores; yes
+text-box-edge	C	undrawn		stores; yes
+text-box-trim	C	undrawn		stores; yes
+text-combine-upright	C	undrawn		stores; yes
+text-decoration-color	C	undrawn		stores; yes
+text-decoration-inset	C	undrawn		stores; yes
+text-decoration-skip-ink	C	undrawn		stores; yes
+text-decoration-style	C	undrawn		stores; yes
+text-decoration-thickness	C	undrawn		stores; yes
+text-emphasis	C	undrawn		stores; yes
+text-emphasis-color	C	undrawn		stores; yes
+text-emphasis-position	C	undrawn		stores; yes
+text-emphasis-style	C	undrawn		stores; yes
+text-fit	C	undrawn		stores; yes
+text-justify	C	undrawn		stores; yes
+text-orientation	C	undrawn		stores; yes
+text-rendering	C	undrawn		stores; yes
+text-size-adjust	C	undrawn		stores; yes
+text-spacing-trim	C	undrawn		stores; yes
+text-underline-offset	C	undrawn		stores; yes
+text-underline-position	C	undrawn		stores; yes
+text-wrap	C	undrawn		stores; yes
+text-wrap-mode	C	undrawn		stores; yes
+text-wrap-style	C	undrawn		stores; yes
+timeline-scope	B	undrawn		stores; yes
+timeline-trigger	B	undrawn		stores; yes
+timeline-trigger-activation-range	B	undrawn		stores; yes
+timeline-trigger-activation-range-end	B	undrawn		stores; yes
+timeline-trigger-activation-range-start	B	undrawn		stores; yes
+timeline-trigger-active-range	B	undrawn		stores; yes
+timeline-trigger-active-range-end	B	undrawn		stores; yes
+timeline-trigger-active-range-start	B	undrawn		stores; yes
+timeline-trigger-name	B	undrawn		stores; yes
+timeline-trigger-source	B	undrawn		stores; yes
+touch-action	B	undrawn		stores; yes
+transform-box	C	undrawn		stores; yes
+transform-style	C	undrawn		stores; yes
+transition	B	transitions builder		stores; yes
+transition-behavior	B	transitions builder		stores; yes
+transition-delay	B	transitions builder		stores; yes
+transition-duration	B	transitions builder		stores; yes
+transition-property	B	transitions builder		stores; yes
+transition-timing-function	B	transitions builder		stores; yes
+trigger-scope	B	undrawn		stores; yes
+types	E	undrawn		stays empty; no
+unicode-bidi	B	undrawn		stores; yes
+unicode-range	E	undrawn		stays empty; no
+view-timeline	B	undrawn		stores; yes
+view-timeline-axis	B	undrawn		stores; yes
+view-timeline-inset	B	undrawn		stores; yes
+view-timeline-name	B	undrawn		stores; yes
+view-transition-class	C	undrawn		stores; yes
+view-transition-group	C	undrawn		stores; yes
+view-transition-name	C	undrawn		stores; yes
+view-transition-scope	C	undrawn		stores; yes
+-webkit-app-region	E	undrawn		stores; yes
+-webkit-appearance	C	undrawn		stores; yes
+-webkit-backface-visibility	A	undrawn		stores; yes
+-webkit-background-size	D	undrawn		stores; yes
+-webkit-border-after	D	alias	border-block-end	stores; yes
+-webkit-border-after-color	D	alias	border-block-end-color	stores; yes
+-webkit-border-after-style	D	alias	border-block-end-style	stores; yes
+-webkit-border-after-width	D	alias	border-block-end-width	stores; yes
+-webkit-border-before	D	alias	border-block-start	stores; yes
+-webkit-border-before-color	D	alias	border-block-start-color	stores; yes
+-webkit-border-before-style	D	alias	border-block-start-style	stores; yes
+-webkit-border-before-width	D	alias	border-block-start-width	stores; yes
+-webkit-border-end	D	alias	border-inline-end	stores; yes
+-webkit-border-end-color	D	alias	border-inline-end-color	stores; yes
+-webkit-border-end-style	D	alias	border-inline-end-style	stores; yes
+-webkit-border-end-width	D	alias	border-inline-end-width	stores; yes
+-webkit-border-horizontal-spacing	D	undrawn		stores; yes
+-webkit-border-image	C	undrawn		stores; yes
+-webkit-border-start	D	alias	border-inline-start	stores; yes
+-webkit-border-start-color	D	alias	border-inline-start-color	stores; yes
+-webkit-border-start-style	D	alias	border-inline-start-style	stores; yes
+-webkit-border-start-width	D	alias	border-inline-start-width	stores; yes
+-webkit-border-vertical-spacing	D	undrawn		stores; yes
+-webkit-box-decoration-break	C	undrawn		stores; yes
+-webkit-box-reflect	C	undrawn		stores; yes
+-webkit-clip-path	A	undrawn		stores; yes
+-webkit-column-break-after	C	undrawn		stores; yes
+-webkit-column-break-before	C	undrawn		stores; yes
+-webkit-column-break-inside	C	undrawn		stores; yes
+-webkit-column-count	C	undrawn		stores; yes
+-webkit-column-gap	D	alias	column-gap	stores; yes
+-webkit-column-rule	C	undrawn		stores; yes
+-webkit-column-rule-color	C	undrawn		stores; yes
+-webkit-column-rule-style	C	undrawn		stores; yes
+-webkit-column-rule-width	C	undrawn		stores; yes
+-webkit-column-span	C	undrawn		stores; yes
+-webkit-column-width	C	undrawn		stores; yes
+-webkit-columns	C	undrawn		stores; yes
+-webkit-font-feature-settings	C	undrawn		stores; yes
+-webkit-font-smoothing	E	undrawn		stores; yes
+-webkit-hyphenate-character	C	undrawn		stores; yes
+-webkit-line-break	C	undrawn		stores; yes
+-webkit-locale	C	undrawn		stores; yes
+-webkit-logical-height	D	alias	block-size	stores; yes
+-webkit-logical-width	D	alias	inline-size	stores; yes
+-webkit-margin-after	D	alias	margin-block-end	stores; yes
+-webkit-margin-before	D	alias	margin-block-start	stores; yes
+-webkit-margin-end	D	alias	margin-inline-end	stores; yes
+-webkit-margin-start	D	alias	margin-inline-start	stores; yes
+-webkit-mask-box-image	A	undrawn		stores; yes
+-webkit-mask-box-image-outset	A	undrawn		stores; yes
+-webkit-mask-box-image-repeat	A	undrawn		stores; yes
+-webkit-mask-box-image-slice	A	undrawn		stores; yes
+-webkit-mask-box-image-source	A	undrawn		stores; yes
+-webkit-mask-box-image-width	A	undrawn		stores; yes
+-webkit-max-logical-height	D	alias	max-block-size	stores; yes
+-webkit-max-logical-width	D	alias	max-inline-size	stores; yes
+-webkit-min-logical-height	D	alias	min-block-size	stores; yes
+-webkit-min-logical-width	D	alias	min-inline-size	stores; yes
+-webkit-opacity	D	alias	opacity	stores; yes
+-webkit-padding-after	D	alias	padding-block-end	stores; yes
+-webkit-padding-before	D	alias	padding-block-start	stores; yes
+-webkit-padding-end	D	alias	padding-inline-end	stores; yes
+-webkit-padding-start	D	alias	padding-inline-start	stores; yes
+-webkit-perspective	C	undrawn		stores; yes
+-webkit-perspective-origin	C	undrawn		stores; yes
+-webkit-perspective-origin-x	C	undrawn		stores; yes
+-webkit-perspective-origin-y	C	undrawn		stores; yes
+-webkit-print-color-adjust	C	undrawn		stores; yes
+-webkit-rtl-ordering	C	undrawn		stores; yes
+-webkit-ruby-position	C	undrawn		stores; yes
+-webkit-shape-image-threshold	C	undrawn		stores; yes
+-webkit-shape-margin	C	undrawn		stores; yes
+-webkit-shape-outside	C	undrawn		stores; yes
+-webkit-tap-highlight-color	C	undrawn		stores; yes
+-webkit-text-combine	C	undrawn		stores; yes
+-webkit-text-decorations-in-effect	E	undrawn		stores; yes
+-webkit-text-emphasis	C	undrawn		stores; yes
+-webkit-text-emphasis-color	C	undrawn		stores; yes
+-webkit-text-emphasis-position	C	undrawn		stores; yes
+-webkit-text-emphasis-style	C	undrawn		stores; yes
+-webkit-text-orientation	C	undrawn		stores; yes
+-webkit-text-security	A	undrawn		stores; yes
+-webkit-text-size-adjust	C	undrawn		stores; yes
+-webkit-text-stroke	C	undrawn		stores; yes
+-webkit-text-stroke-color	C	undrawn		stores; yes
+-webkit-text-stroke-width	C	undrawn		stores; yes
+-webkit-transform-origin-x	D	undrawn		stores; yes
+-webkit-transform-origin-y	D	undrawn		stores; yes
+-webkit-transform-origin-z	D	undrawn		stores; yes
+-webkit-transform-style	C	undrawn		stores; yes
+-webkit-transition	B	transitions builder		stores; yes
+-webkit-transition-delay	B	transitions builder		stores; yes
+-webkit-transition-duration	B	transitions builder		stores; yes
+-webkit-transition-property	B	transitions builder		stores; yes
+-webkit-transition-timing-function	B	transitions builder		stores; yes
+-webkit-user-drag	A	undrawn		stores; yes
+-webkit-user-modify	B	undrawn		stores; yes
+-webkit-user-select	A	undrawn		stores; yes
+-webkit-writing-mode	B	undrawn		stores; yes
+white-space-collapse	C	undrawn		stores; yes
+widows	C	undrawn		stores; yes
+window-drag	E	undrawn		stores; yes
+word-spacing	C	undrawn		stores; yes
+writing-mode	B	undrawn		stores; yes
+zoom	B	undrawn		stores; yes
