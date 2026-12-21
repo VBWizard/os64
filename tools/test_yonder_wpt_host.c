@@ -1469,6 +1469,20 @@ int main(int argc, char **argv) {
     os64_free(s_unseen_canvases);
     s_unseen_canvases=NULL;
     s_nunseen_canvases=s_unseen_cap=0;
+    /* The window's link table (windows_table), made at a page's first
+     * window.open, is yonder's process's too. A link a page left open
+     * would be read freed under its thread, so it is a check that fails by
+     * name instead, and the table is kept. */
+    if(s_links!=NULL) {
+        links_counts_t c; links_counts(s_links,&c);
+        bool idle=c.live==0;
+        for(uint32_t i=0;i<LINKS_SLOTS && idle;i++) {
+            links_info_t info; links_info(s_links,i,&info);
+            idle=info.state==LINKS_FREE;
+        }
+        check(idle,"wpt: no window a page opened is left linked at the end");
+        if(idle) { links_free(s_links); s_links=NULL; }
+    }
     check(live==0,"native and engine heap is empty");
     /* Written last, and only by a run that can be judged, since the only
      * thing that may change the file is a page run to a verdict: a fault

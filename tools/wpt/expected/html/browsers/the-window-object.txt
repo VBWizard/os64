@@ -23,10 +23,12 @@ proxy-getOwnPropertyDescriptor.html	Location target, no trap, [LegacyUnforgeable
 Document-defaultView.html	Document created with HTML DOMParser
 Document-defaultView.html	Document created with createDocument
 Document-defaultView.html	Document created with createHTMLDocument
+Document-defaultView.html	Document created with the Document constructor
 Document-defaultView.html	Document in a browsing context
 accessing-other-browsing-contexts/indexed-browsing-contexts-03.html	Indexed child browsing contexts
 accessing-other-browsing-contexts/iterator.html	window[@@iterator]
 accessing-other-browsing-contexts/window_length.html	No child browsing contexts
+accessing-other-browsing-contexts/window_length.html	Opened window
 accessing-other-browsing-contexts/window_length.html	iframe not inserted into the document
 historical.window.html	showModalDialog() has been removed from the platform
 named-access-on-the-window-object/basics.html	A named property must not be enumerable
@@ -36,6 +38,13 @@ named-access-on-the-window-object/existing-prop.html	A named property must not b
 named-access-on-the-window-object/existing-prop.html	A named property must not be set if a property already exists, even if undefined
 named-access-on-the-window-object/existing-prop.html	A named property must not be set if the property already exists in the proxy
 named-access-on-the-window-object/existing-prop.html	If a property is occupied by a named property but then the user sets it, the user's value shadows it
+named-access-on-the-window-object/id-non-html-elements.html	A name attribute in a namespace other than null on an img element is not exposed
+named-access-on-the-window-object/id-non-html-elements.html	A prefixed id attribute is not exposed
+named-access-on-the-window-object/id-non-html-elements.html	A prefixed name attribute on an img element is not exposed
+named-access-on-the-window-object/id-non-html-elements.html	An element in a namespace other than HTML, SVG, and MathML whose local name is embed is not exposed by its name attribute
+named-access-on-the-window-object/id-non-html-elements.html	An element in a namespace other than HTML, SVG, and MathML whose local name is form is not exposed by its name attribute
+named-access-on-the-window-object/id-non-html-elements.html	An element in a namespace other than HTML, SVG, and MathML whose local name is img is not exposed by its name attribute
+named-access-on-the-window-object/id-non-html-elements.html	An element in a namespace other than HTML, SVG, and MathML whose local name is object is not exposed by its name attribute
 named-access-on-the-window-object/id-non-html-elements.html	An element in the MathML namespace whose local name is embed is not exposed by its name attribute
 named-access-on-the-window-object/id-non-html-elements.html	An element in the MathML namespace whose local name is form is not exposed by its name attribute
 named-access-on-the-window-object/id-non-html-elements.html	An element in the MathML namespace whose local name is img is not exposed by its name attribute
@@ -44,6 +53,12 @@ named-access-on-the-window-object/id-non-html-elements.html	An element in the SV
 named-access-on-the-window-object/id-non-html-elements.html	An element in the SVG namespace whose local name is form is not exposed by its name attribute
 named-access-on-the-window-object/id-non-html-elements.html	An element in the SVG namespace whose local name is img is not exposed by its name attribute
 named-access-on-the-window-object/id-non-html-elements.html	An element in the SVG namespace whose local name is object is not exposed by its name attribute
+named-access-on-the-window-object/id-non-html-elements.html	An element in the null namespace whose local name is embed is not exposed by its name attribute
+named-access-on-the-window-object/id-non-html-elements.html	An element in the null namespace whose local name is form is not exposed by its name attribute
+named-access-on-the-window-object/id-non-html-elements.html	An element in the null namespace whose local name is img is not exposed by its name attribute
+named-access-on-the-window-object/id-non-html-elements.html	An element in the null namespace whose local name is object is not exposed by its name attribute
+named-access-on-the-window-object/id-non-html-elements.html	An id attribute in a namespace other than null is not exposed
+named-access-on-the-window-object/id-non-html-elements.html	An xml:id attribute is not exposed
 named-access-on-the-window-object/name-attribute-elements.html	Only elements with specific local names may be returned if their name attribute matches (negative test)
 named-access-on-the-window-object/nested-context.html	A named property that matches any element that contains a nested browsing context, must return the WindowProxy of that context
 named-access-on-the-window-object/prototype.html	Property on Object.prototype.
@@ -53,6 +68,18 @@ named-access-on-the-window-object/scoped-to-associated-document.html	Ids set aft
 named-access-on-the-window-object/strict-mode-redefine-readonly-property.html	Adding/removing form with a name referring to a non-configurable property
 named-access-on-the-window-object/window-null-names.html	Named access with null characters
 noopener-noreferrer-BarProp.window.html	All bars visible
+open-close/open-features-tokenization-noopener.html	After "noopener", tokenization should skip window features separators that are not "=" or ","
+open-close/open-features-tokenization-noopener.html	Feature "noopener" should be converted to ASCII lowercase
+open-close/open-features-tokenization-noopener.html	Integer values other than 0 should activate the feature
+open-close/open-features-tokenization-noopener.html	Tokenization of "noopener" should skip window features separators before feature
+open-close/open-features-tokenization-noopener.html	Tokenizing "noopener" should ignore window feature separators except "," after initial "=" and before value
+open-close/open-features-tokenization-noopener.html	Tokenizing "noopener" should read characters until first window feature separator as `value`
+open-close/open-features-tokenization-noreferrer.html	After "noreferrer", tokenization should skip window features separators that are not "=" or ","
+open-close/open-features-tokenization-noreferrer.html	Feature "noreferrer" should be converted to ASCII lowercase
+open-close/open-features-tokenization-noreferrer.html	Integer values other than 0 should activate the feature
+open-close/open-features-tokenization-noreferrer.html	Tokenization of "noreferrer" should skip window features separators before feature
+open-close/open-features-tokenization-noreferrer.html	Tokenizing "noreferrer" should ignore window feature separators except "," after initial "=" and before value
+open-close/open-features-tokenization-noreferrer.html	Tokenizing "noreferrer" should read characters until first window feature separator as `value`
 proxy-getOwnPropertyDescriptor.html	Document proxy target, custom trap, non-existent value attribute
 proxy-getOwnPropertyDescriptor.html	Location proxy target, forwarding trap, [LegacyUnforgeable] "reload" method
 proxy-getOwnPropertyDescriptor.html	Location target, no trap, [LegacyUnforgeable] "hash" attribute
@@ -109,9 +136,15 @@ window-properties.https.html	Value Properties of the Global Object
 window-properties.https.html	Value Property: Infinity
 window-properties.https.html	Value Property: NaN
 window-properties.https.html	Value Property: undefined
+window-properties.https.html	Window attribute: onabort
 window-properties.https.html	Window attribute: onblur
+window-properties.https.html	Window attribute: oncanplay
+window-properties.https.html	Window attribute: oncanplaythrough
 window-properties.https.html	Window attribute: onchange
 window-properties.https.html	Window attribute: onclick
+window-properties.https.html	Window attribute: ondurationchange
+window-properties.https.html	Window attribute: onemptied
+window-properties.https.html	Window attribute: onended
 window-properties.https.html	Window attribute: onerror
 window-properties.https.html	Window attribute: onfocus
 window-properties.https.html	Window attribute: onhashchange
@@ -121,6 +154,9 @@ window-properties.https.html	Window attribute: onkeydown
 window-properties.https.html	Window attribute: onkeypress
 window-properties.https.html	Window attribute: onkeyup
 window-properties.https.html	Window attribute: onload
+window-properties.https.html	Window attribute: onloadeddata
+window-properties.https.html	Window attribute: onloadedmetadata
+window-properties.https.html	Window attribute: onloadstart
 window-properties.https.html	Window attribute: onmessage
 window-properties.https.html	Window attribute: onmousedown
 window-properties.https.html	Window attribute: onmousemove
@@ -129,11 +165,23 @@ window-properties.https.html	Window attribute: onmouseover
 window-properties.https.html	Window attribute: onmouseup
 window-properties.https.html	Window attribute: onoffline
 window-properties.https.html	Window attribute: ononline
+window-properties.https.html	Window attribute: onpause
+window-properties.https.html	Window attribute: onplay
+window-properties.https.html	Window attribute: onplaying
 window-properties.https.html	Window attribute: onpopstate
+window-properties.https.html	Window attribute: onprogress
+window-properties.https.html	Window attribute: onratechange
 window-properties.https.html	Window attribute: onreset
 window-properties.https.html	Window attribute: onresize
 window-properties.https.html	Window attribute: onscroll
+window-properties.https.html	Window attribute: onseeked
+window-properties.https.html	Window attribute: onseeking
+window-properties.https.html	Window attribute: onstalled
 window-properties.https.html	Window attribute: onsubmit
+window-properties.https.html	Window attribute: onsuspend
+window-properties.https.html	Window attribute: ontimeupdate
+window-properties.https.html	Window attribute: onvolumechange
+window-properties.https.html	Window attribute: onwaiting
 window-properties.https.html	Window attribute: opener
 window-properties.https.html	Window attribute: status
 window-properties.https.html	Window interface

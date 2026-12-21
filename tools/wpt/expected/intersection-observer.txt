@@ -173,6 +173,7 @@ target-in-detached-document.html	IntersectionObserver in a single document using
 target-is-root.html	IntersectionObserver when root == target doesn't compute an intersection
 text-target.html	IntersectionObserver observing a br element.
 thresholds-frozen-array.html	Check thresholds is FrozenArray.
+transform-animation.html	An element that already intersects with the viewport does not trigger the observer callback when animating its transform.
 unclipped-root.html	First rAF.
 unclipped-root.html	Test that border bounding box is used to calculate intersection with a non-scrolling root.
 unclipped-root.html	target.style.transform = 'translateY(195px)'
@@ -188,6 +189,7 @@ v2/border-radius-shadow-occlusion-replaced.html	border-radius-shadow-occlusion-r
 v2/border-radius-shadow-occlusion.html	border-radius-shadow-occlusion
 v2/border-shape-occlusion.html	border-shape-occlusion
 v2/border-shape-overflow-occlusion.html	border-shape-overflow-occlusion
+v2/box-reflect.html	IntersectionObserverV2 detects occlusion from -webkit-box-reflect (if supported).
 v2/box-shadow.html	First rAF.
 v2/box-shadow.html	IntersectionObserverV2 observing an iframe element.
 v2/drop-shadow-filter-vertical-rl.html	IntersectionObserverV2 in a single document using the implicit root, with an occluding element.

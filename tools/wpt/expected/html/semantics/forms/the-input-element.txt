@@ -1074,29 +1074,77 @@ datetime.html	[time] stepUp method support on input 'time' element
 datetime.html	[time] time type support on input element
 datetime.html	date type support on input element
 datetime.html	datetime-local type support on input element
+default-type.html	BUTTON should be recognized as a valid input type (DOM)
 default-type.html	BUTTON should be recognized as a valid input type (HTML)
+default-type.html	Invalid type checKbox is treated as text (DOM)
+default-type.html	Invalid type checKbox is treated as text (HTML)
+default-type.html	Invalid type datetime is treated as text (DOM)
+default-type.html	Invalid type datetime is treated as text (HTML)
+default-type.html	Invalid type datetİme-local is treated as text (DOM)
+default-type.html	Invalid type datetİme-local is treated as text (HTML)
+default-type.html	Invalid type emaİl is treated as text (DOM)
+default-type.html	Invalid type emaİl is treated as text (HTML)
+default-type.html	Invalid type foo is treated as text (DOM)
+default-type.html	Invalid type foo is treated as text (HTML)
+default-type.html	Invalid type fİle is treated as text (DOM)
+default-type.html	Invalid type fİle is treated as text (HTML)
+default-type.html	Invalid type hİdden is treated as text (DOM)
+default-type.html	Invalid type hİdden is treated as text (HTML)
+default-type.html	Invalid type radİo is treated as text (DOM)
+default-type.html	Invalid type radİo is treated as text (HTML)
+default-type.html	Invalid type submİt is treated as text (DOM)
+default-type.html	Invalid type submİt is treated as text (HTML)
+default-type.html	Invalid type tİme is treated as text (DOM)
+default-type.html	Invalid type tİme is treated as text (HTML)
+default-type.html	Invalid type weeK is treated as text (DOM)
+default-type.html	Invalid type weeK is treated as text (HTML)
+default-type.html	Invalid type İmage is treated as text (DOM)
+default-type.html	Invalid type İmage is treated as text (HTML)
+default-type.html	No input type defaults to text (DOM)
 default-type.html	No input type defaults to text (HTML)
+default-type.html	button should be recognized as a valid input type (DOM)
 default-type.html	button should be recognized as a valid input type (HTML)
+default-type.html	checkbox should be recognized as a valid input type (DOM)
 default-type.html	checkbox should be recognized as a valid input type (HTML)
+default-type.html	color should be recognized as a valid input type (DOM)
 default-type.html	color should be recognized as a valid input type (HTML)
+default-type.html	date should be recognized as a valid input type (DOM)
 default-type.html	date should be recognized as a valid input type (HTML)
+default-type.html	datetime-local should be recognized as a valid input type (DOM)
 default-type.html	datetime-local should be recognized as a valid input type (HTML)
+default-type.html	email should be recognized as a valid input type (DOM)
 default-type.html	email should be recognized as a valid input type (HTML)
+default-type.html	file should be recognized as a valid input type (DOM)
 default-type.html	file should be recognized as a valid input type (HTML)
+default-type.html	hidden should be recognized as a valid input type (DOM)
 default-type.html	hidden should be recognized as a valid input type (HTML)
+default-type.html	image should be recognized as a valid input type (DOM)
 default-type.html	image should be recognized as a valid input type (HTML)
+default-type.html	month should be recognized as a valid input type (DOM)
 default-type.html	month should be recognized as a valid input type (HTML)
+default-type.html	number should be recognized as a valid input type (DOM)
 default-type.html	number should be recognized as a valid input type (HTML)
+default-type.html	password should be recognized as a valid input type (DOM)
 default-type.html	password should be recognized as a valid input type (HTML)
+default-type.html	radio should be recognized as a valid input type (DOM)
 default-type.html	radio should be recognized as a valid input type (HTML)
+default-type.html	range should be recognized as a valid input type (DOM)
 default-type.html	range should be recognized as a valid input type (HTML)
+default-type.html	reset should be recognized as a valid input type (DOM)
 default-type.html	reset should be recognized as a valid input type (HTML)
+default-type.html	search should be recognized as a valid input type (DOM)
 default-type.html	search should be recognized as a valid input type (HTML)
+default-type.html	submit should be recognized as a valid input type (DOM)
 default-type.html	submit should be recognized as a valid input type (HTML)
+default-type.html	tel should be recognized as a valid input type (DOM)
 default-type.html	tel should be recognized as a valid input type (HTML)
+default-type.html	text should be recognized as a valid input type (DOM)
 default-type.html	text should be recognized as a valid input type (HTML)
+default-type.html	time should be recognized as a valid input type (DOM)
 default-type.html	time should be recognized as a valid input type (HTML)
+default-type.html	url should be recognized as a valid input type (DOM)
 default-type.html	url should be recognized as a valid input type (HTML)
+default-type.html	week should be recognized as a valid input type (DOM)
 default-type.html	week should be recognized as a valid input type (HTML)
 email.html	Email address validity
 email.html	When the multiple attribute is removed, the user agent must run the value sanitization algorithm
@@ -1106,8 +1154,52 @@ email.html	run the value sanitization algorithm after setting a new value
 email.html	single_email doesn't have the multiple attribute
 email.html	valid value is a set of valid email addresses separated by a single ','
 email.html	value should be sanitized: strip line breaks
+files.html	files for input type=button
+files.html	files for input type=checkbox
+files.html	files for input type=color
+files.html	files for input type=date
+files.html	files for input type=datetime-local
+files.html	files for input type=email
+files.html	files for input type=file
+files.html	files for input type=hidden
+files.html	files for input type=image
+files.html	files for input type=month
+files.html	files for input type=number
+files.html	files for input type=password
+files.html	files for input type=radio
+files.html	files for input type=range
+files.html	files for input type=reset
+files.html	files for input type=search
+files.html	files for input type=submit
+files.html	files for input type=tel
+files.html	files for input type=text
+files.html	files for input type=time
+files.html	files for input type=url
+files.html	files for input type=week
+files.html	setting <input type=file>.files
+focus-dynamic-type-change-on-blur.html?include=from-text-false-0	Document is loaded and focused before blur tests
+focus-dynamic-type-change-on-blur.html?include=from-text-false-1	Document is loaded and focused before blur tests
+focus-dynamic-type-change-on-blur.html?include=from-text-false-2	Document is loaded and focused before blur tests
+focus-dynamic-type-change-on-blur.html?include=from-text-false-3	Document is loaded and focused before blur tests
+focus-dynamic-type-change-on-blur.html?include=from-text-false-4	Document is loaded and focused before blur tests
+focus-dynamic-type-change-on-blur.html?include=from-text-true-0	Document is loaded and focused before blur tests
+focus-dynamic-type-change-on-blur.html?include=from-text-true-1	Document is loaded and focused before blur tests
+focus-dynamic-type-change-on-blur.html?include=from-text-true-2	Document is loaded and focused before blur tests
+focus-dynamic-type-change-on-blur.html?include=from-text-true-3	Document is loaded and focused before blur tests
+focus-dynamic-type-change-on-blur.html?include=from-text-true-4	Document is loaded and focused before blur tests
+focus-dynamic-type-change-on-blur.html?include=to-text-false-0	Document is loaded and focused before blur tests
+focus-dynamic-type-change-on-blur.html?include=to-text-false-1	Document is loaded and focused before blur tests
+focus-dynamic-type-change-on-blur.html?include=to-text-false-2	Document is loaded and focused before blur tests
+focus-dynamic-type-change-on-blur.html?include=to-text-false-3	Document is loaded and focused before blur tests
+focus-dynamic-type-change-on-blur.html?include=to-text-false-4	Document is loaded and focused before blur tests
+focus-dynamic-type-change-on-blur.html?include=to-text-true-0	Document is loaded and focused before blur tests
+focus-dynamic-type-change-on-blur.html?include=to-text-true-1	Document is loaded and focused before blur tests
+focus-dynamic-type-change-on-blur.html?include=to-text-true-2	Document is loaded and focused before blur tests
+focus-dynamic-type-change-on-blur.html?include=to-text-true-3	Document is loaded and focused before blur tests
+focus-dynamic-type-change-on-blur.html?include=to-text-true-4	Document is loaded and focused before blur tests
 hidden.html	Setting value changes the current value for hidden
 hidden.html	Value returns the current value for hidden
+hidden.html	files attribute must return null for hidden
 hidden.html	input type=hidden is barred from constraint validation
 hidden.html	stepDown does not apply for hidden
 hidden.html	stepUp does not apply for hidden
@@ -1505,6 +1597,7 @@ range.html	default value when min and max attributes are given (= min plus half 
 range.html	default value with step control when both min and max attributes are given
 range.html	max attribute support on input element
 range.html	min attribute support on input element
+range.html	range overflow styles
 range.html	range type support on input element
 range.html	the value is set to max when a larger value than max attribute is given
 range.html	the value is set to min when a smaller value than min attribute is given
@@ -1579,6 +1672,8 @@ text.html	Value returns the current value for search
 text.html	Value returns the current value for text
 text.html	Value sanitization algorithm should strip line breaks for search
 text.html	Value sanitization algorithm should strip line breaks for text
+text.html	files attribute must return null for search
+text.html	files attribute must return null for text
 text.html	stepDown does not apply for search
 text.html	stepDown does not apply for text
 text.html	stepUp does not apply for search
