@@ -27,6 +27,8 @@ a 127.0.0.1 page (§ 11). The architect's review and rulings are in § 14.
   (`TransitionEvent`: `propertyName`, `elapsedTime`, `pseudoElement`), sent
   at the frame's update, and their `on...` handler properties on elements,
   documents and windows.
+- All of it inside a frame's document too, on the frame's own timeline,
+  drawn in the frame's box, its events in the frame's own window (§ 6).
 - With yonder's animations turned off, a transition is born finished: the
   value is the end value at once, and its run, start and end are still
   sent (§ 6), so a page that waits for `transitionend` goes on.
@@ -268,11 +270,15 @@ over (`stream_finish`, then `arrive`, whose `sheets_start` builds the
 table the page arrives with). So the caller tells a linked sheet's
 arrival apart by where its entry came from:
 
-- A sheet entry is the **parser's** when it was in the table the page
-  arrived with (for a frame, the table `frame_gather` made when its parse
-  ended), and keeps that mark when a later table reuses it (`sheet_add`
-  reuses by node). An entry a later table added (a staged rebuild found a
-  `<link>` the table did not have) is a **script's**.
+- A sheet entry is the **parser's** when it was gathered no later than
+  the gathering made when the document's parse ended: for the page on
+  screen, the table it arrived with; for a frame, whose sheets are
+  gathered again whenever its document changes (`frame_gather`, from the
+  frames' resources step), every gathering up to and including the one at
+  `frame_parse_over`. It keeps that mark when a later table reuses it
+  (`sheet_add` reuses by node). An entry a later gathering added (a staged
+  rebuild, or a frame's gathering after its parse, found a `<link>` the
+  table did not have) is a **script's**.
 - The Page counts the parser's sheets that became ready since its shown
   tree was laid out. **A layout that lays in one or more of them passes
   NULL**, whatever else reached it: when such a sheet and a script's
@@ -356,27 +362,59 @@ and the tree it writes into is the next layout's before-change style.
 
 ### Frames
 
-- **Its own timeline.** A frame's document is a Page of its own, with its
-  own tree and its own timeline (`page_timeline` in `frame_lay_out_run`),
-  laid out by the frames' walk through the same `page_lay_out`; its
-  transitions' records live there and never in its parent's.
+Transitions work in frames as in the page on screen (ruled: a
+requirement, with proof in T2 and T3, § 13). CSS animations already do:
+a frame's document has its own timeline, its animations are laid out and
+ticked by the frames' motion (`frames_motion`, `frame_animations_tick`),
+and its binding has the CSS animations provider (scripts.c, the member's
+options, `opaque` the frame's document), so its events reach its own
+window. Transitions ride the same paths:
+
+- **Its own timeline, drawn in its own box.** A frame's document is a
+  Page of its own, with its own tree and its own timeline (`page_timeline`
+  in `frame_lay_out_run`), laid out by the frames' walk through the same
+  `page_lay_out`; its transitions' records live there and never in its
+  parent's, and their values are drawn in the frame's box as its CSS
+  animations' are.
 - **Its own window.** Its events are sent by its own update step, in its
   own window (`yonder_frame_web_animations_update`, run in the root's
-  display frame by `frames_rendering_part`), and bubble to that window.
-- **Its own style change events.** A change of the frame's box (the
-  parent's layout moved or resized the `iframe`) reaches the frame as a
-  layout of the frame's document in a new box (`frame_view_found`); that
-  layout passes the frame's shown tree and compares inside the frame. In
-  the parent it is whatever the parent's layout was. A frame's first
-  layout, and the first layout of a document that replaced the frame's
-  last one, start nothing.
+  display frame by `frames_rendering_part`), to its own elements, and
+  bubble to its own document and window, where the path ends: nothing
+  reaches the parent's document or window.
+- **Its own style change events.** A change of the frame's document, made
+  by a script of the frame or by a script of a same-origin parent reaching
+  into it, is laid out by the frame's next layout, which restyles from the
+  frame's shown tree (`page_lay_out` with the frame's `Page.tree`): that
+  layout passes it as `transitions_from` and compares inside the frame. A
+  change of the frame's box by the parent (the parent's layout moved or
+  resized the `iframe`) reaches the frame as a layout of the frame's
+  document in a new box (`frame_view_found`); that layout compares too, so
+  a value in `vw` or a percentage of the frame's viewport transitions. In
+  the parent that change is whatever the parent's layout was. A frame's
+  first layout, and the first layout of a document that replaced the
+  frame's last one, start nothing.
 - **A frame not on screen.** Its pending records are given their start at
   the display frame as anyone's (`flow_timeline_ready` runs for every Page
-  whose timeline holds a pending record, seen or not: it needs no layout);
-  its update step sends their events, since that step runs for every frame
+  whose timeline holds a pending record, seen or not: it needs no layout),
+  so a running transition's clock runs whether or not it is seen; its
+  update step sends their events, since that step runs for every frame
   whose step is due; its motion waits until it can be seen (`frames_motion`
   passes over a frame `frame_place` refuses), and coming into view it is
-  brought to now before the paint (`frames_ticks_before_paint`).
+  brought to now before the paint (`frames_ticks_before_paint`), a
+  transition that ended meanwhile showing its end value.
+- **A frame of another origin** is served in its root's process like any
+  frame (yonder has no process per origin): its transitions run as a
+  same-origin frame's do, and only the parent's script reaching into its
+  document is refused.
+- **A document replaced, its window kept.** A frame's commit leaves the
+  old document (`frame_document_leave`), which frees its timeline: every
+  record goes, and no event is sent for any of them (the document has
+  gone, § 5). A window is kept across a commit only from its initial
+  document (libdom `keep_restless`), and is refused the keep while its
+  last step saw a CSS animation (`wa_nseen`); the transitions' seen table
+  joins that test (T3), so a kept window never carries a record of the
+  old document into the new one. The new document's first layout starts
+  nothing.
 
 ## 7. The clock, the frame, and the numeric contract
 
@@ -644,7 +682,14 @@ made from records after T2, on top of that branch.
   layouts at given times (`tools/test_libflow_transitions.inc`);
   `tools/pages/transitions.html` with a reversal, a read between writes, a
   cancel, two longhands of two durations, a delay, `transition: none` and
-  `all`, judged by eye in QEMU, with animations on and off; motion.html's
+  `all`, judged by eye in QEMU, with animations on and off, and a frame
+  case: the same transition inside an iframe, judged by eye beside the
+  one in the parent, started by the frame's script, by the parent's
+  script reaching into the frame, and by the parent resizing the frame
+  (a value in `vw`); host tests of a frame's layouts (its own timeline,
+  its box change comparing, its parent's timeline untouched, a frame not
+  on screen keeping its clock, a replaced document leaving no record);
+  the frames door suite (`tools/test_dom_frames_door.c`) run; motion.html's
   `opacity on the way` line; N2's count and the allocations for N records
   in the As built.
 - **T3. Events, handlers, legacy types.** The host's transition records
@@ -653,9 +698,12 @@ made from records after T2, on top of that branch.
   serve CSS animations as much as transitions), and the events of born
   finished and finished-at-once records. Proof: libdom host tests
   (`test_dom_webanimation.inc`'s shape) of the phase table and the order;
-  motion.html's transition and animation event lines; WPT
-  `css/css-transitions` added to `tools/wpt_fetch.sh` with its expectations
-  written.
+  libdom tests that send the events inside a frame's document and check
+  that none reaches the parent's document or window, and that a kept
+  window refuses the keep while its transitions' table holds a record;
+  the frames door suite run; motion.html's transition and animation event
+  lines; WPT `css/css-transitions` added to `tools/wpt_fetch.sh` with its
+  expectations written.
 - **T4. `CSSTransition` in `getAnimations()`.** The records as
   `CSSTransition`s in composite order, `transitionProperty`, and a script's
   pause, seek, finish and cancel through `flow_timeline_drive` (a cancelled
@@ -693,3 +741,7 @@ get (§ 6); what a running transition costs, and the reading's line
 - **Q7, animated properties**: not compared on either side (§ 3); the
   ending-animation edge booked (§ 12).
 - **Q8, `CSSTransition`**: built, as T4, last.
+- **Frames** (Chris's ruling, on top of the review): transitions work in
+  frames, not only described there: a frame's own timeline, box, events
+  and window, its own style change events (§ 6, Frames), proved in T2 and
+  T3 (§ 13).
