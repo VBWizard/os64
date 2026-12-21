@@ -217,45 +217,95 @@ read moves from its delivery to its post. Nothing allocates.
 6. One input's events share one stamp; what it causes is later
    (`tools/test_yonder_pointer.inc`, "pointer clock:").
 
-## 5. A frame's clock (K2)
+## 5. A frame's clock (K2, as built)
 
-**Today** a frame's origin is when its realm is made (scripts.c `member_new`
-→ `timing_begun`), which is the first ask or the settle's birth, and only a
-member marks milestones, so a realm made after the frame loaded shows an
-all-zero entry; the top document's `fetchStart` is 0 because it is marked at
-the origin.
+**The origin is the script's act, heard inside libdom.** The act is what
+only libdom sees happen; yonder meets the frame a pass later.
+- **Connecting an iframe or setting its `src`.** While the cluster has a
+  hook, each change to a document (libdom `browsing_context.inc`,
+  `d_frame_act`, called by the document's listener) stamps the host's now,
+  one clock read a change, on the record of the wrapper standing for each
+  iframe it connected (shadow-including, addressed or not) or whose `src`
+  it set or removed while connected (`DValueMore.frame_act_us`). yonder
+  takes it (`os64_dom_frame_act_take`, which forgets it) when it births the
+  frame (`frames_birth`) and when it follows the iframe's src mark
+  (`frames_follow`). A subtree placed with no iframe in it costs one
+  compare of the placement stamp.
+- **Assigning a frame's `location`.** The request carries the ask's
+  instant (`os64_dom_frame_nav_request_t.asked_us`, read in
+  `context_navigate` once the policy has accepted it), and yonder's
+  perform passes it on (`yonder_navigation_t.asked_us`, `PageAsk.at_us`).
+- **Everything else begins when yonder starts it**: an iframe with no
+  wrapper at the act (the parser's, one inserted by markup) begins at its
+  birth; form submission into a frame is not built (IFRAME_TRACKER F.10.3).
 
-**The design.**
-- **The origin is taken at the script's act, inside libdom**: inserting an
-  element with an address, setting `src` on a connected one, assigning a
-  frame's `location`, submitting a form into it. One clock read at the act,
-  kept on the element's frame record (not a new table), where the frame's
-  birth or navigation finds it; the Page's timing starts from it. An act
-  that has no door in libdom reachable in a few lines keeps the birth's
-  time, and is named here as a difference.
-- **The Page owns the timing** (`Page.frame_timing`), member or not.
-  `frame_mark(c, which)` reads the clock once, marks the Page's timing and
-  the member's when there is one, and returns the instant (the load and DCL
-  dispatches carry it, § 4). A realm made late copies the Page's timing, so
-  its origin and entry are the same as a realm made at once.
-- **The milestones** a frame marks: `fetchStart` when its load takes a slot
-  (a file: before the read), `responseStart` at the head, `domLoading` when
-  its parser is made, `responseEnd` at the verdict, then `domInteractive`,
-  the DCL pair, `domComplete` and the load pair as today. A frame with no
-  src (about:blank) leaves `fetchStart` and `responseStart` unset and marks
-  `responseEnd` at its commit. The root marks `fetchStart` when its request
-  leaves.
-- **A kept Window taking a navigation with a new origin** (src set after
-  birth, same origin) takes the new timing: a new origin, empty marks and
-  measures, a new navigation entry, and a NEW `window.performance` object.
-  The src the frame was born with keeps the origin and the object, as
-  Chrome keeps both.
-- **One source for the legacy interface**: `performance.timing` for a frame
-  and for the top agrees with the navigation entry member for member, in
-  epoch milliseconds, `domLoading` included.
+**The Page owns the timing**, member or not: `Page.frame_timing` is the
+document shown, `Page.frame_next` the navigation in flight, from
+`frame_navigate_to` (its origin the act, else now) to `frame_commit_facts`,
+which makes it the document's. `frame_mark(c, which)` reads the clock once,
+marks the Page's timing and the member's when there is one, and returns
+the instant (the load and DCL dispatches carry it, § 4). A realm made late
+copies the Page's timing (`yonder_frame_document_t.timing`, at admission
+and at a renew), so its origin and entry are a realm made at once's.
 
-Named differences K2 leaves (DEBTS § Clocks when built): a Performance
-object a script holds across a frame's new navigation reads the new
-document's clock (libdom keeps one performance state per binding; ruled
-2026-12-21); the unload pair stays 0 (ruled 2026-12-21, already booked);
-`fetchStart` may read 0 when the request leaves within 100 µs of the origin.
+**The milestones a frame marks**: `fetchStart` when its load takes a slot;
+a file's `responseStart` then too and its `responseEnd` when the read is
+done; a trip's `responseStart` at its head and `responseEnd` at its
+verdict (on the navigation's timing until the commit, `frame_load_mark`);
+`domLoading` when the committed document's parser is made; then
+`domInteractive` at the parse's end, the DCL pair around its dispatch (with
+no member, both at `domInteractive`: nobody hears it), `domComplete` and
+the load pair around the window's `load`, with or without a member. An
+about:blank, the one a frame is born with and any committed later
+(`timing_blank`), has no `fetchStart` or `responseStart` and its response,
+parse and DCL at its commit; the born one's load is marked as its
+element's `load` is owed. The root marks `fetchStart` when its trip is
+handed to the pool.
+
+**A kept window** (dom/frames.h § THE KEEP) is given the arrival's timing
+(`os64_dom_keep_arrival_t.timing`). An origin that is the window's keeps
+its Performance: the src a frame was born with shares its birth's origin,
+as Chrome keeps both. One that is not (a second navigation asked before
+the first committed) gives the window that origin, a new
+`window.performance` with new `timing` and `navigation` objects, and no
+marks or measures (`d_performance_reorigin`), as Chrome makes a new
+Performance for the src set after a blank. The objects it had stay held
+by the window's registry: a script may hold them, and a Performance's
+listeners hang on its entry. yonder keeps a window only for the
+navigation its element was inserted with (Page.frame_keepable), so a src
+set after an about:blank committed gets a new window, and with it a
+Performance of its own on the src set's origin (DIVERGENCES.md, a
+frame's first document).
+
+**One source for the legacy interface**: `performance.timing` and the
+navigation entry read the same sample (`timing_read`) and the same origin,
+so they agree member for member, `domLoading` included; an entry's 0 is a
+milestone unset or within 100 µs of the origin, which `timing` gives as 0
+or `navigationStart`.
+
+**Named differences** (DEBTS § Clocks): a Performance object a script holds
+across a kept window's new origin reads the window's clock (ruled
+2026-12-21); a removed frame's `mark()` and `measure()` with no time of
+their own throw once yonder has let the frame go, as every member of a
+retired realm that needs its host does, while its `now()` keeps ticking
+on its origin as Chrome's does (libdom `performance.c` `retired_time`
+reads the clock through a member of the cluster that still delivers);
+an addressed frame's initial about:blank, read before its
+document arrives, names its entry `about:blank`, where Chrome names it
+`""`; the unload pair stays 0 (ruled 2026-12-21);
+`fetchStart` reads 0 when the request leaves within 100 µs of the origin.
+
+**Host cases**: `tools/test_dom_frames_door.c` (`door_act_cases`: the
+stamp at an append, a placed subtree with a shadow tree, a src set and
+removed, none for markup, a disconnected element or no hook, and the
+request's `asked_us`; `door_keep_clock_cases`: a keep on the window's
+origin keeps the objects, one on another makes new ones on it, under each
+allocation refused, the held object's listener kept);
+`tools/test_yonder_frames_clock.inc` (`YONDER_FRAMES_ONLY=clock`: born with
+src and kept, read by the parent before and after its load, across a
+navigation and at its removal; a second navigation before the commit
+re-origins the kept window; a realm made late reads the birth's origin; a
+realm made after the load reads every milestone; each entry against
+`performance.timing`); `timing_fetch_case` in
+`tools/test_yonder_scripts_host.c` (the root's `fetchStart` after its
+origin).

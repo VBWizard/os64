@@ -155,6 +155,23 @@ void d_performance_milestones(os64_dom_t *dom, double *origin, double at[OS64_DO
     *type = t.type;
 }
 
+/* now() of a window whose host has let it go (a removed frame's, read by
+ * its parent), on its own origin as Chrome's keeps ticking: the clock is
+ * read through a member of its cluster that still delivers, since every
+ * member reads the one host clock their origins are compared on, and the
+ * window's own host may be gone. With no such member it throws as the
+ * window's other members do. */
+static bool retired_time(os64_dom_t *dom, JSContext *ctx, double *time)
+{
+    os64_dom_cluster_t *cluster = dom->cluster;
+    for (size_t i = 0; cluster != NULL && i < cluster->count; ++i)
+        if (cluster->members[i] != dom && d_delivery_active(cluster->members[i])) {
+            *time = d_performance_at(dom, d_host_now_us(cluster->members[i]));
+            return true;
+        }
+    return d_require_active(dom, ctx);
+}
+
 static bool current_time(os64_dom_t *dom, JSContext *ctx, double *time)
 {
     if (!d_require_active(dom, ctx)) return false;
@@ -1004,7 +1021,8 @@ static JSValue performance_member(JSContext *ctx, JSValueConst self, int argc, J
     switch (magic) {
     case M_NOW: {
         double time;
-        return current_time(dom, ctx, &time) ? JS_NewFloat64(ctx, time) : JS_EXCEPTION;
+        bool read = d_delivery_active(dom) ? current_time(dom, ctx, &time) : retired_time(dom, ctx, &time);
+        return read ? JS_NewFloat64(ctx, time) : JS_EXCEPTION;
     }
     case M_TIME_ORIGIN: return JS_NewFloat64(ctx, coarse(dom->time_origin_epoch_us));
     case M_TIMING: return JS_DupValue(ctx, dom->performance_timing->value);
@@ -1127,6 +1145,19 @@ static JSValue interface_of(JSContext *ctx, JSValueConst global, const char *nam
         return JS_EXCEPTION;
     /* The prototype's `constructor` holds it from here. */
     return borrowed;
+}
+
+int d_performance_fresh(os64_dom_t *dom, JSContext *ctx, DValue *made[D_PERFORMANCE_OBJECTS])
+{
+    JSClassID ids[D_PERFORMANCE_OBJECTS] = {os64_js_class_id(&performance_slot), 0,
+                                            os64_js_class_id(&timing_slot), os64_js_class_id(&navigation_slot)};
+    for (int i = 0; i < D_PERFORMANCE_OBJECTS; i++) {
+        JSValue object = i == 1 ? buffer_new(ctx) : JS_NewObjectClass(ctx, (int)ids[i]);
+        made[i] = d_retain(dom, ctx, object);
+        if (made[i] == NULL) return -1;
+        if (i != 1) JS_SetOpaque(made[i]->value, made[i]);
+    }
+    return 0;
 }
 
 int d_performance_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
@@ -1273,23 +1304,15 @@ int d_performance_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
                                       JS_PROP_ENUMERABLE) < 0)
             return -1;
 
-    /* The objects: performance (a plain event target, whose opaque is its
-     * registry entry), its buffer, timing, navigation, and the navigation
-     * entry, named for the page's address. */
-    JSValue object = JS_NewObjectClass(ctx, (int)performance_id);
-    dom->performance = d_retain(dom, ctx, object);
-    if (dom->performance == NULL) return -1;
-    JS_SetOpaque(object, dom->performance);
-    dom->performance_entries = d_retain(dom, ctx, buffer_new(ctx));
-    if (dom->performance_entries == NULL) return -1;
-    JSValue timing_object = JS_NewObjectClass(ctx, (int)timing_id);
-    dom->performance_timing = d_retain(dom, ctx, timing_object);
-    if (dom->performance_timing == NULL) return -1;
-    JS_SetOpaque(timing_object, dom->performance_timing);
-    JSValue navigation_object = JS_NewObjectClass(ctx, (int)navigation_id);
-    dom->performance_navigation = d_retain(dom, ctx, navigation_object);
-    if (dom->performance_navigation == NULL) return -1;
-    JS_SetOpaque(navigation_object, dom->performance_navigation);
+    /* The objects (d_performance_fresh), and the navigation entry, named
+     * for the page's address. */
+    DValue *made[D_PERFORMANCE_OBJECTS] = {NULL};
+    int fresh = d_performance_fresh(dom, ctx, made);
+    dom->performance = made[0];
+    dom->performance_entries = made[1];
+    dom->performance_timing = made[2];
+    dom->performance_navigation = made[3];
+    if (fresh < 0) return -1;
     JSValue address = JS_NewString(ctx, dom->url != NULL ? dom->url : "about:blank");
     if (JS_IsException(address)) return -1;
     JSValue navigation_entry = entry_new(ctx, nav, K_NAVIGATION, address, 0, 0, JS_NULL);
@@ -1621,7 +1644,7 @@ DValue *d_performance_entry_fresh(os64_dom_t *dom, JSContext *ctx, const char *u
 
 /* The commit of that document: its entry (the caller lets the old one go,
  * which this answers), its milestones not yet seen and not yet queued for
- * an observer. The time origin is the window's and stays. */
+ * an observer. The time origin moves only by d_performance_reorigin. */
 DValue *d_performance_entry_swap(os64_dom_t *dom, DValue *fresh)
 {
     DValue *old = dom->navigation_entry;
@@ -1631,6 +1654,21 @@ DValue *d_performance_entry_swap(os64_dom_t *dom, DValue *fresh)
     dom->timing_seen.redirects = 0;
     dom->navigation_queued = false;
     return old;
+}
+
+void d_performance_reorigin(os64_dom_t *dom, DValue *made[D_PERFORMANCE_OBJECTS], uint64_t origin_us,
+                            int64_t origin_epoch_us)
+{
+    DValue **slots[D_PERFORMANCE_OBJECTS] = {&dom->performance, &dom->performance_entries,
+                                             &dom->performance_timing, &dom->performance_navigation};
+    for (int i = 0; i < D_PERFORMANCE_OBJECTS; i++) {
+        DValue *old = *slots[i];
+        *slots[i] = made[i];
+        made[i] = old;
+    }
+    dom->performance_count = 0;
+    dom->time_origin_us = origin_us;
+    dom->time_origin_epoch_us = origin_epoch_us;
 }
 
 void d_performance_cancel(os64_dom_t *dom)

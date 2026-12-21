@@ -389,6 +389,12 @@ typedef struct {
     bool parsed;            // its parse is over: its readiness starts "interactive", not "loading"
     bool loaded;            // its load has begun as well: its readiness starts "complete"
     int64_t last_modified;  // its response's Last-Modified, epoch seconds; 0 for none
+    // Its navigation timing as far as it has gone, copied at admission and
+    // at a renew: its origin is when the navigation that made it began, so
+    // a window made late reads the clock one made at once reads; later
+    // milestones arrive by yonder_scripts_mark. NULL: begun now (a renew
+    // keeps the window's origin and clears the milestones).
+    const os64_dom_timing_t *timing;
 } yonder_frame_document_t;
 // Admits `doc` and `state` (the frame's document, at `url`, and its state,
 // with whatever borrows them; a document still being parsed may be one) as
@@ -555,8 +561,10 @@ void yonder_frame_free(yonder_frame_t *frame);
 // the frames' turn takes it: what was asked and the address it resolved
 // to, whether libdom made it a replacement (the target not yet loaded and
 // no activation, or `replace()`), the source's transient activation when
-// it asked, and the asking document's address (`from`, the Referer) and
-// origin (the initiator) as they were at the ask. It names no window of
+// it asked, the asking document's address (`from`, the Referer) and
+// origin (the initiator) as they were at the ask, and when the ask was
+// made on yonder's clock (`asked_us`, where its navigation's time origin
+// is). It names no window of
 // the source's: a request outlives its source (frames.h § NAVIGATION),
 // which may have been removed, replaced or navigated since.
 typedef struct {
@@ -565,6 +573,7 @@ typedef struct {
     char url[OS64_DOM_URL_MAX];
     char from[OS64_DOM_URL_MAX];
     way_origin_t origin;
+    uint64_t asked_us;
 } yonder_navigation_t;
 // Whether root host `root`'s policy accepted an ask since the mark was
 // last cleared, which the frames' turn does before it takes them: a field

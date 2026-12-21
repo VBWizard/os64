@@ -147,6 +147,9 @@ static JSValue context_navigate(os64_dom_t *target, JSContext *ctx, JSValueConst
         if (!context->navigation) return d_error(ctx, "QuotaExceededError", "Navigation request allocation refused");
         cluster->bytes += sizeof(request);
     }
+    /* The navigation begins at its ask (CLOCKS.md § 5), read on the host's
+     * clock through the asking document. */
+    request.asked_us = d_host_now_us(source);
     *context->navigation = request;
     /* FOR ONE CONTEXT ONE NAVIGATION WAITS, THE LAST ASKED, whichever door
      * it came through (dom/frames.h § NAVIGATION). HTML starts a navigation

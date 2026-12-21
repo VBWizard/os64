@@ -14152,6 +14152,29 @@ static void timing_file_case(void) {
     slurp_path=NULL;
     loop_drop();
 }
+/* The page's fetch starts as its request leaves, after its navigation
+ * began (CLOCKS.md § 5): yonder's clock moves a millisecond a read while
+ * the trip starts. */
+static void timing_fetch_case(void) {
+    fake_reset();
+    stream_window();
+    g.scripts_on=true; g.script_ms=5000; now_ms=100;
+    now_step=1;
+    start_trip("http://fixture.test/p",NULL,NULL,NAV_GO,WAY_BY_BROWSER,NULL);
+    now_step=0;
+    char *html=pad_page("<p id=out>start</p><script>var t=performance.timing,"
+        "e=performance.getEntriesByType('navigation')[0];document.getElementById('out').textContent="
+        "[t.fetchStart>t.navigationStart,e.fetchStart>0,Math.abs(t.fetchStart-(performance.timeOrigin+e.fetchStart))<1"
+        "].join();</script>");
+    way_head_t h=stream_head("text/html","",false);
+    yonder_mail_post_head(g.stream.mail,&h);
+    stream_post_body((const uint8_t *)html,strlen(html),YONDER_STREAM_CHUNK);
+    stream_post_verdict(true,OS64_FETCH_OK,"");
+    free(html);
+    check(loop_settle() && g.page.tree!=NULL && probe_text_is("out","true,true,true"),
+          "timing: a page's fetch starts as its request leaves, after its origin, in both spellings");
+    loop_drop();
+}
 /* With the switch off, none of slice 1a's names exists. */
 static void storage_modern_off_cases(void) {
     loop_modern_off=true;
@@ -14178,6 +14201,7 @@ static void storage_cases(void) {
     timing_window_cases();
     timing_redirect_case();
     timing_file_case();
+    timing_fetch_case();
     storage_modern_off_cases();
 }
 
@@ -18424,12 +18448,15 @@ static void frames_script_cases(void) {
     now_ms+=10;
     for (int i=0;i<10;i++) (void)script_turn();
     a=frames_of(&g.page,"a");
-    /* The dispatch's own mark, read: a listener could be added only by a
-     * turn, and the first turn after the commit is the one that would
-     * dispatch. */
+    /* The marks read: a listener could be added only by a turn, and the
+     * first turn after the commit is the one that would dispatch. A blank
+     * document's DOMContentLoaded is marked at its commit with its
+     * response's end (CLOCKS.md § 5), so a dispatch, 10 ms later, would
+     * have marked it again. */
     check(owed && set && a!=NULL && os64_streq(a->way.url,"about:blank") &&
-          frames_js("out.textContent=String(document.getElementById('a').contentWindow.performance.timing"
-                    ".domContentLoadedEventStart)") && probe_text_is("out","0"),
+          frames_js("var t=document.getElementById('a').contentWindow.performance.timing;"
+                    "out.textContent=String(t.domContentLoadedEventStart>0&&"
+                    "t.domContentLoadedEventStart===t.responseEnd)") && probe_text_is("out","true"),
           "frame scripts: a blank document that replaced one owed DOMContentLoaded is dispatched none");
     }
     frames_load_drop();
@@ -21171,6 +21198,7 @@ static void frames_layout_round(bool measure) {
 #include "test_yonder_frames_geometry.inc"
 #include "test_yonder_frames_modules.inc"
 #include "test_yonder_frames_keep.inc"
+#include "test_yonder_frames_clock.inc"
 
 /* A FRAME'S LOAD, ITS RULES AT THE EDGES: the wake, the queue's order, a
  * page departing, the pool breaking, and the ends a load meets at every
@@ -21378,7 +21406,7 @@ static void frames_load_rules_cases(void) {
               frame_cancels==cancels+4 && g.page.frames_departed,
               "frames depart: the page departing ends every load of its frames, cancelling the four trips");
         Page *h5=frames_of(&g.page,"h5");
-        frame_navigate(h5);
+        frame_navigate(h5,0);
         for (int i=0;i<4;i++) frames_turn();
         bool more=frames_load_turn();
         check(h5->load==NULL && frame_submits==submits && s_frame_loads==0 && !frames_load_bell(more),
@@ -22498,13 +22526,16 @@ int main(void)
          * frame's modules and import maps alone; =motion a frame's
          * animations alone; =fonts a frame's web fonts alone, and
          * =fonts-cost what page_fonts and a text measure cost, =left a
-         * frame's request answered after its realm retired, and =keep a
-         * frame's first document in the window it was born with. */
+         * frame's request answered after its realm retired, =keep a
+         * frame's first document in the window it was born with, and
+         * =clock a frame's time origin and navigation timing. */
         const char *only = getenv("YONDER_FRAMES_ONLY");
         if (os64_streq(only,"input")) {
             frames_input_cases();
         } else if (os64_streq(only,"keep")) {
             frames_keep_cases();
+        } else if (os64_streq(only,"clock")) {
+            frames_clock_cases();
         } else if (os64_streq(only,"modules")) {
             frames_module_cases();
         } else if (os64_streq(only,"nav")) {
@@ -22890,6 +22921,7 @@ int main(void)
     frames_input_cases();
     frames_motion_cases();
     frames_keep_cases();
+    frames_clock_cases();
     os64_text_font_release(probe_font);
     check(os64_text_destroy(probe_text)==OS64_FONT_OK,"all layout text released");
     yonder_canvas_keeps_free(g.canvas_keeps); g.canvas_keeps=NULL;
