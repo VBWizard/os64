@@ -157,9 +157,15 @@ int d_node_type(const os64_html_node_t *node);
  * answer to a value out of range — a non-negative long, a long, the
  * unsigned kinds, and a span's and a row span's clamps. A row is a member
  * on the kinds `on` names; d_reflection_get and d_reflection_set
- * (controls.c) read every rule. */
+ * (controls.c) read every rule. K_STRING_NULLABLE is WebIDL's DOMString?:
+ * null while the attribute is absent, and a set of null or undefined
+ * removes it; a
+ * K_ENUM whose `missing` is NULL is nullable the same way. K_STEPS is a
+ * member with HTML's own steps over its attribute, which members.c runs
+ * itself (`number` names the steps); d_reflection_get never sees one. */
 enum { K_STRING, K_STRING_NULL_EMPTY, K_URL, K_BASE_URL, K_FORM_ACTION, K_BOOLEAN, K_ENUM, K_LIMITED_LONG,
-       K_LONG, K_UNSIGNED, K_LIMITED_UNSIGNED, K_UNSIGNED_FALLBACK, K_SPAN, K_ROW_SPAN };
+       K_LONG, K_UNSIGNED, K_LIMITED_UNSIGNED, K_UNSIGNED_FALLBACK, K_SPAN, K_ROW_SPAN, K_STRING_NULLABLE,
+       K_STEPS };
 typedef struct {
     const char *property, *attribute;
     uint8_t kind;
@@ -294,6 +300,22 @@ typedef struct DValueMore {
     DValue *implementation;
     /* Stable definition, even after adoption into another registry. */
     struct DDefinition *custom_definition;
+    /* An HTML or SVG element's [[CryptographicNonce]] (members.c): its
+     * text when `nonce_set`, d_alloc'd, `nonce_length` bytes that may hold
+     * a NUL; else the slot follows the nonce attribute, which every change
+     * of it through libdom's door restores. */
+    char *nonce;
+    size_t nonce_length;
+    bool nonce_set;
+    /* An element's `part` DOMTokenList, made once ([SameObject], mixin.c). */
+    DValue *part_list;
+    /* An element's aria element reflections (members.c): a plain array,
+     * made at the first read or set of one, of the explicitly set
+     * elements' weak references and the cached frozen arrays. A bit of
+     * `aria_cleared` per slot says its attribute changed since an element
+     * was set there, which clears what was set. */
+    DValue *aria;
+    uint8_t aria_cleared;
 } DValueMore;
 /* A wrapper, or another engine value the binding holds strongly: the
  * members an entry of any kind is likely to use, among them a node's
@@ -464,9 +486,12 @@ struct DTimer {
  * `link` whose sheet object is on a binding's owned list (rules.c), so the
  * sheets' listener tells a record about it by one load; cleared when the
  * object Detaches. SHEET_RUN: SHEET's FRAME_RUN, a node of a removed run
- * the sheets' listener is reading. */
+ * the sheets' listener is reading. FORCE_ASYNC: a script's FORCE ASYNC
+ * (HTML § 4.12.1), set on a script libdom makes (createElement,
+ * createElementNS, a clone) and cleared by any change of its async
+ * attribute through libdom's door; a parser's script never has it. */
 enum { D_BINDING_STARTED = 1, D_BINDING_FRAME_REFUSED = 2, D_BINDING_FRAME_RUN = 4, D_BINDING_SHEET = 8,
-       D_BINDING_SHEET_RUN = 16 };
+       D_BINDING_SHEET_RUN = 16, D_BINDING_FORCE_ASYNC = 32 };
 /* The rule interfaces a listed rule can be (rules.c's kKinds). */
 #define D_RULE_INTERFACES 8
 /* A document of its own's WRITER (implementation.c, THE WRITER): the
@@ -1067,6 +1092,13 @@ struct os64_dom {
     uint32_t running_script, calling_script, task_script, thrown_script;
     DValue *filename_getter, *weak_set[3], *muted_promises;
     bool muted_forgotten;
+    /* The engine's WeakRef and WeakRef.prototype.deref, taken before any
+     * page ran: an aria element reflection's weak references (members.c). */
+    DValue *weak_ref[2];
+    /* How many times a script filled an element's empty nonce slot; never
+     * lowered, so zero says no slot of this binding holds a script's text
+     * and a clone has none to carry (members.c). */
+    uint32_t nonce_slots;
     /* P1-Da, the document's state (document.c): its readiness, moved by
      * the host's DOMContentLoaded and load dispatches; the referrer the
      * host gave, the binding's own copy (NULL for none); the script
@@ -2850,6 +2882,20 @@ JSValue d_child_text(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *no
 /* The element kinds whose members are reflections, and a title's text and
  * a body's window-reflecting handlers (elements.c, 0f's P6a). */
 int d_elements_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
+/* THE MEMBERS OTHER BROWSERS HAVE (members.c, MEMBERS.md § One table):
+ * the Modern Web row that puts the table's members on their interfaces'
+ * prototypes. The hooks its slots need: d_members_attr_changed, from
+ * libdom's one door for attributes (attr.c) after a change, which returns
+ * a nonce, an async attribute or an aria element reflection to following
+ * its attribute; d_members_made, from the doors that make an element for
+ * a script (createElement, createElementNS, a clone), which marks each
+ * HTML script in `made` FORCE ASYNC; d_members_cloned, after a clone,
+ * which carries each nonce slot a script set from `from`'s subtree to
+ * `to`'s (the two have one shape). */
+int d_members_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
+void d_members_attr_changed(os64_dom_t *dom, const os64_html_node_t *node, const char *ns, const char *name);
+void d_members_made(const os64_html_node_t *made);
+int d_members_cloned(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *from, const os64_html_node_t *to);
 /* The tables' tree verbs and collections, and a map's areas (tables.c,
  * 0f's P6b). */
 int d_tables_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
@@ -2998,8 +3044,12 @@ int d_validity_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
  * (forms.c, 0f's P3b). */
 int d_forms_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 /* What a DOMTokenList is over: `class` (a classList), `rel` (a relList),
- * `for` (an output's htmlFor), `sandbox` (an iframe's sandbox). */
-enum { D_TOKENS_CLASS, D_TOKENS_REL, D_TOKENS_FOR, D_TOKENS_SANDBOX };
+ * `for` (an output's htmlFor), `sandbox` (an iframe's sandbox), `part`
+ * (an element's part). */
+enum { D_TOKENS_CLASS, D_TOKENS_REL, D_TOKENS_FOR, D_TOKENS_SANDBOX, D_TOKENS_PART };
+/* An element's part (mixin.c): a DOMTokenList over `part`, made once, with
+ * no supported tokens. */
+JSValue d_part_list(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node);
 /* An output's htmlFor (mixin.c): a DOMTokenList over `for`, made once. */
 JSValue d_for_list(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node);
 /* An iframe's sandbox (mixin.c): a DOMTokenList over `sandbox`, made once,

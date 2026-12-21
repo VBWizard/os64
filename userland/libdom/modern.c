@@ -218,6 +218,11 @@ static const DModernRow kModern[] = {
     /* 0f's P6a: the element kinds whose members are reflections, members
      * of the interfaces row's prototypes and none of window's. */
     {(const char *const[]){NULL}, d_elements_install},
+    /* The members other browsers have (members.c, MEMBERS.md): members of
+     * the interfaces row's prototypes and of the SVG interfaces', none of
+     * window's. Before custom elements' row, whose [CEReactions] wrappers
+     * take the setters as they stand. */
+    {(const char *const[]){NULL}, d_members_install},
     /* 0f's P6b: the tables' tree verbs and collections, and a map's
      * areas, over the interfaces row's HTMLCollection. */
     {(const char *const[]){NULL}, d_tables_install},

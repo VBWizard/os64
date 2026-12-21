@@ -1499,7 +1499,8 @@ static JSValue media_member(JSContext *ctx, JSValueConst self, int argc, JSValue
     case M_CURRENT_SRC: return JS_NewString(ctx, m->current_src != NULL ? m->current_src : "");
     case M_CROSS_ORIGIN: {
         if (set) {
-            if (JS_IsNull(value)) {
+            // A DOMString?: undefined converts to null, which removes it.
+            if (JS_IsNull(value) || JS_IsUndefined(value)) {
                 int64_t status = d_set_attr(dom, m->node, "crossorigin", NULL, 0, true);
                 return status < 0 ? d_html_error(ctx, status) : JS_UNDEFINED;
             }

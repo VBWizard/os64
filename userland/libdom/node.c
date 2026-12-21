@@ -70,8 +70,8 @@ void d_node_mark(JSRuntime *rt, JSValueConst value, JS_MarkFunc *mark)
     const DValueMore *more = entry->more;
     if (more == NULL) return;
     const DValue *const records[] = {
-        more->style, more->class_list, more->rel_list, more->for_list, more->sandbox_list, more->dataset,
-        more->attributes,
+        more->style, more->class_list, more->rel_list, more->for_list, more->sandbox_list, more->part_list,
+        more->dataset, more->attributes, more->aria,
         more->sheet, more->validity, more->files, more->implementation, more->canvas_object,
     };
     for (size_t i = 0; i < sizeof(records) / sizeof(records[0]); i++)
@@ -257,10 +257,17 @@ JSValue d_node_clone(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *no
     if (entry == NULL) return JS_EXCEPTION;
     os64_dom_t *source = d_owner(dom, node);
     os64_html_node_t *copy = os64_page_node_import(dom->state, source->state, node, deep, &status);
-    /* HTML's cloning steps carry a script's ALREADY STARTED to its copy. */
+    /* HTML's cloning steps carry a script's ALREADY STARTED to its copy;
+     * every script of the copy is one a script made (FORCE ASYNC). */
+    if (copy != NULL) d_members_made(copy);
     if (copy != NULL && d_script_copy_marks(dom, node, copy) >= 0 &&
         (status = d_made_in(dom, copy, document)) == OS64_HTML_OK) {
         JSValue made = wrapper_attach(dom, ctx, entry, copy);
+        /* And each element's [[CryptographicNonce]] to its copy's. */
+        if (!JS_IsException(made) && d_members_cloned(dom, ctx, node, copy) < 0) {
+            JS_FreeValue(ctx, made);
+            return JS_EXCEPTION;
+        }
         /* [CEReactions]: the copy's elements with a definition come back
          * upgraded (custom.c), which asks the document just recorded. */
         if (d_custom_upgrade_new(dom, ctx, copy) < 0) {
@@ -812,6 +819,7 @@ static JSValue method(JSContext *ctx, JSValueConst self, int argc,
         os64_html_create_fragment(dom->document, &status);
     d_string_free(dom, &string);
     if (created == NULL) return d_html_error(ctx, status);
+    d_members_made(created);
     return d_wrap_in(dom, ctx, created, node);
 }
 

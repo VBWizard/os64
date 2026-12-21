@@ -161,7 +161,8 @@ static JSValue image_member(JSContext *ctx,JSValueConst self,int argc,JSValueCon
         return JS_ThrowTypeError(ctx,"Expected an HTMLImageElement");
     if((magic&~D_SET)==I_CORS) {
         if(magic&D_SET) {
-            if(argc&&JS_IsNull(argv[0])) {
+            // A DOMString?: undefined converts to null, which removes it.
+            if(!argc||JS_IsNull(argv[0])||JS_IsUndefined(argv[0])) {
                 int64_t status=d_set_attr(dom,node,"crossorigin",NULL,0,true);
                 return status==OS64_HTML_OK?JS_UNDEFINED:d_page_error(ctx,status);
             }

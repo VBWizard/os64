@@ -1946,6 +1946,7 @@ static void binding_free(os64_dom_t *dom)
         d_adopted_free(dom, entry);
         d_sheet_rules_free(dom, entry);
         d_free(dom, d_more_peek(entry)->output_default);
+        d_free(dom, d_more_peek(entry)->nonce);
         d_more_free(dom, entry);
         if (entry->node != NULL)
             os64_html_release(dom->document, entry->node);

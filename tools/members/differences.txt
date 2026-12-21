@@ -2,36 +2,12 @@
 # under yonder's agent and under Chrome's, each with its reason; the DOM host suite's members part
 # fails on a difference not listed here and on a listed one that no longer differs.
 # agent	chain	side	name	reason
-yonder	img	absent	alt	slice 2: R:string
-yonder	img	absent	useMap	slice 2: R:string
-yonder	img	absent	isMap	slice 2: R:boolean
-yonder	img	absent	referrerPolicy	slice 2: R:enum
-yonder	img	absent	decoding	slice 2: R:enum
-yonder	img	absent	fetchPriority	slice 2: R:enum
-yonder	img	absent	loading	slice 2: R:enum
-yonder	img	absent	lowsrc	slice 2: R:url
-yonder	img	absent	align	slice 2: R:string
-yonder	img	absent	hspace	slice 2: R:unsigned
-yonder	img	absent	vspace	slice 2: R:unsigned
-yonder	img	absent	longDesc	slice 2: R:url
-yonder	img	absent	border	slice 2: R:string
 yonder	img	absent	x	slice 4: A
 yonder	img	absent	y	slice 4: A
 yonder	img	absent	decode	slice 4: M
-yonder	img	absent	translate	slice 2: R:custom
 yonder	img	absent	inert	left out until its feature is built (R3)
-yonder	img	absent	accessKey	slice 2: R:string
-yonder	img	absent	draggable	slice 2: R:custom
-yonder	img	absent	spellcheck	slice 2: R:custom
-yonder	img	absent	autocapitalize	slice 2: R:custom
 yonder	img	absent	editContext	slice 5: null
-yonder	img	absent	contentEditable	slice 2: R:custom contenteditable
-yonder	img	absent	enterKeyHint	slice 2: R:enum
-yonder	img	absent	isContentEditable	slice 2: A: false
-yonder	img	absent	inputMode	slice 2: R:enum
-yonder	img	absent	virtualKeyboardPolicy	slice 2: R:enum
 yonder	img	absent	popover	left out until its feature is built (R3)
-yonder	img	absent	writingSuggestions	slice 2: R:custom
 yonder	img	absent	onbeforeinput	slice 3: H
 yonder	img	absent	onbeforematch	slice 3: H
 yonder	img	absent	onbeforetoggle	slice 3: H
@@ -72,72 +48,25 @@ yonder	img	absent	onbeforexrselect	slice 5: H: an uncounted handler
 yonder	img	absent	oncopy	slice 3: H
 yonder	img	absent	oncut	slice 3: H
 yonder	img	absent	onpaste	slice 3: H
-yonder	img	absent	nonce	slice 2: R:custom
-yonder	img	absent	autofocus	slice 2: R:boolean
 yonder	img	absent	attributeStyleMap	slice 5: null (question 1)
 yonder	img	absent	attachInternals	slice 5: throws NotSupportedError
 yonder	img	absent	hidePopover	left out until its feature is built (R3)
 yonder	img	absent	showPopover	left out until its feature is built (R3)
 yonder	img	absent	togglePopover	left out until its feature is built (R3)
-yonder	img	absent	autocorrect	slice 2: R:custom
 yonder	img	absent	oninstallresult	slice 5: H: an uncounted handler
 yonder	img	absent	onscrollsnapchange	slice 5: H: an uncounted handler
 yonder	img	absent	onscrollsnapchanging	slice 5: H: an uncounted handler
 yonder	img	absent	focusGroup	slice 5: R:custom focusgroup (a DOMTokenList)
 yonder	img	absent	focusGroupStart	slice 5: R:boolean focusgroupstart
 yonder	img	absent	onpointerrawupdate	slice 3: H
-yonder	img	absent	part	slice 2: R:custom
 yonder	img	absent	onbeforecopy	slice 5: H: an uncounted handler
 yonder	img	absent	onbeforecut	slice 5: H: an uncounted handler
 yonder	img	absent	onbeforepaste	slice 5: H: an uncounted handler
 yonder	img	absent	onsearch	slice 5: H: an uncounted handler
-yonder	img	absent	elementTiming	slice 2: R:string
 yonder	img	absent	customElementRegistry	slice 4: A
 yonder	img	absent	onwebkitfullscreenchange	slice 5: H: an uncounted handler
 yonder	img	absent	onwebkitfullscreenerror	slice 5: H: an uncounted handler
 yonder	img	absent	activeViewTransition	slice 5: null
-yonder	img	absent	role	slice 2: R:nullable
-yonder	img	absent	ariaAtomic	slice 2: R:nullable
-yonder	img	absent	ariaAutoComplete	slice 2: R:nullable
-yonder	img	absent	ariaBusy	slice 2: R:nullable
-yonder	img	absent	ariaBrailleLabel	slice 2: R:nullable
-yonder	img	absent	ariaBrailleRoleDescription	slice 2: R:nullable
-yonder	img	absent	ariaChecked	slice 2: R:nullable
-yonder	img	absent	ariaColCount	slice 2: R:nullable
-yonder	img	absent	ariaColIndex	slice 2: R:nullable
-yonder	img	absent	ariaColSpan	slice 2: R:nullable
-yonder	img	absent	ariaCurrent	slice 2: R:nullable
-yonder	img	absent	ariaDescription	slice 2: R:nullable
-yonder	img	absent	ariaDisabled	slice 2: R:nullable
-yonder	img	absent	ariaExpanded	slice 2: R:nullable
-yonder	img	absent	ariaHasPopup	slice 2: R:nullable
-yonder	img	absent	ariaHidden	slice 2: R:nullable
-yonder	img	absent	ariaInvalid	slice 2: R:nullable
-yonder	img	absent	ariaKeyShortcuts	slice 2: R:nullable
-yonder	img	absent	ariaLabel	slice 2: R:nullable
-yonder	img	absent	ariaLevel	slice 2: R:nullable
-yonder	img	absent	ariaLive	slice 2: R:nullable
-yonder	img	absent	ariaModal	slice 2: R:nullable
-yonder	img	absent	ariaMultiLine	slice 2: R:nullable
-yonder	img	absent	ariaMultiSelectable	slice 2: R:nullable
-yonder	img	absent	ariaOrientation	slice 2: R:nullable
-yonder	img	absent	ariaPlaceholder	slice 2: R:nullable
-yonder	img	absent	ariaPosInSet	slice 2: R:nullable
-yonder	img	absent	ariaPressed	slice 2: R:nullable
-yonder	img	absent	ariaReadOnly	slice 2: R:nullable
-yonder	img	absent	ariaRelevant	slice 2: R:nullable
-yonder	img	absent	ariaRequired	slice 2: R:nullable
-yonder	img	absent	ariaRoleDescription	slice 2: R:nullable
-yonder	img	absent	ariaRowCount	slice 2: R:nullable
-yonder	img	absent	ariaRowIndex	slice 2: R:nullable
-yonder	img	absent	ariaRowSpan	slice 2: R:nullable
-yonder	img	absent	ariaSelected	slice 2: R:nullable
-yonder	img	absent	ariaSetSize	slice 2: R:nullable
-yonder	img	absent	ariaSort	slice 2: R:nullable
-yonder	img	absent	ariaValueMax	slice 2: R:nullable
-yonder	img	absent	ariaValueMin	slice 2: R:nullable
-yonder	img	absent	ariaValueNow	slice 2: R:nullable
-yonder	img	absent	ariaValueText	slice 2: R:nullable
 yonder	img	absent	checkVisibility	slice 4: M
 yonder	img	absent	computedStyleMap	slice 5: throws NotSupportedError
 yonder	img	absent	getElementsByTagNameNS	slice 4: M
@@ -150,16 +79,7 @@ yonder	img	absent	setHTMLUnsafe	slice 4: M
 yonder	img	absent	startViewTransition	slice 5: throws NotSupportedError
 yonder	img	absent	webkitMatchesSelector	slice 4: M
 yonder	img	absent	currentCSSZoom	slice 4: A
-yonder	img	absent	ariaColIndexText	slice 2: R:nullable
-yonder	img	absent	ariaRowIndexText	slice 2: R:nullable
 yonder	img	absent	ariaActionsElements	slice 5: R:element (a frozen list)
-yonder	img	absent	ariaActiveDescendantElement	slice 2: R:element (an element or a frozen list)
-yonder	img	absent	ariaControlsElements	slice 2: R:element (an element or a frozen list)
-yonder	img	absent	ariaDescribedByElements	slice 2: R:element (an element or a frozen list)
-yonder	img	absent	ariaDetailsElements	slice 2: R:element (an element or a frozen list)
-yonder	img	absent	ariaErrorMessageElements	slice 2: R:element (an element or a frozen list)
-yonder	img	absent	ariaFlowToElements	slice 2: R:element (an element or a frozen list)
-yonder	img	absent	ariaLabelledByElements	slice 2: R:element (an element or a frozen list)
 yonder	img	absent	afterHTML	slice 5: throws NotSupportedError
 yonder	img	absent	afterHTMLUnsafe	slice 4: M
 yonder	img	absent	appendHTML	slice 5: throws NotSupportedError
@@ -611,36 +531,12 @@ yonder	style	absent	writingMode	undrawn, a Chrome agent's name alone (R2); DEBTS
 yonder	style	absent	zoom	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
 yonder	style	extra	maskPositionX	difference 18: longhands libgarb reads that Chrome names otherwise
 yonder	style	extra	maskPositionY	difference 18: longhands libgarb reads that Chrome names otherwise
-chrome	img	absent	alt	slice 2: R:string
-chrome	img	absent	useMap	slice 2: R:string
-chrome	img	absent	isMap	slice 2: R:boolean
-chrome	img	absent	referrerPolicy	slice 2: R:enum
-chrome	img	absent	decoding	slice 2: R:enum
-chrome	img	absent	fetchPriority	slice 2: R:enum
-chrome	img	absent	loading	slice 2: R:enum
-chrome	img	absent	lowsrc	slice 2: R:url
-chrome	img	absent	align	slice 2: R:string
-chrome	img	absent	hspace	slice 2: R:unsigned
-chrome	img	absent	vspace	slice 2: R:unsigned
-chrome	img	absent	longDesc	slice 2: R:url
-chrome	img	absent	border	slice 2: R:string
 chrome	img	absent	x	slice 4: A
 chrome	img	absent	y	slice 4: A
 chrome	img	absent	decode	slice 4: M
-chrome	img	absent	translate	slice 2: R:custom
 chrome	img	absent	inert	left out until its feature is built (R3)
-chrome	img	absent	accessKey	slice 2: R:string
-chrome	img	absent	draggable	slice 2: R:custom
-chrome	img	absent	spellcheck	slice 2: R:custom
-chrome	img	absent	autocapitalize	slice 2: R:custom
 chrome	img	absent	editContext	slice 5: null
-chrome	img	absent	contentEditable	slice 2: R:custom contenteditable
-chrome	img	absent	enterKeyHint	slice 2: R:enum
-chrome	img	absent	isContentEditable	slice 2: A: false
-chrome	img	absent	inputMode	slice 2: R:enum
-chrome	img	absent	virtualKeyboardPolicy	slice 2: R:enum
 chrome	img	absent	popover	left out until its feature is built (R3)
-chrome	img	absent	writingSuggestions	slice 2: R:custom
 chrome	img	absent	onbeforeinput	slice 3: H
 chrome	img	absent	onbeforematch	slice 3: H
 chrome	img	absent	onbeforetoggle	slice 3: H
@@ -681,72 +577,25 @@ chrome	img	absent	onbeforexrselect	slice 5: H: an uncounted handler
 chrome	img	absent	oncopy	slice 3: H
 chrome	img	absent	oncut	slice 3: H
 chrome	img	absent	onpaste	slice 3: H
-chrome	img	absent	nonce	slice 2: R:custom
-chrome	img	absent	autofocus	slice 2: R:boolean
 chrome	img	absent	attributeStyleMap	slice 5: null (question 1)
 chrome	img	absent	attachInternals	slice 5: throws NotSupportedError
 chrome	img	absent	hidePopover	left out until its feature is built (R3)
 chrome	img	absent	showPopover	left out until its feature is built (R3)
 chrome	img	absent	togglePopover	left out until its feature is built (R3)
-chrome	img	absent	autocorrect	slice 2: R:custom
 chrome	img	absent	oninstallresult	slice 5: H: an uncounted handler
 chrome	img	absent	onscrollsnapchange	slice 5: H: an uncounted handler
 chrome	img	absent	onscrollsnapchanging	slice 5: H: an uncounted handler
 chrome	img	absent	focusGroup	slice 5: R:custom focusgroup (a DOMTokenList)
 chrome	img	absent	focusGroupStart	slice 5: R:boolean focusgroupstart
 chrome	img	absent	onpointerrawupdate	slice 3: H
-chrome	img	absent	part	slice 2: R:custom
 chrome	img	absent	onbeforecopy	slice 5: H: an uncounted handler
 chrome	img	absent	onbeforecut	slice 5: H: an uncounted handler
 chrome	img	absent	onbeforepaste	slice 5: H: an uncounted handler
 chrome	img	absent	onsearch	slice 5: H: an uncounted handler
-chrome	img	absent	elementTiming	slice 2: R:string
 chrome	img	absent	customElementRegistry	slice 4: A
 chrome	img	absent	onwebkitfullscreenchange	slice 5: H: an uncounted handler
 chrome	img	absent	onwebkitfullscreenerror	slice 5: H: an uncounted handler
 chrome	img	absent	activeViewTransition	slice 5: null
-chrome	img	absent	role	slice 2: R:nullable
-chrome	img	absent	ariaAtomic	slice 2: R:nullable
-chrome	img	absent	ariaAutoComplete	slice 2: R:nullable
-chrome	img	absent	ariaBusy	slice 2: R:nullable
-chrome	img	absent	ariaBrailleLabel	slice 2: R:nullable
-chrome	img	absent	ariaBrailleRoleDescription	slice 2: R:nullable
-chrome	img	absent	ariaChecked	slice 2: R:nullable
-chrome	img	absent	ariaColCount	slice 2: R:nullable
-chrome	img	absent	ariaColIndex	slice 2: R:nullable
-chrome	img	absent	ariaColSpan	slice 2: R:nullable
-chrome	img	absent	ariaCurrent	slice 2: R:nullable
-chrome	img	absent	ariaDescription	slice 2: R:nullable
-chrome	img	absent	ariaDisabled	slice 2: R:nullable
-chrome	img	absent	ariaExpanded	slice 2: R:nullable
-chrome	img	absent	ariaHasPopup	slice 2: R:nullable
-chrome	img	absent	ariaHidden	slice 2: R:nullable
-chrome	img	absent	ariaInvalid	slice 2: R:nullable
-chrome	img	absent	ariaKeyShortcuts	slice 2: R:nullable
-chrome	img	absent	ariaLabel	slice 2: R:nullable
-chrome	img	absent	ariaLevel	slice 2: R:nullable
-chrome	img	absent	ariaLive	slice 2: R:nullable
-chrome	img	absent	ariaModal	slice 2: R:nullable
-chrome	img	absent	ariaMultiLine	slice 2: R:nullable
-chrome	img	absent	ariaMultiSelectable	slice 2: R:nullable
-chrome	img	absent	ariaOrientation	slice 2: R:nullable
-chrome	img	absent	ariaPlaceholder	slice 2: R:nullable
-chrome	img	absent	ariaPosInSet	slice 2: R:nullable
-chrome	img	absent	ariaPressed	slice 2: R:nullable
-chrome	img	absent	ariaReadOnly	slice 2: R:nullable
-chrome	img	absent	ariaRelevant	slice 2: R:nullable
-chrome	img	absent	ariaRequired	slice 2: R:nullable
-chrome	img	absent	ariaRoleDescription	slice 2: R:nullable
-chrome	img	absent	ariaRowCount	slice 2: R:nullable
-chrome	img	absent	ariaRowIndex	slice 2: R:nullable
-chrome	img	absent	ariaRowSpan	slice 2: R:nullable
-chrome	img	absent	ariaSelected	slice 2: R:nullable
-chrome	img	absent	ariaSetSize	slice 2: R:nullable
-chrome	img	absent	ariaSort	slice 2: R:nullable
-chrome	img	absent	ariaValueMax	slice 2: R:nullable
-chrome	img	absent	ariaValueMin	slice 2: R:nullable
-chrome	img	absent	ariaValueNow	slice 2: R:nullable
-chrome	img	absent	ariaValueText	slice 2: R:nullable
 chrome	img	absent	checkVisibility	slice 4: M
 chrome	img	absent	computedStyleMap	slice 5: throws NotSupportedError
 chrome	img	absent	getElementsByTagNameNS	slice 4: M
@@ -759,16 +608,7 @@ chrome	img	absent	setHTMLUnsafe	slice 4: M
 chrome	img	absent	startViewTransition	slice 5: throws NotSupportedError
 chrome	img	absent	webkitMatchesSelector	slice 4: M
 chrome	img	absent	currentCSSZoom	slice 4: A
-chrome	img	absent	ariaColIndexText	slice 2: R:nullable
-chrome	img	absent	ariaRowIndexText	slice 2: R:nullable
 chrome	img	absent	ariaActionsElements	slice 5: R:element (a frozen list)
-chrome	img	absent	ariaActiveDescendantElement	slice 2: R:element (an element or a frozen list)
-chrome	img	absent	ariaControlsElements	slice 2: R:element (an element or a frozen list)
-chrome	img	absent	ariaDescribedByElements	slice 2: R:element (an element or a frozen list)
-chrome	img	absent	ariaDetailsElements	slice 2: R:element (an element or a frozen list)
-chrome	img	absent	ariaErrorMessageElements	slice 2: R:element (an element or a frozen list)
-chrome	img	absent	ariaFlowToElements	slice 2: R:element (an element or a frozen list)
-chrome	img	absent	ariaLabelledByElements	slice 2: R:element (an element or a frozen list)
 chrome	img	absent	afterHTML	slice 5: throws NotSupportedError
 chrome	img	absent	afterHTMLUnsafe	slice 4: M
 chrome	img	absent	appendHTML	slice 5: throws NotSupportedError

@@ -155,27 +155,45 @@ them either. Chrome 159's answers on `pages/review1.html` are the rules:
 
 - **One element** (`ariaActiveDescendantElement`): null with no attribute.
   A set of an element writes the attribute as `""` and keeps the element
-  as the explicitly set one; a set of null removes the attribute and the
-  element; a set of anything else throws TypeError. A read answers the
-  explicitly set element when it is in the same tree as the reflecting
-  element (an element not yet in the document reads null, and reads as
-  itself once inserted); with none set, the element the attribute's id
-  names in that tree (`getElementById`'s answer), else null.
-- **A list** (the other six and `ariaActionsElements`): the same, each
-  item an element, a set of a list writing `""`; a read answers a frozen
-  array, **the same array** while the elements it would hold are the same
-  ones (Chrome: `l1 === l2`), and a new one once they differ (a set, or
-  the attribute changed to other ids). A list holding something that is
-  no element throws TypeError.
-- **Storage.** The explicitly set element is held by a weak reference: it
-  must not keep the element, or a detached subtree, alive. The binding
-  keeps it as an engine weak reference in the reflecting element's
-  wrapper data, beside the cached frozen array and the list of elements it
-  was made from, both made at the first read. A page that never reads one
-  pays nothing.
-- **Proof.** WPT's `aria-element-reflection.html` moves from `[excluded]`
-  to running; the host cases are the capture's answers above, in a frame's
-  realm too.
+  as the explicitly set one; a set of null, or of undefined (WebIDL's
+  conversion for a nullable type, and Chrome's on `pages/ariaundef.html`),
+  removes the attribute and the element; a set of anything else throws
+  TypeError. A read answers the
+  explicitly set element when it is a descendant of one of the reflecting
+  element's shadow-including ancestors (HTML's rule, and Chrome's on
+  `pages/ariascope.html`): in its own tree, or in a tree a shadow host of
+  it is in, so an element in a shadow tree may name one in the document
+  and not the other way; one in no tree but the reflecting element's own
+  detached subtree reads null, and reads as itself once inserted. With
+  none set, the element the attribute's id names in the reflecting
+  element's own tree (`getElementById`'s answer), else null.
+- **A list** (the other six, and `ariaActionsElements` when slice 5
+  builds it): the same,
+  each item an element, a set of a list writing `""` and keeping each
+  element once, at its first place (ids in the attribute are not folded:
+  `"a a"` reads two); a read leaves out an item out of scope, and answers
+  a frozen array, **the same array** while the elements it would hold are
+  the same ones (Chrome: `l1 === l2`), and a new one once they differ (a
+  set, or the attribute changed to other ids, or an id renamed). A list
+  holding something that is no element throws TypeError and changes
+  nothing.
+- **Storage, as built** (libdom `members.c`). The explicitly set element is
+  held by a weak reference: it must not keep the element, or a detached
+  subtree, alive. Each reflecting element that is ever set or read gains
+  one array in its wrapper data (`DValueMore.aria`): slot *i* holds row
+  *i*'s `WeakRef` (an array of them for a list), slot `D_ARIA_SLOTS + i`
+  the cached frozen array. An attribute change marks the slot cleared
+  (`aria_cleared`, a bit a row) instead of touching the array, so the
+  attribute door does no engine work. `WeakRef` and its `deref` are the
+  realm's own, captured at install before a page can replace them. A page
+  that never touches one pays nothing.
+- **Proof.** The host cases run the ariascope probe against Chrome's
+  lines (`tools/members/chrome159_aria_scope.txt`) and the steps of each
+  rule (`members_steps_cases`). WPT's `aria-element-reflection*.html` and
+  `aria-attribute-reflection.html` left `[excluded]` and run: the
+  attribute page passes whole, and of the element pages only the cases
+  that find their elements by `getElementById` pass, since the rest name
+  them as window's globals by id (DEBTS § Window named access is absent).
 
 ### contentEditable
 
@@ -284,7 +302,9 @@ and Chrome's R lines show those algorithms working: `translate` reads
 `yes` and `no`; `draggable` reads true only for `"true"` on a div;
 `spellcheck` reads false only for `"false"`; `autocapitalize` reads `""`
 when absent, `"sentences"` for an invalid value and `"none"` for `off`;
-`nonce` is an internal slot, so a set writes no attribute; a script made by
+`nonce` is an internal slot, so a set writes no attribute and keeps the
+string as given, a NUL included (a script reads it back; no native text
+does); a script made by
 a script reads `async` true with no attribute (the force-async flag);
 Document's colours are the body element's attributes. Each gets a function
 of its own, called from its row.
@@ -292,7 +312,7 @@ of its own, called from its row.
 Every enumerated and integer rule above already exists in libdom
 (`DReflection`'s `K_ENUM`, `K_UNSIGNED` and the rest, internal.h). The one
 missing is the nullable string: a new kind, `K_STRING_NULLABLE`, read as
-null when absent and set to null by removing the attribute.
+null when absent and set to null (or undefined) by removing the attribute.
 
 ### H: the handler properties
 
@@ -596,26 +616,38 @@ existing tables are not reshuffled.
 
 ### What a row holds
 
+As built in slice 2, a row is a reflection and where it lives:
+
 ```c
 typedef struct {
-    const char *name;   /* the property */
+    DReflection rule;   /* the property, its attribute, its kind and the
+                         * kind's keywords, missing and invalid values */
     uint8_t where;      /* the D_PROTO_* whose prototype holds it, and the
                          * interface a receiver must implement */
-    uint8_t svg;        /* an SVG element interface's tag row
-                         * (svg_geometry.c), or D_MEMBER_ANY */
-    uint8_t form;       /* M_REFLECT, M_HANDLER, M_STATE, M_CONST, M_METHOD */
-    uint8_t length;     /* a method's length */
-    uint16_t detail;    /* the form's own index: a DReflection row, a
-                         * handler type, a state member, a constant, a
-                         * method's magic */
-    uint8_t gate;       /* what it waits on: none, Modern Web, shadow
-                         * trees, or a Chrome agent */
+    const char *svg;    /* an SVG element interface's name (name_only.c's
+                         * row), or NULL */
+    bool readonly;
+    bool null_removes;  /* an enumerated attribute whose null or undefined
+                         * set removes it (script's referrerPolicy) */
 } DMember;
 ```
 
-- **M_REFLECT** points at a `DReflection` row (the existing struct and
-  kinds, plus `K_STRING_NULLABLE`). The 14 rows with HTML's own steps use
-  a `K_STEPS` kind whose `number` names the step function.
+- **The reflection** is the existing `DReflection` and its kinds, plus
+  two: `K_STRING_NULLABLE` (`role` and the 43 ARIA strings: null with no
+  attribute, a set of null or undefined removes it) and `K_STEPS`, whose
+  `number` names a step function in members.c for the rows with HTML's
+  own steps (the ones that read an ancestor or the form owner, the nonce
+  slot, a script's force async, Document's colours, contentEditable,
+  `part`, and the aria element reflections, whose slot rides in
+  `number`'s second byte). A
+  `K_ENUM` row with no missing value reads null with no attribute
+  (`crossOrigin`), and a set of null or undefined removes the attribute
+  (Chrome 159 on `pages/undef.html`, for every element's `crossOrigin`).
+  LegacyNullToEmptyString rows (`border`, `marginHeight`, `marginWidth`)
+  are `K_STRING_NULL_EMPTY`: null writes `""`, undefined `"undefined"`.
+
+The forms later slices add widen the row with what they need:
+
 - **M_HANDLER** points at a handler type (below).
 - **M_STATE** and **M_METHOD** point at a magic number in a switch, one
   per family file (the event fields in event.c and webanimation.c, the
@@ -631,8 +663,10 @@ taken off HTMLImageElement.prototype throw on a div, as Chrome's does.
 
 ### How the installer walks it
 
-`d_members_install(dom, ctx)` runs once per binding, from
-`install_binding` beside `d_elements_install`, so every realm gets every
+`d_members_install(dom, ctx, global)` runs once per binding, as the row
+after `d_elements_install` in the Modern Web table (modern.c; it comes
+before the custom-elements row, which wraps setters with
+[CEReactions]), so every realm gets every
 row: the page's, a frame's (`os64_dom_create_in_realm`,
 `os64_dom_create_child`) and a second window's (`window.open`). For each
 row whose gate is open it defines one accessor (`d_accessor`, with a
@@ -869,6 +903,17 @@ agent): held after start 2,749,739 B on the base and 2,022,923 B with
 slice 1, the binding 5.8 ms and 3.4 ms a page (two runs each). The first
 binding in a process also makes the name table, once.
 
+### As measured (slice 2)
+
+The same `--start` measure, with a runtime made for every page
+(`START_NEED=1`), slice 1's tree against slice 2's, two runs each,
+alternated, `taskset -c 10`: the binding 2.82 and 2.84 ms a page on
+slice 1, 2.89 and 2.92 ms on slice 2 (+0.07 ms, 2.6%, the table's
+accessors made on every realm); held after start 2,023,035 B and
+2,101,603 B (+78,568 B, 3.9%). After start a member costs nothing until
+it is read: an attribute change passes the hook by its first letter, and
+an element a script makes is checked once for being a script.
+
 ### The computed declaration
 
 `getComputedStyle`'s declaration takes the same shape, as Chrome's has:
@@ -1016,13 +1061,14 @@ is cases added to existing host fixtures:
   with thousands of passing lines; each slice adds the lines that newly
   pass (`accessKey`, `autofocus`, img's, link's, script's, iframe's and
   source's members) to `tools/wpt/expected/html/dom.txt`'s `[passing]`
-  section. `aria-attribute-reflection.html` and
+  section; slice 2 added 10,854. `aria-attribute-reflection.html` and
   `aria-attribute-reflection.tentative.html` (which tests
   `ariaColIndexText`, `ariaDescription` and `ariaRowIndexText`, all in the
-  sort) move from `[excluded]` to running, with their lines under
-  `[required]`; `aria-attribute-reflection-enumerated.tentative.html` is
-  read in slice 2 and moves only if what it tests is in the sort;
-  `aria-element-reflection.html` moves to running with slice 2.
+  sort) run, their 44 lines under `[required]`, each failing with the
+  switch off. `aria-attribute-reflection-enumerated.tentative.html` stays
+  in `[excluded]`: it reads the ARIA strings as enumerated keywords, and
+  Chrome 159 reads them as written. The `aria-element-reflection*.html`
+  pages run (§ The aria element reflections says what they reach).
 - **The handlers.** One host case per handler range: a property holds a
   function and coerces a non-object to null, a content attribute compiles,
   `dispatchEvent` of the type runs it, the body's WindowEventHandlers
@@ -1069,6 +1115,9 @@ alone (R10), in R5's order.
    step functions. Proof: the walk's absences shrink by the set's rows,
    the per-kind cases, new WPT reflection lines and the ARIA pages under
    `[required]`, the frame and second-window cases, the cost measured.
+   **Built** as slice 2 (§ As measured (slice 2)): the walk's img
+   absences went from 187 to 107 under both agents, and a second window,
+   a standalone binding, installs as the first does.
 3. **Handlers, the sampled set first.** The uncounted handler-type range;
    Element's and HTMLElement's 31 standard handlers complete, then the
    rest of the 46 on their includers and window's four, content

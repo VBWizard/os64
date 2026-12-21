@@ -312,6 +312,45 @@ static void members_style_frame_cases(void)
     child_install_close(&f, policy);
 }
 
+/* A frame's realm has the table's members as the page's has (MEMBERS.md
+ * § How the installer walks it), and a member taken off the top window's
+ * prototype answers for the frame's element, of the same cluster, by the
+ * interface it implements. */
+static void members_table_frame_cases(void)
+{
+    ChildInstallFixture f;
+    int policy = OS64_JS_TEARDOWN_FATAL;
+    if (!child_install_open(&f, policy, true)) {
+        child_install_close(&f, policy);
+        return;
+    }
+    os64_dom_child_t child = chrome_frame_made(&f);
+    if (child.state == OS64_DOM_CHILD_ACTIVE) {
+        realm_script(child.realm, MEMBERS_ASSERT
+            "var i=document.createElement('img');assert(i.decoding==='auto'&&i.border==='','img in a frame');"
+            "i.decoding='sync';assert(i.getAttribute('decoding')==='sync','a set in a frame');"
+            "var d=document.createElement('div');assert(d.ariaLabel===null&&d.role===null&&d.translate===true,'Element');"
+            "var s=document.createElement('script');assert(s.async===true,'force async in a frame');"
+            "d.ariaActiveDescendantElement=i;document.body.append(d,i);assert(d.ariaActiveDescendantElement===i,'aria');",
+            "members: the table's members in a frame");
+        os64_js_outcome_t out;
+        JSContext *top = os64_js_realm_context(f.parent, OS64_JS_ABI_ID, &out);
+        JSContext *framed = os64_js_realm_context(child.realm, OS64_JS_ABI_ID, &out);
+        JSValue global = JS_GetGlobalObject(top);
+        check(JS_SetPropertyStr(top, global, "kid", JS_GetGlobalObject(framed)) >= 0,
+              "members: the frame's window handed to the top one");
+        JS_FreeValue(top, global);
+        realm_script(f.parent, MEMBERS_ASSERT
+            "function threw(f){try{f();return false}catch(e){return e instanceof TypeError}}"
+            "var get=Object.getOwnPropertyDescriptor(HTMLImageElement.prototype,'decoding').get;"
+            "assert(get.call(kid.document.createElement('img'))==='auto','the top\\'s getter on the frame\\'s img');"
+            "assert(threw(()=>get.call(kid.document.createElement('div'))),'and not on its div');"
+            "delete window.kid;",
+            "members: a member across the frame's realm");
+    }
+    child_install_close(&f, policy);
+}
+
 /* HOW A NAME LEAVES THE UNDRAWN LIST (MEMBERS.md § How a name leaves the
  * list): the table holds no name twice (kept in strcmp's order, a twin is
  * its neighbour), libgarb knows none of its names under either switch, the
@@ -468,7 +507,143 @@ static void members_set_receiver_cases(void)
     fixture_free(&v);
 }
 
+/* THE MEMBERS WITH STEPS OF THEIR OWN (slice 2; MEMBERS.md § R), beyond
+ * what the reflections probe reads on a lone element: a brand check by the
+ * interface a row is on; what translate, spellcheck, writingSuggestions,
+ * autocapitalize and autocorrect read from an ancestor or the form owner;
+ * the nonce slot, which no attribute shows, which an attribute change
+ * restores and a clone carries; a script's FORCE ASYNC, set on one a script
+ * makes and cleared by any change of its async attribute; Document's
+ * colours over the body; part's one list; and the aria element
+ * reflections, by weak reference and the tree's rules. */
+static void members_steps_cases(void)
+{
+    DomFixture f = event_fixture(event_html, "http://fixture.test/dir/page.html");
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, MEMBERS_ASSERT
+        "var g=Object.getOwnPropertyDescriptor(HTMLImageElement.prototype,'alt').get;"
+        "throws('TypeError',()=>g.call(document.createElement('div')));"
+        "throws('TypeError',()=>g.call({}));"
+        "assert(g.call(Object.assign(document.createElement('img'),{alt:'a'}))==='a','on its own kind');"
+        "var a=Object.getOwnPropertyDescriptor(SVGAElement.prototype,'rel').get,S='http://www.w3.org/2000/svg';"
+        "throws('TypeError',()=>a.call(document.createElementNS(S,'g')));"
+        "assert(a.call(document.createElementNS(S,'a'))==='','an SVG a');"
+        "var m=Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype,'disableRemotePlayback').get;"
+        "assert(m.call(document.createElement('audio'))===false,'an audio is a media element');"
+        "throws('TypeError',()=>m.call(document.createElement('img')));",
+        "members: a member's brand is its interface");
+    dom_script(&f, MEMBERS_ASSERT
+        "var o=document.createElement('div'),i=o.appendChild(document.createElement('span'));"
+        "o.setAttribute('translate','no');assert(!i.translate,'translate inherits');"
+        "i.setAttribute('translate','bogus');assert(!i.translate,'an invalid value inherits');"
+        "i.translate=true;assert(i.getAttribute('translate')==='yes'&&i.translate);"
+        "o.setAttribute('spellcheck','false');assert(!i.spellcheck,'spellcheck inherits');"
+        "o.setAttribute('writingsuggestions','false');assert(i.writingSuggestions==='false','writingSuggestions inherits');"
+        "var form=document.body.appendChild(document.createElement('form'));"
+        "form.setAttribute('autocapitalize','words');form.setAttribute('autocorrect','off');"
+        "var t=form.appendChild(document.createElement('textarea')),d=form.appendChild(document.createElement('div'));"
+        "assert(t.autocapitalize==='words'&&d.autocapitalize==='','a form control takes its form\\'s hint');"
+        "assert(t.autocorrect===false&&d.autocorrect===true,'and its autocorrection');"
+        "var u=form.appendChild(document.createElement('input'));u.type='url';u.autocorrect=true;"
+        "assert(u.autocorrect===false&&u.getAttribute('autocorrect')==='on','a URL field never corrects');"
+        "var x=document.createElement('a');assert(!x.draggable);x.href='#';assert(x.draggable,'a link is draggable');"
+        "assert(document.createElement('img').draggable,'an image is');form.remove();",
+        "members: the members that read an ancestor or the form owner");
+    dom_script(&f, MEMBERS_ASSERT
+        "var e=document.createElement('div');e.setAttribute('nonce','abc');assert(e.nonce==='abc');"
+        "e.nonce='xyz';assert(e.nonce==='xyz'&&e.getAttribute('nonce')==='abc','the slot shows no attribute');"
+        "var c=e.cloneNode(true);assert(c.nonce==='xyz','a clone carries the slot');"
+        "var deep=document.createElement('p');deep.appendChild(e);assert(deep.cloneNode(true).firstChild.nonce==='xyz','deep');"
+        "e.setAttribute('nonce','new');assert(e.nonce==='new','an attribute change restores it');"
+        "e.removeAttribute('nonce');assert(e.nonce==='','and its removal');"
+        "var g=document.createElementNS('http://www.w3.org/2000/svg','g');g.nonce='s';assert(g.nonce==='s','an SVG element');"
+        "g.nonce='a\\0b';assert(g.nonce==='a\\0b'&&g.cloneNode().nonce==='a\\0b','a NUL in the slot, and in its copy');",
+        "members: the nonce slot");
+    dom_script(&f, MEMBERS_ASSERT
+        "var s=document.createElement('script');assert(s.async===true&&!s.hasAttribute('async'),'a made script forces async');"
+        "assert(s.cloneNode().async===true,'and a clone');"
+        "s.async=false;assert(s.async===false&&!s.hasAttribute('async'),'a set clears it');"
+        "s.async=true;assert(s.async&&s.getAttribute('async')==='','true writes the attribute');"
+        "var t=document.createElement('script');t.setAttribute('async','');t.removeAttribute('async');"
+        "assert(t.async===false,'any change of the attribute clears it');"
+        "var n=document.createElementNS('http://www.w3.org/1999/xhtml','script');assert(n.async===true,'createElementNS');"
+        "var p=document.querySelector('script');assert(!p||p.async===false,'a parsed script does not');"
+        "var h=document.createElement('div');h.innerHTML='<script><\\/script>';assert(h.firstChild.async===false,'nor one innerHTML parses');",
+        "members: a script's FORCE ASYNC");
+    dom_script(&f, MEMBERS_ASSERT
+        "var b=document.body;b.setAttribute('bgcolor','red');assert(document.bgColor==='red','the body\\'s');"
+        "document.fgColor='blue';assert(b.getAttribute('text')==='blue');"
+        "document.linkColor=null;assert(b.getAttribute('link')==='','null is empty');"
+        "document.vlinkColor='v';document.alinkColor='a';"
+        "assert(b.getAttribute('vlink')==='v'&&b.getAttribute('alink')==='a');"
+        "var d=document.implementation.createHTMLDocument('');d.body.remove();"
+        "assert(d.bgColor==='','no body reads empty');d.bgColor='x';assert(d.bgColor==='','and keeps nothing');"
+        "var fs=d.documentElement.appendChild(d.createElement('frameset'));fs.setAttribute('bgcolor','f');"
+        "assert(d.bgColor==='','a frameset is no body');d.fgColor='t';assert(!fs.hasAttribute('text'),'and takes nothing');"
+        "b.removeAttribute('bgcolor');b.removeAttribute('text');b.removeAttribute('link');"
+        "b.removeAttribute('vlink');b.removeAttribute('alink');",
+        "members: Document's colours");
+    dom_script(&f, MEMBERS_ASSERT
+        "var e=document.createElement('div'),p=e.part;assert(p===e.part&&p.length===0,'one list');"
+        "p.add('a','b');assert(e.getAttribute('part')==='a b');e.part='c d';assert(p.length===2&&p[0]==='c','PutForwards');"
+        "throws('TypeError',()=>p.supports('a'));"
+        "var g=document.createElementNS('http://www.w3.org/2000/svg','g');g.part.add('x');assert(g.getAttribute('part')==='x');",
+        "members: part");
+    /* What a set of undefined leaves, as Chrome 159 answers (the kit's
+     * undef capture): a nullable reflection removes its attribute, a
+     * LegacyNullToEmptyString one writes "undefined". */
+    dom_script(&f, MEMBERS_ASSERT
+        "var S='http://www.w3.org/2000/svg';"
+        "[['div','ariaAtomic','aria-atomic','null false'],['div','role','role','null false'],"
+        "['script','crossOrigin','crossorigin','null false'],['img','crossOrigin','crossorigin','null false'],"
+        "['script','referrerPolicy','referrerpolicy','\"\" false'],['img','border','border','\"undefined\" true'],"
+        "['iframe','marginHeight','marginheight','\"undefined\" true'],['link','crossOrigin','crossorigin','null false'],"
+        "['video','crossOrigin','crossorigin','null false'],['audio','crossOrigin','crossorigin','null false'],"
+        "['s:image','crossOrigin','crossorigin','null false']"
+        "].forEach(function(r){var e=r[0].indexOf('s:')===0?document.createElementNS(S,r[0].slice(2)):document.createElement(r[0]);"
+        "e.setAttribute(r[2],'x');e[r[1]]=undefined;var got=JSON.stringify(e[r[1]])+' '+e.hasAttribute(r[2]);"
+        "assert(got===r[3],r[0]+'.'+r[1]+' set undefined: '+got);});",
+        "members: a set of undefined");
+    fixture_free(&f);
+    os64_dom_options_t options = os64_dom_default_options();
+    options.shadow_trees = true;
+    f = fixture_new(&options);
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, MEMBERS_ASSERT
+        "var b=document.body,e=b.appendChild(document.createElement('div')),t=b.appendChild(document.createElement('span'));"
+        "t.id='target';e.setAttribute('aria-activedescendant','target');"
+        "assert(e.ariaActiveDescendantElement===t,'by ID');"
+        "var u=b.appendChild(document.createElement('i'));e.ariaActiveDescendantElement=u;"
+        "assert(e.getAttribute('aria-activedescendant')===''&&e.ariaActiveDescendantElement===u,'set: an empty attribute');"
+        "u.remove();assert(e.ariaActiveDescendantElement===null,'out of the tree reads null');b.appendChild(u);"
+        "assert(e.ariaActiveDescendantElement===u,'and back');"
+        "e.setAttribute('aria-activedescendant','target');assert(e.ariaActiveDescendantElement===t,'an attribute change clears it');"
+        "e.ariaActiveDescendantElement=null;assert(!e.hasAttribute('aria-activedescendant'),'null removes');"
+        "throws('TypeError',()=>{e.ariaActiveDescendantElement={}});"
+        "assert(e.ariaLabelledByElements===null,'a list: null with nothing');"
+        "e.setAttribute('aria-labelledby','target nope target');var l=e.ariaLabelledByElements;"
+        "assert(Object.isFrozen(l)&&l.length===2&&l[0]===t&&l[1]===t,'by IDs');"
+        "assert(e.ariaLabelledByElements===l,'the same list while the same');"
+        "e.ariaLabelledByElements=[u,t];var m=e.ariaLabelledByElements;"
+        "assert(m!==l&&m.length===2&&m[0]===u&&e.getAttribute('aria-labelledby')==='','set a list');"
+        "assert(e.ariaLabelledByElements===m,'cached');"
+        "throws('TypeError',()=>{e.ariaLabelledByElements=[u,{}]});assert(e.ariaLabelledByElements===m,'a refused set changes nothing');"
+        "throws('TypeError',()=>{e.ariaLabelledByElements=5});"
+        "e.ariaLabelledByElements=undefined;e.ariaActiveDescendantElement=u;e.ariaActiveDescendantElement=undefined;"
+        "assert(e.ariaLabelledByElements===null&&!e.hasAttribute('aria-labelledby')&&"
+        "e.ariaActiveDescendantElement===null&&!e.hasAttribute('aria-activedescendant'),'undefined removes, as null');"
+        "var host=b.appendChild(document.createElement('div')),root=host.attachShadow({mode:'open'}),"
+        "inner=root.appendChild(document.createElement('div'));"
+        "inner.ariaActiveDescendantElement=t;assert(inner.ariaActiveDescendantElement===t,'a light element from a shadow tree');"
+        "var deeper=root.appendChild(document.createElement('b'));e.ariaActiveDescendantElement=deeper;"
+        "assert(e.ariaActiveDescendantElement===null,'a shadow tree\\'s element from the light tree is not');"
+        "e.remove();t.remove();u.remove();host.remove();",
+        "members: the aria element reflections");
+    fixture_free(&f);
+}
+
 #include "test_dom_members_sampled.inc"
+#include "test_dom_members_reflect.inc"
 
 static void dom_members_cases(void)
 {
@@ -478,8 +653,12 @@ static void dom_members_cases(void)
     members_style_define_cases();
     members_computed_departed_cases();
     members_style_frame_cases();
+    members_table_frame_cases();
     members_undrawn_table_cases();
     members_alias_cases();
     members_set_receiver_cases();
+    members_steps_cases();
     dom_members_sampled_cases();
+    dom_members_reflect_cases();
+    dom_members_aria_scope_cases();
 }

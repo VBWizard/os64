@@ -145,7 +145,8 @@ static JSValue element_member(JSContext *ctx, JSValueConst this_value, int argc,
             return cors == NULL ? JS_NULL : JS_NewString(ctx,
                 os64_streq_nocase(cors->value, "use-credentials") ? "use-credentials" : "anonymous");
         }
-        if (JS_IsNull(value)) {
+        // A DOMString?: undefined converts to null, which removes it.
+        if (JS_IsNull(value) || JS_IsUndefined(value)) {
             int64_t status = d_set_attr(dom, node, "crossorigin", NULL, 0, true);
             return status == OS64_HTML_OK ? JS_UNDEFINED : d_page_error(ctx, status);
         }
