@@ -9,8 +9,10 @@
 #include <dom/pointer.h>
 
 /* The host's side, faked: the asks it was given, the style's answers (an
- * element with a data-hidden attribute is not rendered, one with
- * data-invisible is not visible) with a count of priming calls, and the
+ * element with a data-hidden attribute is not rendered, nor is an area or
+ * what is inside a canvas with data-replaced, one with data-invisible is
+ * not visible, one with data-contents is display: contents) with a count
+ * of priming calls, and the
  * `commit` hook, which owes `change` for the element named by
  * focus_edited when it is left. */
 static unsigned focus_asks_focus, focus_asks_blur;
@@ -37,8 +39,15 @@ static bool focus_text_style(void *opaque, const os64_html_node_t *element, os64
     focus_lookups++;
     out->rendered = true;
     out->visible = true;
-    for (const os64_html_node_t *at = element; at != NULL; at = at->parent)
-        if (at->kind == OS64_HTML_ELEMENT && os64_html_attr(at, "data-hidden") != NULL) out->rendered = false;
+    for (const os64_html_node_t *at = element; at != NULL; at = at->parent) {
+        if (at->kind != OS64_HTML_ELEMENT) continue;
+        if (os64_html_attr(at, "data-hidden") != NULL) out->rendered = false;
+        /* A canvas the page draws lays out none of its fallback. */
+        if (at != element && at->tag == OS64_HTML_TAG_CANVAS && os64_html_attr(at, "data-replaced") != NULL)
+            out->rendered = false;
+    }
+    /* libflow's UA sheet: an area is display: none. */
+    if (element->tag == OS64_HTML_TAG_AREA) out->rendered = false;
     if (os64_html_attr(element, "data-invisible") != NULL) out->visible = false;
     if (os64_html_attr(element, "data-contents") != NULL) out->display = OS64_DOM_TEXT_CONTENTS;
     return true;
@@ -615,6 +624,81 @@ static void dom_focus_press_reached_case(void)
     fixture_free(&f);
 }
 
+/* FOCUS.md § 2's table where it was settled by Chrome 159's f16 page: an
+ * editing host is read through inherited editability (E1 to E11), an area
+ * through the picture its map is used by (A1 to A13), canvas fallback
+ * through its canvas (F1), and a disabled fieldset keeps its tabindex (D9,
+ * D10). Each row is put in a box of its own, `x` the element asked about,
+ * `o` an outer editing host. */
+static void dom_focus_table_case(void)
+{
+    DomFixture f = focus_fixture(true);
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, STORAGE_ASSERT FOCUS_LOG
+        "const box=document.createElement('div');box.id='tbl';document.body.append(box);"
+        "globalThis.IMG='<img usemap=#m1>';globalThis.AREA='<map name=m1><area id=x href=#a></map>';"
+        "globalThis.deep=()=>{let a=document.activeElement,s=(a&&a.id)||'-';"
+        "while(a&&a.shadowRoot&&a.shadowRoot.activeElement){a=a.shadowRoot.activeElement;s+='>'+a.id}return s};"
+        "globalThis.put=html=>{$('a').focus();box.innerHTML=html;};"
+        "globalThis.tried=(html,want,m)=>{put(html);const x=$('x')||$('o').shadowRoot.getElementById('x');"
+        "x.focus();is(deep(),want,m)};"
+        "tried('<div id=o contenteditable><div><span id=x contenteditable>t</span></div></div>','a','f16 E1');"
+        "tried('<div id=o contenteditable><div contenteditable=false><span id=x contenteditable>t</span></div></div>','x','f16 E2');"
+        "tried('<div id=o contenteditable><div contenteditable=bogus><span id=x contenteditable>t</span></div></div>','a','f16 E3');"
+        "tried('<div id=o contenteditable><div><div><div><span id=x contenteditable>t</span></div></div></div></div>','a','f16 E4');"
+        "tried('<div id=o contenteditable><div contenteditable=\"\"><span id=x contenteditable>t</span></div></div>','a','f16 E5');"
+        "put('<div id=o contenteditable>h</div>');$('o').attachShadow({mode:'open'}).innerHTML='<span id=x contenteditable>s</span>';"
+        "$('o').shadowRoot.getElementById('x').focus();is(deep(),'o>x','f16 E6');"
+        "tried('<div id=o contenteditable=plaintext-only><div><span id=x contenteditable>t</span></div></div>','a','f16 E7');"
+        "tried('<div id=o contenteditable><div contenteditable=false><div><span id=x contenteditable>t</span></div></div></div>','x','f16 E8');"
+        "tried('<div id=o contenteditable><p id=x>t</p></div>','a','f16 E9');"
+        "tried('<div id=o contenteditable=false><span id=x contenteditable>t</span></div>','x','f16 E10');"
+        "tried('<svg><g contenteditable=true><foreignObject><span id=x contenteditable>t</span></foreignObject></g></svg>','x',"
+        "'f16 E11');"
+        "tried(IMG+AREA,'x','f16 A1');"
+        "tried('<img usemap=#m1 data-hidden>'+AREA,'a','f16 A2');"
+        "tried(AREA,'a','f16 A3');"
+        "tried('<img usemap=#m1 data-invisible>'+AREA,'a','f16 A4');"
+        "tried('<object usemap=#m1></object>'+AREA,'a','f16 A5');"
+        "tried(IMG+'<map id=m1><area id=x href=#a></map>','x','f16 A6');"
+        "tried('<img usemap=#M1>'+AREA,'a','f16 A7');"
+        "tried(IMG+'<map name=m1><area href=#b></map>'+AREA,'x','f16 A8');"
+        "tried(IMG+'<map name=m1><area id=x></map>','a','f16 A10');"
+        "tried('<div data-hidden>'+AREA+'</div>'+IMG,'x','f16 A11');"
+        "tried('<img usemap=m1>'+AREA,'a','f16 A12');"
+        "tried('<div inert>'+IMG+'</div>'+AREA,'a','f16 A13');"
+        "tried('<img usemap=#m1 data-hidden><img usemap=#m1>'+AREA,'a','the first picture using the map decides');"
+        "tried('<canvas data-replaced><button id=x>b</button></canvas>','x','f16 F1');"
+        "tried('<canvas data-replaced data-hidden><button id=x>b</button></canvas>','a','fallback of a canvas not rendered');"
+        "tried('<canvas data-replaced><button id=x disabled>b</button></canvas>','a','disabled fallback');"
+        "tried('<fieldset id=x disabled tabindex=0>f</fieldset>','x','f16 D9');"
+        "tried('<fieldset disabled><fieldset id=x tabindex=0>f</fieldset></fieldset>','x','f16 D10');"
+        "tried('<fieldset disabled><input id=x></fieldset>','a','f16 D4');",
+        "focus: f16's table");
+    /* A press on a nested editable element climbs to the host round it
+     * (f16 E1, E3); one on a host inside `false` is that host's (E2). */
+    static const struct { const char *html, *want, *name; } presses[] = {
+        {"<div id=o contenteditable><div><span id=x contenteditable>t</span></div></div>", "o", "focus: f16 E1 press"},
+        {"<div id=o contenteditable><div contenteditable=bogus><span id=x contenteditable>t</span></div></div>", "o",
+         "focus: f16 E3 press"},
+        {"<div id=o contenteditable><div contenteditable=false><span id=x contenteditable>t</span></div></div>", "x",
+         "focus: f16 E2 press"},
+    };
+    for (size_t i = 0; i < sizeof(presses) / sizeof(presses[0]); i++) {
+        char code[512];
+        snprintf(code, sizeof(code), STORAGE_ASSERT "put('%s')", presses[i].html);
+        dom_script(&f, code, presses[i].name);
+        os64_js_outcome_t out;
+        bool ran = false;
+        const os64_html_node_t *at = native_id(f.document->document, "x");
+        check(at != NULL && os64_dom_focus_at(f.binding, at, OS64_DOM_FOCUS_POINTER, &ran, &out) == OS64_JS_OK,
+              presses[i].name);
+        snprintf(code, sizeof(code), STORAGE_ASSERT "is(deep(),'%s','%s')", presses[i].want, presses[i].name);
+        dom_script(&f, code, presses[i].name);
+    }
+    fixture_free(&f);
+}
+
 static void dom_focus_cases(void)
 {
     dom_focus_detach_case();
@@ -626,4 +710,5 @@ static void dom_focus_cases(void)
     dom_focus_person_cases();
     dom_focus_press_cases();
     dom_focus_press_reached_case();
+    dom_focus_table_case();
 }

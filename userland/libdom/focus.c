@@ -21,13 +21,15 @@
  * (d_event_in_task). focus and blur do not bubble, focusin and focusout
  * do; all four are composed FocusEvents with the Modern Web switch on.
  *
- * WHAT IS FOCUSABLE (§ 2), cheapest test first: in the window's tree; of a
+ * WHAT IS FOCUSABLE (§ 2, whose table gives each of HTML's kinds and
+ * Chrome's answer), cheapest test first: in the window's tree; of a
  * focusable kind; not disabled; not inert; not inside a closed details
  * outside its summary; and being rendered and visible with a box of its
- * own, which the text-style provider answers (dom/text_style.h). The
- * element a person's
- * press or key named is on screen, so it is not asked of that element;
- * an element reached from it is asked (d_focusable's `person`).
+ * own, which the text-style provider answers (dom/text_style.h), or for
+ * an area its picture, for canvas fallback its canvas (shown_area). The
+ * element a person's press or key named is on screen, so that test is not
+ * asked of that element; an element reached from it is asked
+ * (d_focusable's `person`).
  *
  * A focused element that leaves the window's tree reads as NONE and is let
  * go when next looked at; the events a removal sends are the fixup's
@@ -39,22 +41,42 @@ static bool html_named(const os64_html_node_t *node, os64_html_tag_t tag)
     return node != NULL && node->kind == OS64_HTML_ELEMENT && node->ns == OS64_HTML_NS_HTML && node->tag == tag;
 }
 
-static bool attr_true(const os64_html_node_t *node, const char *name)
+/* An HTML element's contenteditable state (HTML § 6.8.1): 1 for true or
+ * plaintext-only, 0 for false, -1 for inherit, which is what a missing
+ * attribute and a value of no state are. The attribute is HTMLElement's,
+ * so any other element inherits. */
+static int editable_state(const os64_html_node_t *node)
 {
-    const os64_html_attr_t *a = os64_html_attr_ns(node, NULL, name);
-    return a != NULL && (a->value[0] == '\0' || os64_streq_nocase(a->value, "true") ||
-                         os64_streq_nocase(a->value, "plaintext-only"));
+    if (node->ns != OS64_HTML_NS_HTML) return -1;
+    const os64_html_attr_t *a = os64_html_attr_ns(node, NULL, "contenteditable");
+    if (a == NULL) return -1;
+    if (a->value[0] == '\0' || os64_streq_nocase(a->value, "true") || os64_streq_nocase(a->value, "plaintext-only"))
+        return 1;
+    return os64_streq_nocase(a->value, "false") ? 0 : -1;
+}
+
+/* Whether `node` is editable: the first element up its chain, itself
+ * included, whose state is not inherit decides, and a chain that leaves
+ * the elements first (the document, a shadow root) is not editable. The
+ * chain is the node tree's, so a shadow root's child inherits nothing from
+ * the host (Chrome's f16 E6), and the climb is as long as the tree is
+ * deep. */
+static bool editable(const os64_html_node_t *node)
+{
+    for (; node != NULL && node->kind == OS64_HTML_ELEMENT; node = node->parent) {
+        int state = editable_state(node);
+        if (state >= 0) return state == 1;
+    }
+    return false;
 }
 
 /* An editing host (HTML § 6.8.1): contenteditable true or plaintext-only,
- * on an element whose parent is not editable itself. The parent is the
- * node tree's: HTML's inherit state reads the parent element, so a shadow
- * root's child, whose parent is the root, inherits nothing from the host. */
+ * on an element whose parent is not editable, by its own attribute or one
+ * inherited from further up (Chrome's f16 E1 to E11: a `false`
+ * between makes a host again, a value of no state inherits). */
 static bool editing_host(const os64_html_node_t *node)
 {
-    if (node->ns != OS64_HTML_NS_HTML || !attr_true(node, "contenteditable")) return false;
-    const os64_html_node_t *parent = node->parent;
-    return parent == NULL || parent->kind != OS64_HTML_ELEMENT || !attr_true(parent, "contenteditable");
+    return editable_state(node) == 1 && !editable(node->parent);
 }
 
 /* A summary that is its details' summary: the details' first summary
@@ -139,29 +161,74 @@ static bool shown(os64_dom_t *dom, const os64_html_node_t *node)
     return !answered || (facts.rendered && facts.visible && facts.display != OS64_DOM_TEXT_CONTENTS);
 }
 
-/* `person` promises that `node` itself is the element a person's press hit
- * or a key's widget stands for, which the host shows: rendered and visible,
- * so shown() is not asked. The promise is that node's alone. An element
- * reached FROM it is judged as a script's focus() would judge it: a
- * delegate's candidates, which nobody hit (Chrome's f15 A to C and F), and
- * the ancestors a press climbs to, which may be hidden round a visible
- * child or have no box of their own (f15 D and E). */
-bool d_focusable(os64_dom_t *dom, const os64_html_node_t *node, bool person)
-{
-    return node != NULL && node->kind == OS64_HTML_ELEMENT && d_in_window_tree(dom, node) &&
-           focusable_kind(node) && !d_control_disabled(node) && !shut_away(dom->document, node) &&
-           (person || shown(dom, node));
-}
-
 /* The node after `n` among `root`'s descendants in tree order: the node
  * tree's, entering no shadow root and reaching no slotted node, which is
- * the order HTML's focus delegate walks (Chrome's f14). */
+ * the order HTML's focus delegate walks (Chrome's f14) and the document's
+ * images are found in. */
 static const os64_html_node_t *delegate_next(const os64_html_node_t *root, const os64_html_node_t *n)
 {
     if (n->first_child != NULL) return n->first_child;
     for (; n != root; n = n->parent)
         if (n->next != NULL) return n->next;
     return NULL;
+}
+
+/* The picture an area's shape lies on, as Chrome 159 finds it (f16 A1 to
+ * A15): the first `img` of the document, in tree order and outside every
+ * shadow tree, whose `usemap` is `#` and the `name` or `id` of the area's
+ * nearest `map` ancestor, compared exactly. An `object` carries no map.
+ * NULL for none. The walk reads the whole document, so it is made only for
+ * an area. */
+static const os64_html_node_t *area_image(const os64_html_document_t *doc, const os64_html_node_t *area)
+{
+    const os64_html_node_t *map = area->parent;
+    while (map != NULL && !html_named(map, OS64_HTML_TAG_MAP)) map = map->parent;
+    if (map == NULL) return NULL;
+    const os64_html_attr_t *name = os64_html_attr_ns(map, NULL, "name"), *id = os64_html_attr_ns(map, NULL, "id");
+    const os64_html_node_t *root = doc->document;
+    for (const os64_html_node_t *at = delegate_next(root, root); at != NULL; at = delegate_next(root, at)) {
+        if (!html_named(at, OS64_HTML_TAG_IMG)) continue;
+        const os64_html_attr_t *use = os64_html_attr_ns(at, NULL, "usemap");
+        if (use == NULL || use->value[0] != '#' || use->value[1] == '\0') continue;
+        if ((name != NULL && os64_streq(use->value + 1, name->value)) ||
+            (id != NULL && os64_streq(use->value + 1, id->value)))
+            return at;
+    }
+    return NULL;
+}
+
+/* Test 6 of FOCUS.md § 2 for what has no box of its own to ask about. An
+ * area is rendered as its shape on its picture, so it is the picture that
+ * must be rendered, visible and not inert (f16 A2, A4, A13), wherever the
+ * map is (A11). Canvas fallback content is focusable while its canvas is
+ * rendered, a canvas the page draws having laid out none of it (f16 F1);
+ * its own `visibility` is not read there. Anything else asks shown(). */
+static bool shown_area(os64_dom_t *dom, const os64_html_node_t *node)
+{
+    if (html_named(node, OS64_HTML_TAG_AREA)) {
+        const os64_html_node_t *image = area_image(dom->document, node);
+        return image != NULL && !shut_away(dom->document, image) && shown(dom, image);
+    }
+    if (shown(dom, node)) return true;
+    for (const os64_html_node_t *up = node->parent; up != NULL && up->kind == OS64_HTML_ELEMENT; up = up->parent)
+        if (html_named(up, OS64_HTML_TAG_CANVAS)) return shown(dom, up);
+    return false;
+}
+
+/* `person` promises that `node` itself is the element a person's press hit
+ * or a key's widget stands for, which the host shows: rendered and visible,
+ * so shown_area() is not asked. The promise is that node's alone. An element
+ * reached FROM it is judged as a script's focus() would judge it: a
+ * delegate's candidates, which nobody hit (Chrome's f15 A to C and F), and
+ * the ancestors a press climbs to, which may be hidden round a visible
+ * child or have no box of their own (f15 D and E). A disabled `fieldset`
+ * is still focusable by its `tabindex`, as in Chrome (f16 D9 and D10),
+ * though HTML counts it actually disabled. */
+bool d_focusable(os64_dom_t *dom, const os64_html_node_t *node, bool person)
+{
+    return node != NULL && node->kind == OS64_HTML_ELEMENT && d_in_window_tree(dom, node) &&
+           focusable_kind(node) && (html_named(node, OS64_HTML_TAG_FIELDSET) || !d_control_disabled(node)) &&
+           !shut_away(dom->document, node) && (person || shown_area(dom, node));
 }
 
 static const os64_html_node_t *delegate(os64_dom_t *dom, const os64_html_node_t *host);

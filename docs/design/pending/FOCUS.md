@@ -101,25 +101,35 @@ An element is focusable when every test passes, cheapest first:
 
 1. It is connected, in a document with a browsing context.
 2. It is a FOCUSABLE KIND (c07): `input` but not `type=hidden`; `button`,
-   `select`, `textarea`; `a` and `area` with `href` in no namespace (any
-   `area` with `href`, whether or not an image uses its `map`), SVG `a`
-   with `href`; `iframe`; `summary` that is its `details`' first summary;
-   `audio` and `video` with `controls`; an element whose `tabindex` parses
-   as an integer (`-1` included, d08); an editing host as the code reads
-   one: `contenteditable` true or `plaintext-only` on an element whose
-   parent does not carry the attribute itself (editability inherited from
-   further up, or `false` between, is not read; a DEBTS row). Readonly
+   `select`, `textarea`; `a` and `area` with `href` in no namespace, SVG
+   `a` with `href`; `iframe`; `summary` that is its `details`' first
+   summary; `audio` and `video` with `controls`; an element whose
+   `tabindex` parses as an integer (`-1` included, d08); an editing host:
+   `contenteditable` true or `plaintext-only` (an empty value is true) on
+   an HTML element whose parent is not editable, the parent's editability
+   being the first `true`, `plaintext-only` or `false` up its node-tree
+   chain, a missing or unknown value inheriting, and a chain that reaches
+   the document or a shadow root not editable (f16 E1 to E11). Readonly
    inputs and radios are focusable. `label`, `body` and `html` are not
    (c07, d01).
 3. It is not disabled: its own `disabled`, or a disabled `fieldset`
    ancestor outside that fieldset's first `legend` (c07; `disabled()` in
-   window.c is the rule, extended to the fieldset form).
+   window.c is the rule, extended to the fieldset form). A `fieldset` is
+   never refused for being disabled: Chrome focuses one by its `tabindex`
+   (f16 D9, D10), though HTML counts it actually disabled.
 4. It is not inert: no `inert` ancestor (c07).
 5. It is not inside a closed `details`, outside its summary (c07).
 6. It is BEING RENDERED and visible: neither it nor an ancestor is
    `display: none`, the `hidden` attribute included through the UA sheet,
    it is not `display: contents` itself (no box of its own; Chrome's f15
-   E), and it is `visibility: visible` (c07).
+   E), and it is `visibility: visible` (c07). Two kinds have no box of
+   their own to ask about. An `area` is its shape on its picture: the
+   first `img` of the document (tree order, no shadow tree) whose
+   `usemap` is `#` and its `map`'s `name` or `id`, exactly, must be
+   rendered, visible and not inert, wherever the map is; an `object`
+   carries no map (f16 A1 to A15). Canvas fallback content asks its
+   nearest `canvas` instead, since a canvas the page draws lays out none
+   of its fallback (f16 F1); the fallback's own `visibility` is not read.
 
 Test 6 is the only one that needs style, and it goes last so a `focus()` on
 a `div`, a `span` or a disabled control costs no style at all. **libdom asks
@@ -132,13 +142,58 @@ the priming call sees the change. A loop of `focus()` calls with no tree
 change between them pays one lookup each; one that changes the tree each
 time pays what an `offsetWidth` read would. A frame's document asks its own
 binding's provider. With no provider, test 6 passes (a host with no style
-cannot hide anything). A person's press or key names an element the host
+cannot hide anything), except for an area whose map no picture uses. An
+area's test walks the document for its picture, a walk made for an area
+alone. A person's press or key names an element the host
 shows, so test 6 is not asked of THAT element; an element reached from it,
 a shadow root's delegate or an ancestor the press climbs to, is asked as a
 script's `focus()` would ask it (Chrome's f15: a `display: none` or
 `visibility: hidden` first input is passed over for the visible one after
 it, and a press on a visible child does not focus a `tabindex` box round
 it that is `visibility: hidden` or `display: contents`).
+
+### HTML's focusable areas, one row a kind
+
+HTML lists what may be a focusable area as a table of kinds. Each row here
+says how libdom answers it and what Chrome 159 answers. Codes name rows of
+the kit's capture pages: c07, d01 and d08 are `f1`'s, the f15 rows
+`f15`'s, and the rest `f16`'s, which asks each element three ways (a
+script's `focus()`, a press at it, Tab from a button before it). **Tab is
+the exception in every row**: yonder's Tab walks the window's widgets
+(form controls and players, § 8), so a kind with no widget is never
+reached by a key; that is DEBTS "Tab reaches only the window's widgets",
+and the rows speak of `focus()` and a press.
+
+| HTML's kind | libdom | Chrome 159 | Verdict |
+|---|---|---|---|
+| an element with a `tabindex` that parses | focusable, `-1` included; `abc` and `""` are not | the same (c07, d08, K3, K4) | agrees |
+| `a` with `href` | focusable, `href=""` included; `a` without is not | the same (K1, K2) | agrees |
+| `button`, `input` not `type=hidden`, `select`, `textarea` | focusable; an `option` is not | the same (c07, K5, K10, K12) | agrees |
+| `summary` that is its `details`' first | focusable; a second is not | the same (H5, H7) | agrees |
+| an editing host | inherited editability read up the node tree (test 2) | the same: a nested `contenteditable` under an editable parent is no host, and a press on it focuses the host round it; `false` between makes a host; an unknown value inherits; a shadow root's child inherits nothing; an SVG element's attribute counts for nothing (E1 to E11) | agrees |
+| the document in design mode | `designMode` is absent | `html` is an editing host | DEBTS "An editing host takes the focus but not the keys" |
+| a navigable container: `iframe` | focusable | focusable (K6) | agrees |
+| a navigable container: `object`, `embed` | not a focusable kind | focusable while showing a document (K7, K8) | DEBTS "An `object` or `embed` showing a document is not focusable" |
+| `audio`, `video` with `controls` | focusable as the element | the same (c07, K11) | agrees |
+| a user agent's sub-widget (a video's control buttons, a number field's spinner) | the element is the focus | the element is the focus; the keyboard moves inside it | DEBTS "A user-agent sub-widget is not a focus target of its own" |
+| an `area` shape | its picture decides (test 6): the first `img` using its map, rendered, visible, not inert; no `object` | the same (A1 to A15); a `usemap` without `#`, or in another case, uses no map | agrees |
+| a scrollable region | never focusable | `overflow: auto` or `scroll` with overflow: `focus()` focuses it, Tab only when it holds nothing focusable, a press never (S1 to S3) | DEBTS "A scroller is never focusable" |
+| the viewport | `body.focus()` and `html.focus()` do nothing; with nothing focused, `activeElement` is the body | the same (d01, V2) | agrees |
+| canvas fallback content | focusable while its canvas is rendered; its own `visibility` is not read | focusable (F1) | agrees |
+| other fallback | follows what yonder lays out: an `object`'s fallback is laid out, a `video`'s is not | an `object` that fails shows its fallback, focusable (F2); a `video`'s is not rendered (F3) | agrees where yonder draws what Chrome draws; an `object` that loads in Chrome hides a fallback yonder shows (the `object` row) |
+| inside a closed `details`, outside its summary | refused | refused (c07, H4) | agrees |
+| `hidden`, `hidden=until-found`, `display: none` | refused (not rendered) | refused (H1, H2) | agrees |
+| `content-visibility: hidden` | follows yonder, which draws the subtree | refused (H3) | DEBTS "`content-visibility: hidden` hides nothing" |
+| `inert` | refused, up the flat tree | refused (c07, H6) | agrees |
+| `visibility: hidden`; `opacity: 0`; a box of no size; `display: contents` | refused; focusable; focusable; refused | the same, and a visible child of a hidden parent is focusable (f15 B, H8, H9, H10, K13) | agrees |
+| a disabled control | refused, `tabindex` or not | refused (D1, D2) | agrees |
+| `disabled` on what is no control | means nothing | the same (D3) | agrees |
+| a disabled `fieldset`'s descendants | its controls refused, outside its first `legend`; links, `tabindex` elements, `object` and `output` focusable | the same (c07, D4 to D8, D11, D12) | agrees |
+| a disabled `fieldset` itself, or one inside one | focusable by its `tabindex` (test 3) | focusable (D9, D10) | agrees |
+| `dialog` | closed is `display: none`, refused; `open` focusable | the same (G1, G2) | agrees |
+| a modal `dialog`, a popover | `showModal` and `showPopover` are absent: a popover stays hidden and refused, and nothing outside a dialog is made inert | `showModal` makes the rest inert and focuses inside (G4); an open popover is focusable | DEBTS "The top layer is the Fullscreen API's alone" |
+| `img`, `label` | not focusable | the same (K9, K14) | agrees |
+| SVG `a` with `href` | focusable | the same (c07, K15) | agrees |
 
 ## 3. The two states, and who owns each
 
