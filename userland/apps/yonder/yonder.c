@@ -2280,8 +2280,11 @@ static bool page_rebuild_owed(const Page *p)
 static uint64_t s_trees_given, s_ticks_moved, s_scrolls_moved, s_places_struck;
 
 // The display frames transitions_ready has served, counted, so a Page can
-// say its update step ran in this one (Page.tr_stepped).
-static uint64_t s_tr_frame;
+// say its update step ran in this one (Page.tr_stepped). A frame closes at
+// the end of the pass that readied it (frame_close), so each is served
+// once. And how often transitions_settle has asked whether a Page's step
+// is owed, which a Page with no transition record never costs it.
+static uint64_t s_tr_frame, s_tr_owed_asked;
 static void transitions_stepped(Page *p, bool listed);
 
 // An animation's work is on the stack: a tick, or a layout an animation
@@ -33523,12 +33526,20 @@ static bool transitions_settle_owed(bool ready)
     return ready && (s_update_steps_ran || !g.scripts_on || g.page.scripts == NULL);
 }
 
+// A Page with no transition record pays nothing here: its timeline is
+// asked first, and the binding (transitions_step_owed: its listeners, a
+// walk, the provider's loan) only for a Page that has records, each
+// question counted in s_tr_owed_asked.
 static void transitions_settle(void)
 {
     uint64_t now = animation_time_ms();
-    for (const Page *p = &g.page; p != NULL; p = frames_next_in(&g.page, p))
-        if (p->tr_stepped != s_tr_frame && !transitions_step_owed(p, now))
+    for (const Page *p = &g.page; p != NULL; p = frames_next_in(&g.page, p)) {
+        if (flow_timeline_transitions(p->timeline) == 0 || p->tr_stepped == s_tr_frame)
+            continue;
+        s_tr_owed_asked++;
+        if (!transitions_step_owed(p, now))
             flow_timeline_settle(p->timeline, now);
+    }
 }
 
 // The zoom in force from now on; the page follows once the events queued

@@ -3139,27 +3139,35 @@ static void tr_events(os64_dom_t *dom, const os64_dom_css_transition_t *r, int32
         tr_queue(dom, s, "transitionend", phase == TR_AFTER ? s->active : from, phase == TR_AFTER ? end_at : start_at);
 }
 
-/* The step's look at the transitions, inside the host's loan: while a
- * transition event has a listener, each record's crossed boundaries are
- * queued, in the host's composite order; in the first step that hears a
- * listener, a record the style change made at or before `since`, or one
- * the host has settled (a step saw it end or cancelled with nobody
- * listening), is taken where it stands. The host keeps a record until a
- * step has listed it finished or cancelled, so a seen one that went from
- * the list while last seen before or active is the host's fault: it is
- * counted (os64_dom_transitions_unlisted) and sent its cancel at the
- * step, in the order the host last listed them. */
-static void tr_step(os64_dom_t *dom, const os64_dom_css_animations_t *h, bool seeding, double now, double since,
+/* The step's look at the transitions, inside the host's loan. Every step
+ * keeps the highest id it listed (`wa_tr_listed`; the host's ids only
+ * grow), listening or not, and while a transition event has a listener
+ * each record's crossed boundaries are queued, in the host's composite
+ * order. In the first step that hears a listener, a record an earlier
+ * step listed, or one the host has settled (a frame's time passed its end
+ * or cancel with no step owed, as none is while nobody listens), is taken
+ * where it stands: its past was sent to nobody. One made since is heard
+ * from idle, whether its listener came before it or after. The host
+ * keeps a record until a step has
+ * listed it finished or cancelled, so a seen one that went from the list
+ * while last seen before or active is the host's fault: it is counted
+ * (os64_dom_transitions_unlisted) and sent its cancel at the step, in the
+ * order the host last listed them. */
+static void tr_step(os64_dom_t *dom, const os64_dom_css_animations_t *h, bool listening, bool seeding, double now,
                     uint32_t pass)
 {
-    dom->wa_tr_pending = false;
+    uint64_t listed = dom->wa_tr_listed;
+    if (listening) dom->wa_tr_pending = false;
     int32_t n = h->transitions(h->opaque);
     for (int32_t i = 0; i < n && d_delivery_active(dom); i++) {
         os64_dom_css_transition_t r;
         if (!h->transition_at(h->opaque, i, &r) || !d_delivery_active(dom)) break;
+        if (r.id > dom->wa_tr_listed) dom->wa_tr_listed = r.id;
+        if (!listening) continue;
         if (!r.started && r.state != OS64_DOM_TRANSITION_CANCELLED) dom->wa_tr_pending = true;
-        tr_events(dom, &r, i, now, seeding && (r.made_ms <= since || r.settled));
+        tr_events(dom, &r, i, now, seeding && (r.id <= listed || r.settled));
     }
+    if (!listening) return;
     for (int32_t next = INT32_MIN; d_delivery_active(dom);) {
         DWaTrSeen *first = NULL;
         for (size_t i = 0; i < dom->wa_tr_nseen; i++) {
@@ -3221,7 +3229,7 @@ static void css_step(JSContext *ctx, os64_dom_t *dom, double now, double since)
     uint32_t pass = ++dom->wa_css_pass;
     /* The transitions first: at one change, in composite order, their
      * events come before the CSS animations' (TRANSITIONS.md § 14 Q3). */
-    if (tr_listening_now) tr_step(dom, h, tr_seeding, now, since, pass);
+    if (h->transitions != NULL && h->transition_at != NULL) tr_step(dom, h, tr_listening_now, tr_seeding, now, pass);
     if (!d_delivery_active(dom)) { d_provider_leave(dom); return; }
     int32_t n = h->count(h->opaque, false);
     for (int32_t i = 0; i < n && d_delivery_active(dom); i++) {

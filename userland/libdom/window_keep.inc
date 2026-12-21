@@ -190,6 +190,9 @@ static void keep_swap(os64_dom_keep_t *keep)
     /* The body's and frameset's handler attributes the window reflects are
      * the new document's. */
     dom->attribute_scanned = false;
+    /* The transition ids a step listed were the old document's host's; the
+     * new document's start again. */
+    dom->wa_tr_listed = 0;
     d_frame_list_free(dom);
     if (keep->selection) {
         DValue *selection = dom->selection;

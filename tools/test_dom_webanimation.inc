@@ -1399,6 +1399,44 @@ static void wa_tr_seeding(void)
     fixture_free(&f);
 }
 
+/* Seeding by what the last step listed, not by time: a step with nobody
+ * listening (an animation keeps steps coming) lists one transition; in
+ * the same millisecond, after that step, a script adds a listener and
+ * makes another (a requestAnimationFrame callback's shape). The first
+ * step that hears the listener takes the listed one where it stands and
+ * sends the new one's run and start. */
+static void wa_tr_seeding_listed(void)
+{
+    p2b_ms = 2000; p2b_us = 2000000;
+    os64_dom_options_t options = p2b_options(P2B_URL);
+    DomFixture f = fixture_new(&options);
+    if (!fixture_ready(&f)) return;
+    wa_tr_install(&f);
+    p2b_script(&f, "document.getElementById('box').animate({opacity:[0,1]},100000);",
+               "web animations: transitions seeding listed: an animation keeps the steps coming");
+    wa_tr_add(31, wa_by_id(f.document->document, "one"), "opacity", 1990, 2000, 0, 300);
+    wa_step(&f, "web animations: transitions seeding listed: a step with nobody listening");
+    p2b_script(&f,
+        "globalThis.log=[];for(const t of ['transitionrun','transitionstart','transitionend','transitioncancel'])"
+        "document.addEventListener(t,ev=>log.push(ev.type+':'+ev.target.id));",
+        "web animations: transitions seeding listed: a listener after the step, in its millisecond");
+    os64_dom_css_transition_t *made = wa_tr_add(32, wa_by_id(f.document->document, "two"), "opacity", 2000, 0, 0, 300);
+    made->started = false;
+    made->state = OS64_DOM_TRANSITION_PENDING;
+    p2b_ms = 2016; p2b_us = 2016000;
+    made->started = true;
+    made->state = OS64_DOM_TRANSITION_RUNNING;
+    made->start_ms = 2016;
+    wa_step(&f, "web animations: transitions seeding listed: the first step that hears it");
+    p2b_script(&f, "assert(log.join()==='transitionrun:two,transitionstart:two',log.join());log.length=0;",
+               "web animations: transitions seeding listed: the new one's run and start, nothing of the listed one");
+    p2b_ms = 2316; p2b_us = 2316000;
+    wa_step(&f, "web animations: transitions seeding listed: both end");
+    p2b_script(&f, "assert(log.join()==='transitionend:one,transitionend:two',log.join());",
+               "web animations: transitions seeding listed: the listed one's end, heard where it stood");
+    fixture_free(&f);
+}
+
 /* Only webkitTransitionEnd listened for: the step is made, and the end is
  * heard by that name as a TransitionEvent (Chrome o17). */
 static void wa_tr_legacy(void)
@@ -1502,6 +1540,7 @@ static void dom_webanimation_cases(void)
     wa_css_take_over();
     wa_tr_events();
     wa_tr_seeding();
+    wa_tr_seeding_listed();
     wa_tr_legacy();
     wa_query_refusals();
     wa_replacement_refusals();

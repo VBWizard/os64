@@ -1576,12 +1576,16 @@ typedef struct {
     int32_t direction, fill;
 } os64_dom_css_animation_t;
 /* A CSS transition as its events see it (TRANSITIONS.md §§ 7, 8): an id,
- * the same while it lives and never 0; its element; its longhand's name
- * (good until the next count); its state as recorded, so a running one
- * past its end still says RUNNING and its clock tells; whether the host
- * has settled it (a frame's step saw it end or cancelled, so a listener
- * that comes after hears nothing of it), after which it goes at the host's next
- * layout; when the style change event that made it was; whether that
+ * the same while it lives, never 0, and above every id the host listed
+ * before it was made for the same document (the first step that hears a
+ * listener tells the records a step listed from those made since by it);
+ * its element; its longhand's name (good until the next count); its state
+ * as recorded, so a running one past its end still says RUNNING and its
+ * clock tells; whether the host has settled it (a frame's time passed its
+ * end or its cancel and the frame's step listed it so, or no step was owed
+ * that frame, as none is while nobody listens; a listener that comes after
+ * hears nothing of it), after which it goes at the host's next layout;
+ * when the style change event that made it was; whether that
  * event made it finished (the host's animations off: it ran at once);
  * whether it has a start (none while pending, nor for one cancelled then)
  * and that start; its delay, its active duration and when it was

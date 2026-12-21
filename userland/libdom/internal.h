@@ -1143,6 +1143,7 @@ struct os64_dom {
     bool wa_tr_listening;               /* and a transition event's */
     bool wa_tr_pending;                 /* the last step listed a transition with no start yet */
     uint64_t wa_tr_unlisted;            /* os64_dom_transitions_unlisted */
+    uint64_t wa_tr_listed;              /* the highest transition id a step has listed (tr_step) */
     DValue *wa_css_prototype, *wa_css_event_prototype, *wa_transition_event_prototype;
     DIdle *idle;
     size_t idle_count, idle_cap, idle_head, idle_split, idle_live, idle_runnable;
