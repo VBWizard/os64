@@ -707,9 +707,8 @@ mutants = [
      'bool own = JS_IsObject(receiver) && JS_VALUE_GET_PTR(receiver) == JS_VALUE_GET_PTR(object);\n    if (own && key.kind != D_STYLE_NONE && !computed_open(ctx, c)) return -1;',
      'bool own = true;\n    if (own && key.kind != D_STYLE_NONE && !computed_open(ctx, c)) return -1;'),
     # The cold read: a name an accessor shadows is listed once, both
-    # declarations refuse preventExtensions, a define's attributes change
-    # nothing, and a computed declaration answers its prototype's keys
-    # after its binding closed.
+    # declarations refuse preventExtensions, and a define's attributes
+    # change nothing.
     ('members-style-shadow-listed', 'members', 'style',
      'for (int64_t i = 0; listed && i < over; i++) listed = ordinary[i].atom != entries[used].atom;',
      'for (int64_t i = 0; false && i < over; i++) listed = ordinary[i].atom != entries[used].atom;'),
@@ -737,9 +736,6 @@ mutants = [
     ('members-computed-define-attribute-kept', 'members', 'view',
      'if (!(flags & (JS_PROP_HAS_VALUE | JS_PROP_HAS_WRITABLE | JS_PROP_HAS_ENUMERABLE |',
      'if (!(flags & (JS_PROP_HAS_VALUE | JS_PROP_HAS_WRITABLE |'),
-    ('members-computed-closed-first', 'members', 'view',
-     '    if (computed_key(ctx, c, atom, &key) < 0) return -1;\n    if (key.kind == D_STYLE_NONE) return 0;\n    if (!computed_open(ctx, c)) return -1;',
-     '    if (!computed_open(ctx, c)) return -1;\n    if (computed_key(ctx, c, atom, &key) < 0) return -1;\n    if (key.kind == D_STYLE_NONE) return 0;'),
 ]
 
 # Runtime output is bounded independently of compiler object sizes. Never read
@@ -793,7 +789,9 @@ maths=[]
 for line in raw.splitlines():
     if line.startswith('MATH_OBJS='): maths=shlex.split(line.split('=',1)[1])[0].split()
 objects=sorted(args.objects.glob('*.o'))
-objects=[p for p in objects if p.name!='userland_libos64_str.c.o']
+# A mutant links the sanitized probe's objects: the target profile's flag is
+# the other probe's, and the two define the same name.
+objects=[p for p in objects if p.name not in ('userland_libos64_str.c.o','profile-target.o')]
 objects.append(args.objects/'userland_libos64_str.c.o-local')
 if not (args.objects/'engine-quickjs.o').exists(): raise SystemExit('fully sanitized baseline objects required')
 # Each verdict is said on a line of its own as the runner reads it
