@@ -794,7 +794,7 @@ mutants = [
      '    return false;                       // a transition is at least one part',
      '    return true;', GARB),
     ('transition-names-keep-their-case', PROPS,
-     '    const char *known = prop_spelling(t->text, t->len);', '    const char *known = NULL;', GARB),
+     '    const char *known = prop_spelling(t->text, t->len);', '    const char *known = false ? prop_spelling(t->text, t->len) : NULL;', GARB),
     ('transition-default-is-a-name', PROPS,
      '    for (int k = 0; kNotCustom[k] != NULL; k++)\n        if (ieq(t->text, t->len, kNotCustom[k]))\n'
      '            return false;\n    c->i++;\n    if (ieq(t->text, t->len, "all")) {',
