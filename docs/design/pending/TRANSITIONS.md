@@ -51,10 +51,10 @@ a 127.0.0.1 page (§ 11). The architect's review and rulings are in § 14.
 | The start, reverse and cancel rules (§ 5) | `userland/libflow/transition.c`, new: pure over two styles, a list and the old records, so the host tests drive the rules alone | T2 |
 | A transition's record and its styles | `motion.c`'s timeline: a record of kind transition (§ 4) | T2 |
 | A transition's value | `motion.c`'s mix: each transition is an `FAnimation` of the element's `FMotion`, first in composite order | T2 |
-| Which layouts are style change events, animations on or off | yonder: `page_lay_out`'s caller sets `flow_env_t.transitions_from` and `flow_env_t.animations` (§ 6) | T2 |
+| Which layouts are style change events, animations on or off | yonder: `page_lay_out`'s caller sets `flow_env_t.transitions_from` and `flow_env_t.animations_off` (§ 6) | T2 |
 | A read between writes | `pending.inc` (N2) and `restyle.inc` (N1) (§ 6) | T2 |
 | The start time a frame gives | yonder's frame work calls `flow_timeline_ready` before the frame's layout or tick (§ 7) | T2 |
-| Finishing at once (born finished, a zoom) | `transition.c`, one rule for both (§ 6) | T2 |
+| Finishing at once (born finished, a zoom) | `motion.c` (`f_timeline_transitions_put`, `tr_finish`), one rule for both (§ 6) | T2 |
 | The reading's `transitions:` line | yonder's reading (Ctrl+Shift+D) from the timeline's counts (§ 10) | T2 |
 | The events, `TransitionEvent`, the handler properties | `libdom/webanimation.c` (the transitions' seen table, beside the CSS animations'), `libdom/event.c` (the kinds, the handler slots) | T3 |
 | The legacy types | `libdom/event.c`'s inner invoke (§ 8) | T3 |
@@ -304,10 +304,10 @@ timeline untouched (`motion_use`): turned on again, its animations are as
 far along as their start times say.
 
 With transitions, the layout is handed the timeline whatever the switch
-says, and a new `flow_env_t.animations` carries the switch:
+says, and a new `flow_env_t.animations_off` carries the switch:
 
-- **CSS animations keep today's behaviour**: `animate` runs them only with
-  `animations`, and a layout with it false carries every CSS animation
+- **CSS animations keep today's behaviour**: `animate` runs them only
+  without `animations_off`, and a layout with it carries every CSS animation
   record into its timeline as it was (unmet but kept), so turned on again
   they are as far along as their start times say. Ticks stay off with it.
   Script effects run either way, as they do today.
@@ -646,8 +646,9 @@ costs, because it is one in `FMotion`:
 **yonder's reading** (Ctrl+Shift+D) gains a `transitions:` line beside
 the motion lines: transitions started, finished, cancelled and born
 finished since the page arrived, the layouts and ticks made for them
-(motion layouts and ticks whose due came from a transition record), and
-the longest such layout. The counts are the timeline's (carried from
+(the animation layouts and ticks made while their page or frame held a
+transition pending or running, which counts a CSS animation's beside it
+too), and the longest such layout. The counts are the timeline's (carried from
 timeline to timeline like its record ids), so a slow page's record says
 whether its transitions are what it spent its frames on.
 
@@ -706,7 +707,7 @@ made from records after T2, on top of that branch.
   on the timeline, transitions in `FMotion` (values drawn, laid out, ticked
   in place when the tick set allows, answered by `getComputedStyle`),
   `transitions_from` and yonder's choice of style change events (sheets
-  included), `flow_env_t.animations` and born finished, finishing at once
+  included), `flow_env_t.animations_off` and born finished, finishing at once
   on a zoom, pending starts and `flow_timeline_ready` (frames included),
   N2's per-element RESTYLE and N1's decline, the reading's `transitions:`
   line. Proof: host tests of every row of § 5's table as a sequence of
@@ -843,3 +844,125 @@ get (§ 6); what a running transition costs, and the reading's line
   one inherited colour); before T1 its `transition` was dropped unread,
   which is why it was the cheaper page then. Comparing styles at a change
   is T2's, and is measured there.
+
+### T2, transitions run
+
+- **libgarb** (`props.c`): `garb_prop_longhands` names the longhands a
+  property name stands for, a shorthand's every one and an alias's
+  standard one, which is how a `transition-property` item names
+  longhands (`transition.c` `named_items`).
+- **libflow**: `transition.c` is § 5 for one element at one style change
+  event (`f_transitions_change`): each record's fate and what starts,
+  the lists cycled to the names' count, `all` naming every animatable
+  longhand. The records live on the timeline (`motion.c`): a record with
+  `transition` set, kept in the timeline's map of transitions by element
+  and carried from timeline to timeline as a CSS animation's is; the
+  before-change and after-change styles of one element's change are one
+  block (`FTransitionStyles`), copied with their lists and shared by the
+  records that change started, so a record outlives the trees. A pending
+  or running record is an `FAnimation` of two keyframes, the block's two
+  styles, first in its element's `FMotion` (`ntr`), so it is drawn, laid
+  out and ticked in place as a CSS animation of the same longhand is, and
+  `getComputedStyle` reads it. A finished or cancelled record is not one.
+  The step is `style.c` `transitions_step`, run for an element whose
+  style has `runs` or which has a record: the before-change style is the
+  tree on screen's style for the element with each record's value at the
+  layout's time laid in (`f_transitions_before`; a finished record's end,
+  since the tree may hold a value from before it), the after-change style
+  the element's computed one, and what an animation sets is not compared.
+  `flow_env_t` gains `transitions_from` (the tree on screen, given for a
+  style change event), `animations_off` (each start born finished,
+  each running one finished at once) and `transitions_finish` (a zoom's
+  finish at once). `flow_timeline_ready` gives every pending record the
+  frame's time as its start; `flow_timeline_settle` marks the cancelled
+  and the finished seen, and the next layout leaves them out;
+  `flow_timeline_transitions_due` says when they next owe a frame;
+  `flow_timeline_transition_counts` and `flow_timeline_transitions_live`
+  are the reading's. `same_value` answers from the bytes each longhand's
+  copy writes when they are equal (`spans_found`), which is every answer
+  for an element that did not change.
+- **N2 and N1** (`pending.inc`, `restyle.inc`): § 6 as written. A
+  pending inline write is RESTYLE on an element whose style has `runs` or
+  which has a record, and for an inherited longhand when any element of
+  the tree has either (`pending_transitions`, asked once a tree); N1
+  declines a restyle in place over an element whose old or new style
+  names a transition or which has a record, as `motion`.
+- **yonder**: every layout of a Page is a style change event, handed the
+  tree on screen, but a zoom's (which finishes what runs) and one made
+  while a sheet the parser named has arrived since the last layout
+  (`Sheet.parser`, `kept_ready`, `Page.parse_over`, `parser_fresh`). Each
+  Page's timeline, the page shown's and each frame's, is served at the
+  display's frame: `transitions_next` in the frame plan,
+  `transitions_ready` before the update steps, `transitions_settle` after
+  them. Animations off sets `animations_off`. The reading's
+  `transitions:` line gives the page's counts and its frames' apart,
+  then the animation layouts and ticks made while their Page held a live
+  transition, and the longest such layout.
+- **Found while judging the page by eye, and fixed**: a ticking element's
+  tree on screen holds its last tick's value, so the layout at a
+  transition's end compared from that value and started a smaller
+  transition to the same end, again at each end (a tail that crept; an
+  80 ms fade took over 200). The before-change style now takes a
+  finished record's end (the case "a layout past the end starts nothing").
+- **Booked** (DEBTS.md): § 12's rows, and one for the block's two whole
+  styles (below). The row "There are no CSS transitions" is now "CSS
+  transitions send no events" (T3).
+- **Proved by**: libflow `--transitions` (96 checks: § 5's rows as
+  layouts at given times, a frame's own timeline and its box change, the
+  parent's untouched, a frame laid out late at its clock), `--motion`,
+  `--restyle` (N1's two declines) and the graft's pending cases (N2's
+  four); the yonder host and the scripts host's frames; the frames door
+  suite. `tools/pages/transitions.html` with `transitions-frame.html`,
+  over HTTP with frames on, judged by eye in QEMU: with animations on,
+  every row moved as written, the frame's box by its own script, by the
+  parent's and by the parent narrowing the frame (its `50vw` box); with
+  animations off, everything at its end, the frame's too, every
+  transition counted born finished (that run was made before the fix
+  above; the tree on screen already holds a born finished record's end,
+  which is what the fix lays in). motion.html's `opacity on the way`:
+  `310: 1, 340: 1, 500: 0.534` beside Chrome's `1, 0.576, 0.4`; on that
+  page in QEMU yonder's timers fire about 80 ms late as it loads (its
+  `class added later` line says `added @380` for a 300 ms timer), so the
+  class came late and the reads with it. A page of its own, the class
+  added by a timer and read by timers after it, read `16: 1, 22: 1, 41:
+  0.806, 64: 0.57, 105: 0.409, 207: 0.4` for the same 80 ms fade: started
+  at the frame after the change, ended on time.
+- **What it costs** (host, `-O2`, no sanitizers, 800x600; the minimum
+  and the median of five rounds interleaved before and after on one
+  fenced CPU, in µs; before is T1's tree):
+
+  | Page | Style, before | Style, after | Layout, before | Layout, after |
+  |---|---|---|---|---|
+  | lamplighter | 36 / 37 | 35 / 36 | 130 / 133 | 129 / 130 |
+  | js-bench-startup | 535 / 553 | 535 / 554 | 9258 / 9471 | 9238 / 9510 |
+  | 3000 elements, no transition | 3796 / 3948 | 3727 / 3824 | 11331 / 11904 | 11136 / 11652 |
+  | `transition:all 0.2s`, 3000 elements | 3652 / 3736 | 3492 / 4762 | 11398 / 11600 | 11047 / 14447 |
+
+  Nothing that is not a style change event costs more (the last row's
+  medians are one noisy round; its minimum is lower). A style change
+  event, on `div{transition:all 0.2s}` pages (layout, median of nine a
+  round, three rounds, the quiet two given):
+
+  | Change | Layout, before | Layout, after | Allocations, before | after |
+  |---|---|---|---|---|
+  | a class on all of 1000 starts 1000 | 2.5 ms | 15.1 ms | 79 | 8163 |
+  | nothing, 3000 elements, whole layout | 8.8 ms | 26.3 ms | 164 | 239 |
+  | nothing, 3000 elements, restyled | 9.1 ms | 9.1 ms | 186 | 186 |
+  | a class on 1000 of 3000, restyled | 5.5 ms | 21.4 ms | 183 | 8268 |
+
+  An element whose style is copied (a script's change elsewhere) is not
+  compared; one restyled with `all` compares every animatable longhand,
+  about 6 µs an element. A transition started costs about 8 allocations
+  an element, whatever how many of its longhands start: its block's two
+  styles copied with their lists, and its records. That copy is the row
+  "Starting a transition copies two whole styles".
+- **N2's count**: the reads N2 answers without a restyle are unchanged on
+  the tree's largest scripted page, `lamplighter.html`, by construction:
+  it declares no transition, so no element has `runs` or a record and
+  `pending_transitions` answers no, and every new RESTYLE answer needs
+  one of the three. Not counted in a run.
+- **Mutants written, not run**: `tools/test_transitions_mutants.py`, 42
+  breaks of transition.c, the step, the records and their clock, N2, N1
+  and yonder's style change events, every anchor found once.
+  `test_motion_mutants.py` and `test_web_animations_mutants.py` have
+  their anchors moved where T2 changed the lines.

@@ -1121,6 +1121,20 @@ typedef struct {
     // layout is the page at, on the face's clock in milliseconds.
     const struct flow_timeline *timeline;
     uint64_t now_ms;
+    // TRANSITIONS.md § 6. A layout is a style change event for the page's
+    // CSS transitions when its caller hands it the tree on screen
+    // (`transitions_from`), whose styles are each element's before-change
+    // style: it starts, reverses and cancels transitions by Transitions 1's
+    // rules (§ 5). NULL, and it starts, reverses and cancels none, carrying
+    // the running ones as they are. Either way it needs `timeline`.
+    // `animations_off` is the face's animations turned off: CSS animations
+    // do not run (their records carried on as they are, so they run on
+    // from their starts when turned on again), nothing ticks, and every
+    // transition finishes at once, a new one born finished. And
+    // `transitions_finish` finishes every running transition at once, at
+    // `now_ms` (a change of zoom, § 14 Q1).
+    const struct flow_tree *transitions_from;
+    bool animations_off, transitions_finish;
     // The page's script effects on `node` (garb_effect_t), in composite
     // order (the order their animations were made), as `*out` and how
     // many; NULL, or 0, for none. They are laid over its CSS animations whether or not a
@@ -1770,6 +1784,34 @@ bool flow_timeline_at(const flow_timeline_t *t, int32_t i, flow_css_animation_t 
 // Animations 2: the change pauses or plays the CSSAnimation). False when
 // no animation has that id.
 bool flow_timeline_drive(flow_timeline_t *t, uint64_t id, const flow_css_clock_t *clock);
+// CSS transitions on the timeline (TRANSITIONS.md § 7). A transition a
+// layout starts is PENDING, at its local time 0, until a frame gives it its
+// start: at a frame, before the frame's layout or tick, the face hands the
+// timeline the page shows the frame's time, which every pending
+// transition takes as its start, written in place (the tree shown reads it
+// at once, as flow_timeline_drive's clock). The value at that time is the
+// one already shown, so nothing jumps. True when one was pending.
+bool flow_timeline_ready(flow_timeline_t *t, uint64_t frame_ms);
+// After the frame's update step (the events, TRANSITIONS.md § 8): every
+// transition cancelled, or finished by `frame_ms`, is marked seen, and the
+// next layout leaves it out; what it counts is counted then.
+void flow_timeline_settle(flow_timeline_t *t, uint64_t frame_ms);
+// When the timeline's transitions next owe a frame, seen or not: at once
+// (`now_ms`) while one is pending, or cancelled or finished and not yet
+// settled; else the soonest end of one running; FLOW_NEVER with none.
+uint64_t flow_timeline_transitions_due(const flow_timeline_t *t, uint64_t now_ms);
+// Whether the timeline holds a transition pending or running, which is
+// what the counts' `live` says above 0, found without counting them all.
+bool flow_timeline_transitions_live(const flow_timeline_t *t);
+// What the timeline's transitions have done since the page's first
+// timeline, carried from timeline to timeline as its record ids are:
+// started (born finished among them), finished and cancelled, as the
+// frames' updates saw them; and how many are pending or running now.
+typedef struct {
+    uint64_t started, born_finished, finished, cancelled;
+    int32_t live;
+} flow_transition_counts_t;
+void flow_timeline_transition_counts(const flow_timeline_t *t, flow_transition_counts_t *out);
 
 #define FLOW_NEVER UINT64_MAX
 // When the page next shows another value than the layout at its time

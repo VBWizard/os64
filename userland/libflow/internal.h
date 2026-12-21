@@ -294,6 +294,10 @@ typedef struct {
     // block past it is refused like one malloc cannot supply, so such a page
     // stops as `incomplete`.
     size_t reserved, cap;
+    // The size a block is made at, for an arena that holds little and is
+    // freed alone (a transition's styles); 0 is the usual block, which is
+    // also the most this may ask.
+    size_t block;
 } FArena;
 
 // The byte budget a multiplied arena takes from the environment.
@@ -438,11 +442,15 @@ typedef struct {
 } FKeyframe;
 
 // One animation: a CSS one whose @keyframes exist, with its record on the
-// timeline, or a script's effect (`script`, garb_effect_t), whose
+// timeline, a transition that is pending or running, with its record too,
+// or a script's effect (`script`, garb_effect_t), whose
 // clock is its own and which has no record; its timing (a script's: its
 // duration, delay and iteration count, and the linear easing a keyframe
 // without its own takes), its keyframes in their used order, and every
-// longhand any of them sets.
+// longhand any of them sets. A transition's two keyframes, at 0 and 1,
+// are its start and end values (`from`, `to`), styles of its record's
+// blocks (TRANSITIONS.md § 4), resolved already: keyframe_resolved hands
+// them over as they are.
 // `dropped`: those whose lists found no room in this layout's style
 // (f_motion_style), each left as it was — the base's, or an earlier
 // animation's, which the tree shows — so nothing is due for this one's
@@ -463,20 +471,23 @@ typedef struct {
     FProps props;
     FProps dropped;
     FProps holds;
+    const struct FResolved *from, *to;
 } FAnimation;
 
 // A keyframe resolved (FResolve): its style, and the longhands whose lists
 // found no room in the lists' budget, which its mix leaves as they were.
-typedef struct {
+typedef struct FResolved {
     flow_style_t style;
     FProps refused;
 } FResolved;
 
 // An element's animations: its style with none of them (each property's
-// underlying value, the implicit keyframes'), and those that run, in
-// composite order — its CSS animations in `animation-name` order, the
-// first `ncss`, then its script effects in the order they were made — a
-// later one's value replacing an earlier's.
+// underlying value, the implicit keyframes'; for its transitions, the
+// after-change style), and those that run, in composite order — its
+// pending and running transitions, the first `ntr`, then its CSS
+// animations in `animation-name` order, the next `ncss`, then its script
+// effects in the order they were made — a later one's value replacing an
+// earlier's.
 // `in_place` when every property they set only repaints where the element
 // already draws (f_motion_in_place) — the view's question, not `ticks`.
 // `ticks` when the element's values move between layouts (PILE3.md §
@@ -497,7 +508,7 @@ typedef struct {
 typedef struct {
     flow_style_t base;
     FAnimation *anims;
-    int32_t nanims, ncss;
+    int32_t nanims, ntr, ncss;
     int32_t text_reach;
     bool in_place;
     bool ticks;
@@ -613,8 +624,16 @@ double f_motion_next_of(const FMotion *m, double now, const FProps *only, FNext 
 // new timeline is the tree's (FStyles.timeline) until the face shows the
 // tree (flow_timeline_commit), and `from` must live until it ends. A
 // pseudo-element's animations are matched to the records of its element
-// and `pseudo`, never to its node's, which each layout makes anew.
-flow_timeline_t *f_timeline_begin(const flow_timeline_t *from);
+// and `pseudo`, never to its node's, which each layout makes anew. `now`
+// is the layout's time; with `keep_css` (yonder's animations off) a
+// complete layout carries the CSS animations no name took as an
+// incomplete one does, so they run on from their starts when animations
+// come back. A transition record is the element's alone: the transitions
+// step below matches it (f_timeline_transitions_put), and at the end a
+// complete layout cancels each pending or running one no element took
+// (its element gone, `display: none`, or inside such an element) and
+// carries it on until a frame's update has seen the cancel.
+flow_timeline_t *f_timeline_begin(const flow_timeline_t *from, double now, bool keep_css);
 bool f_timeline_element(flow_timeline_t *t, const os64_html_node_t *n, garb_pseudo_t pseudo, FMotion *m,
                         double now);
 bool f_timeline_end(flow_timeline_t *t, bool complete);
@@ -622,6 +641,124 @@ bool f_timeline_end(flow_timeline_t *t, bool complete);
 // many elements and pseudo-elements its maps name.
 int32_t f_timeline_records(const flow_timeline_t *t);
 int32_t f_timeline_elements(const flow_timeline_t *t);
+
+// ── Transitions (TRANSITIONS.md; transition.c, motion.c) ────────────────
+
+// A transition's state at a time: PENDING until a frame gives it its start
+// (flow_timeline_ready), RUNNING until its end, then FINISHED; CANCELLED
+// by a style change event or its element going.
+typedef enum { F_TR_PENDING, F_TR_RUNNING, F_TR_FINISHED, F_TR_CANCELLED } FTrState;
+
+// A transition record on the timeline a layout reads, as the rules see it
+// at the layout's time: its longhand, its state, its end value and its
+// reversing-adjusted start value (styles of its blocks), its eased
+// progress (0 while pending, 1 past its end) and its reversing shortening
+// factor; and the record.
+typedef struct {
+    garb_prop_t prop;
+    FTrState state;
+    const flow_style_t *end, *reverse_start;
+    double progress, factor;
+    const FRecord *record;
+} FTrOld;
+
+// What one style change event does to a record (§ 5): carries it on,
+// drops it (a finished one whose end is not the new value), or cancels
+// it (rules 3 and 4).
+typedef enum { F_TR_KEEP, F_TR_DROP, F_TR_CANCEL } FTrFate;
+
+// A transition one style change event starts: its longhand, the old
+// record it reverses (rule 4b) or -1, its factor, and its timing — the
+// duration and a negative delay already shortened by the factor.
+typedef struct {
+    garb_prop_t prop;
+    int32_t reverses;
+    double factor, duration_ms, delay_ms;
+    garb_easing_t easing;
+} FTrStart;
+
+// One element at one style change event (Transitions 1 § 3, TRANSITIONS.md
+// § 5): `before`, the before-change style with each of its records' value
+// at the layout's time laid in; `after`, the after-change style, whose
+// `transition-*` lists decide; `skip`, longhands not compared (a live
+// animation sets them, or they follow an ancestor's animation down); its
+// records `old`; `modern_off`, the names read as the cascade read them
+// (garb_env_t). Out: each record's fate, and the transitions started, in
+// `starts` (room for GARB_NPROPS), the start value of each `before`'s. `alloc` and `ctx` give a test of
+// whether two values interpolate the room its lists take, which is
+// counted against the style pass's budget (a value with no room left does
+// not interpolate, and starts nothing).
+typedef struct {
+    const flow_style_t *before, *after;
+    const FProps *skip;
+    bool modern_off;
+    const FTrOld *old;
+    int32_t nold;
+    FTrFate *fate;
+    FTrStart *starts;
+    int32_t nstarts;
+    FAlloc alloc;
+    void *ctx;
+} FTrChange;
+void f_transitions_change(FTrChange *c);
+
+// The styles one style change event starts transitions on one element
+// with, shared by every record that refers to them and counted, so a
+// timeline built from another shares them instead of copying: the
+// before-change style (index 0) and the after-change style (index 1),
+// whole, with their lists copied into the block's own small arena, which
+// no budget holds: what it copies the style pass's budget already
+// admitted. NULL on no memory.
+typedef struct FTransitionStyles FTransitionStyles;
+FTransitionStyles *f_transition_styles_new(const flow_style_t *before, const flow_style_t *after);
+// Gives up the count f_transition_styles_new handed out; NULL is nothing.
+void f_transition_styles_release(FTransitionStyles *b);
+
+// The element's transition records on the timeline the layout reads, as
+// the rules see them at `now` (FTrOld), the first `cap` into `out`: how
+// many there are, which may be more than `cap`. A record a frame's update
+// has seen finished or cancelled is gone (flow_timeline_settle), and not
+// listed.
+int32_t f_timeline_transitions_of(const flow_timeline_t *t, const os64_html_node_t *n, double now,
+                                  FTrOld *out, int32_t cap);
+// Whether the timeline the layout reads keeps any transition record, and
+// any of element `n`'s.
+bool f_timeline_has_transitions(const flow_timeline_t *t, const os64_html_node_t *n);
+// Record `r`'s value at `now` laid into `out`: its start value before its
+// active interval, its end value at and past its end, the two mixed on its
+// easing between. False when a list found no room, `out` as it was.
+bool f_transition_value(const FRecord *r, double now, flow_style_t *out, FAlloc alloc, void *ctx);
+// Element `n`'s before-change style at `now` from the style the tree on
+// screen gave it (`before`, written over): each of its records' value laid
+// in, a pending or running one's at `now` and a finished one's at its end,
+// a seen one's too. The tree on screen may hold a value from earlier than
+// its end, a tick's or a layout's, and a finished transition's own end is
+// what the element shows once it ends (Transitions 1 § 3); a cancelled one
+// left no value behind.
+void f_transitions_before(const flow_timeline_t *t, const os64_html_node_t *n, double now, flow_style_t *before,
+                          FAlloc alloc, void *ctx);
+// The element's transitions as this layout leaves them: each record of
+// `old` by its fate (a cancel at `now`), then each of `starts` made, its
+// start and end values `block`'s two styles, pending — or, with `finish`,
+// every pending and running one finished at `now`, a new one born
+// finished (§ 6). Each one pending or running is handed out as an
+// FAnimation in `live` (room for `nold + nstarts`), its two keyframes from
+// `arena`, `*nlive` how many. False on no memory.
+bool f_timeline_transitions_put(flow_timeline_t *t, const os64_html_node_t *n, double now,
+                                const FTrOld *old, const FTrFate *fate, int32_t nold,
+                                const FTrStart *starts, int32_t nstarts, FTransitionStyles *block,
+                                bool finish, FArena *arena, FAnimation *live, int32_t *nlive);
+
+// Whether `a` and `b` give longhand `p` one value, as the motion compares
+// values (same_value); each longhand of `among` whose value differs between
+// the two, added to `out`; and whether `p` interpolates between them,
+// rather than flipping as a discrete value does (a list with no room in
+// `alloc` does not).
+bool f_value_same(garb_prop_t p, const flow_style_t *a, const flow_style_t *b);
+void f_props_differ(const flow_style_t *a, const flow_style_t *b, const FProps *among, FProps *out);
+bool f_interpolates(garb_prop_t p, const flow_style_t *a, const flow_style_t *b, FAlloc alloc, void *ctx);
+// Whether an animation or a transition may set `p` (motion.c).
+bool f_animatable(garb_prop_t p);
 // A transform function's matrix, made from its primitive and arguments
 // (flow_transform_t): not for FLOW_FN_BLEND, which waits for the box.
 void f_transform_fn_matrix(flow_transform_t *f);

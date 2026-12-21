@@ -832,6 +832,15 @@ static void restyle_in_place_cases(void)
          "<!doctype html><style>@keyframes k{from{color:red}to{color:inherit}}#c{animation:k 10s linear}</style>"
          "<div id=a style='color:red'><span id=c>moving</span></div>", "a", "color:blue",
          FLOW_RESTYLE_DECLINED, FLOW_RESTYLE_MOTION, 0},
+        // A value written in place would show its end with no transition
+        // (TRANSITIONS.md § 6, A read between writes): the written element,
+        // and an inheriting descendant that transitions it.
+        {"restyle: an element that transitions is declined as motion",
+         "<!doctype html><p id=t style='transition:opacity 1s'>fading</p>", "t", "transition:opacity 1s;opacity:.5",
+         FLOW_RESTYLE_DECLINED, FLOW_RESTYLE_MOTION, 0},
+        {"restyle: a descendant that transitions an inherited colour is declined as motion",
+         "<!doctype html><div id=a style='color:red'><span style='transition:color 1s'>child</span></div>", "a",
+         "color:blue", FLOW_RESTYLE_DECLINED, FLOW_RESTYLE_MOTION, 0},
     };
     // Laid out as a face lays out a page that animates: on a timeline, its
     // animations ticking, from time 0.
@@ -1233,6 +1242,18 @@ static void pending_cases(void)
                said.verdict==FLOW_PENDING_RESTYLE && !strcmp(said.why,"restyle: a style write: width"),said.why);
     }
     flow_free(t);sheeted_close(&p);
+    // A read between writes is a style change event (TRANSITIONS.md § 6):
+    // a write that may start a transition is the read's layout to compare.
+    const char *fades="<!doctype html><style>#f{transition:opacity 1s}#c{transition:color 1s}</style>"
+        "<p id=f>fades</p><p id=n style='color:red'>still</p><div><span id=c>colours</span></div>";
+    expect("pending: an opacity written where it transitions is RESTYLE",
+           pending_after(fades,"f","style","opacity:.5",NULL)==FLOW_PENDING_RESTYLE,NULL);
+    expect("pending: an inherited colour written beside a transition is RESTYLE",
+           pending_after(fades,"n","style","color:blue",NULL)==FLOW_PENDING_RESTYLE,NULL);
+    expect("pending: an opacity written beside a transition stays PAINT",
+           pending_after(fades,"n","style","color:red;opacity:.5",NULL)==FLOW_PENDING_PAINT,NULL);
+    expect("pending: a colour written on a page with no transition stays PAINT",
+           pending_after(page,"n","style","color:blue",NULL)==FLOW_PENDING_PAINT,NULL);
 }
 
 // THE INTRINSIC WIDTHS COPIED WHATEVER THE ROLE (RELAYOUT_GRAFT.md §

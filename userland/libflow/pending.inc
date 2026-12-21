@@ -19,14 +19,13 @@
 // undoes an earlier one leaves RESTYLE standing, which costs a restyle and
 // never a wrong answer.
 //
-// A READ ANSWERED FROM A TREE WITH PAINT PENDING IS A STYLE CHANGE EVENT FOR
-// CSS TRANSITIONS. Other browsers recompute style at such a read, and that
-// style is the "before-change style" a transition starts from (`opacity: 0`,
-// a read, `opacity: 1` fades from 0). yonder runs no CSS transitions
-// (PILE3.md § Transitions), so nothing can tell today. When transitions are
-// built, a read answered from the tree must leave a checkpoint of the judged
-// elements' inline styles, or restyle, so that the before-change style is
-// the one at the read.
+// A READ BETWEEN WRITES IS A STYLE CHANGE EVENT FOR CSS TRANSITIONS
+// (TRANSITIONS.md § 6, A read between writes): other browsers recompute
+// style at such a read, and that style is the "before-change style" a
+// transition starts from (`opacity: 0`, a read, `opacity: 1` fades from 0).
+// A read answered from the tree lays nothing out, so a write that may start
+// a transition is judged RESTYLE (pending_transitions), and the read's
+// layout is the style change event.
 
 // What a longhand is to a read of boxes: not listed (it may move a box), or
 // one of these.
@@ -168,15 +167,35 @@ static flow_pending_verdict_t pending_restyle(char *why, size_t cap, const char 
     return FLOW_PENDING_RESTYLE;
 }
 
+// Whether any element of the tree names a transition that can start
+// (flow_transitions_t.runs) or has one live, asked once a tree.
+static bool pending_transitions(flow_tree_t *tree)
+{
+    if (tree->pending_transitions == 0) {
+        bool some = false;
+        const FMap *map = &tree->styles->map;
+        for (size_t i = 0; i < map->cap && !some; i++) {
+            const FStyled *rec = map->keys[i] != NULL ? map->vals[i] : NULL;
+            some = rec != NULL && (rec->style.transitions.runs || (rec->motion != NULL && rec->motion->ntr > 0));
+        }
+        tree->pending_transitions = some ? 2 : 1;
+    }
+    return tree->pending_transitions == 2;
+}
+
 static flow_pending_verdict_t pending_judge(flow_tree_t *tree, const garb_cascade_t *cascade,
                                             const os64_html_node_t *el, char *why, size_t cap)
 {
     why[0] = '\0';
     const FStyled *rec = f_map_get(&tree->styles->map, el);
     // An animation may set the same longhand, and its keyframes are the
-    // restyle's to judge.
+    // restyle's to judge; a live transition makes the element's motion too.
     if (rec == NULL || rec->motion != NULL)
         return pending_restyle(why, cap, rec == NULL ? "no record" : "animated");
+    // A write to an element that may transition is the read's to compare
+    // (A read between writes, above).
+    if (rec->style.transitions.runs)
+        return pending_restyle(why, cap, "a transition");
     garb_inline_change_t changes[64];
     int32_t n = garb_cascade_inline_changes(cascade, el, changes, 64);
     if (n < 0)
@@ -189,6 +208,11 @@ static flow_pending_verdict_t pending_judge(flow_tree_t *tree, const garb_cascad
         // known only once substituted: neither can be judged here.
         if (kind == 0 || !c->declared || c->var)
             return pending_restyle(why, cap, kind == 0 ? garb_prop_name(c->prop) : !c->declared ? "removed" : "var()");
+        // An inherited longhand reaches descendants, any of which may
+        // transition it: a transition anywhere in the tree is the cheap
+        // bound.
+        if (garb_prop_inherited(c->prop) && pending_transitions(tree))
+            return pending_restyle(why, cap, "an inherited transition");
         // A CSS-wide keyword's value comes from elsewhere (the initial
         // value, the parent's, the sheets'), which the record does not say,
         // so it is judged by the restyle whatever the longhand's class.

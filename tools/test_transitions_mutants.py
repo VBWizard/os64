@@ -1,0 +1,234 @@
+#!/usr/bin/env python3
+"""One deliberate break at a time to CSS transitions running
+(TRANSITIONS.md §§ 5-7, slice T2): transition.c's rules, the records on
+the timeline and their clock, the transitions' step in libflow's styles,
+the reads between writes that must restyle (N2) and the restyles that
+must decline (N1), and yonder's choice of which layouts are style change
+events — against the cases that state those rules: libflow's
+--transitions and --restyle runs, and the yonder window's host. A mutant
+is CAUGHT when they fail, MISSED when they pass, which means a test is
+missing and gets written. A build failure is neither.
+
+The shape is test_motion_mutants.py's: each mutant is applied to the
+worktree's copy of its file, its cases are run, and the file is put back
+from the bytes read before the change, checked byte for byte, whatever
+happens. Run it from a clean tree, and never beside another harness that
+edits the same tree; the per-mutant logs are in --logs.
+
+Breaks are left out where nothing can tell them apart from the code: the
+per-element test asking for `runs` without a style change event (the
+step then starts nothing, which costs time and changes no answer), and
+`runs` ignoring a delay (it may already say yes for an item that starts
+nothing, and the rules decide).
+"""
+import argparse
+import pathlib
+import re
+import subprocess
+import sys
+
+parser = argparse.ArgumentParser()
+parser.add_argument('--logs', type=pathlib.Path, default=pathlib.Path('/tmp/transitions-mutants'))
+parser.add_argument('--only', help='run the mutants whose name contains this, or any of these, comma-separated')
+args = parser.parse_args()
+root = pathlib.Path(__file__).resolve().parent.parent
+args.logs.mkdir(parents=True, exist_ok=True)
+
+TRANSITION = 'userland/libflow/transition.c'
+MOTION = 'userland/libflow/motion.c'
+STYLE = 'userland/libflow/style.c'
+PENDING = 'userland/libflow/pending.inc'
+RESTYLE = 'userland/libflow/restyle.inc'
+YONDER = 'userland/apps/yonder/yonder.c'
+
+TRANS = 'bash tools/test_libflow_host.sh --transitions'
+REST = 'bash tools/test_libflow_host.sh --restyle'
+WINDOW = 'bash tools/test_yonder_scripts_host.sh'
+CASE_SECONDS = 900
+
+# (name, file, old, new, cases). Each breaks one rule the design states.
+mutants = [
+    # transition.c: which longhands the lists name, and their timing.
+    ('all-names-nothing', TRANSITION,
+     '                if (f_animatable((garb_prop_t)p))\n                    item[p] = i;',
+     '                (void)p;', TRANS),
+    ('a-shorthand-names-one-longhand', TRANSITION,
+     '        for (int32_t k = 0; k < n; k++)\n            if (f_animatable(props[k]))',
+     '        for (int32_t k = 0; k < n && k < 1; k++)\n            if (f_animatable(props[k]))', TRANS),
+    ('the-first-item-naming-wins', TRANSITION,
+     '            if (f_animatable(props[k]))\n                item[props[k]] = i;',
+     '            if (item[props[k]] < 0 && f_animatable(props[k]))\n                item[props[k]] = i;', TRANS),
+    ('durations-are-not-repeated', TRANSITION,
+     '    *duration = tr->nduration > 0 ? tr->duration[i % tr->nduration] : 0;',
+     '    *duration = tr->nduration > i ? tr->duration[i] : 0;', TRANS),
+    ('delays-are-not-repeated', TRANSITION,
+     '    *delay = tr->ndelay > 0 ? tr->delay[i % tr->ndelay] : 0;',
+     '    *delay = tr->ndelay > i ? tr->delay[i] : 0;', TRANS),
+    # The rules.
+    ('a-finished-record-is-never-dropped', TRANSITION,
+     '            if (!f_value_same(p, o->end, c->after))\n                c->fate[j] = F_TR_DROP;',
+     '            (void)0;', TRANS),
+    ('an-unnamed-longhand-runs-on', TRANSITION,
+     '            c->fate[j] = F_TR_CANCEL;   // rule 3',
+     '            (void)0;   // rule 3', TRANS),
+    ('the-same-end-starts-again', TRANSITION,
+     '        if (f_props_has(c->skip, p) || f_value_same(p, o->end, c->after))',
+     '        if (f_props_has(c->skip, p))', TRANS),
+    ('a-write-back-starts-a-transition', TRANSITION,
+     '        if (f_value_same(p, c->before, c->after) || (duration > 0 ? duration : 0) + delay <= 0 ||',
+     '        if ((duration > 0 ? duration : 0) + delay <= 0 ||', TRANS),
+    ('nothing-reverses', TRANSITION,
+     '        if (f_value_same(p, o->reverse_start, c->after)) {',
+     '        if (false) {', TRANS),
+    ('a-reversal-takes-the-whole-duration', TRANSITION,
+     '            s->duration_ms = duration * f;',
+     '            s->duration_ms = duration;', TRANS),
+    ('the-shortening-forgets-the-last-factor', TRANSITION,
+     '            double f = o->progress * o->factor + 1 - o->factor;',
+     '            double f = o->progress;', TRANS),
+    ('a-live-record-is-started-beside', TRANSITION,
+     '        if (live(c->old[j].state) && c->fate[j] == F_TR_KEEP)',
+     '        if (false)', TRANS),
+    ('no-time-starts-anyway', TRANSITION,
+     '        if ((duration > 0 ? duration : 0) + delay <= 0)\n            continue;\n        bool ended',
+     '        bool ended', TRANS),
+    ('a-finished-one-starts-again', TRANSITION,
+     '        if (ended || !f_interpolates((garb_prop_t)p, c->before, c->after, c->alloc, c->ctx))',
+     '        if (!f_interpolates((garb_prop_t)p, c->before, c->after, c->alloc, c->ctx))', TRANS),
+    # style.c: the transitions' step.
+    ('names-never-run', STYLE,
+     '        bool names = t->nproperty == 0 || t->property[i].text != NULL;',
+     '        bool names = t->nproperty == 0;', TRANS),
+    ('an-element-with-records-is-not-stepped', STYLE,
+     '                        f_timeline_has_transitions(tl, n));',
+     '                        false);', TRANS),
+    ('the-before-change-style-leaves-records-out', STYLE,
+     '        f_transitions_before(tl, n, now, before, transition_alloc, c);',
+     '        (void)0;', TRANS),
+    ('an-element-shown-as-none-compares', STYLE,
+     '    if (was != NULL && was->style.display != FLOW_DISPLAY_NONE && (after->transitions.runs || nold > 0)) {',
+     '    if (was != NULL && (after->transitions.runs || nold > 0)) {', TRANS),
+    ('the-outline-is-compared-as-drawn', STYLE,
+     '        if (was->motion != NULL && after->outline_width != own_outline) {',
+     '        if (false) {', TRANS),
+    ('what-animations-on-screen-set-is-compared', STYLE,
+     '                unseen.w[w] |= was->motion->anims[a].props.w[w];',
+     '                (void)w;', TRANS),
+    ('animations-off-are-not-born-finished', STYLE,
+     '    bool finish = c->env->animations_off || c->env->transitions_finish;',
+     '    bool finish = c->env->transitions_finish;', TRANS),
+    ('a-zoom-finishes-nothing', STYLE,
+     '    bool finish = c->env->animations_off || c->env->transitions_finish;',
+     '    bool finish = c->env->animations_off;', TRANS),
+    # motion.c: the records and their clock.
+    ('a-finished-one-leaves-its-half-on-screen', MOTION,
+     '        if (r->state != F_TR_CANCELLED)\n            (void)f_transition_value(r, now, before, alloc, ctx);',
+     '        if (r->state != F_TR_CANCELLED && tr_state(r, now) != F_TR_FINISHED)\n'
+     '            (void)f_transition_value(r, now, before, alloc, ctx);', TRANS),
+    ('a-cancel-is-not-kept', MOTION,
+     '        if (fate[i] == F_TR_CANCEL && (state == F_TR_PENDING || state == F_TR_RUNNING)) {\n'
+     '            r->state = F_TR_CANCELLED;',
+     '        if (fate[i] == F_TR_CANCEL && (state == F_TR_PENDING || state == F_TR_RUNNING)) {\n'
+     '            r->state = F_TR_FINISHED;', TRANS),
+    ('a-start-is-not-pending', MOTION,
+     '            r->state = F_TR_PENDING;\n            r->paused = true;',
+     '            r->state = F_TR_RUNNING;\n            r->paused = false;\n            r->start = now;', TRANS),
+    ('a-reversal-keeps-its-own-start', MOTION,
+     '            r->rblock = old[s->reverses].record->block;\n            r->rfrom = 1;',
+     '            r->rblock = block;\n            r->rfrom = 0;', TRANS),
+    ('finishing-at-once-ends-later', MOTION,
+     '    r->start = now - tr_end(r);',
+     '    r->start = now;', TRANS),
+    ('ready-starts-at-the-layout', MOTION,
+     '        r->start = (double)frame_ms;',
+     '        r->start = 0;', TRANS),
+    ('a-seen-record-is-never-dropped', MOTION,
+     '            if (was->reported || (complete && state == F_TR_FINISHED))\n                continue;',
+     '            if (complete && state == F_TR_FINISHED)\n                continue;', TRANS),
+    ('an-element-leaving-cancels-nothing', MOTION,
+     '            if (ok && complete && state != F_TR_CANCELLED) {',
+     '            if (false) {', TRANS),
+    ('settle-counts-nothing-cancelled', MOTION,
+     '        if (state == F_TR_CANCELLED)\n            t->counts.cancelled++;',
+     '        if (state == F_TR_CANCELLED)\n            (void)0;', TRANS),
+    ('a-pending-one-is-not-due', MOTION,
+     '        if (state != F_TR_RUNNING)\n            return now_ms;      // pending, or ended and not yet seen',
+     '        if (state != F_TR_RUNNING)\n            continue;', TRANS),
+    ('a-running-one-is-due-at-its-start', MOTION,
+     '        double end = r->start + tr_end(r) / r->rate;',
+     '        double end = r->start;', TRANS),
+    # N2 and N1.
+    ('a-read-beside-a-transition-paints', PENDING,
+     '    if (rec->style.transitions.runs)\n        return pending_restyle(why, cap, "a transition");',
+     '', REST),
+    ('an-inherited-change-paints', PENDING,
+     '        if (garb_prop_inherited(c->prop) && pending_transitions(tree))',
+     '        if (false)', REST),
+    ('a-transition-is-restyled-in-place', RESTYLE,
+     '    if (was->style.transitions.runs || is->style.transitions.runs)\n'
+     '        return keep_declined(k, FLOW_RESTYLE_MOTION, node, "a transition");',
+     '', REST),
+    # yonder: which layouts are style change events.
+    ('a-zoom-is-a-style-change-event', YONDER,
+     '    s_env.transitions_from = !zoomed && p->parser_fresh == 0 ? shown : NULL;',
+     '    s_env.transitions_from = p->parser_fresh == 0 ? shown : NULL;', WINDOW),
+    ('a-parser-sheet-is-a-style-change-event', YONDER,
+     '    s_env.transitions_from = !zoomed && p->parser_fresh == 0 ? shown : NULL;',
+     '    s_env.transitions_from = !zoomed ? shown : NULL;', WINDOW),
+    ('a-script-sheet-is-the-parsers', YONDER,
+     '    sh->parser = !p->parse_over;',
+     '    sh->parser = true;', WINDOW),
+    ('transitions-are-never-ready', YONDER,
+     '        (void)flow_timeline_ready(p->timeline, now);',
+     '        (void)now;', WINDOW),
+    ('a-transition-is-never-due', YONDER,
+     '    if ((next = transitions_next()) < due)\n        due = next;',
+     '    (void)transitions_next();', WINDOW),
+]
+
+caught, missed, unbuilt = [], [], []
+for name, rel, old, new, cases in mutants:
+    if args.only and not any(o in name for o in args.only.split(',')):
+        continue
+    path = root / rel
+    original = path.read_bytes()
+    text = original.decode()
+    if text.count(old) != 1:
+        print(f'{name}: the text to break is not found once in {rel}', file=sys.stderr)
+        unbuilt.append(name)
+        continue
+    log = args.logs / f'{name}.log'
+    try:
+        path.write_text(text.replace(old, new))
+        with log.open('w') as out:
+            try:
+                result = subprocess.run(['bash', '-c', cases], cwd=root, stdout=out, stderr=out,
+                                        timeout=CASE_SECONDS)
+                code = result.returncode
+            except subprocess.TimeoutExpired:
+                code = 'timeout'
+    finally:
+        path.write_bytes(original)
+        if path.read_bytes() != original:
+            print(f'{name}: {rel} WAS NOT RESTORED', file=sys.stderr)
+            sys.exit(2)
+    body = log.read_text(errors='replace')
+    # A compiler's error, not a sanitizer's "runtime error:", which is a catch.
+    built = re.search(r'\.(c|h|inc):\d+:\d+: error:', body) is None and 'undefined reference' not in body
+    if not built:
+        unbuilt.append(name)
+        verdict = 'did not build'
+    elif code != 0:
+        caught.append(name)
+        verdict = 'caught'
+    else:
+        missed.append(name)
+        verdict = 'MISSED'
+    print(f'{name}: {verdict}', flush=True)
+
+print(f'\ntransitions mutants: {len(caught)} caught, {len(missed)} missed, {len(unbuilt)} did not build')
+if missed:
+    print('missed: ' + ', '.join(missed))
+if unbuilt:
+    print('did not build: ' + ', '.join(unbuilt))
+sys.exit(1 if missed or unbuilt else 0)

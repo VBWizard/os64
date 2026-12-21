@@ -165,6 +165,10 @@ struct flow_tree {
     uint64_t pending_version;
     uint8_t pending_verdict;
     bool pending_transforms;
+    // Whether an element of the tree may transition (pending_transitions):
+    // 0 not yet asked, 1 none, 2 some. A tree's styles change in place only
+    // by a restyle kept there, which declines an element that transitions.
+    uint8_t pending_transitions;
     // Why the verdict is what it is, and the element whose change made it
     // so (flow_pending_t's `why` and `at`), kept with it.
     char pending_why[64], pending_at[80];

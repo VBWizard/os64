@@ -107,6 +107,11 @@ typedef struct {
     // The replaced element whose subtree the walk is in (a canvas's
     // fallback), which counts and quotes for nothing: none of it is drawn.
     const os64_html_node_t *inert;
+    // The transitions' step's scratch (transitions_step), taken from the
+    // arena at its first comparison and used again by each element's,
+    // which the step has finished with when it returns.
+    flow_style_t *tr_before;
+    FTrStart *tr_starts;
 } Ctx;
 
 // A live counter: its name (the sheet's bytes), its value, and the element
@@ -4533,14 +4538,19 @@ static void unsettled(flow_style_t *s, const flow_style_t *specified)
 // longhands whose lists found no room. Against `over`, the font size and
 // colour every animation made are the element's, and the keyframe's own
 // are not laid: a keyframe's `em` is of the font the animations make, not
-// of its own font size (Chrome, 10/15).
+// of its own font size (Chrome, 10/15). A transition's keyframes are
+// computed values already, its record's styles, and are handed over as
+// they are, for both passes.
 static const FResolved *keyframe_resolved(void *ctx, int32_t a, int32_t j, const flow_style_t *over)
 {
     Mixing *x = ctx;
-    const FKeyframe *f = &x->m->anims[a].frames[j];
+    const FAnimation *an = &x->m->anims[a];
+    const FKeyframe *f = &an->frames[j];
     const FResolved **slot = &x->resolved[2 * (x->first[a] + j) + (over != NULL)];
     if (*slot != NULL)
         return *slot;
+    if (an->from != NULL)
+        return *slot = j == 0 ? an->from : an->to;
     // Each resolution lays only what its pass mixes, and what an
     // `!important` winner holds never: anything else would spend the lists'
     // budget on a value nobody reads.
@@ -4741,6 +4751,92 @@ static bool list_animated(FStyles *st, const os64_html_node_t *n)
     return true;
 }
 
+// What a transition's values are mixed with: the styles' arena, within the
+// lists' budget (list_alloc).
+static void *transition_alloc(void *ctx, size_t bytes)
+{
+    bool spent;
+    return list_alloc(ctx, bytes, &spent);
+}
+
+// The transitions' step for element `n` (TRANSITIONS.md §§ 3, 5, 6): its
+// records on the timeline the layout reads, compared when the layout is a
+// style change event (flow_env_t.transitions_from) and the tree on screen
+// styled the element shown — its before-change style that tree's, each of
+// its records' value at the layout's time laid in; `after` its
+// after-change style; `skip` the longhands its animations set, which are
+// not compared — and carried into the layout's timeline, every one
+// finished at once when the face says so. Its pending and running ones
+// are `*live`, `*nlive` of them, in its FMotion's composite order.
+// `own_outline` is the outline's own width (own_outline_width), which a
+// style its animations made keeps where its rules alone give 0: compared
+// with such a style, the after-change style takes it too, or every
+// element that transitions would start an outline it never drew. False on
+// no memory.
+static bool transitions_step(Ctx *c, const os64_html_node_t *n, const flow_style_t *after, flow_unit_t own_outline,
+                             const FProps *skip, FAnimation **live, int32_t *nlive)
+{
+    flow_timeline_t *tl = c->out->timeline;
+    double now = (double)c->env->now_ms;
+    FArena *arena = &c->out->arena;
+    *live = NULL;
+    *nlive = 0;
+    int32_t nold = f_timeline_transitions_of(tl, n, now, NULL, 0);
+    FTrOld *old = nold > 0 ? f_arena_alloc(arena, (size_t)nold * sizeof(*old)) : NULL;
+    FTrFate *fate = nold > 0 ? f_arena_alloc(arena, (size_t)nold * sizeof(*fate)) : NULL;
+    if (nold > 0 && (old == NULL || fate == NULL))
+        return false;
+    (void)f_timeline_transitions_of(tl, n, now, old, nold);
+    for (int32_t i = 0; i < nold; i++)
+        fate[i] = F_TR_KEEP;
+    const FStyles *shown = c->env->transitions_from != NULL ? f_tree_styles(c->env->transitions_from) : NULL;
+    const FStyled *was = shown != NULL ? f_style_of(shown, n) : NULL;
+    FTrStart *starts = NULL;
+    int32_t nstarts = 0;
+    FTransitionStyles *block = NULL;
+    if (was != NULL && was->style.display != FLOW_DISPLAY_NONE && (after->transitions.runs || nold > 0)) {
+        if (c->tr_before == NULL)
+            c->tr_before = f_arena_alloc(arena, sizeof(*c->tr_before));
+        if (c->tr_starts == NULL)
+            c->tr_starts = f_arena_alloc(arena, (size_t)GARB_NPROPS * sizeof(*c->tr_starts));
+        flow_style_t *before = c->tr_before;
+        starts = c->tr_starts;
+        if (before == NULL || starts == NULL)
+            return false;
+        *before = was->style;
+        if (was->motion != NULL && after->outline_width != own_outline) {
+            flow_style_t *kept = f_arena_alloc(arena, sizeof(*kept));
+            if (kept == NULL)
+                return false;
+            *kept = *after;
+            kept->outline_width = own_outline;
+            after = kept;
+        }
+        f_transitions_before(tl, n, now, before, transition_alloc, c);
+        // What the animations on screen set is not compared either.
+        FProps unseen = *skip;
+        for (int32_t a = was->motion != NULL ? was->motion->ntr : 0; was->motion != NULL && a < was->motion->nanims; a++)
+            for (int w = 0; w < F_PROP_WORDS; w++)
+                unseen.w[w] |= was->motion->anims[a].props.w[w];
+        FTrChange change = {.before = before, .after = after, .skip = &unseen,
+                            .modern_off = c->env->cascade != NULL && garb_cascade_env(c->env->cascade).modern_off,
+                            .old = old, .nold = nold, .fate = fate, .starts = starts,
+                            .alloc = transition_alloc, .ctx = c};
+        f_transitions_change(&change);
+        nstarts = change.nstarts;
+        if (nstarts > 0 && (block = f_transition_styles_new(before, after)) == NULL)
+            return false;
+    }
+    FAnimation *out = nold + nstarts > 0 ? f_arena_alloc(arena, (size_t)(nold + nstarts) * sizeof(*out)) : NULL;
+    bool finish = c->env->animations_off || c->env->transitions_finish;
+    bool ok = (nold + nstarts == 0 || out != NULL) &&
+              f_timeline_transitions_put(tl, n, now, old, fate, nold, starts, nstarts, block, finish, arena, out,
+                                         nlive);
+    f_transition_styles_release(block);
+    *live = out;
+    return ok;
+}
+
 // An element's animations at the layout's time — or, `which` naming one,
 // its ::before's or ::after's, read from the pseudo-element's winners and
 // kept on the timeline as the element's (f_timeline_element): unless its
@@ -4755,19 +4851,27 @@ static bool list_animated(FStyles *st, const os64_html_node_t *n)
 // With animations, `*out` is the element's FMotion and `sp`'s style is
 // computed; with none, `*out` is NULL and `sp` as it was. A keyframe's
 // url() is read against the sheet its @keyframes rule was written in, as a
-// winner's is against its own. False on no memory.
+// winner's is against its own. An element's own transitions (an element's:
+// a pseudo-element's are booked, DEBTS.md) go first, by the transitions'
+// step (transitions_step), whose after-change style is the element's with
+// no animation. False on no memory.
 static bool animate(Ctx *c, const os64_html_node_t *n, garb_pseudo_t which, Spec *sp, const Spec *ua,
                     const flow_style_t *parent, bool item, bool root, FMotion **out)
 {
     *out = NULL;
     flow_timeline_t *tl = c->out->timeline;
-    // CSS animations run on the timeline; a script's effects on clocks of
-    // their own, so they are laid whether the face gave a timeline or not.
-    int32_t count = tl != NULL && c->env->cascade != NULL && sp->s.display != FLOW_DISPLAY_NONE
-                  ? f_animations(&sp->s) : 0;
+    // CSS animations run on the timeline, with the face's animations on; a
+    // script's effects on clocks of their own, so they are laid whether the
+    // face gave a timeline or not.
+    bool shown = tl != NULL && sp->s.display != FLOW_DISPLAY_NONE;
+    int32_t count = shown && !c->env->animations_off && c->env->cascade != NULL ? f_animations(&sp->s) : 0;
     const garb_effect_t *const *fx = NULL;
     int32_t nfx = which == GARB_PSEUDO_NONE ? script_effects_of(c, n, &fx) : 0;
-    if (count == 0 && nfx == 0)
+    // One test for an element that names no transition and has no record.
+    bool transitions = shown && which == GARB_PSEUDO_NONE &&
+                       ((c->env->transitions_from != NULL && transitions_run(&sp->s.transitions)) ||
+                        f_timeline_has_transitions(tl, n));
+    if (count == 0 && nfx == 0 && !transitions)
         return true;
     FProps important;
     os64_memset(&important, 0, sizeof(important));
@@ -4794,10 +4898,6 @@ static bool animate(Ctx *c, const os64_html_node_t *n, garb_pseudo_t which, Spec
     for (int side = 0; side < 4; side++)
         m->base.border_width[side] = own_width(c, &base, st, none, side);
     m->base.outline_width = own_outline_width(c, &base, st, none);
-    int32_t *first = f_arena_alloc(&c->out->arena, (size_t)(count + nfx) * sizeof(*first));
-    if (first == NULL)
-        return false;
-    int32_t nframes = 0;
     for (int32_t i = 0; i < count; i++) {
         flow_animation_t timing = f_animation_at(&m->base, i);
         const garb_keyframe_t *kf = NULL;
@@ -4832,8 +4932,7 @@ static bool animate(Ctx *c, const os64_html_node_t *n, garb_pseudo_t which, Spec
                 }
         }
         an->nframes = nk;
-        first[m->nanims++] = nframes;
-        nframes += nk;
+        m->nanims++;
     }
     m->ncss = m->nanims;
     // A script's effects after them, in the order they were made (Web
@@ -4873,11 +4972,44 @@ static bool animate(Ctx *c, const os64_html_node_t *n, garb_pseudo_t which, Spec
                 }
         }
         an->nframes = x->nframes;
-        first[m->nanims++] = nframes;
-        nframes += x->nframes;
+        m->nanims++;
+    }
+    if (transitions) {
+        // The transitions' after-change style is the element's computed one
+        // (base, before the sides keep their own widths), and what this
+        // layout's animations set is not compared.
+        FProps skip;
+        os64_memset(&skip, 0, sizeof(skip));
+        for (int32_t a = 0; a < m->nanims; a++)
+            for (int w = 0; w < F_PROP_WORDS; w++)
+                skip.w[w] |= anims[a].props.w[w];
+        FAnimation *live;
+        int32_t nlive;
+        if (!transitions_step(c, n, &base.s, m->base.outline_width, &skip, &live, &nlive))
+            return false;
+        if (nlive > 0) {
+            FAnimation *all = f_arena_alloc(&c->out->arena, (size_t)(nlive + m->nanims) * sizeof(*all));
+            if (all == NULL)
+                return false;
+            os64_memcpy(all, live, (size_t)nlive * sizeof(*all));
+            os64_memcpy(all + nlive, anims, (size_t)m->nanims * sizeof(*all));
+            m->anims = all;
+            m->ntr = nlive;
+            m->nanims += nlive;
+        }
     }
     if (m->nanims == 0)
         return true;
+    // Each animation's first keyframe among them all, as the mix keeps its
+    // resolved keyframes (Mixing).
+    int32_t *first = f_arena_alloc(&c->out->arena, (size_t)m->nanims * sizeof(*first));
+    if (first == NULL)
+        return false;
+    int32_t nframes = 0;
+    for (int32_t a = 0; a < m->nanims; a++) {
+        first[a] = nframes;
+        nframes += m->anims[a].nframes;
+    }
     m->in_place = f_motion_in_place(m);
     double now = (double)c->env->now_ms;
     if (m->ncss > 0 && !f_timeline_element(tl, n, which, m, now))
@@ -4967,9 +5099,11 @@ static FStyled *style_element(Ctx *c, const os64_html_node_t *n)
     bool ancestry = !up || up->reuse_safe;
     // A script's effect on it moves it whatever the cascade did, and so may
     // one made since the old style was computed, which that style knew
-    // nothing of.
+    // nothing of. A transition record of its own, finished or cancelled,
+    // is carried by the transitions' step, which a copy skips (animate).
     const garb_effect_t *const *effects;
     bool copied = untouched && ancestry && !old->motion && !old->style.animations.nname &&
+                  !f_timeline_has_transitions(c->out->timeline, n) &&
                   script_effects_of(c, n, &effects) == 0 && !c->out->lists_refused &&
                   old->list_cost <= c->out->lists_left && n != c->doc->html && !is(n, OS64_HTML_TAG_BODY);
     Spec sp;
@@ -5648,7 +5782,8 @@ FStyles *f_style_build_reusing(const os64_html_document_t *doc, const os64_page_
     out->lists_left = F_STYLE_LISTS_BUDGET;
     // A layout is a style change event for the page's animations: it
     // builds their timeline anew from the one the page shows (motion.c).
-    if (env->timeline != NULL && (out->timeline = f_timeline_begin(env->timeline)) == NULL) {
+    if (env->timeline != NULL &&
+        (out->timeline = f_timeline_begin(env->timeline, (double)env->now_ms, env->animations_off)) == NULL) {
         f_style_free(out);
         return NULL;
     }

@@ -5022,6 +5022,11 @@ const char *garb_prop_name_at(int32_t k)
     return k < NLOGICAL ? kLogical[k].name : NULL;
 }
 
+int32_t garb_prop_longhands(const char *name, size_t len, bool modern_off, garb_prop_t *out)
+{
+    return prop_longhands(name, len, modern_off, out);
+}
+
 bool garb_prop_known(const char *name, size_t len, bool modern_off)
 {
     garb_prop_t props[GARB_SETS_MAX];

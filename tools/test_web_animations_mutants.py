@@ -166,8 +166,8 @@ mutants = [
      '        if (sp.s.display != FLOW_DISPLAY_NONE && !animate(c, n, &sp, &ua, parent, item, root, &motion))\n'
      '            return NULL;', [FLOW]),
     ('css-animations-end-under-none', STYLE_C,
-     '    int32_t count = tl != NULL && c->env->cascade != NULL && sp->s.display != FLOW_DISPLAY_NONE',
-     '    int32_t count = tl != NULL && c->env->cascade != NULL', [FLOW]),
+     '    bool shown = tl != NULL && sp->s.display != FLOW_DISPLAY_NONE;',
+     '    bool shown = tl != NULL;', [FLOW]),
     # ── Slice B1: effects of their own, removal, commitStyles ──────────
     ('effect-stays-with-its-old-animation', WA_C,
      '    if (previous != NULL) set_effect(ctx, previous, JS_NULL);\n', '    (void)previous;\n', [DOM]),
@@ -345,8 +345,11 @@ mutants = [
     ('pseudo-not-animated', STYLE_C,
      '    if (!animate(c, el, which, &sp, &ua, &of->style, of->lays_out_items, false, &motion))\n        return false;\n',
      '', [FLOW_MOTION]),
-    ('pseudo-records-seen-by-scripts', MOTION_C, '    if (pseudo == GARB_PSEUDO_NONE)\n        t->seen[t->nseen++] = t->n;',
-     '    t->seen[t->nseen++] = t->n;', [FLOW_MOTION]),
+    ('pseudo-records-seen-by-scripts', MOTION_C,
+     '        FRecord *r = record_add(t, n, pseudo, an->timing.name.text, an->timing.name.len, was,\n'
+     '                                pseudo == GARB_PSEUDO_NONE);',
+     '        FRecord *r = record_add(t, n, pseudo, an->timing.name.text, an->timing.name.len, was, true);',
+     [FLOW_MOTION]),
     ('pseudo-records-not-skipped', MOTION_C, '    const FRecord *r = t->records[t->seen[i]];',
      '    const FRecord *r = t->records[i];', [FLOW_MOTION]),
     ('pseudo-records-under-the-element', MOTION_C, '    return head == NULL || f_map_put(&t->by_node[pseudo], n, head);',
