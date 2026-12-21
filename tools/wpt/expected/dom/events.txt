@@ -488,6 +488,12 @@ Event-subclasses-constructors.html	UIEvent constructor (no argument)
 Event-subclasses-constructors.html	UIEvent constructor (null argument)
 Event-subclasses-constructors.html	UIEvent constructor (undefined argument)
 Event-subclasses-constructors.html	UIEvent constructor (view argument with wrong type)
+Event-subclasses-constructors.html	WheelEvent constructor (argument with default values)
+Event-subclasses-constructors.html	WheelEvent constructor (argument with non-default values)
+Event-subclasses-constructors.html	WheelEvent constructor (empty argument)
+Event-subclasses-constructors.html	WheelEvent constructor (no argument)
+Event-subclasses-constructors.html	WheelEvent constructor (null argument)
+Event-subclasses-constructors.html	WheelEvent constructor (undefined argument)
 Event-type-empty.html	Constructor
 Event-type-empty.html	initEvent
 Event-type.html	Event.type should be initialized by initEvent
@@ -568,11 +574,13 @@ label-default-action.html	Label default action should not trigger when clicked b
 legacy-pre-activation-behavior.window.html	Use NONE phase during legacy-pre-activation behavior
 non-cancelable-when-passive/generic-events-stay-cancelable.html	A generic event with only passive listeners remains cancelable
 non-cancelable-when-passive/synthetic-events-cancelable.html	Synthetic mousewheel event with interface Event is not cancelable
+non-cancelable-when-passive/synthetic-events-cancelable.html	Synthetic mousewheel event with interface WheelEvent is not cancelable
 non-cancelable-when-passive/synthetic-events-cancelable.html	Synthetic touchcancel event with interface Event is not cancelable
 non-cancelable-when-passive/synthetic-events-cancelable.html	Synthetic touchend event with interface Event is not cancelable
 non-cancelable-when-passive/synthetic-events-cancelable.html	Synthetic touchmove event with interface Event is not cancelable
 non-cancelable-when-passive/synthetic-events-cancelable.html	Synthetic touchstart event with interface Event is not cancelable
 non-cancelable-when-passive/synthetic-events-cancelable.html	Synthetic wheel event with interface Event is not cancelable
+non-cancelable-when-passive/synthetic-events-cancelable.html	Synthetic wheel event with interface WheelEvent is not cancelable
 passive-by-default-non-node.html	wheel listeners on EventTarget are not passive by default
 passive-by-default-non-node.html	wheel listeners on Performance are not passive by default
 passive-by-default.html	mousewheel listener is non-passive by default for HTMLDivElement
@@ -623,5 +631,17 @@ remove-all-listeners.html	Nested usage of once listeners should work.
 remove-all-listeners.html	Removing all listeners and then adding a new one should work.
 scrolling/scroll-event-fired-to-element.html	scrollTop and scrollLeft being set with invalid scroll offset.
 scrolling/scroll-event-fired-to-element.html	scrollTop and scrollLeft being set with the same value.
+webkit-animation-end-event.html	dispatchEvent of a webkitAnimationEnd event does not trigger an unprefixed event handler or listener
+webkit-animation-end-event.html	webkitAnimationEnd event listener is case sensitive
+webkit-animation-end-event.html	webkitAnimationEnd event listener should not trigger if an unprefixed event handler also exists
+webkit-animation-end-event.html	webkitAnimationEnd event listener should not trigger if an unprefixed listener also exists
+webkit-animation-iteration-event.html	dispatchEvent of a webkitAnimationIteration event does not trigger an unprefixed event handler or listener
+webkit-animation-iteration-event.html	webkitAnimationIteration event listener is case sensitive
+webkit-animation-iteration-event.html	webkitAnimationIteration event listener should not trigger if an unprefixed event handler also exists
+webkit-animation-iteration-event.html	webkitAnimationIteration event listener should not trigger if an unprefixed listener also exists
+webkit-animation-start-event.html	dispatchEvent of a webkitAnimationStart event does not trigger an unprefixed event handler or listener
+webkit-animation-start-event.html	webkitAnimationStart event listener is case sensitive
+webkit-animation-start-event.html	webkitAnimationStart event listener should not trigger if an unprefixed event handler also exists
+webkit-animation-start-event.html	webkitAnimationStart event listener should not trigger if an unprefixed listener also exists
 window-composed-path.html	window target has an empty path after dispatch
 window-event-restored-after-throwing-onerror.html	window.event is restored after a throwing window.onerror handler
