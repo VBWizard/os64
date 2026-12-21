@@ -1129,8 +1129,9 @@ typedef struct {
     // the running ones as they are. Either way it needs `timeline`.
     // `animations_off` is the face's animations turned off: CSS animations
     // do not run (their records carried on as they are, so they run on
-    // from their starts when turned on again), nothing ticks, and every
-    // transition finishes at once, a new one born finished. And
+    // from their starts when turned on again), and every transition
+    // finishes at once, a new one born finished; the face that turns them
+    // off clears `ticks` too. And
     // `transitions_finish` finishes every running transition at once, at
     // `now_ms` (a change of zoom, § 14 Q1).
     const struct flow_tree *transitions_from;

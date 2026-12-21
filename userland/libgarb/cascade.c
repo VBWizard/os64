@@ -320,7 +320,7 @@ typedef struct garb_read {
     int32_t nsubjects, nbare_subjects;
     garb_style_reader_t *style_readers;
     int32_t nstyle_readers;
-    bool style_bare;
+    bool style_bare, declares_transitions;
     garb_reader_t *readers;
     int32_t nreaders, nbare_readers, nplace_readers;
     uint16_t reads_any;
@@ -451,6 +451,9 @@ struct garb_cascade {
     garb_style_reader_t *style_readers;
     int32_t nstyle_readers;
     bool style_bare;
+    // A declaration of a `transition-*` longhand has been read, in a sheet
+    // or a style attribute (garb_cascade_declares_transitions).
+    bool declares_transitions;
     // The readers of every rule (select.h § A READER), `nbare_readers` of
     // them bare, the first `nplace_readers` those reading more than keys
     // (the ones a change of children asks, readers_at), and what any of
@@ -1302,15 +1305,20 @@ static bool read_decl(garb_cascade_t *c, garb_parsed_t *owner, const garb_decl_t
     }
     garb_prop_t props[GARB_SETS_MAX];
     if (garb_decl_has_var(d)) {
-        if (prop_longhands(d->name, d->len, c->env.modern_off, props) == 0) {
+        int32_t nprops = prop_longhands(d->name, d->len, c->env.modern_off, props);
+        if (nprops == 0) {
             skipped(c, GARB_SKIP_PROPERTY, d->name, d->len);
             return false;
         }
+        for (int32_t k = 0; k < nprops; k++)
+            c->declares_transitions |= props[k] >= GARB_TRANSITION_PROPERTY && props[k] <= GARB_TRANSITION_BEHAVIOR;
         out->pending = true;
         return true;
     }
     garb_set_t sets[GARB_SETS_MAX];
     int32_t n = garb_read_declaration(owner, d, reading(c), sets);
+    for (int32_t k = 0; k < n; k++)
+        c->declares_transitions |= sets[k].prop >= GARB_TRANSITION_PROPERTY && sets[k].prop <= GARB_TRANSITION_BEHAVIOR;
     if (n <= 0) {
         // Which it was is asked only of what was dropped: the property
         // table is a walk.
@@ -3489,6 +3497,7 @@ static void read_install(garb_cascade_t *c, const Read *r)
     c->anchors = r->anchors; c->nanchors = r->nanchors; c->nbare = r->nbare;
     c->subjects = r->subjects; c->nsubjects = r->nsubjects; c->nbare_subjects = r->nbare_subjects;
     c->style_readers = r->style_readers; c->nstyle_readers = r->nstyle_readers; c->style_bare = r->style_bare;
+    c->declares_transitions = c->declares_transitions || r->declares_transitions;
     c->readers = r->readers; c->nreaders = r->nreaders; c->nbare_readers = r->nbare_readers;
     c->nplace_readers = r->nplace_readers;
     c->reads_any = r->reads_any; c->readers_short = r->readers_short;
@@ -3514,6 +3523,7 @@ static void read_save(Read *r, const garb_cascade_t *c)
     r->anchors = c->anchors; r->nanchors = c->nanchors; r->nbare = c->nbare;
     r->subjects = c->subjects; r->nsubjects = c->nsubjects; r->nbare_subjects = c->nbare_subjects;
     r->style_readers = c->style_readers; r->nstyle_readers = c->nstyle_readers; r->style_bare = c->style_bare;
+    r->declares_transitions = c->declares_transitions;
     r->readers = c->readers; r->nreaders = c->nreaders; r->nbare_readers = c->nbare_readers;
     r->nplace_readers = c->nplace_readers;
     r->reads_any = c->reads_any; r->readers_short = c->readers_short;
@@ -5226,6 +5236,17 @@ bool garb_cascade_style_readers_bare(const garb_cascade_t *c)
 bool garb_cascade_reads_style_attribute(const garb_cascade_t *c)
 {
     return c == NULL || c->dependencies.style_attribute;
+}
+
+bool garb_cascade_declares_transitions(const garb_cascade_t *c)
+{
+    return c != NULL && c->declares_transitions;
+}
+
+void garb_cascade_declares_transitions_from(garb_cascade_t *c, const garb_cascade_t *was)
+{
+    if (c != NULL && was != NULL && was->declares_transitions)
+        c->declares_transitions = true;
 }
 
 bool garb_cascade_tracks_changes(const garb_cascade_t *c)

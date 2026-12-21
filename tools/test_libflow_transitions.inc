@@ -138,20 +138,55 @@ static void transition_start_cases(void)
     expect_int("transitions: a seen finished record is gone", f_timeline_records(t.m.tl), 0);
     close_trans(&t);
 
-    // Nothing starts: an unchanged value, a duration of 0, `none`, a name
-    // that names nothing, a custom property.
-    trans_open(&t, TR_STYLE "#a{transition:opacity 0s}#b{transition:none}#c{transition:frobnicate 1s}"
-                            "#d{transition:--x 1s;--x:1}.off{opacity:0;--x:2}</style>"
-                            "<div id=a></div><div id=b></div><div id=c></div><div id=d></div>", 0);
+    // Nothing starts: a duration of 0, `none`.
+    trans_open(&t, TR_STYLE "#a{transition:opacity 0s}#b{transition:none}.off{opacity:0}</style>"
+                            "<div id=a></div><div id=b></div>", 0);
     trans_set(&t, "a", "class", "off", 10);
     trans_set(&t, "b", "class", "off", 20);
-    trans_set(&t, "c", "class", "off", 30);
-    trans_set(&t, "d", "class", "off", 40);
     expect_int("transitions: a duration of 0 jumps", trans_opacity(&t, "a"), 0);
     expect_int("transitions: none jumps", trans_opacity(&t, "b"), 0);
-    expect_int("transitions: an unknown name jumps", trans_opacity(&t, "c"), 0);
-    expect_int("transitions: a custom property names nothing", trans_opacity(&t, "d"), 0);
     expect_int("transitions: none started", (long)trans_counts(&t).started, 0);
+    close_trans(&t);
+
+    // A name that names nothing, and a custom property's, keep their
+    // places in the lists: the opacity after each is timed by its own item.
+    trans_open(&t, TR_STYLE "#c{transition:frobnicate 1s linear,opacity 2s linear}"
+                            "#d{transition:--x 1s linear,opacity 4s linear;--x:1}.off{opacity:0;--x:2}</style>"
+                            "<div id=c></div><div id=d></div>", 0);
+    trans_set(&t, "c", "class", "off", 0);
+    trans_set(&t, "d", "class", "off", 0);
+    expect_int("transitions: an unknown name and a custom property start nothing of their own",
+               (long)trans_counts(&t).started, 2);
+    trans_frame(&t, 0);
+    trans_frame(&t, 1000);
+    expect_near("transitions: after an unknown name, its own item's time", trans_opacity(&t, "c"), 500, 1);
+    expect_near("transitions: after a custom property, its own item's time", trans_opacity(&t, "d"), 750, 1);
+    close_trans(&t);
+
+    // A longhand named twice takes the last item; a shorthand names every
+    // one of its longhands; names past the durations and delays repeat
+    // them (Values 4's coordinated lists).
+    trans_open(&t, TR_STYLE "#a{transition:opacity 1s linear,opacity 4s linear}"
+                            "#b{transition:padding 1s linear}#b.off{padding:0 50px}"
+                            "#c{transition-property:opacity,width;transition-duration:1s;"
+                            "transition-timing-function:linear}"
+                            "#d{transition-property:opacity,width;transition-duration:1s,1s;transition-delay:500ms;"
+                            "transition-timing-function:linear}"
+                            ".off{opacity:0;width:300px}</style>"
+                            "<div id=a></div><div id=b></div><div id=c></div><div id=d></div>", 0);
+    trans_layout(&t, 0, true);
+    for (const char *const *id = (const char *const[]){"a", "b", "c", "d", NULL}; *id != NULL; id++)
+        os64_html_set_attr(t.m.p.doc, (os64_html_node_t *)motion_find(t.m.p.doc->document, *id), "class", "off", 3);
+    expect("transitions: the cascade follows the lists' changes", garb_cascade_update(t.m.p.cascade), NULL);
+    trans_layout(&t, 0, true);
+    trans_frame(&t, 0);
+    trans_frame(&t, 500);
+    expect_near("transitions: a longhand named twice takes the last", trans_opacity(&t, "a"), 875, 1);
+    // Its width jumps to 300 (`padding` names no width), its sides move.
+    expect_near("transitions: a shorthand moves each of its longhands", trans_width(&t, "b"), 350, 1);
+    expect_near("transitions: a duration repeats for the names past it", trans_width(&t, "c"), 200, 1);
+    trans_frame(&t, 1000);
+    expect_near("transitions: a delay repeats for the names past it", trans_width(&t, "d"), 200, 1);
     close_trans(&t);
 
     // A delay (fill backwards: the start value through it), a negative one
@@ -200,6 +235,53 @@ static void transition_change_cases(void)
     flow_transition_counts_t c = trans_counts(&t);
     expect_int("transitions: the reversed one cancelled", (long)c.cancelled, 1);
     expect_int("transitions: the reversal finished", (long)c.finished, 1);
+    close_trans(&t);
+
+    // 4b twice: a reversal reversed half way home is a reversal too (its
+    // reversing-adjusted start is the first one's end), shortened by its
+    // own progress and factor: 0.5 x 0.25 + 1 - 0.25 = 0.875, so 875 ms
+    // from 0.875 to 0.
+    trans_open(&t, TR_STYLE "#a{transition:opacity 1s linear}#a.off{opacity:0}</style><div id=a></div>", 0);
+    trans_set(&t, "a", "class", "off", 0);
+    trans_frame(&t, 0);
+    trans_frame(&t, 250);
+    trans_set(&t, "a", "class", "", 250);
+    trans_frame(&t, 250);
+    trans_frame(&t, 375);
+    expect_near("transitions: half way home", trans_opacity(&t, "a"), 875, 1);
+    trans_set(&t, "a", "class", "off", 375);
+    trans_frame(&t, 375);
+    trans_frame(&t, 812);
+    expect_near("transitions: a second reversal is shortened by both factors", trans_opacity(&t, "a"), 438, 2);
+    close_trans(&t);
+
+    // Rule 2: a finished record whose end is no longer the value is dropped
+    // at the event that changes it, a frame or not since it finished.
+    trans_open(&t, TR_STYLE "#a{transition:opacity 100ms linear}#a.off{opacity:0}#a.off.half{opacity:.5}</style>"
+                            "<div id=a></div>", 0);
+    trans_set(&t, "a", "class", "off", 0);
+    trans_frame(&t, 0);
+    trans_set(&t, "a", "class", "off half", 150);
+    expect_int("transitions: a finished record with an old end is dropped", f_timeline_records(t.m.tl), 1);
+    close_trans(&t);
+
+    // Turned off, born finished at its end: an event before a frame has
+    // seen it compares from that end and starts nothing more.
+    trans_open(&t, TR_STYLE "#a{transition:opacity 1s linear}#a.off{opacity:0}</style><div id=a></div>", 0);
+    t.m.p.env.animations_off = true;
+    trans_set(&t, "a", "class", "off", 0);
+    trans_set(&t, "a", "title", "x", 5);
+    expect_int("transitions: born finished lays its end", (long)trans_counts(&t).started, 1);
+    close_trans(&t);
+
+    // An animation on screen that a change removes: its value is not
+    // compared with the value under it.
+    trans_open(&t, TR_STYLE "#a{transition:opacity 1s linear;animation:fade 10s linear}#a.still{animation:none}"
+                            "@keyframes fade{from{opacity:0}to{opacity:0}}</style><div id=a></div>", 0);
+    trans_frame(&t, 0);
+    trans_frame(&t, 100);
+    trans_set(&t, "a", "class", "still", 200);
+    expect_int("transitions: what an animation on screen set starts nothing", (long)trans_counts(&t).started, 0);
     close_trans(&t);
 
     // 4a (Chrome c08): written back before a frame, it is cancelled at its
@@ -287,6 +369,9 @@ static void transition_life_cases(void)
     expect_int("transitions: none and removal leave none live", n.live, 0);
     trans_frame(&t, 200);
     expect_int("transitions: none and removal cancel", (long)trans_counts(&t).cancelled, 2);
+    trans_frame(&t, 300);
+    expect_int("transitions: seen, the cancelled records are gone", f_timeline_records(t.m.tl), 0);
+    expect_int("transitions: seen, each cancel is counted once", (long)trans_counts(&t).cancelled, 2);
     close_trans(&t);
 
     // A layout that is no style change event (a parser's sheet, a zoom
@@ -322,6 +407,45 @@ static void transition_life_cases(void)
     t.m.p.env.transitions_finish = false;
     expect_int("transitions: a zoom finishes it", trans_opacity(&t, "b"), 0);
     expect_int("transitions: a zoom leaves none live", trans_counts(&t).live, 0);
+    close_trans(&t);
+
+    // A layout that does not compare outdates a record whose end is no
+    // longer its element's value, which then lays nothing into the next
+    // event's before-change style. A zoom finishes a width at its end in
+    // the old zoom's pixels, while the element is twice that now: seen by
+    // a frame, the next event starts nothing from the old end.
+    trans_open(&t, TR_STYLE "#a{transition:width 1s linear}#a.wide{width:200px}</style><div id=a></div>", 0);
+    trans_set(&t, "a", "class", "wide", 0);
+    trans_frame(&t, 0);
+    trans_frame(&t, 250);
+    expect_near("transitions: a width a quarter of the way", trans_width(&t, "a"), 125, 1);
+    t.m.p.env.transitions_finish = true;
+    t.m.p.env.zoom = 2000;
+    trans_layout(&t, 300, false);
+    t.m.p.env.transitions_finish = false;
+    flow_timeline_settle(t.m.tl, 300);
+    expect_int("transitions: zoomed, the width is the new zoom's", trans_width(&t, "a"), 400);
+    trans_frame(&t, 400);
+    expect_int("transitions: after a zoom the old end starts nothing", (long)trans_counts(&t).started, 1);
+    expect_int("transitions: after a zoom the width stays", trans_width(&t, "a"), 400);
+    close_trans(&t);
+
+    // A parser's sheet lands past a record's end, before a frame has seen
+    // it finish, and changes the value: its tree shows the sheet's, and
+    // once seen the next event starts nothing from the old end.
+    trans_open(&t, TR_STYLE "#a{transition:opacity 100ms linear}.off{opacity:0}.off.half{opacity:0.5}</style>"
+                            "<div id=a></div>", 0);
+    trans_set(&t, "a", "class", "off", 0);
+    trans_frame(&t, 0);
+    os64_html_set_attr(t.m.p.doc, (os64_html_node_t *)motion_find(t.m.p.doc->document, "a"), "class", "off half",
+                       8);
+    expect("transitions: the cascade follows the sheet", garb_cascade_update(t.m.p.cascade), NULL);
+    trans_layout(&t, 150, false);
+    flow_timeline_settle(t.m.tl, 150);
+    expect_int("transitions: past its end, the sheet's value", trans_opacity(&t, "a"), 500);
+    trans_frame(&t, 200);
+    expect_int("transitions: after the sheet the old end starts nothing", (long)trans_counts(&t).started, 1);
+    expect_int("transitions: after the sheet the value stays", trans_opacity(&t, "a"), 500);
     close_trans(&t);
 
     // The tree on screen last laid out halfway: a layout past the end, seen
@@ -440,11 +564,113 @@ static void transition_listing_cases(void)
     close_trans(&t);
 }
 
+// ── What an ancestor's motion hands down (Transitions 1 § 3) ────────────
+//
+// An after-change style inherits from the parent's after-change style. A
+// parent's CSS animation is in both of a child's styles at the event's
+// time, so a child that inherits it starts nothing however many frames
+// lay it out; a parent's transition is left out of the parent's
+// after-change style, so the child that inherits it runs a transition of
+// its own to the parent's end value (Chrome t4 p02: the child at blue by
+// 300 ms while the parent is not), and once it ends and is dropped it
+// shows the parent's value again, which starts the next (p02: four runs by
+// 1100 ms).
+
+static int trans_red(const Trans *t, const char *id)
+{
+    const flow_style_t *s = moving_style(&t->m, id);
+    return s != NULL ? (int)((s->color >> 16) & 0xff) : -1;
+}
+
+static void transition_inherit_cases(void)
+{
+    Trans t;
+    trans_open(&t, TR_STYLE "@keyframes hue{from{color:rgb(255,0,0)}to{color:rgb(0,0,255)}}"
+                            "#p{animation:hue 1s linear infinite}#c{transition:color 300ms linear}"
+                            "</style><div id=p><span id=c>x</span></div>", 0);
+    size_t spent = 0;
+    for (uint64_t f = 1; f <= 60; f++) {
+        size_t before = allocations;
+        trans_frame(&t, f * 16);
+        if (f > 30)
+            spent += allocations - before;
+    }
+    expect_int("transitions: an animated parent starts nothing in its child over 60 frames",
+               (long)trans_counts(&t).started, 0);
+    expect_int("transitions: the child shows the parent's animated colour", trans_red(&t, "c"), trans_red(&t, "p"));
+    close_trans(&t);
+    // What its frames allocate is what the same page's allocate with the
+    // child's transition on a longhand the parent does not move: the
+    // parent's moving colour costs the child's transitions nothing a frame
+    // (a record started would cost its block, and its timeline row).
+    trans_open(&t, TR_STYLE "@keyframes hue{from{color:rgb(255,0,0)}to{color:rgb(0,0,255)}}"
+                            "#p{animation:hue 1s linear infinite}#c{transition:background-color 300ms linear}"
+                            "</style><div id=p><span id=c>x</span></div>", 0);
+    size_t plain = 0;
+    for (uint64_t f = 1; f <= 60; f++) {
+        size_t before = allocations;
+        trans_frame(&t, f * 16);
+        if (f > 30)
+            plain += allocations - before;
+    }
+    expect_int("transitions: an animated parent's child allocates nothing more a frame", (long)spent, (long)plain);
+    close_trans(&t);
+
+    // The same under a rule that transitions everything on every element.
+    trans_open(&t, TR_STYLE "@keyframes hue{from{color:rgb(255,0,0)}to{color:rgb(0,0,255)}}"
+                            "*{transition:all 300ms linear}#p{animation:hue 1s linear infinite}"
+                            "</style><div id=p><span id=c>x<b id=g>y</b></span></div>", 0);
+    for (uint64_t f = 1; f <= 60; f++)
+        trans_frame(&t, f * 16);
+    expect_int("transitions: all, an animated ancestor starts nothing below it", (long)trans_counts(&t).started, 0);
+    close_trans(&t);
+
+    // A child with a colour of its own hands that down, not the parent's.
+    trans_open(&t, TR_STYLE "@keyframes hue{from{color:rgb(255,0,0)}to{color:rgb(0,0,255)}}"
+                            "#p{animation:hue 1s linear infinite}#c{color:rgb(0,128,0)}#g{transition:color 300ms linear}"
+                            "#c.on{color:rgb(9,9,9)}</style><div id=p><span id=c>x<b id=g>y</b></span></div>", 0);
+    trans_frame(&t, 16);
+    trans_set(&t, "c", "class", "on", 32);
+    expect_int("transitions: a colour of its own between starts the grandchild's", (long)trans_counts(&t).started,
+               1);
+    close_trans(&t);
+
+    // A transitioning parent: the child runs to the parent's end value.
+    trans_open(&t, TR_STYLE "#p{transition:color 1s linear;color:rgb(255,0,0)}#p.to{color:rgb(0,0,255)}"
+                            "#c{transition:color 300ms linear}</style><div id=p><span id=c>x</span></div>", 0);
+    trans_set(&t, "p", "class", "to", 0);
+    expect_int("transitions: a transitioning parent starts its child's at once", (long)trans_counts(&t).started, 2);
+    long runs[5] = {0};
+    int red[5] = {0};
+    const uint64_t at[5] = {0, 150, 300, 600, 1100};
+    for (uint64_t now = 16, k = 0; now <= 1104; now += 16) {
+        trans_frame(&t, now);
+        for (; k < 5 && at[k] <= now; k++) {
+            runs[k] = (long)trans_counts(&t).started - 1;
+            red[k] = trans_red(&t, "c");
+        }
+    }
+    // Chrome's red, t4 p02 at the same times: 255 142 14 20 6, and its
+    // runs 0 1 1 2 4 (a run event comes at the frame after the change,
+    // which the started count does not wait for). yonder drops a finished
+    // record at the layout after the frame that settles it, so its child
+    // starts again a frame or two later than Chrome's: three runs by
+    // 1100 ms where Chrome has four (TRANSITIONS.md § 12).
+    char got[128];
+    snprintf(got, sizeof(got), "runs %ld %ld %ld %ld %ld red %d %d %d %d %d", runs[0], runs[1], runs[2], runs[3],
+             runs[4], red[0], red[1], red[2], red[3], red[4]);
+    expect("transitions: a transitioning parent's child, run by run",
+           !strcmp(got, "runs 1 1 1 2 3 red 255 133 10 35 0"), got);
+    close_trans(&t);
+}
+
 // ── A frame's document (TRANSITIONS.md § 6, Frames) ─────────────────────
 //
 // A frame is a document of its own with a timeline of its own: libflow
-// knows no parent. What the frame's cases prove at this level: two pages'
-// timelines do not touch; a change of the frame's box (a value in `vw`) is
+// knows no parent. What the frame's cases prove at this level: two
+// documents laid out in turn through one environment, as a face lays a
+// page and its frames out, start nothing in each other; a change of the
+// frame's box (a value in `vw`) is
 // compared when the face says so; a frame laid out late shows its clock's
 // value at that time; a document replaced leaves nothing.
 
@@ -475,7 +701,21 @@ static void transition_frame_cases(void)
     flow_free(shown);
     garb_cascade_free(was);
     expect_int("transitions: a frame's box change starts one", (long)trans_counts(&frame).started, 1);
-    expect_int("transitions: the parent's timeline is untouched", (long)trans_counts(&parent).started, 0);
+    // The parent laid out next through the frame's environment, as a face
+    // lays every document of a page out through one: what the frame's
+    // layout left in it starts nothing in the parent, whose element did
+    // not change.
+    flow_env_t shared = frame.m.p.env;
+    shared.cascade = parent.m.p.cascade;
+    shared.timeline = parent.m.tl;
+    shared.transitions_from = parent.m.tree;
+    flow_tree_t *again = flow_layout(parent.m.p.doc, parent.m.p.page, 800, &shared);
+    flow_timeline_commit(&parent.m.tl, again);
+    parent.m.p.env.timeline = parent.m.tl;
+    flow_free(parent.m.tree);
+    parent.m.tree = again;
+    expect_int("transitions: a frame's change starts nothing in its parent laid out after it",
+               (long)trans_counts(&parent).started, 0);
     (void)flow_timeline_ready(frame.m.tl, 0);
     // Not laid out for 750 ms (not on screen): its clock ran on.
     frame.m.p.env.now_ms = 750;
@@ -485,8 +725,22 @@ static void transition_frame_cases(void)
     flow_free(frame.m.tree);
     frame.m.tree = late;
     expect_near("transitions: a frame laid out late is at its time", trans_width(&frame, "v"), 250, 1);
+    // And the parent's change, then the frame laid out through the
+    // parent's environment at the same time: the frame starts nothing.
     trans_set(&parent, "a", "class", "off", 750);
-    expect_int("transitions: the frame's timeline is untouched", (long)trans_counts(&frame).started, 1);
+    shared = parent.m.p.env;
+    shared.cascade = frame.m.p.cascade;
+    shared.timeline = frame.m.tl;
+    shared.transitions_from = frame.m.tree;
+    shared.now_ms = 750;
+    again = flow_layout(frame.m.p.doc, frame.m.p.page, 400, &shared);
+    flow_timeline_commit(&frame.m.tl, again);
+    frame.m.p.env.timeline = frame.m.tl;
+    flow_free(frame.m.tree);
+    frame.m.tree = again;
+    expect_int("transitions: a parent's change starts nothing in its frame laid out after it",
+               (long)trans_counts(&frame).started, 1);
+    expect_int("transitions: and the parent's own started", (long)trans_counts(&parent).started, 1);
     // The document replaced: its timeline goes with it, and leaves no
     // record (the sanitizer counts what is left).
     close_trans(&frame);
@@ -500,6 +754,7 @@ static void transition_cases(void)
     transition_change_cases();
     transition_life_cases();
     transition_listing_cases();
+    transition_inherit_cases();
     transition_frame_cases();
     expect("transitions: nothing left", live == held, NULL);
 }

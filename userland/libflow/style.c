@@ -4759,6 +4759,72 @@ static void *transition_alloc(void *ctx, size_t bytes)
     return list_alloc(ctx, bytes, &spent);
 }
 
+// The inherited longhands of `add` joined to the set at `*set` (an
+// FMovedDown set), a new set in the arena when that adds one; false on no memory.
+static bool moved_join(Ctx *c, const FProps **set, const FProps *add)
+{
+    FProps more;
+    bool grows = false;
+    os64_memset(&more, 0, sizeof(more));
+    for (int w = 0; w < F_PROP_WORDS; w++) {
+        uint64_t bits = add->w[w] & ~(*set != NULL ? (*set)->w[w] : 0);
+        for (; bits != 0; bits &= bits - 1) {
+            garb_prop_t p = (garb_prop_t)(w * 64 + __builtin_ctzll(bits));
+            if (garb_prop_inherited(p)) {
+                f_props_add(&more, p);
+                grows = true;
+            }
+        }
+    }
+    if (!grows)
+        return true;
+    FProps *joined = f_arena_alloc(&c->out->arena, sizeof(*joined));
+    if (joined == NULL)
+        return false;
+    for (int w = 0; w < F_PROP_WORDS; w++)
+        joined->w[w] = more.w[w] | (*set != NULL ? (*set)->w[w] : 0);
+    *set = joined;
+    return true;
+}
+
+// What reaches element `n` of its parent's FMovedDown (`up`): each set less
+// the longhands `n` declares a value of its own for, since it then hands
+// down its own (one that takes the parent's by keyword keeps it). False on
+// no memory.
+static bool moved_inherit(Ctx *c, const os64_html_node_t *n, const FMovedDown *up, FMovedDown *out)
+{
+    *out = up != NULL ? *up : (FMovedDown){NULL, NULL, NULL};
+    if ((out->anim == NULL && out->tr == NULL) || c->env->cascade == NULL)
+        return true;
+    garb_style_t st = garb_style_for(c->env->cascade, n);
+    const FProps **sets[2] = {&out->anim, &out->tr};
+    for (int k = 0; k < 2; k++) {
+        if (*sets[k] == NULL)
+            continue;
+        FProps less = **sets[k];
+        bool drops = false;
+        for (int32_t i = 0; i < st.n; i++)
+            if (f_props_has(&less, st.sets[i].prop) && !takes_parent(&st.sets[i])) {
+                f_props_remove(&less, st.sets[i].prop);
+                drops = true;
+            }
+        if (!drops)
+            continue;
+        bool empty = true;
+        for (int w = 0; w < F_PROP_WORDS && empty; w++)
+            empty = less.w[w] == 0;
+        FProps *kept = empty ? NULL : f_arena_alloc(&c->out->arena, sizeof(*kept));
+        if (!empty && kept == NULL)
+            return false;
+        if (kept != NULL)
+            *kept = less;
+        *sets[k] = kept;
+    }
+    if (out->tr == NULL)
+        out->tr_after = NULL;
+    return true;
+}
+
 // The transitions' step for element `n` (TRANSITIONS.md §§ 3, 5, 6): its
 // records on the timeline the layout reads, compared when the layout is a
 // style change event (flow_env_t.transitions_from) and the tree on screen
@@ -4766,7 +4832,10 @@ static void *transition_alloc(void *ctx, size_t bytes)
 // its records' value at the layout's time laid in; `after` its
 // after-change style; `skip` the longhands its animations set, which are
 // not compared — and carried into the layout's timeline, every one
-// finished at once when the face says so. Its pending and running ones
+// finished at once when the face says so; a layout that does not compare
+// outdates each it leaves finished whose end is not `after`'s
+// (F_TR_OUTDATE). Its
+// pending and running ones
 // are `*live`, `*nlive` of them, in its FMotion's composite order.
 // `own_outline` is the outline's own width (own_outline_width), which a
 // style its animations made keeps where its rules alone give 0: compared
@@ -4787,9 +4856,15 @@ static bool transitions_step(Ctx *c, const os64_html_node_t *n, const flow_style
     if (nold > 0 && (old == NULL || fate == NULL))
         return false;
     (void)f_timeline_transitions_of(tl, n, now, old, nold);
-    for (int32_t i = 0; i < nold; i++)
-        fate[i] = F_TR_KEEP;
     const FStyles *shown = c->env->transitions_from != NULL ? f_tree_styles(c->env->transitions_from) : NULL;
+    bool finish = c->env->animations_off || c->env->transitions_finish;
+    for (int32_t i = 0; i < nold; i++) {
+        // One this layout leaves finished, so that the tree it makes shows
+        // `after`, which the next event's before-change style then takes.
+        bool ends = old[i].state == F_TR_FINISHED ||
+                    (finish && (old[i].state == F_TR_PENDING || old[i].state == F_TR_RUNNING));
+        fate[i] = shown == NULL && ends && !f_value_same(old[i].prop, old[i].end, after) ? F_TR_OUTDATE : F_TR_KEEP;
+    }
     const FStyled *was = shown != NULL ? f_style_of(shown, n) : NULL;
     FTrStart *starts = NULL;
     int32_t nstarts = 0;
@@ -4828,7 +4903,6 @@ static bool transitions_step(Ctx *c, const os64_html_node_t *n, const flow_style
             return false;
     }
     FAnimation *out = nold + nstarts > 0 ? f_arena_alloc(arena, (size_t)(nold + nstarts) * sizeof(*out)) : NULL;
-    bool finish = c->env->animations_off || c->env->transitions_finish;
     bool ok = (nold + nstarts == 0 || out != NULL) &&
               f_timeline_transitions_put(tl, n, now, old, fate, nold, starts, nstarts, block, finish, arena, out,
                                          nlive);
@@ -4854,9 +4928,10 @@ static bool transitions_step(Ctx *c, const os64_html_node_t *n, const flow_style
 // winner's is against its own. An element's own transitions (an element's:
 // a pseudo-element's are booked, DEBTS.md) go first, by the transitions'
 // step (transitions_step), whose after-change style is the element's with
-// no animation. False on no memory.
+// no animation. `*moved` is what reaches it of the motion above (FMovedDown),
+// and becomes what it hands down. False on no memory.
 static bool animate(Ctx *c, const os64_html_node_t *n, garb_pseudo_t which, Spec *sp, const Spec *ua,
-                    const flow_style_t *parent, bool item, bool root, FMotion **out)
+                    const flow_style_t *parent, bool item, bool root, FMovedDown *moved, FMotion **out)
 {
     *out = NULL;
     flow_timeline_t *tl = c->out->timeline;
@@ -4974,18 +5049,35 @@ static bool animate(Ctx *c, const os64_html_node_t *n, garb_pseudo_t which, Spec
         an->nframes = x->nframes;
         m->nanims++;
     }
+    // The transitions' after-change style is the element's computed one
+    // (base, before the sides keep their own widths), each longhand it
+    // inherits of a transition above taken from that transition's
+    // after-change style (FMovedDown); what this layout's animations set, and
+    // what it inherits of an animation above, is not compared.
+    const flow_style_t *after = &base.s;
+    if (transitions && moved->tr != NULL) {
+        flow_style_t *taken = f_arena_alloc(&c->out->arena, sizeof(*taken));
+        if (taken == NULL)
+            return false;
+        *taken = base.s;
+        for (int w = 0; w < F_PROP_WORDS; w++)
+            for (uint64_t bits = moved->tr->w[w]; bits != 0; bits &= bits - 1)
+                (void)f_value_take((garb_prop_t)(w * 64 + __builtin_ctzll(bits)), moved->tr_after, taken,
+                                   transition_alloc, c);
+        after = taken;
+    }
     if (transitions) {
-        // The transitions' after-change style is the element's computed one
-        // (base, before the sides keep their own widths), and what this
-        // layout's animations set is not compared.
         FProps skip;
-        os64_memset(&skip, 0, sizeof(skip));
+        if (moved->anim != NULL)
+            skip = *moved->anim;
+        else
+            os64_memset(&skip, 0, sizeof(skip));
         for (int32_t a = 0; a < m->nanims; a++)
             for (int w = 0; w < F_PROP_WORDS; w++)
                 skip.w[w] |= anims[a].props.w[w];
         FAnimation *live;
         int32_t nlive;
-        if (!transitions_step(c, n, &base.s, m->base.outline_width, &skip, &live, &nlive))
+        if (!transitions_step(c, n, after, m->base.outline_width, &skip, &live, &nlive))
             return false;
         if (nlive > 0) {
             FAnimation *all = f_arena_alloc(&c->out->arena, (size_t)(nlive + m->nanims) * sizeof(*all));
@@ -4997,6 +5089,23 @@ static bool animate(Ctx *c, const os64_html_node_t *n, garb_pseudo_t which, Spec
             m->ntr = nlive;
             m->nanims += nlive;
         }
+    }
+    // What its own motion moves down: its transitions' inherited longhands
+    // with its after-change style, its animations' and effects'.
+    const FProps *tr_was = moved->tr;
+    for (int32_t a = 0; a < m->nanims; a++)
+        if (!(a < m->ntr ? moved_join(c, &moved->tr, &m->anims[a].props)
+                         : moved_join(c, &moved->anim, &m->anims[a].props)))
+            return false;
+    if (moved->tr != tr_was) {
+        if (after == &base.s) {
+            flow_style_t *kept = f_arena_alloc(&c->out->arena, sizeof(*kept));
+            if (kept == NULL)
+                return false;
+            *kept = base.s;
+            after = kept;
+        }
+        moved->tr_after = after;
     }
     if (m->nanims == 0)
         return true;
@@ -5117,6 +5226,9 @@ static FStyled *style_element(Ctx *c, const os64_html_node_t *n)
     } else sp.s = inherit(c, parent);
     bool item = up != NULL && up->lays_out_items, root = n == c->doc->html;
     FMotion *motion = NULL;
+    FMovedDown moved;
+    if (!moved_inherit(c, n, up != NULL ? &up->moved : NULL, &moved))
+        return NULL;
     bool svg_root = c->env->svg && flow_svg_root(n);
     if (copied) {
         // The scalar style and its lists are already computed.
@@ -5181,9 +5293,10 @@ static FStyled *style_element(Ctx *c, const os64_html_node_t *n)
         // timeline drops what no layout styles. A script's effects go on
         // (Web Animations 1 applies an effect to its target's computed
         // style whatever is rendered), so animate lays them alone.
-        if (!animate(c, n, GARB_PSEUDO_NONE, &sp, &ua, parent, item, root, &motion))
+        if (!animate(c, n, GARB_PSEUDO_NONE, &sp, &ua, parent, item, root, &moved, &motion))
             return NULL;
     }
+    out->moved = moved;
     if (motion == NULL && !copied)
         finish(c, &sp, parent, item, root);
     out->style = sp.s;
@@ -5594,8 +5707,11 @@ static bool style_pseudo(Ctx *c, const os64_html_node_t *el, FStyled *of, garb_p
     // makes none, and starts nothing on the timeline), which leave its
     // style computed; none, and it is finished as an element's is, once its
     // node is made.
+    // A pseudo-element runs no transitions and holds no element, so what
+    // its motion would hand down is dropped.
     FMotion *motion = NULL;
-    if (!animate(c, el, which, &sp, &ua, &of->style, of->lays_out_items, false, &motion))
+    FMovedDown moved = of->moved;
+    if (!animate(c, el, which, &sp, &ua, &of->style, of->lays_out_items, false, &moved, &motion))
         return false;
     os64_html_node_t *node = f_arena_alloc(&c->out->arena, sizeof(*node));
     os64_html_node_t *words = f_arena_alloc(&c->out->arena, sizeof(*words));

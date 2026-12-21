@@ -6,6 +6,7 @@
 // CSS 2.1. Incremental-layout cases additionally compare independent whole
 // layouts, proving equivalence and ownership rather than spec conformance.
 
+#include <dirent.h>
 #include <float.h>
 #include <stdarg.h>
 #include <stdint.h>
