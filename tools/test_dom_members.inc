@@ -387,8 +387,10 @@ static void members_alias_cases(void)
  * Chrome alone keeps that one as the other declaration's own property
  * (the kit's absidx capture) while refusing the same define made
  * directly, which an engine whose set ends in the define cannot tell
- * apart. What Chrome answers
- * when the chain holds a name the declaration also answers to is not this:
+ * apart. A declaration a page gave a null prototype hands every key to the
+ * receiver by the same rules (the kit's nullproto capture). What Chrome
+ * answers when the chain holds a name the declaration also answers to is
+ * not this:
  * the chain's property hides the name (DEBTS.md's row "A name on a style
  * object's prototype chain"). */
 #define MEMBERS_SET_RECEIVER \
@@ -420,7 +422,18 @@ static void members_alias_cases(void)
     "same(k,'a setter'+w,got,P?'true none blue:wec':'true blue none');" \
     "o=make();r={};Object.defineProperty(h,k,{value:'p',configurable:true});" \
     "got=t(()=>Reflect.set(o,k,'blue',r))+' '+desc(r,k);delete h[k];" \
-    "same(k,'read-only'+w,got,P?'true blue:wec':'false none');});});" \
+    "same(k,'read-only'+w,got,P?'true blue:wec':'false none');});" \
+    "function bare(){var x=make();Object.setPrototypeOf(x,null);return x;}" \
+    "r=Object.defineProperty({},k,{value:1,configurable:true});" \
+    "same(k,'no prototype, over read-only',t(()=>Reflect.set(bare(),k,2,r))+' '+desc(r,k),'false 1:c');" \
+    "r=Object.defineProperty({},k,{value:1,writable:true});" \
+    "same(k,'no prototype, over writable unconfigurable',t(()=>Reflect.set(bare(),k,2,r))+' '+desc(r,k),'true 2:w');" \
+    "g='none';r=Object.defineProperty({},k,{set(v){g=v},configurable:true});" \
+    "same(k,'no prototype, over a setter',t(()=>Reflect.set(bare(),k,2,r))+' '+g,'false none');" \
+    "r={};same(k,'no prototype, plain',t(()=>Reflect.set(bare(),k,2,r))+' '+desc(r,k),'true 2:wec');" \
+    "same(k,'no prototype, primitive',t(()=>Reflect.set(bare(),k,2,5)),'false');" \
+    "r=Object.preventExtensions({});same(k,'no prototype, not extensible',t(()=>Reflect.set(bare(),k,2,r))+' '+desc(r,k),'false none');" \
+    "r=Object.create(bare());same(k,'no prototype, assigned strict',t(()=>{'use strict';r[k]=2;})+' '+desc(r,k),'undefined 2:wec');});" \
     "o=make();g='none';Object.defineProperty(o,'color',{get(){return 'g'},set(v){g=v},configurable:true});r={};" \
     "same('color','under a page\\'s accessor',t(()=>Reflect.set(o,'color','blue',r))+' '+g+' '+desc(r,'color'),'true blue none');" \
     "assert(bad.length===0,bad.join('; '));"

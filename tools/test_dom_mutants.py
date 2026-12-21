@@ -682,14 +682,27 @@ mutants = [
     # and the receiver's own property decides; a name never writes the
     # declaration it was not set on.
     ('members-style-present-index-asks-chain', 'members', 'style',
-     'if (present) return d_style_set_present(ctx,entry->dom->index_guard->value,atom,value,receiver,flags);',
-     'if (false) return d_style_set_present(ctx,entry->dom->index_guard->value,atom,value,receiver,flags);'),
+     'if (present) return d_style_set_on_receiver(ctx,entry->dom->index_guard->value,atom,value,receiver,flags);',
+     'if (false) return d_style_set_on_receiver(ctx,entry->dom->index_guard->value,atom,value,receiver,flags);'),
     ('members-computed-present-index-asks-chain', 'members', 'view',
-     'if (present) return d_style_set_present(ctx, c->dom->index_guard->value, atom, value, receiver, flags);',
-     'if (false) return d_style_set_present(ctx, c->dom->index_guard->value, atom, value, receiver, flags);'),
-    ('members-set-present-receiver-unread', 'members', 'style',
+     'if (present) return d_style_set_on_receiver(ctx, c->dom->index_guard->value, atom, value, receiver, flags);',
+     'if (false) return d_style_set_on_receiver(ctx, c->dom->index_guard->value, atom, value, receiver, flags);'),
+    ('members-set-on-receiver-unread', 'members', 'style',
      'bool refused = (desc.flags & JS_PROP_GETSET) || !(desc.flags & JS_PROP_WRITABLE);',
      'bool refused = false;'),
+    # With no prototype, a define over whatever the receiver holds.
+    ('members-style-no-prototype-defines', 'members', 'style',
+     '        return d_style_set_on_receiver(ctx,entry != NULL ? entry->dom->index_guard->value : JS_UNDEFINED,atom,\n'
+     '                                       value,receiver,flags);',
+     '        return JS_DefineProperty(ctx,receiver,atom,value,JS_UNDEFINED,JS_UNDEFINED,JS_PROP_C_W_E |\n'
+     '                                 JS_PROP_HAS_VALUE | JS_PROP_HAS_WRITABLE | JS_PROP_HAS_ENUMERABLE |\n'
+     '                                 JS_PROP_HAS_CONFIGURABLE | (flags & JS_PROP_THROW));'),
+    ('members-computed-no-prototype-defines', 'members', 'view',
+     '        return d_style_set_on_receiver(ctx, c != NULL ? c->dom->index_guard->value : JS_UNDEFINED, atom, value,\n'
+     '                                       receiver, flags);',
+     '        return JS_DefineProperty(ctx, receiver, atom, value, JS_UNDEFINED, JS_UNDEFINED, JS_PROP_C_W_E |\n'
+     '                                 JS_PROP_HAS_VALUE | JS_PROP_HAS_WRITABLE | JS_PROP_HAS_ENUMERABLE |\n'
+     '                                 JS_PROP_HAS_CONFIGURABLE | (flags & JS_PROP_THROW));'),
     ('members-computed-any-receiver', 'members', 'view',
      'bool own = JS_IsObject(receiver) && JS_VALUE_GET_PTR(receiver) == JS_VALUE_GET_PTR(object);\n    if (own && key.kind != D_STYLE_NONE && !computed_open(ctx, c)) return -1;',
      'bool own = true;\n    if (own && key.kind != D_STYLE_NONE && !computed_open(ctx, c)) return -1;'),

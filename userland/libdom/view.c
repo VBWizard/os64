@@ -786,18 +786,18 @@ static int computed_set(JSContext *ctx, JSValueConst object, JSAtom atom, JSValu
     if (own && key.kind == D_STYLE_INDEX)
         return JS_DefineProperty(ctx, c->dom->index_guard->value, atom, value, JS_UNDEFINED, JS_UNDEFINED,
                                  JS_PROP_HAS_VALUE | (flags & (JS_PROP_THROW | JS_PROP_THROW_STRICT)));
-    // Through another receiver, as an element's style answers (style_set).
+    // Through another receiver, and with no prototype, as an element's
+    // style answers (style_set).
     if (key.kind == D_STYLE_INDEX) {
         int present = computed_own_property(ctx, NULL, object, atom);
         if (present < 0) return -1;
-        if (present) return d_style_set_present(ctx, c->dom->index_guard->value, atom, value, receiver, flags);
+        if (present) return d_style_set_on_receiver(ctx, c->dom->index_guard->value, atom, value, receiver, flags);
     }
     JSValue prototype = JS_GetPrototype(ctx, object);
     if (JS_IsException(prototype)) return -1;
     if (JS_IsNull(prototype))
-        return JS_DefineProperty(ctx, receiver, atom, value, JS_UNDEFINED, JS_UNDEFINED,
-                                 JS_PROP_C_W_E | JS_PROP_HAS_VALUE | JS_PROP_HAS_WRITABLE |
-                                 JS_PROP_HAS_ENUMERABLE | JS_PROP_HAS_CONFIGURABLE | (flags & JS_PROP_THROW));
+        return d_style_set_on_receiver(ctx, c != NULL ? c->dom->index_guard->value : JS_UNDEFINED, atom, value,
+                                       receiver, flags);
     int result = JS_SetPropertyInternal(ctx, prototype, atom, JS_DupValue(ctx, value), receiver, flags);
     JS_FreeValue(ctx, prototype);
     return result;

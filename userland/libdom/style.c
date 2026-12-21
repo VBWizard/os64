@@ -717,14 +717,25 @@ static int style_own_names(JSContext *ctx, JSPropertyEnum **table, uint32_t *len
     return d_style_names(entry->dom,ctx,object,&entry->style_shadow,(uint32_t)count,table,length);
 }
 
-int d_style_set_present(JSContext *ctx, JSValueConst guard, JSAtom atom, JSValueConst value,
-                        JSValueConst receiver, int flags)
+/* ECMAScript's refusal of a set: a define on an object that takes no key,
+ * with the engine's own reading of whether this set throws. A closed
+ * declaration has no document's guard, so it refuses on one of its own. */
+static int set_refused(JSContext *ctx, JSValueConst guard, JSAtom atom, JSValueConst value, int throws)
+{
+    if (JS_IsObject(guard))
+        return JS_DefineProperty(ctx,guard,atom,value,JS_UNDEFINED,JS_UNDEFINED,JS_PROP_HAS_VALUE | throws);
+    JSValue own = JS_NewObject(ctx);
+    if (JS_IsException(own) || JS_PreventExtensions(ctx,own) < 0) { JS_FreeValue(ctx,own); return -1; }
+    int result = JS_DefineProperty(ctx,own,atom,value,JS_UNDEFINED,JS_UNDEFINED,JS_PROP_HAS_VALUE | throws);
+    JS_FreeValue(ctx,own);
+    return result;
+}
+
+int d_style_set_on_receiver(JSContext *ctx, JSValueConst guard, JSAtom atom, JSValueConst value,
+                            JSValueConst receiver, int flags)
 {
     int throws = flags & (JS_PROP_THROW | JS_PROP_THROW_STRICT);
-    // The guard takes no key, so a define there is ECMAScript's refusal,
-    // with the engine's own reading of whether this set throws.
-    if (!JS_IsObject(receiver))
-        return JS_DefineProperty(ctx,guard,atom,value,JS_UNDEFINED,JS_UNDEFINED,JS_PROP_HAS_VALUE | throws);
+    if (!JS_IsObject(receiver)) return set_refused(ctx,guard,atom,value,throws);
     JSPropertyDescriptor desc;
     int has = JS_GetOwnProperty(ctx,&desc,receiver,atom);
     if (has < 0) return -1;
@@ -733,8 +744,8 @@ int d_style_set_present(JSContext *ctx, JSValueConst guard, JSAtom atom, JSValue
         JS_FreeValue(ctx,desc.value);
         JS_FreeValue(ctx,desc.getter);
         JS_FreeValue(ctx,desc.setter);
-        return JS_DefineProperty(ctx,refused ? guard : receiver,atom,value,JS_UNDEFINED,JS_UNDEFINED,
-                                 JS_PROP_HAS_VALUE | throws);
+        if (refused) return set_refused(ctx,guard,atom,value,throws);
+        return JS_DefineProperty(ctx,receiver,atom,value,JS_UNDEFINED,JS_UNDEFINED,JS_PROP_HAS_VALUE | throws);
     }
     return JS_DefineProperty(ctx,receiver,atom,value,JS_UNDEFINED,JS_UNDEFINED,
                              JS_PROP_C_W_E | JS_PROP_HAS_VALUE | JS_PROP_HAS_WRITABLE | JS_PROP_HAS_ENUMERABLE |
@@ -744,9 +755,11 @@ int d_style_set_present(JSContext *ctx, JSValueConst guard, JSAtom atom, JSValue
 /* A set writes a name through the declaration, once (without this hook the
  * engine would read the name's value to learn it is writable, then
  * define it), and refuses an index. Through another receiver a present
- * index is d_style_set_present's; a name, an absent index and anything
- * else are the prototype's, as storage.c's set is, which for a name the
- * prototype chain does not hold ends on the receiver as Chrome's does. */
+ * index is assigned onto the receiver (d_style_set_on_receiver); a name,
+ * an absent index and anything else are the prototype's, as storage.c's
+ * set is, which for a name the prototype chain does not hold ends on the
+ * receiver as Chrome's does. With no prototype, the receiver takes it by
+ * the same assignment, as Chrome's does. */
 static int style_set(JSContext *ctx, JSValueConst object, JSAtom atom, JSValueConst value,
                      JSValueConst receiver, int flags)
 {
@@ -764,14 +777,13 @@ static int style_set(JSContext *ctx, JSValueConst object, JSAtom atom, JSValueCo
     if (key.kind == D_STYLE_INDEX) {
         int present = style_own_property(ctx,NULL,object,atom);
         if (present < 0) return -1;
-        if (present) return d_style_set_present(ctx,entry->dom->index_guard->value,atom,value,receiver,flags);
+        if (present) return d_style_set_on_receiver(ctx,entry->dom->index_guard->value,atom,value,receiver,flags);
     }
     JSValue prototype = JS_GetPrototype(ctx,object);
     if (JS_IsException(prototype)) return -1;
     if (JS_IsNull(prototype))
-        return JS_DefineProperty(ctx,receiver,atom,value,JS_UNDEFINED,JS_UNDEFINED,
-                                 JS_PROP_C_W_E | JS_PROP_HAS_VALUE | JS_PROP_HAS_WRITABLE |
-                                 JS_PROP_HAS_ENUMERABLE | JS_PROP_HAS_CONFIGURABLE | (flags & JS_PROP_THROW));
+        return d_style_set_on_receiver(ctx,entry != NULL ? entry->dom->index_guard->value : JS_UNDEFINED,atom,
+                                       value,receiver,flags);
     int result = JS_SetPropertyInternal(ctx,prototype,atom,JS_DupValue(ctx,value),receiver,flags);
     JS_FreeValue(ctx,prototype);
     return result;
