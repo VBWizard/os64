@@ -384,6 +384,35 @@ static void focus_move_makes_binding_case(void) {
     probe_drop();
 }
 
+/* A page with no script whose only handlers are onfocusin and onfocusout
+ * attributes: the person's move makes the binding and both run. With the
+ * Modern Web switch off they are ordinary attributes, so the move makes
+ * no binding at all. */
+static void focus_in_out_attributes_case(void) {
+    static const char page[]="<input id=a onfocusin=\"document.getElementById('n').textContent+=' in'\" "
+                             "onfocusout=\"document.getElementById('n').textContent+=' out'\">"
+                             "<input id=b><p id=n>-</p>";
+    probe_page(page,true);
+    const os64_html_node_t *focused=NULL;
+    check(!yonder_scripts_focused(g.page.scripts,&focused),"focusin attributes: no runtime before the move");
+    os64_ui_set_focus(&g.ui,probe_field("a")->w);
+    inputs_run();
+    os64_ui_set_focus(&g.ui,probe_field("b")->w);
+    inputs_run();
+    const char *got=probe_text_of("n");
+    if(strcmp(got,"- in out")!=0) fprintf(stderr,"focusin attributes: %s\n",got);
+    check(strcmp(got,"- in out")==0,"focusin attributes: the move makes the binding, and both handlers run");
+    probe_drop();
+    probe_modern_off=true;
+    probe_page(page,true);
+    probe_modern_off=false;
+    os64_ui_set_focus(&g.ui,probe_field("a")->w);
+    inputs_run();
+    check(!yonder_scripts_focused(g.page.scripts,&focused) && strcmp(probe_text_of("n"),"-")==0,
+          "focusin attributes: with the switch off, the move makes no binding");
+    probe_drop();
+}
+
 /* `change` is judged against the value a field held when it took the
  * focus: a field with a value of its own, left as it was, hears none,
  * after the field before it was edited and left. */
@@ -423,6 +452,7 @@ static void focus_blur_reads_value_case(void) {
 static void focus_cases(void) {
     focus_count_case();
     focus_move_makes_binding_case();
+    focus_in_out_attributes_case();
     focus_change_own_value_case();
     focus_blur_reads_value_case();
     focus_prevented_press_case();

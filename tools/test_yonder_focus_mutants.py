@@ -64,6 +64,15 @@ mutants = [
     ('move-makes-a-runtime-unasked', SCRIPTS,
      '        if ((handler_types(s) & fired) == 0)\n            return false;',
      '        (void)fired;', CASES),
+    ('move-misses-focusin-attributes', SCRIPTS,
+     '        if (s->options.modern)\n'
+     '            fired |= os64_dom_handler_bit("focusin") | os64_dom_handler_bit("focusout");\n',
+     '', CASES),
+    ('move-takes-focusin-in-classic', SCRIPTS,
+     '        if (s->options.modern)\n'
+     '            fired |= os64_dom_handler_bit("focusin")',
+     '        if (true)\n'
+     '            fired |= os64_dom_handler_bit("focusin")', CASES),
     ('focused-of-a-dead-binding', SCRIPTS,
      '    *focused = NULL;\n    if (s == NULL || s->dead || s->dom == NULL)\n        return false;',
      '    *focused = NULL;\n    if (s == NULL || s->dom == NULL)\n        return false;', CASES),

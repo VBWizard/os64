@@ -45,7 +45,9 @@ static bool attr_true(const os64_html_node_t *node, const char *name)
 }
 
 /* An editing host (HTML § 6.8.1): contenteditable true or plaintext-only,
- * on an element whose parent is not editable itself. */
+ * on an element whose parent is not editable itself. The parent is the
+ * node tree's: HTML's inherit state reads the parent element, so a shadow
+ * root's child, whose parent is the root, inherits nothing from the host. */
 static bool editing_host(const os64_html_node_t *node)
 {
     if (node->ns != OS64_HTML_NS_HTML || !attr_true(node, "contenteditable")) return false;
@@ -54,7 +56,7 @@ static bool editing_host(const os64_html_node_t *node)
 }
 
 /* A summary that is its details' summary: the details' first summary
- * child, which is what toggles it. */
+ * child in the node tree, which is what toggles it. */
 static bool details_summary(const os64_html_node_t *node)
 {
     if (!html_named(node->parent, OS64_HTML_TAG_DETAILS)) return false;
@@ -91,12 +93,22 @@ static bool focusable_kind(const os64_html_node_t *node)
     }
 }
 
-/* Inert (an `inert` ancestor, through shadow hosts) or hidden by a closed
- * details: the climb both tests take, once. */
-static bool shut_away(const os64_html_node_t *node)
+/* Inert (an `inert` ancestor) or hidden by a closed details: the climb
+ * both tests take, once, up the FLAT tree, because both are about what is
+ * rendered where: an input slotted into a shadow tree is inside the slot's
+ * inert wrapper or closed details, which its light ancestors never reach.
+ * A node the flat tree does not hold (a host's child assigned to no slot,
+ * a slot's fallback while something is assigned) climbs on to its
+ * shadow-including parent, so an inert ancestor above it still counts. */
+static const os64_html_node_t *shut_away_up(const os64_html_document_t *doc, const os64_html_node_t *node)
 {
-    for (const os64_html_node_t *below = node, *up = node; up != NULL;
-         below = up, up = os64_html_shadow_including_parent(up)) {
+    const os64_html_node_t *flat = os64_html_flat_parent(doc, node);
+    return flat != NULL ? flat : os64_html_shadow_including_parent(node);
+}
+
+static bool shut_away(const os64_html_document_t *doc, const os64_html_node_t *node)
+{
+    for (const os64_html_node_t *below = node, *up = node; up != NULL; below = up, up = shut_away_up(doc, up)) {
         if (up->kind != OS64_HTML_ELEMENT) continue;
         if (up->ns == OS64_HTML_NS_HTML && os64_html_attr_ns(up, NULL, "inert") != NULL) return true;
         if (up != node && html_named(up, OS64_HTML_TAG_DETAILS) && below->parent == up &&
@@ -124,20 +136,56 @@ static bool shown(os64_dom_t *dom, const os64_html_node_t *node)
 bool d_focusable(os64_dom_t *dom, const os64_html_node_t *node, bool person)
 {
     return node != NULL && node->kind == OS64_HTML_ELEMENT && d_in_window_tree(dom, node) &&
-           focusable_kind(node) && !d_control_disabled(node) && !shut_away(node) &&
+           focusable_kind(node) && !d_control_disabled(node) && !shut_away(dom->document, node) &&
            (person || shown(dom, node));
 }
 
-/* A shadow host whose root delegates focus gives it to the first focusable
- * element in its shadow tree, in shadow-including tree order (Chrome's
- * d04); NULL for none. */
+/* The node after `n` among `root`'s descendants in tree order: the node
+ * tree's, entering no shadow root and reaching no slotted node, which is
+ * the order HTML's focus delegate walks (Chrome's f14). */
+static const os64_html_node_t *delegate_next(const os64_html_node_t *root, const os64_html_node_t *n)
+{
+    if (n->first_child != NULL) return n->first_child;
+    for (; n != root; n = n->parent)
+        if (n->next != NULL) return n->next;
+    return NULL;
+}
+
+static const os64_html_node_t *delegate(os64_dom_t *dom, const os64_html_node_t *host, bool person);
+
+/* HTML's "get the focusable area" as far as a delegate asks it: what a
+ * host's root delegates to when it delegates, as focus() on the host
+ * would give it (focus_target), else `node` when it is focusable, else
+ * NULL. A host whose root does not delegate gives itself or nothing, so
+ * the walk never enters its shadow tree (Chrome's f13 A and C). */
+static const os64_html_node_t *focusable_area(os64_dom_t *dom, const os64_html_node_t *node, bool person)
+{
+    if (node->kind != OS64_HTML_ELEMENT) return NULL;
+    if (node->shadow_root != NULL && (node->shadow_root->shadow & OS64_HTML_SHADOW_DELEGATES_FOCUS) != 0)
+        return delegate(dom, node, person);
+    return d_focusable(dom, node, person) ? node : NULL;
+}
+
+/* HTML's focus delegate for a shadow host whose root delegates focus; NULL
+ * for none, and for a host whose root does not delegate. First the
+ * autofocus delegate: the first descendant with an `autofocus` attribute
+ * that has a focusable area (Chrome's f13 E and G); then the first
+ * descendant that has one. Both walk the root's descendants in tree order
+ * (delegate_next), and a nested host answers through its own root only
+ * when that delegates too (f13 B, D and F). */
 static const os64_html_node_t *delegate(os64_dom_t *dom, const os64_html_node_t *host, bool person)
 {
     const os64_html_node_t *root = host->shadow_root;
     if (root == NULL || (root->shadow & OS64_HTML_SHADOW_DELEGATES_FOCUS) == 0) return NULL;
-    for (const os64_html_node_t *at = os64_html_shadow_including_next(root, root); at != NULL;
-         at = os64_html_shadow_including_next(root, at))
-        if (d_focusable(dom, at, person)) return at;
+    for (const os64_html_node_t *at = delegate_next(root, root); at != NULL; at = delegate_next(root, at)) {
+        if (at->kind != OS64_HTML_ELEMENT || os64_html_attr_ns(at, NULL, "autofocus") == NULL) continue;
+        const os64_html_node_t *area = focusable_area(dom, at, person);
+        if (area != NULL) return area;
+    }
+    for (const os64_html_node_t *at = delegate_next(root, root); at != NULL; at = delegate_next(root, at)) {
+        const os64_html_node_t *area = focusable_area(dom, at, person);
+        if (area != NULL) return area;
+    }
     return NULL;
 }
 

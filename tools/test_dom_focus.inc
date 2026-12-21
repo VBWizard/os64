@@ -1,7 +1,7 @@
 /* THE FOCUS (libdom/focus.c; docs/design/pending/FOCUS.md): a case per row
  * of FOCUS.md § 1 that F1 covers, each named by the Chrome capture it
  * matches (c01 to c13, c16, c17, c21, d01 to d06, d10, b01 to b03, and a
- * person's presses p04, p08, p09 and p10, the f5 and f7 to f11 pages); § 2's test of what is
+ * person's presses p04, p08, p09 and p10, the f5 and f7 to f14 pages); § 2's test of what is
  * focusable, the style asked last and primed once a call; the person's
  * door (os64_dom_focus_at) with the host's `commit`, and the window's focus
  * adopted (os64_dom_focus_adopt); and the asks the host
@@ -237,8 +237,37 @@ static void dom_focus_shape_cases(void)
          * focusable element; a focus already inside stays. */
         "{const r=$('host2').attachShadow({mode:'open',delegatesFocus:true});r.innerHTML='<span>x</span><input id=i1><input id=i2>';"
         "$('host2').focus();is(r.activeElement,r.getElementById('i1'),'d04');"
-        "r.getElementById('i2').focus();$('host2').focus();is(r.activeElement,r.getElementById('i2'),'d04 stays')}",
-        "focus: c16, d02, d03, d04");
+        "r.getElementById('i2').focus();$('host2').focus();is(r.activeElement,r.getElementById('i2'),'d04 stays')}"
+        /* f12 (Chrome 159): inertness is the flat tree's. An input slotted
+         * under an inert wrapper in the shadow tree is not focused, one
+         * under a plain wrapper is, and so is one in the default slot. */
+        "{const h=document.createElement('div');h.innerHTML='<input id=s1 slot=s1><input id=s2 slot=s2><input id=s4>';"
+        "document.body.appendChild(h);const r=h.attachShadow({mode:'open'});"
+        "r.innerHTML='<div inert><slot name=s1></slot></div><div><slot name=s2></slot></div><slot></slot>';"
+        "$('b').focus();$('s1').focus();is(document.activeElement,$('b'),'f12 inert wrapper');"
+        "$('s2').focus();is(document.activeElement,$('s2'),'f12 plain wrapper');"
+        "$('s4').focus();is(document.activeElement,$('s4'),'f12 default slot');h.remove();"
+        /* A light child of an inert host that no slot takes is inert still. */
+        "const k=document.createElement('div');k.setAttribute('inert','');k.innerHTML='<input id=s5>';document.body.appendChild(k);"
+        "k.attachShadow({mode:'open'}).innerHTML='<div></div>';"
+        "$('b').focus();$('s5').focus();is(document.activeElement,$('b'),'f12 unassigned under an inert host');k.remove()}"
+        /* f13 and f14 (Chrome 159): the focus delegate walks its root's node
+         * tree, autofocus first; a nested host answers through its root only
+         * when that delegates, or as itself when focusable. */
+        "{const at=()=>{let a=document.activeElement;while(a&&a.shadowRoot&&a.shadowRoot.activeElement)a=a.shadowRoot.activeElement;return a?a.id:'null'};"
+        "const mk=(html,inner,d,light)=>{const h=document.createElement('div');h.innerHTML=light||'';document.body.appendChild(h);"
+        "const o=h.attachShadow({mode:'open',delegatesFocus:true});o.innerHTML=html;"
+        "if(inner)o.getElementById(inner[0]).attachShadow({mode:'open',delegatesFocus:d}).innerHTML=inner[1];return h};"
+        "const t=(h,want,name)=>{$('b').focus();h.focus();is(at(),want,name);h.remove()};"
+        "t(mk('<span id=na></span><input id=pa>',['na','<input id=ia>'],false),'pa','f13 a non-delegating host passed over');"
+        "t(mk('<span id=nb></span><input id=pb>',['nb','<input id=ib>'],true),'ib','f13 a delegating host first');"
+        "t(mk('<span id=nc tabindex=0></span><input id=pc>',['nc','<input id=ic>'],false),'nc','f13 a tabindex host is itself');"
+        "t(mk('<span id=nd></span><input id=pd>',['nd','<input id=idd autofocus>'],false),'pd','f13 no autofocus through a plain root');"
+        "t(mk('<input id=pe><input id=ae autofocus>'),'ae','f13 autofocus first');"
+        "t(mk('<span id=nf></span><input id=pf>',['nf','<input id=xf><input id=af autofocus>'],true),'af','f13 autofocus in a nested delegate');"
+        "t(mk('<input id=pg><span id=ng autofocus></span>',['ng','<input id=ig>'],true),'ig','f13 an autofocus host delegates');"
+        "t(mk('<slot></slot><input id=ph>',null,false,'<input id=lh>'),'ph','f14 a slotted input is not reached')}",
+        "focus: c16, d02, d03, d04, f12, f13, f14");
     fixture_free(&f);
     /* With the Modern Web off they are plain Events, and the steps the same. */
     f = focus_fixture(false);

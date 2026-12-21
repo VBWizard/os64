@@ -75,16 +75,42 @@ mutants = [
      '           (person || shown(dom, node));\n',
      '           (person || true || shown(dom, node));\n', CASES),
     ('focusable-disabled', FOCUS,
-     '           focusable_kind(node) && !d_control_disabled(node) && !shut_away(node) &&\n',
-     '           focusable_kind(node) && !shut_away(node) &&\n', CASES),
+     '           focusable_kind(node) && !d_control_disabled(node) && !shut_away(dom->document, node) &&\n',
+     '           focusable_kind(node) && !shut_away(dom->document, node) &&\n', CASES),
+    # Inertness is the flat tree's (Chrome's f12).
+    ('inert-climbs-the-light-tree', FOCUS,
+     '    return flat != NULL ? flat : os64_html_shadow_including_parent(node);\n',
+     '    return (void)flat, os64_html_shadow_including_parent(node);\n', CASES),
+    ('inert-climb-stops-off-the-flat-tree', FOCUS,
+     '    return flat != NULL ? flat : os64_html_shadow_including_parent(node);\n',
+     '    return flat;\n', CASES),
     ('focusable-outside-window-tree', FOCUS,
      '    return node != NULL && node->kind == OS64_HTML_ELEMENT && d_in_window_tree(dom, node) &&\n',
      '    return node != NULL && node->kind == OS64_HTML_ELEMENT &&\n', CASES),
-    # delegate()'s own test of the flag repeats its caller's, so breaking it
-    # changes nothing; the caller's is the rule.
+    # delegate()'s own test of the flag repeats its callers', so breaking it
+    # changes nothing; the callers' are the rule.
     ('plain-root-delegates', FOCUS,
      '    if (node->shadow_root != NULL && (node->shadow_root->shadow & OS64_HTML_SHADOW_DELEGATES_FOCUS) != 0) {\n',
      '    if (node->shadow_root != NULL) {\n', CASES),
+    # HTML's focus delegate (Chrome's f13 and f14).
+    ('delegate-walks-into-shadow-roots', FOCUS,
+     '    if (n->first_child != NULL) return n->first_child;\n',
+     '    if (n->shadow_root != NULL) return n->shadow_root;\n'
+     '    if (n->first_child != NULL) return n->first_child;\n', CASES),
+    ('delegate-plain-host-not-itself', FOCUS,
+     '    if (node->shadow_root != NULL && (node->shadow_root->shadow & OS64_HTML_SHADOW_DELEGATES_FOCUS) != 0)\n'
+     '        return delegate(dom, node, person);\n',
+     '    if (node->shadow_root != NULL)\n'
+     '        return delegate(dom, node, person);\n', CASES),
+    ('delegate-no-autofocus-step', FOCUS,
+     '        if (at->kind != OS64_HTML_ELEMENT || os64_html_attr_ns(at, NULL, "autofocus") == NULL) continue;\n',
+     '        if (at->kind != OS64_HTML_ELEMENT || os64_html_attr_ns(at, NULL, "autofocus") == NULL || 1) continue;\n',
+     CASES),
+    ('delegate-nested-delegate-ignored', FOCUS,
+     '    if (node->kind != OS64_HTML_ELEMENT) return NULL;\n'
+     '    if (node->shadow_root != NULL && (node->shadow_root->shadow & OS64_HTML_SHADOW_DELEGATES_FOCUS) != 0)\n'
+     '        return delegate(dom, node, person);\n',
+     '    if (node->kind != OS64_HTML_ELEMENT) return NULL;\n', CASES),
     ('delegating-host-moves-a-focus-inside', FOCUS,
      '        if (now != NULL && os64_html_retarget(now, node) == node && now != node) return now;\n',
      '        (void)now;\n', CASES),

@@ -3838,6 +3838,11 @@ static bool focus_move(yonder_scripts_t *s, const os64_html_node_t *node, os64_d
     if (s->dom == NULL) {
         os64_dom_handler_mask_t fired = os64_dom_handler_bit("focus") | os64_dom_handler_bit("blur") |
                                         os64_dom_handler_bit("change");
+        // focusin's and focusout's attributes are handlers with the Modern
+        // Web switch on alone (libdom's handler_on): with it off they are
+        // ordinary attributes, and a runtime made for one would run nothing.
+        if (s->options.modern)
+            fired |= os64_dom_handler_bit("focusin") | os64_dom_handler_bit("focusout");
         if ((handler_types(s) & fired) == 0)
             return false;
         s->focus_moving = true;

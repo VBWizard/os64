@@ -243,9 +243,15 @@ document's `activeElement` retargets to the host (libdom's `active_element`
 already does), `ShadowRoot.activeElement` names the inner element while
 focus is in that tree and null after, and the events dispatched at the
 inner element are retargeted by the ordinary event path. A shadow host with
-`delegatesFocus` given `focus()` focuses its first focusable descendant in
-the shadow tree (d04); without it, it is not focusable unless its own kind
-makes it so.
+`delegatesFocus` given `focus()` focuses HTML's focus delegate (d04, f13):
+the first descendant of its root, in the node tree's order, with an
+`autofocus` attribute and a focusable area, else the first with one; a
+nested host's focusable area is what its own root delegates to when that
+delegates, else the host itself if focusable, so a non-delegating root is
+never entered, and a slotted light node is never reached (f14). Without
+`delegatesFocus` a host is not focusable unless its own kind makes it so.
+Inertness and a closed details are asked up the FLAT tree (f12): an input
+slotted under an inert wrapper in the shadow tree is inert.
 
 ## 5. When focus leaves on its own
 
