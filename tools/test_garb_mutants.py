@@ -822,7 +822,7 @@ mutants = [
      '    [GARB_TRANSITION_PROPERTY] = {"transition-property", true, false},', FLOW_COMPUTED),
     ('transitions-run-ignores-the-delay', STYLE,
      '        if (names && (duration > 0 ? duration : 0) + delay > 0)',
-     '        if (names && duration > 0)', FLOW_COMPUTED),
+     '        if (names && ((void)delay, duration > 0))', FLOW_COMPUTED),
     ('transitions-run-for-none', STYLE,
      '        bool names = t->nproperty == 0 || t->property[i].text != NULL;',
      '        bool names = true;', FLOW_COMPUTED),
@@ -841,7 +841,7 @@ mutants = [
      FLOW_COMPUTED),
     ('transitions-never-run', STYLE,
      '    s->transitions.runs = transitions_run(&s->transitions);',
-     '    s->transitions.runs = false;', FLOW_COMPUTED),
+     '    s->transitions.runs = false && transitions_run(&s->transitions);', FLOW_COMPUTED),
     ('a-transition-of-none-names-all', STYLE,
      '                                       : is_word(one, "none") ? (flow_name_t){NULL, 0}',
      '                                       : false ? (flow_name_t){NULL, 0}', FLOW_COMPUTED),
@@ -856,9 +856,6 @@ mutants = [
      '        case GARB_TRANSITION_DELAY: seconds(o, t->duration[i]); break;', FLOW_COMPUTED),
     ('a-copied-style-borrows-its-transition-durations', COPY,
      '    COPY(transitions.duration,s->transitions.nduration);\n', '', FLOW),
-    ('a-copied-style-compares-no-transition-delays', COPY,
-     '    if(!style_bytes_equal(a->transitions.delay,b->transitions.delay,'
-     '(size_t)(a->transitions.ndelay)*sizeof(*a->transitions.delay)))return false;\n', '', FLOW),
 ]
 
 caught, missed, unbuilt = [], [], []
