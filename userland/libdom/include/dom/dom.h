@@ -1581,7 +1581,8 @@ typedef struct {
  * past its end still says RUNNING and its clock tells; whether the host
  * has settled it (a frame's step saw it end or cancelled, so a listener
  * that comes after hears nothing of it), after which it goes at the host's next
- * layout; when the style change event that made it was;
+ * layout; when the style change event that made it was; whether that
+ * event made it finished (the host's animations off: it ran at once);
  * whether it has a start (none while pending, nor for one cancelled then)
  * and that start; its delay, its active duration and when it was
  * cancelled. Every time is on now_ms's clock. */
@@ -1593,7 +1594,7 @@ typedef struct {
     const char *property;
     size_t property_len;
     int32_t state;
-    bool settled, started;
+    bool settled, born_finished, started;
     double made_ms, start_ms, delay_ms, active_ms, cancel_ms;
 } os64_dom_css_transition_t;
 typedef struct {
@@ -1631,6 +1632,12 @@ typedef struct {
  * timeline-scheduling methods refuse with InvalidStateError; exported object
  * identity and pure retained effect/time data remain available. */
 void os64_dom_set_css_animations(os64_dom_t *dom, const os64_dom_css_animations_t *css);
+/* A tripwire: how many CSS transitions went from the host's list while
+ * the step that last listed them saw them before or in their active
+ * interval. The host keeps a record until a step has listed it
+ * finished or cancelled (TRANSITIONS.md § 8), so the expected number is 0;
+ * each one counted was sent its cancel at the step that found it gone. */
+uint64_t os64_dom_transitions_unlisted(const os64_dom_t *dom);
 
 /* INTERSECTION OBSERVATIONS (Intersection Observer § 3.2.8, run from HTML's
  * "update the rendering"; INTERSECTION_OBSERVER.md). The binding keeps the

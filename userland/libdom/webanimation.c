@@ -3094,9 +3094,11 @@ static void tr_queue(os64_dom_t *dom, const DWaTrSeen *s, const char *type, doub
  * and now (TRANSITIONS.md § 7's table), each scheduled on the host's clock
  * at its boundary: run at its start (when the style change made it, for
  * one cancelled before it had a start), start where its delay ends, end
- * at its end, cancel when it was cancelled. Transitions one frame started
- * so share their times, and composite order sorts them. `quiet` takes
- * where it is and owes nothing; one with no start yet keeps its phase. */
+ * at its end, cancel when it was cancelled; one the change made finished
+ * ran at once, so all of its at the change, which puts them before any of
+ * a later change's. Transitions one frame started so share their times,
+ * and composite order sorts them. `quiet` takes where it is and owes
+ * nothing; one with no start yet keeps its phase. */
 static void tr_events(os64_dom_t *dom, const os64_dom_css_transition_t *r, int32_t place, double now, bool quiet)
 {
     DWaTrSeen *s = tr_seen_of(dom, r);
@@ -3116,6 +3118,7 @@ static void tr_events(os64_dom_t *dom, const os64_dom_css_transition_t *r, int32
     double run_at = s->started ? s->start : r->made_ms;
     double start_at = run_at + (s->started ? fmax(s->delay, 0) : 0);
     double end_at = s->start + s->delay + s->active;
+    if (r->born_finished) run_at = start_at = end_at = r->made_ms;
     if (phase == TR_CANCELLED) {
         /* Never seen started: its run, and its start if it was in its
          * active interval when cancelled (a pending one is at local time
@@ -3141,10 +3144,11 @@ static void tr_events(os64_dom_t *dom, const os64_dom_css_transition_t *r, int32
  * queued, in the host's composite order; in the first step that hears a
  * listener, a record the style change made at or before `since`, or one
  * the host has settled (a step saw it end or cancelled with nobody
- * listening), is taken where it stands. A seen one that went from the
- * list while last seen before or active (its element removed, or its
- * record dropped before a step saw it end or cancelled) is sent its
- * cancel at the step, in the order the host last listed them. */
+ * listening), is taken where it stands. The host keeps a record until a
+ * step has listed it finished or cancelled, so a seen one that went from
+ * the list while last seen before or active is the host's fault: it is
+ * counted (os64_dom_transitions_unlisted) and sent its cancel at the
+ * step, in the order the host last listed them. */
 static void tr_step(os64_dom_t *dom, const os64_dom_css_animations_t *h, bool seeding, double now, double since,
                     uint32_t pass)
 {
@@ -3163,8 +3167,10 @@ static void tr_step(os64_dom_t *dom, const os64_dom_css_animations_t *h, bool se
             if (s->pass != pass && s->place >= next && (first == NULL || s->place < first->place)) first = s;
         }
         if (first == NULL) break;
-        if (first->phase == TR_BEFORE || first->phase == TR_ACTIVE)
+        if (first->phase == TR_BEFORE || first->phase == TR_ACTIVE) {
+            dom->wa_tr_unlisted++;
             tr_queue(dom, first, "transitioncancel", tr_active_at(first, now), now);
+        }
         if (first->place == INT32_MAX) break;
         next = first->place + 1;
     }
@@ -3318,6 +3324,11 @@ void os64_dom_set_css_animations(os64_dom_t *dom, const os64_dom_css_animations_
     if (dom == NULL || d_provider_busy(dom) || dom->departure_finishing || dom->departure_finished) return;
     if (css != NULL) dom->wa_css = *css;
     else os64_memset(&dom->wa_css, 0, sizeof(dom->wa_css));
+}
+
+uint64_t os64_dom_transitions_unlisted(const os64_dom_t *dom)
+{
+    return dom != NULL ? dom->wa_tr_unlisted : 0;
 }
 
 /* Each binding keeps its creation-ordered records. Merge their heads by the

@@ -1823,9 +1823,11 @@ void flow_timeline_transition_counts(const flow_timeline_t *t, flow_transition_c
 // as recorded, so a running one past its end still says RUNNING and its
 // clock tells; whether a frame's update has seen it finished or cancelled
 // (flow_timeline_settle); when the style change event that made it was;
-// whether it has a start (a pending one has none, nor one cancelled while
-// pending), and that start, on the face's clock; its delay and its active
-// duration (the reversing factor in it); and when it was cancelled.
+// whether that event made it finished (yonder's animations off), when its
+// start is the change's time less its delay and duration; whether it has
+// a start (a pending one has none, nor one cancelled while pending), and
+// that start, on the face's clock; its delay and its active duration (the
+// reversing factor in it); and when it was cancelled.
 typedef enum {
     FLOW_TRANSITION_PENDING, FLOW_TRANSITION_RUNNING, FLOW_TRANSITION_FINISHED, FLOW_TRANSITION_CANCELLED
 } flow_transition_state_t;
@@ -1835,7 +1837,7 @@ typedef struct {
     const char *property;
     uint32_t property_len;
     flow_transition_state_t state;
-    bool reported, started;
+    bool reported, born_finished, started;
     double made_ms, start_ms, delay_ms, active_ms, cancel_ms;
 } flow_css_transition_t;
 int32_t flow_timeline_transitions(const flow_timeline_t *t);

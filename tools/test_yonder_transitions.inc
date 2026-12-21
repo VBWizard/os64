@@ -356,6 +356,65 @@ static void transitions_event_cases(void) {
           "transitions events read in a step: the cancel its layout made, at its time, the frame after");
     probe_drop();
 
+    /* A FINISHED RECORD NO STEP HAS LISTED is carried, superseded, until a
+     * step lists it, which sends its end before any event of what replaced
+     * it (§ 8). A change laid out after its end and before the next
+     * frame's step: its end, then the new one's run and start. */
+    const char *const tr_kept_log="-transitionrun:width:0|transitionstart:width:0|transitionend:width:0.1|"
+                                  "transitionrun:width:0|transitionstart:width:0|";
+    now_ms=1000;
+    probe_page(TR_EVENTS_PAGE "</script>",true);
+    script_turn();
+    check(os64_html_set_attr(g.page.way.doc,probe_id("a"),"class","off",3)==OS64_HTML_OK && script_rebuild(),
+          "transitions events superseded: a class change is laid out");
+    tr_window_pass(1016);
+    tr_window_pass(1100);
+    now_ms=1120;
+    check(os64_html_set_attr(g.page.way.doc,probe_id("a"),"class","",0)==OS64_HTML_OK && script_rebuild(),
+          "transitions events superseded: another change after its end, before a frame");
+    tr_window_pass(1132);
+    check(os64_streq(probe_text_of("log"),tr_kept_log),
+          "transitions events superseded: its end, then the new one's run and start");
+    probe_drop();
+    /* Hidden just after its end: its end, and no cancel. */
+    now_ms=1000;
+    probe_page(TR_EVENTS_PAGE "</script>",true);
+    script_turn();
+    check(os64_html_set_attr(g.page.way.doc,probe_id("a"),"class","off",3)==OS64_HTML_OK && script_rebuild(),
+          "transitions events hidden after the end: a class change is laid out");
+    tr_window_pass(1016);
+    tr_window_pass(1100);
+    now_ms=1120;
+    check(os64_html_set_attr(g.page.way.doc,probe_id("a"),"style","display:none",12)==OS64_HTML_OK && script_rebuild(),
+          "transitions events hidden after the end: the element is no longer rendered");
+    tr_window_pass(1132);
+    check(os64_streq(probe_text_of("log"),"-transitionrun:width:0|transitionstart:width:0|transitionend:width:0.1|"),
+          "transitions events hidden after the end: its end and no cancel");
+    check(os64_dom_transitions_unlisted(yonder_scripts_binding(g.page.scripts))==0,
+          "transitions events hidden after the end: none went from the list unlisted");
+    probe_drop();
+    /* A covered window: no frame while it ends and is changed again; at
+     * the first frame after, its end, then the new one's run and start. */
+    now_ms=1000;
+    probe_page(TR_EVENTS_PAGE "</script>",true);
+    script_turn();
+    check(os64_html_set_attr(g.page.way.doc,probe_id("a"),"class","off",3)==OS64_HTML_OK && script_rebuild(),
+          "transitions events covered: a class change is laid out");
+    tr_window_pass(1016);
+    g.covered=true;
+    now_ms=1150;
+    check(os64_html_set_attr(g.page.way.doc,probe_id("a"),"class","",0)==OS64_HTML_OK && script_rebuild(),
+          "transitions events covered: another change while covered, after its end");
+    bool covered_ready=script_turn();
+    if(transitions_settle_owed(covered_ready)) transitions_settle();
+    g.covered=false;
+    tr_window_pass(1216);
+    check(os64_streq(probe_text_of("log"),tr_kept_log),
+          "transitions events covered: its end, then the new one's run and start");
+    check(os64_dom_transitions_unlisted(yonder_scripts_binding(g.page.scripts))==0,
+          "transitions events covered: none went from the list unlisted");
+    probe_drop();
+
     /* Animations off (§ 6): born finished, and its three events at once. */
     s_animations=false;
     now_ms=1000;
@@ -367,6 +426,21 @@ static void transitions_event_cases(void) {
     tr_window_pass(1016);
     check(os64_streq(probe_text_of("log"),"-transitionrun:width:0|transitionstart:width:0|transitionend:width:0.1|"),
           "transitions events off: run, start and end in one frame");
+    probe_drop();
+    /* Two changes before a frame: each born finished, the first superseded
+     * and kept, and both heard whole. */
+    now_ms=1000;
+    probe_page(TR_EVENTS_PAGE "</script>",true);
+    script_turn();
+    check(os64_html_set_attr(g.page.way.doc,probe_id("a"),"class","off",3)==OS64_HTML_OK && script_rebuild(),
+          "transitions events off twice: a class change is laid out");
+    now_ms=1005;
+    check(os64_html_set_attr(g.page.way.doc,probe_id("a"),"class","",0)==OS64_HTML_OK && script_rebuild(),
+          "transitions events off twice: and changed back before a frame");
+    tr_window_pass(1016);
+    check(os64_streq(probe_text_of("log"),"-transitionrun:width:0|transitionstart:width:0|transitionend:width:0.1|"
+                     "transitionrun:width:0|transitionstart:width:0|transitionend:width:0.1|"),
+          "transitions events off twice: run, start and end of each");
     probe_drop();
     /* And a listener's read inside the step makes another, born finished,
      * which the step never listed; the listener's next write is laid out

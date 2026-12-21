@@ -255,14 +255,37 @@ static void transition_change_cases(void)
     expect_near("transitions: a second reversal is shortened by both factors", trans_opacity(&t, "a"), 438, 2);
     close_trans(&t);
 
-    // Rule 2: a finished record whose end is no longer the value is dropped
-    // at the event that changes it, a frame or not since it finished.
+    // Rule 2: a finished record whose end is no longer the value leaves the
+    // element's completed transitions at the event that changes it, and is
+    // kept, superseded, until a frame's update has seen it end: its end is
+    // owed. Its end is the new transition's start, and it lays nothing
+    // after; the layout after the frame that settles it leaves it out.
     trans_open(&t, TR_STYLE "#a{transition:opacity 100ms linear}#a.off{opacity:0}#a.off.half{opacity:.5}</style>"
                             "<div id=a></div>", 0);
     trans_set(&t, "a", "class", "off", 0);
     trans_frame(&t, 0);
     trans_set(&t, "a", "class", "off half", 150);
-    expect_int("transitions: a finished record with an old end is dropped", f_timeline_records(t.m.tl), 1);
+    expect_int("transitions: a finished record superseded before a frame saw it is kept",
+               f_timeline_records(t.m.tl), 2);
+    expect_int("transitions: the new one starts from the superseded one's end", trans_opacity(&t, "a"), 0);
+    trans_frame(&t, 166);
+    expect_near("transitions: and runs from it", trans_opacity(&t, "a"), 0, 1);
+    trans_frame(&t, 216);
+    expect_int("transitions: the layout after the frame that saw it end leaves it out",
+               f_timeline_records(t.m.tl), 1);
+    expect_near("transitions: the new one half way", trans_opacity(&t, "a"), 250, 1);
+    close_trans(&t);
+    // A superseded record kept lays nothing: superseded by a change that
+    // starts nothing (its value jumps to .5), the next change before a
+    // frame starts from .5, not from the superseded one's end.
+    trans_open(&t, TR_STYLE "#a{transition:opacity 100ms linear}#a.off{opacity:0}"
+                            "#a.off.none{opacity:.5;transition:none}</style><div id=a></div>", 0);
+    trans_set(&t, "a", "class", "off", 0);
+    trans_frame(&t, 0);
+    trans_set(&t, "a", "class", "off none", 150);
+    expect_int("transitions: superseded by a change that starts nothing, kept", f_timeline_records(t.m.tl), 1);
+    trans_set(&t, "a", "class", "off", 155);
+    expect_int("transitions: a superseded record lays nothing into the next change", trans_opacity(&t, "a"), 500);
     close_trans(&t);
 
     // Turned off, born finished at its end: an event before a frame has
@@ -372,6 +395,25 @@ static void transition_life_cases(void)
     trans_frame(&t, 300);
     expect_int("transitions: seen, the cancelled records are gone", f_timeline_records(t.m.tl), 0);
     expect_int("transitions: seen, each cancel is counted once", (long)trans_counts(&t).cancelled, 2);
+    close_trans(&t);
+
+    // Hidden just after its end, before a frame's update saw it end: it
+    // finished, so it is kept finished, not cancelled, until a frame sees
+    // its end, and goes at the layout after.
+    trans_open(&t, TR_STYLE "#a{transition:opacity 100ms linear}.off{opacity:0}.gone{display:none}</style>"
+                            "<div id=a></div>", 0);
+    trans_set(&t, "a", "class", "off", 0);
+    trans_frame(&t, 0);
+    trans_set(&t, "a", "class", "off gone", 105);
+    flow_css_transition_t hid;
+    expect("transitions: hidden after its end, it is kept",
+           flow_timeline_transitions(t.m.tl) == 1 && flow_timeline_transition_at(t.m.tl, 0, &hid) &&
+               hid.state != FLOW_TRANSITION_CANCELLED, NULL);
+    trans_frame(&t, 116);
+    expect_int("transitions: hidden after its end, it is seen finished", (long)trans_counts(&t).finished, 1);
+    expect_int("transitions: and not cancelled", (long)trans_counts(&t).cancelled, 0);
+    trans_frame(&t, 132);
+    expect_int("transitions: and goes at the layout after", f_timeline_records(t.m.tl), 0);
     close_trans(&t);
 
     // A layout that is no style change event (a parser's sheet, a zoom

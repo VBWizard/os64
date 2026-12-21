@@ -204,7 +204,9 @@ A running record is carried into each new timeline while its element is
 styled with the property's transition still named; a finished one until
 the first layout at or after its end time is shown (that tree's own style
 then holds the end value, which is what the next before-change style
-reads) and its end has been through a frame's update; a cancelled one
+reads) and its end has been through a frame's update; a finished one a
+change superseded (rule 2) or whose element went, superseded, laying
+nothing, until a frame's update has listed its end; a cancelled one
 until the frame's update after its cancel has run (`flow_timeline_settle`,
 § 7), so that a transition started and cancelled between two frames still
 sends its events (Chrome c08: run, start and cancel all sent for one
@@ -241,7 +243,13 @@ words (`transition.c`):
    reversing-adjusted start value the start value, factor 1, pending
    (§ 7). With animations off it is born finished instead (§ 6).
 2. A finished record whose end value differs from the after-change value
-   is dropped.
+   leaves the element's completed transitions: it lays nothing into a
+   later before-change style and blocks no start (`F_TR_OUTDATE`). It
+   finished, and a page waiting on its `transitionend` must hear it, so
+   the record is kept, superseded, until a frame's update step has listed
+   it finished, which sends its end (with its run and start first if they
+   were never sent), elapsed its duration, before any event of the record
+   that replaced it; the next layout after that leaves it out.
 3. A running record of a property no longer named is **cancelled**
    (Chrome c05).
 4. A running record whose end value differs from the after-change value:
@@ -264,27 +272,33 @@ Elements that stop running transitions (removed from the document,
 styled `display: none`, or inside such an element) cancel their running
 records when the layout ends its timeline (`f_timeline_end`, which finds
 their records unmet): Chrome c06 and c19 send `transitioncancel`, at the
-removed element itself.
+removed element itself. A finished record of such an element that no
+frame's update has listed is kept superseded, as rule 2 keeps one, and
+sends its end, not a cancel.
 
 ### The lifecycle of one transition
 
 States: NONE (no record), PENDING (made, no frame has given it a start
 time), DELAY (started, the delay not run), RUNNING (in its active
 interval; a reversed transition is a running one whose factor is below 1),
-FINISHED (past its end, kept until a layout at its end is shown),
-CANCELLED (kept until the next frame's update). Events are listed in the
-order sent; "run, start" means both at that frame's update.
+FINISHED (past its end, kept until a frame's update has listed it
+finished and a layout at its end is shown; superseded, laying nothing,
+when a change or its element's going came first), CANCELLED (kept until
+the next frame's update). Events are listed in the order sent; "run,
+start" means both at that frame's update. In the FINISHED column, "its
+end if unsent" is the end of a record no frame's update has listed yet,
+sent before anything that replaced it.
 
 | What happens | NONE | PENDING | DELAY | RUNNING | FINISHED | CANCELLED |
 |---|---|---|---|---|---|---|
-| The value changes to a new value | Rule 1: PENDING; at the next frame run (and start, with no positive delay) | Retargeted (4c): this CANCELLED, a new PENDING; cancel, then run, start | Retargeted: cancel (elapsed 0), then run of the new | Retargeted: cancel (elapsed = active time), then run, start of the new (Chrome c20 sees only the last of two writes in one task) | Rule 2 drops it; rule 1 starts a new: run, start | Rule 1 as from NONE |
-| The value changes back to the start value | — | Cancelled (4a: its current value is still its start value): run, start (with no positive delay), cancel; nothing new (Chrome c08) | Cancelled (4a, the same reason): cancel, elapsed 0; nothing new | Reversed (4b): cancel, then run, start of the shortened one; its end's `elapsedTime` is the shortened duration (Chrome c04: 0.1833 for a reverse at 183 ms of 400; c27: reversed twice, factor 0.8335) | Rule 1 starts a new one back | as NONE |
-| The property leaves `transition-property` (or `transition: none`) | — | CANCELLED: run, start (with no positive delay), cancel | CANCELLED: cancel | CANCELLED: cancel (Chrome c05) | dropped at the next layout, nothing sent | — |
+| The value changes to a new value | Rule 1: PENDING; at the next frame run (and start, with no positive delay) | Retargeted (4c): this CANCELLED, a new PENDING; cancel, then run, start | Retargeted: cancel (elapsed 0), then run of the new | Retargeted: cancel (elapsed = active time), then run, start of the new (Chrome c20 sees only the last of two writes in one task) | Rule 2 supersedes it; rule 1 starts a new: its end if unsent, then run, start of the new | Rule 1 as from NONE |
+| The value changes back to the start value | — | Cancelled (4a: its current value is still its start value): run, start (with no positive delay), cancel; nothing new (Chrome c08) | Cancelled (4a, the same reason): cancel, elapsed 0; nothing new | Reversed (4b): cancel, then run, start of the shortened one; its end's `elapsedTime` is the shortened duration (Chrome c04: 0.1833 for a reverse at 183 ms of 400; c27: reversed twice, factor 0.8335) | Rule 2 supersedes it, rule 1 starts a new one back: its end if unsent, then run, start | as NONE |
+| The property leaves `transition-property` (or `transition: none`) | — | CANCELLED: run, start (with no positive delay), cancel | CANCELLED: cancel | CANCELLED: cancel (Chrome c05) | its end if unsent; then gone at the next layout | — |
 | The duration becomes 0, value unchanged | — | goes on | goes on | goes on (rule 5) | — | — |
-| The duration is 0 and the value changes | nothing starts | cancelled (4a) | cancelled: cancel | cancelled: cancel | dropped | — |
-| The value changes between values that do not interpolate | nothing starts, the value jumps (Chrome c12 `float`, c17 `width: auto` to a length) | cancelled (4a) | cancelled: cancel | cancelled: cancel | dropped | — |
-| The element leaves the document | — | CANCELLED | CANCELLED: cancel | CANCELLED: cancel, at the removed element (Chrome c19) | dropped, nothing sent | its cancel is still sent |
-| `display: none` on it or an ancestor | — | CANCELLED | CANCELLED: cancel | CANCELLED: cancel (Chrome c06) | dropped | sent |
+| The duration is 0 and the value changes | nothing starts | cancelled (4a) | cancelled: cancel | cancelled: cancel | superseded (rule 2): its end if unsent | — |
+| The value changes between values that do not interpolate | nothing starts, the value jumps (Chrome c12 `float`, c17 `width: auto` to a length) | cancelled (4a) | cancelled: cancel | cancelled: cancel | superseded (rule 2): its end if unsent | — |
+| The element leaves the document | — | CANCELLED | CANCELLED: cancel | CANCELLED: cancel, at the removed element (Chrome c19) | superseded: its end if unsent, no cancel | its cancel is still sent |
+| `display: none` on it or an ancestor | — | CANCELLED | CANCELLED: cancel | CANCELLED: cancel (Chrome c06) | superseded: its end if unsent, no cancel | sent |
 | `display: none` to shown, with a change | nothing starts (Chrome c07) | — | — | — | — | — |
 | A script cancels its `CSSTransition` (T4) | — | CANCELLED: cancel | CANCELLED: cancel | CANCELLED: cancel | nothing sent (§ 7) | — |
 | The zoom changes | nothing starts | FINISHED at once: run, start, end (full duration) | FINISHED: start, end | FINISHED: end (full duration) | — | — |
@@ -646,8 +660,15 @@ window. Transitions ride the same paths:
 - **`display: none` and removal cancel** (Chrome o10, o11): the record
   is cancelled with the element's box, and the step sends
   `transitioncancel` for a record it last saw before or active, with the
-  active time at the cancel (for a record that left the host's list
-  without the step seeing it cancelled, at the step).
+  active time at the cancel. One that had finished by the clock and that
+  no step has listed is kept superseded and sends its end instead.
+- **A record's events are owed until a frame's update step has listed it
+  in the state it is in**, and nothing else marks it seen or drops it: the
+  host settles only what its step listed (§ 7), libflow drops only a
+  settled record, and a finished record a change superseded before a step
+  saw it end is carried, laying nothing, until one does (§ 5 rule 2). A
+  record that leaves the list unlisted breaks that; libdom counts it
+  (`os64_dom_transitions_unlisted`) and sends its cancel at the step.
 - **`TransitionEvent`** (constructor with `propertyName`, `elapsedTime`,
   `pseudoElement` and their defaults, Chrome s16), and the handler slots
   `ontransitionrun`, `ontransitionstart`, `ontransitionend`,
@@ -808,6 +829,7 @@ a zoom, a frame) is in § 12 or follows a ruling (§ 14).
 | A script's `<link>` inserted before the parse ended (§ 6) | Counted as the parser's: its arrival after the first layout starts nothing |
 | A property whose CSS animation ends at the same change that names its transition (ruled, § 14 Q7) | It jumps from the value underneath, where Chrome starts from the animation's value at that moment (§ 3) |
 | Two cancelled transitions of one property between two frames | Only the later one's run, start and cancel are sent (a record per element and longhand waits for the frame) |
+| A change, or the element's going, after a transition's end by the clock and before the frame whose step would send its end (§ 5 rule 2) | Its `transitionend` is sent, elapsed its duration, before anything of what replaced it: it finished by yonder's clock. Chrome's transition is timed by the frame's time, which had not reached the end when the change came, so Chrome cancels it there instead (`transitioncancel` at the active time it reached) |
 | A zoom during a transition (ruled, § 14 Q1) | It finishes at once: the end value, `transitionend` with the full duration, where Chrome's goes on |
 | CSS animations with yonder's animations off (DEBTS.md row) | No `animationend`, so a page waiting for it waits |
 | A transition through `auto` (`interpolate-size`) | Discrete: nothing starts (Chrome does the same without `interpolate-size`) |
@@ -1015,7 +1037,8 @@ get (§ 6); what a running transition costs, and the reading's line
   style has `runs` or which has a record: the before-change style is the
   tree on screen's style for the element with each record's value at the
   layout's time laid in (`f_transitions_before`; a finished record's end,
-  since the tree may hold a value from before it), the after-change style
+  since the tree may hold a value from before it, but not an outdated or
+  superseded one's, § 5 rule 2), the after-change style
   the element's computed one, and what an animation sets is not compared.
   `flow_env_t` gains `transitions_from` (the tree on screen, given for a
   style change event), `animations_off` (each start born finished,
@@ -1121,7 +1144,8 @@ get (§ 6); what a running transition costs, and the reading's line
   caller. Cases: libflow `--transitions` gained the inherited shapes, the
   two outdating shapes, the coordinated lists (a longhand named twice, a
   shorthand named, names past the durations and delays), a second
-  reversal, a finished record dropped by a change before its frame, a
+  reversal, a finished record superseded by a change before its frame
+  (dropped then; T3 keeps it until a step has listed its end), a
   seen cancel dropped, and the frames case now lays the parent and the
   frame out in turn through one environment; the scripts host gained
   `tools/test_yonder_transitions.inc` (`YONDER_TRANSITIONS_ONLY=1`): a
@@ -1201,8 +1225,14 @@ get (§ 6); what a running transition costs, and the reading's line
   `webkitTransitionEnd`; `tr_events` applies § 7's phase table and queues
   each event at its scheduled time through the CSS animations' queue,
   sorted stably by time and dispatched with `TransitionEvent`'s
-  prototype. A seen record gone from the host's list, last seen before or
-  active, is sent its cancel at the step. `css_due` asks for a step at
+  prototype. The host keeps every record until a step has listed it
+  finished or cancelled, so a seen record gone from its list, last seen
+  before or active, is the host's fault: counted
+  (`os64_dom_transitions_unlisted`, the end of yonder's `transitions`
+  reading line, whose expected number is 0) and sent its cancel at the
+  step. A record the change made finished (animations off) sends its run,
+  start and end at the change's time, so a later change's come after
+  them. `css_due` asks for a step at
   once when listening begins, the host's records change, or a record waits
   for its start, and otherwise at the next boundary a seen record crosses;
   `keep_restless` refuses a window's keep while the table holds a record.
@@ -1262,10 +1292,30 @@ get (§ 6); what a running transition costs, and the reading's line
   no further (`fmt.c`; it measured the whole string first, which ran off
   the end of a transition's unterminated name in yonder's reading, under
   ASan in the WPT run), with cases in `tools/test_fmt_host.c`.
+- **The architect's cold read** held every route against one rule: a
+  record's events are owed until a frame's update step has listed it in
+  the state it is in (§ 8). The settle runs only after a step that did not
+  lay its document out (`Page.tree_given`, § 7). A finished record a
+  change or its element's going superseded before a step listed it is
+  kept, laying nothing, and sends its end before its replacement's events
+  (§ 5 rule 2, `F_TR_OUTDATE`; a change no longer drops a record); a born-finished
+  record's events are scheduled at its change, so two changes before one
+  frame send each one's whole, in turn. libdom's path for a record gone
+  from the list became a counted tripwire (`os64_dom_transitions_unlisted`,
+  the end of yonder's `transitions` reading line). Cases: libflow's
+  superseded record kept, laying nothing, and an element hidden just after
+  its end; the scripts host's change after the end and before the frame,
+  the element hidden then, the covered window, animations off with two
+  changes in one frame, and a listener's read in a step, with frames off,
+  and in a frame's document (`frames_motion_transition_events`); the DOM
+  host's cancel listed a step late before its replacement's run, the
+  superseded end before its replacement's run, two born finished in turn,
+  and the tripwire counting one dropped running.
 - **Mutants written, not run**: `tools/test_transitions_mutants.py`
   gained 21 breaks of the step, the seen table, the scheduling, the sort,
-  the keep, yonder's listing and its settle (86 in all), every anchor
-  found once.
+  the keep, yonder's listing and its settle, and the cold read's breaks
+  of the superseded record, born finished's times and the tripwire (93 in
+  all), every anchor found once.
   `test_web_animations_mutants.py` has its anchors moved where T3 and the
   T2 review changed the lines; 15 of its anchors, and 48 of
   `test_motion_mutants.py`'s, were already stale where this branch began

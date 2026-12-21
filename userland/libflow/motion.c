@@ -113,8 +113,10 @@ struct FRecord {
     bool transition;
     garb_prop_t prop;
     FTrState state;
-    // outdated: a layout that did not compare left it finished with its
-    // end not its element's value (F_TR_OUTDATE).
+    // outdated: finished with its end not its element's value, superseded
+    // by a change (rule 2), left so by a layout that did not compare, or
+    // its element gone; kept until a frame's update has seen it end
+    // (F_TR_OUTDATE).
     bool born_finished, reported, outdated;
     double factor, cancel_ms, made_ms;
     uint64_t generation;
@@ -610,11 +612,11 @@ void f_transitions_before(const flow_timeline_t *t, const os64_html_node_t *n, d
 {
     if (!f_timeline_has_transitions(t, n))
         return;
-    // A longhand has one record that is not cancelled: a change that starts
-    // another drops a finished one whose end is not the new value (§ 5),
-    // and one whose end is the new value starts nothing. An outdated one
-    // lays nothing: the element's value is the one it took since, which
-    // the tree on screen holds.
+    // A longhand has one record that is neither cancelled nor outdated: a
+    // change that starts another outdates a finished one whose end is not
+    // the new value (§ 5), and one whose end is the new value starts
+    // nothing. An outdated one lays nothing: the element's value is the
+    // one it took since, which the tree on screen holds.
     for (const FRecord *r = f_map_get(&t->from->transitions, n); r != NULL; r = r->next)
         if (r->state != F_TR_CANCELLED && !r->outdated)
             (void)f_transition_value(r, now, before, alloc, ctx);
@@ -690,8 +692,6 @@ bool f_timeline_transitions_put(flow_timeline_t *t, const os64_html_node_t *n, d
     for (int32_t i = 0; i < nold; i++) {
         const FRecord *was = old[i].record;
         FTrState state = tr_state(was, now);
-        if (fate[i] == F_TR_DROP)
-            continue;
         FRecord *r = tr_carry(t, was);
         if (r == NULL)
             return false;
@@ -813,21 +813,24 @@ bool f_timeline_end(flow_timeline_t *t, bool complete)
     // what no name took goes on beside what it built, as it was, until a
     // complete layout drops it. A transition no element took in a complete
     // layout is cancelled if it was pending or running, and kept so until a
-    // frame's update has seen the cancel; a finished one, or one a frame's
-    // update has seen, goes (TRANSITIONS.md § 5, the lifecycle's rows for an
-    // element leaving).
+    // frame's update has seen the cancel; a finished one is kept, outdated,
+    // until a frame's update has seen it end, which sends its end and no
+    // cancel; one a frame's update has seen goes (TRANSITIONS.md § 5, the
+    // lifecycle's rows for an element leaving).
     bool ok = true;
     for (int32_t i = 0; ok && i < t->from->n; i++) {
         const FRecord *was = t->from->records[i];
         if (t->met[i])
             continue;
         if (was->transition) {
-            FTrState state = tr_state(was, t->now);
-            if (was->reported || (complete && state == F_TR_FINISHED))
+            if (was->reported)
                 continue;
+            FTrState state = tr_state(was, t->now);
             FRecord *r = tr_carry(t, was);
             ok = r != NULL;
-            if (ok && complete && state != F_TR_CANCELLED) {
+            if (ok && complete && state == F_TR_FINISHED) {
+                r->outdated = true;
+            } else if (ok && complete && state != F_TR_CANCELLED) {
                 r->state = F_TR_CANCELLED;
                 r->cancel_ms = t->now;
             }
@@ -928,9 +931,9 @@ bool flow_timeline_transition_at(const flow_timeline_t *t, int32_t i, flow_css_t
     const FRecord *r = t->records[t->tr_order[i]];
     *out = (flow_css_transition_t){.id = r->id, .node = r->node, .property = r->name, .property_len = r->len,
                                    .state = (flow_transition_state_t)r->state, .reported = r->reported,
-                                   .started = !r->paused, .made_ms = r->made_ms, .start_ms = r->start,
-                                   .delay_ms = r->delay_ms, .active_ms = r->duration_ms,
-                                   .cancel_ms = r->cancel_ms};
+                                   .born_finished = r->born_finished, .started = !r->paused,
+                                   .made_ms = r->made_ms, .start_ms = r->start, .delay_ms = r->delay_ms,
+                                   .active_ms = r->duration_ms, .cancel_ms = r->cancel_ms};
     return true;
 }
 

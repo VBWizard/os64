@@ -1265,38 +1265,92 @@ static void wa_tr_events(void)
         "web animations: transitions: a delay's run then start; a negative delay's elapsed time");
     wa_tr_clear(&f, 4400);
     /* Chrome o10, o11: display:none or removal cancels, at the active time
-     * then; one that goes from the list while it runs, unsettled, owes the
-     * cancel it would have had. */
+     * then. The host keeps the cancelled record listed until a step has
+     * listed it so; one cancelled by a layout after a step (a timer's
+     * change, a listener's read) and listed at a later step is sent its
+     * cancel at the time it was cancelled, before the run of the record
+     * that replaced it. */
     p2b_ms = 5000; p2b_us = 5000000;
     os64_dom_css_transition_t *hidden = wa_tr_add(11, one, "opacity", 4990, 5000, 0, 300);
-    wa_tr_add(12, two, "opacity", 4990, 5000, 0, 300);
+    os64_dom_css_transition_t *later = wa_tr_add(12, two, "opacity", 4990, 5000, 0, 300);
     wa_step(&f, "web animations: transitions: two running");
     p2b_ms = 5100; p2b_us = 5100000;
     hidden->state = OS64_DOM_TRANSITION_CANCELLED;
     hidden->cancel_ms = 5100;
     wa_css_version++;
     wa_step(&f, "web animations: transitions: one hidden");
-    p2b_ms = 5150; p2b_us = 5150000;
-    wa_tr_remove(12);
-    wa_step(&f, "web animations: transitions: one gone from the list");
+    later->state = OS64_DOM_TRANSITION_CANCELLED;
+    later->cancel_ms = 5110;
+    os64_dom_css_transition_t *replaced = wa_tr_add(21, two, "opacity", 5110, 0, 0, 300);
+    replaced->started = false;
+    replaced->state = OS64_DOM_TRANSITION_PENDING;
+    p2b_ms = 5116; p2b_us = 5116000;
+    replaced->started = true;
+    replaced->state = OS64_DOM_TRANSITION_RUNNING;
+    replaced->start_ms = 5116;
+    wa_step(&f, "web animations: transitions: one cancelled after a step, listed at the next");
     p2b_script(&f,
         "assert(log.map(s=>s.split(':').slice(0,4).join(':')).join()==='transitionrun:opacity:0:one,"
         "transitionstart:opacity:0:one,transitionrun:opacity:0:two,transitionstart:opacity:0:two,"
-        "transitioncancel:opacity:0.1:one,transitioncancel:opacity:0.15:two',log.join());log.length=0;",
-        "web animations: transitions: cancelled by its element's display and by its going");
-    wa_tr_clear(&f, 5400);
+        "transitioncancel:opacity:0.1:one,transitioncancel:opacity:0.11:two,transitionrun:opacity:0:two,"
+        "transitionstart:opacity:0:two',log.join());log.length=0;",
+        "web animations: transitions: each cancel at its time, before its replacement's run");
+    wa_tr_clear(&f, 5500);
+    /* A finished record superseded before a step listed it ended: the
+     * host carries it, finished, until a step lists it, which sends its
+     * end, elapsed its duration, before the run of what replaced it. */
+    p2b_ms = 5600; p2b_us = 5600000;
+    wa_tr_add(22, one, "opacity", 5590, 5600, 0, 100);
+    wa_step(&f, "web animations: transitions: one running");
+    os64_dom_css_transition_t *ended = &wa_tr_records[wa_tr_n - 1];
+    ended->state = OS64_DOM_TRANSITION_FINISHED;
+    os64_dom_css_transition_t *after = wa_tr_add(23, one, "opacity", 5705, 0, 0, 100);
+    after->started = false;
+    after->state = OS64_DOM_TRANSITION_PENDING;
+    p2b_ms = 5716; p2b_us = 5716000;
+    after->started = true;
+    after->state = OS64_DOM_TRANSITION_RUNNING;
+    after->start_ms = 5716;
+    wa_step(&f, "web animations: transitions: superseded after its end, listed with its replacement");
+    p2b_script(&f,
+        "assert(log.map(s=>s.split(':').slice(0,3).join(':')).join()==='transitionrun:opacity:0,"
+        "transitionstart:opacity:0,transitionend:opacity:0.1,transitionrun:opacity:0,transitionstart:opacity:0',"
+        "log.join());log.length=0;",
+        "web animations: transitions: the superseded one's end, then its replacement's run and start");
+    wa_tr_clear(&f, 5900);
+    /* The tripwire: a host that drops a record a step last saw running
+     * broke its word; the record is counted and sent its cancel. */
+    check(os64_dom_transitions_unlisted(f.binding) == 0, "web animations: transitions: none gone unlisted");
+    p2b_ms = 5910; p2b_us = 5910000;
+    wa_tr_add(24, two, "opacity", 5905, 5910, 0, 300);
+    wa_step(&f, "web animations: transitions: one running, to be dropped");
+    p2b_ms = 5960; p2b_us = 5960000;
+    wa_tr_remove(24);
+    wa_step(&f, "web animations: transitions: one gone from the list unlisted");
+    check(os64_dom_transitions_unlisted(f.binding) == 1, "web animations: transitions: the one gone unlisted counted");
+    p2b_script(&f,
+        "assert(log.map(s=>s.split(':').slice(0,3).join(':')).join()==='transitionrun:opacity:0,"
+        "transitionstart:opacity:0,transitioncancel:opacity:0.05',log.join());log.length=0;",
+        "web animations: transitions: and sent its cancel");
+    wa_tr_clear(&f, 5990);
     /* Born finished (yonder's animations off, TRANSITIONS.md § 6): its run,
      * start and end in one step, in that order, the end at the full
-     * duration. */
+     * duration, all at its change; so one a second change superseded
+     * before the step sends all three before the second's. */
     p2b_ms = 6000; p2b_us = 6000000;
     os64_dom_css_transition_t *born = wa_tr_add(13, box, "opacity", 6000, 5700, 0, 300);
     born->state = OS64_DOM_TRANSITION_FINISHED;
+    born->born_finished = true;
+    os64_dom_css_transition_t *again = wa_tr_add(25, box, "opacity", 6005, 5705, 0, 300);
+    again->state = OS64_DOM_TRANSITION_FINISHED;
+    again->born_finished = true;
     p2b_ms = 6016; p2b_us = 6016000;
-    wa_step(&f, "web animations: transitions: one born finished");
+    wa_step(&f, "web animations: transitions: two born finished");
     p2b_script(&f,
         "assert(log.map(s=>s.split(':').slice(0,3).join(':')).join()==='transitionrun:opacity:0,"
+        "transitionstart:opacity:0,transitionend:opacity:0.3,transitionrun:opacity:0,"
         "transitionstart:opacity:0,transitionend:opacity:0.3',log.join());log.length=0;",
-        "web animations: transitions: born finished sends run, start and end");
+        "web animations: transitions: born finished sends run, start and end, each change's in turn");
     wa_tr_clear(&f, 6100);
     /* A transition and a CSS animation one change started (Chrome o07):
      * Chrome sends the transition's first, start and end. yonder's CSS

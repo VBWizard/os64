@@ -10597,11 +10597,14 @@ static void diag_windows(Page *p);
 // finished and cancelled as the frames' updates saw them, and live now;
 // then the window's animation layouts and ticks made while their Page held
 // a live transition, since the counters last began (s_cost), and the
-// longest such layout.
+// longest such layout; and the tripwire, transitions whose events went
+// from the list unlisted (os64_dom_transitions_unlisted) in the page's
+// document and its frames', whose expected number is 0.
 static void diag_transitions(Page *p)
 {
     flow_transition_counts_t own, sum = {0};
     flow_timeline_transition_counts(p->timeline, &own);
+    uint64_t unlisted = os64_dom_transitions_unlisted(yonder_scripts_binding(page_host(p)));
     for (const Page *c = frames_next_in(p, p); c != NULL; c = frames_next_in(p, c)) {
         flow_transition_counts_t one;
         flow_timeline_transition_counts(c->timeline, &one);
@@ -10610,17 +10613,20 @@ static void diag_transitions(Page *p)
         sum.finished += one.finished;
         sum.cancelled += one.cancelled;
         sum.live += one.live;
+        unlisted += os64_dom_transitions_unlisted(yonder_scripts_binding(page_host(c)));
     }
-    char v[384];
+    char v[448];
     os64_snprintf(v, sizeof(v),
                   "page: %lu started (%lu born finished), %lu finished, %lu cancelled, %d live; "
                   "frames: %lu started (%lu born finished), %lu finished, %lu cancelled, %d live; "
-                  "made while one was live: %lu animation layouts (the longest %lu us), %lu ticks",
+                  "made while one was live: %lu animation layouts (the longest %lu us), %lu ticks; "
+                  "%lu gone unlisted",
                   (unsigned long)own.started, (unsigned long)own.born_finished, (unsigned long)own.finished,
                   (unsigned long)own.cancelled, (int)own.live, (unsigned long)sum.started,
                   (unsigned long)sum.born_finished, (unsigned long)sum.finished, (unsigned long)sum.cancelled,
                   (int)sum.live, (unsigned long)s_cost.transition_layouts,
-                  (unsigned long)s_cost.transition_layout_most_us, (unsigned long)s_cost.transition_ticks);
+                  (unsigned long)s_cost.transition_layout_most_us, (unsigned long)s_cost.transition_ticks,
+                  (unsigned long)unlisted);
     yonder_diag_fact(p->diag, "transitions", v);
 }
 
@@ -28094,7 +28100,8 @@ static bool css_transitions_at(void *opaque, int32_t i, os64_dom_css_transition_
         return false;
     *out = (os64_dom_css_transition_t){.id = t.id, .element = t.node, .property = t.property,
                                        .property_len = t.property_len, .state = (int32_t)t.state,
-                                       .settled = t.reported, .started = t.started, .made_ms = t.made_ms,
+                                       .settled = t.reported, .born_finished = t.born_finished,
+                                       .started = t.started, .made_ms = t.made_ms,
                                        .start_ms = t.start_ms, .delay_ms = t.delay_ms, .active_ms = t.active_ms,
                                        .cancel_ms = t.cancel_ms};
     return true;
