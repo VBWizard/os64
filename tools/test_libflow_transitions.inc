@@ -1166,6 +1166,24 @@ static void transition_driven_cases(void)
     expect_int("transitions: driven: counted cancelled at the frame", (long)trans_counts(&t).cancelled, 1);
     close_trans(&t);
 
+    // The reset idiom after a cancel (Chrome t13 r08): the value moved
+    // with no transition, a frame, the transition named again. The
+    // layout after the cancel took the element's own value, so the
+    // record lays nothing from then on and nothing starts.
+    trans_open(&t, TR_STYLE "#a{transition:opacity 1s linear}#a.off{opacity:0}#a.half{opacity:.5}"
+                            "#a.none{transition:none}</style><div id=a></div>", 0);
+    trans_set(&t, "a", "class", "off", 10);
+    trans_frame(&t, 100);
+    trans_drive(&t, false, true, 400, 300, 0);
+    trans_set(&t, "a", "class", "half none", 410);
+    expect("transitions: driven: a change with no transition after the cancel takes its value",
+           trans_counts(&t).started == 1 && trans_opacity(&t, "a") == 500, NULL);
+    trans_frame(&t, 420);
+    trans_set(&t, "a", "class", "half", 430);
+    expect("transitions: driven: the transition named again starts nothing",
+           trans_counts(&t).started == 1 && trans_opacity(&t, "a") == 500, NULL);
+    close_trans(&t);
+
     // A newer record of the longhand speaks over a cancelled one: back to
     // the start value after the cancel (a second record, from the
     // cancelled one's end), a script's seek of it to its middle before any

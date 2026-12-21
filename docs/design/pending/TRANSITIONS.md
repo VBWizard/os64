@@ -88,7 +88,8 @@ every styled element to its style as of the last style change event. So:
   (a colour going to `currentColor` loses the mark, a rotation going to a
   translation blends): a finished record's end read back as anything else
   is a change nobody made, and starts another transition. A record a
-  script cancelled lays its end too, unless a newer record of the same
+  script cancelled lays its end too, into the first layout after the
+  cancel that meets its element, unless a newer record of the same
   longhand is listed (§ 7, A script's `CSSTransition`); one the style
   cancelled lays nothing.
 - An element the shown tree did not style (new, or inside a `display:
@@ -596,8 +597,18 @@ window. Transitions ride the same paths:
 | after | active | start |
 | after | before | start, end |
 | before or active | cancelled | cancel |
+| before, run back to its start by a negative rate | cancelled | nothing: its `CSSTransition` finished there (Chrome t13 r07) |
 | after | cancelled | nothing (Transitions 2 § 6.1: only a transition neither idle nor after sends `transitioncancel`) |
 | idle (never seen) | cancelled | run, then start if it was in its active interval at the cancel, then cancel (Chrome c08) |
+
+  The phase is the CSS animations' (`garb_clock_at`, `tr_clock`): a
+  boundary belongs to the phase the clock moves into, so a clock run back
+  is before at its delay's end, and its end is sent there (t13 r03, r05,
+  r06). Each event is dated where its clock crossed the boundary
+  (`tr_crossed`): a clock its `CSSTransition` now holds, finished, is
+  dated by the clock it ran on at the step before, no later than the
+  step, so a faster transition's end comes ahead of a slower one's
+  crossed in the same frame (t13 r01).
 
 - **The order of one frame's events** (ruled, § 14 Q3): by scheduled time,
   then composite order for all four types, which puts transitions before
@@ -660,9 +671,13 @@ transition of 1 s, linear unless said).
   duration (the factor in it), `delay`, `fill: "backwards"`, `easing` the
   transition's timing function, one iteration (g01: `ease-in` on the
   effect, linear keyframes). A pending record's object is `running` and
-  `pending`, at `currentTime` 0 with no `startTime` (g09), and its start
-  comes at the next step, as any pending play's does; the host's frame
-  gives the record the same time (§ 7, `flow_timeline_ready`).
+  `pending`, at `currentTime` 0 with no `startTime` (g09). The first
+  look drives the record held at 0, which takes it out of pending, so the
+  host's frame gives it no start (`flow_timeline_ready` skips a driven
+  record); its start is the one the object's pending play gives at
+  libdom's next step, at that frame's time, pushed back to the record.
+  Merely calling `getAnimations()` therefore drives every relevant record
+  it answers once.
 - **A script drives the record** (`flow_timeline_drive`, as a
   `CSSAnimation` drives its CSS animation): every change of the object's
   clock goes to the host, the record takes it, and the tree shows the
@@ -685,12 +700,33 @@ transition of 1 s, linear unless said).
   (a script reads the style straight after its cancel, before any frame),
   so a record a script cancelled lays its end into the before-change
   style, the element's own value, unless a newer record of its longhand
-  is listed after it.
+  is listed after it — and only into the first layout after the cancel
+  that meets its element (`cancel_met`). That layout's tree holds the
+  element's value, which a change since may have moved with no record of
+  its own: the reset idiom, `transition: none`, a new value, a flush, the
+  transition named again, starts nothing (t13 r08: opacity 0.5, no
+  animation); laying the old end there would start one from it.
 - **The style's own end of it.** A record the style cancels (a retarget,
   a reversal, `display: none`, the longhand leaving the list) cancels its
   object at the next step: `idle`, no owning element (g09, g10); the new
   record, if any, is a new object. A record that goes from the list
-  finished leaves its object `finished`. A reversal of a paused transition
+  finished leaves its object `finished`. The object's end follows the
+  record, at the step's look (and at `getAnimations()`), which keeps the
+  state each listing gives (`tr_listed`): a record the host finishes by
+  itself (a zoom, the animations turned off) finishes its object, running
+  or held, as `finish()` would, its finished promise resolved and nothing
+  cancelled (`tr_settle`); a record that goes, or is listed cancelled,
+  cancels its object unless the record was last listed ended, by its
+  state or its clock (`css_vanish`). An object already `finished` stays
+  so even when the style then cancels its record (t13 r07: a transition
+  reversed to its start, finished there, then the value moved back; Chrome
+  sends no `transitioncancel` and the object stays `finished`, its promise
+  resolved), and the step sends that record no `transitioncancel` either.
+  Chrome also counts such a transition completed — its end goes into the
+  before-change style and a fresh transition starts from it (r07: 300px to
+  100px) — where yonder's record is still running at its start, so the
+  change cancels it and the element shows the new value at once (DEBTS.md).
+  A reversal of a paused transition
   shortens by the progress it holds (g10: held at 0.2, the reversed one's
   end 0.200).
 - **Booked** (§ 12): the effect's `getKeyframes()` answers none, as a
@@ -1466,8 +1502,9 @@ get (§ 6); what a running transition costs, and the reading's line
   which still showed the value the record had reached, and so started a
   second transition from there (the log read `idle:120px:1`, then a
   second run and start). § 3's rule since: a record a script cancelled
-  lays its end into the before-change style, unless a newer record of
-  its longhand is listed, which the libflow cases pin both ways.
+  lays its end into the before-change style of the first layout after
+  the cancel that meets its element, unless a newer record of its
+  longhand is listed, which the libflow cases pin both ways.
 - **Chrome's answers, captured** (t7, `captures/t7-chrome.json` in the
   kit's transitions folder, g01 to g10): § 7's subsection cites each.
 - **Cases**: libdom `--web-animations` gained `wa_tr_objects` (the
@@ -1485,11 +1522,48 @@ get (§ 6); what a running transition costs, and the reading's line
   the `CSSTransition` in the window loop.
 - **WPT `getAnimations.html` stays excluded**: the WPT runner opens no
   display frame, so no update step runs there and the page times out
-  before its "Triggers a style change event" test (DEBTS.md's row for the
-  exclusion).
+  before its "Triggers a style change event" test. Its proof waits on the
+  runner's display frames, the change on `opus/wpt-frames` (PR #926)
+  (DEBTS.md's row for the exclusion).
 - **Mutants written, not run**: `tools/test_transitions_mutants.py`
   gained 28 breaks of the drive, the cancel, the before-change rule, the
   hand-out, yonder's copy and libdom's object, clock and cancel (125 in
   all), with the T2 and T3 anchors T4's lines moved put back where the
   lines are now, and one name made unique; every anchor found once. No
   other mutant harness has an anchor T4's lines moved.
+
+### T4, the cold read
+
+A cold reader's eight findings, each answered on the T4 branch.
+
+- **A cancel's end is laid once**: a script's cancel, then a change of
+  the longhand under `transition: none`, then the transition back on,
+  started a second transition from the cancelled record's end. The end
+  now goes into the first layout after the cancel that meets the element
+  (`cancel_met`, carried with the record; § 3), Chrome t13 r08.
+- **A clock run back sends its end**: the seen phase is `garb_clock_at`'s
+  with the clock's direction (`tr_clock`), and `tr_seen_next` dues the
+  boundaries it places both ways; a crossing is dated by the clock it
+  ran on (`tr_crossed`). § 7's phase table and the note under it.
+- **The host's finish finishes the object**: `tr_listed` keeps each
+  listing's state and whether its clock had ended, `tr_settle` finishes
+  the object once a listing says finished, and `css_vanish` leaves an
+  object whose record ended alone. A transition run back to its start
+  then restyled stays `finished` and sends no cancel (t13 r07, the
+  architect's ruling); Chrome's counting it completed is a DEBTS.md row.
+- **Text**: § 7's pending start, `flow.h`'s carry, `dom.h`'s easing size
+  (it has room for the longest text the computed style writes: the
+  parser holds a `cubic-bezier()`'s y to `GARB_EASING_Y_MAX`, so no
+  number is written out digit by digit, and `linear()` is not read),
+  WEB_ANIMATIONS.md's "relevant", `wa_replaceable`'s comment, and the
+  WPT exclusion's reason.
+- **Chrome's answers, captured** (t13, `captures/t13-chrome.json`, r01 to
+  r08): a rate's end, each direction row of the phase table, the host's
+  cancel of one run back, and the cancel then reset.
+- **Cases**: libdom `--web-animations` gained `wa_tr_rates` (r01 to r07,
+  and a rate's start at half its delay) and `wa_tr_host_finish`; libflow
+  `--transitions` the cancel then reset; the window the longest curve,
+  handed on whole.
+- **Mutants written, not run**: `tools/test_transitions_mutants.py`
+  gained 14 (139 in all), with the anchors this round moved put back
+  where the lines are now; every anchor found once.

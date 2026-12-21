@@ -1591,8 +1591,10 @@ typedef struct {
  * and its clock as an animation's is given, which its CSSTransition may
  * have driven (local time = (now - start_ms) * rate, or hold_ms while
  * `paused`); its delay, its active duration, its timing function as the
- * computed style writes it (cut at `easing`'s size, so a longer one, a
- * long `linear()`, reads back as no easing at all), and when it was
+ * computed style writes it (`easing` has room for the longest, a
+ * `cubic-bezier()` whose y controls the parser held to GARB_EASING_Y_MAX,
+ * each number written to six significant digits and twenty decimals at
+ * most (garb_css_number); `linear()` is not read), and when it was
  * cancelled. Every time is on now_ms's clock. */
 enum { OS64_DOM_TRANSITION_PENDING, OS64_DOM_TRANSITION_RUNNING, OS64_DOM_TRANSITION_FINISHED,
        OS64_DOM_TRANSITION_CANCELLED };

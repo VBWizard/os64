@@ -604,6 +604,27 @@ static void transitions_object_cases(void) {
     flow_transition_counts_t c=tr_window_counts();
     check(c.started==1 && c.cancelled==1 && c.live==0, "transitions object: one started, cancelled, nothing more");
     probe_drop();
+
+    /* The longest timing function the computed style writes (its y held
+     * to GARB_EASING_Y_MAX, its numbers at twenty decimals) is handed on
+     * whole: its CSSTransition reads the curve the style has. */
+    now_ms=2000;clock_step=0;
+    probe_page("<!doctype html><style>body{margin:0}#a{transition:width 1s "
+               "cubic-bezier(1.23456e-15,-1e300,1.23456e-15,-1.23456e-15);width:100px;"
+               "height:10px}#a.off{width:300px}</style><div id=a></div><p id=log>-</p><script>"
+               "var L=document.getElementById('log'),A=document.getElementById('a');"
+               "setTimeout(()=>{const t=A.getAnimations()[0];L.textContent+=(t?t.effect.getTiming().easing:'none')+'|'"
+               "+getComputedStyle(A).transitionTimingFunction+'|';},100);</script>",true);
+    script_turn();
+    check(os64_html_set_attr(g.page.way.doc,probe_id("a"),"class","off",3)==OS64_HTML_OK && script_rebuild(),
+          "transitions object: the longest curve's change is laid out");
+    tr_window_pass(2016);
+    tr_window_pass(2116);
+    tr_window_pass(2132);
+    check(os64_streq(probe_text_of("log"),"-cubic-bezier(0.00000000000000123456, -1000000, 0.00000000000000123456, "
+                     "-0.00000000000000123456)|cubic-bezier(0.00000000000000123456, -1000000, "
+                     "0.00000000000000123456, -0.00000000000000123456)|"), probe_text_of("log"));
+    probe_drop();
     s_animations=was_animations;
 }
 #undef TR_EVENTS_PAGE

@@ -98,6 +98,9 @@ struct FRecord {
     double rate;                // 1, unless a script's CSSAnimation or CSSTransition set another
     bool paused;
     bool canceled;              // a script canceled it: it applies nothing
+    // A layout that met its element was made since that cancel, so the
+    // tree on screen holds the element's own value (f_transitions_before).
+    bool cancel_met;
     uint64_t id;                // the same through every layout it lives through
     // Its timing as its style last gave it, the name apart, for a script's
     // CSSAnimation (flow_timeline_at).
@@ -578,9 +581,9 @@ static bool tr_started(const FRecord *r)
 // A script's CSSTransition drives it (flow_timeline_drive). A cancel short
 // of the end cancels it where the script's clock had reached, and sets
 // `canceled`, the mark of a script's cancel: the tree already built
-// applies nothing from then on, and a later layout's before-change style
-// takes the record's end (f_transitions_before); at or past the end, it
-// finishes there.
+// applies nothing from then on, and the before-change style of the first
+// layout after it that meets the element takes the record's end
+// (f_transitions_before); at or past the end, it finishes there.
 static void tr_drive(FRecord *r, const flow_css_clock_t *clock)
 {
     if (r->state == F_TR_FINISHED || r->state == F_TR_CANCELLED)
@@ -628,6 +631,7 @@ static FRecord *tr_carry(flow_timeline_t *t, const FRecord *was)
     r->transition = true;
     r->prop = was->prop;
     r->state = was->state;
+    r->cancel_met = was->cancel_met;
     r->born_finished = was->born_finished;
     r->reported = was->reported;
     r->outdated = was->outdated;
@@ -680,13 +684,19 @@ void f_transitions_before(const flow_timeline_t *t, const os64_html_node_t *n, d
     // nothing. An outdated one lays nothing: the element's value is the
     // one it took since, which the tree on screen holds. One a script
     // cancelled lays its end, the element's own value as of the change
-    // that made it, unless a newer record of its longhand speaks instead
-    // (the list is newest first): the tree on screen may have been laid
-    // out while it ran, and its value read back is a change nobody made
-    // (Chrome t7 g05: a cancel starts nothing).
+    // that made it, into the first layout after the cancel that meets its
+    // element, unless a newer record of its longhand speaks instead (the
+    // list is newest first): the tree on screen was laid out while it ran,
+    // and its value read back is a change nobody made (Chrome t7 g05: a
+    // cancel starts nothing). Once such a layout is made (`cancel_met`),
+    // its tree holds the element's value, which a change since may have
+    // moved with no record of its own (Chrome t13 r08), so the record lays
+    // nothing.
     const FRecord *head = f_map_get(&t->from->transitions, n);
     for (const FRecord *r = head; r != NULL; r = r->next) {
         if (r->state == F_TR_CANCELLED && r->canceled) {
+            if (r->cancel_met)
+                continue;
             const FRecord *newer = head;
             while (newer != r && newer->prop != r->prop)
                 newer = newer->next;
@@ -771,6 +781,10 @@ bool f_timeline_transitions_put(flow_timeline_t *t, const os64_html_node_t *n, d
         FRecord *r = tr_carry(t, was);
         if (r == NULL)
             return false;
+        // This layout met the element after a script's cancel: its tree
+        // holds the element's own value (f_transitions_before).
+        if (was->canceled)
+            r->cancel_met = true;
         if (fate[i] == F_TR_OUTDATE)
             r->outdated = true;
         if (fate[i] == F_TR_CANCEL && (state == F_TR_PENDING || state == F_TR_RUNNING)) {

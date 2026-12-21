@@ -187,7 +187,8 @@ CSS animation (element, name, start, hold), so the object wraps that
 record, and its `pause()`/`play()`/`currentTime` write the record's
 hold and start as `animation-play-state` does. CSS transitions arrived
 later, with their own design (TRANSITIONS.md): `getAnimations()` lists
-each running one as a `CSSTransition` ahead of the CSS animations, made
+each relevant one (pending, or running short of its end, or running
+back) as a `CSSTransition` ahead of the CSS animations, made
 the same way over libflow's transition record (its § 7, A script's
 `CSSTransition`).
 
