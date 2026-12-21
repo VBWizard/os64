@@ -695,6 +695,16 @@ static void transition_put_on_cases(void)
     expect_near("transitions: and runs to the parent's own", trans_red(&t, "c"), 133, 2);
     close_trans(&t);
 
+    // Put on above beside an animation already on there, of another
+    // longhand: what was attached on screen does not hide the new one's.
+    trans_open(&t, TR_STYLE TR_RED "@keyframes ls{from,to{letter-spacing:2px}}#p{color:rgb(0,0,255);"
+                            "animation:ls 10s}#p.on{animation:ls 10s,red 10s}#c{transition:color 1s linear}"
+                            "</style><div id=p><span id=c>x</span></div>", 0);
+    trans_frames(&t, 16, 48);
+    trans_set(&t, "p", "class", "on", 56);
+    expect_int("transitions: one put on above beside another starts one", (long)trans_counts(&t).started, 1);
+    close_trans(&t);
+
     // Taken off two levels up, through a parent with no transition.
     trans_open(&t, TR_STYLE TR_RED "#p{color:rgb(0,0,255)}#p.on{animation:red 10s}"
                             "#c{transition:color 1s linear}</style>"
