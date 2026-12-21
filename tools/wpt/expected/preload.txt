@@ -7,15 +7,43 @@
 [passing]
 avoid-delaying-onload-link-modulepreload-exec.html	Executing modulepreload should not block the window's load event
 avoid-delaying-onload-link-modulepreload.html	Fetching modulepreload should not block the window's load event
+avoid-delaying-onload-link-preload-style.html	Makes sure link preload preloaded resources are not delaying onload
+avoid-delaying-onload-link-preload.html	Makes sure link preload preloaded resources are not delaying onload
 prefetch-events.html	Prefetch should do nothing with an empty href
 prefetch-events.html	Prefetch should do nothing with an invalid href
 prefetch-load-event.html	Prefetch should not block the load event
 preload-connect-to-doc.html	preload links only work for documents within browsing contexts
 preload-connect-to-doc.html	preload links only work when attached to the document
+preload-time-to-fetch.https.html	Changing a preload media attribute (non matching->non matching) should not trigger a fetch
+preload-type-match.html	Preload with {as=font; type=font/not-a-font} should timeout when retrieved resource is a ttf
+preload-type-match.html	Preload with {as=font; type=not-a-mime} should timeout when retrieved resource is a ttf
+preload-type-match.html	Preload with {as=image; type=image/unknown} should timeout when retrieved resource is a png
+preload-type-match.html	Preload with {as=image; type=not-a-mime-type} should timeout when retrieved resource is a png
+preload-type-match.html	Preload with {as=json; type=application/geo+json} should timeout when retrieved resource is a json
+preload-type-match.html	Preload with {as=json; type=application/javascript} should timeout when retrieved resource is a json
+preload-type-match.html	Preload with {as=json; type=application/json} should timeout when retrieved resource is a json
+preload-type-match.html	Preload with {as=json; type=text/json} should timeout when retrieved resource is a json
+preload-type-match.html	Preload with {as=json; type=text/plain} should timeout when retrieved resource is a json
+preload-type-match.html	Preload with {as=script; type=not-a-mime} should timeout when retrieved resource is a script
+preload-type-match.html	Preload with {as=script; type=text/not-javascript} should timeout when retrieved resource is a script
+preload-type-match.html	Preload with {as=style; type=application/css} should timeout when retrieved resource is a css
+preload-type-match.html	Preload with {as=style; type=text/plain} should timeout when retrieved resource is a css
+preload-type-match.html	Preload with {as=text; type=application/javascript} should timeout when retrieved resource is a text
+preload-type-match.html	Preload with {as=text; type=application/json} should timeout when retrieved resource is a text
+preload-type-match.html	Preload with {as=text; type=image/png} should timeout when retrieved resource is a text
+preload-type-match.html	Preload with {as=text; type=not-a-mime-type} should timeout when retrieved resource is a text
+preload-type-match.html	Preload with {as=text; type=text/plain} should timeout when retrieved resource is a text
+preload-type-match.html	Preload with {as=track; type=not-a-mime} should timeout when retrieved resource is a track
+preload-type-match.html	Preload with {as=track; type=text/plain} should timeout when retrieved resource is a track
 reflected-as-value.html	Link preload "as" value for "" should be "".
+reflected-as-value.html	Link preload "as" value for "Image" should be "image".
 reflected-as-value.html	Link preload "as" value for "audio" should be "audio".
 reflected-as-value.html	Link preload "as" value for "fetch" should be "fetch".
+reflected-as-value.html	Link preload "as" value for "foNt" should be "font".
+reflected-as-value.html	Link preload "as" value for "foobar" should be "".
+reflected-as-value.html	Link preload "as" value for "images" should be "".
 reflected-as-value.html	Link preload "as" value for "json" should be "json".
+reflected-as-value.html	Link preload "as" value for "scripT" should be "script".
 reflected-as-value.html	Link preload "as" value for "style" should be "style".
 reflected-as-value.html	Link preload "as" value for "text" should be "text".
 reflected-as-value.html	Link preload "as" value for "track" should be "track".

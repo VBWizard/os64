@@ -204,7 +204,138 @@ CSS-supports.html	CSS.supports(conditionText) without parentheses
 CSS-supports.html	CSS.supports(property, value) edge cases
 CSS-supports.html	CSS.supports(property, value) with invalid inputs
 CSS-supports.html	CSS.supports(property, value) with valid inputs
+CSSFontFaceRule.html	CSSFontFaceRule.cssText doesn't serialize with newlines
+CSSKeyframesRule-indexed-getter.html	indexed getter returns undefined for large out-of-bounds index
+CSSKeyframesRule-indexed-getter.html	indexed getter returns undefined for negative index
+CSSKeyframesRule-indexed-getter.html	indexed getter returns undefined for out-of-bounds index
+CSSRule-type.html	CSSFontFaceRule.type is FONT_FACE_RULE (5)
+CSSRule-type.html	CSSImportRule.type is IMPORT_RULE (3)
+CSSRule-type.html	CSSKeyframesRule.type is KEYFRAMES_RULE (7)
+CSSRule-type.html	CSSLayerBlockRule.type is 0 (no constant defined)
+CSSRule-type.html	CSSLayerStatementRule.type is 0 (no constant defined)
+CSSRule-type.html	CSSMediaRule.type is MEDIA_RULE (4)
+CSSRule-type.html	CSSStyleRule.type is STYLE_RULE (1)
+CSSRule-type.html	CSSSupportsRule.type is SUPPORTS_RULE (12)
+CSSRuleList.html	CSSOM - CSSRuleList interface
+CSSStyleDeclaration-indexed-properties.html	in operator works for indexed properties
+CSSStyleDeclaration-indexed-properties.html	indexed access on empty style returns undefined
+CSSStyleDeclaration-indexed-properties.html	indexed access returns property names in insertion order
+CSSStyleDeclaration-indexed-properties.html	indexed access updates after removeProperty
+CSSStyleDeclaration-indexed-properties.html	indexed access works after setting cssText
+CSSStyleDeclaration-indexed-properties.html	indexed properties are enumerable
+CSSStyleDeclaration-iterator.html	CSSStyleDeclaration should expose Symbol.iterator
+CSSStyleRule-selectorText-setter.html	Setting a valid selector list updates selectorText
+CSSStyleRule-selectorText-setter.html	Setting a valid selector updates selectorText
+CSSStyleRule-selectorText-setter.html	Setting an empty string does not change selectorText
+CSSStyleRule-selectorText-setter.html	Setting an invalid selector does not change selectorText
+CSSStyleRule-selectorText-setter.html	Setting an unclosed bracket does not change selectorText
+CSSStyleRule-selectorText-setter.html	cssText reflects the updated selectorText
+CSSStyleRule-selectorText-setter.html	selectorText getter returns the initial selector
+CSSStyleRule-set-selectorText.html	CSSStyleRule: Can read selectorText value.
+CSSStyleRule-set-selectorText.html	CSSStyleRule: Invalid CSS selector: 
+CSSStyleRule-set-selectorText.html	CSSStyleRule: Invalid CSS selector:  
+CSSStyleRule-set-selectorText.html	CSSStyleRule: Invalid CSS selector: !!
+CSSStyleRule-set-selectorText.html	CSSStyleRule: Invalid CSS selector: #
+CSSStyleRule-set-selectorText.html	CSSStyleRule: Invalid CSS selector: $
+CSSStyleRule-set-selectorText.html	CSSStyleRule: Invalid CSS selector: (
+CSSStyleRule-set-selectorText.html	CSSStyleRule: Invalid CSS selector: ()
+CSSStyleRule-set-selectorText.html	CSSStyleRule: Invalid CSS selector: -
+CSSStyleRule-set-selectorText.html	CSSStyleRule: Invalid CSS selector: .
+CSSStyleRule-set-selectorText.html	CSSStyleRule: Invalid CSS selector: 123
+CSSStyleRule-set-selectorText.html	CSSStyleRule: Invalid CSS selector: :
+CSSStyleRule-set-selectorText.html	CSSStyleRule: Invalid CSS selector: ::
+CSSStyleRule-set-selectorText.html	CSSStyleRule: Invalid CSS selector: :::
+CSSStyleRule-set-selectorText.html	CSSStyleRule: Invalid CSS selector: ::gibberish
+CSSStyleRule-set-selectorText.html	CSSStyleRule: Invalid CSS selector: :gibberish
+CSSStyleRule-set-selectorText.html	CSSStyleRule: Invalid CSS selector: [
+CSSStyleRule-set-selectorText.html	CSSStyleRule: Invalid CSS selector: []
+CSSStyleRule-set-selectorText.html	CSSStyleRule: Invalid CSS selector: {
+CSSStyleRule-set-selectorText.html	CSSStyleRule: Invalid CSS selector: {}
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |  #container | isMatch: true
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |#container  | isMatch: true
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |#container| isMatch: true
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |#no-match| isMatch: false
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |*| isMatch: true
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |*|*| isMatch: true
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |*|a| isMatch: false
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |*|div| isMatch: true
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |.style1| isMatch: true
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |::after| isMatch: false
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |::before| isMatch: false
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |::first-letter| isMatch: false
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |::first-line| isMatch: false
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |:active| isMatch: false
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |:after| isMatch: false
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |:before| isMatch: false
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |:first-letter| isMatch: false
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |:first-line| isMatch: false
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |:lang(tr-AZ)| isMatch: false
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |:lang(zh)| isMatch: true
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |:lang(zh-CN)| isMatch: true
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |:not(:active)| isMatch: true
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |[*|lang]| isMatch: true
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |[lang*="-"]| isMatch: true
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |[lang*="ab"]| isMatch: false
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |[lang*="h-"]| isMatch: true
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |[lang="ab-CD"]| isMatch: false
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |[lang="zh-CN"]| isMatch: true
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |[lang^="ab"]| isMatch: false
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |[lang^="z"]| isMatch: true
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |[language-no]| isMatch: false
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |[language]| isMatch: true
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |[lang|="ab"]| isMatch: false
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |[lang|="z"]| isMatch: false
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |[lang|="zh"]| isMatch: true
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |[lang|="zh-CN"]| isMatch: true
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |[segment$="3"]| isMatch: true
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |[segment$="42"]| isMatch: false
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |[segment$="43"]| isMatch: true
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |[segment~="42"]| isMatch: true
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |[segment~="43"]| isMatch: true
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |[|lang]| isMatch: true
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |div > div| isMatch: false
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |div div| isMatch: false
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |div.style1| isMatch: true
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |div:active| isMatch: false
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |div:focus:not([lang="zh-CN"])| isMatch: false
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |div:not(#non-existing-id)| isMatch: true
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |div:not(:active)| isMatch: true
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |div[lang="zh-CN"]:not(:focus)| isMatch: true
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |div| isMatch: true
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |p + div| isMatch: true
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |p ~ div| isMatch: true
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |span  div  | isMatch: true
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |span + div| isMatch: false
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |span > div| isMatch: true
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |span div| isMatch: true
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |span ~ div| isMatch: false
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: ||div| isMatch: false
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |ÇĞıİ| isMatch: false
+CSSStyleRule-set-selectorText.html	CSSStyleRule: selectorText value: |🤓| isMatch: false
+CSSStyleRule.html	Assigning to CSSStyleRule.style assigns to cssText; CSSStyleRule.style returns the same object
+CSSStyleRule.html	CSSRule and CSSStyleRule types
+CSSStyleRule.html	CSSStyleRule's style has [PutForwards]
+CSSStyleRule.html	Existence and type of CSSStyleRule attributes
+CSSStyleRule.html	Existence of CSSRule attributes
+CSSStyleRule.html	Mutability of CSSStyleRule's style attribute
+CSSStyleRule.html	Type of CSSRule#type and constant values
+CSSStyleRule.html	Values of CSSRule attributes
+CSSStyleRule.html	Values of CSSStyleRule attributes
+CSSStyleRule.html	Writability of CSSRule attributes
+CSSStyleSheet-insertRule-computed.html	Styles should be recomputed correctly after insertRule even if the style cache was warmed up.
+CSSStyleSheet.html	cssRules and rules are the same object
+CSSStyleSheet.html	cssRules returns the same object twice
+CSSStyleSheet.html	deleteRule on empty style sheet throws
+CSSStyleSheet.html	deleteRule with no argument throws
+CSSStyleSheet.html	deleteRule(1)
+CSSStyleSheet.html	insertRule with #bar selector
+CSSStyleSheet.html	insertRule with index greater than length throws
+CSSStyleSheet.html	insertRule with no argument throws
+CSSStyleSheet.html	preconditions
+CSSStyleSheet.html	rules returns the same object twice
 HTMLLinkElement-disabled-001.html	<link disabled> prevents the stylesheet from being in document.styleSheets (from parser)
+HTMLLinkElement-load-event-002.html	Load event doesn't fire for removed sheet
+HTMLLinkElement-load-event-002.html	Load event doesn't fire on removed link
 MutationObserver-style.html	Updating cssText triggers an observation callback even if the value is the same
 StyleSheet-properties.html	<link>: disabled is false initially
 StyleSheet-properties.html	<link>: href is the resolved URL of the stylesheet
@@ -214,6 +345,7 @@ StyleSheet-properties.html	<link>: parentStyleSheet is null for top-level sheets
 StyleSheet-properties.html	<link>: title is null when the link element has no title attribute
 StyleSheet-properties.html	<link>: title reflects the link element's title attribute
 StyleSheet-properties.html	<link>: type is 'text/css'
+StyleSheet-properties.html	<style>: cssRules is a CSSRuleList with rules
 StyleSheet-properties.html	<style>: disabled is false initially
 StyleSheet-properties.html	<style>: href is null for inline sheets
 StyleSheet-properties.html	<style>: ownerNode is the style element
@@ -226,6 +358,10 @@ StyleSheet-properties.html	Programmatically setting title on a <style> element i
 StyleSheet-properties.html	Removing a <link> element nulls ownerNode, parentStyleSheet, and ownerRule
 StyleSheet-properties.html	Removing a <style> element nulls ownerNode, parentStyleSheet, and ownerRule
 StyleSheet-properties.html	StyleSheet and CSSStyleSheet properties
+StyleSheetList.html	CSSOM - StyleSheetList interface
+border-shorthand-serialization.html	Border shorthand is serialized correctly if all border-image-* are set to their initial specified values.
+border-shorthand-serialization.html	Declaration with border longhands and border-image is not serialized to a border shorthand declaration.
+border-shorthand-serialization.html	Declaration with border longhands is not serialized to a border shorthand declaration.
 computed-style-001.html	inherited_property_values
 computed-style-001.html	property_values
 computed-style-001.html	read_only
@@ -242,7 +378,18 @@ css-style-attr-decl-block.html	Changes to style attribute should reflect on CSS 
 css-style-attr-decl-block.html	Expansion of all:unset and all:revert treated identically
 css-style-attr-decl-block.html	Style attribute should create CSS declaration block based on its content
 css-style-attribute-modifications.html	Mutating the style declaration doesn't remove the style attribute
+css-style-declaration-modifications.html	Calling CSSStyleDeclaration#setProperty
+css-style-declaration-modifications.html	Reading CSSStyleDeclaration initialized from a style element
+css-style-declaration-modifications.html	Setting CSSStyleDeclaration#cssText
+css-style-declaration-modifications.html	setProperty priority should be case-insensitive
+css-style-reparse.html	style.innerHTML modification
+css-style-reparse.html	style.textContent modification
+cssimportrule.html	CSSRule and CSSImportRule types
+cssimportrule.html	Existence and writability of CSSRule attributes
+cssimportrule.html	Type of CSSRule#type and constant values
+cssimportrule.html	Values of CSSRule attributes
 cssom-cssstyledeclaration-set.html	CSSStyleDeclaration on HTMLElement represents inline style changes
+cssom-fontfacerule-constructors.html	@font-face declarations are instances of CSSFontFaceRule
 cssom-getPropertyValue-common-checks.html	All aliases can serialize target property set to 'initial'
 cssom-getPropertyValue-common-checks.html	All aliases can serialize target property set to its initial value
 cssom-getPropertyValue-common-checks.html	All properties (except 'all') can serialize their initial value (specified)
@@ -253,6 +400,10 @@ cssom-getPropertyValue-common-checks.html	Can't serialize shorthand set to 'init
 cssom-getPropertyValue-common-checks.html	Can't serialize shorthand set to initial value when some longhand is missing
 cssom-getPropertyValue-common-checks.html	Can't serialize shorthand when longhands are set to different css-wide keywords
 cssom-getPropertyValue-common-checks.html	Can't serialize shorthand when longhands have different priority
+cssom-ruleTypeAndOrder.html	Type of #s-1 is expected to be @import rule
+cssom-ruleTypeAndOrder.html	Type of #s-2 is expected to be style rule
+cssom-ruleTypeAndOrder.html	Type of #s-4 is expected to be @font-face rule
+cssom-ruleTypeAndOrder.html	Type of #s-5 is expected to be media rule
 cssom-setProperty-shorthand.html	shorthand background can be removed with removeProperty
 cssom-setProperty-shorthand.html	shorthand background can be removed with removeProperty even when set with !important
 cssom-setProperty-shorthand.html	shorthand background can be set with setProperty
@@ -342,6 +493,7 @@ cssstyledeclaration-csstext-final-delimiter.html	inline style - text - delimiter
 cssstyledeclaration-csstext.html	cssText on computed style declaration returns the empty string
 cssstyledeclaration-csstext.html	uppercase property
 cssstyledeclaration-mutability.html	HTMLElement's CSSStyleDeclaration is mutable
+cssstyledeclaration-mutability.html	StyleSheet's CSSStyleDeclaration is mutable
 cssstyledeclaration-mutability.html	getComputedStyle's CSSStyleDeclaration is not mutable
 cssstyledeclaration-mutationrecord-001.html	CSSStyleDeclaration.setPropertyValue queues a mutation record when serialization is changed
 cssstyledeclaration-mutationrecord-002.html	CSSStyleDeclaration.setPropertyValue doesn't queue a mutation record when setting invalid values
@@ -350,6 +502,8 @@ cssstyledeclaration-properties.html	CSS Test: CSSStyleDeclaration properties are
 cssstyledeclaration-removeProperty-all.html	CSSStyleDeclaration.removeProperty("all") 1
 cssstyledeclaration-setter-attr.html	Setting an invalid property via the declaration setter doesn't create a declaration
 cssstyledeclaration-setter-attr.html	Setting an invalid value via the declaration setter doesn't create a declaration
+cssstyledeclaration-setter-declarations.html	property setter should update only the declaration being set
+cssstyledeclaration-setter-declarations.html	setProperty with longhand should update only the declaration being set
 cssstyledeclaration-setter-form-controls.html	button element
 cssstyledeclaration-setter-form-controls.html	button input element
 cssstyledeclaration-setter-form-controls.html	checkbox input element
@@ -368,6 +522,12 @@ escape.html	Replacement character
 escape.html	String conversion
 escape.html	Surrogates
 escape.html	Various tests
+flex-serialization.html	Single value flex with CSS-wide keyword should serialize correctly.
+font-variant-shorthand-serialization.html	CSS-wide keyword in shorthand
+font-variant-shorthand-serialization.html	font-variant-ligatures: none serialization with non-default value for another longhand
+font-variant-shorthand-serialization.html	font-variant: normal serialization
+font-variant-shorthand-serialization.html	font-variant: normal with non-default longhands
+font-variant-shorthand-serialization.html	font: menu serialization
 functional-values-comma.html	rgb(): already spaced input should remain correctly spaced
 getComputedStyle-basic.html	Sanity check
 getComputedStyle-basic.html	cssText
@@ -378,6 +538,9 @@ getComputedStyle-calc.html	getComputedStyle() returns computed value for calc(10
 getComputedStyle-calc.html	getComputedStyle() returns computed value for calc(8px * 2)
 getComputedStyle-calc.html	getComputedStyle() returns computed value for calc(var(--gap) - 4px)
 getComputedStyle-detached-subtree.html	getComputedStyle returns no style for detached element
+getComputedStyle-display-none-001.html	getComputedStyle gets invalidated in display: none subtrees due to inherited changes to an ancestor
+getComputedStyle-display-none-002.html	getComputedStyle gets invalidated in display: none subtrees due to rule matching changes
+getComputedStyle-display-none-003.html	getComputedStyle gets invalidated in display: none subtrees due to attribute mutations
 getComputedStyle-getter-v-properties.tentative.html	border
 getComputedStyle-getter-v-properties.tentative.html	border-bottom
 getComputedStyle-getter-v-properties.tentative.html	border-left
@@ -661,12 +824,17 @@ getComputedStyle-pseudo-with-argument.html	This pseudo-element should not parse:
 getComputedStyle-pseudo-with-argument.html	This pseudo-element should not parse: :view-transition-image-pair(name)
 getComputedStyle-pseudo-with-argument.html	This pseudo-element should not parse: :view-transition-new(name)
 getComputedStyle-pseudo-with-argument.html	This pseudo-element should not parse: :view-transition-old(name)
+getComputedStyle-pseudo.html	CSSStyleDeclaration is immutable
 getComputedStyle-pseudo.html	Prefixed ::-webkit-file-upload-button does not resolve in getComputedStyle
 getComputedStyle-pseudo.html	Resolution of width is correct when pseudo-element argument is ignored (due to no colon)
 getComputedStyle-pseudo.html	Resolution of width is correct when pseudo-element argument is invalid (due to a trailing token)
 getComputedStyle-pseudo.html	Unknown pseudo-elements
 getComputedStyle-resolved-colors.html	The resolved value for 'background-color' is the used value
+getComputedStyle-resolved-colors.html	The resolved value for 'border-block-end-color' is the used value
+getComputedStyle-resolved-colors.html	The resolved value for 'border-block-start-color' is the used value
 getComputedStyle-resolved-colors.html	The resolved value for 'border-bottom-color' is the used value
+getComputedStyle-resolved-colors.html	The resolved value for 'border-inline-end-color' is the used value
+getComputedStyle-resolved-colors.html	The resolved value for 'border-inline-start-color' is the used value
 getComputedStyle-resolved-colors.html	The resolved value for 'border-left-color' is the used value
 getComputedStyle-resolved-colors.html	The resolved value for 'border-right-color' is the used value
 getComputedStyle-resolved-colors.html	The resolved value for 'border-top-color' is the used value
@@ -978,8 +1146,24 @@ idlharness.html	Window includes WindowSessionStorage: member names are unique
 idlharness.html	Window interface: calling getComputedStyle(Element, optional CSSOMString?) on window with too few arguments must throw TypeError
 idlharness.html	Window interface: window must inherit property "getComputedStyle(Element, optional CSSOMString?)" with the proper type
 idlharness.html	idl_test validation
+import-namespace-invalid-prelude.html	@import with empty prelude is dropped
+import-namespace-invalid-prelude.html	@import with supports() but no URL is dropped
+import-namespace-invalid-prelude.html	@namespace with bare identifier instead of URL is dropped
+import-namespace-invalid-prelude.html	@namespace with empty prelude is dropped
+import-namespace-invalid-prelude.html	@namespace with no prefix and trailing identifier after URL is dropped
+import-namespace-invalid-prelude.html	@namespace with trailing identifier after URL is dropped
+import-namespace-invalid-prelude.html	Valid @import with URL string is kept
 inline-style-001.html	CSSStyleDeclaration_accessible
+inline-style-001.html	csstext_write
+inline-style-001.html	property_write
 inline-style-001.html	read
+insertRule-font-face.html	insertRule with font-face rule should not throw
+insertRule-import-no-index.html	insertRule with import and omitted index argument
+insertRule-import-no-index.html	insertRule with import and undefined index argument
+insertRule-no-index.html	insertRule with omitted index argument
+insertRule-no-index.html	insertRule with undefined index argument
+insertRule-syntax-error-01.html	A syntax error in insertRule should throw and not affect the style of the page
+invalid-pseudo-elements.html	CSSOM: Test that rules with invalid pseudo elements are not found
 link-element-stylesheet-title.html	Executing setAttribute('title', '') results in the title being set to null
 link-element-stylesheet-title.html	StyleSheet.title
 medialist-interfaces-002.html	deleteMedium_called_without_argument
@@ -987,6 +1171,30 @@ mediaquery-sort-dedup.html	Media queries are not deduplicated
 mediaquery-sort-dedup.html	Media queries are not sorted lexicographically
 overflow-serialization.html	Single value overflow on element with CSS-wide keyword should serialize correctly.
 overflow-serialization.html	Single value overflow on element with non-CSS-wide keyword should serialize correctly.
+overflow-serialization.html	Single value overflow with CSS-wide keyword should serialize correctly.
+overflow-serialization.html	Single value overflow with non-CSS-wide keyword should serialize correctly.
+preferred-stylesheet-reversed-order.html	Preferred stylesheet where insertion order is tree order
+resolved-border-width.html	checkbox
+resolved-border-width.html	radio
+selectorSerialize.html	:nth-child serialization produces canonical form
+selectorSerialize.html	escaped character (@) in attribute name
+selectorSerialize.html	escaped character (\\) in element name
+selectorSerialize.html	escaped character (\\) in element name with any namespace without default
+selectorSerialize.html	escaped character (\\) in element name with no namespace
+selectorSerialize.html	escaped character as code point in attribute name
+selectorSerialize.html	escaped character in attribute name
+selectorSerialize.html	escaped character in attribute name with any namespace
+selectorSerialize.html	single class (simple) selector in the sequence of simple selectors that is not a universal selector
+selectorSerialize.html	single id (simple) selector in the sequence of simple selectors that is not a universal selector
+selectorSerialize.html	single pseudo (simple) selector ":not" which accepts arguments in the sequence of simple selectors that is not a universal selector
+selectorSerialize.html	single pseudo (simple) selector ":nth-last-of-type" which accepts arguments in the sequence of simple selectors that is not a universal selector
+selectorSerialize.html	single pseudo (simple) selector "lang" which accepts arguments in the sequence of simple selectors that is not a universal selector
+selectorSerialize.html	single pseudo (simple) selector "nth-child" which accepts arguments in the sequence of simple selectors that is not a universal selector
+selectorSerialize.html	single pseudo (simple) selector "nth-last-child" which accepts arguments in the sequence of simple selectors that is not a universal selector
+selectorSerialize.html	single pseudo (simple) selector "nth-of-child" which accepts arguments in the sequence of simple selectors that is not a universal selector
+selectorSerialize.html	single pseudo (simple) selector which does not accept arguments in the sequence of simple selectors that is not a universal selector
+selectorSerialize.html	single type (simple) selector in the sequence of simple selectors that is not a universal selector
+selectorSerialize.html	single universal selector shows '*' when serialized.
 serialization-CSSDeclaration-with-important.html	Inline style declaration without whitespace between '!' and 'important'.
 serialization-CSSDeclaration-with-important.html	Style set dynamically via cssText without whitespace between '!' and 'important'.
 serialize-all-longhands.html	Computed style
@@ -1000,6 +1208,31 @@ serialize-custom-props.html	z-index can take a custom property set to a 25-digit
 serialize-custom-props.html	z-index can take a custom property set to a 4-digit integer
 serialize-custom-props.html	z-index can take a custom property set to a 6-digit integer
 serialize-custom-props.html	z-index can take a custom property set to a 8-digit integer
+serialize-media-rule.html	features - no lexicographical sorting
+serialize-media-rule.html	features - preservation of overspecified features
+serialize-media-rule.html	media query list
+serialize-media-rule.html	type - inclusion of negated all
+serialize-media-rule.html	type - no features
+serialize-media-rule.html	type - no features - negation
+serialize-namespaced-type-selectors.html	Simple type selector
+serialize-namespaced-type-selectors.html	Simple type selector followed by atttribute selector
+serialize-namespaced-type-selectors.html	Simple type selector followed by class
+serialize-namespaced-type-selectors.html	Simple type selector followed by id
+serialize-namespaced-type-selectors.html	Simple type selector followed by pseudo class
+serialize-namespaced-type-selectors.html	Simple type selector followed by pseudo element
+serialize-namespaced-type-selectors.html	Type selector without a namespace
+serialize-namespaced-type-selectors.html	Type selector without a namespace followed by attribute selector
+serialize-namespaced-type-selectors.html	Type selector without a namespace followed by class
+serialize-namespaced-type-selectors.html	Type selector without a namespace followed by id
+serialize-namespaced-type-selectors.html	Type selector without a namespace followed by pseudo class
+serialize-namespaced-type-selectors.html	Type selector without a namespace followed by pseudo element
+serialize-namespaced-type-selectors.html	Universal selector
+serialize-namespaced-type-selectors.html	Universal selector without a namespace
+serialize-namespaced-type-selectors.html	Universal selector without a namespace followed by attribute selector
+serialize-namespaced-type-selectors.html	Universal selector without a namespace followed by class
+serialize-namespaced-type-selectors.html	Universal selector without a namespace followed by id
+serialize-namespaced-type-selectors.html	Universal selector without a namespace followed by pseudo class
+serialize-namespaced-type-selectors.html	Universal selector without a namespace followed by pseudo element
 serialize-values.html	background-color: black
 serialize-values.html	background-color: inherit
 serialize-values.html	background-color: red
@@ -1422,6 +1655,9 @@ serialize-values.html	right: 1px
 serialize-values.html	right: 5%
 serialize-values.html	right: auto
 serialize-values.html	right: inherit
+serialize-values.html	table-layout: auto
+serialize-values.html	table-layout: fixed
+serialize-values.html	table-layout: inherit
 serialize-values.html	text-align: center
 serialize-values.html	text-align: inherit
 serialize-values.html	text-align: justify
@@ -1470,6 +1706,7 @@ serialize-values.html	z-index: inherit
 serialize-variable-reference.html	Longhand with variable preserves original serialization: with whitespace
 serialize-variable-reference.html	Shorthand with variable preserves original serialization: with whitespace
 serialize-whitespace.html	Serialize whitespace
+set-selector-text-attachment.html	Modifying property value invalidates style, even after selectorText mutation
 setproperty-null-undefined.html	Verify that setting a CSS property to undefined has no effect.
 shorthand-serialization.html	Shorthand serialization with 'initial' value, longhands set individually, one with important flag.
 shorthand-serialization.html	Shorthand serialization with 'initial' value.
@@ -1484,6 +1721,8 @@ style-background-position.html	Invalid values
 style-background-position.html	Sanity check
 style-background-repeat.html	1 value
 style-background-repeat.html	Sanity check
+style-background-shorthand-overwrite.html	overwrite, computed
+style-background-shorthand-overwrite.html	without overwrite, computed
 style-backgroundcolor-table-row.html	CSSOM: Setting style.backgroundColor on table rows
 style-backgroundimage-lineargradient.html	CSSOM: Setting style.backgroundImage
 style-color-values.html	Color keyword
@@ -1494,7 +1733,37 @@ style-color.html	Setting a mixed percent and value color should NOT update the s
 style-element-insertion-removal-computed.html	Styles should be recomputed correctly after a <style> element is inserted.
 style-element-insertion-removal-computed.html	Styles should be recomputed correctly after a <style> element is removed.
 style-global-variable.html	Setting CSS global variables
+style-set-cssText.html	initial value of cssRule.style.cssText
+style-set-cssText.html	sets empty string for invalid cssText
+style-set-custom-property.html	Setting value for custom property
+style-set-property.html	initial value of cssRule.style
+style-set-property.html	initial value of div.style
+style-set-property.html	set BigInt for div.style[property]
+style-set-property.html	set Object.toString for div.style[property]
+style-set-property.html	set Symbol for div.style[property]
+style-set-property.html	set empty string for cssRule.style.setProperty
+style-set-property.html	set empty string for div.style.setProperty
+style-set-property.html	set empty string for div.style[property]
+style-set-property.html	set new value for cssRule.style.setProperty
+style-set-property.html	set new value for div.style.setProperty
+style-set-property.html	set new value for div.style[property]
+style-set-property.html	set toString() returning null for div.style.setProperty custom property
+style-set-property.html	set toString() returning whitespace for div.style.setProperty custom property
+style-set-property.html	set true for div.style.setProperty custom property
+style-set-property.html	set undefined for cssRule.style.setProperty
+style-set-property.html	set undefined for div.style.setProperty
+style-set-property.html	set undefined for div.style.setProperty custom property
+style-set-property.html	set undefined for div.style[property]
+style-sheet-interfaces-001.html	CSSStyleSheet_properties
+style-sheet-interfaces-001.html	CSSStyleSheet_property_values
 style-sheet-interfaces-001.html	sheet_property
+style-sheet-interfaces-001.html	sheet_property_updates
+style-sheet-interfaces-002.html	add_rule
+style-sheet-interfaces-002.html	delete_rule
+stylesheet-same-origin.sub.html	Origin-clean check in cross-origin CSSOM Stylesheets
+stylesheet-same-origin.sub.html	Origin-clean check in cross-origin CSSOM Stylesheets (redirect from cross-origin to same-origin)
+stylesheet-same-origin.sub.html	Origin-clean check in cross-origin CSSOM Stylesheets (redirect from same-origin to cross-origin)
+stylesheet-same-origin.sub.html	Origin-clean check in loading error CSSOM Stylesheets
 stylesheet-title.html	StyleSheet.title
 system-color-inherit.html	Dynamically override inherited color
 system-color-inherit.html	Test color inheritance
@@ -1506,3 +1775,9 @@ ttwf-cssom-doc-ext-load-tree-order.html	styleSheets item 0 title must be zebra
 ttwf-cssom-doc-ext-load-tree-order.html	styleSheets item 1 title must be zebra
 ttwf-cssom-doc-ext-load-tree-order.html	styleSheets.length must be 5
 ttwf-cssom-document-extension.html	CSSOM - Extensions to the Document Interface: StyleSheetList length is 0 when no sheets loaded
+variable-names.html	custom property '---'
+variable-names.html	custom property '--0'
+variable-names.html	custom property '--\\'
+variable-names.html	custom property '--a'
+variable-names.html	custom property '--a;b'
+variable-names.html	custom property '--ab'

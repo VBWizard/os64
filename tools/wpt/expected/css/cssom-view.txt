@@ -196,8 +196,10 @@ HTMLBody-ScrollArea_quirksmode.html	document.compatMode should be BackCompat in 
 HTMLBody-ScrollArea_quirksmode.html	document.scrollingElement should be body element in quirks.
 HTMLBody-ScrollArea_quirksmode.html	scrollingElement in quirks should be body if any of document and body has a visible overflow.
 HTMLBody-ScrollArea_quirksmode.html	scrollingElement in quirks should be null when body is potentially scrollable.
+HTMLImageElement-x-and-y-ignore-transforms.html	HTMLImageElement's 'x' and 'y' property values ignore transforms
 Screen-pixelDepth-Screen-colorDepth001.html	testColorDepth
 Screen-pixelDepth-Screen-colorDepth001.html	testPixelDepth
+background-change-during-smooth-scroll.html	background change during smooth scroll
 client-props-inline-list-item.html	client* returns the same for non-replaced inlines regardless of list-item-ness
 client-props-root.html	client* properties on the root element
 client-props-zoom.html	Client properties for elements with css zoom
@@ -253,6 +255,7 @@ elementFromPoint-list-001.html	<li>Inside 3</li>
 elementFromPoint-list-001.html	<li>Outside 1</li>
 elementFromPoint-list-001.html	<li>Outside 2</li>
 elementFromPoint-list-001.html	<li>Outside 3</li>
+elementFromPoint-negative-z-index-inline-overflow-clip.html	Hit testing respects single-axis overflow clipping with negative z-index children
 elementFromPoint-negative-z-index-inline.html	A negative z-index child with pointer-events:none falls through to its stacking context
 elementFromPoint-negative-z-index-inline.html	Negative z-index inline-block inside a stacking context is hit
 elementFromPoint-negative-z-index-inline.html	Negative z-index input inside a stacking context is hit
@@ -301,6 +304,10 @@ elementsFromPoint.html	Negative co-ordinates
 elementsFromPoint.html	No viewport available
 elementsFromPoint.html	Return first element that is the target for hit testing
 elementsFromPoint.html	co-ordinates larger than the viewport
+getBoundingClientRect-content-visibility-hidden.html	assert_not_equals(rectLeaf.height, 0, "leaf rect height should not be zero")
+getBoundingClientRect-content-visibility-hidden.html	assert_not_equals(rectLeaf.width, 0, "leaf rect width should not be zero")
+getBoundingClientRect-content-visibility-hidden.html	assert_not_equals(rectRoot.height, 0, "root rect height should not be zero")
+getBoundingClientRect-content-visibility-hidden.html	assert_not_equals(rectRoot.width, 0, "root rect width should not be zero")
 getBoundingClientRect-empty-inline-002.html	width
 getBoundingClientRect-empty-inline-002.html	x
 getBoundingClientRect-newline.html	Range.getBoundingClientRect() should return the first position of the next line when the collapsed range is a newline character
@@ -550,12 +557,13 @@ idlharness.html	Window interface: window must inherit property "scrollX" with th
 idlharness.html	Window interface: window must inherit property "scrollY" with the proper type
 idlharness.html	idl_test setup
 idlharness.html	idl_test validation
-interrupt-hidden-smooth-scroll.html	Make sure the page is ready for animation.
 mouseEvent.html	MouseEvent's x and y must be equal to clientX and clientY.
 negativeMargins.html	cssom-view - elementFromPoint and elementsFromPoint dealing with negative margins
 offsetParent-body-and-html.html	The offsetParent of 'the body element' is null
 offsetParent-body-and-html.html	The offsetParent of a <html> element which is not the root is computed normally
 offsetParent-body-and-html.html	The offsetParent of the root element is null
+offsetParent-fixed.html	If the containing block for a fixed positioned element is viewport, the offsetParent should be null.
+offsetTop-offsetLeft-with-zoom.html	check that offset is equal between elements when one of them has css zoom
 offsetTopLeft-border-box.html	container: 10
 offsetTopLeft-border-box.html	container: 11
 offsetTopLeft-border-box.html	container: 12
@@ -602,14 +610,116 @@ offsetTopLeftInScrollableParent.html	Margins on child and parent, border on chil
 parsing/scroll-behavior-invalid.html	e.style['scroll-behavior'] = "auto smooth" should not set the property value
 parsing/scroll-behavior-invalid.html	e.style['scroll-behavior'] = "auto, smooth" should not set the property value
 parsing/scroll-behavior-invalid.html	e.style['scroll-behavior'] = "normal" should not set the property value
+position-sticky-root-scroller-with-scroll-behavior.html	Sticky elements work with the root (document) scroller
+pt-to-px-width.html	10pt converted to offset/client/scroll width
 range-bounding-client-rect-with-nested-text.html	getClientRects should return non-empty rectangles for nested text nodes
 resize-event-on-initial-layout-001.html	resize events are not fired on the initial layout
 resize-event-on-initial-layout-002.html	resize events are not fired on the initial layout
+scroll-back-to-initial-position.html	Element should scroll back to initial position with auto behavior
+scroll-back-to-initial-position.html	Element should scroll back to initial position with smooth behavior
+scroll-behavior-default-css.html	Instant scrolling of an element with default scroll-behavior
+scroll-behavior-default-css.html	Make sure the page is ready for animation.
+scroll-behavior-element.html	Aborting an ongoing smooth scrolling on an element with an instant scrolling
+scroll-behavior-element.html	Aborting an ongoing smooth scrolling on an element with another smooth scrolling
+scroll-behavior-element.html	Element with auto scroll-behavior ; scroll() with auto behavior
+scroll-behavior-element.html	Element with auto scroll-behavior ; scroll() with default behavior
+scroll-behavior-element.html	Element with auto scroll-behavior ; scroll() with instant behavior
+scroll-behavior-element.html	Element with auto scroll-behavior ; scrollBy() with auto behavior
+scroll-behavior-element.html	Element with auto scroll-behavior ; scrollBy() with default behavior
+scroll-behavior-element.html	Element with auto scroll-behavior ; scrollBy() with instant behavior
+scroll-behavior-element.html	Element with auto scroll-behavior ; scrollTo() with auto behavior
+scroll-behavior-element.html	Element with auto scroll-behavior ; scrollTo() with default behavior
+scroll-behavior-element.html	Element with auto scroll-behavior ; scrollTo() with instant behavior
+scroll-behavior-element.html	Element with smooth scroll-behavior ; scroll() with instant behavior
+scroll-behavior-element.html	Element with smooth scroll-behavior ; scrollBy() with instant behavior
+scroll-behavior-element.html	Element with smooth scroll-behavior ; scrollTo() with instant behavior
+scroll-behavior-element.html	Make sure the page is ready for animation.
+scroll-behavior-element.html	Set scrollLeft to element with auto scroll-behavior
+scroll-behavior-element.html	Set scrollTop to element with auto scroll-behavior
+scroll-behavior-main-frame-root.html	Aborting an ongoing smooth scrolling on the main frame with an instant scrolling
+scroll-behavior-main-frame-root.html	Aborting an ongoing smooth scrolling on the main frame with another smooth scrolling
+scroll-behavior-main-frame-root.html	Main frame with auto scroll-behavior ; scroll() with auto behavior
+scroll-behavior-main-frame-root.html	Main frame with auto scroll-behavior ; scroll() with default behavior
+scroll-behavior-main-frame-root.html	Main frame with auto scroll-behavior ; scroll() with instant behavior
+scroll-behavior-main-frame-root.html	Main frame with auto scroll-behavior ; scrollBy() with auto behavior
+scroll-behavior-main-frame-root.html	Main frame with auto scroll-behavior ; scrollBy() with default behavior
+scroll-behavior-main-frame-root.html	Main frame with auto scroll-behavior ; scrollBy() with instant behavior
+scroll-behavior-main-frame-root.html	Main frame with auto scroll-behavior ; scrollTo() with auto behavior
+scroll-behavior-main-frame-root.html	Main frame with auto scroll-behavior ; scrollTo() with default behavior
+scroll-behavior-main-frame-root.html	Main frame with auto scroll-behavior ; scrollTo() with instant behavior
+scroll-behavior-main-frame-root.html	Main frame with smooth scroll-behavior ; scroll() with instant behavior
+scroll-behavior-main-frame-root.html	Main frame with smooth scroll-behavior ; scrollBy() with instant behavior
+scroll-behavior-main-frame-root.html	Main frame with smooth scroll-behavior ; scrollTo() with instant behavior
+scroll-behavior-main-frame-root.html	Make sure the page is ready for animation.
+scroll-behavior-main-frame-root.html	Page loaded
+scroll-behavior-main-frame-root.html	Set scrollLeft to frame with auto scroll-behavior
+scroll-behavior-main-frame-root.html	Set scrollTop to frame with auto scroll-behavior
+scroll-behavior-main-frame-window.html	Aborting an ongoing smooth scrolling on the main frame with an instant scrolling
+scroll-behavior-main-frame-window.html	Aborting an ongoing smooth scrolling on the main frame with another smooth scrolling
+scroll-behavior-main-frame-window.html	Main frame with auto scroll-behavior ; scroll() with auto behavior
+scroll-behavior-main-frame-window.html	Main frame with auto scroll-behavior ; scroll() with default behavior
+scroll-behavior-main-frame-window.html	Main frame with auto scroll-behavior ; scroll() with instant behavior
+scroll-behavior-main-frame-window.html	Main frame with auto scroll-behavior ; scrollBy() with auto behavior
+scroll-behavior-main-frame-window.html	Main frame with auto scroll-behavior ; scrollBy() with default behavior
+scroll-behavior-main-frame-window.html	Main frame with auto scroll-behavior ; scrollBy() with instant behavior
+scroll-behavior-main-frame-window.html	Main frame with auto scroll-behavior ; scrollTo() with auto behavior
+scroll-behavior-main-frame-window.html	Main frame with auto scroll-behavior ; scrollTo() with default behavior
+scroll-behavior-main-frame-window.html	Main frame with auto scroll-behavior ; scrollTo() with instant behavior
+scroll-behavior-main-frame-window.html	Main frame with smooth scroll-behavior ; scroll() with instant behavior
+scroll-behavior-main-frame-window.html	Main frame with smooth scroll-behavior ; scrollBy() with instant behavior
+scroll-behavior-main-frame-window.html	Main frame with smooth scroll-behavior ; scrollTo() with instant behavior
+scroll-behavior-main-frame-window.html	Make sure the page is ready for animation.
+scroll-behavior-main-frame-window.html	Page loaded
 scroll-behavior-scrollintoview-nested.html	Make sure the page is ready for animation.
 scroll-behavior-smooth-navigation.html	Make sure the page is ready for animation.
 scroll-behavior-smooth-positions.html	Make sure the page is ready for animation.
+scroll-behavior-smooth-positions.html	Scroll positions when aborting a smooth scrolling with an instant scrolling
+scroll-behavior-smooth-positions.html	Scroll positions when aborting a smooth scrolling with another smooth scrolling
+scroll-behavior-smooth-positions.html	Scroll positions when performing smooth scrolling from (0, 0) to (500, 250) using scroll() 
+scroll-behavior-smooth-positions.html	Scroll positions when performing smooth scrolling from (0, 0) to (500, 250) using scrollBy() 
+scroll-behavior-smooth-positions.html	Scroll positions when performing smooth scrolling from (0, 0) to (500, 250) using scrollTo() 
+scroll-behavior-smooth-positions.html	Scroll positions when performing smooth scrolling from (0, 500) to (500, 250) using scroll() 
+scroll-behavior-smooth-positions.html	Scroll positions when performing smooth scrolling from (0, 500) to (500, 250) using scrollBy() 
+scroll-behavior-smooth-positions.html	Scroll positions when performing smooth scrolling from (0, 500) to (500, 250) using scrollTo() 
+scroll-behavior-smooth-positions.html	Scroll positions when performing smooth scrolling from (1000, 0) to (500, 250) using scroll() 
+scroll-behavior-smooth-positions.html	Scroll positions when performing smooth scrolling from (1000, 0) to (500, 250) using scrollBy() 
+scroll-behavior-smooth-positions.html	Scroll positions when performing smooth scrolling from (1000, 0) to (500, 250) using scrollTo() 
+scroll-behavior-smooth-positions.html	Scroll positions when performing smooth scrolling from (1000, 500) to (500, 250) using scroll() 
+scroll-behavior-smooth-positions.html	Scroll positions when performing smooth scrolling from (1000, 500) to (500, 250) using scrollBy() 
+scroll-behavior-smooth-positions.html	Scroll positions when performing smooth scrolling from (1000, 500) to (500, 250) using scrollTo() 
+scroll-behavior-smooth-positions.html	Scroll positions when performing smooth scrolling from 0 to 250 by setting scrollTop 
+scroll-behavior-smooth-positions.html	Scroll positions when performing smooth scrolling from 0 to 500 by setting scrollLeft 
+scroll-behavior-smooth-positions.html	Scroll positions when performing smooth scrolling from 1000 to 500 by setting scrollLeft 
+scroll-behavior-smooth-positions.html	Scroll positions when performing smooth scrolling from 500 to 250 by setting scrollTop 
 scroll-behavior-smooth.html	BODY element scroll-behavior should not propagate to viewport
 scroll-no-layout-box.html	scrolling an element with no CSS layout box should have no effect
+scroll-offsets-fractional-zoom.html	scrollLeft after scrollTo(0, 0) with 'zoom: 0.75'
+scroll-offsets-fractional-zoom.html	scrollLeft after scrollTo(0, 0) with 'zoom: 0.9'
+scroll-offsets-fractional-zoom.html	scrollLeft after scrollTo(0, 0) with 'zoom: 1'
+scroll-offsets-fractional-zoom.html	scrollLeft after scrollTo(0, 0) with 'zoom: 1.13'
+scroll-offsets-fractional-zoom.html	scrollLeft after scrollTo(0, 0) with 'zoom: 1.25'
+scroll-offsets-fractional-zoom.html	scrollLeft after scrollTo(0, 0) with 'zoom: 1.5'
+scroll-offsets-fractional-zoom.html	scrollLeft after scrollTo(0, 0) with 'zoom: 1.9'
+scroll-offsets-fractional-zoom.html	scrollLeft after scrollTo(0, 0) with 'zoom: 2'
+scroll-offsets-fractional-zoom.html	scrollLeft after scrollTo(0, 0) with 'zoom: 3.33'
+scroll-offsets-fractional-zoom.html	scrollLeft after scrollTo(1, 2) with 'zoom: 0.75'
+scroll-offsets-fractional-zoom.html	scrollLeft after scrollTo(1, 2) with 'zoom: 0.9'
+scroll-offsets-fractional-zoom.html	scrollLeft after scrollTo(1, 2) with 'zoom: 1'
+scroll-offsets-fractional-zoom.html	scrollLeft after scrollTo(1, 2) with 'zoom: 1.13'
+scroll-offsets-fractional-zoom.html	scrollLeft after scrollTo(1, 2) with 'zoom: 1.25'
+scroll-offsets-fractional-zoom.html	scrollLeft after scrollTo(1, 2) with 'zoom: 1.5'
+scroll-offsets-fractional-zoom.html	scrollLeft after scrollTo(1, 2) with 'zoom: 1.9'
+scroll-offsets-fractional-zoom.html	scrollLeft after scrollTo(1, 2) with 'zoom: 2'
+scroll-offsets-fractional-zoom.html	scrollLeft after scrollTo(1, 2) with 'zoom: 3.33'
+scroll-offsets-fractional-zoom.html	scrollTop after scrollTo(0, 0) with 'zoom: 0.75'
+scroll-offsets-fractional-zoom.html	scrollTop after scrollTo(0, 0) with 'zoom: 0.9'
+scroll-offsets-fractional-zoom.html	scrollTop after scrollTo(0, 0) with 'zoom: 1'
+scroll-offsets-fractional-zoom.html	scrollTop after scrollTo(0, 0) with 'zoom: 1.13'
+scroll-offsets-fractional-zoom.html	scrollTop after scrollTo(0, 0) with 'zoom: 1.25'
+scroll-offsets-fractional-zoom.html	scrollTop after scrollTo(0, 0) with 'zoom: 1.5'
+scroll-offsets-fractional-zoom.html	scrollTop after scrollTo(0, 0) with 'zoom: 1.9'
+scroll-offsets-fractional-zoom.html	scrollTop after scrollTo(0, 0) with 'zoom: 2'
+scroll-offsets-fractional-zoom.html	scrollTop after scrollTo(0, 0) with 'zoom: 3.33'
 scroll-overflow-clip-quirks-001.html	CSSOM scrollingElement reflects the propagated scroll to viewport correctly
 scroll-overflow-clip-quirks-002.html	CSSOM scrollingElement reflects the propagated scroll to viewport correctly
 scroll-position-root-child-ib-split-insertion.html	Root scroll position is preserved when repeatedly inserting and removing an ib-split on the root element
@@ -894,6 +1004,18 @@ scrollWidthHeight-overflow-visible-negative-margins.html	scroll{Width,Height} wi
 scrollWidthHeight-overflow-visible-negative-margins.html	scroll{Width,Height} with negative margins with overflow: visible, padding: 10px 20px, border: 3px solid, display: inline-block
 scrollWidthHeight-overflow-visible-negative-margins.html	scroll{Width,Height} with negative margins with overflow: visible, padding: 10px 20px, border: 3px solid, display: inline-flex
 scrolling-no-browsing-context.html	Element get and set scrollTop, scrollLeft, scroll() and scrollTo() test
+subpixel-sizes-and-offsets.tentative.html	clientHeight, offsetHeight and scrollHeight round 5.1 to 5
+subpixel-sizes-and-offsets.tentative.html	clientHeight, offsetHeight and scrollHeight round 5.5 to 6
+subpixel-sizes-and-offsets.tentative.html	clientHeight, offsetHeight and scrollHeight round 5.9 to 6
+subpixel-sizes-and-offsets.tentative.html	clientLeft and clientTop round 5.1
+subpixel-sizes-and-offsets.tentative.html	clientLeft and clientTop round 5.5
+subpixel-sizes-and-offsets.tentative.html	clientLeft and clientTop round 5.9
+subpixel-sizes-and-offsets.tentative.html	clientWidth, offsetWidth and scrollWidth round 5.1 to 5
+subpixel-sizes-and-offsets.tentative.html	clientWidth, offsetWidth and scrollWidth round 5.5 to 6
+subpixel-sizes-and-offsets.tentative.html	clientWidth, offsetWidth and scrollWidth round 5.9 to 6
+subpixel-sizes-and-offsets.tentative.html	offsetLeft and offsetTop round 5.1 to 5
+subpixel-sizes-and-offsets.tentative.html	offsetLeft and offsetTop round 5.5 to 6
+subpixel-sizes-and-offsets.tentative.html	offsetLeft and offsetTop round 5.9 to 6
 table-border-collapse-client-width-height.html	Table's clientWidth/Height and OffsetWidth/Height should be the same
 table-border-separate-client-width-height.html	Table's clientWidth/Height and OffsetWidth/Height should be the same
 table-client-props.html	Basic table

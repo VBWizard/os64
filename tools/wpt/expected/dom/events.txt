@@ -632,5 +632,17 @@ remove-all-listeners.html	Nested usage of once listeners should work.
 remove-all-listeners.html	Removing all listeners and then adding a new one should work.
 scrolling/scroll-event-fired-to-element.html	scrollTop and scrollLeft being set with invalid scroll offset.
 scrolling/scroll-event-fired-to-element.html	scrollTop and scrollLeft being set with the same value.
+webkit-animation-end-event.html	dispatchEvent of a webkitAnimationEnd event does not trigger an unprefixed event handler or listener
+webkit-animation-end-event.html	webkitAnimationEnd event listener is case sensitive
+webkit-animation-end-event.html	webkitAnimationEnd event listener should not trigger if an unprefixed event handler also exists
+webkit-animation-end-event.html	webkitAnimationEnd event listener should not trigger if an unprefixed listener also exists
+webkit-animation-iteration-event.html	dispatchEvent of a webkitAnimationIteration event does not trigger an unprefixed event handler or listener
+webkit-animation-iteration-event.html	webkitAnimationIteration event listener is case sensitive
+webkit-animation-iteration-event.html	webkitAnimationIteration event listener should not trigger if an unprefixed event handler also exists
+webkit-animation-iteration-event.html	webkitAnimationIteration event listener should not trigger if an unprefixed listener also exists
+webkit-animation-start-event.html	dispatchEvent of a webkitAnimationStart event does not trigger an unprefixed event handler or listener
+webkit-animation-start-event.html	webkitAnimationStart event listener is case sensitive
+webkit-animation-start-event.html	webkitAnimationStart event listener should not trigger if an unprefixed event handler also exists
+webkit-animation-start-event.html	webkitAnimationStart event listener should not trigger if an unprefixed listener also exists
 window-composed-path.html	window target has an empty path after dispatch
 window-event-restored-after-throwing-onerror.html	window.event is restored after a throwing window.onerror handler

@@ -180,7 +180,10 @@ document-level-focus-apis/document-level-apis.html	The body element must be the 
 document-level-focus-apis/document-level-apis.html	The hasFocus() method must return false if the Document has no browsing context
 focusgroup/tentative/ax-role-inference-owner.html	accessibilityController not available (noop)
 focusgroup/tentative/idl-reflection.html	focusGroup satisfies [SameObject]
+focusreset/focusreset-basic.tentative.html	Removing an element that was blurred before removal doesn't fire focusreset
+focusreset/focusreset-basic.tentative.html	Removing an unfocused element doesn't fire focusreset
 focusreset/focusreset-basic.tentative.html	onfocusreset is only defined on Document
+focusreset/focusreset-cancelled-by-focus-update.tentative.html	Focusing then blurring another element after the removal cancels focusreset
 processing-model/legend.html	legend
 sequential-focus-navigation-and-the-tabindex-attribute/focus-tabindex-default-value.html	The default value of tabIndex attribute must be -1 for elements that are not focusable
 sequential-focus-navigation-and-the-tabindex-attribute/focus-tabindex-default-value.html	The default value of tabIndex attribute must be 0 for elements that are focusable

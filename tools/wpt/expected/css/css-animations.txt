@@ -69,6 +69,7 @@ Element-getAnimations.tentative.html	getAnimations for CSS Animations that have 
 Element-getAnimations.tentative.html	getAnimations for CSS Animations that have finished but are forwards filling
 Element-getAnimations.tentative.html	getAnimations for non-animated content
 animation-before-initial-box-construction-001.html	animations started before initial-containing-block creation properly function
+animation-important-with-transition.html	!important overrides animation when no transition is running
 animation-iteration-count-010.html	animation-iteration-count: 1
 animation-iteration-count-010.html	animation-iteration-count: 2
 animation-iteration-event-001.html	Got the expected elapsedTime in the correct order
@@ -117,6 +118,8 @@ animationevent-interface.html	the event inherts from Event
 animationevent-interface.html	the event is an instance of AnimationEvent
 animationevent-interface.html	type argument is null
 animationevent-interface.html	type argument is string
+computed-style-animation-parsing.html	Test animation name being empty.
+display-contents-animates.html	Animations inside of display:contents should work properly.
 display-interpolation.html	CSS Animations: property <display> from [block] to [block] at (-1) should be [block]
 display-interpolation.html	CSS Animations: property <display> from [block] to [block] at (0) should be [block]
 display-interpolation.html	CSS Animations: property <display> from [block] to [block] at (0.1) should be [block]
@@ -215,6 +218,7 @@ display-interpolation.html	Web Animations: property <display> from [none] to [bl
 display-interpolation.html	Web Animations: property <display> from [none] to [block] at (0.9) should be [block]
 display-interpolation.html	Web Animations: property <display> from [none] to [block] at (1) should be [block]
 display-interpolation.html	Web Animations: property <display> from [none] to [block] at (1.5) should be [block]
+display-none-to-display-block-dont-cancel.tentative.html	display:none animating to display:block should be block for the whole animation.
 empty-pseudo-class-with-animation.html	Setting an "animation" style property on an element does not interfere with the :empty pseudo-class.
 event-order.tentative.html	Iteration and end events are ordered by time
 event-order.tentative.html	Start and iteration events are ordered by time
@@ -319,6 +323,13 @@ parsing/animation-direction-valid.html	e.style['animation-direction'] = "alterna
 parsing/animation-direction-valid.html	e.style['animation-direction'] = "normal" should set the property value
 parsing/animation-direction-valid.html	e.style['animation-direction'] = "normal, reverse, alternate, alternate-reverse" should set the property value
 parsing/animation-direction-valid.html	e.style['animation-direction'] = "reverse" should set the property value
+parsing/animation-duration-computed.html	Property animation-duration value '20s, 10s'
+parsing/animation-duration-computed.html	Property animation-duration value '500ms'
+parsing/animation-duration-computed.html	Property animation-duration value 'auto'
+parsing/animation-duration-computed.html	Property animation-duration value 'auto, auto'
+parsing/animation-duration-computed.html	Resolved value of animation-duration:0s with animation-timeline:auto
+parsing/animation-duration-computed.html	Resolved value of animation-duration:0s with animation-timeline:auto, auto
+parsing/animation-duration-computed.html	Resolved value of animation-duration:auto with animation-timeline:auto
 parsing/animation-duration-invalid.html	e.style['animation-duration'] = "-3s" should not set the property value
 parsing/animation-duration-invalid.html	e.style['animation-duration'] = "0" should not set the property value
 parsing/animation-duration-invalid.html	e.style['animation-duration'] = "1s 2s" should not set the property value
@@ -473,5 +484,27 @@ parsing/animation-valid.html	e.style['animation'] = "cubic-bezier(0, -2, 1, 3)" 
 parsing/animation-valid.html	e.style['animation'] = "none" should set the property value
 parsing/animation-valid.html	e.style['animation'] = "paused" should set the property value
 parsing/animation-valid.html	e.style['animation'] = "reverse" should set the property value
+parsing/keyframes-name-invalid.html	invalid: @keyframes "" { }
+parsing/keyframes-name-invalid.html	invalid: @keyframes -12 { }
+parsing/keyframes-name-invalid.html	invalid: @keyframes 12 { }
+parsing/keyframes-name-invalid.html	invalid: @keyframes 12foo { }
+parsing/keyframes-name-invalid.html	invalid: @keyframes default { }
+parsing/keyframes-name-invalid.html	invalid: @keyframes default, two { }
+parsing/keyframes-name-invalid.html	invalid: @keyframes foo.bar { }
+parsing/keyframes-name-invalid.html	invalid: @keyframes inherit { }
+parsing/keyframes-name-invalid.html	invalid: @keyframes initial { }
+parsing/keyframes-name-invalid.html	invalid: @keyframes none { }
+parsing/keyframes-name-invalid.html	invalid: @keyframes one two { }
+parsing/keyframes-name-invalid.html	invalid: @keyframes one, inherit { }
+parsing/keyframes-name-invalid.html	invalid: @keyframes one, initial { }
+parsing/keyframes-name-invalid.html	invalid: @keyframes one, two { }
+parsing/keyframes-name-invalid.html	invalid: @keyframes one, unset { }
+parsing/keyframes-name-invalid.html	invalid: @keyframes revert { }
+parsing/keyframes-name-invalid.html	invalid: @keyframes revert, three { }
+parsing/keyframes-name-invalid.html	invalid: @keyframes revert-layer { }
+parsing/keyframes-name-invalid.html	invalid: @keyframes revert-layer, four { }
+parsing/keyframes-name-invalid.html	invalid: @keyframes unset { }
 stability/animation-event-destroy-renderer.html?animationiteration	Triggering the cancel of an animation during event handling does not crash.
 stability/animation-event-destroy-renderer.html?animationstart	Triggering the cancel of an animation during event handling does not crash.
+style-animation-parsing.html	Test animation name being empty.
+text-decoration-inset-auto.html	Additive composition of auto and a length produces a length

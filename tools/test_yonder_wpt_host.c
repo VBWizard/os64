@@ -65,6 +65,35 @@
  * measured against advances by the same wait and by 1 ms at each read, so a script that never ends is
  * ended, and its page has no results.
  *
+ * The window's own clock, which performance.now(), the document timeline
+ * and an idle deadline read, is one instant with two faces: a read of its
+ * microseconds costs WPT_READ_MS (1 ms) of it, and a read of its
+ * milliseconds costs nothing. Without the cost the clock stood still
+ * through a whole task: performance.now() was 0 in a page's first task
+ * and a spin on it never ended. The cost is a whole millisecond because
+ * the millisecond face holds no fraction: a read that moved the clock
+ * less would leave an instant's millisecond face reading earlier than a
+ * microsecond read made before it, and a time the window takes from one
+ * face (a frame's, an animation's start) would come out later than a time
+ * taken after it from the other (an animation sampled before its start).
+ * It is also what a read of the script deadline's clock costs. What reads
+ * cost passes for time like any other: it brings a timer due sooner and
+ * counts against the budget.
+ *
+ * THE FRAMES: the window's animation work (the Web Animations update,
+ * requestAnimationFrame's callbacks, CSS animations, ResizeObserver) runs
+ * only in a display frame it asked for, and the runner is the display.
+ * After each turn an open frame closes and the window looks, as after its
+ * paint, at whether frame work is due; if it is, it asks, and the request
+ * the stub counts stays out (frame_plan_t's `asked`). A request out is not
+ * something owed, so the loop still comes to rest; the runner answers it
+ * at the clock's next tick (wpt_frame), once, and never answers a frame
+ * nobody asked for. A page with an animation running sees a frame a tick
+ * and still ends by the harness's rules: it reports, or the budget runs
+ * out. The frame's blank is the tick's time and its period the tick's
+ * 10 ms, not a display's 16.7 ms, so a page that measures frames measures
+ * the runner and no timing expectation may be taken from it.
+ *
  * THE RESULTS: one line per test, `STATUS<tab>page<tab>name`, and a tab
  * and the harness's message when it gave one; a page that never reported
  * is one TIMEOUT line naming why; a harness that ended in anything but OK
@@ -126,6 +155,8 @@
 #define WPT_REPORT_PATH "resources/testharnessreport.js"
 #define WPT_RESULTS_ID "os64-wpt-results"
 #define WPT_TICK_MS 10
+/* What a read of the window's microsecond clock costs (THE CLOCK). */
+#define WPT_READ_MS 1
 #define WPT_BUDGET_MS 60000
 #define WPT_LONG_BUDGET_MS 180000
 #define WPT_FILE_MAX (16u * 1024u * 1024u)
@@ -877,9 +908,30 @@ static bool wpt_turns(void) {
          * frame boundary so subsequent animation requests can become due. */
         motion_painted();
         more=wpt_answer() || more;
+        /* The turn's display frame, if it had one, closes, and the look
+         * after it asks for the next while frame work is due, as the
+         * window's own loop does after its paint (pictures_schedule). A
+         * request that is out is not more to do now: wpt_frame answers it
+         * at the clock's next tick. */
+        frame_close();
+        if(frame_plan_step(&s_frames,frame_work_due(),yonder_now_ms()).ask) frame_ask();
         if(wpt_navigated || !more) return true;
     }
     return false;
+}
+
+/* The display frame the window asked for, answered: once a request is out,
+ * at the clock's tick, its blank that tick's time and its period the
+ * tick's, as the compositor answers a request at the next blank. Nothing is
+ * answered when nothing was asked, so a page with no frame work never sees
+ * a frame, and one whose animation runs sees one a tick. */
+static void wpt_frame(void) {
+    if(!s_frames.asked) return;
+    uint64_t number=s_frames.number+1, blank=yonder_now_us();
+    os64_gui_event_t ev={.type=OS64_GUI_EVENT_FRAME,
+        .frame={.number_lo=(uint32_t)number,.number_hi=(uint32_t)(number>>32),
+                .blank_lo=(uint32_t)blank,.blank_hi=(uint32_t)(blank>>32),.period_ns=WPT_TICK_MS*1000000u}};
+    frame_answered(&ev);
 }
 
 /* `s` as an attribute's value or a title's text, malloc'd. */
@@ -988,6 +1040,11 @@ static void wpt_run(const wpt_page_t *page, wpt_outcome_t *out) {
     stream_window();
     pool_submit_hook=wpt_submit;pool_cancel_hook=wpt_cancel_image;
     g.scripts_on=true; g.script_ms=5000; now_ms=100; clock_step=1000;
+    now_us_read_ms=WPT_READ_MS;
+    /* Each page's frames start from none: the clock starts again, and a
+     * frame plan that remembered the last page's times would hand this
+     * page's animations a time from that page's end. */
+    s_frames=(frame_plan_t){0};
     g.modern=!wpt_modern_off;
     s_ranges=true;
     wpt_navigated=false;
@@ -995,7 +1052,7 @@ static void wpt_run(const wpt_page_t *page, wpt_outcome_t *out) {
     if(pool_work.job==NULL || !g.stream.active) {
         out->unjudged=true;
         out->why="the window did not start the navigation";
-        free(html); free(url); stream_window_drop(); clock_step=0;
+        free(html); free(url); stream_window_drop(); clock_step=0; now_us_read_ms=0;
         return;
     }
     way_head_t h=stream_head("text/html","",false);
@@ -1038,6 +1095,7 @@ static void wpt_run(const wpt_page_t *page, wpt_outcome_t *out) {
         }
         now_ms+=WPT_TICK_MS;
         clock_us+=(int64_t)WPT_TICK_MS*1000;
+        wpt_frame();
     }
     if(text!=NULL) {
         out->reported=true;
@@ -1051,7 +1109,7 @@ static void wpt_run(const wpt_page_t *page, wpt_outcome_t *out) {
     check(wpt_nimages==0,"wpt: image jobs released");
     check(nscript_jobs==0,"wpt: every script fetch was answered or cancelled");
     nscript_jobs=0;
-    clock_step=0;
+    clock_step=0; now_us_read_ms=0;
     if(wpt_serve_broken) {
         wpt_list_free(&out->lines);
         out->reported=false;
@@ -1406,6 +1464,25 @@ int main(int argc, char **argv) {
     free(wpt_report_bytes);
     os64_text_font_release(probe_font);
     check(os64_text_destroy(probe_text)==OS64_FONT_OK,"all layout text released");
+    /* The unseen canvases' list (unseen_canvas_keep) is yonder's and lives
+     * as long as its process: freed here for the heap's count. */
+    os64_free(s_unseen_canvases);
+    s_unseen_canvases=NULL;
+    s_nunseen_canvases=s_unseen_cap=0;
+    /* The window's link table (windows_table), made at a page's first
+     * window.open, is yonder's process's too. A link a page left open
+     * would be read freed under its thread, so it is a check that fails by
+     * name instead, and the table is kept. */
+    if(s_links!=NULL) {
+        links_counts_t c; links_counts(s_links,&c);
+        bool idle=c.live==0;
+        for(uint32_t i=0;i<LINKS_SLOTS && idle;i++) {
+            links_info_t info; links_info(s_links,i,&info);
+            idle=info.state==LINKS_FREE;
+        }
+        check(idle,"wpt: no window a page opened is left linked at the end");
+        if(idle) { links_free(s_links); s_links=NULL; }
+    }
     check(live==0,"native and engine heap is empty");
     /* Written last, and only by a run that can be judged, since the only
      * thing that may change the file is a page run to a verdict: a fault

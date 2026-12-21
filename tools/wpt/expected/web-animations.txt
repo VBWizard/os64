@@ -1142,6 +1142,9 @@ animation-model/animation-types/accumulation-per-property-002.html	stroke-linejo
 animation-model/animation-types/accumulation-per-property-002.html	stroke-linejoin: "miter" onto "round"
 animation-model/animation-types/accumulation-per-property-002.html	stroke-miterlimit (type: positiveNumber) has testAccumulation function
 animation-model/animation-types/accumulation-per-property-002.html	stroke-opacity (type: opacity) has testAccumulation function
+animation-model/animation-types/accumulation-per-property-002.html	table-layout (type: discrete) has testAccumulation function
+animation-model/animation-types/accumulation-per-property-002.html	table-layout: "auto" onto "fixed"
+animation-model/animation-types/accumulation-per-property-002.html	table-layout: "fixed" onto "auto"
 animation-model/animation-types/accumulation-per-property-002.html	text-align (type: discrete) has testAccumulation function
 animation-model/animation-types/accumulation-per-property-002.html	text-align: "start" onto "end"
 animation-model/animation-types/accumulation-per-property-002.html	text-decoration (type: discrete) has testAccumulation function
@@ -1464,6 +1467,9 @@ animation-model/animation-types/addition-per-property-002.html	stroke-linejoin (
 animation-model/animation-types/addition-per-property-002.html	stroke-linejoin: "miter" onto "round"
 animation-model/animation-types/addition-per-property-002.html	stroke-miterlimit (type: positiveNumber) has testAddition function
 animation-model/animation-types/addition-per-property-002.html	stroke-opacity (type: opacity) has testAddition function
+animation-model/animation-types/addition-per-property-002.html	table-layout (type: discrete) has testAddition function
+animation-model/animation-types/addition-per-property-002.html	table-layout: "auto" onto "fixed"
+animation-model/animation-types/addition-per-property-002.html	table-layout: "fixed" onto "auto"
 animation-model/animation-types/addition-per-property-002.html	text-align (type: discrete) has testAddition function
 animation-model/animation-types/addition-per-property-002.html	text-align: "start" onto "end"
 animation-model/animation-types/addition-per-property-002.html	text-decoration (type: discrete) has testAddition function
@@ -1862,6 +1868,10 @@ animation-model/animation-types/interpolation-per-property-002.html	stroke-linec
 animation-model/animation-types/interpolation-per-property-002.html	stroke-linejoin (type: discrete) has testInterpolation function
 animation-model/animation-types/interpolation-per-property-002.html	stroke-miterlimit (type: positiveNumber) has testInterpolation function
 animation-model/animation-types/interpolation-per-property-002.html	stroke-opacity (type: opacity) has testInterpolation function
+animation-model/animation-types/interpolation-per-property-002.html	table-layout (type: discrete) has testInterpolation function
+animation-model/animation-types/interpolation-per-property-002.html	table-layout uses discrete animation when animating between "auto" and "fixed" with effect easing
+animation-model/animation-types/interpolation-per-property-002.html	table-layout uses discrete animation when animating between "auto" and "fixed" with keyframe easing
+animation-model/animation-types/interpolation-per-property-002.html	table-layout uses discrete animation when animating between "auto" and "fixed" with linear easing
 animation-model/animation-types/interpolation-per-property-002.html	text-align (type: discrete) has testInterpolation function
 animation-model/animation-types/interpolation-per-property-002.html	text-decoration (type: discrete) has testInterpolation function
 animation-model/animation-types/interpolation-per-property-002.html	text-decoration-line (type: discrete) has testInterpolation function
@@ -2544,6 +2554,7 @@ interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	Only enumerab
 interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	Only enumerable properties on property-indexed keyframes are read
 interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	Only properties defined directly on keyframes are read
 interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	Only properties defined directly on property-indexed keyframes are read
+interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	Properties are read in ascending order by Unicode codepoint
 interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	Reading from a custom iterator that returns a keyframe with a non finite floating-point offset value and an invalid easing should throw
 interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	Reading from a custom iterator that returns a keyframe with a non finite floating-point offset value should throw
 interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	Reading from a custom iterator that returns a non-object keyframe and an invalid easing should throw
@@ -2575,6 +2586,10 @@ interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	non-animatabl
 interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	non-animatable property 'writingMode' is not accessed when using a keyframe sequence
 interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	non-animatable property 'writingMode' is not accessed when using a property-indexed keyframe object
 interfaces/KeyframeEffect/processing-a-keyframes-argument-002.html	Invalid easing values are correctly rejected after doing all the iterating
+interfaces/KeyframeEffect/processing-a-keyframes-argument-002.html	Invalid easing values are correctly rejected when set on a property-indexed keyframe
+interfaces/KeyframeEffect/processing-a-keyframes-argument-002.html	Invalid easing values are correctly rejected when using a keyframe sequence
+interfaces/KeyframeEffect/processing-a-keyframes-argument-002.html	easing values are parsed correctly when set on a property-indexed keyframe
+interfaces/KeyframeEffect/processing-a-keyframes-argument-002.html	easing values are parsed correctly when using a keyframe sequence
 interfaces/KeyframeEffect/setKeyframes.html	Changes made via setKeyframes should be immediately visible in style
 interfaces/KeyframeEffect/setKeyframes.html	KeyframeEffect constructor throws with a keyframe sequence with an invalid easing value
 interfaces/KeyframeEffect/setKeyframes.html	KeyframeEffect constructor throws with empty property-indexed keyframe with an invalid easing
