@@ -597,7 +597,7 @@ window. Transitions ride the same paths:
 | after | active | start |
 | after | before | start, end |
 | before or active | cancelled | cancel |
-| before, run back to its start by a negative rate | cancelled | nothing: its `CSSTransition` finished there (Chrome t13 r07) |
+| before or active, its running clock ended (at its end, or run back to its start) by the cancel's time | cancelled | what that ending owes, and no cancel: its `CSSTransition` finished first (Chrome t13 r07) |
 | after | cancelled | nothing (Transitions 2 § 6.1: only a transition neither idle nor after sends `transitioncancel`) |
 | idle (never seen) | cancelled | run, then start if it was in its active interval at the cancel, then cancel (Chrome c08) |
 
@@ -717,12 +717,17 @@ transition of 1 s, linear unless said).
   or held, as `finish()` would, its finished promise resolved and nothing
   cancelled (`tr_settle`); a record that goes, or is listed cancelled,
   cancels its object unless the record was last listed ended, by its
-  state or its clock (`css_vanish`). An object already `finished` stays
-  so even when the style then cancels its record (t13 r07: a transition
+  state or its clock (`css_vanish`). An object that had finished when the
+  style cancelled its record stays `finished` (t13 r07: a transition
   reversed to its start, finished there, then the value moved back; Chrome
   sends no `transitioncancel` and the object stays `finished`, its promise
-  resolved), and the step sends that record no `transitioncancel` either.
-  Chrome also counts such a transition completed — its end goes into the
+  resolved), and the step sends that record what its ending owed and no
+  `transitioncancel`. Both are judged at the record's cancel time, not at
+  the step that looks: a transition cancelled at 90 ms of its 100 and
+  looked at first at 112 is cancelled, though its object's own clock has
+  run past its end by then; one that ended at 100 and was cancelled at
+  105 stays finished and sends its `transitionend`.
+  Chrome also counts a transition run back to its start completed — its end goes into the
   before-change style and a fresh transition starts from it (r07: 300px to
   100px) — where yonder's record is still running at its start, so the
   change cancels it and the element shows the new value at once (DEBTS.md).
@@ -1567,3 +1572,30 @@ A cold reader's eight findings, each answered on the T4 branch.
 - **Mutants written, not run**: `tools/test_transitions_mutants.py`
   gained 14 (139 in all), with the anchors this round moved put back
   where the lines are now; every anchor found once.
+
+### T4, Codex's first round
+
+Two findings, both real, answered in one commit on T4's branch.
+
+- **A cancel is judged at its time**: the step finishes an object by its
+  own clock before it looks at the transitions, so a transition the style
+  cancelled short of its end and the step saw only past it read
+  `finished`, and `css_vanish` kept it. The object's finish now counts
+  only when its clock had reached its end, or its start run back, by the
+  record's cancel time (`finished_by`, `css_tr_cancel`), and the events
+  judge the seen clock at that time too (`tr_ended_by`): cancelled at 90
+  of 100 and looked at at 112 goes idle, its promise rejected, with its
+  `transitioncancel`; ended at 100, cancelled at 105, looked at at 112
+  stays finished with its `transitionend` (`wa_tr_late_cancel`). r07's
+  case is the second kind.
+- **The before-change value reads the clock as it is drawn**: a
+  transition's progress for a retarget took the delay's end as forwards
+  whatever the clock's direction, so a clock held there running back drew
+  the start value and handed the replacement the end. The record's timing
+  is now one function (`tr_timing`) that both the drawn animation and
+  `tr_progress` take, through the same `clock_at` with the clock's
+  direction and the same easing of the interval; libflow `--transitions`
+  gained the `steps(1, start)` case and a retarget mid-run on a clock run
+  back.
+- **Mutants written, not run**: 6 more, 3 re-anchored (145 in all); every
+  anchor found once.

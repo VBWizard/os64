@@ -533,16 +533,39 @@ static FTrState tr_state(const FRecord *r, double now)
     return r->state;
 }
 
-// Its eased progress at `now`: 0 while pending and through its delay, 1
-// at and past its end (fill backwards, Transitions 1 § 3).
+// A transition's timing as an animation's: one interval, filling
+// backwards, so its delay shows the start value and past its end the
+// after-change style shows (Transitions 1 § 3). Both what is drawn
+// (tr_animation, anim_clock) and its progress read here (tr_progress)
+// take it, so the two cannot disagree.
+static void tr_timing(const FRecord *r, flow_animation_t *t)
+{
+    t->name = (flow_name_t){r->name, r->len};
+    t->duration_ms = r->duration_ms;
+    t->delay_ms = r->delay_ms;
+    t->easing = r->easing;
+    t->iterations = 1;
+    t->direction = GARB_DIRECTION_NORMAL;
+    t->fill = GARB_FILL_BACKWARDS;
+    t->paused = r->state == F_TR_PENDING;
+}
+
+// Its eased progress at `now`, as it is drawn: by the clock anim_clock
+// reads, its direction deciding which phase a boundary is in (a clock run
+// back to where its delay ends is in its delay), eased as its keyframe
+// interval is (`eased`); 1 when finished or past its end, where the
+// after-change style shows.
 static double tr_progress(const FRecord *r, double now)
 {
-    double local = local_time(r, now);
-    if (r->state == F_TR_FINISHED || local >= tr_end(r))
+    if (r->state == F_TR_FINISHED)
         return 1;
-    if (local < r->delay_ms || r->duration_ms <= 0)
-        return garb_ease(&r->easing, 0, true);
-    return garb_ease(&r->easing, (local - r->delay_ms) / r->duration_ms, false);
+    flow_animation_t t;
+    os64_memset(&t, 0, sizeof(t));
+    tr_timing(r, &t);
+    garb_clock_t k = clock_at(&t, local_time(r, now), r->rate < 0);
+    if (!k.in_effect)
+        return 1;
+    return garb_ease(&r->easing, k.progress, k.before);
 }
 
 // Finished at `now`: its end is the layout's time, so a frame's update
@@ -738,14 +761,7 @@ static bool tr_animation(FRecord *r, FArena *arena, FAnimation *an)
     os64_memset(an->frames, 0, 2 * sizeof(FKeyframe));
     an->nframes = 2;
     an->record = r;
-    an->timing.name = (flow_name_t){r->name, r->len};
-    an->timing.duration_ms = r->duration_ms;
-    an->timing.delay_ms = r->delay_ms;
-    an->timing.easing = r->easing;
-    an->timing.iterations = 1;
-    an->timing.direction = GARB_DIRECTION_NORMAL;
-    an->timing.fill = GARB_FILL_BACKWARDS;
-    an->timing.paused = r->state == F_TR_PENDING;
+    tr_timing(r, &an->timing);
     for (int j = 0; j < 2; j++) {
         an->frames[j].offset = j;
         an->frames[j].has_easing = true;

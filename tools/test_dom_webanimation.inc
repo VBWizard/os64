@@ -1920,6 +1920,62 @@ static void wa_tr_host_finish(void)
     fixture_free(&f);
 }
 
+/* A cancel is judged when the host made it, not when a step looks: a
+ * transition of 100 ms the style cancelled at 90 and looked at first at
+ * 112 has its CSSTransition cancelled (idle, rejected, its
+ * transitioncancel), though by then its own clock has run past its end;
+ * one that ended at 100 and was cancelled at 105, looked at at 112, stays
+ * finished and owes its end, not a cancel. */
+static void wa_tr_late_cancel(void)
+{
+    p2b_ms = 1000; p2b_us = 1000000;
+    os64_dom_options_t options = p2b_options(P2B_URL);
+    DomFixture f = fixture_new(&options);
+    if (!fixture_ready(&f)) return;
+    wa_tr_install(&f);
+    const os64_html_node_t *one = wa_by_id(f.document->document, "one"), *two = wa_by_id(f.document->document, "two");
+    p2b_script(&f,
+        "globalThis.log=[];for(const t of ['transitionrun','transitionstart','transitionend','transitioncancel'])"
+        "document.addEventListener(t,ev=>log.push(ev.type.slice(10)+':'+ev.target.id+':'+ev.elapsedTime));"
+        "globalThis.done=[];",
+        "web animations: css transitions late cancel: a listener");
+    for (int32_t k = 0; k < 2; k++) {
+        const os64_html_node_t *el = k == 0 ? one : two;
+        uint64_t id = k == 0 ? 71 : 72;
+        double base = k == 0 ? 1000 : 2000, cut = k == 0 ? 90 : 105;
+        p2b_ms = (uint64_t)base; p2b_us = p2b_ms * 1000;
+        wa_tr_add(id, el, "width", base - 10, base, 0, 100);
+        wa_step(&f, "web animations: css transitions late cancel: made");
+        p2b_script(&f,
+            k == 0 ? "globalThis.t=document.getElementById('one').getAnimations()[0];"
+                     "t.finished.then(()=>done.push('t'),()=>done.push('t rejected'));log.length=0;"
+                   : "globalThis.t=document.getElementById('two').getAnimations()[0];"
+                     "t.finished.then(()=>done.push('u'),()=>done.push('u rejected'));log.length=0;",
+            "web animations: css transitions late cancel: its object");
+        p2b_ms = (uint64_t)base + 80; p2b_us = p2b_ms * 1000;
+        wa_step(&f, "web animations: css transitions late cancel: running");
+        wa_tr_records[wa_tr_n - 1].state = OS64_DOM_TRANSITION_CANCELLED;
+        wa_tr_records[wa_tr_n - 1].cancel_ms = base + cut;
+        wa_css_version++;
+        p2b_ms = (uint64_t)base + 112; p2b_us = p2b_ms * 1000;
+        wa_step(&f, "web animations: css transitions late cancel: the step past its end");
+        p2b_script(&f,
+            k == 0 ? "assert(t.playState==='idle',t.playState);"
+                     "assert(log.join()==='cancel:one:0.09',log.join());"
+                   : "assert(t.playState==='finished'&&t.currentTime===100,t.playState+' '+t.currentTime);"
+                     "assert(log.join()==='end:two:0.1',log.join());",
+            k == 0 ? "web animations: css transitions late cancel: cancelled at 90, idle and its cancel"
+                   : "web animations: css transitions late cancel: ended at 100, finished and its end");
+        wa_tr_remove(id);
+        p2b_ms = (uint64_t)base + 128; p2b_us = p2b_ms * 1000;
+        wa_step(&f, "web animations: css transitions late cancel: gone");
+    }
+    p2b_script(&f, "assert(done.join()==='t rejected,u',done.join());",
+               "web animations: css transitions late cancel: rejected, then resolved");
+    check(os64_dom_transitions_unlisted(f.binding) == 0, "web animations: css transitions late cancel: nothing unlisted");
+    fixture_free(&f);
+}
+
 /* Refuse each result-array allocation: queued animation references must be
  * released on both successful enumeration and an interrupted query. */
 static void wa_query_refusals(void)
@@ -2005,6 +2061,7 @@ static void dom_webanimation_cases(void)
     wa_tr_objects();
     wa_tr_rates();
     wa_tr_host_finish();
+    wa_tr_late_cancel();
     wa_query_refusals();
     wa_replacement_refusals();
 }

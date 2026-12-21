@@ -124,8 +124,10 @@ struct DWaAnimation {
      * transition's, `css_name` its transitionProperty, and its cancel
      * keeps the current time it had then, which the host's transition
      * takes (css_push); the state its transition was last listed in,
-     * whether its clock then said it had ended, and whether a listing's
-     * finish is still to be taken (tr_listed, tr_settle, css_vanish). */
+     * whether its clock then said it had ended, when the host cancelled
+     * it (on the host's clock, NAN if it has not), and whether a
+     * listing's finish is still to be taken (tr_listed, tr_settle,
+     * css_vanish). */
     bool css;
     uint64_t css_id;
     char *css_name;
@@ -137,6 +139,7 @@ struct DWaAnimation {
     double css_cancel_local;
     int32_t css_tr_state;
     bool css_tr_ended, css_tr_settle;
+    double css_tr_cancel;
 };
 
 /* An animation event waiting for the next update step (§ 4.4.18,
@@ -2803,16 +2806,34 @@ static void css_pull(JSContext *ctx, DWaAnimation *a, const os64_dom_css_animati
     }
 }
 
+/* Whether it is finished and already was at timeline time `at`: when the
+ * clock it runs on reached its end (or its start, run back), from its
+ * start time and rate; one finished with no start is taken as finished
+ * then. A NAN `at` asks about now. */
+static bool finished_by(DWaAnimation *a, double at)
+{
+    if (play_state(a) != WA_FINISHED) return false;
+    if (isnan(at) || isnan(a->start)) return true;
+    return a->start + (a->rate > 0 ? effect_end(a) : 0) / a->rate <= at;
+}
+
 /* The CSS animation went (its name left the list, its element went or
  * stopped making a box), or the transition went or was cancelled: its
  * CSSAnimation or CSSTransition is canceled and has no owning element from
- * now on — but not a CSSTransition whose transition was last listed ended
- * (Chrome t7 g01: a transition's record goes once a frame has seen it end),
- * nor one already finished, which a script's reverse() can leave at its
- * start while the style then cancels its transition (Chrome t13 r07). */
+ * now on — but not a CSSTransition that finished before its transition
+ * ended: one whose transition was last listed ended (Chrome t7 g01: a
+ * transition's record goes once a frame has seen it end), or one whose
+ * clock had reached its end, or its start run back, by the time the host
+ * cancelled it (Chrome t13 r07: reversed to its start, then restyled, it
+ * stays finished). Judged at the cancel, not at this later look: a
+ * transition cancelled a little short of its end and looked at past it
+ * reads finished by its own clock, which ran on meanwhile, and is
+ * cancelled. One whose transition went with no cancel listed is judged
+ * now. */
 static void css_vanish(JSContext *ctx, DWaAnimation *a)
 {
-    if (!a->css_transition || (!a->css_tr_ended && play_state(a) != WA_FINISHED))
+    double at = a->css_tr_cancel - a->dom->wa_face;
+    if (!a->css_transition || (!a->css_tr_ended && !finished_by(a, at)))
         css_quietly(ctx, cancel(ctx, a));
     a->css_id = 0;
 }
@@ -2904,14 +2925,16 @@ static bool tr_record_relevant(os64_dom_t *dom, const os64_dom_css_transition_t 
 }
 
 /* What the CSSTransition keeps of its transition as the host lists it: the
- * state, and whether it has ended, as the host reads it (one running at or
- * past its end, by its clock, is finished there); the first listing that
- * says finished leaves a finish to be taken (tr_settle). */
+ * state, when it was cancelled, and whether it has ended, as the host
+ * reads it (one running at or past its end, by its clock, is finished
+ * there); the first listing that says finished leaves a finish to be
+ * taken (tr_settle). */
 static void tr_listed(os64_dom_t *dom, DWaAnimation *a, const os64_dom_css_transition_t *r)
 {
     if (r->state == OS64_DOM_TRANSITION_FINISHED && a->css_tr_state != OS64_DOM_TRANSITION_FINISHED)
         a->css_tr_settle = true;
     a->css_tr_state = r->state;
+    a->css_tr_cancel = r->state == OS64_DOM_TRANSITION_CANCELLED ? r->cancel_ms : NAN;
     a->css_tr_ended = r->state == OS64_DOM_TRANSITION_FINISHED ||
                       (r->state == OS64_DOM_TRANSITION_RUNNING &&
                        tr_local(r, css_face_now(dom)) >= r->delay_ms + r->active_ms);
@@ -3272,6 +3295,15 @@ static double tr_crossed(const DWaTrSeen *s, const DWaTrSeen *last, double local
     return tr_when(s, local, now);
 }
 
+/* Whether by host time `at` its clock had ended the way it runs: at or
+ * past its end, or back at or before its start. A held clock counts: a
+ * finished CSSTransition holds its transition there (css_push). */
+static bool tr_ended_by(const DWaTrSeen *s, double at)
+{
+    double local = tr_seen_local(s, at);
+    return s->rate > 0 ? local >= s->delay + s->active : s->rate < 0 && local <= 0;
+}
+
 /* Its active time at host time `at`, clamped to its active interval: 0
  * with no start or in its delay (transitioncancel's elapsed time). */
 static double tr_active_at(const DWaTrSeen *s, double at)
@@ -3291,7 +3323,8 @@ static void tr_queue(os64_dom_t *dom, const DWaTrSeen *s, const char *type, doub
  * script holds that was not running at the step before):
  * run at its start (when the style change made it, for
  * one cancelled before it had a start), start where its delay ends, end
- * at its end, cancel when it was cancelled; one the change made finished
+ * at its end, cancel when it was cancelled (unless its clock had ended
+ * by then, tr_ended_by); one the change made finished
  * ran at once, so all of its at the change, which puts them before any of
  * a later change's. Transitions one frame started so share their times,
  * and composite order sorts them. `quiet` takes where it is and owes
@@ -3300,24 +3333,30 @@ static void tr_events(os64_dom_t *dom, const os64_dom_css_transition_t *r, int32
 {
     DWaTrSeen *s = tr_seen_of(dom, r);
     if (s == NULL) return;
-    /* Run back to its start by its clock as last seen: finished, as its
-     * CSSTransition is, so a cancel since sends nothing (css_vanish keeps
-     * the object finished; Chrome t13 r07). */
-    bool back_done = s->started && s->rate < 0 && tr_seen_local(s, now) <= 0;
     DWaTrSeen last = *s;
+    /* Cancelled after its clock as last seen had ended the way it runs
+     * (its end, or its start run back): its CSSTransition finished first
+     * and stays so (css_vanish, judged at the cancel too), so it owes what
+     * that ending owes, on that clock, and no cancel (Chrome t13 r07). */
+    bool ended = r->state == OS64_DOM_TRANSITION_CANCELLED && s->started && s->phase != TR_CANCELLED &&
+                 tr_ended_by(s, r->cancel_ms);
     s->pass = dom->wa_css_pass;
     s->place = place;
-    s->started = r->started;
-    s->paused = r->paused;
-    s->start = r->start_ms;
-    s->hold = r->hold_ms;
-    s->rate = r->rate;
-    s->delay = r->delay_ms;
-    s->active = r->active_ms;
+    if (!ended) {
+        s->started = r->started;
+        s->paused = r->paused;
+        s->start = r->start_ms;
+        s->hold = r->hold_ms;
+        s->rate = r->rate;
+        s->delay = r->delay_ms;
+        s->active = r->active_ms;
+    }
     if (r->state != OS64_DOM_TRANSITION_CANCELLED && !r->started) return;
-    WaTrPhase phase = r->state == OS64_DOM_TRANSITION_CANCELLED ? TR_CANCELLED : tr_phase_at(s, tr_seen_local(s, now));
+    WaTrPhase phase = ended ? tr_phase_at(s, tr_seen_local(s, r->cancel_ms))
+                    : r->state == OS64_DOM_TRANSITION_CANCELLED ? TR_CANCELLED
+                    : tr_phase_at(s, tr_seen_local(s, now));
     WaTrPhase was = quiet ? phase : s->phase;
-    s->phase = phase;
+    s->phase = ended ? TR_CANCELLED : phase;
     if (was == phase) return;
     double from = fmin(fmax(-s->delay, 0), s->active);
     double run_at = s->started ? tr_crossed(s, &last, 0, now) : r->made_ms;
@@ -3333,7 +3372,7 @@ static void tr_events(os64_dom_t *dom, const os64_dom_css_transition_t *r, int32
             if (tr_phase_at(s, s->started ? tr_seen_local(s, r->cancel_ms) : 0) == TR_ACTIVE)
                 tr_queue(dom, s, "transitionstart", from, start_at);
         }
-        if (was != TR_AFTER && !back_done)
+        if (was != TR_AFTER)
             tr_queue(dom, s, "transitioncancel", tr_active_at(s, r->cancel_ms), r->cancel_ms);
         return;
     }

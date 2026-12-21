@@ -1184,6 +1184,35 @@ static void transition_driven_cases(void)
            trans_counts(&t).started == 1 && trans_opacity(&t, "a") == 500, NULL);
     close_trans(&t);
 
+    // A retarget starts from what is drawn, read by the same clock: held
+    // at local 500 running back, where its delay ends, is in its delay
+    // (the boundary is the phase a clock moves into), so steps(1, start)
+    // draws the start value, and the new transition starts from it.
+    trans_open(&t, TR_STYLE "#a{transition:opacity 1s steps(1,start) .5s}#a.off{opacity:0}#a.half{opacity:.5}"
+                            "</style><div id=a></div>", 0);
+    trans_set(&t, "a", "class", "off", 10);
+    trans_frame(&t, 100);
+    trans_drive(&t, true, false, 0, 500, -1);
+    expect_int("transitions: driven: run back to its delay's end, the start value drawn",
+               trans_ticked_opacity(&t, "a", 110), 1000);
+    trans_set(&t, "a", "class", "half", 120);
+    expect("transitions: driven: a retarget there starts from the value drawn",
+           trans_counts(&t).started == 2 && trans_opacity(&t, "a") == 1000, NULL);
+    close_trans(&t);
+
+    // And mid-run on a clock running back: at local 600 the value drawn
+    // is the retarget's start.
+    trans_open(&t, TR_STYLE "#a{transition:opacity 1s linear}#a.off{opacity:0}#a.half{opacity:.5}"
+                            "</style><div id=a></div>", 0);
+    trans_set(&t, "a", "class", "off", 10);
+    trans_frame(&t, 100);
+    trans_drive(&t, false, false, 1000, 0, -1);
+    expect_near("transitions: driven: running back, drawn at local 600", trans_ticked_opacity(&t, "a", 400), 400, 1);
+    trans_set(&t, "a", "class", "half", 400);
+    expect("transitions: driven: a retarget running back starts from the value drawn",
+           trans_counts(&t).started == 2 && trans_opacity(&t, "a") >= 399 && trans_opacity(&t, "a") <= 401, NULL);
+    close_trans(&t);
+
     // A newer record of the longhand speaks over a cancelled one: back to
     // the start value after the cancel (a second record, from the
     // cancelled one's end), a script's seek of it to its middle before any
