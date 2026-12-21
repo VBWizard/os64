@@ -1120,9 +1120,18 @@ get (§ 6); what a running transition costs, and the reading's line
   at its end), a still root (a `rem` width's change transitions), and the
   t5 o01 numbers (0.76 before, 0.2 at once and after the end, the
   transition live until its end).
-- **Mutants written, not run**: `tools/test_transitions_mutants.py`, 65
-  breaks (the review's and the three Codex rounds' fixes included) of transition.c, the
+- **Mutants**: `tools/test_transitions_mutants.py`, breaks (the review's
+  and the three Codex rounds' fixes included) of transition.c, the
   step, the records and their clock, N2, N1, yonder's style change events
   and its sheets, every anchor found once.
   `test_motion_mutants.py` and `test_web_animations_mutants.py` have
-  their anchors moved where T2 changed the lines.
+  their anchors moved where T2 changed the lines. Run after the review,
+  T2's 72 across the three: the survivors gained cases (a sheet landing
+  over a running transition retargets from its value then; an item of no
+  time beside one with time starts nothing, Chrome t14 p03; animations off
+  keep a CSS animation's record, which runs on from its start when they
+  come back on), four breaks' texts were made to build, and two were
+  dropped as equivalent: an outdated record a later layout keeps has its
+  end equal to its element's value there, so laying it changes nothing;
+  and what a shown element's own animation supplies is already in its
+  `FMovedDown`, which the step leaves out too.
