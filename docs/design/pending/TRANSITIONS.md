@@ -167,7 +167,9 @@ At each style change event, for each element the layout restyles and each
 longhand `p` its after-change `transition-property` names (the last
 matching item wins, a shorthand names its longhands, `all` names every
 animatable longhand, an alias names its standard longhand, an unknown name
-names nothing), Transitions 1 § 3 in yonder's words (`transition.c`):
+names nothing, and so does a custom property's: nothing in yonder registers
+one, so none has a type to interpolate by), Transitions 1 § 3 in yonder's
+words (`transition.c`):
 
 1. **Start** when `p` has no running record, the before and after values
    differ (`same_value`) and interpolate (`mix_prop` says when a pair is
@@ -674,6 +676,7 @@ a zoom, a frame) is in § 12 or follows a ruling (§ 14).
 | A zoom during a transition (ruled, § 14 Q1) | It finishes at once: the end value, `transitionend` with the full duration, where Chrome's goes on |
 | CSS animations with yonder's animations off (DEBTS.md row) | No `animationend`, so a page waiting for it waits |
 | A transition through `auto` (`interpolate-size`) | Discrete: nothing starts (Chrome does the same without `interpolate-size`) |
+| A custom property (DEBTS.md row): nothing registers one, `@property` and `CSS.registerProperty` included | `transition: --x 1s` starts nothing; the value changes at once |
 | `transition-*` on the SVG documents yonder shows as pages | As the HTML page's, untested |
 
 DEBTS.md's row "There are no CSS transitions" goes in the slice that makes
