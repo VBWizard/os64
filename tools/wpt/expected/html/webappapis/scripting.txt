@@ -384,13 +384,33 @@ events/event-handler-processing-algorithm.html	mouseover listener returning true
 events/uncompiled_event_handler_with_scripting_disabled.html	when scripting is disabled, the handler is never compiled
 [excluded]
 [passing]
+event-loops/microtask_after_raf.html	Microtask execute immediately after script
 event-loops/microtask_after_script.html	Microtask immediately after script
+event-loops/microtask_before_prepare_the_script_element-01.html	Microtask before prepare-the-script-element steps
+event-loops/raf-from-animation-event-serviced-in-same-rendering-update.html	rAF scheduled at animation event is called during the same rendering update
 event-loops/task_microtask_ordering.html	Basic task and microtask ordering
+event-loops/task_microtask_ordering.html	Level 1 bossfight (synthetic click)
 events/body-onload.html	body.onload should set the window.onload handler
+events/event-handler-all-global-events.html	onabort: dispatching an Event at a <meta> element must trigger element.onabort
+events/event-handler-all-global-events.html	onabort: the content attribute must be compiled into a function as the corresponding property
+events/event-handler-all-global-events.html	onabort: the content attribute must execute when an event is dispatched
+events/event-handler-all-global-events.html	onabort: the default value must be null
+events/event-handler-all-global-events.html	onauxclick: dispatching an Event at a <meta> element must trigger element.onauxclick
+events/event-handler-all-global-events.html	onauxclick: the content attribute must be compiled into a function as the corresponding property
+events/event-handler-all-global-events.html	onauxclick: the content attribute must execute when an event is dispatched
+events/event-handler-all-global-events.html	onauxclick: the default value must be null
 events/event-handler-all-global-events.html	onblur: dispatching an Event at a <meta> element must trigger element.onblur
 events/event-handler-all-global-events.html	onblur: the content attribute must be compiled into a function as the corresponding property
 events/event-handler-all-global-events.html	onblur: the content attribute must execute when an event is dispatched
 events/event-handler-all-global-events.html	onblur: the default value must be null
+events/event-handler-all-global-events.html	oncanplay: dispatching an Event at a <meta> element must trigger element.oncanplay
+events/event-handler-all-global-events.html	oncanplay: the content attribute must be compiled into a function as the corresponding property
+events/event-handler-all-global-events.html	oncanplay: the content attribute must execute when an event is dispatched
+events/event-handler-all-global-events.html	oncanplay: the default value must be null
+events/event-handler-all-global-events.html	oncanplaythrough: dispatching an Event at a <meta> element must trigger element.oncanplaythrough
+events/event-handler-all-global-events.html	oncanplaythrough: the content attribute must be compiled into a function as the corresponding property
+events/event-handler-all-global-events.html	oncanplaythrough: the content attribute must execute when an event is dispatched
+events/event-handler-all-global-events.html	oncanplaythrough: the default value must be null
 events/event-handler-all-global-events.html	onchange: dispatching an Event at a <meta> element must trigger element.onchange
 events/event-handler-all-global-events.html	onchange: the content attribute must be compiled into a function as the corresponding property
 events/event-handler-all-global-events.html	onchange: the content attribute must execute when an event is dispatched
@@ -399,6 +419,18 @@ events/event-handler-all-global-events.html	onclick: dispatching an Event at a <
 events/event-handler-all-global-events.html	onclick: the content attribute must be compiled into a function as the corresponding property
 events/event-handler-all-global-events.html	onclick: the content attribute must execute when an event is dispatched
 events/event-handler-all-global-events.html	onclick: the default value must be null
+events/event-handler-all-global-events.html	ondurationchange: dispatching an Event at a <meta> element must trigger element.ondurationchange
+events/event-handler-all-global-events.html	ondurationchange: the content attribute must be compiled into a function as the corresponding property
+events/event-handler-all-global-events.html	ondurationchange: the content attribute must execute when an event is dispatched
+events/event-handler-all-global-events.html	ondurationchange: the default value must be null
+events/event-handler-all-global-events.html	onemptied: dispatching an Event at a <meta> element must trigger element.onemptied
+events/event-handler-all-global-events.html	onemptied: the content attribute must be compiled into a function as the corresponding property
+events/event-handler-all-global-events.html	onemptied: the content attribute must execute when an event is dispatched
+events/event-handler-all-global-events.html	onemptied: the default value must be null
+events/event-handler-all-global-events.html	onended: dispatching an Event at a <meta> element must trigger element.onended
+events/event-handler-all-global-events.html	onended: the content attribute must be compiled into a function as the corresponding property
+events/event-handler-all-global-events.html	onended: the content attribute must execute when an event is dispatched
+events/event-handler-all-global-events.html	onended: the default value must be null
 events/event-handler-all-global-events.html	onfocus: dispatching an Event at a <meta> element must trigger element.onfocus
 events/event-handler-all-global-events.html	onfocus: the content attribute must be compiled into a function as the corresponding property
 events/event-handler-all-global-events.html	onfocus: the content attribute must execute when an event is dispatched
@@ -427,10 +459,30 @@ events/event-handler-all-global-events.html	onload: dispatching an Event at a <m
 events/event-handler-all-global-events.html	onload: the content attribute must be compiled into a function as the corresponding property
 events/event-handler-all-global-events.html	onload: the content attribute must execute when an event is dispatched
 events/event-handler-all-global-events.html	onload: the default value must be null
+events/event-handler-all-global-events.html	onloadeddata: dispatching an Event at a <meta> element must trigger element.onloadeddata
+events/event-handler-all-global-events.html	onloadeddata: the content attribute must be compiled into a function as the corresponding property
+events/event-handler-all-global-events.html	onloadeddata: the content attribute must execute when an event is dispatched
+events/event-handler-all-global-events.html	onloadeddata: the default value must be null
+events/event-handler-all-global-events.html	onloadedmetadata: dispatching an Event at a <meta> element must trigger element.onloadedmetadata
+events/event-handler-all-global-events.html	onloadedmetadata: the content attribute must be compiled into a function as the corresponding property
+events/event-handler-all-global-events.html	onloadedmetadata: the content attribute must execute when an event is dispatched
+events/event-handler-all-global-events.html	onloadedmetadata: the default value must be null
+events/event-handler-all-global-events.html	onloadstart: dispatching an Event at a <meta> element must trigger element.onloadstart
+events/event-handler-all-global-events.html	onloadstart: the content attribute must be compiled into a function as the corresponding property
+events/event-handler-all-global-events.html	onloadstart: the content attribute must execute when an event is dispatched
+events/event-handler-all-global-events.html	onloadstart: the default value must be null
 events/event-handler-all-global-events.html	onmousedown: dispatching an Event at a <meta> element must trigger element.onmousedown
 events/event-handler-all-global-events.html	onmousedown: the content attribute must be compiled into a function as the corresponding property
 events/event-handler-all-global-events.html	onmousedown: the content attribute must execute when an event is dispatched
 events/event-handler-all-global-events.html	onmousedown: the default value must be null
+events/event-handler-all-global-events.html	onmouseenter: dispatching an Event at a <meta> element must trigger element.onmouseenter
+events/event-handler-all-global-events.html	onmouseenter: the content attribute must be compiled into a function as the corresponding property
+events/event-handler-all-global-events.html	onmouseenter: the content attribute must execute when an event is dispatched
+events/event-handler-all-global-events.html	onmouseenter: the default value must be null
+events/event-handler-all-global-events.html	onmouseleave: dispatching an Event at a <meta> element must trigger element.onmouseleave
+events/event-handler-all-global-events.html	onmouseleave: the content attribute must be compiled into a function as the corresponding property
+events/event-handler-all-global-events.html	onmouseleave: the content attribute must execute when an event is dispatched
+events/event-handler-all-global-events.html	onmouseleave: the default value must be null
 events/event-handler-all-global-events.html	onmousemove: dispatching an Event at a <meta> element must trigger element.onmousemove
 events/event-handler-all-global-events.html	onmousemove: the content attribute must be compiled into a function as the corresponding property
 events/event-handler-all-global-events.html	onmousemove: the content attribute must execute when an event is dispatched
@@ -447,6 +499,26 @@ events/event-handler-all-global-events.html	onmouseup: dispatching an Event at a
 events/event-handler-all-global-events.html	onmouseup: the content attribute must be compiled into a function as the corresponding property
 events/event-handler-all-global-events.html	onmouseup: the content attribute must execute when an event is dispatched
 events/event-handler-all-global-events.html	onmouseup: the default value must be null
+events/event-handler-all-global-events.html	onpause: dispatching an Event at a <meta> element must trigger element.onpause
+events/event-handler-all-global-events.html	onpause: the content attribute must be compiled into a function as the corresponding property
+events/event-handler-all-global-events.html	onpause: the content attribute must execute when an event is dispatched
+events/event-handler-all-global-events.html	onpause: the default value must be null
+events/event-handler-all-global-events.html	onplay: dispatching an Event at a <meta> element must trigger element.onplay
+events/event-handler-all-global-events.html	onplay: the content attribute must be compiled into a function as the corresponding property
+events/event-handler-all-global-events.html	onplay: the content attribute must execute when an event is dispatched
+events/event-handler-all-global-events.html	onplay: the default value must be null
+events/event-handler-all-global-events.html	onplaying: dispatching an Event at a <meta> element must trigger element.onplaying
+events/event-handler-all-global-events.html	onplaying: the content attribute must be compiled into a function as the corresponding property
+events/event-handler-all-global-events.html	onplaying: the content attribute must execute when an event is dispatched
+events/event-handler-all-global-events.html	onplaying: the default value must be null
+events/event-handler-all-global-events.html	onprogress: dispatching an Event at a <meta> element must trigger element.onprogress
+events/event-handler-all-global-events.html	onprogress: the content attribute must be compiled into a function as the corresponding property
+events/event-handler-all-global-events.html	onprogress: the content attribute must execute when an event is dispatched
+events/event-handler-all-global-events.html	onprogress: the default value must be null
+events/event-handler-all-global-events.html	onratechange: dispatching an Event at a <meta> element must trigger element.onratechange
+events/event-handler-all-global-events.html	onratechange: the content attribute must be compiled into a function as the corresponding property
+events/event-handler-all-global-events.html	onratechange: the content attribute must execute when an event is dispatched
+events/event-handler-all-global-events.html	onratechange: the default value must be null
 events/event-handler-all-global-events.html	onreset: dispatching an Event at a <meta> element must trigger element.onreset
 events/event-handler-all-global-events.html	onreset: the content attribute must be compiled into a function as the corresponding property
 events/event-handler-all-global-events.html	onreset: the content attribute must execute when an event is dispatched
@@ -459,24 +531,76 @@ events/event-handler-all-global-events.html	onscroll: dispatching an Event at a 
 events/event-handler-all-global-events.html	onscroll: the content attribute must be compiled into a function as the corresponding property
 events/event-handler-all-global-events.html	onscroll: the content attribute must execute when an event is dispatched
 events/event-handler-all-global-events.html	onscroll: the default value must be null
+events/event-handler-all-global-events.html	onseeked: dispatching an Event at a <meta> element must trigger element.onseeked
+events/event-handler-all-global-events.html	onseeked: the content attribute must be compiled into a function as the corresponding property
+events/event-handler-all-global-events.html	onseeked: the content attribute must execute when an event is dispatched
+events/event-handler-all-global-events.html	onseeked: the default value must be null
+events/event-handler-all-global-events.html	onseeking: dispatching an Event at a <meta> element must trigger element.onseeking
+events/event-handler-all-global-events.html	onseeking: the content attribute must be compiled into a function as the corresponding property
+events/event-handler-all-global-events.html	onseeking: the content attribute must execute when an event is dispatched
+events/event-handler-all-global-events.html	onseeking: the default value must be null
+events/event-handler-all-global-events.html	onstalled: dispatching an Event at a <meta> element must trigger element.onstalled
+events/event-handler-all-global-events.html	onstalled: the content attribute must be compiled into a function as the corresponding property
+events/event-handler-all-global-events.html	onstalled: the content attribute must execute when an event is dispatched
+events/event-handler-all-global-events.html	onstalled: the default value must be null
 events/event-handler-all-global-events.html	onsubmit: dispatching an Event at a <meta> element must trigger element.onsubmit
 events/event-handler-all-global-events.html	onsubmit: the content attribute must be compiled into a function as the corresponding property
 events/event-handler-all-global-events.html	onsubmit: the content attribute must execute when an event is dispatched
 events/event-handler-all-global-events.html	onsubmit: the default value must be null
+events/event-handler-all-global-events.html	onsuspend: dispatching an Event at a <meta> element must trigger element.onsuspend
+events/event-handler-all-global-events.html	onsuspend: the content attribute must be compiled into a function as the corresponding property
+events/event-handler-all-global-events.html	onsuspend: the content attribute must execute when an event is dispatched
+events/event-handler-all-global-events.html	onsuspend: the default value must be null
+events/event-handler-all-global-events.html	ontimeupdate: dispatching an Event at a <meta> element must trigger element.ontimeupdate
+events/event-handler-all-global-events.html	ontimeupdate: the content attribute must be compiled into a function as the corresponding property
+events/event-handler-all-global-events.html	ontimeupdate: the content attribute must execute when an event is dispatched
+events/event-handler-all-global-events.html	ontimeupdate: the default value must be null
+events/event-handler-all-global-events.html	onvolumechange: dispatching an Event at a <meta> element must trigger element.onvolumechange
+events/event-handler-all-global-events.html	onvolumechange: the content attribute must be compiled into a function as the corresponding property
+events/event-handler-all-global-events.html	onvolumechange: the content attribute must execute when an event is dispatched
+events/event-handler-all-global-events.html	onvolumechange: the default value must be null
+events/event-handler-all-global-events.html	onwaiting: dispatching an Event at a <meta> element must trigger element.onwaiting
+events/event-handler-all-global-events.html	onwaiting: the content attribute must be compiled into a function as the corresponding property
+events/event-handler-all-global-events.html	onwaiting: the content attribute must execute when an event is dispatched
+events/event-handler-all-global-events.html	onwaiting: the default value must be null
+events/event-handler-attributes-body-alt.html	not shadowed abort (document.createElement("body"))
+events/event-handler-attributes-body-alt.html	not shadowed auxclick (document.createElement("body"))
+events/event-handler-attributes-body-alt.html	not shadowed canplay (document.createElement("body"))
+events/event-handler-attributes-body-alt.html	not shadowed canplaythrough (document.createElement("body"))
 events/event-handler-attributes-body-alt.html	not shadowed change (document.createElement("body"))
 events/event-handler-attributes-body-alt.html	not shadowed click (document.createElement("body"))
+events/event-handler-attributes-body-alt.html	not shadowed durationchange (document.createElement("body"))
+events/event-handler-attributes-body-alt.html	not shadowed emptied (document.createElement("body"))
+events/event-handler-attributes-body-alt.html	not shadowed ended (document.createElement("body"))
 events/event-handler-attributes-body-alt.html	not shadowed input (document.createElement("body"))
 events/event-handler-attributes-body-alt.html	not shadowed invalid (document.createElement("body"))
 events/event-handler-attributes-body-alt.html	not shadowed keydown (document.createElement("body"))
 events/event-handler-attributes-body-alt.html	not shadowed keypress (document.createElement("body"))
 events/event-handler-attributes-body-alt.html	not shadowed keyup (document.createElement("body"))
+events/event-handler-attributes-body-alt.html	not shadowed loadeddata (document.createElement("body"))
+events/event-handler-attributes-body-alt.html	not shadowed loadedmetadata (document.createElement("body"))
+events/event-handler-attributes-body-alt.html	not shadowed loadstart (document.createElement("body"))
 events/event-handler-attributes-body-alt.html	not shadowed mousedown (document.createElement("body"))
+events/event-handler-attributes-body-alt.html	not shadowed mouseenter (document.createElement("body"))
+events/event-handler-attributes-body-alt.html	not shadowed mouseleave (document.createElement("body"))
 events/event-handler-attributes-body-alt.html	not shadowed mousemove (document.createElement("body"))
 events/event-handler-attributes-body-alt.html	not shadowed mouseout (document.createElement("body"))
 events/event-handler-attributes-body-alt.html	not shadowed mouseover (document.createElement("body"))
 events/event-handler-attributes-body-alt.html	not shadowed mouseup (document.createElement("body"))
+events/event-handler-attributes-body-alt.html	not shadowed pause (document.createElement("body"))
+events/event-handler-attributes-body-alt.html	not shadowed play (document.createElement("body"))
+events/event-handler-attributes-body-alt.html	not shadowed playing (document.createElement("body"))
+events/event-handler-attributes-body-alt.html	not shadowed progress (document.createElement("body"))
+events/event-handler-attributes-body-alt.html	not shadowed ratechange (document.createElement("body"))
 events/event-handler-attributes-body-alt.html	not shadowed reset (document.createElement("body"))
+events/event-handler-attributes-body-alt.html	not shadowed seeked (document.createElement("body"))
+events/event-handler-attributes-body-alt.html	not shadowed seeking (document.createElement("body"))
+events/event-handler-attributes-body-alt.html	not shadowed stalled (document.createElement("body"))
 events/event-handler-attributes-body-alt.html	not shadowed submit (document.createElement("body"))
+events/event-handler-attributes-body-alt.html	not shadowed suspend (document.createElement("body"))
+events/event-handler-attributes-body-alt.html	not shadowed timeupdate (document.createElement("body"))
+events/event-handler-attributes-body-alt.html	not shadowed volumechange (document.createElement("body"))
+events/event-handler-attributes-body-alt.html	not shadowed waiting (document.createElement("body"))
 events/event-handler-attributes-body-alt.html	shadowed blur (document.createElement("body"))
 events/event-handler-attributes-body-alt.html	shadowed blur removal (document.createElement("body"))
 events/event-handler-attributes-body-alt.html	shadowed focus (document.createElement("body"))
@@ -505,20 +629,44 @@ events/event-handler-attributes-body-alt.html	shadowed scroll (document.createEl
 events/event-handler-attributes-body-alt.html	shadowed scroll removal (document.createElement("body"))
 events/event-handler-attributes-body-alt.html	shadowed unhandledrejection (document.createElement("body"))
 events/event-handler-attributes-body-alt.html	shadowed unhandledrejection removal (document.createElement("body"))
+events/event-handler-attributes-body-window.html	not shadowed abort (document.body)
+events/event-handler-attributes-body-window.html	not shadowed auxclick (document.body)
+events/event-handler-attributes-body-window.html	not shadowed canplay (document.body)
+events/event-handler-attributes-body-window.html	not shadowed canplaythrough (document.body)
 events/event-handler-attributes-body-window.html	not shadowed change (document.body)
 events/event-handler-attributes-body-window.html	not shadowed click (document.body)
+events/event-handler-attributes-body-window.html	not shadowed durationchange (document.body)
+events/event-handler-attributes-body-window.html	not shadowed emptied (document.body)
+events/event-handler-attributes-body-window.html	not shadowed ended (document.body)
 events/event-handler-attributes-body-window.html	not shadowed input (document.body)
 events/event-handler-attributes-body-window.html	not shadowed invalid (document.body)
 events/event-handler-attributes-body-window.html	not shadowed keydown (document.body)
 events/event-handler-attributes-body-window.html	not shadowed keypress (document.body)
 events/event-handler-attributes-body-window.html	not shadowed keyup (document.body)
+events/event-handler-attributes-body-window.html	not shadowed loadeddata (document.body)
+events/event-handler-attributes-body-window.html	not shadowed loadedmetadata (document.body)
+events/event-handler-attributes-body-window.html	not shadowed loadstart (document.body)
 events/event-handler-attributes-body-window.html	not shadowed mousedown (document.body)
+events/event-handler-attributes-body-window.html	not shadowed mouseenter (document.body)
+events/event-handler-attributes-body-window.html	not shadowed mouseleave (document.body)
 events/event-handler-attributes-body-window.html	not shadowed mousemove (document.body)
 events/event-handler-attributes-body-window.html	not shadowed mouseout (document.body)
 events/event-handler-attributes-body-window.html	not shadowed mouseover (document.body)
 events/event-handler-attributes-body-window.html	not shadowed mouseup (document.body)
+events/event-handler-attributes-body-window.html	not shadowed pause (document.body)
+events/event-handler-attributes-body-window.html	not shadowed play (document.body)
+events/event-handler-attributes-body-window.html	not shadowed playing (document.body)
+events/event-handler-attributes-body-window.html	not shadowed progress (document.body)
+events/event-handler-attributes-body-window.html	not shadowed ratechange (document.body)
 events/event-handler-attributes-body-window.html	not shadowed reset (document.body)
+events/event-handler-attributes-body-window.html	not shadowed seeked (document.body)
+events/event-handler-attributes-body-window.html	not shadowed seeking (document.body)
+events/event-handler-attributes-body-window.html	not shadowed stalled (document.body)
 events/event-handler-attributes-body-window.html	not shadowed submit (document.body)
+events/event-handler-attributes-body-window.html	not shadowed suspend (document.body)
+events/event-handler-attributes-body-window.html	not shadowed timeupdate (document.body)
+events/event-handler-attributes-body-window.html	not shadowed volumechange (document.body)
+events/event-handler-attributes-body-window.html	not shadowed waiting (document.body)
 events/event-handler-attributes-body-window.html	shadowed blur (document.body)
 events/event-handler-attributes-body-window.html	shadowed blur on body fires when event dispatched on window
 events/event-handler-attributes-body-window.html	shadowed blur removal (document.body)
@@ -560,20 +708,201 @@ events/event-handler-attributes-body-window.html	shadowed scroll on body fires w
 events/event-handler-attributes-body-window.html	shadowed scroll removal (document.body)
 events/event-handler-attributes-body-window.html	shadowed unhandledrejection (document.body)
 events/event-handler-attributes-body-window.html	shadowed unhandledrejection removal (document.body)
+events/event-handler-attributes-frameset-alt.html	not shadowed abort (document.createElement("frameset"))
+events/event-handler-attributes-frameset-alt.html	not shadowed auxclick (document.createElement("frameset"))
+events/event-handler-attributes-frameset-alt.html	not shadowed canplay (document.createElement("frameset"))
+events/event-handler-attributes-frameset-alt.html	not shadowed canplaythrough (document.createElement("frameset"))
+events/event-handler-attributes-frameset-alt.html	not shadowed change (document.createElement("frameset"))
+events/event-handler-attributes-frameset-alt.html	not shadowed click (document.createElement("frameset"))
+events/event-handler-attributes-frameset-alt.html	not shadowed durationchange (document.createElement("frameset"))
+events/event-handler-attributes-frameset-alt.html	not shadowed emptied (document.createElement("frameset"))
+events/event-handler-attributes-frameset-alt.html	not shadowed ended (document.createElement("frameset"))
+events/event-handler-attributes-frameset-alt.html	not shadowed input (document.createElement("frameset"))
+events/event-handler-attributes-frameset-alt.html	not shadowed invalid (document.createElement("frameset"))
+events/event-handler-attributes-frameset-alt.html	not shadowed keydown (document.createElement("frameset"))
+events/event-handler-attributes-frameset-alt.html	not shadowed keypress (document.createElement("frameset"))
+events/event-handler-attributes-frameset-alt.html	not shadowed keyup (document.createElement("frameset"))
+events/event-handler-attributes-frameset-alt.html	not shadowed loadeddata (document.createElement("frameset"))
+events/event-handler-attributes-frameset-alt.html	not shadowed loadedmetadata (document.createElement("frameset"))
+events/event-handler-attributes-frameset-alt.html	not shadowed loadstart (document.createElement("frameset"))
+events/event-handler-attributes-frameset-alt.html	not shadowed mousedown (document.createElement("frameset"))
+events/event-handler-attributes-frameset-alt.html	not shadowed mouseenter (document.createElement("frameset"))
+events/event-handler-attributes-frameset-alt.html	not shadowed mouseleave (document.createElement("frameset"))
+events/event-handler-attributes-frameset-alt.html	not shadowed mousemove (document.createElement("frameset"))
+events/event-handler-attributes-frameset-alt.html	not shadowed mouseout (document.createElement("frameset"))
+events/event-handler-attributes-frameset-alt.html	not shadowed mouseover (document.createElement("frameset"))
+events/event-handler-attributes-frameset-alt.html	not shadowed mouseup (document.createElement("frameset"))
+events/event-handler-attributes-frameset-alt.html	not shadowed pause (document.createElement("frameset"))
+events/event-handler-attributes-frameset-alt.html	not shadowed play (document.createElement("frameset"))
+events/event-handler-attributes-frameset-alt.html	not shadowed playing (document.createElement("frameset"))
+events/event-handler-attributes-frameset-alt.html	not shadowed progress (document.createElement("frameset"))
+events/event-handler-attributes-frameset-alt.html	not shadowed ratechange (document.createElement("frameset"))
+events/event-handler-attributes-frameset-alt.html	not shadowed reset (document.createElement("frameset"))
+events/event-handler-attributes-frameset-alt.html	not shadowed seeked (document.createElement("frameset"))
+events/event-handler-attributes-frameset-alt.html	not shadowed seeking (document.createElement("frameset"))
+events/event-handler-attributes-frameset-alt.html	not shadowed stalled (document.createElement("frameset"))
+events/event-handler-attributes-frameset-alt.html	not shadowed submit (document.createElement("frameset"))
+events/event-handler-attributes-frameset-alt.html	not shadowed suspend (document.createElement("frameset"))
+events/event-handler-attributes-frameset-alt.html	not shadowed timeupdate (document.createElement("frameset"))
+events/event-handler-attributes-frameset-alt.html	not shadowed volumechange (document.createElement("frameset"))
+events/event-handler-attributes-frameset-alt.html	not shadowed waiting (document.createElement("frameset"))
+events/event-handler-attributes-frameset-alt.html	shadowed blur (document.createElement("frameset"))
+events/event-handler-attributes-frameset-alt.html	shadowed blur removal (document.createElement("frameset"))
+events/event-handler-attributes-frameset-alt.html	shadowed focus (document.createElement("frameset"))
+events/event-handler-attributes-frameset-alt.html	shadowed focus removal (document.createElement("frameset"))
+events/event-handler-attributes-frameset-alt.html	shadowed load (document.createElement("frameset"))
+events/event-handler-attributes-frameset-alt.html	shadowed load removal (document.createElement("frameset"))
+events/event-handler-attributes-frameset-alt.html	shadowed resize (document.createElement("frameset"))
+events/event-handler-attributes-frameset-alt.html	shadowed resize removal (document.createElement("frameset"))
+events/event-handler-attributes-frameset-alt.html	shadowed scroll (document.createElement("frameset"))
+events/event-handler-attributes-frameset-alt.html	shadowed scroll removal (document.createElement("frameset"))
+events/event-handler-attributes-frameset-window.html	not shadowed abort (document.body)
+events/event-handler-attributes-frameset-window.html	not shadowed auxclick (document.body)
+events/event-handler-attributes-frameset-window.html	not shadowed canplay (document.body)
+events/event-handler-attributes-frameset-window.html	not shadowed canplaythrough (document.body)
+events/event-handler-attributes-frameset-window.html	not shadowed change (document.body)
+events/event-handler-attributes-frameset-window.html	not shadowed click (document.body)
+events/event-handler-attributes-frameset-window.html	not shadowed durationchange (document.body)
+events/event-handler-attributes-frameset-window.html	not shadowed emptied (document.body)
+events/event-handler-attributes-frameset-window.html	not shadowed ended (document.body)
+events/event-handler-attributes-frameset-window.html	not shadowed input (document.body)
+events/event-handler-attributes-frameset-window.html	not shadowed invalid (document.body)
+events/event-handler-attributes-frameset-window.html	not shadowed keydown (document.body)
+events/event-handler-attributes-frameset-window.html	not shadowed keypress (document.body)
+events/event-handler-attributes-frameset-window.html	not shadowed keyup (document.body)
+events/event-handler-attributes-frameset-window.html	not shadowed loadeddata (document.body)
+events/event-handler-attributes-frameset-window.html	not shadowed loadedmetadata (document.body)
+events/event-handler-attributes-frameset-window.html	not shadowed loadstart (document.body)
+events/event-handler-attributes-frameset-window.html	not shadowed mousedown (document.body)
+events/event-handler-attributes-frameset-window.html	not shadowed mouseenter (document.body)
+events/event-handler-attributes-frameset-window.html	not shadowed mouseleave (document.body)
+events/event-handler-attributes-frameset-window.html	not shadowed mousemove (document.body)
+events/event-handler-attributes-frameset-window.html	not shadowed mouseout (document.body)
+events/event-handler-attributes-frameset-window.html	not shadowed mouseover (document.body)
+events/event-handler-attributes-frameset-window.html	not shadowed mouseup (document.body)
+events/event-handler-attributes-frameset-window.html	not shadowed pause (document.body)
+events/event-handler-attributes-frameset-window.html	not shadowed play (document.body)
+events/event-handler-attributes-frameset-window.html	not shadowed playing (document.body)
+events/event-handler-attributes-frameset-window.html	not shadowed progress (document.body)
+events/event-handler-attributes-frameset-window.html	not shadowed ratechange (document.body)
+events/event-handler-attributes-frameset-window.html	not shadowed reset (document.body)
+events/event-handler-attributes-frameset-window.html	not shadowed seeked (document.body)
+events/event-handler-attributes-frameset-window.html	not shadowed seeking (document.body)
+events/event-handler-attributes-frameset-window.html	not shadowed stalled (document.body)
+events/event-handler-attributes-frameset-window.html	not shadowed submit (document.body)
+events/event-handler-attributes-frameset-window.html	not shadowed suspend (document.body)
+events/event-handler-attributes-frameset-window.html	not shadowed timeupdate (document.body)
+events/event-handler-attributes-frameset-window.html	not shadowed volumechange (document.body)
+events/event-handler-attributes-frameset-window.html	not shadowed waiting (document.body)
+events/event-handler-attributes-frameset-window.html	shadowed blur (document.body)
+events/event-handler-attributes-frameset-window.html	shadowed blur on body fires when event dispatched on window
+events/event-handler-attributes-frameset-window.html	shadowed blur removal (document.body)
+events/event-handler-attributes-frameset-window.html	shadowed focus (document.body)
+events/event-handler-attributes-frameset-window.html	shadowed focus on body fires when event dispatched on window
+events/event-handler-attributes-frameset-window.html	shadowed focus removal (document.body)
+events/event-handler-attributes-frameset-window.html	shadowed hashchange on body fires when event dispatched on window
+events/event-handler-attributes-frameset-window.html	shadowed languagechange on body fires when event dispatched on window
+events/event-handler-attributes-frameset-window.html	shadowed load (document.body)
+events/event-handler-attributes-frameset-window.html	shadowed load on body fires when event dispatched on window
+events/event-handler-attributes-frameset-window.html	shadowed load removal (document.body)
+events/event-handler-attributes-frameset-window.html	shadowed message on body fires when event dispatched on window
+events/event-handler-attributes-frameset-window.html	shadowed messageerror on body fires when event dispatched on window
+events/event-handler-attributes-frameset-window.html	shadowed offline on body fires when event dispatched on window
+events/event-handler-attributes-frameset-window.html	shadowed online on body fires when event dispatched on window
+events/event-handler-attributes-frameset-window.html	shadowed popstate on body fires when event dispatched on window
+events/event-handler-attributes-frameset-window.html	shadowed rejectionhandled on body fires when event dispatched on window
+events/event-handler-attributes-frameset-window.html	shadowed resize (document.body)
+events/event-handler-attributes-frameset-window.html	shadowed resize on body fires when event dispatched on window
+events/event-handler-attributes-frameset-window.html	shadowed resize removal (document.body)
+events/event-handler-attributes-frameset-window.html	shadowed scroll (document.body)
+events/event-handler-attributes-frameset-window.html	shadowed scroll on body fires when event dispatched on window
+events/event-handler-attributes-frameset-window.html	shadowed scroll removal (document.body)
+events/event-handler-attributes-window-frameset.html	not shadowed abort (window)
+events/event-handler-attributes-window-frameset.html	not shadowed auxclick (window)
+events/event-handler-attributes-window-frameset.html	not shadowed canplay (window)
+events/event-handler-attributes-window-frameset.html	not shadowed canplaythrough (window)
+events/event-handler-attributes-window-frameset.html	not shadowed change (window)
+events/event-handler-attributes-window-frameset.html	not shadowed click (window)
+events/event-handler-attributes-window-frameset.html	not shadowed durationchange (window)
+events/event-handler-attributes-window-frameset.html	not shadowed emptied (window)
+events/event-handler-attributes-window-frameset.html	not shadowed ended (window)
+events/event-handler-attributes-window-frameset.html	not shadowed input (window)
+events/event-handler-attributes-window-frameset.html	not shadowed invalid (window)
+events/event-handler-attributes-window-frameset.html	not shadowed keydown (window)
+events/event-handler-attributes-window-frameset.html	not shadowed keypress (window)
+events/event-handler-attributes-window-frameset.html	not shadowed keyup (window)
+events/event-handler-attributes-window-frameset.html	not shadowed loadeddata (window)
+events/event-handler-attributes-window-frameset.html	not shadowed loadedmetadata (window)
+events/event-handler-attributes-window-frameset.html	not shadowed loadstart (window)
+events/event-handler-attributes-window-frameset.html	not shadowed mousedown (window)
+events/event-handler-attributes-window-frameset.html	not shadowed mouseenter (window)
+events/event-handler-attributes-window-frameset.html	not shadowed mouseleave (window)
+events/event-handler-attributes-window-frameset.html	not shadowed mousemove (window)
+events/event-handler-attributes-window-frameset.html	not shadowed mouseout (window)
+events/event-handler-attributes-window-frameset.html	not shadowed mouseover (window)
+events/event-handler-attributes-window-frameset.html	not shadowed mouseup (window)
+events/event-handler-attributes-window-frameset.html	not shadowed pause (window)
+events/event-handler-attributes-window-frameset.html	not shadowed play (window)
+events/event-handler-attributes-window-frameset.html	not shadowed playing (window)
+events/event-handler-attributes-window-frameset.html	not shadowed progress (window)
+events/event-handler-attributes-window-frameset.html	not shadowed ratechange (window)
+events/event-handler-attributes-window-frameset.html	not shadowed reset (window)
+events/event-handler-attributes-window-frameset.html	not shadowed seeked (window)
+events/event-handler-attributes-window-frameset.html	not shadowed seeking (window)
+events/event-handler-attributes-window-frameset.html	not shadowed stalled (window)
+events/event-handler-attributes-window-frameset.html	not shadowed submit (window)
+events/event-handler-attributes-window-frameset.html	not shadowed suspend (window)
+events/event-handler-attributes-window-frameset.html	not shadowed timeupdate (window)
+events/event-handler-attributes-window-frameset.html	not shadowed volumechange (window)
+events/event-handler-attributes-window-frameset.html	not shadowed waiting (window)
+events/event-handler-attributes-window-frameset.html	shadowed blur (window)
+events/event-handler-attributes-window-frameset.html	shadowed blur removal (window)
+events/event-handler-attributes-window-frameset.html	shadowed focus (window)
+events/event-handler-attributes-window-frameset.html	shadowed focus removal (window)
+events/event-handler-attributes-window-frameset.html	shadowed load (window)
+events/event-handler-attributes-window-frameset.html	shadowed load removal (window)
+events/event-handler-attributes-window-frameset.html	shadowed resize (window)
+events/event-handler-attributes-window-frameset.html	shadowed resize removal (window)
+events/event-handler-attributes-window-frameset.html	shadowed scroll (window)
+events/event-handler-attributes-window-frameset.html	shadowed scroll removal (window)
+events/event-handler-attributes-window.html	not shadowed abort (window)
+events/event-handler-attributes-window.html	not shadowed auxclick (window)
+events/event-handler-attributes-window.html	not shadowed canplay (window)
+events/event-handler-attributes-window.html	not shadowed canplaythrough (window)
 events/event-handler-attributes-window.html	not shadowed change (window)
 events/event-handler-attributes-window.html	not shadowed click (window)
+events/event-handler-attributes-window.html	not shadowed durationchange (window)
+events/event-handler-attributes-window.html	not shadowed emptied (window)
+events/event-handler-attributes-window.html	not shadowed ended (window)
 events/event-handler-attributes-window.html	not shadowed input (window)
 events/event-handler-attributes-window.html	not shadowed invalid (window)
 events/event-handler-attributes-window.html	not shadowed keydown (window)
 events/event-handler-attributes-window.html	not shadowed keypress (window)
 events/event-handler-attributes-window.html	not shadowed keyup (window)
+events/event-handler-attributes-window.html	not shadowed loadeddata (window)
+events/event-handler-attributes-window.html	not shadowed loadedmetadata (window)
+events/event-handler-attributes-window.html	not shadowed loadstart (window)
 events/event-handler-attributes-window.html	not shadowed mousedown (window)
+events/event-handler-attributes-window.html	not shadowed mouseenter (window)
+events/event-handler-attributes-window.html	not shadowed mouseleave (window)
 events/event-handler-attributes-window.html	not shadowed mousemove (window)
 events/event-handler-attributes-window.html	not shadowed mouseout (window)
 events/event-handler-attributes-window.html	not shadowed mouseover (window)
 events/event-handler-attributes-window.html	not shadowed mouseup (window)
+events/event-handler-attributes-window.html	not shadowed pause (window)
+events/event-handler-attributes-window.html	not shadowed play (window)
+events/event-handler-attributes-window.html	not shadowed playing (window)
+events/event-handler-attributes-window.html	not shadowed progress (window)
+events/event-handler-attributes-window.html	not shadowed ratechange (window)
 events/event-handler-attributes-window.html	not shadowed reset (window)
+events/event-handler-attributes-window.html	not shadowed seeked (window)
+events/event-handler-attributes-window.html	not shadowed seeking (window)
+events/event-handler-attributes-window.html	not shadowed stalled (window)
 events/event-handler-attributes-window.html	not shadowed submit (window)
+events/event-handler-attributes-window.html	not shadowed suspend (window)
+events/event-handler-attributes-window.html	not shadowed timeupdate (window)
+events/event-handler-attributes-window.html	not shadowed volumechange (window)
+events/event-handler-attributes-window.html	not shadowed waiting (window)
 events/event-handler-attributes-window.html	shadowed blur (window)
 events/event-handler-attributes-window.html	shadowed blur removal (window)
 events/event-handler-attributes-window.html	shadowed focus (window)
@@ -640,10 +969,24 @@ events/event-handler-attributes-windowless-body.html	Return null when getting th
 events/event-handler-attributes-windowless-body.html	Return null when getting the scroll event handler of a windowless body
 events/event-handler-attributes-windowless-body.html	Return null when getting the scroll event handler of a windowless frameset
 events/event-handler-attributes-windowless-body.html	Return null when getting the unhandledrejection event handler of a windowless body
+events/event-handler-attributes-windowless-body.html	abort is unaffected on a windowless body
+events/event-handler-attributes-windowless-body.html	abort is unaffected on a windowless frameset
+events/event-handler-attributes-windowless-body.html	auxclick is unaffected on a windowless body
+events/event-handler-attributes-windowless-body.html	auxclick is unaffected on a windowless frameset
+events/event-handler-attributes-windowless-body.html	canplay is unaffected on a windowless body
+events/event-handler-attributes-windowless-body.html	canplay is unaffected on a windowless frameset
+events/event-handler-attributes-windowless-body.html	canplaythrough is unaffected on a windowless body
+events/event-handler-attributes-windowless-body.html	canplaythrough is unaffected on a windowless frameset
 events/event-handler-attributes-windowless-body.html	change is unaffected on a windowless body
 events/event-handler-attributes-windowless-body.html	change is unaffected on a windowless frameset
 events/event-handler-attributes-windowless-body.html	click is unaffected on a windowless body
 events/event-handler-attributes-windowless-body.html	click is unaffected on a windowless frameset
+events/event-handler-attributes-windowless-body.html	durationchange is unaffected on a windowless body
+events/event-handler-attributes-windowless-body.html	durationchange is unaffected on a windowless frameset
+events/event-handler-attributes-windowless-body.html	emptied is unaffected on a windowless body
+events/event-handler-attributes-windowless-body.html	emptied is unaffected on a windowless frameset
+events/event-handler-attributes-windowless-body.html	ended is unaffected on a windowless body
+events/event-handler-attributes-windowless-body.html	ended is unaffected on a windowless frameset
 events/event-handler-attributes-windowless-body.html	input is unaffected on a windowless body
 events/event-handler-attributes-windowless-body.html	input is unaffected on a windowless frameset
 events/event-handler-attributes-windowless-body.html	invalid is unaffected on a windowless body
@@ -654,8 +997,18 @@ events/event-handler-attributes-windowless-body.html	keypress is unaffected on a
 events/event-handler-attributes-windowless-body.html	keypress is unaffected on a windowless frameset
 events/event-handler-attributes-windowless-body.html	keyup is unaffected on a windowless body
 events/event-handler-attributes-windowless-body.html	keyup is unaffected on a windowless frameset
+events/event-handler-attributes-windowless-body.html	loadeddata is unaffected on a windowless body
+events/event-handler-attributes-windowless-body.html	loadeddata is unaffected on a windowless frameset
+events/event-handler-attributes-windowless-body.html	loadedmetadata is unaffected on a windowless body
+events/event-handler-attributes-windowless-body.html	loadedmetadata is unaffected on a windowless frameset
+events/event-handler-attributes-windowless-body.html	loadstart is unaffected on a windowless body
+events/event-handler-attributes-windowless-body.html	loadstart is unaffected on a windowless frameset
 events/event-handler-attributes-windowless-body.html	mousedown is unaffected on a windowless body
 events/event-handler-attributes-windowless-body.html	mousedown is unaffected on a windowless frameset
+events/event-handler-attributes-windowless-body.html	mouseenter is unaffected on a windowless body
+events/event-handler-attributes-windowless-body.html	mouseenter is unaffected on a windowless frameset
+events/event-handler-attributes-windowless-body.html	mouseleave is unaffected on a windowless body
+events/event-handler-attributes-windowless-body.html	mouseleave is unaffected on a windowless frameset
 events/event-handler-attributes-windowless-body.html	mousemove is unaffected on a windowless body
 events/event-handler-attributes-windowless-body.html	mousemove is unaffected on a windowless frameset
 events/event-handler-attributes-windowless-body.html	mouseout is unaffected on a windowless body
@@ -664,10 +1017,35 @@ events/event-handler-attributes-windowless-body.html	mouseover is unaffected on 
 events/event-handler-attributes-windowless-body.html	mouseover is unaffected on a windowless frameset
 events/event-handler-attributes-windowless-body.html	mouseup is unaffected on a windowless body
 events/event-handler-attributes-windowless-body.html	mouseup is unaffected on a windowless frameset
+events/event-handler-attributes-windowless-body.html	pause is unaffected on a windowless body
+events/event-handler-attributes-windowless-body.html	pause is unaffected on a windowless frameset
+events/event-handler-attributes-windowless-body.html	play is unaffected on a windowless body
+events/event-handler-attributes-windowless-body.html	play is unaffected on a windowless frameset
+events/event-handler-attributes-windowless-body.html	playing is unaffected on a windowless body
+events/event-handler-attributes-windowless-body.html	playing is unaffected on a windowless frameset
+events/event-handler-attributes-windowless-body.html	progress is unaffected on a windowless body
+events/event-handler-attributes-windowless-body.html	progress is unaffected on a windowless frameset
+events/event-handler-attributes-windowless-body.html	ratechange is unaffected on a windowless body
+events/event-handler-attributes-windowless-body.html	ratechange is unaffected on a windowless frameset
 events/event-handler-attributes-windowless-body.html	reset is unaffected on a windowless body
 events/event-handler-attributes-windowless-body.html	reset is unaffected on a windowless frameset
+events/event-handler-attributes-windowless-body.html	seeked is unaffected on a windowless body
+events/event-handler-attributes-windowless-body.html	seeked is unaffected on a windowless frameset
+events/event-handler-attributes-windowless-body.html	seeking is unaffected on a windowless body
+events/event-handler-attributes-windowless-body.html	seeking is unaffected on a windowless frameset
+events/event-handler-attributes-windowless-body.html	stalled is unaffected on a windowless body
+events/event-handler-attributes-windowless-body.html	stalled is unaffected on a windowless frameset
 events/event-handler-attributes-windowless-body.html	submit is unaffected on a windowless body
 events/event-handler-attributes-windowless-body.html	submit is unaffected on a windowless frameset
+events/event-handler-attributes-windowless-body.html	suspend is unaffected on a windowless body
+events/event-handler-attributes-windowless-body.html	suspend is unaffected on a windowless frameset
+events/event-handler-attributes-windowless-body.html	timeupdate is unaffected on a windowless body
+events/event-handler-attributes-windowless-body.html	timeupdate is unaffected on a windowless frameset
+events/event-handler-attributes-windowless-body.html	volumechange is unaffected on a windowless body
+events/event-handler-attributes-windowless-body.html	volumechange is unaffected on a windowless frameset
+events/event-handler-attributes-windowless-body.html	waiting is unaffected on a windowless body
+events/event-handler-attributes-windowless-body.html	waiting is unaffected on a windowless frameset
+events/event-handler-handleEvent-ignored.html	non-callable "message" handler that is instance of Function
 events/event-handler-handleEvent-ignored.html	plain object "mouseenter" handler
 events/event-handler-javascript.html	Event handlers starting with 'javascript:' should treat that as a label.
 events/event-handler-no-browsing-context.html	Event handler IDL attribute runs on an element in a DOMParser document
@@ -675,10 +1053,13 @@ events/event-handler-no-browsing-context.html	Event handler IDL attribute runs o
 events/event-handler-no-browsing-context.html	Event handler IDL attribute runs on an element in a template contents document
 events/event-handler-no-browsing-context.html	Event handler content attribute does not run on an element in a DOMParser document
 events/event-handler-no-browsing-context.html	Event handler content attribute does not run on an element in a createHTMLDocument document
+events/event-handler-no-browsing-context.html	Event handler content attribute does not run on an element in a template contents document
 events/event-handler-no-browsing-context.html	Event handler content attribute is not compiled on an element in a DOMParser document
 events/event-handler-no-browsing-context.html	Event handler content attribute is not compiled on an element in a createHTMLDocument document
+events/event-handler-no-browsing-context.html	Event handler content attribute is not compiled on an element in a template contents document
 events/event-handler-no-browsing-context.html	addEventListener() listener runs on an element in a DOMParser document
 events/event-handler-no-browsing-context.html	addEventListener() listener runs on an element in a createHTMLDocument document
+events/event-handler-no-browsing-context.html	addEventListener() listener runs on an element in a template contents document
 events/event-handler-non-content-document-idl-attributes.html	body.onreadystatechange is not an event handler content attribute
 events/event-handler-non-content-document-idl-attributes.html	body.onvisibilitychange is not an event handler content attribute
 events/event-handler-non-content-document-idl-attributes.html	div.onreadystatechange is not an event handler content attribute
@@ -696,6 +1077,9 @@ events/event-handler-processing-algorithm-error/document-synthetic-errorevent.ht
 events/event-handler-processing-algorithm-error/document-synthetic-errorevent.html	error member can be set to null
 events/event-handler-processing-algorithm-error/document-synthetic-errorevent.html	error member can be set to undefined
 events/event-handler-processing-algorithm-error/document-synthetic-event.html	error event is normal (return true does not cancel; one arg) on Document, with a synthetic Event
+events/event-handler-processing-algorithm-error/script-element.html	error event behaves normally (return true does not cancel; one arg) on a script element, with a 404 error
+events/event-handler-processing-algorithm-error/script-element.html	error event behaves normally (return true does not cancel; one arg) on a script element, with a synthetic ErrorEvent
+events/event-handler-processing-algorithm-error/script-element.html	error event behaves normally (return true does not cancel; one arg) on a script element, with a synthetic Event
 events/event-handler-processing-algorithm-error/synthetic-errorevent-click.html	click event is normal (return true does not cancel; one arg) on Document, with a synthetic ErrorEvent
 events/event-handler-processing-algorithm-error/synthetic-errorevent-click.html	click event is normal (return true does not cancel; one arg) on Window, with a synthetic ErrorEvent
 events/event-handler-processing-algorithm-error/synthetic-errorevent-click.html	click event is normal (return true does not cancel; one arg) on a script element, with a synthetic ErrorEvent

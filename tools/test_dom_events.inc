@@ -239,6 +239,18 @@ static void dom_event_handler_cases(void)
         "window.dispatchEvent(new Event('load'));assert(fired===1,'load listener on window');}",
         "handler-body-replace.js");
     dom_script(&f, LOG_IS("'replaced'"), "handler-body-replaced.js");
+    // A handler is a callback function, not an EventListener: one holding an
+    // object that cannot be called is kept, and invoking it does nothing,
+    // its handleEvent never read and nothing thrown (WebIDL's
+    // [LegacyTreatNonObjectAsNull]), on script's dispatch and the host's.
+    dom_script(&f, DOM_ASSERT
+        "{const o=document.getElementById('outer'),lure={get handleEvent(){log.push('looked up');return()=>log.push('called')}};"
+        "o.onclick=null;o.onmouseenter=lure;assert(o.onmouseenter===lure,'a non-callable object is kept');"
+        "o.dispatchEvent(new MouseEvent('mouseenter'));o.onclick=lure;}",
+        "handler-noncallable.js");
+    check(host_dispatch(&f, "outer", "click", &prevented) == OS64_JS_OK && !prevented,
+          "a host event at a non-callable handler is no error");
+    dom_script(&f, LOG_IS("'before|after'"), "handler-noncallable-ignored.js");
     fixture_free(&f);
 }
 

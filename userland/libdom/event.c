@@ -985,6 +985,11 @@ static JSValue run_record(os64_dom_t *dom, JSContext *ctx, DValue *entry, DListe
             }
             if (sticky(status)) JS_SetUncatchableException(ctx, true);
         }
+    } else if (listener->handler != D_LISTENER && !JS_IsFunction(ctx, callback)) {
+        /* A handler holding a non-callable object, as prepared_handler
+         * answers it: kept, and invoking it does nothing. Only a listener
+         * may be an object with handleEvent. */
+        result = JS_UNDEFINED;
     } else result = call_callback(dom, ctx, entry, callback, event, counter);
     if (listener->handler != D_LISTENER && state != NULL && JS_VALUE_GET_TAG(result) == JS_TAG_BOOL &&
         JS_VALUE_GET_BOOL(result) == special)
