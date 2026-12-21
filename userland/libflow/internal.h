@@ -445,11 +445,16 @@ static inline void f_props_remove(FProps *p, garb_prop_t prop)
 // sizes start from it. `font_here` is `font` before the element's own
 // transitions joined it: while it is set, no longhand of the element that
 // may hold a length is compared (may_hold_length), as those it takes of
-// motion above are not.
+// motion above are not. A length in `rem` moves with the ROOT element's
+// font size instead, whatever font sizes lie between: `root_font` says
+// motion moves that one (`font` at the root, its own transitions joined),
+// and it is handed down unchanged, no descendant's own font size cutting
+// it; while it is set, no longhand that may hold a length is compared
+// below the root.
 typedef struct {
     const FProps *anim, *tr;
     const flow_style_t *tr_after;
-    bool font, font_here;
+    bool font, font_here, root_font;
 } FMovedDown;
 
 // The timeline's record of one running animation: when it started, and
