@@ -649,7 +649,8 @@ mutants = [
      '    for (int32_t i = 0; i < counts[0]; i++) {\n        const char *part[5];',
      '    for (int32_t i = 0; i < counts[1]; i++) {\n        const char *part[5];'),
     ('view-transition-answers-nothing', 'view', 'view',
-     '    if (short_is_transition(s)) return transition_value(dom, ctx, text, length);\n', ''),
+     '    if (short_is_transition(s)) return transition_value(dom, ctx, text, length);\n',
+     '    if (false && short_is_transition(s)) return transition_value(dom, ctx, text, length);\n'),
 ]
 
 # Runtime output is bounded independently of compiler object sizes. Never read
