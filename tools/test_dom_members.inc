@@ -372,6 +372,89 @@ static void members_alias_cases(void)
     fixture_free(&f);
 }
 
+/* A SET WHOSE RECEIVER IS ANOTHER OBJECT, as Chrome 159 answers it (the
+ * kit's setrecv capture), on an element's style and a computed declaration,
+ * each through Reflect.set with a plain receiver and with Object.create of
+ * the declaration, and by assignment through the latter. A present index
+ * stands as writable data would, whatever the prototype chain holds, so
+ * the value lands on the receiver by ECMAScript's rules for one: refused
+ * by a primitive, an accessor, a read-only property or another
+ * declaration's present index. A name goes the prototype's way, landing
+ * on the receiver when the chain holds nothing of it and never writing the
+ * declaration; another declaration as the receiver writes its own name
+ * (an element's style) or throws (a computed one). An index past the
+ * other declaration's length is refused there, as a define of it is;
+ * Chrome alone keeps that one as the other declaration's own property
+ * (the kit's absidx capture) while refusing the same define made
+ * directly, which an engine whose set ends in the define cannot tell
+ * apart. What Chrome answers
+ * when the chain holds a name the declaration also answers to is not this:
+ * the chain's property hides the name (DEBTS.md's row "A name on a style
+ * object's prototype chain"). */
+#define MEMBERS_SET_RECEIVER \
+    "var D=Object.getOwnPropertyDescriptor,bad=[],names=['color','accentColor','background-color'];" \
+    "function desc(o,k){var c=D(o,k);return !c?'none':c.get||c.set?'accessor':" \
+    "c.value+':'+(c.writable?'w':'')+(c.enumerable?'e':'')+(c.configurable?'c':'');}" \
+    "function t(f){try{return String(f())}catch(e){return e.name}}" \
+    "function same(k,row,got,want){if(got!==want)bad.push(k+' '+row+': got '+got+', want '+want);}" \
+    "['0','999','color','accentColor','background-color','zz'].forEach(function(k){" \
+    "var P=k==='0',N=names.indexOf(k)>=0,o,r,g;" \
+    "o=make();r={};same(k,'plain',t(()=>Reflect.set(o,k,'blue',r))+' '+desc(r,k),'true blue:wec');" \
+    "if(!computed&&N)same(k,'the declaration kept',o[k],k==='color'?'red':'');" \
+    "o=make();r=Object.create(o);same(k,'created',t(()=>Reflect.set(o,k,'blue',r))+' '+desc(r,k),'true blue:wec');" \
+    "o=make();r=Object.create(o);r[k]='blue';same(k,'assigned',desc(r,k),'blue:wec');" \
+    "o=make();r=Object.create(o);same(k,'assigned strict',t(()=>{'use strict';r[k]='blue';})+' '+desc(r,k),'undefined blue:wec');" \
+    "o=make();r=Object.defineProperty({},k,{value:'x',writable:true,configurable:true});" \
+    "same(k,'over writable',t(()=>Reflect.set(o,k,'blue',r))+' '+desc(r,k),'true blue:wc');" \
+    "o=make();r=Object.defineProperty({},k,{value:'x',configurable:true});" \
+    "same(k,'over read-only',t(()=>Reflect.set(o,k,'blue',r))+' '+desc(r,k),'false x:c');" \
+    "o=make();g='none';r=Object.defineProperty({},k,{set(v){g=v},configurable:true});" \
+    "same(k,'over a setter',t(()=>Reflect.set(o,k,'blue',r))+' '+g,'false none');" \
+    "o=make();same(k,'primitive',t(()=>Reflect.set(o,k,'blue',5)),'false');" \
+    "o=make();var o2=other();same(k,'another declaration',t(()=>Reflect.set(o,k,'blue',o2))," \
+    "P||k==='999'?'false':N&&computed?'NoModificationAllowedError':'true');" \
+    "if(!computed&&k==='color')same(k,'another declaration written',o2.color+' '+o.color,'blue red');" \
+    "[CSSStyleDeclaration.prototype,Object.prototype].forEach(function(h,i){var w=i?' on Object.prototype':' on the prototype';" \
+    "o=make();r={};g='none';Object.defineProperty(h,k,{set(v){g=v},get(){return 'p'},configurable:true});" \
+    "var got=t(()=>Reflect.set(o,k,'blue',r))+' '+g+' '+desc(r,k);delete h[k];" \
+    "same(k,'a setter'+w,got,P?'true none blue:wec':'true blue none');" \
+    "o=make();r={};Object.defineProperty(h,k,{value:'p',configurable:true});" \
+    "got=t(()=>Reflect.set(o,k,'blue',r))+' '+desc(r,k);delete h[k];" \
+    "same(k,'read-only'+w,got,P?'true blue:wec':'false none');});});" \
+    "o=make();g='none';Object.defineProperty(o,'color',{get(){return 'g'},set(v){g=v},configurable:true});r={};" \
+    "same('color','under a page\\'s accessor',t(()=>Reflect.set(o,'color','blue',r))+' '+g+' '+desc(r,'color'),'true blue none');" \
+    "assert(bad.length===0,bad.join('; '));"
+
+static void members_set_receiver_cases(void)
+{
+    DomFixture f = event_fixture(event_html, "http://fixture.test/dir/page.html");
+    if (fixture_ready(&f)) {
+        chrome_agent = MEMBERS_UA_CHROME;
+        os64_dom_set_user_agent(f.binding, chrome_agent_of, NULL);
+        dom_script(&f, MEMBERS_ASSERT "var computed=false;"
+            "function make(){var e=document.body.appendChild(document.createElement('div'));e.style.color='red';return e.style;}"
+            "var other=make;" MEMBERS_SET_RECEIVER,
+            "members: a set through another receiver, an element's style");
+        chrome_agent = NULL;
+        os64_dom_set_user_agent(f.binding, chrome_agent_of, NULL);
+        fixture_free(&f);
+    }
+    DomFixture v = view_fixture(true, "http://view.test/page.html");
+    if (!fixture_ready(&v)) return;
+    ComputedFake c = {.document = v.document};
+    os64_dom_set_computed(v.binding, fake_computed, &c);
+    chrome_agent = MEMBERS_UA_CHROME;
+    os64_dom_set_user_agent(v.binding, chrome_agent_of, NULL);
+    dom_script(&v, MEMBERS_ASSERT "var computed=true;"
+        "function make(){return getComputedStyle(document.body);}"
+        "function other(){return getComputedStyle(document.documentElement);}"
+        "assert(make()!==other()&&make().length>0,'two declarations, not empty');" MEMBERS_SET_RECEIVER,
+        "members: a set through another receiver, a computed declaration");
+    chrome_agent = NULL;
+    os64_dom_set_user_agent(v.binding, chrome_agent_of, NULL);
+    fixture_free(&v);
+}
+
 #include "test_dom_members_sampled.inc"
 
 static void dom_members_cases(void)
@@ -384,5 +467,6 @@ static void dom_members_cases(void)
     members_style_frame_cases();
     members_undrawn_table_cases();
     members_alias_cases();
+    members_set_receiver_cases();
     dom_members_sampled_cases();
 }

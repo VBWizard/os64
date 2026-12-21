@@ -717,9 +717,36 @@ static int style_own_names(JSContext *ctx, JSPropertyEnum **table, uint32_t *len
     return d_style_names(entry->dom,ctx,object,&entry->style_shadow,(uint32_t)count,table,length);
 }
 
+int d_style_set_present(JSContext *ctx, JSValueConst guard, JSAtom atom, JSValueConst value,
+                        JSValueConst receiver, int flags)
+{
+    int throws = flags & (JS_PROP_THROW | JS_PROP_THROW_STRICT);
+    // The guard takes no key, so a define there is ECMAScript's refusal,
+    // with the engine's own reading of whether this set throws.
+    if (!JS_IsObject(receiver))
+        return JS_DefineProperty(ctx,guard,atom,value,JS_UNDEFINED,JS_UNDEFINED,JS_PROP_HAS_VALUE | throws);
+    JSPropertyDescriptor desc;
+    int has = JS_GetOwnProperty(ctx,&desc,receiver,atom);
+    if (has < 0) return -1;
+    if (has) {
+        bool refused = (desc.flags & JS_PROP_GETSET) || !(desc.flags & JS_PROP_WRITABLE);
+        JS_FreeValue(ctx,desc.value);
+        JS_FreeValue(ctx,desc.getter);
+        JS_FreeValue(ctx,desc.setter);
+        return JS_DefineProperty(ctx,refused ? guard : receiver,atom,value,JS_UNDEFINED,JS_UNDEFINED,
+                                 JS_PROP_HAS_VALUE | throws);
+    }
+    return JS_DefineProperty(ctx,receiver,atom,value,JS_UNDEFINED,JS_UNDEFINED,
+                             JS_PROP_C_W_E | JS_PROP_HAS_VALUE | JS_PROP_HAS_WRITABLE | JS_PROP_HAS_ENUMERABLE |
+                             JS_PROP_HAS_CONFIGURABLE | throws);
+}
+
 /* A set writes a name through the declaration, once (without this hook the
  * engine would read the name's value to learn it is writable, then
- * define it); anything else is the prototype's, as storage.c's set is. */
+ * define it), and refuses an index. Through another receiver a present
+ * index is d_style_set_present's; a name, an absent index and anything
+ * else are the prototype's, as storage.c's set is, which for a name the
+ * prototype chain does not hold ends on the receiver as Chrome's does. */
 static int style_set(JSContext *ctx, JSValueConst object, JSAtom atom, JSValueConst value,
                      JSValueConst receiver, int flags)
 {
@@ -733,6 +760,11 @@ static int style_set(JSContext *ctx, JSValueConst object, JSAtom atom, JSValueCo
             return JS_DefineProperty(ctx,entry->dom->index_guard->value,atom,value,JS_UNDEFINED,JS_UNDEFINED,
                                      JS_PROP_HAS_VALUE | (flags & (JS_PROP_THROW | JS_PROP_THROW_STRICT)));
         return name_write(entry,ctx,&key,value);
+    }
+    if (key.kind == D_STYLE_INDEX) {
+        int present = style_own_property(ctx,NULL,object,atom);
+        if (present < 0) return -1;
+        if (present) return d_style_set_present(ctx,entry->dom->index_guard->value,atom,value,receiver,flags);
     }
     JSValue prototype = JS_GetPrototype(ctx,object);
     if (JS_IsException(prototype)) return -1;

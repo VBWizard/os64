@@ -3415,6 +3415,18 @@ int d_style_names(os64_dom_t *dom, JSContext *ctx, JSValueConst object, uint8_t 
  * into an accessor (Chrome: an accessor defined over `color` with only
  * `configurable` lists). */
 int d_style_over_name(const DStyleKey *key, int flags);
+/* A set of a declaration's present index whose receiver is another object,
+ * as Chrome 159 answers it (the kit's setrecv capture): the index stands
+ * as a writable data property would, so the prototype chain is not asked,
+ * and the value is defined on `receiver` by ECMAScript's
+ * OrdinarySetWithOwnDescriptor: refused (`guard`'s refusal, a TypeError
+ * when `flags` throw) for a primitive receiver or one whose own property
+ * of the key is an accessor or read-only, the value replaced on one whose
+ * own is writable data, else a new enumerable, configurable, writable data
+ * property. Another declaration as the receiver answers through its own
+ * hooks: an index refuses, a name is written or, computed, throws. */
+int d_style_set_present(JSContext *ctx, JSValueConst guard, JSAtom atom, JSValueConst value,
+                        JSValueConst receiver, int flags);
 /* The exotic prevent_extensions of both declarations: 0, a refusal. */
 int d_style_prevent_extensions(JSContext *ctx, JSValueConst object);
 /* The CSSStyleDeclaration members a computed declaration answers (view.c),

@@ -677,6 +677,22 @@ mutants = [
     ('members-computed-undrawn-read', 'members', 'view',
      ': key.kind == D_STYLE_DRAWN ? computed_name(c->dom, ctx, c, key.at) : JS_NewString(ctx, "");',
      ': computed_name(c->dom, ctx, c, key.at);'),
+    # A set through another receiver (Codex round 1, Chrome 159's answers):
+    # a present index stands as writable data, so the chain is not asked
+    # and the receiver's own property decides; a name never writes the
+    # declaration it was not set on.
+    ('members-style-present-index-asks-chain', 'members', 'style',
+     'if (present) return d_style_set_present(ctx,entry->dom->index_guard->value,atom,value,receiver,flags);',
+     'if (false) return d_style_set_present(ctx,entry->dom->index_guard->value,atom,value,receiver,flags);'),
+    ('members-computed-present-index-asks-chain', 'members', 'view',
+     'if (present) return d_style_set_present(ctx, c->dom->index_guard->value, atom, value, receiver, flags);',
+     'if (false) return d_style_set_present(ctx, c->dom->index_guard->value, atom, value, receiver, flags);'),
+    ('members-set-present-receiver-unread', 'members', 'style',
+     'bool refused = (desc.flags & JS_PROP_GETSET) || !(desc.flags & JS_PROP_WRITABLE);',
+     'bool refused = false;'),
+    ('members-computed-any-receiver', 'members', 'view',
+     'bool own = JS_IsObject(receiver) && JS_VALUE_GET_PTR(receiver) == JS_VALUE_GET_PTR(object);\n    if (own && key.kind != D_STYLE_NONE && !computed_open(ctx, c)) return -1;',
+     'bool own = true;\n    if (own && key.kind != D_STYLE_NONE && !computed_open(ctx, c)) return -1;'),
     # The cold read: a name an accessor shadows is listed once, both
     # declarations refuse preventExtensions, a define's attributes change
     # nothing, and a computed declaration answers its prototype's keys
