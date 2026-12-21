@@ -1,0 +1,165 @@
+/* FORMS COST (FORMS_PAINT.md § 3, Damage): what a long form's
+ * paints cost the window as it renders them (os64_ui_render_list, the view
+ * and the widgets over it), for typing, arrow keys, a drag selection and a
+ * scroll. 200 fields; in field 150, 20 typed keys, 20 arrow keys and 20
+ * drag moves; then 10 scroll steps of the page. Each step is followed by
+ * the window's render, and the numbers are read per render: the rects, the
+ * boxes handed the painter, the allocations. It uses nothing but what any
+ * tree of the window has, so the same case measures a tree before a change
+ * and after it. */
+
+typedef struct {
+    uint32_t renders, rects;
+    uint64_t boxes;
+    size_t allocations;
+    int64_t area;
+} FormsCost;
+
+static os64_draw_ctx_t fc_screen;
+
+/* The window's render of what is owed, added to `c`. */
+static void fc_render(FormsCost *c)
+{
+    forms_flush();
+    backdrop_damage();
+    os64_gui_rect_t damage[OS64_UI_DAMAGE_MAX];
+    uint64_t boxes = yonder_paint_boxes;
+    size_t was = attempts;
+    uint32_t n = os64_ui_render_list(&g.ui, damage);
+    c->allocations += attempts - was;
+    c->boxes += yonder_paint_boxes - boxes;
+    c->rects += n;
+    c->renders += n > 0;
+    for (uint32_t i = 0; i < n; i++)
+        c->area += (int64_t)damage[i].w * damage[i].h;
+}
+
+static void fc_event(const os64_gui_event_t *ev)
+{
+    window_event(NULL, ev);
+    inputs_run();
+}
+
+static void fc_key(char ascii, uint8_t scancode)
+{
+    os64_gui_event_t ev = {.type = OS64_GUI_EVENT_KEY_DOWN, .key = {.ascii = ascii, .scancode = scancode}};
+    fc_event(&ev);
+    ev.type = OS64_GUI_EVENT_KEY_UP;
+    fc_event(&ev);
+}
+
+static void fc_mouse(uint8_t type, int32_t x, int32_t y, unsigned buttons)
+{
+    if (g.modern && scripts_live()) {
+        if (type == OS64_GUI_EVENT_MOUSE_MOVE)
+            pointer_move(x, y, buttons);
+        else
+            pointer_window(type, x, y, 0, buttons);
+        inputs_run();
+        return;
+    }
+    os64_gui_event_t ev = {.type = type};
+    ev.mouse.x = x;
+    ev.mouse.y = y;
+    ev.mouse.button = OS64_GUI_MOUSE_LEFT;
+    ev.mouse.buttons = buttons;
+    fc_event(&ev);
+}
+
+static void fc_say(const char *what, const FormsCost *c, uint32_t steps)
+{
+    printf("forms cost (%s): %-12s %2u steps, %2u renders, %4u rects, %6llu boxes, %4zu allocations, %9lld px\n",
+           g.modern ? "modern" : "classic", what, (unsigned)steps, (unsigned)c->renders, (unsigned)c->rects,
+           (unsigned long long)c->boxes, c->allocations, (long long)c->area);
+}
+
+static void forms_cost_round(bool modern)
+{
+    static char html[200 * 64 + 256];
+    size_t at = (size_t)snprintf(html, sizeof(html),
+                                 "<!doctype html><style>body{margin:0}"
+                                 "input{display:block;width:300px;height:24px;margin:4px}</style>");
+    for (int i = 0; i < 200; i++)
+        at += (size_t)snprintf(html + at, sizeof(html) - at, "<input id=f%d value=\"field %d text\">", i, i);
+    probe_modern_off = !modern;
+    probe_page(html, true);
+    probe_modern_off = false;
+    script_turn();
+    g.running = true;
+    g.view.cls = &kViewClass;
+    g.root.bounds = g.view.bounds;
+    fc_screen = (os64_draw_ctx_t){0};
+    fc_screen.surf.width = fc_screen.surf.pitch_px = (uint32_t)(g.view.bounds.x + g.view.bounds.w);
+    fc_screen.surf.height = (uint32_t)(g.view.bounds.y + g.view.bounds.h);
+    fc_screen.surf.pixels = os64_calloc((size_t)fc_screen.surf.width * fc_screen.surf.height, sizeof(uint32_t));
+    os64_draw_ctx_t *saved = g.ui.ctx;
+    g.ui.ctx = &fc_screen;
+    g.paint_cache = yonder_paint_cache_new(32u << 20);
+    g.paint_scratch = yonder_scratch_new();
+    const os64_html_node_t *n150 = probe_id("f150");
+    const flow_box_t *b150 = n150 != NULL ? flow_box_for(g.page.tree, n150) : NULL;
+    FormWidget *f = probe_field("f150");
+    if (b150 == NULL || f == NULL) {
+        check(false, "forms cost: the long form's field 150");
+    } else {
+        scroll_to(0, b150->rect.y - 100);
+        forms_place();
+        os64_ui_mark_dirty(&g.ui, &g.root);
+        FormsCost settle = {0};
+        fc_render(&settle);
+        os64_gui_rect_t r = f->w->bounds;
+        int32_t y = r.y + r.h / 2;
+        fc_mouse(OS64_GUI_EVENT_MOUSE_BUTTON_DOWN, r.x + r.w - 20, y, 1);
+        fc_mouse(OS64_GUI_EVENT_MOUSE_BUTTON_UP, r.x + r.w - 20, y, 0);
+        fc_render(&settle);
+        check(g.ui.focus == f->w, "forms cost: a press focuses field 150");
+
+        FormsCost typed = {0}, arrows = {0}, drags = {0}, scrolls = {0};
+        for (int i = 0; i < 20; i++) {
+            fc_key((char)('a' + i % 26), 0x1e);
+            fc_render(&typed);
+        }
+        for (int i = 0; i < 20; i++) {
+            fc_key(0x1b, 0x4b);
+            fc_key('[', 0x4b);
+            fc_key('D', 0x4b);
+            fc_render(&arrows);
+        }
+        fc_mouse(OS64_GUI_EVENT_MOUSE_BUTTON_DOWN, r.x + 8, y, 1);
+        fc_render(&settle);
+        for (int i = 0; i < 20; i++) {
+            fc_mouse(OS64_GUI_EVENT_MOUSE_MOVE, r.x + 8 + (i + 1) * 12, y, 1);
+            fc_render(&drags);
+        }
+        fc_mouse(OS64_GUI_EVENT_MOUSE_BUTTON_UP, r.x + 8 + 20 * 12, y, 0);
+        fc_render(&settle);
+        for (int i = 0; i < 10; i++) {
+            os64_gui_event_t wheel = {.type = OS64_GUI_EVENT_MOUSE_WHEEL};
+            wheel.mouse.x = g.view.bounds.x + 600;
+            wheel.mouse.y = g.view.bounds.y + 300;
+            wheel.mouse.dy = 1;
+            fc_event(&wheel);
+            fc_render(&scrolls);
+        }
+        fc_say("typed keys", &typed, 20);
+        fc_say("arrow keys", &arrows, 20);
+        fc_say("drag moves", &drags, 20);
+        fc_say("scroll steps", &scrolls, 10);
+        check(typed.renders == 20 && arrows.renders == 20 && drags.renders > 0 && scrolls.renders == 10,
+              "forms cost: each key, each scroll step and the drag's moves are rendered");
+    }
+    g.ui.ctx = saved;
+    yonder_paint_cache_free(g.paint_cache);
+    g.paint_cache = NULL;
+    yonder_scratch_free(g.paint_scratch);
+    g.paint_scratch = NULL;
+    os64_free(fc_screen.surf.pixels);
+    fc_screen.surf.pixels = NULL;
+    probe_drop();
+}
+
+static void forms_cost_cases(void)
+{
+    forms_cost_round(true);
+    forms_cost_round(false);
+}

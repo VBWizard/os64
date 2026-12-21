@@ -19487,20 +19487,25 @@ static void forms_frames_turn(void)
 // control and takes no click on the toolbar it would otherwise cross; and
 // hidden when none of it is in the view, or when the pointer cannot reach
 // the control at its centre (flow_box_covered; POSITION.md, ruling 9 and
-// its amendment): a field under a fixed header, a hidden dialog's field,
-// one `visibility: hidden`. Whatever of its frame the page draws, the
-// painter draws. Without a layout there is no box to place a control at,
-// so the widgets stay hidden.
-// A control the page made invisible (`opacity: 0`) is drawn when it is a
-// FIELD — in a form, or named, so something is submitted — because then it
-// is nearly always a custom checkbox's real input, whose styled stand-in
-// cannot show what a click here did (POSITION.md, ruling 6). One in no form
-// and with no name, or an empty one (which submits nothing either), is the
-// page's own gadget, a click target laid over something drawn (MediaWiki's
-// menu checkbox), and is left undrawn. Undrawn, not gone: its widget stays
+// its amendment): a checkbox under a fixed header, a hidden dialog's
+// button, one `visibility: hidden`. A text field is the exception, a ghost
+// the page paints in its paint order (control_ghost). Whatever of its frame
+// the page draws, the painter draws. Without a layout there is no box to
+// place a control at, so the widgets stay hidden.
+// A control the page made invisible (`opacity: 0`), a text field aside, is
+// drawn when it is a FIELD — in a form, or named, so something is
+// submitted — because then it is nearly always a custom checkbox's real
+// input, whose styled stand-in cannot show what a click here did
+// (POSITION.md, ruling 6). One in no form and with no name, or an empty
+// one (which submits nothing either), is the page's own gadget, a click
+// target laid over something drawn (MediaWiki's menu checkbox), and is
+// left undrawn. Undrawn, not gone: its widget stays
 // where the control is and takes its clicks, its focus and its keys as any
 // control's does, painting nothing (unpainted_class), so a click ticks it
-// and Space ticks it again, with every event a script listens for.
+// and Space ticks it again, with every event a script listens for. A text
+// field's ghost is drawn only by the page's own paint, which paints nothing
+// of an invisible box, so an invisible text field is undrawn whatever it
+// submits, as in other browsers, and takes its clicks all the same.
 static bool gadget(const Page *p, const flow_box_t *b, int32_t control)
 {
     const os64_page_control_t *c = os64_page_control(page_model(p), control);
@@ -19527,9 +19532,25 @@ static const os64_ui_class_t *unpainted_class(const os64_ui_class_t *cls)
     return &copies[n++];
 }
 
+// A text field's widget is a GHOST (FORMS_PAINT.md § 3): clipped to
+// nothing, so libui paints none of it and its hit test never finds it, and
+// never hidden for being covered or off the view, so it keeps its place in
+// Tab's order, the focus and the keys. The page paints the field at its box
+// in the page's paint order (glass_control), and a press the page's own hit
+// gives the field reaches the widget (press_ghost).
+static bool control_ghost(const FormWidget *fw)
+{
+    return fw->kind == FW_TEXT || fw->kind == FW_PASSWORD;
+}
+
 // One widget at window rect (x, y, w, h) of box `b`, clipped to `clip` in
 // the window: shown when some of it is in the clip and `reachable` (its
-// control not covered in its own document), hidden otherwise.
+// control not covered in its own document), hidden otherwise. A ghost's
+// bounds are its rect whatever the clip and `reachable` say: they place a
+// click's caret, the width its text scrolls by and where its own marks
+// damage the view, which repaints it there. Its moves mark nothing, since
+// whatever moved it damages the view itself, and it is never hovered, as
+// libui's hit test never finds it.
 static void control_place(FormWidget *fw, const flow_box_t *b, int64_t x, int64_t y, int32_t w, int32_t h,
                           os64_gui_rect_t clip, bool reachable)
 {
@@ -19540,6 +19561,20 @@ static void control_place(FormWidget *fw, const flow_box_t *b, int64_t x, int64_
     // rides over it unpainted, as a gadget's does (STYLED_BUTTONS.md).
     if (gadget(fw->page, b, widget_control(fw)) || !b->replaced)
         cls = unpainted_class(fw->own_class);
+    if (control_ghost(fw) && cls != NULL) {
+        fw->w->clipped = true;
+        fw->w->clip = (os64_gui_rect_t){0, 0, 0, 0};
+        fw->w->bounds = (os64_gui_rect_t){clamp32(x), clamp32(y), w, h};
+        if (cls != fw->w->cls) {
+            fw->w->cls = cls;
+            control_mark(fw);
+        }
+        if (fw->w->hidden)
+            control_hidden(fw, false);
+        if (g.ui.hover == fw->w)
+            os64_ui_clear_hover(&g.ui);
+        return;
+    }
     bool shown = x < (int64_t)clip.x + clip.w && y < (int64_t)clip.y + clip.h && x + w > clip.x &&
                  y + h > clip.y && w > 0 && h > 0 && clip.w > 0 && clip.h > 0 && reachable && cls != NULL;
     fw->w->clipped = true;
@@ -19588,7 +19623,8 @@ static const flow_box_t *control_box(FormWidget *fw)
 // hidden when the frame is not the page on screen's or not laid out, when
 // nothing of it is in the clip, or when the pointer cannot reach the
 // control at the centre of what is seen of it (frame_control_reachable),
-// in its own document or any round it. A frame with no widget of its own
+// in its own document or any round it; a text field's ghost is placed at
+// its rect whatever of that holds (control_ghost). A frame with no widget of its own
 // is not climbed; its widgets are found in its run of the list
 // (forms_spans). What hid them for want of the view is kept (Page.fw_off)
 // for a scroll of the root alone (forms_place_scrolled).
@@ -19634,8 +19670,9 @@ static void frame_controls_place(Page *c, os64_gui_rect_t v)
         int64_t x0 = x > clip.x ? x : clip.x, y0 = y > clip.y ? y : clip.y;
         int64_t x1 = x + place.w < (int64_t)clip.x + clip.w ? x + place.w : (int64_t)clip.x + clip.w;
         int64_t y1 = y + place.h < (int64_t)clip.y + clip.h ? y + place.h : (int64_t)clip.y + clip.h;
-        bool reachable = in && x1 > x0 && y1 > y0 &&
-                         frame_control_reachable(c, b, fw->node, (int32_t)((x0 + x1) / 2), (int32_t)((y0 + y1) / 2));
+        bool reachable = control_ghost(fw) ||
+                         (in && x1 > x0 && y1 > y0 &&
+                          frame_control_reachable(c, b, fw->node, (int32_t)((x0 + x1) / 2), (int32_t)((y0 + y1) / 2)));
         control_place(fw, b, x, y, place.w, place.h, clip, reachable);
     }
 }
@@ -19682,7 +19719,7 @@ static void forms_place_as(bool scrolled)
             continue;
         os64_gui_rect_t at = flow_box_doc_rect(b, scroll_now());
         control_place(fw, b, (int64_t)v.x + at.x - g.sx, (int64_t)v.y + at.y - g.sy, at.w, at.h, v,
-                      !page_covered(b, scroll_now()));
+                      control_ghost(fw) || !page_covered(b, scroll_now()));
     }
     for (Page *c = g.page.frames_with_controls > 0 ? (Page *)frames_next_in(&g.page, &g.page) : NULL; c != NULL;
          c = (Page *)frames_next_in(&g.page, c))
@@ -30909,14 +30946,34 @@ static void glass_image(const Glass *gl, Page *p, const flow_box_t *b, os64_gui_
     glass_fill(&narrow, (os64_gui_rect_t){c.x + c.w - 1, c.y, 1, c.h}, 0xa0a0a0);
 }
 
-// A control whose widget is showing draws itself; one hidden (out of the
-// view, or covered), or with no widget, is drawn inert: a white well with a
-// sunken edge. The widgets are those of the page on screen's tree, so a
-// control of any other page's document has none.
+// A text field's ghost (control_ghost) is painted here, in the page's paint
+// order: its widget onto this target at the field's border box, cut to the
+// walk's clip, so a box painted later lies over it, an opacity group fades
+// it, a layer filters it and an ancestor's overflow cuts it, focused or
+// not. Nothing is painted of a box that is not `visibility: visible`. Any
+// other control whose widget is showing draws itself; one hidden (out of
+// the view, or covered), or with no widget, is drawn inert: a white well
+// with a sunken edge. The widgets are those of the page on screen's tree,
+// so a control of any other page's document has none.
 static void glass_control(const Glass *gl, const Page *p, const flow_box_t *b, os64_gui_rect_t c,
                           os64_gui_rect_t clip)
 {
     const FormWidget *fw = form_widget(p, os64_page_control_for(page_model(p), b->node));
+    if (fw != NULL && !fw->w->hidden && control_ghost(fw)) {
+        if (b->style->visibility != FLOW_VISIBLE)
+            return;
+        // The hook is handed the content box; the border box is the box's
+        // rect at the same offset.
+        os64_gui_rect_t content = yonder_content_rect(b);
+        os64_gui_rect_t at = {c.x - (content.x - b->rect.x) + gl->dx, c.y - (content.y - b->rect.y) + gl->dy,
+                              b->rect.w, b->rect.h};
+        os64_gui_rect_t cut = glass_cut(gl, clip), drawn;
+        if (!os64_rect_intersect(at, cut, &drawn))
+            return;
+        plane_note_over(gl, drawn);
+        os64_ui_paint_widget_at(&g.ui, fw->w, gl->surf, at, cut);
+        return;
+    }
     if (fw != NULL && !fw->w->hidden)
         return;
     // The stand-in is drawn whole, so it is cut like a run or a picture: a
@@ -32814,7 +32871,8 @@ static void damage_check(Glass *gl, const yonder_verbs_t *v, os64_gui_rect_t bou
     // What the comparison leaves out, in the window: the videos' boxes,
     // and the page's widgets (form controls and players), which the
     // toolkit paints over the view after it, so that what the window held
-    // there is theirs and not the page's. Past the room some would not be
+    // there is theirs and not the page's. A text field's ghost is not left
+    // out: the page paints it (control_ghost). Past the room some would not be
     // left out, and the whole paint would go over them for good: the
     // comparison is not made, and nothing is painted.
     enum { LEFT_OUT = 64 };
@@ -32828,7 +32886,7 @@ static void damage_check(Glass *gl, const yonder_verbs_t *v, os64_gui_rect_t bou
         left_out[nleft++] = (os64_gui_rect_t){r.x + gl->dx, r.y + gl->dy, r.w, r.h};
     }
     for (int32_t i = 0; i < g.nfw && nleft < LEFT_OUT; i++)
-        if (!g.fw[i]->w->hidden)
+        if (!g.fw[i]->w->hidden && !control_ghost(g.fw[i]))
             left_out[nleft++] = g.fw[i]->w->bounds;
     for (int32_t i = 0; i < g.nplayers && nleft < LEFT_OUT; i++)
         if (!g.players[i]->p.w.hidden)
@@ -37224,16 +37282,54 @@ static int64_t window_poll(void *user, int64_t handle, os64_gui_event_t *event)
     return yonder_event_batch_draining(&g.batch, event, event_poll, NULL, quarantine) ? 1 : 0;
 }
 
+// The text field's ghost a left press at window point (x, y) is for, NULL
+// for none: where libui would give the press to the page's view, the page's
+// own hit at the point (down through the frames, as a frame's input is
+// hit), and the nearest control holding the element it finds, when that
+// control's widget is a ghost (control_ghost). The page's hit honours
+// `pointer-events` and nothing else, so a press through a label that takes
+// no pointer reaches the field, and one on a box over the field is the
+// box's.
+static FormWidget *press_ghost(int32_t x, int32_t y)
+{
+    if (os64_ui_widget_at(&g.ui, x, y) != &g.view || g.nfw == 0)
+        return NULL;
+    PageHit h;
+    page_hit_deep(x, y, &h);
+    const Page *p = h.at[h.n - 1].page;
+    for (const os64_html_node_t *n = element_deep(&h, NULL); n != NULL && n->kind == OS64_HTML_ELEMENT;
+         n = n->parent) {
+        int32_t control = os64_page_control_for(page_model(p), n);
+        if (control < 0)
+            continue;
+        FormWidget *fw = (FormWidget *)form_widget(p, control);
+        return fw != NULL && !fw->w->hidden && control_ghost(fw) ? fw : NULL;
+    }
+    return NULL;
+}
+
 // A person's event to libui: a press, or a focus it moves, chooses the
 // focused field's caret (field_selection_chosen). A script's focus() is
 // performed after its task (asks_perform), never inside this, and chooses
-// nothing.
+// nothing. A left press for a text field's ghost (press_ghost) is given to
+// it, which takes the grab the moves and the release then go to; a ghost
+// that refuses it (disabled) swallows it, as libui's dispatch does for a
+// disabled widget it hits. Under the Modern Web a press reaches here only
+// as the replay of a mousedown whose default the page allowed
+// (pointer_default), so a press the page prevented presses no field.
 static void ui_dispatch(const os64_gui_event_t *ev)
 {
     os64_ui_widget_t *had = g.ui.focus;
     bool was = s_pointer_activation;
     s_pointer_activation = ev->type == OS64_GUI_EVENT_MOUSE_BUTTON_UP;
-    os64_ui_dispatch(&g.ui, ev);
+    FormWidget *ghost = ev->type == OS64_GUI_EVENT_MOUSE_BUTTON_DOWN && ev->mouse.button == OS64_GUI_MOUSE_LEFT &&
+                                g.ui.grab == NULL
+                            ? press_ghost(ev->mouse.x, ev->mouse.y)
+                            : NULL;
+    if (ghost != NULL)
+        (void)os64_ui_press_widget(&g.ui, ghost->w, ev);
+    else
+        os64_ui_dispatch(&g.ui, ev);
     s_pointer_activation = was;
     if (ev->type == OS64_GUI_EVENT_MOUSE_BUTTON_DOWN || g.ui.focus != had)
         field_selection_chosen(g.ui.focus);

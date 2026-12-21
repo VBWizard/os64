@@ -600,6 +600,65 @@ void os64_ui_paint_after(os64_ui_t *ui, const os64_ui_widget_t *from, os64_gui_r
 	ui->dirty = dirty;
 }
 
+// paint_cut's technique for a place the caller chose: a sub-surface of
+// `surf` whose corner is the corner of what is seen (`at`, `clip` and the
+// surface), so the primitives' own clip to the canvas is the cut. The
+// paint is given a context of its own for the call, a copy of the tree's
+// when it has one, so the tree's context is never written and none is
+// needed (a headless ui has none). The widget's bounds, the context
+// pointer and the dirty rect are put back, since a caller may be inside a
+// paint of the tree (yonder paints a field from inside its view's paint).
+void os64_ui_paint_widget_at(os64_ui_t *ui, os64_ui_widget_t *w, const os64_gui_surface_t *surf,
+                             os64_gui_rect_t at, os64_gui_rect_t clip)
+{
+	if (ui == (os64_ui_t *)0 || w == (os64_ui_widget_t *)0 || surf == (const os64_gui_surface_t *)0 ||
+	    w->cls == (const os64_ui_class_t *)0 || w->cls->paint == 0)
+		return;
+	os64_gui_rect_t canvas = {0, 0, (int32_t)surf->width, (int32_t)surf->height}, seen;
+	if (!os64_rect_intersect(at, clip, &seen) || !os64_rect_intersect(seen, canvas, &seen))
+		return;
+	os64_draw_ctx_t own = ui->ctx != (os64_draw_ctx_t *)0 ? *ui->ctx : (os64_draw_ctx_t){0};
+	own.surf = *surf;
+	own.surf.pixels = surf->pixels + (size_t)seen.y * surf->pitch_px + (size_t)seen.x;
+	own.surf.width = (uint32_t)seen.w;
+	own.surf.height = (uint32_t)seen.h;
+	os64_draw_ctx_t *tree = ui->ctx;
+	os64_gui_rect_t bounds = w->bounds, dirty = ui->dirty;
+	w->ui = ui;
+	ui->ctx = &own;
+	w->bounds = (os64_gui_rect_t){at.x - seen.x, at.y - seen.y, at.w, at.h};
+	os64_gui_rect_t moved = {0, 0, seen.w, seen.h};
+	paint_self(w, ui, &moved, 1, moved);
+	w->bounds = bounds;
+	ui->ctx = tree;
+	ui->dirty = dirty;
+}
+
+os64_ui_widget_t *os64_ui_widget_at(os64_ui_t *ui, int32_t x, int32_t y)
+{
+	return ui != (os64_ui_t *)0 ? hit_test(ui->root, x, y) : (os64_ui_widget_t *)0;
+}
+
+// The press dispatch gives a widget hit_test found, for a widget the
+// caller's own hit test found: the same refusals (a grab held, a widget not
+// enabled or not in the tree, a class with no event) and the same grab.
+bool os64_ui_press_widget(os64_ui_t *ui, os64_ui_widget_t *w, const os64_gui_event_t *ev)
+{
+	if (ui == (os64_ui_t *)0 || ev == (const os64_gui_event_t *)0)
+		return false;
+	reconcile(ui);
+	if (ev->type != OS64_GUI_EVENT_MOUSE_BUTTON_DOWN || ev->mouse.button != OS64_GUI_MOUSE_LEFT ||
+	    ui->grab || !belongs_to(ui, w) || !os64_ui_widget_enabled(w) || !w->cls->event ||
+	    !w->cls->event(w, ui, ev))
+		return false;
+	// Callbacks may disable or hide their control during the press.
+	if (os64_ui_widget_enabled(w) && belongs_to(ui, w)) {
+		ui->grab = w;
+		ui->grab_button = ev->mouse.button;
+	}
+	return true;
+}
+
 uint32_t os64_ui_render_list(os64_ui_t *ui, os64_gui_rect_t out[OS64_UI_DAMAGE_MAX])
 {
 	reconcile(ui);

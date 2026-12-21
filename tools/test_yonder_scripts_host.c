@@ -2357,11 +2357,12 @@ static const char kGlassPage[]="<!doctype html><style>body{margin:0}"
     "#t{width:40px;height:20px;background:red;animation:go 1s linear infinite}"
     "#glass{position:fixed;left:0;top:0;width:100%;height:100%;backdrop-filter:blur(2px)}"
     "#tall{height:3000px}</style><div id=t></div><div id=glass></div><div id=tall></div>";
-/* A control an animation carries out of the view (forms_place hides it). */
+/* A control an animation carries out of the view (forms_place hides it): a
+ * checkbox, since a text field's ghost is never hidden for that. */
 static const char kHidePage[]="<!doctype html><style>body{margin:0}"
     "@keyframes away{to{transform:translateY(-2000px)}}"
     "#h{width:40px;height:20px;margin-top:100px;animation:away 1s linear infinite}"
-    "#tall{height:3000px}</style><div id=h><input id=in size=2></div><div id=tall></div>";
+    "#tall{height:3000px}</style><div id=h><input id=in type=checkbox></div><div id=tall></div>";
 /* Two fixed halves of the view whose colours tick: parts, none as big as
  * the view, that cover it together wherever the page is scrolled. */
 static const char kHalvesPage[]="<!doctype html><style>body{margin:0}"
@@ -3453,18 +3454,18 @@ static void input_click_at(const char *id) {
     if(g.modern && scripts_live()) pointer_window(ev.type,ev.mouse.x,ev.mouse.y,0,ev.type==OS64_GUI_EVENT_MOUSE_BUTTON_DOWN?1:0);
     else { view_event(&g.view,&g.ui,&ev); inputs_run(); }
 }
-/* A press and a release on a control's own widget, through libui, as a
- * person's click on it arrives. */
+/* A press and a release on a control's own widget, through the window's
+ * dispatch, as a person's click on it arrives. */
 static void ui_click_on(const char *id) {
     FormWidget *fw=probe_field(id);
     g.root.bounds=g.view.bounds;        /* the fixture's root has no size of its own */
     os64_gui_event_t ev={.type=OS64_GUI_EVENT_MOUSE_BUTTON_DOWN};
     ev.mouse.x=fw->w->bounds.x+2; ev.mouse.y=fw->w->bounds.y+2; ev.mouse.button=OS64_GUI_MOUSE_LEFT;
     if(g.modern && scripts_live()) pointer_window(ev.type,ev.mouse.x,ev.mouse.y,0,ev.type==OS64_GUI_EVENT_MOUSE_BUTTON_DOWN?1:0);
-    else { os64_ui_dispatch(&g.ui,&ev); inputs_run(); }
+    else { ui_dispatch(&ev); inputs_run(); }
     ev.type=OS64_GUI_EVENT_MOUSE_BUTTON_UP;
     if(g.modern && scripts_live()) pointer_window(ev.type,ev.mouse.x,ev.mouse.y,0,ev.type==OS64_GUI_EVENT_MOUSE_BUTTON_DOWN?1:0);
-    else { os64_ui_dispatch(&g.ui,&ev); inputs_run(); }
+    else { ui_dispatch(&ev); inputs_run(); }
 }
 static void ui_key_space(void) {
     os64_gui_event_t ev={.type=OS64_GUI_EVENT_KEY_DOWN,.key={.ascii=' '}};
@@ -22472,6 +22473,8 @@ static void frames_navigation_review_cases(void) {
 }
 
 #include "test_yonder_frames_input.inc"
+#include "test_yonder_forms_paint.inc"
+#include "test_yonder_forms_cost.inc"
 #include "test_yonder_frames_motion.inc"
 #include "test_yonder_sheet_rules.inc"
 
@@ -22741,8 +22744,27 @@ int main(void)
         printf("yonder fairness: %u checks, %u failures\n",checks,failures);
         return failures ? 1 : 0;
     }
+    if(getenv("YONDER_FORMS_COST_ONLY")) {
+        forms_cost_cases();
+        yonder_canvas_keeps_free(g.canvas_keeps); g.canvas_keeps=NULL;
+        os64_text_font_release(probe_font);
+        check(os64_text_destroy(probe_text)==OS64_FONT_OK,"forms cost: text released");
+        check(live==0,"forms cost: heap empty");
+        printf("yonder forms cost: %u checks, %u failures\n",checks,failures);
+        return failures ? 1 : 0;
+    }
+    if(getenv("YONDER_FORMS_PAINT_ONLY")) {
+        forms_paint_cases();
+        yonder_canvas_keeps_free(g.canvas_keeps); g.canvas_keeps=NULL;
+        os64_text_font_release(probe_font);
+        check(os64_text_destroy(probe_text)==OS64_FONT_OK,"forms paint: text released");
+        check(live==0,"forms paint: heap empty");
+        printf("yonder forms paint: %u checks, %u failures\n",checks,failures);
+        return failures ? 1 : 0;
+    }
     if(getenv("YONDER_DAMAGE_ONLY")) {
         damage_cases();
+        yonder_canvas_keeps_free(g.canvas_keeps); g.canvas_keeps=NULL;
         os64_text_font_release(probe_font);
         check(os64_text_destroy(probe_text)==OS64_FONT_OK,"damage: text released");
         check(live==0,"damage: heap empty");
@@ -22888,6 +22910,8 @@ int main(void)
     frames_navigation_asker_cases();
     frames_navigation_review_cases();
     frames_input_cases();
+    forms_paint_cases();
+    forms_cost_cases();
     frames_motion_cases();
     frames_keep_cases();
     os64_text_font_release(probe_font);

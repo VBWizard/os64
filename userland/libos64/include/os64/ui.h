@@ -823,6 +823,27 @@ uint32_t os64_ui_render_list(os64_ui_t *ui, os64_gui_rect_t out[OS64_UI_DAMAGE_M
 // some part painted over a backdrop of its own (yonder's planes: the layer
 // of what lies over a video's picture, VIDEO_PLANE.md § 5.2).
 void os64_ui_paint_after(os64_ui_t *ui, const os64_ui_widget_t *from, os64_gui_rect_t rect);
+// `w` alone (not its children) painted onto `surf` as if its bounds were
+// `at`, cut to `clip` (both in surf's coordinates; `at` may lie partly off
+// the surface), whatever w's own clip, hidden flag or place in the tree,
+// with the theme a paint of the tree would give it: for an app that paints
+// a widget at a place of its own choosing, such as among its own drawing.
+// Nothing outside at ∩ clip changes; w's bounds, the ui's context and the
+// damage are as they were on return, and nothing is allocated. A ui with
+// no context (a headless one) paints as well as one with.
+void os64_ui_paint_widget_at(os64_ui_t *ui, os64_ui_widget_t *w, const os64_gui_surface_t *surf,
+                             os64_gui_rect_t at, os64_gui_rect_t clip);
+// The widget a press at window point (x, y) would be given: the deepest
+// shown widget holding the point, a later sibling over an earlier one, a
+// clipped widget only where it is seen; NULL for none.
+os64_ui_widget_t *os64_ui_widget_at(os64_ui_t *ui, int32_t x, int32_t y);
+// A left press the caller's own hit test found, given to `w` as the press
+// dispatch gives the widget its hit test finds: refused (false) while a
+// grab is held, or for a widget not enabled, not in this ui's tree or with
+// no event; otherwise the widget's answer, and w takes the grab when it
+// took the press. How a widget no hit test of libui's reaches (one clipped
+// to nothing) is pressed.
+bool os64_ui_press_widget(os64_ui_t *ui, os64_ui_widget_t *w, const os64_gui_event_t *ev);
 
 // The canonical L2 loop, packaged: event_wait → dispatch → paint, until the
 // window dies (event_wait error) or `*running` (may be NULL) goes false —

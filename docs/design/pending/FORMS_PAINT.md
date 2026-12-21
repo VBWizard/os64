@@ -1,0 +1,182 @@
+# Forms paint: a text control in the page's paint order
+
+A text field (`FW_TEXT`, every text-like input and `<textarea>`, and
+`FW_PASSWORD`) is painted where its element falls in the page's paint
+order, as other browsers paint it, and a press reaches it by the page's own
+hit. The other kinds (check, button, select, file) and the media players
+are still libui widgets painted over the page after it; they are the arc's
+later slices (§ 5).
+
+The kit's capture pages are `fp1` (rows A to I: a label over a focused
+field, a translucent box over one, an ancestor's `overflow: hidden`, the
+placeholder, disabled, readonly, the author's border, an opaque box over
+part of one, a textarea), `fp2` (fp1's rows in an iframe) and the
+transitions kit's `t12` (floating labels) and `t10` (fifteen styled fields),
+each captured in Chrome 159.
+
+## 1. Why a field is not a widget over the page
+
+A libui widget is painted after the whole view (`paint_recursive` paints
+`g.view`, then its siblings, the page's widgets among them), over its
+whole rectangle, and takes every press inside it. A field drawn that way
+lies over every box the page paints later (a floating label, an overlay),
+is never cut by an ancestor's `overflow`, never fades with an opacity
+group and is never blurred by a filter. The only lever the old design had
+was to HIDE the widget when the hit at its centre found something else
+(`page_covered`), all or nothing, which showed an empty well in place of a
+covered field and its value, and left a field whose centre was free over
+the box covering the rest of it, taking that box's clicks.
+
+## 2. What other browsers do
+
+A text control's border, background, text, placeholder, selection and
+caret are part of the element's own painting (CSS 2.1 Appendix E):
+- a later box that overlaps it paints over it, whatever its
+  `pointer-events` (t12 rows 1 to 3; fp1 A, over a FOCUSED field, the label
+  lying over the selection and the text; fp1 H);
+- a translucent box blends over the field's text (fp1 B);
+- ancestor clips cut it (fp1 C);
+- the placeholder takes `::placeholder`'s colour (D), disabled is a pale
+  field with grey text (E), readonly looks like any field (F), and the
+  author's border, radius and background are used (G).
+
+The pointer is a separate question: a press goes to whatever the hit test
+finds at the point, the box over H's field, and the field under A's
+`pointer-events: none` label.
+
+## 3. The design: the widget painted in the page's order
+
+**The paint.** The page's walk reaches the field's box in paint order and
+calls the `control` hook (`pane_control`, then `glass_control`) with a
+`Glass` per target. `glass_control` paints the field's widget into that
+target at the box's border box, moved by the target's `dx`/`dy` and cut to
+`glass_cut(gl, clip)`, through libui's `os64_ui_paint_widget_at`. Every
+group verb works by changing those targets, so one rule covers each case:
+
+| What the walk is inside | What the field does |
+|---|---|
+| a translation (a sliding card) | drawn upright at the field's place at this frame, with no wait for the widget's placement |
+| a flat matrix (scale, rotate, skew) | painted upright on the group's two sheets and warped with the group, as the page's own text in it is; the widget's bounds are the warped corners' bounding box, so a click's caret and the text's scroll width are approximate until the group rests (DEBTS) |
+| perspective or `matrix3d` | drawn upright, where the page draws everything in that group |
+| `opacity` between 0 and 1 | painted between the group's open and close, so it fades with it |
+| `opacity: 0` | not walked, not painted; the widget keeps its focus and keys, and a press still focuses it, as in Chrome |
+| `visibility` not visible | the hook is called, and nothing is painted; the page's hit skips the box |
+| `filter`, `mask`, `mix-blend-mode` | painted on the layer's sheets, so blurred, masked or blended with its group |
+| a kept group | a group holding a control is never kept (`paint_box` spoils it), so its inside is painted every time |
+
+Inside a through-group or a layer the field is painted twice, once on each
+sheet; `field_paint` is deterministic.
+
+**The plane path** (a page with a video, VIDEO_PLANE.md § 5): a field later
+than the video in page order is painted by the hook in both of
+`plane_layer_paint`'s paints, opaque, and `plane_note_over` records what it
+drew, so the kernel's overlay rectangles hold it over the picture. A field
+earlier than the video is not walked there, which is right: it is under
+the picture. `os64_ui_paint_after` holds nothing of a field, whose clip is
+empty.
+
+**The ghost.** The libui widget keeps its place in the root's children, so
+it keeps Tab's order, the focus and the keys, but its clip is empty: libui
+paints none of it and its hit test never finds it (`control_ghost`,
+`control_place`). It is never hidden for being covered or off the view, only
+when its control has no box, so a focused field scrolled off the view keeps
+the focus, as in Chrome. Its bounds are still the field's rect on the
+window, written by the placements that always wrote them (the root's
+scroll, an inner box's scroll, a script's scroll, a layout, a motion tick,
+a frame's climb), because they place a click's caret (`ev.x - bounds.x`),
+give the width the text scrolls by, and say where the field's own marks
+damage the view. A ghost is never hovered.
+
+**Damage.** A field's mark (a key, the caret, the selection) puts the
+ghost's bounds on libui's damage list; `paint_recursive` paints `g.view`
+over that rect, which is the walk, which paints the field through the
+hook. A ghost that moves marks nothing: the scroll, layout or motion that
+moved it damages the view there itself, and nothing calls
+`os64_ui_set_hidden` (which marks the whole window) when a field crosses
+the view's edge. Nothing on the path allocates per paint: the entry works
+on the stack, the hook draws through `glass_cut`, the field's text run is
+cached on the widget and laid out again once per edit.
+`--damage-check` compares a field's pixels with the rest of the page's,
+since they are the page's.
+
+**The pointer.** Every native event and every replay passes through
+`ui_dispatch`. A left press, with no grab held, where libui would give it
+to the view, runs the page's own hit at the point (`page_hit_deep`, through
+the frames, as a frame's input is hit); when the nearest control holding
+the element hit is a ghost, the press goes to that widget
+(`os64_ui_press_widget`), which takes libui's grab as `hit_test`'s path
+would, so the release and the moves of a drag follow it outside its box.
+Any other press goes to libui as before. The page's hit honours
+`pointer-events` and nothing else, so a press through a label that takes no
+pointer reaches the field, and a press on a box over the field is the
+box's. Under the Modern Web a press reaches `ui_dispatch` only as the
+replay of a mousedown whose default the page allowed (`pointer_default`),
+so a press the page prevented presses no field: no focus, no caret, no
+grab, as in Chrome.
+
+| Gesture | What happens |
+|---|---|
+| press | routed by the page's hit, as above |
+| release, move while pressed | the grab's, from the press entry |
+| double and triple click | separate presses; the field selects no word or line (DEBTS, with the selection work) |
+| wheel over a field | the ghost is not hit, so the wheel reaches the view and scrolls the page or the box under it |
+| right press | classic: the view's menu; Modern Web: the page's at the point (Chrome's edit menu is not built) |
+
+**The libui entries** (`os64/ui.h`, so `/lib/libos64.so` changes):
+- `os64_ui_paint_widget_at(ui, w, surf, at, clip)` paints `w` alone as if
+  its bounds were `at`, cut to `clip`, onto `surf`, whatever its own clip,
+  hidden flag or place in the tree, with the theme a paint of the tree
+  would give it (the disabled theme for a disabled widget). It paints
+  through a sub-surface whose corner is the corner of
+  `at ∩ clip ∩ surf`, so the primitives' own clip to the canvas is the
+  cut, with a draw context of its own for the call, so the tree's context
+  is never written and a headless ui needs none. `w`'s bounds, the ui's
+  context and its dirty rect are put back: it runs inside `view_paint`,
+  which is inside `paint_self` of the view.
+- `os64_ui_press_widget(ui, w, ev)` gives `w` a left press the caller's own
+  hit found, taking the grab when `w` takes it, and refuses a widget that is
+  not enabled or not the ui's, and refuses while a grab is held, as
+  `hit_test`'s path would.
+- `os64_ui_widget_at(ui, x, y)` answers the widget libui's hit test would
+  give a press at the point.
+
+A yonder built with these running against an older `libos64.so` fails when
+it first touches a page whose relocations name a new entry, which can be
+arbitrarily late (the kernel binds per page, shared_object.c), so the
+library and yonder are installed together (`os64get -a`), and a program
+already running keeps its copy until restarted.
+
+## 4. Who draws what, in each state
+
+| State | Drawn |
+|---|---|
+| unfocused, empty | the widget at the field's place in paint order: the theme's box. No placeholder yet (P2). Later boxes paint over it |
+| unfocused, with text | the widget at its place draws the value; later boxes, translucent or not, paint over it |
+| focused, empty | the widget at its place draws the caret |
+| focused, with text | the widget draws the value, selection and caret at its place; a later label paints over them (fp1 A) |
+| disabled | libui's disabled theme at its place, not focusable; a press on it is swallowed, as libui swallows one on a disabled widget it hits. P3 draws Chrome's disabled look |
+| readonly | the same as disabled, grey and not focusable, as before P1. P3 makes it a normal field, focusable and selectable, not editable |
+| in a subtree that is not painted (`opacity: 0`, `display: none`, `visibility: hidden`) | not painted, where the page paints nothing |
+| off the view, or cut by overflow | cut by the walk's clip (fp1 C); the ghost keeps the focus |
+| in a frame | painted by the frame's own walk through the same hook, at its place in the frame's order, cut by the frame's clips; presses routed by the deep hit |
+
+## 5. The slices
+
+- **P1, the text field in paint order** (this document's § 3): the libui
+  entries, `glass_control` painting the widget, the ghost, its marks as the
+  view's damage, press routing by the page's hit. Acceptance: t12 rows 1 to
+  4 and fp1 A, B, C and H beside Chrome's shots, and fp2.
+- **P2, the placeholder**, drawn by the field's painter while the value is
+  empty, focused or not, in `::placeholder`'s colour, else the UA's grey.
+  Acceptance: t12 row 5 and fp1 D.
+- **P3, the field's look from its CSS**: the page's `frame()` draws the
+  border and background and the widget only the content box's text,
+  selection and caret; colour and font from the computed style; disabled
+  as Chrome draws it; readonly focusable, selectable and not editable.
+  Acceptance: fp1 E, F and G, and t10 at rest.
+- **Then the other kinds** (check, button, select) in one slice. An open
+  dropdown's list stays on libui's layer above the page, as a popup does in
+  other browsers.
+
+Not in this arc: a multi-line `<textarea>` (fp1 I), its own widget work;
+and the media strips' `page_covered`, which stays: a strip is a plane.
