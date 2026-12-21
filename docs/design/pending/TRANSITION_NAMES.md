@@ -128,9 +128,16 @@ building and at a node looked at again).
 
 ## What `os64_dom_listens` answers
 
-| Asked for | True when, anywhere in the cluster |
+A listener or a handler property counts anywhere in the cluster, since its
+count stays with the binding that owned its target when it was set and an
+adoption can carry the target into another member's document; a content
+attribute counts in this binding's document, read from the tree where it
+sits, and an attribute in another member's document cannot hear this
+document's events.
+
+| Asked for | True when |
 |---|---|
-| `animationstart`, `animationend`, `animationiteration`, `transitionend` | a listener or a handler for it **or for its legacy twin**, or either's content attribute in a tree (lean, Q1) |
+| `animationstart`, `animationend`, `animationiteration`, `transitionend` | a listener or a handler for it **or for its legacy twin**, or either's content attribute (lean, Q1) |
 | `animationcancel`, `transitionrun`, `transitionstart`, `transitioncancel` | a listener, a handler or a content attribute for it |
 | A legacy name | a listener, a handler or a content attribute for it |
 | A type that is no kind | true, as today |
@@ -203,7 +210,8 @@ lookups by name (`d_event_kind`) compare at most eight strings more.
   `transitionend`, `animationstart`, `animationiteration`) dispatched by
   `os64_dom_dispatch` at a fresh T in a fresh A, each row's listeners set
   first, which isolates the rows and reaches `transitionend`, which nothing
-  makes yet. The rows that are about the CSS animation events themselves
+  in libdom makes (whether anything does is DEBTS.md's CSS transitions
+  row's to say). The rows that are about the CSS animation events themselves
   (n16, n29, n36, n38) run through the CSS PROVIDER
   (`os64_dom_set_css_animations`, `os64_dom_web_animations_update`), on a
   page that listens by legacy names alone. Beside them: parsed attributes
@@ -218,7 +226,7 @@ lookups by name (`d_event_kind`) compare at most eight strings more.
 - motion.html in yonder in QEMU: every `animation...` line and the `name`
   lines agree with Chrome's but for the times (the architect's to run).
 - Mutants written with the code (`tools/test_transition_names_mutants.py`,
-  27), run on the architect's word.
+  26), run on the architect's word.
 
 ## Rulings (2026-12-20)
 
@@ -278,9 +286,12 @@ lookups by name (`d_event_kind`) compare at most eight strings more.
   not found. The transition pages wait for CSS transitions.
 - invoke_at's look for a legacy attribute, on a node that had no wrapper
   when the path was built, cannot be told from path building's: a script
-  reaches that node and its attributes only through a wrapper. It has no
-  mutant, and neither has the stop test after the first pass (a stop made
-  at an earlier object ends the invoke before either pass).
+  reaches that node and its attributes only through a wrapper, and a node
+  path building leaves without one is looked at again by invoke_at. Either
+  look alone serves, so neither has a mutant of its own (the one breaking
+  `path_entry`'s reading of the legacy kind breaks both). The stop test
+  after the first pass has no mutant either (a stop made at an earlier
+  object ends the invoke before either pass).
 
 **What it costs, by reading the code** (the dev box's kernel has no
 `perf`, so no instructions were counted):

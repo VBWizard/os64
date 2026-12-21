@@ -159,6 +159,17 @@ static void tn_rows(void)
                "T.addEventListener('webkitAnimationEnd',rec('two'));",
            "animationend", "'one:webkitAnimationEnd,two:webkitAnimationEnd:2'",
            "transition names n20: one added during the invoke is beyond its cut");
+    /* Each pass has its cut: a listener of the type an invoke is running,
+     * added while it runs, waits for the next dispatch, in the pass under
+     * the event's own type and in the twin's. */
+    tn_row(&f, "T.addEventListener('animationend',e=>{L.push('one:'+e.type);"
+               "T.addEventListener('animationend',rec('new'))});",
+           "animationend", "'one:animationend'",
+           "transition names: one added during the first pass does not run in it");
+    tn_row(&f, "T.addEventListener('webkitAnimationEnd',e=>{L.push('one:'+e.type);"
+               "T.addEventListener('webkitAnimationEnd',rec('new'))});",
+           "animationend", "'one:webkitAnimationEnd'",
+           "transition names: one added during the legacy pass does not run in it");
     tn_row(&f, "T.onanimationend=5;assert(T.onanimationend===null,'reads null');"
                "T.addEventListener('webkitAnimationEnd',rec('leg'));",
            "animationend", "'leg:webkitAnimationEnd:2'", "transition names n21: a non-object handler is empty");
@@ -433,12 +444,15 @@ static void tn_css(void)
         "(e instanceof AnimationEvent)+':'+e.isTrusted);"
         "for(const t of ['webkitAnimationStart','webkitAnimationIteration','webkitAnimationEnd'])"
         "box.addEventListener(t,rec('leg'));"
-        "box.addEventListener('webkitAnimationEnd',rec('once'),{once:true});"
+        "box.addEventListener('webkitAnimationIteration',rec('once'),{once:true});"
         "box.addEventListener('animationiteration',rec('std'),{once:true});",
         "transition names css: legacy listeners only");
     check(os64_dom_web_animations_next(f.binding) == 0, "transition names css: a legacy listener asks for a look");
     wa_step(&f, "transition names css: the first look");
-    wa_css_add(1, box, "pulse", 1020, 100, 0, 3);
+    /* Four iterations: the standard once listener hears the first, and the
+     * legacy name the second and third, so the legacy once listener has
+     * two chances and takes one. */
+    wa_css_add(1, box, "pulse", 1020, 100, 0, 4);
     p2b_advance(10);
     wa_step(&f, "transition names css: pulse seen before it starts");
     p2b_advance(20);
@@ -448,11 +462,13 @@ static void tn_css(void)
     p2b_advance(100);
     wa_step(&f, "transition names css: the second");
     p2b_advance(100);
+    wa_step(&f, "transition names css: the third");
+    p2b_advance(100);
     wa_step(&f, "transition names css: ended");
     p2b_script(&f,
         "assert(L.join()==='leg:webkitAnimationStart:pulse:0:true:true,std:animationiteration:pulse:0.1:true:true,"
-        "leg:webkitAnimationIteration:pulse:0.2:true:true,leg:webkitAnimationEnd:pulse:0.3:true:true,"
-        "once:webkitAnimationEnd:pulse:0.3:true:true',L.join());",
+        "leg:webkitAnimationIteration:pulse:0.2:true:true,once:webkitAnimationIteration:pulse:0.2:true:true,"
+        "leg:webkitAnimationIteration:pulse:0.3:true:true,leg:webkitAnimationEnd:pulse:0.4:true:true',L.join());",
         "transition names n16, n29, n36, n38: the CSS animation events by their legacy names");
     fixture_free(&f);
 }

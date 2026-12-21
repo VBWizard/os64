@@ -1741,9 +1741,12 @@ void d_timer_cancel(os64_dom_t *dom, uint32_t id);
 int d_timer_page(os64_dom_t *dom, JSContext *ctx, JSValueConst function, JSValueConst argument);
 void d_window_free(os64_dom_t *dom);
 int d_event_kind(const char *type);
-/* os64_dom_listens for a kind (dom.h), read by index: a listener, a
- * handler or a content attribute for it anywhere in the cluster, or for
- * its legacy twin's when it has one. */
+/* os64_dom_listens for a kind (dom.h), read by index: a listener or a
+ * handler for it anywhere in the cluster, since its count stays with the
+ * binding that owned its target when it was set and an adoption can carry
+ * the target into another member's document, or a content attribute for
+ * it in this binding's document, read from the tree where it sits; or the
+ * same for its legacy twin when it has one. */
 bool d_event_listens(os64_dom_t *dom, int kind);
 /* A handler slot noticed in a content attribute must keep its place among
  * the listeners a script added before the attribute was set. */

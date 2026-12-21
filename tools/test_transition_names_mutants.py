@@ -6,8 +6,9 @@ against tools/test_dom_host.sh --transition-names and --frames-door (CASES):
 a mutant is CAUGHT when the suite fails, MISSED when it passes, which means
 a test is missing and gets written. A build failure is neither.
 
-What is broken: what "found" counts (the capture flag, a removed record, a
-record past the invoke's cut, an empty slot, a slot not yet compiled or one
+What is broken: what "found" counts (the capture flag, a removed record, the
+first pass's cut, past which a listener added while it runs would run in
+it, an empty slot, a slot not yet compiled or one
 that failed to compile, a slot not brought up to date before it is counted)
 and whether it is asked at all; the trusted gate; each entry of the legacy map, and a twin for a type
 that has none; the type put back; os64_dom_listens answering for the twin;
@@ -15,13 +16,16 @@ the handler name's lowercase; the path's wrapper for a legacy attribute;
 the handlers installed for the new kinds; and AnimationEvent's and
 TransitionEvent's members, constructor and createEvent's row.
 
-Two rules have no mutant, because no page can tell them apart: the twin's
+Three rules have no mutant, because no page can tell them apart: the twin's
 pass never runs once propagation has stopped, since a stop made at an
 earlier object ends the invoke before either pass, and a first pass that
-found nothing ran no listener that could stop it; and invoke_at's look for a
+found nothing ran no listener that could stop it; invoke_at's look for a
 legacy attribute on a node that had no wrapper when the path was built,
 since a script can reach that node, and change its attributes, only
-through a wrapper.
+through a wrapper; and the look the path's building
+makes, since a node it leaves without a wrapper is looked at again by
+invoke_at before its invoke. Either look alone serves; the mutant that
+breaks path_entry's reading of the legacy kind breaks both.
 
 The shape is test_dom_frames_door_mutants.py's: each mutant is applied to
 the tree's copy of its file, the suite is run, and the file is put back from
@@ -115,9 +119,6 @@ mutants = [
     ('path-ignores-legacy-attribute', EV,
      '        (element_has_handler(dom, at, kind) || (legacy >= 0 && element_has_handler(dom, at, legacy)))) {\n',
      '        element_has_handler(dom, at, kind)) {\n        (void)legacy;\n'),
-    ('dispatch-path-without-legacy', EV,
-     '    int legacy = event->trusted ? legacy_kind(kind) : -1;\n    if (d->plain != NULL) node = NULL;\n',
-     '    int legacy = -1;\n    if (d->plain != NULL) node = NULL;\n'),
     ('no-legacy-handlers', WA,
      '                                           {D_EVENT_TRANSITIONRUN, D_EVENT_WEBKIT_TRANSITIONEND}};\n',
      '                                           {D_EVENT_TRANSITIONRUN, D_EVENT_TRANSITIONCANCEL}};\n'),
