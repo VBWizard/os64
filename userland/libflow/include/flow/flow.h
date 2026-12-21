@@ -1812,6 +1812,33 @@ typedef struct {
     int32_t live;
 } flow_transition_counts_t;
 void flow_timeline_transition_counts(const flow_timeline_t *t, flow_transition_counts_t *out);
+// The timeline's transitions, for their events (TRANSITIONS.md § 8), in
+// composite order: elements as the layout met them, which is tree order,
+// those it did not meet (each record cancelled with it) after them; each
+// element's by the style change event that made it, then by its
+// longhand's name. Each with
+// its id, the same through every layout it lives through; its element;
+// its longhand's name (the timeline's bytes, good while it is); its state
+// as recorded, so a running one past its end still says RUNNING and its
+// clock tells; whether a frame's update has seen it finished or cancelled
+// (flow_timeline_settle); when the style change event that made it was;
+// whether it has a start (a pending one has none, nor one cancelled while
+// pending), and that start, on the face's clock; its delay and its active
+// duration (the reversing factor in it); and when it was cancelled.
+typedef enum {
+    FLOW_TRANSITION_PENDING, FLOW_TRANSITION_RUNNING, FLOW_TRANSITION_FINISHED, FLOW_TRANSITION_CANCELLED
+} flow_transition_state_t;
+typedef struct {
+    uint64_t id;
+    const os64_html_node_t *node;
+    const char *property;
+    uint32_t property_len;
+    flow_transition_state_t state;
+    bool reported, started;
+    double made_ms, start_ms, delay_ms, active_ms, cancel_ms;
+} flow_css_transition_t;
+int32_t flow_timeline_transitions(const flow_timeline_t *t);
+bool flow_timeline_transition_at(const flow_timeline_t *t, int32_t i, flow_css_transition_t *out);
 
 #define FLOW_NEVER UINT64_MAX
 // When the page next shows another value than the layout at its time

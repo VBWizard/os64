@@ -1575,6 +1575,26 @@ typedef struct {
     double duration_ms, delay_ms, iterations;
     int32_t direction, fill;
 } os64_dom_css_animation_t;
+/* A CSS transition as its events see it (TRANSITIONS.md §§ 7, 8): an id,
+ * the same while it lives and never 0; its element; its longhand's name
+ * (good until the next count); its state as recorded, so a running one
+ * past its end still says RUNNING and its clock tells; whether the host
+ * has settled it (a frame's step saw it end), after which it goes at the
+ * host's next layout; when the style change event that made it was;
+ * whether it has a start (none while pending, nor for one cancelled then)
+ * and that start; its delay, its active duration and when it was
+ * cancelled. Every time is on now_ms's clock. */
+enum { OS64_DOM_TRANSITION_PENDING, OS64_DOM_TRANSITION_RUNNING, OS64_DOM_TRANSITION_FINISHED,
+       OS64_DOM_TRANSITION_CANCELLED };
+typedef struct {
+    uint64_t id;
+    const os64_html_node_t *element;
+    const char *property;
+    size_t property_len;
+    int32_t state;
+    bool settled, started;
+    double made_ms, start_ms, delay_ms, active_ms, cancel_ms;
+} os64_dom_css_transition_t;
 typedef struct {
     /* How many there are, in composite order, the style made current first
      * when `current` (a script asked: getAnimations); else as the page
@@ -1592,6 +1612,14 @@ typedef struct {
      * changed other than by drive (a layout the page shows). */
     uint64_t (*version)(void *opaque);
     void *opaque;
+    /* The CSS transitions as the page shows them, for their events
+     * (TRANSITIONS.md § 8), in composite order (the element's tree order,
+     * then the style change event that made each, then the longhand's
+     * name); NULL for none. version moves with them as with the
+     * animations, but for a pending one's start, which the frame gives in
+     * place: the binding looks again at the next step while one is pending. */
+    int32_t (*transitions)(void *opaque);
+    bool (*transition_at)(void *opaque, int32_t i, os64_dom_css_transition_t *out);
 } os64_dom_css_animations_t;
 /* Copied; NULL removes it, after which active getAnimations queries answer
  * script animations alone and no CSS animation event fires. A CSS snapshot

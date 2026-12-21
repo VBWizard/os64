@@ -1128,16 +1128,20 @@ struct os64_dom {
     const struct garb_effect **wa_index_fx;
     size_t wa_index_n;
     DValue *wa_timeline, *wa_event_prototype, *wa_promise_then;
-    /* CSS animations (CSSAnimation and the CSS animation events): the
-     * host's (count NULL for none); the ones the last step saw, for their
-     * events; CSSAnimation's prototype, AnimationEvent's and
-     * TransitionEvent's. */
+    /* CSS animations and transitions (CSSAnimation and the CSS animation
+     * and transition events): the host's (count NULL for none); the
+     * animations and the transitions the last step saw, for their events;
+     * CSSAnimation's prototype, AnimationEvent's and TransitionEvent's. */
     os64_dom_css_animations_t wa_css;
     struct DWaSeen *wa_seen;
     size_t wa_nseen, wa_seen_cap;
+    struct DWaTrSeen *wa_tr_seen;
+    size_t wa_tr_nseen, wa_tr_seen_cap;
     uint32_t wa_css_pass;
     uint64_t wa_css_version;            /* the host's version as the last step read it */
     bool wa_css_listening;              /* whether the last step heard a CSS animation event's listener */
+    bool wa_tr_listening;               /* and a transition event's */
+    bool wa_tr_pending;                 /* the last step listed a transition with no start yet */
     DValue *wa_css_prototype, *wa_css_event_prototype, *wa_transition_event_prototype;
     DIdle *idle;
     size_t idle_count, idle_cap, idle_head, idle_split, idle_live, idle_runnable;

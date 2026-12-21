@@ -84,7 +84,10 @@ struct FTransitionStyles {
 // `rfrom` of `rblock` (TRANSITIONS.md § 4); while PENDING it is
 // paused at local time 0; `cancel_ms` is when it was cancelled;
 // `reported` when a frame's update has seen it finished or cancelled
-// (flow_timeline_settle), and the next layout leaves it out.
+// (flow_timeline_settle), and the next layout leaves it out; `made_ms`
+// the time of the style change event that made it, and `generation` that
+// event's place among the timeline's (Transitions 2's transition
+// generation), which order it among its element's (flow_timeline_transition_at).
 struct FRecord {
     const os64_html_node_t *node;
     garb_pseudo_t pseudo;       // GARB_PSEUDO_NONE for the element's own
@@ -111,7 +114,8 @@ struct FRecord {
     garb_prop_t prop;
     FTrState state;
     bool born_finished, reported;
-    double factor, cancel_ms;
+    double factor, cancel_ms, made_ms;
+    uint64_t generation;
     garb_easing_t easing;
     FTransitionStyles *block, *rblock;
     int32_t rfrom;
@@ -136,6 +140,11 @@ struct flow_timeline {
     FMap by_node[GARB_PSEUDO_AFTER + 1];
     FMap transitions;
     int32_t ntransitions;       // transition records, of `n`
+    // The transition records in composite order, each its index in
+    // `records` (flow_timeline_transition_at), made when the layout ends;
+    // and the style change events counted, carried on from `from`.
+    int32_t *tr_order;
+    uint64_t generation;
     const flow_timeline_t *from;
     bool *met;                  // which of `from`'s records a name took
     uint64_t next_id;           // the last record id given, carried on from `from`
@@ -175,6 +184,7 @@ void flow_timeline_free(flow_timeline_t *t)
     os64_free(t->records);
     os64_free(t->seen);
     os64_free(t->met);
+    os64_free(t->tr_order);
     for (int k = 0; k <= GARB_PSEUDO_AFTER; k++)
         f_map_free(&t->by_node[k]);
     f_map_free(&t->transitions);
@@ -242,6 +252,7 @@ flow_timeline_t *f_timeline_begin(const flow_timeline_t *from, double now, bool 
         return NULL;
     t->from = from;
     t->next_id = from->next_id;
+    t->generation = from->generation + 1;
     t->now = now;
     t->keep_css = keep_css;
     t->counts = from->counts;
@@ -555,6 +566,8 @@ static FRecord *tr_carry(flow_timeline_t *t, const FRecord *was)
     r->reported = was->reported;
     r->factor = was->factor;
     r->cancel_ms = was->cancel_ms;
+    r->made_ms = was->made_ms;
+    r->generation = was->generation;
     r->easing = was->easing;
     r->block = was->block;
     r->rblock = was->rblock;
@@ -694,6 +707,8 @@ bool f_timeline_transitions_put(flow_timeline_t *t, const os64_html_node_t *n, d
             return false;
         r->transition = true;
         r->prop = s->prop;
+        r->made_ms = now;
+        r->generation = t->generation;
         r->factor = s->factor;
         r->duration_ms = s->duration_ms;
         r->delay_ms = s->delay_ms;
@@ -735,6 +750,47 @@ bool f_timeline_transitions_put(flow_timeline_t *t, const os64_html_node_t *n, d
         if (!tr_animation(made[i], arena, &live[*nlive]))
             return false;
         (*nlive)++;
+    }
+    return true;
+}
+
+// Whether transition record `a` comes before `b` of the same element in
+// composite order (Transitions 2 § 5.4): the older style change first,
+// then the longhand's name by code point.
+static bool tr_before(const FRecord *a, const FRecord *b)
+{
+    if (a->generation != b->generation)
+        return a->generation < b->generation;
+    uint32_t n = a->len < b->len ? a->len : b->len;
+    int c = os64_memcmp(a->name, b->name, n);
+    return c != 0 ? c < 0 : a->len < b->len;
+}
+
+// The transition records in composite order (tr_order): elements in the
+// order the layout met them, which is tree order, and the records the
+// layout carried for elements it did not meet (cancelled, after them);
+// each element's by tr_before. An element's records are made together, so
+// they lie together in `records`. False on no memory.
+static bool tr_order_make(flow_timeline_t *t)
+{
+    if (t->ntransitions == 0)
+        return true;
+    t->tr_order = os64_malloc((size_t)t->ntransitions * sizeof(*t->tr_order));
+    if (t->tr_order == NULL)
+        return false;
+    int32_t k = 0, first = 0;
+    for (int32_t i = 0; i < t->n && k < t->ntransitions; i++) {
+        const FRecord *r = t->records[i];
+        if (!r->transition)
+            continue;
+        if (k > 0 && t->records[t->tr_order[k - 1]]->node != r->node)
+            first = k;
+        int32_t at = k++;
+        while (at > first && tr_before(r, t->records[t->tr_order[at - 1]])) {
+            t->tr_order[at] = t->tr_order[at - 1];
+            at--;
+        }
+        t->tr_order[at] = i;
     }
     return true;
 }
@@ -784,7 +840,7 @@ bool f_timeline_end(flow_timeline_t *t, bool complete)
     os64_free(t->met);
     t->met = NULL;
     t->from = NULL;
-    return ok;
+    return ok && tr_order_make(t);
 }
 
 bool flow_timeline_ready(flow_timeline_t *t, uint64_t frame_ms)
@@ -846,6 +902,29 @@ bool flow_timeline_transitions_live(const flow_timeline_t *t)
             return true;
     }
     return false;
+}
+
+int32_t flow_timeline_transitions(const flow_timeline_t *t)
+{
+    return t != NULL && t->tr_order != NULL ? t->ntransitions : 0;
+}
+
+_Static_assert((int)F_TR_PENDING == (int)FLOW_TRANSITION_PENDING && (int)F_TR_RUNNING == (int)FLOW_TRANSITION_RUNNING &&
+                   (int)F_TR_FINISHED == (int)FLOW_TRANSITION_FINISHED &&
+                   (int)F_TR_CANCELLED == (int)FLOW_TRANSITION_CANCELLED,
+               "a record's state is handed out as it is");
+
+bool flow_timeline_transition_at(const flow_timeline_t *t, int32_t i, flow_css_transition_t *out)
+{
+    if (i < 0 || i >= flow_timeline_transitions(t))
+        return false;
+    const FRecord *r = t->records[t->tr_order[i]];
+    *out = (flow_css_transition_t){.id = r->id, .node = r->node, .property = r->name, .property_len = r->len,
+                                   .state = (flow_transition_state_t)r->state, .reported = r->reported,
+                                   .started = !r->paused, .made_ms = r->made_ms, .start_ms = r->start,
+                                   .delay_ms = r->delay_ms, .active_ms = r->duration_ms,
+                                   .cancel_ms = r->cancel_ms};
+    return true;
 }
 
 void flow_timeline_transition_counts(const flow_timeline_t *t, flow_transition_counts_t *out)

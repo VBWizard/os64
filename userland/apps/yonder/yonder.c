@@ -1431,6 +1431,9 @@ typedef struct Page {
     // and it is freed when replaced (page_show), when a frame leaves its
     // document (frame_document_leave) and with the Page (page_clear).
     flow_timeline_t *timeline;
+    // The display frame (s_tr_frame) whose update step for its document
+    // ran, which lets transitions_settle mark what that step saw.
+    uint64_t tr_stepped;
     // What its animations' frames last cost (Motion). A page that arrives
     // starts with none (arrive_now), and so does a frame's next document
     // (frame_document_leave). And what its last layout took on the
@@ -2273,6 +2276,10 @@ static bool page_rebuild_owed(const Page *p)
 // inside it with no tree given in its place, its own tree freed or its
 // frame marked going.
 static uint64_t s_trees_given, s_ticks_moved, s_scrolls_moved, s_places_struck;
+
+// The display frames transitions_ready has served, counted, so a Page can
+// say its update step ran in this one (Page.tr_stepped).
+static uint64_t s_tr_frame;
 
 // An animation's work is on the stack: a tick, or a layout an animation
 // asked for, and everything either calls, whatever page it marks. Set
@@ -23784,6 +23791,8 @@ static bool css_animations_at(void *opaque, int32_t i, os64_dom_css_animation_t 
 static bool css_animations_drive(void *opaque, uint64_t id, bool paused, bool canceled, double start_ms,
                                  double hold_ms, double rate);
 static uint64_t css_animations_version(void *opaque);
+static int32_t css_transitions_count(void *opaque);
+static bool css_transitions_at(void *opaque, int32_t i, os64_dom_css_transition_t *out);
 static bool history_update(void *opaque, const char *url, const char *state, size_t length, bool push);
 static bool history_fragment(void *opaque, const char *url, bool replace);
 static uint32_t history_length(void *opaque);
@@ -24210,7 +24219,8 @@ static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state
         .fullscreen = {(void *)(uintptr_t)serial, fs_consume, fs_enter_asked, fs_leave_asked},
         .canvas_text={canvas_text_layout,doc},
         .history = {history_update, history_fragment, history_length, doc},
-        .css_animations = {css_animations_count, css_animations_at, css_animations_drive, css_animations_version, doc},
+        .css_animations = {css_animations_count, css_animations_at, css_animations_drive, css_animations_version, doc,
+                           css_transitions_count, css_transitions_at},
         .diag = diag, .encrypted = encrypted, .modern = modern, .shadow_trees = s_shadow_dom, .ranges = s_ranges,
         .media_source = s_mse,
         .audio_live = s_live_audio ? &yonder_audio_live_ops : NULL,
@@ -28061,6 +28071,31 @@ static uint64_t css_animations_version(void *opaque)
     return s_trees_given;
 }
 
+// Its CSS transitions, for their events, from the same timeline as its
+// page shows it (TRANSITIONS.md § 8).
+static int32_t css_transitions_count(void *opaque)
+{
+    return flow_timeline_transitions(css_animations_of(opaque, false));
+}
+
+static bool css_transitions_at(void *opaque, int32_t i, os64_dom_css_transition_t *out)
+{
+    flow_css_transition_t t;
+    if (!flow_timeline_transition_at(css_animations_of(opaque, false), i, &t))
+        return false;
+    *out = (os64_dom_css_transition_t){.id = t.id, .element = t.node, .property = t.property,
+                                       .property_len = t.property_len, .state = (int32_t)t.state,
+                                       .settled = t.reported, .started = t.started, .made_ms = t.made_ms,
+                                       .start_ms = t.start_ms, .delay_ms = t.delay_ms, .active_ms = t.active_ms,
+                                       .cancel_ms = t.cancel_ms};
+    return true;
+}
+_Static_assert((int)FLOW_TRANSITION_PENDING == OS64_DOM_TRANSITION_PENDING &&
+                   (int)FLOW_TRANSITION_RUNNING == OS64_DOM_TRANSITION_RUNNING &&
+                   (int)FLOW_TRANSITION_FINISHED == OS64_DOM_TRANSITION_FINISHED &&
+                   (int)FLOW_TRANSITION_CANCELLED == OS64_DOM_TRANSITION_CANCELLED,
+               "a transition's state is handed on as it is");
+
 // Whether source `k` of `host` has a task ready now, as far as the source
 // says; for the timed ones, ordinary_task reads the times instead.
 static bool task_source_ready(yonder_scripts_t *host, TaskSource k, bool shown)
@@ -28217,8 +28252,13 @@ static bool frames_rendering_part(PassClock *clock, uint64_t frame_us, bool call
         if (callbacks ? yonder_frame_animation_fire(f, pass_ms(clock), frame_us, &out)
                       : yonder_frame_web_animations_update(f, pass_ms(clock), frame_us, &out)) {
             pass_after_task(clock);
-            if (callbacks)
+            if (callbacks) {
                 g.raf_painting = true;
+            } else {
+                Page *stepped = page_of_host(yonder_frame_member(f));
+                if (stepped != NULL)
+                    stepped->tr_stepped = s_tr_frame;
+            }
             ran = true;
             s_task_realm = yonder_frame_member(f);
             task_said(root, true, callbacks ? "animation-frame" : "web-animations", &out, began);
@@ -28307,6 +28347,7 @@ static bool script_turn(void)
         int64_t step_began = task_begin(g.page.scripts);
         if (yonder_scripts_web_animations_update(g.page.scripts, pass_ms(clock), frame_us, &out)) {
             pass_after_task(clock);
+            g.page.tr_stepped = s_tr_frame;
             ran = true;
             task_said(g.page.scripts, true, "web-animations", &out, step_began);
         }
@@ -33405,16 +33446,37 @@ static bool transitions_ready(void)
     uint64_t now = animation_time_ms();
     for (const Page *p = &g.page; p != NULL; p = frames_next_in(&g.page, p))
         (void)flow_timeline_ready(p->timeline, now);
+    s_tr_frame++;
     return !g.raf_painting;
 }
 
+// Whether a Page's document owes an update step it has not had in this
+// frame (yonder_scripts_web_animations_next, a frame's by
+// yonder_frame_rendering_next): with scripts off none ever runs.
+static bool transitions_step_owed(const Page *p, uint64_t now)
+{
+    if (!g.scripts_on || p->tr_stepped == s_tr_frame)
+        return false;
+    if (p->frame_host != NULL) {
+        uint64_t step = YONDER_NEVER;
+        (void)yonder_frame_rendering_next(p->frame_host, &step);
+        return step <= now;
+    }
+    const yonder_scripts_t *s = page_scripts(p);
+    return s != NULL && yonder_scripts_web_animations_next(s) <= now;
+}
+
 // After the frame's update steps: every transition cancelled, or finished
-// by the frame's time, is seen, and the next layout leaves it out.
+// by the frame's time, is seen, and the next layout leaves it out. A Page
+// whose step was due and did not run in this frame (a task's turn ended
+// the pass, or more frames were due than one pass serves) keeps them for
+// the frame whose step does, so its events follow each record's fate.
 static void transitions_settle(void)
 {
     uint64_t now = animation_time_ms();
     for (const Page *p = &g.page; p != NULL; p = frames_next_in(&g.page, p))
-        flow_timeline_settle(p->timeline, now);
+        if (!transitions_step_owed(p, now))
+            flow_timeline_settle(p->timeline, now);
 }
 
 // The zoom in force from now on; the page follows once the events queued

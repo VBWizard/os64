@@ -47,7 +47,7 @@ struct os64_dom_keep {
  * most out, and each is asked so that none is reset in passing. Fullscreen
  * and Web Animations are records the binding keeps between tasks: a
  * fullscreen element or request, a Web Animation the window holds or a CSS
- * animation its last step saw refuses the keep, since the new document
+ * animation or transition its last step saw refuses the keep, since the new document
  * would inherit what the old one was showing. */
 static bool keep_restless(const os64_dom_t *dom)
 {
@@ -57,7 +57,8 @@ static bool keep_restless(const os64_dom_t *dom)
         dom->report.status != OS64_JS_OK || dom->rejection_firing || dom->reporting_error ||
         dom->running_script != D_NO_SCRIPT || dom->calling_script != D_NO_SCRIPT ||
         dom->task_script != D_NO_SCRIPT || dom->thrown_script != D_NO_SCRIPT || dom->animation_running ||
-        dom->idle_running || d_fullscreen_held(dom) || dom->wa_count != 0 || dom->wa_nseen != 0;
+        dom->idle_running || d_fullscreen_held(dom) || dom->wa_count != 0 || dom->wa_nseen != 0 ||
+        dom->wa_tr_nseen != 0;
 }
 
 /* The tests that do not move between the prepare and the commit unless
