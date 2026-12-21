@@ -28,7 +28,6 @@ getComputedStyle-property-order.html	Computed style properties should be sorted 
 # The page's style sheets (MODERN_WEB.md § The page's style sheets, as
 # built): document.styleSheets, StyleSheet, CSSStyleSheet and a node's
 # sheet. Each fails with the switch off.
-HTMLLinkElement-disabled-001.html	<link disabled> prevents the stylesheet from being in document.styleSheets (from parser)
 StyleSheet-properties.html	<link>: disabled is false initially
 StyleSheet-properties.html	<link>: href is the resolved URL of the stylesheet
 StyleSheet-properties.html	<link>: ownerNode is the link element
@@ -332,7 +331,6 @@ CSSStyleSheet.html	insertRule with index greater than length throws
 CSSStyleSheet.html	insertRule with no argument throws
 CSSStyleSheet.html	preconditions
 CSSStyleSheet.html	rules returns the same object twice
-HTMLLinkElement-disabled-001.html	<link disabled> prevents the stylesheet from being in document.styleSheets (from parser)
 HTMLLinkElement-load-event-002.html	Load event doesn't fire for removed sheet
 HTMLLinkElement-load-event-002.html	Load event doesn't fire on removed link
 MutationObserver-style.html	Updating cssText triggers an observation callback even if the value is the same
