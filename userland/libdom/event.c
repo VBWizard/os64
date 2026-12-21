@@ -162,7 +162,7 @@ static void handler_name(int kind, char name[D_HANDLER_NAME])
 
 static bool has_handler_name(int kind)
 {
-    return kind >= 0 && kind != D_EVENT_DOM_CONTENT_LOADED && kind != D_EVENT_FOCUSIN && kind != D_EVENT_FOCUSOUT;
+    return kind >= 0 && kind != D_EVENT_DOM_CONTENT_LOADED;
 }
 
 /* Whether an element's on<type> content attribute is a handler for the

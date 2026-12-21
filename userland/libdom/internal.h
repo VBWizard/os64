@@ -208,9 +208,10 @@ int d_proto_parent(int kind);
  * A legacy webkit type is never made: a trusted event of its standard
  * twin is offered by that name where nothing heard it by its own
  * (event.c § THE LEGACY TYPES).
- * FOCUSIN and FOCUSOUT, which the focus's steps fire (focus.c), have no
- * handler at all: UI Events defines them and HTML names no on<type> for
- * either.
+ * FOCUSIN and FOCUSOUT, which the focus's steps fire (focus.c), have a
+ * content attribute and no IDL property: HTML names no on<type> for
+ * either, and Chrome runs an element's onfocusin and onfocusout
+ * attributes all the same; no accessor is made for either.
  * READYSTATECHANGE, VISIBILITYCHANGE and PRERENDERINGCHANGE are the
  * document's alone: HTML gives them an IDL property on Document and no
  * content attribute, so no element's on<type> attribute is a handler for

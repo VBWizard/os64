@@ -1,9 +1,10 @@
 /* THE FOCUS (libdom/focus.c; docs/design/pending/FOCUS.md): a case per row
  * of FOCUS.md § 1 that F1 covers, each named by the Chrome capture it
  * matches (c01 to c13, c16, c17, c21, d01 to d06, d10, b01 to b03, and a
- * person's presses p04, p08, p09 and p10); § 2's test of what is
+ * person's presses p04, p08, p09 and p10, the f5 and f7 to f11 pages); § 2's test of what is
  * focusable, the style asked last and primed once a call; the person's
- * door (os64_dom_focus_at) with the host's `commit`; and the asks the host
+ * door (os64_dom_focus_at) with the host's `commit`, and the window's focus
+ * adopted (os64_dom_focus_adopt); and the asks the host
  * follows. */
 #include <dom/pointer.h>
 
@@ -138,6 +139,26 @@ static void dom_focus_step_cases(void)
     dom_script(&f, "for(let i=0;i<100;i++)document.getElementById(i%2?'a':'b').focus()", "focus: a hundred moves");
     check(focus_primes == primes + 100 && focus_lookups == lookups + 100,
           "focus: a hundred focus() calls prime the style once each and look once each");
+    dom_script(&f, STORAGE_ASSERT
+        /* f7 (Chrome 159): a summary is focusable when it is its details'
+         * first summary, and not otherwise, the details open; so are a
+         * plaintext-only editing host and an SVG link with either href.
+         * f11: a contenteditable element inside an editable one is no
+         * editing host and is not focusable; one whose parent says
+         * contenteditable=false is. */
+        "{const box=document.createElement('div');document.body.append(box);"
+        "box.innerHTML='<details open><summary id=os1>s</summary><summary id=os2>t</summary></details><summary id=lone>l</summary>"
+        "<div id=pt contenteditable=plaintext-only>p</div>"
+        "<div id=pe contenteditable><span id=ch contenteditable>c</span></div>"
+        "<div contenteditable=false><span id=eh contenteditable>e</span></div>"
+        "<svg><a id=sa href=#x><text>a</text></a><a id=sx xlink:href=#x><text>x</text></a><a id=sn><text>n</text></a></svg>';"
+        "for(const [id,yes] of [['os1',1],['os2',0],['lone',0],['pt',1],['pe',1],['ch',0],['eh',1],['sa',1],['sx',1],['sn',0]]){$('c').focus();$(id).focus();"
+        "is(document.activeElement,yes?$(id):$('c'),'f7 '+id)}box.remove()}"
+        /* f8 (Chrome 159): an element outside the window's tree, detached
+         * or in a template's contents, is not focusable. */
+        "{const x=document.createElement('input'),t=document.createElement('template');t.innerHTML='<input>';"
+        "for(const n of [x,t.content.firstChild]){$('c').focus();n.focus();is(document.activeElement,$('c'),'f8 outside')}}",
+        "focus: f7, what is focusable beyond c07");
     fixture_free(&f);
 }
 
@@ -196,12 +217,22 @@ static void dom_focus_shape_cases(void)
         "$('a').focus();$('a').blur();"
         "is(seen.join('|'),'focus,true,true,true,false,false,true,0|focusin,true,true,true,false,true,true,0|"
         "blur,true,true,true,false,false,true,0|focusout,true,true,true,false,true,true,0','c16');"
-        /* No on<type> for focusin or focusout. */
+        /* No on<type> property for focusin or focusout; their content
+         * attributes run (Chrome 159, f9). */
         "is('onfocusin' in document.body,false,'no onfocusin');is('onfocusout' in window,false,'no onfocusout');"
+        "globalThis.ran=[];$('a').setAttribute('onfocusin','ran.push(1)');$('a').setAttribute('onfocusout','ran.push(2)');"
+        "$('b').focus();$('a').focus();$('b').focus();is(ran.join(),'1,2','f9 the attributes run');"
+        "is(typeof $('a').onfocusin,'undefined','f9 no property');"
+        "$('a').removeAttribute('onfocusin');$('a').removeAttribute('onfocusout');"
         /* d03: inside a shadow tree, the document sees the host. */
         "{const r=$('host').attachShadow({mode:'open'});r.innerHTML='<input id=inner>';const i=r.getElementById('inner');"
         "i.focus();is(document.activeElement,$('host'),'d03 document');is(r.activeElement,i,'d03 root');"
-        "i.blur();is(r.activeElement,null,'d03 after');is(document.activeElement,document.body,'d03 document after')}"
+        "i.blur();is(r.activeElement,null,'d03 after');is(document.activeElement,document.body,'d03 document after');"
+        /* f7 (Chrome 159): a root that does not delegate leaves its host
+         * focusable as itself, by its tabindex, and gives nothing inside. */
+        "$('host').focus();is(document.activeElement,document.body,'f7 a plain host');"
+        "$('host').tabIndex=0;$('host').focus();is(document.activeElement,$('host'),'f7 a tabindex host');"
+        "is(r.activeElement,null,'f7 nothing inside');$('host').blur();$('host').removeAttribute('tabindex')}"
         /* d04: a host whose root delegates focus gives it to its first
          * focusable element; a focus already inside stays. */
         "{const r=$('host2').attachShadow({mode:'open',delegatesFocus:true});r.innerHTML='<span>x</span><input id=i1><input id=i2>';"
@@ -261,6 +292,16 @@ static void dom_focus_person_cases(void)
           "focus: letting go of an element not focused changes nothing");
     check(os64_dom_focus_at(f.binding, b, OS64_DOM_FOCUS_LET_GO, &ran, &out) == OS64_JS_OK && ran && os64_dom_focused(f.binding) == NULL,
           "focus: a press on empty page lets the focused element go");
+    /* Adopting the window's focus takes a focusable element without a
+     * step or an event, and refuses one that is not focusable. */
+    dom_script(&f, "take()", "focus: the log emptied before adopting");
+    check(!os64_dom_focus_adopt(f.binding, plain) && os64_dom_focused(f.binding) == NULL,
+          "focus: adopting what is not focusable is refused");
+    check(os64_dom_focus_adopt(f.binding, a) && os64_dom_focused(f.binding) == a, "focus: adopting a focuses it");
+    dom_script(&f, STORAGE_ASSERT "is(take(),'','adopt: no event');is(document.activeElement,$('a'),'adopt: a')",
+               "focus: an adopted focus fires nothing");
+    (void)os64_dom_focus_at(f.binding, a, OS64_DOM_FOCUS_LET_GO, &ran, &out);
+    dom_script(&f, "take()", "focus: the log emptied");
     /* A script's blur commits too. */
     dom_script(&f, "document.getElementById('a').focus()", "focus: a script's focus");
     focus_edited = "a";
@@ -313,14 +354,19 @@ static void dom_focus_press_cases(void)
         /* f5 (Chrome 159): a click on a summary, on an audio or video with
          * controls, or on an img with usemap inside a label is its own; on
          * a video without controls, a plain img or an object with usemap it
-         * is the label's. */
+         * is the label's, and on a hidden input too (f7). */
         "{const L=document.createElement('label');document.body.append(L);"
         "const k=document.createElement('input');L.append(k);let n=0;k.addEventListener('click',()=>n++);"
         "for(const [h,own] of [['<details><summary>s</summary></details>',1],['<audio controls></audio>',1],"
         "['<video controls></video>',1],['<img usemap=#m>',1],['<video></video>',0],['<img>',0],"
-        "['<object usemap=#m></object>',0]]){const s=document.createElement('span');s.innerHTML=h;L.prepend(s);"
+        "['<object usemap=#m></object>',0],['<input type=hidden>',0]]){const s=document.createElement('span');s.innerHTML=h;L.prepend(s);"
         "const t=s.querySelector('summary')||s.firstChild;const was=n;t.click();"
         "is(n-was,own?0:1,'f5 '+h);s.remove()}L.remove()}"
+        /* f10 (Chrome 159): a label with no control has no activation, so
+         * a click on it is the submit button's around it. */
+        "{const fm=document.createElement('form');document.body.append(fm);let sent=0;"
+        "fm.addEventListener('submit',e=>{e.preventDefault();sent++});"
+        "fm.innerHTML='<button><label id=nl>s</label></button>';$('nl').click();is(sent,1,'f10 the submit button');fm.remove()}"
         /* A label whose click is cancelled does nothing. */
         "$('b').focus();take();const stop=e=>e.preventDefault();$('lab').addEventListener('click',stop);$('lab').click();"
         "is(document.activeElement,$('b'),'a cancelled label click');is(clicks,2,'no click at its control');"
@@ -338,8 +384,9 @@ static void dom_focus_press_cases(void)
 }
 
 /* A blur listener that takes both elements out of the tree, the one left
- * and the one the focus was going to (a delegate no wrapper holds): the
- * steps hold both to their end, and nothing is focused after. */
+ * and the one the focus was going to (a delegate, and a person's field no
+ * wrapper holds): the steps hold both to their end, and nothing is
+ * focused after. */
 static void dom_focus_detach_case(void)
 {
     DomFixture f = focus_fixture(true);
@@ -360,6 +407,38 @@ static void dom_focus_detach_case(void)
         "is(take(),'blur left rel dhost act body','detached: the blur, and nothing at the shadow input')}",
         "focus: a blur listener detaches both elements");
     check(focus_asks_focus == 1 && focus_asks_blur == 1, "focus: the detached move asks the host to let go");
+    /* The host's wrapper held that delegate's unit. A person's move to a
+     * field neither it nor its box has a wrapper for leaves the steps' own
+     * hold the one keeping it while the blur listener takes it out (and
+     * between the events, whose relatedTarget wrapper is let go). */
+    dom_script(&f, STORAGE_ASSERT
+        "{const box=document.createElement('div');box.id='pbox';box.innerHTML='<input id=pto>';document.body.appendChild(box)}"
+        "$('a').focus();$('a').addEventListener('blur',()=>$('pbox').remove(),{once:true});take();",
+        "focus: a field a person will move to, which no wrapper holds");
+    const os64_html_node_t *to = native_id(f.document->document, "pto");
+    os64_js_outcome_t out;
+    bool ran = false;
+    check(to != NULL && os64_dom_focus_at(f.binding, to, OS64_DOM_FOCUS_KEY, &ran, &out) == OS64_JS_OK && ran &&
+          os64_dom_focused(f.binding) == NULL, "focus: a person's move to a field its blur listener took out focuses nothing");
+    dom_script(&f, STORAGE_ASSERT "is(take(),'blur a rel pto act body|focusout a rel pto act body','unheld: the two events at a')",
+               "focus: the person's move to a field taken out");
+    /* `change` names no relatedTarget, so while its listeners run the
+     * steps' hold is the only one on a field nothing has wrapped yet: one
+     * that takes the field out must leave the blur's relatedTarget a live
+     * node, not a freed one. */
+    focus_edited = "a";
+    dom_script(&f, STORAGE_ASSERT
+        "{const cw=document.createElement('div');document.body.appendChild(cw);cw.innerHTML='<input id=cto>';"
+        "$('a').focus();$('a').addEventListener('change',()=>{cw.textContent=''},{once:true});take()}",
+        "focus: a field a change listener will take out");
+    to = native_id(f.document->document, "cto");
+    ran = false;
+    check(to != NULL && os64_dom_focus_at(f.binding, to, OS64_DOM_FOCUS_KEY, &ran, &out) == OS64_JS_OK && ran &&
+          os64_dom_focused(f.binding) == NULL, "focus: a person's move to a field its change listener took out focuses nothing");
+    focus_edited = NULL;
+    dom_script(&f, STORAGE_ASSERT
+        "is(take(),'change a rel - act body|blur a rel cto act body|focusout a rel cto act body','unheld: change, then the two events at a')",
+        "focus: the person's move to a field a change listener took out");
     fixture_free(&f);
 }
 
@@ -407,7 +486,7 @@ static void focus_press_native(DomFixture *f, const char *id)
 
 /* p10 (Chrome 159): a label's control hears the click the label heard. A
  * person's press on a label is trusted at its control too, with the
- * label's detail and place, and a labelled submit's navigation is the
+ * label's detail, place and pointerType (f8), and a labelled submit's navigation is the
  * person's; label.click()'s is untrusted at the control, and its
  * navigation the page's. */
 static void dom_focus_label_origin_case(void)
@@ -419,7 +498,7 @@ static void dom_focus_label_origin_case(void)
             "{const box=document.createElement('div');document.body.appendChild(box);"
             "box.innerHTML='<form action=next.html><label id=ls for=sb>send</label><button id=sb>go</button></form>"
             "<label id=lc>box <input id=cb type=checkbox></label>';"
-            "globalThis.heard=[];const say=e=>e.isTrusted+' '+e.detail+' '+Math.round(e.clientX*3)+' '+e.button;"
+            "globalThis.heard=[];const say=e=>e.isTrusted+' '+e.detail+' '+Math.round(e.clientX*3)+' '+e.button+' '+(e.pointerType||'none');"
             "for(const id of ['ls','sb','lc','cb'])document.getElementById(id).addEventListener('click',"
             "e=>{if(e.target.id===id)heard.push(id+' '+say(e))})}", "p10: the page");
         if (person) {
@@ -434,10 +513,10 @@ static void dom_focus_label_origin_case(void)
             "assert(document.getElementById('cb').checked,'p10 the box checked');" \
             "assert(document.activeElement===document.getElementById('sb'),'p10 the submit focused')"
         if (person)
-            dom_script(&f, P10_CHECK("lc true 1 10 0|cb true 1 10 0|ls true 1 10 0|sb true 1 10 0"),
+            dom_script(&f, P10_CHECK("lc true 1 10 0 mouse|cb true 1 10 0 mouse|ls true 1 10 0 mouse|sb true 1 10 0 mouse"),
                        "p10: a person's press on a label is the person's at its control");
         else
-            dom_script(&f, P10_CHECK("lc false 0 0 0|cb false 0 0 0|ls false 0 0 0|sb false 0 0 0"),
+            dom_script(&f, P10_CHECK("lc false 0 0 0 none|cb false 0 0 0 none|ls false 0 0 0 none|sb false 0 0 0 none"),
                        "p10: label.click() is the script's at its control");
 #undef P10_CHECK
         os64_dom_navigation_t ask;

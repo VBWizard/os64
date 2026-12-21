@@ -242,6 +242,38 @@ static void focus_host_blur_case(void) {
     s_shadow_dom=had;
 }
 
+/* A script's focus() on a box with no widget, from a field: the reconcile
+ * gives the view the keyboard, and that move is the window's own, not a
+ * person's, so the inputs run after it leave the box focused. */
+static void focus_reconcile_seen_case(void) {
+    probe_page("<input id=a><div id=box tabindex=0>box</div><p id=go>go</p>"
+               "<script>document.getElementById('go').onclick=()=>document.getElementById('box').focus();</script>",true);
+    script_turn();
+    ui_click_on("a");
+    focus_script_click("go");
+    const os64_html_node_t *focused=NULL;
+    check(yonder_scripts_focused(g.page.scripts,&focused) && focused==probe_id("box") && g.ui.focus==&g.view,
+          "reconcile seen: the box is focused and the view holds the keyboard");
+    inputs_run();
+    check(yonder_scripts_focused(g.page.scripts,&focused) && focused==probe_id("box"),
+          "reconcile seen: the inputs run after it leave the box focused");
+    probe_drop();
+}
+
+/* A script's focus() on an audio with controls: its player is the widget
+ * that stands for it, and takes the keyboard. */
+static void focus_player_case(void) {
+    probe_page("<input id=a><p><audio id=m controls src=a.mp3></audio></p><p id=go>go</p>"
+               "<script>document.getElementById('go').onclick=()=>document.getElementById('m').focus();</script>",true);
+    script_turn();
+    ui_click_on("a");
+    focus_script_click("go");
+    const os64_html_node_t *focused=NULL;
+    check(g.nplayers==1 && yonder_scripts_focused(g.page.scripts,&focused) && focused==probe_id("m") &&
+          g.ui.focus==&g.players[0]->p.w,"focus player: the audio's player takes the keyboard");
+    probe_drop();
+}
+
 /* Tab, Shift+Tab with `shift`, as the window hands it. */
 static void focus_tab(bool shift) {
     g.root.bounds=g.view.bounds; g.view.cls=&kViewClass; g.running=true;
@@ -332,8 +364,67 @@ static void focus_label_press_case(void) {
     probe_drop();
 }
 
+/* A binding the move itself makes: a page with no script whose field's
+ * onfocus attribute is the only handler. The move to it makes the runtime,
+ * and its steps are the new binding's first word, so the field hears its
+ * focus and activeElement names it there. */
+static void focus_move_makes_binding_case(void) {
+    probe_page("<input id=a onfocus=\"document.getElementById('n').textContent='focus '+"
+               "(document.activeElement===this)\"><p id=n>-</p>",true);
+    const os64_html_node_t *focused=NULL;
+    check(!yonder_scripts_focused(g.page.scripts,&focused),"move makes binding: no runtime before the move");
+    /* Focused with no press, as Tab focuses it (focus_late_binding_case). */
+    os64_ui_set_focus(&g.ui,probe_field("a")->w);
+    inputs_run();
+    const char *got=probe_text_of("n");
+    if(strcmp(got,"focus true")!=0) fprintf(stderr,"move makes binding: %s\n",got);
+    check(strcmp(got,"focus true")==0,"move makes binding: the field hears its focus, and activeElement names it");
+    check(yonder_scripts_focused(g.page.scripts,&focused) && focused==probe_id("a"),
+          "move makes binding: the binding's focus is the field");
+    probe_drop();
+}
+
+/* `change` is judged against the value a field held when it took the
+ * focus: a field with a value of its own, left as it was, hears none,
+ * after the field before it was edited and left. */
+static void focus_change_own_value_case(void) {
+    probe_page("<input id=a><input id=b value=hello><input id=c><p id=log>-</p>"
+               "<script>var log=[];for(const id of ['a','b','c'])document.getElementById(id).addEventListener("
+               "'change',()=>{log.push('change '+id);document.getElementById('log').textContent=log.join('|')});"
+               "</script>",true);
+    script_turn();
+    ui_click_on("a");
+    input_key('x');
+    input_key('\t');
+    input_key('\t');
+    check(g.ui.focus==probe_field("c")->w,"change own value: two Tabs reach the third field");
+    const char *got=probe_text_of("log");
+    if(strcmp(got,"change a")!=0) fprintf(stderr,"change own value: %s\n",got);
+    check(strcmp(got,"change a")==0,"change own value: the edited field hears change, the one left as it was none");
+    probe_drop();
+}
+
+/* A blur listener reads what the person typed: the editor's text reaches
+ * the element before the focus's steps run. */
+static void focus_blur_reads_value_case(void) {
+    probe_page("<input id=a><input id=b><p id=log>-</p>"
+               "<script>document.getElementById('a').addEventListener('blur',function(){"
+               "document.getElementById('log').textContent='blur '+this.value});</script>",true);
+    script_turn();
+    ui_click_on("a");
+    input_key('x');
+    ui_click_on("b");
+    const char *got=probe_text_of("log");
+    if(strcmp(got,"blur x")!=0) fprintf(stderr,"blur reads value: %s\n",got);
+    check(strcmp(got,"blur x")==0,"blur reads value: the field's blur listener reads the typed value");
+    probe_drop();
+}
+
 static void focus_cases(void) {
     focus_count_case();
+    focus_move_makes_binding_case();
+    focus_change_own_value_case();
+    focus_blur_reads_value_case();
     focus_prevented_press_case();
     focus_refused_press_case();
     focus_late_binding_case();
@@ -342,6 +433,8 @@ static void focus_cases(void) {
     focus_window_controls_case();
     focus_tab_refused_case();
     focus_host_blur_case();
+    focus_reconcile_seen_case();
+    focus_player_case();
     focus_person_path_case();
     focus_box_press_case();
     focus_box_keys_case();
