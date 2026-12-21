@@ -3092,11 +3092,11 @@ static void tr_queue(os64_dom_t *dom, const DWaTrSeen *s, const char *type, doub
 
 /* The events the transition owes since the last step, by its phase then
  * and now (TRANSITIONS.md § 7's table), each scheduled on the host's clock
- * at its boundary: run when the style change made it (or at its start, if
- * that is earlier: one born finished), so a transition's run comes before
- * a CSS animation that started at the same change; start where its delay
- * ends; end at its end; cancel when it was cancelled. `quiet` takes where
- * it is and owes nothing; one with no start yet keeps its phase. */
+ * at its boundary: run at its start (when the style change made it, for
+ * one cancelled before it had a start), start where its delay ends, end
+ * at its end, cancel when it was cancelled. Transitions one frame started
+ * so share their times, and composite order sorts them. `quiet` takes
+ * where it is and owes nothing; one with no start yet keeps its phase. */
 static void tr_events(os64_dom_t *dom, const os64_dom_css_transition_t *r, int32_t place, double now, bool quiet)
 {
     DWaTrSeen *s = tr_seen_of(dom, r);
@@ -3113,8 +3113,8 @@ static void tr_events(os64_dom_t *dom, const os64_dom_css_transition_t *r, int32
     s->phase = phase;
     if (was == phase) return;
     double from = fmin(fmax(-s->delay, 0), s->active);
-    double run_at = s->started ? fmin(r->made_ms, s->start) : r->made_ms;
-    double start_at = s->delay > 0 && s->started ? s->start + s->delay : run_at;
+    double run_at = s->started ? s->start : r->made_ms;
+    double start_at = run_at + (s->started ? fmax(s->delay, 0) : 0);
     double end_at = s->start + s->delay + s->active;
     if (phase == TR_CANCELLED) {
         /* Never seen started: its run, and its start if it was in its
@@ -3139,10 +3139,12 @@ static void tr_events(os64_dom_t *dom, const os64_dom_css_transition_t *r, int32
 /* The step's look at the transitions, inside the host's loan: while a
  * transition event has a listener, each record's crossed boundaries are
  * queued, in the host's composite order; in the first step that hears a
- * listener, a record the style change made at or before `since` is taken
- * where it stands. A seen one that went from the list unsettled (a step
- * missed the frame its record ended in) owes the cancel it would have had,
- * in the order the host last listed them. */
+ * listener, a record the style change made at or before `since`, or one
+ * the host has settled (a step saw it end or cancelled with nobody
+ * listening), is taken where it stands. A seen one that went from the
+ * list while last seen before or active (its element removed, or its
+ * record dropped before a step saw it end or cancelled) is sent its
+ * cancel at the step, in the order the host last listed them. */
 static void tr_step(os64_dom_t *dom, const os64_dom_css_animations_t *h, bool seeding, double now, double since,
                     uint32_t pass)
 {
@@ -3152,7 +3154,7 @@ static void tr_step(os64_dom_t *dom, const os64_dom_css_animations_t *h, bool se
         os64_dom_css_transition_t r;
         if (!h->transition_at(h->opaque, i, &r) || !d_delivery_active(dom)) break;
         if (!r.started && r.state != OS64_DOM_TRANSITION_CANCELLED) dom->wa_tr_pending = true;
-        tr_events(dom, &r, i, now, seeding && r.made_ms <= since);
+        tr_events(dom, &r, i, now, seeding && (r.made_ms <= since || r.settled));
     }
     for (int32_t next = INT32_MIN; d_delivery_active(dom);) {
         DWaTrSeen *first = NULL;

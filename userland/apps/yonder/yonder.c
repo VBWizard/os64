@@ -1432,7 +1432,8 @@ typedef struct Page {
     // document (frame_document_leave) and with the Page (page_clear).
     flow_timeline_t *timeline;
     // The display frame (s_tr_frame) whose update step for its document
-    // ran, which lets transitions_settle mark what that step saw.
+    // ran and settled what it saw (transitions_stepped), which
+    // transitions_settle then leaves alone.
     uint64_t tr_stepped;
     // What its animations' frames last cost (Motion). A page that arrives
     // starts with none (arrive_now), and so does a frame's next document
@@ -2280,6 +2281,7 @@ static uint64_t s_trees_given, s_ticks_moved, s_scrolls_moved, s_places_struck;
 // The display frames transitions_ready has served, counted, so a Page can
 // say its update step ran in this one (Page.tr_stepped).
 static uint64_t s_tr_frame;
+static void transitions_stepped(Page *p);
 
 // An animation's work is on the stack: a tick, or a layout an animation
 // asked for, and everything either calls, whatever page it marks. Set
@@ -10895,7 +10897,7 @@ static os64_gui_rect_t motion_view(const Page *p)
 #define MOTION_ASKED 1024
 // What the `entry`th animated element's first three animations ARE, on the
 // record beside its `animated N` line (flow_motion_describe): a script's
-// effect or a CSS animation by name, the longhand it sets first and how many
+// effect, a transition or a CSS animation by name, the longhand it sets first and how many
 // more, that longhand at its first and last keyframe, its timing and whether
 // it is held, a script's local time, and the element's clock (the time its
 // style is at, its next phase edge, the layout's time and the last tick's);
@@ -10919,9 +10921,10 @@ static void diag_motion_what(Page *p, int32_t entry, int32_t named, const os64_h
     char key[32], v[320];
     flow_motion_anim_t a;
     for (int32_t k = 0; k < MOTION_DESCRIBED && flow_motion_describe(p->tree, &env, entry, k, &a); k++) {
-        size_t at = a.script ? (size_t)os64_snprintf(v, sizeof(v), "a script's effect")
-                             : (size_t)os64_snprintf(v, sizeof(v), "the CSS animation %.*s", (int)a.name.len,
-                                                     a.name.text != NULL ? a.name.text : "");
+        size_t at = a.script       ? (size_t)os64_snprintf(v, sizeof(v), "a script's effect")
+                    : a.transition ? (size_t)os64_snprintf(v, sizeof(v), "a transition")
+                                   : (size_t)os64_snprintf(v, sizeof(v), "the CSS animation %.*s", (int)a.name.len,
+                                                           a.name.text != NULL ? a.name.text : "");
         if (at < sizeof(v) && a.prop >= 0)
             at += (size_t)os64_snprintf(v + at, sizeof(v) - at, " of %s", garb_prop_name((garb_prop_t)a.prop));
         if (at < sizeof(v) && a.nprops > 1)
@@ -28258,7 +28261,7 @@ static bool frames_rendering_part(PassClock *clock, uint64_t frame_us, bool call
             } else {
                 Page *stepped = page_of_host(yonder_frame_member(f));
                 if (stepped != NULL)
-                    stepped->tr_stepped = s_tr_frame;
+                    transitions_stepped(stepped);
             }
             ran = true;
             s_task_realm = yonder_frame_member(f);
@@ -28352,7 +28355,7 @@ static bool script_turn(void)
         int64_t step_began = task_begin(g.page.scripts);
         if (yonder_scripts_web_animations_update(g.page.scripts, pass_ms(clock), frame_us, &out)) {
             pass_after_task(clock);
-            g.page.tr_stepped = s_tr_frame;
+            transitions_stepped(&g.page);
             ran = true;
             task_said(g.page.scripts, true, "web-animations", &out, step_began);
         }
@@ -33470,18 +33473,29 @@ static bool transitions_step_owed(const Page *p, uint64_t now)
     return s != NULL && yonder_scripts_web_animations_next(s) <= now;
 }
 
-// After the frame's update steps: every transition cancelled, or finished
-// by the frame's time, is seen, and the next layout leaves it out. Owed
-// when the turn reached those steps (`s_update_steps_ran`), which are
+// `p`'s update step ran in this frame: every transition cancelled, or
+// finished by the frame's time, is seen, and the next layout leaves it
+// out. Settled at once, because the turn's rendering step comes after the
+// update steps: a layout it makes may cancel a record the step never
+// listed, and that record waits for the next frame's step, which sends
+// its cancel at the time it was made.
+static void transitions_stepped(Page *p)
+{
+    p->tr_stepped = s_tr_frame;
+    flow_timeline_settle(p->timeline, animation_time_ms());
+}
+
+// After the frame's update steps, the Pages whose own step did not run.
+// Owed when the turn reached those steps (`s_update_steps_ran`), which are
 // where a transition's events are sent; on a page no script hears, at
 // every frame transitions_ready opened, as there are no events to lose. A
 // turn that stopped before them (a rebuild retried, a realm's own task, a
 // batch of callbacks waiting for its paint) leaves the transitions for the
 // frame that reaches them. And within a turn that reached them, a Page
-// whose own step was due and did not run in this frame (a task's turn
-// ended the pass, or more frames were due than one pass serves) keeps
-// them for the frame whose step does, so its events follow each record's
-// fate.
+// whose own step is due and did not run in this frame (a task's turn
+// ended the pass, more frames were due than one pass serves, or the
+// turn's layout changed its records) keeps them for the frame whose step
+// does, so its events follow each record's fate.
 static bool transitions_settle_owed(bool ready)
 {
     return ready && (s_update_steps_ran || !g.scripts_on || g.page.scripts == NULL);
@@ -33491,7 +33505,7 @@ static void transitions_settle(void)
 {
     uint64_t now = animation_time_ms();
     for (const Page *p = &g.page; p != NULL; p = frames_next_in(&g.page, p))
-        if (!transitions_step_owed(p, now))
+        if (p->tr_stepped != s_tr_frame && !transitions_step_owed(p, now))
             flow_timeline_settle(p->timeline, now);
 }
 

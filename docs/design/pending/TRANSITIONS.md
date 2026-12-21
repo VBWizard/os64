@@ -337,9 +337,17 @@ says, and a new `flow_env_t.animations_off` carries the switch:
 - **A transition that would start is born finished**: its record is made
   FINISHED at the layout's time, its value the end value at once, nothing
   drawn on the way. At the next frame's update it sends `transitionrun`,
-  `transitionstart` and `transitionend`, `elapsedTime` 0, 0 and the full
-  duration (a negative delay's run and start carry their `-delay`, as § 7
-  says).
+  `transitionstart` and `transitionend`, in that order, `elapsedTime` 0, 0
+  and the full duration (a negative delay's run and start carry their
+  `-delay`, as § 7 says). It sends all three because a page waits for the
+  end (a menu that hides its panel at `transitionend`, a test's
+  `waitForTransitionEnd`), and one that heard a run with no end, or nothing
+  at all, would wait for ever.
+- **This is not `prefers-reduced-motion`.** That media query is the page's
+  to read, and Chrome runs a page's transitions as written whatever it
+  answers (the page decides what reducing means). yonder's switch is the
+  reader's own and is applied whatever the page asks, so its rule is
+  yonder's: nothing moves, and every event a page could wait for is sent.
 - **The switch turned off while transitions run** (`motion_use`'s
   relayout) finishes them at once, the same way.
 - **One rule, three doors**: a transition finished at once (born finished,
@@ -446,9 +454,9 @@ window. Transitions ride the same paths:
   record goes, and no event is sent for any of them (the document has
   gone, § 5). A window is kept across a commit only from its initial
   document (libdom `keep_restless`), and is refused the keep while its
-  last step saw a CSS animation (`wa_nseen`); the transitions' seen table
-  joins that test (T3), so a kept window never carries a record of the
-  old document into the new one. The new document's first layout starts
+  last step saw a CSS animation or a transition (`wa_nseen`,
+  `wa_tr_nseen`), so a kept window never carries a record of the old
+  document into the new one. The new document's first layout starts
   nothing.
 
 ## 7. The clock, the frame, and the numeric contract
@@ -497,7 +505,7 @@ window. Transitions ride the same paths:
 
 | Event | `elapsedTime` | Scheduled at (the sort's time) |
 |---|---|---|
-| `transitionrun` | `min(max(-delay, 0), active duration)` | the start time |
+| `transitionrun` | `min(max(-delay, 0), active duration)` | the start time (for one cancelled before it had a start, the style change that made it) |
 | `transitionstart` | the same | the start time + `max(delay, 0)` |
 | `transitionend` | the active duration (duration x factor) | its end |
 | `transitioncancel` | the active time at the cancel, clamped to the active interval; 0 for one cancelled pending or in its delay | the cancel's time |
@@ -525,19 +533,38 @@ window. Transitions ride the same paths:
   then composite order for all four types, which puts transitions before
   CSS animations, transitions in tree order of their elements, then the
   order they were made, then the longhand's name by code point. Chrome
-  sends `transitionend`s in that order (c13, c14, c14b, c14c);
-  `transitionrun` and `transitionstart` it sends in another (c14c sends
-  the second element's first; c14 `width` before `opacity`), which yonder
-  does not copy.
+  sends `transitionend`s in that order (c13, c14, c14b, c14c; t3 o01 to
+  o05 and o16: three elements end in tree order whichever changed first,
+  one element's longhands end `color`, `opacity`, `width`, by code point,
+  whatever order the rule lists them in). `transitionrun` and
+  `transitionstart` it sends in an order of its own, which yonder does not
+  copy (§ 12): one element's three longhands run `width`, `color`,
+  `opacity` however the rule lists them (o04, o05), and three elements'
+  runs came in a different order on different loads of the same page (o01
+  and o03 `b`, `a`, `c`; o02 `c`, `a`, `b`), so no rule of the page's
+  decides it.
+- **Within one record** the events keep their order: run, start, end or
+  cancel (Chrome o06, o10 to o13). A retargeted record's
+  `transitioncancel` comes in the same frame as the new record's run and
+  before it (Chrome o06, and o15 for one longhand leaving as another
+  starts); in yonder the cancel's time is the style change's, before the
+  frame that gives the new record its start, so the sort puts it first.
 - **Events are sent at the frame's update** (`os64_dom_web_animations_update`,
   where the CSS animation events are), never from inside a layout or a
-  script's read. After the step yonder calls `flow_timeline_settle`, which
-  marks the cancelled and finished records the step has seen as reported;
-  the next layout drops them. The settle follows the step, not the frame:
-  a turn that stops short of the frame's update steps (a realm's task
-  that said, a rebuild retried, a batch of callbacks waiting for its
-  paint) says so (`s_update_steps_ran`), and the records wait, unsettled,
-  for the frame whose step sees them (`transitions_settle_owed`). A page
+  script's read. Right after a document's step yonder calls
+  `flow_timeline_settle` (`transitions_stepped`), which marks the
+  cancelled and finished records the step has seen as reported; the next
+  layout drops them. It is called there and not at the end of the turn
+  because the turn's rendering step comes after the update steps: a task's
+  change laid out then may cancel a record the step never listed, and that
+  record must wait, listed, for the next frame's step, which sends its
+  cancel at the time it was cancelled, before the new record's run. The
+  settle follows the step, not the frame: a turn that stops short of the
+  frame's update steps (a realm's task that said, a rebuild retried, a
+  batch of callbacks waiting for its paint) says so
+  (`s_update_steps_ran`), and the records wait, unsettled, for the frame
+  whose step sees them (`transitions_settle_owed`). A document whose step
+  did not run settles at the turn's end unless a step is owed, so a page
   no script hears settles at every frame, since nothing would send its
   events.
 
@@ -552,7 +579,22 @@ window. Transitions ride the same paths:
   page that does not listen makes no table, no event and no step work for
   transitions; the host's records are kept and settled all the same.
   Listening that begins seeds the table with the phases records have,
-  sending nothing for the past, as the CSS animations' table does.
+  sending nothing for the past, as the CSS animations' table does: a
+  record the style change made at or before the last step, or one the
+  host has `settled` (a step saw it end or cancel while nobody listened),
+  is taken where it stands. A record made since the last step is heard
+  from idle, so a listener added in the script that made the change hears
+  its run; one made before it with no step between hears it late (§ 12).
+- **A listener's change is the next frame's.** A `transitionend`
+  listener that changes a style starts nothing inside the dispatch: the
+  change is laid out by the next layout, and its transition's run comes at
+  the frame after that (Chrome o09: the end at one frame, the next run at
+  the frame after).
+- **`display: none` and removal cancel** (Chrome o10, o11): the record
+  is cancelled with the element's box, and the step sends
+  `transitioncancel` for a record it last saw before or active, with the
+  active time at the cancel (for a record that left the host's list
+  without the step seeing it cancelled, at the step).
 - **`TransitionEvent`** (constructor with `propertyName`, `elapsedTime`,
   `pseudoElement` and their defaults, Chrome s16), and the handler slots
   `ontransitionrun`, `ontransitionstart`, `ontransitionend`,
@@ -718,8 +760,14 @@ a zoom, a frame) is in § 12 or follows a ruling (§ 14).
 | An inherited value a parent's CSS animation moves (Chrome t4 p01, p03) | The child's transition of it starts nothing: the after-change style inherits from the parent's after-change style, Transitions 1 § 3. Chrome restarts the child's transition about once a duration (4 runs in 60 frames under an infinite 1 s colour animation, one at a time) |
 | An inherited value a parent's transition moves (Chrome t4 p02) | The child's transition starts once, as Chrome's; when it ends while the parent's still runs, the next starts a layout after the end, where Chrome's starts at the end's frame (by 1100 ms of a 1 s parent and a 300 ms child: 3 runs, Chrome 4) |
 | A read between writes in a document that declares no transition until after the read, then names one inline (§ 6, DEBTS.md row) | The read lays nothing out, so the write's value is never the start and nothing starts |
+| The order of `transitionrun` and `transitionstart` among records one frame sends (§ 7) | yonder's composite order (tree order, then the order made, then the longhand by code point); Chrome's differs, and for elements is not the same from one load to the next (t3 o01 to o05) |
+| A transition and a CSS animation one change starts on one element (Chrome t3 o07, o08) | The animation's `animationstart` comes before the transition's run and start, and its `animationend` before the `transitionend` of one as long: a CSS animation's clock starts at the change, a transition's at the frame after, and the sort is by those times. Chrome sends the transition's first |
+| A listener added after a transition was made, with no frame's step between (§ 8, DEBTS.md row) | It hears the record's run and start late, at its first step, where Chrome's step had already sent them to nobody |
+| A value read while a transition runs (DEBTS.md row) | A read answers from the tree on screen, which the last tick laid out; a frame's scripts, `requestAnimationFrame` callbacks among them, run before its tick, so they read the frame before's values, a frame behind Chrome (a page of its own, an 80 ms fade read by timers: `16: 1, 22: 1, 41: 0.806, 64: 0.57, 105: 0.409, 207: 0.4`) |
+| A style changed before the page is first laid out to be shown (DEBTS.md row) | A read at load is answered by a measured layout, which starts no transition, and the first layout to be shown compares with no tree: nothing starts. WPT's event pages change their styles at load, so none of their transitions run (`tools/wpt/expected/css/css-transitions.txt`) |
+| The transition handlers on an element | Own properties of `Element.prototype`, as every handler libdom gives an element is; Chrome's are `HTMLElement.prototype`'s (WPT `idlharness.html`'s four `HTMLElement interface: attribute ontransition*` lines) |
 
-DEBTS.md's row "There are no CSS transitions" goes in the slice that makes
+DEBTS.md's row "There are no CSS transitions" went in the slices that made
 it false (T2 for the running half, T3 for the events), with these rows
 written in its place.
 
@@ -1022,8 +1070,98 @@ get (§ 6); what a running transition costs, and the reading's line
   zoom, a parser's sheet and a script's sheet, the frame that readies and
   settles, a turn short of the update steps, the forced-read idiom, and
   the document's mark across a rebuilt cascade.
-- **Mutants written, not run**: `tools/test_transitions_mutants.py`, 42
-  breaks of transition.c, the step, the records and their clock, N2, N1
+- **Mutants written, not run**: `tools/test_transitions_mutants.py`, 53
+  breaks (the review's fixes included) of transition.c, the step, the records and their clock, N2, N1
   and yonder's style change events, every anchor found once.
   `test_motion_mutants.py` and `test_web_animations_mutants.py` have
   their anchors moved where T2 changed the lines.
+
+### T3, events
+
+- **The host lists its transitions to libdom** beside its CSS animations:
+  `os64_dom_css_animations_t` gained `transitions` and `transition_at`,
+  which give an `os64_dom_css_transition_t` (the element, the longhand,
+  the state, `settled`, whether it has a start, when the style change
+  made it, its start, delay, active duration and cancel time) in
+  composite order. yonder answers from the Page whose document the
+  binding serves (`css_transitions_count`, `css_transitions_at`), so a
+  frame's binding lists the frame's records alone. libflow's
+  `flow_motion_anim_t` says which records are transitions (`transition`),
+  and yonder's reading names one "a transition": a transition's name is
+  its longhand's, not NUL-terminated.
+- **libdom's step** (`webanimation.c`): `tr_step` runs inside `css_step`
+  before the CSS animations, in the same loan of the host. Its seen table
+  (`DWaTrSeen`, the phase each record was last seen in) exists only while
+  `tr_listening` hears a listener or handler for one of the four types or
+  `webkitTransitionEnd`; `tr_events` applies § 7's phase table and queues
+  each event at its scheduled time through the CSS animations' queue,
+  sorted stably by time and dispatched with `TransitionEvent`'s
+  prototype. A seen record gone from the host's list, last seen before or
+  active, is sent its cancel at the step. `css_due` asks for a step at
+  once when listening begins, the host's records change, or a record waits
+  for its start, and otherwise at the next boundary a seen record crosses;
+  `keep_restless` refuses a window's keep while the table holds a record.
+- **The handlers** came with the names slice (§ 13): the four
+  `ontransition*` on elements, documents and windows, `TransitionEvent`,
+  and the legacy types.
+- **Chrome's order, captured** (t3, `captures/t3-chrome.json` in the
+  kit's transitions folder, o01 to o17, real time, 127.0.0.1): ends in
+  tree order and by code point (o01 to o05, o16); runs and starts in an
+  order of Chrome's own that changed between loads (o01 to o03); a
+  retarget's cancel before the new run (o06, o15); a transition's run and
+  start before an animation's start, its end before the animation's end
+  (o07, o08); a listener's change running at the frame after the end
+  (o09); `display: none` and removal cancelling at 0.1 and 0.083 (o10,
+  o11); a 150 ms delay's run a frame after the change and its start 150 ms
+  later (o12); a -100 ms delay's run and start at 0.1 (o13); a delay past
+  the duration sending nothing (o14); the legacy name heard as a
+  `TransitionEvent` (o17). `test_dom_webanimation.inc`'s `wa_tr_events`
+  pins the ends' order, the retarget, the delays, the cancels and born
+  finished, and the order beside a CSS animation as yonder sends it.
+- **Cases**: libdom `--web-animations` gained `wa_tr_events`,
+  `wa_tr_seeding` and `wa_tr_legacy`; the frames door suite sends a
+  frame's run, start and end in its own realm with nothing in the
+  parent's, and refuses a kept window while its table holds a record
+  (`door_keep_transition_cases`); the scripts host's
+  `transitions_event_cases` lays out a page whose listeners log: nothing
+  sent by a layout, run and start at the frame, the end at its frame, a
+  listener's change starting the next at the frame after, `display: none`
+  cancelling, a reversal half way (between frames, and by a timer in a
+  frame's turn), and born finished sending run, start and end in one
+  frame.
+- **WPT `css/css-transitions`** is fetched (`tools/wpt_fetch.sh`) and its
+  expectations written: 677 passes of 3176, the required ones
+  `TransitionEvent`'s interface and handlers and T1's parsing. The event
+  pages time out (§ 12, the row for a style changed before the page is
+  first shown, and the runner answers no display frame).
+- **By eye in QEMU** (frames on): `transitions.html` prints what each
+  row heard and, at 7 s, every event of the cycle in order. The reversal
+  hears run and start, its cancel at 1.2 s with the elapsed time the new
+  record's end then gives (1.04 and 1.04), run and start again; the fade
+  its end at 4.0; the cancel row its cancel at 2.1 s; two longhands and
+  `all` one record each, cancels at the cycle's restart before the new
+  runs; `transition: none` nothing. The frame's counter heard its own
+  document's events (r24 s24 e11 c12), and the page heard none of them.
+  With animations off every row heard run, start and end in one frame
+  and no cancel (the frame r24 s24 e24 c0).
+- **The settle moved to the step** (§ 7), found by eye in QEMU: on
+  `transitions.html` the reversal row heard the new record's run before
+  the old one's cancel, and the cancel's `elapsedTime` (1.15) did not
+  match the new record's end (1.00). The reversal was laid out by the
+  turn's rendering step after that frame's update step, the settle at the
+  turn's end marked the cancelled record reported though no step had seen
+  it, a layout dropped it, and the next step sent it as a record gone
+  unseen, at its own time. The scripts host's "reversed in a frame" case
+  holds it (it fails with the settle at the turn's end).
+- **A fix beside it**: libos64's `%.*s` read up to the precision and
+  no further (`fmt.c`; it measured the whole string first, which ran off
+  the end of a transition's unterminated name in yonder's reading, under
+  ASan in the WPT run), with cases in `tools/test_fmt_host.c`.
+- **Mutants written, not run**: `tools/test_transitions_mutants.py`
+  gained 21 breaks of the step, the seen table, the scheduling, the sort,
+  the keep, yonder's listing and its settle (74 in all), every anchor
+  found once.
+  `test_web_animations_mutants.py` has its anchors moved where T3 and the
+  T2 review changed the lines; 15 of its anchors, and 48 of
+  `test_motion_mutants.py`'s, were already stale where this branch began
+  and are left as they were.

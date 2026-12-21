@@ -1892,8 +1892,9 @@ int32_t flow_motion_entries(const flow_tree_t *tree, os64_gui_rect_t view, flow_
                             flow_motion_entry_t *out, int32_t cap);
 // One animation of the `entry`th element flow_motion_entries lists, the
 // `anim`th in composite order, said for a record of what a page started:
-// whether it is a script's effect (element.animate and the like) or a CSS
-// animation, and its name; its timing, and whether it is held (paused, or
+// whether it is a script's effect (element.animate and the like), a CSS
+// transition or a CSS animation, and its name (a transition's is its
+// longhand's, not NUL-terminated); its timing, and whether it is held (paused, or
 // a playback rate of 0: a script's effect by its own clock, a CSS animation
 // by its record, which a play state and a script's pause() both set) with,
 // for a script's effect, its local time at the layout's time, which may be
@@ -1906,7 +1907,7 @@ int32_t flow_motion_entries(const flow_tree_t *tree, os64_gui_rect_t view, flow_
 // not tick, the layout's time and none: INFINITY), and the tree's layout
 // time and last tick, all on the page's clock in milliseconds.
 typedef struct {
-    bool script;
+    bool script, transition;
     flow_name_t name;
     flow_animation_t timing;
     bool held;

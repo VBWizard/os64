@@ -1579,8 +1579,9 @@ typedef struct {
  * the same while it lives and never 0; its element; its longhand's name
  * (good until the next count); its state as recorded, so a running one
  * past its end still says RUNNING and its clock tells; whether the host
- * has settled it (a frame's step saw it end), after which it goes at the
- * host's next layout; when the style change event that made it was;
+ * has settled it (a frame's step saw it end or cancelled, so a listener
+ * that comes after hears nothing of it), after which it goes at the host's next
+ * layout; when the style change event that made it was;
  * whether it has a start (none while pending, nor for one cancelled then)
  * and that start; its delay, its active duration and when it was
  * cancelled. Every time is on now_ms's clock. */

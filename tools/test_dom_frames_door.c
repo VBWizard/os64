@@ -3040,6 +3040,18 @@ static bool door_css_drive(void *opaque, uint64_t id, bool paused, bool canceled
 }
 static uint64_t door_css_version(void *opaque) { (void)opaque; return door_css_version_value; }
 
+/* And its CSS transitions: one record at most, as above. */
+static os64_dom_css_transition_t door_tr_record;
+static int32_t door_tr_n;
+static int32_t door_tr_count(void *opaque) { (void)opaque; return door_tr_n; }
+static bool door_tr_at(void *opaque, int32_t i, os64_dom_css_transition_t *out)
+{
+    (void)opaque;
+    if (i < 0 || i >= door_tr_n) return false;
+    *out = door_tr_record;
+    return true;
+}
+
 /* The update step at `now` on the host's millisecond clock, the clocks
  * moved there first. */
 static void door_css_step(os64_dom_t *binding, uint64_t now, const char *name)
@@ -3100,7 +3112,9 @@ static void door_transition_names_cases(door_settled_fn settled)
         "const w=frames[0];w.document.getElementById('inside').addEventListener('webkitAnimationEnd',"
         "e=>w.L.push('parent fn:'+e.type+':'+(e instanceof w.AnimationEvent)+':'+(e instanceof AnimationEvent)));",
         "frames door transition names fr03b: a listener from the parent's realm");
-    os64_dom_css_animations_t css = {door_css_count, door_css_at, door_css_drive, door_css_version, NULL};
+    os64_dom_css_animations_t css = {door_css_count, door_css_at, door_css_drive, door_css_version, NULL,
+                                     door_tr_count, door_tr_at};
+    door_tr_n = 0;
     door_css_n = 0;
     os64_dom_set_css_animations(first.binding, &css);
     door_check(os64_dom_listens(first.binding, "animationend") && !os64_dom_listens(page.binding, "animationcancel"),
@@ -3134,10 +3148,72 @@ static void door_transition_names_cases(door_settled_fn settled)
         "frames door transition names: another transitionend in the frame");
     door_run(page.realm, "assert(P.join()==='',P.join());",
         "frames door transition names fr04: nothing of the frame's dispatch reaches the parent");
+    /* A CSS transition of the frame's document (TRANSITIONS.md § 8, Frames):
+     * its four events are made in the frame's update step, as the frame's
+     * realm's TransitionEvents, and none reaches the parent. */
+    door_run(first.realm,
+        "globalThis.T=[];for(const t of ['transitionrun','transitionstart','transitionend'])"
+        "document.addEventListener(t,e=>T.push(e.type+':'+e.propertyName+':'+e.elapsedTime+':'+"
+        "(e instanceof TransitionEvent)+':'+e.isTrusted));",
+        "frames door transitions: the frame listens");
+    door_tr_record = (os64_dom_css_transition_t){.id = 2, .element = inside, .property = "opacity",
+        .property_len = 7, .state = OS64_DOM_TRANSITION_RUNNING, .started = true, .made_ms = 2190,
+        .start_ms = 2200, .active_ms = 100};
+    door_tr_n = 1;
+    door_css_version_value++;
+    door_css_step(first.binding, 2200, "frames door transitions: started");
+    door_css_step(first.binding, 2300, "frames door transitions: ended");
+    door_run(first.realm,
+        "assert(T.join()==='transitionrun:opacity:0:true:true,transitionstart:opacity:0:true:true,"
+        "transitionend:opacity:0.1:true:true',T.join());",
+        "frames door transitions: the frame's realm hears its run, start and end");
+    door_run(page.realm,
+        "assert(P.join()==='',P.join());",
+        "frames door transitions: nothing reaches the parent");
+    door_tr_n = 0;
+    door_css_version_value++;
     os64_dom_set_css_animations(first.binding, NULL);
     door_close(&page);
     door_clock_ms = 0;
     door_check(settled(), "frames door transition names: teardown returns every allocation");
+}
+
+/* A window its initial document keeps across a commit refuses the keep
+ * while its last step saw a CSS transition (TRANSITIONS.md § 6, Frames),
+ * and keeps again once a step has seen the record go. */
+static void door_keep_transition_cases(door_settled_fn settled)
+{
+    DoorPage page;
+    os64_js_outcome_t out;
+    door_check(door_open(&page, true, true) && door_root(&page), "frames door keep transition: parent");
+    DoorBlank blank = door_blank(&page, "one");
+    door_check(blank.context != NULL, "frames door keep transition: an initial context");
+    if (!blank.context) { door_close(&page); return; }
+    os64_dom_keep_arrival_t arrival = {"https://a.test/first", NULL, &page.a, OS64_DOM_NO_DATE};
+    door_run(blank.child.realm, "document.addEventListener('transitionend',()=>{});",
+        "frames door keep transition: a listener");
+    os64_dom_css_animations_t css = {door_css_count, door_css_at, door_css_drive, door_css_version, NULL,
+                                     door_tr_count, door_tr_at};
+    door_css_n = 0;
+    door_tr_record = (os64_dom_css_transition_t){.id = 3, .element = blank.document->document->first_child,
+        .property = "opacity", .property_len = 7, .state = OS64_DOM_TRANSITION_RUNNING, .started = true,
+        .made_ms = 2000, .start_ms = 2010, .active_ms = 1000};
+    door_tr_n = 1;
+    door_css_version_value++;
+    os64_dom_set_css_animations(blank.child.binding, &css);
+    door_css_step(blank.child.binding, 2010, "frames door keep transition: the step sees it");
+    door_check(!os64_dom_context_keep_prepare(blank.context, 1, blank.child.binding, &arrival, &out) &&
+        out.status == OS64_JS_BUSY, "frames door keep transition: busy while its step has seen a transition");
+    door_tr_n = 0;
+    door_css_version_value++;
+    door_css_step(blank.child.binding, 2020, "frames door keep transition: the step sees it gone");
+    os64_dom_keep_t *keep = os64_dom_context_keep_prepare(blank.context, 1, blank.child.binding, &arrival, &out);
+    door_check(keep != NULL, "frames door keep transition: and keeps once it has");
+    os64_dom_context_keep_abandon(keep);
+    os64_dom_set_css_animations(blank.child.binding, NULL);
+    door_close(&page);
+    door_clock_ms = 0;
+    door_check(settled(), "frames door keep transition: teardown returns every allocation");
 }
 
 void dom_frames_door_cases(door_check_fn check, door_settled_fn settled, door_cut_fn cut, door_cut_end_fn cut_end)
@@ -3176,4 +3252,5 @@ void dom_frames_door_cases(door_check_fn check, door_settled_fn settled, door_cu
     door_observer_cases(settled);
     door_observer_member_cases(settled, cut);
     door_transition_names_cases(settled);
+    door_keep_transition_cases(settled);
 }

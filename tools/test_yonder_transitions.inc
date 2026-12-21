@@ -180,3 +180,138 @@ static void transitions_window_cases(void) {
 
     s_animations=was_animations;
 }
+
+/* THE EVENTS THROUGH THE WINDOW (TRANSITIONS.md § 8): made in the frame's
+ * update steps, never inside a layout; a listener's change during
+ * transitionend starts the next transition at the following frame (Chrome
+ * t3 o09); a cancel when the element is no longer rendered (o10); a
+ * reversal's cancel before the new run, its time the change's (o06); and with
+ * yonder's animations off, the born-finished transition's run, start and
+ * end in one frame. The page's listeners write #log. */
+#define TR_EVENTS_PAGE \
+    "<!doctype html><style>body{margin:0}#a{transition:width 100ms linear;width:100px;height:10px}" \
+    "#a.off{width:300px}</style><div id=a></div><p id=log>-</p><script>var L=document.getElementById('log');" \
+    "for(const t of ['transitionrun','transitionstart','transitionend','transitioncancel'])" \
+    "document.getElementById('a').addEventListener(t,e=>{L.textContent+=e.type+':'+e.propertyName+':'+" \
+    "e.elapsedTime+'|'});"
+static void transitions_event_cases(void) {
+    bool was_animations=s_animations;
+    s_animations=true;
+
+    now_ms=1000;clock_step=0;
+    probe_page(TR_EVENTS_PAGE "</script>",true);
+    script_turn();
+    check(os64_html_set_attr(g.page.way.doc,probe_id("a"),"class","off",3)==OS64_HTML_OK && script_rebuild(),
+          "transitions events: a class change is laid out");
+    check(tr_window_counts().started==1 && os64_streq(probe_text_of("log"),"-"),
+          "transitions events: the layout that started it sent nothing");
+    tr_window_pass(1016);
+    check(os64_streq(probe_text_of("log"),"-transitionrun:width:0|transitionstart:width:0|"),
+          "transitions events: run and start in the frame that gave it its start");
+    tr_window_pass(1066);
+    check(os64_streq(probe_text_of("log"),"-transitionrun:width:0|transitionstart:width:0|"),
+          "transitions events: nothing while it runs");
+    tr_window_pass(1116);
+    check(os64_streq(probe_text_of("log"),"-transitionrun:width:0|transitionstart:width:0|transitionend:width:0.1|"),
+          "transitions events: its end in the frame of its end");
+    probe_drop();
+
+    /* A listener that changes style during transitionend (o09): the next
+     * transition's run comes at the following frame. */
+    now_ms=1000;
+    probe_page(TR_EVENTS_PAGE "document.getElementById('a').addEventListener('transitionend',"
+               "e=>e.target.classList.toggle('off'));</script>",true);
+    script_turn();
+    check(os64_html_set_attr(g.page.way.doc,probe_id("a"),"class","off",3)==OS64_HTML_OK && script_rebuild(),
+          "transitions events again: a class change is laid out");
+    tr_window_pass(1016);
+    tr_window_pass(1116);
+    check(os64_streq(probe_text_of("log"),"-transitionrun:width:0|transitionstart:width:0|transitionend:width:0.1|"),
+          "transitions events again: the end's frame sends the end and no run");
+    tr_window_pass(1132);
+    check(os64_streq(probe_text_of("log"),"-transitionrun:width:0|transitionstart:width:0|transitionend:width:0.1|"
+                     "transitionrun:width:0|transitionstart:width:0|"),
+          "transitions events again: the listener's change runs at the following frame");
+    probe_drop();
+
+    /* display:none cancels (o10), at its active time then. */
+    now_ms=1000;
+    probe_page(TR_EVENTS_PAGE "</script>",true);
+    script_turn();
+    check(os64_html_set_attr(g.page.way.doc,probe_id("a"),"class","off",3)==OS64_HTML_OK && script_rebuild(),
+          "transitions events cancel: a class change is laid out");
+    tr_window_pass(1016);
+    now_ms=1066;
+    check(os64_html_set_attr(g.page.way.doc,probe_id("a"),"style","display:none",12)==OS64_HTML_OK && script_rebuild(),
+          "transitions events cancel: the element is no longer rendered");
+    tr_window_pass(1082);
+    check(os64_streq(probe_text_of("log"),"-transitionrun:width:0|transitionstart:width:0|transitioncancel:width:0.05|"),
+          "transitions events cancel: transitioncancel at the active time it reached");
+    probe_drop();
+
+    /* A reversal half way (o06's shape): the old one's cancel at the
+     * active time it reached, and the new one's end after the shortened
+     * duration, both from the change's time. */
+    now_ms=1000;
+    probe_page(TR_EVENTS_PAGE "</script>",true);
+    script_turn();
+    check(os64_html_set_attr(g.page.way.doc,probe_id("a"),"class","off",3)==OS64_HTML_OK && script_rebuild(),
+          "transitions events reversed: a class change is laid out");
+    tr_window_pass(1016);
+    now_ms=1066;
+    check(os64_html_set_attr(g.page.way.doc,probe_id("a"),"class","",0)==OS64_HTML_OK && script_rebuild(),
+          "transitions events reversed: the class goes half way");
+    tr_window_pass(1082);
+    tr_window_pass(1132);
+    tr_window_pass(1148);
+    check(os64_streq(probe_text_of("log"),"-transitionrun:width:0|transitionstart:width:0|transitioncancel:width:0.05|"
+                     "transitionrun:width:0|transitionstart:width:0|transitionend:width:0.05|"),
+          "transitions events reversed: the cancel and the shortened end agree");
+    probe_drop();
+
+    /* The same reversal made by a timer that runs in a frame's turn, after
+     * that frame's update step: the turn's layout cancels the old one, and
+     * the cancel waits for the next frame's step (transitions_stepped
+     * settles only what the step saw), sent at the change's time, before
+     * the new one's run. #b's end makes that frame's step due. */
+    now_ms=1000;
+    probe_page(TR_EVENTS_PAGE "setTimeout(()=>document.getElementById('a').className='',66);</script>"
+               "<div id=b style='transition:width 50ms linear;width:10px;height:10px'></div>",true);
+    script_turn();
+    const char *b_wider="transition:width 50ms linear;width:20px;height:10px";
+    check(os64_html_set_attr(g.page.way.doc,probe_id("a"),"class","off",3)==OS64_HTML_OK &&
+          os64_html_set_attr(g.page.way.doc,probe_id("b"),"style",b_wider,strlen(b_wider))==OS64_HTML_OK &&
+          script_rebuild(),
+          "transitions events reversed in a frame: a class change is laid out");
+    tr_window_pass(1016);
+    tr_window_pass(1066);
+    check(tr_window_counts().started==3,"transitions events reversed in a frame: the timer's change reversed it");
+    /* A layout before the next frame (a script's read, a motion layout)
+     * keeps the cancelled record for the step that has not seen it. */
+    now_ms=1070;
+    check(os64_html_set_attr(g.page.way.doc,probe_id("b"),"title","x",1)==OS64_HTML_OK && script_rebuild(),
+          "transitions events reversed in a frame: a layout before the next frame");
+    tr_window_pass(1082);
+    tr_window_pass(1132);
+    tr_window_pass(1148);
+    check(os64_streq(probe_text_of("log"),"-transitionrun:width:0|transitionstart:width:0|transitioncancel:width:0.05|"
+                     "transitionrun:width:0|transitionstart:width:0|transitionend:width:0.05|"),
+          "transitions events reversed in a frame: the cancel at the change, before the new run");
+    probe_drop();
+
+    /* Animations off (§ 6): born finished, and its three events at once. */
+    s_animations=false;
+    now_ms=1000;
+    probe_page(TR_EVENTS_PAGE "</script>",true);
+    script_turn();
+    check(os64_html_set_attr(g.page.way.doc,probe_id("a"),"class","off",3)==OS64_HTML_OK && script_rebuild(),
+          "transitions events off: a class change is laid out");
+    check(tr_window_width("a")==300,"transitions events off: the end at once");
+    tr_window_pass(1016);
+    check(os64_streq(probe_text_of("log"),"-transitionrun:width:0|transitionstart:width:0|transitionend:width:0.1|"),
+          "transitions events off: run, start and end in one frame");
+    probe_drop();
+
+    s_animations=was_animations;
+}
+#undef TR_EVENTS_PAGE
