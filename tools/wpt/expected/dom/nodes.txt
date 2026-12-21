@@ -99,6 +99,7 @@ attributes-namednodemap.html	setNamedItem and removeNamedItem on `attributes` sh
 # the switch off.
 Node-cloneNode.html	createElement(iframe)
 # P1-Da: createEvent's table (CustomEvent and HashChangeEvent made as themselves, a name off it refused) and contentType. Each fails with the switch off.
+# "TransitionEvent" is made, as other browsers make it (TRANSITION_NAMES.md, Q3), so its refusal is not here.
 DOMImplementation-createDocument.html	createDocument test: characterSet aliases for "",null,null
 DOMImplementation-createDocument.html	createDocument test: characterSet aliases for "/","",null
 DOMImplementation-createDocument.html	createDocument test: characterSet aliases for "/",null,null
@@ -198,7 +199,6 @@ Document-createEvent.https.html	Should throw NOT_SUPPORTED_ERR for non-legacy ev
 Document-createEvent.https.html	Should throw NOT_SUPPORTED_ERR for non-legacy event interface "SyncEvent"
 Document-createEvent.https.html	Should throw NOT_SUPPORTED_ERR for non-legacy event interface "TimeEvent"
 Document-createEvent.https.html	Should throw NOT_SUPPORTED_ERR for non-legacy event interface "TrackEvent"
-Document-createEvent.https.html	Should throw NOT_SUPPORTED_ERR for non-legacy event interface "TransitionEvent"
 Document-createEvent.https.html	Should throw NOT_SUPPORTED_ERR for non-legacy event interface "WebGLContextEvent"
 Document-createEvent.https.html	Should throw NOT_SUPPORTED_ERR for non-legacy event interface "WebKitAnimationEvent"
 Document-createEvent.https.html	Should throw NOT_SUPPORTED_ERR for non-legacy event interface "WebKitTransitionEvent"
@@ -1731,7 +1731,6 @@ Document-createEvent.https.html	Should throw NOT_SUPPORTED_ERR for non-legacy ev
 Document-createEvent.https.html	Should throw NOT_SUPPORTED_ERR for non-legacy event interface "SyncEvent"
 Document-createEvent.https.html	Should throw NOT_SUPPORTED_ERR for non-legacy event interface "TimeEvent"
 Document-createEvent.https.html	Should throw NOT_SUPPORTED_ERR for non-legacy event interface "TrackEvent"
-Document-createEvent.https.html	Should throw NOT_SUPPORTED_ERR for non-legacy event interface "TransitionEvent"
 Document-createEvent.https.html	Should throw NOT_SUPPORTED_ERR for non-legacy event interface "WebGLContextEvent"
 Document-createEvent.https.html	Should throw NOT_SUPPORTED_ERR for non-legacy event interface "WebKitAnimationEvent"
 Document-createEvent.https.html	Should throw NOT_SUPPORTED_ERR for non-legacy event interface "WebKitTransitionEvent"
