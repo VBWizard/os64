@@ -506,10 +506,20 @@ static uint64_t now_reads;
 /* A case may have the clock move on `now_step` ms after each read, so
  * that script crosses a millisecond while it runs. */
 static uint64_t now_step;
+/* A suite may have each microsecond read alone move the clock on
+ * `now_us_read_ms` ms more, so that a script spinning on performance.now()
+ * sees it advance. Whole milliseconds, so the two faces of an instant
+ * still agree. */
+static uint64_t now_us_read_ms;
 uint64_t yonder_now_ms(void) { now_reads++; uint64_t t=now_ms; now_ms+=now_step; return t; }
 /* yonder's clock in microseconds is the same clock (ticker.h): the window's
  * milliseconds a case sets. */
-uint64_t yonder_now_us(void) { now_reads++; uint64_t t=now_ms*1000; now_ms+=now_step; return t; }
+uint64_t yonder_now_us(void) {
+    now_reads++;
+    uint64_t t=now_ms*1000;
+    now_ms+=now_step+now_us_read_ms;
+    return t;
+}
 /* A frame of the display, as the compositor answers the window's request:
  * the frame before closes, and this one opens at the window's time now
  * (frame_answered), for the case's next turn of frame work. The window
