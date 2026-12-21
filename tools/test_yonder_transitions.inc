@@ -64,6 +64,34 @@ static void transitions_window_cases(void) {
     check(script_rebuild() && tr_window_width("a")==300 && tr_window_counts().started==0,
           "transitions window: a layout with a parser's sheet starts no transition");
     probe_drop();
+    /* An @import of a parser's sheet, landed and laid out, is taken over
+     * by every rebuild's table with its parse: as ready as it was, no
+     * sheet arriving, so a class change after it transitions. */
+    now_ms=1000;
+    probe_page("<!doctype html><style>@import '/i.css';body{margin:0}"
+               "#a{transition:width 1s linear;width:100px;height:10px}#a.off{width:300px}</style>"
+               "<div id=a></div>",false);
+    int32_t imported=-1;
+    for(int32_t i=0;i<g.page.nsheets;i++)
+        if(g.page.sheets[i]->url!=NULL && strstr(g.page.sheets[i]->url,"i.css")!=NULL) imported=i;
+    check(imported>=0 && g.page.sheets[imported]->parser,"transitions window: a parser's sheet imports another");
+    if(imported>=0) {
+        Sheet *im=g.page.sheets[imported];
+        const char css[]="p{margin:0}";
+        im->source=sheet_parse_new();
+        check(im->source!=NULL && garb_parse_sheet_text(css,strlen(css),&im->source->parsed)==GARB_OK,
+              "transitions window: the import's text parses");
+        sheet_ready(&g.page,imported);
+    }
+    page_timeline(&g.page);
+    check(lay_out_page(&g.page,800,600) && g.page.parser_fresh==0 && tr_window_width("a")==100,
+          "transitions window: the landed import is laid out");
+    check(script_rebuild(),"transitions window: a rebuild takes the import over");
+    check(os64_html_set_attr(g.page.way.doc,probe_id("a"),"class","off",3)==OS64_HTML_OK && script_rebuild(),
+          "transitions window: a class change after the rebuild");
+    check(tr_window_counts().started==1 && tr_window_width("a")==100,
+          "transitions window: the import taken over is no sheet arriving, and the change transitions");
+    probe_drop();
 
     /* A SCRIPT'S SHEET IS (§ 6): one a script adds after the parse is a
      * change like any other. */
