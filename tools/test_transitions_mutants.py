@@ -22,7 +22,11 @@ step then starts nothing, which costs time and changes no answer), and
 nothing, and the rules decide); and the lengths compared while the
 element's own animation moves its font size (its lengths in `em` keep the
 value its base font size gave them under that animation, so the two
-sides are equal and nothing starts either way).
+sides are equal and nothing starts either way: DEBTS.md's row "A length
+in `em` does not follow its own element's animated font size", whose fix
+brings back the break `lengths-under-its-own-font-are-compared`, `if
+(own_font)` made `if (false)` where `animate` adds the lengths to
+`trn.skip`).
 """
 import argparse
 import pathlib
