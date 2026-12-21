@@ -1464,6 +1464,11 @@ int main(int argc, char **argv) {
     free(wpt_report_bytes);
     os64_text_font_release(probe_font);
     check(os64_text_destroy(probe_text)==OS64_FONT_OK,"all layout text released");
+    /* The unseen canvases' list (unseen_canvas_keep) is yonder's and lives
+     * as long as its process: freed here for the heap's count. */
+    os64_free(s_unseen_canvases);
+    s_unseen_canvases=NULL;
+    s_nunseen_canvases=s_unseen_cap=0;
     check(live==0,"native and engine heap is empty");
     /* Written last, and only by a run that can be judged, since the only
      * thing that may change the file is a page run to a verdict: a fault
