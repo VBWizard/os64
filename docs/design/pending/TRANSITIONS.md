@@ -108,6 +108,18 @@ every styled element to its style as of the last style change event. So:
   or waits in a delay it does not fill, supplies nothing, though its name
   is still declared: a fade-in that has ended leaves `opacity` to a hover
   transition.
+- **An animation is laid over a transition of the same longhand**: an
+  element's transitions come first in its composite order and its CSS
+  animations after (§ 2), and that order is the value's too. An animation
+  put on part way through a transition shows at once, and the transition
+  runs on beneath it, listed and sending its end. The cascade of
+  Transitions 1 ranks transition declarations above animation ones, which
+  would keep the transition's value showing until its end; Chrome does
+  not (t5 o01: an opacity transition 1 to 0 at 0.75 when a constant
+  `opacity: 0.2` animation is put on 250 ms in reads 0.2 at once, at 300
+  and 900 ms and after the end; the transition stays in `getAnimations()`
+  until its end, which is sent at 1000 ms with `elapsedTime` 1), and
+  yonder does as Chrome does.
 - **The after-change style inherits from the parent's after-change
   style** (Transitions 1 § 3), not from the value the parent's motion
   gives at this layout's time. The style pass carries down the walk
@@ -134,8 +146,14 @@ every styled element to its style as of the last style change event. So:
   or by its own animation (its own `font-size` declaration cutting the
   chain only when it is absolute, `font_size_follows`), no longhand of it
   that may hold a length (`may_hold_length`) is compared, and none is at
-  the change after that motion ends or is taken off. The lengths follow
-  the font size as it moves (§ 12 has what this leaves out). A
+  the change after that motion ends or is taken off. A length in `rem`
+  moves with the root element's font size instead, whatever lies
+  between, so that one is followed apart too (`root_font`, set at the
+  root and handed down with no descendant's own font size cutting it):
+  while motion moves the root's font size, and at the change after,
+  no longhand that may hold a length is compared below the root. The
+  lengths follow the font size as it moves (§ 12 has what
+  this leaves out). A
   colour that is `currentColor` on both sides is the same value whatever
   colour it resolves to (`f_value_same`), so under `transition: all` an
   inherited colour's border and outline do not start transitions of their
@@ -725,7 +743,10 @@ README's flags, real time), wrote `t1-chrome159.json` beside it: 30 cases
 each watched for 2.5 s with listeners for the four types, and 16
 computed-style facts. The cases this file cites by number (c01 to c27,
 s01 to s16) are that file's. `t2.html` beside it, the same way, wrote
-`t2-chrome.json`: 32 parsing facts for T1 (u01 to u32, § 9). What it
+`t2-chrome.json`: 32 parsing facts for T1 (u01 to u32, § 9). `t5.html`
+wrote `t5-chrome.json`: an animation put on over a running transition
+(o01, § 3) and a transition with a negative delay cancelled while it runs
+(n01, n02). What they
 settled is cited where it is used;
 what it did not cover (a transition on a pseudo-element, `@starting-style`,
 a zoom, a frame) is in § 12 or follows a ruling (§ 14).
@@ -746,7 +767,8 @@ a zoom, a frame) is in § 12 or follows a ruling (§ 14).
 | `transition-*` on the SVG documents yonder shows as pages | As the HTML page's, untested |
 | An inherited value a parent's CSS animation moves (Chrome t4 p01, p03) | The child's transition of it starts nothing: the after-change style inherits from the parent's after-change style, Transitions 1 § 3. Chrome restarts the child's transition about once a duration (4 runs in 60 frames under an infinite 1 s colour animation, one at a time) |
 | An inherited value a parent's transition moves (Chrome t4 p02) | The child's transition starts once, as Chrome's; when it ends while the parent's still runs, the next starts a layout after the end, where Chrome's starts at the end's frame (by 1100 ms of a 1 s parent and a 300 ms child: 3 runs, Chrome 4) |
-| A length while its element's font size moves, by an animation or a transition above it or its own animation (§ 3, DEBTS.md row) | Not compared, whether or not it is in `em`: it follows the font size and starts nothing. A change of it made while the font size moves (a class that widens a box in `px`) jumps. Under a transitioning font size above, the specification's after-change style would start the element's own transition of an `em` length once, to the value at the end font size; yonder's follows the font size instead |
+| A length while its element's font size moves, by an animation or a transition above it or its own animation, and every length below the root while the root's font size moves (§ 3, DEBTS.md row) | Not compared, whether or not it is in `em` or `rem`: it follows the font size and starts nothing. A change of it made while the font size moves (a class that widens a box in `px`) jumps; under a moving root font size, that is any length change anywhere in the document. Under a transitioning font size above, the specification's after-change style would start the element's own transition of an `em` length once, to the value at the end font size; yonder's follows the font size instead |
+| A transition that starts on an element taking a longhand from an ancestor whose transition of it runs (§ 3, DEBTS.md row) | It starts from the value in the tree on screen, which is as old as the last layout: on a shown page one frame of the ancestor's motion old (its transition asks for a frame at every refresh); longer only while the window is covered and nothing is seen |
 | A read between writes in a document that declares no transition until after the read, then names one inline (§ 6, DEBTS.md row) | The read lays nothing out, so the write's value is never the start and nothing starts |
 
 DEBTS.md's row "There are no CSS transitions" goes in the slice that makes
@@ -1085,8 +1107,21 @@ get (§ 6); what a running transition costs, and the reading's line
   colour going to `currentColor`, a rotation going to a translation (with
   no delay, a delay, a negative one, and born finished), each one start
   over its whole run and no frame owed after.
-- **Mutants written, not run**: `tools/test_transitions_mutants.py`, 62
-  breaks (the review's and both Codex rounds' fixes included) of transition.c, the
+- **Codex's third round on T2** (one commit on T2's branch): a length in
+  `rem` follows the root's font size, so motion of that one keeps every
+  longhand that may hold a length out of the comparison below the root
+  (§ 3, `FMovedDown.root_font`); an animation put on over a running
+  transition of the same longhand shows at once, as Chrome's does (§ 3,
+  t5 o01), which needed no change and has a case; and the start beneath an ancestor's
+  running transition, one layout old, is booked (§ 12, DEBTS.md row).
+  Cases, libflow's: a root animating its font size over a body in `px`
+  (no start in ten frames, a `10rem` width following to 200px), a root
+  transitioning it (its own transition only, the width following, nothing
+  at its end), a still root (a `rem` width's change transitions), and the
+  t5 o01 numbers (0.76 before, 0.2 at once and after the end, the
+  transition live until its end).
+- **Mutants written, not run**: `tools/test_transitions_mutants.py`, 65
+  breaks (the review's and the three Codex rounds' fixes included) of transition.c, the
   step, the records and their clock, N2, N1, yonder's style change events
   and its sheets, every anchor found once.
   `test_motion_mutants.py` and `test_web_animations_mutants.py` have

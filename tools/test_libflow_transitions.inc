@@ -642,6 +642,45 @@ static void transition_inherit_cases(void)
                0);
     expect_int("transitions: its lengths stand at the font size's own at once", trans_width(&t, "c"), 100);
     close_trans(&t);
+
+    // A length in `rem` moves with the root's font size, whatever font
+    // size lies between (Codex #921): the root animating it, body's own in
+    // px, the width neither compared nor started, following the root.
+    trans_open(&t, TR_STYLE "@keyframes fs{from{font-size:10px}to{font-size:20px}}"
+                            "html{animation:fs 160ms linear forwards}body{font-size:16px}"
+                            "#c{width:10rem;transition:width 1s linear}</style><div id=c></div>", 0);
+    for (uint64_t f = 1; f <= 10; f++)
+        trans_frame(&t, f * 16);
+    expect_int("transitions: an animated root font size starts nothing in a length in rem",
+               (long)trans_counts(&t).started, 0);
+    expect_int("transitions: a length in rem follows the root's animated font size", trans_width(&t, "c"), 200);
+    close_trans(&t);
+    // The root's font size transitioning: its own transition only.
+    trans_open(&t, "<!doctype html><html id=r><style>body{margin:0} div{width:100px;height:40px}"
+                   "html{transition:font-size 160ms linear;font-size:10px}html.big{font-size:20px}"
+                   "body{font-size:16px}#c{width:10rem;transition:width 1s linear}</style>"
+                   "<div id=c></div>", 0);
+    trans_set(&t, "r", "class", "big", 0);
+    for (uint64_t f = 1; f <= 6; f++)
+        trans_frame(&t, f * 16);
+    expect_int("transitions: a transitioning root font size starts its own transition only",
+               (long)trans_counts(&t).started, 1);
+    // Started at the first frame, 16 ms: 80 ms in at 96, so 15px.
+    expect_near("transitions: a length in rem follows the root's transitioning font size", trans_width(&t, "c"),
+                150, 2);
+    for (uint64_t f = 7; f <= 16; f++)
+        trans_frame(&t, f * 16);
+    expect_int("transitions: past the root font size's end, its lengths started nothing",
+               (long)trans_counts(&t).started, 1);
+    expect_int("transitions: and stand at the root's end font size", trans_width(&t, "c"), 200);
+    close_trans(&t);
+    // A root font size that does not move leaves a length in rem compared.
+    trans_open(&t, TR_STYLE "html{font-size:10px}#c{width:10rem;transition:width 1s linear}#c.w{width:20rem}"
+                            "</style><div id=c></div>", 0);
+    trans_set(&t, "c", "class", "w", 0);
+    expect_int("transitions: a length in rem under a still root font transitions",
+               (long)trans_counts(&t).started, 1);
+    close_trans(&t);
 }
 
 // ── What an animation keeps from the transitions (Codex #921) ───────────
@@ -722,6 +761,29 @@ static void transition_effect_cases(void)
     expect_int("transitions: a child taking an animated opacity by inherit starts nothing",
                (long)trans_counts(&t).started, 0);
     expect_near("transitions: and shows the parent's", trans_opacity(&t, "c"), trans_opacity(&t, "p"), 1);
+    close_trans(&t);
+
+    // An animation of a longhand a transition runs, put on part way: the
+    // animation's value shows at once, over the transition's, which runs
+    // on to its end unseen (Chrome t5 o01: 0.75 before, then 0.2 at 300,
+    // 900 and past the end; the transition is listed until its end).
+    trans_open(&t, TR_STYLE "@keyframes low{from,to{opacity:0.2}}#a{opacity:1;transition:opacity 1s linear}"
+                            "#a.out{opacity:0}#a.out.anim{animation:low 10s linear}</style><div id=a></div>", 0);
+    trans_set(&t, "a", "class", "out", 0);
+    for (uint64_t now = 16; now <= 256; now += 16)
+        trans_frame(&t, now);
+    // Started at the first frame, 16 ms: 240 ms in at 256.
+    expect_near("transitions: an opacity transition a quarter run", trans_opacity(&t, "a"), 760, 1);
+    trans_set(&t, "a", "class", "out anim", 260);
+    for (uint64_t now = 272; now <= 304; now += 16)
+        trans_frame(&t, now);
+    expect_int("transitions: an animation put on over a running transition shows at once", trans_opacity(&t, "a"),
+               200);
+    expect_int("transitions: the transition runs on beneath it", trans_counts(&t).live, 1);
+    for (uint64_t now = 320; now <= 1104; now += 16)
+        trans_frame(&t, now);
+    expect_int("transitions: past the transition's end, the animation's value", trans_opacity(&t, "a"), 200);
+    expect_int("transitions: and the transition has ended", trans_counts(&t).live, 0);
     close_trans(&t);
 }
 #undef TR_FADE
