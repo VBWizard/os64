@@ -95,9 +95,11 @@ every styled element to its style as of the last style change event. So:
   `display: none` to shown with a changed value, starts nothing. On the
   after-change side the same: an element styled `display: none` runs no
   transitions, as it runs no CSS animations (`animate`).
-- A property a CSS animation or script effect supplies, before the change
-  or after it, is not compared. The spec gives it the animation's value at
-  the current time on both sides, which are equal while the animation goes
+- A property an element's own CSS animation or script effect supplies,
+  before the change or after it, is not compared (for one above, see
+  "What an element takes of an animation above" below). The spec gives it
+  the animation's value at the current time on both sides, which are
+  equal while the animation goes
   on; the shown tree holds that value at an older time, so comparing it
   would start a transition nobody asked for. Chrome c10: `transition: all`
   beside an animation of `opacity` transitions `color` alone. SUPPLIES
@@ -127,33 +129,57 @@ every styled element to its style as of the last style change event. So:
   each element keeps those it takes from its parent: one inherited by
   default that it declares no value of its own for, or any it declares by
   `inherit` (a child that writes `opacity: inherit` takes its parent's
-  moving opacity). Those a CSS animation or a script's effect supplies are
-  not compared (equal on both sides, as above), and those a pending or
-  running transition moves take, on the after-change side, the ancestor's
-  after-change value. So a parent's animation starts nothing in a child
-  that takes the value, and a parent's transition starts the child's once,
-  at the change, and not again at each frame.
-  What the tree on screen shows because of an animation, the element's own
-  or one above, is never a before-change value: an animation taken off
-  since still names its longhands in the shown element's `FMovedDown`,
-  and they are not compared at that change either.
+  moving opacity). Those a pending or running transition moves take, on
+  the after-change side, the ancestor's after-change value, so a parent's
+  transition starts the child's once, at the change, and not again at
+  each frame.
+- **What an element takes of an animation above changes like any other
+  value at a style change**, put on or taken off, and a change that is
+  only the animation's time moving starts nothing (Chrome t14). Putting a
+  colour animation on the parent starts the child's colour transition
+  once (p01), and taking it off starts another, from the animation's
+  value to the parent's own (p07; two levels up the grandchild starts one
+  through a parent with no transition, and with a parent that transitions
+  too, both start, p12). The style pass carries down, beside the
+  longhands an animation supplies now (`FMovedDown.anim`), those of every
+  animation still on an element, in effect or not
+  (`FMovedDown.attached`, `f_motion_attached`), and the step
+  (`transitions_step`) does not compare a longhand the element takes of
+  an animation above while one stays on and supplied it on screen or
+  supplies it now: the frames between, the first frame after a delay
+  (nothing changed at the put-on), and the end with no fill. A
+  live record is left as it is when an animation arrives above it,
+  whatever the after-change value (`FTrChange.held`; p06, the record runs
+  on beneath the animation's value to its end, not cancelled and not
+  started again). What an element's own animation supplies is never
+  compared, now or on screen, put on or taken off (p05, p08: a colour
+  animation taken off its own element shows its colour at once, with a
+  transition of that colour declared).
 - **A length in `em` moves with its font size**, and the computed style
   keeps no mark of which lengths were worked from it (a value in `em`
   also comes by inheritance, through `calc()`, a keyframe or `var()`). So
-  `FMovedDown` follows the font size apart (`font`, `font_here`): while an
-  element's font size is one an animation in effect or a pending or
-  running transition moves, above it
-  or by its own animation (its own `font-size` declaration cutting the
-  chain only when it is absolute, `font_size_follows`), no longhand of it
-  that may hold a length (`may_hold_length`) is compared, and none is at
-  the change after that motion ends or is taken off. A length in `rem`
-  moves with the root element's font size instead, whatever lies
-  between, so that one is followed apart too (`root_font`, set at the
-  root and handed down with no descendant's own font size cutting it):
-  while motion moves the root's font size, and at the change after,
-  no longhand that may hold a length is compared below the root. The
-  lengths follow the font size as it moves (§ 12 has what
-  this leaves out). A
+  `FMovedDown` follows the font size apart (`font`, `font_here`,
+  `font_attached`; an element's own `font-size` declaration cuts the
+  chain only when it is absolute, `font_size_follows`). A length in
+  `rem` moves with the root element's font size instead, whatever lies
+  between, so that one is followed apart too (`root_font`,
+  `root_attached`, set at the root and handed down with no descendant's
+  own font size cutting them). While the element's own animation moves
+  its font size, no longhand of it that may hold a length
+  (`may_hold_length`) is compared (Chrome t14 p14: a `10em` width under
+  its own 30 px animation reads 300 px at once, nothing started; yonder's
+  keeps the value its base font size gave it there, a gap of the
+  animation's, so nothing starts either way). Under
+  motion above, the lengths take
+  the rule of an animation above: putting a font-size animation on the
+  parent, or on the root under a length in `rem`, starts the length's
+  transition once (Chrome t14 p09, p02), and the frames after start
+  nothing while the tree on screen had the font size moving. When the
+  font size's motion on screen has ended since, the lengths are `stale`
+  (`FTrChange.stale`): the tree's lengths are a frame behind its font
+  size there, so nothing starts from them, while a record of one answers
+  the change as any record does (one the put-on started is reversed to
+  the font size's own). § 12 has what this leaves out. A
   colour that is `currentColor` on both sides is the same value whatever
   colour it resolves to (`f_value_same`), so under `transition: all` an
   inherited colour's border and outline do not start transitions of their
@@ -861,9 +887,12 @@ a zoom, a frame) is in § 12 or follows a ruling (§ 14).
 | A transition through `auto` (`interpolate-size`) | Discrete: nothing starts (Chrome does the same without `interpolate-size`) |
 | A custom property (DEBTS.md row): nothing registers one, `@property` and `CSS.registerProperty` included | `transition: --x 1s` starts nothing; the value changes at once |
 | `transition-*` on the SVG documents yonder shows as pages | As the HTML page's, untested |
-| An inherited value a parent's CSS animation moves (Chrome t4 p01, p03) | The child's transition of it starts nothing: the after-change style inherits from the parent's after-change style, Transitions 1 § 3. Chrome restarts the child's transition about once a duration (4 runs in 60 frames under an infinite 1 s colour animation, one at a time) |
+| An inherited value a parent's CSS animation moves (Chrome t4 p01, p03) | The child's transition of it starts nothing while the animation runs (putting it on and taking it off start one each, § 3): the after-change style inherits from the parent's after-change style, Transitions 1 § 3. Chrome restarts the child's transition about once a duration (4 runs in 60 frames under an infinite 1 s colour animation, one at a time) |
 | An inherited value a parent's transition moves (Chrome t4 p02) | The child's transition starts once, as Chrome's; when it ends while the parent's still runs, the next starts a layout after the end, where Chrome's starts at the end's frame (by 1100 ms of a 1 s parent and a 300 ms child: 3 runs, Chrome 4) |
-| A length while its element's font size moves, by an animation or a transition above it or its own animation, and every length below the root while the root's font size moves (§ 3, DEBTS.md row) | Not compared, whether or not it is in `em` or `rem`: it follows the font size and starts nothing. A change of it made while the font size moves (a class that widens a box in `px`) jumps; under a moving root font size, that is any length change anywhere in the document. Under a transitioning font size above, the specification's after-change style would start the element's own transition of an `em` length once, to the value at the end font size; yonder's follows the font size instead |
+| A font-size animation taken off above, with a length in `em` below it, or off the root with one in `rem` (§ 3, DEBTS.md row) | Nothing starts: the length stands at the font size's own at once, and a record of it still running is reversed to that. Chrome 159 starts a transition from the animated font size's value (t14 p10: a `10em` width under a 30 px animation taken off a 10 px parent reads 300 px, then 270 px ten frames on; p11, the root's under `10rem`, 279 px). yonder's tree on screen holds the lengths a frame behind the font size there, so a compare would start a small transition from a stale value |
+| A colour animation put on above whose first value is the child's own (a `to` keyframe alone; t14 p04) | Nothing starts: the value is the same at the change, and the frames after are the animation's time moving. Chrome starts one at the animation's first frame (255 to 253 of blue ten frames on), and never again |
+| A brief animation put on above that ends with no fill while the child's transition the put-on started runs (t14 p13) | The end starts nothing in its frame; the next frame reverses the child's record back to its own value. Chrome lets the record run on to its end and then shows the element's own value at once |
+| A length while its element's own animation moves its font size, or while the tree on screen had its font size moving by motion above, and every length below the root while the root's font size moves (§ 3, DEBTS.md row) | Starts nothing, whether or not it is in `em` or `rem`. A change of it made while the font size moves (a class that widens a box in `px`) jumps; under a moving root font size, that is any length change anywhere in the document. Under a transitioning font size above, the specification's after-change style would start the element's own transition of an `em` length once, to the value at the end font size; yonder's follows the font size instead |
 | A transition that starts on an element taking a longhand from an ancestor whose transition of it runs (§ 3, DEBTS.md row) | It starts from the value in the tree on screen, which is as old as the last layout: on a shown page one frame of the ancestor's motion old (its transition asks for a frame at every refresh); longer only while the window is covered and nothing is seen |
 | A read between writes in a document that declares no transition until after the read, then names one inline (§ 6, DEBTS.md row) | The read lays nothing out, so the write's value is never the start and nothing starts |
 | The order of `transitionrun` and `transitionstart` among records one frame sends (§ 7) | yonder's composite order (tree order, then the order made, then the longhand by code point); Chrome's differs, and for elements is not the same from one load to the next (t3 o01 to o05) |
@@ -1234,11 +1263,36 @@ get (§ 6); what a running transition costs, and the reading's line
   over a running transition retargets from its value then; an item of no
   time beside one with time starts nothing, Chrome t14 p03; animations off
   keep a CSS animation's record, which runs on from its start when they
-  come back on), four breaks' texts were made to build, and two were
+  come back on), four breaks' texts were made to build, and one was
   dropped as equivalent: an outdated record a later layout keeps has its
-  end equal to its element's value there, so laying it changes nothing;
-  and what a shown element's own animation supplies is already in its
-  `FMovedDown`, which the step leaves out too.
+  end equal to its element's value there, so laying it changes nothing.
+  Two survivors were no missing case but a rule: leaving out what an
+  animation above supplies, or a length while the root's font size
+  moves, on the AFTER side changed nothing the cases could see, because
+  the shown side left the same longhands out at every frame after; the
+  one layout they decided alone was the put-on, where they kept the
+  child from starting. Chrome starts it, so the ruling was to match.
+- **The put-on ruling on #921** (one commit on T2's branch): what an
+  element takes of an animation above changes like any other value at a
+  style change, put on (Chrome t14 p01, p02, p09) or taken off (p07,
+  p12), and the animation's time moving starts nothing (§ 3,
+  `FMovedDown.attached`, `f_motion_attached`, `FTrChange.held`); a live
+  record is left as it is when an animation arrives above it (p06), and
+  what the element's own animation supplied is never compared (p05, p08),
+  which the shown element's own effect now decides alone, so the break
+  that removes it is a catch again (the cases p07 beside p08 tell the
+  two apart). Lengths under a font size whose motion on screen has
+  ended since are `stale` rather than left out (`FTrChange.stale`). Divergences written
+  in § 12: a font-size animation taken off above (p10, p11), an
+  animation whose first value is the child's own (p04), and a brief one
+  ending with no fill over the put-on's record (p13). Cases, libflow's:
+  colour put on and taken off, two levels up with and without a
+  transitioning parent between, its own taken off, a first value the
+  child's own, a delay ending, a brief animation ending, a running
+  record left, a font size put on and taken off (and taken off while its
+  length runs), a length's record left under a font size put on, a font
+  size's delay ending above and the root's, its own font size's
+  animation (p14), and the root's put on and taken off under `rem`.
 
 ### T3, events
 
