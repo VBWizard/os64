@@ -120,6 +120,11 @@ struct HDoc {
      * detached nodes and template contents. Zero rules out explicit owners;
      * reclaiming such a node must remove its contribution. */
     size_t form_inputs;
+    /* Declarative templates whose document is this one that something
+     * still referred to as they left an open stack, and so were left
+     * charged rather than freed (h_stack_leave, the census's
+     * `templates_kept`). */
+    size_t templates_kept;
     size_t max_depth;   /* the parse's limit on open elements: see h_depth_limit */
     /* The input and work limits the arena's own parser was given, which a
      * parser of a document of its own in this arena takes per open: what
@@ -403,13 +408,22 @@ struct os64_html_parser {
     size_t templates_n, templates_cap;
     HNode *form, *head;
     const HNode *fragment_context; /* borrowed read-only for this isolated parse */
-    /* A fragment parse that allows declarative shadow roots: its caller's
-     * policy, borrowed for the parse. NULL for every other parse. A
-     * declarative template is on the open stack and in no tree, and its
+    /* A parse that allows declarative shadow roots: its caller's policy,
+     * borrowed for the parse (a fragment parse's argument, or a document
+     * parse's os64_html_options_t.declarative). NULL for every other parse.
+     * A declarative template is on the open stack and in no tree, and its
      * `template_contents` is the root it made (its host's, not the
-     * template's: the fragment's word names the host). It is cleared as the
-     * template leaves the stack, before the stack's reference to it goes. */
+     * template's: the root's word names the host). h_stack_leave clears it
+     * as the template leaves the stack, and in a document parse frees the
+     * template at the end of the token (`left_templates`). */
     const os64_html_declarative_t *declarative;
+    /* Declarative templates that have left the open stack in the token
+     * being processed and that nothing else refers to, linked through
+     * `next` (a template in no tree has no sibling to name there). h_tree
+     * frees them once the token's handler has returned, and the parser's
+     * release frees what its own trim left: a handler may still read the
+     * node it has just popped, as the pop-until-a-template loops do. */
+    HNode *left_templates;
     bool started, eof_sent, previous_cr, form_borrowed;
     unsigned char prescan[1024];
     size_t prescan_len;
@@ -469,7 +483,14 @@ void h_slots_forget(HDoc *d, const HNode *root);
 void h_slots_note(HDoc *d, const os64_html_change_t *c);
 void h_slots_mark(HDoc *d, const HNode *root);
 void d_shadow_link(HDoc *d, HNode *host, HNode *root, uint8_t options);
+/* A root has just been attached to `host` in a document a reader may be
+ * reading: the change log gets one CHILDREN entry on the host, nothing
+ * added or removed, at the version as it stands. The listener is told
+ * nothing: DOM queues no mutation record for attaching a root. */
+void d_shadow_attached(HDoc *d, HNode *host);
 void d_shadows_arrived(HDoc *d, HNode *root);
+/* Frees a node that is in no tree, no unit and no list, alone. */
+void d_node_free(HDoc *d, HNode *n);
 void *d_node_alloc(HDoc *d, size_t size, int64_t *why);
 void d_transfer_blocks(HDoc *to, HDoc *from);
 HDoc *d_xml_document_new(size_t budget, size_t depth, int64_t *why);
@@ -599,22 +620,29 @@ bool h_nodes_push(os64_html_parser_t *p, HNodes *list, HNode *n);
 /* These helpers balance the parser-owned references without collecting
  * transient token-algorithm pointers. */
 void h_nodes_trim(os64_html_parser_t *p, HNodes *list, size_t length);
-/* `n` leaving the open stack of a parse that allows declarative roots (the
- * callers test os64_html_parser.declarative first, so any other parse pays
- * one pointer test a pop). A declarative template's contents are its host's
- * root: it lets go of them here, before the stack's reference to it goes.
- * A walk or a collection starting at the template would enter the root,
- * climb from it to the host (the root's word names the host, not the
- * template), clear host->shadow_root and go on to free the host's tree. No
- * such walk starts today: the template was never linked, so no removal
- * queues it as a unit, and no verb hands it out; it is charged, unattached,
- * until its document goes. The guard keeps a later walk that does reach it
- * from taking the host with it. */
-static inline void h_stack_leave(HNode *n)
+/* A template element a declarative template made: its contents are a
+ * shadow root, whose word names the host, where an ordinary template's
+ * contents name the template. */
+static inline bool h_declarative_template(const HNode *n)
 {
-    if (n && n->template_contents && (const HNode *)*h_word(n->template_contents) != n)
-        n->template_contents = NULL;
+    return n->template_contents && (const HNode *)*h_word(n->template_contents) != n;
 }
+/* `n` leaving the open stack of a parse that allows declarative roots, in
+ * place of the stack dropping its reference (the callers test
+ * os64_html_parser.declarative first, so any other parse pays one pointer
+ * test a pop). A declarative template lets go of its contents, its host's
+ * root, before the stack's reference goes: a walk or a collection starting
+ * at the template would enter the root, climb from it to the host and free
+ * the host's tree. Then, in a document parse, the template is freed alone
+ * if the stack's reference was the last, at the end of the token
+ * (`left_templates`), and otherwise kept charged and counted
+ * (HDoc.templates_kept). A fragment parse keeps it: its temporary
+ * document is freed whole, and its copy indexes nodes by their count at
+ * birth (fragment.c), which a free would make collide. */
+void h_stack_leave(os64_html_parser_t *p, HNode *n);
+/* Frees `left_templates` (h_stack_leave): no handler is running that may
+ * still hold one. */
+void h_templates_free(os64_html_parser_t *p);
 void h_ref_set(os64_html_parser_t *p, HNode **slot, HNode *node);
 HNode *h_current(os64_html_parser_t *p);
 /* Keep the ordinary document dispatch to one current-node call. */

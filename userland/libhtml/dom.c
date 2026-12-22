@@ -356,6 +356,7 @@ void os64_html_census(const os64_html_document_t *doc, os64_html_census_t *out)
     if (doc == NULL)
         return;
     HDoc *d = (HDoc *)doc;
+    out->templates_kept = d->templates_kept;
     for (HDoc *arena = d->group ? d->group->first : d; arena; arena = d->group ? arena->group_next : NULL) {
         for (HNode *n = arena->live_nodes; n; n = h_meta(n)->live_next) {
             if (d_node_document_owner(n) != d)
@@ -440,6 +441,7 @@ static void node_free(HDoc *d, HNode *n)
         h_slot_poison(n);
     }
 }
+void d_node_free(HDoc *d, HNode *n) { node_free(d, n); }
 static void subtree_free(HDoc *d, HNode *root)
 {
     for (HDoc *member = d->group ? d->group->first : d; member;
@@ -1714,6 +1716,11 @@ void d_shadow_link(HDoc *d, HNode *host, HNode *root, uint8_t options)
     d->shadows = true;
     h_slots_mark(d, root);
 }
+void d_shadow_attached(HDoc *d, HNode *host)
+{
+    os64_html_change_t change = {.kind = OS64_HTML_CHANGE_CHILDREN, .target = host, .version = d->version};
+    log_change(d, &change);
+}
 /* The shadow roots in `root`'s subtree have just become `d`'s (adopted, or
  * a fragment parse's copy handed over): `d` has shadow roots, and each
  * root's first assignment is one to report. */
@@ -2687,9 +2694,7 @@ os64_html_node_t *os64_html_attach_shadow(os64_html_document_t *doc, os64_html_n
     HNode *root = shadow_new(d, host, options, &why);
     if (root) {
         d_version_advance(d);
-        os64_html_change_t change = {.kind = OS64_HTML_CHANGE_CHILDREN, .target = host,
-                                     .version = d->version};
-        log_change(d, &change);
+        d_shadow_attached(d, host);
     }
     say(status, why);
     return root;

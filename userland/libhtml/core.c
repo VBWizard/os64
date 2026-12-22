@@ -790,9 +790,36 @@ void h_nodes_trim(os64_html_parser_t *p, HNodes *list, size_t length)
     while (list->n > length) {
         HNode *n = list->v[--list->n];
         if (p->declarative && list == &p->stack)
-            h_stack_leave(n);
-        if (n)
+            h_stack_leave(p, n);
+        else if (n)
             d_ref(p->d, n, true, false);
+    }
+}
+void h_stack_leave(os64_html_parser_t *p, HNode *n)
+{
+    if (!n)
+        return;
+    bool declarative = h_declarative_template(n);
+    if (declarative)
+        n->template_contents = NULL;
+    d_ref(p->d, n, true, false);
+    if (!declarative || p->fragment_context)
+        return;
+    const HMeta *m = h_meta(n);
+    if (m->parser_refs || m->holds) {
+        d_node_document_owner(n)->templates_kept++;
+        return;
+    }
+    n->next = p->left_templates;
+    p->left_templates = n;
+}
+void h_templates_free(os64_html_parser_t *p)
+{
+    while (p->left_templates) {
+        HNode *n = p->left_templates;
+        p->left_templates = n->next;
+        n->next = NULL;
+        d_node_free(p->d, n);
     }
 }
 void h_ref_set(os64_html_parser_t *p, HNode **slot, HNode *n)
@@ -1077,7 +1104,7 @@ os64_html_options_t os64_html_options_default(void)
      * parser work. Refusal tests use smaller explicit limits
      * (tools/test_html_driver.c); measured costs are recorded in LIBHTML.md. */
     return (os64_html_options_t){NULL, 8u * 1024u * 1024u, 64u * 1024u * 1024u, 512, 100000000,
-                                 false};
+                                 false, NULL};
 }
 /* Where HDoc.id comes from: a count of the documents the program has begun.
  * It does not come round. A mark given out twice could sit on two live
@@ -1179,6 +1206,7 @@ os64_html_parser_t *os64_html_parser_new(const os64_html_options_t *options)
     p->root = &d->root;
     p->html = &d->html;
     p->opt = opt;
+    p->declarative = opt.declarative;
     p->frameset_ok = true;
     p->utf16_byte = -1;
     d->root.kind = OS64_HTML_DOCUMENT;
@@ -1275,7 +1303,8 @@ os64_html_parser_t *os64_html_parser_for_document(os64_html_document_t *doc, os6
 /* AN ARRIVAL: a second parser with the page parser's behaviour, for a
  * document that comes to a window whose arena already holds one. It makes
  * its document node here, so no caller can hand it one already used, and
- * its encoding and scripting are `options`' as the page parser's are; its
+ * its encoding, scripting and declarative policy are `options`' as the
+ * page parser's are; its
  * limits are the arena's. One at a time, and only once the arena's own
  * parse is over: the promote makes it the arena's parser. */
 os64_html_parser_t *os64_html_parser_for_arrival(os64_html_document_t *doc, const os64_html_options_t *options,
@@ -1307,6 +1336,7 @@ os64_html_parser_t *os64_html_parser_for_arrival(os64_html_document_t *doc, cons
     }
     p->opt.charset = asked.charset ? p->charset_label.s : NULL;
     p->opt.scripting = asked.scripting;
+    p->opt.declarative = p->declarative = asked.declarative;
     d->arrival = p;
     if (status)
         *status = OS64_HTML_OK;
@@ -1710,6 +1740,7 @@ static os64_html_document_t *release(os64_html_parser_t *p)
      * transfer drops protection for parser references at a stable boundary. */
     h_nodes_trim(p, &p->stack, 0);
     h_nodes_trim(p, &p->formatting, 0);
+    h_templates_free(p);
     h_ref_set(p, &p->head, NULL);
     h_ref_set(p, &p->form, NULL);
     h_ref_set(p, &p->script, NULL);
