@@ -440,6 +440,7 @@ void h_slots_forget(HDoc *d, const HNode *root);
 void h_slots_note(HDoc *d, const os64_html_change_t *c);
 void h_slots_mark(HDoc *d, const HNode *root);
 void d_shadow_link(HDoc *d, HNode *host, HNode *root, uint8_t options);
+void d_shadows_arrived(HDoc *d, HNode *root);
 void *d_node_alloc(HDoc *d, size_t size, int64_t *why);
 void d_transfer_blocks(HDoc *to, HDoc *from);
 HDoc *d_xml_document_new(size_t budget, size_t depth, int64_t *why);

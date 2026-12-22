@@ -1515,8 +1515,7 @@ int64_t os64_html_adopt(os64_html_document_t *destination, HNode *document, HNod
         if (from != to) d_ranges_adopted(from, to);
         /* Existing node serials belong to their allocation arenas. Slot
          * caches also key by node identity, so no serial is reassigned. */
-        for (HNode *n = node; n; n = lifetime_next(node, n))
-            if (n->shadow_root) { to->shadows = true; h_slots_mark(to, n->shadow_root); }
+        d_shadows_arrived(to, node);
         moved(from);
         if (from != to) moved(to);
     }
@@ -1708,6 +1707,17 @@ void d_shadow_link(HDoc *d, HNode *host, HNode *root, uint8_t options)
     root->xml_document = host->xml_document;
     d->shadows = true;
     h_slots_mark(d, root);
+}
+/* The shadow roots in `root`'s subtree have just become `d`'s (adopted, or
+ * a fragment parse's copy handed over): `d` has shadow roots, and each
+ * root's first assignment is one to report. */
+void d_shadows_arrived(HDoc *d, HNode *root)
+{
+    for (HNode *n = root; n; n = lifetime_next(root, n))
+        if (n->shadow_root) {
+            d->shadows = true;
+            h_slots_mark(d, n->shadow_root);
+        }
 }
 static HNode *shadow_new(HDoc *d, HNode *host, uint8_t options, int64_t *why)
 {

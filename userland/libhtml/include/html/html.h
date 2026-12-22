@@ -1108,7 +1108,9 @@ os64_html_node_t *os64_html_parse_fragment_root(os64_html_document_t *doc,
  * from `shadowrootmode` and the presence of `shadowrootdelegatesfocus`,
  * `shadowrootclonable` and `shadowrootserializable`; it is marked
  * OS64_HTML_SHADOW_DECLARATIVE. Any other template is an ordinary one.
- * A NULL `declarative` is os64_html_parse_fragment. */
+ * The roots come back attached to their hosts in the fragment, and the
+ * document counts as having shadow roots from then. A NULL `declarative`
+ * is os64_html_parse_fragment. */
 typedef struct {
     /* True when `host`'s custom element definition disables shadow roots,
      * which only the caller can know: asked once per template that passed

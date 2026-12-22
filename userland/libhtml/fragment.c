@@ -143,8 +143,10 @@ static HNode *pack_node(os64_html_parser_t *p, const HNode *from, bool root)
     return n;
 }
 /* The parse's root comes back as a DocumentFragment, or (keep_root) as the
- * element it is, with the attributes the markup's start tags gave it. */
-static HNode *copy_result(os64_html_parser_t *p, const HNode *root, size_t maximum, bool keep_root)
+ * element it is, with the attributes the markup's start tags gave it. A
+ * host's shadow root comes with it, before its children; `roots` says
+ * whether any did. */
+static HNode *copy_result(os64_html_parser_t *p, const HNode *root, size_t maximum, bool keep_root, bool *roots)
 {
     if (!maximum || maximum > SIZE_MAX / sizeof(FPair)) {
         h_refuse(p, OS64_HTML_ARENA_EXHAUSTED);
@@ -162,13 +164,15 @@ static HNode *copy_result(os64_html_parser_t *p, const HNode *root, size_t maxim
         return NULL;
     size_t count = 1;
     /* Breadth first copying keeps the C stack independent of tree depth.
-     * Template fragments are separate nodes with a host rather than parent. */
+     * Template contents and shadow roots are separate nodes with a host
+     * rather than a parent; an element has at most one of the two. */
     for (size_t i = 0; i < count && !p->status->refusal; i++) {
         const HNode *from = pairs[i].from;
         HNode *to = pairs[i].to;
-        const HNode *child = from->template_contents ? from->template_contents : from->first_child;
-        bool contents = from->template_contents != NULL;
-        for (; child; child = contents ? NULL : child->next) {
+        const HNode *shadow = from->shadow_root;
+        bool contents = !shadow && from->template_contents != NULL;
+        const HNode *child = shadow ? shadow : contents ? from->template_contents : from->first_child;
+        for (; child; child = child == shadow ? from->first_child : contents ? NULL : child->next) {
             if (!h_work(p, 1))
                 break;
             if (count == maximum) {
@@ -185,7 +189,13 @@ static HNode *copy_result(os64_html_parser_t *p, const HNode *root, size_t maxim
             pairs[count] = (FPair){child, copy};
             map[h_meta(child)->ordinal] = copy;
             depth[count++] = depth[i] + 1;
-            if (contents) {
+            if (child == shadow) {
+                to->shadow_root = copy;
+                *h_word(copy) = (size_t)to;
+                copy->shadow = shadow->shadow;
+                copy->xml_document = to->xml_document;
+                *roots = true;
+            } else if (contents) {
                 to->template_contents = copy;
                 *h_word(copy) = (size_t)to;
             } else
@@ -333,7 +343,8 @@ parsed:
     copier.html = &stage->html;
     copier.opt.max_work = max_work;
     stage->pub.work = temp->pub.work;
-    out = copy_result(&copier, &temp->html, temp->pub.node_count, keep_root);
+    bool roots = false;
+    out = copy_result(&copier, &temp->html, temp->pub.node_count, keep_root, &roots);
     if (work)
         *work = stage->pub.work;
     why = stage->pub.refusal;
@@ -347,6 +358,10 @@ parsed:
         owner->pub.peak_arena_bytes = peak;
     d_document_walk(out, stage->node_document);
     d_transfer_blocks(owner, stage);
+    /* The roots are the owner's once their blocks are, and not before: a
+     * mark is kept on the document that owns the root. */
+    if (roots)
+        d_shadows_arrived(owner, out);
 done:
     if (stage)
         os64_html_document_free(&stage->pub);
