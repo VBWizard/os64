@@ -8527,6 +8527,7 @@ static uint32_t *stand_in_shot(void) {
 #include "test_yonder_svg_images.inc"
 #include "test_yonder_canvas.inc"
 #include "test_yonder_animation.inc"
+#include "test_yonder_transitions.inc"
 #include "test_yonder_data_pictures.inc"
 #include "test_yonder_picture_sizes.inc"
 #include "test_yonder_image_cache.inc"
@@ -22687,6 +22688,14 @@ int main(void)
         printf("yonder animation: %u checks, %u failures\n",checks,failures);
         return failures ? 1 : 0;
     }
+    if(getenv("YONDER_TRANSITIONS_ONLY")) {
+        transitions_window_cases();
+        os64_text_font_release(probe_font);
+        check(os64_text_destroy(probe_text)==OS64_FONT_OK,"transitions: text released");
+        check(live==0,"transitions: heap empty");
+        printf("yonder transitions: %u checks, %u failures\n",checks,failures);
+        return failures ? 1 : 0;
+    }
     if(getenv("YONDER_INTERFACE_ONLY")) {
         interface_font_cases();
         os64_text_font_release(probe_font);
@@ -22759,6 +22768,7 @@ int main(void)
     }
     pointer_window_cases();
     animation_window_cases();
+    transitions_window_cases();
     classic_browser_cases();
     address_key_cases();
     interface_font_cases();

@@ -64,11 +64,27 @@ static garb_clock_t clock_at(const flow_animation_t *a, double local, bool backw
 
 // ── The timeline ────────────────────────────────────────────────────────
 
-// One CSS animation: its element (and its ::before or ::after, when the
+// The styles transitions started with (internal.h): counted by the records
+// that refer to them, freed by the last.
+struct FTransitionStyles {
+    int32_t refs;
+    FArena arena;
+    FResolved styles[2];
+};
+
+// One CSS animation or one CSS transition: its element (and its ::before
+// or ::after, when the
 // pseudo-element's style animates: the element is what lives from layout to
 // layout, and the pseudo-element is made anew each time) and name, and its
 // clock — while it is paused, the local time it holds, else when its local
-// time was 0 and how fast it runs.
+// time was 0 and how fast it runs. A transition (`transition`) is named by
+// its longhand (`prop`); its timing is its duration, already shortened by
+// its reversing factor, its delay and its easing; its start and end values
+// are `block`'s two styles, its reversing-adjusted start value style
+// `rfrom` of `rblock` (TRANSITIONS.md § 4); while PENDING it is
+// paused at local time 0; `cancel_ms` is when it was cancelled;
+// `reported` when a frame's update has seen it finished or cancelled
+// (flow_timeline_settle), and the next layout leaves it out.
 struct FRecord {
     const os64_html_node_t *node;
     garb_pseudo_t pseudo;       // GARB_PSEUDO_NONE for the element's own
@@ -91,6 +107,17 @@ struct FRecord {
     int32_t place;              // its place in its element's list
     int32_t index;              // its place in its timeline's records
     FRecord *next;              // its element's next record
+    bool transition;
+    garb_prop_t prop;
+    FTrState state;
+    // reported: a frame's update has seen it finished or cancelled.
+    // outdated: a layout that did not compare left it finished with its
+    // end not its element's value (F_TR_OUTDATE).
+    bool born_finished, reported, outdated;
+    double factor, cancel_ms;
+    garb_easing_t easing;
+    FTransitionStyles *block, *rblock;
+    int32_t rfrom;
     uint32_t len;
     char name[];
 };
@@ -107,12 +134,28 @@ struct flow_timeline {
     // one's index in `records`, in their order, room for `cap`.
     int32_t *seen, nseen;
     // node -> its first record: the element's own, its ::before's, its
-    // ::after's, by garb_pseudo_t.
+    // ::after's, by garb_pseudo_t; and its first transition record, a
+    // chain of its own (an element's, never a pseudo-element's: DEBTS.md).
     FMap by_node[GARB_PSEUDO_AFTER + 1];
+    FMap transitions;
+    int32_t ntransitions;       // transition records, of `n`
     const flow_timeline_t *from;
     bool *met;                  // which of `from`'s records a name took
     uint64_t next_id;           // the last record id given, carried on from `from`
+    // The layout's time and whether it keeps the CSS animations no name
+    // took (f_timeline_begin), which go with `from`.
+    double now;
+    bool keep_css;
+    flow_transition_counts_t counts;    // carried on from `from`, but `live`
 };
+
+static void styles_release(FTransitionStyles *b)
+{
+    if (b != NULL && --b->refs == 0) {
+        f_arena_free(&b->arena);
+        os64_free(b);
+    }
+}
 
 flow_timeline_t *flow_timeline_new(const os64_html_document_t *doc)
 {
@@ -128,6 +171,8 @@ void flow_timeline_free(flow_timeline_t *t)
         return;
     for (int32_t i = 0; i < t->n; i++) {
         os64_html_release(t->doc, t->records[i]->node);
+        styles_release(t->records[i]->block);
+        styles_release(t->records[i]->rblock);
         os64_free(t->records[i]);
     }
     os64_free(t->records);
@@ -135,6 +180,7 @@ void flow_timeline_free(flow_timeline_t *t)
     os64_free(t->met);
     for (int k = 0; k <= GARB_PSEUDO_AFTER; k++)
         f_map_free(&t->by_node[k]);
+    f_map_free(&t->transitions);
     os64_free(t);
 }
 
@@ -144,8 +190,9 @@ int32_t f_timeline_records(const flow_timeline_t *t)
 }
 
 // What a script sees leaves out a pseudo-element's records (DEBTS.md: a
-// CSSAnimation of one wants its pseudoElement, and its events theirs), by
-// the index record_add keeps, since a script asks for every one each step.
+// CSSAnimation of one wants its pseudoElement, and its events theirs) and
+// the transitions', by the index record_add keeps, since a script asks for
+// every one each step.
 int32_t flow_timeline_size(const flow_timeline_t *t)
 {
     return t != NULL ? t->nseen : 0;
@@ -191,13 +238,16 @@ int32_t f_timeline_elements(const flow_timeline_t *t)
     return n;
 }
 
-flow_timeline_t *f_timeline_begin(const flow_timeline_t *from)
+flow_timeline_t *f_timeline_begin(const flow_timeline_t *from, double now, bool keep_css)
 {
     flow_timeline_t *t = flow_timeline_new(from->doc);
     if (t == NULL)
         return NULL;
     t->from = from;
     t->next_id = from->next_id;
+    t->now = now;
+    t->keep_css = keep_css;
+    t->counts = from->counts;
     if (from->n > 0 && (t->met = os64_calloc((size_t)from->n, sizeof(*t->met))) == NULL) {
         os64_free(t);
         return NULL;
@@ -207,9 +257,9 @@ flow_timeline_t *f_timeline_begin(const flow_timeline_t *from)
 
 // A record of `n` (or its pseudo-element `pseudo`) named `name`, holding
 // `n`, with the times of `was` when it carries one on and none when it
-// starts; NULL on no memory.
+// starts, among those a script sees when `listed`; NULL on no memory.
 static FRecord *record_add(flow_timeline_t *t, const os64_html_node_t *n, garb_pseudo_t pseudo,
-                           const char *name, uint32_t len, const FRecord *was)
+                           const char *name, uint32_t len, const FRecord *was, bool listed)
 {
     if (t->n == t->cap) {
         int32_t grown = t->cap > 0 ? t->cap * 2 : 16;
@@ -250,7 +300,7 @@ static FRecord *record_add(flow_timeline_t *t, const os64_html_node_t *n, garb_p
         r->rate = 1;
     }
     os64_html_hold(t->doc, n);
-    if (pseudo == GARB_PSEUDO_NONE)
+    if (listed)
         t->seen[t->nseen++] = t->n;
     t->records[t->n++] = r;
     return r;
@@ -372,8 +422,9 @@ bool f_timeline_element(flow_timeline_t *t, const os64_html_node_t *n, garb_pseu
     int32_t k = 0;
     for (const FRecord *r = f_map_get(&t->from->by_node[pseudo], n); r != NULL; r = r->next)
         old[k++] = (Named){r->name, r->len, r->place, r};
+    const FAnimation *css = m->anims + m->ntr;
     for (int32_t i = 0; i < m->ncss; i++)
-        names[i] = (Named){m->anims[i].timing.name.text, m->anims[i].timing.name.len, i, NULL};
+        names[i] = (Named){css[i].timing.name.text, css[i].timing.name.len, i, NULL};
     sort_named(old, tmp, nold);
     sort_named(names, tmp, m->ncss);
     for (int32_t a = nold - 1, b = m->ncss - 1; a >= 0 && b >= 0;) {
@@ -397,9 +448,10 @@ bool f_timeline_element(flow_timeline_t *t, const os64_html_node_t *n, garb_pseu
     names = tmp;
     bool ok = true;
     for (int32_t b = 0; ok && b < m->ncss; b++) {
-        FAnimation *an = &m->anims[names[b].order];
+        FAnimation *an = &m->anims[m->ntr + names[b].order];
         const FRecord *was = names[b].record;
-        FRecord *r = record_add(t, n, pseudo, an->timing.name.text, an->timing.name.len, was);
+        FRecord *r = record_add(t, n, pseudo, an->timing.name.text, an->timing.name.len, was,
+                                pseudo == GARB_PSEUDO_NONE);
         if (r == NULL) {
             ok = false;
             break;
@@ -433,11 +485,266 @@ bool f_timeline_element(flow_timeline_t *t, const os64_html_node_t *n, garb_pseu
     if (!ok)
         return false;
     FRecord *head = NULL;
-    for (int32_t i = m->ncss - 1; i >= 0; i--) {
+    for (int32_t i = m->ntr + m->ncss - 1; i >= m->ntr; i--) {
         m->anims[i].record->next = head;
         head = m->anims[i].record;
     }
     return head == NULL || f_map_put(&t->by_node[pseudo], n, head);
+}
+
+// ── Transition records (TRANSITIONS.md §§ 4, 7) ─────────────────────────
+
+// Where a transition's local time ends: its delay and its duration, the
+// factor already in it.
+static double tr_end(const FRecord *r)
+{
+    return r->delay_ms + r->duration_ms;
+}
+
+// Its state at `now`: a running one past its end is finished.
+static FTrState tr_state(const FRecord *r, double now)
+{
+    if (r->state == F_TR_RUNNING && local_time(r, now) >= tr_end(r))
+        return F_TR_FINISHED;
+    return r->state;
+}
+
+// Its eased progress at `now`: 0 while pending and through its delay, 1
+// at and past its end (fill backwards, Transitions 1 § 3).
+static double tr_progress(const FRecord *r, double now)
+{
+    double local = local_time(r, now);
+    if (r->state == F_TR_FINISHED || local >= tr_end(r))
+        return 1;
+    if (local < r->delay_ms || r->duration_ms <= 0)
+        return garb_ease(&r->easing, 0, true);
+    return garb_ease(&r->easing, (local - r->delay_ms) / r->duration_ms, false);
+}
+
+// Finished at `now`: its end is the layout's time, so a frame's update
+// sees it cross into after (§ 6, one rule for the three doors).
+static void tr_finish(FRecord *r, double now)
+{
+    r->state = F_TR_FINISHED;
+    r->paused = false;
+    r->hold = 0;
+    r->rate = 1;
+    r->start = now - tr_end(r);
+}
+
+void f_transition_styles_release(FTransitionStyles *b)
+{
+    styles_release(b);
+}
+
+static void styles_retain(FTransitionStyles *b)
+{
+    if (b != NULL)
+        b->refs++;
+}
+
+// Record `was` of the timeline the layout reads, carried into `t` with its
+// clock, its values and its state, put first in its element's chain; NULL
+// on no memory.
+static FRecord *tr_carry(flow_timeline_t *t, const FRecord *was)
+{
+    FRecord *r = record_add(t, was->node, was->pseudo, was->name, was->len, was, false);
+    if (r == NULL)
+        return NULL;
+    r->transition = true;
+    r->prop = was->prop;
+    r->state = was->state;
+    r->born_finished = was->born_finished;
+    r->reported = was->reported;
+    r->outdated = was->outdated;
+    r->factor = was->factor;
+    r->cancel_ms = was->cancel_ms;
+    r->easing = was->easing;
+    r->block = was->block;
+    r->rblock = was->rblock;
+    r->rfrom = was->rfrom;
+    styles_retain(r->block);
+    styles_retain(r->rblock);
+    t->ntransitions++;
+    r->next = f_map_get(&t->transitions, r->node);
+    return f_map_put(&t->transitions, r->node, r) ? r : NULL;
+}
+
+bool f_timeline_has_transitions(const flow_timeline_t *t, const os64_html_node_t *n)
+{
+    const flow_timeline_t *from = t != NULL ? t->from : NULL;
+    return from != NULL && from->ntransitions > 0 && (n == NULL || f_map_get(&from->transitions, n) != NULL);
+}
+
+int32_t f_timeline_transitions_of(const flow_timeline_t *t, const os64_html_node_t *n, double now,
+                                  FTrOld *out, int32_t cap)
+{
+    if (!f_timeline_has_transitions(t, n))
+        return 0;
+    int32_t k = 0;
+    for (const FRecord *r = f_map_get(&t->from->transitions, n); r != NULL; r = r->next) {
+        if (r->reported || k++ >= cap)
+            continue;
+        out[k - 1] = (FTrOld){.prop = r->prop, .state = tr_state(r, now),
+                            .end = &r->block->styles[1].style,
+                            .reverse_start = &r->rblock->styles[r->rfrom].style,
+                            .progress = tr_progress(r, now), .factor = r->factor, .record = r};
+    }
+    return k;
+}
+
+void f_transitions_before(const flow_timeline_t *t, const os64_html_node_t *n, double now, flow_style_t *before,
+                          FAlloc alloc, void *ctx)
+{
+    if (!f_timeline_has_transitions(t, n))
+        return;
+    // A longhand has one record that is not cancelled: a change that starts
+    // another drops a finished one whose end is not the new value (§ 5),
+    // and one whose end is the new value starts nothing. An outdated one
+    // lays nothing: the element's value is the one it took since, which
+    // the tree on screen holds.
+    for (const FRecord *r = f_map_get(&t->from->transitions, n); r != NULL; r = r->next)
+        if (r->state != F_TR_CANCELLED && !r->outdated)
+            (void)f_transition_value(r, now, before, alloc, ctx);
+}
+
+FTransitionStyles *f_transition_styles_new(const flow_style_t *before, const flow_style_t *after)
+{
+    FTransitionStyles *b = os64_calloc(1, sizeof(*b));
+    if (b == NULL)
+        return NULL;
+    b->refs = 1;
+    b->arena.cap = SIZE_MAX;
+    b->arena.block = 1024;
+    b->styles[0].style = *before;
+    b->styles[1].style = *after;
+    if (!f_style_copy_lists(&b->styles[0].style, &b->arena) || !f_style_copy_lists(&b->styles[1].style, &b->arena)) {
+        styles_release(b);
+        return NULL;
+    }
+    return b;
+}
+
+// The FAnimation transition record `r` is in its element's FMotion: its two
+// keyframes the start and end values, eased as one interval, set nothing
+// but its longhand; filling backwards, so its delay shows the start value
+// and past its end the after-change style shows. False on no memory.
+static bool tr_animation(FRecord *r, FArena *arena, FAnimation *an)
+{
+    os64_memset(an, 0, sizeof(*an));
+    an->frames = f_arena_alloc(arena, 2 * sizeof(FKeyframe));
+    if (an->frames == NULL)
+        return false;
+    os64_memset(an->frames, 0, 2 * sizeof(FKeyframe));
+    an->nframes = 2;
+    an->record = r;
+    an->timing.name = (flow_name_t){r->name, r->len};
+    an->timing.duration_ms = r->duration_ms;
+    an->timing.delay_ms = r->delay_ms;
+    an->timing.easing = r->easing;
+    an->timing.iterations = 1;
+    an->timing.direction = GARB_DIRECTION_NORMAL;
+    an->timing.fill = GARB_FILL_BACKWARDS;
+    an->timing.paused = r->state == F_TR_PENDING;
+    for (int j = 0; j < 2; j++) {
+        an->frames[j].offset = j;
+        an->frames[j].has_easing = true;
+        an->frames[j].easing = r->easing;
+        an->frames[j].composite = GARB_COMPOSITE_REPLACE;
+        an->frames[j].sheet = -1;
+        f_props_add(&an->frames[j].sets, r->prop);
+    }
+    f_props_add(&an->props, r->prop);
+    an->from = &r->block->styles[0];
+    an->to = &r->block->styles[1];
+    return true;
+}
+
+bool f_timeline_transitions_put(flow_timeline_t *t, const os64_html_node_t *n, double now,
+                                const FTrOld *old, const FTrFate *fate, int32_t nold,
+                                const FTrStart *starts, int32_t nstarts, FTransitionStyles *block,
+                                bool finish, FArena *arena, FAnimation *live, int32_t *nlive)
+{
+    *nlive = 0;
+    // Every record of `n` the layout reads is answered here, listed or not:
+    // one a frame's update has seen ends with this layout.
+    for (const FRecord *r = t->from != NULL ? f_map_get(&t->from->transitions, n) : NULL; r != NULL;
+         r = r->next)
+        t->met[r->index] = true;
+    FRecord **made = nold + nstarts > 0 ? f_arena_alloc(arena, (size_t)(nold + nstarts) * sizeof(*made)) : NULL;
+    if (nold + nstarts > 0 && made == NULL)
+        return false;
+    int32_t nmade = 0;
+    for (int32_t i = 0; i < nold; i++) {
+        const FRecord *was = old[i].record;
+        FTrState state = tr_state(was, now);
+        if (fate[i] == F_TR_DROP)
+            continue;
+        FRecord *r = tr_carry(t, was);
+        if (r == NULL)
+            return false;
+        if (fate[i] == F_TR_OUTDATE)
+            r->outdated = true;
+        if (fate[i] == F_TR_CANCEL && (state == F_TR_PENDING || state == F_TR_RUNNING)) {
+            r->state = F_TR_CANCELLED;
+            r->cancel_ms = now;
+        } else if (finish && (state == F_TR_PENDING || state == F_TR_RUNNING)) {
+            tr_finish(r, now);
+        }
+        made[nmade++] = r;
+    }
+    for (int32_t i = 0; i < nstarts; i++) {
+        const FTrStart *s = &starts[i];
+        const char *name = garb_prop_name(s->prop);
+        uint32_t len = (uint32_t)os64_strlen(name);
+        FRecord *r = record_add(t, n, GARB_PSEUDO_NONE, name, len, NULL, false);
+        if (r == NULL)
+            return false;
+        r->transition = true;
+        r->prop = s->prop;
+        r->factor = s->factor;
+        r->duration_ms = s->duration_ms;
+        r->delay_ms = s->delay_ms;
+        r->iterations = 1;
+        r->direction = GARB_DIRECTION_NORMAL;
+        r->fill = GARB_FILL_BACKWARDS;
+        r->easing = s->easing;
+        r->block = block;
+        styles_retain(block);
+        if (s->reverses >= 0) {
+            // Its reversing-adjusted start value is the reversed one's end.
+            r->rblock = old[s->reverses].record->block;
+            r->rfrom = 1;
+        } else {
+            r->rblock = block;
+            r->rfrom = 0;
+        }
+        styles_retain(r->rblock);
+        t->counts.started++;
+        if (finish) {
+            r->born_finished = true;
+            t->counts.born_finished++;
+            tr_finish(r, now);
+        } else {
+            r->state = F_TR_PENDING;
+            r->paused = true;
+            r->hold = 0;
+        }
+        t->ntransitions++;
+        r->next = f_map_get(&t->transitions, n);
+        if (!f_map_put(&t->transitions, n, r))
+            return false;
+        made[nmade++] = r;
+    }
+    for (int32_t i = 0; i < nmade; i++) {
+        FTrState state = tr_state(made[i], now);
+        if (state != F_TR_PENDING && state != F_TR_RUNNING)
+            continue;
+        if (!tr_animation(made[i], arena, &live[*nlive]))
+            return false;
+        (*nlive)++;
+    }
+    return true;
 }
 
 bool f_timeline_end(flow_timeline_t *t, bool complete)
@@ -446,14 +753,35 @@ bool f_timeline_end(flow_timeline_t *t, bool complete)
         return true;
     // A complete layout is the whole page, so a record no name took is done
     // with: its element is gone, its name is, or its subtree is `display:
-    // none`. An incomplete one is not, so what no name took goes on beside
-    // what it built, as it was, until a complete layout drops it.
+    // none` — but for a CSS animation whose layout kept the animations off
+    // (`keep_css`), which goes on as it was. An incomplete one is not, so
+    // what no name took goes on beside what it built, as it was, until a
+    // complete layout drops it. A transition no element took in a complete
+    // layout is cancelled if it was pending or running, and kept so until a
+    // frame's update has seen the cancel; a finished one, or one a frame's
+    // update has seen, goes (TRANSITIONS.md § 5, the lifecycle's rows for an
+    // element leaving).
     bool ok = true;
-    for (int32_t i = 0; ok && !complete && i < t->from->n; i++) {
+    for (int32_t i = 0; ok && i < t->from->n; i++) {
         const FRecord *was = t->from->records[i];
         if (t->met[i])
             continue;
-        FRecord *r = record_add(t, was->node, was->pseudo, was->name, was->len, was);
+        if (was->transition) {
+            FTrState state = tr_state(was, t->now);
+            if (was->reported || (complete && state == F_TR_FINISHED))
+                continue;
+            FRecord *r = tr_carry(t, was);
+            ok = r != NULL;
+            if (ok && complete && state != F_TR_CANCELLED) {
+                r->state = F_TR_CANCELLED;
+                r->cancel_ms = t->now;
+            }
+            continue;
+        }
+        if (complete && !t->keep_css)
+            continue;
+        FRecord *r = record_add(t, was->node, was->pseudo, was->name, was->len, was,
+                                was->pseudo == GARB_PSEUDO_NONE);
         ok = r != NULL;
         if (ok) {
             r->place = was->place;
@@ -465,6 +793,81 @@ bool f_timeline_end(flow_timeline_t *t, bool complete)
     t->met = NULL;
     t->from = NULL;
     return ok;
+}
+
+bool flow_timeline_ready(flow_timeline_t *t, uint64_t frame_ms)
+{
+    bool any = false;
+    for (int32_t i = 0; t != NULL && t->ntransitions > 0 && i < t->n; i++) {
+        FRecord *r = t->records[i];
+        if (!r->transition || r->state != F_TR_PENDING)
+            continue;
+        r->state = F_TR_RUNNING;
+        r->paused = false;
+        r->start = (double)frame_ms;
+        any = true;
+    }
+    return any;
+}
+
+void flow_timeline_settle(flow_timeline_t *t, uint64_t frame_ms)
+{
+    for (int32_t i = 0; t != NULL && t->ntransitions > 0 && i < t->n; i++) {
+        FRecord *r = t->records[i];
+        if (!r->transition || r->reported)
+            continue;
+        FTrState state = tr_state(r, (double)frame_ms);
+        if (state == F_TR_CANCELLED)
+            t->counts.cancelled++;
+        else if (state == F_TR_FINISHED)
+            t->counts.finished++;
+        else
+            continue;
+        r->reported = true;
+    }
+}
+
+uint64_t flow_timeline_transitions_due(const flow_timeline_t *t, uint64_t now_ms)
+{
+    double due = (double)FLOW_NEVER;
+    for (int32_t i = 0; t != NULL && t->ntransitions > 0 && i < t->n; i++) {
+        const FRecord *r = t->records[i];
+        if (!r->transition || r->reported)
+            continue;
+        FTrState state = tr_state(r, (double)now_ms);
+        if (state != F_TR_RUNNING)
+            return now_ms;      // pending, or ended and not yet seen
+        if (r->paused || r->rate <= 0)
+            continue;           // a clock held or run back has no end ahead
+        double end = r->start + tr_end(r) / r->rate;
+        if (end < due)
+            due = end;
+    }
+    return due >= (double)FLOW_NEVER ? FLOW_NEVER : due <= (double)now_ms ? now_ms : (uint64_t)ceil(due);
+}
+
+bool flow_timeline_transitions_live(const flow_timeline_t *t)
+{
+    for (int32_t i = 0; t != NULL && t->ntransitions > 0 && i < t->n; i++) {
+        const FRecord *r = t->records[i];
+        if (r->transition && !r->reported && (r->state == F_TR_PENDING || r->state == F_TR_RUNNING))
+            return true;
+    }
+    return false;
+}
+
+void flow_timeline_transition_counts(const flow_timeline_t *t, flow_transition_counts_t *out)
+{
+    os64_memset(out, 0, sizeof(*out));
+    if (t == NULL)
+        return;
+    *out = t->counts;
+    out->live = 0;
+    for (int32_t i = 0; t->ntransitions > 0 && i < t->n; i++) {
+        const FRecord *r = t->records[i];
+        out->live += r->transition && !r->reported &&
+                     (r->state == F_TR_PENDING || r->state == F_TR_RUNNING);
+    }
 }
 
 // ── Matrices (Transforms 1 § 11, 2 § 13) ────────────────────────────────
@@ -1778,6 +2181,49 @@ static bool families_same(const flow_family_list_t *a, const flow_family_list_t 
     return true;
 }
 
+// The bytes of a style each longhand's copy writes (copy_prop), from the
+// first to the last, found once by copying a style of zero bits over one
+// of set bits: what changed is what the copy writes. A transitions' step
+// asks same_value of every longhand an element's lists name, and on a
+// style that did not change every answer is yes, which this span gives
+// without copying a style (TRANSITIONS.md § 10). The first caller finds
+// them; a caller that comes while another is finding them copies, as
+// same_value always could.
+static struct {
+    uint16_t lo, hi;
+} s_spans[GARB_NPROPS];
+_Static_assert(sizeof(flow_style_t) <= UINT16_MAX, "a span's ends are 16 bits");
+static int s_spans_state;           // 0 not found, 1 being found, 2 found
+
+static bool spans_found(void)
+{
+    int state = __atomic_load_n(&s_spans_state, __ATOMIC_ACQUIRE);
+    if (state == 2)
+        return true;
+    int unfound = 0;
+    if (state != 0 || !__atomic_compare_exchange_n(&s_spans_state, &unfound, 1, false, __ATOMIC_ACQ_REL,
+                                                   __ATOMIC_ACQUIRE))
+        return false;
+    static flow_style_t zero, ones;
+    os64_memset(&zero, 0, sizeof(zero));
+    for (int p = 0; p < GARB_NPROPS; p++) {
+        os64_memset(&ones, 0xFF, sizeof(ones));
+        copy_prop((garb_prop_t)p, &ones, &zero);
+        const unsigned char *at = (const unsigned char *)&ones;
+        size_t lo = 0, hi = 0;
+        for (size_t i = 0; i < sizeof(ones); i++)
+            if (at[i] != 0xFF) {
+                if (hi == 0)
+                    lo = i;
+                hi = i + 1;
+            }
+        s_spans[p].lo = (uint16_t)lo;
+        s_spans[p].hi = (uint16_t)hi;
+    }
+    __atomic_store_n(&s_spans_state, 2, __ATOMIC_RELEASE);
+    return true;
+}
+
 // Whether styles `a` and `b` give property `p` one value — every
 // field it sets equal, and a list item by item, since copy_prop moves a
 // list by its pointer. Two values called different that are not cost a
@@ -1832,6 +2278,13 @@ static bool same_value(garb_prop_t p, const flow_style_t *a, const flow_style_t 
         return true;
     }
     default: {
+        // Bytes the copy writes that the two styles share hold the
+        // longhand equal in both; only one that may differ is copied.
+        if (spans_found()) {
+            size_t lo = s_spans[p].lo, hi = s_spans[p].hi;
+            if (os64_memcmp((const char *)a + lo, (const char *)b + lo, hi - lo) == 0)
+                return true;
+        }
         flow_style_t x;
         os64_memcpy(&x, b, sizeof(x));
         copy_prop(p, &x, a);
@@ -1851,9 +2304,11 @@ static bool animatable(garb_prop_t p)
 }
 
 // Property `p` at `t` between keyframe styles `a` and `b`, into `d`. False
-// when a list found no room, and the property is left as it was.
+// when a list found no room, and the property is left as it was. A pair
+// that does not interpolate flips at one half, unless `discrete` is given:
+// then it is set, and `d` is left as it was (f_interpolates).
 static bool mix_prop(garb_prop_t p, const flow_style_t *a, const flow_style_t *b, double t,
-                     flow_style_t *d, FAlloc alloc, void *ctx)
+                     flow_style_t *d, FAlloc alloc, void *ctx, bool *discrete)
 {
     int i;
     switch (p) {
@@ -2083,6 +2538,10 @@ static bool mix_prop(garb_prop_t p, const flow_style_t *a, const flow_style_t *b
         break;
     }
     // Discrete: the first value until one half, the second from it.
+    if (discrete != NULL) {
+        *discrete = true;
+        return true;
+    }
     copy_prop(p, d, t < 0.5 ? a : b);
     return true;
 }
@@ -2726,7 +3185,7 @@ static bool motion_walk(const FMotion *m, Look *look, bool record)
                     f_props_add(&m->anims[a].holds, (garb_prop_t)p);
                 if (resolved && room &&
                     mix_prop((garb_prop_t)p, s.style, e.style, eased(&s, &e, k.progress, k.before),
-                             look->out, look->alloc, look->ctx))
+                             look->out, look->alloc, look->ctx, NULL))
                     continue;
                 ok = false;
                 if (look->failed != NULL)
@@ -2790,6 +3249,24 @@ uint8_t f_motion_effects(const FMotion *m, double now)
                 bits |= will_bit((garb_prop_t)p);
     }
     return bits;
+}
+
+void f_motion_in_effect(const FMotion *m, double now, FProps *into)
+{
+    for (int32_t a = m->ntr; a < m->nanims; a++) {
+        const FAnimation *an = &m->anims[a];
+        if (!anim_live(an) || !anim_clock(an, now).in_effect)
+            continue;
+        for (int w = 0; w < F_PROP_WORDS; w++)
+            into->w[w] |= an->props.w[w];
+    }
+}
+
+void f_motion_attached(const FMotion *m, FProps *into)
+{
+    for (int32_t a = m->ntr; a < m->nanims; a++)
+        for (int w = 0; anim_live(&m->anims[a]) && w < F_PROP_WORDS; w++)
+            into->w[w] |= m->anims[a].props.w[w];
 }
 
 // ── When a value next changes ───────────────────────────────────────────
@@ -3005,6 +3482,14 @@ double f_motion_next_of(const FMotion *m, double now, const FProps *only, FNext 
     double next = INFINITY;
     for (int32_t a = 0; a < m->nanims; a++) {
         const FAnimation *an = &m->anims[a];
+        // A pending transition is due at once (TRANSITIONS.md § 7): the
+        // frame that gives it its start is what moves it, and its edges are
+        // known only from then.
+        if (an->record != NULL && an->record->transition && an->record->state == F_TR_PENDING) {
+            if (anim_shows(an, a, last, only))
+                next = now;
+            continue;
+        }
         if (!anim_live(an) || anim_paused(an) || !anim_shows(an, a, last, only))
             continue;
         double base = anim_base(an);
@@ -3059,4 +3544,57 @@ double f_motion_next_of(const FMotion *m, double now, const FProps *only, FNext 
         }
     }
     return next;
+}
+
+// ── What the transitions' rules ask of the values (transition.c) ────────
+
+// A colour that is currentColor in both is one computed value (CSS Color 4
+// § 4.4: the keyword), whatever each resolved it to: a colour that moves
+// leaves its border's currentColor where it was, and starts no transition
+// of the border's own.
+bool f_value_same(garb_prop_t p, const flow_style_t *a, const flow_style_t *b)
+{
+    uint8_t current = p == GARB_TEXT_FILL_COLOR     ? FLOW_CURRENT_FILL
+                    : p == GARB_BACKGROUND_COLOR    ? FLOW_CURRENT_BACKGROUND
+                    : p == GARB_OUTLINE_COLOR       ? FLOW_CURRENT_OUTLINE
+                    : p == GARB_BORDER_TOP_COLOR    ? FLOW_CURRENT_BORDER(0)
+                    : p == GARB_BORDER_RIGHT_COLOR  ? FLOW_CURRENT_BORDER(1)
+                    : p == GARB_BORDER_BOTTOM_COLOR ? FLOW_CURRENT_BORDER(2)
+                    : p == GARB_BORDER_LEFT_COLOR   ? FLOW_CURRENT_BORDER(3) : 0;
+    return (a->current_colours & b->current_colours & current) != 0 || same_value(p, a, b);
+}
+
+// The stored value whole, lists and currentColor marks included: a value
+// mixed with itself is not always the same value (a transform list blends,
+// a mark goes), and the next comparison would read it as a change.
+void f_value_take(garb_prop_t p, const flow_style_t *from, flow_style_t *to)
+{
+    copy_prop(p, to, from);
+}
+
+bool f_interpolates(garb_prop_t p, const flow_style_t *a, const flow_style_t *b, FAlloc alloc, void *ctx)
+{
+    flow_style_t d = *b;
+    bool discrete = false;
+    return mix_prop(p, a, b, 0.5, &d, alloc, ctx, &discrete) && !discrete;
+}
+
+bool f_animatable(garb_prop_t p)
+{
+    return animatable(p);
+}
+
+bool f_transition_value(const FRecord *r, double now, flow_style_t *out, FAlloc alloc, void *ctx)
+{
+    // At either end the stored value itself (f_value_take): a mix there
+    // need not be it, and a finished record's end read back as anything
+    // else is a change nobody made, which starts another transition. Only
+    // AT the ends: an easing that overshoots goes past them on the way.
+    double progress = tr_progress(r, now);
+    if (progress == 1 || progress == 0) {
+        f_value_take(r->prop, &r->block->styles[progress == 1 ? 1 : 0].style, out);
+        return true;
+    }
+    return mix_prop(r->prop, &r->block->styles[0].style, &r->block->styles[1].style, progress, out, alloc, ctx,
+                    NULL);
 }

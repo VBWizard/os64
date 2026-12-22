@@ -230,6 +230,12 @@ bool garb_prop_modern(garb_prop_t prop);
 // marked, are not read with it.
 const char *garb_prop_name_at(int32_t k);
 bool garb_prop_known(const char *name, size_t len, bool modern_off);
+// The longhands a name sets, matched without case: a longhand's own, a
+// shorthand's every longhand, an alias's standard longhand, into `out`
+// (room for GARB_SETS_MAX); how many, 0 for a name libgarb does not read
+// with `modern_off` as garb_prop_known reads it (a custom property's, and
+// `all`, which names no shorthand here).
+int32_t garb_prop_longhands(const char *name, size_t len, bool modern_off, garb_prop_t *out);
 
 // ── Typed values ────────────────────────────────────────────────────────
 

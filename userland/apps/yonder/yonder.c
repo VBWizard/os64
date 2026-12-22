@@ -622,7 +622,7 @@ static flow_env_t s_env = {
 // THE SETTINGS A LAYOUT IS MADE UNDER, as one word a tree keeps
 // (Page.laid_settings) and compares with now's (laid_view_moved): those
 // its media queries answer (dark pages, reduce motion), whether its
-// animations run (`s_animations`, which hands it a timeline or none), and
+// animations run (`s_animations`, flow_env_t.animations_off), and
 // positioning off (`static_only`). Each is the window's, so a change of
 // one owes every page its layout, a frame's as much as the page on
 // screen's.
@@ -988,6 +988,14 @@ typedef struct Sheet {
     // holds nothing from then on, neither a later script nor the first
     // paint (stream_sheets_hold).
     bool lapsed;
+    // The parser's (TRANSITIONS.md § 6, Sheets): gathered no later than the
+    // gathering made when its document's parse ended (Page.parse_over), a
+    // mark a later table keeps when it takes the entry over, and an
+    // @import's its importer's. And whether the table it was taken over
+    // from had it ready already (`kept_ready`), or had ready the parse it
+    // reuses (sheet_fetch, which is how an @import is taken over): its
+    // readiness then is no sheet arriving.
+    bool parser, kept_ready;
     os64_work_id_t id;
     const os64_html_node_t *node;   // a sheet the page names: its element, held; NULL otherwise
     const char *media;              // a sheet the page names: its element's; NULL otherwise
@@ -1492,6 +1500,12 @@ typedef struct Page {
     Sheet **sheets;
     int32_t nsheets, sheets_waiting, sheets_ready;
     bool sheets_changed;
+    // Whether its document's parse has ended and the sheets gathered then
+    // are in the table (Sheet.parser), and how many of the parser's sheets
+    // became ready since its shown tree was laid out: a layout that lays
+    // one in is no style change event (TRANSITIONS.md § 6, Sheets).
+    bool parse_over;
+    int32_t parser_fresh;
     garb_cascade_t *cascade;
     uint64_t serial;
     // What names the page to its pictures' and web fonts' jobs, for its
@@ -3509,8 +3523,20 @@ static bool page_lay_out_over(Page *p, int32_t width, int32_t height, uint32_t z
     // in CSS pixels at `zoom`.
     s_env.viewport_height = view.height;
     s_env.zoom = zoom;
-    s_env.timeline = s_animations ? p->timeline : NULL;
-    s_env.ticks = s_env.timeline != NULL;
+    // The timeline whatever the animations switch says: with it off, CSS
+    // animations are carried as they were and a transition is born
+    // finished (TRANSITIONS.md § 6, Animations off).
+    s_env.timeline = p->timeline;
+    s_env.animations_off = !s_animations;
+    s_env.ticks = s_animations && s_env.timeline != NULL;
+    // A style change event (TRANSITIONS.md § 6) compares with the tree on
+    // screen: a staged layout's is the one it restyles from. Not a
+    // measurement's, nor a zoom's, which finishes what runs, nor one that
+    // lays in a sheet of the parser's.
+    bool zoomed = p->laid_zoom != 0 && p->laid_zoom != zoom;
+    const flow_tree_t *shown = p->measuring ? NULL : p->restyle_from != NULL ? p->restyle_from : p->tree;
+    s_env.transitions_from = !zoomed && p->parser_fresh == 0 ? shown : NULL;
+    s_env.transitions_finish = zoomed;
     // An open frame's time, which the frame's other samples share.
     s_env.now_ms = animation_time_ms();
     geometry_layout_total++;
@@ -3541,6 +3567,9 @@ static bool page_lay_out_over(Page *p, int32_t width, int32_t height, uint32_t z
     if (fresh != NULL && flow_incomplete(fresh) && reclaim != NULL && reclaim->tree != NULL) {
         tree_free(fresh);
         if (p->restyle_from == reclaim->tree) p->restyle_from = NULL;
+        // The retry has no tree on screen to compare with: it starts
+        // nothing, and carries the transitions running as they are.
+        if (s_env.transitions_from == reclaim->tree) s_env.transitions_from = NULL;
         if (reclaim->parent != NULL)
             frame_tree_goes(reclaim);
         else
@@ -3562,6 +3591,8 @@ static bool page_lay_out_over(Page *p, int32_t width, int32_t height, uint32_t z
     s_laying.entries = 0;
     s_env.timeline = NULL;
     s_env.ticks = false;
+    s_env.transitions_from = NULL;
+    s_env.transitions_finish = false;
     if (fresh == NULL) {
         if (cascade != p->cascade)
             garb_cascade_free(cascade);
@@ -3614,6 +3645,7 @@ static bool page_lay_out_over(Page *p, int32_t width, int32_t height, uint32_t z
         page_show(p, fresh);
     }
     if (cascade != p->cascade) {
+        garb_cascade_declares_transitions_from(cascade, p->cascade);
         garb_cascade_free(p->cascade);
         p->cascade = cascade;
     }
@@ -3625,6 +3657,13 @@ static bool page_lay_out_over(Page *p, int32_t width, int32_t height, uint32_t z
     p->laid_state = os64_page_state_version(os64_page_shared_state(page_model(p)));
     p->laid_settings = layout_settings_now();
     p->sheets_changed = false;
+    // The parser's sheets that came are in this tree, and a staged one is
+    // the shown page's next tree.
+    if (!p->measuring) {
+        p->parser_fresh = 0;
+        if (reclaim != NULL)
+            reclaim->parser_fresh = 0;
+    }
     return true;
 }
 
@@ -6076,6 +6115,7 @@ static void frame_parse_over(Page *c)
     frames_follow(c);
     if (!c->frame_going && !page_root(c)->frames_departed)
         frame_gather(c);
+    c->parse_over = true;
     frames_wait_begin(c, c->frame_ended_ms + FRAMES_WAIT_MS);
     yonder_scripts_t *m = yonder_frame_member(c->frame_host);
     if (m != NULL) {
@@ -6743,6 +6783,8 @@ static void frame_document_leave(Page *c)
     c->frame_fragment[0] = '\0';
     c->frame_fragment_owed = false;
     sheets_free(c);
+    c->parse_over = false;
+    c->parser_fresh = 0;
     c->serial = ++g.pages_made;
     c->model_version = c->forms_doc_at = 0;
     c->frame_sheets_at = c->frame_gathered_at = 0;
@@ -9287,6 +9329,10 @@ static struct {
     uint64_t layouts_in_ticks;              // cycles of PS_LAYOUTS made inside a tick, no script forcing them
     uint64_t layouts_parts;                 // of those, the ones that marked only what they changed
     uint64_t layouts_frames;                // of `layouts`, frames' (frame_lay_out)
+    // An animation's work (s_motion_work) made while its Page held a
+    // transition pending or running: layouts, the longest of them, and
+    // ticks (the reading's `transitions:` line).
+    uint64_t transition_layouts, transition_layout_most_us, transition_ticks;
     // The paints of the whole view, by what marked it (s_whole_by), and the
     // layouts for the animations that marked it, by why (s_parts.why), with
     // the last one's reason and what refused.
@@ -10032,6 +10078,8 @@ static bool page_lay_out(Page *p, int32_t width, int32_t height, uint32_t zoom, 
     uint64_t layout_began = cycles(), own_from = cost_layout_ticks();
     int64_t lt_began = s_lt.on ? os64_micros() : 0;
     cost_begin(PS_LAYOUTS);
+    bool for_transition = s_motion_work && flow_timeline_transitions_live(p->timeline);
+    int64_t transition_began = for_transition ? os64_micros() : 0;
     bool profiled = s_layout_profile && layout_profile_diag(p) && !s_one_open;
     int64_t began = profiled ? os64_micros() : -1;
     if (profiled) {
@@ -10040,6 +10088,12 @@ static bool page_lay_out(Page *p, int32_t width, int32_t height, uint32_t zoom, 
         s_one_open = true;
     }
     bool laid = page_lay_out_run(p, width, height, zoom, reclaim);
+    if (for_transition) {
+        uint64_t us = (uint64_t)(os64_micros() - transition_began);
+        s_cost.transition_layouts++;
+        if (us > s_cost.transition_layout_most_us)
+            s_cost.transition_layout_most_us = us;
+    }
     if (profiled) {
         uint64_t errors = 0;
         s_one.total_us = layout_elapsed(began, &errors);
@@ -10534,11 +10588,44 @@ static void diag_frames(Page *p)
 
 static void diag_windows(Page *p);
 
+// The CSS transitions of the page and of its frames, apart
+// (flow_timeline_transition_counts): started, born finished among them,
+// finished and cancelled as the frames' updates saw them, and live now;
+// then the window's animation layouts and ticks made while their Page held
+// a live transition, since the counters last began (s_cost), and the
+// longest such layout.
+static void diag_transitions(Page *p)
+{
+    flow_transition_counts_t own, sum = {0};
+    flow_timeline_transition_counts(p->timeline, &own);
+    for (const Page *c = frames_next_in(p, p); c != NULL; c = frames_next_in(p, c)) {
+        flow_transition_counts_t one;
+        flow_timeline_transition_counts(c->timeline, &one);
+        sum.started += one.started;
+        sum.born_finished += one.born_finished;
+        sum.finished += one.finished;
+        sum.cancelled += one.cancelled;
+        sum.live += one.live;
+    }
+    char v[384];
+    os64_snprintf(v, sizeof(v),
+                  "page: %lu started (%lu born finished), %lu finished, %lu cancelled, %d live; "
+                  "frames: %lu started (%lu born finished), %lu finished, %lu cancelled, %d live; "
+                  "made while one was live: %lu animation layouts (the longest %lu us), %lu ticks",
+                  (unsigned long)own.started, (unsigned long)own.born_finished, (unsigned long)own.finished,
+                  (unsigned long)own.cancelled, (int)own.live, (unsigned long)sum.started,
+                  (unsigned long)sum.born_finished, (unsigned long)sum.finished, (unsigned long)sum.cancelled,
+                  (int)sum.live, (unsigned long)s_cost.transition_layouts,
+                  (unsigned long)s_cost.transition_layout_most_us, (unsigned long)s_cost.transition_ticks);
+    yonder_diag_fact(p->diag, "transitions", v);
+}
+
 static void diag_observe(Page *p, const char *when)
 {
     yonder_diag_t *d = p->diag;
     reading_key_fact(p);
     diag_frames(p);
+    diag_transitions(p);
     diag_mse(p);
     diag_windows(p);
     if (!p->elements_seen_leaving)
@@ -11735,6 +11822,7 @@ static void arrive(Page *fresh, NavKind kind, const way_position_t *crumb, const
         return;
     }
     sheets_start(fresh);
+    fresh->parse_over = true;
     if (fresh->sheets_waiting == 0) {
         int64_t lt_from = s_lt.on ? os64_micros() : 0;
         arrive_now(fresh, kind, crumb, fragment);
@@ -13009,6 +13097,10 @@ static void sheet_fetch(Page *p, Sheet *sh, const char *url)
             sh->url = final;
             sh->source = source->source;
             ++sh->source->refs;
+            // A parse the replaced table had ready is as ready as it was:
+            // no parser's sheet arriving (Sheet.kept_ready), which an
+            // @import, made again with each table, learns only here.
+            sh->kept_ready = true;
             sheet_ready(p, sh->at);
             return;
         }
@@ -13056,6 +13148,8 @@ static void sheet_ready(Page *p, int32_t e)
     sh->ready = true;
     p->sheets_ready++;
     p->sheets_changed = true;
+    if (sh->parser && !sh->kept_ready)
+        p->parser_fresh++;
     sheet_owe(p, sh, false);
     int32_t n = garb_sheet_imports(&sh->source->parsed, NULL, 0);
     if (n > SHEET_IMPORTS_MAX)
@@ -13095,6 +13189,7 @@ static void sheet_ready(Page *p, int32_t e)
         Sheet *child = looping ? NULL : sheet_new(p, NULL, NULL, e, k);
         if (child == NULL)
             continue;
+        child->parser = sh->parser;
         sh->child[k] = child->at;
         sheet_fetch(p, child, url);
     }
@@ -13207,8 +13302,11 @@ static bool sheet_add(void *page, const os64_page_sheet_t *one)
         sh->rules_generation = rules.generation;
     }
     int32_t was = p->reuse_sheets != NULL ? sheet_of(p->reuse_sheets, one->node) : -1;
+    sh->parser = !p->parse_over;
     if (was >= 0) {
         const Sheet *old = p->reuse_sheets->sheets[was];
+        sh->parser = old->parser;
+        sh->kept_ready = old->ready;
         sh->told = old->told && (one->linked ? old->asked != NULL && sh->asked != NULL &&
                                                    os64_streq(old->asked, sh->asked) &&
                                                    style_request_same(&old->request, &sh->request)
@@ -17313,6 +17411,7 @@ typedef struct {
 // moment is the bell's if either is.
 static void deadline_offer(NextDeadline *d, uint64_t due, PastDeadline from);
 static uint64_t resizes_next(void);
+static uint64_t transitions_next(void);
 static uint64_t resizes_due(void);
 static uint64_t videos_next(void);
 static uint64_t strips_next(void);
@@ -17340,8 +17439,9 @@ static uint64_t frames_motion_next(void)
 // The earliest frame work the shown page has: a layout or a tick for its
 // CSS animations, or its frames' (frames_motion_next), the Web Animations
 // step and requestAnimationFrame's callbacks, a ResizeObserver step, the
-// pointer's re-hit, a video's picture or a layer pass it owes. Each runs
-// only in an open frame of the display; FRAME_PLAN_NEVER for none.
+// pointer's re-hit, a video's picture or a layer pass it owes, and its
+// pages' transitions' start or end (transitions_next). Each runs only in
+// an open frame of the display; FRAME_PLAN_NEVER for none.
 static uint64_t frame_work_due(void)
 {
     uint64_t due = motion_next(), next;
@@ -17356,6 +17456,8 @@ static uint64_t frame_work_due(void)
     if ((next = pointer_next()) < due)
         due = next;
     if ((next = resizes_next()) < due)
+        due = next;
+    if ((next = transitions_next()) < due)
         due = next;
     return due;
 }
@@ -17754,6 +17856,7 @@ static void tick_page(uint64_t now, bool frame)
     motion_work_end(was);
     cost_end(PS_TICKS);
     s_cost.ticks++;
+    s_cost.transition_ticks += flow_timeline_transitions_live(g.page.timeline);
     cost_fold(PS_TICKS, PS_TICKS);
 }
 
@@ -17875,6 +17978,7 @@ static uint64_t frame_animations_tick(Page *c, uint64_t sample, uint64_t now)
     bool ticked = flow_motion_tick(c->tree, sample, page_scroll(c), frame_tick_mark, c, &moved);
     cost_end(PS_TICKS);
     s_cost.ticks++;
+    s_cost.transition_ticks += flow_timeline_transitions_live(c->timeline);
     cost_fold(PS_TICKS, PS_TICKS);
     uint64_t own = cost_so_far(PS_TICKS) - own_from;
     if (!ticked) {
@@ -23232,8 +23336,9 @@ static bool rebuild_unchanged(Page *p)
         env.media = p->scripting && p->modern;
         env.viewport_height = (int32_t)css_view(1, p->laid_height, p->laid_zoom).height;
         env.zoom = p->laid_zoom;
-        env.timeline = s_animations ? p->timeline : NULL;
-        env.ticks = env.timeline != NULL;
+        env.timeline = p->timeline;
+        env.animations_off = !s_animations;
+        env.ticks = s_animations && env.timeline != NULL;
         env.now_ms = animation_time_ms();
         tree_checked(p, p->laid_width, &env, "an advanced tree", "unchanged check", &s_unchanged_compared,
                      &s_unchanged_differed);
@@ -28154,9 +28259,12 @@ static bool frames_animation_frames(PassClock *clock, uint64_t frame_us, FramesR
 // in an open frame of the display, the due Web Animations update steps,
 // the root's and then its frames', and the due animation callbacks in the
 // same order; then one rendering step. Each task and callback has its own
-// microtask checkpoint.
+// microtask checkpoint. `s_update_steps_ran` says whether the turn reached
+// the open frame's update steps.
+static bool s_update_steps_ran;
 static bool script_turn(void)
 {
+    s_update_steps_ran = false;
     // A font-capacity retry may have released the old tree. Keep retrying
     // its owed DOM version before allowing another task to run.
     if (g.page.tree == NULL && (page_doc(&g.page) == NULL ||
@@ -28214,6 +28322,7 @@ static bool script_turn(void)
     tr_call(YONDER_TR_FRAMES);
     uint64_t frame_us = s_frames.open ? animation_time_us() : 0;
     bool framing = s_frames.open && !g.covered && !g.raf_painting;
+    s_update_steps_ran = framing;
     if (framing && yonder_scripts_web_animations_next(g.page.scripts) <= pass_ms(clock)) {
         int64_t step_began = task_begin(g.page.scripts);
         if (yonder_scripts_web_animations_update(g.page.scripts, pass_ms(clock), frame_us, &out)) {
@@ -33283,6 +33392,61 @@ static void page_timeline(Page *p)
         p->timeline = flow_timeline_new(page_doc(p));
 }
 
+// ── Transitions at the display's frame (TRANSITIONS.md § 7) ─────────────
+//
+// Every Page's timeline is served, the page shown's and each of its
+// frames', seen or not: a frame not on screen keeps its transitions'
+// clock, and its motion waits until it can be seen (frames_motion).
+
+// When the transitions next owe a display frame (flow_timeline_transitions_due):
+// never while the window is covered, which is given no frames.
+static uint64_t transitions_next(void)
+{
+    if (g.covered || g.page.tree == NULL)
+        return YONDER_NEVER;
+    uint64_t now = yonder_now_ms(), due = YONDER_NEVER;
+    for (const Page *p = &g.page; p != NULL; p = frames_next_in(&g.page, p)) {
+        uint64_t at = flow_timeline_transitions_due(p->timeline, now);
+        if (at != FLOW_NEVER && at < due)
+            due = at;
+    }
+    return due;
+}
+
+// In an open frame of the display, before its update steps, layouts and
+// ticks: every pending transition takes the frame's time as its start,
+// which changes no value shown. True for a frame whose update steps may
+// run in this pass (script_turn's `framing`).
+static bool transitions_ready(void)
+{
+    if (!s_frames.open || g.covered)
+        return false;
+    uint64_t now = animation_time_ms();
+    for (const Page *p = &g.page; p != NULL; p = frames_next_in(&g.page, p))
+        (void)flow_timeline_ready(p->timeline, now);
+    return !g.raf_painting;
+}
+
+// After the frame's update steps: every transition cancelled, or finished
+// by the frame's time, is seen, and the next layout leaves it out. Owed
+// when the turn reached those steps (`s_update_steps_ran`), which are
+// where a transition's events are sent; on a page no script hears, at
+// every frame transitions_ready opened, as there are no events to lose. A
+// turn that stopped before them (a rebuild retried, a realm's own task, a
+// batch of callbacks waiting for its paint) leaves the transitions for the
+// frame that reaches them.
+static bool transitions_settle_owed(bool ready)
+{
+    return ready && (s_update_steps_ran || !g.scripts_on || g.page.scripts == NULL);
+}
+
+static void transitions_settle(void)
+{
+    uint64_t now = animation_time_ms();
+    for (const Page *p = &g.page; p != NULL; p = frames_next_in(&g.page, p))
+        flow_timeline_settle(p->timeline, now);
+}
+
 // The zoom in force from now on; the page follows once the events queued
 // with this one are drained, so presses in a row lay it out once, and the
 // controls' face with it (lay_out_page).
@@ -33334,10 +33498,13 @@ static void dark_use(bool dark)
 
 // The animations' switches (Settings). Reduce motion changes what
 // `prefers-reduced-motion` answers, so the cascade is judged again, as for
-// dark pages. Run animations off lays the page out with no timeline: its
-// elements take the styles their rules give them, and nothing is due. The
-// page keeps its timeline, so turned on again its animations are as far
-// along as their start times say.
+// dark pages. Run animations off lays the page out with its CSS animations
+// carried and not run (flow_env_t.animations_off): its elements take the
+// styles their rules give them, and no animation is due. Turned on again
+// its animations are as far along as their start times say. A transition
+// running when it is turned off finishes at once, and one that would
+// start is born finished (TRANSITIONS.md § 6), which owes the frame whose
+// update sees it end.
 static void motion_use(bool run, bool reduce)
 {
     if (run == s_animations && reduce == s_reduce_motion)
@@ -37850,7 +38017,10 @@ int main(int argc, char **argv)
         bool coming_more = coming_turn();
         lt_step(YONDER_LT_SCRIPTS);
         tr_call(YONDER_TR_OWED);    // script_turn names its own calls after
+        bool ready = transitions_ready();
         bool scripts_ready = script_turn();
+        if (transitions_settle_owed(ready))
+            transitions_settle();
         lt_step(YONDER_LT_MEDIA);
         tr_call(YONDER_TR_BODIES);
         bodies_turn();

@@ -1,0 +1,20 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Transitions in a frame</title>
+<style>
+body{margin:0;background:#fff;font:12px sans-serif}
+.box{position:absolute;left:10px;height:36px;background:#3a6fb0;border-radius:5px}
+#box{top:20px;width:50px;transition:width 4s linear}
+#box.on{width:150px}
+#vw{top:80px;width:50vw;background:#5a8a3a;transition:width 2s linear}
+</style>
+<div class="box" id="box"></div>
+<div class="box" id="vw"></div>
+<script>
+// The frame's own script widens its box every eight seconds; the page
+// around it narrows the box from outside, and resizes the frame, whose
+// 50vw box transitions with it (transitions.html).
+function widen() { document.getElementById('box').classList.add('on'); }
+widen();
+setInterval(widen, 8000);
+</script>
