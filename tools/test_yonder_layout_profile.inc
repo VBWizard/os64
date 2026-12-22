@@ -293,13 +293,15 @@ static const char kKeptReadsPage[]=
     "<div id=bar></div><div id=box><div id=tall></div></div><p id=out>-</p>"
     "<button id=transform>t</button><button id=colour>c</button><button id=klass>k</button>"
     "<button id=scroll>s</button><button id=scrollmove>m</button><button id=rect>r</button>"
-    "<button id=quiet>q</button><script>"
+    "<button id=quiet>q</button><button id=layer>l</button><script>"
     "const bar=document.getElementById('bar'),box=document.getElementById('box');"
     "for(let i=0;i<12;i++){const d=document.createElement('div');d.className='part';bar.appendChild(d)}let t=0;"
     "document.onclick=e=>{t++;const m=e.target.id,parts=bar.children;let sum=0;"
     "if(m==='quiet'){for(const p of parts)p.style.transform='scaleX('+(t/10)+')';return}"
     "if(m==='scroll'){bar.style.backgroundColor='rgb(0,'+t+',0)';sum=box.scrollHeight}"
     "else if(m==='scrollmove'){parts[0].style.transform='scaleX('+(t/10)+')';sum=box.scrollHeight}"
+    "else if(m==='layer'){bar.style.backgroundColor='rgb('+t+',0,0)';const ev=new MouseEvent('x');"
+    "parts[0].dispatchEvent(ev);sum=ev.layerX}"
     "else for(const p of parts){"
     "if(m==='transform')p.style.transform='scaleX('+(t/10)+')';"
     "else if(m==='colour')p.style.backgroundColor='rgb('+t+',0,0)';"
@@ -374,6 +376,16 @@ static void kept_reads_cases(void)
     reads=yonder_diag_fact_value(g.page.diag,"layout reads");
     check(record_number(reads,"rects ")==12,"kept reads: a rectangle read with a transform pending makes the page current, and is counted");
     if(record_number(reads,"rects ")!=12) printf("  layout reads: %s\n",reads?reads:"(none)");
+    script_turn();
+    // A layer read (layerX of an event dispatched at a laid-out part) with
+    // a colour pending is answered from the tree, with no layout.
+    layouts=geometry_layout_total;
+    kept_reads_click("layer");
+    reads=yonder_diag_fact_value(g.page.diag,"layout reads");
+    check(record_number(reads,"from the kept tree ")==26 && geometry_layout_total==layouts,
+          "kept reads: a layer read with a colour pending is answered from the tree, with no layout");
+    if(record_number(reads,"from the kept tree ")!=26 || geometry_layout_total!=layouts)
+        printf("  layout reads: %s (layouts %lu)\n",reads?reads:"(none)",(unsigned long)(geometry_layout_total-layouts));
     script_turn();
     // --geometry-check: every read the tree answered, answered the old way
     // too, and none differs.
