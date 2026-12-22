@@ -71,7 +71,7 @@ void d_node_mark(JSRuntime *rt, JSValueConst value, JS_MarkFunc *mark)
     if (more == NULL) return;
     const DValue *const records[] = {
         more->style, more->class_list, more->rel_list, more->for_list, more->sandbox_list, more->part_list,
-        more->dataset, more->attributes, more->aria,
+        more->dataset, more->attributes, more->aria, more->decodes,
         more->sheet, more->validity, more->files, more->implementation, more->canvas_object,
     };
     for (size_t i = 0; i < sizeof(records) / sizeof(records[0]); i++)
@@ -336,6 +336,7 @@ void d_documents_moved(os64_dom_t *dom, const os64_html_node_t *parent, const os
     os64_dom_t *from = d_owner(dom, node);
     d_images_moved(dom);
     if (from != dom) d_images_moved(from);
+    d_image_decodes_adopted(from, node);
 }
 int64_t d_insert(os64_dom_t *dom, os64_html_node_t *parent, os64_html_node_t *node,
                   os64_html_node_t *before)

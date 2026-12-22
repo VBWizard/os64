@@ -73,6 +73,12 @@ canvas_status_t d_canvas_prepare(DValue *);
 os64_geometry_status_t d_canvas_allocate(void *,size_t,void **);
 void d_canvas_release(void *,void *,size_t);
 void d_image_changed(os64_dom_t *,const os64_html_change_t *);
+/* An img wrapper's source changed: its decode() promises are rejected
+ * (canvas_image.c). */
+void d_image_decodes_changed(DValue *e);
+/* `root`'s tree, `from`'s, is moving to another document: the decode()
+ * promises its imgs keep are rejected, as a change of source rejects them. */
+void d_image_decodes_adopted(os64_dom_t *from, const os64_html_node_t *root);
 JSValue d_image_dimension(os64_dom_t *, JSContext *, const os64_html_node_t *, bool height);
 int d_canvas_images_install(os64_dom_t *,JSContext *,JSValueConst);
 JSValue d_canvas_result(JSContext *,canvas_status_t);
@@ -335,6 +341,15 @@ typedef struct DValueMore {
      * element was set there. */
     DValue *aria;
     uint8_t aria_cleared;
+    /* An img's decode() promises waiting on its request (canvas_image.c):
+     * an engine array of resolve and reject functions in pairs, made at the
+     * first such call; `decodes_owed` is how many pairs. `image_changes`
+     * counts the changes to its source, which a decode of an image already
+     * complete compares at its microtask. `decodes_doomed`: a change came
+     * with no script running to reject them, so the next report does. */
+    DValue *decodes;
+    uint32_t decodes_owed, image_changes;
+    bool decodes_doomed;
 } DValueMore;
 /* A wrapper, or another engine value the binding holds strongly: the
  * members an entry of any kind is likely to use, among them a node's
@@ -986,6 +1001,10 @@ struct os64_dom {
      * undefined until the next call. */
     DValue *reveals;
     uint32_t reveals_owed;
+    /* How many of this binding's img wrappers keep decode() promises
+     * (canvas_image.c), so a move of a tree to another document looks for
+     * them only while there are some. */
+    uint32_t image_decoders;
     /* The view the MediaQueryLists were last judged against. */
     os64_dom_view_t media_judged;
     /* getComputedStyle's provider, and the snapshot it writes into, made
@@ -3059,6 +3078,8 @@ enum { D_VIEW_SCROLL_INTO_VIEW };
 DMemberFamily d_view_member;
 /* Element's checkVisibility, content.c's (members.c's F_VISIBILITY row). */
 DMemberFamily d_visibility_member;
+/* HTMLImageElement's decode, canvas_image.c's (members.c's F_IMAGE row). */
+DMemberFamily d_image_decode_member;
 void d_members_attr_changed(os64_dom_t *dom, const os64_html_node_t *node, const char *name);
 void d_members_made(const os64_html_node_t *made);
 int d_members_cloned(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *from, const os64_html_node_t *to);

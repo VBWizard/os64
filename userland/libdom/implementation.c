@@ -830,6 +830,7 @@ static JSValue document_take(JSContext *ctx, JSValueConst self, int argc, JSValu
                                                                    "A document cannot be adopted");
     if (magic == T_IMPORT) return d_node_clone(dom, ctx, node, deep != 0, document);
     const os64_html_node_t *from = d_node_document(dom, node);
+    if (from != document) d_image_decodes_adopted(d_owner(dom, node), node);
     int64_t status = os64_page_node_adopt(dom->state, (os64_html_node_t *)document, (os64_html_node_t *)node);
     if (status != OS64_HTML_OK) return d_html_error(ctx, status);
     if (from != document) {

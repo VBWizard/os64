@@ -4989,7 +4989,13 @@ bool yonder_scripts_image_fire(yonder_scripts_t *s,os64_js_outcome_t *out)
     const os64_html_node_t *node;bool failed;
     if(!s||s->dead||!os64_dom_image_event(s->dom,&node,&failed,true))return false;
     os64_dom_event_t event={.type=failed?"error":"load"};bool prevented=false;
-    yonder_scripts_dispatch(s,node,&event,&prevented,out);return true;
+    yonder_scripts_dispatch(s,node,&event,&prevented,out);
+    // Its decode() promises, after the event, as their own task.
+    os64_js_outcome_t settled;
+    if(!s->dead&&os64_dom_image_settle(s->dom,node,failed,&settled)&&settled.status!=OS64_JS_OK&&
+       out->status==OS64_JS_OK)
+        *out=settled;
+    return true;
 }
 
 bool yonder_scripts_owe(yonder_scripts_t *s, const os64_html_node_t *node, bool failed)

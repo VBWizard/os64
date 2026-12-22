@@ -4,7 +4,6 @@
 # agent	chain	side	name	reason
 yonder	img	absent	x	slice 4: A
 yonder	img	absent	y	slice 4: A
-yonder	img	absent	decode	slice 4: M
 yonder	img	absent	inert	left out until its feature is built (R3)
 yonder	img	absent	editContext	slice 5: null
 yonder	img	absent	popover	left out until its feature is built (R3)
@@ -485,7 +484,6 @@ yonder	style	extra	maskPositionX	difference 18: longhands libgarb reads that Chr
 yonder	style	extra	maskPositionY	difference 18: longhands libgarb reads that Chrome names otherwise
 chrome	img	absent	x	slice 4: A
 chrome	img	absent	y	slice 4: A
-chrome	img	absent	decode	slice 4: M
 chrome	img	absent	inert	left out until its feature is built (R3)
 chrome	img	absent	editContext	slice 5: null
 chrome	img	absent	popover	left out until its feature is built (R3)
