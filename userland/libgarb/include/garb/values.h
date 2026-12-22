@@ -299,10 +299,13 @@ typedef enum {
 
 // sRGB, channels 0..255 kept as written (Color 4 serializes 209.525 as
 // that), alpha 0..1. `current` is currentColor, whose value is the
-// element's `color` — a compute-time question.
+// element's `color` — a compute-time question. `keyword` says which
+// colour keyword it was written as, 0 for none: garb_color_keyword names
+// it, so the writer can give the keyword back as other browsers do.
 typedef struct {
     double r, g, b, a;
     bool current;
+    uint8_t keyword;
 } garb_color_t;
 
 typedef struct garb_calc garb_calc_t;
@@ -427,6 +430,10 @@ int32_t garb_area_cells(const char *s, uint32_t len, garb_area_cell_t *out, int3
 // colour files, and anything else that holds exactly one.
 bool garb_read_color(const garb_value_t *v, int32_t n, garb_color_t *out);
 
+// The keyword a colour was written as, lowercase (`transparent`, a named
+// colour), or NULL for one written any other way.
+const char *garb_color_keyword(const garb_color_t *c);
+
 // A value written back in canonical text, for dumps and the harness. Like
 // snprintf.
 size_t garb_val_dump(const garb_val_t *v, char *out, size_t cap);
@@ -441,8 +448,8 @@ size_t garb_val_dump(const garb_val_t *v, char *out, size_t cap);
 // longhand no shorthand sets), which `test_garb_host.sh
 // --val-write` does not prove. A CSS-wide keyword is written for every
 // longhand. Numbers come back with the fewest digits that read back
-// exactly, colours as rgb(), names escaped: what is written is faithful,
-// not canonical.
+// exactly, a colour as the keyword it was written as or else as rgb(),
+// names escaped: what is written is faithful, not canonical.
 #define GARB_WRITE_REFUSED ((size_t)-1)
 size_t garb_val_write(garb_prop_t prop, const garb_val_t *v, char *out, size_t cap);
 

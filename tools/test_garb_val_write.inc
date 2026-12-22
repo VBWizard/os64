@@ -179,7 +179,7 @@ static bool same_val(const garb_val_t *a, const garb_val_t *b)
     case GARB_V_PERCENTAGE: case GARB_V_NUMBER:
         return val_bits_equal(a->number, b->number);
     case GARB_V_COLOR:
-        return a->color.current == b->color.current &&
+        return a->color.current == b->color.current && a->color.keyword == b->color.keyword &&
                (a->color.current ||
                 (val_bits_equal(a->color.r, b->color.r) && val_bits_equal(a->color.g, b->color.g) &&
                  val_bits_equal(a->color.b, b->color.b) && val_bits_equal(a->color.a, b->color.a)));

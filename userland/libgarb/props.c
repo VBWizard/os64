@@ -706,6 +706,7 @@ static garb_val_t transparent(void)
 {
     garb_val_t v = {0};
     v.kind = GARB_V_COLOR;
+    v.color.keyword = GARB_COLOR_KEYWORD_TRANSPARENT;
     return v;
 }
 
@@ -5368,12 +5369,15 @@ static void string_val(Out *o, const garb_val_t *v)
     }
 }
 
-// A colour as the writer writes it: rgb() or rgba() with each channel
-// exact, which reads back as itself only inside the range rgb() clamps to.
+// A colour as the writer writes it: the keyword it was written as,
+// lowercase, as other browsers give it back; else rgb() or rgba() with
+// each channel exact, which reads back as itself only inside the range
+// rgb() clamps to.
 static void color_val(Out *o, const garb_color_t *c)
 {
-    if (c->current) {
-        put(o, "currentcolor");
+    const char *keyword = garb_color_keyword(c);
+    if (c->current || keyword != NULL) {
+        put(o, c->current ? "currentcolor" : keyword);
         return;
     }
     const double ch[4] = {c->r, c->g, c->b, c->a};

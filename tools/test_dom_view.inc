@@ -1122,17 +1122,17 @@ static void dom_view_style_split_cases(void)
         "var b=document.createElement('div');document.body.appendChild(b);var s=b.style;"
         "function attr(){return b.getAttribute('style')}"
         "s.cssText='border:1px solid red';s.borderTopColor='blue';"
-        "assert(s.length===12&&s.borderTopColor==='blue'&&s.borderTopWidth==='1px'&&s.borderBottomColor==='rgb(255, 0, 0)',attr());"
+        "assert(s.length===12&&s.borderTopColor==='blue'&&s.borderTopWidth==='1px'&&s.borderBottomColor==='red',attr());"
         "assert(s.borderTop===''&&s.borderColor===''&&s.border==='','a shorthand built from longhands is owed');"
         "s.cssText='border-top:1px solid red';s.borderColor='blue';"
         "assert(attr()==='border-top-width:1px;border-top-style:solid;border-color:blue;',attr());"
         "s.cssText='border:1px solid red';s.removeProperty('border-top');assert(s.length===9&&s.borderColor==='');"
         "s.cssText='border:1px solid red; border-top:2px dashed blue';"
-        "assert(s.borderTopColor==='rgb(0, 0, 255)'&&s.removeProperty('border-top-color')==='rgb(0, 0, 255)');"
+        "assert(s.borderTopColor==='blue'&&s.removeProperty('border-top-color')==='blue');"
         "assert(s.length===11&&s.borderTopWidth==='2px'&&s.borderTopStyle==='dashed',attr());"
         "s.cssText='border-color:red green';s.removeProperty('border-left-color');"
-        "assert(s.length===3&&s.borderTopColor==='rgb(255, 0, 0)'&&s.borderRightColor==='rgb(0, 128, 0)'"
-        "&&s.borderBottomColor==='rgb(255, 0, 0)'&&s.borderLeftColor==='',attr());",
+        "assert(s.length===3&&s.borderTopColor==='red'&&s.borderRightColor==='green'"
+        "&&s.borderBottomColor==='red'&&s.borderLeftColor==='',attr());",
         "split: two shorthands reach one longhand");
     dom_script(&f, VIEW_ASSERT
         "var b=document.createElement('div');document.body.appendChild(b);var s=b.style;"
@@ -1150,8 +1150,7 @@ static void dom_view_style_split_cases(void)
     /* A shorthand that sets the longhand and cannot answer for it answers
      * "", with its own importance, over an earlier declaration; Chrome 159
      * reads the same for var(), and the value where ours refuses `font`
-     * (DEBTS.md). One that can answer answers, as `background` does, its
-     * colour written as rgb() where Chrome keeps `blue`. */
+     * (DEBTS.md). */
     dom_script(&f, VIEW_ASSERT
         "var b=document.createElement('div');document.body.appendChild(b);var s=b.style;"
         "function both(p){return s.getPropertyValue(p)+'|'+s.getPropertyPriority(p)}"
@@ -1164,12 +1163,18 @@ static void dom_view_style_split_cases(void)
         "s.cssText='font: 12px serif !important; font-weight: 700';"
         "assert(both('font-weight')==='|important',both('font-weight'));"
         "s.cssText='font: 12px serif; font-weight: 700';"
-        "assert(both('font-weight')==='700|',both('font-weight'));"
-        "s.cssText='background-color: red; background: blue';"
-        "assert(both('background-color')==='rgb(0, 0, 255)|',both('background-color'));"
-        "s.cssText='background: blue !important; background-color: red';"
-        "assert(both('background-color')==='rgb(0, 0, 255)|important',both('background-color'));",
+        "assert(both('font-weight')==='700|',both('font-weight'));",
         "split: a shorthand that cannot answer is in force");
+    /* One that can answer answers, with its own importance, over an earlier
+     * declaration, as Chrome 159 does. */
+    dom_script(&f, VIEW_ASSERT
+        "var b=document.createElement('div');document.body.appendChild(b);var s=b.style;"
+        "function both(p){return s.getPropertyValue(p)+'|'+s.getPropertyPriority(p)}"
+        "s.cssText='background-color: red; background: blue';"
+        "assert(both('background-color')==='blue|',both('background-color'));"
+        "s.cssText='background: blue !important; background-color: red';"
+        "assert(both('background-color')==='blue|important',both('background-color'));",
+        "split: a shorthand that can answer is in force");
     dom_script(&f, VIEW_ASSERT
         "var b=document.createElement('div');document.body.appendChild(b);var s=b.style;"
         "function attr(){return b.getAttribute('style')}"
@@ -1222,13 +1227,13 @@ static void dom_view_style_split_cases(void)
         "background-position-y:0%;background-size:auto auto;background-attachment:scroll;"
         "background-origin:padding-box;background-clip:border-box;background-color:blue;',attr());"
         "s.cssText='background:url(a.png) fixed red';"
-        "assert(s.backgroundAttachment==='fixed'&&s.backgroundColor==='rgb(255, 0, 0)'"
+        "assert(s.backgroundAttachment==='fixed'&&s.backgroundColor==='red'"
         "&&s.backgroundImage==='url(\"a.png\")'&&s.length===9,'a fixed attachment reads back');"
         "assert(s.removeProperty('background-attachment')==='fixed'&&s.length===8"
-        "&&s.backgroundColor==='rgb(255, 0, 0)',attr());"
+        "&&s.backgroundColor==='red',attr());"
         "s.cssText='background:url(a.png) local, blue';"
         "assert(s.backgroundAttachment==='local, scroll',s.backgroundAttachment);"
-        "s.backgroundAttachment='fixed';assert(s.backgroundAttachment==='fixed'&&s.backgroundColor==='rgb(0, 0, 255)',attr());"
+        "s.backgroundAttachment='fixed';assert(s.backgroundAttachment==='fixed'&&s.backgroundColor==='blue',attr());"
         /* The colour is written before the gradient the writer refuses,
          * and is taken back with the rest of the split. */
         "s.cssText='background:linear-gradient(red, blue) red';s.backgroundRepeat='no-repeat';"
@@ -1248,12 +1253,30 @@ static void dom_view_style_split_cases(void)
         "s.cssText='animation:1s \"quoted name\", 2s plain';s.animationDelay='';"
         "assert(s.animationName==='quoted\\\\ name, plain'&&s.length===7,attr());"
         "s.cssText='border-color:#0f08 hsl(120 50% 50%) red blue';s.removeProperty('border-top-color');"
-        "assert(s.borderRightColor==='rgb(63.75, 191.25, 63.75)'&&s.borderLeftColor==='rgb(0, 0, 255)',attr());"
+        "assert(s.borderRightColor==='rgb(63.75, 191.25, 63.75)'&&s.borderLeftColor==='blue',attr());"
         "s.cssText='border-color:#0f08 red';assert(s.borderTopColor==='rgba(0, 255, 0, 0.5333333333333333)',s.borderTopColor);"
         "var long='n'.repeat(600);s.cssText='animation:1s '+long;assert(s.animationName===long,'a value past the stack buffer');"
         "s.cssText='animation:1s '+long+'; animation:2s short';assert(s.animationName==='short');"
         "s.cssText='animation:1s short; animation:2s '+long;assert(s.animationName===long);",
         "split: the kinds the writer writes");
+    /* A colour written as a keyword is given back as that keyword,
+     * lowercase, and one written any other way as rgb(), as Chrome 159
+     * gives them; an omitted background colour is `transparent`. */
+    dom_script(&f, VIEW_ASSERT
+        "var b=document.createElement('div');document.body.appendChild(b);var s=b.style;"
+        "function attr(){return b.getAttribute('style')}"
+        "function bg(t){s.cssText='background:'+t;return s.backgroundColor}"
+        "assert(bg('blue')==='blue'&&bg('BLUE')==='blue'&&bg('RebeccaPurple')==='rebeccapurple','a named colour');"
+        "assert(bg('transparent')==='transparent'&&bg('url(a.png)')==='transparent',bg('url(a.png)'));"
+        "assert(bg('currentColor')==='currentcolor',bg('currentColor'));"
+        "assert(bg('#00f')==='rgb(0, 0, 255)'&&bg('rgb(0 0 255)')==='rgb(0, 0, 255)'"
+        "&&bg('hsl(240 100% 50%)')==='rgb(0, 0, 255)','not a keyword: '+bg('hsl(240 100% 50%)'));"
+        "assert(bg('#0000ff80')==='rgba(0, 0, 255, 0.5019607843137255)','every digit; Chrome writes 0.5: '+bg('#0000ff80'));"
+        "s.cssText='border:1px solid Red';assert(s.borderTopColor==='red',s.borderTopColor);"
+        "s.cssText='outline:1px solid red';assert(s.outlineColor==='red',s.outlineColor);"
+        "s.cssText='border:1px solid red';s.borderTopWidth='2px';"
+        "assert(attr().indexOf('border-right-color:red;')>=0,attr());",
+        "split: a colour keyword is given back as written");
     dom_script(&f, VIEW_ASSERT
         "var b=document.createElement('div');document.body.appendChild(b);var s=b.style;"
         "s.cssText='--a:'+'x'.repeat(65490)+';margin:1px';"
