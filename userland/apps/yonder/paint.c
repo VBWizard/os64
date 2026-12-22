@@ -2022,11 +2022,13 @@ static void solid_ring(const Painter *p, const flow_box_t *b, os64_gui_rect_t at
 // `outline-style: auto` (FOCUS.md § 6): what Chrome draws for its focus
 // ring, which the user-agent sheet gives a :focus-visible element. Two
 // tones, a 2px ring in the outline's colour with 1px of white outside it,
-// so it shows on dark paper too. On a text field whose native well the
-// painter draws, the dark ring lies inside the border box from its edge,
-// over the border's outer 2px (Chrome's ring on a text field); on anything
-// else it straddles the outline's edge, 1px each side (flow_outline_rect's
-// ring is 1px wide, its outer edge the dark ring's). A replaced control
+// so it shows on dark paper too. On a text field, the native well or a box
+// of the page's own (a background, a border, a radius, `appearance: none`),
+// the dark ring lies inside the border box from its edge, over the
+// border's outer 2px (Chrome 159's ring on each, the kit's m4 and m11); on
+// anything else it straddles the outline's edge, 1px each side
+// (flow_outline_rect's ring is 1px wide, its outer edge the dark ring's).
+// A replaced control
 // whose widget is drawn over its box (a button the face draws, a
 // checkbox) would hide whatever of the ring lies on the box, so there the
 // dark ring is pushed out to lie wholly outside the border box at least.
@@ -2036,9 +2038,9 @@ static void solid_ring(const Painter *p, const flow_box_t *b, os64_gui_rect_t at
 static void outline_auto(const Painter *p, const flow_box_t *b, os64_gui_rect_t ring)
 {
     int32_t dark = px(css_units(p, 2)), light = px(css_units(p, 1));
-    bool well = b->control >= 0 && b->style->field != FLOW_FIELD_NONE && b->style->appearance != FLOW_APPEARANCE_NONE;
-    os64_gui_rect_t at = well ? b->rect : ring;
-    if (!well && b->replaced && b->control >= 0 && at.x > b->rect.x - dark)
+    bool field = b->control >= 0 && b->style->field != FLOW_FIELD_NONE;
+    os64_gui_rect_t at = field ? b->rect : ring;
+    if (!field && b->replaced && b->control >= 0 && at.x > b->rect.x - dark)
         at = (os64_gui_rect_t){b->rect.x - dark, b->rect.y - dark, b->rect.w + 2 * dark, b->rect.h + 2 * dark};
     int32_t grow = b->rect.x - at.x;
     int32_t base[4][2], radii[4][2], outside[4][2];

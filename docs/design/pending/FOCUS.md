@@ -445,9 +445,11 @@ that names no bits, mark the subtree as before.
 `sheet()` gives an element with FOCUS_VISIBLE `outline: auto 1px #101010`,
 offset 1px on a link and 2px on a checkbox (Chrome's computed values),
 and paint.c draws `auto` as Chrome does: two tones (a dark 2px ring, 1px
-of white outside it), inside the border box of a text field's native well
-and across the outline edge otherwise, its corners the box's radius plus
-the growth. Where a widget is drawn over the box (a button the face draws,
+of white outside it), inside the border box of a text field, over the
+border's outer 2px, whether the field is the native well or a box of the
+page's own (a background, a border, a radius, `appearance: none`: the
+kit's m4 and m11 captures), and across the outline edge otherwise, its
+corners the box's radius plus the growth. Where a widget is drawn over the box (a button the face draws,
 a checkbox), the dark ring lies wholly outside the border box at least, so
 the widget does not cover it; Chrome draws a button's inside, over its
 border, which yonder's widget would hide.

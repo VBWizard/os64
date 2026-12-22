@@ -369,14 +369,17 @@ the box. yonder keeps the well too, but draws it in the animated colour
 FOCUS.md § 6), and the painter draws `auto` as Chrome's ring, 2px #101010
 with 1px of white outside it, corners about 2px, on a field INSIDE the
 border box from its edge, over the border's outer 2px (paint.c
-`outline_auto`). A field takes typing, so a press on it shows the ring as
-Tab does. It is a style, so the page's rules decide it as they decide any
-outline: `outline: none` takes it away (with or without a `:focus` rule of
-the page's own), an author outline of another style is drawn instead of
-it, focused or not, and a `:focus` border or background draws the CSS box
-in place of the well (m4's capture). A focus move restyles the elements
-whose state bits a rule reads, kept in the laid-out tree when only paint
-changes (FOCUS.md § 6).
+`outline_auto`), the well or the page's own box alike: Chrome 159 puts it
+there on a field with its own background, a 1px or a 4px border, a
+radius, and `appearance: none` (the kit's m11 capture). A field takes
+typing, so a press on it shows the ring as Tab does. It is a style, so
+the page's rules decide it as they decide any outline: `outline: none`
+takes it away (with or without a `:focus` rule of the page's own), an
+author outline of another style is drawn instead of it, focused or not,
+and a `:focus` border or background draws the CSS box in place of the
+well (m4's capture). A focus move restyles the elements whose state bits
+a rule reads, kept in the laid-out tree when only paint changes (FOCUS.md
+§ 6).
 
 **Installing it.** `os64_font_face_info_t` grew two fields at its end,
 `avg_advance` and `max_extent`, and nothing checks its size: it crosses
