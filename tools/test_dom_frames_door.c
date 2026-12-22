@@ -785,9 +785,13 @@ static void door_act_cases(door_settled_fn settled)
     door_run(page.realm, "f.removeAttribute('src');", "frames door act: its src removed");
     door_check(door_act(&page, "act") == 3600000, "frames door act: a src removed while connected");
     door_clock_us = 3700000;
+    /* Taken by the node the script still holds: once removed, no lookup in
+     * the document finds it. */
+    const os64_html_node_t *removed = door_find(page.document->document, "act");
     door_run(page.realm, "f.setAttribute('title','t');f.remove();f.src='https://a.test/z';",
         "frames door act: another attribute, then a src set while disconnected");
-    door_check(door_act(&page, "act") == 0, "frames door act: neither is an act");
+    door_check(removed != NULL && os64_dom_frame_act_take(page.binding, removed) == 0,
+        "frames door act: neither is an act");
 
     door_clock_us = 4000000;
     door_run(page.realm,

@@ -222,9 +222,73 @@ static void pointer_clock_cases(void)
     if(!probe_text_is("out","one stamp")) fprintf(stderr,"pointer clock: %s\n",probe_text_of("out"));
     probe_drop();
 }
+/* ONE INPUT, ONE STAMP with Modern Web off (CLOCKS.md § 4): a mouse's
+ * events are yonder's own input queue's, and a release's mouseup and click
+ * still share its instant. What moves under a resting pointer is no input
+ * of the person's and is stamped as it is made: a scroll made outside any
+ * window event, as a script's is, never with the instant of the input
+ * before it, and the pointer entering the
+ * window (the window's news), whose mouseout and mouseover are made one
+ * after the other. What an input causes is stamped as it is made too: a
+ * field's focus, which a Tab gives it, comes after the Tab's keydown. The
+ * clock moves a millisecond at every read. */
+static void pointer_clock_classic_cases(void)
+{
+    bool was_off=probe_modern_off;
+    probe_modern_off=true;
+    probe_page("<!doctype html><style>body{margin:0}div{height:300px}</style>"
+        "<div id=a></div><div id=b></div><div id=c></div><div style=height:2000px></div><p id=out>-</p>"
+        "<script>var s={};for(let id of ['a','b','c'])for(let type of ['mousedown','mouseup','click','mouseover','mouseout'])"
+        "document.getElementById(id).addEventListener(type,e=>{s[type+':'+id]=e.timeStamp});</script>",true);
+    check(script_turn(),"pointer clock classic: page initializes");
+    now_step=1;
+    pointer_move(10,10,0);
+    inputs_run();
+    pointer_window(OS64_GUI_EVENT_MOUSE_BUTTON_DOWN,10,10,0,1);
+    inputs_run();
+    pointer_window(OS64_GUI_EVENT_MOUSE_BUTTON_UP,10,10,0,0);
+    inputs_run();
+    /* The pointer rests at 10,10: a scroll made outside any window event,
+     * as a script's is, puts b under it. */
+    scroll_to(0,300);
+    inputs_run();
+    /* The window's news: the pointer is over its content at 10,310, c. */
+    os64_gui_event_t entered={.type=OS64_GUI_EVENT_POINTER_STATE,.pointer={.x=10,.y=310,.inside=1}};
+    window_event(NULL,&entered);
+    inputs_run();
+    now_step=0;
+    (void)frames_js("document.getElementById('out').textContent="
+        "s['mouseup:a']===s['click:a']&&s['mousedown:a']<s['mouseup:a']"
+        "&&s['mouseover:b']>s['click:a']&&s['mouseout:b']<s['mouseover:c']?'stamped':JSON.stringify(s);");
+    check(probe_text_is("out","stamped"),
+          "pointer clock classic: a release's events share its stamp; a scroll's and the window's news are stamped as made");
+    if(!probe_text_is("out","stamped")) fprintf(stderr,"pointer clock classic: %s\n",probe_text_of("out"));
+    probe_drop();
+    /* What a key causes is stamped when it is made: the focus a Tab gives
+     * a field comes after the Tab's keydown. */
+    probe_page("<!doctype html><input id=f><p id=out>-</p>"
+        "<script>var s={};document.addEventListener('keydown',e=>{s.keydown=e.timeStamp});"
+        "document.getElementById('f').addEventListener('focus',e=>{s.focus=e.timeStamp});</script>",true);
+    check(script_turn(),"pointer clock classic: the field's page initializes");
+    os64_ui_set_focus(&g.ui,&g.view);
+    inputs_run();
+    g.running=true;
+    now_step=1;
+    os64_gui_event_t tab={.type=OS64_GUI_EVENT_KEY_DOWN,.key={.ascii='\t'}};
+    window_event(NULL,&tab);
+    inputs_run();
+    now_step=0;
+    (void)frames_js("document.getElementById('out').textContent="
+        "s.keydown>0&&s.focus>s.keydown?'stamped':JSON.stringify(s);");
+    check(probe_text_is("out","stamped"),"pointer clock classic: what a key causes is stamped as it is made");
+    if(!probe_text_is("out","stamped")) fprintf(stderr,"pointer clock classic: %s\n",probe_text_of("out"));
+    probe_drop();
+    probe_modern_off=was_off;
+}
 static void pointer_window_cases(void)
 {
     pointer_clock_cases();
+    pointer_clock_classic_cases();
     pointer_link_policy();
     pointer_chrome_motion();
     pointer_disabled_fieldsets();
