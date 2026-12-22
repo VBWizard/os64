@@ -1351,11 +1351,14 @@ bool os64_dom_focus_adopt(os64_dom_t *dom, const os64_html_node_t *node);
 void os64_dom_key_seen(os64_dom_t *dom);
 /* The window's word on whether the binding's document has the system's
  * focus (the window holds it and the keyboard is in this document), true
- * until the host says otherwise. Without it hasFocus() is false, the
+ * until the host says otherwise; a host tells a binding born without it
+ * before anything is focused there, which runs no task. Without it the
  * focused element keeps `:focus-within` and loses `:focus` and
  * `:focus-visible`, and the focus events wait: a change sends the focused
  * element's `focus` and `focusin` (a gain) or `blur` and `focusout` (a
- * loss) as one task, `*ran` saying whether one ran. */
+ * loss) as one task, `*ran` saying whether one ran. hasFocus() does not
+ * read it: it is the host's `focus` answer, which the host keeps to the
+ * same word. */
 os64_js_status_t os64_dom_window_focus(os64_dom_t *dom, bool has, bool *ran, os64_js_outcome_t *outcome);
 /* The window's word as the binding holds it (os64_dom_window_focus's
  * last, true before any), so a host can tell a word that would change

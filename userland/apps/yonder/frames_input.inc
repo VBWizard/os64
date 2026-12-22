@@ -314,6 +314,34 @@ static const os64_html_document_t *arriving_doc(void)
     return NULL;
 }
 
+// Whether the page has the system's focus at all: the GUI window holds it
+// and the keyboard is the page's, not the window's own controls
+// (focus_is_page). hasFocus() and the word a binding is given are both
+// judged by it, so a script reads one answer whichever it asks.
+static bool focus_is_page(void);
+static bool focus_window_word(void)
+{
+    return !g.ui.window_blurred && focus_is_page();
+}
+
+// The window's word for the document `opaque` as its binding is born
+// (scripts.h window_word), before it takes the keyboard's element
+// (keyboard_at): what focus_state_sync tells the document of the tree on
+// screen the focus is in, and the arriving page's document, which is the
+// window's own as it commits (arriving_doc) and so is told the word at
+// once. A binding born without the window's focus lights no :focus and
+// sends no focus events until the word comes (os64_dom_window_focus).
+static bool script_window_word(void *opaque)
+{
+    if (!focus_window_word())
+        return false;
+    const os64_html_document_t *arriving = arriving_doc();
+    if (arriving != NULL && arriving == opaque)
+        return true;
+    Page *fp = focus_page();
+    return fp != NULL && page_doc(fp) == opaque;
+}
+
 // document.activeElement's and hasFocus()'s answer for the document
 // `opaque` (script_focus). A page arriving has the focus, its active
 // element its body, since the window's controls are the page on screen's
@@ -323,13 +351,15 @@ static const os64_html_document_t *arriving_doc(void)
 // ancestors, has the focus. Above the focused document, the active element
 // is the frame element the focus is inside; a document's own focused
 // element is its binding's (os64_dom_focused), which libdom reads first.
-// Any other document has neither. While the GUI window is without the
-// person's focus no document has it, and the active element stands
-// (Chrome's j01: hasFocus() false, activeElement unchanged).
+// Any other document has neither. While the window's word is that the page
+// is without the focus (focus_window_word) no document has it, and the
+// active element stands (Chrome's j01: hasFocus() false, activeElement
+// unchanged; and false while the address field holds the keyboard, as
+// Chrome answers with its address bar focused).
 static bool focus_chain_answer(const void *opaque, const os64_html_node_t **focused)
 {
     *focused = NULL;
-    bool window = !g.ui.window_blurred;
+    bool window = focus_window_word();
     const os64_html_document_t *arriving = arriving_doc();
     if (arriving != NULL)
         return window && arriving == opaque;

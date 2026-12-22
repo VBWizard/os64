@@ -261,7 +261,14 @@ the element the window follows as focused with no events
 (`os64_dom_focus_adopt`, asked of yonder through the scripts host's
 `keyboard_at`), so the reconcile that follows does not read "nothing
 focused" and take the field's keyboard. A runtime or a frame's host made
-by a focus move itself takes the move as its first word instead.
+by a focus move itself takes the move as its first word instead, and
+adopts nothing (`os64_dom_focus_adopt` with no element), which still
+clears what yonder wrote bare. Before either, the binding is told the
+window's word (`window_word`, `os64_dom_window_focus`): one born while
+the GUI window is without the focus, or while the address field holds
+the keyboard, focuses its first element as `:focus-within` alone and
+sends nothing until the word comes (j01, j03). The word is
+`focus_window_word`, which `hasFocus()` answers from too.
 
 **A control's uncommitted edit** (HTML's focus update steps: a text field
 the person changed since it took focus fires `change` before `blur`) is the
@@ -406,8 +413,9 @@ the tree as it is now would leave those ancestors matching
 a frame whose binding does not exist yet, has no libdom to write them, so
 yonder writes them through `os64_dom_focus_bare` with its own pointer flag
 and the window's word, and restyles the shown page when they moved. A
-binding's first word on the focus (`os64_dom_focus_adopt`) clears them, so
-a binding starts from its own.
+binding's first word on the focus (`os64_dom_focus_adopt`, given at every
+birth, with no element for a binding made by a focus move) clears them,
+so a binding starts from its own.
 
 libgarb's `P_USER_ACTION` splits: `:focus`, `:focus-within` and
 `:focus-visible` read their bits (nothing after a pseudo-element), `:hover`

@@ -332,6 +332,14 @@ typedef struct {
     // it with no events (os64_dom_focus_adopt): a binding made after the
     // person focused a field knows where the focus is. NULL asks nothing.
     const os64_html_node_t *(*keyboard_at)(void *opaque);
+    // The window's word on whether this page's document has the system's
+    // focus, asked with `opaque` as keyboard_at is, when the document's
+    // binding is made and before keyboard_at: a binding born while the
+    // window is without the focus is
+    // told so before it takes the keyboard's element
+    // (os64_dom_window_focus), so it lights no :focus and sends no focus
+    // events until the word comes. NULL: born holding it.
+    bool (*window_word)(void *opaque);
 } yonder_scripts_options_t;
 
 // Where every realm's console writes (os64_js_install_output's handle),

@@ -650,8 +650,85 @@ static void focus_like_a_class_case(void) {
     probe_drop();
 }
 
+/* A binding born while the GUI window is without the focus is told so
+ * before its first script (scripts.c focus_born): the page's own
+ * focus() of a field sends nothing and lights :focus-within alone (j01,
+ * j03), the next input's word changes nothing, and the window's focus
+ * coming back sends the field one focus. */
+static void focus_born_away_case(void) {
+    const uint8_t F=OS64_HTML_STATE_FOCUS, V=OS64_HTML_STATE_FOCUS_VISIBLE, W=OS64_HTML_STATE_FOCUS_WITHIN;
+    probe_page("<input id=a><p id=log>-</p><script>" FOCUS_LOG_JS "document.getElementById('a').focus();</script>",true);
+    g.ui.window_blurred=true;
+    script_turn();
+    script_rebuild();
+    asks_perform(g.page.scripts,page_doc(&g.page),true);
+    inputs_run();
+    const os64_html_node_t *a=probe_id("a"), *focused=NULL;
+    check(yonder_scripts_focused(g.page.scripts,&focused) && focused==a,"born away: the script's field is focused");
+    const char *got=probe_text_of("log");
+    if(strcmp(got,"-")!=0) fprintf(stderr,"born away: %s\n",got);
+    check(strcmp(got,"-")==0,"born away: the focus() sends nothing, nor the input after it");
+    check(a!=NULL && (a->state&(F|V|W))==W,"born away: the field holds :focus-within alone");
+    g.ui.window_blurred=false;
+    focus_state_sync();
+    got=probe_text_of("log");
+    if(strcmp(got,"focus a -")!=0) fprintf(stderr,"born away, the gain: %s\n",got);
+    check(strcmp(got,"focus a -")==0,"born away: the window's focus back sends one focus");
+    check(a!=NULL && (a->state&(F|V|W))==(F|V|W),"born away: the gain lights :focus and :focus-visible");
+    probe_drop();
+}
+
+/* hasFocus() and the binding's word are one answer: the address field
+ * holding the keyboard is the page without the focus for both, as Chrome
+ * answers false with its address bar focused. */
+static void focus_has_focus_controls_case(void) {
+    probe_page("<input id=a><p id=ask onclick=\"const a=document.getElementById('a');"
+               "document.getElementById('st').textContent=document.hasFocus()+' '+a.matches(':focus')\">ask</p><p id=st>-</p>"
+               "<script>document.getElementById('a').focus();</script>",true);
+    script_turn();
+    script_rebuild();
+    asks_perform(g.page.scripts,page_doc(&g.page),true);
+    inputs_run();
+    os64_dom_event_t click={.type="click",.bubbles=true};
+    os64_js_outcome_t outcome;
+    yonder_scripts_dispatch(g.page.scripts,probe_id("ask"),&click,NULL,&outcome);
+    const char *got=probe_text_of("st");
+    check(strcmp(got,"true true")==0,"hasFocus controls: the page's own, true and :focus");
+    os64_ui_textfield(&g.field,g.field_buf,sizeof(g.field_buf),NULL,NULL,NULL);
+    os64_ui_add_child(&g.root,&g.field.w);
+    os64_ui_set_focus(&g.ui,&g.field.w);
+    inputs_run();
+    yonder_scripts_dispatch(g.page.scripts,probe_id("ask"),&click,NULL,&outcome);
+    got=probe_text_of("st");
+    if(strcmp(got,"false false")!=0) fprintf(stderr,"hasFocus controls: %s\n",got);
+    check(strcmp(got,"false false")==0,"hasFocus controls: the address field's keyboard, false and no :focus");
+    probe_drop();
+}
+
+/* A binding made for a person's move takes the move as its first word,
+ * and the bits written bare before it (os64_dom_focus_bare) go at its
+ * birth: no element keeps :focus while the binding focuses another. */
+static void focus_born_in_move_case(void) {
+    const uint8_t F=OS64_HTML_STATE_FOCUS, V=OS64_HTML_STATE_FOCUS_VISIBLE, W=OS64_HTML_STATE_FOCUS_WITHIN;
+    probe_page("<input id=a><input id=b onfocus=\"this.dataset.heard='1'\">",true);
+    const os64_html_node_t *a=probe_id("a"), *b=probe_id("b"), *focused=NULL;
+    check(!yonder_scripts_focused(g.page.scripts,&focused),"born in a move: no runtime before the move");
+    os64_dom_focus_bare(page_doc(&g.page),a,false,true);
+    check(a!=NULL && (a->state&(F|V|W))==(F|V|W),"born in a move: the bare bits on a");
+    os64_js_outcome_t outcome;
+    check(yonder_scripts_focus(g.page.scripts,b,OS64_DOM_FOCUS_KEY,&outcome),"born in a move: the move makes the binding");
+    asks_perform(g.page.scripts,page_doc(&g.page),true);
+    check(yonder_scripts_focused(g.page.scripts,&focused) && focused==b && os64_html_attr(b,"data-heard")!=NULL,
+          "born in a move: b focused and heard it");
+    check((a->state&(F|V|W))==0 && (b->state&(F|V|W))==(F|V|W),"born in a move: a's bare bits gone, b's set");
+    probe_drop();
+}
+
 static void focus_cases(void) {
     focus_count_case();
+    focus_born_away_case();
+    focus_has_focus_controls_case();
+    focus_born_in_move_case();
     focus_like_a_class_case();
     focus_move_makes_binding_case();
     focus_in_out_attributes_case();

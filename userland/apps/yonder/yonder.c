@@ -24000,6 +24000,7 @@ static const os64_html_node_t *script_keyboard_at(void *opaque)
 {
     return !s_focus_admitting && g.focus_node != NULL && g.focus_doc == opaque ? g.focus_node : NULL;
 }
+static bool script_window_word(void *opaque);
 static bool script_commit(void *opaque, const os64_html_node_t *node, bool leaving);
 
 // What the arriving page's document says of its own request: its referrer,
@@ -24429,7 +24430,7 @@ static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state
         .frames = s_frames_switch, .frame_wanted = s_frames_switch ? frame_wanted : NULL,
         .navigation_loaded = navigation_loaded, .navigation_source = navigation_source,
         .windows = kWindows, .opened = windows_opened, .retiring = windows_retiring,
-        .keyboard_at = script_keyboard_at};
+        .keyboard_at = script_keyboard_at, .window_word = script_window_word};
     yonder_scripts_t *host = yonder_scripts_new(doc, state, &options);
     yonder_scripts_set_user_agent(host, script_user_agent, NULL);
     const os64_dom_cookies_t cookies = {script_cookies_get, script_cookies_set, host, script_cookies_enabled};
@@ -29492,7 +29493,7 @@ static void focus_state_sync(void)
 {
     if (page_doc(&g.page) == NULL)
         return;
-    bool window = !g.ui.window_blurred && focus_is_page();
+    bool window = focus_window_word();
     Page *fp = focus_page(), *wp = NULL;
     const os64_html_node_t *keyed = page_widget_node_in(g.ui.focus, &wp);
     yonder_scripts_t *root = g.page.scripts;
