@@ -816,7 +816,8 @@ static void fp_placeholder_changes(bool modern)
 
     // The class set as a script's classList sets it, on the DOM. The
     // restyle is kept in the shown tree and writes paint alone, and no box
-    // moves (s_ticks_moved counts a kept restyle that moved one).
+    // moves (s_ticks_moved counts a kept restyle that moved one). Not
+    // s_cost.layouts: a kept restyle runs through lay_out_page, which counts it.
     uint64_t moved = s_ticks_moved;
     os64_html_set_attr(g.page.way.doc, probe_id("k"), "class", "b", 1);
     g.ui.any_dirty = false;
