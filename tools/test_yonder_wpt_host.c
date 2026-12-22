@@ -11,8 +11,8 @@
  * clocks, the disk), so a page here takes the path a page from the network
  * takes in yonder: a navigation, a head, the body in the stream's chunks,
  * the verdict, then turns of the loop. Its modern switch is on, as yonder's
- * is unless yonder.conf says otherwise, and so is DOM Range's under it
- * (settings.h); --modern-off turns both off, which is
+ * is unless yonder.conf says otherwise, and so are DOM Range's and shadow
+ * trees' under it (settings.h); --modern-off turns all three off, which is
  * how a slice shows its required tests are its own surface's: then every
  * [required] test that passes is listed as LEAKED and fails the run, the
  * baseline is not compared (it is the switch on's), and --update is
@@ -1047,6 +1047,7 @@ static void wpt_run(const wpt_page_t *page, wpt_outcome_t *out) {
     s_frames=(frame_plan_t){0};
     g.modern=!wpt_modern_off;
     s_ranges=true;
+    s_shadow_dom=true;
     wpt_navigated=false;
     start_trip(url,NULL,NULL,NAV_GO,WAY_BY_BROWSER,NULL);
     if(pool_work.job==NULL || !g.stream.active) {

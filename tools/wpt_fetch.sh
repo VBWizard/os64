@@ -115,6 +115,8 @@ WPT_DIRS=(
     html/webappapis/dynamic-markup-insertion/closing-the-input-stream
     html/semantics/embedded-content/the-img-element/decode
     images
+    shadow-dom/declarative
+    html/resources
 )
 
 top=$(git rev-parse --show-toplevel)
