@@ -6273,7 +6273,8 @@ static void loop_view_scroll(void) {
 /* scrollIntoView (MEMBERS.md § scrollIntoView's seam): the view moves to
  * the element by its alignment, a box it is scrolled inside moves first,
  * and the promise settles at the view step after the scroll event, asked
- * for by the call alone on a page that is otherwise idle. */
+ * for by the call alone on a page that is otherwise idle, a detached
+ * target's as well. */
 static void loop_view_reveal(void) {
     loop_page("<style>body{margin:0;height:3000px}#box{height:100px;overflow:auto}"
         "#t{position:absolute;top:1500px;height:40px;width:10px}</style>"
@@ -6297,6 +6298,46 @@ static void loop_view_reveal(void) {
     int32_t i=box!=NULL && g.page.tree!=NULL ? flow_scroller_for(g.page.tree,box) : -1;
     check(i>=0 && flow_scroll_at(g.page.tree,i).y>300 && g.sy>0,
           "reveal: the scroller shows its element, then the view the scroller");
+    // A detached target scrolls nothing and still owes the step, which an
+    // otherwise idle page takes.
+    check(view_turns() && yonder_scripts_address(g.page.scripts,"javascript:void(document.createElement('p')"
+              ".scrollIntoView().then(function(){document.getElementById('out').textContent='detached settled'}))",NULL) &&
+          view_turns() && probe_text_is("out","detached settled"),
+          "reveal: a detached target's promise settles on an idle page");
+    loop_drop();
+}
+/* scrollIntoView of an inline that wraps: the target is the union of its
+ * line fragments, getBoundingClientRect's rectangle, on both axes. Chrome
+ * 159 on this page (its view 785x585 inside its scroll bars, the span on
+ * five lines, its first line starting 96 px right of the union's left)
+ * puts the union's left and top at the view's for start, its right and
+ * bottom at the view's for end, its middle at the view's for center, and
+ * for nearest the edge that was out: end from the top, start from the
+ * far end. yonder's fonts set other lines, so the case pins the relation,
+ * to a pixel, not Chrome's numbers. The span's first child, a pixel-wide
+ * inline-block, says where its first line starts, since yonder's
+ * getClientRects answers the union alone (DEBTS.md). */
+static void loop_view_reveal_lines(void) {
+    loop_page("<style>html,body{margin:0}body{width:3000px;height:5000px;position:relative;font:16px/20px monospace}"
+        "#box{position:absolute;left:1500px;top:2000px;width:200px}</style><p id=out>-</p>"
+        "<div id=box>lead text <span id=s><i id=m style=display:inline-block;width:1px;height:1px></i>"
+        "one two three four five six seven eight nine ten eleven twelve "
+        "thirteen fourteen</span> tail</div><script>"
+        "onload=function(){var s=document.getElementById('s'),e=document.documentElement,bad=[];"
+        "var W=e.clientWidth,H=e.clientHeight,near=(a,b)=>Math.abs(a-b)<=1;"
+        "var u=s.getBoundingClientRect(),m=document.getElementById('m').getBoundingClientRect();"
+        "if(!(u.height>=50)||!(m.left>u.left+10))bad.push('lines '+u.width+'x'+u.height+', first at '+m.left);"
+        "function at(o,fx,fy){scrollTo(fx,fy);s.scrollIntoView(o);return s.getBoundingClientRect();}"
+        "var b=at({block:'start',inline:'start'},0,0);if(!near(b.left,0)||!near(b.top,0))bad.push('start '+b.left+','+b.top);"
+        "b=at({block:'end',inline:'end'},0,0);if(!near(b.right,W)||!near(b.bottom,H))bad.push('end '+b.right+','+b.bottom);"
+        "b=at({block:'center',inline:'center'},0,0);"
+        "if(!near((b.left+b.right)/2,W/2)||!near((b.top+b.bottom)/2,H/2))bad.push('center '+b.left+','+b.top);"
+        "b=at({block:'nearest',inline:'nearest'},0,0);if(!near(b.right,W)||!near(b.bottom,H))bad.push('nearest down '+b.right+','+b.bottom);"
+        "b=at({block:'nearest',inline:'nearest'},3000,5000);if(!near(b.left,0)||!near(b.top,0))bad.push('nearest up '+b.left+','+b.top);"
+        "document.getElementById('out').textContent=bad.length?bad.join(';'):'ok'}</script>");
+    bool ok=loop_settle() && probe_text_is("out","ok");
+    if (!ok) fprintf(stderr,"reveal lines: %s\n",probe_text_of("out"));
+    check(ok,"reveal: an inline on several lines is shown by the union of its lines, as Chrome 159 shows it");
     loop_drop();
 }
 /* checkVisibility over yonder's style facts (script_text_style). */
@@ -7335,6 +7376,7 @@ static void loop_view_cases(void) {
     loop_view_web_animations();
     loop_view_scroll();
     loop_view_reveal();
+    loop_view_reveal_lines();
     loop_view_visibility();
     loop_view_media();
     loop_view_history();
@@ -7512,6 +7554,80 @@ static void geometry_layer_cases(void)
             fprintf(stderr,"geometry: %s scrolled %d %s %d,%d (want %d,%d)\n",kWant[i].id,(int)kWant[i].scroll.y,
                     kWant[i].layer?"layer":"x,y",x,y,kWant[i].x,kWant[i].y);
         check(read&&x==kWant[i].x&&y==kWant[i].y,"geometry: an img's x,y and the layer origin answer as Chrome's");
+    }
+    probe_drop();
+}
+
+// An img's x and y and a dispatched click's offset and layer, inside
+// scrollers, against Chrome 159's rows for the same page (Codex 937 round
+// 5's capture): a static scroller, an absolutely placed one, a nested
+// pair, a positioned img in a scroller, an img in a positioned inner
+// scroller, and a fixed box, at three scrolls. x and y keep every
+// container's scroll; the layer origin is moved by its containers'
+// scrolls too. The clicks are constructed events, whose pageX is their
+// clientX here (DEBTS.md), so the page rows cannot tell layerX's client
+// point from its page point.
+static void geometry_scrolled_cases(void)
+{
+    static const char *const kChrome[]={
+        "static scroller 0: x 80 y 500 | off 5 5 | layer 85 505 | rect 80 500",
+        "abs scroller 0: x 80 y 800 | off 5 5 | layer 35 405 | rect 80 800",
+        "nested 0 0: x 60 y 1200 | off 5 5 | layer 15 505 | rect 60 1200",
+        "relative in scroller 0: x 80 y 750 | off 5 5 | layer 5 5 | rect 80 750",
+        "in relative inner 0 0: x 60 y 1500 | off 5 5 | layer 15 205 | rect 60 1500",
+        "fixed: x 515 y 340 | off 5 5 | layer 20 45 | rect 515 340",
+        "static scroller 100: x 80 y 400 | off 5 5 | layer 85 405 | rect 80 400",
+        "abs scroller 100: x 80 y 700 | off 5 5 | layer 35 305 | rect 80 700",
+        "nested 30 70: x 60 y 1100 | off 5 5 | layer 15 405 | rect 60 1100",
+        "relative in scroller 100: x 80 y 650 | off 5 5 | layer 5 5 | rect 80 650",
+        "in relative inner 30 70: x 60 y 1400 | off 5 5 | layer 15 135 | rect 60 1400",
+        "fixed: x 515 y 340 | off 5 5 | layer 20 45 | rect 515 340",
+        "page 50 static 100: x 80 y 350 | off 5 5 | layer 85 355 | rect 80 350",
+        "page 50 abs 100: x 80 y 650 | off 5 5 | layer 35 255 | rect 80 650",
+        "page 50 nested 30 70: x 60 y 1050 | off 5 5 | layer 15 355 | rect 60 1050",
+        "page 50 relative 100: x 80 y 600 | off 5 5 | layer 5 -45 | rect 80 600",
+        "page 50 relative inner 30 70: x 60 y 1350 | off 5 5 | layer 15 85 | rect 60 1350",
+        "page 50 fixed: x 515 y 340 | off 5 5 | layer 20 -5 | rect 515 340",
+    };
+    probe_page("<!doctype html><style>body{margin:0;height:3000px}"
+        ".s{position:absolute;left:50px;width:300px;height:200px;overflow:auto;border:0}.s>div.c{height:1000px}"
+        "img{display:block;width:20px;height:20px}#c1{top:100px}#c1 img{margin-top:400px;margin-left:30px}"
+        "#c2{top:400px;position:absolute}#c2 img{margin-top:400px;margin-left:30px}"
+        "#o{top:700px}#i{width:250px;height:150px;overflow:auto;margin-top:300px}#i>div{height:800px}"
+        "#i img{margin-top:200px;margin-left:10px}"
+        "#f{position:fixed;top:300px;left:500px;width:200px;height:100px}#f img{margin-top:40px;margin-left:15px}</style>"
+        "<div id=c1 class=s style=\"position:static;margin-top:100px;margin-left:50px\"><div class=c><img id=a></div></div>"
+        "<div id=c2 class=s><div class=c><img id=b></div></div>"
+        "<div id=o class=s><div class=c><div id=i><div><img id=n></div></div></div></div>"
+        "<div id=c3 class=s style=\"position:static;margin-top:50px;margin-left:50px\"><div class=c>"
+        "<img id=r style=\"position:relative;margin-top:400px;margin-left:30px\"></div></div>"
+        "<div id=p class=s style=\"top:1000px\"><div class=c><div id=pi style=\"width:250px;height:150px;overflow:auto;"
+        "margin-top:300px;position:relative\"><div style=\"height:800px\"><img id=q style=\"margin-top:200px;margin-left:10px\">"
+        "</div></div></div></div><div id=f><img id=x></div><pre id=out></pre><script>"
+        "const L=[];function row(k,id){const im=document.getElementById(id),r=im.getBoundingClientRect();"
+        "const e=new MouseEvent('click',{clientX:r.left+5,clientY:r.top+5,bubbles:true});let ev;"
+        "im.addEventListener('click',q=>ev=q,{once:true});im.dispatchEvent(e);"
+        "L.push(k+': x '+im.x+' y '+im.y+' | off '+ev.offsetX+' '+ev.offsetY+' | layer '+ev.layerX+' '+ev.layerY+"
+        "' | rect '+Math.round(r.left)+' '+Math.round(r.top));}"
+        "function at(sy,a,b,o,i){const E=k=>document.getElementById(k);scrollTo(0,sy);E('c1').scrollTop=a;"
+        "E('c2').scrollTop=b;E('c3').scrollTop=a;E('p').scrollTop=o;E('pi').scrollTop=i;E('o').scrollTop=o;E('i').scrollTop=i;}"
+        "at(0,0,0,0,0);row('static scroller 0','a');row('abs scroller 0','b');row('nested 0 0','n');"
+        "row('relative in scroller 0','r');row('in relative inner 0 0','q');row('fixed','x');"
+        "at(0,100,100,30,70);row('static scroller 100','a');row('abs scroller 100','b');row('nested 30 70','n');"
+        "row('relative in scroller 100','r');row('in relative inner 30 70','q');row('fixed','x');"
+        "at(50,100,100,30,70);row('page 50 static 100','a');row('page 50 abs 100','b');row('page 50 nested 30 70','n');"
+        "row('page 50 relative 100','r');row('page 50 relative inner 30 70','q');row('page 50 fixed','x');"
+        "document.getElementById('out').textContent=L.join('\\n');</script>",true);
+    check(script_turn(),"geometry in scrollers: the page's script runs");
+    const char *said=probe_text_of("out");
+    size_t rows=sizeof(kChrome)/sizeof(kChrome[0]);
+    for (size_t i=0;i<rows;i++) {
+        const char *end=strchr(said,'\n');
+        size_t len=end!=NULL?(size_t)(end-said):strlen(said);
+        bool same=len==strlen(kChrome[i]) && strncmp(said,kChrome[i],len)==0;
+        if (!same) fprintf(stderr,"geometry in scrollers: %.*s (Chrome: %s)\n",(int)len,said,kChrome[i]);
+        check(same,"geometry in scrollers: an img's x,y, offset and layer answer as Chrome's");
+        said=end!=NULL?end+1:said+len;
     }
     probe_drop();
 }
@@ -20012,8 +20128,8 @@ static void fnav_asker_load(const char *html) {
 /* scrollIntoView in a frame (view_reveal's climb): the frame's view moves
  * to the element, then the page's view to where the element shows in the
  * frame's box; with container "nearest" the frame's view alone. The
- * frame's promise settles at its own view step. Then checkVisibility on
- * the same frame. */
+ * frame's promise settles at its own view step, a detached target's in an
+ * idle frame as well. Then checkVisibility on the same frame. */
 static void frames_reveal_cases(void) {
     if (!s_frames_switch) return;
     fnav_asker_load("<style>body{margin:0}</style><p id=out>-</p><div style='height:2000px'></div>"
@@ -20045,6 +20161,16 @@ static void frames_reveal_cases(void) {
                     "q instanceof w.Promise,q instanceof Promise].join()") &&
           probe_text_is("out","true,false,true,false"),
           "frames reveal: a frame's member makes its promise in the frame's realm");
+    // A detached target in an idle frame scrolls nothing and still owes
+    // the frame's view step, so the frame's next turn settles it with
+    // nothing else to do.
+    frames_scripts_settle();
+    check(a!=NULL && !a->frame_view_owed, "frames reveal: the frame is idle, owing no view step");
+    check(frames_js("var w=document.getElementById('a').contentWindow;w.document.createElement('p').scrollIntoView()"
+                    ".then(function(){document.getElementById('out').textContent='detached settled'})"),
+          "frames reveal: the page asks for a detached target in the frame's document");
+    frames_scripts_settle();
+    check(probe_text_is("out","detached settled"), "frames reveal: an idle frame's detached target settles");
     // checkVisibility in a frame: its own document's facts, and false in
     // every way once its frame element is not rendered in the page.
     check(frames_js("var f=document.getElementById('a'),e=f.contentDocument.getElementById('far'),V={checkVisibilityCSS:true};"
@@ -20053,6 +20179,52 @@ static void frames_reveal_cases(void) {
                     "r.push(e.checkVisibility()?1:0);document.getElementById('out').textContent=r.join('')") &&
           probe_text_is("out","1100"),
           "frames visibility: the frame's own facts, and its frame element's display none in the page");
+    frames_load_drop();
+}
+/* scrollIntoView called by a cross-origin frame's own script on its own
+ * element: the frame's view moves, then the page's, as Chrome 159 moves
+ * them (its rows for this page, same-origin, same-site and cross-site
+ * alike: parent 2000, frame 1200; parent 2000, frame 1240, box 500;
+ * parent 1850, frame 1070 for block center at a 600-tall view). Its
+ * focus() moves both too (parent 1850, frame 1301), where yonder's moves
+ * neither (DEBTS.md). */
+static void frames_reveal_cross_cases(void) {
+    if (!s_frames_switch) return;
+    fake_answer(NULL,"https://b.test/far.html",200,"Content-Type: text/html\r\n",
+                "<style>body{margin:0}</style><div style='height:1200px'></div>"
+                "<p id=far style='margin:0;height:40px'>far</p>"
+                "<div id=box style='height:200px;overflow:auto'><div style='height:600px'>"
+                "<p id=in style='margin:500px 0 0;height:40px'>in</p></div></div>"
+                "<input id=field><div style='height:600px'></div><script>"
+                "onmessage=function(e){scrollTo(0,0);box.scrollTop=0;var k=e.data;"
+                "if(k=='a')far.scrollIntoView();if(k=='b')document.getElementById('in').scrollIntoView();"
+                "if(k=='c')field.focus();if(k=='d')far.scrollIntoView({block:'center'});"
+                "parent.postMessage(k+' frame '+Math.round(scrollY)+' box '+box.scrollTop,'*');}</script>");
+    fnav_asker_load("<style>body{margin:0}</style><p id=out style='margin:0;height:20px'>-</p>"
+                    "<div style='height:1980px'></div>"
+                    "<iframe id=a src='https://b.test/far.html' style='display:block;width:400px;height:300px;border:0'></iframe>"
+                    "<div style='height:2000px'></div>"
+                    "<script>onmessage=function(e){document.getElementById('out').textContent=e.data}</script>");
+    frames_resources();
+    (void)frames_lay_all();
+    Page *a=frames_of(&g.page,"a");
+    check(a!=NULL && a->tree!=NULL && g.sy==0, "frames reveal across origins: the frame is laid out, the page unscrolled");
+    static const struct { const char *ask, *said; int32_t page; const char *what; } kCases[]={
+        {"a","a frame 1200 box 0",2000,"frames reveal across origins: the frame's view, then the page's, as Chrome"},
+        {"b","b frame 1240 box 500",2000,"frames reveal across origins: the frame's scroller, its view, then the page's"},
+        {"d","d frame 1070 box 0",1850,"frames reveal across origins: centred in the frame's view and the page's"},
+        {"c","c frame 0 box 0",0,"frames reveal across origins: focus() moves no view (DEBTS.md)"},
+    };
+    for (size_t i=0;i<sizeof(kCases)/sizeof(kCases[0]);i++) {
+        scroll_to(0,0);
+        char js[64];
+        snprintf(js,sizeof(js),"frames[0].postMessage('%s','*')",kCases[i].ask);
+        check(frames_js(js),"frames reveal across origins: the page asks the frame");
+        for (int k=0;k<64 && !probe_text_is("out",kCases[i].said);k++) { (void)script_turn(); (void)frames_lay_all(); }
+        if (!probe_text_is("out",kCases[i].said) || g.sy!=kCases[i].page)
+            fprintf(stderr,"frames reveal across origins: %s, page %d\n",probe_text_of("out"),(int)g.sy);
+        check(probe_text_is("out",kCases[i].said) && g.sy==kCases[i].page,kCases[i].what);
+    }
     frames_load_drop();
 }
 /* tools/pages/scroll-into-view.html, the page read by eye, loaded whole
@@ -22628,6 +22800,7 @@ int main(void)
             frames_input_cases();
         } else if (os64_streq(only,"reveal")) {
             frames_reveal_cases();
+            frames_reveal_cross_cases();
             scroll_into_view_page_cases();
         } else if (os64_streq(only,"keep")) {
             frames_keep_cases();
@@ -22930,6 +23103,7 @@ int main(void)
     classic_hover_profile();
     geometry_cases();
     geometry_layer_cases();
+    geometry_scrolled_cases();
     hit_cases();
     range_rect_cases();
     svg_fill_hit_cases();
@@ -23014,6 +23188,7 @@ int main(void)
     frames_navigation_fairness_cases();
     frames_navigation_asker_cases();
     frames_reveal_cases();
+    frames_reveal_cross_cases();
     scroll_into_view_page_cases();
     declarative_shadow_page_cases();
     frames_navigation_review_cases();

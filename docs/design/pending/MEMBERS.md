@@ -230,7 +230,7 @@ scroll):
 | Member | Where it comes from | Chrome 159 |
 |---|---|---|
 | `offsetX`, `offsetY` | While the event's target is an element of the binding's cluster with a box: the event's client position less the target's padding edge, which is the geometry provider's rectangle (`x`, `y`) plus the first box's own border (`border_left`, `border_top`, which an inline has too where `client_left` reads 0); one geometry read at each read of either. With no target, a target with no box, or no provider: the page position | 17, 17 at client 70, 60; -2, -2 on the border at 51, 41; 4, 7 on a static child at 75, 70; 10, 10 on an absolutely placed span; client position before dispatch and on a detached target |
-| `layerX`, `layerY` | The page position less the layer origin, which the geometry provider fills when asked with `OS64_DOM_NEED_LAYER` (the border edge of the target, if positioned, or of its nearest positioned ancestor, else the page origin): one geometry read at each read, whatever the depth, since the provider's layout knows the positioned box directly. The page position where offset answers it | 20, 20 on the box; 25, 30 on its static child (the box's layer); 10, 10 on the span; 20, 30 on the root |
+| `layerX`, `layerY` | The client position less the layer origin, as Chrome 159 measures it (so the view's scroll counts against it), the origin being what the geometry provider fills when asked with `OS64_DOM_NEED_LAYER`: the border edge, in page coordinates where its containers' scrolls have moved it, of the target if positioned, or of its nearest positioned ancestor, else the page origin. One geometry read at each read, whatever the depth, since the provider's layout knows the positioned box directly. The page position where offset answers it | 20, 20 on the box; 25, 30 on its static child (the box's layer); 10, 10 on the span; 20, 30 on the root |
 | `movementX`, `movementY` | A constructed event's dictionary (Chrome: 5, -3 as given); a host `mousemove` or `pointermove` the difference of its sample's screen position from the binding's last sample, heard or not (Pointer Lock's definition), 0 for the binding's first sample and for any other type. The binding keeps the last screen position (`DPointer`); `os64_dom_event_t` already carries it | 0 on any event made without them |
 
 The host case asserts Chrome's numbers on the same boxes through the
@@ -249,7 +249,9 @@ all three, through providers that do not have them. A binding whose view
 has no `reveal` scrolls the viewport alone to the geometry provider's
 rectangle. The call returns `Promise<ScrollResult>` and the promise
 resolves with `{interrupted: false}` at the binding's next view step
-(`os64_dom_view_owed` asks the host for one whatever moved).
+(the view provider's `step_owed` tells the host one is owed for each
+promise kept, whatever moved and whatever the target, and
+`os64_dom_view_owed` answers a host that asks).
 `scrollIntoViewIfNeeded` (slice 5) is planned on the same verb, with a test
 of its own for whether the rectangle is wholly inside each container.
 

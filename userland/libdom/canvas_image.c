@@ -104,17 +104,39 @@ void d_image_changed(os64_dom_t *dom,const os64_html_change_t *change)
         if(gone)d_image_decodes_changed(gone);
         return;
     }
-    if(change->kind!=OS64_HTML_CHANGE_ATTR||change->attr_ns||
-       (os64_strcmp(change->attr_local,"src")&&os64_strcmp(change->attr_local,"crossorigin")&&
-        os64_strcmp(change->attr_local,"srcset")&&os64_strcmp(change->attr_local,"sizes")))return;
-    DValue *e=d_find(dom,change->target);
-    if(!e)return;
-    if(!e->image_generation)e->image_reported=false;
+    if(change->kind!=OS64_HTML_CHANGE_ATTR||change->attr_ns||!t||t->kind!=OS64_HTML_ELEMENT||t->ns!=OS64_HTML_NS_HTML)return;
+    const char *name=change->attr_local;
+    bool srcset=!os64_strcmp(name,"srcset")||!os64_strcmp(name,"sizes");
     // A value set to what it was leaves the request, and its decodes, as
     // they were (Chrome resolves them after the load).
-    const os64_html_attr_t *now=os64_html_attr(change->target,change->attr_name);
+    const os64_html_attr_t *now=os64_html_attr(t,change->attr_name);
     bool same=now&&change->attr_old&&os64_strlen(now->value)==change->attr_old_len&&
               !os64_memcmp(now->value,change->attr_old,change->attr_old_len);
+    if(t->tag==OS64_HTML_TAG_SOURCE) {
+        // A picture's source chooses for each img after it, so a change to
+        // what the choice reads is a change of source for their decodes,
+        // whether or not the source itself was ever wrapped. The binding
+        // cannot see the host's choice, so a change that leaves it where
+        // it was rejects too (DEBTS.md § Classic browser scripting).
+        const os64_html_node_t *picture=t->parent;
+        if(!picture||picture->kind!=OS64_HTML_ELEMENT||picture->ns!=OS64_HTML_NS_HTML||
+           picture->tag!=OS64_HTML_TAG_PICTURE||
+           (!srcset&&os64_strcmp(name,"media")&&os64_strcmp(name,"type")))return;
+        bool moved=false;
+        for(const os64_html_node_t *c=t->next;c;c=c->next) {
+            DValue *e=image_element(c)?d_find(dom,c):NULL;
+            if(!e)continue;
+            if(!e->image_generation)e->image_reported=false;
+            if(!same)d_image_decodes_changed(e);
+            moved=true;
+        }
+        if(moved)d_images_moved(dom);
+        return;
+    }
+    if(t->tag!=OS64_HTML_TAG_IMG||(!srcset&&os64_strcmp(name,"src")&&os64_strcmp(name,"crossorigin")))return;
+    DValue *e=d_find(dom,t);
+    if(!e)return;
+    if(!e->image_generation)e->image_reported=false;
     if(!same)d_image_decodes_changed(e);
     d_images_moved(dom);
 }
@@ -163,7 +185,8 @@ static void decodes_settle(os64_dom_t *dom,JSContext *ctx,DValueMore *more,bool 
 }
 // `e`'s kept decodes rejected for a change of its request. A change a
 // script made rejects at once; one made with no script running (the
-// host's) leaves them for the request's next report, which rejects them.
+// host's) leaves them for the request's next report, which rejects them,
+// and an image it left with no source has no report (DEBTS.md).
 static void decodes_reject(DValue *e)
 {
     DValueMore *more=e->more;
@@ -181,6 +204,9 @@ void d_image_decodes_changed(DValue *e)
 }
 void d_image_decodes_adopted(os64_dom_t *from,const os64_html_node_t *root)
 {
+    // image_decoders counts the decodes kept by wrappers `from` made, not
+    // the decodes of its document's images: a wrapper adopted from another
+    // window is passed over here (DEBTS.md).
     if(!from||!from->image_decoders)return;
     for(const os64_html_node_t *at=root;at;at=os64_html_shadow_including_next(root,at)) {
         if(at->kind!=OS64_HTML_ELEMENT||at->ns!=OS64_HTML_NS_HTML||at->tag!=OS64_HTML_TAG_IMG)continue;
@@ -195,9 +221,19 @@ bool os64_dom_image_settle(os64_dom_t *dom,const os64_html_node_t *node,bool fai
 {
     if(!dom||!node||!d_delivery_active(dom))return false;
     DValue *e=d_find(dom,node);
-    if(!e||!e->more||!e->more->decodes_owed)return false;
+    if(!e||!e->more)return false;
+    // Only the decodes kept when this report was taken, and only while the
+    // source is the one reported: a handler that changed it (rejecting
+    // those at once) and decoded again kept promises for the new request.
+    bool armed=e->more->report_armed&&e->more->report_changes==e->more->image_changes;
+    e->more->report_armed=false;
+    if(!armed||!e->more->decodes_owed)return false;
+    // The promises settle in the realm of the wrapper's maker, but the
+    // request was the reporting binding's: an img adopted from a
+    // same-origin window decodes in its new document, whose provider this
+    // is, and a move away since then has already rejected what it kept.
     os64_dom_t *owner=e->dom;
-    bool resolve=!failed&&!e->more->decodes_doomed&&os64_html_node_document(node)==owner->document->document;
+    bool resolve=!failed&&!e->more->decodes_doomed&&os64_html_node_document(node)==dom->document->document;
     char name[OS64_JS_SOURCE_NAME_CAP];
     os64_snprintf(name,sizeof(name),"%.*s#image-decode",(int)(sizeof(name)-40),owner->url?owner->url:"about:blank");
     // Between tasks on a live realm the begin fails only once the runtime
@@ -273,6 +309,10 @@ JSValue d_image_decode_member(os64_dom_t *dom,JSContext *ctx,JSValueConst self,c
         settled=JS_IsException(error)?error:JS_Call(ctx,resolving[1],JS_UNDEFINED,1,&error);
         JS_FreeValue(ctx,error);
     } else if(kind==1) {
+        // Kept against the img's change count, which counts the DOM's
+        // changes to what chooses its source; a request the host replaces
+        // with no such change (a resize choosing another candidate) leaves
+        // the count, and they settle at the replacement's report (DEBTS.md).
         DValueMore *more=d_more(dom,ctx,e);
         if(!more)settled=JS_EXCEPTION;
         else {
@@ -281,8 +321,13 @@ JSValue d_image_decode_member(os64_dom_t *dom,JSContext *ctx,JSValueConst self,c
             if(!more->decodes||JS_IsException(more->decodes->value)) {
                 if(more->decodes)more->decodes->value=JS_UNDEFINED;
                 settled=JS_EXCEPTION;
-            } else if(JS_SetPropertyUint32(ctx,more->decodes->value,2*more->decodes_owed,JS_DupValue(ctx,resolving[0]))<0||
-                      JS_SetPropertyUint32(ctx,more->decodes->value,2*more->decodes_owed+1,JS_DupValue(ctx,resolving[1]))<0)
+            }
+            // Defined, not set: a set would ask a setter a page put on
+            // Array.prototype. A pair half written is past decodes_owed.
+            else if(JS_DefinePropertyValueUint32(ctx,more->decodes->value,2*more->decodes_owed,
+                                                 JS_DupValue(ctx,resolving[0]),JS_PROP_C_W_E)<0||
+                    JS_DefinePropertyValueUint32(ctx,more->decodes->value,2*more->decodes_owed+1,
+                                                 JS_DupValue(ctx,resolving[1]),JS_PROP_C_W_E)<0)
                 settled=JS_EXCEPTION;
             else if(more->decodes_owed++==0)e->dom->image_decoders++;
         }
@@ -332,7 +377,14 @@ static bool image_owed(os64_dom_t *dom,DValue *e,const os64_html_node_t **node,b
     image_release(&loan,&view);
     if(!d_delivery_active(dom)){*stop=true;return false;}
     if(skip||status==OS64_DOM_IMAGE_PENDING)return false;
-    if(consume){e->image_reported=true;e->image_generation=generation;}
+    if(consume) {
+        e->image_reported=true;e->image_generation=generation;
+        // The decodes this report is for: those kept now, under this count.
+        if(e->more) {
+            e->more->report_armed=e->more->decodes_owed!=0;
+            e->more->report_changes=e->more->image_changes;
+        }
+    }
     if(node)*node=e->node;
     if(failed)*failed=status!=OS64_DOM_IMAGE_READY;
     return true;

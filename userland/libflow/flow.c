@@ -4903,7 +4903,8 @@ int64_t flow_reveal_axis(int64_t at, int64_t view, int64_t b0, int64_t b1, flow_
 // content is drawn moved by, at the page unscrolled — then measured from
 // the padding edge. `aligned` false is a fragment's rule (reveal_axis),
 // true scrollIntoView's (flow_reveal_axis); `nearest` stops after the
-// first container.
+// first container. The bounds aligned are the box's untransformed ones, so
+// a scaled or rotated target can be left partly outside (DEBTS.md).
 static void reveal_walk(flow_tree_t *tree, const flow_box_t *box, os64_gui_rect_t within, bool aligned,
                         flow_reveal_align_t block, flow_reveal_align_t inline_axis, bool nearest)
 {

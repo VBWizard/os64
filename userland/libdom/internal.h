@@ -346,10 +346,15 @@ typedef struct DValueMore {
      * first such call; `decodes_owed` is how many pairs. `image_changes`
      * counts the changes to its source, which a decode of an image already
      * complete compares at its microtask. `decodes_doomed`: a change came
-     * with no script running to reject them, so the next report does. */
+     * with no script running to reject them, so the next report does.
+     * `report_changes` is `image_changes` when the request's load or error
+     * was taken for dispatch, and `report_armed` says decodes were kept
+     * then: the settle that follows the event settles only those, so a
+     * handler that changes the source and decodes again leaves its new
+     * promise for its own request's report. */
     DValue *decodes;
-    uint32_t decodes_owed, image_changes;
-    bool decodes_doomed;
+    uint32_t decodes_owed, image_changes, report_changes;
+    bool decodes_doomed, report_armed;
 } DValueMore;
 /* A wrapper, or another engine value the binding holds strongly: the
  * members an entry of any kind is likely to use, among them a node's
@@ -994,16 +999,19 @@ struct os64_dom {
     os64_dom_view_t view_seen;
     bool view_stepped;
     /* The resolving functions of the scrollIntoView promises the next view
-     * step settles, in call order: an engine array, made at the first call
-     * and held by the registry, so a binding's close lets them go
-     * unsettled with its other held values (view.c). `reveals_owed` is how
-     * many it holds; a step takes the array and leaves the entry holding
-     * undefined until the next call. */
+     * step settles, each promise's resolve then reject, in call order: an
+     * engine array, made at the first call and held by the registry, so a
+     * binding's close lets them go unsettled with its other held values
+     * (view.c). `reveals_owed` is how many promises it holds; a step takes
+     * the array and leaves the entry holding undefined until the next
+     * call. */
     DValue *reveals;
     uint32_t reveals_owed;
-    /* How many of this binding's img wrappers keep decode() promises
-     * (canvas_image.c), so a move of a tree to another document looks for
-     * them only while there are some. */
+    /* How many img wrappers made in this window keep decode() promises
+     * (canvas_image.c), whatever document their img is in now: a wrapper's
+     * decodes are counted on the binding that made it. A move of a tree
+     * to another document looks for them only while there are some, which
+     * misses a wrapper adopted from another window (DEBTS.md). */
     uint32_t image_decoders;
     /* The view the MediaQueryLists were last judged against. */
     os64_dom_view_t media_judged;
@@ -1774,8 +1782,20 @@ JSValue d_canvas_method(JSContext *ctx, JSValueConst self, JSValue *data, d_canv
 void d_images_moved(os64_dom_t *dom);
 /* Before `node` goes under `parent` (dom, the parent's owner): when it
  * comes from another document, d_images_moved for the binding it leaves and
- * the one it enters. */
-void d_documents_moved(os64_dom_t *dom, const os64_html_node_t *parent, const os64_html_node_t *node);
+ * the one it enters, and in *moved what d_documents_committed needs to
+ * reject the decodes its images' old binding kept, once the move is made:
+ * `node`, or a fragment's children, which end up before `stop`. A move
+ * refused (NotFoundError, HierarchyRequestError, memory) leaves them
+ * pending. */
+typedef struct DMoved {
+    const os64_html_node_t *first, *stop;
+    bool one;
+    os64_dom_t *from;
+} DMoved;
+void d_documents_moved(os64_dom_t *dom, const os64_html_node_t *parent, const os64_html_node_t *node,
+                       const os64_html_node_t *stop, DMoved *moved);
+/* After the verb: its status, and the decodes rejected when it moved. */
+void d_documents_committed(const DMoved *moved, int64_t status);
 /* The record of the node's wrapper, the wrapper made when it has none, and
  * the wrapper itself in *held, which the caller frees when it is done with
  * the record. NULL with an exception pending when it could not be made. */

@@ -37,16 +37,23 @@ static bool mouse_geometry(void *opaque, const os64_html_node_t *node, os64_dom_
     return true;
 }
 
-static void mouse_send(DomFixture *f, const char *id, os64_dom_pointer_action_t action, double x, double y,
-                       unsigned buttons)
+/* A sample at client x,y with the view scrolled down by `scroll_y`. */
+static void mouse_send_scrolled(DomFixture *f, const char *id, os64_dom_pointer_action_t action, double x, double y,
+                                unsigned buttons, double scroll_y)
 {
     bool press = action == OS64_DOM_POINTER_DOWN || action == OS64_DOM_POINTER_UP;
     os64_dom_pointer_sample_t sample = {.action = action, .hit = id ? native_id(f->document->document, id) : NULL,
         .event = {.screen_x = x + 1000, .screen_y = y + 1000, .client_x = x, .client_y = y, .page_x = x,
-                  .page_y = y, .page_coordinates = true, .button = press ? 0 : -1, .buttons = buttons}};
+                  .page_y = y + scroll_y, .page_coordinates = true, .button = press ? 0 : -1, .buttons = buttons}};
     os64_js_outcome_t out;
     check(os64_dom_pointer_dispatch(f->binding, &sample, NULL, NULL, NULL, &out) == OS64_JS_OK,
           "members: a mouse sample is dispatched");
+}
+
+static void mouse_send(DomFixture *f, const char *id, os64_dom_pointer_action_t action, double x, double y,
+                       unsigned buttons)
+{
+    mouse_send_scrolled(f, id, action, x, y, buttons, 0);
 }
 
 static void members_mouse_cases(void)
@@ -110,9 +117,17 @@ static void members_mouse_cases(void)
     dom_script(&f, "document.addEventListener('mousemove',L);", "members: heard again");
     mouse_send(&f, "box", OS64_DOM_POINTER_MOVE, 103, 104, 0);
     dom_script(&f, MEMBERS_ASSERT
-        "assert(log.join('|')==='mousemove box 50 61 53 64 3 4',log.join('|'));"
-        "document.removeEventListener('mousemove',L);",
+        "assert(log.join('|')==='mousemove box 50 61 53 64 3 4',log.join('|'));log=[];",
         "members: movement from the sample before, heard or not");
+    /* With the view scrolled 50 the layer is the CLIENT point less the
+     * layer's page origin, as Chrome 159 measures it (Codex 937 round 5's
+     * capture: at scroll 50 a point 5 below a positioned box's top reads
+     * layerY -45): 70 - 40, not the page point's 120 - 40. */
+    mouse_send_scrolled(&f, "box", OS64_DOM_POINTER_MOVE, 75, 70, 0, 50);
+    dom_script(&f, MEMBERS_ASSERT
+        "var said=log.join('|');document.removeEventListener('mousemove',L);"
+        "assert(said==='mousemove box 22 27 25 30 -28 -34',said);",
+        "members: a scrolled view's layer is the client point less the origin");
     /* THE COST (design state § 4): a listener that reads clientX alone asks
      * the provider nothing, and costs the binding no allocation movement's
      * reads do not; an offset or layer read is one provider call. */

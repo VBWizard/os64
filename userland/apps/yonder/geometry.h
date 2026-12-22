@@ -12,6 +12,18 @@ bool yonder_geometry_snapshot(const os64_html_document_t *document,
     const flow_tree_t *tree, const os64_html_node_t *node, int32_t width,
     int32_t height, uint32_t zoom, flow_point_t scroll, os64_dom_geometry_t *out);
 
+/* An element's border-box fragments in tree order, the boxes the snapshot
+ * unites for getBoundingClientRect: every box naming the element, and a
+ * table's caption as the table's, but no text, marker or line box and none
+ * a pseudo-element made. `principal` is flow_box_for's answer. The tree
+ * outlives the walk and does not change during it. */
+typedef struct {
+    const os64_html_node_t *node;
+    const flow_box_t *principal, *at;
+} yonder_fragments_t;
+void yonder_fragments_begin(yonder_fragments_t *walk, const flow_tree_t *tree, const os64_html_node_t *node);
+const flow_box_t *yonder_fragments_next(yonder_fragments_t *walk);
+
 /* A range's text rects (os64_dom_text_rects_provider_t) read off an
  * already-current layout laid out at `zoom` and shown at `scroll`: each
  * TEXT box `node` laid out whose processed bytes meet bytes [from, to) of

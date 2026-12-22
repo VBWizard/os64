@@ -421,18 +421,19 @@ typedef struct {
      * too (client_left and client_top read 0 for one): a mouse event's
      * offsetX and offsetY are measured from the padding edge they make. */
     int32_t border_left, border_top;
-    /* The first box's border edge where offset positions put it, ignoring
-     * transforms and the scroll of any container, against the view's
+    /* The first box's border edge where layout puts it, ignoring
+     * transforms but moved by its containers' scrolls, against the view's
      * corner (the page position less the view's scroll; a fixed box's
      * place in the view): an img's x and y (CSSOM View § 9), as Chrome
      * answers them. */
     int32_t layout_x, layout_y;
     /* The layer origin, for NEED_LAYER alone (0 otherwise): the border
      * edge, in page coordinates (a fixed box's place in the view plus the
-     * view's scroll) and ignoring transforms and the scroll of any
-     * container, of the element's first box if it is positioned, else of
-     * its nearest positioned flat ancestor's, else the page origin. A
-     * mouse event's layerX and layerY are its page position less it. */
+     * view's scroll), ignoring transforms but moved by its containers'
+     * scrolls, of the element's first box if it is positioned, else of its
+     * nearest positioned flat ancestor's, else the page origin. A mouse
+     * event's layerX and layerY are its client position less it, as
+     * Chrome measures them. */
     int32_t layer_x, layer_y;
 } os64_dom_geometry_t;
 
@@ -1051,15 +1052,21 @@ typedef struct {
      * host goes on to show the frame's box, the element's rectangle in it,
      * in the documents above it, to the window's, across origins as the
      * standard's walk does. `how->nearest` stops at the nearest container
-     * (the view, when there is none). The host owes the binding a view step
-     * after the call whether or not anything moved: the promise settles
-     * there. The binding asks only for an element in its window's tree; one
+     * (the view, when there is none). The promise settles at the view step
+     * `step_owed` asks for, whether or not anything moved. The binding asks
+     * only for an element in its window's tree; one
      * with no box (which the layout is needed to know) moves nothing and
      * answers true. False when no current layout could be made. NULL: the
      * view alone is scrolled, by `scroll`, to show the element's
      * rectangle. */
     bool (*reveal)(void *opaque, const os64_html_node_t *element, const os64_dom_reveal_t *how,
                    os64_dom_geometry_stats_t *cost);
+    /* A view step is owed whatever the view does: a scrollIntoView promise
+     * was kept, whatever its target (one outside the window's tree asks
+     * `reveal` nothing). Called while the script that made it runs; the
+     * host offers os64_dom_view_step for this binding after it, and does
+     * not enter JS here. NULL: the host asks os64_dom_view_owed. */
+    void (*step_owed)(void *opaque);
 } os64_dom_view_provider_t;
 /* Copied; NULL removes it, after which the view reads as zeros and a
  * scroll moves nothing. The callbacks are owner-thread and must not enter
