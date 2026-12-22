@@ -104,17 +104,39 @@ void d_image_changed(os64_dom_t *dom,const os64_html_change_t *change)
         if(gone)d_image_decodes_changed(gone);
         return;
     }
-    if(change->kind!=OS64_HTML_CHANGE_ATTR||change->attr_ns||
-       (os64_strcmp(change->attr_local,"src")&&os64_strcmp(change->attr_local,"crossorigin")&&
-        os64_strcmp(change->attr_local,"srcset")&&os64_strcmp(change->attr_local,"sizes")))return;
-    DValue *e=d_find(dom,change->target);
-    if(!e)return;
-    if(!e->image_generation)e->image_reported=false;
+    if(change->kind!=OS64_HTML_CHANGE_ATTR||change->attr_ns||!t||t->kind!=OS64_HTML_ELEMENT||t->ns!=OS64_HTML_NS_HTML)return;
+    const char *name=change->attr_local;
+    bool srcset=!os64_strcmp(name,"srcset")||!os64_strcmp(name,"sizes");
     // A value set to what it was leaves the request, and its decodes, as
     // they were (Chrome resolves them after the load).
-    const os64_html_attr_t *now=os64_html_attr(change->target,change->attr_name);
+    const os64_html_attr_t *now=os64_html_attr(t,change->attr_name);
     bool same=now&&change->attr_old&&os64_strlen(now->value)==change->attr_old_len&&
               !os64_memcmp(now->value,change->attr_old,change->attr_old_len);
+    if(t->tag==OS64_HTML_TAG_SOURCE) {
+        // A picture's source chooses for each img after it, so a change to
+        // what the choice reads is a change of source for their decodes,
+        // whether or not the source itself was ever wrapped. The binding
+        // cannot see the host's choice, so a change that leaves it where
+        // it was rejects too (DEBTS.md § Classic browser scripting).
+        const os64_html_node_t *picture=t->parent;
+        if(!picture||picture->kind!=OS64_HTML_ELEMENT||picture->ns!=OS64_HTML_NS_HTML||
+           picture->tag!=OS64_HTML_TAG_PICTURE||
+           (!srcset&&os64_strcmp(name,"media")&&os64_strcmp(name,"type")))return;
+        bool moved=false;
+        for(const os64_html_node_t *c=t->next;c;c=c->next) {
+            DValue *e=image_element(c)?d_find(dom,c):NULL;
+            if(!e)continue;
+            if(!e->image_generation)e->image_reported=false;
+            if(!same)d_image_decodes_changed(e);
+            moved=true;
+        }
+        if(moved)d_images_moved(dom);
+        return;
+    }
+    if(t->tag!=OS64_HTML_TAG_IMG||(!srcset&&os64_strcmp(name,"src")&&os64_strcmp(name,"crossorigin")))return;
+    DValue *e=d_find(dom,t);
+    if(!e)return;
+    if(!e->image_generation)e->image_reported=false;
     if(!same)d_image_decodes_changed(e);
     d_images_moved(dom);
 }

@@ -4,8 +4,9 @@
  * image already complete (and rejected if the source changed first); kept
  * for a pending one until the host's report after its load or error
  * (os64_dom_image_settle), rejected at once by a change of source, a move
- * to another document by adoption or insertion, or a picture gaining or
- * losing the img, rejected at the next report by a change made with no
+ * to another document by adoption or insertion, a picture gaining or
+ * losing the img, or a change to what a source before it in a picture
+ * chooses by (srcset, sizes, media, type), rejected at the next report by a change made with no
  * script running, untouched by removal, and let go unsettled by a closing
  * binding; one a load or error handler makes after changing the source
  * waits for its own request's report. */
@@ -146,6 +147,52 @@ static void members_decode_cases(void)
     decode_report(&f, false);
     dom_script(&f, MEMBERS_ASSERT "assert(got.host==='EncodingError','the next report rejects: '+got.host);",
                "members: the report after a change with no script running rejects");
+    /* A picture's source chooses for the img after it: a change to its
+     * srcset, sizes, media or type is a change of source for the img's
+     * decodes, made by a script (the source wrapped) or by the host (the
+     * source never wrapped). Other attributes, a value set to what it
+     * was, a source after the img and a source outside a picture change
+     * nothing. */
+    decode_later = OS64_DOM_IMAGE_PENDING;
+    dom_script(&f, MEMBERS_ASSERT
+        "var markup=(id)=>'<source id=\"'+id+'\" srcset=\"x\" media=\"all\" type=\"image/png\" sizes=\"10px\"><img src=\"later\">';"
+        "var made=(tag,id,html)=>{var p=document.createElement(tag);p.innerHTML=html||markup(id);document.body.append(p);"
+        "return p;};"
+        "var changes={srcset:'y',sizes:'20px',media:'print',type:'image/x-none'};"
+        "for(const a in changes){var p=made('picture','w-'+a);note('w-'+a,p.querySelector('img').decode());"
+        "p.firstChild.setAttribute(a,changes[a]);"
+        "var h=made('picture','nw-'+a);note('nw-'+a,h.querySelector('img').decode());}"
+        "var keep={title:'t',width:'2',height:'2',id:'kept-id'};"
+        "for(const a in keep){var p=made('picture','k-'+a);note('k-'+a,p.querySelector('img').decode());"
+        "p.firstChild.setAttribute(a,keep[a]);}"
+        "var s=made('picture','same');note('same',s.querySelector('img').decode());s.firstChild.setAttribute('srcset','x');"
+        "var after=made('picture','after','<img src=\"later\"><source srcset=\"x\">');note('after',after.firstChild.decode());"
+        "after.lastChild.setAttribute('srcset','y');"
+        "var div=made('div','div');note('div',div.querySelector('img').decode());div.firstChild.setAttribute('srcset','y');",
+        "members: decode beside a picture's source changes");
+    static const char *const source_attrs[][2] = {{"srcset", "y"}, {"sizes", "20px"}, {"media", "print"},
+                                                  {"type", "image/x-none"}};
+    for (size_t i = 0; i < sizeof(source_attrs) / sizeof(source_attrs[0]); i++) {
+        char id[16];
+        snprintf(id, sizeof(id), "nw-%s", source_attrs[i][0]);
+        os64_html_node_t *source = native_id(f.document->document, id);
+        check(source != NULL && os64_page_node_set_attr(f.state, source, source_attrs[i][0], source_attrs[i][1],
+                                                        strlen(source_attrs[i][1]), false) == OS64_HTML_OK,
+              "members: the host changes a never-wrapped source between scripts");
+    }
+    dom_script(&f, MEMBERS_ASSERT
+        "for(const a of ['srcset','sizes','media','type']){"
+        "assert(got['w-'+a]==='EncodingError','a script changing the source\\'s '+a+' rejects at once: '+got['w-'+a]);"
+        "assert(got['nw-'+a]==='pending','the host\\'s change waits for the report: '+got['nw-'+a]);}",
+        "members: a source change rejects the picture's img");
+    decode_later = OS64_DOM_IMAGE_READY;
+    decode_report(&f, false);
+    dom_script(&f, MEMBERS_ASSERT
+        "for(const a of ['srcset','sizes','media','type'])"
+        "assert(got['nw-'+a]==='EncodingError','a never-wrapped source\\'s '+a+' rejects at the report: '+got['nw-'+a]);"
+        "for(const k of ['k-title','k-width','k-height','k-id','same','after','div'])"
+        "assert(got[k]==='resolved','no change of source: '+k+' '+got[k]);",
+        "members: the report after source changes");
     /* A failed request rejects; a binding closing with decodes kept lets
      * them go (fixture_free accounts for every byte). */
     decode_later = OS64_DOM_IMAGE_PENDING;
