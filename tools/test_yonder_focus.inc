@@ -810,7 +810,86 @@ static void focus_webfonts_walk_case(void) {
     probe_drop();
 }
 
+/* A focus move's restyle kept in the shown tree under the same model
+ * builds no widgets again (script_rebuild's forms_build is skipped), and a
+ * :focus rule that changes the control's look still reaches it: its box's
+ * background, painted from the tree, and its ::placeholder colour, which
+ * the placement hands the field's widget (field_placeholder). */
+static void focus_kept_look_case(void) {
+    probe_page("<!doctype html><style>input:focus{background:rgb(255,255,0)}"
+        "input:focus::placeholder{color:rgb(255,0,0)}</style><input id=w><input id=a placeholder=hi>"
+        "<p id=warm onclick=\"document.getElementById('w').focus()\">warm</p>"
+        "<p id=go onclick=\"document.getElementById('a').focus()\">go</p>",true);
+    script_turn();
+    script_rebuild();
+    inputs_run();
+    os64_dom_event_t click={.type="click",.bubbles=true};
+    os64_js_outcome_t outcome;
+    static const char *const ids[]={"warm","go"};
+    const flow_tree_t *tree=NULL;
+    FormWidget **widgets=NULL;
+    for (int i=0;i<2;i++) {
+        tree=g.page.tree;
+        widgets=g.fw;
+        yonder_scripts_dispatch(g.page.scripts,probe_id(ids[i]),&click,NULL,&outcome);
+        script_rebuild();
+        asks_perform(g.page.scripts,page_doc(&g.page),true);
+        inputs_run();
+        script_rebuild();
+    }
+    const flow_style_t *s=flow_style_for(g.page.tree,probe_id("a"));
+    FormWidget *fw=form_widget_of(probe_id("a"));
+    check(g.page.tree==tree && g.fw==widgets,"kept look: the focus move kept the tree and built no widgets");
+    check(s!=NULL && s->has_background && (s->background&0xffffffu)==0xffff00u,
+          "kept look: the field's box takes :focus's background");
+    check(fw!=NULL && fw->placeholder_len==2 && fw->u.field.placeholder_fg==0xff0000u,
+          "kept look: the field's widget takes :focus's placeholder colour");
+    if (fw!=NULL && fw->u.field.placeholder_fg!=0xff0000u)
+        printf("  placeholder: %u bytes, fg %06x\n",(unsigned)fw->placeholder_len,(unsigned)fw->u.field.placeholder_fg);
+    probe_drop();
+}
+
+/* A press on a link that takes the focus: the restyle its :focus rule
+ * makes is laid out from the same model, so the press is still on the
+ * link afterwards (script_rebuild keeps g.pressed_link). One move first,
+ * so the tree compared from is laid out in the window's own environment
+ * (focus_count_case). */
+static void focus_pressed_link_case(void) {
+    probe_page("<!doctype html><style>a:focus{background:rgb(255,255,0)}</style><input id=w><p><a id=l href=#there>link</a></p>"
+        "<p id=there>there</p><script>document.getElementById('w').focus()</script>",true);
+    g.page.diag=diag_new_claimed("https://fixture.test/focus-pressed-link",1);
+    s_layout_profile=true;
+    script_turn();
+    script_rebuild();
+    asks_perform(g.page.scripts,page_doc(&g.page),true);
+    inputs_run();
+    script_rebuild();
+    const flow_box_t *b=flow_box_for(g.page.tree,probe_id("l"));
+    int32_t x=g.view.bounds.x+b->rect.x+2-g.sx, y=g.view.bounds.y+b->rect.y+2-g.sy;
+    os64_gui_event_t ev={.type=OS64_GUI_EVENT_MOUSE_BUTTON_DOWN};
+    ev.mouse.x=x; ev.mouse.y=y; ev.mouse.button=OS64_GUI_MOUSE_LEFT;
+    view_event(&g.view,&g.ui,&ev);
+    int32_t pressed=g.pressed_link;
+    const flow_tree_t *tree=g.page.tree;
+    inputs_run();
+    script_rebuild();
+    const os64_html_node_t *l=probe_id("l");
+    check(pressed>=0 && (l->state&OS64_HTML_STATE_FOCUS)!=0 && g.page.tree==tree,
+          "pressed link: the press focuses the link, its restyle kept in the shown tree");
+    check(g.pressed_link==pressed,"pressed link: the press survives the focus restyle");
+    if (pressed<0 || (l->state&OS64_HTML_STATE_FOCUS)==0 || g.page.tree!=tree) {
+        const char *kept=yonder_diag_fact_value(g.page.diag,"layout kept");
+        const char *why=yonder_diag_fact_value(g.page.diag,"layout kept, declined at");
+        printf("  pressed %d (now %d), link state %#x, tree kept %d; kept %s; declined %s\n",pressed,g.pressed_link,
+               l->state,g.page.tree==tree,kept?kept:"-",why?why:"-");
+    }
+    s_layout_profile=false;
+    probe_drop();
+}
+
 static void focus_cases(void) {
+    focus_kept_look_case();
+    focus_pressed_link_case();
     focus_count_case();
     focus_webfonts_walk_case();
     focus_key_rings_pressed_case(true);

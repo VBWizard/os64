@@ -294,6 +294,55 @@ static void fr_removed_case(void)
     frames_load_drop();
 }
 
+/* A timer's focus() into the frame queues the windows' blur and focus
+ * with no window event to run them: the turn that ran the task ends with
+ * them waiting, which is what rings the loop again (main's BELL_SCRIPTS
+ * on `g.ninputs`), the next turn runs them (script_turn) and moves the
+ * focus, and no turn after it finds any left, so the loop stops ringing
+ * itself. */
+static void fr_drain_case(void)
+{
+    char name[300];
+    Page *a = fi_page_around("", FR_PARENT_AFTER, "https://fixture.test/fr-child", FR_CHILD, true);
+    if (a == NULL || fi_widget(a, "ff") == NULL) {
+        check(false, fi_name(name, sizeof(name), "inputs drained: the frame is laid out"));
+        frames_load_drop();
+        return;
+    }
+    g.running = true;
+    g.view.cls = &kViewClass;
+    g.root.bounds = g.view.bounds;
+    forms_place();
+    fi_ui_click(510, 112);
+    /* One script_turn a turn, as main runs it, so nothing between turns
+     * runs the inputs early (frames_scripts_settle turns the loop itself). */
+    const os64_html_node_t *ff = probe_id_in(page_doc(a), "ff");
+    int queued_at = -1, drained_at = -1, left_after = 0;
+    bool waited = false, moved = false;
+    for (int turn = 0; turn < 12; turn++) {
+        script_turn();
+        bool focused = ff != NULL && (ff->state & OS64_HTML_STATE_FOCUS) != 0;
+        if (queued_at < 0 && g.ninputs > 0) {
+            queued_at = turn;
+            waited = !focused;
+        } else if (queued_at >= 0 && drained_at < 0) {
+            drained_at = turn;
+            moved = g.ninputs == 0 && focus_page() == frames_of(&g.page, "a") && focused;
+        } else if (drained_at >= 0) {
+            left_after += g.ninputs;
+        }
+    }
+    check(queued_at >= 0 && waited,
+          fi_name(name, sizeof(name), "inputs drained: the timer's turn ends with the windows' moves queued, the field not yet :focus"));
+    check(drained_at == queued_at + 1 && moved,
+          fi_name(name, sizeof(name), "inputs drained: the next turn runs them and the frame's field matches :focus"));
+    check(drained_at >= 0 && left_after == 0, fi_name(name, sizeof(name), "inputs drained: no later turn finds any"));
+    if (queued_at < 0 || !waited || drained_at != queued_at + 1 || !moved || left_after != 0)
+        printf("  queued at turn %d (waited %d), drained at %d, moved %d, left after %d\n", queued_at, waited, drained_at,
+               moved, left_after);
+    frames_load_drop();
+}
+
 /* Twenty focus moves inside one frame, each its own task (the frame's own
  * script, on the parent's message): each costs the frame one layout, for
  * its :focus rules, and no gathering of its sheets (frame_gather). */
@@ -352,6 +401,7 @@ static void focus_frame_ring_cases(void)
     fr_late_case(false, false);
     fr_moves_case();
     fr_removed_case();
+    fr_drain_case();
     s_started_cycles = started_cycles;
     s_started_us = started_us;
     clock_step = step_was;
