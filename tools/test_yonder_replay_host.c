@@ -162,6 +162,9 @@
 /* How far the clocks move: a tick when the loop has nothing to do, and the
  * microsecond clock at each read. */
 #define RP_TICK_MS 10
+/* A display's period at 60 Hz, as host_frame's answer states it, to the
+ * millisecond below: no two of the window's frames are answered closer. */
+#define RP_FRAME_MS 16
 #define RP_MICROS_STEP 1000
 /* Turns in a row that each asked to come straight back: past this the page
  * is said to ring itself for ever, and is left. */
@@ -1281,13 +1284,21 @@ static bool rp_quiet(void) {
  * once), so it shows as a load the replay did not start: the record
  * sequence (`next`, where it stood after the page's own load) moved. */
 static RpEnd rp_settle(uint64_t budget_ms, uint32_t next) {
-    uint64_t waited=0; unsigned busy=0;
+    uint64_t waited=0, framed=0; unsigned busy=0; bool any_frame=false;
     for(;;) {
         rp_answer();
         /* The display's frame, answered at once at the window's time in a
          * turn that finds frame work due, and closed when the turn is done
-         * (REPLAY.md § 3, the window's frames). */
-        if(frame_work_due()<=yonder_now_ms()) host_frame();
+         * (REPLAY.md § 3, the window's frames). A display gives one frame a
+         * period, so the next is answered only once the clock has moved
+         * that far: a page that asks for a frame from every frame's
+         * callback is animating, which the window does until it leaves,
+         * and here it runs until the budget is spent, its frames paced by
+         * the clock, instead of asking for the next turn for ever. */
+        if(frame_work_due()<=yonder_now_ms() && (!any_frame || yonder_now_ms()-framed>=RP_FRAME_MS)) {
+            host_frame();
+            framed=yonder_now_ms(); any_frame=true;
+        }
         bool more=stream_turn();
         more=coming_turn() || more;
         more=script_turn() || more;
