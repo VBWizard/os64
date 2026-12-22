@@ -774,9 +774,51 @@ static void restyle_move_ink(void)
     sheeted_close(&p);
 }
 
+// A COLOUR WRITTEN ANOTHER WAY IS THE SAME COLOUR: libgarb keeps which
+// keyword a colour was written as, for the style writer alone, so `red`
+// and `#f00` are one value to the cascade and to a style. A class toggle
+// from one to the other, by a sheet and by an inline style, comes out with
+// no style different: nothing is written, no box moves, and so nothing a
+// transition is started from changed (the sheet's `transition` is there
+// for the day one is).
+static void restyle_colour_keyword_cases(void)
+{
+    static const char *const kSheets[] = {
+        "#m{color:red;transition:color 1s} #m.on{color:#f00}",
+        "#m{border:1px solid red;background:blue} #m.on{border-color:#ff0000;background:#00f}",
+        "#m{background-color:transparent} #m.on{background-color:rgba(0,0,0,0)}",
+    };
+    for (size_t i = 0; i < sizeof(kSheets) / sizeof(kSheets[0]); i++) {
+        char html[256];
+        snprintf(html, sizeof(html), "<!doctype html><style>%s</style><div id=m>m</div>", kSheets[i]);
+        Sheeted p;
+        sheeted_open(&p, html, 800, 600);
+        flow_tree_t *old = graft_layout(&p, NULL, NULL, NULL);
+        bool changed = !os64_html_set_attr(p.doc, graft_node(&p, "m"), "class", "on", 2);
+        graft_update(&p);
+        flow_restyle_t kept = restyle_keep(&p, old);
+        expect("restyle: a colour keyword toggled to the same colour written another way changes no style",
+               old != NULL && changed && kept.kind == FLOW_RESTYLE_NOTHING && kept.written == 0, kSheets[i]);
+        flow_free(old);
+        sheeted_close(&p);
+    }
+    Sheeted p;
+    sheeted_open(&p, "<!doctype html><div id=m style='color:red;background-color:blue'>m</div>", 800, 600);
+    flow_tree_t *old = graft_layout(&p, NULL, NULL, NULL);
+    const char *after = "color:#f00;background-color:rgb(0 0 255)";
+    os64_html_set_attr(p.doc, graft_node(&p, "m"), "style", after, strlen(after));
+    graft_update(&p);
+    flow_restyle_t kept = restyle_keep(&p, old);
+    expect("restyle: an inline colour keyword written again as hex and rgb() changes no style",
+           old != NULL && kept.kind == FLOW_RESTYLE_NOTHING && kept.written == 0, NULL);
+    flow_free(old);
+    sheeted_close(&p);
+}
+
 static void restyle_in_place_cases(void)
 {
     restyle_offset_cases();
+    restyle_colour_keyword_cases();
     restyle_move_ink();
     restyle_move_by_a_class();
     restyle_move_marks();
