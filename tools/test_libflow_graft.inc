@@ -815,10 +815,29 @@ static void restyle_colour_keyword_cases(void)
     sheeted_close(&p);
 }
 
+// A BACKGROUND'S ATTACHMENT IS PART OF ITS STYLE, drawn as `scroll` or not:
+// a class that changes it alone writes the new style, so what the
+// computed style reads is the attachment in force.
+static void restyle_attachment_cases(void)
+{
+    Sheeted p;
+    sheeted_open(&p, "<!doctype html><style>#m{background:linear-gradient(red,blue) fixed}"
+                 " #m.on{background-attachment:local}</style><div id=m>m</div>", 800, 600);
+    flow_tree_t *old = graft_layout(&p, NULL, NULL, NULL);
+    bool changed = !os64_html_set_attr(p.doc, graft_node(&p, "m"), "class", "on", 2);
+    graft_update(&p);
+    flow_restyle_t kept = restyle_keep(&p, old);
+    expect("restyle: an attachment changed alone is written in place",
+           old != NULL && changed && kept.kind == FLOW_RESTYLE_PAINT && kept.written == 1, NULL);
+    flow_free(old);
+    sheeted_close(&p);
+}
+
 static void restyle_in_place_cases(void)
 {
     restyle_offset_cases();
     restyle_colour_keyword_cases();
+    restyle_attachment_cases();
     restyle_move_ink();
     restyle_move_by_a_class();
     restyle_move_marks();

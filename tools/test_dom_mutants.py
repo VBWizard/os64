@@ -833,7 +833,7 @@ mutants = [
     # is what keeps it whole ("split, modern off: ...").
     ('split-read-unsplit-answers', 'scroll', 'style',
      'size_t n = k >= 0 && garb_decl_splits(&parsed.decl,modern_off,sets,count) ?',
-     'size_t n = k >= 0 ?'),
+     'size_t n = k >= 0 && (modern_off || true) ?'),
     ('split-unsplit-split', 'scroll', 'style',
      'if (!shared || !garb_decl_splits(d,!store->dom->options.modern,sets,count)) return 1;',
      'if (!shared) return 1;'),
