@@ -29,7 +29,12 @@ sides are equal and nothing starts either way: DEBTS.md's row "A length
 in `em` does not follow its own element's animated font size", whose fix
 brings back the break `lengths-under-its-own-font-are-compared`, `if
 (own_font)` made `if (false)` where `animate` adds the lengths to
-`trn.skip`).
+`trn.skip`); and a script's cancel marked met by a layout that did not
+meet its element (`tr_carry` taking `was->canceled` for
+`was->cancel_met`): a timeline is committed with the tree its layout
+made, so the next style change compares with a tree that has no style
+for the element, which starts nothing and looks at no record, and the
+layout that meets the element marks the cancel met either way.
 """
 import argparse
 import pathlib
@@ -417,7 +422,7 @@ mutants = [
     # one a script cancelled.
     ('a-transition-is-driven-as-an-animation', MOTION,
      '            tr_drive(r, clock);\n            return true;',
-     '            r->scripted = true;\n            return true;', TRANS + ' && ' + WINDOW),
+     '            (void)tr_drive;\n            r->scripted = true;\n            return true;', TRANS + ' && ' + WINDOW),
     ('a-cancel-past-the-end-cancels', MOTION,
      '        if (r->state == F_TR_RUNNING && clock->hold_ms >= tr_end(r)) {',
      '        if (false) {', TRANS),
@@ -444,7 +449,7 @@ mutants = [
      '            while (newer != r)', TRANS),
     ('the-hand-out-says-a-cancelled-pending-one-started', MOTION,
      '.started = tr_started(r),',
-     '.started = r->state != F_TR_PENDING,', DOM + ' && ' + TRANS),
+     '.started = ((void)tr_started, r->state != F_TR_PENDING),', DOM + ' && ' + TRANS),
     # yonder: the clock handed to libdom.
     ('yonder-hands-on-no-hold', YONDER,
      '                                       .start_ms = t.start_ms, .hold_ms = t.hold_ms, .rate = t.rate,',
@@ -458,7 +463,7 @@ mutants = [
     # libdom: the CSSTransition, its clock and its cancel.
     ('getanimations-lists-no-transition', WA,
      '        if (a == NULL && mine && tr_record_relevant(dom, &r)) a = tr_wrap(dom, ctx, &r);',
-     '        if (false) a = tr_wrap(dom, ctx, &r);', DOM + ' && ' + WINDOW),
+     '        (void)tr_record_relevant;\n        if (false) a = tr_wrap(dom, ctx, &r);', DOM + ' && ' + WINDOW),
     ('getanimations-keeps-a-cancelled-transition', WA,
      '        if (a != NULL && (r.state == OS64_DOM_TRANSITION_CANCELLED || a->css_tr_settle)) {',
      '        if (a != NULL && a->css_tr_settle) {', DOM),
@@ -482,22 +487,22 @@ mutants = [
      '    os64_memset(&t.easing, 0, sizeof(t.easing));', DOM),
     ('a-finished-record-is-relevant', WA,
      '    return r->rate < 0 || tr_local(r, css_face_now(dom)) < r->delay_ms + r->active_ms;',
-     '    return true;', DOM),
+     '    (void)dom;\n    return true;', DOM),
     ('a-script-cancel-says-no-time', WA,
      '        start = css_face_now(dom);\n        hold = a->css_cancel_local;',
      '        hold = a->css_cancel_local;', DOM + ' && ' + WINDOW),
     ('a-script-cancel-says-nowhere', WA,
      '        a->css_cancel_local = isnan(t) ? 0 : t;',
-     '        a->css_cancel_local = 0;', DOM + ' && ' + WINDOW),
+     '        (void)t;\n        a->css_cancel_local = 0;', DOM + ' && ' + WINDOW),
     ('a-finished-transition-is-cancelled-when-it-goes', WA,
      '    if (!a->css_transition || (!a->css_tr_ended && !finished_by(a, at)))',
-     '    if (true)', DOM),
+     '    (void)at;\n    (void)finished_by;\n    if (true)', DOM),
     ('an-ended-record-is-cancelled-when-it-goes', WA,
      '    if (!a->css_transition || (!a->css_tr_ended && !finished_by(a, at)))',
      '    if (!a->css_transition || !finished_by(a, at))', DOM),
     ('a-finished-object-is-cancelled-when-it-goes', WA,
      '    if (!a->css_transition || (!a->css_tr_ended && !finished_by(a, at)))',
-     '    if (!a->css_transition || !a->css_tr_ended)', DOM),
+     '    (void)at;\n    (void)finished_by;\n    if (!a->css_transition || !a->css_tr_ended)', DOM),
     ('a-cancel-is-judged-at-the-look', WA,
      '    return a->start + (a->rate > 0 ? effect_end(a) : 0) / a->rate <= at;',
      '    return true;', DOM),
@@ -531,9 +536,6 @@ mutants = [
     ('a-met-cancel-is-never-marked', MOTION,
      '        if (was->canceled)\n            r->cancel_met = true;',
      '        if (false)\n            r->cancel_met = true;', TRANS),
-    ('an-unmet-carry-marks-the-cancel', MOTION,
-     '    r->cancel_met = was->cancel_met;',
-     '    r->cancel_met = was->canceled;', TRANS + ' && ' + WINDOW),
     ('the-seen-phase-ignores-the-direction', WA,
      '    return garb_clock_at(&t, local, s->rate < 0);',
      '    return garb_clock_at(&t, local, false);', DOM),
@@ -560,7 +562,7 @@ mutants = [
      '    return garb_ease(&r->easing, k.progress, false);', TRANS),
     ('a-host-finish-leaves-it-running', WA,
      '    if (state != WA_FINISHED && state != WA_IDLE) css_quietly(ctx, finish(ctx, a));',
-     '    (void)state;', DOM),
+     '    (void)state;\n    (void)ctx;', DOM),
     ('a-listing-never-settles', WA,
      '        a->css_tr_settle = true;\n    a->css_tr_state = r->state;',
      '        (void)0;\n    a->css_tr_state = r->state;', DOM),

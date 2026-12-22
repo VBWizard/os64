@@ -634,6 +634,24 @@ static void transitions_object_cases(void) {
     check(c.started==1 && c.cancelled==1 && c.live==0, "transitions object: one started, cancelled, nothing more");
     probe_drop();
 
+    /* Paused and sought to its end: the record is held there, which the
+     * window hands on, and its end is heard at the full duration. */
+    now_ms=1500;clock_step=0;
+    probe_page("<!doctype html><style>body{margin:0}#a{transition:width 1s linear;width:100px;height:10px}"
+               "#a.off{width:300px}</style><div id=a></div><p id=log>-</p><script>"
+               "var L=document.getElementById('log'),A=document.getElementById('a');"
+               "A.addEventListener('transitionend',e=>{L.textContent+=e.type+':'+e.elapsedTime+'|'});"
+               "setTimeout(()=>{const t=A.getAnimations()[0];t.pause();t.currentTime=1000;},100);</script>",true);
+    script_turn();
+    check(os64_html_set_attr(g.page.way.doc,probe_id("a"),"class","off",3)==OS64_HTML_OK && script_rebuild(),
+          "transitions object: the sought one's change is laid out");
+    tr_window_pass(1516);
+    tr_window_pass(1616);
+    tr_window_pass(1632);
+    tr_window_pass(1648);
+    check(os64_streq(probe_text_of("log"),"-transitionend:1|"), probe_text_of("log"));
+    probe_drop();
+
     /* The longest timing function the computed style writes (its y held
      * to GARB_EASING_Y_MAX, its numbers at twenty decimals) is handed on
      * whole: its CSSTransition reads the curve the style has. */
