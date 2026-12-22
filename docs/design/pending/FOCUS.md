@@ -391,7 +391,16 @@ the events (activeElement and the bits agree inside every handler):
 
 Only bits that MOVE are written: FOCUS_WITHIN from the element left up to
 the nearest common ancestor with the element reached, and down from there;
-the common ancestor keeps it through the `blur` (e02, e04).
+the common ancestor keeps it through the `blur` (e02, e04). The binding
+RECORDS the chain it wrote FOCUS_WITHIN on (each node held), and a move or
+a loss clears that record, not the flat tree as it stands then: a slot
+removed, a `slot` attribute changed, a shadow root attached to an
+ancestor or an assigned node replacing focused fallback content cuts the
+focused element off its flat ancestors before its blur, and a blur
+listener can remove the common ancestor the bit was left on; a climb of
+the tree as it is now would leave those ancestors matching
+`:focus-within` with nothing focused (`test_dom_focus.inc`
+`dom_focus_within_chain_cases`).
 
 **A document with no binding has bits too.** A page with scripts off, or
 a frame whose binding does not exist yet, has no libdom to write them, so

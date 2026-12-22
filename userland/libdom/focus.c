@@ -371,19 +371,62 @@ static void bits_sweep(const os64_html_document_t *doc, const os64_html_node_t *
     }
 }
 
-static void within_set(os64_dom_t *dom, const os64_html_node_t *node)
+/* FOCUS_WITHIN's chain as recorded (dom->focus_chain): every node on it
+ * cleared and let go. */
+static void chain_clear(os64_dom_t *dom)
 {
-    if (node != NULL) os64_html_hold(dom->document, node);
-    if (dom->focus_within != NULL) os64_html_release(dom->document, dom->focus_within);
-    dom->focus_within = node;
+    for (size_t k = 0; k < dom->focus_chain_n; k++) bits_write(dom->focus_chain[k], 0, OS64_HTML_STATE_FOCUS_WITHIN);
+    for (size_t k = 0; k < dom->focus_chain_n; k++) os64_html_release(dom->document, dom->focus_chain[k]);
+    dom->focus_chain_n = 0;
+    dom->focus_within = NULL;
+}
+
+/* Both chain buffers twice as long (16 entries the first time), the chain
+ * and the spare's first `spare_n` entries kept; false, nothing changed,
+ * when the memory is refused. */
+static bool chain_grow(os64_dom_t *dom, size_t spare_n)
+{
+    size_t cap = dom->focus_chain_cap != 0 ? dom->focus_chain_cap * 2 : 16;
+    const os64_html_node_t **chain = d_alloc(dom, cap * sizeof(*chain));
+    const os64_html_node_t **spare = d_alloc(dom, cap * sizeof(*spare));
+    if (chain == NULL || spare == NULL) {
+        d_free(dom, chain);
+        d_free(dom, spare);
+        return false;
+    }
+    if (dom->focus_chain_n != 0)
+        os64_memcpy(chain, dom->focus_chain, dom->focus_chain_n * sizeof(*chain));
+    if (spare_n != 0)
+        os64_memcpy(spare, dom->focus_spare, spare_n * sizeof(*spare));
+    d_free(dom, dom->focus_chain);
+    d_free(dom, dom->focus_spare);
+    dom->focus_chain = chain;
+    dom->focus_spare = spare;
+    dom->focus_chain_cap = cap;
+    return true;
+}
+
+/* The flat-tree inclusive ancestors of `to` that are elements, foot first,
+ * into the spare buffer; false when it could not grow to hold them. */
+static bool chain_build(os64_dom_t *dom, const os64_html_node_t *to, size_t *n)
+{
+    *n = 0;
+    for (const os64_html_node_t *at = to; at != NULL; at = os64_html_flat_parent(dom->document, at)) {
+        if (at->kind != OS64_HTML_ELEMENT) continue;
+        if (*n == dom->focus_chain_cap && !chain_grow(dom, *n)) return false;
+        dom->focus_spare[(*n)++] = at;
+    }
+    return true;
 }
 
 /* Every focus bit at `node` and up from it while the climb finds them,
  * then every one the window's tree holds, found by descending from the
- * document through the flat children that hold one: what a loss writes,
- * when the chain the bits were set along may be cut. The climb takes the
- * shadow-including parent where the flat tree has none, so a chain a
- * removal took out of the tree is cleared too. FOCUS_WITHIN's foot goes. */
+ * document through the flat children that hold one, then FOCUS_WITHIN's
+ * recorded chain: what a loss writes, when the tree the bits were set
+ * along may have changed. The climb takes the shadow-including parent
+ * where the flat tree has none, so a chain a removal took out of the tree
+ * is cleared too; it runs before the recorded chain is cleared, since it
+ * stops at the first element holding no bit. */
 static void bits_clear_all(os64_dom_t *dom, const os64_html_node_t *node)
 {
     const os64_html_document_t *doc = dom->document;
@@ -394,25 +437,42 @@ static void bits_clear_all(os64_dom_t *dom, const os64_html_node_t *node)
         at = up != NULL ? up : os64_html_shadow_including_parent(at);
     }
     bits_sweep(doc, NULL, 0);
-    within_set(dom, NULL);
+    chain_clear(dom);
 }
 
-/* FOCUS_WITHIN moved from the chain above its foot to the chain above
- * `to`: cleared below the two chains' common ancestor, set below it on
- * the new one, so the common ancestor and those above it keep theirs
- * (Chrome's e02: the shared wrapper matches through the blur). A foot that
- * left the tree takes bits_clear_all first. */
+/* FOCUS_WITHIN moved to the flat-tree inclusive ancestors of `to`, as the
+ * tree stands: set on the new chain, and cleared on the nodes of the
+ * RECORDED chain the new one does not hold, so a node the flat tree no
+ * longer reaches (a removed slot's wrapper, an ancestor a new shadow root
+ * cut off) is cleared all the same. The tail the two chains share keeps
+ * its bit untouched (Chrome's e02: the common wrapper matches through the
+ * blur), and a node on both is written once. A chain that cannot be
+ * recorded for want of memory is not written: no bit stands that the
+ * record does not hold. A foot that left the tree takes bits_clear_all
+ * first. */
 static void within_move(os64_dom_t *dom, const os64_html_node_t *to)
 {
     const os64_html_document_t *doc = dom->document;
     if (dom->focus_within != NULL && !d_in_window_tree(dom, dom->focus_within)) bits_clear_all(dom, dom->focus_within);
-    const os64_html_node_t *from = dom->focus_within;
-    const os64_html_node_t *common = from != NULL && to != NULL ? flat_common(doc, from, to) : NULL;
-    for (const os64_html_node_t *at = from; at != NULL && at != common; at = os64_html_flat_parent(doc, at))
-        bits_write(at, 0, OS64_HTML_STATE_FOCUS_WITHIN);
-    for (const os64_html_node_t *at = to; at != NULL && at != common; at = os64_html_flat_parent(doc, at))
-        bits_write(at, OS64_HTML_STATE_FOCUS_WITHIN, 0);
-    within_set(dom, to);
+    size_t n = 0;
+    if (to != NULL && !chain_build(dom, to, &n)) n = 0;
+    const os64_html_node_t **old = dom->focus_chain, **now = dom->focus_spare;
+    size_t i = dom->focus_chain_n, j = n;
+    while (i > 0 && j > 0 && old[i - 1] == now[j - 1]) { i--; j--; }
+    for (size_t k = 0; k < j; k++) {
+        bits_write(now[k], OS64_HTML_STATE_FOCUS_WITHIN, 0);
+        os64_html_hold(doc, now[k]);
+    }
+    for (size_t k = 0; k < i; k++) {
+        bool kept = false;
+        for (size_t m = 0; m < j && !kept; m++) kept = now[m] == old[k];
+        if (!kept) bits_write(old[k], 0, OS64_HTML_STATE_FOCUS_WITHIN);
+    }
+    for (size_t k = 0; k < i; k++) os64_html_release(doc, old[k]);
+    dom->focus_chain = now;
+    dom->focus_spare = old;
+    dom->focus_chain_n = n;
+    dom->focus_within = n > 0 ? now[0] : NULL;
 }
 
 /* The bits for the focused element as it stands, after bits_clear_all
@@ -888,7 +948,11 @@ void d_focus_drain(os64_dom_t *dom)
 {
     if (dom->focused != NULL) os64_html_release(dom->document, dom->focused);
     if (dom->focus_gone != NULL) os64_html_release(dom->document, dom->focus_gone);
-    if (dom->focus_within != NULL) os64_html_release(dom->document, dom->focus_within);
+    for (size_t k = 0; k < dom->focus_chain_n; k++) os64_html_release(dom->document, dom->focus_chain[k]);
+    d_free(dom, dom->focus_chain);
+    d_free(dom, dom->focus_spare);
+    dom->focus_chain = dom->focus_spare = NULL;
+    dom->focus_chain_n = dom->focus_chain_cap = 0;
     dom->focused = dom->focus_gone = dom->focus_within = NULL;
     dom->focus_removed = false;
 }
