@@ -570,10 +570,17 @@ bool h_nodes_push(os64_html_parser_t *p, HNodes *list, HNode *n);
 /* These helpers balance the parser-owned references without collecting
  * transient token-algorithm pointers. */
 void h_nodes_trim(os64_html_parser_t *p, HNodes *list, size_t length);
-/* `n` leaving the open stack. A declarative template's contents are its
- * host's root (os64_html_parser.declarative): it lets go of them here,
- * before its last reference can go, since a lifetime walk entering the root
- * from a template that is not its host would take the root from the host. */
+/* `n` leaving the open stack of a parse that allows declarative roots (the
+ * callers test os64_html_parser.declarative first, so any other parse pays
+ * one pointer test a pop). A declarative template's contents are its host's
+ * root: it lets go of them here, before the stack's reference to it goes.
+ * A walk or a collection starting at the template would enter the root,
+ * climb from it to the host (the root's word names the host, not the
+ * template), clear host->shadow_root and go on to free the host's tree. No
+ * such walk starts today: the template was never linked, so no removal
+ * queues it as a unit, and no verb hands it out; it is charged, unattached,
+ * until its document goes. The guard keeps a later walk that does reach it
+ * from taking the host with it. */
 static inline void h_stack_leave(HNode *n)
 {
     if (n && n->template_contents && (const HNode *)*h_word(n->template_contents) != n)

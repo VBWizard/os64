@@ -76,7 +76,7 @@ static void remove_index(os64_html_parser_t *p, HNodes *list, size_t i)
     if (i >= list->n || !h_work(p, list->n - i))
         return;
 
-    if (list == &p->stack)
+    if (p->declarative && list == &p->stack)
         h_stack_leave(list->v[i]);
     if (list->v[i])
         d_ref(p->d, list->v[i], true, false);
