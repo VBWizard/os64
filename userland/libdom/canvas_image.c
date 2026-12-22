@@ -195,7 +195,13 @@ bool os64_dom_image_settle(os64_dom_t *dom,const os64_html_node_t *node,bool fai
 {
     if(!dom||!node||!d_delivery_active(dom))return false;
     DValue *e=d_find(dom,node);
-    if(!e||!e->more||!e->more->decodes_owed)return false;
+    if(!e||!e->more)return false;
+    // Only the decodes kept when this report was taken, and only while the
+    // source is the one reported: a handler that changed it (rejecting
+    // those at once) and decoded again kept promises for the new request.
+    bool armed=e->more->report_armed&&e->more->report_changes==e->more->image_changes;
+    e->more->report_armed=false;
+    if(!armed||!e->more->decodes_owed)return false;
     os64_dom_t *owner=e->dom;
     bool resolve=!failed&&!e->more->decodes_doomed&&os64_html_node_document(node)==owner->document->document;
     char name[OS64_JS_SOURCE_NAME_CAP];
@@ -332,7 +338,14 @@ static bool image_owed(os64_dom_t *dom,DValue *e,const os64_html_node_t **node,b
     image_release(&loan,&view);
     if(!d_delivery_active(dom)){*stop=true;return false;}
     if(skip||status==OS64_DOM_IMAGE_PENDING)return false;
-    if(consume){e->image_reported=true;e->image_generation=generation;}
+    if(consume) {
+        e->image_reported=true;e->image_generation=generation;
+        // The decodes this report is for: those kept now, under this count.
+        if(e->more) {
+            e->more->report_armed=e->more->decodes_owed!=0;
+            e->more->report_changes=e->more->image_changes;
+        }
+    }
     if(node)*node=e->node;
     if(failed)*failed=status!=OS64_DOM_IMAGE_READY;
     return true;

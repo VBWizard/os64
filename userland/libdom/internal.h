@@ -346,10 +346,15 @@ typedef struct DValueMore {
      * first such call; `decodes_owed` is how many pairs. `image_changes`
      * counts the changes to its source, which a decode of an image already
      * complete compares at its microtask. `decodes_doomed`: a change came
-     * with no script running to reject them, so the next report does. */
+     * with no script running to reject them, so the next report does.
+     * `report_changes` is `image_changes` when the request's load or error
+     * was taken for dispatch, and `report_armed` says decodes were kept
+     * then: the settle that follows the event settles only those, so a
+     * handler that changes the source and decodes again leaves its new
+     * promise for its own request's report. */
     DValue *decodes;
-    uint32_t decodes_owed, image_changes;
-    bool decodes_doomed;
+    uint32_t decodes_owed, image_changes, report_changes;
+    bool decodes_doomed, report_armed;
 } DValueMore;
 /* A wrapper, or another engine value the binding holds strongly: the
  * members an entry of any kind is likely to use, among them a node's

@@ -7,12 +7,15 @@
  * to another document by adoption or insertion, or a picture gaining or
  * losing the img, rejected at the next report by a change made with no
  * script running, untouched by removal, and let go unsettled by a closing
- * binding. */
+ * binding; one a load or error handler makes after changing the source
+ * waits for its own request's report. */
 
 #include <dom/canvas.h>
 
-/* The fake's answer for src="later", which the test moves. */
+/* The fake's answers for src="later" and src="again", which the test
+ * moves. */
 static os64_dom_image_status_t decode_later = OS64_DOM_IMAGE_PENDING;
+static os64_dom_image_status_t decode_again = OS64_DOM_IMAGE_PENDING;
 
 static os64_dom_image_status_t decode_image(void *opaque, const os64_html_node_t *node, bool pixels,
                                             os64_dom_image_view_t *out)
@@ -23,6 +26,7 @@ static os64_dom_image_status_t decode_image(void *opaque, const os64_html_node_t
     *out = (os64_dom_image_view_t){0};
     if (src == NULL || src->value[0] == '\0') { out->empty = true; return OS64_DOM_IMAGE_BROKEN; }
     os64_dom_image_status_t status = !strcmp(src->value, "later") ? decode_later :
+                                     !strcmp(src->value, "again") ? decode_again :
                                      !strcmp(src->value, "broken") ? OS64_DOM_IMAGE_BROKEN :
                                      !strcmp(src->value, "refused") ? OS64_DOM_IMAGE_REFUSED :
                                      !strcmp(src->value, "pending") ? OS64_DOM_IMAGE_PENDING : OS64_DOM_IMAGE_READY;
@@ -155,5 +159,35 @@ static void members_decode_cases(void)
         "assert(got.failed==='EncodingError','a failed request rejects');"
         "assert(got.dropped==='pending','still kept at close');",
         "members: decode's failed row");
+    /* A load or error handler that changes the source and decodes again:
+     * the settle after the event leaves the new promise for the new
+     * request's own report (the event is taken, the handler runs, then the
+     * settle, as the host orders them). */
+    for (int retry = 0; retry < 2; retry++) {
+        decode_later = OS64_DOM_IMAGE_PENDING;
+        decode_again = OS64_DOM_IMAGE_PENDING;
+        dom_script(&f, MEMBERS_ASSERT
+            "globalThis.re=new Image();re.src='later';note('before',re.decode());",
+            "members: decode kept before a handler's retry");
+        decode_later = retry ? OS64_DOM_IMAGE_BROKEN : OS64_DOM_IMAGE_READY;
+        const os64_html_node_t *node = NULL;
+        bool event_failed = false;
+        check(os64_dom_image_event(f.binding, &node, &event_failed, true) && event_failed == (retry == 1),
+              "members: the first request's report is taken");
+        dom_script(&f, MEMBERS_ASSERT "re.src='again';note('retry',re.decode());",
+                   "members: the handler changes the source and decodes again");
+        os64_js_outcome_t out;
+        check(!os64_dom_image_settle(f.binding, node, event_failed, &out),
+              retry ? "members: an error handler's retry is not rejected by the old failure"
+                    : "members: a load handler's new decode is not resolved by the old load");
+        dom_script(&f, MEMBERS_ASSERT
+            "assert(got.before==='EncodingError','the change rejected the first: '+got.before);"
+            "assert(got.retry==='pending','the retry waits for its own request: '+got.retry);",
+            "members: the retry's promise after the old request's settle");
+        decode_again = OS64_DOM_IMAGE_READY;
+        check(decode_report(&f, false) == 1, "members: the new request's report settles the retry");
+        dom_script(&f, MEMBERS_ASSERT "assert(got.retry==='resolved','the new request resolves it: '+got.retry);",
+                   "members: the retry resolves at its own report");
+    }
     fixture_free(&f);
 }
