@@ -554,7 +554,8 @@ static yonder_frame_t *frame_door(Page *c, os64_dom_handler_mask_t names)
 // `touched_us`), whether or not it has a host, and a host made for that
 // document later is born with it (frame_join), so the order of this and
 // an admission the same input makes does not matter; a commit of another
-// document ends it (frame_commit), as a new Window has had no activation.
+// document in a new window ends it (frame_commit), as a new Window has had
+// no activation, and one in the window kept keeps it (frame_commit_kept).
 // The host of each ancestor's document that has one is noted as activated
 // now; `c`'s own is noted by the dispatch its input goes through
 // (yonder_frame_pointer_fire, yonder_frame_input_fire), and the root's
@@ -639,16 +640,22 @@ static void frame_form_record(Page *c, os64_page_activation_t how)
                         1);
 }
 
-// Whether frame Page `p`, its Page identity `identity` and its document
-// `doc` taken before a dispatch, still stands for the input after it: the
-// same Page, showing the same document, and not gone for input
-// (page_gone_for_input). A task's listeners may mark a frame going (an
-// iframe removed or re-inserted) or have it navigate, so what follows a
-// frame's dispatch reads its Page, model, widgets and nodes only after
-// asking this, and finds its control again by node, as the root's default
-// actions find theirs after a dispatch. The identity is compared before
-// `p` is read, so a Page freed meanwhile is never read.
-static bool frame_input_still(const Page *p, uint64_t identity, const os64_html_document_t *doc)
+// Whether frame Page `p`, its Page identity `identity`, its commit count
+// `commits` and its document `doc` taken before a dispatch, still stands
+// for the input after it: the same Page, showing the same document, and not
+// gone for input (page_gone_for_input). A task's listeners may mark a frame
+// going (an iframe removed or re-inserted) or have it navigate, so what
+// follows a frame's dispatch reads its Page, model, widgets and nodes only
+// after asking this, and finds its control again by node, as the root's
+// default actions find theirs after a dispatch. The commit count
+// (Page.frame_commits) is what tells a document committed in the same arena
+// (a frame keeping its window for its next document, frame_commit_kept);
+// the arena pointer tells the rest. The Page's serial would not do: it is
+// its sheet table's too, and moves when a listener's restyle restages it.
+// The identity is compared before `p` is read, so a Page freed meanwhile is
+// never read.
+static bool frame_input_still(const Page *p, uint64_t identity, uint64_t commits, const os64_html_document_t *doc)
 {
-    return page_of_identity(identity) == p && page_doc(p) == doc && !page_gone_for_input(p);
+    return page_of_identity(identity) == p && p->frame_commits == commits && page_doc(p) == doc &&
+           !page_gone_for_input(p);
 }

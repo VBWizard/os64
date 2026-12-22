@@ -73,8 +73,8 @@ mutants = [
      '        } else if (s->realm == (os64_js_realm_t *)1) {', CASES),
     # A member gives back every item it holds.
     ('frame-member-releases-its-items', SCRIPTS,
-     '    for (uint32_t i = 0; i < m->count; i++) {\n        release_item(m, &m->items[i]);\n',
-     '    for (uint32_t i = 0; i < m->count; i++) {\n', CASES),
+     '        kept_settle(k);\n    }\n    for (uint32_t i = 0; i < m->count; i++) {\n        release_item(m, &m->items[i]);\n',
+     '        kept_settle(k);\n    }\n    for (uint32_t i = 0; i < m->count; i++) {\n', CASES),
     # A navigation's old member outlives an old binding it could not finish.
     ('frame-navigate-unfinished-orphaned', SCRIPTS,
      '        if (os64_dom_depart_finish(old, &out) == OS64_JS_OK) {',
@@ -85,7 +85,11 @@ mutants = [
      '    if (out.status == (os64_js_status_t)-99)\n        frame_bind_failed(host, c, &out);\n', CASES),
     # A member's document facts are its own, not its root's.
     ('frame-own-last-modified', SCRIPTS,
-     '    m->options.last_modified = document != NULL ? document->last_modified : 0;\n', '', CASES),
+     '    m->options.encrypted = document != NULL && document->encrypted;\n'
+     '    m->options.last_modified = document != NULL ? document->last_modified : 0;\n'
+     '    m->readiness = document == NULL',
+     '    m->options.encrypted = document != NULL && document->encrypted;\n'
+     '    m->readiness = document == NULL', CASES),
     # A frame's document asks as its frame's origin as bound, and an
     # about:blank one's cookies are of the address it inherits from.
     ('frame-asks-as-its-member', SCRIPTS,

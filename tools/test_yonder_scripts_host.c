@@ -21170,6 +21170,7 @@ static void frames_layout_round(bool measure) {
 #include "test_yonder_frames_fonts.inc"
 #include "test_yonder_frames_geometry.inc"
 #include "test_yonder_frames_modules.inc"
+#include "test_yonder_frames_keep.inc"
 
 /* A FRAME'S LOAD, ITS RULES AT THE EDGES: the wake, the queue's order, a
  * page departing, the pool breaking, and the ends a load meets at every
@@ -21549,15 +21550,16 @@ static void frames_load_rules_cases(void) {
     }
 
     /* THE COMMIT REFUSED A WINDOW: the frame's window on about:blank holds
-     * the last the cluster gives, so its commit's new binding is refused;
+     * the last the cluster gives, so its commit's new binding (its document
+     * of another origin, so the window is not kept for it) is refused;
      * it goes on windowless, showing its document, with one FAILED line,
      * and the hook refuses at once after. Twice, the heap counted after the
      * first: the window keeps what the first refusal uses. */
     for (int pass=0;pass<2;pass++) {
         size_t before=live;
         probe_script_memory=(size_t)512<<20;       /* yonder's default script_memory_mb */
-        fake_answer(NULL,"https://fixture.test/same.html",200,html_type,"<p id=x>same</p>");
-        frames_load_page("<p id=out>-</p><iframe id=s src=same.html></iframe>","https://fixture.test/page",true);
+        fake_answer(NULL,"https://a.test/same.html",200,html_type,"<p id=x>same</p>");
+        frames_load_page("<p id=out>-</p><iframe id=s src=https://a.test/same.html></iframe>","https://fixture.test/page",true);
         probe_script_memory=0;
         script_turn(); frames_turn();
         check(frames_js("window.S=document.getElementById('s').contentWindow;var got=1;"
@@ -21567,7 +21569,7 @@ static void frames_load_rules_cases(void) {
               "frames windowless: the cluster's windows spent, one of them the frame's on about:blank");
         (void)frames_load_settle(NULL);
         Page *s=frames_of(&g.page,"s");
-        check(s!=NULL && s->load==NULL && os64_streq(s->way.url,"https://fixture.test/same.html") &&
+        check(s!=NULL && s->load==NULL && os64_streq(s->way.url,"https://a.test/same.html") &&
               os64_streq(frames_text_in(s,"x"),"same") && s->frame_windowless && s->frame_host==NULL &&
               frames_record_count("not admitted")==1,
               "frames windowless: a commit refused its window goes on without one, its document shown, one FAILED line");
@@ -21757,7 +21759,7 @@ static size_t frames_member_counts(void) {
         Page *a=frames_of(&g.page,"a");
         yonder_scripts_t *m=a!=NULL ? yonder_frame_member(a->frame_host) : NULL;
         check(m!=NULL && m!=g.page.scripts && yonder_scripts_alive(m) && os64_streq(yonder_scripts_url(m),"about:blank") &&
-              yonder_scripts_serial(m)==a->serial && a->serial!=g.page.serial &&
+              yonder_scripts_document_serial(m)==a->serial && yonder_scripts_window_serial(m)==a->serial && a->serial!=g.page.serial &&
               yonder_scripts_diag(m)==yonder_scripts_diag(g.page.scripts) &&
               yonder_scripts_execution_ms(m)==yonder_scripts_execution_ms(g.page.scripts) &&
               yonder_scripts_blobs(m)==yonder_scripts_blobs(g.page.scripts) &&
@@ -22495,11 +22497,14 @@ int main(void)
          * frame takes alone; =nav a frame's navigations alone; =modules a
          * frame's modules and import maps alone; =motion a frame's
          * animations alone; =fonts a frame's web fonts alone, and
-         * =fonts-cost what page_fonts and a text measure cost, and =left a
-         * frame's request answered after its realm retired. */
+         * =fonts-cost what page_fonts and a text measure cost, =left a
+         * frame's request answered after its realm retired, and =keep a
+         * frame's first document in the window it was born with. */
         const char *only = getenv("YONDER_FRAMES_ONLY");
         if (os64_streq(only,"input")) {
             frames_input_cases();
+        } else if (os64_streq(only,"keep")) {
+            frames_keep_cases();
         } else if (os64_streq(only,"modules")) {
             frames_module_cases();
         } else if (os64_streq(only,"nav")) {
@@ -22884,6 +22889,7 @@ int main(void)
     frames_navigation_review_cases();
     frames_input_cases();
     frames_motion_cases();
+    frames_keep_cases();
     os64_text_font_release(probe_font);
     check(os64_text_destroy(probe_text)==OS64_FONT_OK,"all layout text released");
     yonder_canvas_keeps_free(g.canvas_keeps); g.canvas_keeps=NULL;

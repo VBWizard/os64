@@ -132,7 +132,8 @@ if grep -n '^[[:space:]]*#[[:space:]]*include[[:space:]]*"' tools/test_dom_frame
 fi
 compile cc -O2 -g -std=gnu11 -Wall -Wextra -Werror -ffreestanding -fno-builtin -fno-stack-protector \
     -Iuserland/libdom/include -Iuserland/libhtml/include -Iuserland/libpage/include -Iuserland/libway/include \
-    -Iuserland/libjs/include -Iuserland/libos64/include -Iabi/include -fsanitize=address,undefined \
+    -Iuserland/libjs/include -Iuserland/libos64/include -Iuserland/libcanvas/include \
+    -Iuserland/libdraw2d/include -Iabi/include -fsanitize=address,undefined \
     -fno-sanitize-recover=all -c tools/test_dom_frames_door.c -o "$work/frames-door.o"
 objects+=("$work/frames-door.o")
 # Source-local interception counts binding allocations without attributing

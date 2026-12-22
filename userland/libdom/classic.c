@@ -1031,6 +1031,67 @@ static int census_make(os64_dom_t *dom, JSContext *ctx)
     return 0;
 }
 
+/* A KEPT WINDOW'S NEW DOCUMENT (window_keep.inc) is the Document instance
+ * window's getter answers from then on, a new object the table does not
+ * hold. The room is made beforehand: a table one entry longer than the one
+ * in place, and the name, both NULL when there is no table. The mark
+ * wraps the window's document and puts it in its place by address, taking
+ * the room; with no room, or a table that has changed since the room was
+ * made (*room_count says for which length it was made), or a wrapper that
+ * cannot be made, the room is freed and the document goes unmarked: the
+ * census is the host's record, and a mark it lacks costs a miss it does
+ * not hear. */
+int d_census_room(os64_dom_t *dom, struct DCensus **room, char **name, uint32_t *room_count)
+{
+    *room = NULL;
+    *name = NULL;
+    *room_count = dom->census_count;
+    if (dom->census == NULL) return 0;
+    static const char kDocument[] = "Document";
+    *room = d_alloc(dom, ((size_t)dom->census_count + 1) * sizeof(**room));
+    *name = d_alloc(dom, sizeof(kDocument));
+    if (*room == NULL || *name == NULL) {
+        d_census_room_free(dom, *room, *name);
+        *room = NULL;
+        *name = NULL;
+        return -1;
+    }
+    os64_memcpy(*name, kDocument, sizeof(kDocument));
+    return 0;
+}
+
+void d_census_room_free(os64_dom_t *dom, struct DCensus *room, char *name)
+{
+    d_free(dom, room);
+    d_free(dom, name);
+}
+
+void d_census_mark_document(os64_dom_t *dom, JSContext *ctx, struct DCensus *room, char *name, uint32_t room_count)
+{
+    JSValue document = room != NULL && dom->census != NULL && dom->census_count == room_count
+        ? d_wrap(dom, ctx, dom->document->document) : JS_UNDEFINED;
+    if (JS_IsException(document)) JS_FreeValue(ctx, JS_GetException(ctx));
+    if (!JS_IsObject(document) || JS_GetObjectRealm(ctx, document) != ctx ||
+        census_find(dom, document) != NULL) {
+        JS_FreeValue(ctx, document);
+        d_census_room_free(dom, room, name);
+        return;
+    }
+    const void *at = JS_VALUE_GET_PTR(document);
+    uint32_t k = 0;
+    while (k < dom->census_count && (uintptr_t)dom->census[k].object < (uintptr_t)at) {
+        room[k] = dom->census[k];
+        k++;
+    }
+    room[k] = (DCensus){at, name, false};
+    for (uint32_t i = k; i < dom->census_count; i++) room[i + 1] = dom->census[i];
+    d_free(dom, dom->census);
+    dom->census = room;
+    dom->census_count++;
+    JS_SetMemberMissHeard(document, true);
+    JS_FreeValue(ctx, document);
+}
+
 void os64_dom_set_member_miss(os64_dom_t *dom,
                               void (*heard)(void *opaque, const char *interface, const char *name, bool statics),
                               void *opaque)

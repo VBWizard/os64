@@ -2931,6 +2931,135 @@ static void t_iframe_src(void)
     check(live == 0, "iframe src: teardown");
 }
 
+// THE INSERTION FACT (os64_html_iframe_addressed): decided at each link that
+// connects an HTML iframe, from its src as it stands then, and by nothing
+// else.
+static void t_iframe_addressed(void)
+{
+    os64_html_document_t *doc = parse(
+        "<div id=box></div>"
+        "<iframe id=a src=x.html></iframe><iframe id=b></iframe><iframe id=c src=\"\"></iframe>"
+        "<iframe id=d src=\" ABOUT:Blank#x \"></iframe><iframe id=e src=about:blankx></iframe>"
+        "<iframe id=q src=\"about:blank?q\"></iframe><iframe id=w src=\" \t\"></iframe>"
+        "<iframe id=r src=\"\tpage.html\n\"></iframe><iframe id=h src=about:></iframe>"
+        "<template><iframe id=t src=y.html></iframe></template><svg><iframe id=s src=z.html></iframe></svg>");
+    check(doc && !doc->refusal, "iframe addressed: parsed fixture");
+    HNode *a = id_in(doc, "a"), *b = id_in(doc, "b"), *box = id_in(doc, "box");
+    check(os64_html_iframe_addressed(a), "iframe addressed: the parser's iframe with an address");
+    check(!os64_html_iframe_addressed(b), "iframe addressed: the parser's iframe with no src");
+    check(!os64_html_iframe_addressed(id_in(doc, "c")), "iframe addressed: an empty src");
+    check(!os64_html_iframe_addressed(id_in(doc, "d")), "iframe addressed: about:blank, any case, spaced, with a fragment");
+    check(!os64_html_iframe_addressed(id_in(doc, "q")), "iframe addressed: about:blank with a query");
+    check(!os64_html_iframe_addressed(id_in(doc, "w")), "iframe addressed: whitespace alone");
+    check(os64_html_iframe_addressed(id_in(doc, "e")), "iframe addressed: about:blank with more after it");
+    check(os64_html_iframe_addressed(id_in(doc, "h")), "iframe addressed: a prefix of about:blank");
+    check(os64_html_iframe_addressed(id_in(doc, "r")), "iframe addressed: a spaced relative address");
+    // A template's contents are a tree no document holds, and a foreign
+    // iframe is no HTML iframe.
+    HNode *tmpl = NULL;
+    for (HNode *at = doc->body->first_child; at; at = at->next)
+        if (at->tag == OS64_HTML_TAG_TEMPLATE)
+            tmpl = at;
+    check(tmpl && tmpl->template_contents && tmpl->template_contents->first_child &&
+              !os64_html_iframe_addressed(tmpl->template_contents->first_child),
+          "iframe addressed: an iframe in a template's contents is never decided");
+    check(!os64_html_iframe_addressed(id_in(doc, "s")), "iframe addressed: a foreign iframe answers false");
+    check(!os64_html_iframe_addressed(NULL) && !os64_html_iframe_addressed(box) &&
+              !os64_html_iframe_addressed(doc->document),
+          "iframe addressed: NULL, a div and the document answer false");
+
+    // A src set or removed while connected changes nothing.
+    os64_html_hold(doc, a);
+    os64_html_hold(doc, b);
+    check(!os64_html_set_attr(doc, b, "src", "late.html", 9) && !os64_html_iframe_addressed(b),
+          "iframe addressed: a src set while connected leaves it undecided as inserted");
+    check(!os64_html_remove_attr(doc, a, "src") && os64_html_iframe_addressed(a),
+          "iframe addressed: a src removed while connected leaves it as inserted");
+    // A removal keeps the answer; putting it back decides again.
+    check(!os64_html_remove(doc, b) && !os64_html_iframe_addressed(b) && !os64_html_insert(doc, box, b, NULL) &&
+              os64_html_iframe_addressed(b),
+          "iframe addressed: removed and put back, decided again (now with an address)");
+    check(!os64_html_remove(doc, a) && os64_html_iframe_addressed(a), "iframe addressed: a removed iframe keeps it");
+    check(!os64_html_insert(doc, doc->body, a, NULL) && !os64_html_iframe_addressed(a),
+          "iframe addressed: put back with no src, decided again (none)");
+    // A move within the document is a removal and an insertion.
+    check(!os64_html_set_attr(doc, a, "src", "moved.html", 10) && !os64_html_iframe_addressed(a) &&
+              !os64_html_insert(doc, box, a, NULL) && os64_html_iframe_addressed(a),
+          "iframe addressed: a move within the document decides again");
+
+    // Made, given a src, inserted: decided at the insertion.
+    int64_t why = 0;
+    HNode *made = os64_html_create_element(doc, OS64_HTML_NS_HTML, "iframe", &why);
+    check(made && !os64_html_iframe_addressed(made), "iframe addressed: a made iframe is undecided");
+    os64_html_hold(doc, made);
+    check(!os64_html_set_attr(doc, made, "src", "m.html", 6) && !os64_html_iframe_addressed(made) &&
+              !os64_html_insert(doc, doc->body, made, NULL) && os64_html_iframe_addressed(made),
+          "iframe addressed: given a src, then inserted");
+    // A move between two disconnected trees decides nothing: a never
+    // connected iframe stays undecided, a once connected one keeps its
+    // insertion's answer; connecting the tree decides.
+    HNode *loose = os64_html_create_element(doc, OS64_HTML_NS_HTML, "div", &why);
+    HNode *other = os64_html_create_element(doc, OS64_HTML_NS_HTML, "div", &why);
+    HNode *fresh = os64_html_create_element(doc, OS64_HTML_NS_HTML, "iframe", &why);
+    check(loose && other && fresh, "iframe addressed: loose elements made");
+    os64_html_hold(doc, loose);
+    os64_html_hold(doc, other);
+    check(!os64_html_set_attr(doc, fresh, "src", "f.html", 6) && !os64_html_insert(doc, loose, fresh, NULL) &&
+              !os64_html_iframe_addressed(fresh) && !os64_html_insert(doc, other, fresh, NULL) &&
+              !os64_html_iframe_addressed(fresh),
+          "iframe addressed: moves between disconnected trees leave a never-connected iframe undecided");
+    check(!os64_html_remove(doc, made) && !os64_html_remove_attr(doc, made, "src") &&
+              !os64_html_insert(doc, loose, made, NULL) && os64_html_iframe_addressed(made),
+          "iframe addressed: a link into a disconnected tree keeps the last insertion's answer");
+    check(!os64_html_insert(doc, doc->body, loose, NULL) && !os64_html_iframe_addressed(made),
+          "iframe addressed: connecting the tree decides each iframe in it (no src now)");
+    check(!os64_html_insert(doc, doc->body, other, NULL) && os64_html_iframe_addressed(fresh),
+          "iframe addressed: connecting the other tree decides its iframe (an address)");
+    // A shadow tree's iframe is connected through its host.
+    HNode *host = os64_html_create_element(doc, OS64_HTML_NS_HTML, "div", &why);
+    check(host && !os64_html_insert(doc, doc->body, host, NULL), "iframe addressed: shadow host placed");
+    HNode *root = os64_html_attach_shadow(doc, host, OS64_HTML_SHADOW_OPEN, &why);
+    HNode *inner = os64_html_create_element(doc, OS64_HTML_NS_HTML, "iframe", &why);
+    check(root && inner && !os64_html_set_attr(doc, inner, "src", "s.html", 6) &&
+              !os64_html_insert(doc, root, inner, NULL) && os64_html_iframe_addressed(inner),
+          "iframe addressed: an iframe put in a connected host's shadow tree");
+    // A clone starts undecided.
+    HNode *copy = os64_html_clone(doc, made, false, &why);
+    HNode *copy_a = os64_html_clone(doc, a, false, &why);
+    check(copy && copy_a && !os64_html_iframe_addressed(copy_a), "iframe addressed: a clone starts undecided");
+    // A parsed fragment (innerHTML) decides at its insertion, not its parse.
+    const char *markup = "<iframe id=fr src=a.html></iframe>";
+    HNode *frag = os64_html_parse_fragment(doc, box, markup, strlen(markup), false, &why);
+    HNode *fr = frag ? frag->first_child : NULL;
+    check(fr && !os64_html_iframe_addressed(fr), "iframe addressed: a parsed fragment's iframe is undecided");
+    os64_html_hold(doc, fr);
+    check(!os64_html_insert(doc, box, frag, NULL) && os64_html_iframe_addressed(fr),
+          "iframe addressed: the fragment inserted decides it");
+    os64_html_release(doc, fr);
+    os64_html_release(doc, a);
+    os64_html_release(doc, b);
+    os64_html_release(doc, made);
+    os64_html_release(doc, loose);
+    os64_html_release(doc, other);
+    os64_html_document_free(doc);
+
+    // Adopted, then inserted: the new document's insertion decides.
+    os64_html_group_t *group = os64_html_group_create(2u * 1024u * 1024u);
+    os64_html_document_t *first = parse("<body>"), *second = parse("<body><iframe id=m src=\"\"></iframe>");
+    check(!os64_html_group_add(group, first, 0) && !os64_html_group_add(group, second, 1),
+          "iframe addressed: group made");
+    HNode *m = id_in(second, "m");
+    os64_html_hold(second, m);
+    check(!os64_html_iframe_addressed(m) && !os64_html_set_attr(second, m, "src", "a.html", 6) &&
+              !os64_html_adopt(first, first->document, m) && !os64_html_iframe_addressed(m),
+          "iframe addressed: adoption decides nothing");
+    check(!os64_html_insert(first, first->body, m, NULL) && os64_html_iframe_addressed(m),
+          "iframe addressed: inserted in the adopting document, decided");
+    os64_html_release(first, m);
+    os64_html_group_free(group);
+    check(live == 0, "iframe addressed: teardown");
+}
+
 static void t_iframe_count(void)
 {
     os64_html_document_t *doc = parse("<div id=host></div><iframe id=a></iframe>"
@@ -3483,6 +3612,7 @@ static void t_reclaim_rules(void)
 #include "test_html_ranges.inc"
 #include "test_html_ownership.inc"
 #include "test_html_made.inc"
+#include "test_html_arrival.inc"
 
 int main(int argc, char **argv)
 {
@@ -3493,6 +3623,11 @@ int main(int argc, char **argv)
             t_made_text_tells(true);
         printf("html made documents: %zu checks, %zu failed\n", checks_run, checks_failed);
         return checks_failed ? 1 : 0;
+    }
+    if (argc == 2 && !strcmp(argv[1], "--arrival")) {
+        t_arrival();
+        printf("html arrivals: %zu checks, %zu failed\n", checks_run, checks_failed);
+        return checks_failed != 0;
     }
     if (argc == 2 && !strcmp(argv[1], "--ownership")) {
         t_ownership_groups();
@@ -3526,6 +3661,7 @@ int main(int argc, char **argv)
     if (argc == 2 && strcmp(argv[1], "--iframe-count") == 0) {
         t_iframe_count();
         t_iframe_src();
+        t_iframe_addressed();
         printf("html iframe count: %zu checks, %zu failed\n", checks_run, checks_failed);
         return checks_failed ? 1 : 0;
     }
@@ -3566,6 +3702,7 @@ int main(int argc, char **argv)
         t_form_input_count();
         t_iframe_count();
         t_iframe_src();
+        t_iframe_addressed();
         t_depth();
         t_deep();
         t_pins();

@@ -163,7 +163,7 @@ typedef struct {
     uint64_t execution_ms;          // each task's budget (Settings' script time limit)
     size_t memory_bytes;            // the page's script heap (yonder.conf's script_memory_mb); 0: libjs's own
     size_t dom_bytes;               // libdom's share of the page's document side (page_memory_mb); 0: libdom's own
-    uint64_t serial;                // names the page to a script's fetch job
+    uint64_t serial;                // names the page to its jobs (yonder_scripts_document_serial)
     void (*alert)(void *opaque, const char *utf8, size_t length);
     // A `src` script's fetch: the host submits it and answers its job id, 0
     // when it could not; the source comes back through yonder_scripts_fetched.
@@ -379,7 +379,11 @@ typedef struct {
 // for: the window's providers are given the document as their opaque, as a
 // root's are given the page's.
 typedef struct {
-    uint64_t serial;        // names the document to a script's fetch and request (the frame Page's)
+    uint64_t serial;        // the frame Page's: the document's serial, and the window's when it is admitted
+    // Read at admission (yonder_frame_admit): the document is the frame's
+    // born about:blank and its window may be kept for the frame's first
+    // same-origin document (os64_dom_context_create_initial).
+    bool initial;
     const char *referrer;   // document.referrer, copied: its parent's address; NULL for none
     bool encrypted;         // it arrived encrypted: what its scripts may do with Secure cookies
     bool parsed;            // its parse is over: its readiness starts "interactive", not "loading"
@@ -391,7 +395,8 @@ typedef struct {
 // the frame of `element`, in the document of `holder`'s binding (NULL: the
 // root's own), its member host acting for `document`. Its origin is
 // `origin`, a new opaque one of the cluster's for an opaque `origin`, and
-// with NULL its holder's (an about:blank document's). Made from the host's
+// with NULL its holder's (an about:blank document's). Its context is
+// initial when `document->initial` says so. Made from the host's
 // hook (yonder_scripts_options_t.frame_wanted), with script on the stack,
 // as libdom allows a child to be.
 yonder_frame_admission_t yonder_frame_admit(yonder_scripts_t *root, yonder_frame_t *holder, os64_html_document_t *doc,
@@ -414,6 +419,23 @@ yonder_frame_admission_t yonder_frame_admit(yonder_scripts_t *root, yonder_frame
 yonder_frame_admission_t yonder_frame_navigate(yonder_frame_t *frame, yonder_frame_t *holder, os64_html_document_t *doc,
                                                os64_page_state_t *state, const char *url, const way_origin_t *origin,
                                                const yonder_frame_document_t *document);
+// THE KEEP (frames.h): the admitted frame's next document, of `origin`, in
+// the window its born about:blank was shown in, which `document->initial`
+// at its admission allowed. yonder_frame_keeps says whether the frame
+// would (live, its member serving, and os64_dom_context_keeps). The
+// prepare asks libdom for the record (NULL, with nothing changed, when it
+// refuses); the caller makes the arrival parser in the frame's arena
+// (os64_html_parser_for_arrival) and hands both to yonder_frame_keep,
+// which commits them (false: the commit refused, the record and the
+// parser still the caller's, to abandon and destroy). Then, before any
+// script can run, yonder_frame_renew renews the member for the document
+// at `url`: `document`'s facts, its serial the document's from now on,
+// the window serial unchanged. Called with the engine idle, never with
+// script on the stack.
+bool yonder_frame_keeps(const yonder_frame_t *frame, const way_origin_t *origin);
+os64_dom_keep_t *yonder_frame_keep_prepare(yonder_frame_t *frame, const os64_dom_keep_arrival_t *arrival);
+bool yonder_frame_keep(yonder_frame_t *frame, os64_dom_keep_t *keep, os64_html_parser_t *arrival);
+void yonder_frame_renew(yonder_frame_t *frame, const char *url, const yonder_frame_document_t *document);
 // Whether the frame's context reads removed (its element, or one above it,
 // left or moved in its holder's document) while it is still to be discarded.
 bool yonder_frame_removed(const yonder_frame_t *frame);
@@ -872,8 +894,14 @@ int64_t yonder_scripts_task_us(const yonder_scripts_t *scripts);
 bool yonder_scripts_task_from_bytecode(const yonder_scripts_t *scripts);
 // The record the host was given (options.diag).
 yonder_diag_t *yonder_scripts_diag(const yonder_scripts_t *scripts);
-// The serial a script's fetch job carries back.
-uint64_t yonder_scripts_serial(const yonder_scripts_t *scripts);
+// The serials a job carries back to its host. The DOCUMENT's is carried by
+// what the document owns (a script item's fetch, a module's), the WINDOW's
+// by what the window owns (a script's requests, the providers installed
+// with its binding). They differ once a frame has kept its window for its
+// next document (yonder_frame_keep), which gives the host that document's
+// serial; until then they are the same.
+uint64_t yonder_scripts_document_serial(const yonder_scripts_t *scripts);
+uint64_t yonder_scripts_window_serial(const yonder_scripts_t *scripts);
 // How many tasks this host has run: the audit's count.
 uint64_t yonder_scripts_tasks(const yonder_scripts_t *scripts);
 // How many bytes the last task handed to document.write: the audit's too.

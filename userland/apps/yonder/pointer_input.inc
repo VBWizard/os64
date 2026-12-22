@@ -21,9 +21,10 @@ typedef struct {
     bool replayed;
     const os64_html_node_t *frame; // held until the task's navigation/default is chosen
     Page *page;                    // the document of the tree the sample is for
-    // A frame's Page identity and document when the sample was routed to it
-    // (pointer_route_to), which its defaults ask after (frame_input_still).
-    uint64_t identity;
+    // A frame's Page identity, commit count and document when the sample
+    // was routed to it (pointer_route_to), which its defaults ask after
+    // (frame_input_still).
+    uint64_t identity, page_commits;
     const os64_html_document_t *doc;
 } PointerDefault;
 
@@ -34,6 +35,7 @@ static void pointer_route_to(PointerDefault *action, Page *p)
         return;
     action->page = p;
     action->identity = p->identity;
+    action->page_commits = p->frame_commits;
     action->doc = page_doc(p);
 }
 
@@ -91,7 +93,7 @@ static bool pointer_default_frame(PointerDefault *p, const os64_html_node_t *nod
 {
     bool click = os64_streq(event->type, "click");
     if (click || os64_streq(event->type, "auxclick")) {
-        if (!prevented && node != NULL && click && frame_input_still(p->page, p->identity, p->doc))
+        if (!prevented && node != NULL && click && frame_input_still(p->page, p->identity, p->page_commits, p->doc))
             frame_click_record(p->page, node, true);
         return true;
     }
@@ -103,7 +105,7 @@ static bool pointer_default_frame(PointerDefault *p, const os64_html_node_t *nod
         return true;
     }
     if ((held == NULL && !(down && event->button == 0)) ||
-        !frame_input_still(p->page, p->identity, p->doc))
+        !frame_input_still(p->page, p->identity, p->page_commits, p->doc))
         return true;
     if (held != NULL ||
         frame_widget_pressed(p->page, node, p->native.mouse.x, p->native.mouse.y) != NULL) {

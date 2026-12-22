@@ -131,7 +131,8 @@ typedef struct {
  * with the binding, which it refuses. `name` is the initial target name, the
  * element's `name` attribute at creation for a child (NULL reads as ""), at
  * most 255 bytes. Changing the attribute afterwards does not rename the
- * context. Generation starts at 1.
+ * context. Generation starts at 1, and the context is not initial
+ * (os64_dom_context_create_initial).
  * Refusals: BUSY, BAD_ARGUMENT, FAILED_RUNTIME (a failed runtime, or a
  * poisoned or drained cluster), REALM_LIMIT (65 contexts made in this cluster,
  * discarded ones included), ADMISSION_REFUSED (native quota). A cluster with
@@ -175,6 +176,93 @@ os64_js_status_t os64_dom_context_replace(os64_dom_context_t *, uint64_t expecte
  * exhausted generation in the subtree) changes nothing. */
 os64_js_status_t os64_dom_context_discard(os64_dom_context_t *, uint64_t expected,
     os64_js_outcome_t *);
+
+/* A FRAME'S FIRST DOCUMENT IN THE WINDOW IT WAS BORN WITH (HTML reuses the
+ * Window of a frame's initial about:blank for its first same-origin
+ * document). The host says which contexts may do it: an INITIAL context is
+ * one whose binding shows the frame's born about:blank, made by
+ * os64_dom_context_create_initial, which is os64_dom_context_create for a
+ * CHILD (a root is refused BAD_ARGUMENT) under the same rules and results.
+ * A context os64_dom_context_create makes is not initial. A commit through
+ * the context (a replace or a keep) and its discard end it, and nothing
+ * sets it again. */
+os64_dom_context_result_t os64_dom_context_create_initial(os64_dom_cluster_t *,
+    os64_dom_context_t *parent, os64_dom_t *binding,
+    const os64_html_node_t *frame_element, const char *name, os64_js_outcome_t *);
+
+/* What the arriving document carries that its window answers from: its
+ * address (copied; required), its referrer (copied; NULL or "" for none),
+ * its origin (required, read only to judge the keep) and its Last-Modified
+ * (OS64_DOM_NO_DATE for none). */
+typedef struct {
+    const char *url;
+    const char *referrer;
+    const way_origin_t *origin;
+    int64_t last_modified;
+} os64_dom_keep_arrival_t;
+
+/* Whether `context` at generation `expected` would keep its window for a
+ * document of origin `arriving`: an initial context, not discarded and not
+ * removed (os64_dom_context_removed), whose active binding is still its
+ * window, can take work and has that origin (way_origin_same: an opaque
+ * origin is the same only as its own token). Pure, and it reserves
+ * nothing: the prepare asks it again. */
+bool os64_dom_context_keeps(const os64_dom_context_t *, uint64_t expected, const way_origin_t *arriving);
+
+/* THE KEEP, in three calls, because the host's own fallible step, the
+ * arrival parser (os64_html_parser_for_arrival in `binding`'s arena), comes
+ * between libdom's checks and its commit.
+ *
+ * PREPARE checks what the commit needs and makes what it will use, and
+ * changes nothing script can see. NULL on refusal, with nothing made:
+ *   - BUSY: the engine or the cluster is not quiescent
+ *     (os64_dom_context_replace's test), or the binding is not at rest (a
+ *     script, an event, a timer, frame or idle callback, or a report under
+ *     way, an installation or a name listing in progress, a fullscreen
+ *     element or request, a Web Animation it holds, or a CSS animation its
+ *     last animation step saw);
+ *   - BAD_ARGUMENT: os64_dom_context_keeps says no, `binding` is not the
+ *     context's active binding, or the arrival lacks its address or origin;
+ *   - ADMISSION_REFUSED: an exhausted generation here or in a descendant
+ *     context, or no memory; FAILED_RUNTIME: a failed runtime.
+ * A refused keep leaves the host the replace it would otherwise make.
+ *
+ * COMMIT takes the arrival parser, not yet fed nor ended. It refuses BUSY
+ * when the cluster is no longer quiescent, and BAD_ARGUMENT when the
+ * generation moved, the binding is no longer the context's, the arena would
+ * not promote the parser (os64_html_document_may_promote) or the binding
+ * started a request since the prepare; the record is then still the
+ * caller's, to commit again or abandon. On OK the record is consumed and,
+ * with no event fired and no script run:
+ *   - the arena's document is the arrival's, and the parser is the arena's
+ *     own, fed and finished by the host (os64_html_document_promote);
+ *   - the generation rises by one and the context is no longer initial;
+ *     every descendant context is discarded and its binding departed, which
+ *     the host finishes as after a replace;
+ *   - the window, its global, its proxy and every object script took from
+ *     them stay, and answer for the new document: its address, referrer and
+ *     Last-Modified, readyState "loading", a new navigation timing entry, a
+ *     new Selection, a history state of null, and frames and named access
+ *     read from the new document;
+ *   - the document left behind stays in the arena with its nodes, a
+ *     document with no window, answering as one createHTMLDocument made does
+ *     (defaultView null, readyState "complete", getSelection() null, its
+ *     compatMode as before); its scripts never run and its media elements
+ *     are paused and let go;
+ *   - each of the binding's requests in flight is cancelled with its
+ *     producer, whose later answers for it are discarded, and fails in a
+ *     task of its own on the window's message queue (os64_dom_message_fire),
+ *     in the order the requests were made: a fetch rejects as on a network
+ *     error, and an XMLHttpRequest takes its abort steps (readystatechange
+ *     at DONE with status 0, then abort and loadend).
+ *
+ * ABANDON frees what the prepare made; NULL is ignored. */
+typedef struct os64_dom_keep os64_dom_keep_t;
+os64_dom_keep_t *os64_dom_context_keep_prepare(os64_dom_context_t *, uint64_t expected, os64_dom_t *binding,
+    const os64_dom_keep_arrival_t *, os64_js_outcome_t *);
+os64_js_status_t os64_dom_context_keep_commit(os64_dom_keep_t *, os64_html_parser_t *arrival,
+    os64_js_outcome_t *);
+void os64_dom_context_keep_abandon(os64_dom_keep_t *);
 
 /* THE HOST'S HOOK. A script asked an iframe for its contentWindow or
  * contentDocument, or read the frame that frames[i] or a name finds (with a

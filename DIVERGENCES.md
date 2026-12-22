@@ -438,3 +438,55 @@ page's script can see them.
   snap down to the pair's first unit: `splitText` puts the whole character
   on the second side, and a deletion ending inside it leaves it whole
   (RANGE.md § 4, `h_utf16_byte`).
+- **A frame's requests that its first document leaves behind fail a task
+  later.** When a frame's born about:blank keeps its window for the
+  frame's first same-origin document (libdom `frames.h` § A FRAME'S FIRST
+  DOCUMENT), each request the about:blank still has out is cancelled, and
+  its failure comes as a task of its own on the window's queue after the
+  new document has taken the window, in the order the requests were made:
+  a fetch rejects with TypeError, an XMLHttpRequest takes its abort steps
+  (`readystatechange` at DONE with status 0, `abort`, `loadend`). Other
+  browsers fire the same events inside the commit, before the new
+  document's first script; here the commit runs no script, so the new
+  document's first script can run before them (libdom `window_keep.inc`,
+  fetch.c `d_requests_cut`).
+- **A frame's first document keeps the frame's window only when the
+  iframe was inserted with an address.** HTML reuses the Window of a
+  frame's initial about:blank for its first same-origin document however
+  the address arrived. yonder does what Chrome 159 was measured doing
+  (docs/design/pending/WINDOW_KEPT.md § What was measured): an iframe
+  inserted with no `src`, an empty one or about:blank, and given an
+  address later, gets a new realm, as does any frame after a navigation
+  to about:blank. The pinned WPT
+  `html/browsers/the-window-object/window-reuse-in-nested-browsing-contexts.tentative.html`
+  expects the window reused in five of its seven cases, and by this rule
+  yonder reuses it in one, "iframe with initial src == same-origin
+  resource.", as Chrome does; it gives a new window in the two that
+  expect one. The page says it is outdated (whatwg/html#3267, the initial
+  about:blank's issue).
+- **A navigation to about:blank before a frame's first document commits
+  keeps the born document.** In Chrome 159, setting such an iframe's
+  `src` to about:blank before its first answer commits a new about:blank
+  document on the same window, which fires the window's
+  `DOMContentLoaded` and `load` again. yonder keeps the born about:blank
+  for that navigation, as it does for every frame that never navigated,
+  and fires nothing. Both end the same: the frame's next document gets a
+  new realm (yonder.c `frame_navigate_to`).
+- **A frame keeps its window for its first document only while the window
+  is at rest.** A fullscreen element or request, a Web Animation the
+  window holds, or a CSS animation still running in the about:blank make
+  libdom refuse the keep (`os64_dom_context_keep_prepare` answers BUSY),
+  and the document takes a new window, where HTML would keep it
+  (docs/design/pending/WINDOW_KEPT.md § Who does what).
+- **A Selection taken from a kept window before its first document
+  arrived throws from then on.** The keep gives the window a new
+  Selection for the new document, and a script still holding the old
+  one gets TypeError from every member it calls on it ("Expected a
+  Selection": libdom `range.c` asks that the receiver is the window's
+  Selection now), where other browsers answer it as an empty selection.
+- **A navigation timing entry taken from a kept window before its first
+  document arrived reads the new document's times.** Every getter of a
+  PerformanceNavigationTiming reads the window's timing as it stands
+  (libdom `performance.c`), so the about:blank's entry, held by a script
+  across the keep, answers with the arriving document's milestones,
+  where other browsers' old entry keeps its own values.
