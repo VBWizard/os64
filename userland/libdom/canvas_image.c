@@ -185,7 +185,8 @@ static void decodes_settle(os64_dom_t *dom,JSContext *ctx,DValueMore *more,bool 
 }
 // `e`'s kept decodes rejected for a change of its request. A change a
 // script made rejects at once; one made with no script running (the
-// host's) leaves them for the request's next report, which rejects them.
+// host's) leaves them for the request's next report, which rejects them,
+// and an image it left with no source has no report (DEBTS.md).
 static void decodes_reject(DValue *e)
 {
     DValueMore *more=e->more;

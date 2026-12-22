@@ -6,8 +6,10 @@
  * (os64_dom_image_settle), rejected at once by a change of source, a move
  * to another document by adoption or insertion, a picture gaining or
  * losing the img, or a change to what a source before it in a picture
- * chooses by (srcset, sizes, media, type), rejected at the next report by a change made with no
- * script running, untouched by removal, and let go unsettled by a closing
+ * chooses by (srcset, sizes, media, type), or a script taking its last
+ * source away, rejected at the next report by a change made with no
+ * script running (but left pending by one that leaves no source, DEBTS.md),
+ * untouched by removal, and let go unsettled by a closing
  * binding; one a load or error handler makes after changing the source
  * waits for its own request's report. */
 
@@ -24,6 +26,11 @@ static os64_dom_image_status_t decode_image(void *opaque, const os64_html_node_t
     (void)opaque; (void)pixels;
     static uint32_t pixel = 0xff00ff00;
     const os64_html_attr_t *src = os64_html_attr(node, "src");
+    // An img with no src in a picture takes the srcset of the source
+    // before it, the whole value as one address.
+    for (const os64_html_node_t *s = node->prev; src == NULL && node->parent != NULL &&
+         node->parent->tag == OS64_HTML_TAG_PICTURE && s != NULL; s = s->prev)
+        if (s->kind == OS64_HTML_ELEMENT && s->tag == OS64_HTML_TAG_SOURCE) src = os64_html_attr(s, "srcset");
     *out = (os64_dom_image_view_t){0};
     if (src == NULL || src->value[0] == '\0') { out->empty = true; return OS64_DOM_IMAGE_BROKEN; }
     os64_dom_image_status_t status = !strcmp(src->value, "later") ? decode_later :
@@ -147,6 +154,39 @@ static void members_decode_cases(void)
     decode_report(&f, false);
     dom_script(&f, MEMBERS_ASSERT "assert(got.host==='EncodingError','the next report rejects: '+got.host);",
                "members: the report after a change with no script running rejects");
+    /* A script that takes a pending image's last source away, by removing
+     * src, setting it empty or removing a picture's only source, rejects
+     * at once, in the task that decoded or a later one, as HTML says
+     * (Chrome 159 rejects in the same task and leaves the later task's
+     * promise pending for good). The host taking it away with no script
+     * running leaves the decode pending for good: no report comes for an
+     * image with no source (DEBTS.md § Classic browser scripting). */
+    decode_later = OS64_DOM_IMAGE_PENDING;
+    dom_script(&f, MEMBERS_ASSERT
+        "var gone=(key)=>{var i=document.createElement('img');i.src='later';document.body.append(i);"
+        "note(key,i.decode());return i;};"
+        "var pictured=(key)=>{var p=document.createElement('picture');p.innerHTML='<source srcset=\"later\"><img>';"
+        "document.body.append(p);note(key,p.lastChild.decode());return p;};"
+        "gone('removed-now').removeAttribute('src');gone('emptied-now').src='';pictured('unsourced-now').firstChild.remove();"
+        "globalThis.later=[gone('removed-later'),gone('emptied-later'),pictured('unsourced-later')];"
+        "gone('hostgone').id='hostgone';"
+        "assert(got['removed-now']==='pending','settled at a microtask');",
+        "members: decode, then the last source taken away in the same task");
+    dom_script(&f, MEMBERS_ASSERT
+        "for(const k of ['removed-now','emptied-now','unsourced-now'])"
+        "assert(got[k]==='EncodingError','the same task\\'s removal rejected: '+k+' '+got[k]);"
+        "later[0].removeAttribute('src');later[1].src='';later[2].firstChild.remove();",
+        "members: the last source taken away in a later task");
+    os64_html_node_t *hostgone = native_id(f.document->document, "hostgone");
+    check(hostgone != NULL && os64_page_node_set_attr(f.state, hostgone, "src", NULL, 0, true) == OS64_HTML_OK,
+          "members: the host removes an img's source between scripts");
+    decode_later = OS64_DOM_IMAGE_READY;
+    decode_report(&f, false);
+    dom_script(&f, MEMBERS_ASSERT
+        "for(const k of ['removed-later','emptied-later','unsourced-later'])"
+        "assert(got[k]==='EncodingError','a later task\\'s removal rejected: '+k+' '+got[k]);"
+        "assert(got.hostgone==='pending','the host\\'s removal: no report, still pending: '+got.hostgone);",
+        "members: decode after its last source went away");
     /* A picture's source chooses for the img after it: a change to its
      * srcset, sizes, media or type is a change of source for the img's
      * decodes, made by a script (the source wrapped) or by the host (the
