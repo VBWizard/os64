@@ -6299,6 +6299,20 @@ static void loop_view_reveal(void) {
           "reveal: the scroller shows its element, then the view the scroller");
     loop_drop();
 }
+/* checkVisibility over yonder's style facts (script_text_style). */
+static void loop_view_visibility(void) {
+    loop_page("<style>#o{opacity:0}#h{visibility:hidden}#n{display:none}#c{display:contents}</style>"
+        "<p id=out>-</p><div id=plain>a</div><div id=o><span id=oi>b</span></div><div id=h>c</div>"
+        "<div id=n><span id=ni>d</span></div><div id=c><span id=ci>e</span></div><script>"
+        "onload=function(){var O={checkOpacity:true},V={checkVisibilityCSS:true};"
+        "function g(id,o){return document.getElementById(id).checkVisibility(o)?1:0}"
+        "document.getElementById('out').textContent=[g('plain'),g('plain',O),g('o'),g('o',O),g('oi',O),"
+        "g('h'),g('h',V),g('n'),g('ni'),g('c'),g('ci'),document.createElement('i').checkVisibility()?1:0].join('')}"
+        "</script>");
+    check(loop_settle() && g.page.tree!=NULL && probe_text_is("out","111001000010"),
+          "visibility: display none, contents, hidden and opacity 0 as Chrome answers");
+    loop_drop();
+}
 /* A resize owes resize, and a list whose answer moved its change. */
 static void loop_view_media(void) {
     loop_page("<p id=out>-</p><script>var log=[];var m=matchMedia('(min-width: 700px)');"
@@ -7321,6 +7335,7 @@ static void loop_view_cases(void) {
     loop_view_web_animations();
     loop_view_scroll();
     loop_view_reveal();
+    loop_view_visibility();
     loop_view_media();
     loop_view_history();
     loop_view_skips();
@@ -19962,7 +19977,8 @@ static void fnav_asker_load(const char *html) {
 /* scrollIntoView in a frame (view_reveal's climb): the frame's view moves
  * to the element, then the page's view to where the element shows in the
  * frame's box; with container "nearest" the frame's view alone. The
- * frame's promise settles at its own view step. */
+ * frame's promise settles at its own view step. Then checkVisibility on
+ * the same frame. */
 static void frames_reveal_cases(void) {
     if (!s_frames_switch) return;
     fnav_asker_load("<style>body{margin:0}</style><p id=out>-</p><div style='height:2000px'></div>"
@@ -19986,6 +20002,14 @@ static void frames_reveal_cases(void) {
     (void)frames_lay_all();
     check(a!=NULL && a->frame_scroll.y>2800 && g.sy>1900 && g.sy<2200,
           "frames reveal: the frame's view, then the page's to the element in the frame's box");
+    // checkVisibility in a frame: its own document's facts, and false in
+    // every way once its frame element is not rendered in the page.
+    check(frames_js("var f=document.getElementById('a'),e=f.contentDocument.getElementById('far'),V={checkVisibilityCSS:true};"
+                    "var r=[e.checkVisibility()?1:0];f.style.visibility='hidden';"
+                    "r.push(e.checkVisibility(V)?1:0,f.checkVisibility(V)?1:0);f.style.visibility='';f.style.display='none';"
+                    "r.push(e.checkVisibility()?1:0);document.getElementById('out').textContent=r.join('')") &&
+          probe_text_is("out","1100"),
+          "frames visibility: the frame's own facts, and its frame element's display none in the page");
     frames_load_drop();
 }
 static void frames_navigation_asker_cases(void) {

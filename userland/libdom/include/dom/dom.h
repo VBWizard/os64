@@ -1139,12 +1139,13 @@ void os64_dom_computed_cost(os64_dom_computed_t *out, uint64_t layouts, uint64_t
  * element outside it. Install outside callbacks. */
 void os64_dom_set_computed(os64_dom_t *dom, os64_dom_computed_provider_t provider, void *opaque);
 
-/* INNERTEXT'S FACTS (HTML § 3.2.7; dom/text_style.h): four facts about an
- * element's style, which innerText's walk asks of every element it passes.
- * getComputedStyle's provider would answer, but writes every property as
- * text; this one writes four numbers. NULL removes it, and innerText then
- * answers textContent, as a browser without CSS does. Install outside
- * callbacks. */
+/* INNERTEXT'S FACTS (HTML § 3.2.7; dom/text_style.h): a few facts about an
+ * element's style, which innerText's walk asks of every element it passes
+ * and checkVisibility of the element and, for opacity, its flat-tree
+ * ancestors. getComputedStyle's provider would answer, but writes every
+ * property as text; this one writes a few numbers. NULL removes it:
+ * innerText then answers textContent, as a browser without CSS does, and
+ * checkVisibility false. Install outside callbacks. */
 void os64_dom_set_text_style(os64_dom_t *dom, os64_dom_text_style_provider_t provider, void *opaque);
 
 /* HISTORY (HTML § The History interface; MODERN_WEB.md § Slice 1b): the

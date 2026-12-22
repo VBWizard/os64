@@ -212,7 +212,7 @@ JSValue d_content_set(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *n
 
 /* ── innerText and outerText (HTML § 3.2.7) ─────────────────────────────
  * The getter is the element's text as rendered: inner_text.c's walk over
- * the host's four facts per element (os64_dom_set_text_style). With no
+ * the host's facts per element (os64_dom_set_text_style). With no
  * host to ask, an element outside a window's document, or one the walk
  * finds is not being rendered, the answer is its textContent, which is the
  * standard's for an element not rendered and for a browser without CSS.
@@ -265,6 +265,82 @@ static JSValue rendered_text(os64_dom_t *dom, JSContext *ctx, const os64_html_no
         }
     }
     return d_content_get(dom, ctx, node, D_TEXT_CONTENT);
+}
+
+/* ── checkVisibility (CSSOM View § 6.1; MEMBERS.md slice 4a) ──────────────
+ * Over the same facts as innerText, one call to make the style current and
+ * one an element after it: false for an element not being rendered (its
+ * own or an ancestor's `display: none`, a closed details, a host's child
+ * no slot takes, detached), for `display: contents` itself, and in a
+ * frame whose frame element is not rendered in its parent; with the
+ * visibility option for its own `visibility` (inherited, so the element's
+ * value is the answer); with the opacity option for an `opacity` of 0 on
+ * it or a flat-tree ancestor. `content-visibility` is not read (DEBTS.md),
+ * so contentVisibilityAuto changes nothing. */
+
+static const char *const kVisibilityOptions[] = {
+    "checkOpacity", "checkVisibilityCSS", "contentVisibilityAuto", "opacityProperty", "visibilityProperty",
+};
+
+// The CheckVisibilityOptions dictionary (d_dictionary), its members read in
+// order. 0, or -1 with the exception pending.
+static int visibility_options(JSContext *ctx, int argc, JSValueConst *argv, bool *opacity, bool *visibility)
+{
+    *opacity = *visibility = false;
+    int given = d_dictionary(ctx, argc, argv, 0);
+    if (given <= 0) return given;
+    JSValueConst arg = argv[0];
+    bool on[sizeof(kVisibilityOptions) / sizeof(kVisibilityOptions[0])];
+    for (size_t i = 0; i < sizeof(on) / sizeof(on[0]); i++) {
+        JSValue value = JS_GetPropertyStr(ctx, arg, kVisibilityOptions[i]);
+        if (JS_IsException(value)) return -1;
+        int b = JS_ToBool(ctx, value);
+        JS_FreeValue(ctx, value);
+        if (b < 0) return -1;
+        on[i] = b != 0;
+    }
+    *opacity = on[0] || on[3];
+    *visibility = on[1] || on[4];
+    return 0;
+}
+
+// A frame's document: whether its frame element is rendered in the
+// document holding it (that element alone, through the holder's own
+// provider). A document no frame holds is.
+static bool frame_rendered(os64_dom_t *dom)
+{
+    const DBrowsingContext *context = dom->browsing_context;
+    if (context == NULL || context->frame_holder == NULL) return true;
+    if (!d_frame_link_live(context)) return false;
+    os64_dom_text_style_t s;
+    return rendered_facts(context->frame_holder, NULL, &s) &&
+        rendered_facts(context->frame_holder, context->frame_element, &s) && s.rendered &&
+        s.display != OS64_DOM_TEXT_CONTENTS;
+}
+
+JSValue d_visibility_member(os64_dom_t *dom, JSContext *ctx, JSValueConst self, const os64_html_node_t *node,
+                            int magic, int argc, JSValueConst *argv)
+{
+    (void)self, (void)magic;
+    bool opacity, visibility;
+    if (visibility_options(ctx, argc, argv, &opacity, &visibility) < 0) return JS_EXCEPTION;
+    if (dom->text_style == NULL || !d_in_window_tree(dom, node) || !frame_rendered(dom)) return JS_FALSE;
+    os64_dom_text_style_t s;
+    if (!rendered_facts(dom, NULL, &s) || !rendered_facts(dom, node, &s) || !s.rendered ||
+        s.display == OS64_DOM_TEXT_CONTENTS)
+        return JS_FALSE;
+    if (visibility && !s.visible) return JS_FALSE;
+    // A shadow root's child goes on to its host.
+    for (const os64_html_node_t *at = node; opacity && at != NULL;) {
+        if (at->kind != OS64_HTML_ELEMENT) {
+            at = os64_html_shadow_host(at);
+            continue;
+        }
+        os64_dom_text_style_t a;
+        if (!rendered_facts(dom, at, &a) || a.transparent) return JS_FALSE;
+        at = os64_html_flat_parent(dom->document, at);
+    }
+    return JS_TRUE;
 }
 
 /* The standard's "rendered text fragment": a Text node for each run

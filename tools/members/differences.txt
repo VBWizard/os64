@@ -28,7 +28,6 @@ yonder	img	absent	customElementRegistry	slice 4: A
 yonder	img	absent	onwebkitfullscreenchange	slice 5: H: an uncounted handler
 yonder	img	absent	onwebkitfullscreenerror	slice 5: H: an uncounted handler
 yonder	img	absent	activeViewTransition	slice 5: null
-yonder	img	absent	checkVisibility	slice 4: M
 yonder	img	absent	computedStyleMap	slice 5: throws NotSupportedError
 yonder	img	absent	getElementsByTagNameNS	slice 4: M
 yonder	img	absent	getHTML	slice 4: M
@@ -510,7 +509,6 @@ chrome	img	absent	customElementRegistry	slice 4: A
 chrome	img	absent	onwebkitfullscreenchange	slice 5: H: an uncounted handler
 chrome	img	absent	onwebkitfullscreenerror	slice 5: H: an uncounted handler
 chrome	img	absent	activeViewTransition	slice 5: null
-chrome	img	absent	checkVisibility	slice 4: M
 chrome	img	absent	computedStyleMap	slice 5: throws NotSupportedError
 chrome	img	absent	getElementsByTagNameNS	slice 4: M
 chrome	img	absent	getHTML	slice 4: M

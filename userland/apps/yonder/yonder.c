@@ -27960,8 +27960,9 @@ static bool script_computed(void *opaque, const os64_html_node_t *element, os64_
     return kept;
 }
 
-// innerText's provider (os64_dom_set_text_style): four facts read from
-// the style pass 1 gave the element in the page's current layout, with no
+// innerText's and checkVisibility's provider (os64_dom_set_text_style): the
+// facts read from the style pass 1 gave the element in the page's current
+// layout, with no
 // serialising (getComputedStyle's provider writes every property as text).
 // A read asks first with no element, and that call makes the layout
 // current, as getComputedStyle's does when the page changed since the last
@@ -27992,6 +27993,7 @@ static bool script_text_style(void *opaque, const os64_html_node_t *element, os6
         return true;
     out->rendered = true;
     out->visible = s->visibility == FLOW_VISIBLE;
+    out->transparent = s->opacity == 0;
     switch (s->display) {
     case FLOW_DISPLAY_BLOCK: case FLOW_DISPLAY_LIST_ITEM: case FLOW_DISPLAY_FLEX: case FLOW_DISPLAY_GRID:
         out->display = OS64_DOM_TEXT_BLOCK;

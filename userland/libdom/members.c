@@ -97,7 +97,7 @@ static const char *const kSlotAssignments[] = {"named", "manual", NULL};
     {{property, NULL, K_STRING, 0, NULL, NULL, NULL, 0}, where, NULL, true, false, M_METHOD, family, argc, magic}
 
 /* The families, each an index into kFamilies. */
-enum { F_ACTION, F_MOUSE, F_VIEW };
+enum { F_ACTION, F_MOUSE, F_VIEW, F_VISIBILITY };
 
 static const DMember kMembers[] = {
     /* ARIAMixin (WAI-ARIA 1.3 § 10.1), on Element: role and the ARIA
@@ -240,6 +240,8 @@ static const DMember kMembers[] = {
 
     /* Element.scrollIntoView (CSSOM View § 7.1): view.c's. */
     METHOD(D_PROTO_ELEMENT, "scrollIntoView", F_VIEW, D_VIEW_SCROLL_INTO_VIEW, 0),
+    /* Element.checkVisibility (CSSOM View § 6.1): content.c's. */
+    METHOD(D_PROTO_ELEMENT, "checkVisibility", F_VISIBILITY, 0, 0),
 };
 _Static_assert(sizeof(kMembers) / sizeof(kMembers[0]) < D_SET, "a row's index and D_SET share the magic");
 
@@ -867,6 +869,7 @@ static JSValue action(os64_dom_t *dom, JSContext *ctx, JSValueConst self, const 
 /* Each family's behaviour, by F_*. */
 static DMemberFamily *const kFamilies[] = {
     [F_ACTION] = action, [F_MOUSE] = d_mouse_member, [F_VIEW] = d_view_member,
+    [F_VISIBILITY] = d_visibility_member,
 };
 
 static JSValue member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic, JSValue *data)

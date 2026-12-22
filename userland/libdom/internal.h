@@ -3057,6 +3057,8 @@ typedef JSValue DMemberFamily(os64_dom_t *dom, JSContext *ctx, JSValueConst self
 /* Element's scrollIntoView, view.c's (members.c's F_VIEW rows), by magic. */
 enum { D_VIEW_SCROLL_INTO_VIEW };
 DMemberFamily d_view_member;
+/* Element's checkVisibility, content.c's (members.c's F_VISIBILITY row). */
+DMemberFamily d_visibility_member;
 void d_members_attr_changed(os64_dom_t *dom, const os64_html_node_t *node, const char *name);
 void d_members_made(const os64_html_node_t *made);
 int d_members_cloned(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *from, const os64_html_node_t *to);
