@@ -5,7 +5,8 @@
 /* Inline declarations stay in the style attribute, and a style rule's in
  * the rule's text (rules.c), so verbs, CSS and script observe the same
  * source. Edits replace the declarations they cover (covered) instead of
- * accumulating a new declaration on each mouse move. */
+ * accumulating a new declaration on each mouse move, and write a shorthand
+ * they reach part of as the rest of its longhands (split). */
 #define STYLE_MAX ((size_t)65536)
 /* A member's magic is the index of the property name it stands for
  * (garb_prop_name_at), or one of these, which sit below D_SET past every
@@ -103,25 +104,39 @@ static JSValue store_set(const Store *store, JSContext *ctx, const char *text, s
     return status != OS64_HTML_OK ? d_page_error(ctx,status) : JS_UNDEFINED;
 }
 
-static int parse(const Store *store, JSContext *ctx, const char *s, size_t n, garb_parsed_t *out)
+/* One declaration read: 1 for a valid one, 0 for one the reading refuses,
+ * -1 with the quota error thrown. A valid one's longhands are in `sets`,
+ * the caller's table for the walk, `*count` of them; `*count` is
+ * GARB_DECL_HELD for a value held for var() and 0 for a custom property.
+ * Their values point into `out`'s arena. */
+static int parse(const Store *store, JSContext *ctx, const char *s, size_t n, garb_parsed_t *out,
+                 garb_set_t sets[GARB_SETS_MAX], int32_t *count)
 {
     os64_dom_t *dom = store->dom;
+    *count = 0;
     garb_status_t result = garb_parse_one_declaration(s,n,out);
     if (result == GARB_NO_MEMORY || result == GARB_TOO_BIG || out->incomplete) {
         d_error(ctx,"QuotaExceededError","Inline style parse quota exceeded");return -1;
     }
     if (result != GARB_OK) return 0;
     if (garb_decl_is_custom(&out->decl)) return 1;
-    garb_set_t *sets = d_alloc(dom,sizeof(*sets)*GARB_NPROPS);
-    if (sets == NULL) { d_error(ctx,"QuotaExceededError","Inline style value quota exceeded");return -1; }
     garb_reading_t how = {.quirks = store->quirks, .modern_off = !dom->options.modern};
-    int count = garb_read_declaration(out,&out->decl,how,sets);
-    d_free(dom,sets);
+    *count = garb_read_declaration(out,&out->decl,how,sets);
     if (out->incomplete) {
         d_error(ctx,"QuotaExceededError","Inline style value quota exceeded");return -1;
     }
-    return count > 0 || count == GARB_DECL_HELD;
+    return *count > 0 || *count == GARB_DECL_HELD;
 }
+
+/* The index in `sets` of longhand `prop`, -1 for none. */
+static int32_t set_of(const garb_set_t *sets, int32_t count, int32_t prop)
+{
+    for (int32_t k = 0; k < count; k++)
+        if ((int32_t)sets[k].prop == prop) return k;
+    return -1;
+}
+
+static int32_t name_longhand(os64_dom_t *dom, const char *name, size_t length);
 
 /* What a property name stands for in the declarations: a custom property
  * its own name, case kept; any other the longhands it sets (d_longhands),
@@ -147,9 +162,8 @@ static bool stands_for(os64_dom_t *dom, JSContext *ctx, const char *name, size_t
 /* Whether a declaration of `decl` is one that setting or removing `target`
  * takes away: the same custom property; the same name, when libgarb cannot
  * say what either stands for; or longhands every one of which `target`
- * also sets (`margin` covers a `margin-top`, never the other way:
- * taking one longhand out of a shorthand would mean writing the rest back
- * as text, which DEBTS.md books with serialization). */
+ * also sets (`margin` covers a `margin-top`; the other way round, split
+ * takes the longhand out of the shorthand). */
 static bool covered(const Stands *decl, const Stands *target)
 {
     if (decl->custom || target->custom)
@@ -171,6 +185,19 @@ static bool covered(const Stands *decl, const Stands *target)
     return true;
 }
 
+/* A read (getPropertyValue, getPropertyPriority, a name's value): the last
+ * declaration that answers, an important one over one that is not. A name
+ * that stands for one longhand alone (name_longhand: a longhand, an alias
+ * or flow-relative name of one) is answered by every declaration that sets
+ * that longhand. One whose own name stands for it gives its text as
+ * written; any other, a shorthand, gives the longhand's value as libgarb's
+ * writer writes it (garb_val_write), or does not answer when the writer
+ * refuses it or the shorthand does not split (garb_decl_splits). A held
+ * declaration (var()) answers only when its own name stands for the
+ * longhand, there being no value to write before substitution. Any other
+ * name, a shorthand's or a custom property's, is answered by a declaration
+ * of that name. */
+#define READ_STACK 512
 static JSValue read(const Store *store, JSContext *ctx, const char *name, bool priority)
 {
     os64_dom_t *dom = store->dom;
@@ -178,25 +205,147 @@ static JSValue read(const Store *store, JSContext *ctx, const char *name, bool p
     const char *text = store_text(store,&len);
     bool found = false, important = false;
     if (len > STYLE_MAX) return d_error(ctx,"QuotaExceededError","Inline style text quota exceeded");
+    int32_t longhand = name_longhand(dom,name,os64_strlen(name));
+    if (longhand == -2) return d_error(ctx,"QuotaExceededError","Inline style name quota exceeded");
+    bool modern_off = !dom->options.modern;
+    garb_set_t sets[GARB_SETS_MAX];
+    // The answer when a shorthand gave it: written into `stack`, or into
+    // `held` when longer. `from_set` says the answer is there, not in `text`.
+    char stack[READ_STACK];
+    char *held = NULL;
+    size_t written = 0;
+    bool from_set = false;
+    JSValue failed = JS_UNDEFINED;
     for (size_t at = 0; at < len;) {
         size_t end = boundary(text,len,at,';');
         garb_parsed_t parsed = {0};
-        int valid = parse(store,ctx,text+at,end-at,&parsed);
-        if (valid < 0) { garb_free(&parsed);return JS_EXCEPTION; }
-        if (valid && equal(parsed.decl.name,parsed.decl.len,name) && (!important || parsed.decl.important)) {
+        int32_t count;
+        int valid = parse(store,ctx,text+at,end-at,&parsed,sets,&count);
+        if (valid < 0) { failed = JS_EXCEPTION;garb_free(&parsed);break; }
+        bool as_written = false;
+        if (valid && (!important || parsed.decl.important)) {
+            int32_t k = longhand >= 0 && count != 0 ? set_of(sets,count,longhand) : -1;
+            int32_t own = longhand >= 0 && (k >= 0 || count == GARB_DECL_HELD) ?
+                name_longhand(dom,parsed.decl.name,parsed.decl.len) : -1;
+            if (own == -2) { failed = d_error(ctx,"QuotaExceededError","Inline style name quota exceeded");garb_free(&parsed);break; }
+            if (longhand < 0) as_written = equal(parsed.decl.name,parsed.decl.len,name);
+            else if (own == longhand) as_written = true;
+            else if (k >= 0 && garb_decl_splits(&parsed.decl,modern_off,sets,count)) {
+                // Measured first: a refusal must leave the answer so far.
+                size_t n = garb_val_write((garb_prop_t)longhand,&sets[k].value,NULL,0);
+                char *into = n == GARB_WRITE_REFUSED || n < sizeof(stack) ? stack : d_alloc(dom,n + 1);
+                if (into == NULL) { failed = d_error(ctx,"QuotaExceededError","Inline style value quota exceeded");garb_free(&parsed);break; }
+                if (n != GARB_WRITE_REFUSED) {
+                    garb_val_write((garb_prop_t)longhand,&sets[k].value,into,n + 1);
+                    if (held != NULL && held != into) d_free(dom,held);
+                    held = into == stack ? NULL : into;
+                    written = n;
+                    from_set = found = true;
+                    important = parsed.decl.important;
+                }
+            }
+        }
+        if (as_written) {
             size_t colon = boundary(text,end,at,':');
             first = colon < end ? colon+1 : end;
             last = parsed.decl.important ? boundary(text,end,first,'!') : end;
             while (first < last && space((unsigned char)text[first])) first++;
             while (last > first && space((unsigned char)text[last-1])) last--;
             found = true; important = parsed.decl.important;
+            from_set = false;
         }
         garb_free(&parsed);
         at = end < len ? end+1 : len;
     }
-    if (!budget(dom,ctx)) return JS_EXCEPTION;
-    return priority ? JS_NewString(ctx,important ? "important" : "") :
-           JS_NewStringLen(ctx,found ? text+first : "",found ? last-first : 0);
+    JSValue answer = failed;
+    if (!JS_IsException(failed) && budget(dom,ctx))
+        answer = priority ? JS_NewString(ctx,important ? "important" : "") :
+                 from_set ? JS_NewStringLen(ctx,held != NULL ? held : stack,written) :
+                 JS_NewStringLen(ctx,found ? text+first : "",found ? last-first : 0);
+    else if (!JS_IsException(failed)) answer = JS_EXCEPTION;
+    if (held != NULL) d_free(dom,held);
+    return answer;
+}
+
+/* The text a write builds: `cap` bytes at `text`, `used` of them written. */
+typedef struct {
+    char *text;
+    size_t cap, used;
+} Text;
+
+/* Room in `out` for `need` more bytes and a NUL after them, the text grown
+ * when a split makes it longer than its first size; false with the quota
+ * error thrown when that would take it past STYLE_MAX or memory is short. */
+static bool text_room(os64_dom_t *dom, JSContext *ctx, Text *out, size_t need)
+{
+    if (out->used + need < out->cap) return true;
+    if (need > STYLE_MAX || out->used + need > STYLE_MAX) {
+        d_error(ctx,"QuotaExceededError","Inline style text quota exceeded");
+        return false;
+    }
+    size_t cap = out->cap * 2 > out->used + need + 1 ? out->cap * 2 : out->used + need + 1;
+    char *grown = d_alloc(dom,cap);
+    if (grown == NULL) { d_error(ctx,"QuotaExceededError","Inline style edit quota exceeded");return false; }
+    os64_memcpy(grown,out->text,out->used);
+    d_free(dom,out->text);
+    out->text = grown;
+    out->cap = cap;
+    return true;
+}
+
+/* One longhand of a split written into `out`: `name:value;`, with
+ * `!important` when its shorthand had it. 1 when the writer refuses the
+ * value (nothing of it is kept), 2 when written, -1 with the quota error
+ * thrown. */
+static int split_one(os64_dom_t *dom, JSContext *ctx, Text *out, const garb_set_t *set, bool important)
+{
+    const char *longhand = garb_prop_name(set->prop);
+    size_t length = os64_strlen(longhand), mark = out->used;
+    if (!text_room(dom,ctx,out,length + 1)) return -1;
+    os64_memcpy(out->text + out->used,longhand,length);
+    out->used += length;
+    out->text[out->used++] = ':';
+    size_t n = garb_val_write(set->prop,&set->value,out->text + out->used,out->cap - out->used);
+    if (n == GARB_WRITE_REFUSED) { out->used = mark;return 1; }
+    if (out->used + n + 11 >= out->cap) {
+        if (!text_room(dom,ctx,out,n + 11)) return -1;
+        garb_val_write(set->prop,&set->value,out->text + out->used,out->cap - out->used);
+    }
+    out->used += n;
+    if (important) { os64_memcpy(out->text + out->used,"!important",10);out->used += 10; }
+    out->text[out->used++] = ';';
+    return 2;
+}
+
+/* A declaration split around a write's target: one that sets some of the
+ * target's longhands but not all is written into `out`, in its own place,
+ * as each longhand it sets that the target does not, keeping its
+ * !important; in the order its name lists them (`decl`, d_longhands, the
+ * list's order), then any more its reading set. 2 when split. 1 when it is
+ * to be copied whole, with nothing of it written: it shares no longhand
+ * with the target, it does not split (garb_decl_splits), or the writer
+ * refuses one of its values. -1 with the quota error thrown. */
+static int split(const Store *store, JSContext *ctx, Text *out, const garb_decl_t *d, const garb_set_t *sets,
+                 int32_t count, const Stands *decl, const Stands *target)
+{
+    bool in_target[GARB_SETS_MAX], taken[GARB_SETS_MAX], shared = false;
+    for (int32_t k = 0; k < count; k++) {
+        in_target[k] = taken[k] = false;
+        for (int32_t i = 0; i < target->n && !in_target[k]; i++) in_target[k] = (int32_t)sets[k].prop == target->props[i];
+        shared |= in_target[k];
+    }
+    if (!shared || !garb_decl_splits(d,!store->dom->options.modern,sets,count)) return 1;
+    size_t mark = out->used;
+    for (int32_t pass = 0; pass < 2; pass++)
+        for (int32_t i = 0; i < (pass == 0 ? decl->n : count); i++) {
+            int32_t k = pass == 0 ? set_of(sets,count,decl->props[i]) : i;
+            if (k < 0 || taken[k]) continue;
+            taken[k] = true;
+            if (in_target[k]) continue;
+            int written = split_one(store->dom,ctx,out,&sets[k],d->important);
+            if (written != 2) { out->used = mark;return written; }
+        }
+    return 2;
 }
 
 static JSValue write(const Store *store, JSContext *ctx, const char *name, const char *value,
@@ -218,33 +367,42 @@ static JSValue write(const Store *store, JSContext *ctx, const char *name, const
     // longhands it sets all of, its own name's among them, a shorthand's
     // longhands and narrower shorthands (`border` takes `border-top`), and
     // a name libgarb maps onto the same longhand (`margin-inline-start`
-    // and `margin-left`: DEBTS.md).
+    // and `margin-left`: DEBTS.md). A shorthand that sets some of its
+    // longhands but not all is split around it (split).
     Stands target;
     if (!stands_for(dom,ctx,name,name_len,&target)) return JS_EXCEPTION;
-    char *text = d_alloc(dom,old_len + value_len + name_len + 16);
-    if (text == NULL) return d_error(ctx,"QuotaExceededError","Inline style edit quota exceeded");
-    size_t used = 0;
+    Text out = {d_alloc(dom,old_len + value_len + name_len + 16),old_len + value_len + name_len + 16,0};
+    if (out.text == NULL) return d_error(ctx,"QuotaExceededError","Inline style edit quota exceeded");
+    garb_set_t sets[GARB_SETS_MAX];
     for (size_t at = 0; at < old_len;) {
         size_t end = boundary(old,old_len,at,';');
         garb_parsed_t parsed = {0};
-        int valid = parse(store,ctx,old+at,end-at,&parsed);
+        int32_t count;
+        int valid = parse(store,ctx,old+at,end-at,&parsed,sets,&count);
         Stands decl;
-        bool replace = false;
+        int kept = 1;       // 1 copied whole, 0 taken away, 2 split
         if (valid > 0 && !stands_for(dom,ctx,parsed.decl.name,parsed.decl.len,&decl)) valid = -1;
-        else if (valid > 0) replace = covered(&decl,&target);
+        else if (valid > 0 && covered(&decl,&target)) kept = 0;
+        else if (valid > 0 && count > 0 && !target.custom)
+            kept = split(store,ctx,&out,&parsed.decl,sets,count,&decl,&target);
         garb_free(&parsed);
-        if (valid < 0) { d_free(dom,text);return JS_EXCEPTION; }
-        if (!replace && end > at) {
-            os64_memcpy(text+used,old+at,end-at);used += end-at;text[used++] = ';';
+        if (valid < 0 || kept < 0) { d_free(dom,out.text);return JS_EXCEPTION; }
+        if (kept == 1 && end > at) {
+            if (!text_room(dom,ctx,&out,end - at + 1)) { d_free(dom,out.text);return JS_EXCEPTION; }
+            os64_memcpy(out.text+out.used,old+at,end-at);out.used += end-at;out.text[out.used++] = ';';
         }
         at = end < old_len ? end+1 : old_len;
     }
+    if (value_len != 0 && !text_room(dom,ctx,&out,name_len + value_len + 12)) { d_free(dom,out.text);return JS_EXCEPTION; }
+    char *text = out.text;
+    size_t used = out.used;
     if (value_len != 0) {
         size_t start = used;
         os64_memcpy(text+used,name,name_len);used += name_len;text[used++] = ':';
         os64_memcpy(text+used,value,value_len);used += value_len;
         garb_parsed_t parsed = {0};
-        int valid = parse(store,ctx,text+start,used-start,&parsed);
+        int32_t count;
+        int valid = parse(store,ctx,text+start,used-start,&parsed,sets,&count);
         bool embedded_priority = parsed.decl.important;
         garb_free(&parsed);
         if (valid <= 0 || embedded_priority) { d_free(dom,text);return valid < 0 ? JS_EXCEPTION : JS_UNDEFINED; }
@@ -293,12 +451,14 @@ static int64_t listed(const Store *store, JSContext *ctx, uint32_t want, JSValue
     }
     bool seen[GARB_NPROPS];
     os64_memset(seen,0,sizeof(seen));
+    garb_set_t sets[GARB_SETS_MAX];
     int64_t count = 0;
     size_t ncustom = 0, used = 0;
     for (size_t at = 0; at < len && count >= 0;) {
         size_t end = boundary(text,len,at,';');
         garb_parsed_t parsed = {0};
-        int valid = parse(store,ctx,text+at,end-at,&parsed);
+        int32_t nsets;
+        int valid = parse(store,ctx,text+at,end-at,&parsed,sets,&nsets);
         Stands s;
         if (valid > 0 && !stands_for(dom,ctx,parsed.decl.name,parsed.decl.len,&s)) valid = -1;
         if (valid < 0) {
@@ -463,6 +623,22 @@ static const DStyleName *name_find(const char *text, size_t n)
         if (slot->hash == hash && slot->length == n && os64_memcmp(kSpellings + slot->spelling,text,n) == 0) return slot;
     }
     return NULL;
+}
+
+/* The longhand a name stands for alone under this binding (d_name_longhand),
+ * its `length` bytes compared ASCII case folded: -1 for any other name, a
+ * custom property's and one this binding does not answer to among them; -2
+ * on no memory. A read asks it of its name and of each declaration that
+ * may answer, so it costs a fold and one probe of the spellings. */
+static int32_t name_longhand(os64_dom_t *dom, const char *name, size_t length)
+{
+    char folded[D_STYLE_NAME_CAP];
+    if (kDrawnCount < 0 || length == 0 || length >= sizeof(folded)) return -1;
+    for (size_t i = 0; i < length; i++)
+        folded[i] = name[i] >= 'A' && name[i] <= 'Z' ? (char)(name[i] + ('a' - 'A')) : name[i];
+    const DStyleName *found = name_find(folded,length);
+    if (found == NULL || found->undrawn || (!dom->options.modern && kDrawn[found->at].modern)) return -1;
+    return d_name_longhand(dom,kDrawn[found->at].at);
 }
 
 /* The listing's order (Chrome's): by listed spelling, as strcmp orders

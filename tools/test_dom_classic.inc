@@ -171,8 +171,9 @@ static void dom_classic_cases(void)
      * a shorthand as its longhands, a custom property by its name, each
      * once; length, item(), indices and an iterator over it. Setting or
      * removing a name takes away the declarations it covers, and a longhand
-     * removed from inside a shorthand is left there, as DEBTS.md books
-     * (the shorthand would have to be written back as text). The last
+     * removed from inside a shorthand leaves the shorthand written as the
+     * rest of its longhands (the style split's own cases are with the
+     * inline style's in test_dom_view.inc). The last
      * case is shaped like chatgpt.com's style bookkeeping, which spreads a
      * style to learn its names and removes each from another. */
     dom_script(&f,CLASSIC_ASSERT
@@ -193,7 +194,7 @@ static void dom_classic_cases(void)
         "style.cssText='margin-top:1px;color:red;margin-left:2px';style.margin='3px';"
         "assert(style.length===5&&style[0]==='color'&&box.getAttribute('style').indexOf('margin-top')<0);"
         "style.cssText='margin:4px;color:red';style.removeProperty('margin-top');"
-        "assert(style.margin==='4px'&&style.length===5);"
+        "assert(style.margin===''&&style.length===4&&style.marginLeft==='4px'&&style.marginTop==='');"
         "style.cssFloat='left';assert(style.cssFloat==='left'&&style.getPropertyValue('float')==='left');"
         "style.cssText='';"
         "function yr(e,t){if(!e||!t)return e??void 0;let n=document.createElement('div').style;n.cssText=t;"

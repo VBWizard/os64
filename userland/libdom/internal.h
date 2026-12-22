@@ -3573,6 +3573,12 @@ extern JSClassExoticMethods d_computed_exotic;
  * read, or one that sets more than D_LONGHANDS_MAX; -1 on no memory. */
 #define D_LONGHANDS_MAX 16
 int32_t d_longhands(os64_dom_t *dom, const char *name, size_t length, int32_t *props);
+/* The longhand the name at `name_at` (garb_prop_name_at's index) stands for
+ * alone: a longhand itself, or an alias or flow-relative name of one, from
+ * the same table. -1 for a shorthand, even one that sets a single longhand
+ * (garb_prop_shorthand_at), and for a name that stands for several
+ * longhands or none; -2 on no memory. */
+int32_t d_name_longhand(os64_dom_t *dom, int32_t name_at);
 /* ── Custom elements (custom.c; docs/design/pending/CUSTOM_ELEMENTS.md) ──
  * The row: CustomElementRegistry, window.customElements and the document's
  * listener. HTMLElement's constructor, which the interfaces row makes and

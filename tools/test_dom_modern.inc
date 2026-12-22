@@ -154,7 +154,10 @@ static void dom_modern_cases(void)
         /* slice 4's names: longhands, shorthands, aliases, flow-relative names */
         "assert('aspectRatio' in s&&'outline' in s&&'outline-offset' in s&&'wordWrap' in s);"
         "assert('marginInlineStart' in s&&'margin-inline' in s&&'borderBlockEnd' in s);"
-        "s.marginInlineStart='3px';assert(s.getPropertyValue('margin-inline-start')==='3px'&&s.marginLeft==='');"
+        /* libgarb maps the flow-relative name onto its physical longhand,
+         * so either name reads it (DEBTS.md, "An inline style keeps its
+         * text as written"). */
+        "s.marginInlineStart='3px';assert(s.getPropertyValue('margin-inline-start')==='3px'&&s.marginLeft==='3px');"
         "s.setProperty('animation-name','spin');assert(s.getPropertyValue('animation-name')==='spin');",
         "modern-on-style-member");
     /* The CSS namespace (css.c): its shape, and escape's rules, a code

@@ -451,6 +451,21 @@ static const DShort *short_named(const char *name)
     return NULL;
 }
 
+int32_t d_name_longhand(os64_dom_t *dom, int32_t name_at)
+{
+    if (name_at < 0 || garb_prop_shorthand_at(name_at)) return -1;
+    if (name_at < GARB_NPROPS) return name_at;
+    if (shorts_learn(dom) < 0) return -2;
+    // kShort is learned in garb_prop_name_at's order, so by name_at.
+    int32_t lo = 0, hi = kShortCount;
+    while (lo < hi) {
+        int32_t mid = lo + (hi - lo) / 2;
+        if (kShort[mid].name_at < name_at) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo < kShortCount && kShort[lo].name_at == name_at && kShort[lo].n == 1 ? (int32_t)kShort[lo].props[0] : -1;
+}
+
 int32_t d_longhands(os64_dom_t *dom, const char *name, size_t length, int32_t *props)
 {
     char folded[128];

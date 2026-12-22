@@ -72,7 +72,7 @@ args.logs.mkdir(parents=True,exist_ok=True)
 SUITE='bash tools/test_dom_host.sh --core'
 SUITE_TIMEOUT=2400
 PROBE_SECONDS='45'
-PROBES={'base':'--mutants','reclaim':'--reclaim','events':'--events','realms':'--realms','turn':'--canvas','fullscreen':'--fullscreen','mse':'--mse','messages':'--frame-message','made':'--made-write','birth':'--frame-birth-cases','methods':'--classic-methods','sheets':'--sheet-rules','names':'--name-only','members':'--members'}
+PROBES={'base':'--mutants','reclaim':'--reclaim','events':'--events','realms':'--realms','turn':'--canvas','fullscreen':'--fullscreen','mse':'--mse','messages':'--frame-message','made':'--made-write','birth':'--frame-birth-cases','methods':'--classic-methods','sheets':'--sheet-rules','names':'--name-only','members':'--members','scroll':'--scroll'}
 
 # Each mutation breaks a separately specified visible rule; it does not supply
 # replacement expectations derived from the library's implementation.
@@ -815,6 +815,29 @@ mutants = [
     ('members-color-without-body', 'members', 'members',
      '    return body != NULL && html_is(body, OS64_HTML_TAG_BODY) ? body : NULL;',
      '    return body;'),
+    # The style split (test_dom_view.inc): a longhand read from inside a
+    # shorthand, and the shorthand written as the rest of its longhands.
+    ('split-read-shorthand-silent', 'scroll', 'style',
+     'else if (k >= 0 && garb_decl_splits(&parsed.decl,modern_off,sets,count)) {',
+     'else if (false && k >= 0 && garb_decl_splits(&parsed.decl,modern_off,sets,count)) {'),
+    ('split-read-unsplit-answers', 'scroll', 'style',
+     'else if (k >= 0 && garb_decl_splits(&parsed.decl,modern_off,sets,count)) {',
+     'else if (k >= 0) {'),
+    ('split-read-long-value-lost', 'scroll', 'style',
+     'held = into == stack ? NULL : into;', 'held = NULL;'),
+    ('split-shorthand-as-alias', 'scroll', 'view',
+     'if (name_at < 0 || garb_prop_shorthand_at(name_at)) return -1;', 'if (name_at < 0) return -1;'),
+    ('split-refusal-half-written', 'scroll', 'style',
+     'if (written != 2) { out->used = mark;return written; }', 'if (written != 2) return written;'),
+    ('split-unsplit-split', 'scroll', 'style',
+     'if (!shared || !garb_decl_splits(d,!store->dom->options.modern,sets,count)) return 1;',
+     'if (!shared) return 1;'),
+    ('split-important-dropped', 'scroll', 'style',
+     'if (important) { os64_memcpy(out->text + out->used,"!important",10);out->used += 10; }', '(void)important;'),
+    ('split-past-quota', 'scroll', 'style',
+     'if (need > STYLE_MAX || out->used + need > STYLE_MAX) {', 'if (need > STYLE_MAX) {'),
+    ('split-never', 'scroll', 'style',
+     'else if (valid > 0 && count > 0 && !target.custom)', 'else if (false)'),
 ]
 
 # Runtime output is bounded independently of compiler object sizes. Never read

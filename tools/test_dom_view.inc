@@ -2,8 +2,9 @@
  * § Slice 1b; dom.h § THE VIEW, GETCOMPUTEDSTYLE, HISTORY), on fake
  * providers, a case per sentence of the contract: the scroll and size
  * members, scrollingElement, the view's events, matchMedia and its lists,
- * getComputedStyle's declaration, and the history's state updates,
- * fragment navigations and traversal events; each name absent and nothing
+ * getComputedStyle's declaration, the history's state updates, fragment
+ * navigations and traversal events, and the inline style's split of a
+ * shorthand; each name absent and nothing
  * dispatched with the switch off; and every binding allocation the new
  * operations make failed in turn. */
 
@@ -1070,6 +1071,153 @@ static void dom_view_position_cases(void)
     fixture_free(&f);
 }
 
+/* THE STYLE SPLIT (DOM_D11.md, the inline style): a longhand inside a
+ * shorthand declaration is read from it, and setting or removing it
+ * writes the shorthand, in its place, as the rest of its longhands, each
+ * keeping its !important, by libgarb's writer (garb_val_write); a
+ * declaration the writer refuses stays whole. Each case was compared with
+ * Chrome 159, whose answer is named where ours differs. */
+static void dom_view_style_split_cases(void)
+{
+    DomFixture f = view_fixture(true, "http://view.test/split.html");
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, VIEW_ASSERT
+        "var b=document.createElement('div');document.body.appendChild(b);var s=b.style;"
+        "function attr(){return b.getAttribute('style')}"
+        "s.cssText='color:red; margin:1px 2px; width:3px';"
+        "assert(s.marginTop==='1px'&&s.marginRight==='2px'&&s.getPropertyValue('margin-left')==='2px','read inside');"
+        "s.marginTop='5px';"
+        "assert(attr()==='color:red;margin-right:2px;margin-bottom:1px;margin-left:2px; width:3px;margin-top:5px;',attr());"
+        "assert([...s].join()==='color,margin-right,margin-bottom,margin-left,width,margin-top',[...s].join());"
+        "s.cssText='color:red; margin:1px 2px; width:3px';"
+        "assert(s.removeProperty('margin-left')==='2px','the removed value');"
+        "assert([...s].join()==='color,margin-top,margin-right,margin-bottom,width',[...s].join());"
+        "s.cssText='outline:1px solid red';assert(s.length===3);"
+        "s.outlineColor='';assert(s.length===2,'2: '+attr());s.outlineStyle='';assert(s.length===1);"
+        "s.outlineWidth='';assert(s.length===0,attr());",
+        "split: in place, a removal, one longhand at a time");
+    dom_script(&f, VIEW_ASSERT
+        "var b=document.createElement('div');document.body.appendChild(b);var s=b.style;"
+        "function attr(){return b.getAttribute('style')}"
+        "s.cssText='margin:1px !important; color:red';assert(s.getPropertyPriority('margin-top')==='important');"
+        "s.marginTop='5px';"
+        "assert(attr()==='margin-right:1px!important;margin-bottom:1px!important;margin-left:1px!important; color:red;margin-top:5px;',attr());"
+        "assert(s.getPropertyPriority('margin-right')==='important'&&s.getPropertyPriority('margin-top')==='');"
+        "s.cssText='margin:1px !important; color:red';s.setProperty('margin-top','5px','important');"
+        "assert(['top','right','bottom','left'].every(e=>s.getPropertyPriority('margin-'+e)==='important')&&s.marginTop==='5px');"
+        "s.cssText='margin:1px !important; color:red';"
+        "assert(s.removeProperty('margin-top')==='1px'&&s.length===4&&s.getPropertyPriority('margin-left')==='important');",
+        "split: !important kept");
+    dom_script(&f, VIEW_ASSERT
+        "var b=document.createElement('div');document.body.appendChild(b);var s=b.style;"
+        "function attr(){return b.getAttribute('style')}"
+        "s.cssText='margin-top:9px; margin:1px; margin-top:7px';"
+        "assert(s.marginTop==='7px'&&s.margin==='1px','a longhand after; Chrome reads margin 7px 1px 1px');"
+        "assert(s.removeProperty('margin-top')==='7px'&&attr()==='margin-right:1px;margin-bottom:1px;margin-left:1px;',attr());"
+        "s.cssText='margin-top:9px; margin:1px';"
+        "assert(s.marginTop==='1px'&&s.removeProperty('margin-top')==='1px'&&s.length===3,'a longhand before');"
+        "s.cssText='margin:1px !important; margin-top:7px';assert(s.marginTop==='1px','the important declaration wins');",
+        "split: a longhand before and after its shorthand");
+    dom_script(&f, VIEW_ASSERT
+        "var b=document.createElement('div');document.body.appendChild(b);var s=b.style;"
+        "function attr(){return b.getAttribute('style')}"
+        "s.cssText='border:1px solid red';s.borderTopColor='blue';"
+        "assert(s.length===12&&s.borderTopColor==='blue'&&s.borderTopWidth==='1px'&&s.borderBottomColor==='rgb(255, 0, 0)',attr());"
+        "assert(s.borderTop===''&&s.borderColor===''&&s.border==='','a shorthand built from longhands is owed');"
+        "s.cssText='border-top:1px solid red';s.borderColor='blue';"
+        "assert(attr()==='border-top-width:1px;border-top-style:solid;border-color:blue;',attr());"
+        "s.cssText='border:1px solid red';s.removeProperty('border-top');assert(s.length===9&&s.borderColor==='');"
+        "s.cssText='border:1px solid red; border-top:2px dashed blue';"
+        "assert(s.borderTopColor==='rgb(0, 0, 255)'&&s.removeProperty('border-top-color')==='rgb(0, 0, 255)');"
+        "assert(s.length===11&&s.borderTopWidth==='2px'&&s.borderTopStyle==='dashed',attr());"
+        "s.cssText='border-color:red green';s.removeProperty('border-left-color');"
+        "assert(s.length===3&&s.borderTopColor==='rgb(255, 0, 0)'&&s.borderRightColor==='rgb(0, 128, 0)'"
+        "&&s.borderBottomColor==='rgb(255, 0, 0)'&&s.borderLeftColor==='',attr());",
+        "split: two shorthands reach one longhand");
+    dom_script(&f, VIEW_ASSERT
+        "var b=document.createElement('div');document.body.appendChild(b);var s=b.style;"
+        "function attr(){return b.getAttribute('style')}"
+        "s.cssText='margin:var(--x) 2px';assert(s.marginTop===''&&s.margin==='var(--x) 2px');"
+        "s.marginTop='5px';assert(attr()==='margin:var(--x) 2px;margin-top:5px;'&&s.marginTop==='5px',attr());"
+        "s.cssText='margin:var(--x)';s.removeProperty('margin-left');assert(s.margin==='var(--x)','a held value is refused');"
+        "s.cssText='margin:inherit';assert(s.marginTop==='inherit');s.marginTop='1px';"
+        "assert(attr()==='margin-right:inherit;margin-bottom:inherit;margin-left:inherit;margin-top:1px;',attr());"
+        "s.cssText='margin:initial';s.removeProperty('margin-top');assert(s.length===3&&s.marginLeft==='initial');"
+        "s.cssText='margin:revert !important';s.removeProperty('margin-left');"
+        "assert(s.length===3&&s.marginTop==='revert'&&s.getPropertyPriority('margin-top')==='important');"
+        "s.cssText='border-top:unset';s.removeProperty('border-top-style');assert(s.length===2&&s.borderTopColor==='unset');",
+        "split: var() and the CSS-wide keywords");
+    dom_script(&f, VIEW_ASSERT
+        "var b=document.createElement('div');document.body.appendChild(b);var s=b.style;"
+        "function attr(){return b.getAttribute('style')}"
+        "s.cssText='margin:1px 2px 3px 4px';s.marginTop='5px';var t=s.cssText;"
+        "assert(t==='margin-right:2px;margin-bottom:3px;margin-left:4px;margin-top:5px;',t);s.cssText=s.cssText;"
+        "assert(s.cssText===t,'kept as written; Chrome writes margin: 5px 2px 3px 4px;');"
+        "s.cssText='margin:1px; color:red';s.marginTop='5px';"
+        "assert(s.removeProperty('margin')===''&&attr()===' color:red;',attr());"
+        "s.cssText='margin:1px; color:red';s.removeProperty('margin-top');s.margin='3px';"
+        "assert(attr()===' color:red;margin:3px;'&&[...s].join()==='color,margin-top,margin-right,margin-bottom,margin-left',attr());",
+        "split: cssText, and the shorthand over its split");
+    dom_script(&f, VIEW_ASSERT
+        "var b=document.createElement('div');document.body.appendChild(b);var s=b.style;"
+        "function attr(){return b.getAttribute('style')}"
+        "s.cssText='margin-block:1px 2px';s.marginBlockStart='5px';"
+        "assert(attr()==='margin-bottom:2px;margin-block-start:5px;'&&[...s].join()==='margin-bottom,margin-top',attr());"
+        "s.cssText='inset-inline:30%';s.insetInlineStart='';assert(attr()==='right:30%;'&&s.length===1,attr());"
+        "s.insetInlineEnd='';assert(s.length===0);"
+        "s.cssText='margin:1px';s.marginInlineStart='5px';"
+        "assert(attr()==='margin-top:1px;margin-right:1px;margin-bottom:1px;margin-inline-start:5px;'&&s.length===4,attr());"
+        "s.cssText='margin-left:3px';assert(s.marginInlineStart==='3px');s.removeProperty('margin-inline-start');"
+        "assert(s.length===0);"
+        "s.cssText='margin:1px';assert(s.marginInlineStart==='1px');"
+        "s.cssText='margin-block:1px 2px';assert(s.marginTop==='1px'&&s.marginBottom==='2px');",
+        "split: flow-relative names are their physical longhands");
+    dom_script(&f, VIEW_ASSERT
+        "var b=document.createElement('div');document.body.appendChild(b);var s=b.style;"
+        "function attr(){return b.getAttribute('style')}"
+        "s.cssText='text-decoration:underline dotted red';"
+        "assert(s.textDecorationLine===''&&s.textDecoration==='underline dotted red','a refused read; the shorthand by name');"
+        /* libgarb reads text-decoration as its line alone, so removing the
+         * line covers it whole, as it did before the split (DEBTS.md). */
+        "s.removeProperty('text-decoration-line');assert(s.length===0,attr());"
+        "s.cssText='font:bold 12px serif';s.fontWeight='400';"
+        "assert(attr()==='font:bold 12px serif;font-weight:400;'&&s.fontWeight==='400',attr());"
+        "s.cssText='background:red';s.backgroundColor='blue';assert(attr()==='background:red;background-color:blue;',attr());"
+        "s.cssText='font:inherit';s.fontWeight='400';assert(s.fontFamily==='inherit'&&attr().indexOf('font:')<0,attr());"
+        /* A refusal met partway through a split keeps the declaration
+         * whole, with nothing of the split left in front of it. */
+        "s.cssText='mask:linear-gradient(red, blue) no-repeat';s.maskRepeat='repeat-x';"
+        "assert(attr()==='mask:linear-gradient(red, blue) no-repeat;mask-repeat:repeat-x;'&&s.maskRepeat==='repeat-x'"
+        "&&s.maskClip==='border-box'&&s.maskImage==='','a read refuses only the value it would write');",
+        "split: the refused families stay whole, but for a CSS-wide keyword");
+    dom_script(&f, VIEW_ASSERT
+        "var b=document.createElement('div');document.body.appendChild(b);var s=b.style;"
+        "function attr(){return b.getAttribute('style')}"
+        "s.cssText='padding:calc(1px + 2em) min(10%, 3px)';s.removeProperty('padding-top');"
+        "assert(s.paddingRight==='min(10%, 3px)'&&s.paddingBottom==='calc(1px + 2em)',attr());"
+        "s.cssText='margin:1.0000001px 2.5e-7px';s.removeProperty('margin-top');"
+        "assert(s.marginRight==='2.5e-7px'&&s.marginBottom==='1.0000001px','exact; Chrome writes six digits');"
+        "s.cssText='list-style:url(\"a b.png\") inside';s.listStyleType='circle';"
+        "assert(s.listStyleImage==='url(\"a b.png\")'&&s.listStylePosition==='inside'&&s.listStyleType==='circle',attr());"
+        "s.cssText='grid-area:span 2 / a';s.gridRowEnd='3';"
+        "assert(s.gridRowStart==='span 2'&&s.gridColumnStart==='a'&&s.gridColumnEnd==='a'&&s.gridRowEnd==='3',attr());"
+        "s.cssText='animation:1s \"quoted name\", 2s plain';s.animationDelay='';"
+        "assert(s.animationName==='quoted\\\\ name, plain'&&s.length===7,attr());"
+        "s.cssText='border-color:#0f08 hsl(120 50% 50%) red blue';s.removeProperty('border-top-color');"
+        "assert(s.borderRightColor==='rgb(63.75, 191.25, 63.75)'&&s.borderLeftColor==='rgb(0, 0, 255)',attr());"
+        "s.cssText='border-color:#0f08 red';assert(s.borderTopColor==='rgba(0, 255, 0, 0.5333333333333333)',s.borderTopColor);"
+        "var long='n'.repeat(600);s.cssText='animation:1s '+long;assert(s.animationName===long,'a value past the stack buffer');"
+        "s.cssText='animation:1s '+long+'; animation:2s short';assert(s.animationName==='short');"
+        "s.cssText='animation:1s short; animation:2s '+long;assert(s.animationName===long);",
+        "split: the kinds the writer writes");
+    dom_script(&f, VIEW_ASSERT
+        "var b=document.createElement('div');document.body.appendChild(b);var s=b.style;"
+        "s.cssText='--a:'+'x'.repeat(65490)+';margin:1px';"
+        "throws('QuotaExceededError',()=>s.removeProperty('margin-top'));assert(s.margin==='1px','unchanged');",
+        "split: a split past the style's quota throws, and changes nothing");
+    fixture_free(&f);
+}
+
 static void dom_view_cases(void)
 {
     dom_view_scroll_cases();
@@ -1083,5 +1231,6 @@ static void dom_view_cases(void)
     dom_view_edge_cases();
     dom_view_owed_cases();
     dom_view_attribute_cases();
+    dom_view_style_split_cases();
 }
 #undef VIEW_ASSERT

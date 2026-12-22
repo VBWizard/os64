@@ -4915,6 +4915,11 @@ bool garb_prop_known(const char *name, size_t len, bool modern_off)
     return prop_longhands(name, len, modern_off, props) > 0;
 }
 
+bool garb_prop_shorthand_at(int32_t k)
+{
+    return k >= GARB_NPROPS && k - GARB_NPROPS < NSHORTHANDS;
+}
+
 // ── Declarations ────────────────────────────────────────────────────────
 
 // var() and env() alike: each is replaced before the value can be read

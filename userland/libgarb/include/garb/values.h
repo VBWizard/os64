@@ -217,6 +217,10 @@ bool garb_prop_modern(garb_prop_t prop);
 // marked, are not read with it.
 const char *garb_prop_name_at(int32_t k);
 bool garb_prop_known(const char *name, size_t len, bool modern_off);
+// Whether garb_prop_name_at's name `k` is a shorthand's own: one may set a
+// single longhand and still hold more than it (text-decoration), which an
+// alias or a flow-relative name of a longhand never does.
+bool garb_prop_shorthand_at(int32_t k);
 
 // ── Typed values ────────────────────────────────────────────────────────
 
