@@ -833,6 +833,10 @@ mutants = [
      'held = into == stack ? NULL : into;', 'held = NULL;'),
     ('split-shorthand-as-alias', 'scroll', 'view',
      'if (name_at < 0 || garb_prop_shorthand_at(name_at)) return -1;', 'if (name_at < 0) return -1;'),
+    # A background whose split is refused at its image leaves no longhand
+    # written before it ("split: a background splits, its attachment kept").
+    ('split-refusal-half-written', 'scroll', 'style',
+     'if (written != 2) { out->used = mark;return written; }', 'if (written != 2) { (void)mark;return written; }'),
     ('split-important-dropped', 'scroll', 'style',
      'if (important) { os64_memcpy(out->text + out->used,"!important",10);out->used += 10; }', '(void)important;'),
     ('split-past-quota', 'scroll', 'style',
