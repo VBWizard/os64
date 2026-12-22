@@ -167,21 +167,19 @@ JSValue d_page_error(JSContext *ctx, int64_t status)
  * document's named properties) are handed the ACCESSING realm's context,
  * and the internal callbacks made with JS_NewCFunctionData the context
  * they were called in; either may be no usable member's, and the walk
- * below refuses it, the one question here about the caller. */
-bool d_context(os64_dom_t *dom, JSContext *ctx, const char *abi)
+ * below refuses it, the one question here about the caller. NULL when it
+ * may, otherwise the refusal's message; d_context throws it, and
+ * d_context_usable only asks. */
+static const char *context_refusal(os64_dom_t *dom, JSContext *ctx, const char *abi)
 {
-    if (dom == NULL || dom->closed || (dom->cluster && (dom->cluster->poisoned || dom->cluster->drained))) {
-        d_error(ctx, "InvalidStateError", "DOM binding is closed");
-        return false;
-    }
+    if (dom == NULL || dom->closed || (dom->cluster && (dom->cluster->poisoned || dom->cluster->drained)))
+        return "DOM binding is closed";
     /* The binding's pass compared libdom's ABI with libjs's when it opened;
      * a caller compiled against another is refused here. The linker keeps
      * one copy of a string literal its units share, so a caller's is
      * usually this unit's own and the comparison of text is skipped. */
-    if ((uintptr_t)abi != (uintptr_t)OS64_JS_ABI_ID && os64_strcmp(abi, OS64_JS_ABI_ID) != 0) {
-        d_error(ctx, "InvalidStateError", "DOM runtime is unavailable");
-        return false;
-    }
+    if ((uintptr_t)abi != (uintptr_t)OS64_JS_ABI_ID && os64_strcmp(abi, OS64_JS_ABI_ID) != 0)
+        return "DOM runtime is unavailable";
     /* The own-realm rule (d_own_realm): `ctx` is the binding's own realm,
      * whose document is its context's active one, the usable member the
      * walk below would find. It skips only that walk: the check the walk's
@@ -189,19 +187,27 @@ bool d_context(os64_dom_t *dom, JSContext *ctx, const char *abi)
      * and a refusal is left to the full path's own error. The walk is what
      * a member whose document is not active (departed, or with no
      * browsing context) takes, and what every other ctx takes. */
-    if (dom->cluster && d_own_realm(dom, ctx) && os64_js_query_lendable(&dom->query)) return true;
+    if (dom->cluster && d_own_realm(dom, ctx) && os64_js_query_lendable(&dom->query)) return NULL;
     if (dom->cluster) {
         os64_js_realm_t *realm = os64_js_query_realm_from_context(&dom->query, ctx);
         for (size_t i = 0; realm && i < dom->cluster->count; ++i)
-            if (dom->cluster->members[i]->realm == realm && !dom->cluster->members[i]->closed) return true;
-        d_error(ctx, "InvalidStateError", "Context is not a usable cluster member");
-        return false;
+            if (dom->cluster->members[i]->realm == realm && !dom->cluster->members[i]->closed) return NULL;
+        return "Context is not a usable cluster member";
     }
-    if (os64_js_query_realm_context(&dom->query, dom->realm) != ctx) {
-        d_error(ctx, "InvalidStateError", "DOM runtime is unavailable");
-        return false;
-    }
-    return true;
+    if (os64_js_query_realm_context(&dom->query, dom->realm) != ctx) return "DOM runtime is unavailable";
+    return NULL;
+}
+
+bool d_context(os64_dom_t *dom, JSContext *ctx, const char *abi)
+{
+    const char *refused = context_refusal(dom, ctx, abi);
+    if (refused != NULL) d_error(ctx, "InvalidStateError", refused);
+    return refused == NULL;
+}
+
+bool d_context_usable(os64_dom_t *dom, JSContext *ctx)
+{
+    return context_refusal(dom, ctx, OS64_JS_ABI_ID) == NULL;
 }
 
 bool d_activity_eligible(const os64_dom_t *dom)

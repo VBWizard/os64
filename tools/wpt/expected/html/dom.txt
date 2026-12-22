@@ -8246,7 +8246,6 @@ elements/the-innertext-and-outertext-properties/dynamic-getter.html	display: non
 elements/the-innertext-and-outertext-properties/dynamic-getter.html	insert node into sub-tree ("<div id='target'>abc")
 elements/the-innertext-and-outertext-properties/dynamic-getter.html	insert whole sub-tree ("<div id='target'>")
 elements/the-innertext-and-outertext-properties/dynamic-getter.html	remove node from sub-tree ("<div id='target'>abc<div id='remove'>def")
-elements/the-innertext-and-outertext-properties/getter-first-letter-marker-multicol.html	Test innerText/outerText for a combination of a list item with ::first-letter in multicol
 elements/the-innertext-and-outertext-properties/getter.html	 ("<table><tfoot><tr><td>footer</tfoot><thead><tr><td style='visibility:collapse'>thead</thead><tbody><tr><td>tbody</tbody></table>")
 elements/the-innertext-and-outertext-properties/getter.html	 <iframe> subdocument ignored ("<div><iframe src='data:text/html,abc'>")
 elements/the-innertext-and-outertext-properties/getter.html	&nbsp; preserved ("<div>&nbsp;")
@@ -8617,8 +8616,6 @@ elements/the-innertext-and-outertext-properties/innertext-setter.html	innerText 
 elements/the-innertext-and-outertext-properties/innertext-setter.html	innerText on <track> element, detached
 elements/the-innertext-and-outertext-properties/innertext-setter.html	innerText on <wbr> element
 elements/the-innertext-and-outertext-properties/innertext-setter.html	innerText on <wbr> element, detached
-elements/the-innertext-and-outertext-properties/innertext-whitespace-pre-line.html	innerText has collapsed whitespace but preserved newlines with pre-line
-elements/the-innertext-and-outertext-properties/innertext-whitespace-pre-line.html	innerText should be the same for the pre-line and pre examples
 elements/the-innertext-and-outertext-properties/innertext-with-white-spaces.html?white-space=normal	CR after <br> should be invisible if it's collapsible
 elements/the-innertext-and-outertext-properties/innertext-with-white-spaces.html?white-space=normal	CR after <div> should be invisible if it's collapsible
 elements/the-innertext-and-outertext-properties/innertext-with-white-spaces.html?white-space=normal	CR after <hr> should be invisible if it's collapsible

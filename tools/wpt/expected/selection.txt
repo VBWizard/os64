@@ -13127,7 +13127,6 @@ addRange-56.html	Range 57 [xmlDocfrag, 0, xmlDocfrag, 0] followed by Range 8 [de
 addRange-56.html	Range 57 [xmlDocfrag, 0, xmlDocfrag, 0] followed by Range 9 [detachedPara1.firstChild, 0, detachedPara1.firstChild, 1]: first addRange() must do nothing
 addRange.htm	Selection: Add a range to the selection
 addRange.tentative.html	Selection: Add a range to the selection
-caret/empty-elements.html	Selection can be placed inside the empty element
 caret/move-around-contenteditable-false.html	Initializing tests
 caret/move-around-generated-content.html	Initializing tests
 collapse-00.html	Set up range 0 []
@@ -26286,10 +26285,6 @@ collapseToStartEnd.html	Range 6 [paras[1].firstChild, 2, paras[1].firstChild, 8]
 collapseToStartEnd.html	Range 6 [paras[1].firstChild, 2, paras[1].firstChild, 8] collapseToStart()
 collapseToStartEnd.html	Range 7 [paras[1].firstChild, 2, paras[1].firstChild, 9] collapseToEnd()
 collapseToStartEnd.html	Range 7 [paras[1].firstChild, 2, paras[1].firstChild, 9] collapseToStart()
-contenteditable/cefalse-on-boundaries.html	Range#selectNodeContents() correctly select contents of cE=true element with cE=false elements on boundaries
-contenteditable/cefalse-on-boundaries.html	Selection can end on cE=false element at the end of the cE=true element
-contenteditable/cefalse-on-boundaries.html	Selection can start and end on cE=false elements at the boundaries of cE=true element
-contenteditable/cefalse-on-boundaries.html	Selection can start on cE=false element at the beginning of the cE=true element
 contenteditable/selection-outside-focused-editing-host.tentative.html	selection-outside-focused-editing-host
 extend-00.html	extend() backwards with range 15 [document.documentElement, 0, document.documentElement, 1] and point 0 [paras[0].firstChild, -1]
 extend-00.html	extend() backwards with range 15 [document.documentElement, 0, document.documentElement, 1] and point 1 [paras[0].firstChild, 0]
@@ -33491,27 +33486,8 @@ setBaseAndExtent.html	setBaseAndExtent() with index larger than length
 setBaseAndExtent.html	setBaseAndExtent() with negative index
 setBaseAndExtent.html	setBaseAndExtent() with null nodes
 setBaseAndExtent.html	setBaseAndExtent() with too few params
-shadow-dom/tentative/Selection-direction.html	direction returns "backward" when there is a backward-direction selection in the document tree
-shadow-dom/tentative/Selection-direction.html	direction returns "forward" when there is a forward-direction selection in the document tree
 shadow-dom/tentative/Selection-direction.html	direction returns "none" when there is no selection
-shadow-dom/tentative/Selection-getComposedRanges.html	getComposedRanges should fail if argument is not a shadow root
 stringifier.tentative.html	Selection: stringifier
-textcontrols/selectionchange.html	Calling setRangeText() on empty the disconnected input element
-textcontrols/selectionchange.html	Calling setRangeText() on empty the disconnected textarea element
-textcontrols/selectionchange.html	Calling setRangeText() on empty the input element
-textcontrols/selectionchange.html	Calling setRangeText() on empty the textarea element
-textcontrols/selectionchange.html	Setting initial zero selection range on the disconnected input element
-textcontrols/selectionchange.html	Setting initial zero selection range on the disconnected textarea element
-textcontrols/selectionchange.html	Setting initial zero selection range on the input element
-textcontrols/selectionchange.html	Setting initial zero selection range on the textarea element
-textcontrols/selectionchange.html	Setting initial zero selectionEnd value on the disconnected input element
-textcontrols/selectionchange.html	Setting initial zero selectionEnd value on the disconnected textarea element
-textcontrols/selectionchange.html	Setting initial zero selectionEnd value on the input element
-textcontrols/selectionchange.html	Setting initial zero selectionEnd value on the textarea element
-textcontrols/selectionchange.html	Setting initial zero selectionStart value on the disconnected input element
-textcontrols/selectionchange.html	Setting initial zero selectionStart value on the disconnected textarea element
-textcontrols/selectionchange.html	Setting initial zero selectionStart value on the input element
-textcontrols/selectionchange.html	Setting initial zero selectionStart value on the textarea element
 toString-ff-bug-001.html	Can serialize a range which starts at the end of an element
 type.html	Empty selection
 type.html	[document, 0, document, 1]

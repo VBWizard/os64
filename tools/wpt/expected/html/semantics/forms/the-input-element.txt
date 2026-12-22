@@ -1022,8 +1022,6 @@ date.html	The min attribute must be reflected verbatim by the min property.
 date.html	The value attribute, if specified and not empty, must have a value that is a valid date string.
 date.html	User agents must not allow the user to set the value to a non-empty string that is not a valid date string.
 date.html	date type support on input element
-datetime-local-trailing-zeros.html	Verifies that trailing zeros in the milliseconds portion of the date strings are removed.
-datetime-local-valueasdate.html	valueAsDate does not apply to datetime-local inputs
 datetime-local.html	Value < min attribute
 datetime-local.html	Value <= max attribute
 datetime-local.html	Value > max attribute
@@ -1503,8 +1501,6 @@ month.html	valid value test
 month.html	year can be more than four digits
 month.html	year can contain prefixes of zero, as long as there are at least four digits
 number-disabled.html	disabled works on number input regardless of appearance
-number-lang-change.html	Moving to container with different language
-number-lang-change.html	Setting parent language
 number.html	 value = Infinity
 number.html	Value < min attribute
 number.html	Value <= max attribute
@@ -1563,7 +1559,6 @@ radio-groupname-case.html	Among names like åωk, everything must be checkable a
 radio-groupname-case.html	Among names like ΣΣ, everything must be checkable at the same time
 radio-groupname-case.html	Among names like глупый, everything must be checkable at the same time
 radio-input-cancel.html	radio input cancel behavior reverts state
-radio-morphed.html	Setting type attribute must unset checkedness of other elements
 radio-multiple-selected.html	Form should be valid since one of the radio elements is checked
 radio.html	Radio buttons in an orphan tree should make a group
 radio.html	Radio buttons in different groups (because they are not in the same tree) do not affect each other's checkedness

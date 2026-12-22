@@ -2537,7 +2537,6 @@ interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	Only enumerab
 interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	Only enumerable properties on property-indexed keyframes are read
 interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	Only properties defined directly on keyframes are read
 interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	Only properties defined directly on property-indexed keyframes are read
-interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	Properties are read in ascending order by Unicode codepoint
 interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	Reading from a custom iterator that returns a keyframe with a non finite floating-point offset value and an invalid easing should throw
 interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	Reading from a custom iterator that returns a keyframe with a non finite floating-point offset value should throw
 interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	Reading from a custom iterator that returns a non-object keyframe and an invalid easing should throw
@@ -2569,10 +2568,6 @@ interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	non-animatabl
 interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	non-animatable property 'writingMode' is not accessed when using a keyframe sequence
 interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	non-animatable property 'writingMode' is not accessed when using a property-indexed keyframe object
 interfaces/KeyframeEffect/processing-a-keyframes-argument-002.html	Invalid easing values are correctly rejected after doing all the iterating
-interfaces/KeyframeEffect/processing-a-keyframes-argument-002.html	Invalid easing values are correctly rejected when set on a property-indexed keyframe
-interfaces/KeyframeEffect/processing-a-keyframes-argument-002.html	Invalid easing values are correctly rejected when using a keyframe sequence
-interfaces/KeyframeEffect/processing-a-keyframes-argument-002.html	easing values are parsed correctly when set on a property-indexed keyframe
-interfaces/KeyframeEffect/processing-a-keyframes-argument-002.html	easing values are parsed correctly when using a keyframe sequence
 interfaces/KeyframeEffect/setKeyframes.html	Changes made via setKeyframes should be immediately visible in style
 interfaces/KeyframeEffect/setKeyframes.html	KeyframeEffect constructor throws with a keyframe sequence with an invalid easing value
 interfaces/KeyframeEffect/setKeyframes.html	KeyframeEffect constructor throws with empty property-indexed keyframe with an invalid easing

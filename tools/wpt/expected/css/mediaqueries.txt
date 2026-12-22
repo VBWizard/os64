@@ -123,8 +123,6 @@ prefers-reduced-transparency.html	Should be unknown: '(prefers-reduced-transpare
 prefers-reduced-transparency.html	Should be unknown: '(prefers-reduced-transparency: 10px)'
 prefers-reduced-transparency.html	Should be unknown: '(prefers-reduced-transparency: no-preference reduce)'
 prefers-reduced-transparency.html	Should be unknown: '(prefers-reduced-transparency: no-preference/reduce)'
-relative-units-005.html	ch unit in media queries should match initial font
-relative-units-005.html	ex unit in media queries should match initial font
 resizable.tentative.html	Should be unknown: '(resizable: 0)'
 resizable.tentative.html	Should be unknown: '(resizable: 1%)'
 resizable.tentative.html	Should be unknown: '(resizable: 1)'

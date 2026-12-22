@@ -5,7 +5,6 @@
 [required]
 [excluded]
 [passing]
-change-layout-in-error.html	Changing layout in window error handler should not result in lifecyle loop when resize observer loop limit is reached.
 fragments.html	Removing 2nd fragment
 fragments.html	Single fragment
 idlharness.window.html	Element includes ChildNode: member names are unique

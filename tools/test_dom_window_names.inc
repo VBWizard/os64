@@ -1,6 +1,6 @@
 /* Raw globals, native context records and explicit DOM queries are independent
- * oracles for the Window's named-property/prototype integration, a private
- * Window's and an ordinary binding's. */
+ * oracles for the private Window named-property/prototype integration, and
+ * for its absence from a binding with no origin. */
 extern JSValue __real_d_window_named_prototype(os64_dom_t *, JSContext *, JSValueConst);
 static bool window_names_install_armed, window_names_native;
 static size_t window_names_cut, window_names_allocations;
@@ -27,6 +27,42 @@ static JSValue window_names_lookup_cut(JSContext *ctx, void *opaque)
     cut_disarm(failure);
     window_names_allocations = (window_names_native ? dom_attempts : attempts) - before;
     return result;
+}
+
+static JSValue window_names_cancel(JSContext *ctx, JSValueConst this_value, int argc, JSValueConst *argv)
+{
+    (void)ctx; (void)this_value; (void)argc; (void)argv;
+    os64_js_cancel(ce_runtime);
+    return JS_UNDEFINED;
+}
+
+/* A binding whose run was cancelled cannot lend its context, and the host
+ * still reads its globals: a name the global lacks is asked of
+ * WindowProperties on the way, which answers "no named property" rather than
+ * throwing, so the read is undefined and leaves no exception behind. */
+static void window_names_cancelled_case(void)
+{
+    for (int policy = OS64_JS_TEARDOWN_FATAL; policy <= OS64_JS_TEARDOWN_RECLAIM; policy++) {
+        CeFixture f;
+        if (!authority_bindings_open(&f, policy, 0)) { check(false, "Window names, cancelled: fixture"); ce_close(&f); continue; }
+        JSContext *ctx = ce_contexts[0];
+        JSValue global = JS_GetGlobalObject(ctx);
+        check(JS_SetPropertyStr(ctx, global, "cancelRun", JS_NewCFunction(ctx, window_names_cancel, "cancelRun", 0)) >= 0,
+            "Window names, cancelled: the cancel seam");
+        const char *source = "document.body.innerHTML='<div id=named></div>';cancelRun();while(true);";
+        os64_js_outcome_t out;
+        check(os64_js_realm_run(ce_realms[0], source, strlen(source), "names-cancel", &out) == OS64_JS_CANCELLED,
+            "Window names, cancelled: the run is cancelled");
+        JSValue missing = JS_GetPropertyStr(ctx, global, "neverSet");
+        check(JS_IsUndefined(missing) && !JS_HasException(ctx), "Window names, cancelled: a missing global reads undefined");
+        JS_FreeValue(ctx, missing);
+        JSValue named = JS_GetPropertyStr(ctx, global, "named");
+        check(JS_IsUndefined(named) && !JS_HasException(ctx), "Window names, cancelled: a named element answers nothing");
+        JS_FreeValue(ctx, named);
+        if (JS_HasException(ctx)) JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_FreeValue(ctx, global);
+        ce_close(&f);
+    }
 }
 
 static void window_names_failure_cases(void)
@@ -163,9 +199,8 @@ static void window_index_cases(void)
         size_t names_bytes = os64_dom_memory(dom, OS64_DOM_MEM_NAMES).bytes;
         check(names_bytes >= 201 * sizeof(DWindowNameSlot), "name index: charged to the binding's dom bytes");
         /* The last lines give an element two `id` records, one in a
-         * namespace: named access reads the first of the qualified name, as
-         * its walk always has (DEBTS.md, "The Window's named properties read
-         * an id or a name in any namespace"), and the index must agree. */
+         * namespace: named access reads the null-namespace one alone, and
+         * the index agrees. */
         realm_script(ce_realms[0],
             "let e=document.createElement('div');b.append(e);assert(window.k1===undefined);"
             "e.id='k1';assert(window.k1===e);e.id='k2';assert(window.k1===undefined&&window.k2===e);"
@@ -205,6 +240,14 @@ static void window_index_cases(void)
             "a2.remove();assert(window.dup===a1);b.append(a2);assert(window.dup.length===2);a1.remove();assert(window.dup===a2);"
             "a2.remove();assert(window.dup===undefined);",
             "name index: two elements with one name: the collection, and either removed");
+        realm_script(ce_realms[0],
+            "for(const [tag,qualified,slug] of [['div','id','ns-id'],['div','example:id','prefixed-id'],"
+            "['img','name','ns-name'],['img','example:name','prefixed-name']]){"
+            "const e=document.createElement(tag);e.setAttributeNS('http://example.test/ns',qualified,slug);"
+            "b.append(e);assert(!(slug in window),slug+' is not exposed');e.remove();}"
+            "const xml=document.createElement('div');xml.setAttributeNS('http://www.w3.org/XML/1998/namespace','xml:id','xml-id');"
+            "b.append(xml);assert(!('xml-id' in window),'xml:id is not exposed');xml.remove();",
+            "name index: an id or a name in another namespace, prefixed or not, and xml:id, supply nothing");
         /* A stale first element cannot be read: the slot holds the only
          * element with the name, a second joins after it, the first is
          * removed and collected, and the lookup answers the second. */
@@ -427,34 +470,18 @@ static void window_index_parser_case(void)
     check(live == 0 && dom_live == 0 && !dom_allocations, "name index, parser: teardown returns every allocation");
 }
 
-/* A binding with no origin (yonder's frames off) has the Window's named
- * access too: it is the Window's, not the frames switch's. It has no
- * browsing context, so its elements alone answer; an id or a name set in
- * another namespace supplies nothing, as DOM's ID is the null-namespace id
- * attribute and the name content attribute is null-namespace too. */
+/* A binding with no origin (yonder's frames off) has no named access:
+ * Window.prototype's parent is EventTarget.prototype, so the engine still
+ * hears `window.x` misses (DEBTS: "Window named access is absent for a
+ * binding with no origin"). */
 static void window_names_without_origin_case(void)
 {
     DomFixture f = fixture_new(NULL);
     if (!fixture_ready(&f)) return;
     check(f.binding->binding_origin == NULL, "Window names, no origin: the binding has none");
     dom_script(&f, "function assert(x,m){if(!x)throw Error(m||'assertion');}"
-        "const np=Object.getPrototypeOf(Window.prototype);"
-        "assert(Object.prototype.toString.call(np)==='[object WindowProperties]','the named properties object');"
-        "assert(Object.getPrototypeOf(np)===EventTarget.prototype,'between Window.prototype and EventTarget.prototype');"
-        "assert(!Reflect.setPrototypeOf(np,{})&&Object.getPrototypeOf(np)===EventTarget.prototype,'its own link is immutable');"
-        "assert(!Reflect.preventExtensions(np)&&Object.isExtensible(np),'it cannot be made inextensible');"
-        "assert(window.box===document.getElementById('box')&&box===window.box,'an id');"
-        "assert('form' in window&&!Object.hasOwn(window,'form')&&window.form===document.getElementById('form'),'not an own property');"
-        "const img=document.createElement('img');img.name='pictured';document.body.append(img);"
-        "assert(window.pictured===img,'an img by its name');img.remove();assert(window.pictured===undefined,'gone when removed');"
-        "document.body.insertAdjacentHTML('beforeend','<div id=twice></div><form name=twice></form>');"
-        "assert(window.twice instanceof HTMLCollection&&window.twice.length===2,'more than one match is a collection');"
-        "for(const [tag,qualified,slug] of [['div','id','ns-id'],['div','example:id','prefixed-id'],"
-        "['img','name','ns-name'],['img','example:name','prefixed-name']]){"
-        "const e=document.createElement(tag);e.setAttributeNS('http://example.test/ns',qualified,slug);"
-        "document.body.append(e);assert(!(slug in window),slug+' is not exposed');e.remove();}"
-        "const xml=document.createElement('div');xml.setAttributeNS('http://www.w3.org/XML/1998/namespace','xml:id','xml-id');"
-        "document.body.append(xml);assert(!('xml-id' in window),'xml:id is not exposed');xml.remove();",
+        "assert(Object.getPrototypeOf(Window.prototype)===EventTarget.prototype,'no named properties object');"
+        "assert(document.getElementById('box')&&window.box===undefined&&typeof box==='undefined','an id names nothing');",
         "window-names-no-origin.js");
     fixture_free(&f);
 }
@@ -462,6 +489,7 @@ static void window_names_without_origin_case(void)
 static void dom_window_names_cases(void)
 {
     window_names_without_origin_case();
+    window_names_cancelled_case();
     window_index_cases();
     window_index_parser_case();
     window_names_failure_cases();

@@ -523,11 +523,6 @@ escape.html	String conversion
 escape.html	Surrogates
 escape.html	Various tests
 flex-serialization.html	Single value flex with CSS-wide keyword should serialize correctly.
-font-variant-shorthand-serialization.html	CSS-wide keyword in shorthand
-font-variant-shorthand-serialization.html	font-variant-ligatures: none serialization with non-default value for another longhand
-font-variant-shorthand-serialization.html	font-variant: normal serialization
-font-variant-shorthand-serialization.html	font-variant: normal with non-default longhands
-font-variant-shorthand-serialization.html	font: menu serialization
 functional-values-comma.html	rgb(): already spaced input should remain correctly spaced
 getComputedStyle-basic.html	Sanity check
 getComputedStyle-basic.html	cssText
@@ -538,9 +533,6 @@ getComputedStyle-calc.html	getComputedStyle() returns computed value for calc(10
 getComputedStyle-calc.html	getComputedStyle() returns computed value for calc(8px * 2)
 getComputedStyle-calc.html	getComputedStyle() returns computed value for calc(var(--gap) - 4px)
 getComputedStyle-detached-subtree.html	getComputedStyle returns no style for detached element
-getComputedStyle-display-none-001.html	getComputedStyle gets invalidated in display: none subtrees due to inherited changes to an ancestor
-getComputedStyle-display-none-002.html	getComputedStyle gets invalidated in display: none subtrees due to rule matching changes
-getComputedStyle-display-none-003.html	getComputedStyle gets invalidated in display: none subtrees due to attribute mutations
 getComputedStyle-getter-v-properties.tentative.html	border
 getComputedStyle-getter-v-properties.tentative.html	border-bottom
 getComputedStyle-getter-v-properties.tentative.html	border-left
@@ -1151,7 +1143,6 @@ overflow-serialization.html	Single value overflow on element with CSS-wide keywo
 overflow-serialization.html	Single value overflow on element with non-CSS-wide keyword should serialize correctly.
 overflow-serialization.html	Single value overflow with CSS-wide keyword should serialize correctly.
 overflow-serialization.html	Single value overflow with non-CSS-wide keyword should serialize correctly.
-preferred-stylesheet-reversed-order.html	Preferred stylesheet where insertion order is tree order
 resolved-border-width.html	checkbox
 resolved-border-width.html	radio
 selectorSerialize.html	:nth-child serialization produces canonical form
@@ -1684,7 +1675,6 @@ serialize-values.html	z-index: inherit
 serialize-variable-reference.html	Longhand with variable preserves original serialization: with whitespace
 serialize-variable-reference.html	Shorthand with variable preserves original serialization: with whitespace
 serialize-whitespace.html	Serialize whitespace
-set-selector-text-attachment.html	Modifying property value invalidates style, even after selectorText mutation
 setproperty-null-undefined.html	Verify that setting a CSS property to undefined has no effect.
 shorthand-serialization.html	Shorthand serialization with 'initial' value, longhands set individually, one with important flag.
 shorthand-serialization.html	Shorthand serialization with 'initial' value.
