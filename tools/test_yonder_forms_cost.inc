@@ -24,13 +24,12 @@ typedef struct {
 
 /* What one render after a key, an arrow or a drag step costs: the field's
  * own rect, the boxes the walk hands the painter there (the field, the
- * body and the root under it), and what libflow allocates for the group
- * bounds at every paint, page or field (FC_PAINT_ALLOCATIONS, named so
- * that the change which takes those bounds from the paint's scratch sets
- * it to zero). */
+ * body and the root under it), and what a paint allocates: nothing, since
+ * the walk works its group bounds in the paint cache's scratch
+ * (paint_cache_walk), which the settling renders before have grown. */
 #define FC_STEP_RECTS 1u
 #define FC_STEP_BOXES 3u
-#define FC_PAINT_ALLOCATIONS 2u
+#define FC_PAINT_ALLOCATIONS 0u
 
 static os64_draw_ctx_t fc_screen;
 
@@ -206,8 +205,8 @@ static void forms_cost_round(bool modern)
 
 /* What one render after a key in a frame's field costs beyond FC_STEP_*:
  * the boxes the walk hands the painter at the field in the frame's
- * document and in the parent's, and libflow's allocations for each of the
- * two documents' paints. */
+ * document and in the parent's, and the allocations of the two documents'
+ * paints, each in a scratch of its own document's paint cache. */
 #define FC_FRAME_STEP_BOXES 5u
 #define FC_FRAME_PAINT_ALLOCATIONS (2u * FC_PAINT_ALLOCATIONS)
 

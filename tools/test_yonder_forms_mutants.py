@@ -2,9 +2,11 @@
 """One deliberate break at a time to a text field painted in the page's
 order (docs/design/pending/FORMS_PAINT.md § 3 and § 4): which fields take
 the focus, a press on a bar, the field's marks spread by its filters, and
-what a key costs, against the cases that state those rules: the scripted
-page harness's forms-paint gate (YONDER_FORMS_PAINT_ONLY) and its
-forms-cost gate (YONDER_FORMS_COST_ONLY), each run with frames off and on.
+what a key costs (the paint walk's group bounds kept between paints
+included), against the cases that state those rules: the scripted page
+harness's forms-paint gate (YONDER_FORMS_PAINT_ONLY) and its forms-cost
+gate (YONDER_FORMS_COST_ONLY), each run with frames off and on, and for the
+walk's own rules libflow's cases.
 A mutant is CAUGHT when they fail, MISSED when they pass, which means a
 test is missing and gets written. A build failure is neither.
 
@@ -32,6 +34,9 @@ UI = 'userland/libos64/ui.c'
 TEXT = 'userland/libos64/ui_text.c'
 PAINT_CASES = 'YONDER_FORMS_PAINT_ONLY=1 bash tools/test_yonder_scripts_host.sh'
 COST_CASES = 'YONDER_FORMS_COST_ONLY=1 bash tools/test_yonder_scripts_host.sh'
+CACHE = 'userland/apps/yonder/paint_cache.c'
+FLOW = 'userland/libflow/flow.c'
+SCRATCH_CASES = 'bash tools/test_libflow_host.sh && ' + COST_CASES
 
 # (name, file, cases, old, new). Each breaks one rule the design states.
 mutants = [
@@ -119,6 +124,26 @@ mutants = [
      '    bool filtered = box_filtered(b);\n',
      '    bool filtered = box_filtered(b);\n    if (fw->page->parent != NULL)\n'
      '        mark_whole(WHOLE_FRAME, false);\n'),
+    # The paint walk's group bounds, kept between paints in the paint
+    # cache's scratch, so a key's paint allocates nothing.
+    ('the-paint-cache-lends-no-scratch', CACHE, COST_CASES,
+     '    return c != NULL ? &c->walk : NULL;',
+     '    return (void)c, NULL;'),
+    ('the-walk-scratch-stays-busy', FLOW, SCRATCH_CASES,
+     '    if (kept != NULL)\n        kept->busy = false;\n    else\n        os64_free(bounds);',
+     '    if (kept == NULL)\n        os64_free(bounds);'),
+    ('the-walk-scratch-is-never-busy', FLOW, SCRATCH_CASES,
+     '    s->busy = true;\n    return s->bounds;',
+     '    return s->bounds;'),
+    ('the-walk-scratch-never-grows', FLOW, SCRATCH_CASES,
+     '    if (n > s->cap) {',
+     '    if (s->cap == 0) {'),
+    ('a-walk-frees-the-scratch', FLOW, SCRATCH_CASES,
+     '    if (kept != NULL)\n        kept->busy = false;\n    else\n        os64_free(bounds);',
+     '    if (kept != NULL)\n        kept->busy = false;\n    os64_free(bounds);'),
+    ('the-paint-cache-keeps-its-scratch', CACHE, COST_CASES,
+     '    if (c != NULL)\n        flow_walk_scratch_release(&c->walk);\n',
+     ''),
 ]
 
 caught, missed, unbuilt = [], [], []

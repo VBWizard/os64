@@ -2324,11 +2324,29 @@ void flow_visit(const flow_tree_t *tree, os64_gui_rect_t viewport, flow_point_t 
 // it between paints; or wholly, for one laying what it kept or painting
 // nothing of the group — the opens and closes of the groups inside still
 // come, and nothing else.
+// `scratch`, when not NULL, is where a walk with an `open` works out every
+// group's bounds; when NULL, busy with a walk this one runs inside, or
+// unable to grow, the walk allocates storage of its own and frees it at
+// its end.
 typedef enum {
     FLOW_INSIDE_VIEW = 0,
     FLOW_INSIDE_ALL,
     FLOW_INSIDE_NONE,
 } flow_inside_t;
+// Storage a group walk keeps between walks (flow_visitor_t.scratch), so
+// that a face painting one document many times allocates for its groups'
+// bounds only when the document's layers outgrow it. Zeroed is empty;
+// flow_walk_scratch_release frees what it holds. A face keeps one per
+// document it paints, since one document's walk may run inside another's
+// (a frame's, from its parent's paint); a walk handed a scratch another
+// walk is using finds it `busy` and allocates its own.
+typedef struct {
+    void *bounds;                   // a rect for each layer
+    void *open;                     // the stack of open groups, a slot for each layer
+    int32_t cap;                    // layers each holds
+    bool busy;                      // a walk is using it
+} flow_walk_scratch_t;
+void flow_walk_scratch_release(flow_walk_scratch_t *s);
 typedef struct {
     void (*visit)(void *ctx, const flow_box_t *box);
     void (*open)(void *ctx, const flow_box_t *box, os64_gui_rect_t bounds);
@@ -2336,6 +2354,7 @@ typedef struct {
     void *ctx;
     void (*outline)(void *ctx, const flow_box_t *box);
     flow_inside_t (*inside)(void *ctx, const flow_box_t *box);
+    flow_walk_scratch_t *scratch;
 } flow_visitor_t;
 
 void flow_visit_groups(const flow_tree_t *tree, os64_gui_rect_t viewport, flow_point_t scroll,

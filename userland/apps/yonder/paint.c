@@ -3292,7 +3292,8 @@ bool yonder_paint_from(const flow_tree_t *tree, os64_gui_rect_t viewport, os64_g
             fill(&p, viewport.x, viewport.y, viewport.w, viewport.h, TOP_BACKDROP);
         bool found = cover == NULL;
         if (t.top != NULL && (cover == NULL || cover_inside)) {
-            flow_visitor_t v = {top_visit, top_open, top_close, &t, top_outline, top_inside};
+            flow_visitor_t v = {top_visit, top_open, top_close, &t, top_outline, top_inside,
+                                paint_cache_walk(cache)};
             flow_visit_groups_from(tree, viewport, scroll, &v, cover_inside ? cover : t.top, &found);
             found = cover == NULL || found;
         }
@@ -3337,7 +3338,8 @@ bool yonder_paint_from(const flow_tree_t *tree, os64_gui_rect_t viewport, os64_g
     }
     bool found = cover == NULL;
     if (root != NULL) {
-        flow_visitor_t v = {paint_box, group_open, group_close, &p, paint_outline, group_inside};
+        flow_visitor_t v = {paint_box, group_open, group_close, &p, paint_outline, group_inside,
+                            paint_cache_walk(cache)};
         if (cover == NULL)
             flow_visit_groups(tree, viewport, scroll, &v);
         else
