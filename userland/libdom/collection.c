@@ -431,13 +431,22 @@ int d_index_key(JSContext *ctx, JSAtom atom, uint32_t *result)
     return numeric ? 1 : 0;
 }
 
+/* HTMLCollection's own members, which no element's name stands for, even
+ * on a collection whose prototype no longer has them. */
+static bool named_reserved(const char *name)
+{
+    return !os64_strcmp(name, "length") || !os64_strcmp(name, "item") || !os64_strcmp(name, "namedItem");
+}
+
 /* Whether a collection with named properties has the string `name` as a
  * supported property name (WebIDL), found by a scan that stops at the
- * first and makes nothing. The caller has refreshed the query. */
+ * first and makes nothing: for a question and a delete, where a value's
+ * read lets named_item's one walk answer. The caller has refreshed the
+ * query. */
 static bool named_supplied(const DQuery *query, const char *name)
 {
     if (query->kind == D_QUERY_DOCUMENT_ALL) return d_all_supplied(query, name);
-    if (!os64_strcmp(name, "length") || !os64_strcmp(name, "item") || !os64_strcmp(name, "namedItem")) return false;
+    if (named_reserved(name)) return false;
     for (size_t i = 0; *name != '\0' && i < query->count; i++)
         if (d_named_match(query->nodes[i], name)) return true;
     return false;
@@ -497,7 +506,7 @@ static int own_property(JSContext *ctx, JSPropertyDescriptor *desc, JSValueConst
             return supplied ? 1 : 0;
         }
         value = query->kind == D_QUERY_DOCUMENT_ALL ? d_all_named(query, ctx, name)
-            : named_supplied(query, name) ? named_item(query, ctx, name, true) : JS_NULL;
+            : named_reserved(name) ? JS_NULL : named_item(query, ctx, name, true);
         JS_FreeCString(ctx, name);
         if (JS_IsException(value)) return -1;
         if (JS_IsNull(value)) return 0;
