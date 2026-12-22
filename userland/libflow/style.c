@@ -4101,6 +4101,12 @@ static bool author_draws_box(garb_style_t st)
     return false;
 }
 
+void f_field_settle(flow_style_t *s)
+{
+    if (s->field != FLOW_FIELD_NONE)
+        s->field = s->appearance != FLOW_APPEARANCE_NONE && !s->author_box ? FLOW_FIELD_WELL : FLOW_FIELD_BOX;
+}
+
 // A border style the author drew with no width from any origin has the
 // initial width, medium. The Spec's declared width starts at 0, not
 // medium, because the chapter always declares the width it draws — so a
@@ -5017,10 +5023,12 @@ static FStyled *style_element(Ctx *c, const os64_html_node_t *n)
             return NULL;
         // A text field the page gave a box of its own, or `appearance:
         // none`, is drawn as CSS draws any box; one it left alone, as the
-        // native well (FORMS_PAINT.md § 6).
-        if (f_text_field(n))
-            sp.s.field = sp.s.appearance != FLOW_APPEARANCE_NONE && !sp.s.author_box ? FLOW_FIELD_WELL
-                                                                                    : FLOW_FIELD_BOX;
+        // native well (FORMS_PAINT.md § 6). An animated appearance settles
+        // it again as it is taken (motion.c, copy_prop).
+        if (f_text_field(n)) {
+            sp.s.field = FLOW_FIELD_BOX;
+            f_field_settle(&sp.s);
+        }
         // The scripting-mode noscript rule has user-agent importance;
         // author display declarations must not reveal its raw fallback text.
         if (is(n, OS64_HTML_TAG_NOSCRIPT) && c->env->scripting)

@@ -102,7 +102,8 @@ static void paint_cases(void)
     // (FORMS_PAINT.md § 6): its 151x23 border box filled white with 2px
     // corners (the corner pixels' coverage), then its 1px #767676 edge on
     // the same curve, and the control is handed its content box, inside
-    // the chapter's 2px border and 1px 2px padding.
+    // the chapter's 2px border and 1px 2px padding, with its inks: the
+    // field's black and the placeholder's #757575.
     paint_case("decorations, a rule, a picture and a control",
                "<!doctype html><p><a href=x>go</a> <s>no</s><hr><img src=known.png border=1> <input>",
                200, (os64_gui_rect_t){0, 0, 200, 140},
@@ -202,7 +203,7 @@ static void paint_cases(void)
                "fill 8 122 1 1 #767676/81\n"
                "fill 9 122 149 1 #767676\n"
                "fill 158 122 1 1 #767676/81\n"
-               "control 0 12 103 143 17\n");
+               "control 0 12 103 143 17 ink 00000000 placeholder 00757575\n");
 
     // Markers as shapes, 16 / 3 = 5 px across, left of the marker's
     // quarter-em of trailing space: x = rect.x + (12 - 4 - 5) / 2, top =

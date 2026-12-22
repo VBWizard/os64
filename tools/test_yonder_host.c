@@ -385,11 +385,15 @@ static void rec_stand_in(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os64
         ink & 0xffffffu, paper & 0xffffffu);
 }
 
-static void rec_control(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os64_gui_rect_t clip)
+static void rec_control(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os64_gui_rect_t clip,
+                        const yonder_field_ink_t *ink)
 {
     (void)clip;
     Rec *rec = ctx;
-    out(&rec->out, "control %d %d %d %d %d\n", b->control, c.x, c.y, c.w, c.h);
+    out(&rec->out, "control %d %d %d %d %d", b->control, c.x, c.y, c.w, c.h);
+    if (ink != NULL)
+        out(&rec->out, " ink %08x placeholder %08x", ink->text, ink->placeholder);
+    out(&rec->out, "\n");
 }
 
 // A box has a picture behind it when libpage lists one for its element or
@@ -1548,6 +1552,16 @@ static void dark_cases(void)
            got != NULL && strstr(got, " #1a1a00\n") != NULL && strstr(got, " #003100\n") != NULL &&
            strstr(got, " #ffff00\n") == NULL && strstr(got, " #00ff00\n") == NULL &&
            painted_in(got, "warning", "#e4e4e4") && painted_in(got, "confirmed", "#e4e4e4"), got);
+    free(got);
+    // A text field's paper is the painter's, so the inks written on it are
+    // too: its white goes dark, its black value goes light as the page's
+    // text does, and its placeholder's #757575, a mid colour, is kept, as
+    // a page's text in it would be.
+    const char *field = "<!doctype html><style>body{margin:0}</style><input placeholder=p>";
+    got = paint_of(field, strlen(field), 300, view, NULL, true);
+    expect("dark: a field's paper goes dark, and the inks it is handed are the page's text's",
+           got != NULL && strstr(got, " #101010\n") != NULL &&
+               strstr(got, "control 0 4 3 143 17 ink 00e4e4e4 placeholder 00757575\n") != NULL, got);
     free(got);
     const char *scheme = "<!doctype html><style>body{margin:0;background:#ffffff;color:#000000}"
                          "@media (prefers-color-scheme: dark){body{background:#0a0a0a;color:#c0c0c0}}"

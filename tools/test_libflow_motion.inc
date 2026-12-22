@@ -4683,8 +4683,54 @@ static void motion_drawn_cases(void)
            NULL);
 }
 
+// A text field's box follows its animated appearance (FORMS_PAINT.md § 6,
+// f_field_settle): an animation to `none` takes the native well away at
+// the keyframe's flip and one back to `auto` brings it, while an animated
+// background colour keeps the well, as Chrome 159 keeps it (forms-paint
+// kit, p3a/anim: an animated appearance changes the box, an animated
+// background or border colour does not; a declared one does). Appearance
+// does not tick in place: a tick past the flip leaves the field as it was,
+// box and appearance together, and a layout owed by then.
+static void motion_field_cases(void)
+{
+    static const char kFields[] = "<!doctype html><style>body{margin:0}"
+        "@keyframes off{from{appearance:auto}to{appearance:none}}"
+        "@keyframes on{from{appearance:none}to{appearance:auto}}"
+        "@keyframes paint{from,to{background-color:#ffff00}}"
+        "#f{animation:off 1s linear}#r{appearance:none;animation:on 1s linear}#b{animation:paint 1s linear}"
+        "</style><input id=f><input id=r><input id=b>";
+    const flow_point_t o = {0, 0};
+    Moving m;
+    moving_open_for(&m, kFields, 100, true);
+    const flow_style_t *f = moving_style(&m, "f"), *r = moving_style(&m, "r"), *b = moving_style(&m, "b");
+    expect("field motion: before the flip, the box is what each appearance says",
+           f != NULL && r != NULL && b != NULL && f->field == FLOW_FIELD_WELL && r->field == FLOW_FIELD_BOX &&
+               b->field == FLOW_FIELD_WELL && b->has_background && b->background == 0xffff00u,
+           NULL);
+    (void)flow_motion_tick(m.tree, 800, o, NULL, NULL, NULL);
+    f = moving_style(&m, "f");
+    char why[96];
+    snprintf(why, sizeof(why), "appearance %d field %d due %lld", f ? (int)f->appearance : -1,
+             f ? (int)f->field : -1, (long long)flow_motion_due(m.tree, kTickView, o));
+    expect("field motion: a tick past the flip leaves box and appearance together",
+           f != NULL && f->appearance != FLOW_APPEARANCE_NONE && f->field == FLOW_FIELD_WELL &&
+               flow_motion_due(m.tree, kTickView, o) <= 800,
+           why);
+    moving_again(&m, 800);
+    f = moving_style(&m, "f");
+    r = moving_style(&m, "r");
+    b = moving_style(&m, "b");
+    expect("field motion: laid out past the flip, the well goes with auto and comes with it",
+           f != NULL && r != NULL && b != NULL && f->appearance == FLOW_APPEARANCE_NONE &&
+               f->field == FLOW_FIELD_BOX && r->appearance != FLOW_APPEARANCE_NONE && r->field == FLOW_FIELD_WELL &&
+               b->field == FLOW_FIELD_WELL,
+           NULL);
+    moving_close(&m);
+}
+
 static void motion_tick_cases(void)
 {
+    motion_field_cases();
     motion_drawn_cases();
     motion_entries_cases();
     motion_tick_layout_cases();

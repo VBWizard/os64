@@ -201,6 +201,7 @@ static void fp_placeholder_cut(bool modern);
 static void fp_placeholder_blend(bool modern);
 static void fp_placeholder_changes(bool modern);
 static void fp_field_box(bool modern);
+static void fp_inks(bool modern);
 static void fp_frame_placeholder(bool modern);
 static void fp_planes(void);
 static void fp_damage(void);
@@ -224,6 +225,8 @@ static void forms_paint_cases(void)
     fp_placeholder_changes(false);
     fp_field_box(true);
     fp_field_box(false);
+    fp_inks(true);
+    fp_inks(false);
     if (s_frames_switch) {
         uint64_t started_cycles = s_started_cycles;
         int64_t started_us = s_started_us, step_was = clock_step;
@@ -1181,6 +1184,95 @@ static void fp_field_box(bool modern)
     check(ef != NULL && ef->bare && ef->bare_left == 18 && ef->bare_right == 18 && ef->bare_top == 10 &&
               ef->bare_bottom == 10,
           fp_name(name, sizeof(name), "an em padding insets the bare widget"));
+    fp_end();
+}
+
+/* How many pixels of `r` are lighter than the pixel above them in row `ref`
+ * by more than 32 in a channel: the ink on a dark paper. */
+static int32_t fp_lit(os64_gui_rect_t r, int32_t ref)
+{
+    int32_t n = 0;
+    for (int32_t y = r.y; y < r.y + r.h; y++)
+        for (int32_t x = r.x; x < r.x + r.w; x++) {
+            uint32_t p = fp_px(x, y), q = fp_px(x, ref);
+            bool light = false;
+            for (int s = 0; s < 24; s += 8)
+                light |= (int)((p >> s) & 0xff) - (int)((q >> s) & 0xff) > 32;
+            n += light;
+        }
+    return n;
+}
+
+/* 13. The inks (FORMS_PAINT.md § 6): whoever paints the paper decides the
+ * ink, so a bare field's value and placeholder are drawn in the colours the
+ * painter hands it, the box's text fill and ::placeholder colour as the
+ * page's own text is drawn. With dark pages the field's white paper goes
+ * dark and its black value light, a disabled field's grey with it; the
+ * caret, the selection and the ring stay readable on that paper. On a
+ * light page an author's `color` is the value's colour. */
+static void fp_inks(bool modern)
+{
+    char name[160];
+    const char *page = "<!doctype html><style>body{margin:0}"
+                       "input{position:absolute;left:20px;width:200px;height:24px;margin:0;box-sizing:border-box}"
+                       "#v{top:20px}#p{top:70px}#d{top:120px}#c{top:170px}#s{top:220px}</style>"
+                       "<input id=v value=WWWWWW><input id=p placeholder=WWWWWW>"
+                       "<input id=d disabled value=WWWWWW><input id=c><input id=s value=WWWWWW>";
+    s_dark = true;
+    fp_begin(page, modern);
+    FormWidget *s = probe_field("s");
+    fp_paint();
+    os64_gui_rect_t c = {24, 23, 192, 18};
+    int32_t value = fp_lit(c, 14);
+    check(fp_px(120, 30) == 0x101010u && value > 10,
+          fp_name(name, sizeof(name), "dark: the field's paper goes dark and its value is drawn light on it"));
+    c.y = 73;
+    int32_t hint = fp_lit(c, 64);
+    check(hint > 10, fp_name(name, sizeof(name), "dark: the placeholder is drawn lighter than the dark paper"));
+    c.y = 123;
+    int32_t grey = fp_lit(c, 114);
+    check(grey > 10, fp_name(name, sizeof(name), "dark: a disabled field's grey value is drawn light"));
+    if (value <= 10 || hint <= 10 || grey <= 10)
+        printf("  lit: value %d, placeholder %d, disabled %d; paper %06x\n", (int)value, (int)hint, (int)grey,
+               (unsigned)fp_px(120, 30));
+    fp_click(120, 182);
+    fp_paint();
+    c.y = 173;
+    uint32_t ring = fp_px(120, 170);
+    check(fp_lit(c, 164) > 0 && ((ring >> 16) & 0xff) > 0xc0 && ((ring >> 8) & 0xff) > 0xc0 && (ring & 0xff) > 0xc0,
+          fp_name(name, sizeof(name), "dark: a focused empty field's caret shows, and its ring is drawn light"));
+    if (s != NULL) {
+        fp_click(120, 232);
+        os64_ui_textfield_select_all(&g.ui, &s->u.field);
+        fp_paint();
+        uint32_t fill = g.ui.theme.text_sel_bg & 0xffffffu;
+        int32_t filled = 0, written = 0;
+        for (int32_t y = 223; y < 241; y++)
+            for (int32_t x = 24; x < 120; x++) {
+                uint32_t p = fp_px(x, y);
+                filled += p == fill;
+                written += p != fill && p != 0x101010u;
+            }
+        check(filled > 100 && written > 10,
+              fp_name(name, sizeof(name), "dark: a selection is its fill with the text written over it"));
+    } else {
+        check(false, fp_name(name, sizeof(name), "dark: the selected field has a widget"));
+    }
+    fp_end();
+    s_dark = false;
+
+    fp_begin("<!doctype html><style>body{margin:0}"
+             "input{position:absolute;left:20px;top:20px;width:200px;height:24px;margin:0;box-sizing:border-box;"
+             "color:#c00000}</style><input value=WWWWWW>",
+             modern);
+    fp_paint();
+    int32_t red = 0;
+    for (int32_t y = 23; y < 41; y++)
+        for (int32_t x = 24; x < 216; x++) {
+            uint32_t p = fp_px(x, y);
+            red += ((p >> 16) & 0xff) > 0x80 && ((p >> 8) & 0xff) < 0x60 && (p & 0xff) < 0x60;
+        }
+    check(red > 10, fp_name(name, sizeof(name), "an author's colour is the value's colour"));
     fp_end();
 }
 

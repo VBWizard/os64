@@ -185,8 +185,8 @@ from it.
 | unfocused, with text | the widget at its place draws the value and no placeholder; later boxes, translucent or not, paint over it | yes |
 | focused, empty | the widget at its place draws the placeholder and the caret | yes |
 | focused, with text | the widget draws the value, selection and caret at its place; a later label paints over them (fp1 A) | yes |
-| disabled | Chrome's disabled box (§ 6) at its place, the text in libui's disabled colour (P3b: the computed one); a press on it is swallowed, as libui swallows one on a disabled widget it hits | no |
-| readonly | Chrome's enabled box, the widget in libui's disabled mode, grey, as before P1. P3c makes it a normal field, focusable and selectable, not editable | no (P3c: yes) |
+| disabled | Chrome's disabled box (§ 6) at its place, the text in its computed colour (§ 6's inks); a press on it is swallowed, as libui swallows one on a disabled widget it hits | no |
+| readonly | Chrome's enabled box, the widget in libui's disabled mode as before P1, its value in its computed colour (§ 6's inks). P3c makes it a normal field, focusable and selectable, not editable | no (P3c: yes) |
 | covered by a later box, or `pointer-events: none` | painted at its place, under what covers it; a press is the covering box's, or passes through the box that takes no pointer | yes |
 | in an `opacity: 0` subtree | not painted, where the page paints nothing; a press still focuses it | yes |
 | `visibility: hidden` or `collapse`, its own or inherited | not painted; the page's hit skips the box | no: out of Tab's order, a script's `focus()` refused |
@@ -232,9 +232,10 @@ from it.
     `ua.html`'s rows, t10 at rest, t12 again (a floating label where it sat
     against the field), fp2 in a frame, and a field over a gradient with
     typed text, each beside Chrome's and read for position as well as look.
-  - **P3b, the text**: the computed colour, family, size and weight, the
-    selection's colours, and a password field's characters drawn as
-    Chrome's bullets.
+  - **P3b, the text**: the computed family, size and weight (the colour
+    came in P3a, § 6's inks), the caret and the selection drawn in
+    Chrome's colours, and a password field's characters drawn as Chrome's
+    bullets.
   - **P3c, readonly and the start**: readonly focusable, selectable and not
     editable; an unfocused field showing its value's start (DEBTS). Two
     captures come before its code: whether a focused readonly field shows
@@ -327,15 +328,26 @@ date and time, whose box in Chrome is not a text field's: monospace, a
 padding of 0 0 0 1px, a picker's width) keeps libui's whole widget until
 the other kinds' slice.
 
-| State | Fill and border | Well | Ring, focused | Text colours (P3a) |
+| State | Fill and border | Well | Ring, focused | Value and placeholder colour |
 |---|---|---|---|---|
-| plain, enabled | none: the declared box is not drawn | 1px #767676, about 2px radius, white | yes | libui's field colour |
-| plain, disabled | none | the disabled fill and border colours above | never: it takes no focus | libui's disabled colour |
-| plain, readonly | none | as enabled (Chrome's look) | P3c, when it takes the focus | libui's disabled mode until P3c |
-| author box, enabled | `frame()`: the author's over the user agent's | none | yes, unless the author's outline is drawn | field colour |
-| author box, disabled | `frame()`: the disabled declarations where the author left them | none | never | disabled colour |
-| author box, readonly | `frame()`, as enabled | none | P3c | disabled mode until P3c |
+| plain, enabled | none: the declared box is not drawn | 1px #767676, about 2px radius, white | yes | the box's text fill (black) and `::placeholder` colour |
+| plain, disabled | none | the disabled fill and border colours above | never: it takes no focus | as enabled: the disabled declarations give #545454 |
+| plain, readonly | none | as enabled (Chrome's look) | P3c, when it takes the focus | as enabled (the widget stays in libui's disabled mode until P3c) |
+| author box, enabled | `frame()`: the author's over the user agent's | none | yes, unless the author's outline is drawn | as plain, the author's `color` where it set one |
+| author box, disabled | `frame()`: the disabled declarations where the author left them | none | never | as plain |
+| author box, readonly | `frame()`, as enabled | none | P3c | as plain |
 | `appearance: none`, each state | `frame()`: the user agent's box (2px inset, white; pale when disabled) | none | as author box | as author box |
+
+**The inks.** Whoever paints the paper decides the ink. The painter lays
+the field's paper, so it hands the bare widget its value's and its
+placeholder's colours at each paint (paint.h's `control` verb, a
+`yonder_field_ink_t`): the box's text fill, as a text run of the page is
+filled, and its `::placeholder` colour, each through the same dark-page
+treatment as the page's own text, so with dark pages a field's white
+paper goes dark and its black value light, as a paragraph's does. The
+caret and the selection keep libui's colours, which carry their own
+contrast (the caret its outline, the selection its fill), and the ring,
+drawn as a border colour, is relit as every border is.
 
 The well is drawn for a text field whose `appearance` is not `none`
 (`-webkit-appearance` is its alias; a compatibility keyword computes as
@@ -343,6 +355,14 @@ written and draws as `auto`; the classic reading knows neither name)
 and whose author gave it no box of its own (`flow_style_t.author_box`: a
 background, border or radius). An author border drops the native look and
 `appearance: auto` does not bring it back (Chrome draws the two alike).
+The appearance that decides is the one drawn, an animation's value
+included: libflow settles `field` wherever an animated appearance is taken
+(`f_field_settle`), so an animation to `none` takes the well away at its
+flip and one to `auto` brings it back. An animation is no author box: in
+Chrome 159 a field animating its background or border colour keeps the
+well, its animated colour not drawn, while the same colour declared draws
+the box. yonder keeps the well too, but draws it in the animated colour
+(DEBTS).
 
 **The ring** is Chrome's: 2px #101010, corners about 2px, drawn INSIDE the
 border box from its edge, over the border's outer 2px, in every state

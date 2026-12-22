@@ -22,6 +22,13 @@ typedef struct yonder_keep_key {
 } yonder_keep_key_t;
 enum { YONDER_KEEP_NO = 0, YONDER_KEEP_MAKE, YONDER_KEEP_HAVE };
 
+// A text field's inks (the `control` verb, below), flow colours with their
+// transparency: its value's, its text's fill as a page's text run is
+// filled, and its placeholder's (flow_style_t.placeholder_color).
+typedef struct {
+    uint32_t text, placeholder;
+} yonder_field_ink_t;
+
 // Everything is in PAGE coordinates — a box in a fixed subtree moved there
 // by the scroll, which the painter does for every verb — and the executor
 // moves it onto the glass; between a through_open and its close, in that
@@ -39,8 +46,12 @@ typedef struct {
                  os64_gui_rect_t clip, uint32_t colour);
     // A fetched picture or an outer inline SVG viewport, and a form control, at the content rectangle.
     void (*image)(void *ctx, const flow_box_t *box, os64_gui_rect_t content, os64_gui_rect_t clip);
+    // A text field the painter draws the box of (flow_style_t.field) is
+    // handed its INKS, `ink` non-NULL: what is written on the paper the
+    // painter laid is in colours the painter decides, as the page's own
+    // text is (dark pages relight them alike). NULL for any other control.
     void (*control)(void *ctx, const flow_box_t *box, os64_gui_rect_t content,
-                    os64_gui_rect_t clip);
+                    os64_gui_rect_t clip, const yonder_field_ink_t *ink);
     // A picture BEHIND a box (YONDER.md § Y5b). With `area` NULL, only
     // asks: true when a sheet or an attribute puts one there. Otherwise
     // sheet layer `layer`'s picture — or, at -1, the `background`

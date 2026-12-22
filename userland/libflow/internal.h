@@ -357,6 +357,15 @@ bool f_boxless(const flow_env_t *env, const os64_html_node_t *n);
 bool f_audio_controls(const flow_env_t *env, const os64_html_node_t *n);
 bool f_shapeless(const flow_env_t *env, const os64_html_node_t *n);
 bool f_text_field(const os64_html_node_t *n);
+// A text field's `field` (flow_style_t.field) worked out from the values it
+// is derived from as `s` now holds them: the native well while its
+// appearance is not none and the author gave it no box of its own, the CSS
+// box otherwise. A style that is no text field's (FLOW_FIELD_NONE) is left
+// so. Whatever changes `appearance` after the field is first set (an
+// animation's value, at styling and at a tick) settles it again here, so it
+// can never lag the appearance drawn. `author_box` is no animation's: Chrome
+// keeps the well under an animated background or border colour.
+void f_field_settle(flow_style_t *s);
 // Whether pass 2 draws anything inside element `n`, styled `s`: nothing
 // inside a boxless element, nor inside a replaced one unless it is laid
 // out through `display: contents` (a button's, whose content then flows

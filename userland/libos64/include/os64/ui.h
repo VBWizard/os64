@@ -1064,7 +1064,8 @@ struct os64_ui_textfield
     // deleted, a cut or a paste — never after os64_ui_textfield_set. NULL
     // by default; set it after os64_ui_textfield(). Receives edit_user.
     void (*on_change)(os64_ui_textfield_t *tf, void *user);
-    // Shown in `placeholder_fg`, in the field's own face, while the field is
+    // Shown in `placeholder_fg` (in a bare field that has been handed its
+    // inks, below, in theirs), in the field's own face, while the field is
     // empty, focused or not: a web page's placeholder. Storage is the APP's,
     // set with os64_ui_textfield_placeholder; NULL for none. The colour is
     // laid at `placeholder_alpha` of 255 over the background each paint
@@ -1086,6 +1087,18 @@ struct os64_ui_textfield
     // measured from the same inner box.
     bool bare;
     int32_t bare_left, bare_top, bare_right, bare_bottom;
+    // A bare field's INKS (os64_ui_textfield_inks): whoever paints the
+    // paper under the field decides the colour of what is written on it,
+    // so the app hands them in. Until it does (`inked` false) a bare field
+    // draws its text in the theme's field colour and its placeholder in
+    // `placeholder_fg` at `placeholder_alpha`. The selection and the caret
+    // keep the theme's colours, which carry their own contrast: the
+    // selection its fill, the caret its outline.
+    struct {
+        bool inked;
+        uint32_t fg, placeholder_fg;
+        uint8_t fg_alpha, placeholder_alpha;
+    } inks;
 };
 
 void os64_ui_textfield(os64_ui_textfield_t *tf, char *buf, size_t cap,
@@ -1108,6 +1121,13 @@ void os64_ui_textfield_placeholder(os64_ui_t *ui, os64_ui_textfield_t *tf,
 // afresh.
 void os64_ui_textfield_bare(os64_ui_t *ui, os64_ui_textfield_t *tf, bool bare, int32_t left,
                             int32_t top, int32_t right, int32_t bottom);
+// The colours a BARE field's text and placeholder are drawn in, each with
+// how opaque it is (255 opaque), by the paint that is drawing the field:
+// an app whose own paint lays the field's paper hands them in just before
+// it draws the field, so they are always that paint's, and nothing is
+// marked to repaint. A field that is not bare keeps its own.
+void os64_ui_textfield_inks(os64_ui_textfield_t *tf, uint32_t fg, uint8_t fg_alpha,
+                            uint32_t placeholder_fg, uint8_t placeholder_alpha);
 // Select the whole content, the caret at its end: what Ctrl+A in the field
 // does, for an app's own way into it (a browser's Ctrl+L to its address).
 // It does not move focus.

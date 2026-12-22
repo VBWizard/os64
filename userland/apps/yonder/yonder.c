@@ -19663,8 +19663,10 @@ static bool control_has_placeholder(const os64_page_control_t *c)
 // HTML says for an input's, in the colour its ::placeholder gives
 // (flow_style_t.placeholder_color), translucent or not: a field that paints
 // its own box lays it over the background it paints, a disabled field's
-// included, and a bare one (control_place) over the pixels the page
-// painted under it. The widget is
+// included. A bare one (control_place) draws it over the pixels the page
+// painted under it in the ink the painter hands it at each paint
+// (glass_control): this colour as the page's own text would be drawn in it,
+// relit on a dark page. The widget is
 // told only when the text or the colour changed, so a placement that
 // changes neither repaints nothing. A text longer than the buffer is cut at a
 // character's start. A <textarea>'s line breaks are taken out as well,
@@ -31125,13 +31127,15 @@ static void glass_image(const Glass *gl, Page *p, const flow_box_t *b, os64_gui_
 // it, a layer filters it and an ancestor's overflow cuts it, focused or
 // not. A field whose box the painter draws (flow_style_t.field) has a bare
 // widget, which paints its content box alone over that box (control_place
-// makes it so). Nothing is painted of a box that is not `visibility: visible`. Any
-// other control whose widget is showing draws itself; one hidden (out of
-// the view, or covered), or with no widget, is drawn inert: a white well
-// with a sunken edge. The widgets are those of the page on screen's tree,
+// makes it so), its text and placeholder in the inks the painter handed
+// over (`ink`), since the painter laid the paper under them. Nothing is
+// painted of a box that is not `visibility: visible`. Any other control
+// whose widget is showing draws itself; one hidden (out of the view, or
+// covered), or with no widget, is drawn inert: a white well with a sunken
+// edge. The widgets are those of the page on screen's tree,
 // so a control of any other page's document has none (`fw` NULL).
 static void glass_control(const Glass *gl, const FormWidget *fw, const flow_box_t *b, os64_gui_rect_t c,
-                          os64_gui_rect_t clip)
+                          os64_gui_rect_t clip, const yonder_field_ink_t *ink)
 {
     if (fw != NULL && control_ghost(fw)) {
         // A hidden ghost is one not placed yet, or one whose box or frame
@@ -31147,6 +31151,9 @@ static void glass_control(const Glass *gl, const FormWidget *fw, const flow_box_
         if (!os64_rect_intersect(at, cut, &drawn))
             return;
         plane_note_over(gl, drawn);
+        if (ink != NULL)
+            os64_ui_textfield_inks((os64_ui_textfield_t *)fw->w, ink->text & 0xffffffu, flow_alpha(ink->text),
+                                   ink->placeholder & 0xffffffu, flow_alpha(ink->placeholder));
         os64_ui_paint_widget_at(&g.ui, fw->w, gl->surf, at, cut);
         return;
     }
@@ -31811,12 +31818,13 @@ static const FormWidget *pane_widget(GlassPane *gp, const flow_box_t *b)
     return gp->widget;
 }
 
-static void pane_control(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os64_gui_rect_t clip)
+static void pane_control(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os64_gui_rect_t clip,
+                         const yonder_field_ink_t *ink)
 {
     GlassPane *gp = ctx;
     const FormWidget *fw = pane_widget(gp, b);
     for (int32_t k = 0; k < gp->n; k++)
-        glass_control(gp->now[k], fw, b, c, clip);
+        glass_control(gp->now[k], fw, b, c, clip, ink);
 }
 
 // paint.h's `focused`: whether the text field at box `b` of the pane's page
@@ -32602,10 +32610,11 @@ static void timed_canvas(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os64
         s_effects_past_video = true;
 }
 
-static void timed_control(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os64_gui_rect_t clip)
+static void timed_control(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os64_gui_rect_t clip,
+                          const yonder_field_ink_t *ink)
 {
     uint64_t began = cycles();
-    pane_control(ctx, b, c, clip);
+    pane_control(ctx, b, c, clip, ink);
     effect_counted("form controls", cycles_since(began));
 }
 

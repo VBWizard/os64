@@ -623,9 +623,13 @@ static void field_paint(os64_ui_widget_t *w, os64_draw_ctx_t *ctx,
 	if (tf->rescroll)
 		field_scroll_caret(tf, ui, &g);
 	int32_t origin = inner.x - tf->left_px;
+	// A bare field's text and placeholder are in the inks the app's paint
+	// handed in, since its paint laid the paper they are written on.
+	bool inked = tf->bare && tf->inks.inked;
 	if (tf->bare)
 		os64_ui_draw_run_over(ui, g.run, ui_role(w, OS64_FONT_ROLE_UI), &ctx->surf, inner,
-		                      origin, ty, t->field_fg, 255);
+		                      origin, ty, inked ? tf->inks.fg : t->field_fg,
+		                      inked ? tf->inks.fg_alpha : 255);
 	else
 		os64_ui_draw_run(ui, g.run, ui_role(w, OS64_FONT_ROLE_UI), &ctx->surf, inner,
 		                 origin, ty, tf->buf, tf->len, t->field_fg, t->field_bg);
@@ -634,14 +638,15 @@ static void field_paint(os64_ui_widget_t *w, os64_draw_ctx_t *ctx,
 	// lays nothing out (field_geom). One the face refuses is not drawn. Its
 	// colour is laid over the background this paint fills the field with,
 	// which is the disabled one for a field that is not enabled; a bare
-	// field's, at its alpha over the pixels already there.
+	// field's, in its ink at its alpha over the pixels already there.
 	void *ph = NULL;
 	if (tf->len == 0 && tf->placeholder_len > 0 &&
 	    os64_ui_run_resolve(ui, &w->run, ui_role(w, OS64_FONT_ROLE_UI), tf->placeholder,
 	                        tf->placeholder_len, &ph) == OS64_FONT_OK) {
 		if (tf->bare)
 			os64_ui_draw_run_over(ui, ph, ui_role(w, OS64_FONT_ROLE_UI), &ctx->surf, inner, inner.x,
-			                      ty, tf->placeholder_fg, tf->placeholder_alpha);
+			                      ty, inked ? tf->inks.placeholder_fg : tf->placeholder_fg,
+			                      inked ? tf->inks.placeholder_alpha : tf->placeholder_alpha);
 		else
 			os64_ui_draw_run(ui, ph, ui_role(w, OS64_FONT_ROLE_UI), &ctx->surf, inner, inner.x, ty,
 			                 tf->placeholder, tf->placeholder_len,
@@ -916,6 +921,16 @@ void os64_ui_textfield_bare(os64_ui_t *ui, os64_ui_textfield_t *tf, bool bare, i
 	tf->bare_bottom = bottom;
 	tf->rescroll = true;
 	os64_ui_mark_dirty(ui, &tf->w);
+}
+
+void os64_ui_textfield_inks(os64_ui_textfield_t *tf, uint32_t fg, uint8_t fg_alpha,
+                            uint32_t placeholder_fg, uint8_t placeholder_alpha)
+{
+	tf->inks.inked = true;
+	tf->inks.fg = fg;
+	tf->inks.fg_alpha = fg_alpha;
+	tf->inks.placeholder_fg = placeholder_fg;
+	tf->inks.placeholder_alpha = placeholder_alpha;
 }
 
 void os64_ui_textfield_select_all(os64_ui_t *ui, os64_ui_textfield_t *tf)

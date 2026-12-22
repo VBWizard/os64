@@ -2349,7 +2349,12 @@ static void paint_box(void *ctx, const flow_box_t *b)
         // What each of these draws changes with no tick to say so.
         if (b->control >= 0 && b->replaced) {
             spoil(p);
-            p->v->control(p->v->ctx, b, on_page(p, yonder_content_rect(b)), on_page(p, p->view));
+            // A field whose paper this painter laid writes on it in the
+            // inks a text run of the box would have, its value filled as
+            // the page's text is (text_fill).
+            yonder_field_ink_t ink = {text_fill(p, b->style), ink_of(p, b->style->placeholder_color)};
+            p->v->control(p->v->ctx, b, on_page(p, yonder_content_rect(b)), on_page(p, p->view),
+                          b->style->field != FLOW_FIELD_NONE ? &ink : NULL);
             // While focus styles are not matched, a focused field's ring is
             // drawn whatever `outline: none` says (DEBTS, "A focused text
             // field's ring ignores the page's focus styles").
