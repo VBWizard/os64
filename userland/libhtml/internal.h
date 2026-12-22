@@ -82,6 +82,9 @@ struct HDoc {
      * an ungrouped arena); zero marks a free slot. `retired` holds this
      * arena's replaced blocks that a group snapshot may still point at. */
     uint64_t version;
+    /* The moves of `version` that a STATE change of the focus bits alone
+     * made (os64_html_version_beyond_focus). */
+    uint64_t focus_moves;
     uint64_t pins[H_PINS];
     os64_html_pin_t pin_handles[H_PINS];    /* what os64_html_pin answered for each held slot */
     HBlock *retired;

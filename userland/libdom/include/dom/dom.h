@@ -1340,8 +1340,41 @@ os64_js_status_t os64_dom_focus_at(os64_dom_t *dom, const os64_html_node_t *node
  * after the person focused a field answers activeElement with it. It asks
  * no `commit`: the value a field's `change` is judged against is the one
  * the host kept when its focus reached the field. True when it took it;
- * false leaves the binding's focus as it was. */
+ * false leaves the binding's focus as it was. A binding's first word on
+ * the focus clears the bits os64_dom_focus_bare wrote, whatever it
+ * answers. */
 bool os64_dom_focus_adopt(os64_dom_t *dom, const os64_html_node_t *node);
+/* A key the window took for the page (a keydown, a modifier alone, typing
+ * into a widget): the last focus is no longer a press's, so a script's
+ * focus() shows its ring again (`:focus-visible`, FOCUS.md § 6). */
+void os64_dom_key_seen(os64_dom_t *dom);
+/* The window's word on whether the binding's document has the system's
+ * focus (the window holds it and the keyboard is in this document), true
+ * until the host says otherwise. Without it hasFocus() is false, the
+ * focused element keeps `:focus-within` and loses `:focus` and
+ * `:focus-visible`, and the focus events wait: a change sends the focused
+ * element's `focus` and `focusin` (a gain) or `blur` and `focusout` (a
+ * loss) as one task, `*ran` saying whether one ran. */
+os64_js_status_t os64_dom_window_focus(os64_dom_t *dom, bool has, bool *ran, os64_js_outcome_t *outcome);
+/* The window's word as the binding holds it (os64_dom_window_focus's
+ * last, true before any), so a host can tell a word that would change
+ * nothing without beginning a task for it. False for no binding. */
+bool os64_dom_window_has_focus(const os64_dom_t *dom);
+/* A document with no binding, whose focus is the window's alone: its
+ * focus state bits written for `node` (NULL: no element) as a person's
+ * focus of it writes them, `:focus` and `:focus-visible` only while
+ * `window` (the window's word, as os64_dom_window_focus takes it), and
+ * `:focus-visible` when `pointer` is false (the last focus was a key's) or
+ * the element takes typing. Every other focus bit in the document's tree
+ * is cleared; one that stands already is not written again. A binding
+ * made for the document later starts from none of them
+ * (os64_dom_focus_adopt). */
+void os64_dom_focus_bare(const os64_html_document_t *doc, const os64_html_node_t *node, bool pointer, bool window);
+/* The focus's part of the rendering update, after the frame callbacks: a
+ * focused element that is no longer focusable (made disabled, hidden or
+ * inert) is let go with its `blur` and `focusout`, and a removal no
+ * script's verb answered is answered, as one task (`*ran`). */
+os64_js_status_t os64_dom_focus_step(os64_dom_t *dom, bool *ran, os64_js_outcome_t *outcome);
 /* How many listeners and event handlers the host's dispatches have called
  * since the binding was made: read before and after a dispatch, it says
  * whether anything heard it, where os64_dom_listens says only that

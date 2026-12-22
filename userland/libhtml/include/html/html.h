@@ -550,6 +550,11 @@ void os64_html_holders(const os64_html_document_t *doc, const os64_html_node_t *
                        os64_html_holders_t *out);
 void os64_html_release(const os64_html_document_t *doc, const os64_html_node_t *node);
 uint64_t os64_html_version(const os64_html_document_t *doc);
+/* The version less the moves a STATE change of the focus bits alone made
+ * (FOCUS, FOCUS_VISIBLE, FOCUS_WITHIN): it moves with every other change,
+ * so a reader that never reads those bits keeps what it derived while it
+ * stands still. NULL answers zero. */
+uint64_t os64_html_version_beyond_focus(const os64_html_document_t *doc);
 /* How many times any document of this program has been made or has moved
  * its version: one compare tells a reader holding many documents that none
  * of them has a version it has not seen. */

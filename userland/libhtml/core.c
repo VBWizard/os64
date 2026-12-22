@@ -524,6 +524,10 @@ uint64_t os64_html_version(const os64_html_document_t *doc)
 {
     return doc ? ((const HDoc *)doc)->version : 0;
 }
+uint64_t os64_html_version_beyond_focus(const os64_html_document_t *doc)
+{
+    return doc ? ((const HDoc *)doc)->version - ((const HDoc *)doc)->focus_moves : 0;
+}
 bool d_form_input(const HNode *node)
 {
     if (node->kind != OS64_HTML_ELEMENT || node->ns != OS64_HTML_NS_HTML ||
