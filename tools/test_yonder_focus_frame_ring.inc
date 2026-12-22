@@ -148,6 +148,106 @@ static void fr_case(bool modern, bool same, FrWay way)
     frames_load_drop();
 }
 
+/* DEBTS "A script's focus() into another document of the window is a turn
+ * late": these PIN today's answers, read right after the call and at the
+ * next turn, so the slice that pays the debt knows what flips. Chrome 159
+ * (m9 in the kit) answers in the call: the target matches :focus, both
+ * activeElements have moved, the target's document says hasFocus() and
+ * the other says it does not, and the six events have fired in the call,
+ * the left element's blur and focusout, its window's blur, the reached
+ * window's focus, the target's focus and focusin. yonder, right after the
+ * call, has moved only the target document's own focused element, so its
+ * activeElement names the target: the target is not :focus, the left
+ * element still is, the left document's activeElement and both hasFocus()
+ * answer as before the call. A SPLIT state, which DEBTS names. At the next turn
+ * everything has moved and the six events have fired in Chrome's order;
+ * cross-origin, the parent hears its three. Direction one: the parent's
+ * key handler focuses the frame's field while the parent's field is
+ * focused. Direction two: a press on the frame's field, whose click posts
+ * the parent, whose message handler focuses the parent's field. */
+#define FR_LATE_PARENT "<input id=pa style=position:absolute;left:500px;top:20px;width:100px;height:20px;margin:0>" \
+    "<p id=after>-</p><p id=later>-</p><p id=rd>rd</p><script>const fr=document.getElementById('a');var L=[];" \
+    "const nm=n=>n?(n.id||n.nodeName.toLowerCase()):'-';" \
+    "function hook(d,w,tag){for(const t of ['focus','blur','focusin','focusout']){" \
+    "d.addEventListener(t,e=>L.push(tag+t+' '+nm(e.target)),true);" \
+    "w.addEventListener(t,e=>{if(e.target===w)L.push(tag+'window '+t)})}}" \
+    "hook(document,window,'P:');var hooked=false;" \
+    "function frameHook(){if(hooked)return;hooked=true;try{hook(fr.contentDocument,fr.contentWindow,'F:')}catch(e){}}" \
+    "function st(){const pa=document.getElementById('pa');" \
+    "let s='pa='+(pa.matches(':focus')?'F':'-')+' pact='+nm(document.activeElement)+' phas='+document.hasFocus();" \
+    "try{const d=fr.contentDocument,ff=d.getElementById('ff');" \
+    "s+=' ff='+(ff.matches(':focus')?'F':'-')+' fact='+nm(d.activeElement)+' fhas='+d.hasFocus()}catch(e){s+=' cross'}" \
+    "return s}" \
+    "function settle(){document.getElementById('after').textContent=st()+' | '+L.join(',');L=[]}" \
+    "document.addEventListener('keydown',e=>{if(e.key==='q'){frameHook();L=[];" \
+    "fr.contentDocument.getElementById('ff').focus();settle();e.preventDefault()}});" \
+    "addEventListener('message',e=>{if(e.data==='pa'){frameHook();L=[];document.getElementById('pa').focus();settle()}});" \
+    "document.getElementById('rd').onclick=()=>{document.getElementById('later').textContent=st()+' | '+L.join(',')}" \
+    "</script>"
+
+/* The text of `id` in `doc`, its first child's, "" for none. */
+static const char *fr_text(const os64_html_document_t *doc, const char *id)
+{
+    const os64_html_node_t *n = probe_id_in(doc, id);
+    return n && n->first_child && n->first_child->kind == OS64_HTML_TEXT ? n->first_child->text : "";
+}
+
+static void fr_late_case(bool same, bool into_frame)
+{
+    char name[400], what[200];
+    const char *url = same ? "https://fixture.test/fr-child" : "https://other.test/fr-child";
+    Page *a = fi_page_around("", FR_LATE_PARENT, url, into_frame ? FR_CHILD : FR_CHILD_TELLS, true);
+    snprintf(what, sizeof(what), "a turn late (%s origin, %s)", same ? "same" : "another",
+             into_frame ? "the parent focuses the frame's field" : "the parent focuses its own field from the frame");
+    if (a == NULL || fi_widget(a, "ff") == NULL) {
+        check(false, fi_name(name, sizeof(name), "the late frame is laid out with its field's widget"));
+        frames_load_drop();
+        return;
+    }
+    g.running = true;
+    g.view.cls = &kViewClass;
+    g.root.bounds = g.view.bounds;
+    forms_place();
+    /* Direction one starts at the parent's field; two at the frame's. */
+    if (into_frame) {
+        fi_ui_click(510, 30);
+        fi_settle();
+        fi_key('q');
+    } else {
+        fi_ui_click(104 + 60, 54 + 32);
+    }
+    for (int i = 0; i < 3; i++)
+        fi_settle();
+    const char *after = fr_text(page_doc(&g.page), "after");
+    os64_dom_event_t click = {.type = "click", .bubbles = true};
+    os64_js_outcome_t outcome;
+    yonder_scripts_dispatch(g.page.scripts, probe_id_in(page_doc(&g.page), "rd"), &click, NULL, &outcome);
+    const char *later = fr_text(page_doc(&g.page), "later");
+    const char *want_after, *want_later;
+    if (into_frame) {
+        want_after = "pa=F pact=pa phas=true ff=- fact=ff fhas=false | ";
+        want_later = "pa=- pact=a phas=true ff=F fact=ff fhas=true | "
+                     "P:blur pa,P:focusout pa,P:window blur,F:window focus,F:focus ff,F:focusin ff";
+    } else if (same) {
+        want_after = "pa=- pact=pa phas=true ff=F fact=ff fhas=true | ";
+        want_later = "pa=F pact=pa phas=true ff=- fact=body fhas=false | "
+                     "F:blur ff,F:focusout ff,F:window blur,P:window focus,P:focus pa,P:focusin pa";
+    } else {
+        want_after = "pa=- pact=pa phas=true cross | ";
+        want_later = "pa=F pact=pa phas=true cross | P:window focus,P:focus pa,P:focusin pa";
+    }
+    char claim[320];
+    snprintf(claim, sizeof(claim), "%s: right after the call (DEBTS: a turn late)", what);
+    check(strcmp(after, want_after) == 0, fi_name(name, sizeof(name), claim));
+    if (strcmp(after, want_after) != 0)
+        printf("  after: %s\n", after);
+    snprintf(claim, sizeof(claim), "%s: at the next turn, Chrome's order (DEBTS: a turn late)", what);
+    check(strcmp(later, want_later) == 0, fi_name(name, sizeof(name), claim));
+    if (strcmp(later, want_later) != 0)
+        printf("  later: %s\n", later);
+    frames_load_drop();
+}
+
 static void focus_frame_ring_cases(void)
 {
     if (!s_frames_switch)
@@ -161,6 +261,9 @@ static void focus_frame_ring_cases(void)
                 if ((same || (way != FR_PARENT_SCRIPT && way != FR_XDOC_PLAIN)) &&
                     (modern || way == FR_TAB || way == FR_PRESS))
                     fr_case(modern != 0, same != 0, way);
+    fr_late_case(true, true);
+    fr_late_case(true, false);
+    fr_late_case(false, false);
     s_started_cycles = started_cycles;
     s_started_us = started_us;
     clock_step = step_was;

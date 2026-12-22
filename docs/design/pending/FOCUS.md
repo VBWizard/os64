@@ -655,16 +655,20 @@ and Space on what has no widget are booked (§ 11).
 move from one document to another is completed by yonder as today, inside
 the press task: the element's `blur` in the document left, the windows'
 `blur` and `focus`, then the element's steps in the document reached. A
-SCRIPT's move into another document runs in the other order: the reached
-element's steps run in the call (its `focus` and `focusin` fire first),
-and the `blur` in the document left and the windows' events come after the
-task, at the next window event (focus_to_dom's IN_BLUR and
-focus_page_move); until then the parent's `activeElement` still names its
-old element. That order is booked in DEBTS.md for F3, as is the one
-`change` such a move loses (one commit value, `g.commit_node`, for the
-whole window). An ancestor's `activeElement` is the iframe holding the
-focus, answered through `options.focus` as today. F3 moves all of it into
-libdom.
+SCRIPT's move into another document is queued: in the call the reached
+document's binding focuses the target without the window's word, so it
+sends nothing and lights only `:focus-within`, and its `activeElement`
+moves; the `blur` in the document left, the windows' events, and the
+target's `focus` and `focusin` with its `:focus` come at the next turn,
+in that order, when yonder runs the inputs `focus_to_dom` and
+`focus_page_move` queued and `focus_state_sync` gives the target its
+word. Until then a script reads a split state. DEBTS.md's row "A
+script's `focus()` into another document of the window is a turn late"
+is the record, with what each read answers; the one `change` such a move
+loses (one commit value, `g.commit_node`, for the whole window) has a row
+of its own.
+An ancestor's `activeElement` is the iframe holding the focus, answered
+through `options.focus` as today. F3 moves all of it into libdom.
 
 Host tests: a new `tools/test_dom_focus.inc` with one case per row of § 1
 that F1 covers (c01 to c13, c16, c17, c21, d01 to d06, d10) and § 2's
@@ -743,8 +747,8 @@ leaves it out.
   editability inherited from above its parent is not read (§ 2).
 - **Keys at a control whose widget is hidden** go to the view and, not
   prevented, scroll the page (§ 3).
-- **A script's `focus()` into another document**: its order, and the
-  `change` it loses (§ 10 Frames in F1); F3 pays both.
+- **A script's `focus()` into another document**: a turn late, its order
+  kept, and the `change` it loses (§ 10 Frames in F1); F3 pays both.
 - **`:hover` and `:active`**: the existing row narrows to them.
 - **A `:focus-within` rule left of a combinator** restyles subtrees, the
   page's when it sits on the root (§ 6's honest cost).
