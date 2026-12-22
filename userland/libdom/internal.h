@@ -1780,8 +1780,20 @@ JSValue d_canvas_method(JSContext *ctx, JSValueConst self, JSValue *data, d_canv
 void d_images_moved(os64_dom_t *dom);
 /* Before `node` goes under `parent` (dom, the parent's owner): when it
  * comes from another document, d_images_moved for the binding it leaves and
- * the one it enters. */
-void d_documents_moved(os64_dom_t *dom, const os64_html_node_t *parent, const os64_html_node_t *node);
+ * the one it enters, and in *moved what d_documents_committed needs to
+ * reject the decodes its images' old binding kept, once the move is made:
+ * `node`, or a fragment's children, which end up before `stop`. A move
+ * refused (NotFoundError, HierarchyRequestError, memory) leaves them
+ * pending. */
+typedef struct DMoved {
+    const os64_html_node_t *first, *stop;
+    bool one;
+    os64_dom_t *from;
+} DMoved;
+void d_documents_moved(os64_dom_t *dom, const os64_html_node_t *parent, const os64_html_node_t *node,
+                       const os64_html_node_t *stop, DMoved *moved);
+/* After the verb: its status, and the decodes rejected when it moved. */
+void d_documents_committed(const DMoved *moved, int64_t status);
 /* The record of the node's wrapper, the wrapper made when it has none, and
  * the wrapper itself in *held, which the caller frees when it is done with
  * the record. NULL with an exception pending when it could not be made. */

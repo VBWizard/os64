@@ -4,7 +4,8 @@
  * image already complete (and rejected if the source changed first); kept
  * for a pending one until the host's report after its load or error
  * (os64_dom_image_settle), rejected at once by a change of source, a move
- * to another document by adoption or insertion, a picture gaining or
+ * to another document by adoption or insertion (an insertion refused
+ * moves nothing and keeps them), a picture gaining or
  * losing the img, or a change to what a source before it in a picture
  * chooses by (srcset, sizes, media, type), or a script taking its last
  * source away, rejected at the next report by a change made with no
@@ -131,6 +132,14 @@ static void members_decode_cases(void)
         "var o=document.implementation.createHTMLDocument('');"
         "var ins=document.createElement('img');ins.src='later';document.body.append(ins);note('inserted',ins.decode());"
         "o.body.append(ins);"
+        /* An insertion into another document that is refused moves nothing,
+         * and the decode stays kept (Codex 937 round 3). */
+        "function img(k){var i=document.createElement('img');i.src='later';document.body.append(i);note(k,i.decode());return i;}"
+        "throws('NotFoundError',()=>o.body.insertBefore(img('beforeRefused'),o.createElement('span')));"
+        "throws('NotFoundError',()=>o.body.replaceChild(img('replaceRefused'),o.createElement('span')));"
+        "var ref=o.body.appendChild(o.createElement('span'));o.body.insertBefore(img('before'),ref);"
+        "o.body.replaceChild(img('replace'),ref);"
+        "var fr=document.createDocumentFragment();fr.append('t',img('fragment'));o.body.append(fr);"
         "for(const how of ['replaceChildren','innerHTML','textContent']){var pc=document.createElement('picture');"
         "pc.append(document.createElement('source'));var pi=document.createElement('img');pi.src='later';pc.append(pi);"
         "pc.append(document.createElement('source'));document.body.append(pc);note(how,pi.decode());"
@@ -140,6 +149,10 @@ static void members_decode_cases(void)
         "members: decode across an insertion and a picture emptied");
     dom_script(&f, MEMBERS_ASSERT
         "assert(got.inserted==='EncodingError','inserted into another document rejects: '+got.inserted);"
+        "assert(got.before==='EncodingError'&&got.replace==='EncodingError'&&got.fragment==='EncodingError',"
+        "'insertBefore, replaceChild and a fragment into another document reject: '+[got.before,got.replace,got.fragment]);"
+        "assert(got.beforeRefused==='pending'&&got.replaceRefused==='pending',"
+        "'a refused insertion keeps the decode: '+[got.beforeRefused,got.replaceRefused]);"
         "assert(got.replaceChildren==='EncodingError'&&got.innerHTML==='EncodingError'&&got.textContent==='EncodingError',"
         "'a picture emptied rejects: '+[got.replaceChildren,got.innerHTML,got.textContent]);",
         "members: decode's insertion and picture rows");
@@ -152,7 +165,9 @@ static void members_decode_cases(void)
                "members: a change with no script running settles nothing");
     decode_later = OS64_DOM_IMAGE_READY;
     decode_report(&f, false);
-    dom_script(&f, MEMBERS_ASSERT "assert(got.host==='EncodingError','the next report rejects: '+got.host);",
+    dom_script(&f, MEMBERS_ASSERT "assert(got.host==='EncodingError','the next report rejects: '+got.host);"
+               "assert(got.beforeRefused==='resolved'&&got.replaceRefused==='resolved',"
+               "'a decode a refused insertion kept resolves at the load: '+[got.beforeRefused,got.replaceRefused]);",
                "members: the report after a change with no script running rejects");
     /* A script that takes a pending image's last source away, by removing
      * src, setting it empty or removing a picture's only source, rejects
