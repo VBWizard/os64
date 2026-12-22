@@ -59,6 +59,8 @@ static void members_small_cases(void)
         "assert(document.body.customElementRegistry===customElements&&document.customElementRegistry===customElements);"
         "var host=document.createElement('div');var root=host.attachShadow({mode:'closed'});"
         "assert(root.customElementRegistry===customElements,'a shadow root');"
+        "var sget=own(ShadowRoot.prototype,'customElementRegistry').get;"
+        "throws('TypeError',()=>sget.call(document.createDocumentFragment()));throws('TypeError',()=>sget.call(host));"
         "var svg=document.createElementNS('http://www.w3.org/2000/svg','svg');assert(svg.customElementRegistry===customElements);"
         "var other=document.implementation.createHTMLDocument('');"
         "assert(other.customElementRegistry===null&&other.body.customElementRegistry===null,'no window: null');"

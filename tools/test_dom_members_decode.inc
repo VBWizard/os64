@@ -3,9 +3,11 @@
  * refused image, a windowless document; settled at a microtask for an
  * image already complete (and rejected if the source changed first); kept
  * for a pending one until the host's report after its load or error
- * (os64_dom_image_settle), rejected at once by a change of source or a
- * move to another document, untouched by removal, and let go unsettled by
- * a closing binding. */
+ * (os64_dom_image_settle), rejected at once by a change of source, a move
+ * to another document by adoption or insertion, or a picture gaining or
+ * losing the img, rejected at the next report by a change made with no
+ * script running, untouched by removal, and let go unsettled by a closing
+ * binding. */
 
 #include <dom/canvas.h>
 
@@ -109,6 +111,37 @@ static void members_decode_cases(void)
         "assert(got.kept==='resolved'&&got.removed==='resolved'&&got.same==='resolved','a loaded image resolves what it kept');"
         "assert(order.join()==='one,two','in call order: '+order.join());",
         "members: decode's pending rows, after the report");
+    /* A move by insertion into another document rejects; so does a picture
+     * losing its children however they go, each removed one at a time (a
+     * change record lists several only for a drained fragment). */
+    decode_later = OS64_DOM_IMAGE_PENDING;
+    dom_script(&f, MEMBERS_ASSERT
+        "var o=document.implementation.createHTMLDocument('');"
+        "var ins=document.createElement('img');ins.src='later';document.body.append(ins);note('inserted',ins.decode());"
+        "o.body.append(ins);"
+        "for(const how of ['replaceChildren','innerHTML','textContent']){var pc=document.createElement('picture');"
+        "pc.append(document.createElement('source'));var pi=document.createElement('img');pi.src='later';pc.append(pi);"
+        "pc.append(document.createElement('source'));document.body.append(pc);note(how,pi.decode());"
+        "if(how==='replaceChildren')pc.replaceChildren();else pc[how]='';}"
+        "var host=document.createElement('img');host.id='hostchange';host.src='later';document.body.append(host);"
+        "note('host',host.decode());",
+        "members: decode across an insertion and a picture emptied");
+    dom_script(&f, MEMBERS_ASSERT
+        "assert(got.inserted==='EncodingError','inserted into another document rejects: '+got.inserted);"
+        "assert(got.replaceChildren==='EncodingError'&&got.innerHTML==='EncodingError'&&got.textContent==='EncodingError',"
+        "'a picture emptied rejects: '+[got.replaceChildren,got.innerHTML,got.textContent]);",
+        "members: decode's insertion and picture rows");
+    /* A change made with no script running marks the kept decodes, and
+     * the next report rejects them. */
+    os64_html_node_t *changed = native_id(f.document->document, "hostchange");
+    check(changed != NULL && os64_page_node_set_attr(f.state, changed, "src", "later2", 6, false) == OS64_HTML_OK,
+          "members: the host changes an img's source between scripts");
+    dom_script(&f, MEMBERS_ASSERT "assert(got.host==='pending','marked, not yet settled');",
+               "members: a change with no script running settles nothing");
+    decode_later = OS64_DOM_IMAGE_READY;
+    decode_report(&f, false);
+    dom_script(&f, MEMBERS_ASSERT "assert(got.host==='EncodingError','the next report rejects: '+got.host);",
+               "members: the report after a change with no script running rejects");
     /* A failed request rejects; a binding closing with decodes kept lets
      * them go (fixture_free accounts for every byte). */
     decode_later = OS64_DOM_IMAGE_PENDING;

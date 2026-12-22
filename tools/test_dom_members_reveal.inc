@@ -2,15 +2,18 @@
  * state § 3.1 and its lifecycle table): the argument converted as WebIDL
  * converts the union, one `reveal` call a scroll, the promise settled at
  * the binding's next view step and not before, a step owed whatever moved,
- * a rejected promise for a bad enum, the view alone moved by a provider
- * with no `reveal`, and the promises let go unsettled by a closing
- * binding. Uses test_dom_view.inc's fake view. */
+ * no call for a target outside the window's tree and one for a connected
+ * element with no box, a rejected promise for a bad enum or a failed
+ * scroll, the budget's stop thrown and never taken as a rejection, the
+ * view alone moved by a provider with no `reveal`, and the promises let
+ * go unsettled by a closing binding. Uses test_dom_view.inc's fake view. */
 
 typedef struct {
     ViewFake view;
     unsigned reveals;
     os64_dom_reveal_t how;
     const os64_html_node_t *element;
+    bool unlaid;    /* answer that no current layout could be made */
 } RevealFake;
 
 static bool fake_reveal(void *opaque, const os64_html_node_t *element, const os64_dom_reveal_t *how,
@@ -21,7 +24,7 @@ static bool fake_reveal(void *opaque, const os64_html_node_t *element, const os6
     r->how = *how;
     r->element = element;
     cost->layouts = 1;
-    return true;
+    return !r->unlaid;
 }
 
 static void fake_reveal_read(void *opaque, os64_dom_view_t *out)
@@ -95,6 +98,33 @@ static void members_reveal_cases(void)
     check(os64_dom_view_owed(f.binding), "members: a call owes a view step");
     while (reveal_step(&f)) {}
     check(!os64_dom_view_owed(f.binding), "members: the step pays what the calls owed");
+    /* A target outside the window's tree (detached, or an element of a
+     * document of its own) asks the host nothing; a connected element with
+     * no box is asked about, since knowing it has none takes the layout.
+     * Each promise settles at the step. */
+    unsigned asked = r.reveals;
+    dom_script(&f, "globalThis.gone=[];document.createElement('div').scrollIntoView().then(()=>gone.push('detached'));"
+               "document.implementation.createHTMLDocument('x').body.scrollIntoView()"
+               ".then(()=>gone.push('own document'));var n=document.createElement('div');n.id='none';"
+               "n.style.display='none';document.body.appendChild(n);n.scrollIntoView().then(()=>gone.push('no box'));",
+               "members: scrollIntoView outside the window's tree");
+    check(r.reveals == asked + 1 && r.element == native_id(f.document->document, "none"),
+          "members: a target outside the window's tree asks the host nothing, a connected one with no box is asked");
+    check(os64_dom_view_owed(f.binding), "members: and every promise waits for the step");
+    dom_script(&f, MEMBERS_ASSERT "assert(gone.join()==='',gone.join());", "members: pending until the step");
+    while (reveal_step(&f)) {}
+    dom_script(&f, MEMBERS_ASSERT "assert(gone.join()==='detached,own document,no box',gone.join());"
+               "document.getElementById('none').remove();", "members: all settled at the step");
+    /* A failure making the scroll rejects: scrollIntoView never throws a
+     * catchable error. */
+    r.unlaid = true;
+    dom_script(&f, MEMBERS_ASSERT "globalThis.unlaid=[];var p=document.body.scrollIntoView();"
+               "assert(p instanceof Promise,'a promise, not a throw');p.then(()=>unlaid.push('resolved'),e=>unlaid.push(e.name));",
+               "members: no layout to be had");
+    r.unlaid = false;
+    dom_script(&f, MEMBERS_ASSERT "assert(unlaid.join()==='InvalidStateError',unlaid.join());",
+               "members: no layout to be had rejects with InvalidStateError");
+    while (reveal_step(&f)) {}
     /* The dictionary's members, read in its order; a bad enum is a rejected
      * promise, and nothing is revealed or kept. */
     unsigned before = r.reveals;
@@ -157,6 +187,32 @@ static void members_reveal_cases(void)
     dom_script(&f, "for(let i=0;i<3;i++)document.body.scrollIntoView().then(()=>{throw Error('settled')});",
                "members: owed at close");
     fixture_free(&f);
+
+    /* A dictionary getter the budget stops: the stop stays uncatchable and
+     * the call throws it, so the statement after never runs; taken as a
+     * rejection it would be a value the page goes on past. */
+    DomFixture stop = fixture_new(NULL);
+    if (!fixture_ready(&stop)) return;
+    os64_js_outcome_t outcome;
+    JSContext *ctx = os64_js_context(stop.runtime, OS64_JS_ABI_ID, &outcome);
+    dom_clock_step = 600000;
+    const char *source = "globalThis.after='before';document.body.scrollIntoView({get block(){for(;;){}}});"
+                         "globalThis.after='ran';";
+    check(os64_js_run(stop.runtime, source, strlen(source), "reveal-overrun", &outcome) == OS64_JS_LIMIT,
+          "members: a getter past the budget is the run's limit");
+    dom_clock_step = 0;
+    if (ctx != NULL) {
+        JSValue global = JS_GetGlobalObject(ctx);
+        JSValue value = JS_GetPropertyStr(ctx, global, "after");
+        const char *after = JS_ToCString(ctx, value);
+        JS_FreeValue(ctx, value);
+        check(after != NULL && !strcmp(after, "before"),
+              "members: scrollIntoView throws the budget's stop, never rejects with it");
+        JS_FreeCString(ctx, after);
+        JS_FreeValue(ctx, global);
+    }
+    check(ctx != NULL, "members: the overrun's context");
+    fixture_free(&stop);
 
     /* With the switch off there is no scrollIntoView. */
     os64_dom_options_t options = os64_dom_default_options();

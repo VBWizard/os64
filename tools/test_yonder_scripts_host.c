@@ -7464,7 +7464,7 @@ static void geometry_cases(void)
     check(passed!=NULL && os64_streq(passed->value,"yes"), "geometry script reaches every numeric assertion");
     check(strstr(g.status_text,"forced 2 layouts") != NULL, "status reports forced layouts and repeated reads reuse them");
     s_diag.on=false;
-    os64_dom_geometry_t value;
+    os64_dom_geometry_t value={0};
     const os64_html_node_t *fixed=probe_id("fixed");
     check(yonder_geometry_snapshot(g.page.way.doc,g.page.tree,fixed,800,600,1000,
           (flow_point_t){7,9},&value) && value.x==11 && value.y==13 &&
@@ -7478,6 +7478,41 @@ static void geometry_cases(void)
     check(yonder_geometry_snapshot(g.page.way.doc,g.page.tree,box,800,600,2000,
           (flow_point_t){0,0},&value) && value.width==150 && value.client_width==146 &&
           value.offset_left==20, "geometry unzooms device layout to CSS pixels");
+    probe_drop();
+}
+
+// An img's x and y and a mouse event's layer origin, against Chrome 159's
+// answers for the same page scrolled 500 (slice 4a's captures): x and y are
+// the border edge against the view's corner, a fixed box where it sits in
+// the view, transforms ignored; the layer origin is in page coordinates, a
+// fixed box's place in the view plus the scroll, and two static levels
+// below a positioned box it is that box's border edge.
+static void geometry_layer_cases(void)
+{
+    probe_page("<!doctype html><style>body{margin:0;height:3000px}</style>"
+        "<div id=f style=\"position:fixed;left:10px;top:10px;width:100px;height:100px\"></div>"
+        "<img id=fi style=\"position:fixed;left:200px;top:10px;width:20px;height:20px\">"
+        "<img id=b2 style=\"position:absolute;left:33px;top:44px;width:20px;height:20px;border:2px solid red\">"
+        "<div style=\"position:absolute;left:100px;top:100px;transform:translate(10px,20px)\">"
+        "<img id=tr style=\"display:block;width:20px;height:20px;margin-top:5px\"></div>"
+        "<div id=p style=\"position:absolute;left:50px;top:240px;border:3px solid;padding:7px;width:200px;height:100px\">"
+        "<div><div id=deep style=\"height:50px\"></div></div></div>",false);
+    const flow_point_t scrolled={0,500},top={0,0};
+    struct { const char *id; flow_point_t scroll; bool layer; int32_t x, y; } kWant[]={
+        {"fi",scrolled,false,200,10},{"b2",scrolled,false,33,-456},{"b2",top,false,33,44},
+        {"tr",scrolled,false,100,-395},{"tr",top,false,100,105},
+        {"f",scrolled,true,10,510},{"deep",scrolled,true,50,240},{"deep",top,true,50,240},
+    };
+    for(size_t i=0;i<sizeof(kWant)/sizeof(kWant[0]);i++) {
+        os64_dom_geometry_t value={.need=kWant[i].layer?OS64_DOM_NEED_LAYER:OS64_DOM_NEED_BOXES};
+        bool read=yonder_geometry_snapshot(g.page.way.doc,g.page.tree,probe_id(kWant[i].id),800,600,1000,
+                                           kWant[i].scroll,&value);
+        int32_t x=kWant[i].layer?value.layer_x:value.layout_x,y=kWant[i].layer?value.layer_y:value.layout_y;
+        if(!read||x!=kWant[i].x||y!=kWant[i].y)
+            fprintf(stderr,"geometry: %s scrolled %d %s %d,%d (want %d,%d)\n",kWant[i].id,(int)kWant[i].scroll.y,
+                    kWant[i].layer?"layer":"x,y",x,y,kWant[i].x,kWant[i].y);
+        check(read&&x==kWant[i].x&&y==kWant[i].y,"geometry: an img's x,y and the layer origin answer as Chrome's");
+    }
     probe_drop();
 }
 
@@ -7598,7 +7633,7 @@ static void geometry_pseudo_cases(void)
 static void geometry_body_cases(void)
 {
     probe_page("<!doctype html><div id=box style='height:20px'></div>",false);
-    os64_dom_geometry_t value;
+    os64_dom_geometry_t value={0};
     check(yonder_geometry_snapshot(g.page.way.doc,g.page.tree,probe_id("box"),800,600,1000,
         (flow_point_t){0,0},&value) && value.offset_parent==g.page.way.doc->body &&
         value.offset_left==8 && value.offset_top==8,
@@ -7798,7 +7833,7 @@ static void geometry_publish_cases(void)
     g.view.bounds.w=400;
     g.relayout_due=true;
     g.sy=1000000;
-    os64_dom_geometry_t value;
+    os64_dom_geometry_t value={0};
     check(script_geometry(g.page.way.doc,probe_id("field"),&value),"geometry forces a pending resize layout");
     const flow_box_t *box=flow_box_for(g.page.tree,probe_id("field"));
     os64_gui_rect_t rect=flow_box_doc_rect(box,scroll_now());
@@ -7826,7 +7861,7 @@ static void geometry_scroll_cases(void)
     check(outer>=0 && inner>=0,"geometry nested scroll frames exist");
     flow_scroll_set(g.page.tree,outer,(flow_point_t){0,30});
     flow_scroll_set(g.page.tree,inner,(flow_point_t){0,40});
-    os64_dom_geometry_t value;
+    os64_dom_geometry_t value={0};
     check(yonder_geometry_snapshot(g.page.way.doc,g.page.tree,probe_id("target"),800,600,1000,
         (flow_point_t){0,0},&value) && value.y==230 && value.offset_top==300,
         "nested scrolling moves viewport rect without changing offset position");
@@ -7848,7 +7883,7 @@ static void geometry_fragment_cases(void)
     probe_page("<!doctype html><style>html,body{margin:0;padding:0}"
         "#wrap{width:40px}#target{font-size:16px}"
         "</style><div id=wrap><span id=target>aaaa aaaa aaaa</span></div>",false);
-    os64_dom_geometry_t value;
+    os64_dom_geometry_t value={0};
     check(yonder_geometry_snapshot(g.page.way.doc,g.page.tree,probe_id("target"),800,600,1000,
         (flow_point_t){0,0},&value) && value.height>16 && value.width<=40 &&
         value.offset_height==value.height && value.client_width==0 && value.client_height==0,
@@ -20002,6 +20037,14 @@ static void frames_reveal_cases(void) {
     (void)frames_lay_all();
     check(a!=NULL && a->frame_scroll.y>2800 && g.sy>1900 && g.sy<2200,
           "frames reveal: the frame's view, then the page's to the element in the frame's box");
+    // The promise is the member's realm's, the frame's, as Chrome 159
+    // answers for a frame's element called from its parent.
+    check(frames_js("var w=document.getElementById('a').contentWindow,e=w.document.getElementById('far');"
+                    "var p=e.scrollIntoView(),q=w.document.createElement('img').decode();q.catch(function(){});"
+                    "document.getElementById('out').textContent=[p instanceof w.Promise,p instanceof Promise,"
+                    "q instanceof w.Promise,q instanceof Promise].join()") &&
+          probe_text_is("out","true,false,true,false"),
+          "frames reveal: a frame's member makes its promise in the frame's realm");
     // checkVisibility in a frame: its own document's facts, and false in
     // every way once its frame element is not rendered in the page.
     check(frames_js("var f=document.getElementById('a'),e=f.contentDocument.getElementById('far'),V={checkVisibilityCSS:true};"
@@ -22859,6 +22902,7 @@ int main(void)
     hover_batch_cases();
     classic_hover_profile();
     geometry_cases();
+    geometry_layer_cases();
     hit_cases();
     range_rect_cases();
     svg_fill_hit_cases();
