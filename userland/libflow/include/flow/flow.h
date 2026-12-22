@@ -294,6 +294,9 @@ typedef enum { FLOW_TABLE_AUTO = 0, FLOW_TABLE_FIXED } flow_table_layout_t;
 typedef enum { FLOW_FLOAT_NONE = 0, FLOW_FLOAT_LEFT, FLOW_FLOAT_RIGHT } flow_float_t;
 typedef enum { FLOW_CONTENT_BOX = 0, FLOW_BORDER_BOX } flow_box_sizing_t;
 typedef enum { FLOW_REPEAT = 0, FLOW_REPEAT_X, FLOW_REPEAT_Y, FLOW_NO_REPEAT } flow_repeat_t;
+// What a background picture is placed against (Backgrounds 3 § 3.5). Kept
+// to be read back; every layer is drawn as SCROLL (DEBTS.md).
+typedef enum { FLOW_ATTACH_SCROLL = 0, FLOW_ATTACH_FIXED, FLOW_ATTACH_LOCAL } flow_attachment_t;
 typedef enum { FLOW_FIT_LENGTHS = 0, FLOW_FIT_COVER, FLOW_FIT_CONTAIN } flow_bg_fit_t;
 // A box a layer is placed in or cut to; NO_CLIP is a mask's clip that cuts
 // to nothing (Masking 1 § 7.5), never a background's.
@@ -683,14 +686,16 @@ typedef struct {
 } flow_bg_size_t;
 
 // Each background property's list (§ 3.1). The images say how many layers
-// there are; a shorter list is repeated to fill them, a longer one cut.
+// there are; a shorter list is repeated to fill them, a longer one cut. A
+// mask's lists have no attachment (NULL, 0).
 typedef struct {
     const flow_bg_image_t *image;
     const flow_repeat_t *repeat;
     const flow_length_t *x, *y;
     const flow_bg_size_t *size;
     const flow_edge_t *origin, *clip;
-    int32_t nimage, nrepeat, nx, ny, nsize, norigin, nclip;
+    const flow_attachment_t *attachment;
+    int32_t nimage, nrepeat, nx, ny, nsize, norigin, nclip, nattachment;
 } flow_backgrounds_t;
 
 // How a mask layer is laid onto the layers below it (Masking 1 § 7.8):

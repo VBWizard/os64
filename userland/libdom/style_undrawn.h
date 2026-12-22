@@ -87,7 +87,6 @@ static const char *const kUndrawn[] = {
     "appearance",
     "ascent-override",
     "backface-visibility",
-    "background-attachment",
     "background-blend-mode",
     "base-palette",
     "baseline-shift",

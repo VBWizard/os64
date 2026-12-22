@@ -96,7 +96,6 @@ yonder	style	absent	appRegion	undrawn, a Chrome agent's name alone (R2); DEBTS g
 yonder	style	absent	appearance	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
 yonder	style	absent	ascentOverride	undrawn, a Chrome agent's name alone (R2); DEBTS group E, not an element property
 yonder	style	absent	backfaceVisibility	undrawn, a Chrome agent's name alone (R2); DEBTS group A, protects or hides
-yonder	style	absent	backgroundAttachment	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
 yonder	style	absent	backgroundBlendMode	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
 yonder	style	absent	basePalette	undrawn, a Chrome agent's name alone (R2); DEBTS group E, not an element property
 yonder	style	absent	baselineShift	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks

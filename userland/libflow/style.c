@@ -406,22 +406,24 @@ static void background(Spec *sp, uint32_t rgb)
 // ── The initial style, and inheritance ──────────────────────────────────
 
 // One layer of nothing: no picture, repeated from the padding box's
-// corner at its own size, cut to the border box.
+// corner at its own size, scrolling with the box, cut to the border box.
 static const flow_bg_image_t kNoImage = {NULL, 0, -1, NULL};
 static const flow_repeat_t kRepeat = FLOW_REPEAT;
 static const flow_length_t kAtStart = {FLOW_LENGTH_PERCENT, 0, 0};
 static const flow_bg_size_t kOwnSize = {FLOW_FIT_LENGTHS, {{FLOW_LENGTH_AUTO, 0, 0},
                                                            {FLOW_LENGTH_AUTO, 0, 0}}};
 static const flow_edge_t kPaddingBox = FLOW_EDGE_PADDING, kBorderBox = FLOW_EDGE_BORDER;
+static const flow_attachment_t kScroll = FLOW_ATTACH_SCROLL;
 static const flow_backgrounds_t kBackgrounds = {&kNoImage, &kRepeat, &kAtStart, &kAtStart,
-                                                &kOwnSize, &kPaddingBox, &kBorderBox,
-                                                1, 1, 1, 1, 1, 1, 1};
+                                                &kOwnSize, &kPaddingBox, &kBorderBox, &kScroll,
+                                                1, 1, 1, 1, 1, 1, 1, 1};
 // One mask layer of nothing — no mask: a background's empty layer but
-// placed in the border box, added, its mode matching its image's.
+// placed in the border box with no attachment, added, its mode matching
+// its image's.
 static const flow_composite_t kAdd = FLOW_COMPOSITE_ADD;
 static const flow_mask_mode_t kMatchSource = FLOW_MASK_MATCH_SOURCE;
 static const flow_masks_t kMasks = {{&kNoImage, &kRepeat, &kAtStart, &kAtStart, &kOwnSize,
-                                     &kBorderBox, &kBorderBox, 1, 1, 1, 1, 1, 1, 1},
+                                     &kBorderBox, &kBorderBox, NULL, 1, 1, 1, 1, 1, 1, 1, 0},
                                     &kAdd, &kMatchSource, 1, 1};
 
 static flow_style_t initial(const Ctx *c)
@@ -2016,6 +2018,10 @@ static void take(Spec *dst, const Spec *src, garb_prop_t prop)
         d->backgrounds.clip = s->backgrounds.clip;
         d->backgrounds.nclip = s->backgrounds.nclip;
         break;
+    case GARB_BACKGROUND_ATTACHMENT:
+        d->backgrounds.attachment = s->backgrounds.attachment;
+        d->backgrounds.nattachment = s->backgrounds.nattachment;
+        break;
     case GARB_MARGIN_TOP: case GARB_MARGIN_RIGHT: case GARB_MARGIN_BOTTOM: case GARB_MARGIN_LEFT:
         dst->margin[side(prop, GARB_MARGIN_TOP)] = src->margin[side(prop, GARB_MARGIN_TOP)];
         break;
@@ -3142,6 +3148,19 @@ static bool author_layers(const Author *a, flow_style_t *s, garb_prop_t p, const
         b->nrepeat = n;
         return true;
     }
+    case GARB_BACKGROUND_ATTACHMENT: {
+        static const char *const words[] = {"scroll", "fixed", "local"};
+        _Static_assert(F_ARRAY(words) == FLOW_ATTACH_LOCAL + 1, "flow_attachment_t");
+        flow_attachment_t *list = list_alloc(a->c, (size_t)n * sizeof(*list), &spent);
+        if (list == NULL)
+            return spent;
+        for (int32_t k = 0; k < n; k++)
+            list[k] = (w = pick(&items[k], words, F_ARRAY(words))) >= 0 ? (flow_attachment_t)w
+                                                                        : kScroll;
+        b->attachment = list;
+        b->nattachment = n;
+        return true;
+    }
     case GARB_BACKGROUND_POSITION_X: case GARB_BACKGROUND_POSITION_Y: {
         flow_length_t *list = list_alloc(a->c, (size_t)n * sizeof(*list), &spent);
         if (list == NULL)
@@ -3386,7 +3405,7 @@ static bool author_value(Author *a, Spec *sp, const garb_set_t *set)
         break;
     case GARB_BACKGROUND_IMAGE: case GARB_BACKGROUND_REPEAT: case GARB_BACKGROUND_POSITION_X:
     case GARB_BACKGROUND_POSITION_Y: case GARB_BACKGROUND_SIZE: case GARB_BACKGROUND_ORIGIN:
-    case GARB_BACKGROUND_CLIP:
+    case GARB_BACKGROUND_CLIP: case GARB_BACKGROUND_ATTACHMENT:
     case GARB_MASK_IMAGE: case GARB_MASK_REPEAT: case GARB_MASK_POSITION_X:
     case GARB_MASK_POSITION_Y: case GARB_MASK_SIZE: case GARB_MASK_ORIGIN: case GARB_MASK_CLIP:
         if (!author_layers(a, s, p, v))

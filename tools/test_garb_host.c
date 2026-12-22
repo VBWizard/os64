@@ -2116,8 +2116,8 @@ static int modern_marks(void)
         {"border-radius: 1px / 1px 2px 3px 4px", GARB_DECL_INVALID},
         {"border-top: red", GARB_DECL_INVALID}, {"border-top: 1px solid", 2}, {"border: red", 11},
         {"background: url(a.png) content-box padding-box", GARB_DECL_INVALID},
-        {"background: content-box", 6}, {"background: 0 0 / 10px", GARB_DECL_INVALID},
-        {"background: 0 0 red", 6},
+        {"background: content-box", 7}, {"background: 0 0 / 10px", GARB_DECL_INVALID},
+        {"background: 0 0 red", 7},
     };
     for (size_t k = 0; k < sizeof(kParts) / sizeof(kParts[0]); k++) {
         int32_t got = modern_reads(kParts[k].decl, off, p, GARB_SETS_MAX);
@@ -2304,6 +2304,12 @@ static int supports_doors(void)
         // hold.
         {"--x", "foo(url(a b))", 0}, {"--x", "foo(])", 0}, {"--x", "foo(a;b)", 1}, {"--x", "[a;b]", 1},
         {"--x", "a ! b", 0}, {"--x", "a !ie", 0}, {"--x", "foo(a ! b)", 1}, {"--x", "{a ! b}", 1},
+        // An attachment drawn as `scroll` is read and not supported, in
+        // the shorthand too.
+        {"background-attachment", "scroll", 1}, {"background-attachment", "fixed", 0},
+        {"background-attachment", "local", 0}, {"background-attachment", "scroll, fixed", 0},
+        {"background", "red scroll", 1}, {"background", "red fixed", 0},
+        {"background", "url(a.png) local", 0},
     };
     garb_reading_t how = {0};
     int failed = 0;

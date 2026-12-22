@@ -376,23 +376,23 @@ OUT: invalid
 
 # ── Backgrounds (Backgrounds 3 § 3) ──
 IN: background: red
-OUT: background-color: rgb(255, 0, 0); background-image: none; background-repeat: repeat; background-position-x: 0%; background-position-y: 0%; background-size: auto auto; background-origin: padding-box; background-clip: border-box
+OUT: background-color: rgb(255, 0, 0); background-image: none; background-repeat: repeat; background-position-x: 0%; background-position-y: 0%; background-size: auto auto; background-attachment: scroll; background-origin: padding-box; background-clip: border-box
 IN: background: url(bg.gif) no-repeat center
-OUT: background-color: rgba(0, 0, 0, 0); background-image: url(bg.gif); background-repeat: no-repeat; background-position-x: 50%; background-position-y: 50%; background-size: auto auto; background-origin: padding-box; background-clip: border-box
+OUT: background-color: rgba(0, 0, 0, 0); background-image: url(bg.gif); background-repeat: no-repeat; background-position-x: 50%; background-position-y: 50%; background-size: auto auto; background-attachment: scroll; background-origin: padding-box; background-clip: border-box
 IN: background: #008080 url(bg.gif) repeat
-OUT: background-color: rgb(0, 128, 128); background-image: url(bg.gif); background-repeat: repeat; background-position-x: 0%; background-position-y: 0%; background-size: auto auto; background-origin: padding-box; background-clip: border-box
+OUT: background-color: rgb(0, 128, 128); background-image: url(bg.gif); background-repeat: repeat; background-position-x: 0%; background-position-y: 0%; background-size: auto auto; background-attachment: scroll; background-origin: padding-box; background-clip: border-box
 IN: background: url(a.png) right 10px top / cover no-repeat, blue
-OUT: background-color: rgb(0, 0, 255); background-image: url(a.png), none; background-repeat: no-repeat, repeat; background-position-x: calc(100% - 10px), 0%; background-position-y: 0%, 0%; background-size: cover, auto auto; background-origin: padding-box, padding-box; background-clip: border-box, border-box
+OUT: background-color: rgb(0, 0, 255); background-image: url(a.png), none; background-repeat: no-repeat, repeat; background-position-x: calc(100% - 10px), 0%; background-position-y: 0%, 0%; background-size: cover, auto auto; background-attachment: scroll, scroll; background-origin: padding-box, padding-box; background-clip: border-box, border-box
 IN: background: linear-gradient(red, blue)
-OUT: background-color: rgba(0, 0, 0, 0); background-image: linear-gradient(...); background-repeat: repeat; background-position-x: 0%; background-position-y: 0%; background-size: auto auto; background-origin: padding-box; background-clip: border-box
+OUT: background-color: rgba(0, 0, 0, 0); background-image: linear-gradient(...); background-repeat: repeat; background-position-x: 0%; background-position-y: 0%; background-size: auto auto; background-attachment: scroll; background-origin: padding-box; background-clip: border-box
 IN: background: red, blue
 OUT: invalid
 IN: background: url(a.png) center / 50% content-box
-OUT: background-color: rgba(0, 0, 0, 0); background-image: url(a.png); background-repeat: repeat; background-position-x: 50%; background-position-y: 50%; background-size: 50% auto; background-origin: content-box; background-clip: content-box
+OUT: background-color: rgba(0, 0, 0, 0); background-image: url(a.png); background-repeat: repeat; background-position-x: 50%; background-position-y: 50%; background-size: 50% auto; background-attachment: scroll; background-origin: content-box; background-clip: content-box
 IN: background: border-box padding-box 0 0 / 10px 2em url(a.png)
-OUT: background-color: rgba(0, 0, 0, 0); background-image: url(a.png); background-repeat: repeat; background-position-x: 0px; background-position-y: 0px; background-size: 10px 2em; background-origin: border-box; background-clip: padding-box
+OUT: background-color: rgba(0, 0, 0, 0); background-image: url(a.png); background-repeat: repeat; background-position-x: 0px; background-position-y: 0px; background-size: 10px 2em; background-attachment: scroll; background-origin: border-box; background-clip: padding-box
 IN: background: linear-gradient(red, blue) text
-OUT: background-color: rgba(0, 0, 0, 0); background-image: linear-gradient(...); background-repeat: repeat; background-position-x: 0%; background-position-y: 0%; background-size: auto auto; background-origin: padding-box; background-clip: text
+OUT: background-color: rgba(0, 0, 0, 0); background-image: linear-gradient(...); background-repeat: repeat; background-position-x: 0%; background-position-y: 0%; background-size: auto auto; background-attachment: scroll; background-origin: padding-box; background-clip: text
 IN: background: text border-box red
 OUT: invalid
 IN: background: url(a.png) / cover
@@ -406,7 +406,7 @@ OUT: background-size: 40px auto
 IN: background-size: auto 25%
 OUT: background-size: auto 25%
 IN: background: url(a.png) no-repeat 0 0 / 10px border-box, linear-gradient(red, blue) content-box #fff
-OUT: background-color: rgb(255, 255, 255); background-image: url(a.png), linear-gradient(...); background-repeat: no-repeat, repeat; background-position-x: 0px, 0%; background-position-y: 0px, 0%; background-size: 10px auto, auto auto; background-origin: border-box, content-box; background-clip: border-box, content-box
+OUT: background-color: rgb(255, 255, 255); background-image: url(a.png), linear-gradient(...); background-repeat: no-repeat, repeat; background-position-x: 0px, 0%; background-position-y: 0px, 0%; background-size: 10px auto, auto auto; background-attachment: scroll, scroll; background-origin: border-box, content-box; background-clip: border-box, content-box
 IN: background: url(a.png), , red
 OUT: invalid
 IN: background-position: left top, center, right 5px bottom
@@ -431,6 +431,22 @@ IN: background-clip: padding-box, text
 OUT: background-clip: padding-box, text
 IN: background-clip: text
 OUT: background-clip: text
+# What a picture scrolls with (§ 3.5): one word a layer, in the shorthand
+# too, anywhere among the layer's parts.
+IN: background-attachment: fixed
+OUT: background-attachment: fixed
+IN: background-attachment: scroll, LOCAL
+OUT: background-attachment: scroll, local
+IN: background-attachment: fixed local
+OUT: invalid
+IN: background-attachment: border-box
+OUT: invalid
+IN: background: red fixed
+OUT: background-color: rgb(255, 0, 0); background-image: none; background-repeat: repeat; background-position-x: 0%; background-position-y: 0%; background-size: auto auto; background-attachment: fixed; background-origin: padding-box; background-clip: border-box
+IN: background: url(a.png) local no-repeat, fixed 0 0 blue
+OUT: background-color: rgb(0, 0, 255); background-image: url(a.png), none; background-repeat: no-repeat, repeat; background-position-x: 0%, 0px; background-position-y: 0%, 0px; background-size: auto auto, auto auto; background-attachment: local, fixed; background-origin: padding-box, padding-box; background-clip: border-box, border-box
+IN: background: fixed scroll
+OUT: invalid
 # The Compatibility Standard's names (§ 3.4.1, § 3.4.6.1): the prefixed
 # clip is the standard one, in any case and with the same list; no other
 # prefixed background name is read. The fill colour is a colour, inherited.
@@ -453,7 +469,7 @@ OUT: -webkit-text-fill-color: inherit
 IN: -webkit-text-fill-color: 3px
 OUT: invalid
 IN: background: none
-OUT: background-color: rgba(0, 0, 0, 0); background-image: none; background-repeat: repeat; background-position-x: 0%; background-position-y: 0%; background-size: auto auto; background-origin: padding-box; background-clip: border-box
+OUT: background-color: rgba(0, 0, 0, 0); background-image: none; background-repeat: repeat; background-position-x: 0%; background-position-y: 0%; background-size: auto auto; background-attachment: scroll; background-origin: padding-box; background-clip: border-box
 IN: background-position: right bottom
 OUT: background-position-x: 100%; background-position-y: 100%
 IN: background-position: top
@@ -1649,7 +1665,7 @@ OUT: invalid
 IN: quirks mask: url(a.svg) 5 5
 OUT: invalid
 IN: quirks background: url(a.png) 5 5
-OUT: background-color: rgba(0, 0, 0, 0); background-image: url(a.png); background-repeat: repeat; background-position-x: 5px; background-position-y: 5px; background-size: auto auto; background-origin: padding-box; background-clip: border-box
+OUT: background-color: rgba(0, 0, 0, 0); background-image: url(a.png); background-repeat: repeat; background-position-x: 5px; background-position-y: 5px; background-size: auto auto; background-attachment: scroll; background-origin: padding-box; background-clip: border-box
 IN: -webkit-mask-position-y: center
 OUT: mask-position-y: 50%
 IN: mask-size: 50% auto, cover

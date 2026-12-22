@@ -2,7 +2,7 @@
  * sharing within the new arena; no pointer into the old tree is retained. */
 // Size changes require reviewing both the copy and equality inventories.
 // This tripwire does not replace checking pointer fields in a same-size edit.
-_Static_assert(sizeof(flow_style_t) == 1448, "review style copy/equality fields");
+_Static_assert(sizeof(flow_style_t) == 1464, "review style copy/equality fields");
 typedef struct { void *data; size_t bytes; } FCopySlice;
 typedef struct { FArena *arena; FMap slices; size_t bytes; bool budget; } FStyleCopy;
 static void *style_copy_bytes(FStyleCopy *c, const void *from, size_t bytes, bool *fresh)
@@ -81,6 +81,7 @@ static bool style_copy_layers(FStyleCopy *c, flow_backgrounds_t *l)
     COPY(size,l->nsize);
     COPY(origin,l->norigin);
     COPY(clip,l->nclip);
+    COPY(attachment,l->nattachment);
 #undef COPY
     return true;
 }
@@ -195,7 +196,7 @@ static bool style_gradients_equal(const flow_gradient_t *a,const flow_gradient_t
 // contents compared, once the counts (compared with the rest) agree.
 static void style_layers_unaddressed(flow_backgrounds_t *l)
 {
-    l->image=NULL;l->repeat=NULL;l->x=l->y=NULL;l->size=NULL;l->origin=l->clip=NULL;
+    l->image=NULL;l->repeat=NULL;l->x=l->y=NULL;l->size=NULL;l->origin=l->clip=NULL;l->attachment=NULL;
 }
 static bool style_layers_equal(const flow_backgrounds_t *a,const flow_backgrounds_t *b)
 {
@@ -205,6 +206,7 @@ static bool style_layers_equal(const flow_backgrounds_t *a,const flow_background
     if(!style_bytes_equal(a->size,b->size,(size_t)(a->nsize)*sizeof(*a->size)))return false;
     if(!style_bytes_equal(a->origin,b->origin,(size_t)(a->norigin)*sizeof(*a->origin)))return false;
     if(!style_bytes_equal(a->clip,b->clip,(size_t)(a->nclip)*sizeof(*a->clip)))return false;
+    if(!style_bytes_equal(a->attachment,b->attachment,(size_t)(a->nattachment)*sizeof(*a->attachment)))return false;
     for(int32_t i=0;i<a->nimage;i++) {
         flow_bg_image_t u=a->image[i],v=b->image[i];
         if(u.len!=v.len || u.sheet!=v.sheet || !style_string_equal(u.url,v.url,u.len) ||

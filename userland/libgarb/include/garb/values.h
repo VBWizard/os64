@@ -197,6 +197,9 @@ typedef enum {
     // CSS Overflow 4 § 5.1.1's legacy line clamp: the KEYWORD none, or a
     // NUMBER, an integer from 1, the lines a vertical legacy box shows.
     GARB_LINE_CLAMP,
+    // Backgrounds 3 § 3.5: a KEYWORD a layer, scroll, fixed or local.
+    // `fixed` and `local` are approximated (garb_set_approximated).
+    GARB_BACKGROUND_ATTACHMENT,
     GARB_NPROPS
 } garb_prop_t;
 
@@ -434,8 +437,8 @@ size_t garb_val_dump(const garb_val_t *v, char *out, size_t cap);
 // text the same bytes. Like snprintf, or GARB_WRITE_REFUSED (with `out`
 // empty) for a value it cannot write so: an image, a colour rgb() would
 // clamp, a NaN, and any value of a longhand that only a shorthand
-// garb_decl_splits refuses sets (font's, background's, text-decoration's,
-// and every longhand no shorthand sets), which `test_garb_host.sh
+// garb_decl_splits refuses sets (font's, text-decoration's, and every
+// longhand no shorthand sets), which `test_garb_host.sh
 // --val-write` does not prove. A CSS-wide keyword is written for every
 // longhand. Numbers come back with the fewest digits that read back
 // exactly, colours as rgb(), names escaped: what is written is faithful,
@@ -446,7 +449,7 @@ size_t garb_val_write(garb_prop_t prop, const garb_val_t *v, char *out, size_t c
 // Whether a declaration, read into `sets` (`n` of them, its answer from
 // garb_read_declaration), may be taken apart into its longhands, each
 // written by garb_val_write: false for a shorthand whose reading drops a
-// part its grammar accepts (`font`, `background`, `text-decoration`),
+// part its grammar accepts (`font`, `text-decoration`),
 // unless it was given a CSS-wide keyword, which reaches every longhand
 // whole. The writer may still refuse a longhand's value.
 bool garb_decl_splits(const garb_decl_t *decl, bool modern_off, const garb_set_t *sets, int32_t n);

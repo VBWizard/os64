@@ -825,9 +825,24 @@ mutants = [
      '    if (v->kind != GARB_V_WIDE && (prop >= GARB_NPROPS || !written_longhand(prop)))',
      '    if (v->kind != GARB_V_WIDE && prop >= GARB_NPROPS)', VALW),
     ('val-write-text-decoration-splits', PROPS,
-     '    return sh == SH_FONT || sh == SH_BACKGROUND || sh == SH_TEXT_DECORATION;',
-     '    return sh == SH_FONT || sh == SH_BACKGROUND;', VALW),
+     '    return sh == SH_FONT || sh == SH_TEXT_DECORATION;',
+     '    return sh == SH_FONT;', VALW),
     ('val-write-a-wide-font-refused', PROPS, '    return n > 0;', '    return false;', VALW),
+    # background-attachment: read a word a layer, kept, and approximated.
+    ('background-drops-an-attachment', PROPS,
+     '    return sh == SH_FONT || sh == SH_TEXT_DECORATION;',
+     '    return sh == SH_FONT || sh == SH_BACKGROUND || sh == SH_TEXT_DECORATION;', VALW),
+    ('a-shorthand-attachment-is-scroll', PROPS, '                l[L_ATTACH] = kw(att);\n', '', GARB),
+    ('a-fixed-attachment-is-supported', PROPS, '    {GARB_BACKGROUND_ATTACHMENT, "fixed"},\n', '',
+     'tools/test_garb_host.sh --supports'),
+    ('a-local-attachment-is-supported', PROPS, '    {GARB_BACKGROUND_ATTACHMENT, "local"},\n', '',
+     'tools/test_garb_host.sh --supports'),
+    ('an-attachment-is-not-kept', STYLE, '        b->attachment = list;\n        b->nattachment = n;\n', '',
+     FLOW_COMPUTED),
+    ('an-attachment-is-not-copied', COPY, '    COPY(attachment,l->nattachment);\n', '', FLOW),
+    ('attachments-always-equal', COPY,
+     '    if(!style_bytes_equal(a->attachment,b->attachment,(size_t)(a->nattachment)*sizeof(*a->attachment)))return false;\n',
+     '', FLOW),
 ]
 
 caught, missed, unbuilt = [], [], []

@@ -222,6 +222,7 @@ static const char *const kPlace[] = {"normal", "auto", "stretch", "flex-start", 
                                      "self-end", "left", "right", "space-between",
                                      "space-around", "space-evenly"};
 static const char *const kRepeat[] = {"repeat", "repeat-x", "repeat-y", "no-repeat"};
+static const char *const kAttachment[] = {"scroll", "fixed", "local"};
 static const char *const kEdge[] = {"border-box", "padding-box", "content-box", "text", "no-clip"};
 static const char *const kComposite[] = {"add", "subtract", "intersect", "exclude"};
 static const char *const kMaskMode[] = {"alpha", "luminance", "match-source"};
@@ -1310,6 +1311,15 @@ size_t flow_computed_text(const flow_computed_t *c, int32_t prop, char *out, siz
             if (i > 0)
                 puts_(&o, ", ");
             WORD(&o, kRepeat, bg->repeat[i]);
+        }
+        break;
+    case GARB_BACKGROUND_ATTACHMENT:
+        if (bg->nattachment <= 0)
+            puts_(&o, "scroll");
+        for (int32_t i = 0; i < bg->nattachment; i++) {
+            if (i > 0)
+                puts_(&o, ", ");
+            WORD(&o, kAttachment, bg->attachment[i]);
         }
         break;
     case GARB_BACKGROUND_POSITION_X:

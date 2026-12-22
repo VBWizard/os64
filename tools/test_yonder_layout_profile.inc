@@ -443,6 +443,7 @@ static const struct { const char *prop; const char *pairs[3][2]; } kTableSamples
     {"background-size",{{"auto","10px 10px"}}},
     {"background-origin",{{"padding-box","content-box"}}},
     {"background-clip",{{"border-box","content-box"}}},
+    {"background-attachment",{{"scroll","fixed"},{"fixed","local"}}},
     {"border-top-color",{{"red","blue"}}},
     {"border-right-color",{{"red","blue"}}},
     {"border-bottom-color",{{"red","blue"}}},

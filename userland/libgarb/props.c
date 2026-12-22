@@ -80,6 +80,7 @@ static const Prop kProps[GARB_NPROPS] = {
     [GARB_BACKGROUND_SIZE] = {"background-size", false, false},
     [GARB_BACKGROUND_ORIGIN] = {"background-origin", false, false},
     [GARB_BACKGROUND_CLIP] = {"background-clip", false, false},
+    [GARB_BACKGROUND_ATTACHMENT] = {"background-attachment", false, false},
     [GARB_MARGIN_TOP] = {"margin-top", false, false},
     [GARB_MARGIN_RIGHT] = {"margin-right", false, false},
     [GARB_MARGIN_BOTTOM] = {"margin-bottom", false, false},
@@ -266,6 +267,11 @@ static const struct {
     garb_prop_t prop;
     const char *keyword;
 } kApproximated[] = {
+    // Drawn as `scroll`: the picture is placed against the box and moves
+    // with it, where `fixed` places it against the viewport and `local`
+    // against the box's scrolled content.
+    {GARB_BACKGROUND_ATTACHMENT, "fixed"},
+    {GARB_BACKGROUND_ATTACHMENT, "local"},
     {GARB_NPROPS, NULL},
 };
 
@@ -1988,11 +1994,11 @@ static garb_val_t auto_size(Sets *s)
 
 // The longhands each layer of the `background` shorthand sets, in the
 // order they are set.
-enum { L_IMAGE, L_REPEAT, L_X, L_Y, L_SIZE, L_ORIGIN, L_CLIP, L_N };
+enum { L_IMAGE, L_REPEAT, L_X, L_Y, L_SIZE, L_ATTACH, L_ORIGIN, L_CLIP, L_N };
 static const garb_prop_t kLayerProps[L_N] = {
     GARB_BACKGROUND_IMAGE, GARB_BACKGROUND_REPEAT, GARB_BACKGROUND_POSITION_X,
-    GARB_BACKGROUND_POSITION_Y, GARB_BACKGROUND_SIZE, GARB_BACKGROUND_ORIGIN,
-    GARB_BACKGROUND_CLIP,
+    GARB_BACKGROUND_POSITION_Y, GARB_BACKGROUND_SIZE, GARB_BACKGROUND_ATTACHMENT,
+    GARB_BACKGROUND_ORIGIN, GARB_BACKGROUND_CLIP,
 };
 
 // The shorthand's layers, each one's values added to `lists`, and the
@@ -2003,9 +2009,9 @@ static bool background_layers(Sets *s, VCur *c, Layers lists[L_N], garb_val_t *c
         bool have_img = false, have_pos = false, have_rep = false, have_att = false,
              have_color = false;
         int boxes = 0;
-        const char *box[2] = {NULL, NULL};
+        const char *box[2] = {NULL, NULL}, *att;
         garb_val_t l[L_N] = {kw("none"), kw("repeat"), percent(0), percent(0), auto_size(s),
-                             kw("padding-box"), kw("border-box")};
+                             kw("scroll"), kw("padding-box"), kw("border-box")};
         if (l[L_SIZE].items == NULL)
             return false;
         for (;;) {
@@ -2033,7 +2039,9 @@ static bool background_layers(Sets *s, VCur *c, Layers lists[L_N], garb_val_t *c
             } else if (!have_rep && knows(s, GARB_BACKGROUND_REPEAT) && repeat(c, &v)) {
                 l[L_REPEAT] = v;
                 have_rep = true;
-            } else if (!have_att && vc_keyword(c, kAttachment) != NULL) {
+            } else if (!have_att && knows(s, GARB_BACKGROUND_ATTACHMENT) &&
+                       (att = vc_keyword(c, kAttachment)) != NULL) {
+                l[L_ATTACH] = kw(att);
                 have_att = true;
             } else if (boxes < 2 && (box[boxes] = vc_keyword(c, kClipBox)) != NULL) {
                 boxes++;
@@ -2337,6 +2345,7 @@ typedef enum {
     G_VALIGN, G_DECORATION_LINE, G_INDENT, G_LIST_TYPE, G_LIST_IMAGE, G_BG_IMAGE,
     G_BG_REPEAT, G_BG_POS_X, G_BG_POS_Y, G_BG_SIZE,
     G_BG_BOX,               // background-origin, -clip, and a mask's: a box from `words`
+    G_BG_ATTACHMENT,        // background-attachment: a layer's keyword from `words`
     G_MASK_KEYWORD,         // mask-composite, -mode: a layer's keyword from `words`
     G_MASK_LEGACY,          // -webkit-mask-composite: a layer's operator by either name
     G_SPACING,
@@ -2436,6 +2445,7 @@ static const Longhand kLonghands[] = {
     {GARB_BACKGROUND_REPEAT, G_BG_REPEAT, NULL}, {GARB_BACKGROUND_POSITION_X, G_BG_POS_X, NULL},
     {GARB_BACKGROUND_POSITION_Y, G_BG_POS_Y, NULL}, {GARB_BACKGROUND_SIZE, G_BG_SIZE, NULL},
     {GARB_BACKGROUND_ORIGIN, G_BG_BOX, kBox}, {GARB_BACKGROUND_CLIP, G_BG_BOX, kClipBox},
+    {GARB_BACKGROUND_ATTACHMENT, G_BG_ATTACHMENT, kAttachment},
     // A mask layer is placed as a background layer is (Masking 1 § 7).
     {GARB_MASK_IMAGE, G_BG_IMAGE, NULL}, {GARB_MASK_REPEAT, G_BG_REPEAT, NULL},
     {GARB_MASK_POSITION_X, G_BG_POS_X, NULL}, {GARB_MASK_POSITION_Y, G_BG_POS_Y, NULL},
@@ -3541,7 +3551,8 @@ static bool content(Sets *s, VCur *c, garb_val_t *out)
 static bool layered(const Longhand *l)
 {
     return l->g == G_BG_IMAGE || l->g == G_BG_REPEAT || l->g == G_BG_POS_X ||
-           l->g == G_BG_POS_Y || l->g == G_BG_SIZE || l->g == G_BG_BOX || l->g == G_MASK_KEYWORD ||
+           l->g == G_BG_POS_Y || l->g == G_BG_SIZE || l->g == G_BG_BOX ||
+           l->g == G_BG_ATTACHMENT || l->g == G_MASK_KEYWORD ||
            l->g == G_MASK_LEGACY ||
            l->g == G_ANIM_NAME || l->g == G_DURATION || l->g == G_DELAY ||
            l->g == G_EASING || l->g == G_ITERATIONS || l->g == G_ANIM_KEYWORD;
@@ -3696,6 +3707,7 @@ static bool longhand_one(Sets *s, VCur *c, const Longhand *l, garb_val_t *out)
     switch (l->g) {
     case G_KEYWORDS:
     case G_BG_BOX:
+    case G_BG_ATTACHMENT:
     case G_MASK_KEYWORD:
     case G_ANIM_KEYWORD:
         if ((k = vc_keyword(c, l->words)) == NULL)
@@ -4156,7 +4168,8 @@ static int shorthand_longhands(Shorthand sh, garb_prop_t *out)
     static const garb_prop_t kBg[] = {GARB_BACKGROUND_COLOR, GARB_BACKGROUND_IMAGE,
                                       GARB_BACKGROUND_REPEAT, GARB_BACKGROUND_POSITION_X,
                                       GARB_BACKGROUND_POSITION_Y, GARB_BACKGROUND_SIZE,
-                                      GARB_BACKGROUND_ORIGIN, GARB_BACKGROUND_CLIP};
+                                      GARB_BACKGROUND_ATTACHMENT, GARB_BACKGROUND_ORIGIN,
+                                      GARB_BACKGROUND_CLIP};
     static const garb_prop_t kFont[] = {GARB_FONT_STYLE, GARB_FONT_VARIANT, GARB_FONT_WEIGHT,
                                         GARB_FONT_SIZE, GARB_LINE_HEIGHT, GARB_FONT_FAMILY};
     static const garb_prop_t kList[] = {GARB_LIST_STYLE_TYPE, GARB_LIST_STYLE_POSITION,
@@ -5495,11 +5508,11 @@ size_t garb_val_dump(const garb_val_t *v, char *out, size_t cap)
 
 // A shorthand whose reading drops a part its grammar accepts: splitting a
 // declaration of it into its longhands would lose that part. `font` drops
-// a stretch, `background` an attachment, and `text-decoration` keeps only
-// the line, dropping its colour, style and thickness.
+// a stretch, and `text-decoration` keeps only the line, dropping its
+// colour, style and thickness.
 static bool shorthand_drops(Shorthand sh)
 {
-    return sh == SH_FONT || sh == SH_BACKGROUND || sh == SH_TEXT_DECORATION;
+    return sh == SH_FONT || sh == SH_TEXT_DECORATION;
 }
 
 // Whether the writer writes `prop`: a longhand some shorthand sets whose

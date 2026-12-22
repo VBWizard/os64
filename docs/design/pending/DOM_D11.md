@@ -86,7 +86,7 @@ declaration's value is never read through it. Setting
 or removing a longhand writes a shorthand it reaches part of, in its place, as
 the rest of its longhands in the order the list names them, each keeping the
 shorthand's `!important`. A declaration the writer cannot write faithfully
-stays whole: `font`, `background` and `text-decoration`, whose readings drop
+stays whole: `font` and `text-decoration`, whose readings drop
 parts of their grammar (`garb_decl_splits`), a value held for `var()`, an
 image, a colour `rgb()` would clamp. A split that would take the text past
 64 KiB throws the quota error and changes nothing.

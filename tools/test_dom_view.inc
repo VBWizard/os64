@@ -1149,8 +1149,9 @@ static void dom_view_style_split_cases(void)
         "split: var() and the CSS-wide keywords");
     /* A shorthand that sets the longhand and cannot answer for it answers
      * "", with its own importance, over an earlier declaration; Chrome 159
-     * reads the same for var(), and `blue` where ours refuses `background`
-     * (DEBTS.md). */
+     * reads the same for var(), and the value where ours refuses `font`
+     * (DEBTS.md). One that can answer answers, as `background` does, its
+     * colour written as rgb() where Chrome keeps `blue`. */
     dom_script(&f, VIEW_ASSERT
         "var b=document.createElement('div');document.body.appendChild(b);var s=b.style;"
         "function both(p){return s.getPropertyValue(p)+'|'+s.getPropertyPriority(p)}"
@@ -1158,12 +1159,16 @@ static void dom_view_style_split_cases(void)
         "s.cssText='margin: var(--x) !important; margin-left: 5px';"
         "assert(both('margin-left')==='|important',both('margin-left'));"
         "s.cssText='margin: var(--x); margin-left: 5px';assert(both('margin-left')==='5px|',both('margin-left'));"
+        "s.cssText='font-weight: 700; font: 12px serif';"
+        "assert(both('font-weight')==='|',both('font-weight'));"
+        "s.cssText='font: 12px serif !important; font-weight: 700';"
+        "assert(both('font-weight')==='|important',both('font-weight'));"
+        "s.cssText='font: 12px serif; font-weight: 700';"
+        "assert(both('font-weight')==='700|',both('font-weight'));"
         "s.cssText='background-color: red; background: blue';"
-        "assert(both('background-color')==='|',both('background-color'));"
+        "assert(both('background-color')==='rgb(0, 0, 255)|',both('background-color'));"
         "s.cssText='background: blue !important; background-color: red';"
-        "assert(both('background-color')==='|important',both('background-color'));"
-        "s.cssText='background: blue; background-color: red';"
-        "assert(both('background-color')==='red|',both('background-color'));",
+        "assert(both('background-color')==='rgb(0, 0, 255)|important',both('background-color'));",
         "split: a shorthand that cannot answer is in force");
     dom_script(&f, VIEW_ASSERT
         "var b=document.createElement('div');document.body.appendChild(b);var s=b.style;"
@@ -1200,7 +1205,6 @@ static void dom_view_style_split_cases(void)
         "s.removeProperty('text-decoration-line');assert(s.length===0,attr());"
         "s.cssText='font:bold 12px serif';s.fontWeight='400';"
         "assert(attr()==='font:bold 12px serif;font-weight:400;'&&s.fontWeight==='400',attr());"
-        "s.cssText='background:red';s.backgroundColor='blue';assert(attr()==='background:red;background-color:blue;',attr());"
         "s.cssText='font:inherit';s.fontWeight='400';assert(s.fontFamily==='inherit'&&attr().indexOf('font:')<0,attr());"
         /* A refusal met partway through a split keeps the declaration
          * whole, with nothing of the split left in front of it. */
@@ -1208,6 +1212,28 @@ static void dom_view_style_split_cases(void)
         "assert(attr()==='mask:linear-gradient(red, blue) no-repeat;mask-repeat:repeat-x;'&&s.maskRepeat==='repeat-x'"
         "&&s.maskClip==='border-box'&&s.maskImage==='','a read refuses only the value it would write');",
         "split: the refused families stay whole, but for a CSS-wide keyword");
+    /* `background` splits, its attachment with it: libgarb reads it, and a
+     * `fixed` or `local` it draws as `scroll` is kept as written (DEBTS.md). */
+    dom_script(&f, VIEW_ASSERT
+        "var b=document.createElement('div');document.body.appendChild(b);var s=b.style;"
+        "function attr(){return b.getAttribute('style')}"
+        "s.cssText='background:red';s.backgroundColor='blue';"
+        "assert(attr()==='background-image:none;background-repeat:repeat;background-position-x:0%;"
+        "background-position-y:0%;background-size:auto auto;background-attachment:scroll;"
+        "background-origin:padding-box;background-clip:border-box;background-color:blue;',attr());"
+        "s.cssText='background:url(a.png) fixed red';"
+        "assert(s.backgroundAttachment==='fixed'&&s.backgroundColor==='rgb(255, 0, 0)'"
+        "&&s.backgroundImage==='url(\"a.png\")'&&s.length===9,'a fixed attachment reads back');"
+        "assert(s.removeProperty('background-attachment')==='fixed'&&s.length===8"
+        "&&s.backgroundColor==='rgb(255, 0, 0)',attr());"
+        "s.cssText='background:url(a.png) local, blue';"
+        "assert(s.backgroundAttachment==='local, scroll',s.backgroundAttachment);"
+        "s.backgroundAttachment='fixed';assert(s.backgroundAttachment==='fixed'&&s.backgroundColor==='rgb(0, 0, 255)',attr());"
+        /* The colour is written before the gradient the writer refuses,
+         * and is taken back with the rest of the split. */
+        "s.cssText='background:linear-gradient(red, blue) red';s.backgroundRepeat='no-repeat';"
+        "assert(attr()==='background:linear-gradient(red, blue) red;background-repeat:no-repeat;',attr());",
+        "split: a background splits, its attachment kept");
     dom_script(&f, VIEW_ASSERT
         "var b=document.createElement('div');document.body.appendChild(b);var s=b.style;"
         "function attr(){return b.getAttribute('style')}"

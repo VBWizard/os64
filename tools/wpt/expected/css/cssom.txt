@@ -2386,6 +2386,9 @@ serialize-namespaced-type-selectors.html	Universal selector without a namespace 
 serialize-namespaced-type-selectors.html	Universal selector without a namespace followed by id
 serialize-namespaced-type-selectors.html	Universal selector without a namespace followed by pseudo class
 serialize-namespaced-type-selectors.html	Universal selector without a namespace followed by pseudo element
+serialize-values.html	background-attachment: fixed
+serialize-values.html	background-attachment: inherit
+serialize-values.html	background-attachment: scroll
 serialize-values.html	background-color: black
 serialize-values.html	background-color: inherit
 serialize-values.html	background-color: red

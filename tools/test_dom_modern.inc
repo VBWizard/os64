@@ -190,7 +190,13 @@ static void dom_modern_cases(void)
         "[['(display: grid'],true],"
         /* The grammar failing is false, a `not` before it included. */
         "[['not'],false],[['not foo'],false],[['(color: red) or'],false],[['not (foo)'],true],"
-        "[['--x','a)'],false],[['--a.b','1'],true]];"
+        "[['--x','a)'],false],[['--a.b','1'],true],"
+        /* An attachment drawn as `scroll` is read and not supported. */
+        "[['background-attachment','scroll'],true],[['background-attachment','fixed'],false],"
+        "[['background-attachment','local'],false],[['background','red fixed'],false],"
+        "[['background','red local'],false],[['background','red scroll'],true],"
+        "[['(background-attachment: fixed)'],false],[['not (background-attachment: fixed)'],true],"
+        "[['not (background: red local)'],true]];"
         "var wrong=cases.filter(c=>CSS.supports.apply(CSS,c[0])!==c[1]).map(c=>JSON.stringify(c[0]));"
         "assert(wrong.length===0,'wrong: '+wrong.join(' '));"
         /* style is [PutForwards=cssText]: assigning it sets the text. */

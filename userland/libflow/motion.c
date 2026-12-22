@@ -1498,6 +1498,10 @@ static void copy_prop(garb_prop_t p, flow_style_t *d, const flow_style_t *s)
         d->backgrounds.clip = s->backgrounds.clip;
         d->backgrounds.nclip = s->backgrounds.nclip;
         break;
+    case GARB_BACKGROUND_ATTACHMENT:
+        d->backgrounds.attachment = s->backgrounds.attachment;
+        d->backgrounds.nattachment = s->backgrounds.nattachment;
+        break;
     case GARB_MARGIN_TOP: case GARB_MARGIN_RIGHT: case GARB_MARGIN_BOTTOM: case GARB_MARGIN_LEFT:
         i = p - GARB_MARGIN_TOP;
         d->margin[i] = s->margin[i];

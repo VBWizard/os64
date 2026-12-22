@@ -965,8 +965,10 @@ an element a script makes is checked once for being a script.
 
 ### What the undrawn names are
 
-The 390 undrawn names (groups A, B, C and E, and the eight group D names
-that are no alias; `MEMBERS_STYLE.tsv`'s `undrawn` rows) need nothing
+The undrawn names (groups A, B, C and E, and the eight group D names
+that are no alias; `MEMBERS_STYLE.tsv`'s `undrawn` rows, 390 at slice 1,
+the counts below; a name leaves when libgarb learns it, as
+`background-attachment` has, § How a name leaves the list) need nothing
 from libgarb, because libgarb does not know them: `setProperty` and
 `cssText` drop them, `getPropertyValue` answers `""`, a sheet's
 declaration of one is dropped by the parser, and `CSS.supports` and
@@ -1036,6 +1038,9 @@ A host test enforces it, in the DOM host suite's style part:
 - The transition names are in neither the undrawn list nor the alias rows
   (so the transitions builders' change and this one cannot both claim
   one).
+- A name that leaves the list leaves `tools/members/differences.txt` in
+  the same change: the members part fails on a listed difference that no
+  longer differs, and the style object now holds the name as Chrome's does.
 
 ## Frames and windows
 

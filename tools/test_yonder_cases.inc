@@ -513,6 +513,31 @@ static void paint_cases(void)
                     200, (os64_gui_rect_t){0, 0, 200, 100}, true,
                     "fill 0 0 200 100 #fefefe\n"
                     "fill 1 1 2 2 #ff0000\n");
+    // An attachment is drawn as `scroll` whatever it says: the picture is
+    // placed against its own box, 1px in, and the rest of the declaration
+    // holding `fixed` or `local` paints as it says (DEBTS.md).
+    paint_page_case("a fixed gradient is placed against its own box, sized and repeated",
+                    "<!doctype html><style>body { margin: 0 } div { width: 4px; height: 1px;"
+                    " margin-left: 1px;"
+                    " background: linear-gradient(to right, #000000, #ffffff) fixed 0 0 / 2px 1px }"
+                    "</style><div></div>",
+                    200, (os64_gui_rect_t){0, 0, 200, 100}, true,
+                    "fill 0 0 200 100 #fefefe\n"
+                    "pixels 1 0 4 1 ff404040 ffbfbfbf ff404040 ffbfbfbf\n");
+    paint_page_case("a fixed picture is drawn by its layer in its own box",
+                    "<!doctype html><style>body { margin: 0 } div { width: 2px; height: 1px;"
+                    " background: url(a.png) no-repeat fixed, linear-gradient(#0000ff, #0000ff) local }"
+                    "</style><div></div>",
+                    200, (os64_gui_rect_t){0, 0, 200, 100}, true,
+                    "fill 0 0 200 100 #fefefe\n"
+                    "pixels 0 0 2 1 ff0000ff ff0000ff\n"
+                    "backdrop 0 0 2 1 layer 0 origin 0 0 2 1\n");
+    paint_page_case("a local colour is drawn, cut to its clip",
+                    "<!doctype html><style>body { margin: 0 } div { width: 2px; height: 2px;"
+                    " padding: 1px; background: red local content-box }</style><div></div>",
+                    200, (os64_gui_rect_t){0, 0, 200, 100}, true,
+                    "fill 0 0 200 100 #fefefe\n"
+                    "fill 1 1 2 2 #ff0000\n");
     // A colour stop left out is spread between the COLOUR stops round it,
     // not from a hint (§ 3.5.3): white sits at 50%, so black to white is
     // bent by the hint at 10% (a fifth of its stretch: f^(ln 0.5 / ln 0.2))

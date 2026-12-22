@@ -15,7 +15,7 @@
  * image, a colour rgb() would clamp, a longhand outside the written
  * families. Any other refusal fails the walk, so a refusal cannot hide a
  * kind the writer gets wrong. The families whose readings drop a part
- * (font, background, text-decoration) must be refused by garb_decl_splits
+ * (font, text-decoration) must be refused by garb_decl_splits
  * unless given a CSS-wide keyword, and every longhand a written shorthand
  * sets must have taken at least one sample that is not a CSS-wide keyword,
  * or the walk names it: coverage cannot shrink quietly. Values no reading
@@ -119,6 +119,11 @@ static const char *const kWalkSamples[] = {
     "repeat-x left 10px top 20px / 5px auto padding-box alpha intersect",
     "none center / 1px 2px round space fill-box", "border-box padding-box",
     "url(\"a b.png\") 10% 20% / auto 5em",
+    // backgrounds, an attachment in each
+    "fixed", "local", "Fixed", "scroll, fixed, local", "red fixed", "rgba(1, 2, 3, 0.5) local",
+    "url(a.png) fixed", "url(a.png) local repeat-y right 10px top / cover content-box text",
+    "url(a.png) fixed, none scroll, rgb(1, 2, 3)", "fixed red", "local border-box padding-box",
+    "linear-gradient(red, blue) fixed", "url(a.png) 1px 2px / 3px fixed no-repeat green",
 };
 
 typedef struct {
@@ -273,8 +278,7 @@ static void walk_one(WalkTally *t, garb_reading_t how, const char *decl_text, ga
 
 static bool walk_name_drops(const char *name)
 {
-    return strcmp(name, "font") == 0 || strcmp(name, "background") == 0 ||
-           strcmp(name, "text-decoration") == 0;
+    return strcmp(name, "font") == 0 || strcmp(name, "text-decoration") == 0;
 }
 
 // One declaration: each longhand it sets through the writer.
