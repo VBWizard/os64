@@ -3887,6 +3887,8 @@ static bool read_sheets(garb_cascade_t *c, const garb_sheet_in_t *sheets, int32_
         c->dependencies.state_subject |= d.state_subject;
         c->dependencies.state_left |= d.state_left;
         c->dependencies.state_has |= d.state_has;
+        c->dependencies.state_slotted |= d.state_slotted;
+        c->dependencies.slotted_has |= d.slotted_has;
         c->up_keys |= (uint8_t)((d.up_lang ? UP_LANG : 0) | (d.up_dir ? UP_DIR : 0) | (d.up_disabled ? UP_DISABLED : 0));
         if (d.has_filtered) c->untrackable = GARB_UPDATE_COUNTED_HAS;
         if (c->anchors == NULL) continue;
@@ -5056,6 +5058,9 @@ static bool has_visit(garb_cascade_t *c, const os64_html_node_t *a)
     if (s->visited == c->visit_epoch) return true;
     s->visited = c->visit_epoch;
     if (c->dependencies.ancestors && subject_may_turn(c, a) && !mark_element(c, a)) return false;
+    // A :has() in a slot's compound of a `::slotted()` rule turns at the
+    // slot and restyles what is assigned to it.
+    if (c->dependencies.slotted_has && is_slot(a) && !mark_assigned(c, a)) return false;
     if (c->has_width == 0) return true;
     c->bare_work.tested += (uint64_t)c->nbare;
     anchor_bits(c, a, c->has_scratch);
@@ -5118,6 +5123,12 @@ static bool mark_has(garb_cascade_t *c, const os64_html_node_t *from, bool child
 // only in subject compounds; its subtree and the siblings its change can
 // move (mark_changed) when one is read left of a combinator; and the
 // climb to the :has() anchors above it when one is read inside a :has().
+// A bit read in a slot's compound of a `::slotted()` rule turns the match
+// of what is assigned to the slot and not of the slot itself, so a slot
+// whose bit moved marks its assigned elements, each with what inherits
+// from it (mark_assigned), when a rule of that shape reads the bit, and a
+// slot whose bit is read only in its own subjects still marks itself
+// alone.
 // The host's user-agent styles read FOCUS_VISIBLE at the element (yonder's
 // focus ring, libflow's style.c, FOCUS.md § 6), and they are no rule of
 // the cascade's, so that bit always counts as read in a subject: what the
@@ -5130,9 +5141,15 @@ static bool mark_state(garb_cascade_t *c, const os64_html_change_entry_t *e, con
     bool marked = true;
     if (moved & c->dependencies.state_left) {
         marked = mark_changed(c, el, GARB_MARK_CHANGED);
-    } else if (moved & (c->dependencies.state_subject | STATE_UA_SUBJECT)) {
-        c->mark_now = GARB_MARK_CHANGED;
-        marked = mark_element(c, el);
+    } else {
+        if (moved & (c->dependencies.state_subject | STATE_UA_SUBJECT)) {
+            c->mark_now = GARB_MARK_CHANGED;
+            marked = mark_element(c, el);
+        }
+        if (marked && (moved & c->dependencies.state_slotted)) {
+            c->mark_now = GARB_MARK_CHANGED;
+            marked = mark_assigned(c, el);
+        }
     }
     // The host's styles read the bit whatever the winners come to.
     Slot *touched = marked && (moved & STATE_UA_SUBJECT) ? slot_for(c, el, false) : NULL;

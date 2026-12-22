@@ -716,18 +716,24 @@ static void shadow_host_sibling(void)
 }
 
 // THE FOCUS BITS ACROSS A SHADOW BOUNDARY (cascade.c's state gate, FOCUS.md
-// § 6): a host's FOCUS read by `:host(:focus)` and by `:host(:focus) .x`
-// in its tree, and a slotted element's read by `::slotted(:focus)`. Each
-// bit set, then cleared, through os64_html_set_state, and the winners
-// after each update equal a fresh cascade's.
-static void shadow_focus_case(const char *tree, const char *turn, const char *check, const char *want,
-                              const char *what)
+// § 6): a bit read at one element by a rule that styles another. A host's
+// read by `:host(:focus)` and by `:host(:focus) .x` in its tree; a slotted
+// element's by `::slotted(:focus)`; and a slot's by a rule whose subject
+// compound is the slot's and whose `::slotted()` styles what is assigned
+// to it, the bit read there plainly, inside :is(), or by a :has() of the
+// slot's fallback. `bits` set at `turn`, then cleared, through
+// os64_html_set_state, and the winners after each update equal a fresh
+// cascade's. `marked`, when not -1, is how many elements the bits' change
+// marks, which pins what a rule of the shape costs.
+static void shadow_focus_case(const char *tree, uint8_t bits, const char *turn, const char *check,
+                              const char *want, int marked, const char *what)
 {
     size_t baseline = live;
     char said[200];
     os64_html_document_t *doc = update_doc("<!doctype html><body><aside>" SHADOW_PAD SHADOW_PAD SHADOW_PAD
                                            "</aside><div id=h><span id=lt></span></div>");
-    os64_html_node_t *root = doc ? sh_attach(doc, "h", "<p id=in class=x></p><slot></slot>") : NULL;
+    os64_html_node_t *root =
+        doc ? sh_attach(doc, "h", "<p id=in class=x></p><slot id=sl><b id=fb></b></slot>") : NULL;
     ShadowFixture f = {.doc = doc, .root = root};
     const char *page = "p{z-index:1}";
     garb_parse_sheet_text(page, strlen(page), &f.sheets[0]);
@@ -745,9 +751,15 @@ static void shadow_focus_case(const char *tree, const char *turn, const char *ch
         snprintf(said, sizeof(said), "%s: as built", what);
         sh_expect(c, doc, check, "flex-grow", "", said);
         os64_html_node_t *x = sh_find(doc, turn);
-        os64_html_set_state(doc, x, OS64_HTML_STATE_FOCUS | OS64_HTML_STATE_FOCUS_WITHIN);
+        os64_html_set_state(doc, x, bits);
         snprintf(said, sizeof(said), "%s: the focus updates", what);
         shadow_check(garb_cascade_update(c), said);
+        if (marked >= 0) {
+            garb_update_marks_t m = garb_cascade_update_marks(c);
+            snprintf(said, sizeof(said), "%s: the focus marks %d (got %llu)", what, marked,
+                     (unsigned long long)m.marked);
+            shadow_check((int)m.marked == marked, said);
+        }
         snprintf(said, sizeof(said), "%s: focused", what);
         sh_expect(c, doc, check, "flex-grow", want, said);
         sh_same_as_fresh(c, &f, said);
@@ -766,9 +778,23 @@ static void shadow_focus_case(const char *tree, const char *turn, const char *ch
 
 static int cascade_shadow(void)
 {
-    shadow_focus_case(":host(:focus){flex-grow:5}", "h", "h", "5", ":host(:focus)");
-    shadow_focus_case(":host(:focus) .x{flex-grow:5}", "h", "in", "5", ":host(:focus) .x");
-    shadow_focus_case("::slotted(:focus){flex-grow:5}", "lt", "lt", "5", "::slotted(:focus)");
+    const uint8_t focused = OS64_HTML_STATE_FOCUS | OS64_HTML_STATE_FOCUS_WITHIN;
+    const uint8_t within = OS64_HTML_STATE_FOCUS_WITHIN;
+    shadow_focus_case(":host(:focus){flex-grow:5}", focused, "h", "h", "5", -1, ":host(:focus)");
+    shadow_focus_case(":host(:focus) .x{flex-grow:5}", focused, "h", "in", "5", -1, ":host(:focus) .x");
+    shadow_focus_case(":host(:focus-within) .x{flex-grow:5}", within, "h", "in", "5", -1,
+                      ":host(:focus-within) .x");
+    shadow_focus_case("::slotted(:focus){flex-grow:5}", focused, "lt", "lt", "5", -1, "::slotted(:focus)");
+    shadow_focus_case("slot:focus-within::slotted(span){flex-grow:5}", within, "sl", "lt", "5", 1,
+                      "slot:focus-within::slotted()");
+    shadow_focus_case("slot:focus-visible::slotted(span){flex-grow:5}", OS64_HTML_STATE_FOCUS_VISIBLE, "sl",
+                      "lt", "5", -1, "slot:focus-visible::slotted()");
+    shadow_focus_case("slot:is(#sl:focus)::slotted(span){flex-grow:5}", focused, "sl", "lt", "5", -1,
+                      "slot:is(:focus)::slotted()");
+    shadow_focus_case("slot:has(:focus)::slotted(span){flex-grow:5}", focused, "fb", "lt", "5", -1,
+                      "slot:has(:focus)::slotted()");
+    shadow_focus_case("slot:focus-within{flex-grow:5}", within, "sl", "sl", "5", 1,
+                      "slot:focus-within marks the slot alone");
     shadow_host_sibling();
     shadow_slotted_case(".x + slot::slotted(span){flex-grow:5}", "a slot's `+` pair made reaches what is slotted");
     shadow_slotted_case("slot:nth-child(3)::slotted(span){flex-grow:5}", "a slot's index turned reaches what is slotted");

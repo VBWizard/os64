@@ -1723,7 +1723,11 @@ static void index_need(uint8_t *need, bool *unbounded, int32_t a, int32_t b)
 // :has() anywhere in it is an anchor (garb_selectors_anchors) rather than
 // an ancestor dependency. `counted`: the list is an nth-child's `of S`, or
 // inside one. `in_has`: the list is a :has() argument, or inside one.
-static void dependencies(const List *list, bool anchored, bool counted, bool in_has,
+// `slotted`: the list sits in the subject compound of a `::slotted()`
+// rule, which matches at a slot and styles what is assigned to it
+// (select.h's `state_slotted`); the `::slotted()` argument itself is
+// matched at the assigned element, so it is not.
+static void dependencies(const List *list, bool anchored, bool counted, bool in_has, bool slotted,
                          garb_selector_dependencies_t *out)
 {
     for (int32_t i = 0; i < list->n; ++i) {
@@ -1731,6 +1735,9 @@ static void dependencies(const List *list, bool anchored, bool counted, bool in_
         for (int32_t j = 0; j < x->n; ++j) {
             const Compound *c = &x->c[j];
             bool left = anchored || j < x->n - 1;
+            bool at_slot = slotted;
+            for (int32_t k = 0; !left && !at_slot && k < c->n; ++k)
+                at_slot = c->s[k].kind == S_PSEUDO && c->s[k].pseudo == P_SLOTTED;
             out->following |= c->left == C_NEXT || c->left == C_SUBSEQUENT;
             for (int32_t k = 0; k < c->n; ++k) {
                 const Simple *s = &c->s[k];
@@ -1768,11 +1775,13 @@ static void dependencies(const List *list, bool anchored, bool counted, bool in_
                                                                : OS64_HTML_STATE_FOCUS_WITHIN;
                     if (in_has) out->state_has |= bit;
                     else if (left || counted) out->state_left |= bit;
+                    else if (at_slot) out->state_slotted |= bit;
                     else out->state_subject |= bit;
                     break;
                 }
                 case P_HAS:
                     out->ancestors |= !left;
+                    out->slotted_has |= !left && at_slot;
                     out->has_filtered |= counted;
                     for (int32_t a = 0; s->list && a < s->list->n; a++)
                         out->ancestors_preceding |= s->list->v[a].relative == C_NEXT ||
@@ -1789,7 +1798,9 @@ static void dependencies(const List *list, bool anchored, bool counted, bool in_
                 }
                 bool of = (s->pseudo == P_NTH_CHILD || s->pseudo == P_NTH_LAST_CHILD) && s->list;
                 out->filtered |= of;
-                if (s->list) dependencies(s->list, left, counted || of, in_has || s->pseudo == P_HAS, out);
+                if (s->list)
+                    dependencies(s->list, left, counted || of, in_has || s->pseudo == P_HAS,
+                                 at_slot && s->pseudo != P_SLOTTED, out);
             }
         }
     }
@@ -1797,7 +1808,7 @@ static void dependencies(const List *list, bool anchored, bool counted, bool in_
 garb_selector_dependencies_t garb_selectors_dependencies(const garb_selectors_t *list)
 {
     garb_selector_dependencies_t out = {0};
-    if (list) dependencies(&list->list, false, false, false, &out);
+    if (list) dependencies(&list->list, false, false, false, false, &out);
     return out;
 }
 

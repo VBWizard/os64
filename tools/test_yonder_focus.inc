@@ -887,7 +887,44 @@ static void focus_pressed_link_case(void) {
     probe_drop();
 }
 
+/* A slot's :focus-within read by its `::slotted()` rule restyles what is
+ * assigned to it: the focus moving onto a field slotted there turns the
+ * caption slotted beside it, and moving away turns it back, through the
+ * cascade's update (libgarb's state gate, mark_state). */
+static void focus_slotted_within_case(void) {
+    bool had=s_shadow_dom;
+    s_shadow_dom=true;
+    probe_page("<!doctype html><input id=w><div id=h><input id=a><span id=cap class=caption>cap</span></div>"
+        "<p id=warm onclick=\"document.getElementById('w').focus()\">warm</p>"
+        "<p id=go onclick=\"document.getElementById('a').focus()\">go</p>"
+        "<script>document.getElementById('h').attachShadow({mode:'open'}).innerHTML="
+        "'<style>slot:focus-within::slotted(.caption){color:rgb(255,0,0)}</style><slot></slot>'</script>",true);
+    script_turn();
+    script_rebuild();
+    inputs_run();
+    os64_dom_event_t click={.type="click",.bubbles=true};
+    os64_js_outcome_t outcome;
+    static const char *const ids[]={"warm","go","warm"};
+    static const bool red[]={false,true,false};
+    static const char *const names[]={"slotted within: blurred at first","slotted within: the caption turns red",
+                                      "slotted within: the caption turns back"};
+    for (int i=0;i<3;i++) {
+        yonder_scripts_dispatch(g.page.scripts,probe_id(ids[i]),&click,NULL,&outcome);
+        script_rebuild();
+        asks_perform(g.page.scripts,page_doc(&g.page),true);
+        inputs_run();
+        script_rebuild();
+        const flow_style_t *s=flow_style_for(g.page.tree,probe_id("cap"));
+        check(s!=NULL && ((s->color&0xffffffu)==0xff0000u)==red[i],names[i]);
+        if (s==NULL || ((s->color&0xffffffu)==0xff0000u)!=red[i])
+            printf("  caption colour %06x%s\n",s?(unsigned)(s->color&0xffffffu):0u,s?"":" (no style)");
+    }
+    probe_drop();
+    s_shadow_dom=had;
+}
+
 static void focus_cases(void) {
+    focus_slotted_within_case();
     focus_kept_look_case();
     focus_pressed_link_case();
     focus_count_case();

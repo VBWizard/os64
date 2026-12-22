@@ -462,7 +462,12 @@ dependency summary says where each bit is read. A moved bit no rule reads
 marks nothing; one read only in subject compounds (`input:focus`,
 `.box:focus-within`) marks the element alone; one read left of a
 combinator or in an `of S` takes the attribute path's subtree and sibling
-walk; one read inside `:has()` climbs to the anchors. FOCUS_VISIBLE always
+walk; one read inside `:has()` climbs to the anchors. One read in a
+slot's compound of a `::slotted()` rule (`slot:focus-within::slotted(x)`)
+matches at the slot but styles what is assigned to it, so it marks the
+assigned elements, and a `:has()` there does the same when it turns at
+the slot; a slot read only in its own subjects still marks itself
+alone. FOCUS_VISIBLE always
 counts as read in a subject, because libflow's user-agent ring reads it
 and is no rule the cascade sees. `:fullscreen`'s bit, and a STATE change
 that names no bits, mark the subtree as before.
