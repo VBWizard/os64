@@ -74,6 +74,9 @@ static void field_cases(void)
     field_style("field: a text input's box and text", "<!doctype html><input>", "input",
                 "input inline-block font=sans size=13.33 color=#000000 bg=#ffffff padding=1/2/1/2 "
                 "border=2:inset:#767676 field=well");
+    field_style("field: a number input's box is a text field's", "<!doctype html><input type=number>", "input",
+                "input inline-block font=sans size=13.33 color=#000000 bg=#ffffff padding=1/2/1/2 "
+                "border=2:inset:#767676 field=well");
     field_style("field: an input of an unknown type is a text field", "<!doctype html><input type=frob>",
                 "input",
                 "input inline-block font=sans size=13.33 color=#000000 bg=#ffffff padding=1/2/1/2 "
@@ -160,8 +163,16 @@ static void field_cases(void)
               "      atomic input 8 8 151 23 control 0\n");
     field_box("field: a size of its own", "<!doctype html><input size=5>", 0,
               "      atomic input 8 8 46 23 control 0\n");
-    field_box("field: a size that is no number is twenty", "<!doctype html><input size=0>", 0,
+    field_box("field: a size of zero is twenty", "<!doctype html><input size=0>", 0,
               "      atomic input 8 8 151 23 control 0\n");
+    field_box("field: a size that is no number is twenty", "<!doctype html><input size=wide>", 0,
+              "      atomic input 8 8 151 23 control 0\n");
+    // Its content box is twenty rounded averages exactly: no extent, and
+    // not the third of a pixel the average and its rounding differ by,
+    // which a zoom of two makes a whole device pixel.
+    field_box("field: a face with no average of its own adds no extent",
+              "<!doctype html><style>input{font-family:no-average,sans-serif}</style><input>", 2000,
+              "      atomic input 16 16 296 45 control 0\n");
     field_box("field: a textarea's columns and rows", "<!doctype html><textarea cols=10 rows=4></textarea>",
               0, "      atomic textarea 8 8 91 73 control 0\n");
     field_box("field: a larger font is a wider field",
@@ -202,6 +213,35 @@ static void field_cases(void)
     for (int32_t k = 0; k < F_ARRAY(kAtomWants); k++) {
         field_computed(kAtomWants[k].what, kAtoms, kAtomWants[k].id, GARB_WIDTH, kAtomWants[k].w);
         field_computed(kAtomWants[k].what, kAtoms, kAtomWants[k].id, GARB_HEIGHT, kAtomWants[k].h);
+    }
+
+    // §10.4's limits hold a field or a frame, at its default size or the
+    // page's, each side alone, as Chrome 159 holds them: in a 120px column
+    // `max-width: 100%` is 120px, a minimum or maximum height moves the
+    // height alone, and the height stays where the width is held.
+    static const char kLimits[] =
+        "<!doctype html><div style=width:120px><input id=mw style=max-width:100%>"
+        "<textarea id=tmw style=max-width:100%></textarea><iframe id=fr style=max-width:100%></iframe></div>"
+        "<input id=mn style=min-width:250px><input id=mh style=max-height:10px>"
+        "<input id=mnh style=min-height:40px><textarea id=tmn style=min-width:250px></textarea>"
+        "<textarea id=tmh style=max-height:10px></textarea>"
+        "<div style=width:120px><input id=wmw style=width:500px;max-width:100%>"
+        "<iframe id=fwmw style=width:600px;max-width:100%></iframe></div>";
+    static const struct { const char *what, *id, *w, *h; } kLimitWants[] = {
+        {"limits: a field's max-width holds its default width", "mw", "120px", "17px"},
+        {"limits: a textarea's too", "tmw", "120px", "33px"},
+        {"limits: a frame's width is held and its height kept", "fr", "120px", "150px"},
+        {"limits: a field's min-width widens it", "mn", "250px", "17px"},
+        {"limits: a field's max-height holds its height alone", "mh", "143px", "10px"},
+        {"limits: a field's min-height raises its height alone", "mnh", "143px", "40px"},
+        {"limits: a textarea's min-width widens it", "tmn", "250px", "33px"},
+        {"limits: a textarea's max-height holds its height alone", "tmh", "155px", "10px"},
+        {"limits: a field's own width held keeps its height", "wmw", "120px", "17px"},
+        {"limits: a frame's own width held keeps its height", "fwmw", "120px", "150px"},
+    };
+    for (int32_t k = 0; k < F_ARRAY(kLimitWants); k++) {
+        field_computed(kLimitWants[k].what, kLimits, kLimitWants[k].id, GARB_WIDTH, kLimitWants[k].w);
+        field_computed(kLimitWants[k].what, kLimits, kLimitWants[k].id, GARB_HEIGHT, kLimitWants[k].h);
     }
 
     // A fieldset's `disabled` restyles the field inside it, though no rule

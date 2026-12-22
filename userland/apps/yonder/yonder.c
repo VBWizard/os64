@@ -19661,8 +19661,10 @@ static bool control_has_placeholder(const os64_page_control_t *c)
 // the value is empty, focused or not; FORMS_PAINT.md § 5, P2): the
 // element's `placeholder` attribute with its line breaks taken out, as
 // HTML says for an input's, in the colour its ::placeholder gives
-// (flow_style_t.placeholder_color), translucent or not: the field lays it
-// over the background it paints, a disabled field's included. The widget is
+// (flow_style_t.placeholder_color), translucent or not: a field that paints
+// its own box lays it over the background it paints, a disabled field's
+// included, and a bare one (control_place) over the pixels the page
+// painted under it. The widget is
 // told only when the text or the colour changed, so a placement that
 // changes neither repaints nothing. A text longer than the buffer is cut at a
 // character's start. A <textarea>'s line breaks are taken out as well,
@@ -31129,11 +31131,10 @@ static void glass_image(const Glass *gl, Page *p, const flow_box_t *b, os64_gui_
 // other control whose widget is showing draws itself; one hidden (out of
 // the view, or covered), or with no widget, is drawn inert: a white well
 // with a sunken edge. The widgets are those of the page on screen's tree,
-// so a control of any other page's document has none.
-static void glass_control(const Glass *gl, const Page *p, const flow_box_t *b, os64_gui_rect_t c,
+// so a control of any other page's document has none (`fw` NULL).
+static void glass_control(const Glass *gl, const FormWidget *fw, const flow_box_t *b, os64_gui_rect_t c,
                           os64_gui_rect_t clip)
 {
-    const FormWidget *fw = form_widget(p, os64_page_control_for(page_model(p), b->node));
     if (fw != NULL && control_ghost(fw)) {
         // A hidden ghost is one not placed yet, or one whose box or frame
         // the painter does not draw (ghost_focusable): nothing is drawn.
@@ -31515,6 +31516,12 @@ typedef struct {
     // How many frames deep `page` is painted inside the page on screen's
     // paint (pane_frame, which stops at FRAME_PAINT_DEPTH).
     int32_t frames_deep;
+    // The control box last asked for its widget, and that widget
+    // (pane_widget): the painter asks of a field to draw it and again
+    // whether it has the focus, and each answer is a walk of the page's
+    // widgets.
+    const flow_box_t *widget_box;
+    const FormWidget *widget;
 } GlassPane;
 
 static void pane_fill(void *ctx, os64_gui_rect_t r, uint32_t colour)
@@ -31794,19 +31801,31 @@ static void pane_canvas(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os64_
     if (consumed && s_layer.video == NULL) yonder_scripts_canvas_painted(host, b->node);
 }
 
+// The widget standing for the control at box `b` of the pane's page, NULL
+// for none; one walk of the widgets for the box asked last. A pane lives
+// for one paint, and a box's widget is the same throughout it.
+static const FormWidget *pane_widget(GlassPane *gp, const flow_box_t *b)
+{
+    if (gp->widget_box != b) {
+        gp->widget_box = b;
+        gp->widget = form_widget(gp->page, os64_page_control_for(page_model(gp->page), b->node));
+    }
+    return gp->widget;
+}
+
 static void pane_control(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os64_gui_rect_t clip)
 {
     GlassPane *gp = ctx;
+    const FormWidget *fw = pane_widget(gp, b);
     for (int32_t k = 0; k < gp->n; k++)
-        glass_control(gp->now[k], gp->page, b, c, clip);
+        glass_control(gp->now[k], fw, b, c, clip);
 }
 
 // paint.h's `focused`: whether the text field at box `b` of the pane's page
 // is the widget with the focus.
 static bool pane_focused(void *ctx, const flow_box_t *b)
 {
-    const GlassPane *gp = ctx;
-    const FormWidget *fw = form_widget(gp->page, os64_page_control_for(page_model(gp->page), b->node));
+    const FormWidget *fw = pane_widget(ctx, b);
     return fw != NULL && control_ghost(fw) && fw->w->focused;
 }
 
@@ -31971,7 +31990,7 @@ static bool pane_frame(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os64_g
             inner[k].whole = (os64_gui_rect_t){0, 0, 0, 0};
     }
     GlassPane pane = {{&inner[0], &inner[1]}, gp->n, {NULL}, 0, NULL, {NULL, 0, 0}, false, {0}, 0, child, NULL,
-                      gp->frames_deep + 1};
+                      gp->frames_deep + 1, NULL, NULL};
     yonder_verbs_t verbs = *gp->verbs;
     verbs.ctx = &pane;
     pane.verbs = &verbs;
@@ -33230,7 +33249,7 @@ static void view_damage_check(os64_ui_widget_t *w, os64_draw_ctx_t *ctx)
     }
     GlassGroups groups = {.depth = 0};
     Glass gl = {&ctx->surf, w->bounds.x - g.sx, w->bounds.y - g.sy, w->bounds, &groups, w->bounds};
-    GlassPane pane = {{&gl, NULL}, 1, {NULL}, 0, NULL, {NULL, 0, 0}, false, {0}, 0, &g.page, NULL, 0};
+    GlassPane pane = {{&gl, NULL}, 1, {NULL}, 0, NULL, {NULL, 0, 0}, false, {0}, 0, &g.page, NULL, 0, NULL, NULL};
     yonder_verbs_t v = view_verbs(&pane);
     pane.verbs = &v;
     os64_gui_rect_t whole = {w->bounds.x - gl.dx, w->bounds.y - gl.dy, w->bounds.w, w->bounds.h};
@@ -33267,7 +33286,7 @@ static bool plane_layer_paint(const Video *v, os64_gui_rect_t part, uint32_t pap
     os64_draw_fill_rect(surf, part, paper);
     GlassGroups groups = {.depth = 0};
     Glass gl = {surf, g.view.bounds.x - g.sx, g.view.bounds.y - g.sy, {0, 0, 0, 0}, &groups, g.view.bounds};
-    GlassPane pane = {{&gl, NULL}, 1, {NULL}, 0, NULL, {NULL, 0, 0}, false, {0}, 0, &g.page, NULL, 0};
+    GlassPane pane = {{&gl, NULL}, 1, {NULL}, 0, NULL, {NULL, 0, 0}, false, {0}, 0, &g.page, NULL, 0, NULL, NULL};
     yonder_verbs_t verbs = layer_verbs(&pane);
     pane.verbs = &verbs;
     os64_gui_rect_t view = {part.x - gl.dx, part.y - gl.dy, part.w, part.h};
@@ -33301,7 +33320,7 @@ static void view_paint(os64_ui_widget_t *w, os64_draw_ctx_t *ctx, const os64_ui_
         os64_draw_fill_rect(&ctx->surf, part, 0xff000000u | (s_dark ? kDark.paper : PAGE_PAPER));
         return;
     }
-    GlassPane pane = {{&gl, NULL}, 1, {NULL}, 0, NULL, {NULL, 0, 0}, false, {0}, 0, &g.page, NULL, 0};
+    GlassPane pane = {{&gl, NULL}, 1, {NULL}, 0, NULL, {NULL, 0, 0}, false, {0}, 0, &g.page, NULL, 0, NULL, NULL};
     yonder_verbs_t v = view_verbs(&pane);
     pane.verbs = &v;
     os64_gui_rect_t view = {part.x - gl.dx, part.y - gl.dy, part.w, part.h};

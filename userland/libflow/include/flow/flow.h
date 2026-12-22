@@ -305,9 +305,11 @@ typedef enum {
 // Who draws a text field's box (FORMS_PAINT.md § 6), decided once its
 // style is: nobody here (FLOW_FIELD_NONE: not a text field this applies
 // to, and the face's widget draws its whole look), the native well
-// (FLOW_FIELD_WELL: the painter draws it, and the box the style declares
-// is not drawn), or the CSS box (FLOW_FIELD_BOX: frame() draws it, as any
-// box's). In both of the last two the widget paints its content alone.
+// (FLOW_FIELD_WELL: the painter draws it in place of the box the style
+// declares, with that style's background and border colour and its shadows
+// and backdrop filter, but its own 1px edge and 2px corners), or the CSS
+// box (FLOW_FIELD_BOX: frame() draws it, as any box's). In both of the
+// last two the widget paints its content alone.
 typedef enum { FLOW_FIELD_NONE = 0, FLOW_FIELD_WELL, FLOW_FIELD_BOX } flow_field_t;
 
 typedef enum { FLOW_SEPARATE = 0, FLOW_COLLAPSE_BORDERS } flow_border_collapse_t;

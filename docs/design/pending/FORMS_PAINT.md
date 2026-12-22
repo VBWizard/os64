@@ -232,8 +232,9 @@ from it.
     `ua.html`'s rows, t10 at rest, t12 again (a floating label where it sat
     against the field), fp2 in a frame, and a field over a gradient with
     typed text, each beside Chrome's and read for position as well as look.
-  - **P3b, the text**: the computed colour, family, size and weight, and
-    the selection's colours.
+  - **P3b, the text**: the computed colour, family, size and weight, the
+    selection's colours, and a password field's characters drawn as
+    Chrome's bullets.
   - **P3c, readonly and the start**: readonly focusable, selectable and not
     editable; an unfocused field showing its value's start (DEBTS). Two
     captures come before its code: whether a focused readonly field shows
@@ -242,8 +243,11 @@ from it.
   dropdown's list stays on libui's layer above the page, as a popup does in
   other browsers.
 
-Not in this arc: a multi-line `<textarea>` (fp1 I), its own widget work;
-and the media strips' `page_covered`, which stays: a strip is a plane.
+The multi-line `<textarea>` (fp1 I) is the first thing after P3, a slice
+of its own: libui's many-line field, its rows, wrapping and a caret that
+moves by line (a textarea whose value holds a line break draws nothing
+until then: DEBTS). Not in this arc: the media strips' `page_covered`,
+which stays: a strip is a plane.
 
 ## 6. P3a: the field's box
 
@@ -257,7 +261,7 @@ any author rule beats them and `revert` returns to them:
 
 | Element | Declarations |
 |---|---|
-| `input` of a text-like type (none, text, search, url, tel, email, password) | border 2px inset #767676; padding 1px 2px; background white; colour black; font 13.333px sans-serif, line-height normal; margin 0 |
+| `input` of a text-like type (none, text, search, url, tel, email, password, number) | border 2px inset #767676; padding 1px 2px; background white; colour black; font 13.333px sans-serif, line-height normal; margin 0 |
 | `input type=search` | also `box-sizing: border-box` |
 | `textarea` | border 1px solid #767676; padding 2px; background white; colour black; font 13.333px monospace |
 | either, disabled (`garb_element_disabled`, the matcher's own `:disabled`) | border colour rgba(118,118,118,.3); background rgba(239,239,239,.3); colour rgb(84,84,84) |
@@ -265,10 +269,14 @@ any author rule beats them and `revert` returns to them:
 **The size.** The content box is `size` (20 by default) average characters
 wide plus the face's widest extent less one average, Blink's formula:
 `size × avg + (max − avg)`, where `avg` is the face's OS/2 average advance
-ROUNDED to a whole pixel and `max` its bounding box's width. One normal
-line tall. A textarea is `cols × avg` of its monospace face plus 15px
+ROUNDED to a whole pixel and `max` its bounding box's width; a face with
+no average of its own (the average then the advance of its '0') adds no
+`max − avg`, as Blink adds it only for a face with one. One normal line
+tall. A textarea is `cols × avg` of its monospace face plus 15px
 (Chrome reserves its scrollbar's width) by `rows` lines. An author width
-or height wins, `box-sizing` honoured. The average is rounded because its
+or height wins, `box-sizing` honoured, and the size, a default or the
+author's, is held by `min-` and `max-width` and `-height` as CSS 2.1
+§ 10.4 holds a replaced box, each side alone. The average is rounded because its
 error then has one direction: exact at the default size and never wider
 than Chrome's at any size measured, so a field never overflows a container
 Chrome's fits (exact `avg` is wider at 14px). At `size=20`:
@@ -286,6 +294,12 @@ Chrome's fits (exact `avg` is wider at 14px). At `size=20`:
 The 2 to 4.5px short at the other sizes is a DEBTS row; Chrome's own
 snapping of the average is not guessed from these points.
 
+On the face yonder ships, the formula holds: at `size=50` and the default
+font size, Chrome 159's content box is 381px (389 with its border and padding),
+in its own sans, and yonder's with DejaVu Sans is 380.5 (an average of
+1038/2048 em, 6.758px, rounded to 7; a widest extent of 5763/2048 em,
+37.52px).
+
 **Who draws what.** libflow lays out every row (`flow_style_t.field` says
 which box: `FLOW_FIELD_WELL` or `FLOW_FIELD_BOX`). The widget's bounds stay
 the field's border box, so the damage of a focus change covers the ring,
@@ -300,8 +314,10 @@ run's box with the field's paper and blended the glyphs onto that. The
 well is drawn by the painter where `frame()` would draw the box, and the
 ring right after the widget, both at the box's place in the paint, so what
 the page paints later (a floating label) stays on top. A text-like input
-libflow does not call a text field (date, number and the like) keeps
-libui's whole widget until the other kinds' slice.
+libflow does not call a text field (date, month, week, time and local
+date and time, whose box in Chrome is not a text field's: monospace, a
+padding of 0 0 0 1px, a picker's width) keeps libui's whole widget until
+the other kinds' slice.
 
 | State | Fill and border | Well | Ring, focused | Text colours (P3a) |
 |---|---|---|---|---|
@@ -332,10 +348,16 @@ halves are one DEBTS row, paid by focus styles matching, when this exception
 goes and the rule becomes Chrome's.
 
 **Installing it.** `os64_font_face_info_t` grew two fields at its end,
-`avg_advance` and `max_extent`. The font backend fills it (libfreetype's
-port, and libos64's built-in face) and libflow reads it, by pointer, across
-the libraries' boundaries at the size each was compiled with: no size is
-asserted and no reader checks one. A `libfreetype.so` older than the
-libraries reading it leaves the two fields unwritten, so libos64 (with
-libui's new bare field), libfreetype, libflow and yonder are installed
-together (`os64get -a`), as § 3 says of libui's entries.
+`avg_advance` and `max_extent`, and nothing checks its size: it crosses
+libraries at the size each side was compiled with, and it is embedded BY
+VALUE in `os64_font_role_view_t` (`os64/font_provider.h`), whose later
+fields therefore moved. So everything built against
+`os64/font_backend.h` (where the struct is), `os64/text.h` or
+`os64/font_provider.h` is rebuilt and installed together with libos64,
+which `os64get -a` does. Neither struct carries a size or revision a
+reader could check, and the backend table's `OS64_FONT_BACKEND_REVISION`
+is not raised for it: a stale libfreetype would then be refused with every
+outline face it serves, where installing together keeps the two from
+meeting at all. A program already running across the install is safe: it
+keeps the libraries it was loaded with until it exits (CLAUDE.md § Shared
+libraries, retirement).

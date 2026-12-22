@@ -2333,7 +2333,8 @@ static void paint_box(void *ctx, const flow_box_t *b)
             spoil(p);
             p->v->control(p->v->ctx, b, on_page(p, yonder_content_rect(b)), on_page(p, p->view));
             // While focus styles are not matched, a focused field's ring is
-            // drawn whatever `outline: none` says (DEBTS § Forms paint).
+            // drawn whatever `outline: none` says (DEBTS, "A focused text
+            // field's ring ignores the page's focus styles").
             if (b->style->field != FLOW_FIELD_NONE && b->style->visibility == FLOW_VISIBLE &&
                 b->style->outline_style == FLOW_BORDER_NONE && p->v->focused != NULL &&
                 p->v->focused(p->v->ctx, b))

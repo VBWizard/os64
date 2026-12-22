@@ -1162,6 +1162,26 @@ static void fp_field_box(bool modern)
     check(gp->u.field.placeholder != NULL && hinted > 10 && fp_darker_than_row(c, 322),
           fp_name(name, sizeof(name), "a placeholder over a gradient is laid over it, no paper behind it"));
     fp_end();
+
+    /* The bare widget is inset by the box's border and padding whatever
+     * length kind the padding is: a percentage of the 800px containing
+     * block (2% 16px, 5% 40px) and an em (16px). */
+    fp_begin("<!doctype html><style>body{margin:0}"
+             "input{position:absolute;left:20px;width:300px;height:60px;margin:0;box-sizing:border-box;"
+             "border:2px solid #000;font-size:16px}"
+             "#pc{top:20px;padding:2% 5%}#em{top:100px;padding:.5em 1em}</style>"
+             "<input id=pc><input id=em>",
+             modern);
+    FormWidget *pc = probe_field("pc"), *em = probe_field("em");
+    fp_paint();
+    const os64_ui_textfield_t *pf = pc != NULL ? &pc->u.field : NULL, *ef = em != NULL ? &em->u.field : NULL;
+    check(pf != NULL && pf->bare && pf->bare_left == 42 && pf->bare_right == 42 && pf->bare_top == 18 &&
+              pf->bare_bottom == 18,
+          fp_name(name, sizeof(name), "a percentage padding insets the bare widget"));
+    check(ef != NULL && ef->bare && ef->bare_left == 18 && ef->bare_right == 18 && ef->bare_top == 10 &&
+              ef->bare_bottom == 10,
+          fp_name(name, sizeof(name), "an em padding insets the bare widget"));
+    fp_end();
 }
 
 /* 9. Planes: a field after a video in page order, over its picture, is in

@@ -297,13 +297,15 @@ bool f_text_field(const os64_html_node_t *n)
     const os64_html_attr_t *type = os64_html_attr(n, "type");
     if (type == NULL || type->value == NULL || type->value[0] == '\0')
         return true;
-    static const char *const kTypes[] = {"text", "search", "url", "tel", "email", "password"};
+    // A number field's box is a text field's in Chrome (its spinner is
+    // not drawn: DEBTS).
+    static const char *const kTypes[] = {"text", "search", "url", "tel", "email", "password", "number"};
     for (int32_t k = 0; k < F_ARRAY(kTypes); k++)
         if (f_eq_nocase(type->value, kTypes[k]))
             return true;
     // An unknown type is the text state (HTML § 4.10.5).
     static const char *const kOthers[] = {"hidden", "date", "month", "week", "time",
-                                          "datetime-local", "number", "range", "color",
+                                          "datetime-local", "range", "color",
                                           "checkbox", "radio", "file", "submit", "image",
                                           "reset", "button"};
     for (int32_t k = 0; k < F_ARRAY(kOthers); k++)

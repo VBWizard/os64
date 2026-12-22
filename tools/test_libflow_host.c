@@ -159,9 +159,14 @@ static os64_font_status_t test_fonts(void *ctx, const flow_family_list_t *famili
     primary->ascent = (int32_t)px * 48;
     primary->descent = (int32_t)px * 16;
     primary->line_height = (int32_t)px * 80;
-    // The test face's own widths (test_libflow_fonts.c).
+    // The test face's own widths (test_libflow_fonts.c); a family named
+    // "no-average" is that face answering as one with no average of its
+    // own does (os64_font_face_info_t): the same advance, and no extent.
+    bool no_average = false;
+    for (uint32_t k = 0; k < families->count; k++)
+        no_average |= families->names[k].len == 10 && memcmp(families->names[k].name, "no-average", 10) == 0;
     primary->avg_advance = (int32_t)px * 32;
-    primary->max_extent = (int32_t)px * (kind == 'M' ? 32 : 48);
+    primary->max_extent = no_average ? 0 : (int32_t)px * (kind == 'M' ? 32 : 48);
     return OS64_FONT_OK;
 }
 

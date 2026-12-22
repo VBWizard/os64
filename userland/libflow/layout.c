@@ -594,9 +594,9 @@ bool flow_replaced_fixed(const flow_box_t *box)
 // false: an audio's controls, unless the page gave one) has each side
 // held alone. The rest of §10.4's table —
 // both limits binding at once against the ratio — is booked (GARB.md §
-// Booked). One door for every replaced box with a side given, whether or
-// not its picture has arrived, so a box flow_replaced_fixed calls fixed
-// sizes the same either way.
+// Booked). One door for every replaced box whose picture has arrived or
+// whose size is a default or the page's, so a box flow_replaced_fixed
+// calls fixed sizes the same either way.
 static void replaced_hold(const flow_style_t *s, Replaced *r, bool w_set, bool h_set, bool carry, int64_t cbw,
                           int64_t cbh, int64_t fw, int64_t fh)
 {
@@ -624,7 +624,8 @@ static int64_t positive_attr(const os64_html_node_t *node, const char *name, int
 
 // A text field's content box (f_text_field; FORMS_PAINT.md § 6), Blink's
 // rule: an input `size` (20) average characters wide plus the face's
-// widest extent less one average, a textarea `cols` (20) averages plus the
+// widest extent less one average where the face has an average of its own
+// (a nonzero max_extent says so), a textarea `cols` (20) averages plus the
 // 15px Chrome keeps for its scrollbar; one line tall, a textarea `rows`
 // (2). The face's metrics are taken at the style's own size, not the whole
 // pixel its face was opened at. The average is ROUNDED to a whole CSS
@@ -646,6 +647,9 @@ static void text_field_size(L *l, const os64_html_node_t *node, const flow_style
     int64_t extent = mul_div(f.info.max_extent, s->font_size, opened);
     if (avg <= 0)
         avg = s->font_size / 2;
+    // A face whose average is not its own answers no extent, and gets no
+    // extent term (os64_font_face_info_t).
+    bool extent_term = f.info.max_extent > 0;
     if (extent < avg)
         extent = avg;
     uint32_t z = l->env->zoom != 0 ? l->env->zoom : 1000;
@@ -661,7 +665,7 @@ static void text_field_size(L *l, const os64_html_node_t *node, const flow_style
         r->w = positive_attr(node, "cols", 20) * avg + f_css_units(l->env, 15);
         r->h = positive_attr(node, "rows", 2) * line;
     } else {
-        r->w = positive_attr(node, "size", 20) * avg + extent - avg;
+        r->w = positive_attr(node, "size", 20) * avg + (extent_term ? extent - avg : 0);
         r->h = line;
     }
 }
@@ -731,7 +735,7 @@ static Replaced replaced_size(L *l, const os64_html_node_t *node, const flow_sty
     // video's, which has no picture here; a text field's from its face,
     // text_field_size; ten ems by a line for another control the face
     // gives no size), or the ratio's, and is held the
-    // same way where the page gave a side.
+    // same way.
     bool img = node->ns == OS64_HTML_NS_HTML && node->tag == OS64_HTML_TAG_IMG;
     if (img && (w_set || h_set)) {
         r.w = w_set ? w : ratio ? ratio_width(s, h, fw, fh) : h;
@@ -774,9 +778,15 @@ static Replaced replaced_size(L *l, const os64_html_node_t *node, const flow_sty
         r.h = ratio_height(s, r.w, fw, fh);
     // §10.4 holds every replaced element: a side the page gave is held as
     // an arrived picture's is (an <input type=image> takes this path until
-    // its picture comes); the defaults alone are left as they are.
-    if (w_set || h_set)
-        replaced_hold(s, &r, w_set, h_set, true, cbw, cbh, fw, fh);
+    // its picture comes), and a default size too (a field with `max-width:
+    // 100%` in a narrow column), but not the stand-in of a picture still to
+    // come, which its picture's arrival sizes and holds. Each side is held
+    // alone, since nothing here has a ratio of its own: only the page's
+    // carries one side with the other (Chrome keeps a field's, a frame's
+    // and a video's height where their width is held).
+    bool awaiting = node->ns == OS64_HTML_NS_HTML && node->tag == OS64_HTML_TAG_INPUT && !shapeless;
+    if (w_set || h_set || !awaiting)
+        replaced_hold(s, &r, w_set, h_set, ratio, cbw, cbh, fw, fh);
     return r;
 }
 
