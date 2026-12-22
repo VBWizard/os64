@@ -1293,6 +1293,13 @@ static RpEnd rp_settle(uint64_t budget_ms, uint32_t next) {
         more=script_turn() || more;
         more=bodies_turn() || more;
         frame_close();
+        /* The window paints at the end of every turn and then says so
+         * (motion_painted), which is what clears the frame's painting
+         * marks: left set, raf_painting keeps the next display frame from
+         * being asked for, and a page's requestAnimationFrame callback
+         * runs once and never again. The replay draws no pixels, but the
+         * turn ends as the window's does. */
+        motion_painted();
         pictures_settle();
         if(g.coming.active && yonder_now_ms()>=g.coming.due) { coming_show(); more=true; }
         if(!rp_navigated && s_diag.next!=next) {
