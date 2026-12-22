@@ -7558,6 +7558,80 @@ static void geometry_layer_cases(void)
     probe_drop();
 }
 
+// An img's x and y and a dispatched click's offset and layer, inside
+// scrollers, against Chrome 159's rows for the same page (Codex 937 round
+// 5's capture): a static scroller, an absolutely placed one, a nested
+// pair, a positioned img in a scroller, an img in a positioned inner
+// scroller, and a fixed box, at three scrolls. x and y keep every
+// container's scroll; the layer origin is moved by its containers'
+// scrolls too. The clicks are constructed events, whose pageX is their
+// clientX here (DEBTS.md), so the page rows cannot tell layerX's client
+// point from its page point.
+static void geometry_scrolled_cases(void)
+{
+    static const char *const kChrome[]={
+        "static scroller 0: x 80 y 500 | off 5 5 | layer 85 505 | rect 80 500",
+        "abs scroller 0: x 80 y 800 | off 5 5 | layer 35 405 | rect 80 800",
+        "nested 0 0: x 60 y 1200 | off 5 5 | layer 15 505 | rect 60 1200",
+        "relative in scroller 0: x 80 y 750 | off 5 5 | layer 5 5 | rect 80 750",
+        "in relative inner 0 0: x 60 y 1500 | off 5 5 | layer 15 205 | rect 60 1500",
+        "fixed: x 515 y 340 | off 5 5 | layer 20 45 | rect 515 340",
+        "static scroller 100: x 80 y 400 | off 5 5 | layer 85 405 | rect 80 400",
+        "abs scroller 100: x 80 y 700 | off 5 5 | layer 35 305 | rect 80 700",
+        "nested 30 70: x 60 y 1100 | off 5 5 | layer 15 405 | rect 60 1100",
+        "relative in scroller 100: x 80 y 650 | off 5 5 | layer 5 5 | rect 80 650",
+        "in relative inner 30 70: x 60 y 1400 | off 5 5 | layer 15 135 | rect 60 1400",
+        "fixed: x 515 y 340 | off 5 5 | layer 20 45 | rect 515 340",
+        "page 50 static 100: x 80 y 350 | off 5 5 | layer 85 355 | rect 80 350",
+        "page 50 abs 100: x 80 y 650 | off 5 5 | layer 35 255 | rect 80 650",
+        "page 50 nested 30 70: x 60 y 1050 | off 5 5 | layer 15 355 | rect 60 1050",
+        "page 50 relative 100: x 80 y 600 | off 5 5 | layer 5 -45 | rect 80 600",
+        "page 50 relative inner 30 70: x 60 y 1350 | off 5 5 | layer 15 85 | rect 60 1350",
+        "page 50 fixed: x 515 y 340 | off 5 5 | layer 20 -5 | rect 515 340",
+    };
+    probe_page("<!doctype html><style>body{margin:0;height:3000px}"
+        ".s{position:absolute;left:50px;width:300px;height:200px;overflow:auto;border:0}.s>div.c{height:1000px}"
+        "img{display:block;width:20px;height:20px}#c1{top:100px}#c1 img{margin-top:400px;margin-left:30px}"
+        "#c2{top:400px;position:absolute}#c2 img{margin-top:400px;margin-left:30px}"
+        "#o{top:700px}#i{width:250px;height:150px;overflow:auto;margin-top:300px}#i>div{height:800px}"
+        "#i img{margin-top:200px;margin-left:10px}"
+        "#f{position:fixed;top:300px;left:500px;width:200px;height:100px}#f img{margin-top:40px;margin-left:15px}</style>"
+        "<div id=c1 class=s style=\"position:static;margin-top:100px;margin-left:50px\"><div class=c><img id=a></div></div>"
+        "<div id=c2 class=s><div class=c><img id=b></div></div>"
+        "<div id=o class=s><div class=c><div id=i><div><img id=n></div></div></div></div>"
+        "<div id=c3 class=s style=\"position:static;margin-top:50px;margin-left:50px\"><div class=c>"
+        "<img id=r style=\"position:relative;margin-top:400px;margin-left:30px\"></div></div>"
+        "<div id=p class=s style=\"top:1000px\"><div class=c><div id=pi style=\"width:250px;height:150px;overflow:auto;"
+        "margin-top:300px;position:relative\"><div style=\"height:800px\"><img id=q style=\"margin-top:200px;margin-left:10px\">"
+        "</div></div></div></div><div id=f><img id=x></div><pre id=out></pre><script>"
+        "const L=[];function row(k,id){const im=document.getElementById(id),r=im.getBoundingClientRect();"
+        "const e=new MouseEvent('click',{clientX:r.left+5,clientY:r.top+5,bubbles:true});let ev;"
+        "im.addEventListener('click',q=>ev=q,{once:true});im.dispatchEvent(e);"
+        "L.push(k+': x '+im.x+' y '+im.y+' | off '+ev.offsetX+' '+ev.offsetY+' | layer '+ev.layerX+' '+ev.layerY+"
+        "' | rect '+Math.round(r.left)+' '+Math.round(r.top));}"
+        "function at(sy,a,b,o,i){const E=k=>document.getElementById(k);scrollTo(0,sy);E('c1').scrollTop=a;"
+        "E('c2').scrollTop=b;E('c3').scrollTop=a;E('p').scrollTop=o;E('pi').scrollTop=i;E('o').scrollTop=o;E('i').scrollTop=i;}"
+        "at(0,0,0,0,0);row('static scroller 0','a');row('abs scroller 0','b');row('nested 0 0','n');"
+        "row('relative in scroller 0','r');row('in relative inner 0 0','q');row('fixed','x');"
+        "at(0,100,100,30,70);row('static scroller 100','a');row('abs scroller 100','b');row('nested 30 70','n');"
+        "row('relative in scroller 100','r');row('in relative inner 30 70','q');row('fixed','x');"
+        "at(50,100,100,30,70);row('page 50 static 100','a');row('page 50 abs 100','b');row('page 50 nested 30 70','n');"
+        "row('page 50 relative 100','r');row('page 50 relative inner 30 70','q');row('page 50 fixed','x');"
+        "document.getElementById('out').textContent=L.join('\\n');</script>",true);
+    check(script_turn(),"geometry in scrollers: the page's script runs");
+    const char *said=probe_text_of("out");
+    size_t rows=sizeof(kChrome)/sizeof(kChrome[0]);
+    for (size_t i=0;i<rows;i++) {
+        const char *end=strchr(said,'\n');
+        size_t len=end!=NULL?(size_t)(end-said):strlen(said);
+        bool same=len==strlen(kChrome[i]) && strncmp(said,kChrome[i],len)==0;
+        if (!same) fprintf(stderr,"geometry in scrollers: %.*s (Chrome: %s)\n",(int)len,said,kChrome[i]);
+        check(same,"geometry in scrollers: an img's x,y, offset and layer answer as Chrome's");
+        said=end!=NULL?end+1:said+len;
+    }
+    probe_drop();
+}
+
 // elementFromPoint and elementsFromPoint through yonder's hit provider
 // (script_hit, RANGE.md § 8): the pointer's hit test at a CSS-pixel point,
 // then the flat-tree ancestors; bare canvas inside the viewport answers the
@@ -23002,6 +23076,7 @@ int main(void)
     classic_hover_profile();
     geometry_cases();
     geometry_layer_cases();
+    geometry_scrolled_cases();
     hit_cases();
     range_rect_cases();
     svg_fill_hit_cases();

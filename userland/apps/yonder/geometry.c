@@ -58,16 +58,15 @@ static void offset_position(const flow_tree_t *tree, const flow_box_t *box,
     }
 }
 
-// Where offset positions put `box`, in page coordinates: a fixed box's
-// offset position is against the view, so the view's scroll goes back on.
-static void page_position(const flow_tree_t *tree, const flow_box_t *box,
-                          flow_point_t scroll, int64_t *x, int64_t *y)
+// Where layout puts `box`'s border edge in page coordinates, ignoring
+// transforms but keeping every container's scroll and sticky push (a
+// fixed box's place in the view plus the view's scroll): as Chrome places
+// an img's x and y and a mouse event's layer.
+static void scrolled_position(const flow_box_t *box, flow_point_t scroll, int64_t *x, int64_t *y)
 {
-    offset_position(tree, box, scroll, x, y);
-    if (box->fixed) {
-        *x += scroll.x;
-        *y += scroll.y;
-    }
+    flow_point_t o = flow_box_layout_offset(box, scroll);
+    *x = (int64_t)box->rect.x + o.x;
+    *y = (int64_t)box->rect.y + o.y;
 }
 
 static bool named(const os64_html_node_t *node, const char *name)
@@ -307,13 +306,13 @@ bool yonder_geometry_snapshot(const os64_html_document_t *document,
     out->border_left = css_integer(border(first, FLOW_LEFT), zoom);
     out->border_top = css_integer(border(first, FLOW_TOP), zoom);
     int64_t first_x, first_y;
-    page_position(tree, first, scroll, &first_x, &first_y);
+    scrolled_position(first, scroll, &first_x, &first_y);
     out->layout_x = css_integer(first_x - scroll.x, zoom);
     out->layout_y = css_integer(first_y - scroll.y, zoom);
     // The layer origin, asked for alone (a mouse event's layerX): the
     // first positioned box of the element and its flat ancestors, in page
-    // coordinates where offset positions put it, which is past any
-    // transform and any container's scroll.
+    // coordinates past any transform, where its containers' scrolls have
+    // moved it.
     if (need == OS64_DOM_NEED_LAYER) {
         const flow_box_t *layer = NULL;
         for (const os64_html_node_t *at = node; at != NULL && layer == NULL; at = os64_html_flat_parent(document, at)) {
@@ -322,7 +321,7 @@ bool yonder_geometry_snapshot(const os64_html_document_t *document,
         }
         if (layer != NULL) {
             int64_t lx, ly;
-            page_position(tree, layer, scroll, &lx, &ly);
+            scrolled_position(layer, scroll, &lx, &ly);
             out->layer_x = css_integer(lx, zoom);
             out->layer_y = css_integer(ly, zoom);
         }

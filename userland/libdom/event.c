@@ -4420,8 +4420,10 @@ JSValue d_mouse_member(os64_dom_t *dom, JSContext *ctx, JSValueConst self, const
     if (!d_geometry_read(dom, ctx, target, layer ? OS64_DOM_NEED_LAYER : OS64_DOM_NEED_ALL, &box))
         return JS_EXCEPTION;
     if (!box.boxed) return JS_NewFloat64(ctx, page);
-    if (layer) return JS_NewFloat64(ctx, page - (x ? box.layer_x : box.layer_y));
     double client = x ? event->client_x : event->client_y;
+    // Chrome 159's layer position: the client point less the layer's page
+    // origin, so the view's scroll counts against it.
+    if (layer) return JS_NewFloat64(ctx, client - (x ? box.layer_x : box.layer_y));
     return JS_NewFloat64(ctx, client - (x ? box.x + box.border_left : box.y + box.border_top));
 }
 
