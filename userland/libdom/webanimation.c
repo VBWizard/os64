@@ -3309,12 +3309,15 @@ static bool tr_ended_by(const DWaTrSeen *s, double at)
     return s->rate > 0 ? local >= s->delay + s->active : s->rate < 0 && local <= 0;
 }
 
-/* Its active time at host time `at`, clamped to its active interval: 0
- * with no start or in its delay (transitioncancel's elapsed time). */
+/* Its active time at host time `at`, as transitioncancel's elapsed time
+ * reads it: 0 with no start or in its delay, and past its end the time
+ * its clock had reached less the delay, not held at the duration (Chrome
+ * t15 s05, s07b, s08b: a script's cancel of one sought to 1100, 1.1; with
+ * a delay of 300 and sought to 1500, 1.2). */
 static double tr_active_at(const DWaTrSeen *s, double at)
 {
     if (!s->started) return 0;
-    return fmax(fmin(tr_seen_local(s, at) - s->delay, s->active), 0);
+    return fmax(tr_seen_local(s, at) - s->delay, 0);
 }
 
 static void tr_queue(os64_dom_t *dom, const DWaTrSeen *s, const char *type, double elapsed, double at)

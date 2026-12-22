@@ -661,22 +661,16 @@ static int32_t wa_tr_drives;
 
 /* A CSSTransition's drive, as libflow's tr_drive takes it: the script's
  * clock, which takes a pending one out of pending; a cancel at `start`
- * where it had reached `hold`, finished at or past its end; nothing for
- * one already finished or cancelled. The touch that follows lays the
- * element out again, which moves the host's version. */
+ * where it had reached `hold`, wherever that is; nothing for one already
+ * finished or cancelled. The touch that follows lays the element out
+ * again, which moves the host's version. */
 static void wa_tr_drive(os64_dom_css_transition_t *r, bool paused, bool canceled, double start, double hold,
                         double rate)
 {
     wa_tr_drives++;
     wa_css_version++;
     if (r->state == OS64_DOM_TRANSITION_FINISHED || r->state == OS64_DOM_TRANSITION_CANCELLED) return;
-    double end = r->delay_ms + r->active_ms;
-    if (canceled && r->state == OS64_DOM_TRANSITION_RUNNING && hold >= end) {
-        r->state = OS64_DOM_TRANSITION_FINISHED;
-        r->paused = false;
-        r->rate = 1;
-        r->start_ms = start - end;
-    } else if (canceled) {
+    if (canceled) {
         if (r->state == OS64_DOM_TRANSITION_RUNNING) {
             r->paused = false;
             r->rate = 1;
@@ -1633,18 +1627,19 @@ static void wa_tr_objects(void)
     char script[256];
     snprintf(script, sizeof(script), "assert(log.join()==='%s',log.join());log.length=0;", want);
     p2b_script(&f, script, "web animations: css transitions: its cancel, once, at the time it had reached");
-    /* Chrome g06: finished, then cancelled: no cancel. */
+    /* Chrome t15 s07: finished, then cancelled before a step: cancelled,
+     * its cancel at the full duration and no end. */
     wa_tr_remove(42);
     p2b_advance(100);
     os64_dom_css_transition_t *b = wa_tr_add(44, box, "color", (double)p2b_ms - 10, (double)p2b_ms, 0, 1000);
     wa_step(&f, "web animations: css transitions: another starts");
     p2b_script(&f, "log.length=0;globalThis.v=document.getElementById('box').getAnimations()[0];v.finish();v.cancel();",
                "web animations: css transitions: finished, then cancelled");
-    check(b->state == OS64_DOM_TRANSITION_FINISHED, "web animations: css transitions: a cancel past the end finishes it");
+    check(b->state == OS64_DOM_TRANSITION_CANCELLED, "web animations: css transitions: a cancel at its end cancels it");
     p2b_advance(16);
     wa_step(&f, "web animations: css transitions: its step");
-    p2b_script(&f, "assert(log.join()==='transitionend:box:1',log.join());log.length=0;",
-               "web animations: css transitions: its end, and no cancel");
+    p2b_script(&f, "assert(log.join()==='transitioncancel:box:1',log.join());log.length=0;",
+               "web animations: css transitions: its cancel at the duration, and no end");
     /* Chrome g09: the host cancels one (a retarget): its CSSTransition is
      * idle when getAnimations next looks, and the new record is another. */
     wa_tr_remove(44);
@@ -1863,6 +1858,55 @@ static void wa_tr_script_clocks(void)
     wa_tr_remove(83);
     p2b_advance(16);
     wa_step(&f, "web animations: script clocks: s04 goes");
+
+    /* A script's own cancel of a clock it reversed (Chrome t15 s05, s05b,
+     * s06): sought to 1100 at rate -1 and cancelled before a step, its
+     * cancel at 1.1; sought there, a step sending its end, then cancelled,
+     * nothing more (g06's shape, run back); sought to 0 and cancelled,
+     * its cancel at 0. Each cancelled, none finished. */
+    static const struct {
+        const char *name, *seek, *then;
+        bool step_between;
+        const char *heard;
+    } cancels[] = {
+        {"s05", "t.playbackRate=-1;t.currentTime=1100;", "t.cancel();", false, "cancel:two:1.1"},
+        {"s05b", "t.playbackRate=-1;t.currentTime=1100;", "t.cancel();", true, ""},
+        {"s06", "t.playbackRate=-1;t.currentTime=0;", "t.cancel();", false, "cancel:two:0"},
+    };
+    for (int k = 0; k < 3; k++) {
+        char what[160], script[512];
+        p2b_advance(100);
+        r = wa_tr_add(85 + k, two, "opacity", (double)p2b_ms - 10, (double)p2b_ms, 0, 1000);
+        snprintf(what, sizeof(what), "web animations: script clocks: %s runs", cancels[k].name);
+        wa_step(&f, what);
+        snprintf(script, sizeof(script),
+                 "log.length=0;globalThis.t=document.getElementById('two').getAnimations()[0];%s%s",
+                 cancels[k].seek, cancels[k].step_between ? "" : cancels[k].then);
+        snprintf(what, sizeof(what), "web animations: script clocks: %s sought", cancels[k].name);
+        p2b_script(&f, script, what);
+        if (cancels[k].step_between) {
+            p2b_advance(16);
+            snprintf(what, sizeof(what), "web animations: script clocks: %s's seek is seen", cancels[k].name);
+            wa_step(&f, what);
+            snprintf(script, sizeof(script),
+                     "assert(log.join()==='end:two:1',log.join());log.length=0;%s", cancels[k].then);
+            snprintf(what, sizeof(what), "web animations: script clocks: %s's end, then its cancel", cancels[k].name);
+            p2b_script(&f, script, what);
+        }
+        snprintf(what, sizeof(what), "web animations: script clocks: %s's record cancelled", cancels[k].name);
+        check(r->state == OS64_DOM_TRANSITION_CANCELLED, what);
+        p2b_advance(16);
+        snprintf(what, sizeof(what), "web animations: script clocks: %s's cancel is seen", cancels[k].name);
+        wa_step(&f, what);
+        snprintf(script, sizeof(script), "assert(log.join()==='%s'&&t.playState==='idle',log.join()+' '+t.playState);",
+                 cancels[k].heard);
+        snprintf(what, sizeof(what), "web animations: script clocks: %s heard", cancels[k].name);
+        p2b_script(&f, script, what);
+        wa_tr_remove(85 + k);
+        p2b_advance(16);
+        snprintf(what, sizeof(what), "web animations: script clocks: %s goes", cancels[k].name);
+        wa_step(&f, what);
+    }
     check(os64_dom_transitions_unlisted(f.binding) == 0, "web animations: script clocks: nothing unlisted");
     fixture_free(&f);
 }

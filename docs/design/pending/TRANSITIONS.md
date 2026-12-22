@@ -337,7 +337,7 @@ sent before anything that replaced it.
 | The element leaves the document | — | CANCELLED | CANCELLED: cancel | CANCELLED: cancel, at the removed element (Chrome c19) | superseded: its end if unsent, no cancel | its cancel is still sent |
 | `display: none` on it or an ancestor | — | CANCELLED | CANCELLED: cancel | CANCELLED: cancel (Chrome c06) | superseded: its end if unsent, no cancel | sent |
 | `display: none` to shown, with a change | nothing starts (Chrome c07) | — | — | — | — | — |
-| A script cancels its `CSSTransition` (T4) | — | CANCELLED: run, start (with no positive delay), cancel | CANCELLED: cancel | CANCELLED: cancel, at the local time it held (Chrome t7 g05) | stays FINISHED: nothing more sent (§ 7, Chrome t7 g06) | — |
+| A script cancels its `CSSTransition` (T4) | — | CANCELLED: run, start (with no positive delay), cancel | CANCELLED: cancel | CANCELLED: cancel, at the local time it held (Chrome t7 g05) | one its clock took past its end, either way, is CANCELLED there: its cancel at the local time it held, unless a step saw it end, then nothing more (§ 7, Chrome t7 g06, t15 s05 to s07); one the host finished (born finished, the zoom, the switch) stays FINISHED | — |
 | The zoom changes | nothing starts | FINISHED at once: run, start, end (full duration) | FINISHED: start, end | FINISHED: end (full duration) | — | — |
 | The document goes away (navigation, a frame's document replaced) | — | the timeline goes with the page: no events | no events | no events | — | unsent events are dropped |
 | The window is covered, then shown | — | stays PENDING: no frame, no start | the clock runs on | the clock runs on; the first frame after shows its value now, and its update sends what was crossed, in order (for one finished while covered: start, end) | — | sent at the first frame |
@@ -612,7 +612,7 @@ window. Transitions ride the same paths:
 | `transitionrun` | `min(max(-delay, 0), active duration)` | the start time (for one cancelled before it had a start, the style change that made it) |
 | `transitionstart` | the same | the start time + `max(delay, 0)` |
 | `transitionend` | the active duration (duration x factor) | its end |
-| `transitioncancel` | the active time at the cancel, clamped to the active interval; 0 for one cancelled pending or in its delay | the cancel's time |
+| `transitioncancel` | the active time at the cancel, not held at the duration past its end (a script's cancel there: Chrome t15 s05, s07b, s08b); 0 for one cancelled pending or in its delay | the cancel's time |
 
 - **Which events a step sends** (Transitions 2 § 6.1, the phase table, by
   the phase libdom last saw and the phase now: idle, before, active, after,
@@ -725,11 +725,19 @@ transition of 1 s, linear unless said).
   600); `finish()` puts the record at its end, so the next step sends its
   `transitionend` at the full duration and it is no longer relevant (g04);
   a rate moves the end (g07).
-- **A script's cancel** is the host's at the time it is made: a record
-  short of its end is CANCELLED there, its clock held at the local time it
-  had reached, which its `transitioncancel` carries (g05: 0.183, the
-  `currentTime` then); one at or past its end stays FINISHED and sends no
-  cancel (g06). Either way it applies nothing from then on, so the
+- **A script's cancel** is the host's at the time it is made: the record
+  is CANCELLED there, wherever its clock had reached and whichever way it
+  ran, its clock held at the local time it had reached, which its
+  `transitioncancel` carries (g05: 0.183, the `currentTime` then; past its
+  end that time less the delay, not held at the duration: t15 s07,
+  `finish()` then `cancel()`, 1.000; s05, sought to 1100 at rate -1, then
+  cancelled, 1.100; s08b, a delay of 300 sought to 1500, 1.200; in its
+  delay, 0, s08). Whether the cancel is heard is the phase the step
+  before saw (§ 7's table): one a step saw past its end, its end sent,
+  sends nothing more (g06: finished, a step, then cancelled; s05b and
+  s07c the same 40 ms after a seek past it), and one a step saw back at
+  its start, its end sent there, still sends its cancel (s06c, 0). It
+  applies nothing from then on, so the
   element shows its style's value (g05: 300px), and later layouts carry it
   as it is until a step has listed it (§ 8), and start nothing (g05: a
   color changed after, the width still 300px). That needs a rule of § 3's:
@@ -775,10 +783,9 @@ transition of 1 s, linear unless said).
   `CSSAnimation`'s does, where Chrome's has the two values (g01); a
   `CSSTransition` played again after its end is not designed: a record
   that ended by its own clock moves again while it is kept, and one
-  cancelled, or finished by a cancel past its end or by the style, stays
-  as it ended, its object running as a script's animation with no effect
-  on the element; a clock run backwards past its start leaves the record
-  running.
+  cancelled, or finished by the host, stays as it ended, its object
+  running as a script's animation with no effect on the element; a clock
+  run backwards past its start leaves the record running.
 
 ## 8. The events, the handlers, the legacy types
 
@@ -1016,7 +1023,7 @@ a zoom, a frame) is in § 12 or follows a ruling (§ 14).
 | A style changed before the page is first laid out to be shown (DEBTS.md row) | A read at load is answered by a measured layout, which starts no transition, and the first layout to be shown compares with no tree: nothing starts. WPT's event pages change their styles at load, so none of their transitions run (`tools/wpt/expected/css/css-transitions.txt`) |
 | The transition handlers on an element | Own properties of `Element.prototype`, as every handler libdom gives an element is; Chrome's are `HTMLElement.prototype`'s (WPT `idlharness.html`'s four `HTMLElement interface: attribute ontransition*` lines) |
 | A `CSSTransition`'s keyframes (§ 7, A script's `CSSTransition`; DEBTS.md row) | `effect.getKeyframes()` answers an empty list, as a `CSSAnimation`'s does; Chrome's has the two values, linear (t7 g01) |
-| A `CSSTransition` played again after its end (§ 7; DEBTS.md row, with the next) | One whose record ended by its own clock moves the element again while the record is kept; one cancelled, or finished by a cancel past its end or by the style, runs as a script's animation and moves nothing |
+| A `CSSTransition` played again after its end (§ 7; DEBTS.md row, with the next) | One whose record ended by its own clock moves the element again while the record is kept; one cancelled, or finished by the host, runs as a script's animation and moves nothing |
 | A `CSSTransition` whose clock a script runs backwards past its start (§ 7) | Its record stays running, filling backwards at its start value (not captured in Chrome) |
 
 DEBTS.md's row "There are no CSS transitions" went in the slices that made
@@ -1557,7 +1564,7 @@ get (§ 6); what a running transition costs, and the reading's line
   `flow_timeline_ready` and the frame leaving it alone. A canceled clock
   is a cancel at `start_ms` where the local time had reached `hold_ms`:
   CANCELLED there with `canceled` set (the tree built before applies
-  nothing from then on), or finished there at or past its end. Every
+  nothing from then on), wherever that is (t15 s05 to s07). Every
   cancel, the style's and the script's, goes through `tr_cancel`, which
   keeps a held or re-rated clock as the local time it had reached, from a
   start at rate 1, so `transitioncancel`'s elapsed time is read the one
@@ -1639,6 +1646,15 @@ A cold reader's eight findings, each answered on the T4 branch.
   DEBTS.md holds what is left: the ending a cancel finds owed is dated
   on the clock last seen, and a crossing a forward seek jumped is dated
   at its clock's time rather than at the seek.
+- **A script's cancel always cancels** (Codex's round 4; Chrome t15 s05
+  to s08): `tr_drive` asks nothing of the clock at a cancel, so one a
+  script finished, sought past its end or ran back past its start is
+  CANCELLED where it had reached, and § 7's table decides from the phase
+  the step before saw whether its `transitioncancel` is sent; its elapsed
+  time is not held at the duration (`tr_active_at`). Cases: libflow's
+  "a cancel at its end" and "run back past its end" cancels, libdom's
+  `wa_tr_script_clocks` (s05, s05b, s06) and its finished-then-cancelled
+  case (s07). DEBTS.md holds s06b's negative elapsed time.
 - **The host's finish finishes the object**: `tr_listed` keeps each
   listing's state and whether its clock had ended, `tr_settle` finishes
   the object once a listing says finished, and `css_vanish` leaves an

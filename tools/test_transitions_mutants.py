@@ -429,9 +429,23 @@ mutants = [
     ('a-transition-is-driven-as-an-animation', MOTION,
      '            tr_drive(r, clock);\n            return true;',
      '            (void)tr_drive;\n            r->scripted = true;\n            return true;', TRANS + ' && ' + WINDOW),
-    ('a-cancel-past-the-end-cancels', MOTION,
-     '        if (r->state == F_TR_RUNNING && clock->hold_ms >= tr_end(r)) {',
-     '        if (false) {', TRANS),
+    # A script's cancel cancels wherever its clock had reached (Chrome t15
+    # s05 to s07): finishing one past its end either way it ran, or only
+    # one over by the rule (forwards), is each a break.
+    ('a-script-cancel-past-the-end-finishes', MOTION,
+     '    if (clock->canceled) {\n        if (r->state == F_TR_RUNNING) {\n            r->paused = true;',
+     '    if (clock->canceled) {\n        if (r->state == F_TR_RUNNING && clock->hold_ms >= tr_end(r)) {\n'
+     '            tr_finish(r, clock->start_ms);\n            return;\n        }\n'
+     '        if (r->state == F_TR_RUNNING) {\n            r->paused = true;', TRANS + ' && ' + DOM),
+    ('a-script-cancel-of-one-over-finishes', MOTION,
+     '    if (clock->canceled) {\n        if (r->state == F_TR_RUNNING) {\n            r->paused = true;',
+     '    if (clock->canceled) {\n'
+     '        if (r->state == F_TR_RUNNING && garb_transition_over(clock->hold_ms, tr_end(r), clock->rate)) {\n'
+     '            tr_finish(r, clock->start_ms);\n            return;\n        }\n'
+     '        if (r->state == F_TR_RUNNING) {\n            r->paused = true;', TRANS),
+    ('a-cancel-past-the-end-reads-the-duration', WA,
+     '    return fmax(tr_seen_local(s, at) - s->delay, 0);',
+     '    return fmax(fmin(tr_seen_local(s, at) - s->delay, s->active), 0);', DOM),
     ('a-script-cancel-leaves-no-mark', MOTION,
      '        tr_cancel(r, clock->start_ms);\n        r->canceled = true;',
      '        tr_cancel(r, clock->start_ms);', TRANS + ' && ' + WINDOW),

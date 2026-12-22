@@ -1543,19 +1543,29 @@ static void transition_driven_cases(void)
         close_trans(&t);
     }
 
-    // A cancel at or past the end finishes it (Chrome g06), and a cancel of
-    // one still pending leaves it with no start.
-    trans_open(&t, page, 0);
-    trans_set(&t, "a", "class", "off", 10);
-    trans_frame(&t, 100);
-    trans_drive(&t, false, true, 1200, 1000, 0);
-    r = trans_record(&t, 0);
-    expect("transitions: driven: a cancel past its end finishes it",
-           r.state == FLOW_TRANSITION_FINISHED && r.start_ms == 200, NULL);
-    trans_frame(&t, 1216);
-    expect("transitions: driven: counted finished, not cancelled",
-           trans_counts(&t).finished == 1 && trans_counts(&t).cancelled == 0, NULL);
-    close_trans(&t);
+    // A script's cancel at or past the end cancels it there, whichever way
+    // its clock ran (Chrome t15 s07: finished, then cancelled; s05: run
+    // back from 1100, cancelled before it came back), and the element
+    // shows its own value; a cancel of one still pending leaves it with
+    // no start.
+    for (int back = 0; back < 2; back++) {
+        trans_open(&t, page, 0);
+        trans_set(&t, "a", "class", "off", 10);
+        trans_frame(&t, 100);
+        trans_drive(&t, false, true, 1200, back ? 1100 : 1000, back ? -1 : 1);
+        r = trans_record(&t, 0);
+        expect(back ? "transitions: driven: a cancel run back past its end cancels it"
+                    : "transitions: driven: a cancel at its end cancels it",
+               r.state == FLOW_TRANSITION_CANCELLED && r.cancel_ms == 1200 &&
+                   (1200 - r.start_ms) * r.rate == (back ? 1100 : 1000),
+               NULL);
+        trans_frame(&t, 1216);
+        expect(back ? "transitions: driven: run back, counted cancelled, its own value shown"
+                    : "transitions: driven: at its end, counted cancelled, its own value shown",
+               trans_counts(&t).finished == 0 && trans_counts(&t).cancelled == 1 && trans_opacity(&t, "a") == 0,
+               NULL);
+        close_trans(&t);
+    }
     trans_open(&t, page, 0);
     trans_set(&t, "a", "class", "off", 10);
     trans_drive(&t, false, true, 12, 0, 0);

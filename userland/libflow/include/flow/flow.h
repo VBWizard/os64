@@ -1786,11 +1786,10 @@ bool flow_timeline_at(const flow_timeline_t *t, int32_t i, flow_css_animation_t 
 // transition's id is driven by its CSSTransition (TRANSITIONS.md § 7, A
 // script's CSSTransition): its clock from then on is the script's, a
 // pending one has its start, and a canceled clock is a cancel made at
-// `start_ms` where its local time had reached `hold_ms` — CANCELLED short
-// of its end, applying nothing from then on, and FINISHED at or past it;
-// one the style or a cancel finished, or one cancelled, stays as it is,
-// and one that ended by its own clock is moved. False when no animation
-// has that id.
+// `start_ms` where its local time had reached `hold_ms` — CANCELLED
+// there, wherever that is, applying nothing from then on; one the host
+// finished, or one cancelled, stays as it is, and one that ended by its
+// own clock is moved. False when no animation has that id.
 bool flow_timeline_drive(flow_timeline_t *t, uint64_t id, const flow_css_clock_t *clock);
 // CSS transitions on the timeline (TRANSITIONS.md § 7). A transition a
 // layout starts is PENDING, at its local time 0, until a frame gives it its

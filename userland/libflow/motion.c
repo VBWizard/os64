@@ -604,22 +604,22 @@ static bool tr_started(const FRecord *r)
     return r->state != F_TR_PENDING && !(r->state == F_TR_CANCELLED && r->paused);
 }
 
-// A script's CSSTransition drives it (flow_timeline_drive). A cancel short
-// of the end cancels it where the script's clock had reached, and sets
-// `canceled`, the mark of a script's cancel: the tree already built
-// applies nothing from then on, and the before-change style of the first
-// layout after it that meets the element takes the record's end
-// (f_transitions_before); at or past the end, it finishes there.
+// A script's CSSTransition drives it (flow_timeline_drive) with the clock
+// handed in, the script's, which the record takes. A cancel cancels it
+// where that clock had reached, wherever that is and whichever way it
+// ran, asking nothing of the record's own clock: Chrome cancels one a
+// script finished, sought past its end or ran back past its start (t15
+// s05 to s07), and whether a transitioncancel follows is decided by the
+// phase a step last saw, which libdom keeps. It sets `canceled`, the mark
+// of a script's cancel: the tree already built applies nothing from then
+// on, and the before-change style of the first layout after it that meets
+// the element takes the record's end (f_transitions_before).
 static void tr_drive(FRecord *r, const flow_css_clock_t *clock)
 {
     if (r->state == F_TR_FINISHED || r->state == F_TR_CANCELLED)
         return;
     r->scripted = true;
     if (clock->canceled) {
-        if (r->state == F_TR_RUNNING && clock->hold_ms >= tr_end(r)) {
-            tr_finish(r, clock->start_ms);
-            return;
-        }
         if (r->state == F_TR_RUNNING) {
             r->paused = true;
             r->hold = clock->hold_ms;

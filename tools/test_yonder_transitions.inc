@@ -683,6 +683,31 @@ static void transitions_object_cases(void) {
           probe_text_of("log"));
     probe_drop();
 
+    /* Run back past its end and cancelled by the script before a frame
+     * (Chrome t15 s05): cancelled, not finished, its cancel at 1.1 and no
+     * end; the element shows its own value. */
+    now_ms=4500;clock_step=0;
+    probe_page("<!doctype html><style>body{margin:0}#a{transition:width 1s linear;width:100px;height:10px}"
+               "#a.off{width:300px}</style><div id=a></div><p id=log>-</p><script>"
+               "var L=document.getElementById('log'),A=document.getElementById('a');"
+               "for(const t of ['transitionrun','transitionstart','transitionend','transitioncancel'])"
+               "A.addEventListener(t,e=>{L.textContent+=e.type+':'+e.elapsedTime+'|'});"
+               "setTimeout(()=>{L.textContent='-';const t=A.getAnimations()[0];t.playbackRate=-1;"
+               "t.currentTime=1100;t.cancel();L.textContent+=t.playState+'|';},400);</script>",true);
+    script_turn();
+    check(os64_html_set_attr(g.page.way.doc,probe_id("a"),"class","off",3)==OS64_HTML_OK && script_rebuild(),
+          "transitions object: the one cancelled run back's change is laid out");
+    tr_window_pass(4516);
+    tr_window_pass(4884);
+    tr_window_pass(4916);
+    tr_window_pass(4932);
+    tr_window_pass(4948);
+    check(tr_window_width("a")==300, "transitions object: cancelled run back, the element's own value");
+    check(os64_streq(probe_text_of("log"),"-idle|transitioncancel:1.1|"), probe_text_of("log"));
+    c=tr_window_counts();
+    check(c.cancelled==1 && c.finished==0 && c.live==0, "transitions object: cancelled run back, counted cancelled");
+    probe_drop();
+
     /* The longest timing function the computed style writes (its y held
      * to GARB_EASING_Y_MAX, its numbers at twenty decimals) is handed on
      * whole: its CSSTransition reads the curve the style has. */
