@@ -958,9 +958,16 @@ static const HAttr *token_attr(const HToken *t, const char *name)
     return NULL;
 }
 /* "In head", a `template` start tag, in a parse that allows declarative
- * shadow roots (html.h, os64_html_parse_fragment_declarative): the root
- * made on the current node and the template on the open stack holding it,
- * or false for an ordinary template, with nothing made. The cheap tests
+ * shadow roots (html.h, os64_html_parse_fragment_declarative). False: an
+ * ordinary template, nothing made, and the caller goes on to make one.
+ * True: the token is taken, which is one of three things. The root is made
+ * on the current node and the template is on the open stack holding it.
+ * Or the parse is refused before anything is made (TOO_DEEP, or the root's
+ * node could not be had). Or the parse is refused after the root was linked
+ * to its host, when the template's element could not be made or pushed:
+ * the root stays linked to a host in a parse that is abandoned, which is
+ * harmless because a refused fragment parse copies nothing out and frees
+ * its temporary document whole, host and root together. The cheap tests
  * come first, so a policy's `refused` is asked only of a template that
  * passed them. */
 static bool declarative_template(os64_html_parser_t *p, HToken *t)
