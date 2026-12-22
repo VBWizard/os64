@@ -19570,21 +19570,38 @@ static void ghost_spread_mark(void *ctx, const flow_box_t *box, os64_gui_rect_t 
         frames_mark(p, &r);
 }
 
+// Whether box `b` or one of its ancestors in its document draws through a
+// filter.
+static bool box_filtered(const flow_box_t *b)
+{
+    for (; b != NULL; b = b->parent)
+        if (b->style->nfilter > 0)
+            return true;
+    return false;
+}
+
 // What the page shows of ghost `fw` when its widget's own drawing changes
 // (a key, the caret, the selection, a new value). libui marks the widget's
 // bounds, which are the field's box; a filter the box is drawn through
 // spreads what it draws past them (a blur's halo), so the box is marked
 // too as a box whose drawing changed is marked (flow_box_marks), in its
-// document and up the frames (frames_mark). A box with no filter round it
-// in its document needs nothing more, and is asked nothing.
+// document and up the frames (frames_mark). The filter may be in the
+// field's own document or round a frame it is in, in the frame's parent
+// (the frame's box or an ancestor of it), and either is asked by a walk of
+// the boxes' ancestors and nothing else; frames_mark takes a part through a
+// filter round a frame as it takes any change there, which marks the whole
+// view (damage_unbounded, DEBTS). A field with no filter anywhere on the
+// way up needs nothing more than libui's mark.
 static void ghost_spread(FormWidget *fw)
 {
     if (fw->page->tree == NULL)
         return;
     const flow_box_t *b = flow_box_for(fw->page->tree, fw->node);
-    bool filtered = false;
-    for (const flow_box_t *a = b; a != NULL && !filtered; a = a->parent)
-        filtered = a->style->nfilter > 0;
+    bool filtered = box_filtered(b);
+    for (const Page *c = fw->page; !filtered && c->parent != NULL; c = c->parent) {
+        const Page *up = c->parent;
+        filtered = up->tree != NULL && !c->frame_going && box_filtered(flow_box_for(up->tree, c->frame));
+    }
     if (filtered)
         flow_box_marks(fw->page->tree, b, page_scroll(fw->page), ghost_spread_mark, fw->page);
 }
@@ -31227,10 +31244,14 @@ static void box_bar(Glass *gl, os64_gui_rect_t track, bool across, int32_t at, i
 // the pointer reaches the box at the track's middle (reaches_box); false
 // when it shows none (a box not drawn, nothing a person scrolls, a padding
 // box too small for two) or its rect misses `within`, which is asked
-// before the pointer is. What box_bars draws, and what a press on a bar is
-// judged against (hit_on_bar).
+// before the pointer is. `*cut` is what of the tracks is drawn: the box's
+// clip in its document (flow_box_doc_clip) where something clips it, else
+// `within`; a thumb is placed along the whole track and drawn within the
+// cut. What box_bars draws, and what a press on a bar is judged against
+// (hit_on_bar), so a part of a track the cut leaves out is no bar to
+// either.
 static bool box_bar_tracks(const Page *p, int32_t i, os64_gui_rect_t within, os64_gui_rect_t *v,
-                           os64_gui_rect_t *h, bool *down, bool *across)
+                           os64_gui_rect_t *h, os64_gui_rect_t *cut, bool *down, bool *across)
 {
     flow_tree_t *t = p->tree;
     const flow_box_t *b = flow_scroller(t, i);
@@ -31253,6 +31274,7 @@ static bool box_bar_tracks(const Page *p, int32_t i, os64_gui_rect_t within, os6
     *h = (os64_gui_rect_t){pad.x, pad.y + pad.h - BOX_BAR, pad.w - corner, BOX_BAR};
     *down = *down && reaches_box(p, b, v->x + v->w / 2, v->y + v->h / 2);
     *across = *across && reaches_box(p, b, h->x + h->w / 2, h->y + h->h / 2);
+    *cut = b->clipped ? flow_box_doc_clip(b, page_scroll(p)) : within;
     return *down || *across;
 }
 
@@ -31261,16 +31283,14 @@ static bool box_bar_tracks(const Page *p, int32_t i, os64_gui_rect_t within, os6
 static void box_bars(Glass *gl, os64_gui_rect_t view, const Page *p)
 {
     flow_tree_t *t = p->tree;
-    flow_point_t scroll = page_scroll(p);
     for (int32_t i = 0; i < flow_nscrollers(t); i++) {
-        os64_gui_rect_t v, h;
+        os64_gui_rect_t v, h, clip;
         bool down, across;
-        if (!box_bar_tracks(p, i, view, &v, &h, &down, &across))
+        if (!box_bar_tracks(p, i, view, &v, &h, &clip, &down, &across))
             continue;
         const flow_box_t *b = flow_scroller(t, i);
         const flow_style_t *s = b->style;
         flow_point_t range = flow_scroll_range(t, i), at = flow_scroll_at(t, i);
-        os64_gui_rect_t clip = b->clipped ? flow_box_doc_clip(b, scroll) : view;
         if (down)
             box_bar(gl, v, false, at.y, range.y, s->overflow_y == FLOW_OVERFLOW_SCROLL, clip);
         if (across)
@@ -37403,13 +37423,14 @@ static bool hit_on_bar(const PageHit *h)
         }
         if (l->page->tree == NULL)
             continue;
-        os64_gui_rect_t at = {l->doc_x, l->doc_y, 1, 1}, v, hz;
+        os64_gui_rect_t at = {l->doc_x, l->doc_y, 1, 1}, v, hz, cut;
         for (int32_t i = 0; i < flow_nscrollers(l->page->tree); i++) {
             bool down, across;
-            if (!box_bar_tracks(l->page, i, at, &v, &hz, &down, &across))
+            if (!box_bar_tracks(l->page, i, at, &v, &hz, &cut, &down, &across))
                 continue;
-            os64_gui_rect_t hit;
-            if ((down && os64_rect_intersect(v, at, &hit)) || (across && os64_rect_intersect(hz, at, &hit)))
+            os64_gui_rect_t drawn, hit;
+            if ((down && os64_rect_intersect(v, cut, &drawn) && os64_rect_intersect(drawn, at, &hit)) ||
+                (across && os64_rect_intersect(hz, cut, &drawn) && os64_rect_intersect(drawn, at, &hit)))
                 return true;
         }
     }

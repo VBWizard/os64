@@ -102,8 +102,13 @@ the owed parts meet (a key, the caret coming or going with the focus, a
 drag's selection, a value set from the page) also marks its box as a box
 whose drawing changed is marked
 (`ghosts_spread`, `ghost_spread`, libflow's `flow_box_marks`, the walk a
-tick's marks take); a box with no filter round it in its document is asked
-nothing more. Nothing on the path allocates per paint: the entry works
+tick's marks take), and up the frames as a frame's change is
+(`frames_mark`). The filter may be in the field's own document or round a
+frame it is in, in the frame's parent; through one round a frame,
+`frames_mark` repaints the whole view, as it does for any change of a
+frame drawn through a group (DEBTS). A field with no filter on the way up
+is asked nothing more than a walk of its boxes' and its frames' boxes'
+ancestors. Nothing on the path allocates per paint: the entry works
 on the stack, the hook draws through `glass_cut`, the field's text run is
 cached on the widget and laid out again once per edit.
 `--damage-check` compares a field's pixels with the rest of the page's,
@@ -119,7 +124,10 @@ would, so the release and the moves of a drag follow it outside its box.
 Any other press goes to libui as before. A press on a bar the paint draws
 there, a frame's or a scrolled box's, at any level of the hit, is the bar's
 and presses no field under it (`hit_on_bar`, judged by the geometry the
-bars are drawn with: `frame_bars_shown`, `box_bar_tracks`). The page's hit honours
+bars are drawn with, the clip they are drawn within included:
+`frame_bars_shown`, `box_bar_tracks`). A part of a box's track an
+ancestor's overflow cuts away is not drawn, so it is no bar, and a field
+under it takes the press. The page's hit honours
 `pointer-events` and nothing else, so a press through a label that takes no
 pointer reaches the field, and a press on a box over the field is the
 box's. Under the Modern Web a press reaches `ui_dispatch` only as the

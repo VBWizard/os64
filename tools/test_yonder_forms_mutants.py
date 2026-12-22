@@ -62,9 +62,16 @@ mutants = [
      '                return true;',
      '            (void)down, (void)across;'),
     ('a-boxs-bar-is-not-a-bar', YONDER, PAINT_CASES,
-     '            if ((down && os64_rect_intersect(v, at, &hit)) || (across && os64_rect_intersect(hz, at, &hit)))\n'
+     '                (across && os64_rect_intersect(hz, cut, &drawn) && os64_rect_intersect(drawn, at, &hit)))\n'
      '                return true;',
-     '            (void)hit;'),
+     '                (across && os64_rect_intersect(hz, cut, &drawn) && os64_rect_intersect(drawn, at, &hit)))\n'
+     '                (void)0;'),
+    ('a-bars-cut-away-track-is-a-bar', YONDER, PAINT_CASES,
+     '            if ((down && os64_rect_intersect(v, cut, &drawn) && os64_rect_intersect(drawn, at, &hit)) ||',
+     '            if ((down && os64_rect_intersect(v, v, &drawn) && os64_rect_intersect(drawn, at, &hit)) ||'),
+    ('a-bars-cut-is-not-its-clip', YONDER, PAINT_CASES,
+     '    *cut = b->clipped ? flow_box_doc_clip(b, page_scroll(p)) : within;',
+     '    *cut = within;'),
     # libui's entry keeps its promise.
     ('the-entry-keeps-a-paints-mark', UI, PAINT_CASES,
      '\tui->damage_count = damage_count;\n',
@@ -76,6 +83,16 @@ mutants = [
     ('a-blurred-fields-marks-are-not-spread', YONDER, PAINT_CASES,
      '    if (filtered)\n        flow_box_marks(fw->page->tree, b, page_scroll(fw->page), ghost_spread_mark, fw->page);',
      '    (void)filtered, (void)ghost_spread_mark;'),
+    ('a-filter-round-a-frame-is-not-asked', YONDER, PAINT_CASES,
+     '    for (const Page *c = fw->page; !filtered && c->parent != NULL; c = c->parent) {',
+     '    for (const Page *c = fw->page; false && c->parent != NULL; c = c->parent) {'),
+    ('a-frame-asks-its-own-box-alone', YONDER, PAINT_CASES,
+     'box_filtered(flow_box_for(up->tree, c->frame));',
+     'flow_box_for(up->tree, c->frame) != NULL && flow_box_for(up->tree, c->frame)->style->nfilter > 0;'),
+    ('a-key-in-any-frame-repaints-the-view', YONDER, COST_CASES,
+     '    bool filtered = box_filtered(b);\n',
+     '    bool filtered = box_filtered(b);\n    if (fw->page->parent != NULL)\n'
+     '        mark_whole(WHOLE_FRAME, false);\n'),
 ]
 
 caught, missed, unbuilt = [], [], []

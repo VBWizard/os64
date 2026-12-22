@@ -198,6 +198,7 @@ static void fp_frame_round(bool modern);
 static void fp_frame_focus(bool modern);
 static void fp_planes(void);
 static void fp_damage(void);
+static void fp_frame_damage(const char *what, const char *before, const char *after);
 static void forms_paint_cases(void)
 {
     fp_round(true);
@@ -460,6 +461,37 @@ static void fp_box_bar(bool modern)
     os64_ui_set_focus(&g.ui, &g.view);
     fp_click(60, 32);
     check(g.ui.focus == w->w, fp_name(name, sizeof(name), "a press on the field beside the bar focuses it"));
+    fp_end();
+
+    /* A bar's track cut by an ancestor's overflow: the scroller is 200 by
+     * 160 at 20,20 and its parent shows its top 100, so its track runs down
+     * the right edge to 180 and is drawn down to 120 alone. Field u lies in
+     * the page at 150, under the part of the track that is cut away. */
+    fp_begin("<!doctype html><style>body{margin:0;background:#0f0}"
+             "#c{position:absolute;left:20px;top:20px;width:300px;height:100px;overflow:hidden}"
+             "#s{width:200px;height:160px;overflow:auto}#t{height:600px}"
+             "#u{position:absolute;left:20px;top:150px;width:300px;height:24px;margin:0;box-sizing:border-box}"
+             "#a{display:block;width:100%;height:24px;margin:0;box-sizing:border-box}</style>"
+             "<div id=c><div id=s><input id=a><div id=t></div></div></div><input id=u>",
+             modern);
+    FormWidget *a = probe_field("a"), *u = probe_field("u");
+    if (a == NULL || u == NULL) {
+        check(false, fp_name(name, sizeof(name), "the cut scroller's fields have widgets"));
+        fp_end();
+        return;
+    }
+    fp_paint();
+    check(fp_px(bar_x, 22) == (BOX_BAR_THUMB & 0xffffffu) && fp_px(bar_x, 160) != (BOX_BAR_THUMB & 0xffffffu) &&
+              fp_px(bar_x, 160) != (BOX_BAR_TRACK & 0xffffffu),
+          fp_name(name, sizeof(name), "a cut scroller's bar is drawn where its parent shows it alone"));
+    os64_ui_set_focus(&g.ui, &g.view);
+    fp_click(bar_x, 160);
+    check(g.ui.focus == u->w,
+          fp_name(name, sizeof(name), "a press under the cut-away part of a bar's track focuses the field there"));
+    os64_ui_set_focus(&g.ui, &g.view);
+    fp_click(bar_x, 30);
+    check(g.ui.focus != a->w && g.ui.focus != u->w,
+          fp_name(name, sizeof(name), "a press on the drawn part of a cut scroller's bar focuses no field"));
     fp_end();
 }
 
@@ -739,6 +771,7 @@ static void fp_damage_key(char ascii, uint8_t scancode)
 {
     os64_gui_event_t key = {.type = OS64_GUI_EVENT_KEY_DOWN, .key = {.ascii = ascii, .scancode = scancode}};
     window_event(NULL, &key);
+    inputs_run();
     forms_flush();
 }
 
@@ -815,4 +848,104 @@ static void fp_damage(void)
         check(false, "forms paint, damage check: the blurred group's field");
     }
     damage_end();
+    if (s_frames_switch) {
+        uint64_t started_cycles = s_started_cycles;
+        int64_t started_us = s_started_us, step_was = clock_step;
+        frames_budget(false);
+        fp_frame_damage("blurred iframe", "<style>#a{filter:blur(6px)}</style>", "");
+        fp_frame_damage("iframe in a blurred box", "<div style=filter:blur(6px);width:400px;height:200px>",
+                        "</div>");
+        fp_frame_damage("iframe with no filter round it", "", "");
+        s_started_cycles = started_cycles;
+        s_started_us = started_us;
+        clock_step = step_was;
+    }
+}
+
+/* 13 in a frame: the field is in a frame whose element in the parent, or a
+ * box round it there, is blurred, the frame's own document having no
+ * filter; typing, the focus leaving and a reset each agree with the whole
+ * view painted. A key in a frame with no filter round it marks its widget's
+ * rect and no more; in a frame with one, the whole view. */
+static void fp_frame_damage(const char *what, const char *before, const char *after)
+{
+    char name[200];
+    Page *a = fi_page_around(before, after, "https://fixture.test/fp-blur",
+                             "<style>html,body{margin:0}</style><form id=f><input id=in value=framed></form>",
+                             true); /* the Modern Web's input: `filter` is its property */
+    FormWidget *fw = a != NULL ? fi_widget(a, "in") : NULL;
+    if (fw == NULL) {
+        snprintf(name, sizeof(name), "forms paint, damage check (%s): the frame's field", what);
+        check(false, name);
+        frames_load_drop();
+        return;
+    }
+    g.running = true;
+    g.view.cls = &kViewClass;
+    g.root.bounds = g.view.bounds;
+    forms_place();
+    damage_screen = (os64_draw_ctx_t){0};
+    damage_screen.surf.width = damage_screen.surf.pitch_px = 800;
+    damage_screen.surf.height = 600;
+    damage_screen.surf.pixels = os64_calloc(800u * 600u, sizeof(uint32_t));
+    g.paint_cache = yonder_paint_cache_new(32u << 20);
+    g.paint_scratch = yonder_scratch_new();
+    g.ui.dirty = g.view.bounds;
+    view_paint(&g.view, &damage_screen, NULL);
+    g.ui.dirty = (os64_gui_rect_t){0, 0, 0, 0};
+    g.ui.any_dirty = false;
+    os64_ui_set_focus(&g.ui, fw->w);
+    (void)fp_damage_typed();
+    bool filtered = before[0] != '\0';
+    bool typed_ok = true, bounded = true;
+    for (int i = 0; i < 3; i++) {
+        fp_damage_key('W', 0x11);
+        /* What the render will paint: the marks spread as it spreads them. */
+        ghosts_spread();
+        backdrop_damage();
+        os64_gui_rect_t widget = fw->w->bounds, view = g.view.bounds;
+        uint32_t marks = g.ui.any_dirty ? g.ui.damage_count : 0;
+        os64_gui_rect_t first = marks > 0 ? g.ui.damage[0] : (os64_gui_rect_t){0, 0, 0, 0};
+        DamageSaid said = fp_damage_typed();
+        typed_ok = typed_ok && said.compared == 1 && said.differed == 0;
+        /* No filter round the frame: the widget's rect alone. A filter round
+         * it: the whole view, frames_mark's answer for any change of a
+         * frame drawn through a group (DEBTS). */
+        os64_gui_rect_t want = filtered ? view : widget;
+        bounded = bounded && marks == 1 && first.x == want.x && first.y == want.y && first.w == want.w &&
+                  first.h == want.h;
+        if (i == 0 && filtered)
+            printf("  %s: a key repaints %u rect of %d by %d px, the view %d by %d\n", what, (unsigned)marks,
+                   (int)first.w, (int)first.h, (int)view.w, (int)view.h);
+        if (said.compared != 1 || said.differed != 0)
+            printf("  %s: rects %u, compared %lu, differed %lu, text [%s]\n", what, (unsigned)said.rects,
+                   (unsigned long)said.compared, (unsigned long)said.differed, fw->text);
+    }
+    snprintf(name, sizeof(name), "forms paint, damage check (%s): typing, the parts agree with the whole", what);
+    check(typed_ok, name);
+    snprintf(name, sizeof(name), "forms paint, damage check (%s): a key marks %s", what,
+             filtered ? "the whole view" : "its widget alone");
+    check(bounded, name);
+    os64_ui_set_focus(&g.ui, &g.view);
+    DamageSaid left = fp_damage_typed();
+    snprintf(name, sizeof(name), "forms paint, damage check (%s): the focus leaving, the parts agree with the whole",
+             what);
+    check(left.compared == 1 && left.differed == 0, name);
+    const os64_page_control_t *c = os64_page_control(page_model(a), widget_control(fw));
+    if (c != NULL)
+        form_reset(a, c->form);
+    DamageSaid reset = fp_damage_typed();
+    snprintf(name, sizeof(name), "forms paint, damage check (%s): a reset, the parts agree with the whole", what);
+    check(c != NULL && reset.compared == 1 && reset.differed == 0 && strcmp(fw->text, "framed") == 0, name);
+    if (left.differed != 0 || reset.compared != 1 || reset.differed != 0)
+        printf("  %s: focus out rects %u differed %lu; reset rects %u compared %lu differed %lu text [%s]\n", what,
+               (unsigned)left.rects, (unsigned long)left.differed, (unsigned)reset.rects,
+               (unsigned long)reset.compared, (unsigned long)reset.differed, fw->text);
+    yonder_paint_cache_free(g.paint_cache);
+    g.paint_cache = NULL;
+    yonder_scratch_free(g.paint_scratch);
+    g.paint_scratch = NULL;
+    os64_free(damage_screen.surf.pixels);
+    damage_screen.surf.pixels = NULL;
+    frames_load_drop();
 }
