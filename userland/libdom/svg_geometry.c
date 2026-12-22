@@ -8,13 +8,111 @@ bool d_svg_geometry_node(const os64_html_node_t *n)
     for(unsigned i=0;i<sizeof(names)/sizeof(*names);i++)if(os64_streq(n->name,names[i]))return true;
     return false;
 }
-JSValueConst d_svg_prototype(os64_dom_t *dom,const os64_html_node_t *n)
+/* The SVG tag names with an interface of their own, exact in case, in
+ * strcmp order, and the interface each is made as (a row of name_only.c's
+ * table). Every other name in the SVG namespace is SVGElement's, as in a
+ * browser: `clippath` from createElementNS is, and the HTML parser's
+ * `<clippath>` is `clipPath` by the time it is a node (libhtml adjusts
+ * SVG's tag names). A wrapper is made for each node a page reaches, so the
+ * table is bisected, a handful of compares and nothing allocated. */
+static const struct { const char *tag, *interface; } kTags[] = {
+    {"a", "SVGAElement"},
+    {"animate", "SVGAnimateElement"},
+    {"animateMotion", "SVGAnimateMotionElement"},
+    {"animateTransform", "SVGAnimateTransformElement"},
+    {"circle", "SVGCircleElement"},
+    {"clipPath", "SVGClipPathElement"},
+    {"defs", "SVGDefsElement"},
+    {"desc", "SVGDescElement"},
+    {"ellipse", "SVGEllipseElement"},
+    {"feBlend", "SVGFEBlendElement"},
+    {"feColorMatrix", "SVGFEColorMatrixElement"},
+    {"feComponentTransfer", "SVGFEComponentTransferElement"},
+    {"feComposite", "SVGFECompositeElement"},
+    {"feConvolveMatrix", "SVGFEConvolveMatrixElement"},
+    {"feDiffuseLighting", "SVGFEDiffuseLightingElement"},
+    {"feDisplacementMap", "SVGFEDisplacementMapElement"},
+    {"feDistantLight", "SVGFEDistantLightElement"},
+    {"feDropShadow", "SVGFEDropShadowElement"},
+    {"feFlood", "SVGFEFloodElement"},
+    {"feFuncA", "SVGFEFuncAElement"},
+    {"feFuncB", "SVGFEFuncBElement"},
+    {"feFuncG", "SVGFEFuncGElement"},
+    {"feFuncR", "SVGFEFuncRElement"},
+    {"feGaussianBlur", "SVGFEGaussianBlurElement"},
+    {"feImage", "SVGFEImageElement"},
+    {"feMerge", "SVGFEMergeElement"},
+    {"feMergeNode", "SVGFEMergeNodeElement"},
+    {"feMorphology", "SVGFEMorphologyElement"},
+    {"feOffset", "SVGFEOffsetElement"},
+    {"fePointLight", "SVGFEPointLightElement"},
+    {"feSpecularLighting", "SVGFESpecularLightingElement"},
+    {"feSpotLight", "SVGFESpotLightElement"},
+    {"feTile", "SVGFETileElement"},
+    {"feTurbulence", "SVGFETurbulenceElement"},
+    {"filter", "SVGFilterElement"},
+    {"foreignObject", "SVGForeignObjectElement"},
+    {"g", "SVGGElement"},
+    {"image", "SVGImageElement"},
+    {"line", "SVGLineElement"},
+    {"linearGradient", "SVGLinearGradientElement"},
+    {"marker", "SVGMarkerElement"},
+    {"mask", "SVGMaskElement"},
+    {"metadata", "SVGMetadataElement"},
+    {"mpath", "SVGMPathElement"},
+    {"path", "SVGPathElement"},
+    {"pattern", "SVGPatternElement"},
+    {"polygon", "SVGPolygonElement"},
+    {"polyline", "SVGPolylineElement"},
+    {"radialGradient", "SVGRadialGradientElement"},
+    {"rect", "SVGRectElement"},
+    {"script", "SVGScriptElement"},
+    {"set", "SVGSetElement"},
+    {"stop", "SVGStopElement"},
+    {"style", "SVGStyleElement"},
+    {"svg", "SVGSVGElement"},
+    {"switch", "SVGSwitchElement"},
+    {"symbol", "SVGSymbolElement"},
+    {"text", "SVGTextElement"},
+    {"textPath", "SVGTextPathElement"},
+    {"title", "SVGTitleElement"},
+    {"tspan", "SVGTSpanElement"},
+    {"use", "SVGUseElement"},
+    {"view", "SVGViewElement"},
+};
+_Static_assert(sizeof(kTags) / sizeof(kTags[0]) == D_SVG_TAGS, "D_SVG_TAGS is the tag table's length");
+
+/* Each tag's row, looked up once a binding. A table out of order, or a tag
+ * naming no row, fails the binding's creation, so neither can be missed. */
+int d_svg_prototypes(os64_dom_t *dom, JSContext *ctx)
 {
-    if(dom->svg_geometry_proto && d_svg_geometry_node(n))return dom->svg_geometry_proto->value;
-    if(dom->svg_graphics_proto && n->kind==OS64_HTML_ELEMENT && n->ns==OS64_HTML_NS_SVG) {
-        const char *names[]={"svg","g","use","image","text","foreignObject"};
-        for(unsigned i=0;i<sizeof(names)/sizeof(*names);i++)
-            if(os64_streq(n->name,names[i]))return dom->svg_graphics_proto->value;
+    for (unsigned i = 0; i < D_SVG_TAGS; i++) {
+        int row = d_name_only_row(kTags[i].interface);
+        if ((i > 0 && os64_strcmp(kTags[i - 1].tag, kTags[i].tag) >= 0) || row < 0) {
+            JS_ThrowInternalError(ctx, "SVG tag %s: out of order, or no interface %s", kTags[i].tag,
+                                  kTags[i].interface);
+            return -1;
+        }
+        dom->svg_tag_rows[i] = (uint8_t)row;
+    }
+    return 0;
+}
+
+JSValueConst d_svg_prototype(os64_dom_t *dom, const os64_html_node_t *n)
+{
+    if (n->kind == OS64_HTML_ELEMENT && n->ns == OS64_HTML_NS_SVG) {
+        unsigned low = 0, high = D_SVG_TAGS;
+        while (low < high) {
+            unsigned mid = low + (high - low) / 2;
+            int order = os64_strcmp(n->name, kTags[mid].tag);
+            if (order == 0) {
+                const DValue *proto = dom->name_only[dom->svg_tag_rows[mid]];
+                if (proto != NULL) return proto->value;
+                break;
+            }
+            if (order < 0) high = mid;
+            else low = mid + 1;
+        }
     }
     return dom->prototypes[d_node_kind(n)]->value;
 }
@@ -55,30 +153,13 @@ static JSValue contains(JSContext *ctx,JSValueConst self,int argc,JSValueConst *
         "SVG fill query refused");
     return JS_NewBool(ctx,inside);
 }
-int d_svg_geometry_prototypes(os64_dom_t *dom,JSContext *ctx)
-{
-    JSValue graphics=JS_NewObjectProto(ctx,dom->prototypes[D_PROTO_SVG]->value);
-    dom->svg_graphics_proto=d_retain(dom,ctx,graphics);
-    if(!dom->svg_graphics_proto)return -1;
-    JSValue geometry=JS_NewObjectProto(ctx,graphics);
-    dom->svg_geometry_proto=d_retain(dom,ctx,geometry);
-    return dom->svg_geometry_proto?0:-1;
-}
 int d_svg_geometry_install(os64_dom_t *dom,JSContext *ctx,JSValueConst global)
 {
-    JSValue parent=JS_GetPropertyStr(ctx,global,"SVGElement");
-    if(JS_IsException(parent))return -1;
-    for(unsigned i=0;i<2;i++) {
-        JSValue proto=i?dom->svg_geometry_proto->value:dom->svg_graphics_proto->value;
-        const char *name=i?"SVGGeometryElement":"SVGGraphicsElement";
-        JSValue constructor=d_interface_new(ctx,name,0,NULL,proto,parent);
-        JS_FreeValue(ctx,parent);
-        if(JS_IsException(constructor))return -1;
-        if(JS_DefinePropertyValueStr(ctx,global,name,JS_DupValue(ctx,constructor),JS_PROP_WRITABLE|JS_PROP_CONFIGURABLE)<0) {
-            JS_FreeValue(ctx,constructor);return -1;
-        }
-        parent=constructor;
+    (void)global;
+    JSValueConst geometry=d_name_only_prototype(dom,"SVGGeometryElement");
+    if(!JS_IsObject(geometry)) {
+        JS_ThrowInternalError(ctx,"no SVGGeometryElement prototype");
+        return -1;
     }
-    JS_FreeValue(ctx,parent);
-    return d_method(dom,ctx,dom->svg_geometry_proto->value,"isPointInFill",contains,0,0);
+    return d_method(dom,ctx,geometry,"isPointInFill",contains,0,0);
 }

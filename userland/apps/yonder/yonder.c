@@ -245,7 +245,7 @@ static yonder_cookies_mode_t s_cookies_asked;
 #define BELL_SCRIPTS (1u << 4)    // a page has another script or timer to run
 #define BELL_STREAM (1u << 5)     // an arriving page has more to parse than one slice
 #define BELL_BODY (1u << 6)       // a script's request has more of its answer: bodies_turn hands it over
-#define BELL_MEDIA (1u << 7)      // a media element's sound has news: media_turn folds it in (media.h)
+#define BELL_MEDIA (1u << 7)      // media session update or offline render transition
 #define BELL_AUDIO_DECODE (1u << 10)
 #define BELL_FRAMES (1u << 11)    // the frames have work the next pass must do: their loads (frames_load_turn) or their layouts (frames_lay_out)
 #define BELL_KEYS (1u << 8)       // a media key was pressed for this window: keys_turn does it (keys.h)
@@ -633,7 +633,7 @@ static flow_env_t s_env = {
 // THE SETTINGS A LAYOUT IS MADE UNDER, as one word a tree keeps
 // (Page.laid_settings) and compares with now's (laid_view_moved): those
 // its media queries answer (dark pages, reduce motion), whether its
-// animations run (`s_animations`, which hands it a timeline or none), and
+// animations run (`s_animations`, flow_env_t.animations_off), and
 // positioning off (`static_only`). Each is the window's, so a change of
 // one owes every page its layout, a frame's as much as the page on
 // screen's.
@@ -999,6 +999,14 @@ typedef struct Sheet {
     // holds nothing from then on, neither a later script nor the first
     // paint (stream_sheets_hold).
     bool lapsed;
+    // The parser's (TRANSITIONS.md § 6, Sheets): gathered no later than the
+    // gathering made when its document's parse ended (Page.parse_over), a
+    // mark a later table keeps when it takes the entry over, and an
+    // @import's its importer's. And whether the table it was taken over
+    // from had it ready already (`kept_ready`), or had ready the parse it
+    // reuses (sheet_fetch, which is how an @import is taken over): its
+    // readiness then is no sheet arriving.
+    bool parser, kept_ready;
     os64_work_id_t id;
     const os64_html_node_t *node;   // a sheet the page names: its element, held; NULL otherwise
     const char *media;              // a sheet the page names: its element's; NULL otherwise
@@ -1243,16 +1251,25 @@ typedef struct Page {
     // resolve against the parent's base: page_base_address), its final address's for a
     // load, opaque for the empty document of a refused or failed one;
     // whether it has ever navigated (an about:blank `src` at birth asks
-    // nothing of a frame that never has); and `frame_windowless`: a
-    // commit's window was refused it, so the hook refuses it at once. At a
-    // root, `frames_count` is the frame Pages in its tree (page_child_new,
-    // page_child_free), which way_frame_bounds is given, and
-    // `frames_departed` says its page has departed (page_departs): its
-    // frames' loads ended then, and none of them navigates again.
+    // nothing of a frame that never has); `frame_keepable`, whether the
+    // window of its born about:blank may be kept for its first document:
+    // its iframe was inserted with an address (os64_html_iframe_addressed)
+    // and its birth queued that address's load, until any commit and until
+    // a navigation to about:blank before one (frames_birth sets it,
+    // frame_commit_facts and frame_navigate_to clear it, frame_open asks
+    // it); `frame_windowless`: a commit's window was refused it, so the hook
+    // refuses it at once; and `frame_commits`, the documents committed in
+    // it (frame_commit_facts), which tells input held across a commit that
+    // kept the arena (frame_input_still). At a root, `frames_count` is the
+    // frame Pages in its tree (page_child_new, page_child_free), which
+    // way_frame_bounds is given, and `frames_departed` says its page has
+    // departed (page_departs): its frames' loads ended then, and none of
+    // them navigates again.
     struct FrameLoad *load;
     way_origin_t frame_origin;
-    bool frame_inherits, frame_navigated, frame_windowless, frames_departed;
+    bool frame_inherits, frame_navigated, frame_keepable, frame_windowless, frames_departed;
     int32_t frames_count;
+    uint64_t frame_commits;
     // `frame_asker`: the address of the document whose script's navigation
     // loaded the document a frame shows (page_navigate), as it was at the
     // ask, which its document.referrer is judged from; NULL when its
@@ -1426,6 +1443,10 @@ typedef struct Page {
     // and it is freed when replaced (page_show), when a frame leaves its
     // document (frame_document_leave) and with the Page (page_clear).
     flow_timeline_t *timeline;
+    // The display frame (s_tr_frame) whose update step for its document
+    // ran and settled what it saw (transitions_stepped), which
+    // transitions_settle then leaves alone.
+    uint64_t tr_stepped;
     // What its animations' frames last cost (Motion). A page that arrives
     // starts with none (arrive_now), and so does a frame's next document
     // (frame_document_leave). And what its last layout took on the
@@ -1494,6 +1515,12 @@ typedef struct Page {
     Sheet **sheets;
     int32_t nsheets, sheets_waiting, sheets_ready;
     bool sheets_changed;
+    // Whether its document's parse has ended and the sheets gathered then
+    // are in the table (Sheet.parser), and how many of the parser's sheets
+    // became ready since its shown tree was laid out: a layout that lays
+    // one in is no style change event (TRANSITIONS.md § 6, Sheets).
+    bool parse_over;
+    int32_t parser_fresh;
     garb_cascade_t *cascade;
     uint64_t serial;
     // What names the page to its pictures' and web fonts' jobs, for its
@@ -2262,6 +2289,14 @@ static bool page_rebuild_owed(const Page *p)
 // inside it with no tree given in its place, its own tree freed or its
 // frame marked going.
 static uint64_t s_trees_given, s_ticks_moved, s_scrolls_moved, s_places_struck;
+
+// The display frames transitions_ready has served, counted, so a Page can
+// say its update step ran in this one (Page.tr_stepped). A frame closes at
+// the end of the pass that readied it (frame_close), so each is served
+// once. And how often transitions_settle has asked whether a Page's step
+// is owed, which a Page with no transition record never costs it.
+static uint64_t s_tr_frame, s_tr_owed_asked;
+static void transitions_stepped(Page *p, bool listed);
 
 // An animation's work is on the stack: a tick, or a layout an animation
 // asked for, and everything either calls, whatever page it marks. Set
@@ -3511,8 +3546,20 @@ static bool page_lay_out_over(Page *p, int32_t width, int32_t height, uint32_t z
     // in CSS pixels at `zoom`.
     s_env.viewport_height = view.height;
     s_env.zoom = zoom;
-    s_env.timeline = s_animations ? p->timeline : NULL;
-    s_env.ticks = s_env.timeline != NULL;
+    // The timeline whatever the animations switch says: with it off, CSS
+    // animations are carried as they were and a transition is born
+    // finished (TRANSITIONS.md § 6, Animations off).
+    s_env.timeline = p->timeline;
+    s_env.animations_off = !s_animations;
+    s_env.ticks = s_animations && s_env.timeline != NULL;
+    // A style change event (TRANSITIONS.md § 6) compares with the tree on
+    // screen: a staged layout's is the one it restyles from. Not a
+    // measurement's, nor a zoom's, which finishes what runs, nor one that
+    // lays in a sheet of the parser's.
+    bool zoomed = p->laid_zoom != 0 && p->laid_zoom != zoom;
+    const flow_tree_t *shown = p->measuring ? NULL : p->restyle_from != NULL ? p->restyle_from : p->tree;
+    s_env.transitions_from = !zoomed && p->parser_fresh == 0 ? shown : NULL;
+    s_env.transitions_finish = zoomed;
     // An open frame's time, which the frame's other samples share.
     s_env.now_ms = animation_time_ms();
     geometry_layout_total++;
@@ -3543,6 +3590,9 @@ static bool page_lay_out_over(Page *p, int32_t width, int32_t height, uint32_t z
     if (fresh != NULL && flow_incomplete(fresh) && reclaim != NULL && reclaim->tree != NULL) {
         tree_free(fresh);
         if (p->restyle_from == reclaim->tree) p->restyle_from = NULL;
+        // The retry has no tree on screen to compare with: it starts
+        // nothing, and carries the transitions running as they are.
+        if (s_env.transitions_from == reclaim->tree) s_env.transitions_from = NULL;
         if (reclaim->parent != NULL)
             frame_tree_goes(reclaim);
         else
@@ -3564,6 +3614,8 @@ static bool page_lay_out_over(Page *p, int32_t width, int32_t height, uint32_t z
     s_laying.entries = 0;
     s_env.timeline = NULL;
     s_env.ticks = false;
+    s_env.transitions_from = NULL;
+    s_env.transitions_finish = false;
     if (fresh == NULL) {
         if (cascade != p->cascade)
             garb_cascade_free(cascade);
@@ -3616,6 +3668,7 @@ static bool page_lay_out_over(Page *p, int32_t width, int32_t height, uint32_t z
         page_show(p, fresh);
     }
     if (cascade != p->cascade) {
+        garb_cascade_declares_transitions_from(cascade, p->cascade);
         garb_cascade_free(p->cascade);
         p->cascade = cascade;
     }
@@ -3627,6 +3680,13 @@ static bool page_lay_out_over(Page *p, int32_t width, int32_t height, uint32_t z
     p->laid_state = os64_page_state_version(os64_page_shared_state(page_model(p)));
     p->laid_settings = layout_settings_now();
     p->sheets_changed = false;
+    // The parser's sheets that came are in this tree, and a staged one is
+    // the shown page's next tree.
+    if (!p->measuring) {
+        p->parser_fresh = 0;
+        if (reclaim != NULL)
+            reclaim->parser_fresh = 0;
+    }
     return true;
 }
 
@@ -3983,7 +4043,7 @@ static struct {
     // longer the stream's, not yet coming or shown. A fragment its scripts
     // ask for lands in `fragment`, which arrive scrolls to; a measurement
     // they make is of `page` (measured_layout); a request they make is
-    // `page`'s, found by its serial (scripts_for). `kind` is how it came;
+    // `page`'s, found by its serial (scripts_for_window). `kind` is how it came;
     // `abandoned` says its scripts went back or forward past it
     // (unshown_go), so it is never shown.
     struct {
@@ -4675,8 +4735,10 @@ static void page_origin(Page *p, way_origin_t *out);
 // A P frame of `p`'s for `element`, a node of `doc`, its about:blank
 // document of `p`'s origin, which then navigates to the element's `src` as
 // it reads now (frame_navigate): the birth is what reads it, so the
-// element's src mark is cleared. NULL with no memory: the next walk, or the
-// next touch, tries again.
+// element's src mark is cleared. Its window may be kept for that load's
+// document when the element was inserted with an address and the birth
+// queued a load (Page.frame_keepable). NULL with no memory: the next walk,
+// or the next touch, tries again.
 static Page *frames_birth(Page *p, const os64_html_document_t *doc, const os64_html_node_t *element)
 {
     os64_html_document_t *blank = parse_file((const uint8_t *)"", 0, p->scripting);
@@ -4697,6 +4759,7 @@ static Page *frames_birth(Page *p, const os64_html_document_t *doc, const os64_h
     child->frame_inherits = true;
     os64_html_iframe_src_clear(element);
     frame_navigate(child);
+    child->frame_keepable = os64_html_iframe_addressed(element) && child->load != NULL;
     return child;
 }
 
@@ -5082,6 +5145,9 @@ static size_t before_fragment(const char *url);
 static const char *file_path(const char *after);
 static os64_html_parser_t *body_parser(const way_head_t *head, bool scripting, const void *first, size_t n,
                                        bool *text_utf8);
+static os64_html_options_t body_options(const way_head_t *head, bool scripting, const void *first, size_t n,
+                                        bool *text_utf8);
+static void body_open(os64_html_parser_t *parser, const way_head_t *head);
 
 // Where a page keeps its address: the head's while it streams, which
 // stream_page and the page's arrival read it from; the page's own after,
@@ -5179,6 +5245,7 @@ static void frame_document_of(Page *c, yonder_frame_document_t *document, char *
         referrer[0] = '\0';
     os64_free(to);
     document->serial = c->serial;
+    document->initial = !c->frame_navigated && c->frame_keepable;
     document->referrer = referrer[0] != '\0' ? referrer : NULL;
     document->encrypted = page_encrypted(c);
     document->parsed = c->load == NULL || c->load->parser == NULL;
@@ -5351,19 +5418,59 @@ static void frame_owe(Page *c, uint8_t bits)
     frames_unheard_look(c);
 }
 
-// `c` shows `doc` and `state` from now on (a parse's document, which may
-// still be growing, or an empty one), the document of `url`, of `origin`
+// What every commit of a document into frame `c` says of it, whether the
+// document is in a new arena (frame_commit) or the arena the frame's window
+// keeps (frame_commit_kept): it is the document of `url`, of `origin`
 // (NULL: its parent's, an about:blank document's), which arrived as `head`
 // says (its encryption and its Last-Modified; NULL for an empty document,
-// neither), asked for by the load's asker (Page.frame_asker). The old
-// document's frames go first, then what the Page gathered of it
+// neither), asked for by the load's asker (Page.frame_asker); the events
+// the old document was owed go with it (FRAME_OWES_DOCUMENT, and its
+// hashchanges), as do its session entries, its load and its wait, and the
+// new document has loaded nothing yet. The frame has navigated, so its
+// window is kept for no later document (frame_keepable), and it has
+// committed one document more (frame_commits).
+static void frame_commit_facts(Page *c, const char *url, const way_origin_t *origin, const way_head_t *head)
+{
+    c->frame_commits++;
+    os64_strcopy(c->way.url, sizeof(c->way.url), url);
+    c->frame_inherits = origin == NULL;
+    if (origin != NULL)
+        c->frame_origin = *origin;
+    else
+        page_origin(c->parent, &c->frame_origin);
+    c->frame_navigated = true;
+    c->frame_keepable = false;
+    // Who asked for this document, when a script's navigation did
+    // (FrameLoad.asker):
+    // a load's commit keeps the address; with no memory for it the parent's
+    // address stands in.
+    os64_free(c->frame_asker);
+    c->frame_asker = NULL;
+    if (head != NULL && c->load != NULL && c->load->asker) {
+        size_t n = os64_strlen(c->load->referrer) + 1;
+        c->frame_asker = os64_malloc(n);
+        if (c->frame_asker != NULL)
+            os64_memcpy(c->frame_asker, c->load->referrer, n);
+    }
+    c->frame_events_owed &= (uint8_t)~(FRAME_OWES_DOCUMENT | FRAME_OWES_HASHCHANGE);
+    page_session_free(c);
+    c->loaded = c->load_begun = c->frame_failed = false;
+    c->frames_wait_set = c->frames_wait_due = 0;
+    c->encrypted = head != NULL && head->encrypted;
+    if (head == NULL ||
+        !way_cookie_date(head->last_modified, os64_strlen(head->last_modified), &c->frame_modified))
+        c->frame_modified = 0;
+    c->frames_placed = c->frames_src = 0;
+}
+
+// `c` shows `doc` and `state` from now on (a parse's document, which may
+// still be growing, or an empty one), with frame_commit_facts' facts. The
+// old document's frames go first, then what the Page gathered of it
 // (frame_document_leave), then the old document, unless it is the
-// cluster's, and the events it was owed go with it (FRAME_OWES_DOCUMENT,
-// and its hashchanges), as do its load, its wait and the person's touch on
-// it; the new document has loaded nothing yet. A frame with a window
-// gets the new document through yonder_frame_navigate, the same window
-// object; one refused that window goes on without one (frame_windowless).
-// False, nothing changed, while its frames cannot go.
+// cluster's, and the person's touch on it. A frame with a window gets the
+// new document through yonder_frame_navigate, the same window object; one
+// refused that window goes on without one (frame_windowless). False,
+// nothing changed, while its frames cannot go.
 static bool frame_commit(Page *c, os64_html_document_t *doc, os64_page_state_t *state, const char *url,
                          const way_origin_t *origin, const way_head_t *head)
 {
@@ -5379,39 +5486,13 @@ static bool frame_commit(Page *c, os64_html_document_t *doc, os64_page_state_t *
     page_doc_set(c, doc);
     c->state = state;
     c->frame_doc_cluster = false;
-    os64_strcopy(c->way.url, sizeof(c->way.url), url);
-    c->frame_inherits = origin == NULL;
-    if (origin != NULL)
-        c->frame_origin = *origin;
-    else
-        page_origin(c->parent, &c->frame_origin);
-    c->frame_navigated = true;
-    // Who asked for this document, when a script's navigation did
-    // (FrameLoad.asker):
-    // a load's commit keeps the address; with no memory for it the parent's
-    // address stands in.
-    os64_free(c->frame_asker);
-    c->frame_asker = NULL;
-    if (head != NULL && c->load != NULL && c->load->asker) {
-        size_t n = os64_strlen(c->load->referrer) + 1;
-        c->frame_asker = os64_malloc(n);
-        if (c->frame_asker != NULL)
-            os64_memcpy(c->frame_asker, c->load->referrer, n);
-    }
-    c->frame_events_owed &= (uint8_t)~(FRAME_OWES_DOCUMENT | FRAME_OWES_HASHCHANGE);
-    page_session_free(c);
-    // A person's touch was on the document that was there: the new one's
-    // window has had none (HTML's activation is a Window's), so a host
-    // made for it later inherits only a touch made after now (frame_join).
+    frame_commit_facts(c, url, origin, head);
+    // A person's touch is the window's (HTML's activation is a Window's): a
+    // commit that makes a new window starts it over, and a host made for it
+    // later inherits only a touch made after now (frame_join); a commit that
+    // keeps the window keeps it (frame_commit_kept).
     c->touched = false;
     c->touched_us = -1;
-    c->loaded = c->load_begun = c->frame_failed = false;
-    c->frames_wait_set = c->frames_wait_due = 0;
-    c->encrypted = head != NULL && head->encrypted;
-    if (head == NULL ||
-        !way_cookie_date(head->last_modified, os64_strlen(head->last_modified), &c->frame_modified))
-        c->frame_modified = 0;
-    c->frames_placed = c->frames_src = 0;
     if (yonder_frame_binding(c->frame_host) != NULL) {
         yonder_frame_document_t document;
         char referrer[OS64_FETCH_URL_MAX];
@@ -5430,6 +5511,44 @@ static bool frame_commit(Page *c, os64_html_document_t *doc, os64_page_state_t *
         }
     }
     return true;
+}
+
+// How frame_commit_kept ended.
+typedef enum {
+    FRAME_KEPT,         // committed: the arrival is the arena's document, the window the same
+    FRAME_KEEP_REFUSED, // libdom refused the commit: nothing changed, the record and parser still the caller's
+    FRAME_KEEP_STAYS    // the frame's frames cannot go: as frame_commit's false
+} frame_kept_t;
+
+// THE KEPT COMMIT (docs/design/pending/WINDOW_KEPT.md; frame_keep decides
+// it): frame `c`, an admitted frame whose window libdom keeps for its
+// first document (`keep`, os64_dom_context_keep_prepare's record), shows
+// the document `arrival` builds from now on, in the arena and state it
+// has, with frame_commit_facts' facts. Its frames go first, as
+// frame_commit's do; then libdom commits, which promotes the arrival and
+// gives the window the new document, refusing only when something ran
+// since the prepare; then what the Page gathered of the document left
+// behind goes (frame_document_leave, which moves the Page's serial), and
+// the member is renewed for the new document with that serial
+// (yonder_frame_renew). The
+// arena stays the cluster's (frame_doc_cluster), which frees it, both
+// documents in it, and the person's touch stays, since the window does.
+static frame_kept_t frame_commit_kept(Page *c, os64_dom_keep_t *keep, os64_html_parser_t *arrival, const char *url,
+                                      const way_origin_t *origin, const way_head_t *head)
+{
+    if (!frames_drop(c))
+        return FRAME_KEEP_STAYS;
+    if (!yonder_frame_keep(c->frame_host, keep, arrival))
+        return FRAME_KEEP_REFUSED;
+    frame_document_leave(c);
+    os64_page_free(c->way.model);
+    c->way.model = NULL;
+    frame_commit_facts(c, url, origin, head);
+    yonder_frame_document_t document;
+    char referrer[OS64_FETCH_URL_MAX];
+    frame_document_of(c, &document, referrer, sizeof(referrer));
+    yonder_frame_renew(c->frame_host, url, &document);
+    return FRAME_KEPT;
 }
 
 // An empty document committed (frame_commit) at about:blank, of `origin`
@@ -5574,8 +5693,11 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask)
         // other is asked for, is loaded already and its element alone
         // hears a `load`. A commit that fails leaves the document it has,
         // owed nothing more, and its iframe hears its `load` as for a
-        // failure.
+        // failure. A frame that keeps the document it was born with keeps
+        // its window for no later one (Page.frame_keepable; DIVERGENCES.md:
+        // other browsers commit a new about:blank on the same window).
         if (!c->frame_navigated) {
+            c->frame_keepable = false;
             c->loaded = c->load_begun = true;
             frame_owe(c, FRAME_OWES_ELEMENT_LOAD);
         } else if (frame_blank(c, NULL)) {
@@ -5872,30 +5994,92 @@ static int64_t frame_parsed(Page *c, int64_t r)
     return r;
 }
 
-// The frame's head is in: a parser for its body (body_parser, the page's
-// own rules; `first` the sniffed bytes of a text body, which it is then
-// fed), whose document the frame commits, of the final address's origin.
-// NULL when it did; otherwise nothing is committed and the answer says
-// why, for the record: no memory, or the frame's own frames cannot leave
-// (frames_drop: a runtime that failed).
+// THE KEEP'S DECISION (docs/design/pending/WINDOW_KEPT.md § The contract):
+// whether frame `c`'s load, whose head is in, commits its document in the
+// window the frame was born with, and if so the commit. Asked only of a
+// frame whose born about:blank may be kept (Page.frame_keepable) and whose
+// body the HTML parser reads (HTML, text, a picture's page: a sound's
+// never reaches frame_open), of a host that would keep for `origin`
+// (yonder_frame_keeps), whose arena its admission gave the cluster
+// (Page.frame_doc_cluster), which then frees it with both documents in
+// it. Then libdom prepares the keep for the document the load names (its
+// address, its referrer as frame_document_of will give it, its origin and
+// its Last-Modified), an arrival parser is made in the frame's arena with
+// `opt`, and frame_commit_kept commits both. The answer is that parser,
+// committed, the arena's from now on; or NULL with `*why` NULL, nothing
+// committed, for the caller to commit as it would have (a frame that does
+// not keep, a prepare refused, no memory for the parser, a commit refused
+// after the frame's own frames went, which that commit lets go anyway);
+// or NULL with `*why` saying the frame's frames could not leave.
+static os64_html_parser_t *frame_keep(Page *c, const os64_html_options_t *opt, const way_origin_t *origin,
+                                      const char **why)
+{
+    FrameLoad *l = c->load;
+    *why = NULL;
+    if (!c->frame_keepable || !c->frame_doc_cluster ||
+        (l->head.body != WAY_BODY_HTML && l->head.body != WAY_BODY_TEXT && l->head.body != WAY_BODY_IMAGE) ||
+        !yonder_frame_keeps(c->frame_host, origin))
+        return NULL;
+    size_t have;
+    const char *from = l->asker ? l->referrer : page_address(c->parent, &have);
+    char referrer[OS64_FETCH_URL_MAX];
+    os64_url_t *to = os64_malloc(sizeof(*to));
+    referrer[0] = '\0';
+    if (to == NULL || os64_url_parse(l->head.url, to) != OS64_URL_OK || !way_referrer(from, to, referrer, sizeof(referrer)))
+        referrer[0] = '\0';
+    os64_free(to);
+    int64_t modified;
+    if (!way_cookie_date(l->head.last_modified, os64_strlen(l->head.last_modified), &modified) || modified == 0)
+        modified = OS64_DOM_NO_DATE;
+    const os64_dom_keep_arrival_t arrival = {l->head.url, referrer, origin, modified};
+    os64_dom_keep_t *keep = yonder_frame_keep_prepare(c->frame_host, &arrival);
+    int64_t status;
+    os64_html_parser_t *parser = keep != NULL ? os64_html_parser_for_arrival(c->way.doc, opt, &status) : NULL;
+    frame_kept_t kept = parser != NULL ? frame_commit_kept(c, keep, parser, l->head.url, origin, &l->head)
+                                       : FRAME_KEEP_REFUSED;
+    if (kept == FRAME_KEPT)
+        return parser;
+    os64_dom_context_keep_abandon(keep);
+    if (parser != NULL)
+        os64_html_parser_destroy(parser);
+    if (kept == FRAME_KEEP_STAYS)
+        *why = "the frames in its document could not leave";
+    return NULL;
+}
+
+// The frame's head is in: a parser for its body (the page's own rules:
+// body_options; `first` the sniffed bytes of a text body, which it is then
+// fed), whose document the frame commits, of the final address's origin:
+// in the window it was born with when it keeps that (frame_keep), else in
+// a new arena (frame_commit). NULL when it did; otherwise nothing is
+// committed and the answer says why, for the record: no memory, or the
+// frame's own frames cannot leave (frames_drop: a runtime that failed).
 static const char *frame_open(Page *c, const void *first, size_t n)
 {
     FrameLoad *l = c->load;
-    os64_html_parser_t *parser = body_parser(&l->head, c->scripting, first, n, &l->text_utf8);
-    os64_html_document_t *doc = parser != NULL ? os64_html_parser_document(parser) : NULL;
-    os64_page_state_t *state = doc != NULL ? os64_page_state_create(doc, 0) : NULL;
     way_origin_t origin;
     way_origin_of(l->head.url, 0, &origin);
-    const char *why = state == NULL ? "no memory to read it"
-                    : !frame_commit(c, doc, state, l->head.url, &origin, &l->head)
-                    ? "the frames in its document could not leave"
-                    : NULL;
-    if (why != NULL) {
-        os64_page_state_free(state);
-        if (parser != NULL)
-            os64_html_parser_destroy(parser);
+    os64_html_options_t opt = body_options(&l->head, c->scripting, first, n, &l->text_utf8);
+    const char *why;
+    os64_html_parser_t *parser = frame_keep(c, &opt, &origin, &why);
+    if (why != NULL)
         return why;
+    if (parser == NULL) {
+        parser = os64_html_parser_new(&opt);
+        os64_html_document_t *doc = parser != NULL ? os64_html_parser_document(parser) : NULL;
+        os64_page_state_t *state = doc != NULL ? os64_page_state_create(doc, 0) : NULL;
+        why = state == NULL ? "no memory to read it"
+            : !frame_commit(c, doc, state, l->head.url, &origin, &l->head)
+            ? "the frames in its document could not leave"
+            : NULL;
+        if (why != NULL) {
+            os64_page_state_free(state);
+            if (parser != NULL)
+                os64_html_parser_destroy(parser);
+            return why;
+        }
     }
+    body_open(parser, &l->head);
     l->parser = parser;
     // Its fragment, for its first layout: the final address's, else the
     // one asked for (a redirect with no fragment keeps the request's, as
@@ -5954,6 +6138,7 @@ static void frame_parse_over(Page *c)
     frames_follow(c);
     if (!c->frame_going && !page_root(c)->frames_departed)
         frame_gather(c);
+    c->parse_over = true;
     frames_wait_begin(c, c->frame_ended_ms + FRAMES_WAIT_MS);
     yonder_scripts_t *m = yonder_frame_member(c->frame_host);
     if (m != NULL) {
@@ -6621,6 +6806,8 @@ static void frame_document_leave(Page *c)
     c->frame_fragment[0] = '\0';
     c->frame_fragment_owed = false;
     sheets_free(c);
+    c->parse_over = false;
+    c->parser_fresh = 0;
     c->serial = ++g.pages_made;
     c->model_version = c->forms_doc_at = 0;
     c->frame_sheets_at = c->frame_gathered_at = 0;
@@ -9165,6 +9352,10 @@ static struct {
     uint64_t layouts_in_ticks;              // cycles of PS_LAYOUTS made inside a tick, no script forcing them
     uint64_t layouts_parts;                 // of those, the ones that marked only what they changed
     uint64_t layouts_frames;                // of `layouts`, frames' (frame_lay_out)
+    // An animation's work (s_motion_work) made while its Page held a
+    // transition pending or running: layouts, the longest of them, and
+    // ticks (the reading's `transitions:` line).
+    uint64_t transition_layouts, transition_layout_most_us, transition_ticks;
     // The paints of the whole view, by what marked it (s_whole_by), and the
     // layouts for the animations that marked it, by why (s_parts.why), with
     // the last one's reason and what refused.
@@ -9659,6 +9850,11 @@ static bool s_planes_off_asked;
 // asks; `--mse=off` keeps them off whatever the file says, to compare the
 // fed path against a plain file on one page.
 static bool s_mse;
+static void audio_graph_notify(void)
+{
+    (void)os64_gui_event_ring(g.win, BELL_MEDIA);
+}
+
 static bool s_web_audio;
 static bool s_live_audio;
 
@@ -9905,6 +10101,8 @@ static bool page_lay_out(Page *p, int32_t width, int32_t height, uint32_t zoom, 
     uint64_t layout_began = cycles(), own_from = cost_layout_ticks();
     int64_t lt_began = s_lt.on ? os64_micros() : 0;
     cost_begin(PS_LAYOUTS);
+    bool for_transition = s_motion_work && flow_timeline_transitions_live(p->timeline);
+    int64_t transition_began = for_transition ? os64_micros() : 0;
     bool profiled = s_layout_profile && layout_profile_diag(p) && !s_one_open;
     int64_t began = profiled ? os64_micros() : -1;
     if (profiled) {
@@ -9913,6 +10111,12 @@ static bool page_lay_out(Page *p, int32_t width, int32_t height, uint32_t zoom, 
         s_one_open = true;
     }
     bool laid = page_lay_out_run(p, width, height, zoom, reclaim);
+    if (for_transition) {
+        uint64_t us = (uint64_t)(os64_micros() - transition_began);
+        s_cost.transition_layouts++;
+        if (us > s_cost.transition_layout_most_us)
+            s_cost.transition_layout_most_us = us;
+    }
     if (profiled) {
         uint64_t errors = 0;
         s_one.total_us = layout_elapsed(began, &errors);
@@ -10407,11 +10611,50 @@ static void diag_frames(Page *p)
 
 static void diag_windows(Page *p);
 
+// The CSS transitions of the page and of its frames, apart
+// (flow_timeline_transition_counts): started, born finished among them,
+// finished and cancelled as the frames' updates saw them, and live now;
+// then the window's animation layouts and ticks made while their Page held
+// a live transition, since the counters last began (s_cost), and the
+// longest such layout; and the tripwire, transitions whose events went
+// from the list unlisted (os64_dom_transitions_unlisted) in the page's
+// document and its frames', whose expected number is 0.
+static void diag_transitions(Page *p)
+{
+    flow_transition_counts_t own, sum = {0};
+    flow_timeline_transition_counts(p->timeline, &own);
+    uint64_t unlisted = os64_dom_transitions_unlisted(yonder_scripts_binding(page_host(p)));
+    for (const Page *c = frames_next_in(p, p); c != NULL; c = frames_next_in(p, c)) {
+        flow_transition_counts_t one;
+        flow_timeline_transition_counts(c->timeline, &one);
+        sum.started += one.started;
+        sum.born_finished += one.born_finished;
+        sum.finished += one.finished;
+        sum.cancelled += one.cancelled;
+        sum.live += one.live;
+        unlisted += os64_dom_transitions_unlisted(yonder_scripts_binding(page_host(c)));
+    }
+    char v[448];
+    os64_snprintf(v, sizeof(v),
+                  "page: %lu started (%lu born finished), %lu finished, %lu cancelled, %d live; "
+                  "frames: %lu started (%lu born finished), %lu finished, %lu cancelled, %d live; "
+                  "made while one was live: %lu animation layouts (the longest %lu us), %lu ticks; "
+                  "%lu gone unlisted",
+                  (unsigned long)own.started, (unsigned long)own.born_finished, (unsigned long)own.finished,
+                  (unsigned long)own.cancelled, (int)own.live, (unsigned long)sum.started,
+                  (unsigned long)sum.born_finished, (unsigned long)sum.finished, (unsigned long)sum.cancelled,
+                  (int)sum.live, (unsigned long)s_cost.transition_layouts,
+                  (unsigned long)s_cost.transition_layout_most_us, (unsigned long)s_cost.transition_ticks,
+                  (unsigned long)unlisted);
+    yonder_diag_fact(p->diag, "transitions", v);
+}
+
 static void diag_observe(Page *p, const char *when)
 {
     yonder_diag_t *d = p->diag;
     reading_key_fact(p);
     diag_frames(p);
+    diag_transitions(p);
     diag_mse(p);
     diag_windows(p);
     if (!p->elements_seen_leaving)
@@ -10680,7 +10923,7 @@ static os64_gui_rect_t motion_view(const Page *p)
 #define MOTION_ASKED 1024
 // What the `entry`th animated element's first three animations ARE, on the
 // record beside its `animated N` line (flow_motion_describe): a script's
-// effect or a CSS animation by name, the longhand it sets first and how many
+// effect, a transition or a CSS animation by name, the longhand it sets first and how many
 // more, that longhand at its first and last keyframe, its timing and whether
 // it is held, a script's local time, and the element's clock (the time its
 // style is at, its next phase edge, the layout's time and the last tick's);
@@ -10704,9 +10947,10 @@ static void diag_motion_what(Page *p, int32_t entry, int32_t named, const os64_h
     char key[32], v[320];
     flow_motion_anim_t a;
     for (int32_t k = 0; k < MOTION_DESCRIBED && flow_motion_describe(p->tree, &env, entry, k, &a); k++) {
-        size_t at = a.script ? (size_t)os64_snprintf(v, sizeof(v), "a script's effect")
-                             : (size_t)os64_snprintf(v, sizeof(v), "the CSS animation %.*s", (int)a.name.len,
-                                                     a.name.text != NULL ? a.name.text : "");
+        size_t at = a.script       ? (size_t)os64_snprintf(v, sizeof(v), "a script's effect")
+                    : a.transition ? (size_t)os64_snprintf(v, sizeof(v), "a transition")
+                                   : (size_t)os64_snprintf(v, sizeof(v), "the CSS animation %.*s", (int)a.name.len,
+                                                           a.name.text != NULL ? a.name.text : "");
         if (at < sizeof(v) && a.prop >= 0)
             at += (size_t)os64_snprintf(v + at, sizeof(v) - at, " of %s", garb_prop_name((garb_prop_t)a.prop));
         if (at < sizeof(v) && a.nprops > 1)
@@ -11608,6 +11852,7 @@ static void arrive(Page *fresh, NavKind kind, const way_position_t *crumb, const
         return;
     }
     sheets_start(fresh);
+    fresh->parse_over = true;
     if (fresh->sheets_waiting == 0) {
         int64_t lt_from = s_lt.on ? os64_micros() : 0;
         arrive_now(fresh, kind, crumb, fragment);
@@ -12882,6 +13127,10 @@ static void sheet_fetch(Page *p, Sheet *sh, const char *url)
             sh->url = final;
             sh->source = source->source;
             ++sh->source->refs;
+            // A parse the replaced table had ready is as ready as it was:
+            // no parser's sheet arriving (Sheet.kept_ready), which an
+            // @import, made again with each table, learns only here.
+            sh->kept_ready = true;
             sheet_ready(p, sh->at);
             return;
         }
@@ -12929,6 +13178,8 @@ static void sheet_ready(Page *p, int32_t e)
     sh->ready = true;
     p->sheets_ready++;
     p->sheets_changed = true;
+    if (sh->parser && !sh->kept_ready)
+        p->parser_fresh++;
     sheet_owe(p, sh, false);
     int32_t n = garb_sheet_imports(&sh->source->parsed, NULL, 0);
     if (n > SHEET_IMPORTS_MAX)
@@ -12968,6 +13219,7 @@ static void sheet_ready(Page *p, int32_t e)
         Sheet *child = looping ? NULL : sheet_new(p, NULL, NULL, e, k);
         if (child == NULL)
             continue;
+        child->parser = sh->parser;
         sh->child[k] = child->at;
         sheet_fetch(p, child, url);
     }
@@ -13080,8 +13332,11 @@ static bool sheet_add(void *page, const os64_page_sheet_t *one)
         sh->rules_generation = rules.generation;
     }
     int32_t was = p->reuse_sheets != NULL ? sheet_of(p->reuse_sheets, one->node) : -1;
+    sh->parser = !p->parse_over;
     if (was >= 0) {
         const Sheet *old = p->reuse_sheets->sheets[was];
+        sh->parser = old->parser;
+        sh->kept_ready = old->ready;
         sh->told = old->told && (one->linked ? old->asked != NULL && sh->asked != NULL &&
                                                    os64_streq(old->asked, sh->asked) &&
                                                    style_request_same(&old->request, &sh->request)
@@ -17126,16 +17381,13 @@ static uint64_t tick_next(void)
     return tick_next_of(&g.page);
 }
 
-// Script frames use the rendering loop even when CSS animations are disabled:
-// pages also use them to deliver state. Covered windows retain requests but
-// spend no frames. Rebuild retries and unfinished paints precede another batch.
-// Web Animations' update step is on the same rendering step, before the
-// frame callbacks (script_turn), and both wait for a frame of the display;
-// so do the page's frames' update steps and the callbacks they asked for.
-static uint64_t animation_next(void)
+// When the shown page's scripts want their next frame: the earliest of its
+// requested animation frames, its Web Animations' update step, and its
+// frames' update steps and the callbacks they asked for, whatever holds
+// them back now (animation_next says when a frame may answer them).
+static uint64_t animation_asked(void)
 {
-    if (!g.scripts_on || g.covered || g.page.tree == NULL ||
-        page_rebuild_owed(&g.page) || g.raf_painting)
+    if (!g.scripts_on || g.page.tree == NULL)
         return YONDER_NEVER;
     uint64_t due = yonder_scripts_animation_next(g.page.scripts);
     uint64_t step = yonder_scripts_web_animations_next(g.page.scripts);
@@ -17154,6 +17406,19 @@ static uint64_t animation_next(void)
             due = stepped;
     }
     return due;
+}
+
+// Script frames use the rendering loop even when CSS animations are disabled:
+// pages also use them to deliver state. Covered windows retain requests but
+// spend no frames. Rebuild retries and unfinished paints precede another batch.
+// Web Animations' update step is on the same rendering step, before the
+// frame callbacks (script_turn), and both wait for a frame of the display;
+// so do the page's frames' update steps and the callbacks they asked for.
+static uint64_t animation_next(void)
+{
+    if (!g.scripts_on || g.covered || g.page.tree == NULL || page_rebuild_owed(&g.page) || g.raf_painting)
+        return YONDER_NEVER;
+    return animation_asked();
 }
 
 // pictures_schedule asks for the display's next frame when frame work is
@@ -17186,6 +17451,7 @@ typedef struct {
 // moment is the bell's if either is.
 static void deadline_offer(NextDeadline *d, uint64_t due, PastDeadline from);
 static uint64_t resizes_next(void);
+static uint64_t transitions_next(void);
 static uint64_t resizes_due(void);
 static uint64_t videos_next(void);
 static uint64_t strips_next(void);
@@ -17213,8 +17479,9 @@ static uint64_t frames_motion_next(void)
 // The earliest frame work the shown page has: a layout or a tick for its
 // CSS animations, or its frames' (frames_motion_next), the Web Animations
 // step and requestAnimationFrame's callbacks, a ResizeObserver step, the
-// pointer's re-hit, a video's picture or a layer pass it owes. Each runs
-// only in an open frame of the display; FRAME_PLAN_NEVER for none.
+// pointer's re-hit, a video's picture or a layer pass it owes, and its
+// pages' transitions' start or end (transitions_next). Each runs only in
+// an open frame of the display; FRAME_PLAN_NEVER for none.
 static uint64_t frame_work_due(void)
 {
     uint64_t due = motion_next(), next;
@@ -17229,6 +17496,8 @@ static uint64_t frame_work_due(void)
     if ((next = pointer_next()) < due)
         due = next;
     if ((next = resizes_next()) < due)
+        due = next;
+    if ((next = transitions_next()) < due)
         due = next;
     return due;
 }
@@ -17627,6 +17896,7 @@ static void tick_page(uint64_t now, bool frame)
     motion_work_end(was);
     cost_end(PS_TICKS);
     s_cost.ticks++;
+    s_cost.transition_ticks += flow_timeline_transitions_live(g.page.timeline);
     cost_fold(PS_TICKS, PS_TICKS);
 }
 
@@ -17748,6 +18018,7 @@ static uint64_t frame_animations_tick(Page *c, uint64_t sample, uint64_t now)
     bool ticked = flow_motion_tick(c->tree, sample, page_scroll(c), frame_tick_mark, c, &moved);
     cost_end(PS_TICKS);
     s_cost.ticks++;
+    s_cost.transition_ticks += flow_timeline_transitions_live(c->timeline);
     cost_fold(PS_TICKS, PS_TICKS);
     uint64_t own = cost_so_far(PS_TICKS) - own_from;
     if (!ticked) {
@@ -23105,8 +23376,9 @@ static bool rebuild_unchanged(Page *p)
         env.media = p->scripting && p->modern;
         env.viewport_height = (int32_t)css_view(1, p->laid_height, p->laid_zoom).height;
         env.zoom = p->laid_zoom;
-        env.timeline = s_animations ? p->timeline : NULL;
-        env.ticks = env.timeline != NULL;
+        env.timeline = p->timeline;
+        env.animations_off = !s_animations;
+        env.ticks = s_animations && env.timeline != NULL;
         env.now_ms = animation_time_ms();
         tree_checked(p, p->laid_width, &env, "an advanced tree", "unchanged check", &s_unchanged_compared,
                      &s_unchanged_differed);
@@ -23368,22 +23640,46 @@ static bool fetchable(const char *url)
 // The host a serial names, in whichever role its page is — arriving, held
 // by stream_finish for its DOMContentLoaded, waiting for its sheets, or on
 // screen — or a frame of any of them. NULL: its page is gone. The serial is
-// a HOST's (yonder_scripts_serial: what its providers and its requests carry),
-// never a Page's, which a restage moves (page_host says why). A script's
+// a HOST's, never a Page's, which a restage moves (page_host says why), and
+// a host has two (yonder_scripts_window_serial and _document_serial), which
+// differ once a frame has kept its window for its next document: what the
+// WINDOW owns (a script's requests, a provider installed with the binding)
+// is answered through the window's, so it still finds the window, and what
+// the DOCUMENT owns (a script item, a module) through the document's, so
+// an answer meant for the document the window showed before finds nothing.
+// A job takes the one that names its owner, never either. A script's
 // request is its own page's wherever that page is: what the window gives
 // it of a page — its origin, a `src` script's Referer, the record it is
 // written in — comes from this host, and a serial that finds none is
 // refused, which the page sees as a network error, never taken as the page
 // on screen's.
-static yonder_scripts_t *scripts_for(uint64_t serial)
+static yonder_scripts_t *scripts_for_window(uint64_t serial)
 {
     PageWalk w;
     for (Page *p = page_walk_first(&w); p != NULL; p = page_walk_next(&w)) {
         yonder_scripts_t *host = page_host(p);
-        if (host != NULL && yonder_scripts_serial(host) == serial)
+        if (host != NULL && yonder_scripts_window_serial(host) == serial)
             return host;
     }
     return NULL;
+}
+
+static yonder_scripts_t *scripts_for_document(uint64_t serial)
+{
+    PageWalk w;
+    for (Page *p = page_walk_first(&w); p != NULL; p = page_walk_next(&w)) {
+        yonder_scripts_t *host = page_host(p);
+        if (host != NULL && yonder_scripts_document_serial(host) == serial)
+            return host;
+    }
+    return NULL;
+}
+
+// The host a request's job is answered to: a module's (YONDER_MODULE_TOKEN)
+// goes into its document's module map, any other is the window's.
+static yonder_scripts_t *scripts_for_request(uint64_t serial, bool module)
+{
+    return module ? scripts_for_document(serial) : scripts_for_window(serial);
 }
 
 // A `src` script's fetch, asked from the origin its document asks as
@@ -23398,7 +23694,7 @@ static uint64_t script_fetch(void *opaque, uint64_t serial, uint32_t token, cons
                              const char *fallback)
 {
     (void)opaque;
-    yonder_scripts_t *host = scripts_for(serial);
+    yonder_scripts_t *host = scripts_for_document(serial);
     os64_dom_blob_t *blob = host != NULL ? os64_dom_blob_url_take(yonder_scripts_blobs(host), url) : NULL;
     yonder_script_job_t *job = host != NULL && (fetchable(url) || blob != NULL) && g.pool != NULL
         ? os64_calloc(1, sizeof(*job)) : NULL;
@@ -23539,6 +23835,8 @@ static bool css_animations_at(void *opaque, int32_t i, os64_dom_css_animation_t 
 static bool css_animations_drive(void *opaque, uint64_t id, bool paused, bool canceled, double start_ms,
                                  double hold_ms, double rate);
 static uint64_t css_animations_version(void *opaque);
+static int32_t css_transitions_count(void *opaque);
+static bool css_transitions_at(void *opaque, int32_t i, os64_dom_css_transition_t *out);
 static bool history_update(void *opaque, const char *url, const char *state, size_t length, bool push);
 static bool history_fragment(void *opaque, const char *url, bool replace);
 static uint32_t history_length(void *opaque);
@@ -23649,7 +23947,7 @@ static void media_element_name(const os64_html_node_t *node, char *out, size_t c
 static void media_failed(uint64_t serial, const char *line, const os64_html_node_t *node, const char *url,
                          const char *class, const char *why)
 {
-    yonder_scripts_t *host = scripts_for(serial);
+    yonder_scripts_t *host = scripts_for_window(serial);
     Page *p = host != NULL ? page_of_host(host) : NULL;
     char made[OS64_FETCH_URL_MAX + 160], element[32], name[128];
     if (line == NULL) {
@@ -23680,7 +23978,7 @@ static void *media_open(void *opaque, const os64_html_node_t *node, const char *
 {
     (void)preload;
     uint64_t serial = (uint64_t)(uintptr_t)opaque;
-    yonder_scripts_t *host = scripts_for(serial);
+    yonder_scripts_t *host = scripts_for_window(serial);
     const char *page = host != NULL ? yonder_scripts_url(host) : "about:blank";
     // A file on this machine is a file: page's to play and nobody else's:
     // a page from the network naming one would learn whether it exists
@@ -23760,7 +24058,7 @@ static void media_failed_told(void *opaque, const os64_html_node_t *node, void *
 }
 static bool media_activated(void *opaque)
 {
-    yonder_scripts_t *host = scripts_for((uint64_t)(uintptr_t)opaque);
+    yonder_scripts_t *host = scripts_for_window((uint64_t)(uintptr_t)opaque);
     return host != NULL && yonder_scripts_activated(host);
 }
 static int media_can_play(void *opaque, const char *type)
@@ -23781,7 +24079,7 @@ static int media_can_play(void *opaque, const char *type)
 static void *fed_open(void *opaque, const os64_html_node_t *node)
 {
     uint64_t serial = (uint64_t)(uintptr_t)opaque;
-    yonder_scripts_t *host = scripts_for(serial);
+    yonder_scripts_t *host = scripts_for_window(serial);
     const char *page = host != NULL ? yonder_scripts_url(host) : "about:blank";
     bool picture = is_video_node(node);
     char element[32];
@@ -23965,12 +24263,12 @@ static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state
         .fullscreen = {(void *)(uintptr_t)serial, fs_consume, fs_enter_asked, fs_leave_asked},
         .canvas_text={canvas_text_layout,doc},
         .history = {history_update, history_fragment, history_length, doc},
-        .css_animations = {css_animations_count, css_animations_at, css_animations_drive, css_animations_version, doc},
+        .css_animations = {css_animations_count, css_animations_at, css_animations_drive, css_animations_version, doc,
+                           css_transitions_count, css_transitions_at},
         .diag = diag, .encrypted = encrypted, .modern = modern, .shadow_trees = s_shadow_dom, .ranges = s_ranges,
         .media_source = s_mse,
-        .audio_live = s_live_audio ? &yonder_audio_live_ops : NULL,
-        .audio_decode = s_live_audio ? &yonder_audio_decode_ops : NULL,
-        .audio_source_duration = s_live_audio ? yonder_audio_source_duration : NULL,
+        .audio_graph = (s_web_audio || s_live_audio) ? &yonder_audio_graph_ops : NULL,
+        .audio_decode = (s_web_audio || s_live_audio) ? &yonder_audio_decode_ops : NULL,
         .web_audio = (s_web_audio || s_live_audio) ? &s_audio_provider : NULL,
         .fed = {(void *)(uintptr_t)serial, fed_open, fed_close, fed_add, fed_remove_buffer, fed_evict, fed_take,
                 fed_parse, fed_poll, fed_reset, fed_remove, fed_set, fed_ranges, fed_duration, fed_end,
@@ -23999,9 +24297,10 @@ static void script_arrived(const yonder_script_job_t *job, yonder_script_t *got)
     // A worker's script goes to its record, the source with it, kept first
     // as a page's script is (WORKERS.md § The binding): under its address,
     // a blob: URL's as it was read, so a kept page replays its workers.
+    // The worker is the window's, so its job carries the window's serial.
     if (job->worker != 0) {
         bool came = got != NULL && got->ok;
-        yonder_scripts_t *host = scripts_for(job->page);
+        yonder_scripts_t *host = scripts_for_window(job->page);
         if (host != NULL)
             diag_keep(yonder_scripts_diag(host), YONDER_DIAG_KEPT_SCRIPT, job->token, job->url,
                       came ? got->url : job->url, "", came ? got->source : NULL, came ? got->length : 0);
@@ -24011,7 +24310,7 @@ static void script_arrived(const yonder_script_job_t *job, yonder_script_t *got)
             got->source = NULL;
         return;
     }
-    yonder_scripts_t *host = scripts_for(job->page);
+    yonder_scripts_t *host = scripts_for_document(job->page);
     // Kept as the host is handed it, decoded, a fetch that failed as a
     // failure: a replay hands it over the same.
     bool came = got != NULL && got->ok;
@@ -24301,13 +24600,13 @@ static void frame_bind_failed(yonder_scripts_t *host, const Page *c, const os64_
 static way_preflight_t *s_preflight;
 
 // A job for a page's request, its bytes its own, from the page its serial
-// names (scripts_for). NULL on no memory, for an address longer than a
+// names (scripts_for_request). NULL on no memory, for an address longer than a
 // data: URL may be (fetch_job.h), and for a serial no page has, each of
 // which the page sees as a network error.
 static yonder_fetch_job_t *request_job(uint64_t serial, uint32_t token, const os64_dom_request_t *q)
 {
     size_t url_len = os64_strlen(q->url);
-    yonder_scripts_t *host = scripts_for(serial);
+    yonder_scripts_t *host = scripts_for_request(serial, (token & YONDER_MODULE_TOKEN) != 0);
     if (url_len > YONDER_FETCH_DATA_URL_MAX || host == NULL)
         return NULL;
     // The origin the document asks as (script_requester); a page's opaque
@@ -24450,7 +24749,7 @@ static void keys_bell(void)
 // block of streamed requests (yonder_diag_streamed_one).
 static void streamed_record(const Streamed *e)
 {
-    yonder_scripts_t *host = e->record != NULL ? scripts_for(e->serial) : NULL;
+    yonder_scripts_t *host = e->record != NULL ? scripts_for_window(e->serial) : NULL;
     yonder_diag_t *diag = host != NULL ? yonder_scripts_diag(host) : NULL;
     if (diag == NULL)
         return;
@@ -24532,7 +24831,7 @@ enum { BODY_HEAD, BODY_PIECE, BODY_END };
 // either way the caller is done with the entry.
 static bool body_step(Streamed *e, int step, const uint8_t *bytes, size_t length, bool ok)
 {
-    yonder_scripts_t *host = scripts_for(e->serial);
+    yonder_scripts_t *host = scripts_for_window(e->serial);
     if (host == NULL)
         return false;
     os64_js_outcome_t out;
@@ -24592,7 +24891,8 @@ static bool body_piece(Streamed *e)
 // writer's bell (BELL_BODY) is what wakes the loop for it.
 // The media turn (AUDIO_YONDER.md § How events reach the page): the closed
 // sessions whose threads have ended are freed, and the shown page's media
-// elements brought up to date with their sound, no script running. True
+// elements brought up to date with their sound. Web Audio completions are
+// polled here and during task selection. No script runs in this turn. True
 // when a media task waits, which the loop rings itself to run as one of
 // the page's tasks (scripts_task).
 static bool media_turn(void)
@@ -24782,7 +25082,7 @@ static void request_arrived(const yonder_fetch_job_t *job, yonder_fetched_t *got
     for (Streamed *at = s_streamed; at != NULL && job->pipe != NULL; at = at->next)
         if (at->pipe == job->pipe && !at->cancelled)
             e = at;
-    yonder_scripts_t *host = scripts_for(job->page);
+    yonder_scripts_t *host = scripts_for_request(job->page, job->module);
     if (host == NULL) {
         if (e != NULL)
             streamed_free(e);
@@ -24833,7 +25133,7 @@ static bool script_run(void *opaque, uint64_t serial, const os64_dom_request_t *
     // `stop` is the binding's: the script task's own deadline (and libjs's
     // cancel), asked by the job and by libfetch before each wait.
     (void)yonder_fetch_run(job, stop, stop_ctx, &product);
-    yonder_scripts_t *host = scripts_for(serial);
+    yonder_scripts_t *host = scripts_for_window(serial);
     if (host != NULL)
         request_record(host, job, product, true);
     s_sync_job = job;
@@ -25619,8 +25919,8 @@ static bool queued_task(yonder_scripts_t *host, uint64_t now, const char **what,
 
 // A frame's one task in its turn (realms_task): a ready script of its
 // document's, else a sheet's `load` or `error` owed it (sheet_owe), else
-// its queued task, by queued_task's rule over its binding, the links
-// filed under its context and its workers. Its animations'
+// a ready media task, else its queued task, by queued_task's rule over its
+// binding, the links filed under its context and its workers. Its animations'
 // update step and animation frames run in the root's display frames
 // (frames_rendering_part); what else a frame's loop would run is not
 // served (DEBTS.md, the rows booked with F.7.5, and "A frame's pictures
@@ -25633,6 +25933,11 @@ static bool frame_queued_task(yonder_frame_t *f, uint64_t now, const char **what
     if (yonder_scripts_owed_pending(yonder_frame_member(f))) {
         *what = "sheet";
         if (yonder_frame_owed_fire(f, out))
+            return true;
+    }
+    if (yonder_scripts_media_pending(yonder_frame_member(f))) {
+        *what = "media";
+        if (yonder_frame_media_fire(f, out))
             return true;
     }
     uint64_t timer = yonder_frame_timer_next(f), message = yonder_frame_message_next(f);
@@ -26739,8 +27044,10 @@ static yonder_scripts_t *page_scripts(const Page *p)
 // measurement's carries its page's scripts and frame host). A Page's serial
 // names its sheet table, not its host: a restage gives the Page a new
 // serial while the host keeps the one it was made with (a frame's member
-// its frame's at admission), so scripts_for(p->serial) misses the host of
-// any Page restaged since. scripts_for is for an answer routed by a host's
+// its frame's at admission, and its window serial that one still after
+// the window is kept for a next document), so a lookup of p->serial misses
+// the host of any Page restaged since.
+// scripts_for_window and _document are for an answer routed by a host's
 // serial, where no Page is at hand.
 static yonder_scripts_t *page_host(const Page *p)
 {
@@ -27849,6 +28156,34 @@ static uint64_t css_animations_version(void *opaque)
     return s_trees_given;
 }
 
+// Its CSS transitions, for their events, from the same timeline as its
+// page shows it (TRANSITIONS.md § 8).
+static int32_t css_transitions_count(void *opaque)
+{
+    return flow_timeline_transitions(css_animations_of(opaque, false));
+}
+
+static bool css_transitions_at(void *opaque, int32_t i, os64_dom_css_transition_t *out)
+{
+    flow_css_transition_t t;
+    if (!flow_timeline_transition_at(css_animations_of(opaque, false), i, &t))
+        return false;
+    *out = (os64_dom_css_transition_t){.id = t.id, .element = t.node, .property = t.property,
+                                       .property_len = t.property_len, .state = (int32_t)t.state,
+                                       .settled = t.reported, .born_finished = t.born_finished,
+                                       .started = t.started, .paused = t.paused, .made_ms = t.made_ms,
+                                       .start_ms = t.start_ms, .hold_ms = t.hold_ms, .rate = t.rate,
+                                       .delay_ms = t.delay_ms, .active_ms = t.active_ms,
+                                       .cancel_ms = t.cancel_ms};
+    (void)flow_easing_text(&t.easing, out->easing, sizeof(out->easing));
+    return true;
+}
+_Static_assert((int)FLOW_TRANSITION_PENDING == OS64_DOM_TRANSITION_PENDING &&
+                   (int)FLOW_TRANSITION_RUNNING == OS64_DOM_TRANSITION_RUNNING &&
+                   (int)FLOW_TRANSITION_FINISHED == OS64_DOM_TRANSITION_FINISHED &&
+                   (int)FLOW_TRANSITION_CANCELLED == OS64_DOM_TRANSITION_CANCELLED,
+               "a transition's state is handed on as it is");
+
 // Whether source `k` of `host` has a task ready now, as far as the source
 // says; for the timed ones, ordinary_task reads the times instead.
 static bool task_source_ready(yonder_scripts_t *host, TaskSource k, bool shown)
@@ -28006,11 +28341,20 @@ static bool frames_rendering_part(PassClock *clock, uint64_t frame_us, bool call
             continue;
         os64_js_outcome_t out;
         int64_t began = task_begin(root);
+        const Page *stepping = callbacks ? NULL : page_of_host(yonder_frame_member(f));
+        uint64_t given = stepping != NULL ? stepping->tree_given : 0;
         if (callbacks ? yonder_frame_animation_fire(f, pass_ms(clock), frame_us, &out)
                       : yonder_frame_web_animations_update(f, pass_ms(clock), frame_us, &out)) {
             pass_after_task(clock);
-            if (callbacks)
+            if (callbacks) {
                 g.raf_painting = true;
+            } else {
+                // The Page it stepped, unless the step took it away; one
+                // that came in its place was laid out, never listed.
+                Page *stepped = page_of_host(yonder_frame_member(f));
+                if (stepped != NULL)
+                    transitions_stepped(stepped, stepped == stepping && stepped->tree_given == given);
+            }
             ran = true;
             s_task_realm = yonder_frame_member(f);
             task_said(root, true, callbacks ? "animation-frame" : "web-animations", &out, began);
@@ -28035,9 +28379,12 @@ static bool frames_animation_frames(PassClock *clock, uint64_t frame_us, FramesR
 // in an open frame of the display, the due Web Animations update steps,
 // the root's and then its frames', and the due animation callbacks in the
 // same order; then one rendering step. Each task and callback has its own
-// microtask checkpoint.
+// microtask checkpoint. `s_update_steps_ran` says whether the turn reached
+// the open frame's update steps.
+static bool s_update_steps_ran;
 static bool script_turn(void)
 {
+    s_update_steps_ran = false;
     // A font-capacity retry may have released the old tree. Keep retrying
     // its owed DOM version before allowing another task to run.
     if (g.page.tree == NULL && (page_doc(&g.page) == NULL ||
@@ -28095,10 +28442,13 @@ static bool script_turn(void)
     tr_call(YONDER_TR_FRAMES);
     uint64_t frame_us = s_frames.open ? animation_time_us() : 0;
     bool framing = s_frames.open && !g.covered && !g.raf_painting;
+    s_update_steps_ran = framing;
     if (framing && yonder_scripts_web_animations_next(g.page.scripts) <= pass_ms(clock)) {
         int64_t step_began = task_begin(g.page.scripts);
+        uint64_t given = g.page.tree_given;
         if (yonder_scripts_web_animations_update(g.page.scripts, pass_ms(clock), frame_us, &out)) {
             pass_after_task(clock);
+            transitions_stepped(&g.page, g.page.tree_given == given);
             ran = true;
             task_said(g.page.scripts, true, "web-animations", &out, step_began);
         }
@@ -28815,7 +29165,7 @@ static void frame_input_run(const Input *in)
 {
     static const char *const names[] = {"mousedown", "mouseup", "", "mouseover", "mouseout", "mousemove"};
     Page *p = in->page;
-    const uint64_t id = p->identity;
+    const uint64_t id = p->identity, commits = p->frame_commits;
     const os64_html_document_t *doc = in->doc;
     switch (in->kind) {
     case IN_INPUT: case IN_FOCUS: case IN_BLUR: {
@@ -28835,7 +29185,7 @@ static void frame_input_run(const Input *in)
         if (in->kind == IN_CHECK) {
             os64_dom_event_t click = mouse_event("click", true, in);
             if (page_event_in(p, &click, in->node, control_types())) {
-                if (!frame_input_still(p, id, doc))
+                if (!frame_input_still(p, id, commits, doc))
                     break;
                 // A cancelled click puts the box back in the frame's model,
                 // as found after the listeners ran.
@@ -28847,12 +29197,12 @@ static void frame_input_run(const Input *in)
                 forms_sync_from_model(false);
                 break;
             }
-            if (!frame_input_still(p, id, doc))
+            if (!frame_input_still(p, id, commits, doc))
                 break;
         }
         os64_dom_event_t input = {.type = "input", .bubbles = true}, change = {.type = "change", .bubbles = true};
         (void)page_event_in(p, &input, in->node, control_types());
-        if (frame_input_still(p, id, doc))
+        if (frame_input_still(p, id, commits, doc))
             (void)page_event_in(p, &change, in->node, control_types());
         break;
     }
@@ -28862,7 +29212,7 @@ static void frame_input_run(const Input *in)
         // before its submit event.
         os64_dom_event_t click = mouse_event("click", true, in);
         if (page_event_in(p, &click, in->related != NULL ? in->related : in->node, control_types()) ||
-            !frame_input_still(p, id, doc))
+            !frame_input_still(p, id, commits, doc))
             break;
         int32_t control = os64_page_control_for(page_model(p), in->node);
         const os64_page_control_t *c = os64_page_control(page_model(p), control);
@@ -28871,7 +29221,7 @@ static void frame_input_run(const Input *in)
         bool resets = c->resets, validated = false;
         if (!resets) {
             if (!page_validates_in(p, control, OS64_PAGE_ACTIVATE_CONTROL, &validated) ||
-                !frame_input_still(p, id, doc))
+                !frame_input_still(p, id, commits, doc))
                 break;
             // The invalid events' listeners may have rebuilt the model.
             control = os64_page_control_for(page_model(p), in->node);
@@ -28881,7 +29231,7 @@ static void frame_input_run(const Input *in)
         os64_dom_event_t reset = {.type = "reset", .bubbles = true, .cancelable = true};
         if ((resets ? page_event_in(p, &reset, control_form_in(p, control), control_types())
                     : submit_event_in(p, control, OS64_PAGE_ACTIVATE_CONTROL)) ||
-            !frame_input_still(p, id, doc))
+            !frame_input_still(p, id, commits, doc))
             break;
         // The listeners may have rebuilt the frame's model: found again.
         control = os64_page_control_for(page_model(p), in->node);
@@ -28898,18 +29248,18 @@ static void frame_input_run(const Input *in)
         // nobody cancelled goes through the door (form_send_as), which
         // also says why a form that would not submit did not.
         change_if_edited(p, in->node);
-        if (!frame_input_still(p, id, doc))
+        if (!frame_input_still(p, id, commits, doc))
             break;
         int32_t control = os64_page_control_for(page_model(p), in->node), submitter = -1;
         os64_page_what_t what = {OS64_PAGE_ACTIVATE_IMPLICIT, control, 0, 0};
         bool validated = false;
         if (os64_page_submitter(page_model(p), what, &submitter)) {
             if (!page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated) ||
-                !frame_input_still(p, id, doc))
+                !frame_input_still(p, id, commits, doc))
                 break;
             control = os64_page_control_for(page_model(p), in->node);
             if (control < 0 || submit_event_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT) ||
-                !frame_input_still(p, id, doc))
+                !frame_input_still(p, id, commits, doc))
                 break;
             control = os64_page_control_for(page_model(p), in->node);
         }
@@ -28922,13 +29272,13 @@ static void frame_input_run(const Input *in)
         ev.related = in->kind == IN_OVER || in->kind == IN_OUT ? in->related : NULL;
         bool prevented = page_event_in(p, &ev, in->node, in->kind == IN_MOVE || in->kind == IN_OVER ||
                                        in->kind == IN_OUT ? 0 : press_types());
-        if (in->kind == IN_MOUSEDOWN && !prevented && frame_input_still(p, id, doc))
+        if (in->kind == IN_MOUSEDOWN && !prevented && frame_input_still(p, id, commits, doc))
             s_focus_want = p;
         break;
     }
     case IN_CLICK: {
         os64_dom_event_t ev = mouse_event("click", true, in);
-        if (!page_event_in(p, &ev, in->node, press_types()) && frame_input_still(p, id, doc))
+        if (!page_event_in(p, &ev, in->node, press_types()) && frame_input_still(p, id, commits, doc))
             frame_click_record(p, in->node, false);
         break;
     }
@@ -29376,9 +29726,10 @@ static void media_page(os64_html_parser_t *parser, const char *url)
 // preformatted text and needs nothing new — in the encoding libway's rule
 // chooses from the head and the body's first bytes (`first`, `n`; the
 // answer in `*text_utf8`). A picture's and a sound's are read in UTF-8.
-// NULL on no memory.
-static os64_html_parser_t *body_parser(const way_head_t *head, bool scripting, const void *first, size_t n,
-                                       bool *text_utf8)
+// NULL on no memory. body_options and body_open are its halves, for a
+// parser made another way (frame_keep's, in a kept window's arena).
+static os64_html_options_t body_options(const way_head_t *head, bool scripting, const void *first, size_t n,
+                                        bool *text_utf8)
 {
     os64_html_options_t opt = page_html_options();
     opt.scripting = scripting;
@@ -29390,11 +29741,23 @@ static os64_html_parser_t *body_parser(const way_head_t *head, bool scripting, c
         *text_utf8 = way_text_utf8(head, first, n);
         opt.charset = *text_utf8 ? "utf-8" : "windows-1252";
     }
-    os64_html_parser_t *parser = os64_html_parser_new(&opt);
+    return opt;
+}
+
+static void body_open(os64_html_parser_t *parser, const way_head_t *head)
+{
     if (parser != NULL && head->body == WAY_BODY_TEXT) {
         static const char kOpen[] = "<!doctype html><plaintext>";
         os64_html_parser_feed(parser, kOpen, sizeof(kOpen) - 1);
     }
+}
+
+static os64_html_parser_t *body_parser(const way_head_t *head, bool scripting, const void *first, size_t n,
+                                       bool *text_utf8)
+{
+    os64_html_options_t opt = body_options(head, scripting, first, n, text_utf8);
+    os64_html_parser_t *parser = os64_html_parser_new(&opt);
+    body_open(parser, head);
     return parser;
 }
 
@@ -33151,6 +33514,107 @@ static void page_timeline(Page *p)
         p->timeline = flow_timeline_new(page_doc(p));
 }
 
+// ── Transitions at the display's frame (TRANSITIONS.md § 7) ─────────────
+//
+// Every Page's timeline is served, the page shown's and each of its
+// frames', seen or not: a frame not on screen keeps its transitions'
+// clock, and its motion waits until it can be seen (frames_motion).
+
+// When the transitions next owe a display frame (flow_timeline_transitions_due):
+// never while the window is covered, which is given no frames.
+static uint64_t transitions_next(void)
+{
+    if (g.covered || g.page.tree == NULL)
+        return YONDER_NEVER;
+    uint64_t now = yonder_now_ms(), due = YONDER_NEVER;
+    for (const Page *p = &g.page; p != NULL; p = frames_next_in(&g.page, p)) {
+        uint64_t at = flow_timeline_transitions_due(p->timeline, now);
+        if (at != FLOW_NEVER && at < due)
+            due = at;
+    }
+    return due;
+}
+
+// In an open frame of the display, before its update steps, layouts and
+// ticks: every pending transition takes the frame's time as its start,
+// which changes no value shown. True for a frame whose update steps may
+// run in this pass (script_turn's `framing`).
+static bool transitions_ready(void)
+{
+    if (!s_frames.open || g.covered)
+        return false;
+    uint64_t now = animation_time_ms();
+    for (const Page *p = &g.page; p != NULL; p = frames_next_in(&g.page, p))
+        (void)flow_timeline_ready(p->timeline, now);
+    s_tr_frame++;
+    return !g.raf_painting;
+}
+
+// Whether a Page's document owes an update step it has not had in this
+// frame (yonder_scripts_web_animations_next, a frame's by
+// yonder_frame_rendering_next): with scripts off none ever runs.
+static bool transitions_step_owed(const Page *p, uint64_t now)
+{
+    if (!g.scripts_on || p->tr_stepped == s_tr_frame)
+        return false;
+    if (p->frame_host != NULL) {
+        uint64_t step = YONDER_NEVER;
+        (void)yonder_frame_rendering_next(p->frame_host, &step);
+        return step <= now;
+    }
+    const yonder_scripts_t *s = page_scripts(p);
+    return s != NULL && yonder_scripts_web_animations_next(s) <= now;
+}
+
+// `p`'s update step ran in this frame, and `listed` when `p` holds the
+// tree it held when the step began: every transition cancelled, or
+// finished by the frame's time, has then been listed by the step, and is
+// settled, which the next layout leaves out. Settled at once, because the
+// turn's rendering step comes after the update steps: a layout it makes
+// may cancel a record the step never listed. And not at all when the step
+// itself laid `p` out (a listener that read layout): that layout's records
+// the step never listed either. Either way the records wait, unsettled,
+// for the next frame's step, which sends a cancel at the time it was made;
+// the turn's end leaves a stepped Page alone (transitions_settle).
+static void transitions_stepped(Page *p, bool listed)
+{
+    p->tr_stepped = s_tr_frame;
+    if (listed)
+        flow_timeline_settle(p->timeline, animation_time_ms());
+}
+
+// After the frame's update steps, the Pages whose own step did not run.
+// Owed when the turn reached those steps (`s_update_steps_ran`), which are
+// where a transition's events are sent; on a page no script hears, at
+// every frame transitions_ready opened, as there are no events to lose. A
+// turn that stopped before them (a rebuild retried, a realm's own task, a
+// batch of callbacks waiting for its paint) leaves the transitions for the
+// frame that reaches them. And within a turn that reached them, a Page
+// whose own step is due and did not run in this frame (a task's turn
+// ended the pass, more frames were due than one pass serves, or the
+// turn's layout changed its records) keeps them for the frame whose step
+// does, so its events follow each record's fate.
+static bool transitions_settle_owed(bool ready)
+{
+    return ready && (s_update_steps_ran || !g.scripts_on || g.page.scripts == NULL);
+}
+
+// A Page with no transition record pays nothing here: its timeline is
+// asked first, and the binding (transitions_step_owed: its listeners, a
+// walk, the provider's loan) only for a Page that has records, each
+// question counted in s_tr_owed_asked.
+static void transitions_settle(void)
+{
+    uint64_t now = animation_time_ms();
+    for (const Page *p = &g.page; p != NULL; p = frames_next_in(&g.page, p)) {
+        if (flow_timeline_transitions(p->timeline) == 0 || p->tr_stepped == s_tr_frame)
+            continue;
+        s_tr_owed_asked++;
+        if (!transitions_step_owed(p, now))
+            flow_timeline_settle(p->timeline, now);
+    }
+}
+
 // The zoom in force from now on; the page follows once the events queued
 // with this one are drained, so presses in a row lay it out once, and the
 // controls' face with it (lay_out_page).
@@ -33202,10 +33666,13 @@ static void dark_use(bool dark)
 
 // The animations' switches (Settings). Reduce motion changes what
 // `prefers-reduced-motion` answers, so the cascade is judged again, as for
-// dark pages. Run animations off lays the page out with no timeline: its
-// elements take the styles their rules give them, and nothing is due. The
-// page keeps its timeline, so turned on again its animations are as far
-// along as their start times say.
+// dark pages. Run animations off lays the page out with its CSS animations
+// carried and not run (flow_env_t.animations_off): its elements take the
+// styles their rules give them, and no animation is due. Turned on again
+// its animations are as far along as their start times say. A transition
+// running when it is turned off finishes at once, and one that would
+// start is born finished (TRANSITIONS.md § 6), which owes the frame whose
+// update sees it end.
 static void motion_use(bool run, bool reduce)
 {
     if (run == s_animations && reduce == s_reduce_motion)
@@ -35451,7 +35918,7 @@ static uint64_t workers_fetch(void *opaque, os64_dom_t *owner, os64_dom_link_t t
     }
     job->blob = blob;
     job->kind = YONDER_JOB_SCRIPT;
-    job->page = yonder_scripts_serial(host);
+    job->page = yonder_scripts_window_serial(host);
     job->token = (uint32_t)token;
     job->worker = token;
     job->agent = g.way.agent;
@@ -36596,7 +37063,7 @@ static void fs_leave_asked(void *opaque)
 
 static bool fs_consume(void *opaque)
 {
-    yonder_scripts_t *host = scripts_for((uint64_t)(uintptr_t)opaque);
+    yonder_scripts_t *host = scripts_for_window((uint64_t)(uintptr_t)opaque);
     return host != NULL && yonder_scripts_activation_consume(host, yonder_now_us());
 }
 
@@ -36691,7 +37158,7 @@ static void fs_turn(void)
     // the window comes back and nobody is told.
     if (s_fs.active && yonder_scripts_fullscreen_element(g.page.scripts) == NULL)
         fs_leave(false);
-    yonder_scripts_t *host = s_fs.enter_owed || s_fs.leave_owed ? scripts_for(s_fs.serial) : NULL;
+    yonder_scripts_t *host = s_fs.enter_owed || s_fs.leave_owed ? scripts_for_window(s_fs.serial) : NULL;
     bool here = host != NULL && host == g.page.scripts;
     if (s_fs.enter_owed) {
         s_fs.enter_owed = false;
@@ -37762,6 +38229,7 @@ int main(int argc, char **argv)
     downloads_follow();
 
     yonder_audio_decode_init(g.win, BELL_AUDIO_DECODE);
+    yonder_audio_graph_init(audio_graph_notify);
     g.pool = os64_work_pool_create_named(POOL_WORKERS, POOL_BUDGET - PICTURE_RESERVE, g.win, BELL_WORK, "worker");
     workers_begin();
     // The media elements' sessions make their requests as every other
@@ -37912,7 +38380,10 @@ int main(int argc, char **argv)
         bool coming_more = coming_turn();
         lt_step(YONDER_LT_SCRIPTS);
         tr_call(YONDER_TR_OWED);    // script_turn names its own calls after
+        bool ready = transitions_ready();
         bool scripts_ready = script_turn();
+        if (transitions_settle_owed(ready))
+            transitions_settle();
         lt_step(YONDER_LT_MEDIA);
         tr_call(YONDER_TR_BODIES);
         bodies_turn();

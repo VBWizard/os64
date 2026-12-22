@@ -107,8 +107,8 @@ static bool linked(const DValue *sheet)
 }
 
 /* The reading a cascade of `node`'s document makes (its mode and the
- * Modern Web switch); the window's for a constructed sheet, which CSSOM
- * makes for the window's document alone. */
+ * Modern Web switch); a constructed sheet's is its constructor
+ * document's (d_sheet_document), and NULL reads as the window's. */
 static garb_reading_t reading_of(os64_dom_t *dom, const os64_html_node_t *node)
 {
     os64_html_quirks_t quirks = node == NULL || d_window_document(dom, node)
@@ -278,7 +278,7 @@ static struct DSheetRules *rules_of(JSContext *ctx, DValue *sheet)
     os64_dom_t *dom = sheet->dom;
     DValueMore *more = d_more(dom, ctx, sheet);
     if (more == NULL) return NULL;
-    r = sheet_rules_new(dom, reading_of(dom, NULL));
+    r = sheet_rules_new(dom, reading_of(dom, d_sheet_document(sheet)));
     if (r == NULL) {
         d_error(ctx, "QuotaExceededError", "DOM sheet quota exceeded");
         return NULL;

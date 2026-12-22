@@ -97,13 +97,18 @@ struct HDoc {
      * a script streams into one is the page's content by another door. */
     size_t max_bytes;
     uint64_t max_work;
-    /* Parsers of documents of their own in this arena that are not yet
-     * finished or abandoned (os64_html_parser_for_document). Each holds
-     * parser references, so the arena may not be freed under it. */
+    /* Second parsers in this arena that are not yet finished, abandoned
+     * or promoted: a document of its own's (os64_html_parser_for_document)
+     * and an arrival's until its promote (os64_html_parser_for_arrival).
+     * Each holds parser references, so the arena may not be freed under
+     * it. */
     size_t writers;
     size_t held, pending_units; /* public holds and detached unit identities */
     HNode *live_nodes, *pending_nodes, *waiting_nodes, *free_nodes;
     os64_html_parser_t *parser; /* active parser references protect identity */
+    /* The arrival parser from its construction until its promote or its
+     * release, NULL otherwise: one at a time (os64_html_parser_for_arrival). */
+    os64_html_parser_t *arrival;
     /* os64_html_observe's listener, or NULL. */
     void (*changed)(void *opaque, const os64_html_change_t *change);
     void *changed_opaque;
@@ -196,6 +201,7 @@ static inline size_t *h_word(const HNode *n)
 #define H_ATTRS_INLINE ((size_t)2) /* ELEMENT: attributes lie in its reclaimable node block */
 #define H_ATTRS_PRIVATE ((size_t)1)   /* ELEMENT: its attribute records are its own blocks */
 #define H_IFRAME_SRC ((size_t)4)      /* ELEMENT, an HTML iframe: its src mark (os64_html_iframe_src_marked) */
+#define H_IFRAME_ADDRESSED ((size_t)8) /* ELEMENT, an HTML iframe: connected with an address (os64_html_iframe_addressed) */
 
 /* XML admits one data-node level below its element-depth limit. For HTML,
  * the document is at 0 and a template's contents count as its children.
@@ -335,16 +341,25 @@ struct os64_html_parser {
     HDoc *d;
     /* How the parse stands: its refusal, work, errors, input, mode and
      * landmarks. The arena's own parser keeps them on the document
-     * (`&d->pub`); a parser of a document of its own keeps a block of its
-     * own, so that nothing it meets is said of the page. The arena's facts
-     * (its bytes and node count) stay on `d->pub` for every parser. */
+     * (`&d->pub`); a second parser keeps a block of its own, so that
+     * nothing it meets is said of the page, until an arrival parser's
+     * promote makes its status the arena's (os64_html_document_promote).
+     * The arena's facts (its bytes and node count) stay on `d->pub` for
+     * every parser. */
     os64_html_document_t *status;
     /* The document the parse builds and its `html` element: the arena's
-     * embedded pair, or a document of its own and an element made for it. */
+     * embedded pair, or a second document and an element made for it. */
     HNode *root, *html;
-    /* `made`: os64_html_parser_for_document's. Its input is script-written
-     * text appended at the end, it never stops, and `created_binding` is
-     * ORed onto each HTML `script` element it makes (the host's bits). */
+    /* `second`: the parse builds a document other than the arena's
+     * embedded one (os64_html_parser_for_document's and
+     * os64_html_parser_for_arrival's). Its nodes are born that document's,
+     * it holds a status block of its own until a promote, and it owns no
+     * arena, so destroying it is abandoning it. */
+    bool second;
+    /* `made`: os64_html_parser_for_document's, and always `second`. Its
+     * input is script-written text appended at the end, it never stops, and
+     * `created_binding` is ORed onto each HTML `script` element it makes
+     * (the host's bits). */
     bool made;
     uint8_t created_binding;
     os64_html_options_t opt;
@@ -494,8 +509,9 @@ int64_t d_place(HDoc *d, HNode *parent, HNode *node, HNode *before, uint64_t *st
 void d_unlink(HDoc *d, HNode *node, uint64_t *steps);
 HNode *d_root(HNode *n, uint64_t *steps);
 void d_parted(HDoc *d, HNode *moved, HNode *old_root, uint64_t *steps);
-/* Seat the document's own `html` element if the document has no element. */
-void d_seat_html(HDoc *d);
+/* Seat `html`, the element a parse reserved for `document`, if the
+ * document has no element. */
+void d_seat_html(HDoc *d, HNode *document, HNode *html);
 /* `to` shares permanent parser attributes; private records and attributes
  * inline in a reclaimable fragment node are copied. */
 bool d_attrs_inherit(HDoc *d, const HNode *from, HNode *to, int64_t *why);

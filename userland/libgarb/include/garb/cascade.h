@@ -552,6 +552,15 @@ int32_t garb_cascade_inline_changes(const garb_cascade_t *c, const os64_html_nod
 // content's text). Then a write of an inline style can change which rules
 // match, or a box's text, whatever it declares.
 bool garb_cascade_reads_style_attribute(const garb_cascade_t *c);
+// Whether the cascade has read a declaration of a `transition-*` longhand,
+// in any sheet or any style attribute, matched or not: then an inline
+// style write a read flushes may start a transition, whatever element it
+// is on (TRANSITIONS.md § 6, A read between writes). An update never
+// clears it; garb_cascade_declares_transitions_from gives a cascade made
+// afresh what the one it replaces had read, so that the answer holds for
+// the document's life.
+bool garb_cascade_declares_transitions(const garb_cascade_t *c);
+void garb_cascade_declares_transitions_from(garb_cascade_t *c, const garb_cascade_t *was);
 // Narrower (BRIEF_LAYOUT_NEEDS.md N2a): whether an inline style write on
 // `element` may change what matches, because a style reader of the sheets
 // (garb_style_reader_t) may match it, or the readers narrow to no element

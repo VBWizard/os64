@@ -78,7 +78,8 @@
  *     answered (RP_NOT_REPRODUCED);
  *   - THE CLOCK. A turn with nothing to do moves the window's milliseconds
  *     on by a tick (10 ms), until the page is quiet (nothing arriving,
- *     nothing out that will be answered, no timer set) or the virtual
+ *     nothing out that will be answered, no timer set, no frame its
+ *     scripts asked for: rp_quiet) or the virtual
  *     budget is spent (60 s, --seconds; the record says it, and the diff
  *     compares no two replays given different budgets), so a page's timers
  *     fire as they would on the glass. The microsecond clock also moves 1 ms each time
@@ -162,6 +163,9 @@
 /* How far the clocks move: a tick when the loop has nothing to do, and the
  * microsecond clock at each read. */
 #define RP_TICK_MS 10
+/* A display's period at 60 Hz, as host_frame's answer states it, to the
+ * millisecond below: no two of the window's frames are answered closer. */
+#define RP_FRAME_MS 16
 #define RP_MICROS_STEP 1000
 /* Turns in a row that each asked to come straight back: past this the page
  * is said to ring itself for ever, and is left. */
@@ -1302,13 +1306,21 @@ static void rp_apply_inputs(const RpLoad *load) {
     } else setenv("TZ",load->tz,1);
 }
 
+/* Quiet: nothing streaming, coming or answerable, no timer, and no frame
+ * the page's scripts asked for (animation_asked), held back or not: a
+ * frame asked for by a turn's last script, or one the pacing held back,
+ * is answered in a later turn. The CSS motion and the resize step the
+ * replay never runs (REPLAY.md § 3) are not asked, so a page with a CSS
+ * animation and nothing else to do is still quiet; one whose scripts ask
+ * for every next frame runs until the budget is spent. */
 static bool rp_quiet(void) {
     if(g.stream.active || g.coming.active || rp_answerable()) return false;
     /* A page's dedicated workers run on threads of their own, against the
      * replay's clock, which the loop moves only once every one is at rest
      * (and a worker's reads never: s_worker_reads_move is off here). */
     if(!yonder_workers_quiet(s_workers,__atomic_load_n(&now_ms,__ATOMIC_RELAXED))) return false;
-    return !yonder_scripts_alive(g.page.scripts) || yonder_scripts_timer_next(g.page.scripts)==UINT64_MAX;
+    return !yonder_scripts_alive(g.page.scripts) ||
+           (yonder_scripts_timer_next(g.page.scripts)==UINT64_MAX && animation_asked()==YONDER_NEVER);
 }
 /* The loop turned as main turns it when nobody touches the page (no input
  * is dispatched: REPLAY.md § 5), the clock moved a tick at a time when
@@ -1319,19 +1331,34 @@ static bool rp_quiet(void) {
  * sequence (`next`, where it stood after the page's own load) moved. */
 #define RP_WORKER_NAPS 2000
 static RpEnd rp_settle(uint64_t budget_ms, uint32_t next) {
-    uint64_t waited=0; unsigned busy=0, naps=0;
+    uint64_t waited=0, framed=0; unsigned busy=0, naps=0; bool any_frame=false;
     for(;;) {
         rp_answer();
-        /* The display's frame, answered at once at the window's time in a
-         * turn that finds frame work due, and closed when the turn is done
-         * (REPLAY.md § 3, the window's frames). */
-        if(frame_work_due()<=yonder_now_ms()) host_frame();
+        /* The display's frame, answered at the window's time in a turn
+         * that finds frame work due, and closed when the turn is done
+         * (REPLAY.md § 3, the window's frames). A display gives one frame a
+         * period, so the next is answered only once the clock has moved
+         * RP_FRAME_MS past the last; the clock moves a tick at a time in an
+         * idle turn, so a page asking for every next frame is answered
+         * every second tick, 20 ms apart, until the budget is spent
+         * (rp_quiet), instead of asking for the next turn for ever. */
+        if(frame_work_due()<=yonder_now_ms() && (!any_frame || yonder_now_ms()-framed>=RP_FRAME_MS)) {
+            host_frame();
+            framed=yonder_now_ms(); any_frame=true;
+        }
         workers_turn();
         bool more=stream_turn();
         more=coming_turn() || more;
         more=script_turn() || more;
         more=bodies_turn() || more;
         frame_close();
+        /* The window paints at the end of every turn and then says so
+         * (motion_painted), which is what clears the frame's painting
+         * marks: left set, raf_painting keeps the next display frame from
+         * being asked for, and a page's requestAnimationFrame callback
+         * runs once and never again. The replay draws no pixels, but the
+         * turn ends as the window's does. */
+        motion_painted();
         pictures_settle();
         if(g.coming.active && yonder_now_ms()>=g.coming.due) { coming_show(); more=true; }
         if(!rp_navigated && s_diag.next!=next) {
@@ -3816,7 +3843,8 @@ static int rp_self_test(const char *work) {
      * measures; a text body with a byte order mark; a file's page with a
      * script beside it; an error page; a page whose script's fetch failed,
      * with a module and a global it lacks; a page too deep to read to its
-     * end; and a picture asked for by itself. */
+     * end; a picture asked for by itself; and pages that animate with no
+     * timer. */
     static const RpServed kServed[]={
         /* Its selector matches the page's windows-1252 class only when read
          * as the UTF-8 its response says it is. */
@@ -3932,6 +3960,23 @@ static int rp_self_test(const char *work) {
          rp_head(200,"OK","text/html","","http://fixture.test/other",false,WAY_BODY_HTML),
          NULL,"agent_other_agent_2 cookie_kept_yes clock_1600000000123 zone_120 dark_111 motion_122 wide_720 high_280 "
          "animate_704",0,false,false,true},
+        /* Animation frames on pages with no timer, each frame's work naming
+         * a global it looks for: a frame asked for from a frame's callback
+         * is answered in a later turn, and a page that asks for every next
+         * frame is answered until the budget is spent (rp_quiet), its
+         * 2500th frame 50 s in. */
+        {"a frame asked for from a frame, with no timer","http://fixture.test/raf-twice",
+         "<!doctype html><p>twice</p><script>function say(x){try{eval(x)}catch(e){}}"
+         "requestAnimationFrame(function(){say('rafOnceRan');requestAnimationFrame(function(){say('rafTwiceRan')})})"
+         "</script>",
+         rp_head(200,"OK","text/html","","http://fixture.test/raf-twice",false,WAY_BODY_HTML),
+         NULL,"rafOnceRan rafTwiceRan",0,false,false,false},
+        {"a page that animates for ever, with no timer","http://fixture.test/raf-loop",
+         "<!doctype html><p>loop</p><script>function say(x){try{eval(x)}catch(e){}}"
+         "var n=0;function f(){n++;if(n==1)say('loopFirst');if(n==2)say('loopSecond');if(n==2500)say('loopLong');"
+         "requestAnimationFrame(f)}requestAnimationFrame(f)</script>",
+         rp_head(200,"OK","text/html","","http://fixture.test/raf-loop",false,WAY_BODY_HTML),
+         NULL,"loopFirst loopSecond loopLong",0,false,false,false},
     };
     const char *dirs[]={"tools/yonder_loop_fixture","tools/yonder_script_fixture","tools/pages"};
     unsigned pages=0, bad=0;

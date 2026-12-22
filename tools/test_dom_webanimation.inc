@@ -655,9 +655,47 @@ static bool wa_css_at(void *opaque, int32_t i, os64_dom_css_animation_t *out)
     return true;
 }
 
+static os64_dom_css_transition_t wa_tr_records[8];
+static int32_t wa_tr_n;
+static int32_t wa_tr_drives;
+
+/* A CSSTransition's drive, as libflow's tr_drive takes it: the script's
+ * clock, which takes a pending one out of pending; a cancel at `start`
+ * where it had reached `hold`, wherever that is; nothing for one already
+ * finished or cancelled. The touch that follows lays the element out
+ * again, which moves the host's version. */
+static void wa_tr_drive(os64_dom_css_transition_t *r, bool paused, bool canceled, double start, double hold,
+                        double rate)
+{
+    wa_tr_drives++;
+    wa_css_version++;
+    if (r->state == OS64_DOM_TRANSITION_FINISHED || r->state == OS64_DOM_TRANSITION_CANCELLED) return;
+    if (canceled) {
+        if (r->state == OS64_DOM_TRANSITION_RUNNING) {
+            r->paused = false;
+            r->rate = 1;
+            r->start_ms = start - hold;
+        }
+        r->state = OS64_DOM_TRANSITION_CANCELLED;
+        r->cancel_ms = start;
+    } else {
+        r->state = OS64_DOM_TRANSITION_RUNNING;
+        r->started = true;
+        r->paused = paused;
+        r->start_ms = start;
+        r->hold_ms = hold;
+        r->rate = rate;
+    }
+}
+
 static bool wa_css_drive(void *opaque, uint64_t id, bool paused, bool canceled, double start, double hold, double rate)
 {
     (void)opaque;
+    for (int32_t i = 0; i < wa_tr_n; i++)
+        if (wa_tr_records[i].id == id) {
+            wa_tr_drive(&wa_tr_records[i], paused, canceled, start, hold, rate);
+            return true;
+        }
     for (int32_t i = 0; i < wa_css_n; i++) {
         os64_dom_css_animation_t *r = &wa_css_records[i].r;
         if (r->id != id) continue;
@@ -694,8 +732,9 @@ static WaCssRecord *wa_css_add(uint64_t id, const os64_html_node_t *element, con
 static void wa_css_install(DomFixture *f)
 {
     wa_css_n = 0;
+    wa_tr_n = 0;
     wa_css_counted_current = 0;
-    os64_dom_css_animations_t css = {wa_css_count, wa_css_at, wa_css_drive, wa_css_version_of, NULL};
+    os64_dom_css_animations_t css = {wa_css_count, wa_css_at, wa_css_drive, wa_css_version_of, NULL, NULL, NULL};
     os64_dom_set_css_animations(f->binding, &css);
 }
 
@@ -736,9 +775,8 @@ static void wa_css(void)
         "assert(b.effect.getTiming().fill==='forwards'&&b.effect.getKeyframes().length===0);"
         "throws('TypeError',()=>Object.getOwnPropertyDescriptor(CSSAnimation.prototype,'animationName').get.call(s));",
         "web animations: css: CSSAnimations first, the same objects");
-    /* CSSTransition is defined, as in other browsers, though nothing is one:
-     * a page's `x instanceof CSSTransition` over getAnimations() answers
-     * false instead of throwing a ReferenceError. */
+    /* CSSTransition is Animation's other subclass, with no constructor; a
+     * CSS animation is none (wa_tr_objects makes them). */
     p2b_script(&f,
         "throws('TypeError',()=>new CSSTransition());"
         "assert(Object.getPrototypeOf(CSSTransition.prototype)===Animation.prototype);"
@@ -746,7 +784,7 @@ static void wa_css(void)
         "assert('transitionProperty' in CSSTransition.prototype);"
         "for(const x of document.getAnimations())assert(!(x instanceof CSSTransition),'none is one');"
         "throws('TypeError',()=>Object.getOwnPropertyDescriptor(CSSTransition.prototype,'transitionProperty').get.call(a));",
-        "web animations: css: CSSTransition is an interface with no instances");
+        "web animations: css: CSSTransition is an interface; no CSS animation is one");
     check(wa_css_counted_current > 0, "web animations: css: getAnimations asks for the style made current");
     check(wa_css_records[0].scripted && !wa_css_records[0].r.paused && wa_css_records[0].r.start_ms == 1000 &&
               wa_css_records[1].scripted && wa_css_records[1].r.paused && wa_css_records[1].r.hold_ms == 200,
@@ -1091,6 +1129,1122 @@ static void wa_css_pending(void)
     fixture_free(&f);
 }
 
+/* A host's CSS transitions (the provider's transitions and transition_at,
+ * TRANSITIONS.md § 8), as libflow's timeline would list them: in composite
+ * order, a table the cases write (wa_tr_records, above wa_css_drive,
+ * which drives them as libflow does). */
+static int32_t wa_tr_count(void *opaque)
+{
+    (void)opaque;
+    return wa_tr_n;
+}
+
+static bool wa_tr_at(void *opaque, int32_t i, os64_dom_css_transition_t *out)
+{
+    (void)opaque;
+    if (i < 0 || i >= wa_tr_n) return false;
+    *out = wa_tr_records[i];
+    return true;
+}
+
+static void wa_tr_install(DomFixture *f)
+{
+    wa_css_n = 0;
+    wa_tr_n = 0;
+    os64_dom_css_animations_t css = {wa_css_count, wa_css_at, wa_css_drive, wa_css_version_of, NULL,
+                                     wa_tr_count, wa_tr_at};
+    os64_dom_set_css_animations(f->binding, &css);
+}
+
+/* A transition made at `made` (a change), started at `start` (the frame
+ * after it; started false for one still pending), `delay` and `active` ms. */
+static os64_dom_css_transition_t *wa_tr_add(uint64_t id, const os64_html_node_t *element, const char *property,
+                                            double made, double start, double delay, double active)
+{
+    os64_dom_css_transition_t *r = &wa_tr_records[wa_tr_n++];
+    *r = (os64_dom_css_transition_t){.id = id, .element = element, .property = property,
+                                     .property_len = strlen(property), .state = OS64_DOM_TRANSITION_RUNNING,
+                                     .started = true, .made_ms = made, .start_ms = start, .rate = 1,
+                                     .delay_ms = delay, .active_ms = active};
+    wa_css_version++;
+    return r;
+}
+
+/* Past every record's end at `at`, the step sees them end; the host then
+ * drops them, as it drops what a step saw end, and the log starts again. */
+static void wa_tr_clear(DomFixture *f, uint64_t at)
+{
+    p2b_ms = at;
+    p2b_us = at * 1000;
+    os64_js_outcome_t out;
+    if (os64_dom_web_animations_update(f->binding, p2b_ms, OS64_DOM_FRAME_NOW, &out))
+        check(out.status == OS64_JS_OK, "web animations: transitions: past their ends");
+    wa_tr_n = 0;
+    wa_css_version++;
+    wa_step(f, "web animations: transitions: dropped");
+    p2b_script(f, "log.length=0;", "web animations: transitions: a new log");
+}
+
+static void wa_tr_remove(uint64_t id)
+{
+    for (int32_t i = 0; i < wa_tr_n; i++)
+        if (wa_tr_records[i].id == id) {
+            wa_tr_n--;
+            memmove(&wa_tr_records[i], &wa_tr_records[i + 1], (size_t)(wa_tr_n - i) * sizeof(wa_tr_records[0]));
+            wa_css_version++;
+            return;
+        }
+}
+
+/* A record run back to its start stays listed running (libflow counts it
+ * neither finished nor ended: DEBTS.md), so the host drops it only once the
+ * style has cancelled it and a step has listed that; nothing is sent for
+ * it (Chrome t13 r07). */
+static void wa_tr_restyled_away(DomFixture *f, uint64_t id, uint64_t at, const char *what)
+{
+    for (int32_t i = 0; i < wa_tr_n; i++)
+        if (wa_tr_records[i].id == id) {
+            wa_tr_records[i].state = OS64_DOM_TRANSITION_CANCELLED;
+            wa_tr_records[i].cancel_ms = (double)at;
+        }
+    wa_css_version++;
+    p2b_ms = at; p2b_us = at * 1000;
+    wa_step(f, what);
+    p2b_script(f, "assert(log.length===0,log.join());", what);
+    wa_tr_remove(id);
+}
+
+/* THE TRANSITION EVENTS (Transitions 2 § 6.1, TRANSITIONS.md §§ 7, 8):
+ * each record's run, start, end and cancel once, with its longhand, its
+ * elapsed time in seconds and no pseudo-element, in the order Chrome 159
+ * gives them in one frame (the kit's t3 capture): each record's run and
+ * start together, records in the host's composite order, ends by time then
+ * that order; a retarget's cancel before its replacement's run. */
+static void wa_tr_events(void)
+{
+    p2b_ms = 1000; p2b_us = 1000000;
+    os64_dom_options_t options = p2b_options(P2B_URL);
+    DomFixture f = fixture_new(&options);
+    if (!fixture_ready(&f)) return;
+    wa_tr_install(&f);
+    const os64_html_node_t *box = wa_by_id(f.document->document, "box"), *one = wa_by_id(f.document->document, "one"),
+                           *two = wa_by_id(f.document->document, "two");
+    /* No listener: nothing is due, whatever the host holds. */
+    wa_tr_add(1, one, "opacity", 1000, 1016, 0, 300);
+    check(os64_dom_web_animations_next(f.binding) == UINT64_MAX,
+          "web animations: transitions: with no listener nothing is due");
+    wa_tr_n = 0;
+    wa_css_version++;
+    p2b_script(&f,
+        "globalThis.log=[];"
+        "for(const t of ['transitionrun','transitionstart','transitionend','transitioncancel'])"
+        "document.addEventListener(t,ev=>log.push(ev.type+':'+ev.propertyName+':'+ev.elapsedTime+':'+ev.target.id+':'"
+        "+(ev instanceof TransitionEvent)+':'+JSON.stringify(ev.pseudoElement)+':'+ev.bubbles+':'+ev.cancelable));",
+        "web animations: transitions: a listener for the four");
+    check(os64_dom_web_animations_next(f.binding) == 0, "web animations: transitions: a listener came: a look at once");
+    wa_step(&f, "web animations: transitions: the first look");
+    /* Chrome o01, o16: two elements changed in turn before one frame, each
+     * started at that frame: run and start together, in composite order
+     * (the elements' tree order); the ends at one time, in that order. */
+    p2b_ms = 1016; p2b_us = 1016000;
+    wa_tr_add(2, one, "opacity", 1005, 1016, 0, 300);
+    wa_tr_add(3, two, "opacity", 1002, 1016, 0, 300);
+    wa_step(&f, "web animations: transitions: two started at the frame");
+    check(os64_dom_web_animations_next(f.binding) == 1316, "web animations: transitions: due at their end");
+    p2b_ms = 1316; p2b_us = 1316000;
+    wa_step(&f, "web animations: transitions: both end");
+    p2b_script(&f,
+        "assert(log.join()==='transitionrun:opacity:0:one:true:\"\":true:false,"
+        "transitionstart:opacity:0:one:true:\"\":true:false,transitionrun:opacity:0:two:true:\"\":true:false,"
+        "transitionstart:opacity:0:two:true:\"\":true:false,transitionend:opacity:0.3:one:true:\"\":true:false,"
+        "transitionend:opacity:0.3:two:true:\"\":true:false',log.join());log.length=0;",
+        "web animations: transitions: run and start together, in composite order; the ends in that order");
+    wa_tr_clear(&f, 1400);
+    /* Chrome o04: three longhands of one element: the ends by longhand
+     * name, the host's composite order. */
+    p2b_ms = 2000; p2b_us = 2000000;
+    wa_tr_add(4, box, "color", 1990, 2000, 0, 300);
+    wa_tr_add(5, box, "opacity", 1990, 2000, 0, 300);
+    wa_tr_add(6, box, "width", 1990, 2000, 0, 300);
+    wa_step(&f, "web animations: transitions: three longhands start");
+    p2b_ms = 2300; p2b_us = 2300000;
+    wa_step(&f, "web animations: transitions: three longhands end");
+    p2b_script(&f,
+        "const ends=log.filter(s=>s.startsWith('transitionend')).map(s=>s.split(':')[1]).join();"
+        "assert(ends==='color,opacity,width',ends);log.length=0;",
+        "web animations: transitions: the ends in longhand order");
+    wa_tr_clear(&f, 2400);
+    /* Chrome o06: retargeted 150 ms in: the old one cancelled at its
+     * active time then, the new one's run and start at the next frame. */
+    p2b_ms = 3000; p2b_us = 3000000;
+    os64_dom_css_transition_t *old = wa_tr_add(7, one, "opacity", 2990, 3000, 0, 300);
+    wa_step(&f, "web animations: transitions: the first started");
+    p2b_ms = 3150; p2b_us = 3150000;
+    old->state = OS64_DOM_TRANSITION_CANCELLED;
+    old->cancel_ms = 3150;
+    os64_dom_css_transition_t *next = wa_tr_add(8, one, "opacity", 3150, 0, 0, 300);
+    next->started = false;
+    next->state = OS64_DOM_TRANSITION_PENDING;
+    check(os64_dom_web_animations_next(f.binding) <= p2b_ms, "web animations: transitions: a change: a look at once");
+    wa_step(&f, "web animations: transitions: the retarget, the new one pending");
+    check(os64_dom_web_animations_next(f.binding) <= p2b_ms,
+          "web animations: transitions: a pending one listened for asks for the next look");
+    p2b_ms = 3166; p2b_us = 3166000;
+    next->started = true;
+    next->state = OS64_DOM_TRANSITION_RUNNING;
+    next->start_ms = 3166;
+    wa_step(&f, "web animations: transitions: the new one has its start");
+    p2b_script(&f,
+        "assert(log.map(s=>s.split(':').slice(0,3).join(':')).join()==='transitionrun:opacity:0,"
+        "transitionstart:opacity:0,transitioncancel:opacity:0.15,transitionrun:opacity:0,transitionstart:opacity:0',"
+        "log.join());log.length=0;",
+        "web animations: transitions: the cancel at 0.15, then the replacement's run and start");
+    wa_tr_clear(&f, 3500);
+    /* Chrome o12, o13, o14: a delay of 150 (start where it ends, end 0.2);
+     * a delay of -100 of 300 (run and start at 0.1, end 0.3). One of -400
+     * of 300 starts nothing, which is libflow's (no record). */
+    p2b_ms = 4000; p2b_us = 4000000;
+    wa_tr_add(9, one, "opacity", 3990, 4000, 150, 200);
+    wa_tr_add(10, two, "opacity", 3990, 4000, -100, 300);
+    wa_step(&f, "web animations: transitions: a delay, and a negative one");
+    check(os64_dom_web_animations_next(f.binding) == 4150, "web animations: transitions: due where the delay ends");
+    p2b_ms = 4150; p2b_us = 4150000;
+    wa_step(&f, "web animations: transitions: the delay ends");
+    p2b_ms = 4350; p2b_us = 4350000;
+    wa_step(&f, "web animations: transitions: both end");
+    p2b_script(&f,
+        "assert(log.map(s=>s.split(':').slice(0,4).join(':')).join()==='transitionrun:opacity:0:one,"
+        "transitionrun:opacity:0.1:two,transitionstart:opacity:0.1:two,transitionstart:opacity:0:one,"
+        "transitionend:opacity:0.3:two,transitionend:opacity:0.2:one',log.join());log.length=0;",
+        "web animations: transitions: a delay's run then start; a negative delay's elapsed time");
+    wa_tr_clear(&f, 4400);
+    /* Frames held off: one with a delay of 100 started at 4416 and one
+     * with none started at 4466 are first seen by one step, at 4600. The
+     * delayed one's start is at its delay's end, 4516, so the other's run
+     * and start, at 4466, come between its run and its start. */
+    p2b_ms = 4600; p2b_us = 4600000;
+    wa_tr_add(33, one, "opacity", 4410, 4416, 100, 300);
+    wa_tr_add(34, two, "opacity", 4460, 4466, 0, 300);
+    wa_step(&f, "web animations: transitions: two first seen by one step");
+    p2b_script(&f,
+        "assert(log.map(s=>s.split(':').slice(0,4).join(':')).join()==='transitionrun:opacity:0:one,"
+        "transitionrun:opacity:0:two,transitionstart:opacity:0:two,transitionstart:opacity:0:one',"
+        "log.join());log.length=0;",
+        "web animations: transitions: a delayed start comes at its delay's end, after a later run");
+    wa_tr_clear(&f, 4900);
+    /* Chrome o10, o11: display:none or removal cancels, at the active time
+     * then. The host keeps the cancelled record listed until a step has
+     * listed it so; one cancelled by a layout after a step (a timer's
+     * change, a listener's read) and listed at a later step is sent its
+     * cancel at the time it was cancelled, before the run of the record
+     * that replaced it. */
+    p2b_ms = 5000; p2b_us = 5000000;
+    os64_dom_css_transition_t *hidden = wa_tr_add(11, one, "opacity", 4990, 5000, 0, 300);
+    os64_dom_css_transition_t *later = wa_tr_add(12, two, "opacity", 4990, 5000, 0, 300);
+    wa_step(&f, "web animations: transitions: two running");
+    p2b_ms = 5100; p2b_us = 5100000;
+    hidden->state = OS64_DOM_TRANSITION_CANCELLED;
+    hidden->cancel_ms = 5100;
+    wa_css_version++;
+    wa_step(&f, "web animations: transitions: one hidden");
+    later->state = OS64_DOM_TRANSITION_CANCELLED;
+    later->cancel_ms = 5110;
+    os64_dom_css_transition_t *replaced = wa_tr_add(21, two, "opacity", 5110, 0, 0, 300);
+    replaced->started = false;
+    replaced->state = OS64_DOM_TRANSITION_PENDING;
+    p2b_ms = 5116; p2b_us = 5116000;
+    replaced->started = true;
+    replaced->state = OS64_DOM_TRANSITION_RUNNING;
+    replaced->start_ms = 5116;
+    wa_step(&f, "web animations: transitions: one cancelled after a step, listed at the next");
+    p2b_script(&f,
+        "assert(log.map(s=>s.split(':').slice(0,4).join(':')).join()==='transitionrun:opacity:0:one,"
+        "transitionstart:opacity:0:one,transitionrun:opacity:0:two,transitionstart:opacity:0:two,"
+        "transitioncancel:opacity:0.1:one,transitioncancel:opacity:0.11:two,transitionrun:opacity:0:two,"
+        "transitionstart:opacity:0:two',log.join());log.length=0;",
+        "web animations: transitions: each cancel at its time, before its replacement's run");
+    wa_tr_clear(&f, 5500);
+    /* A finished record superseded before a step listed it ended: the
+     * host carries it, finished, until a step lists it, which sends its
+     * end, elapsed its duration, before the run of what replaced it. */
+    p2b_ms = 5600; p2b_us = 5600000;
+    wa_tr_add(22, one, "opacity", 5590, 5600, 0, 100);
+    wa_step(&f, "web animations: transitions: one running");
+    os64_dom_css_transition_t *ended = &wa_tr_records[wa_tr_n - 1];
+    ended->state = OS64_DOM_TRANSITION_FINISHED;
+    os64_dom_css_transition_t *after = wa_tr_add(23, one, "opacity", 5705, 0, 0, 100);
+    after->started = false;
+    after->state = OS64_DOM_TRANSITION_PENDING;
+    p2b_ms = 5716; p2b_us = 5716000;
+    after->started = true;
+    after->state = OS64_DOM_TRANSITION_RUNNING;
+    after->start_ms = 5716;
+    wa_step(&f, "web animations: transitions: superseded after its end, listed with its replacement");
+    p2b_script(&f,
+        "assert(log.map(s=>s.split(':').slice(0,3).join(':')).join()==='transitionrun:opacity:0,"
+        "transitionstart:opacity:0,transitionend:opacity:0.1,transitionrun:opacity:0,transitionstart:opacity:0',"
+        "log.join());log.length=0;",
+        "web animations: transitions: the superseded one's end, then its replacement's run and start");
+    wa_tr_clear(&f, 5900);
+    /* The tripwire: a host that drops a record a step last saw running
+     * broke its word; the record is counted and sent its cancel. */
+    check(os64_dom_transitions_unlisted(f.binding) == 0, "web animations: transitions: none gone unlisted");
+    p2b_ms = 5910; p2b_us = 5910000;
+    wa_tr_add(24, two, "opacity", 5905, 5910, 0, 300);
+    wa_step(&f, "web animations: transitions: one running, to be dropped");
+    p2b_ms = 5960; p2b_us = 5960000;
+    wa_tr_remove(24);
+    wa_step(&f, "web animations: transitions: one gone from the list unlisted");
+    check(os64_dom_transitions_unlisted(f.binding) == 1, "web animations: transitions: the one gone unlisted counted");
+    p2b_script(&f,
+        "assert(log.map(s=>s.split(':').slice(0,3).join(':')).join()==='transitionrun:opacity:0,"
+        "transitionstart:opacity:0,transitioncancel:opacity:0.05',log.join());log.length=0;",
+        "web animations: transitions: and sent its cancel");
+    wa_tr_clear(&f, 5990);
+    /* Born finished (yonder's animations off, TRANSITIONS.md § 6): its run,
+     * start and end in one step, in that order, the end at the full
+     * duration, all at its change; so one a second change superseded
+     * before the step sends all three before the second's. */
+    p2b_ms = 6000; p2b_us = 6000000;
+    os64_dom_css_transition_t *born = wa_tr_add(13, box, "opacity", 6000, 5700, 0, 300);
+    born->state = OS64_DOM_TRANSITION_FINISHED;
+    born->born_finished = true;
+    os64_dom_css_transition_t *again = wa_tr_add(25, box, "opacity", 6005, 5705, 0, 300);
+    again->state = OS64_DOM_TRANSITION_FINISHED;
+    again->born_finished = true;
+    p2b_ms = 6016; p2b_us = 6016000;
+    wa_step(&f, "web animations: transitions: two born finished");
+    p2b_script(&f,
+        "assert(log.map(s=>s.split(':').slice(0,3).join(':')).join()==='transitionrun:opacity:0,"
+        "transitionstart:opacity:0,transitionend:opacity:0.3,transitionrun:opacity:0,"
+        "transitionstart:opacity:0,transitionend:opacity:0.3',log.join());log.length=0;",
+        "web animations: transitions: born finished sends run, start and end, each change's in turn");
+    wa_tr_clear(&f, 6100);
+    /* A transition and a CSS animation one change started (Chrome o07):
+     * Chrome sends the transition's first, start and end. yonder's CSS
+     * animation's clock starts at the change and the transition's at the
+     * frame after, so by their scheduled times the animation's come first
+     * (TRANSITIONS.md § 12). */
+    p2b_ms = 7000; p2b_us = 7000000;
+    wa_css_add(20, box, "kf", 6990, 300, 0, 1);
+    wa_tr_add(14, box, "opacity", 6990, 7000, 0, 300);
+    p2b_script(&f, "document.addEventListener('animationstart',ev=>log.push(ev.type));"
+               "document.addEventListener('animationend',ev=>log.push(ev.type));",
+               "web animations: transitions: and the animation events");
+    wa_step(&f, "web animations: transitions: a transition and an animation start");
+    p2b_ms = 7300; p2b_us = 7300000;
+    wa_step(&f, "web animations: transitions: both end");
+    p2b_script(&f,
+        "assert(log.map(s=>s.split(':')[0]).join()==='animationstart,transitionrun,transitionstart,"
+        "animationend,transitionend',log.join());log.length=0;",
+        "web animations: transitions: beside an animation, by their scheduled times");
+    fixture_free(&f);
+}
+
+/* A listener that comes after the host settled a record (its end went by
+ * with nobody listening) hears nothing of it. One that comes while a
+ * record runs, with no step since the change that made it, hears its run
+ * and start late (TRANSITIONS.md § 12, DEBTS.md), and its end on time. */
+static void wa_tr_seeding(void)
+{
+    p2b_ms = 1200; p2b_us = 1200000;
+    os64_dom_options_t options = p2b_options(P2B_URL);
+    DomFixture f = fixture_new(&options);
+    if (!fixture_ready(&f)) return;
+    wa_tr_install(&f);
+    os64_dom_css_transition_t *ended = wa_tr_add(1, wa_by_id(f.document->document, "one"), "opacity", 1000, 1016, 0, 100);
+    ended->settled = true;
+    wa_tr_add(2, wa_by_id(f.document->document, "two"), "opacity", 1150, 1166, 0, 300);
+    p2b_script(&f,
+        "globalThis.log=[];for(const t of ['transitionrun','transitionstart','transitionend','transitioncancel'])"
+        "document.addEventListener(t,ev=>log.push(ev.type+':'+ev.target.id));",
+        "web animations: transitions seeding: a listener comes");
+    wa_step(&f, "web animations: transitions seeding: the first step that hears it");
+    p2b_ms = 1466; p2b_us = 1466000;
+    wa_step(&f, "web animations: transitions seeding: the running one ends");
+    p2b_script(&f, "assert(log.join()==='transitionrun:two,transitionstart:two,transitionend:two',log.join());",
+               "web animations: transitions seeding: nothing of the settled one");
+    fixture_free(&f);
+}
+
+/* Seeding by what the last step listed, not by time: a step with nobody
+ * listening (an animation keeps steps coming) lists one transition; in
+ * the same millisecond, after that step, a script adds a listener and
+ * makes another (a requestAnimationFrame callback's shape). The first
+ * step that hears the listener takes the listed one where it stands and
+ * sends the new one's run and start. */
+static void wa_tr_seeding_listed(void)
+{
+    p2b_ms = 2000; p2b_us = 2000000;
+    os64_dom_options_t options = p2b_options(P2B_URL);
+    DomFixture f = fixture_new(&options);
+    if (!fixture_ready(&f)) return;
+    wa_tr_install(&f);
+    p2b_script(&f, "document.getElementById('box').animate({opacity:[0,1]},100000);",
+               "web animations: transitions seeding listed: an animation keeps the steps coming");
+    wa_tr_add(31, wa_by_id(f.document->document, "one"), "opacity", 1990, 2000, 0, 300);
+    wa_step(&f, "web animations: transitions seeding listed: a step with nobody listening");
+    p2b_script(&f,
+        "globalThis.log=[];for(const t of ['transitionrun','transitionstart','transitionend','transitioncancel'])"
+        "document.addEventListener(t,ev=>log.push(ev.type+':'+ev.target.id));",
+        "web animations: transitions seeding listed: a listener after the step, in its millisecond");
+    os64_dom_css_transition_t *made = wa_tr_add(32, wa_by_id(f.document->document, "two"), "opacity", 2000, 0, 0, 300);
+    made->started = false;
+    made->state = OS64_DOM_TRANSITION_PENDING;
+    p2b_ms = 2016; p2b_us = 2016000;
+    made->started = true;
+    made->state = OS64_DOM_TRANSITION_RUNNING;
+    made->start_ms = 2016;
+    wa_step(&f, "web animations: transitions seeding listed: the first step that hears it");
+    p2b_script(&f, "assert(log.join()==='transitionrun:two,transitionstart:two',log.join());log.length=0;",
+               "web animations: transitions seeding listed: the new one's run and start, nothing of the listed one");
+    p2b_ms = 2316; p2b_us = 2316000;
+    wa_step(&f, "web animations: transitions seeding listed: both end");
+    p2b_script(&f, "assert(log.join()==='transitionend:one,transitionend:two',log.join());",
+               "web animations: transitions seeding listed: the listed one's end, heard where it stood");
+    fixture_free(&f);
+}
+
+/* Only webkitTransitionEnd listened for: the step is made, and the end is
+ * heard by that name as a TransitionEvent (Chrome o17). */
+static void wa_tr_legacy(void)
+{
+    p2b_ms = 1000; p2b_us = 1000000;
+    os64_dom_options_t options = p2b_options(P2B_URL);
+    DomFixture f = fixture_new(&options);
+    if (!fixture_ready(&f)) return;
+    wa_tr_install(&f);
+    p2b_script(&f,
+        "globalThis.log=[];document.getElementById('one').addEventListener('webkitTransitionEnd',"
+        "ev=>log.push(ev.type+':'+ev.propertyName+':'+ev.elapsedTime+':'+(ev instanceof TransitionEvent)));",
+        "web animations: transitions legacy: a webkitTransitionEnd listener alone");
+    wa_tr_add(1, wa_by_id(f.document->document, "one"), "opacity", 990, 1000, 0, 100);
+    check(os64_dom_web_animations_next(f.binding) == 0, "web animations: transitions legacy: the step is due");
+    wa_step(&f, "web animations: transitions legacy: started");
+    p2b_ms = 1100; p2b_us = 1100000;
+    wa_step(&f, "web animations: transitions legacy: ended");
+    p2b_script(&f, "assert(log.join()==='webkitTransitionEnd:opacity:0.1:true',log.join());",
+               "web animations: transitions legacy: heard by the legacy name");
+    fixture_free(&f);
+}
+
+/* CSSTRANSITION (TRANSITIONS.md § 7, A script's CSSTransition; Chrome t7):
+ * getAnimations makes one per relevant record, the transitions before the
+ * CSS animations, the same object each time, with the record's timing;
+ * every change of its clock drives the record (wa_tr_drive takes it as
+ * libflow does), and the events follow the clock the record then has. */
+static void wa_tr_objects(void)
+{
+    p2b_ms = 1000; p2b_us = 1000000;
+    os64_dom_options_t options = p2b_options(P2B_URL);
+    DomFixture f = fixture_new(&options);
+    if (!fixture_ready(&f)) return;
+    wa_tr_install(&f);
+    wa_tr_drives = 0;
+    const os64_html_node_t *one = wa_by_id(f.document->document, "one"), *two = wa_by_id(f.document->document, "two"),
+                           *box = wa_by_id(f.document->document, "box");
+    os64_dom_css_transition_t *a = wa_tr_add(41, one, "opacity", 990, 1000, 0, 300);
+    snprintf(a->easing, sizeof(a->easing), "ease-in");
+    wa_tr_add(42, two, "width", 990, 1000, 0, 1000);
+    wa_css_add(43, one, "spin", 1000, 1000, 0, INFINITY);
+    p2b_script(&f,
+        "globalThis.log=[];for(const t of ['transitionrun','transitionstart','transitionend','transitioncancel'])"
+        "document.addEventListener(t,ev=>log.push(ev.type+':'+ev.target.id+':'+ev.elapsedTime));",
+        "web animations: css transitions: a listener");
+    wa_step(&f, "web animations: css transitions: the first look");
+    p2b_script(&f, "log.length=0;", "web animations: css transitions: started, the log starts again");
+    p2b_advance(100);
+    wa_css_version++;
+    wa_step(&f, "web animations: css transitions: at 100");
+    p2b_script(&f,
+        "const s=document.getElementById('one').animate(null,100000);"
+        "const all=document.getAnimations();"
+        "assert(all.length===4,'four: '+all.length);"
+        "assert(all[0] instanceof CSSTransition&&all[1] instanceof CSSTransition&&all[2] instanceof CSSAnimation&&"
+        "all[3]===s,'transitions, then CSS animations, then the rest');"
+        "const [t,u]=all;globalThis.t=t;globalThis.u=u;"
+        "assert(t.transitionProperty==='opacity'&&u.transitionProperty==='width');"
+        "assert(document.getElementById('one').getAnimations()[0]===t,'the same object');"
+        "assert(t.playState==='running'&&t.currentTime===100&&t.startTime===0,t.playState+' '+t.currentTime+' '+t.startTime);"
+        "const g=t.effect.getTiming();"
+        "assert(g.duration===300&&g.delay===0&&g.fill==='backwards'&&g.easing==='ease-in'&&g.iterations===1,JSON.stringify(g));"
+        "assert(u.effect.getTiming().easing==='linear'&&t.effect.target===document.getElementById('one'));"
+        "throws('TypeError',()=>Object.getOwnPropertyDescriptor(CSSAnimation.prototype,'animationName').get.call(t));"
+        "throws('TypeError',()=>Object.getOwnPropertyDescriptor(CSSTransition.prototype,'transitionProperty').get.call(all[2]));"
+        "s.cancel();",
+        "web animations: css transitions: CSSTransitions first, the same objects, the record's timing");
+    check(wa_tr_drives > 0 && !wa_tr_records[0].paused && wa_tr_records[0].start_ms == 1000 &&
+              wa_tr_records[0].rate == 1,
+          "web animations: css transitions: a CSSTransition drives its record, as it found it");
+    /* Chrome g02: a pause holds it, and sends nothing. */
+    p2b_script(&f, "t.pause();assert(t.pending&&t.playState==='paused');", "web animations: css transitions: pause");
+    p2b_advance(50);
+    wa_step(&f, "web animations: css transitions: the pause's step");
+    check(wa_tr_records[0].paused && wa_tr_records[0].hold_ms == 150,
+          "web animations: css transitions: the record holds where the pause did");
+    /* Chrome g03: a seek moves the record's clock, held. */
+    p2b_script(&f, "t.currentTime=250;assert(t.currentTime===250&&log.length===0,log.join());",
+               "web animations: css transitions: a seek, nothing sent");
+    check(wa_tr_records[0].paused && wa_tr_records[0].hold_ms == 250,
+          "web animations: css transitions: the record holds at the seek");
+    /* Chrome g04: finish puts it at its end — a paused one held there, as
+     * finishing keeps a resolved hold time; the step sends its end at the
+     * full duration, and it is relevant no more. */
+    p2b_script(&f, "t.finish();assert(t.playState==='finished');", "web animations: css transitions: finish");
+    check(wa_tr_records[0].paused && wa_tr_records[0].hold_ms == 300,
+          "web animations: css transitions: the record at its end");
+    p2b_advance(16);
+    wa_step(&f, "web animations: css transitions: the finish's step");
+    p2b_script(&f,
+        "assert(log.join()==='transitionend:one:0.3',log.join());log.length=0;"
+        "assert(document.getAnimations().indexOf(t)<0&&document.getAnimations()[0]===u);",
+        "web animations: css transitions: its end, at the full duration; no longer listed");
+    /* The record goes from the host's list finished: its CSSTransition
+     * stays finished (Chrome g01). */
+    wa_tr_remove(41);
+    p2b_advance(16);
+    wa_step(&f, "web animations: css transitions: the finished record goes");
+    p2b_script(&f, "assert(t.playState==='finished',t.playState);",
+               "web animations: css transitions: finished, not cancelled");
+    /* Chrome g05: a cancel short of the end cancels the record where its
+     * clock had reached, which its transitioncancel carries; once the host
+     * lists it cancelled, nothing more is sent. */
+    double at = (double)p2b_ms;
+    p2b_script(&f,
+        "const c=u.currentTime;u.cancel();"
+        "assert(u.playState==='idle'&&document.getAnimations().indexOf(u)<0);",
+        "web animations: css transitions: a script cancels one");
+    check(wa_tr_records[0].state == OS64_DOM_TRANSITION_CANCELLED && wa_tr_records[0].cancel_ms == at &&
+              wa_tr_records[0].start_ms == 1000,
+          "web animations: css transitions: the record is cancelled then, where it had reached");
+    p2b_advance(16);
+    wa_step(&f, "web animations: css transitions: the cancel's step");
+    p2b_advance(16);
+    wa_css_version++;
+    wa_step(&f, "web animations: css transitions: the step after");
+    char want[96];
+    snprintf(want, sizeof(want), "transitioncancel:two:%g", (at - 1000) / 1000);
+    char script[256];
+    snprintf(script, sizeof(script), "assert(log.join()==='%s',log.join());log.length=0;", want);
+    p2b_script(&f, script, "web animations: css transitions: its cancel, once, at the time it had reached");
+    /* Chrome t15 s07: finished, then cancelled before a step: cancelled,
+     * its cancel at the full duration and no end. */
+    wa_tr_remove(42);
+    p2b_advance(100);
+    os64_dom_css_transition_t *b = wa_tr_add(44, box, "color", (double)p2b_ms - 10, (double)p2b_ms, 0, 1000);
+    wa_step(&f, "web animations: css transitions: another starts");
+    p2b_script(&f, "log.length=0;globalThis.v=document.getElementById('box').getAnimations()[0];v.finish();v.cancel();",
+               "web animations: css transitions: finished, then cancelled");
+    check(b->state == OS64_DOM_TRANSITION_CANCELLED, "web animations: css transitions: a cancel at its end cancels it");
+    p2b_advance(16);
+    wa_step(&f, "web animations: css transitions: its step");
+    p2b_script(&f, "assert(log.join()==='transitioncancel:box:1',log.join());log.length=0;",
+               "web animations: css transitions: its cancel at the duration, and no end");
+    /* Chrome g09: the host cancels one (a retarget): its CSSTransition is
+     * idle when getAnimations next looks, and the new record is another. */
+    wa_tr_remove(44);
+    p2b_advance(100);
+    os64_dom_css_transition_t *c = wa_tr_add(45, box, "color", (double)p2b_ms - 10, (double)p2b_ms, 0, 1000);
+    wa_step(&f, "web animations: css transitions: one more starts");
+    p2b_script(&f, "globalThis.w=document.getElementById('box').getAnimations()[0];assert(w.playState==='running');",
+               "web animations: css transitions: its CSSTransition");
+    c->state = OS64_DOM_TRANSITION_CANCELLED;
+    c->cancel_ms = (double)p2b_ms;
+    os64_dom_css_transition_t *d = wa_tr_add(46, box, "color", (double)p2b_ms, 0, 0, 1000);
+    d->started = false;
+    d->paused = true;
+    d->state = OS64_DOM_TRANSITION_PENDING;
+    p2b_script(&f,
+        "const n=document.getElementById('box').getAnimations();"
+        "assert(w.playState==='idle'&&n.length===1&&n[0]!==w,w.playState+' '+n.length);"
+        "globalThis.x=n[0];"
+        "assert(x.pending&&x.playState==='running'&&x.currentTime===0&&x.startTime===null,"
+        "x.pending+' '+x.playState+' '+x.currentTime+' '+x.startTime);",
+        "web animations: css transitions: the cancelled one idle, the new one pending");
+    check(d->state == OS64_DOM_TRANSITION_RUNNING && d->paused && d->hold_ms == 0,
+          "web animations: css transitions: the pending record held at 0 by its CSSTransition");
+    p2b_advance(16);
+    wa_step(&f, "web animations: css transitions: the new one's step");
+    check(!d->paused && d->start_ms == (double)p2b_ms && d->rate == 1,
+          "web animations: css transitions: its start is the step's");
+    p2b_script(&f, "assert(!x.pending&&x.startTime!==null);", "web animations: css transitions: started");
+    check(os64_dom_transitions_unlisted(f.binding) == 0, "web animations: css transitions: nothing went unlisted");
+    fixture_free(&f);
+}
+
+/* The clocks the host hands over as it holds them: a record held when a
+ * CSSTransition first sees it is held there; a held one is due no step
+ * for its boundaries, while one running back is due where it reaches its
+ * start; and a boundary a record crossed on the clock it ran on, held
+ * since, is dated no later than the step that hears it; and a
+ * CSSTransition paused at its end is ended, so its record going cancels
+ * nothing. */
+static void wa_tr_host_clocks(void)
+{
+    p2b_ms = 1300; p2b_us = 1300000;
+    os64_dom_options_t options = p2b_options(P2B_URL);
+    DomFixture f = fixture_new(&options);
+    if (!fixture_ready(&f)) return;
+    wa_tr_install(&f);
+    const os64_html_node_t *one = wa_by_id(f.document->document, "one"), *two = wa_by_id(f.document->document, "two");
+    os64_dom_css_transition_t *held = wa_tr_add(71, one, "opacity", 990, 1000, 0, 1000);
+    held->paused = true;
+    held->hold_ms = 120;
+    p2b_script(&f,
+        "const t=document.getElementById('one').getAnimations()[0];"
+        "assert(t.playState==='paused'&&t.currentTime===120,t.playState+' '+t.currentTime);"
+        "globalThis.log=[];for(const k of ['transitionrun','transitionstart','transitionend','transitioncancel'])"
+        "document.addEventListener(k,ev=>log.push(ev.type.slice(10)+':'+ev.target.id+':'+ev.elapsedTime));",
+        "web animations: host clocks: held where the host holds it, at first sight");
+    wa_step(&f, "web animations: host clocks: a listener's first step");
+    check(os64_dom_web_animations_next(f.binding) == UINT64_MAX, "web animations: host clocks: a held one owes no step");
+    fixture_free(&f);
+
+    p2b_ms = 2000; p2b_us = 2000000;
+    options = p2b_options(P2B_URL);
+    f = fixture_new(&options);
+    if (!fixture_ready(&f)) return;
+    wa_tr_install(&f);
+    one = wa_by_id(f.document->document, "one");
+    two = wa_by_id(f.document->document, "two");
+    p2b_script(&f,
+        "globalThis.log=[];for(const k of ['transitionrun','transitionstart','transitionend','transitioncancel'])"
+        "document.addEventListener(k,ev=>log.push(ev.type.slice(10)+':'+ev.target.id+':'+ev.elapsedTime));",
+        "web animations: host clocks: a listener");
+    /* At local 200 running back from 2000: its start reached at 2200. */
+    os64_dom_css_transition_t *back = wa_tr_add(72, one, "opacity", 1890, 1900, 0, 300);
+    back->rate = -1;
+    back->start_ms = 2200;
+    wa_step(&f, "web animations: host clocks: one running back is seen");
+    check(os64_dom_web_animations_next(f.binding) == 2200,
+          "web animations: host clocks: one running back is due where it reaches its start");
+    p2b_ms = 2200; p2b_us = 2200000;
+    wa_step(&f, "web animations: host clocks: back at its start");
+    p2b_script(&f, "assert(log.join()==='run:one:0,start:one:0,end:one:0',log.join());log.length=0;",
+               "web animations: host clocks: heard from idle, its end at its start");
+    wa_tr_restyled_away(&f, 72, 2216, "web animations: host clocks: restyled away");
+    /* Listed first, one held at its end since the last step, whose clock
+     * would have reached it at 3300; listed second, one whose end is the
+     * step's time. Both are dated at the step, composite order between. */
+    p2b_ms = 2300; p2b_us = 2300000;
+    os64_dom_css_transition_t *first = wa_tr_add(73, one, "opacity", 2290, 2300, 0, 1000);
+    wa_tr_add(74, two, "opacity", 2290, 2300, 0, 300);
+    wa_step(&f, "web animations: host clocks: two run");
+    p2b_script(&f, "log.length=0;", "web animations: host clocks: started, the log starts again");
+    first->paused = true;
+    first->hold_ms = 1000;
+    wa_css_version++;
+    p2b_ms = 2600; p2b_us = 2600000;
+    wa_step(&f, "web animations: host clocks: the held one's end and the other's");
+    p2b_script(&f, "assert(log.join()==='end:one:1,end:two:0.3',log.join());",
+               "web animations: host clocks: a crossing on the clock it ran on is dated at the step at latest");
+    wa_tr_remove(73);
+    wa_tr_remove(74);
+    p2b_advance(16);
+    wa_step(&f, "web animations: host clocks: they go");
+    /* Paused and sought to its end: listed running at its end by its
+     * clock, it is ended, so its record going cancels nothing and leaves
+     * it paused. */
+    p2b_ms = 2700; p2b_us = 2700000;
+    wa_tr_add(75, one, "opacity", 2690, 2700, 0, 1000);
+    wa_step(&f, "web animations: host clocks: another runs");
+    p2b_script(&f, "log.length=0;globalThis.t=document.getElementById('one').getAnimations()[0];"
+                   "t.pause();t.currentTime=1000;assert(t.playState==='paused',t.playState);",
+               "web animations: host clocks: paused at its end");
+    p2b_advance(16);
+    wa_step(&f, "web animations: host clocks: the pause's step");
+    wa_tr_remove(75);
+    p2b_advance(16);
+    wa_step(&f, "web animations: host clocks: its record goes");
+    p2b_script(&f, "assert(t.playState==='paused'&&log.join()==='end:one:1',t.playState+' '+log.join());",
+               "web animations: host clocks: ended by its clock, not cancelled when it goes");
+    check(os64_dom_transitions_unlisted(f.binding) == 0, "web animations: host clocks: nothing unlisted");
+    fixture_free(&f);
+}
+
+/* A script moves the clock between two steps, and each is asked of the
+ * clock as it stands (Chrome t15, the kit's captures/t15.html). s01: seen
+ * running at 50, paused there and set to 50, then cancelled by the style
+ * at 110 before another step: a cancel at 50, not the end the clock last
+ * seen would have reached. s03: a new one, with a delay, sought to 500 at
+ * rate -1 before its first step: run, then start, both at that step,
+ * though its clock places its start and its run ahead, then its end where
+ * it runs back into its delay. s04: sought past its end at rate -1, its
+ * end at the seek; still running back, so the style's cancel there leaves
+ * its CSSTransition idle and sends nothing. */
+static void wa_tr_script_clocks(void)
+{
+    p2b_ms = 3000; p2b_us = 3000000;
+    os64_dom_options_t options = p2b_options(P2B_URL);
+    DomFixture f = fixture_new(&options);
+    if (!fixture_ready(&f)) return;
+    wa_tr_install(&f);
+    const os64_html_node_t *one = wa_by_id(f.document->document, "one"), *two = wa_by_id(f.document->document, "two");
+    p2b_script(&f,
+        "globalThis.log=[];for(const k of ['transitionrun','transitionstart','transitionend','transitioncancel'])"
+        "document.addEventListener(k,ev=>log.push(ev.type.slice(10)+':'+ev.target.id+':'+ev.elapsedTime));",
+        "web animations: script clocks: a listener");
+    os64_dom_css_transition_t *r = wa_tr_add(81, one, "opacity", 2990, 3000, 0, 100);
+    wa_step(&f, "web animations: script clocks: s01 runs");
+    p2b_ms = 3050; p2b_us = 3050000;
+    p2b_script(&f, "assert(log.join()==='run:one:0,start:one:0',log.join());log.length=0;"
+                   "globalThis.t=document.getElementById('one').getAnimations()[0];t.pause();t.currentTime=50;",
+               "web animations: script clocks: s01 paused at 50");
+    check(r->paused && r->hold_ms == 50, "web animations: script clocks: s01's record held at 50");
+    /* The style cancels it at 110, as libflow's tr_cancel does: where it
+     * had reached, as a clock from then at rate 1. */
+    r->state = OS64_DOM_TRANSITION_CANCELLED;
+    r->cancel_ms = 3110;
+    r->paused = false;
+    r->rate = 1;
+    r->start_ms = 3110 - r->hold_ms;
+    wa_css_version++;
+    p2b_ms = 3116; p2b_us = 3116000;
+    wa_step(&f, "web animations: script clocks: s01's cancel is seen");
+    p2b_script(&f, "assert(log.join()==='cancel:one:0.05'&&t.playState==='idle',log.join()+' '+t.playState);",
+               "web animations: script clocks: s01 cancelled where its paused clock stood");
+    wa_tr_remove(81);
+    p2b_advance(16);
+    wa_step(&f, "web animations: script clocks: s01 goes");
+
+    p2b_ms = 4000; p2b_us = 4000000;
+    r = wa_tr_add(82, one, "opacity", 3990, 0, 300, 1000);
+    r->started = false;
+    r->state = OS64_DOM_TRANSITION_PENDING;
+    r->paused = true;
+    p2b_script(&f, "log.length=0;globalThis.t=document.getElementById('one').getAnimations()[0];"
+                   "t.currentTime=500;t.playbackRate=-1;",
+               "web animations: script clocks: s03 sought to 500 at rate -1");
+    p2b_advance(16);
+    wa_step(&f, "web animations: script clocks: s03's first step");
+    p2b_script(&f, "assert(log.join()==='run:one:0,start:one:0',log.join());log.length=0;",
+               "web animations: script clocks: s03's run, then its start, at its first step");
+    p2b_advance(400);
+    wa_step(&f, "web animations: script clocks: s03 back in its delay");
+    p2b_script(&f, "assert(log.join()==='end:one:0',log.join());log.length=0;",
+               "web animations: script clocks: s03's end where it runs back into its delay");
+    /* Run back to its start, finished there, the style cancels it: nothing
+     * more (Chrome t13 r07). */
+    wa_tr_restyled_away(&f, 82, p2b_ms + 200, "web animations: script clocks: s03 restyled away");
+
+    p2b_ms = 5000; p2b_us = 5000000;
+    /* On the other element: s03's CSSTransition, finished at its start,
+     * still fills backwards and so is still listed on its own. */
+    r = wa_tr_add(83, two, "opacity", 4990, 5000, 0, 1000);
+    wa_step(&f, "web animations: script clocks: s04 runs");
+    /* No step is due until its end, so the script at 5400 reads the
+     * timeline as 5000's step left it: 1500 there is 1100 at 5400. */
+    p2b_ms = 5400; p2b_us = 5400000;
+    p2b_script(&f, "log.length=0;globalThis.t=document.getElementById('two').getAnimations()[0];"
+                   "t.playbackRate=-1;t.currentTime=1500;",
+               "web animations: script clocks: s04 sought past its end at rate -1");
+    p2b_advance(16);
+    wa_step(&f, "web animations: script clocks: s04's seek is seen");
+    p2b_script(&f, "assert(log.join()==='end:two:1'&&t.playState==='running',log.join()+' '+t.playState);"
+                   "log.length=0;",
+               "web animations: script clocks: s04's end at the seek, still running back");
+    /* The style cancels it at 5440, still past its end (libflow's
+     * tr_cancel: where it had reached, at rate 1). */
+    double local = (5440 - r->start_ms) * r->rate;
+    r->state = OS64_DOM_TRANSITION_CANCELLED;
+    r->cancel_ms = 5440;
+    r->rate = 1;
+    r->start_ms = 5440 - local;
+    wa_css_version++;
+    p2b_ms = 5456; p2b_us = 5456000;
+    wa_step(&f, "web animations: script clocks: s04's cancel is seen");
+    p2b_script(&f, "assert(log.length===0&&t.playState==='idle',log.join()+' '+t.playState);",
+               "web animations: script clocks: s04 restyled while running back past its end goes idle, unheard");
+    wa_tr_remove(83);
+    p2b_advance(16);
+    wa_step(&f, "web animations: script clocks: s04 goes");
+
+    /* s04 again, its record gone from the list with no cancel listed (a
+     * frame settled it while no step was owed): its CSSTransition is
+     * judged by its last listing, running back past its end and so not
+     * over, and is cancelled, idle as in Chrome. */
+    p2b_advance(100);
+    r = wa_tr_add(88, two, "opacity", (double)p2b_ms - 10, (double)p2b_ms, 0, 1000);
+    wa_step(&f, "web animations: script clocks: s04, unlisted, runs");
+    p2b_script(&f, "log.length=0;globalThis.t=document.getElementById('two').getAnimations()[0];"
+                   "t.playbackRate=-1;t.currentTime=1100;",
+               "web animations: script clocks: s04, unlisted, sought past its end at rate -1");
+    p2b_advance(16);
+    wa_step(&f, "web animations: script clocks: s04, unlisted, its seek is seen");
+    p2b_script(&f, "assert(log.join()==='end:two:1'&&t.playState==='running',log.join()+' '+t.playState);",
+               "web animations: script clocks: s04, unlisted, its end, still running back");
+    wa_tr_remove(88);
+    wa_css_version++;
+    p2b_advance(16);
+    wa_step(&f, "web animations: script clocks: s04, unlisted, goes");
+    p2b_script(&f, "assert(t.playState==='idle',t.playState);",
+               "web animations: script clocks: s04, unlisted, its CSSTransition cancelled");
+
+    /* A script's own cancel of a clock it reversed (Chrome t15 s05, s05b,
+     * s06): sought to 1100 at rate -1 and cancelled before a step, its
+     * cancel at 1.1; sought there, a step sending its end, then cancelled,
+     * nothing more (g06's shape, run back); sought to 0 and cancelled,
+     * its cancel at 0. Each cancelled, none finished. */
+    static const struct {
+        const char *name, *seek, *then;
+        bool step_between;
+        const char *heard;
+    } cancels[] = {
+        {"s05", "t.playbackRate=-1;t.currentTime=1100;", "t.cancel();", false, "cancel:two:1.1"},
+        {"s05b", "t.playbackRate=-1;t.currentTime=1100;", "t.cancel();", true, ""},
+        {"s06", "t.playbackRate=-1;t.currentTime=0;", "t.cancel();", false, "cancel:two:0"},
+    };
+    for (int k = 0; k < 3; k++) {
+        char what[160], script[512];
+        p2b_advance(100);
+        r = wa_tr_add(85 + k, two, "opacity", (double)p2b_ms - 10, (double)p2b_ms, 0, 1000);
+        snprintf(what, sizeof(what), "web animations: script clocks: %s runs", cancels[k].name);
+        wa_step(&f, what);
+        snprintf(script, sizeof(script),
+                 "log.length=0;globalThis.t=document.getElementById('two').getAnimations()[0];%s%s",
+                 cancels[k].seek, cancels[k].step_between ? "" : cancels[k].then);
+        snprintf(what, sizeof(what), "web animations: script clocks: %s sought", cancels[k].name);
+        p2b_script(&f, script, what);
+        if (cancels[k].step_between) {
+            p2b_advance(16);
+            snprintf(what, sizeof(what), "web animations: script clocks: %s's seek is seen", cancels[k].name);
+            wa_step(&f, what);
+            snprintf(script, sizeof(script),
+                     "assert(log.join()==='end:two:1',log.join());log.length=0;%s", cancels[k].then);
+            snprintf(what, sizeof(what), "web animations: script clocks: %s's end, then its cancel", cancels[k].name);
+            p2b_script(&f, script, what);
+        }
+        snprintf(what, sizeof(what), "web animations: script clocks: %s's record cancelled", cancels[k].name);
+        check(r->state == OS64_DOM_TRANSITION_CANCELLED, what);
+        p2b_advance(16);
+        snprintf(what, sizeof(what), "web animations: script clocks: %s's cancel is seen", cancels[k].name);
+        wa_step(&f, what);
+        snprintf(script, sizeof(script), "assert(log.join()==='%s'&&t.playState==='idle',log.join()+' '+t.playState);",
+                 cancels[k].heard);
+        snprintf(what, sizeof(what), "web animations: script clocks: %s heard", cancels[k].name);
+        p2b_script(&f, script, what);
+        wa_tr_remove(85 + k);
+        p2b_advance(16);
+        snprintf(what, sizeof(what), "web animations: script clocks: %s goes", cancels[k].name);
+        wa_step(&f, what);
+    }
+    check(os64_dom_transitions_unlisted(f.binding) == 0, "web animations: script clocks: nothing unlisted");
+    fixture_free(&f);
+}
+
+/* A CSSTransition at another rate or run back (TRANSITIONS.md § 7's
+ * table; Chrome t13): the step's events by the clock its script gives the
+ * record, with the elapsed times Chrome 159 gives them. */
+static void wa_tr_rates(void)
+{
+    p2b_ms = 1000; p2b_us = 1000000;
+    os64_dom_options_t options = p2b_options(P2B_URL);
+    DomFixture f = fixture_new(&options);
+    if (!fixture_ready(&f)) return;
+    wa_tr_install(&f);
+    const os64_html_node_t *one = wa_by_id(f.document->document, "one"), *two = wa_by_id(f.document->document, "two"),
+                           *box = wa_by_id(f.document->document, "box");
+    p2b_script(&f,
+        "globalThis.log=[];for(const t of ['transitionrun','transitionstart','transitionend','transitioncancel'])"
+        "document.addEventListener(t,ev=>log.push(ev.type.slice(10)+':'+ev.target.id+':'+ev.elapsedTime));"
+        "globalThis.of=id=>document.getElementById(id).getAnimations()[0];",
+        "web animations: css transition rates: a listener");
+    /* r01: rate 2 from its start, its end at half its duration. Beside it
+     * one at rate 1 listed first whose end comes later: one step past both
+     * ends sends the faster one's first, by when each crossed. (A script
+     * runs on the timeline's time as the last step left it, so each one
+     * here follows a step at its time.) */
+    wa_tr_add(51, two, "width", 990, 1000, 0, 600);
+    wa_tr_add(52, one, "width", 990, 1000, 0, 1000);
+    wa_step(&f, "web animations: css transition rates: the first look");
+    p2b_script(&f, "log.length=0;const t=of('one');t.playbackRate=2;assert(t.currentTime===0&&t.playbackRate===2);",
+               "web animations: css transition rates: rate 2");
+    check(wa_tr_records[1].rate == 2 && wa_tr_records[1].start_ms == 1000,
+          "web animations: css transition rates: the record takes the rate");
+    p2b_ms = 1016; p2b_us = 1016000;
+    wa_step(&f, "web animations: css transition rates: the rate's step");
+    p2b_ms = 1700; p2b_us = 1700000;
+    wa_step(&f, "web animations: css transition rates: past both ends");
+    p2b_script(&f, "assert(log.join()==='end:one:1,end:two:0.6',log.join());log.length=0;",
+               "web animations: css transition rates: the end at half the duration, first (Chrome r01)");
+    wa_tr_remove(51);
+    wa_tr_remove(52);
+    /* Each one's start where its delay ends, the faster one's at half
+     * its delay: one step past both sends it first. */
+    p2b_ms = 1800; p2b_us = 1800000;
+    wa_tr_add(58, two, "width", 1790, 1800, 200, 1000);
+    wa_tr_add(59, one, "width", 1790, 1800, 300, 1000);
+    wa_step(&f, "web animations: css transition rates: two delayed");
+    p2b_script(&f, "log.length=0;of('one').playbackRate=2;", "web animations: css transition rates: one at rate 2");
+    p2b_ms = 1816; p2b_us = 1816000;
+    wa_step(&f, "web animations: css transition rates: the rate's step again");
+    p2b_ms = 2050; p2b_us = 2050000;
+    wa_step(&f, "web animations: css transition rates: past both delays");
+    p2b_script(&f, "assert(log.join()==='start:one:0,start:two:0',log.join());log.length=0;",
+               "web animations: css transition rates: the start at half the delay, first");
+    p2b_script(&f, "for(const a of document.getAnimations())a.cancel();", "web animations: css transition rates: done with them");
+    p2b_ms = 2066; p2b_us = 2066000;
+    wa_step(&f, "web animations: css transition rates: their cancels' step");
+    wa_tr_remove(58);
+    wa_tr_remove(59);
+    p2b_ms = 2082; p2b_us = 2082000;
+    wa_step(&f, "web animations: css transition rates: they go");
+    p2b_script(&f, "log.length=0;", "web animations: css transition rates: the log starts again");
+    /* r02: reversed at 400 with no delay: back to its start, where its
+     * end is sent at elapsed 0 (active to before), and it is finished
+     * there. */
+    p2b_ms = 2100; p2b_us = 2100000;
+    wa_tr_add(53, box, "width", 2090, 2100, 0, 1000);
+    wa_step(&f, "web animations: css transition rates: r02 starts");
+    /* A running object keeps the steps coming, so each script below runs
+     * at the time of the step before it. */
+    p2b_script(&f, "globalThis.t=of('box');", "web animations: css transition rates: r02 its object");
+    p2b_ms = 2500; p2b_us = 2500000;
+    wa_step(&f, "web animations: css transition rates: r02 at 400");
+    p2b_script(&f, "log.length=0;t.reverse();assert(t.pending&&t.currentTime===400,t.pending+' '+t.currentTime);",
+               "web animations: css transition rates: r02 reversed at 400");
+    p2b_ms = 2516; p2b_us = 2516000;
+    wa_step(&f, "web animations: css transition rates: r02 the reverse's step");
+    check(wa_tr_records[0].rate == -1, "web animations: css transition rates: r02 the record runs back");
+    p2b_ms = 2700; p2b_us = 2700000;
+    wa_step(&f, "web animations: css transition rates: r02 on the way back");
+    p2b_script(&f, "assert(log.length===0,log.join());", "web animations: css transition rates: r02 nothing on the way");
+    p2b_ms = 2932; p2b_us = 2932000;
+    wa_step(&f, "web animations: css transition rates: r02 back at its start");
+    p2b_script(&f,
+        "assert(log.join()==='end:box:0',log.join());log.length=0;"
+        "assert(t.playState==='finished'&&t.currentTime===0&&t.playbackRate===-1,t.playState+' '+t.currentTime);"
+        "assert(document.getElementById('box').getAnimations()[0]===t,'still listed: filling backwards');",
+        "web animations: css transition rates: r02 its end at 0, finished at its start (Chrome r02)");
+    /* r07: the style then cancels its transition: the CSSTransition stays
+     * finished and nothing is sent (Chrome t13 r07). */
+    p2b_script(&f, "globalThis.done='';t.finished.then(()=>done+='resolved',()=>done+='rejected');",
+               "web animations: css transition rates: r07 its finished promise");
+    wa_tr_records[0].state = OS64_DOM_TRANSITION_CANCELLED;
+    wa_tr_records[0].cancel_ms = 3000;
+    wa_css_version++;
+    p2b_ms = 3000; p2b_us = 3000000;
+    wa_step(&f, "web animations: css transition rates: r07 the style's cancel");
+    p2b_script(&f,
+        "assert(log.length===0,log.join());"
+        "assert(t.playState==='finished'&&done==='resolved',t.playState+' '+done);",
+        "web animations: css transition rates: r07 finished, no cancel");
+    wa_tr_remove(53);
+    /* r03: finished, then reversed: after to active (its start at the full
+     * duration), then back to before (its end at 0). */
+    p2b_ms = 3100; p2b_us = 3100000;
+    wa_tr_add(54, box, "width", 3090, 3100, 0, 1000);
+    wa_step(&f, "web animations: css transition rates: r03 starts");
+    p2b_ms = 3200; p2b_us = 3200000;
+    p2b_script(&f, "log.length=0;globalThis.t=of('box');t.finish();", "web animations: css transition rates: r03 finish");
+    wa_step(&f, "web animations: css transition rates: r03 the finish's step");
+    p2b_script(&f, "assert(log.join()==='end:box:1',log.join());log.length=0;t.reverse();",
+               "web animations: css transition rates: r03 its end, then reversed");
+    p2b_ms = 3300; p2b_us = 3300000;
+    wa_step(&f, "web animations: css transition rates: r03 the reverse's step");
+    p2b_ms = 3316; p2b_us = 3316000;
+    wa_step(&f, "web animations: css transition rates: r03 running back");
+    p2b_script(&f, "assert(log.join()==='start:box:1',log.join());log.length=0;",
+               "web animations: css transition rates: r03 after to active: its start at the full duration");
+    p2b_ms = 4400; p2b_us = 4400000;
+    wa_step(&f, "web animations: css transition rates: r03 back at its start");
+    p2b_script(&f, "assert(log.join()==='end:box:0',log.join());log.length=0;",
+               "web animations: css transition rates: r03 active to before: its end at 0 (Chrome r03)");
+    wa_tr_restyled_away(&f, 54, 4500, "web animations: css transition rates: r03 restyled away");
+    /* r04: a 300 ms delay; finished, then reversed into its delay at once:
+     * after to before, its start at the full duration and its end at 0. */
+    p2b_ms = 5000; p2b_us = 5000000;
+    wa_tr_add(55, box, "width", 4990, 5000, 300, 1000);
+    wa_step(&f, "web animations: css transition rates: r04 made");
+    p2b_ms = 5100; p2b_us = 5100000;
+    p2b_script(&f, "log.length=0;globalThis.t=of('box');t.finish();", "web animations: css transition rates: r04 finish");
+    wa_step(&f, "web animations: css transition rates: r04 the finish's step");
+    p2b_script(&f, "assert(log.join()==='start:box:0,end:box:1',log.join());log.length=0;",
+               "web animations: css transition rates: r04 before to after: start and end");
+    p2b_ms = 5200; p2b_us = 5200000;
+    p2b_script(&f, "t.reverse();t.currentTime=100;", "web animations: css transition rates: r04 into its delay");
+    wa_step(&f, "web animations: css transition rates: r04 the step");
+    p2b_ms = 5216; p2b_us = 5216000;
+    wa_step(&f, "web animations: css transition rates: r04 the step after");
+    p2b_script(&f, "assert(log.join()==='start:box:1,end:box:0',log.join());log.length=0;",
+               "web animations: css transition rates: r04 after to before (Chrome r04)");
+    wa_tr_restyled_away(&f, 55, 5300, "web animations: css transition rates: r04 restyled away");
+    /* r05: a 300 ms delay, reversed at local 600: its end where the delay
+     * ends, at 0; it runs on back through the delay. */
+    p2b_ms = 6000; p2b_us = 6000000;
+    wa_tr_add(56, box, "width", 5990, 6000, 300, 1000);
+    wa_step(&f, "web animations: css transition rates: r05 made");
+    p2b_script(&f, "globalThis.t=of('box');", "web animations: css transition rates: r05 its object");
+    p2b_ms = 6400; p2b_us = 6400000;
+    wa_step(&f, "web animations: css transition rates: r05 in its active interval");
+    p2b_ms = 6600; p2b_us = 6600000;
+    wa_step(&f, "web animations: css transition rates: r05 at local 600");
+    p2b_script(&f, "log.length=0;t.reverse();assert(t.currentTime===600,String(t.currentTime));",
+               "web animations: css transition rates: r05 reversed");
+    p2b_ms = 6616; p2b_us = 6616000;
+    wa_step(&f, "web animations: css transition rates: r05 the reverse's step");
+    p2b_ms = 6800; p2b_us = 6800000;
+    wa_step(&f, "web animations: css transition rates: r05 still active");
+    p2b_script(&f, "assert(log.length===0,log.join());", "web animations: css transition rates: r05 nothing yet");
+    p2b_ms = 6932; p2b_us = 6932000;
+    wa_step(&f, "web animations: css transition rates: r05 back in its delay");
+    p2b_script(&f, "assert(log.join()==='end:box:0',log.join());log.length=0;",
+               "web animations: css transition rates: r05 its end where its delay ends (Chrome r05)");
+    p2b_ms = 7300; p2b_us = 7300000;
+    wa_step(&f, "web animations: css transition rates: r05 at its start");
+    p2b_script(&f, "assert(log.length===0&&t.playState==='finished',log.join()+' '+t.playState);",
+               "web animations: css transition rates: r05 nothing more, finished");
+    wa_tr_restyled_away(&f, 56, 7400, "web animations: css transition rates: r05 restyled away");
+    /* r06: a -300 ms delay, reversed at local 200: back to 0, which is in
+     * its active interval going forwards and before it going back: its end
+     * at the interval's start, 0.3. */
+    p2b_ms = 8000; p2b_us = 8000000;
+    wa_tr_add(57, box, "width", 7990, 8000, -300, 1000);
+    wa_step(&f, "web animations: css transition rates: r06 made");
+    p2b_script(&f, "globalThis.t=of('box');", "web animations: css transition rates: r06 its object");
+    p2b_ms = 8200; p2b_us = 8200000;
+    wa_step(&f, "web animations: css transition rates: r06 at local 200");
+    p2b_script(&f, "log.length=0;t.reverse();assert(t.currentTime===200,String(t.currentTime));",
+               "web animations: css transition rates: r06 reversed");
+    p2b_ms = 8216; p2b_us = 8216000;
+    wa_step(&f, "web animations: css transition rates: r06 the reverse's step");
+    p2b_ms = 8432; p2b_us = 8432000;
+    wa_step(&f, "web animations: css transition rates: r06 back at its start");
+    p2b_script(&f, "assert(log.join()==='end:box:0.3',log.join());log.length=0;",
+               "web animations: css transition rates: r06 its end at 0.3 (Chrome r06)");
+    wa_tr_restyled_away(&f, 57, 8500, "web animations: css transition rates: r06 restyled away");
+    check(os64_dom_transitions_unlisted(f.binding) == 0, "web animations: css transition rates: nothing went unlisted");
+    fixture_free(&f);
+}
+
+/* A transition the host finishes by itself (a zoom, the animations turned
+ * off: TRANSITIONS.md § 7) finishes its CSSTransition, running or held:
+ * its finished promise resolves, it leaves getAnimations(), and when the
+ * record goes nothing is cancelled. */
+static void wa_tr_host_finish(void)
+{
+    p2b_ms = 1000; p2b_us = 1000000;
+    os64_dom_options_t options = p2b_options(P2B_URL);
+    DomFixture f = fixture_new(&options);
+    if (!fixture_ready(&f)) return;
+    wa_tr_install(&f);
+    const os64_html_node_t *one = wa_by_id(f.document->document, "one"), *two = wa_by_id(f.document->document, "two");
+    wa_tr_add(61, one, "width", 990, 1000, 0, 1000);
+    wa_tr_add(62, two, "width", 990, 1000, 0, 1000);
+    p2b_ms = 1100; p2b_us = 1100000;
+    p2b_script(&f,
+        "globalThis.log=[];for(const t of ['transitionrun','transitionstart','transitionend','transitioncancel'])"
+        "document.addEventListener(t,ev=>log.push(ev.type.slice(10)+':'+ev.target.id+':'+ev.elapsedTime));"
+        "globalThis.done=[];globalThis.t=document.getElementById('one').getAnimations()[0];"
+        "globalThis.u=document.getElementById('two').getAnimations()[0];u.pause();"
+        "t.finished.then(()=>done.push('t'),()=>done.push('t rejected'));"
+        "u.finished.then(()=>done.push('u'),()=>done.push('u rejected'));"
+        "t.oncancel=u.oncancel=ev=>done.push('cancel');",
+        "web animations: css transitions host finish: two wrapped, one held");
+    wa_step(&f, "web animations: css transitions host finish: their step");
+    p2b_script(&f, "log.length=0;", "web animations: css transitions host finish: the log starts again");
+    /* The zoom at 1200: both records finished there, as libflow's
+     * tr_finish leaves one. */
+    for (int32_t i = 0; i < 2; i++) {
+        wa_tr_records[i].state = OS64_DOM_TRANSITION_FINISHED;
+        wa_tr_records[i].paused = false;
+        wa_tr_records[i].rate = 1;
+        wa_tr_records[i].start_ms = 1200 - 1000;
+    }
+    wa_css_version++;
+    p2b_ms = 1200; p2b_us = 1200000;
+    p2b_script(&f,
+        "assert(document.getAnimations().length===0,'listed: '+document.getAnimations().length);"
+        "assert(t.playState==='finished'&&u.playState==='finished',t.playState+' '+u.playState);",
+        "web animations: css transitions host finish: getAnimations finishes them, and lists neither");
+    p2b_ms = 1216; p2b_us = 1216000;
+    wa_step(&f, "web animations: css transitions host finish: the step");
+    p2b_script(&f,
+        "assert(t.playState==='finished'&&u.playState==='finished'&&t.currentTime===1000&&u.currentTime===1000,"
+        "t.playState+' '+t.currentTime+' '+u.playState+' '+u.currentTime);",
+        "web animations: css transitions host finish: both at their end");
+    /* The records go: nothing is cancelled. */
+    wa_tr_remove(61);
+    wa_tr_remove(62);
+    p2b_ms = 1232; p2b_us = 1232000;
+    wa_step(&f, "web animations: css transitions host finish: the records go");
+    p2b_script(&f,
+        "assert(t.playState==='finished'&&u.playState==='finished',t.playState+' '+u.playState);"
+        "assert(done.join()==='t,u',done.join());assert(!log.some(s=>s.startsWith('cancel')),log.join());",
+        "web animations: css transitions host finish: finished, resolved, not cancelled");
+    /* The same zoom with no getAnimations() before the step: the step
+     * finishes the CSSTransition itself. */
+    wa_tr_add(63, one, "width", 1290, 1300, 0, 1000);
+    p2b_ms = 1400; p2b_us = 1400000;
+    p2b_script(&f, "globalThis.v=document.getElementById('one').getAnimations()[0];assert(v.playState==='running');",
+               "web animations: css transitions host finish: another");
+    wa_tr_records[0].state = OS64_DOM_TRANSITION_FINISHED;
+    wa_tr_records[0].start_ms = 1500 - 1000;
+    wa_css_version++;
+    p2b_ms = 1500; p2b_us = 1500000;
+    wa_step(&f, "web animations: css transitions host finish: the zoom's step");
+    p2b_script(&f, "assert(v.playState==='finished'&&v.currentTime===1000,v.playState+' '+v.currentTime);",
+               "web animations: css transitions host finish: the step finishes it");
+    wa_tr_remove(63);
+    fixture_free(&f);
+}
+
+/* A cancel is judged when the host made it, not when a step looks: a
+ * transition of 100 ms the style cancelled at 90 and looked at first at
+ * 112 has its CSSTransition cancelled (idle, rejected, its
+ * transitioncancel), though by then its own clock has run past its end;
+ * one that ended at 100 and was cancelled at 105, looked at at 112, stays
+ * finished and owes its end, not a cancel. */
+static void wa_tr_late_cancel(void)
+{
+    p2b_ms = 1000; p2b_us = 1000000;
+    os64_dom_options_t options = p2b_options(P2B_URL);
+    DomFixture f = fixture_new(&options);
+    if (!fixture_ready(&f)) return;
+    wa_tr_install(&f);
+    const os64_html_node_t *one = wa_by_id(f.document->document, "one"), *two = wa_by_id(f.document->document, "two");
+    p2b_script(&f,
+        "globalThis.log=[];for(const t of ['transitionrun','transitionstart','transitionend','transitioncancel'])"
+        "document.addEventListener(t,ev=>log.push(ev.type.slice(10)+':'+ev.target.id+':'+ev.elapsedTime));"
+        "globalThis.done=[];",
+        "web animations: css transitions late cancel: a listener");
+    for (int32_t k = 0; k < 2; k++) {
+        const os64_html_node_t *el = k == 0 ? one : two;
+        uint64_t id = k == 0 ? 71 : 72;
+        double base = k == 0 ? 1000 : 2000, cut = k == 0 ? 90 : 105;
+        p2b_ms = (uint64_t)base; p2b_us = p2b_ms * 1000;
+        wa_tr_add(id, el, "width", base - 10, base, 0, 100);
+        wa_step(&f, "web animations: css transitions late cancel: made");
+        p2b_script(&f,
+            k == 0 ? "globalThis.t=document.getElementById('one').getAnimations()[0];"
+                     "t.finished.then(()=>done.push('t'),()=>done.push('t rejected'));log.length=0;"
+                   : "globalThis.t=document.getElementById('two').getAnimations()[0];"
+                     "t.finished.then(()=>done.push('u'),()=>done.push('u rejected'));log.length=0;",
+            "web animations: css transitions late cancel: its object");
+        p2b_ms = (uint64_t)base + 80; p2b_us = p2b_ms * 1000;
+        wa_step(&f, "web animations: css transitions late cancel: running");
+        wa_tr_records[wa_tr_n - 1].state = OS64_DOM_TRANSITION_CANCELLED;
+        wa_tr_records[wa_tr_n - 1].cancel_ms = base + cut;
+        wa_css_version++;
+        p2b_ms = (uint64_t)base + 112; p2b_us = p2b_ms * 1000;
+        wa_step(&f, "web animations: css transitions late cancel: the step past its end");
+        p2b_script(&f,
+            k == 0 ? "assert(t.playState==='idle',t.playState);"
+                     "assert(log.join()==='cancel:one:0.09',log.join());"
+                   : "assert(t.playState==='finished'&&t.currentTime===100,t.playState+' '+t.currentTime);"
+                     "assert(log.join()==='end:two:0.1',log.join());",
+            k == 0 ? "web animations: css transitions late cancel: cancelled at 90, idle and its cancel"
+                   : "web animations: css transitions late cancel: ended at 100, finished and its end");
+        wa_tr_remove(id);
+        p2b_ms = (uint64_t)base + 128; p2b_us = p2b_ms * 1000;
+        wa_step(&f, "web animations: css transitions late cancel: gone");
+    }
+    p2b_script(&f, "assert(done.join()==='t rejected,u',done.join());",
+               "web animations: css transitions late cancel: rejected, then resolved");
+    check(os64_dom_transitions_unlisted(f.binding) == 0, "web animations: css transitions late cancel: nothing unlisted");
+    fixture_free(&f);
+}
+
 /* Refuse each result-array allocation: queued animation references must be
  * released on both successful enumeration and an interrupted query. */
 static void wa_query_refusals(void)
@@ -1169,6 +2323,16 @@ static void dom_webanimation_cases(void)
     wa_css_late_listener();
     wa_css_pending();
     wa_css_take_over();
+    wa_tr_events();
+    wa_tr_seeding();
+    wa_tr_seeding_listed();
+    wa_tr_legacy();
+    wa_tr_objects();
+    wa_tr_host_clocks();
+    wa_tr_script_clocks();
+    wa_tr_rates();
+    wa_tr_host_finish();
+    wa_tr_late_cancel();
     wa_query_refusals();
     wa_replacement_refusals();
 }

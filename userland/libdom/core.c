@@ -534,6 +534,17 @@ void d_unretain(os64_dom_t *dom, JSContext *ctx, DValue *entry)
     d_free(dom, entry);
 }
 
+void d_unretain_found(os64_dom_t *dom, JSContext *ctx, DValue *entry)
+{
+    DValue **link = &dom->values;
+    while (*link != NULL && *link != entry) link = &(*link)->next;
+    if (*link == NULL) return;
+    *link = entry->next;
+    dom->retained--;
+    JS_FreeValue(ctx, entry->value);
+    d_free(dom, entry);
+}
+
 bool d_turn_list_room(os64_dom_t *dom, DValue ***list, size_t n, size_t *cap, size_t need)
 {
     if (need <= *cap) return true;
@@ -817,9 +828,10 @@ static int unforgeable_window(os64_dom_t *dom, JSContext *ctx, JSValueConst glob
 
 /* Legacy getters duplicate data[1] while their binding is open. Private
  * Window getters select the receiver's retained value after authorization;
- * the owner's own document is data[1] itself, the wrapper made at install,
- * since the wrapper table keeps one wrapper per node for the page's life.
- * The data root keeps the original value alive until the function is freed. */
+ * its document is the wrapper of the receiver's document as it is now (the
+ * arena's document, which a kept window changes), through the wrapper
+ * table, which keeps one wrapper per node for the page's life. The data
+ * root keeps the original value alive until the function is freed. */
 static JSValue held_get(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
                         JSValue *data)
 {
@@ -831,10 +843,9 @@ static JSValue held_get(JSContext *ctx, JSValueConst self, int argc, JSValueCons
     os64_dom_t *dom = JS_GetAnyOpaque(data[0], &id);
     if (dom == NULL || dom->closed) return d_error(ctx, "InvalidStateError", "DOM binding is closed");
     if (magic & D_WINDOW_MEMBER) {
-        os64_dom_t *owner = dom;
         dom = d_member_callback(ctx, self, &magic, data, OS64_JS_ABI_ID);
         if (!dom) return JS_EXCEPTION;
-        if (magic == 1) return dom == owner ? JS_DupValue(ctx, data[1]) : d_wrap(dom, ctx, dom->document->document);
+        if (magic == 1) return d_wrap(dom, ctx, dom->document->document);
         if (magic == 2) return JS_DupValue(ctx, dom->history->value);
         if (magic == 3) return d_custom_registry(dom, ctx);
         return JS_ThrowTypeError(ctx, "Unknown Window value getter");
@@ -1666,8 +1677,7 @@ static void departure_detach(os64_dom_t *dom)
     os64_memset(&dom->history_host, 0, sizeof(dom->history_host));
     dom->intersections_provider = NULL; dom->intersections_opaque = NULL;
     dom->resizes_provider = NULL; dom->resizes_opaque = NULL;
-    os64_dom_set_global_miss(dom, NULL, NULL);
-    os64_dom_set_member_miss(dom, NULL, NULL);
+    d_member_census_detach(dom);
 }
 
 static bool child_runtime_failed(os64_js_status_t status)
@@ -1744,7 +1754,8 @@ static void child_abort(os64_dom_t *dom, struct DObservers *observers, struct DC
 static os64_dom_child_t create_child(os64_dom_cluster_t *cluster,
     os64_html_document_t *document, os64_page_state_t *state,
     const os64_dom_options_t *options, const os64_dom_installation_t *installation,
-    const way_origin_t *origin, bool door, os64_js_outcome_t *outcome)
+    const way_origin_t *origin, bool door, const os64_dom_web_audio_provider_t *audio,
+    os64_js_outcome_t *outcome)
 {
     os64_dom_child_t child = {0};
     os64_js_runtime_t *runtime = cluster ? cluster->runtime : NULL;
@@ -1756,7 +1767,8 @@ static os64_dom_child_t create_child(os64_dom_cluster_t *cluster,
         if (child_runtime_failed(status)) child.state = OS64_DOM_CHILD_RUNTIME_FAILED;
         return child;
     }
-    if (!installation || !birth_valid(&installation->birth) || cluster->poisoned || cluster->drained ||
+    if (!installation || !birth_valid(&installation->birth) || !audio_tables_valid(audio, NULL) ||
+        cluster->poisoned || cluster->drained ||
         !document || !state || os64_page_state_document(state) != document) {
         outcome->status = OS64_JS_BAD_ARGUMENT;
         return child;
@@ -1797,6 +1809,7 @@ static os64_dom_child_t create_child(os64_dom_cluster_t *cluster,
         if (child_runtime_failed(status)) child.state = OS64_DOM_CHILD_RUNTIME_FAILED;
         return child;
     }
+    if (audio) dom->web_audio = *audio;
     dom->realm = child.realm;
     dom->installing = true;
     dom->clock_seen_ms = installation->now_ms;
@@ -1834,7 +1847,7 @@ os64_dom_child_t os64_dom_create_child(os64_dom_cluster_t *cluster,
     const os64_dom_options_t *options, const os64_dom_installation_t *installation,
     os64_js_outcome_t *outcome)
 {
-    return create_child(cluster, document, state, options, installation, NULL, false, outcome);
+    return create_child(cluster, document, state, options, installation, NULL, false, NULL, outcome);
 }
 
 os64_dom_child_t os64_dom_create_child_with_origin(os64_dom_cluster_t *cluster,
@@ -1842,7 +1855,15 @@ os64_dom_child_t os64_dom_create_child_with_origin(os64_dom_cluster_t *cluster,
     const os64_dom_options_t *options, const os64_dom_installation_t *installation,
     const way_origin_t *origin, os64_js_outcome_t *outcome)
 {
-    return create_child(cluster, document, state, options, installation, origin, true, outcome);
+    return create_child(cluster, document, state, options, installation, origin, true, NULL, outcome);
+}
+
+os64_dom_child_t os64_dom_create_child_with_origin_and_audio(os64_dom_cluster_t *cluster,
+    os64_html_document_t *document, os64_page_state_t *state,
+    const os64_dom_options_t *options, const os64_dom_installation_t *installation,
+    const way_origin_t *origin, const os64_dom_web_audio_provider_t *audio, os64_js_outcome_t *outcome)
+{
+    return create_child(cluster, document, state, options, installation, origin, true, audio, outcome);
 }
 
 os64_dom_child_t d_create_child_with_origin(os64_dom_cluster_t *cluster,
@@ -1857,7 +1878,7 @@ os64_dom_child_t d_create_child_with_origin(os64_dom_cluster_t *cluster,
         if (status == OS64_JS_OK) outcome->status = OS64_JS_BAD_ARGUMENT;
         return (os64_dom_child_t){0};
     }
-    return create_child(cluster, document, state, options, installation, origin, false, outcome);
+    return create_child(cluster, document, state, options, installation, origin, false, NULL, outcome);
 }
 
 /* Quiescent activity shutdown retains exported values, registration identity
@@ -1934,6 +1955,7 @@ done:
 }
 
 #include "browsing_context.inc"
+#include "window_keep.inc"
 #include "lifetime.inc"
 #include "recovery.inc"
 

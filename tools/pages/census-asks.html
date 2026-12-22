@@ -1,0 +1,86 @@
+<!doctype html>
+<html>
+<head>
+<title>yonder census: asked and listed</title>
+<!-- The census of what a page asks and lists, in the guest
+     (YONDER_DIAGNOSTICS.md, CHROME_LIKE.md CL.34): each form of question
+     once on window and on navigator, for a name nobody has, one read of
+     each name beside its questions, and each listing once. A question's
+     line is a kind of its own, `asked-global` or `asked-member`, so a name
+     read and asked is two lines. With scripts on and yonder.conf's
+     `diagnostics` set,
+     read the record it writes; this page says what the record should hold.
+     Nothing here uses the network. -->
+<style>
+body { font-family: sans-serif; margin: 1em }
+code { white-space: pre }
+</style>
+</head>
+<body>
+<h1>The census: asked and listed</h1>
+<p>Each answer below is what the page got. Every one should read
+<code>false</code> or <code>undefined</code>, as in any browser.</p>
+<p id=answers>answers: not asked</p>
+<p>The page record should hold, besides its other lines:</p>
+<ul>
+<li><code>MISSING asked-global nothereWindow (7)</code>: <code>in</code>,
+<code>Reflect.has</code>, <code>hasOwnProperty</code>, <code>Object.hasOwn</code>,
+the two descriptor queries and <code>propertyIsEnumerable</code>, on window,
+self, globalThis, top and frames.</li>
+<li><code>MISSING global nothereWindow (1)</code>: the one read of it,
+<code>window.nothereWindow</code>, a line of its own.</li>
+<li><code>MISSING asked-member Navigator.nothereAsked (7)</code>: the same
+seven questions on navigator.</li>
+<li><code>MISSING member Navigator.nothereAsked (1)</code>: the one read,
+<code>navigator.nothereAsked</code>.</li>
+<li><code>MISSING asked-member Navigator::nothereStatic (1)</code>: a
+question about the constructor itself.</li>
+<li>No line for <code>_nothereMine</code> (a name a page made up) nor
+<code>userAgent</code> (navigator's prototype has it), of either kind.</li>
+<li><code>listed: Window 9, Navigator 10</code>: Object.keys, values, entries,
+getOwnPropertyNames, getOwnPropertyDescriptors, Reflect.ownKeys, a for-in, a
+spread and Object.assign on each, and JSON.stringify on navigator, which
+also reads <code>toJSON</code>, so the record holds
+<code>MISSING member Navigator.toJSON (1)</code> too.</li>
+</ul>
+<script>
+var answers = [
+    'nothereWindow' in window,
+    Reflect.has(self, 'nothereWindow'),
+    globalThis.hasOwnProperty('nothereWindow'),
+    Object.hasOwn(top, 'nothereWindow'),
+    Object.getOwnPropertyDescriptor(frames, 'nothereWindow'),
+    Reflect.getOwnPropertyDescriptor(window, 'nothereWindow'),
+    window.propertyIsEnumerable('nothereWindow'),
+    'nothereAsked' in navigator,
+    Reflect.has(navigator, 'nothereAsked'),
+    navigator.hasOwnProperty('nothereAsked'),
+    Object.hasOwn(navigator, 'nothereAsked'),
+    Object.getOwnPropertyDescriptor(navigator, 'nothereAsked'),
+    Reflect.getOwnPropertyDescriptor(navigator, 'nothereAsked'),
+    navigator.propertyIsEnumerable('nothereAsked'),
+    'nothereStatic' in Navigator,
+    '_nothereMine' in navigator,
+    navigator.hasOwnProperty('userAgent'),
+    window.nothereWindow,
+    navigator.nothereAsked
+];
+// A listing that reads the values may meet a getter that throws (storage
+// on a file page); the listing was made, and is in the record, either way.
+function list(f) { try { f(); } catch (e) {} }
+[window, navigator].forEach(function (o) {
+    list(function () { Object.keys(o); });
+    list(function () { Object.values(o); });
+    list(function () { Object.entries(o); });
+    list(function () { Object.getOwnPropertyNames(o); });
+    list(function () { Object.getOwnPropertyDescriptors(o); });
+    list(function () { Reflect.ownKeys(o); });
+    list(function () { for (var k in o) {} });
+    list(function () { var copy = {...o}; });
+    list(function () { Object.assign({}, o); });
+});
+list(function () { JSON.stringify(navigator); });
+document.getElementById('answers').textContent = 'answers: ' + answers.map(String).join(' ');
+</script>
+</body>
+</html>

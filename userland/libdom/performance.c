@@ -1619,6 +1619,32 @@ int d_performance_observers_install(os64_dom_t *dom, JSContext *ctx, JSValueCons
                                        JS_UNDEFINED)) ? -1 : 0;
 }
 
+/* A kept window's navigation entry for its next document (window_keep.inc),
+ * named for that document's address and retained; NULL on no memory, with
+ * an exception pending. */
+DValue *d_performance_entry_fresh(os64_dom_t *dom, JSContext *ctx, const char *url)
+{
+    JSValue address = JS_NewString(ctx, url);
+    if (JS_IsException(address)) return NULL;
+    JSValue entry = entry_new(ctx, dom->entry_prototypes[P_NAVIGATION]->value, K_NAVIGATION, address, 0, 0, JS_NULL);
+    JS_FreeValue(ctx, address);
+    return d_retain(dom, ctx, entry);
+}
+
+/* The commit of that document: its entry (the caller lets the old one go,
+ * which this answers), its milestones not yet seen and not yet queued for
+ * an observer. The time origin is the window's and stays. */
+DValue *d_performance_entry_swap(os64_dom_t *dom, DValue *fresh)
+{
+    DValue *old = dom->navigation_entry;
+    dom->navigation_entry = fresh;
+    for (int i = 0; i < OS64_DOM_TIMING_COUNT; i++) dom->timing_seen.at[i] = OS64_DOM_TIMING_NOT_YET;
+    dom->timing_seen.type = OS64_DOM_NAVIGATE;
+    dom->timing_seen.redirects = 0;
+    dom->navigation_queued = false;
+    return old;
+}
+
 void d_performance_cancel(os64_dom_t *dom)
 {
     for (uint32_t i = 0; i < dom->performance_observer_count; ++i) {

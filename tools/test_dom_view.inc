@@ -504,6 +504,34 @@ static void dom_view_computed_cases(void)
     dom_script(&f, VIEW_ASSERT "var cs=getComputedStyle(document.body);"
         "assert(cs.borderRadius==='','four equal ellipses are not one value: '+cs.borderRadius);",
         "computed: four equal elliptical corners");
+    /* `transition` an item at a time, as Chrome 159 writes it
+     * (TRANSITIONS.md § 9): the initial parts left out, the duration kept
+     * where a delay is written, `all` kept only when nothing else is. */
+    static const struct { const char *in[5], *want; } kTransition[] = {
+        {{"opacity", "0.08s", "ease", "0s", "normal"}, "opacity 0.08s"},
+        {{"all", "0s", "ease", "0s", "normal"}, "all"},
+        {{"all", "0s", "ease-in", "0s", "normal"}, "ease-in"},
+        {{"all", "0s", "ease", "1s", "normal"}, "0s 1s"},
+        {{"all", "0s", "ease", "0s", "allow-discrete"}, "allow-discrete"},
+        {{"none", "1s", "ease", "0s", "normal"}, "none 1s"},
+        {{"opacity", "1s", "ease-in", "2s", "allow-discrete"}, "opacity 1s ease-in 2s allow-discrete"},
+        {{"a", "1s, 2s", "ease", "0s", "normal"}, "a 1s"},
+        {{"a, b", "0s", "linear, ease-in, ease-out", "0s", "normal"}, "a linear, b ease-in"},
+        {{"opacity, color, width", "1s, 2s", "ease", "0s", "normal"}, "opacity 1s, color 2s, width 1s"},
+        {{"opacity, color", "1s, 2s", "steps(4), cubic-bezier(0.1, 0.2, 0.3, 0.4)", "0s, 0s", "normal, normal"},
+         "opacity 1s steps(4), color 2s cubic-bezier(0.1, 0.2, 0.3, 0.4)"},
+        {{"border, margin, all", "1s, 2s, 3s", "ease, ease, ease", "0s, 0s, 0s", "normal, normal, normal"},
+         "border 1s, margin 2s, 3s"},
+        {{"opacity", "0s", "ease", "-1s", "normal"}, "opacity 0s -1s"},
+    };
+    for (size_t i = 0; i < sizeof(kTransition) / sizeof(kTransition[0]); i++) {
+        for (int k = 0; k < 5; k++) c.body_value[GARB_TRANSITION_PROPERTY + k] = kTransition[i].in[k];
+        char script[512];
+        snprintf(script, sizeof(script), VIEW_ASSERT "var cs=getComputedStyle(document.body);"
+                 "assert(cs.transition==='%s'&&cs.getPropertyValue('transition')===cs.transition&&"
+                 "cs.webkitTransition===cs.transition,'transition: '+cs.transition);", kTransition[i].want);
+        dom_script(&f, script, "computed: the transition shorthand");
+    }
     memset(c.body_value, 0, sizeof(c.body_value));
     check(c.last != NULL && c.last->kind == OS64_HTML_ELEMENT, "computed: the provider is asked for the element");
     os64_dom_geometry_stats(f.binding, true);

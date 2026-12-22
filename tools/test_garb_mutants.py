@@ -781,6 +781,81 @@ mutants = [
     ('kind-a-face-reads-no-src', CASCADE,
      '{"font-family", "src", "font-weight", "font-style", "unicode-range"}',
      '{"font-family", "font-weight", "font-style", "unicode-range"}', WRITERS),
+    # Transitions, parsed and computed (TRANSITIONS.md § 9, slice T1).
+    ('transition-none-in-a-list-is-read', PROPS,
+     '    ok = ok && !(none && items > 1);    // none is valid only alone\n', '', GARB),
+    ('transition-a-negative-time-is-the-duration', PROPS,
+     'got = !have[T_DURATION] && one.number >= 0 ? T_DURATION : T_DELAY;',
+     'got = !have[T_DURATION] ? T_DURATION : T_DELAY;', GARB),
+    ('transition-a-part-twice', PROPS,
+     '            got = T_PROPERTY;\n        }\n        if (got < 0 || have[got])\n            return false;',
+     '            got = T_PROPERTY;\n        }\n        if (got < 0)\n            return false;', GARB),
+    ('transition-an-empty-transition', PROPS,
+     '    return false;                       // a transition is at least one part',
+     '    return true;', GARB),
+    ('transition-names-keep-their-case', PROPS,
+     '    const char *known = prop_spelling(t->text, t->len);', '    const char *known = false ? prop_spelling(t->text, t->len) : NULL;', GARB),
+    ('transition-default-is-a-name', PROPS,
+     '    for (int k = 0; kNotCustom[k] != NULL; k++)\n        if (ieq(t->text, t->len, kNotCustom[k]))\n'
+     '            return false;\n    c->i++;\n    if (ieq(t->text, t->len, "all")) {',
+     '    c->i++;\n    if (ieq(t->text, t->len, "all")) {', GARB),
+    ('transition-none-is-a-name', PROPS,
+     '    if (t == NULL || t->kind != GARB_IDENT || ieq(t->text, t->len, "none"))\n        return false;\n'
+     '    for (int k = 0; kNotCustom[k] != NULL; k++)',
+     '    if (t == NULL || t->kind != GARB_IDENT)\n        return false;\n'
+     '    for (int k = 0; kNotCustom[k] != NULL; k++)', GARB),
+    ('transition-duration-may-be-negative', PROPS,
+     '    case G_TRANS_DURATION: return vc_time(c, false, out);',
+     '    case G_TRANS_DURATION: return vc_time(c, true, out);', GARB),
+    ('transition-behavior-has-a-prefix', PROPS,
+     '    {"-webkit-transition-delay", "transition-delay", false},\n',
+     '    {"-webkit-transition-delay", "transition-delay", false},\n'
+     '    {"-webkit-transition-behavior", "transition-behavior", false},\n', GARB),
+    ('transition-inherit-misses-the-behavior', PROPS,
+     'for (int k = 0; k < T_N; k++) out[n++] = kTransitionProps[k]; break;',
+     'for (int k = 0; k < T_N - 1; k++) out[n++] = kTransitionProps[k]; break;', GARB),
+    ('a-keyframe-keeps-transition-longhands', CASCADE,
+     'props[k] <= GARB_TRANSITION_BEHAVIOR)\n            return true;',
+     'props[k] <= GARB_ANIMATION_FILL_MODE)\n            return true;', GARB),
+    ('transition-property-is-inherited', PROPS,
+     '    [GARB_TRANSITION_PROPERTY] = {"transition-property", false, false},',
+     '    [GARB_TRANSITION_PROPERTY] = {"transition-property", true, false},', FLOW_COMPUTED),
+    ('transitions-run-ignores-the-delay', STYLE,
+     '        if (names && (duration > 0 ? duration : 0) + delay > 0)',
+     '        if (names && ((void)delay, duration > 0))', FLOW_COMPUTED),
+    ('transitions-run-for-none', STYLE,
+     '        bool names = t->nproperty == 0 || t->property[i].text != NULL;',
+     '        bool names = true;', FLOW_COMPUTED),
+    ('transitions-run-past-the-names', STYLE,
+     '    int32_t items = t->nproperty > 0 ? t->nproperty : 1;\n'
+     '    for (int32_t i = 0; i < items; i++) {\n'
+     '        double duration = t->nduration > 0 ? t->duration[i % t->nduration] : 0;\n'
+     '        double delay = t->ndelay > 0 ? t->delay[i % t->ndelay] : 0;\n'
+     '        bool names = t->nproperty == 0 || t->property[i].text != NULL;',
+     '    int32_t items = t->nproperty > 0 ? t->nproperty : 1;\n'
+     '    items = items > t->nduration ? items : t->nduration;\n'
+     '    for (int32_t i = 0; i < items; i++) {\n'
+     '        double duration = t->nduration > 0 ? t->duration[i % t->nduration] : 0;\n'
+     '        double delay = t->ndelay > 0 ? t->delay[i % t->ndelay] : 0;\n'
+     '        bool names = t->nproperty == 0 || t->property[i % t->nproperty].text != NULL;',
+     FLOW_COMPUTED),
+    ('transitions-never-run', STYLE,
+     '    s->transitions.runs = transitions_run(&s->transitions);',
+     '    s->transitions.runs = false && transitions_run(&s->transitions);', FLOW_COMPUTED),
+    ('a-transition-of-none-names-all', STYLE,
+     '                                       : is_word(one, "none") ? (flow_name_t){NULL, 0}',
+     '                                       : false ? (flow_name_t){NULL, 0}', FLOW_COMPUTED),
+    ('allow-discrete-is-never-read', STYLE,
+     '            ((bool *)list)[k] = is_word(one, "allow-discrete");',
+     '            ((bool *)list)[k] = false;', FLOW_COMPUTED),
+    ('computed-transition-initial-names-none', COMPUTED,
+     '        puts_(o, prop == GARB_TRANSITION_PROPERTY ? "all"',
+     '        puts_(o, prop == GARB_TRANSITION_PROPERTY ? "none"', FLOW_COMPUTED),
+    ('computed-transition-delay-is-the-duration', COMPUTED,
+     '        case GARB_TRANSITION_DELAY: seconds(o, t->delay[i]); break;',
+     '        case GARB_TRANSITION_DELAY: seconds(o, t->duration[i]); break;', FLOW_COMPUTED),
+    ('a-copied-style-borrows-its-transition-durations', COPY,
+     '    COPY(transitions.duration,s->transitions.nduration);\n', '', FLOW),
 ]
 
 caught, missed, unbuilt = [], [], []
