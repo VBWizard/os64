@@ -4800,6 +4800,7 @@ static void checkbox_indeterminate(void) {
           "indeterminate: a cancelled click puts it back with the box");
     probe_drop();
 }
+#include "test_yonder_focus.inc"
 static void input_cases(void) {
     g.seq=2;g.key_seq=2;g.pressed_link=9;
     yonder_bar_raise(&g.bar,1);yonder_bar_settled(&g.bar);
@@ -4822,6 +4823,7 @@ static void input_cases(void) {
     input_window_keys();
     input_hid_arrows();
     input_ui_events();
+    focus_cases();
     input_script_buttons();
     input_validation();
     input_button_width();
@@ -22631,6 +22633,14 @@ int main(void)
         check(os64_text_destroy(probe_text)==OS64_FONT_OK,"Web Audio: released text context");
         fprintf(stderr,"Yonder Web Audio: %u checks, %u failed\n",checks,failures);
         return failures != 0;
+    }
+    if (getenv("YONDER_FOCUS_ONLY")) {
+        /* The focus in the window (FOCUS.md), alone. */
+        focus_cases();
+        os64_text_font_release(probe_font);
+        check(os64_text_destroy(probe_text)==OS64_FONT_OK,"focus: text released");
+        printf("Yonder focus (%s): %u checks, %u failures\n",s_frames_switch?"on":"off",checks,failures);
+        return failures ? 1 : 0;
     }
     if (getenv("YONDER_INSIDE_ONLY")) {
         /* A script a script connects, run inside the verb, alone
