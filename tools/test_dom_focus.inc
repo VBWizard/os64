@@ -990,6 +990,59 @@ static void dom_focus_within_chain_cases(void)
     fixture_free(&f);
 }
 
+/* FOCUS_WITHIN follows the flat tree as it stands when it changes above an
+ * element that keeps the focus (Codex #939 round 1): a slot attribute
+ * moved, slots renamed, a slot added before the one it was in, an
+ * ancestor given a shadow root that slots it. The focus step records the
+ * chain again, and the shared tail keeps its bit untouched. Chrome 159
+ * keeps the chain it set at the focus for good (m12: the old wrapper still
+ * matches after a blur and a focus, and after the focus has gone), which
+ * is no answer a page can use; Selectors 4 and moveBefore's own WPT test
+ * want the chain the flat tree has. A step after a change the chain does
+ * not feel writes nothing. */
+static void dom_focus_within_flat_cases(void)
+{
+    DomFixture f = focus_fixture(true);
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, STORAGE_ASSERT FOCUS_LOG FOCUS_STATE
+        "{const h=document.createElement('div');h.id='fh';document.body.append(h);"
+        "const r=h.attachShadow({mode:'open'});"
+        "r.innerHTML='<div id=wc></div><div id=wa><slot id=sa name=a></slot></div><div id=wb><slot id=sb name=b></slot></div>';"
+        "h.innerHTML='<input id=fi slot=a>';globalThis.W=id=>r.getElementById(id);"
+        "globalThis.chain=()=>['wc','wa','sa','wb','sb'].map(id=>id+':'+st(W(id))).join(' ')+' host:'+st(h)+' body:'+st(document.body);"
+        "$('fi').focus();is(chain(),'wc: wa:W sa:W wb: sb: host:W body:W','the chain through slot a');"
+        "$('fi').slot='b';is(chain(),'wc: wa:W sa:W wb: sb: host:W body:W','a slot attribute moved: as recorded until the step');}",
+        "focus within: the flat tree changes under a kept focus");
+    focus_state_step(&f, false, "focus within: the step after a slot attribute moved runs no task");
+    dom_script(&f, STORAGE_ASSERT
+        "is(chain(),'wc: wa: sa: wb:W sb:W host:W body:W','a slot attribute moved: the step records slot b');"
+        "is(document.activeElement,$('fi'),'still focused');"
+        "W('sb').name='x';W('sa').name='b';",
+        "focus within: after a slot attribute");
+    focus_state_step(&f, false, "focus within: the step after slots renamed");
+    dom_script(&f, STORAGE_ASSERT
+        "is(chain(),'wc: wa:W sa:W wb: sb: host:W body:W','slots renamed: the slot now named b');"
+        "{const s=document.createElement('slot');s.name='b';s.id='sc';W('wc').append(s)}",
+        "focus within: after slots renamed");
+    focus_state_step(&f, false, "focus within: the step after a slot added before");
+    dom_script(&f, STORAGE_ASSERT
+        "is(chain()+' sc:'+st(W('sc')),'wc:W wa: sa: wb: sb: host:W body:W sc:W','a slot added before: the first slot of the name');"
+        "{const a=document.createElement('div');a.id='fa';a.innerHTML='<span id=fm><input id=fj></span>';document.body.append(a);"
+        "$('fj').focus();a.attachShadow({mode:'open'}).innerHTML='<p id=w2><slot></slot></p>';"
+        "globalThis.W2=()=>a.shadowRoot.getElementById('w2');is(st(W2()),'','a shadow root on an ancestor: as recorded')}",
+        "focus within: after a slot added");
+    focus_state_step(&f, false, "focus within: the step after a shadow root on an ancestor");
+    dom_script(&f, STORAGE_ASSERT
+        "is(st(W2())+st('fm')+st('fa')+st(document.body),'WWWW','a shadow root on an ancestor: the step records its slot');"
+        "is(chain(),'wc: wa: sa: wb: sb: host: body:W','the old chain cleared, the shared tail kept');"
+        "$('plain').setAttribute('data-x','1');",
+        "focus within: after a shadow root on an ancestor");
+    uint64_t before = os64_html_version(f.document);
+    focus_state_step(&f, false, "focus within: the step after a change the chain does not feel");
+    check(os64_html_version(f.document) == before, "focus within: a step with the chain unchanged writes nothing");
+    fixture_free(&f);
+}
+
 /* m13 (Chrome 159): the removal fixup runs at the outermost reactions pop
  * BEFORE the reactions the call queued, so a disconnectedCallback hears
  * the removed element already blurred and a focus it makes is its own: a
@@ -1063,6 +1116,7 @@ static void dom_focus_cases(void)
 {
     dom_focus_state_cases();
     dom_focus_within_chain_cases();
+    dom_focus_within_flat_cases();
     dom_focus_fixup_reaction_cases();
     dom_focus_detach_case();
     dom_focus_host_blur_case();

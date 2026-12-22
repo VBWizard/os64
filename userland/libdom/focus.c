@@ -951,18 +951,23 @@ static int focus_lost(os64_dom_t *dom, JSContext *ctx, const void *arg, os64_js_
 /* At the rendering update: a removal no reactions pop answered is answered
  * here, and a focused element that stopped being focusable (disabled,
  * hidden, inert: Chrome's a01 to a03) is let go through the steps, its
- * blur sent then and not before. It is judged again only when the
- * document's version moved, so a still page costs one compare. */
+ * blur sent then and not before. One that stays has FOCUS_WITHIN recorded
+ * again along the flat tree as it stands, which a slot, a slot's name or
+ * an ancestor's new shadow root may have changed with no removal of it
+ * (within_move: an unchanged chain writes nothing). All of it is judged
+ * again only when the document moved beyond its focus bits, so a still
+ * page, or one whose focus alone moved, costs one compare. */
 os64_js_status_t os64_dom_focus_step(os64_dom_t *dom, bool *ran, os64_js_outcome_t *outcome)
 {
     if (outcome == NULL) return OS64_JS_BAD_ARGUMENT;
     if (!door_open(dom, ran, outcome, false)) return outcome->status;
     if (dom->focus_removed) return in_task(dom, "blur", (FocusTask){fixup_task, NULL}, ran, outcome);
-    uint64_t version = os64_html_version(dom->document);
+    uint64_t version = os64_html_version_beyond_focus(dom->document);
     if (version == dom->focus_step_version) return outcome->status;
     const os64_html_node_t *now = d_focus_now(dom);
     bool keep = now == NULL || d_focusable(dom, now, false);
-    dom->focus_step_version = os64_html_version(dom->document);
+    dom->focus_step_version = os64_html_version_beyond_focus(dom->document);
+    if (keep && now != NULL) within_move(dom, now);
     if (keep) return outcome->status;
     return in_task(dom, "blur", (FocusTask){focus_lost, NULL}, ran, outcome);
 }

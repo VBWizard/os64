@@ -1208,8 +1208,9 @@ struct os64_dom {
      * new chain in. */
     const os64_html_node_t **focus_chain, **focus_spare;
     size_t focus_chain_n, focus_chain_cap;
-    /* The document version the focus step last judged the focused element
-     * at. */
+    /* The document version beyond its focus bits
+     * (os64_html_version_beyond_focus) the focus step last judged the
+     * focused element and recorded its chain at. */
     uint64_t focus_step_version;
     DMutationConsumer focus_mutations;
     struct DMediaSession *media_session;   /* media_session.c */

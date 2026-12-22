@@ -358,7 +358,9 @@ the focus step alone (§ 12 Q2).
 e02, e03). The focus step (`os64_dom_focus_step`), which yonder calls in
 its rendering step after the animation frame callbacks, runs the full
 focusable test (§ 2) on each focused element of the chain and unfocuses one
-that fails, as one task. e04 follows: a control disabled and enabled again within a
+that fails, as one task, and records FOCUS_WITHIN again for one that stays
+(§ 6). It judges again only when the document has moved beyond its focus
+bits. e04 follows: a control disabled and enabled again within a
 task is never unfocused, because nobody looked in between. `type=hidden`
 and a lost `href` wait for the update although they change the kind, which
 is Chrome's answer (d07, d09, e02, e03) and the reason the verb-time check
@@ -424,7 +426,15 @@ focused element off its flat ancestors before its blur, and a blur
 listener can remove the common ancestor the bit was left on; a climb of
 the tree as it is now would leave those ancestors matching
 `:focus-within` with nothing focused (`test_dom_focus.inc`
-`dom_focus_within_chain_cases`).
+`dom_focus_within_chain_cases`). The same changes made while the element
+keeps the focus are answered at the focus step: when the document has
+moved beyond its focus bits (`os64_html_version_beyond_focus`), the step
+records the chain again along the flat tree as it stands, the shared tail
+untouched and an unchanged chain not written
+(`dom_focus_within_flat_cases`). Chrome 159 keeps the chain it set at the
+focus instead (the focus kit's m12: after `slot` moves from a to b, then
+a blur and a focus, both wrappers match, for good), which no page can
+use; Selectors 4 and the moveBefore WPT test want the flat tree's.
 
 **A document with no binding has bits too.** A page with scripts off, or
 a frame whose binding does not exist yet, has no libdom to write them, so
