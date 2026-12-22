@@ -339,9 +339,17 @@ the tree mid-change, so the flag is acted on when the verb ends: the DOM's
 mutating members are [CEReactions] in the standard's IDL (`ce_reactions.inc`
 wraps `removeChild`, `remove`, `innerHTML`, `textContent`,
 `removeAttribute` and the rest), and the outermost `d_reactions_pop` runs
-the check after the queue it pushed. The check: the focused element is still
-connected and still of a focusable kind, else `d_focus_run(NULL, FIXUP)` at
-that document. A removal no script verb made (the parser, the host) is
+the check BEFORE the reactions the call queued, and again after them for
+what they removed (Chrome's m13: a wrapper's `disconnectedCallback` hears
+its focused input already blurred, and a focus it makes is its own). The
+check: the focused element is still connected and still of a focusable
+kind, else `d_focus_run(NULL, FIXUP)` at that document. The consumer holds
+the focused element a removal took, and a moved one back in the tree is
+let go only while it is still the focus, so a focus made between the
+removal and the check (a host's move, which waits for the focus step) is
+never taken for it. Chrome sends the removal's blur while the element is
+still in the tree, so a listener above it hears it; ours is sent after,
+at the element alone (DEBTS). A removal no script verb made (the parser, the host) is
 checked at the next focus step. The wrapper exists while custom elements
 do, a Modern Web row (`modern.c`); with the Modern Web off the check runs at
 the focus step alone (§ 12 Q2).

@@ -1195,8 +1195,10 @@ struct os64_dom {
     /* The element whose flat-tree inclusive ancestors hold FOCUS_WITHIN
      * (the recorded chain's foot, below, held there, or NULL); the focused
      * element let go while the fixup was owed, whose blur that fixup sends
-     * (held, or NULL). */
-    const os64_html_node_t *focus_within, *focus_gone;
+     * (held, or NULL); and the focused element the owed fixup's removal
+     * took (held, or NULL), which the fixup lets go only while it is still
+     * the focus, so a focus made in between is never taken for it. */
+    const os64_html_node_t *focus_within, *focus_gone, *focus_taken;
     /* Every node FOCUS_WITHIN was written on, foot first (each held), so a
      * move or a loss clears the chain it set even where the flat tree has
      * since changed under it (a slot removed, an ancestor given a shadow

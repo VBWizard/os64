@@ -882,29 +882,40 @@ static bool taken(os64_dom_t *dom, const os64_html_node_t *node, const os64_html
 
 /* The removal consumer, inside libhtml's listener, which may not change
  * the document: it notes a CHILDREN change that took the focused element,
- * or FOCUS_WITHIN's foot, out of the tree, moved or not. */
+ * or FOCUS_WITHIN's foot, out of the tree, moved or not, and holds the
+ * focused element it took (a hold allocates nothing; a release could
+ * collect, so the fixup releases it). */
 void d_focus_changed(os64_dom_t *dom, const os64_html_change_t *change)
 {
-    if (change->kind != OS64_HTML_CHANGE_CHILDREN || change->nremoved == 0 || dom->focus_removed) return;
-    if (taken(dom, dom->focused, change) || taken(dom, dom->focus_within, change)) dom->focus_removed = true;
+    if (change->kind != OS64_HTML_CHANGE_CHILDREN || change->nremoved == 0) return;
+    if (dom->focus_taken == NULL && taken(dom, dom->focused, change)) {
+        os64_html_hold(dom->document, dom->focused);
+        dom->focus_taken = dom->focused;
+        dom->focus_removed = true;
+    } else if (!dom->focus_removed && taken(dom, dom->focus_within, change)) {
+        dom->focus_removed = true;
+    }
 }
 
 /* What a noted removal owes: the focused element it took (or one moved
  * back in, Chrome's c15), let go with the bits cleared, then its blur and
  * focusout with no related target, inside the task the caller has open. An
  * exception already pending is set aside meanwhile; an uncatchable one
- * stops the events, the bits still written. A focus a listener made since
- * the removal keeps its bits. */
+ * stops the events, the bits still written. A moved element back in the
+ * tree is let go only while it is still the focus the removal took: a
+ * focus made since (the steps let the taken one go then) keeps the focus
+ * and its bits. */
 void d_focus_fixup(os64_dom_t *dom, JSContext *ctx)
 {
     if (!dom->focus_removed) return;
     dom->focus_removed = false;
-    const os64_html_node_t *gone = dom->focus_gone;
-    dom->focus_gone = NULL;
-    if (gone == NULL && dom->focused != NULL) {
+    const os64_html_node_t *gone = dom->focus_gone, *was = dom->focus_taken;
+    dom->focus_gone = dom->focus_taken = NULL;
+    if (gone == NULL && dom->focused != NULL && dom->focused == was) {
         gone = dom->focused;
         dom->focused = NULL;
     }
+    if (was != NULL) os64_html_release(dom->document, was);
     bits_clear_all(dom, gone);
     bits_relight(dom);
     if (gone == NULL) return;
@@ -960,11 +971,12 @@ void d_focus_drain(os64_dom_t *dom)
 {
     if (dom->focused != NULL) os64_html_release(dom->document, dom->focused);
     if (dom->focus_gone != NULL) os64_html_release(dom->document, dom->focus_gone);
+    if (dom->focus_taken != NULL) os64_html_release(dom->document, dom->focus_taken);
     for (size_t k = 0; k < dom->focus_chain_n; k++) os64_html_release(dom->document, dom->focus_chain[k]);
     d_free(dom, dom->focus_chain);
     d_free(dom, dom->focus_spare);
     dom->focus_chain = dom->focus_spare = NULL;
     dom->focus_chain_n = dom->focus_chain_cap = 0;
-    dom->focused = dom->focus_gone = dom->focus_within = NULL;
+    dom->focused = dom->focus_gone = dom->focus_within = dom->focus_taken = NULL;
     dom->focus_removed = false;
 }

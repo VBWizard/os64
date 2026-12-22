@@ -794,7 +794,11 @@ static void queue_release(os64_dom_t *dom, DElementQueue *q)
 
 /* The focus fixup the outermost pop owes (FOCUS.md § 5): a removal a
  * member's consumer noted during the call, in any document of the agent's
- * cluster, is answered before the call returns. */
+ * cluster, is answered before the call returns. The pop answers it BEFORE
+ * the reactions the call queued as well as after them (Chrome's m13): a
+ * disconnectedCallback hears the removed element already blurred, and a
+ * focus it makes is its own, never taken for the removed one; what the
+ * reactions themselves remove is answered after them. */
 static int focus_fixups(os64_dom_t *dom, JSContext *ctx, int status)
 {
     if (dom->custom->agent->depth != 0 || status < 0) return status;
@@ -821,6 +825,7 @@ int d_reactions_pop(os64_dom_t *dom, JSContext *ctx)
         d_free(dom, q.items);
         return focus_fixups(dom, ctx, 0);
     }
+    (void)focus_fixups(dom, ctx, 0);
     /* A member that threw still runs its reactions, then throws: the
      * exception is set aside meanwhile. One the runtime made uncatchable is
      * never taken, and nothing more runs. */

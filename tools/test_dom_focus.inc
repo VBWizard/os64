@@ -990,10 +990,80 @@ static void dom_focus_within_chain_cases(void)
     fixture_free(&f);
 }
 
+/* m13 (Chrome 159): the removal fixup runs at the outermost reactions pop
+ * BEFORE the reactions the call queued, so a disconnectedCallback hears
+ * the removed element already blurred and a focus it makes is its own: a
+ * wrapper moved or removed while its input holds the focus, the callback
+ * focusing another input, the same input again, or another input it then
+ * removes; and the moved input's neighbours with no callback (blur() and
+ * focus() after the move or the removal), and two wrappers one call takes
+ * out. An element a removal left out of the tree has its blur heard on
+ * itself (hear): the fixup sends it there after the removal, where
+ * Chrome's is sent before and reaches the document too (DEBTS). Then a
+ * move the host made, which waits for the step. */
+static void dom_focus_fixup_reaction_cases(void)
+{
+    DomFixture f = focus_fixture(true);
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, STORAGE_ASSERT FOCUS_LOG FOCUS_STATE
+        "globalThis.onDis=null;"
+        "customElements.define('x-w',class extends HTMLElement{disconnectedCallback(){"
+        "log.push('dcb '+this.id);if(onDis)onDis(this)}});"
+        "globalThis.box=document.createElement('div');globalThis.p3=document.createElement('div');"
+        "document.body.append(box,p3);"
+        "globalThis.build=()=>{onDis=null;box.innerHTML="
+        "'<x-w id=w1><input id=ma></x-w><input id=mb><x-w id=w2><input id=mc></x-w>';p3.textContent='';"
+        "globalThis.ma=$('ma');globalThis.mb=$('mb');globalThis.mc=$('mc');ma.focus();take()};"
+        "const A='blur ma rel - act body|focusout ma rel - act body';"
+        "build();onDis=()=>mb.focus();p3.append($('w1'));"
+        "is(take(),A+'|dcb w1|focus mb rel - act mb|focusin mb rel - act mb','m13 a wrapper moved, its callback focuses b');"
+        "is(document.activeElement,mb,'m13 b keeps the focus');is(st(mb)+'/'+st(ma)+'/'+st(p3)+'/'+st(box),'FVW///W',"
+        "'m13 b holds the bits, a and its new place none');"
+        "build();hear(ma);onDis=()=>mb.focus();$('w1').remove();"
+        "is(take(),A+'|dcb w1|focus mb rel - act mb|focusin mb rel - act mb','m13 a wrapper removed, its callback focuses b');"
+        "is(document.activeElement,mb,'m13 b keeps the focus after a removal');"
+        "build();p3.append($('w1'));is(take(),A+'|dcb w1','m13 a wrapper moved');"
+        "is(document.activeElement,document.body,'m13 a wrapper moved: nothing focused');"
+        "build();onDis=()=>ma.focus();p3.append($('w1'));"
+        "is(take(),A+'|dcb w1|focus ma rel - act ma|focusin ma rel - act ma','m13 the callback focuses a again');"
+        "is(document.activeElement,ma,'m13 a focused again');is(st(p3)+st(box),'W','m13 the chain from its new place');"
+        "build();hear(ma);hear(mb);onDis=w=>{if(w.id==='w1'){mb.focus();mb.remove()}};$('w1').remove();"
+        "is(take(),A+'|dcb w1|focus mb rel - act mb|focusin mb rel - act mb|blur mb rel - act body|focusout mb rel - act body',"
+        "'m13 the callback focuses b, then removes it');"
+        "is(document.activeElement,document.body,'m13 b removed too');"
+        "build();hear(ma);onDis=w=>{if(w.id==='w1')mc.focus()};box.replaceChildren();"
+        "is(take(),A+'|dcb w1|dcb w2','m13 two wrappers one call takes out');"
+        "is(document.activeElement,document.body,'m13 c was out of the tree');"
+        "build();p3.append(ma);ma.focus();"
+        "is(take(),A+'|focus ma rel - act ma|focusin ma rel - act ma','m13 the input moved, then focus() on it');"
+        "is(document.activeElement,ma,'m13 focused in its new place');"
+        "build();hear(ma);ma.remove();p3.append(ma);ma.focus();"
+        "is(take(),A+'|focus ma rel - act ma|focusin ma rel - act ma','m13 removed, put back, focus() on it');"
+        "build();p3.append(ma);ma.blur();is(take(),A,'m13 the input moved, then blur()');"
+        "build();hear(ma);ma.remove();ma.blur();is(take(),A,'m13 the input removed, then blur()');"
+        "box.remove();p3.remove();",
+        "focus: m13, the fixup before the call's reactions");
+    /* A move no script verb made (the host's) is answered at the step: a
+     * focus a script made in between keeps the focus through it, the step
+     * letting go only the element the move took. */
+    dom_script(&f, STORAGE_ASSERT "$('b').focus();", "focus: the field the host will move");
+    const os64_html_node_t *b = native_id(f.document->document, "b"), *c = native_id(f.document->document, "c");
+    check(b != NULL && c != NULL && b->parent != NULL &&
+              os64_html_insert(f.document, (os64_html_node_t *)b->parent, (os64_html_node_t *)b, NULL) >= 0,
+          "focus: the host moves the focused field");
+    dom_script(&f, STORAGE_ASSERT "$('c').focus();take();", "focus: a script focuses another after the move");
+    focus_state_step(&f, true, "focus: the step answers the host's move");
+    dom_script(&f, STORAGE_ASSERT "is(take(),'','the step blurs nothing');is(document.activeElement,$('c'),'c kept');"
+               "is(st('c')+'/'+st('b'),'FVW/','c keeps its bits');",
+               "focus: a focus made after the host's move is not let go for it");
+    fixture_free(&f);
+}
+
 static void dom_focus_cases(void)
 {
     dom_focus_state_cases();
     dom_focus_within_chain_cases();
+    dom_focus_fixup_reaction_cases();
     dom_focus_detach_case();
     dom_focus_host_blur_case();
     dom_focus_label_origin_case();
