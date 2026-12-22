@@ -641,7 +641,7 @@ Review 1 adds the differences its forms make on purpose:
 19. **`HTMLTemplateElement.shadowRootMode` is absent**, where Chrome 159
     reflects it. `hasOwnProperty("shadowRootMode")` is how pages and
     polyfills learn that the document parser makes declarative shadow
-    roots, and yonder's does not yet, so a page that trusted the name would
+    roots, and yonder's makes none, so a page that trusted the name would
     leave its components inside inert templates. It returns with the
     document parser's declarative roots (DEBTS.md). The other five
     shadowroot reflections are there.
