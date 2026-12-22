@@ -337,8 +337,9 @@ void yonder_paint_set_top(const os64_html_node_t *element);
 extern int32_t yonder_paint_groups_open;
 
 // One of `box`'s boxes — its border box `rect` (in any coordinates), or
-// the padding or content box inside it. A percentage padding counts as
-// none, as content_of's does; TEXT is the border box.
+// the padding or content box inside it: the content box layout placed, or
+// for a span's piece the style's border and px padding, a percentage
+// padding counting as none; TEXT is the border box.
 os64_gui_rect_t yonder_box_edge(const flow_box_t *box, os64_gui_rect_t rect, flow_edge_t edge);
 
 // Whether `box`'s visibility lets the painter draw it at all: visible, or

@@ -271,8 +271,16 @@ wide plus the face's widest extent less one average, Blink's formula:
 `size × avg + (max − avg)`, where `avg` is the face's OS/2 average advance
 ROUNDED to a whole pixel and `max` its bounding box's width; a face with
 no average of its own (the average then the advance of its '0') adds no
-`max − avg`, as Blink adds it only for a face with one. One normal line
-tall. A textarea is `cols × avg` of its monospace face plus 15px
+`max − avg`, as Blink adds it only for a face with one. One line tall
+(a textarea's `rows` lines), the height ROUNDED to a whole pixel as the
+average is: a fractional height is snapped where the box lands, so equal
+fields down a form would differ by a pixel by their place. Chrome's
+height is a fraction (15.5px), which asks for no direction, only the line
+as near as a whole pixel comes: within half a pixel of the text the field
+holds. DejaVu's normal line at
+the default size is 17.44px (FreeType's whole-pixel ascent and descent at
+13px, scaled), so a field is 17px tall against Chrome's 15.5, a DEBTS
+row. A textarea is `cols × avg` of its monospace face plus 15px
 (Chrome reserves its scrollbar's width) by `rows` lines. An author width
 or height wins, `box-sizing` honoured, and the size, a default or the
 author's, is held by `min-` and `max-width` and `-height` as CSS 2.1

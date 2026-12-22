@@ -600,6 +600,15 @@ static void paint_cases(void)
                     200, (os64_gui_rect_t){0, 0, 200, 100}, true,
                     "fill 0 0 200 100 #fefefe\n"
                     "fill 1 1 2 2 #ff0000\n");
+    // A percentage padding is cut where layout put the content: 10% of the
+    // 200px page is 20px a side.
+    paint_page_case("a colour is cut to the content box a percentage padding placed",
+                    "<!doctype html><style>body { margin: 0 } div { width: 4px; height: 2px;"
+                    " padding: 10%; background: #ff0000; background-clip: content-box }"
+                    "</style><div></div>",
+                    200, (os64_gui_rect_t){0, 0, 200, 100}, true,
+                    "fill 0 0 200 100 #fefefe\n"
+                    "fill 20 20 4 2 #ff0000\n");
     // A colour stop left out is spread between the COLOUR stops round it,
     // not from a hint (§ 3.5.3): white sits at 50%, so black to white is
     // bent by the hint at 10% (a fifth of its stretch: f^(ln 0.5 / ln 0.2))

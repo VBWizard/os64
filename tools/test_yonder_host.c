@@ -2162,8 +2162,10 @@ static void background_size_cases(void)
         edged.border_width[k] = 2 * 64;
         edged.padding[k] = (flow_length_t){FLOW_LENGTH_PX, 3 * 64, 0};
     }
+    // A span's piece has no content box of its own, and takes the style's.
     flow_box_t box;
     memset(&box, 0, sizeof(box));
+    box.kind = FLOW_BOX_SPAN;
     box.style = &edged;
     os64_gui_rect_t pad = yonder_box_edge(&box, area, FLOW_EDGE_PADDING);
     os64_gui_rect_t content = yonder_box_edge(&box, area, FLOW_EDGE_CONTENT);
@@ -2174,6 +2176,18 @@ static void background_size_cases(void)
            content.x == 15 && content.y == 25 && content.w == 90 && content.h == 70, NULL);
     expect("edge: the border box is the box",
            border.x == 10 && border.y == 20 && border.w == 100 && border.h == 80, NULL);
+    // Any other box's content edge is where layout put it, whatever its
+    // style says (a percentage padding resolved, here 8 and 6 a side), as
+    // insets of its own border box applied to the rect asked about.
+    box.kind = FLOW_BOX_BLOCK;
+    box.rect = (os64_gui_rect_t){500, 600, 100, 80};
+    box.content = (os64_gui_rect_t){510, 608, 80, 64};
+    content = yonder_box_edge(&box, area, FLOW_EDGE_CONTENT);
+    pad = yonder_box_edge(&box, area, FLOW_EDGE_PADDING);
+    expect("edge: a placed box's content box is layout's",
+           content.x == 20 && content.y == 28 && content.w == 80 && content.h == 64, NULL);
+    expect("edge: a placed box's padding box is still inside the borders",
+           pad.x == 12 && pad.y == 22 && pad.w == 96 && pad.h == 76, NULL);
 }
 
 // ── A download's name (download.h) ───────────────────────────────────────

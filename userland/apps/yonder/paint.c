@@ -314,10 +314,28 @@ os64_gui_rect_t yonder_box_edge(const flow_box_t *box, os64_gui_rect_t rect, flo
         return rect;
     const flow_style_t *s = box->style;
     int64_t e[4];
-    for (int k = 0; k < 4; k++) {
-        e[k] = px(s->border_width[k]);
-        if (edge == FLOW_EDGE_CONTENT && s->padding[k].kind == FLOW_LENGTH_PX)
-            e[k] += px(s->padding[k].value);
+    // The content edge is where layout put the content, a percentage or em
+    // padding resolved, taken as insets of the border box so `rect` may be
+    // in any coordinates. A span's piece, a line, a text run and a marker
+    // have no content box of their own (flow_box_t.content), so a span's
+    // piece takes the style's border and px padding, a percentage padding
+    // counting as none.
+    bool placed = box->kind != FLOW_BOX_SPAN && box->kind != FLOW_BOX_LINE &&
+                  box->kind != FLOW_BOX_TEXT && box->kind != FLOW_BOX_MARKER;
+    if (edge == FLOW_EDGE_CONTENT && placed) {
+        os64_gui_rect_t b = box->rect, c = box->content;
+        e[FLOW_LEFT] = (int64_t)c.x - b.x;
+        e[FLOW_TOP] = (int64_t)c.y - b.y;
+        e[FLOW_RIGHT] = ((int64_t)b.x + b.w) - ((int64_t)c.x + c.w);
+        e[FLOW_BOTTOM] = ((int64_t)b.y + b.h) - ((int64_t)c.y + c.h);
+        for (int k = 0; k < 4; k++)
+            e[k] = max64(0, e[k]);
+    } else {
+        for (int k = 0; k < 4; k++) {
+            e[k] = px(s->border_width[k]);
+            if (edge == FLOW_EDGE_CONTENT && s->padding[k].kind == FLOW_LENGTH_PX)
+                e[k] += px(s->padding[k].value);
+        }
     }
     int64_t w = max64(0, (int64_t)rect.w - e[FLOW_LEFT] - e[FLOW_RIGHT]);
     int64_t h = max64(0, (int64_t)rect.h - e[FLOW_TOP] - e[FLOW_BOTTOM]);

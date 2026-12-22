@@ -172,7 +172,7 @@ static void field_cases(void)
     // which a zoom of two makes a whole device pixel.
     field_box("field: a face with no average of its own adds no extent",
               "<!doctype html><style>input{font-family:no-average,sans-serif}</style><input>", 2000,
-              "      atomic input 16 16 296 45 control 0\n");
+              "      atomic input 16 16 296 46 control 0\n");
     field_box("field: a textarea's columns and rows", "<!doctype html><textarea cols=10 rows=4></textarea>",
               0, "      atomic textarea 8 8 91 73 control 0\n");
     field_box("field: a larger font is a wider field",
@@ -188,7 +188,7 @@ static void field_cases(void)
               "<!doctype html><style>input{width:50px}</style><input type=search>", 0,
               "      atomic input 8 8 50 23 control 0\n");
     field_box("field: at a zoom, the same field in device pixels", "<!doctype html><input>", 2000,
-              "      atomic input 16 16 302 45 control 0\n");
+              "      atomic input 16 16 302 46 control 0\n");
 
     // An atomic inline's width and height are its content box's, which its
     // line places inside the border and the padding of whatever length kind
@@ -242,6 +242,19 @@ static void field_cases(void)
     for (int32_t k = 0; k < F_ARRAY(kLimitWants); k++) {
         field_computed(kLimitWants[k].what, kLimits, kLimitWants[k].id, GARB_WIDTH, kLimitWants[k].w);
         field_computed(kLimitWants[k].what, kLimits, kLimitWants[k].id, GARB_HEIGHT, kLimitWants[k].h);
+    }
+
+    // Equal fields are one height wherever they sit: stacked a line apart,
+    // as ua.html's rows are, each starts at another fraction of a pixel,
+    // and none is a pixel taller than the others.
+    static const char kStack[] =
+        "<!doctype html><input id=a><br><input id=b disabled><br><input id=c><br><input id=d type=number>"
+        "<br><input id=e><br><input id=f value=x><br><input id=g>";
+    static const char *const kStackIds[] = {"a", "b", "c", "d", "e", "f", "g"};
+    for (int32_t k = 0; k < F_ARRAY(kStackIds); k++) {
+        char what[96];
+        snprintf(what, sizeof(what), "stacked: field %s is the others' height", kStackIds[k]);
+        field_computed(what, kStack, kStackIds[k], GARB_HEIGHT, "17px");
     }
 
     // A fieldset's `disabled` restyles the field inside it, though no rule

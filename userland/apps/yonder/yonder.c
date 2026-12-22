@@ -28790,9 +28790,7 @@ static const os64_html_node_t *element_in(Page *p, const flow_box_t *b, int32_t 
         *boxed = owner != NULL ? element_of(doc, owner->node) : NULL;
     // Where in the picture: the point taken into the box, through any
     // transform it is drawn through, and then into the content box the
-    // painter draws the picture in. That is yonder_box_edge's, not the
-    // box's `content`, which libflow leaves empty on an inline picture's
-    // atom.
+    // painter draws the picture in, yonder_box_edge's.
     flow_point_t at;
     bool in = flow_box_point(b, page_scroll(p), dx, dy, &at);
     os64_gui_rect_t content = yonder_box_edge(b, b->rect, FLOW_EDGE_CONTENT);

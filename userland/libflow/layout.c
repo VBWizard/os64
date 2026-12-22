@@ -632,7 +632,13 @@ static int64_t positive_attr(const os64_html_node_t *node, const char *name, int
 // pixel: its error then has one direction, exact at the default size and
 // never wider than Chrome's at any size measured, so a field never
 // overflows a container Chrome's fits. The line is the style's line height,
-// the face's own where it is normal.
+// the face's own where it is normal, and the height, a line or a
+// textarea's rows of lines, is ROUNDED to a whole CSS pixel as the
+// average is, because a fractional height has its edges snapped where the
+// box lands: equal fields stacked down a form would differ by a pixel by
+// their place. Chrome's height is a fraction (15.5px), which asks for no
+// direction, only the line as near as a whole pixel comes: within half a
+// pixel of the text line the field holds.
 static void text_field_size(L *l, const os64_html_node_t *node, const flow_style_t *s, Replaced *r)
 {
     Fonts f;
@@ -661,13 +667,13 @@ static void text_field_size(L *l, const os64_html_node_t *node, const flow_style
     case FLOW_LINE_NUMBER: line = mul_div(s->font_size, s->line_height.value, 1000); break;
     default: line = mul_div(f.info.line_height, s->font_size, opened); break;
     }
-    if (node->tag == OS64_HTML_TAG_TEXTAREA) {
+    bool area = node->tag == OS64_HTML_TAG_TEXTAREA;
+    whole = (mul_div(line, area ? positive_attr(node, "rows", 2) * 1000 : 1000, z) + 32) / 64;
+    r->h = f_css_units(l->env, whole > 0 ? whole : 1);
+    if (area)
         r->w = positive_attr(node, "cols", 20) * avg + f_css_units(l->env, 15);
-        r->h = positive_attr(node, "rows", 2) * line;
-    } else {
+    else
         r->w = positive_attr(node, "size", 20) * avg + (extent_term ? extent - avg : 0);
-        r->h = line;
-    }
 }
 
 // A replaced box's size, against a containing block `cbw` wide and `cbh`
