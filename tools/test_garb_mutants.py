@@ -781,6 +781,15 @@ mutants = [
     ('kind-a-face-reads-no-src', CASCADE,
      '{"font-family", "src", "font-weight", "font-style", "unicode-range"}',
      '{"font-family", "font-weight", "font-style", "unicode-range"}', WRITERS),
+    # The placeholder's prefixed name is the placeholder (FORMS_PAINT.md's
+    # P2), written back as it was named.
+    ('the-prefixed-placeholder-is-unknown', SELECT,
+     '    {"-webkit-input-placeholder", GARB_PSEUDO_PLACEHOLDER},\n',
+     '', 'tools/test_garb_host.sh --placeholder'),
+    ('the-prefixed-placeholder-is-written-plain', SELECT,
+     '                garb_out_text(o, kPseudoElements[x->pseudo_name].name);',
+     '                garb_out_text(o, kPseudoElements[x->pseudo == GARB_PSEUDO_PLACEHOLDER ? 5 : x->pseudo_name].name);',
+     WRITERS),
 ]
 
 caught, missed, unbuilt = [], [], []

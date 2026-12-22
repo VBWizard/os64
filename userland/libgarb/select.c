@@ -62,6 +62,9 @@ typedef struct {
     // How many of the last compound's simple selectors stand before its
     // pseudo-element (the user-action classes may stand after it).
     int32_t pseudo_at;
+    // The pseudo-element's name, an index into kPseudoElements: an alias
+    // is written back as it was written, as Chrome serializes it.
+    uint8_t pseudo_name;
 } Complex;
 
 struct List {
@@ -325,13 +328,21 @@ static const struct {
     {"first-line", GARB_PSEUDO_FIRST_LINE}, {"first-letter", GARB_PSEUDO_FIRST_LETTER},
     {"marker", GARB_PSEUDO_MARKER}, {"placeholder", GARB_PSEUDO_PLACEHOLDER},
     {"selection", GARB_PSEUDO_SELECTION}, {"backdrop", GARB_PSEUDO_BACKDROP},
+    // The prefixed name Chrome and Safari answer to as the placeholder
+    // itself: alone, in a list beside `::placeholder`, or both in one sheet,
+    // where the later of two equal rules wins.
+    {"-webkit-input-placeholder", GARB_PSEUDO_PLACEHOLDER},
 };
 
-static bool pseudo_element_named(const char *s, size_t n, garb_pseudo_t *out)
+// The pseudo-element `s` names, and its name's index in kPseudoElements
+// (`name`, when not NULL).
+static bool pseudo_element_named(const char *s, size_t n, garb_pseudo_t *out, uint8_t *name)
 {
     for (size_t k = 0; k < sizeof(kPseudoElements) / sizeof(kPseudoElements[0]); k++)
         if (ascii_ieq(s, n, kPseudoElements[k].name)) {
             *out = kPseudoElements[k].which;
+            if (name != NULL)
+                *name = (uint8_t)k;
             return true;
         }
     return false;
@@ -516,8 +527,10 @@ static bool parse_pseudo_function(Cur *c, const garb_value_t *f, Simple *s)
 }
 
 // One compound selector. False when none was there or it is invalid. A
-// pseudo-element sets `*pseudo`, and `*pseudo_at` to where it stands.
-static bool parse_compound(Cur *c, Compound *cp, garb_pseudo_t *pseudo, int32_t *pseudo_at)
+// pseudo-element sets `*pseudo`, `*pseudo_at` to where it stands and
+// `*pseudo_name` to its name (Complex.pseudo_name).
+static bool parse_compound(Cur *c, Compound *cp, garb_pseudo_t *pseudo, int32_t *pseudo_at,
+                           uint8_t *pseudo_name)
 {
     const garb_value_t *t = peek(c, 0);
     // The type selector, with its namespace prefix if any.
@@ -601,7 +614,7 @@ static bool parse_compound(Cur *c, Compound *cp, garb_pseudo_t *pseudo, int32_t 
                     continue;
                 }
                 if (w == NULL || w->kind != GARB_IDENT || *pseudo != GARB_PSEUDO_NONE ||
-                    !pseudo_element_named(w->text, w->len, pseudo))
+                    !pseudo_element_named(w->text, w->len, pseudo, pseudo_name))
                     return false;
                 *pseudo_at = cp->n;
                 c->i += 3;
@@ -613,13 +626,15 @@ static bool parse_compound(Cur *c, Compound *cp, garb_pseudo_t *pseudo, int32_t 
             if (u->kind == GARB_IDENT) {
                 // CSS 2's single-colon spellings of four pseudo-elements.
                 garb_pseudo_t legacy;
+                uint8_t legacy_name;
                 if ((ascii_ieq(u->text, u->len, "before") || ascii_ieq(u->text, u->len, "after") ||
                      ascii_ieq(u->text, u->len, "first-line") ||
                      ascii_ieq(u->text, u->len, "first-letter")) &&
-                    pseudo_element_named(u->text, u->len, &legacy)) {
+                    pseudo_element_named(u->text, u->len, &legacy, &legacy_name)) {
                     if (*pseudo != GARB_PSEUDO_NONE)
                         return false;
                     *pseudo = legacy;
+                    *pseudo_name = legacy_name;
                     *pseudo_at = cp->n;
                     c->i += 2;
                     any = true;
@@ -733,7 +748,7 @@ static bool parse_complex(Cur *c, bool relative, Complex *x)
     for (;;) {
         Compound cp = {0};
         cp.left = next;
-        if (!parse_compound(c, &cp, &x->pseudo, &x->pseudo_at))
+        if (!parse_compound(c, &cp, &x->pseudo, &x->pseudo_at, &x->pseudo_name))
             return false;
         if (!p_push(c->p, (void **)&x->c, &x->n, &x->cap, sizeof(cp), &cp))
             return false;
@@ -944,12 +959,10 @@ static void write_complex(garb_out_t *o, const Complex *x)
             garb_out_text(o, combinator_text(cp->left));
         bool element = k == x->n - 1 && x->pseudo != GARB_PSEUDO_NONE && x->pseudo != GARB_PSEUDO_SLOTTED;
         for (int32_t j = 0; j <= cp->n; j++) {
-            if (element && j == x->pseudo_at)
-                for (size_t e = 0; e < sizeof(kPseudoElements) / sizeof(kPseudoElements[0]); e++)
-                    if (kPseudoElements[e].which == x->pseudo) {
-                        garb_out_text(o, "::");
-                        garb_out_text(o, kPseudoElements[e].name);
-                    }
+            if (element && j == x->pseudo_at) {
+                garb_out_text(o, "::");
+                garb_out_text(o, kPseudoElements[x->pseudo_name].name);
+            }
             if (j < cp->n)
                 write_simple(o, &cp->s[j]);
         }

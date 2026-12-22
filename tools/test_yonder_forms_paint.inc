@@ -197,6 +197,9 @@ static void fp_no_allocation(bool modern);
 static void fp_frame_round(bool modern);
 static void fp_frame_focus(bool modern);
 static void fp_placeholder(bool modern);
+static void fp_placeholder_cut(bool modern);
+static void fp_placeholder_blend(bool modern);
+static void fp_placeholder_changes(bool modern);
 static void fp_frame_placeholder(bool modern);
 static void fp_planes(void);
 static void fp_damage(void);
@@ -213,6 +216,11 @@ static void forms_paint_cases(void)
     fp_no_allocation(false);
     fp_placeholder(true);
     fp_placeholder(false);
+    fp_placeholder_cut(true);
+    fp_placeholder_blend(true);
+    fp_placeholder_blend(false);
+    fp_placeholder_changes(true);
+    fp_placeholder_changes(false);
     if (s_frames_switch) {
         uint64_t started_cycles = s_started_cycles;
         int64_t started_us = s_started_us, step_was = clock_step;
@@ -606,9 +614,15 @@ static void fp_placeholder(bool modern)
     fp_paint();
     check(g.ui.focus == b->w && fp_ink(b, FP_RED) > 10,
           fp_name(name, sizeof(name), "a focused empty field draws its placeholder"));
+    // The field's rect cleared to the page's green first, so the red
+    // counted is what this paint drew.
+    for (int32_t j = br.y; j < br.y + br.h; j++)
+        for (int32_t i = br.x; i < br.x + br.w; i++)
+            fp_screen.surf.pixels[(size_t)j * fp_screen.surf.pitch_px + (size_t)i] = 0x00ff00u;
     size_t was = attempts;
     os64_ui_paint_widget_at(&g.ui, b->w, &fp_screen.surf, b->w->bounds, g.view.bounds);
-    check(attempts == was, fp_name(name, sizeof(name), "a paint of an empty field's placeholder allocates nothing"));
+    check(attempts == was && fp_ink(b, FP_RED) > 10,
+          fp_name(name, sizeof(name), "a paint of an empty field's placeholder draws it and allocates nothing"));
     fp_key('k', 0x25);
     fp_paint();
     check(strcmp(b->text, "k") == 0 && fp_ink(b, FP_RED) == 0,
@@ -617,6 +631,208 @@ static void fp_placeholder(bool modern)
     fp_paint();
     check(b->text[0] == '\0' && fp_ink(b, FP_RED) > 10,
           fp_name(name, sizeof(name), "a field typed into and cleared draws its placeholder again"));
+    fp_end();
+}
+
+/* Colour `c` laid at `alpha` of 255 over `paper`, os64_draw_blend's sum. */
+static uint32_t fp_over(uint32_t c, uint32_t alpha, uint32_t paper)
+{
+    uint32_t out = 0;
+    for (int s = 0; s < 24; s += 8) {
+        uint32_t ink = (c >> s) & 0xff, under = (paper >> s) & 0xff;
+        out |= ((ink * alpha + under * (255 - alpha) + 127) / 255) << s;
+    }
+    return out;
+}
+
+/* The script's turns and the rebuild after them, until the page's DOM is
+ * shown, its widgets placed. */
+static void fp_settle(void)
+{
+    for (int i = 0; i < 5; i++) {
+        script_turn();
+        script_rebuild();
+    }
+}
+
+/* 10. The placeholder's edges (FORMS_PAINT.md § 5, P2). The text kept is
+ * cut at 511 bytes at a character's start: a 2-byte character across the
+ * cap goes whole, a 4-byte one cut after 1, 2 or 3 bytes goes whole, and
+ * one that ends at the cap is kept; an attribute of line breaks alone is
+ * no placeholder. */
+#define FP_CUTS 7
+static void fp_placeholder_cut(bool modern)
+{
+    static const struct {
+        int32_t as;
+        const char *tail;
+        size_t kept;
+    } kCuts[FP_CUTS] = {
+        {510, "\xc3\xa9", 510},              // a 2-byte character across the cap
+        {509, "\xc3\xa9", 511},              // a 2-byte character ending at it
+        {510, "\xf0\x9f\x98\x80", 510},      // a 4-byte character cut after 1 byte
+        {509, "\xf0\x9f\x98\x80", 509},      // after 2
+        {508, "\xf0\x9f\x98\x80", 508},      // after 3
+        {507, "\xf0\x9f\x98\x80", 511},      // ending at the cap
+        {0, "&#10;&#13;&#10;", 0},           // line breaks alone
+    };
+    char name[160];
+    size_t cap = 2048 + FP_CUTS * 700;
+    char *html = os64_malloc(cap), *at = html;
+    at += snprintf(at, cap, "<!doctype html><style>body{margin:0;background:#0f0}"
+                            "input{position:absolute;left:20px;width:300px;height:24px;margin:0}"
+                            ".r::placeholder{color:rgb(200,0,0)}</style>");
+    for (int k = 0; k < FP_CUTS; k++) {
+        at += snprintf(at, cap - (size_t)(at - html), "<input id=c%d class=r style=top:%dpx placeholder=\"", k,
+                       10 + 40 * k);
+        for (int32_t i = 0; i < kCuts[k].as; i++)
+            *at++ = 'a';
+        at += snprintf(at, cap - (size_t)(at - html), "%s\">", kCuts[k].tail);
+    }
+    fp_begin(html, modern);
+    os64_free(html);
+    fp_paint();
+    for (int k = 0; k < FP_CUTS; k++) {
+        char id[16];
+        snprintf(id, sizeof(id), "c%d", k);
+        FormWidget *fw = probe_field(id);
+        bool ok = fw != NULL && fw->placeholder_len == kCuts[k].kept && strlen(fw->placeholder) == kCuts[k].kept;
+        if (ok && kCuts[k].kept > (size_t)kCuts[k].as)
+            ok = strcmp(fw->placeholder + kCuts[k].as, kCuts[k].tail) == 0;
+        if (ok && kCuts[k].kept == 0)
+            ok = fw->u.field.placeholder == NULL && fp_ink(fw, FP_RED) == 0;
+        char what[100];
+        snprintf(what, sizeof(what), "the placeholder kept: %s",
+                 k == 0   ? "a 2-byte character across the cap is left out"
+                 : k == 1 ? "a 2-byte character ending at the cap is kept"
+                 : k == 2 ? "a 4-byte character cut after 1 byte is left out"
+                 : k == 3 ? "a 4-byte character cut after 2 bytes is left out"
+                 : k == 4 ? "a 4-byte character cut after 3 bytes is left out"
+                 : k == 5 ? "a 4-byte character ending at the cap is kept"
+                          : "an attribute of line breaks alone shows none");
+        check(ok, fp_name(name, sizeof(name), what));
+        if (!ok)
+            printf("  %s: kept %zu, wanted %zu\n", id, fw != NULL ? fw->placeholder_len : (size_t)0,
+                   kCuts[k].kept);
+    }
+    fp_end();
+}
+
+/* 11. A colour that is not opaque is laid over the background the field
+ * is painted on: the field's own when it is enabled, the disabled one when
+ * it is disabled or readonly (yonder disables the widget for either). A
+ * password field draws its placeholder while empty and none once typed
+ * into. The red is rgba(200,0,0,.5). */
+static void fp_placeholder_blend(bool modern)
+{
+    char name[160];
+    fp_begin("<!doctype html><style>body{margin:0;background:#0f0}"
+             "input{position:absolute;left:20px;width:300px;height:30px;margin:0}"
+             ".t::placeholder{color:rgba(200,0,0,.5)}.r::placeholder{color:rgb(200,0,0)}</style>"
+             "<input id=en class=t style=top:20px placeholder=WWWWWWWW>"
+             "<input id=dis class=t style=top:70px placeholder=WWWWWWWW disabled>"
+             "<input id=ro class=t style=top:120px placeholder=WWWWWWWW readonly>"
+             "<input id=pw class=r type=password style=top:170px placeholder=WWWWWWWW>",
+             modern);
+    FormWidget *en = probe_field("en"), *dis = probe_field("dis"), *ro = probe_field("ro"), *pw = probe_field("pw");
+    const flow_box_t *box = flow_box_for(g.page.tree, probe_id("en"));
+    if (en == NULL || dis == NULL || ro == NULL || pw == NULL || box == NULL) {
+        check(false, fp_name(name, sizeof(name), "the translucent placeholder page's fields have widgets"));
+        fp_end();
+        return;
+    }
+    fp_paint();
+    uint32_t alpha = flow_alpha(box->style->placeholder_color);
+    uint32_t over_field = fp_over(FP_RED, alpha, g.ui.theme.field_bg & 0xffffffu);
+    uint32_t over_disabled = fp_over(FP_RED, alpha, g.ui.theme.disabled_bg & 0xffffffu);
+    os64_gui_rect_t r = en->w->bounds;
+    int32_t en_right = fp_count(r.x + 4, r.y + 4, r.w - 8, r.h - 8, over_field, 1);
+    int32_t en_wrong = fp_count(r.x + 4, r.y + 4, r.w - 8, r.h - 8, over_disabled, 8);
+    check(alpha > 100 && alpha < 160 && en_right > 10 && en_wrong == 0,
+          fp_name(name, sizeof(name), "a translucent placeholder is laid over an enabled field's background"));
+    r = dis->w->bounds;
+    int32_t dis_right = fp_count(r.x + 4, r.y + 4, r.w - 8, r.h - 8, over_disabled, 1);
+    int32_t dis_wrong = fp_count(r.x + 4, r.y + 4, r.w - 8, r.h - 8, over_field, 8);
+    check(dis_right > 10 && dis_wrong == 0,
+          fp_name(name, sizeof(name), "a translucent placeholder is laid over a disabled field's background"));
+    r = ro->w->bounds;
+    int32_t ro_right = fp_count(r.x + 4, r.y + 4, r.w - 8, r.h - 8, over_disabled, 1);
+    int32_t ro_wrong = fp_count(r.x + 4, r.y + 4, r.w - 8, r.h - 8, over_field, 8);
+    check(ro_right > 10 && ro_wrong == 0,
+          fp_name(name, sizeof(name), "a translucent placeholder is laid over a readonly field's background"));
+    if (en_right <= 10 || en_wrong != 0 || dis_right <= 10 || dis_wrong != 0 || ro_right <= 10 || ro_wrong != 0)
+        printf("  alpha %u, over the field %06x: %d (%d of the other); over disabled %06x: %d (%d); readonly %d (%d)\n",
+               (unsigned)alpha, (unsigned)over_field, (int)en_right, (int)en_wrong, (unsigned)over_disabled,
+               (int)dis_right, (int)dis_wrong, (int)ro_right, (int)ro_wrong);
+    check(fp_ink(pw, FP_RED) > 10, fp_name(name, sizeof(name), "an empty password field draws its placeholder"));
+    os64_gui_rect_t pr = pw->w->bounds;
+    fp_click(pr.x + pr.w - 20, pr.y + pr.h / 2);
+    fp_key('k', 0x25);
+    fp_paint();
+    check(pw->u.field.len == 1 && fp_ink(pw, FP_RED) == 0,
+          fp_name(name, sizeof(name), "a password field typed into draws no placeholder"));
+    fp_end();
+}
+
+/* 12. A placeholder a script changes after load is the one drawn, and one
+ * it removes is drawn no more; a class that changes the ::placeholder's
+ * colour alone is drawn in the new colour, the restyle kept in the shown
+ * tree with no layout. The blue is rgb(0,0,200). */
+#define FP_BLUE 0x0000c8u
+static void fp_placeholder_changes(bool modern)
+{
+    char name[160];
+    fp_begin("<!doctype html><style>body{margin:0;background:#0f0}"
+             "input{position:absolute;left:20px;width:300px;height:30px;margin:0}"
+             ".r::placeholder{color:rgb(200,0,0)}.b::placeholder{color:rgb(0,0,200)}</style>"
+             "<input id=s class=r style=top:20px placeholder=WWWW>"
+             "<input id=k class=r style=top:70px placeholder=WWWWWWWW>"
+             "<script>var s=document.getElementById('s');"
+             "s.addEventListener('focus',function(){s.setAttribute('placeholder','MMMMMMMMMMMM')});"
+             "s.addEventListener('blur',function(){s.removeAttribute('placeholder')});</script>",
+             modern);
+    FormWidget *s = probe_field("s"), *k = probe_field("k");
+    if (s == NULL || k == NULL) {
+        check(false, fp_name(name, sizeof(name), "the changing placeholder page's fields have widgets"));
+        fp_end();
+        return;
+    }
+    fp_paint();
+    int32_t before = fp_ink(s, FP_RED);
+    os64_gui_rect_t sr = s->w->bounds;
+    fp_click(sr.x + sr.w - 20, sr.y + sr.h / 2);
+    fp_settle();
+    fp_paint();
+    int32_t changed = fp_ink(s, FP_RED);
+    check(strcmp(s->placeholder, "MMMMMMMMMMMM") == 0 && changed > before && before > 10,
+          fp_name(name, sizeof(name), "a placeholder a script changes after load is the one drawn"));
+    fp_click(700, 500);
+    fp_settle();
+    fp_paint();
+    check(s->placeholder_len == 0 && s->u.field.placeholder == NULL && fp_ink(s, FP_RED) == 0,
+          fp_name(name, sizeof(name), "a placeholder a script removes is drawn no more"));
+    if (changed <= before || s->placeholder_len != 0)
+        printf("  red ink %d before, %d changed; kept [%s]\n", (int)before, (int)changed, s->placeholder);
+
+    // The class set as a script's classList sets it, on the DOM. The
+    // restyle is kept in the shown tree and writes paint alone, and no box
+    // moves (s_ticks_moved counts a kept restyle that moved one).
+    uint64_t moved = s_ticks_moved;
+    os64_html_set_attr(g.page.way.doc, probe_id("k"), "class", "b", 1);
+    g.ui.any_dirty = false;
+    script_rebuild();
+    os64_gui_rect_t kr = k->w->bounds, met;
+    bool marked = false;
+    for (uint32_t i = 0; g.ui.any_dirty && i < g.ui.damage_count && !marked; i++)
+        marked = os64_rect_intersect(g.ui.damage[i], kr, &met);
+    bool kept = s_change.kept && s_change.kept_kind == FLOW_RESTYLE_PAINT && s_ticks_moved == moved;
+    fp_paint();
+    check(marked && kept && fp_ink(k, FP_BLUE) > 10 && fp_ink(k, FP_RED) == 0,
+          fp_name(name, sizeof(name),
+                  "a class changing the ::placeholder colour alone repaints the field, its restyle kept with no layout"));
+    if (!marked || !kept)
+        printf("  marked %d, kept %d (kind %d), boxes moved %lu\n", (int)marked, (int)s_change.kept,
+               (int)s_change.kept_kind, (unsigned long)(s_ticks_moved - moved));
     fp_end();
 }
 

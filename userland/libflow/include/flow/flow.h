@@ -91,8 +91,8 @@ static inline uint8_t flow_alpha(uint32_t colour)
     return (uint8_t)(255 - (colour >> 24));
 }
 
-// The user agent's placeholder colour (flow_style_t.placeholder_color): the
-// grey other browsers draw a text control's placeholder in.
+// The user agent's placeholder colour (flow_style_t.placeholder_color):
+// Chrome's grey for a text control's placeholder, #757575.
 #define FLOW_PLACEHOLDER_GREY 0x757575u
 
 // ── The computed style ──────────────────────────────────────────────────

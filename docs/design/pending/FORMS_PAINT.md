@@ -204,19 +204,22 @@ from it.
   Acceptance: t12 row 5 and fp1 D.
   *As built:* libflow lays each element's `::placeholder` rules over the
   UA grey (`FLOW_PLACEHOLDER_GREY`, Chrome's #757575) into
-  `flow_style_t.placeholder_color`; libgarb files the rules for `input`
-  and `textarea` and matches no `:placeholder-shown`. yonder hands a
+  `flow_style_t.placeholder_color`; libgarb files every `::placeholder`
+  rule, `::-webkit-input-placeholder`'s among them (Chrome's alias),
+  computes its winners for an `input` or a `textarea`, and matches no
+  `:placeholder-shown`. yonder hands a
   ghost its placeholder at each placement (`field_placeholder`): the
   attribute for a `<textarea>` and the text-like input types it applies
   to, its line breaks taken out, cut at a character's start to the
-  511 bytes its `FormWidget` keeps for the field to read, and a colour
-  that is not opaque laid over the field's paper, since the field draws
-  its text opaque; the widget is
+  511 bytes its `FormWidget` keeps for the field to read, and its colour
+  with how translucent it is; the widget is
   told only when the text or the colour changed. libui's field
   (`os64_ui_textfield_placeholder`) draws it from its start while the
-  value is empty, in the run slot the value's would use, and stages it
-  at a font change, so a paint of an empty field lays nothing out.
-  Its font and a textarea's lines are DEBTS rows.
+  value is empty, in the run slot the value's would use, its colour laid
+  over the background that paint fills the field with (a disabled
+  field's too), and stages it at a font change, so a paint of an empty
+  field lays nothing out. Its font, a textarea's lines and an unknown
+  `::-webkit-` pseudo-element in a list are DEBTS rows.
 - **P3, the field's look from its CSS**: the page's `frame()` draws the
   border and background and the widget only the content box's text,
   selection and caret; colour and font from the computed style; disabled

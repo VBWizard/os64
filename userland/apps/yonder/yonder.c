@@ -19660,8 +19660,8 @@ static bool control_has_placeholder(const os64_page_control_t *c)
 // the value is empty, focused or not; FORMS_PAINT.md § 5, P2): the
 // element's `placeholder` attribute with its line breaks taken out, as
 // HTML says for an input's, in the colour its ::placeholder gives
-// (flow_style_t.placeholder_color). The field draws its text opaque, so a
-// colour that is not is laid over the field's paper here. The widget is
+// (flow_style_t.placeholder_color), translucent or not: the field lays it
+// over the background it paints, a disabled field's included. The widget is
 // told only when the text or the colour changed, so a placement that
 // changes neither repaints nothing. A text longer than the buffer is cut at a
 // character's start. A <textarea>'s line breaks are taken out as well,
@@ -19683,19 +19683,15 @@ static void field_placeholder(FormWidget *fw, const flow_box_t *b)
             n--;
     }
     want[n] = '\0';
-    uint32_t colour = b->style->placeholder_color, paper = g.ui.theme.field_bg, fg = 0;
-    uint32_t alpha = flow_alpha(colour);
-    for (int shift = 0; shift < 24; shift += 8) {
-        uint32_t ink = (colour >> shift) & 0xff, under = (paper >> shift) & 0xff;
-        fg |= ((ink * alpha + under * (255 - alpha) + 127) / 255) << shift;
-    }
+    uint32_t fg = b->style->placeholder_color & 0xffffffu;
+    uint8_t alpha = flow_alpha(b->style->placeholder_color);
     os64_ui_textfield_t *tf = &fw->u.field;
     if (n == fw->placeholder_len && os64_memcmp(want, fw->placeholder, n) == 0 &&
-        (n == 0 || fg == tf->placeholder_fg))
+        (n == 0 || (fg == tf->placeholder_fg && alpha == tf->placeholder_alpha)))
         return;
     os64_memcpy(fw->placeholder, want, n + 1);
     fw->placeholder_len = n;
-    os64_ui_textfield_placeholder(&g.ui, tf, n > 0 ? fw->placeholder : NULL, fg);
+    os64_ui_textfield_placeholder(&g.ui, tf, n > 0 ? fw->placeholder : NULL, fg, alpha);
 }
 
 // One widget at window rect (x, y, w, h) of box `b`, clipped to `clip` in

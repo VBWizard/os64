@@ -571,6 +571,18 @@ static void field_metrics(os64_ui_widget_t *w, os64_ui_t *ui)
 	w->natural_h = ui_control_min_height(ui, ui_role(w, OS64_FONT_ROLE_UI));
 }
 
+// Colour `ink` laid at `alpha` of 255 over the opaque `paper`,
+// os64_draw_blend's sum: at 255 it is itself.
+static uint32_t field_ink_over(uint32_t ink, uint32_t alpha, uint32_t paper)
+{
+	uint32_t out = 0;
+	for (int shift = 0; shift < 24; shift += 8) {
+		uint32_t c = (ink >> shift) & 0xff, under = (paper >> shift) & 0xff;
+		out |= ((c * alpha + under * (255 - alpha) + 127) / 255) << shift;
+	}
+	return out;
+}
+
 static void field_paint(os64_ui_widget_t *w, os64_draw_ctx_t *ctx,
                         const os64_ui_theme_t *t)
 {
@@ -600,13 +612,17 @@ static void field_paint(os64_ui_widget_t *w, os64_draw_ctx_t *ctx,
 	                 origin, ty, tf->buf, tf->len, t->field_fg, t->field_bg);
 	// An empty field shows its placeholder from its start, its run kept in
 	// the slot the text's would use, so a paint of the same empty field
-	// lays nothing out (field_geom). One the face refuses is not drawn.
+	// lays nothing out (field_geom). One the face refuses is not drawn. Its
+	// colour is laid over the background this paint fills the field with,
+	// which is the disabled one for a field that is not enabled.
 	void *ph = NULL;
 	if (tf->len == 0 && tf->placeholder_len > 0 &&
 	    os64_ui_run_resolve(ui, &w->run, ui_role(w, OS64_FONT_ROLE_UI), tf->placeholder,
 	                        tf->placeholder_len, &ph) == OS64_FONT_OK)
 		os64_ui_draw_run(ui, ph, ui_role(w, OS64_FONT_ROLE_UI), &ctx->surf, inner, inner.x, ty,
-		                 tf->placeholder, tf->placeholder_len, tf->placeholder_fg, t->field_bg);
+		                 tf->placeholder, tf->placeholder_len,
+		                 field_ink_over(tf->placeholder_fg, tf->placeholder_alpha, t->field_bg),
+		                 t->field_bg);
 
 	if (tf->selected && tf->anchor != tf->cursor) {
 		size_t lo = tf->anchor < tf->cursor ? tf->anchor : tf->cursor;
@@ -847,11 +863,12 @@ void os64_ui_textfield_set(os64_ui_t *ui, os64_ui_textfield_t *tf,
 }
 
 void os64_ui_textfield_placeholder(os64_ui_t *ui, os64_ui_textfield_t *tf,
-                                   const char *text, uint32_t fg)
+                                   const char *text, uint32_t fg, uint8_t alpha)
 {
 	tf->placeholder = text;
 	tf->placeholder_len = text ? os64_strlen(text) : 0;
 	tf->placeholder_fg = fg;
+	tf->placeholder_alpha = alpha;
 	os64_ui_mark_dirty(ui, &tf->w);
 }
 
