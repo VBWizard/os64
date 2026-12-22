@@ -248,6 +248,52 @@ static void fr_late_case(bool same, bool into_frame)
     frames_load_drop();
 }
 
+/* The parent's script removing the frame's focused field: the field's
+ * blur and focusout reach its own listeners inside the parent's call (it
+ * is out of the tree by then, so they reach nothing above it), the
+ * frame's focus let go there (FOCUS.md § 5), and nothing more follows at
+ * the next turn. The frame's keydown asks the parent by a message. */
+#define FR_CHILD_ASKS FR_CHILD_STYLE \
+    "<script>document.addEventListener('keydown',e=>{if(e.key==='k')parent.postMessage('rm','*')})</script>"
+#define FR_PARENT_REMOVES "<p id=after>-</p><p id=later>-</p><script>const fr=document.getElementById('a');" \
+    "const nm=n=>n?(n.id||n.nodeName.toLowerCase()):'-';const put=(id,t)=>document.getElementById(id).textContent=t;" \
+    "addEventListener('message',e=>{if(e.data!=='rm')return;const d=fr.contentDocument,ff=d.getElementById('ff'),L=[];" \
+    "for(const t of ['blur','focusout'])ff.addEventListener(t,e=>L.push(t+' '+nm(e.target)));" \
+    "const pre=nm(d.activeElement)+' '+d.hasFocus();ff.remove();" \
+    "put('after',pre+' | '+L.join(',')+' | '+nm(d.activeElement)+' '+d.hasFocus());" \
+    "setTimeout(()=>put('later',L.join(',')),0)})</script>"
+static void fr_removed_case(void)
+{
+    char name[300];
+    Page *a = fi_page_around("", FR_PARENT_REMOVES, "https://fixture.test/fr-child", FR_CHILD_ASKS, true);
+    if (a == NULL || fi_widget(a, "ff") == NULL) {
+        check(false, fi_name(name, sizeof(name), "frame removal: the frame is laid out"));
+        frames_load_drop();
+        return;
+    }
+    g.running = true;
+    g.view.cls = &kViewClass;
+    g.root.bounds = g.view.bounds;
+    forms_place();
+    fi_ui_click(104 + 60, 54 + 32);
+    for (int i = 0; i < 2; i++)
+        fi_settle();
+    a = frames_of(&g.page, "a");
+    check(a != NULL && focus_page() == a, fi_name(name, sizeof(name), "frame removal: the frame's field is focused"));
+    fi_key('k');
+    for (int i = 0; i < 3; i++)
+        fi_settle();
+    const char *after = fr_text(page_doc(&g.page), "after"), *later = fr_text(page_doc(&g.page), "later");
+    static const char want[] = "ff true | blur ff,focusout ff | body true";
+    check(strcmp(after, want) == 0,
+          fi_name(name, sizeof(name), "frame removal: the field's blur and focusout inside the parent's call"));
+    check(strcmp(later, "blur ff,focusout ff") == 0,
+          fi_name(name, sizeof(name), "frame removal: nothing more at the next turn"));
+    if (strcmp(after, want) != 0 || strcmp(later, "blur ff,focusout ff") != 0)
+        printf("  after: %s / later: %s\n", after, later);
+    frames_load_drop();
+}
+
 /* Twenty focus moves inside one frame, each its own task (the frame's own
  * script, on the parent's message): each costs the frame one layout, for
  * its :focus rules, and no gathering of its sheets (frame_gather). */
@@ -305,6 +351,7 @@ static void focus_frame_ring_cases(void)
     fr_late_case(true, false);
     fr_late_case(false, false);
     fr_moves_case();
+    fr_removed_case();
     s_started_cycles = started_cycles;
     s_started_us = started_us;
     clock_step = step_was;
