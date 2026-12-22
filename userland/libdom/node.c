@@ -78,7 +78,7 @@ void d_node_mark(JSRuntime *rt, JSValueConst value, JS_MarkFunc *mark)
         mark_kept(rt, records[i], mark);
     const DQuery *const queries[] = {
         more->children, more->images, more->forms, more->links, more->scripts, more->elements, more->options,
-        more->selected_options, more->labels, more->members, more->bodies, more->style_sheets,
+        more->selected_options, more->labels, more->members, more->bodies, more->style_sheets, more->all,
     };
     for (size_t i = 0; i < sizeof(queries) / sizeof(queries[0]); i++)
         mark_kept_query(rt, queries[i], mark);

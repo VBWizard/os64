@@ -252,6 +252,7 @@ typedef struct {
     bool media_source;
     const os64_dom_web_audio_provider_t *web_audio;
     const os64_dom_audio_live_t *audio_live;
+    const os64_dom_audio_graph_t *audio_graph;
     os64_dom_audio_source_duration_fn audio_source_duration;
     const os64_dom_audio_decode_t *audio_decode;
     os64_dom_fed_provider_t fed;
@@ -291,11 +292,16 @@ typedef struct {
     // options struct says; no server dates a page to 1970).
     const char *referrer;
     int64_t last_modified;
-    // What has focus, given `opaque` (os64_dom_options_t.focus): the
-    // element focused in this page's document, or NULL, and whether the
-    // page has the focus (yonder's: whether it is the page on screen).
-    // NULL: nothing has, and neither has it.
+    // The window's word on the focus, given `opaque`
+    // (os64_dom_options_t.focus): the element of this page's document the
+    // focus is inside when the binding's own focus names none (a frame's
+    // element), or NULL, and whether the page has the focus (yonder's:
+    // whether it is on the focus chain). NULL: neither has it.
     bool (*focus)(void *opaque, const os64_html_node_t **focused);
+    // Whether `change` is owed as the focus leaves `node` (`leaving`), or
+    // the value to judge it by, kept as the focus takes `node`
+    // (os64_dom_options_t.commit). NULL: never owed.
+    bool (*commit)(void *opaque, const os64_html_node_t *node, bool leaving);
     // The JS ledger (yonder.conf's `ledger`, os64_js_ledger_*): started on
     // the runtime when it is made, with a profile sampled every
     // ledger_sample_ticks of its clock when asked.
@@ -320,6 +326,12 @@ typedef struct {
     // links filed under its frames are severed then, whatever becomes of
     // each frame's own ending. NULL tells nothing.
     void (*retiring)(void *opaque, const yonder_scripts_t *root);
+    // The element of this page's document the window's keyboard focus
+    // stands for, or NULL, asked with `opaque` (a frame's member asks with
+    // its own document) when the document's binding is made, which takes
+    // it with no events (os64_dom_focus_adopt): a binding made after the
+    // person focused a field knows where the focus is. NULL asks nothing.
+    const os64_html_node_t *(*keyboard_at)(void *opaque);
 } yonder_scripts_options_t;
 
 // Where every realm's console writes (os64_js_install_output's handle),
@@ -457,10 +469,9 @@ uint64_t yonder_frame_animation_next(const yonder_frame_t *frame);
 // its own (yonder_scripts_web_animations_next). UINT64_MAX for none, and
 // both for a frame not served.
 uint64_t yonder_frame_rendering_next(const yonder_frame_t *frame, uint64_t *step);
-// When the frame's turn has a task: 0 while a script of its document is
-// ready (yonder_scripts_pending) or a sheet's event is owed it
-// (yonder_scripts_owed_pending), else the earlier of its next timer and
-// oldest message; never for a frame not served.
+// A ready script, sheet event or media task makes a served frame runnable
+// now. Otherwise return the earlier timer or message, UINT64_MAX if idle
+// or the frame is no longer served.
 uint64_t yonder_frame_task_next(const yonder_frame_t *frame);
 // The source of the frame's last message task, by its kind.
 const char *yonder_frame_message_kind(const yonder_frame_t *frame);
@@ -480,6 +491,7 @@ bool yonder_frame_window_message(yonder_frame_t *frame, os64_dom_link_t link,
 bool yonder_frame_animation_fire(yonder_frame_t *frame, uint64_t now, uint64_t frame_us, os64_js_outcome_t *out);
 bool yonder_frame_web_animations_update(yonder_frame_t *frame, uint64_t now, uint64_t frame_us,
                                         os64_js_outcome_t *out);
+bool yonder_frame_media_fire(yonder_frame_t *frame, os64_js_outcome_t *out);
 // The sheets' `load` and `error` owed the frame's elements, as
 // yonder_scripts_owed_fire runs a root's: true when one ran (it was heard,
 // or its dispatch failed).
@@ -708,6 +720,19 @@ bool yonder_scripts_pointer_active(const yonder_scripts_t *);
 os64_js_status_t yonder_scripts_dispatch(yonder_scripts_t *scripts, const os64_html_node_t *node,
                                          const os64_dom_event_t *event, bool *prevented,
                                          os64_js_outcome_t *outcome);
+// A person's move of the focus in the page's document, `how` at `node`
+// (os64_dom_focus_at), as a task of the page's: true when one ran, which is
+// when it is counted and judged.
+// A page with no runtime makes one only for an on<type> attribute naming
+// focus, blur or change. yonder_frame_focus_fire is the same in a frame's
+// document, as a task of the frame's.
+bool yonder_scripts_focus(yonder_scripts_t *scripts, const os64_html_node_t *node, os64_dom_focus_how_t how,
+                          os64_js_outcome_t *outcome);
+bool yonder_frame_focus_fire(yonder_frame_t *frame, const os64_html_node_t *node, os64_dom_focus_how_t how,
+                             os64_js_outcome_t *outcome);
+// The page's focused element (os64_dom_focused), or NULL; false when the
+// page has no live runtime, which keeps no focus to follow.
+bool yonder_scripts_focused(const yonder_scripts_t *scripts, const os64_html_node_t **focused);
 // Whether `type` could be heard. Before the page has a runtime, whether an
 // on<type> attribute in the document names it, looked at once per tree
 // version.

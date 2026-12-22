@@ -19,14 +19,17 @@
 // undoes an earlier one leaves RESTYLE standing, which costs a restyle and
 // never a wrong answer.
 //
-// A READ ANSWERED FROM A TREE WITH PAINT PENDING IS A STYLE CHANGE EVENT FOR
-// CSS TRANSITIONS. Other browsers recompute style at such a read, and that
-// style is the "before-change style" a transition starts from (`opacity: 0`,
-// a read, `opacity: 1` fades from 0). yonder runs no CSS transitions
-// (PILE3.md § Transitions), so nothing can tell today. When transitions are
-// built, a read answered from the tree must leave a checkpoint of the judged
-// elements' inline styles, or restyle, so that the before-change style is
-// the one at the read.
+// A READ BETWEEN WRITES IS A STYLE CHANGE EVENT FOR CSS TRANSITIONS
+// (TRANSITIONS.md § 6, A read between writes): other browsers recompute
+// style at such a read, and that style is the "before-change style" a
+// transition starts from (`opacity: 0`, a read, `opacity: 1` fades from 0).
+// A read answered from the tree lays nothing out, so in a document whose
+// cascade has read a declaration of a transition anywhere
+// (garb_cascade_declares_transitions) every inline write is judged
+// RESTYLE, and the read's restyle is the style change event: the write may
+// be the start value of a transition a later change names (`opacity: 0`,
+// a read, a class with `transition: opacity`). A document that declares
+// none is judged as it always was.
 
 // What a longhand is to a read of boxes: not listed (it may move a box), or
 // one of these.
@@ -175,9 +178,13 @@ static flow_pending_verdict_t pending_judge(flow_tree_t *tree, const garb_cascad
     why[0] = '\0';
     const FStyled *rec = f_map_get(&tree->styles->map, el);
     // An animation may set the same longhand, and its keyframes are the
-    // restyle's to judge.
+    // restyle's to judge; a live transition makes the element's motion too.
     if (rec == NULL || rec->motion != NULL)
         return pending_restyle(why, cap, rec == NULL ? "no record" : "animated");
+    // In a document that declares a transition, the read's to compare (A
+    // read between writes, above).
+    if (garb_cascade_declares_transitions(cascade))
+        return pending_restyle(why, cap, "a transition declared");
     garb_inline_change_t changes[64];
     int32_t n = garb_cascade_inline_changes(cascade, el, changes, 64);
     if (n < 0)

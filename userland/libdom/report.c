@@ -128,7 +128,7 @@ void d_task_close(os64_dom_t *dom, const char *task, os64_js_outcome_t *outcome)
 
 /* A SAFE POINT: a task and its microtasks are over. Outside any dispatch,
  * this binding's dead collections and dead KeyframeEffects are freed (their
- * releases may free nodes).
+ * releases may free nodes). A shared task can abandon audio in any member.
  * With OS64_DOM_GC_STRESS (host test builds) a whole engine collection
  * runs here every time: a mark that reports a count its object does not
  * own trips the engine's assertion, and one that misses a count leaks,
@@ -143,6 +143,7 @@ void d_safe_point(os64_dom_t *dom)
 #ifdef OS64_DOM_GC_STRESS
     JS_RunGC(dom->engine);
 #endif
+    if (!dispatching) d_audio_sweep(dom);
 }
 
 static bool sticky(os64_js_status_t status)

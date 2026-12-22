@@ -2932,6 +2932,7 @@ bool flow_motion_describe(const flow_tree_t *tree, const flow_env_t *env, int32_
     const FMotion *m = st->motion;
     const FAnimation *a = &m->anims[anim];
     out->script = a->script != NULL;
+    out->transition = anim < m->ntr;
     out->timing = a->timing;
     out->held = f_motion_held(a);
     out->local_ms = a->script == NULL ? NAN

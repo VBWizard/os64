@@ -1591,6 +1591,7 @@ static void departure_detach(os64_dom_t *dom)
     dom->options.failed = NULL;
     dom->options.entropy = NULL;
     dom->options.focus = NULL;
+    dom->options.commit = NULL;
     dom->options.host_opaque = NULL;
     os64_memset(&dom->image_provider, 0, sizeof(dom->image_provider));
     os64_memset(&dom->media_provider, 0, sizeof(dom->media_provider));
@@ -1684,7 +1685,8 @@ static void child_abort(os64_dom_t *dom, struct DObservers *observers, struct DC
 static os64_dom_child_t create_child(os64_dom_cluster_t *cluster,
     os64_html_document_t *document, os64_page_state_t *state,
     const os64_dom_options_t *options, const os64_dom_installation_t *installation,
-    const way_origin_t *origin, bool door, os64_js_outcome_t *outcome)
+    const way_origin_t *origin, bool door, const os64_dom_web_audio_provider_t *audio,
+    os64_js_outcome_t *outcome)
 {
     os64_dom_child_t child = {0};
     os64_js_runtime_t *runtime = cluster ? cluster->runtime : NULL;
@@ -1696,7 +1698,8 @@ static os64_dom_child_t create_child(os64_dom_cluster_t *cluster,
         if (child_runtime_failed(status)) child.state = OS64_DOM_CHILD_RUNTIME_FAILED;
         return child;
     }
-    if (!installation || !birth_valid(&installation->birth) || cluster->poisoned || cluster->drained ||
+    if (!installation || !birth_valid(&installation->birth) || !audio_tables_valid(audio, NULL) ||
+        cluster->poisoned || cluster->drained ||
         !document || !state || os64_page_state_document(state) != document) {
         outcome->status = OS64_JS_BAD_ARGUMENT;
         return child;
@@ -1737,6 +1740,7 @@ static os64_dom_child_t create_child(os64_dom_cluster_t *cluster,
         if (child_runtime_failed(status)) child.state = OS64_DOM_CHILD_RUNTIME_FAILED;
         return child;
     }
+    if (audio) dom->web_audio = *audio;
     dom->realm = child.realm;
     dom->installing = true;
     dom->clock_seen_ms = installation->now_ms;
@@ -1774,7 +1778,7 @@ os64_dom_child_t os64_dom_create_child(os64_dom_cluster_t *cluster,
     const os64_dom_options_t *options, const os64_dom_installation_t *installation,
     os64_js_outcome_t *outcome)
 {
-    return create_child(cluster, document, state, options, installation, NULL, false, outcome);
+    return create_child(cluster, document, state, options, installation, NULL, false, NULL, outcome);
 }
 
 os64_dom_child_t os64_dom_create_child_with_origin(os64_dom_cluster_t *cluster,
@@ -1782,7 +1786,15 @@ os64_dom_child_t os64_dom_create_child_with_origin(os64_dom_cluster_t *cluster,
     const os64_dom_options_t *options, const os64_dom_installation_t *installation,
     const way_origin_t *origin, os64_js_outcome_t *outcome)
 {
-    return create_child(cluster, document, state, options, installation, origin, true, outcome);
+    return create_child(cluster, document, state, options, installation, origin, true, NULL, outcome);
+}
+
+os64_dom_child_t os64_dom_create_child_with_origin_and_audio(os64_dom_cluster_t *cluster,
+    os64_html_document_t *document, os64_page_state_t *state,
+    const os64_dom_options_t *options, const os64_dom_installation_t *installation,
+    const way_origin_t *origin, const os64_dom_web_audio_provider_t *audio, os64_js_outcome_t *outcome)
+{
+    return create_child(cluster, document, state, options, installation, origin, true, audio, outcome);
 }
 
 os64_dom_child_t d_create_child_with_origin(os64_dom_cluster_t *cluster,
@@ -1797,7 +1809,7 @@ os64_dom_child_t d_create_child_with_origin(os64_dom_cluster_t *cluster,
         if (status == OS64_JS_OK) outcome->status = OS64_JS_BAD_ARGUMENT;
         return (os64_dom_child_t){0};
     }
-    return create_child(cluster, document, state, options, installation, origin, false, outcome);
+    return create_child(cluster, document, state, options, installation, origin, false, NULL, outcome);
 }
 
 /* Quiescent activity shutdown retains exported values, registration identity
@@ -1912,6 +1924,7 @@ static void binding_drain(os64_dom_t *dom)
     d_audio_contexts_close(dom);
     d_media_elements_drain(dom);
     d_fullscreen_drain(dom);
+    d_focus_drain(dom);
     d_media_session_drain(dom);
     /* The requests out are cancelled with the host and forgotten. */
     d_fetch_drain(dom);
@@ -1967,6 +1980,7 @@ static void binding_free(os64_dom_t *dom)
     d_media_elements_free(dom);
     d_media_session_free(dom);
     d_fullscreen_free(dom);
+    d_focus_drain(dom);
     d_walkers_free(dom);
     d_ranges_free(dom);
     d_window_index_free(dom);

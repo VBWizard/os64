@@ -29,6 +29,7 @@ static void restyle_cases(void)
 {
     const char *html = "<!doctype html><style>"
         "#changed.on{color:purple;font-size:21px}"
+        "#delayed{transition:opacity 1s}#delayed.on{transition-delay:2s}"
         "#kept{font-family:Missing,serif;background-image:linear-gradient(45deg,red,blue),url(a.png);"
         "background-position:2px 3px,4px 5px;background-repeat:no-repeat,repeat;"
         "background-attachment:fixed,local;"
@@ -36,14 +37,16 @@ static void restyle_cases(void)
         "filter:blur(2px) url(effect.svg#ink);backdrop-filter:brightness(0.8) url(back.svg#glass);"
         "mix-blend-mode:multiply;isolation:isolate;"
         "mask:linear-gradient(red,blue) content-box,url(m.svg) 1px 2px/3px luminance exclude;"
-        "display:grid;grid-template-columns:20px 1fr;grid-template-areas:'one two';}"
+        "display:grid;grid-template-columns:20px 1fr;grid-template-areas:'one two';"
+        "transition:opacity 1s steps(2) -1s allow-discrete,Foo 2s;}"
         "#kept span{grid-area:one}"
-        "</style><div id=changed>change <b>me</b></div>"
+        "</style><div id=changed>change <b>me</b></div><div id=delayed>only the delay</div>"
         "<div id=kept><span>A</span><a href=x>B</a><span style='display:contents'>C</span></div>";
     Sheeted p; sheeted_open(&p, html, 800, 600);
     flow_tree_t *old = flow_layout(p.doc, p.page, 800, &p.env);
     os64_html_node_t *changed = (os64_html_node_t *)computed_find(p.doc->document, "changed");
     os64_html_set_attr(p.doc, changed, "class", "on", 2);
+    os64_html_set_attr(p.doc, (os64_html_node_t *)computed_find(p.doc->document, "delayed"), "class", "on", 2);
     expect("restyle: update cascade", garb_cascade_update(p.cascade), NULL);
     os64_page_t *model = os64_page_rebuild(p.page);
     flow_tree_t *next = flow_layout_restyled(p.doc, model, 800, &p.env, old, NULL, NULL, NULL);
