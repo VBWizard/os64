@@ -448,6 +448,20 @@ mutants = [
     ('keeper-console-kept-full', RUNNER,
      '                output_len=0;\n',
      '', PROOF),
+    # § 3, the window's frames: a page is not quiet while its scripts ask
+    # for a frame, a frame is answered a display's period after the last,
+    # and the turn ends painted, as the window's does.
+    ('quiet-ignores-asked-frames', RUNNER,
+     '(yonder_scripts_timer_next(g.page.scripts)==UINT64_MAX && animation_asked()==YONDER_NEVER)',
+     'yonder_scripts_timer_next(g.page.scripts)==UINT64_MAX', PROOF),
+    ('frames-answered-every-turn', RUNNER,
+     '(!any_frame || yonder_now_ms()-framed>=RP_FRAME_MS)', 'true', PROOF),
+    ('turn-ends-unpainted', RUNNER,
+     '        motion_painted();\n', '', PROOF),
+    # yonder's side: a frame may answer what the scripts asked for when
+    # nothing holds it back.
+    ('asked-frame-never-answered', YONDER,
+     '    return animation_asked();\n', '    return YONDER_NEVER;\n', PROOF),
 ]
 
 caught, missed, unbuilt = [], [], []

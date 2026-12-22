@@ -35,7 +35,10 @@ test_dom_sheet_rules.inc, SHEET_RULES.md § 5); and the name-only interfaces,
 SVG's tags and the census that names them (`names`, against the --name-only
 probe, test_dom_name_only.inc and the member-miss cases, LIBDOM.md § The
 name-only interfaces); and the window's view and its computed style
-(`view`, against the --scroll probe, test_dom_view.inc).
+(`view`, against the --scroll probe, test_dom_view.inc); and document.all
+with the named properties, deletion and definition every collection shares
+(`collections`, against the --document-all probe, test_dom_all.inc, LIBDOM.md
+§ Objects and collections).
 """
 import argparse
 import os
@@ -61,6 +64,7 @@ parser.add_argument('--methods',action='store_true',help="run the mutants the cl
 parser.add_argument('--sheets',action='store_true',help="run the mutants of a style sheet's rules")
 parser.add_argument('--names',action='store_true',help="run the mutants of the name-only interfaces and their census")
 parser.add_argument('--view',action='store_true',help="run the mutants of the window's view and its computed style")
+parser.add_argument('--collections',action='store_true',help="run the mutants of document.all and the collections' named properties")
 parser.add_argument('--only',default='',help='run only the mutants whose names hold this text, from every set')
 parser.add_argument('--probe',default='',help='select an existing host probe, e.g. --probe=--clone')
 args=parser.parse_args()
@@ -72,7 +76,7 @@ args.logs.mkdir(parents=True,exist_ok=True)
 SUITE='bash tools/test_dom_host.sh --core'
 SUITE_TIMEOUT=2400
 PROBE_SECONDS='45'
-PROBES={'base':'--mutants','reclaim':'--reclaim','events':'--events','realms':'--realms','turn':'--canvas','fullscreen':'--fullscreen','mse':'--mse','messages':'--frame-message','made':'--made-write','birth':'--frame-birth-cases','methods':'--classic-methods','sheets':'--sheet-rules','names':'--name-only','view':'--scroll'}
+PROBES={'base':'--mutants','reclaim':'--reclaim','events':'--events','realms':'--realms','turn':'--canvas','fullscreen':'--fullscreen','mse':'--mse','messages':'--frame-message','made':'--made-write','birth':'--frame-birth-cases','methods':'--classic-methods','sheets':'--sheet-rules','names':'--name-only','view':'--scroll','collections':'--document-all'}
 
 # Each mutation breaks a separately specified visible rule; it does not supply
 # replacement expectations derived from the library's implementation.
@@ -102,7 +106,7 @@ mutants = [
     ('structural-state-routing', 'base', 'node', 'int64_t status = os64_page_node_insert(dom->state, parent, node, before);', 'int64_t status = os64_html_insert(dom->document, parent, node, before);'),
     ('registry-drain', 'base', 'core', 'dom->retained = 0;', 'dom->retained += 0;'),
     ('fragment-scripting-mode', 'base', 'content', 'string.length, d_scripting(dom, node), &status);', 'string.length, true, &status);'),
-    ('numeric-readonly-hook', 'base', 'collection', 'return JS_DefineProperty(ctx, query->dom->index_guard->value, atom,', 'return JS_DefineProperty(ctx, object, atom,'),
+    ('numeric-readonly-hook', 'base', 'collection', 'return JS_DefineProperty(ctx, query->dom->index_guard->value, atom,\n                                  value,', 'return JS_DefineProperty(ctx, object, atom,\n                                  value,'),
     ('undefined-nullable-content', 'base', 'content', '(JS_IsUndefined(value) && (property == D_NODE_VALUE || property == D_TEXT_CONTENT))', '(false && JS_IsUndefined(value) && (property == D_NODE_VALUE || property == D_TEXT_CONTENT))'),
     ('attribute-name-equals', 'base', 'content', " || *at == '='", ''),
     ('error-prototype-setter', 'base', 'core', 'JS_DefinePropertyValueStr(ctx, error, "name", text, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE)', 'JS_SetPropertyStr(ctx, error, "name", text)'),
@@ -651,6 +655,113 @@ mutants = [
     ('view-transition-answers-nothing', 'view', 'view',
      '    if (short_is_transition(s)) return transition_value(dom, ctx, text, length);\n',
      '    if (false && short_is_transition(s)) return transition_value(dom, ctx, text, length);\n'),
+    # document.all (all.c; LIBDOM.md § Objects and collections). Its names:
+    # an id names any element, a name only HTML's "all"-named kinds.
+    ('docall-name-kinds-only', 'collections', 'all',
+     '    default:\n        return false;\n    }\n}', '    default:\n        return true;\n    }\n}'),
+    ('docall-id-names-any', 'collections', 'all',
+     '    if (id != NULL && os64_streq(id->value, name)) return true;', '    (void)id;'),
+    # Only an array index is an index: no leading zero, nothing from 2^32-1.
+    ('docall-index-leading-zero', 'collections', 'all',
+     '    if (length == 0 || (text[0] == \'0\' && length != 1)) return false;', '    if (length == 0) return false;'),
+    ('docall-index-below-top', 'collections', 'all',
+     '        if (index >= UINT32_MAX) return false;\n    }\n    *result', '        if (index > UINT32_MAX) return false;\n    }\n    *result'),
+    # Presence is a scan for the first element supplying the name.
+    ('docall-supplied-scans', 'collections', 'all',
+     '        if (d_all_named_match(query->nodes[i], name)) return true;', '        if (false) return true;'),
+    # One element answers itself, two or more a collection.
+    ('docall-named-one-element', 'collections', 'all',
+     '    if (count == 1) return d_wrap(query->dom, ctx, query->nodes[first]);', '    if (count == 99) return d_wrap(query->dom, ctx, query->nodes[first]);'),
+    ('docall-named-two-collection', 'collections', 'all',
+     'i < query->count && count < 2; i++)', 'i < query->count && count < 1; i++)'),
+    # Its realm's refusal is an InvalidStateError.
+    ('docall-named-realm-refusal', 'collections', 'all',
+     '        if (!JS_HasException(ctx)) d_error(ctx, "InvalidStateError", "Document realm is unavailable");',
+     '        if (!JS_HasException(ctx)) d_error(ctx, "TypeError", "Document realm is unavailable");'),
+    # The keys: indices, then each name once, an array index's name left
+    # out, the ordinary own properties and the chain's names left out, none
+    # enumerable; the index count taken before the chain runs page code.
+    ('docall-keys-index-snapshot', 'collections', 'all',
+     '    if (result == 0) result = d_index_names(ctx, indices, &entries, &count);',
+     '    if (result == 0) result = d_index_names(ctx, query->count, &entries, &count);'),
+    ('docall-keys-array-index-left-out', 'collections', 'all',
+     "if (text == NULL || *text == '\\0' || array_index(text, os64_strlen(text), &index)) continue;",
+     "if (text == NULL || *text == '\\0') continue;"),
+    ('docall-keys-once', 'collections', 'all',
+     'seen = names[k] == atom;', 'seen = false;'),
+    ('docall-keys-ordinary-dropped', 'collections', 'all',
+     'int own = result == 0 ? JS_GetOwnProperty(ctx, NULL, object, names[k]) : -1;', 'int own = result == 0 ? 0 : -1;'),
+    ('docall-keys-ordinary-only-set', 'collections', 'all',
+     '    query->ordinary_only = true;', '    query->ordinary_only = false;'),
+    ('docall-keys-ordinary-only-cleared', 'collections', 'all',
+     '    query->ordinary_only = false;\n    held = kept;', '    held = kept;'),
+    ('docall-keys-chain-hides', 'collections', 'all',
+     'int shadowed = result == 0 && !JS_IsNull(prototype) ? JS_HasProperty(ctx, prototype, names[k]) : result;',
+     'int shadowed = result;'),
+    ('docall-keys-not-enumerable', 'collections', 'all',
+     'all[count + k].is_enumerable = false;', 'all[count + k].is_enumerable = true;'),
+    # item(), namedItem() and the call.
+    ('docall-item-undefined-absent', 'collections', 'all',
+     '    if (argc < 1 || JS_IsUndefined(argv[0])) return JS_NULL;', '    if (argc < 1) return JS_NULL;'),
+    ('docall-item-integer-no-string', 'collections', 'all',
+     'if (JS_VALUE_GET_TAG(argv[0]) == JS_TAG_INT && JS_VALUE_GET_INT(argv[0]) >= 0) {', 'if (false) {'),
+    ('docall-item-index-string', 'collections', 'all',
+     '    else if (array_index(text, name.length, &index)) result', '    else if (false) result'),
+    ('docall-callable', 'collections', 'all',
+     '    return indexed_or_named(query, ctx, argc, argv);\n}\n\n/* A document', '    return JS_NULL;\n}\n\n/* A document'),
+    ('docall-named-item-required', 'collections', 'all',
+     'if (argc < 1) return JS_ThrowTypeError(ctx, "Missing collection name");', 'if (argc < 1) return JS_NULL;'),
+    # The document's object: kept, of its kind, [[IsHTMLDDA]], and a realm
+    # that is gone refused with an InvalidStateError.
+    ('docall-same-object', 'collections', 'all',
+     '    if (kept != NULL) return JS_DupValue(ctx, kept->entry->value);', '    if (kept != NULL && false) return JS_DupValue(ctx, kept->entry->value);'),
+    ('docall-document-realm-refusal', 'collections', 'all',
+     'd_error(caller, "InvalidStateError", "Document realm is unavailable");', 'd_error(caller, "TypeError", "Document realm is unavailable");'),
+    ('docall-kind-is-all', 'collections', 'all',
+     '    query->kind = D_QUERY_DOCUMENT_ALL;\n', ''),
+    ('docall-html-dda', 'collections', 'all',
+     '    JS_SetIsHTMLDDA(ctx, value);\n', ''),
+    # The collections' hooks (collection.c): a name is visible when the
+    # chain does not have it, asked before the elements are read, and the
+    # query refreshed after; HTMLCollection's members are never names.
+    ('docall-reserved-members', 'collections', 'collection',
+     '    return !os64_strcmp(name, "length") || !os64_strcmp(name, "item") || !os64_strcmp(name, "namedItem");',
+     '    (void)name;\n    return false;'),
+    ('docall-supplied-not-reserved', 'collections', 'collection',
+     '    if (named_reserved(name)) return false;\n', ''),
+    ('docall-supplied-all-rules', 'collections', 'collection',
+     '    if (query->kind == D_QUERY_DOCUMENT_ALL) return d_all_supplied(query, name);\n', ''),
+    ('docall-key-chain-first', 'collections', 'collection',
+     'int reserved = JS_IsException(prototype) ? -1 : JS_IsNull(prototype) ? 0 : JS_HasProperty(ctx, prototype, atom);',
+     'int reserved = JS_IsException(prototype) ? -1 : 0;'),
+    ('docall-own-ordinary-only', 'collections', 'collection',
+     '    if (query->ordinary_only) return 0;\n', ''),
+    ('docall-own-refresh-after-chain', 'collections', 'collection',
+     '        if (query_receiver(ctx, object) != query || !refresh(query, ctx)) {\n            JS_FreeCString(ctx, name);',
+     '        if (query_receiver(ctx, object) != query) {\n            JS_FreeCString(ctx, name);'),
+    ('docall-own-receiver-after-chain', 'collections', 'collection',
+     '        if (query_receiver(ctx, object) != query || !refresh(query, ctx)) {\n            JS_FreeCString(ctx, name);',
+     '        if (!refresh(query, ctx)) {\n            JS_FreeCString(ctx, name);'),
+    ('docall-own-presence-makes-nothing', 'collections', 'collection',
+     '        if (desc == NULL) {\n            bool supplied', '        if (false) {\n            bool supplied'),
+    ('docall-own-all-value', 'collections', 'collection',
+     'value = query->kind == D_QUERY_DOCUMENT_ALL ? d_all_named(query, ctx, name)', 'value = false ? d_all_named(query, ctx, name)'),
+    ('docall-own-reserved-null', 'collections', 'collection',
+     '            : named_reserved(name) ? JS_NULL : named_item(query, ctx, name, true);', '            : named_item(query, ctx, name, true);'),
+    ('docall-delete-index-in-range', 'collections', 'collection',
+     '        return index < query->count ? 0 : 1;', '        return 1;'),
+    ('docall-delete-index-refresh', 'collections', 'collection',
+     '        if (!refresh(query, ctx)) return -1;\n        return index < query->count ? 0 : 1;', '        return index < query->count ? 0 : 1;'),
+    ('docall-delete-unnamed-deletes', 'collections', 'collection',
+     '    if (name == NULL) return 1;', '    if (name == NULL) return 0;'),
+    ('docall-delete-supplied-refused', 'collections', 'collection',
+     '        : named_supplied(query, name) ? 0 : 1;', '        : 1;'),
+    ('docall-delete-name-refresh', 'collections', 'collection',
+     '    int deleted = query_receiver(ctx, object) != query || !refresh(query, ctx) ? -1', '    int deleted = query_receiver(ctx, object) != query ? -1'),
+    ('docall-define-supplied-refused', 'collections', 'collection',
+     '        if (supplied)\n            return JS_DefineProperty(', '        if (false && supplied)\n            return JS_DefineProperty('),
+    ('docall-define-refreshes', 'collections', 'collection',
+     '    int supplied = !refresh(query, ctx) ? -1 : d_all_supplied(query, name) ? 1 : 0;', '    int supplied = d_all_supplied(query, name) ? 1 : 0;'),
 ]
 
 # Runtime output is bounded independently of compiler object sizes. Never read
@@ -666,7 +777,7 @@ def child_limits():
 if args.only:
     mutants=[m for m in mutants if args.only in m[0]]
 else:
-    chosen='realms' if args.realms else 'reclaim' if args.reclaim else 'events' if args.events else 'turn' if args.turn else 'fullscreen' if args.fullscreen else 'mse' if args.mse else 'messages' if args.messages else 'made' if args.made else 'birth' if args.birth else 'methods' if args.methods else 'sheets' if args.sheets else 'names' if args.names else 'view' if args.view else 'base'
+    chosen='realms' if args.realms else 'reclaim' if args.reclaim else 'events' if args.events else 'turn' if args.turn else 'fullscreen' if args.fullscreen else 'mse' if args.mse else 'messages' if args.messages else 'made' if args.made else 'birth' if args.birth else 'methods' if args.methods else 'sheets' if args.sheets else 'names' if args.names else 'view' if args.view else 'collections' if args.collections else 'base'
     mutants=[m for m in mutants if m[1]==chosen]
 
 def mode_of(m): return args.probe or PROBES[m[1]]
@@ -689,7 +800,7 @@ if args.objects is None:
 
 # The probes the chosen mutants run, each run once unmutated first (the sets
 # whose probe the host suite's own run does not cover).
-for mode in sorted({mode_of(m) for m in mutants if m[1] in ('realms','turn','fullscreen','mse','messages','made','birth','methods','sheets','names','view') or args.probe}):
+for mode in sorted({mode_of(m) for m in mutants if m[1] in ('realms','turn','fullscreen','mse','messages','made','birth','methods','sheets','names','view','collections') or args.probe}):
     with (args.logs/f'baseline{mode}.log').open('w') as log:
         result=subprocess.run(['timeout',PROBE_SECONDS,str(args.objects/'sanitized-core-probe'),mode],stdout=log,stderr=log,preexec_fn=child_limits)
     if result.returncode: raise SystemExit(f'host baseline {mode} failed; no mutants run')
