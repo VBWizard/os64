@@ -5,7 +5,8 @@
  * each time as the standard and WPT say (DEBTS has Chrome's answer). Then what it costs: nothing until the first read, the same object
  * and no allocation at every read after it, no walk while the tree is
  * unchanged, one array after a change, and nothing to ask whether it has a
- * name. A frame's document.all read from its parent is the yonder scripts
+ * name. Deleting from it and from the other collections, and a Proxy as
+ * their prototype, are here too. A frame's document.all read from its parent is the yonder scripts
  * host's (document_all_frame_cases). Run with the all part. */
 
 #include <time.h>
@@ -171,6 +172,65 @@ static const char kAllNames[] =
     "assert('twice' in d.all&&d.all.hasOwnProperty('twice')&&!Object.prototype.propertyIsEnumerable.call(d.all,'twice'),"
     "'a shared name is present and unenumerable');";
 
+/* Deleting from a collection, as Chrome 159 answers for document.all and
+ * the others (WebIDL's [[Delete]] with no deleter): a supplied name and
+ * an index in range are not deleted, a strict delete of one throws, and
+ * an expando, an absent name, a name the prototype has and an index out of
+ * range delete. */
+static const char kAllDelete[] =
+    "var fresh=function(h){var d=document.implementation.createHTMLDocument('');d.body.innerHTML=h||'';return d},"
+    "tag=function(v){return v==null?String(v):v.tagName!==undefined?'element '+v.tagName.toLowerCase():typeof v},"
+    "markup='<form><input id=\"foo\" name=\"nm\"><input id=\"other\"></form>',"
+    "kinds={all:function(d){return d.all},tags:function(d){return d.getElementsByTagName('*')},"
+    "elements:function(d){return d.forms[0].elements},children:function(d){return d.body.children}},"
+    /* strict(o,k): a strict `delete o[k]`'s answer or what it threw. */
+    "strict=function(o,k){'use strict';try{return String(delete o[k])}catch(e){return 'threw '+e.name}};"
+    "Object.keys(kinds).forEach(function(k){var get=kinds[k],d,o,want=function(n,got,w){assert(got===w,k+' '+n+': '+got+', not '+w)};"
+    "if(get(fresh(markup))===undefined)return;"
+    "var named=k!=='children';"
+    "d=fresh(markup);o=get(d);want('a supplied id',Reflect.deleteProperty(o,'foo')+' '+tag(o.foo),named?'false element input':'true undefined');"
+    "d=fresh(markup);o=get(d);want('a supplied name',Reflect.deleteProperty(o,'nm')+' '+tag(o.nm),named?'false element input':'true undefined');"
+    "d=fresh(markup);o=get(d);want('a sloppy delete',(delete o.foo)+' '+tag(o.foo),named?'false element input':'true undefined');"
+    "d=fresh(markup);o=get(d);want('a strict delete',strict(o,'foo'),named?'threw TypeError':'true');"
+    "d=fresh(markup);o=get(d);o.zz=1;want('an expando',Reflect.deleteProperty(o,'zz')+' '+o.zz,'true undefined');"
+    "d=fresh(markup);o=get(d);o.ex=1;var e=d.createElement('p');e.id='ex';d.body.appendChild(e);"
+    "want('an expando over a name',Reflect.deleteProperty(o,'ex')+' '+tag(o.ex),k==='elements'?'true undefined':'true element p');"
+    "d=fresh(markup);o=get(d);want('an absent name',Reflect.deleteProperty(o,'nothing')+' '+strict(o,'nothing'),'true true');"
+    "d=fresh(markup);o=get(d);want('a prototype\\'s name',Reflect.deleteProperty(o,'item')+' '+typeof o.item,'true function');"
+    "d=fresh('<form><input id=\"item\"></form>');o=get(d);want('an element named as the prototype',Reflect.deleteProperty(o,'item')+' '+typeof o.item,'true function');"
+    "d=fresh(markup);o=get(d);want('an index in range',Reflect.deleteProperty(o,'0')+' '+(o[0]!==undefined)+' '+strict(o,'0'),'false true threw TypeError');"
+    "d=fresh(markup);o=get(d);want('an index out of range',Reflect.deleteProperty(o,'99')+' '+Reflect.deleteProperty(o,Symbol.iterator),'true true');"
+    "});";
+
+/* A Proxy as a collection's prototype runs the page's code inside the
+ * visibility questions: here its `has` trap renames or removes the
+ * elements, and reads `length` (which refreshes the collection) while a
+ * listing, a presence question, a read or a delete is under way, in a
+ * made document, where a changed attribute is freed at once. What it
+ * answers depends on when the trap runs (Chrome 159 never asks the
+ * prototype for a named property: its named properties fall behind the
+ * chain); what is pinned is that nothing freed is read, which the
+ * sanitized profile proves, and that keys are strings. */
+static const char kAllTraps[] =
+    "var fresh=function(h){var d=document.implementation.createHTMLDocument('');d.body.innerHTML=h;return d},"
+    /* The trap does its work once a question, not again from inside its
+     * own work (its `length` read asks the chain too). */
+    "proxied=function(o,trap){var p=Object.getPrototypeOf(o),busy=false;"
+    "Object.setPrototypeOf(o,new Proxy(p,{has:function(t,k){if(!busy){busy=true;try{trap(k)}finally{busy=false}}"
+    "return Reflect.has(t,k)}}));return o},"
+    "kinds={all:function(d){return d.all},tags:function(d){return d.getElementsByTagName('a')}},"
+    "traps={rename:function(d,o){var n=0;return function(){for(var a=d.body.firstChild;a;a=a.nextSibling){"
+    "a.setAttribute('name','renamed'+n++);a.id='other'+n++}}},"
+    "remove:function(d,o){return function(){d.body.textContent='';void o.length;void d.all.length}},"
+    "drop:function(d,o){return function(){d.body.textContent=''}}},"
+    "asks={keys:function(o){var k=Reflect.ownKeys(o);assert(k.every(function(x){return typeof x==='string'}),'keys are strings');return k.length},"
+    "has:function(o){return ('n1' in o)+' '+o.hasOwnProperty('n2')},get:function(o){return String(o.n1)+String(o.n2)},"
+    "del:function(o){return Reflect.deleteProperty(o,'n1')}};"
+    "Object.keys(kinds).forEach(function(k){Object.keys(traps).forEach(function(t){Object.keys(asks).forEach(function(a){"
+    "var d=fresh('<a name=\"n1\"></a><a id=\"n2\" name=\"n3\"></a><img name=\"n1\"><a id=\"n4\"></a><a name=\"n5\"></a>'),"
+    "o=kinds[k](d);proxied(o,traps[t](d,o));"
+    "try{asks[a](o)}catch(e){throw Error(k+' '+t+' '+a+': '+e)}})})});";
+
 static void dom_all_cases(bool modern)
 {
     os64_dom_options_t options = os64_dom_default_options();
@@ -184,6 +244,12 @@ static void dom_all_cases(bool modern)
     char names[sizeof(ALL_ASSERT) + sizeof(kAllNames)];
     snprintf(names, sizeof(names), ALL_ASSERT "%s", kAllNames);
     dom_script(&f, names, modern ? "document.all: names and keys, modern" : "document.all: names and keys, classic");
+    char deletes[sizeof(ALL_ASSERT) + sizeof(kAllDelete)];
+    snprintf(deletes, sizeof(deletes), ALL_ASSERT "%s", kAllDelete);
+    dom_script(&f, deletes, modern ? "collections: delete, modern" : "collections: delete, classic");
+    char traps[sizeof(ALL_ASSERT) + sizeof(kAllTraps)];
+    snprintf(traps, sizeof(traps), ALL_ASSERT "%s", kAllTraps);
+    dom_script(&f, traps, modern ? "collections: a Proxy prototype's traps, modern" : "collections: a Proxy prototype's traps, classic");
     fixture_free(&f);
 }
 

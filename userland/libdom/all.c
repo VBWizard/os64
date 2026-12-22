@@ -109,14 +109,24 @@ JSValue d_all_named(DQuery *query, JSContext *ctx, const char *name)
  * the engine lists itself and which reads as the expando, and one the
  * prototype chain has, which wins over it. Chrome 159 lists an array
  * index's name and a prototype's too (DEBTS). A page lists these keys
- * rarely; a name is compared with those kept before it. */
+ * rarely; a name is compared with those kept before it.
+ *
+ * In two phases, because the prototype chain can run the page's code (a
+ * Proxy's `has` trap), which can change attributes and the tree and so
+ * free the attribute strings and the query's array the walk reads, or end
+ * the query. Phase one runs no page code (it reads attributes, makes atoms
+ * from C strings and asks the engine for ordinary own properties): it
+ * takes the index count and the names into atoms of its own, leaving out
+ * the ordinary own properties. Phase two asks the prototype chain of those
+ * atoms alone, and nothing after it touches the query or an element. A
+ * page that changes the document from a trap is answered the names as they
+ * were when the listing began. */
 int d_all_names(DQuery *query, JSContext *ctx, JSValueConst object, JSPropertyEnum **table, uint32_t *length)
 {
-    JSValue prototype = JS_GetPrototype(ctx, object);
-    if (JS_IsException(prototype)) return -1;
     JSAtom *names = NULL;
     size_t held = 0, capacity = 0;
     int result = 0;
+    const size_t indices = query->count;
     for (size_t i = 0; result == 0 && i < query->count; i++) {
         const os64_html_node_t *node = query->nodes[i];
         const os64_html_attr_t *candidates[2] = {
@@ -131,20 +141,7 @@ int d_all_names(DQuery *query, JSContext *ctx, JSValueConst object, JSPropertyEn
             if (atom == JS_ATOM_NULL) { result = -1; break; }
             bool seen = false;
             for (size_t k = 0; !seen && k < held; k++) seen = names[k] == atom;
-            int shadowed = 0;
-            if (!seen) {
-                /* An ordinary own property: the exotic answers nothing
-                 * while the engine looks. */
-                query->ordinary_only = true;
-                shadowed = JS_GetOwnProperty(ctx, NULL, object, atom);
-                query->ordinary_only = false;
-            }
-            if (!seen && shadowed == 0 && !JS_IsNull(prototype)) shadowed = JS_HasProperty(ctx, prototype, atom);
-            if (seen || shadowed != 0) {
-                JS_FreeAtom(ctx, atom);
-                if (shadowed < 0) result = -1;
-                continue;
-            }
+            if (seen) { JS_FreeAtom(ctx, atom); continue; }
             if (held == capacity) {
                 size_t grown = capacity != 0 ? capacity * 2 : 16;
                 JSAtom *more = names != NULL ? js_realloc(ctx, names, grown * sizeof(*names))
@@ -156,14 +153,37 @@ int d_all_names(DQuery *query, JSContext *ctx, JSValueConst object, JSPropertyEn
             names[held++] = atom;
         }
     }
+    /* An ordinary own property, still in phase one: the exotic answers
+     * nothing while the engine looks, and the look runs no page code. */
+    size_t kept = 0;
+    query->ordinary_only = true;
+    for (size_t k = 0; k < held; k++) {
+        int own = result == 0 ? JS_GetOwnProperty(ctx, NULL, object, names[k]) : -1;
+        if (own < 0) result = -1;
+        if (own != 0) JS_FreeAtom(ctx, names[k]);
+        else names[kept++] = names[k];
+    }
+    query->ordinary_only = false;
+    held = kept;
+    /* Phase two: the prototype chain, which may run page code. */
+    JSValue prototype = result == 0 ? JS_GetPrototype(ctx, object) : JS_NULL;
+    if (JS_IsException(prototype)) result = -1;
+    kept = 0;
+    for (size_t k = 0; k < held; k++) {
+        int shadowed = result == 0 && !JS_IsNull(prototype) ? JS_HasProperty(ctx, prototype, names[k]) : result;
+        if (shadowed < 0) result = -1;
+        if (shadowed != 0) JS_FreeAtom(ctx, names[k]);
+        else names[kept++] = names[k];
+    }
+    held = kept;
     JS_FreeValue(ctx, prototype);
     JSPropertyEnum *entries = NULL;
     uint32_t count = 0;
-    if (result == 0 && query->count + held > UINT32_MAX) {
+    if (result == 0 && indices + held > UINT32_MAX) {
         d_error(ctx, "QuotaExceededError", "Too many collection entries");
         result = -1;
     }
-    if (result == 0) result = d_index_names(ctx, query->count, &entries, &count);
+    if (result == 0) result = d_index_names(ctx, indices, &entries, &count);
     if (result == 0 && held != 0) {
         size_t size = (count + held) * sizeof(*entries);
         JSPropertyEnum *all = entries != NULL ? js_realloc(ctx, entries, size) : js_malloc(ctx, size);

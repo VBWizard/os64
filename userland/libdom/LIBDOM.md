@@ -249,7 +249,13 @@ has a name makes nothing. Its own keys list the names, unenumerable, after
 the indices, but for a name the prototype chain has or the object holds as
 an ordinary property (an expando set before an element took the name, which
 reads as the expando); a new property of a name an element supplies is
-refused, as WebIDL refuses it with no named setter. It is made at the first
+refused, as WebIDL refuses it with no named setter. Like every collection
+with names (`collection.c`), it deletes neither an index in range nor a
+visible name an element supplies, which a strict `delete` throws for, and
+deletes an expando, an absent name and one the prototype has, as Chrome
+159 does. A collection asks its prototype chain before it reads its
+elements, and `d_all_names` takes the names into atoms of its own before
+asking it: a Proxy there runs the page's code, which may change the tree. It is made at the first
 read of a document's `all`, in the document's realm, and kept on the
 document's entry, so every read from any realm answers the same object and a
 page that never reads it pays nothing. `Document.prototype.all` is its getter; the
