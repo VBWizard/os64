@@ -832,6 +832,17 @@ static void restyle_in_place_cases(void)
          "<!doctype html><style>@keyframes k{from{color:red}to{color:inherit}}#c{animation:k 10s linear}</style>"
          "<div id=a style='color:red'><span id=c>moving</span></div>", "a", "color:blue",
          FLOW_RESTYLE_DECLINED, FLOW_RESTYLE_MOTION, 0},
+        // The page drawing a box (author_box) is placement's only where a
+        // box reads it, a button's face: a field's border colour, the
+        // common focus style, turns its well into the CSS box in place,
+        // and a background on any other element is paint.
+        {"restyle: a field's border colour, the page's box now, is kept",
+         "<!doctype html><input id=f>", "f", "border-color:blue", FLOW_RESTYLE_PAINT, FLOW_RESTYLE_NONE, 0},
+        {"restyle: a background on a block is kept",
+         "<!doctype html><div id=d>boxed</div>", "d", "background:#eee", FLOW_RESTYLE_PAINT, FLOW_RESTYLE_NONE, 0},
+        {"restyle: a button's background, which gives up the face's button, is declined as geometry",
+         "<!doctype html><button id=b>Go</button>", "b", "background:#eee", FLOW_RESTYLE_DECLINED,
+         FLOW_RESTYLE_GEOMETRY, 0},
     };
     // Laid out as a face lays out a page that animates: on a timeline, its
     // animations ticking, from time 0.

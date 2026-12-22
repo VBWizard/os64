@@ -216,9 +216,16 @@ static bool style_transformed(const flow_style_t *s)
 {
     return s->ntransform>0 || s->translate || s->rotate || s->scale;
 }
+// Whether element `n`'s boxes read flow_style_t.author_box: a `<button>`'s
+// do, since it decides whether the face's button is kept (f_button_faced);
+// no other element's box does. NULL, an element not known, answers yes.
+static bool style_boxes_read_author_box(const os64_html_node_t *n)
+{
+    return n==NULL || (n->ns==OS64_HTML_NS_HTML && n->tag==OS64_HTML_TAG_BUTTON);
+}
 // `a`'s paint fields written over `y`, so that what still differs between
-// `a` and `y` is what placement reads (f_style_paint_only).
-static void style_paint_onto(const flow_style_t *a,flow_style_t *y_)
+// `a` and `y` is what placement reads at element `n` (f_style_paint_only).
+static void style_paint_onto(const os64_html_node_t *n,const flow_style_t *a,flow_style_t *y_)
 {
     flow_style_t y=*y_;
     y.color=a->color;y.fill=a->fill;y.current_colours=a->current_colours;
@@ -239,33 +246,34 @@ static void style_paint_onto(const flow_style_t *a,flow_style_t *y_)
     y.outline_width=a->outline_width;y.outline_offset=a->outline_offset;y.outline_style=a->outline_style;
     y.outline_auto=a->outline_auto;y.outline_color=a->outline_color;
     y.appearance=a->appearance;y.field=a->field;
+    if(!style_boxes_read_author_box(n))y.author_box=a->author_box;
     *y_=y;
 }
-bool f_style_paint_only(const flow_style_t *a,const flow_style_t *b)
+bool f_style_paint_only(const os64_html_node_t *n,const flow_style_t *a,const flow_style_t *b)
 {
     if(style_transformed(a)!=style_transformed(b) || (a->nfilter>0)!=(b->nfilter>0) ||
        (a->nbackdrop_filter>0)!=(b->nbackdrop_filter>0))return false;
     flow_style_t y=*b;
-    style_paint_onto(a,&y);
+    style_paint_onto(n,a,&y);
     return f_style_equal(a,&y);
 }
-bool f_style_insets_only(const flow_style_t *a,const flow_style_t *b)
+bool f_style_insets_only(const os64_html_node_t *n,const flow_style_t *a,const flow_style_t *b)
 {
     if(style_transformed(a)!=style_transformed(b) || (a->nfilter>0)!=(b->nfilter>0) ||
        (a->nbackdrop_filter>0)!=(b->nbackdrop_filter>0))return false;
     flow_style_t y=*b;
-    style_paint_onto(a,&y);
+    style_paint_onto(n,a,&y);
     for(int i=0;i<4;i++)y.inset[i]=a->inset[i];
     return f_style_equal(a,&y);
 }
 static void style_flat(flow_style_t *x,flow_style_t *y);
 static bool style_lists_equal(const flow_style_t *a,const flow_style_t *b);
-int64_t f_style_placement_byte(const flow_style_t *a,const flow_style_t *b)
+int64_t f_style_placement_byte(const os64_html_node_t *n,const flow_style_t *a,const flow_style_t *b)
 {
     if(style_transformed(a)!=style_transformed(b) || (a->nfilter>0)!=(b->nfilter>0) ||
        (a->nbackdrop_filter>0)!=(b->nbackdrop_filter>0))return -2;
     flow_style_t x=*a,y=*b;
-    style_paint_onto(a,&y);
+    style_paint_onto(n,a,&y);
     style_flat(&x,&y);
     const unsigned char *p=(const unsigned char *)&x,*q=(const unsigned char *)&y;
     for(size_t i=0;i<sizeof(x);i++)if(p[i]!=q[i])return (int64_t)i;

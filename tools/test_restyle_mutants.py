@@ -55,7 +55,7 @@ mutants = [
     ('another-cascade-kept', RESTYLE, '                      : r->generation != garb_cascade_generation(env->cascade) ? "another cascade"',
      '                      : 0 ? "another cascade"'),
     # The verdict.
-    ('geometry-kept', RESTYLE, '    } else if (!f_style_paint_only(&was->style, &is->style)) {', '    } else if (0) {'),
+    ('geometry-kept', RESTYLE, '    } else if (!f_style_paint_only(node, &was->style, &is->style)) {', '    } else if (0) {'),
     # A box that only moves (N4: keep_move, move_box, public_box's relocation).
     ('a-relative-inline-taken-as-a-move', RESTYLE,
      '                    : box->kind == FLOW_BOX_SPAN || box->kind == FLOW_BOX_ATOMIC ? "a relative inline"\n',

@@ -435,7 +435,7 @@ hosts pin for a hundred `focus()` calls alternating between two fields
   and activation with nothing focused cost nothing: no change, no
   allocation.
 
-**Where a move still costs a layout.** Each is a DEBTS row:
+**Where a move still costs a layout.** The first two are DEBTS rows:
 
 - a quirks-mode page: libflow keeps no restyle in place there;
 - a cascade renewed rather than updated: an update past the cascade's
@@ -443,8 +443,14 @@ hosts pin for a hundred `focus()` calls alternating between two fields
   (`GARB_UPDATE_BROAD`, which a rule like `html:focus-within body` makes of
   a first or last focus), builds a new cascade, and a tree whose records
   point into the old one cannot be kept;
-- a rule reading a focus bit left of a combinator restyles the subtrees
-  of the elements whose bit moved, the page's when the bit is the root's.
+- a rule that gives a focused `<button>` a box of its own (`button:focus {
+  background: ... }`): the page drawing the box is what keeps a button
+  from being the face's own (`f_button_faced`), so it is placement there,
+  as it is when a class does it. At any other element it is paint.
+
+A rule reading a focus bit left of a combinator costs no layout, but
+restyles the subtrees of the elements whose bit moved, the page's when the
+bit is the root's (the DEBTS row for a state read left of a combinator).
 
 ## 7. Frames
 

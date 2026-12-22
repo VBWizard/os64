@@ -5075,7 +5075,7 @@ static FStyled *style_element(Ctx *c, const os64_html_node_t *n)
     const FStyled *was = old != NULL ? old : c->compare ? f_style_of(c->compare, n) : NULL;
     if (c->compare != NULL && !copied && !motion && (was == NULL || !was->motion) &&
         (was == NULL || !f_style_equal(&was->style, &out->style))) {
-        if (was != NULL && f_style_paint_only(&was->style, &out->style))
+        if (was != NULL && f_style_paint_only(n, &was->style, &out->style))
             ++c->out->changed_paint;
         else
             ++c->out->changed_layout;
@@ -5590,7 +5590,7 @@ static void pseudo_changed(Ctx *c, const os64_html_node_t *el, const FStyled *of
                          (a == NULL || (a->text_len == b->text_len && !os64_memcmp(a->text, b->text, a->text_len)));
         if (same_text && f_style_equal(&was->style, &is->style))
             return;
-        if (same_text && f_style_paint_only(&was->style, &is->style)) {
+        if (same_text && f_style_paint_only(now, &was->style, &is->style)) {
             ++c->out->changed_paint;
             return;
         }

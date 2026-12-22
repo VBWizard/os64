@@ -829,24 +829,27 @@ bool f_style_numeric(const flow_env_t *env, flow_unit_t font, flow_unit_t root_f
 uint32_t f_style_colour(garb_color_t color);
 // Compare scalar and pointed-to style values, independent of their arenas.
 bool f_style_equal(const flow_style_t *a, const flow_style_t *b);
-// Whether two styles differ only in what the painter reads and placement
-// does not: colours, backgrounds, borders' colours, shadows, opacity,
-// visibility, outlines, decorations, blending, masks, the cursor, and a
-// transform or a filter changed while present on both sides (one coming or
-// going makes a containing block, which is placement's). No box's place
-// reads any of them, but a transform's value moves a scroller's reach and
-// the page's extent (reach_stacked), which a layout skipped for paint alone
-// would still owe. A field it does not name counts as placement's: the
-// answer errs toward "it moves".
-bool f_style_paint_only(const flow_style_t *a, const flow_style_t *b);
+// Whether two styles of element `n` differ only in what the painter reads
+// and placement does not: colours, backgrounds, borders' colours, shadows,
+// opacity, visibility, outlines, decorations, blending, masks, the cursor,
+// appearance and a field's look, and a transform or a filter changed while
+// present on both sides (one coming or going makes a containing block,
+// which is placement's). Whether the page drew the box (author_box) is
+// placement's at a `<button>`, whose face it decides (f_button_faced), and
+// the painter's at any other element; `n` NULL counts it placement's. No
+// box's place reads any of the rest, but a transform's value moves a
+// scroller's reach and the page's extent (reach_stacked), which a layout
+// skipped for paint alone would still owe. A field it does not name counts
+// as placement's: the answer errs toward "it moves".
+bool f_style_paint_only(const os64_html_node_t *n, const flow_style_t *a, const flow_style_t *b);
 // Whether two styles that are not paint-only (above) differ, past what the
 // painter reads, in their insets (`top`, `right`, `bottom`, `left`) alone.
-bool f_style_insets_only(const flow_style_t *a, const flow_style_t *b);
+bool f_style_insets_only(const os64_html_node_t *n, const flow_style_t *a, const flow_style_t *b);
 // Where f_style_paint_only finds two styles differ, for the record: the
 // offset of the first byte of a field placement reads that differs, -1
 // when every such flat field agrees and a list differs, -2 when a
 // transform or a filter came or went.
-int64_t f_style_placement_byte(const flow_style_t *a, const flow_style_t *b);
+int64_t f_style_placement_byte(const os64_html_node_t *n, const flow_style_t *a, const flow_style_t *b);
 // Every list `s` points into, copied into `arena`, so that `s` no longer
 // points into the build it came from; false when the room or the lists'
 // budget ran out (part of `s` may then point into either).
