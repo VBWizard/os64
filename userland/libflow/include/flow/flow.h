@@ -2085,9 +2085,11 @@ bool flow_outline_rect(const flow_box_t *box, os64_gui_rect_t *out);
 
 // `outline-style: auto` as a painter draws it (FOCUS.md § 6): Chrome's
 // focus ring, two tones, a `dark` ring in the outline's colour with a
-// `light` ring of white outside it, 2px and 1px at the zoom given
-// (flow_env_t.zoom, 0 for 100%), in device pixels. `at` is the dark ring's
-// outer edge: the border box on a text field (a control with a field
+// `light` ring of white outside it, 2px and 1px at the zoom `tree` was
+// laid out at (flow_env_t.zoom, 0 for 100%), in device pixels: the zoom
+// the box's ink is measured at, so a painter asking the tree for the ring
+// paints it inside that ink whatever zoom its own view has. `at` is the
+// dark ring's outer edge: the border box on a text field (a control with a field
 // look), the outline's rect (flow_outline_rect) on anything else, pushed
 // out to lie wholly outside the border box on a replaced control whose
 // widget is drawn over its box. `extent` is `at` grown by the light ring:
@@ -2096,12 +2098,12 @@ typedef struct {
     os64_gui_rect_t at, extent;
     int32_t dark, light;
 } flow_focus_ring_t;
-bool flow_focus_ring(const flow_box_t *box, uint32_t zoom, flow_focus_ring_t *out);
-// Every pixel `box`'s outline paints at `zoom`: the focus ring's extent
+bool flow_focus_ring(const flow_tree_t *tree, const flow_box_t *box, flow_focus_ring_t *out);
+// Every pixel `box`'s outline paints in `tree`: the focus ring's extent
 // for `auto`, flow_outline_rect's rect for any other style. What a box's
 // ink, and a walk for the outlines a view meets, measure; false for a box
 // that draws none.
-bool flow_outline_ink(const flow_box_t *box, uint32_t zoom, os64_gui_rect_t *out);
+bool flow_outline_ink(const flow_tree_t *tree, const flow_box_t *box, os64_gui_rect_t *out);
 
 // Where a LINE of a block with an ellipsis (flow_box_t.ellipsis) ends in
 // it (CSS Overflow 4 § 4.1), in the line's coordinates: off when the

@@ -479,7 +479,9 @@ corners the box's radius plus the growth. Where a widget is drawn over
 the box (a button the face draws, a checkbox), the dark ring lies wholly
 outside the border box at least, so the widget does not cover it; Chrome
 draws a button's inside, over its border, which yonder's widget would
-hide. Where both rings lie is libflow's (`flow_focus_ring`), and every
+hide. Where both rings lie is libflow's (`flow_focus_ring`, asked of the
+tree, so the painter's widths are at the zoom the tree was laid out at,
+the one its ink is measured at, whatever its view's zoom), and every
 pixel they paint is the box's outline as libflow measures it
 (`flow_outline_ink`): its ink, the outline walk a repaint's part asks and
 what the box draws for `flow_box_covered`, so a focus move repainted in

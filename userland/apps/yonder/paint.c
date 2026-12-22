@@ -2032,15 +2032,17 @@ static void solid_ring(const Painter *p, const flow_box_t *b, os64_gui_rect_t at
 // whose widget is drawn over its box (a button the face draws, a
 // checkbox) would hide whatever of the ring lies on the box, so there the
 // dark ring is pushed out to lie wholly outside the border box at least.
-// Where each ring lies is libflow's (flow_focus_ring), so the box's ink
-// and the walk for the outlines a repaint meets hold every pixel drawn
-// here. The corners follow the box's radius grown by how far the ring
-// lies outside the border edge, and are 2px round at least. A wrapped
+// Where each ring lies is libflow's (flow_focus_ring), asked of the tree
+// being painted so its widths are at the tree's zoom, not the view's: the
+// box's ink and the walk for the outlines a repaint meets are measured at
+// that zoom, so they hold every pixel drawn here. The corners follow the
+// box's radius grown by how far the ring lies outside the border edge,
+// and are 2px round at least. A wrapped
 // inline's ring is one per fragment (DEBTS).
 static void outline_auto(const Painter *p, const flow_box_t *b)
 {
     flow_focus_ring_t focus;
-    if (!flow_focus_ring(b, p->v->zoom, &focus))
+    if (!flow_focus_ring(p->tree, b, &focus))
         return;
     int32_t dark = focus.dark, light = focus.light;
     os64_gui_rect_t at = focus.at;

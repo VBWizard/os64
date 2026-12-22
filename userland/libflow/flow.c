@@ -119,8 +119,9 @@ struct flow_tree {
     // The time the page was laid out at (flow_env_t.now_ms): what its
     // animated values are, and what flow_motion_due counts from.
     uint64_t now_ms;
-    // The zoom it was laid out at (flow_env_t.zoom), which the focus ring's
-    // widths are measured in (flow_focus_ring) where its ink is.
+    // The zoom it was laid out at (flow_env_t.zoom): the one the focus
+    // ring's widths are measured in (focus_ring), for its ink and for the
+    // painter alike, which asks flow_focus_ring of the tree.
     uint32_t zoom;
     // The elements whose animations tick, in document order; the two arenas
     // a tick's lists come from in turn, `live` the one the styles point into
@@ -1342,7 +1343,10 @@ static int32_t ring_px(int64_t n, uint32_t zoom)
     return (int32_t)((f_css_units(&env, n) + FLOW_UNITS_PER_PX / 2) / FLOW_UNITS_PER_PX);
 }
 
-bool flow_focus_ring(const flow_box_t *box, uint32_t zoom, flow_focus_ring_t *out)
+// flow_focus_ring at `zoom`, which is the zoom of the tree `box` is in
+// (flow_tree_t.zoom): the ring's ink is measured at the zoom it is painted
+// at only because both are that one number.
+static bool focus_ring(const flow_box_t *box, uint32_t zoom, flow_focus_ring_t *out)
 {
     os64_gui_rect_t ring;
     if (!box->style->outline_auto || !flow_outline_rect(box, &ring))
@@ -1361,14 +1365,25 @@ bool flow_focus_ring(const flow_box_t *box, uint32_t zoom, flow_focus_ring_t *ou
     return true;
 }
 
-bool flow_outline_ink(const flow_box_t *box, uint32_t zoom, os64_gui_rect_t *out)
+bool flow_focus_ring(const flow_tree_t *tree, const flow_box_t *box, flow_focus_ring_t *out)
+{
+    return focus_ring(box, tree->zoom, out);
+}
+
+// flow_outline_ink at `zoom`, the tree's, as focus_ring's is.
+static bool outline_ink(const flow_box_t *box, uint32_t zoom, os64_gui_rect_t *out)
 {
     flow_focus_ring_t ring;
-    if (flow_focus_ring(box, zoom, &ring)) {
+    if (focus_ring(box, zoom, &ring)) {
         *out = ring.extent;
         return true;
     }
     return flow_outline_rect(box, out);
+}
+
+bool flow_outline_ink(const flow_tree_t *tree, const flow_box_t *box, os64_gui_rect_t *out)
+{
+    return outline_ink(box, tree->zoom, out);
 }
 
 // ── Where a line ends in its ellipsis (CSS Overflow 4 § 4.1) ────────────
@@ -1660,12 +1675,12 @@ static void own_ink(flow_box_t *b, uint32_t zoom)
         past_box(b, r.x, r.y, (int64_t)r.x + r.w, (int64_t)r.y + r.h, most, NULL);
     }
     // An outline is drawn past the border box and in no box's overflow,
-    // as far as its painter reaches (flow_outline_ink: the focus ring's
-    // white edge included). Whether one is held only grows, as the ink
-    // does: a tick that measures a box again (ink_grown) keeps what its
+    // as far as its painter reaches (outline_ink: the focus ring's white
+    // edge included). Whether one is held only grows, as the ink does: a
+    // tick that measures a box again (ink_grown) keeps what its
     // descendants handed up.
     os64_gui_rect_t ring;
-    bool ringed = flow_outline_ink(b, zoom, &ring);
+    bool ringed = outline_ink(b, zoom, &ring);
     b->holds_outline |= ringed;
     if (ringed)
         past_box(b, ring.x, ring.y, (int64_t)ring.x + ring.w, (int64_t)ring.y + ring.h, most, NULL);
@@ -4050,7 +4065,7 @@ static const os64_gui_rect_t *tick_group_bounds(flow_tree_t *tree, flow_point_t 
 // Step 10 of a context `b`: the outlines of every box painted in it — its
 // own and its descendants', a positioned one's that is no context of its
 // own too, but none of a context inside it, which paints its own — each
-// whose painted ring (flow_outline_ink, at the tree's zoom) meets `view`,
+// whose painted ring (outline_ink, at the tree's zoom) meets `view`,
 // a rect in document coordinates. Only the subtrees that hold an outline
 // are walked.
 static void visit_outlines(const flow_box_t *b, bool top, os64_gui_rect_t view, flow_point_t scroll,
@@ -4059,7 +4074,7 @@ static void visit_outlines(const flow_box_t *b, bool top, os64_gui_rect_t view, 
     if (!b->holds_outline || b->unpainted || (!top && b->stacked && makes_context(b)))
         return;
     os64_gui_rect_t ring;
-    if (flow_outline_ink(b, zoom, &ring)) {
+    if (outline_ink(b, zoom, &ring)) {
         flow_point_t o = flow_box_doc_offset(b, scroll);
         if (meets(moved(ring, o.x, o.y), view))
             visitor->outline(visitor->ctx, b);
@@ -4537,7 +4552,7 @@ static bool within(const flow_box_t *b, const flow_box_t *of)
 // inset shadow or an outline falls — its content is its children's, which
 // answer for themselves. An inline-block's atom is such a box: a replaced
 // one has nothing inside it. `zoom` is the tree's, which the focus ring's
-// widths are measured at (flow_focus_ring).
+// widths are measured at (focus_ring).
 static bool draws_at(const flow_box_t *b, int32_t x, int32_t y, uint32_t zoom)
 {
     if (b->unpainted)
@@ -4570,11 +4585,11 @@ static bool draws_at(const flow_box_t *b, int32_t x, int32_t y, uint32_t zoom)
     // An outline paints its ring (flow_outline_rect, the rect less the
     // outline's width), which a negative offset brings inside the box; the
     // focus ring paints its extent less what lies inside its dark ring
-    // (flow_focus_ring), which a text field's lies inside its border box.
+    // (focus_ring), which a text field's lies inside its border box.
     os64_gui_rect_t ring;
     int64_t w = size_px(s->outline_width);
     flow_focus_ring_t focus;
-    if (flow_focus_ring(b, zoom, &focus)) {
+    if (focus_ring(b, zoom, &focus)) {
         ring = focus.extent;
         w = (int64_t)focus.at.x - focus.extent.x + focus.dark;
     } else if (!flow_outline_rect(b, &ring))
