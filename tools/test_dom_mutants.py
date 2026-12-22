@@ -311,7 +311,7 @@ mutants = [
     ('turn-replace-children-across-documents-unmoved', 'turn', 'content', '    d_documents_moved(dom, parent, replacement, NULL, &moved);\n', '    moved = (DMoved){0};\n'),
     # The move's report itself, without the verbs: the turn rule alone.
     ('turn-documents-moved-unmarked', 'turn', 'node', '    d_images_moved(dom);\n    if (from != dom) d_images_moved(from);', '    if (from != dom) d_images_moved(from);'),
-    ('turn-picture-source-change-unmoved', 'turn', 'canvas_image', '        if(moved)d_images_moved(dom);\n', ''),
+    ('turn-picture-source-change-unmoved', 'turn', 'canvas_image', '        if(moved)d_images_moved(dom);\n', '        (void)moved;\n'),
     ('turn-adoption-unmoved', 'turn', 'implementation', '        d_images_moved(dom);\n        d_custom_adopted(dom, node, from, document);', '        d_custom_adopted(dom, node, from, document);'),
     ('turn-key-ignores-answers', 'turn', 'canvas_image', 'uint64_t key=(answers^(serial*0x9E3779B97F4A7C15ull))*0xBF58476D1CE4E5B9ull;', 'uint64_t key=(1^(serial*0x9E3779B97F4A7C15ull))*0xBF58476D1CE4E5B9ull;'),
     ('turn-key-ignores-serial', 'turn', 'canvas_image', 'uint64_t key=(answers^(serial*0x9E3779B97F4A7C15ull))*0xBF58476D1CE4E5B9ull;', 'uint64_t key=(answers^(0*serial*0x9E3779B97F4A7C15ull))*0xBF58476D1CE4E5B9ull;'),
