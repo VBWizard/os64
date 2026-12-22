@@ -1134,6 +1134,24 @@ os64_html_node_t *os64_html_parse_fragment_declarative(os64_html_document_t *doc
  * Do not run this concurrently with a mutation of the node's document. */
 size_t os64_html_serialize(const os64_html_node_t *node, bool children_only,
                            bool scripting, char *out, size_t cap);
+/* getHTML: os64_html_serialize with the shadow roots `pick` asks for
+ * written, each after its host's start tag (or first, when `node` is the
+ * host and children_only) as the declarative template that would make it
+ * again: `<template shadowrootmode="open|closed"`, then
+ * ` shadowrootdelegatesfocus=""`, ` shadowrootserializable=""` and
+ * ` shadowrootclonable=""` as the root has them, `>`, its children,
+ * `</template>`. A root is written when `serializable` is true and the
+ * root is SERIALIZABLE, or it is one of `roots`, which the caller sorts by
+ * address (an unsorted array is the caller's fault: a root it holds may be
+ * missed). A NULL pick is os64_html_serialize: innerHTML, outerHTML and
+ * XMLSerializer write no roots. */
+typedef struct {
+    bool serializable;
+    const os64_html_node_t *const *roots;
+    size_t count;
+} os64_html_shadow_pick_t;
+size_t os64_html_serialize_with(const os64_html_node_t *node, bool children_only, bool scripting,
+                                const os64_html_shadow_pick_t *pick, char *out, size_t cap);
 
 /* XML serialization (DOM Parsing § 3.2.1 with require well-formed false):
  * what XMLSerializer.serializeToString makes of `node` and its subtree, a
