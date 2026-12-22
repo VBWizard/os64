@@ -756,8 +756,8 @@ bool yonder_scripts_autofocus_owed(const yonder_scripts_t *scripts);
 bool yonder_scripts_autofocus_done(const yonder_scripts_t *scripts);
 bool yonder_scripts_autofocus_flush(yonder_scripts_t *scripts, bool may, os64_js_outcome_t *outcome);
 bool yonder_frame_autofocus_flush(yonder_frame_t *frame, bool may, os64_js_outcome_t *outcome);
-// A key the window took for the page (os64_dom_key_seen): the page's
-// window's press flag cleared, which its frames share.
+// A key the window took for the page (os64_dom_key_seen): this document's
+// press flag cleared. Each document keeps its own; the window tells each.
 void yonder_scripts_key_seen(yonder_scripts_t *scripts);
 // Whether `type` could be heard. Before the page has a runtime, whether an
 // on<type> attribute in the document names it, looked at once per tree
