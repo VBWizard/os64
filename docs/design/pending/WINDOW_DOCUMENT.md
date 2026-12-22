@@ -521,8 +521,9 @@ Document to 64.6% C / 94.0% scan.
   at the first read and kept on the document; its behaviours are Chrome
   159's where the standard leaves a choice, but for a shared name's lookup,
   which answers a new collection each time as the standard says (DEBTS).
-  Proof: the DOM host's `all` part, WPT's `htmlallcollection.html`, and
-  `tools/pages/document-all.html`.
+  Proof: the DOM host's `all` part, WPT's `htmlallcollection.html`,
+  `tools/pages/document-all.html`, and a frame's read from its parent in the
+  yonder scripts host (`document_all_frame_cases`).
 - Named access on Window (Chrome's `WindowProxyNamedGetter` is 19.0%),
   through the global-miss hook's engine patch.
 - Named access on Document, through storage.c's legacy-platform-object

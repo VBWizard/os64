@@ -4,7 +4,9 @@
  * them, but for a name two elements share, which answers a new collection
  * each time as the standard and WPT say (DEBTS has Chrome's answer). Then what it costs: nothing until the first read, the same object
  * and no allocation at every read after it, no walk while the tree is
- * unchanged, one array after a change. Run with the all part. */
+ * unchanged, one array after a change, and nothing to ask whether it has a
+ * name. A frame's document.all read from its parent is the yonder scripts
+ * host's (document_all_frame_cases). Run with the all part. */
 
 #include <time.h>
 
@@ -123,6 +125,52 @@ static const char kAllBehaviour[] =
     /* What the language does with it. */
     "assert(JSON.stringify(all)===undefined&&Array.from(all).length===all.length&&[...all].length===all.length,'JSON and iteration');";
 
+/* Which names are visible and which are keys, and what a page may put on
+ * the object, each in a made document of its own (Chrome 159's answers
+ * where they agree with WebIDL; DEBTS has where they do not). */
+static const char kAllNames[] =
+    "var tag=function(e){return e.tagName.toLowerCase()},made=function(h){var d=document.implementation.createHTMLDocument('');"
+    "d.body.innerHTML=h||'';return d},count=function(o,k){return Reflect.ownKeys(o).filter(function(x){return x===k}).length},"
+    "names=function(o){return Reflect.ownKeys(o).slice(o.length).join()},threw;"
+    /* An expando, then an element of its name: the expando is the key,
+     * once, and the read; the name returns when the expando goes. */
+    "var d=made();d.all.foo=1;var e=d.createElement('a');e.id='foo';d.body.appendChild(e);"
+    "assert(count(d.all,'foo')===1,'an expando and an element of its name list once: '+count(d.all,'foo'));"
+    "assert(d.all.foo===1&&Object.getOwnPropertyDescriptor(d.all,'foo').value===1,'the expando is read');"
+    "assert(d.all.namedItem('foo')===e&&d.all('foo')===e,'namedItem and the call answer the element');"
+    "assert(delete d.all.foo&&d.all.foo===e&&count(d.all,'foo')===1,'with the expando gone the name is read');"
+    /* An element, then a definition or an assignment of its name. */
+    "d=made('<p id=\"pid\"></p>');threw='';try{Object.defineProperty(d.all,'pid',{value:1})}catch(x){threw=x.name}"
+    "assert(threw==='TypeError'&&tag(d.all.pid)==='p'&&count(d.all,'pid')===1,'defining a supplied name throws');"
+    "assert(Reflect.defineProperty(d.all,'pid',{value:1})===false&&tag(d.all.pid)==='p','Reflect.defineProperty refuses it');"
+    "d.all.pid=1;assert(tag(d.all.pid)==='p'&&count(d.all,'pid')===1,'a sloppy assignment of it is ignored');"
+    "(function(){'use strict';var t='';try{d.all.pid=1}catch(x){t=x.name}assert(t==='TypeError','a strict assignment of it throws')})();"
+    "Object.defineProperty(d.all,'other',{value:2,configurable:true});assert(d.all.other===2,'a name no element supplies is defined');"
+    "d.getElementById('pid').remove();assert(d.all.pid===undefined,'the refused definition left nothing');"
+    /* Whose names count, and in what order. */
+    "d=made('<svg><a name=\"s\"></a><a id=\"t\"></a></svg><a id=\"x\" name=\"y\"></a><a id=\"z\" name=\"z\"></a>"
+    "<p id=\"toString\"></p><p id=\"hasOwnProperty\"></p>');"
+    "assert(d.all.s===undefined&&!('s' in d.all)&&tag(d.all.t)==='a','a non-HTML element\\'s name names nothing, its id does');"
+    "assert(names(d.all)==='t,x,y,z','an id before a name, a name once: '+names(d.all));"
+    "assert(typeof d.all.toString==='function'&&typeof d.all.hasOwnProperty==='function','Object.prototype\\'s names read as its');"
+    "assert(Object.getOwnPropertyDescriptor(d.all,'toString')===undefined&&!Object.prototype.hasOwnProperty.call(d.all,'hasOwnProperty'),"
+    "'and are not own');"
+    "assert(tag(d.all.namedItem('toString'))==='p','namedItem still answers one');"
+    "d=made('<iframe name=\"fi\"></iframe><img name=\"im\">');"
+    "var fr=d.createElement('frame');fr.setAttribute('name','fr');d.body.appendChild(fr);"
+    "var fs=d.createElement('frameset');fs.setAttribute('name','fs');d.body.appendChild(fs);"
+    "assert(tag(d.all.fi)==='iframe'&&tag(d.all.im)==='img'&&tag(d.all.fr)==='frame'&&tag(d.all.fs)==='frameset',"
+    "'an iframe\\'s, an img\\'s, a frame\\'s and a frameset\\'s name');"
+    /* Strings that look like numbers: only an array index is an index. */
+    "d=made('<p id=\"-1\"></p><p id=\"1.5\"></p><p id=\"4294967295\"></p><p id=\"4294967294\"></p>');"
+    "assert(['-1','1.5','4294967295'].every(function(n){return tag(d.all[n])==='p'&&tag(d.all(n))==='p'}),'-1, 1.5 and 4294967295 are names');"
+    "assert(tag(d.all(-1))==='p'&&tag(d.all(1.5))==='p'&&tag(d.all(4294967295))==='p','as numbers too');"
+    "assert(d.all['4294967294']===undefined&&names(d.all)==='-1,1.5,4294967295','4294967294 is an index');"
+    /* A shared name is present, unenumerable. */
+    "d=made('<a name=\"twice\"></a><img name=\"twice\">');"
+    "assert('twice' in d.all&&d.all.hasOwnProperty('twice')&&!Object.prototype.propertyIsEnumerable.call(d.all,'twice'),"
+    "'a shared name is present and unenumerable');";
+
 static void dom_all_cases(bool modern)
 {
     os64_dom_options_t options = os64_dom_default_options();
@@ -133,6 +181,9 @@ static void dom_all_cases(bool modern)
     char source[sizeof(ALL_ASSERT) + sizeof(kAllBehaviour) + 32];
     snprintf(source, sizeof(source), ALL_ASSERT "var M=%s;%s", modern ? "true" : "false", kAllBehaviour);
     dom_script(&f, source, modern ? "document.all: behaviours, modern" : "document.all: behaviours, classic");
+    char names[sizeof(ALL_ASSERT) + sizeof(kAllNames)];
+    snprintf(names, sizeof(names), ALL_ASSERT "%s", kAllNames);
+    dom_script(&f, names, modern ? "document.all: names and keys, modern" : "document.all: names and keys, classic");
     fixture_free(&f);
 }
 
@@ -157,6 +208,7 @@ static void dom_all_cost(bool modern)
     os64_dom_mem_t before = os64_dom_memory(f.binding, OS64_DOM_MEM_COLLECTION);
     size_t registry = os64_dom_registry_count(f.binding);
     dom_script(&f, "var b=document.body;document.title;document.getElementById('box');"
+                   "var w=document.createElement('div');w.innerHTML='<a name=\"twice\"></a><img name=\"twice\">';b.appendChild(w);"
                    "window.__append=function(){b.appendChild(document.createElement('i'))};", "document.all cost: a page");
     os64_dom_mem_t untouched = os64_dom_memory(f.binding, OS64_DOM_MEM_COLLECTION);
     snprintf(name, sizeof(name), "document.all cost, %s: nothing is made before the first read", profile);
@@ -212,6 +264,21 @@ static void dom_all_cost(bool modern)
             profile, READS, binding_reads, engine_reads);
     snprintf(name, sizeof(name), "document.all cost, %s: item(0) on an unchanged tree allocates nothing", profile);
     check(binding_reads == 0 && engine_reads == 0, name);
+    /* `'twice' in all` and hasOwnProperty for a name two elements share:
+     * a scan to the first, no collection. */
+    JSAtom twice_key = JS_NewAtom(ctx, "twice");
+    os64_dom_mem_t asked = os64_dom_memory(f.binding, OS64_DOM_MEM_COLLECTION);
+    binding0 = dom_attempts; engine0 = attempts;
+    bool present = true;
+    for (int i = 0; i < READS; i++)
+        present = present && JS_HasProperty(ctx, all, twice_key) == 1 && JS_GetOwnProperty(ctx, NULL, all, twice_key) == 1;
+    binding_reads = dom_attempts - binding0; engine_reads = ALL_ENGINE(engine0, binding0);
+    fprintf(stderr, "document.all cost, %s: %d presence checks of a shared name: %zu binding and %zu engine allocations\n",
+            profile, 2 * READS, binding_reads, engine_reads);
+    snprintf(name, sizeof(name), "document.all cost, %s: asking for a shared name makes nothing", profile);
+    check(present && binding_reads == 0 && engine_reads == 0 &&
+          os64_dom_memory(f.binding, OS64_DOM_MEM_COLLECTION).made == asked.made, name);
+    JS_FreeAtom(ctx, twice_key);
     /* all[0], for the record: every live list's index read asks
      * d_index_key, which makes an engine string (DEBTS: A live list's
      * index read makes an engine string). */

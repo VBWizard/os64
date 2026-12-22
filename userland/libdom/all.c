@@ -14,8 +14,8 @@
  * the same DQuery the live collections hold (kind D_QUERY_DOCUMENT_ALL), so
  * `length` and the indices are refreshed and invalidated as theirs are: one
  * version compare on an unchanged tree, one walk after a change. Its exotic
- * methods are the collections' (collection.c), which ask d_all_named and
- * d_all_names below for its names. A document makes it at the first read
+ * methods are the collections' (collection.c), which ask the functions
+ * below for its names. A document makes it at the first read
  * of its `all` and keeps it on its entry ([SameObject]), so a page that
  * never reads it pays nothing and a page that reads it on every value pays
  * a slot read. */
@@ -69,8 +69,24 @@ static bool array_index(const char *text, size_t length, uint32_t *result)
     return true;
 }
 
+bool d_all_supplied(const DQuery *query, const char *name)
+{
+    for (size_t i = 0; *name != '\0' && i < query->count; i++)
+        if (d_all_named_match(query->nodes[i], name)) return true;
+    return false;
+}
+
+/* Its answer is made in the document's realm, as the object itself is
+ * (document_all): a parent's script reading a frame's `document.all.x` is
+ * answered the frame's HTMLCollection, as Chrome 159 answers it. */
 JSValue d_all_named(DQuery *query, JSContext *ctx, const char *name)
 {
+    JSContext *own = os64_js_query_realm_context(&query->dom->query, query->dom->realm);
+    if (own == NULL) {
+        if (!JS_HasException(ctx)) d_error(ctx, "InvalidStateError", "Document realm is unavailable");
+        return JS_EXCEPTION;
+    }
+    ctx = own;
     size_t first = query->count, count = 0;
     for (size_t i = 0; *name != '\0' && i < query->count && count < 2; i++)
         if (d_all_named_match(query->nodes[i], name)) {
@@ -87,10 +103,13 @@ JSValue d_all_named(DQuery *query, JSContext *ctx, const char *name)
 
 /* The names, each once, in tree order (an element's id before its name),
  * leaving out a name that is an array index, which reads as an index, and
- * one the prototype chain has, which wins over it (WebIDL's named property
- * visibility, HTMLAllCollection having no [LegacyOverrideBuiltIns]). A
- * page lists these keys rarely; a name is compared with those kept before
- * it. */
+ * the names WebIDL's named property visibility hides, HTMLAllCollection
+ * having no [LegacyOverrideBuiltIns]: one the object holds as an ordinary
+ * own property (an expando made before an element took the name), which
+ * the engine lists itself and which reads as the expando, and one the
+ * prototype chain has, which wins over it. Chrome 159 lists an array
+ * index's name and a prototype's too (DEBTS). A page lists these keys
+ * rarely; a name is compared with those kept before it. */
 int d_all_names(DQuery *query, JSContext *ctx, JSValueConst object, JSPropertyEnum **table, uint32_t *length)
 {
     JSValue prototype = JS_GetPrototype(ctx, object);
@@ -112,7 +131,15 @@ int d_all_names(DQuery *query, JSContext *ctx, JSValueConst object, JSPropertyEn
             if (atom == JS_ATOM_NULL) { result = -1; break; }
             bool seen = false;
             for (size_t k = 0; !seen && k < held; k++) seen = names[k] == atom;
-            int shadowed = seen || JS_IsNull(prototype) ? 0 : JS_HasProperty(ctx, prototype, atom);
+            int shadowed = 0;
+            if (!seen) {
+                /* An ordinary own property: the exotic answers nothing
+                 * while the engine looks. */
+                query->ordinary_only = true;
+                shadowed = JS_GetOwnProperty(ctx, NULL, object, atom);
+                query->ordinary_only = false;
+            }
+            if (!seen && shadowed == 0 && !JS_IsNull(prototype)) shadowed = JS_HasProperty(ctx, prototype, atom);
             if (seen || shadowed != 0) {
                 JS_FreeAtom(ctx, atom);
                 if (shadowed < 0) result = -1;
@@ -204,10 +231,11 @@ static JSValue all_call(JSContext *ctx, JSValueConst function, JSValueConst self
 }
 
 /* A document's `all`: the object kept on its entry, made at the first
- * read in the document's own realm, as its other [SameObject] collections
- * are. */
+ * read in the document's own realm, so every realm that reads it is
+ * answered the one object. */
 static JSValue document_all(os64_dom_t *dom, JSContext *ctx, JSValueConst self)
 {
+    JSContext *caller = ctx;
     const os64_html_node_t *node = d_node(dom, ctx, self);
     if (node == NULL) return JS_EXCEPTION;
     if (node->kind != OS64_HTML_DOCUMENT) return JS_ThrowTypeError(ctx, "Expected a document");
@@ -216,7 +244,10 @@ static JSValue document_all(os64_dom_t *dom, JSContext *ctx, JSValueConst self)
     if (kept != NULL) return JS_DupValue(ctx, kept->entry->value);
     dom = entry->dom;
     ctx = os64_js_query_realm_context(&dom->query, dom->realm);
-    if (ctx == NULL) return JS_EXCEPTION;
+    if (ctx == NULL) {
+        if (!JS_HasException(caller)) d_error(caller, "InvalidStateError", "Document realm is unavailable");
+        return JS_EXCEPTION;
+    }
     DValueMore *more = d_more(dom, ctx, entry);
     if (more == NULL) return JS_EXCEPTION;
     JSValue value = d_collection_of_class(dom, ctx, node, true, true, NULL, entry, d_all_class());

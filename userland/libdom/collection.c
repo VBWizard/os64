@@ -435,6 +435,7 @@ static int own_property(JSContext *ctx, JSPropertyDescriptor *desc, JSValueConst
 {
     DQuery *query = query_receiver(ctx, object);
     if (query == NULL) return -1;
+    if (query->ordinary_only) return 0;
     uint32_t index;
     int numeric = d_index_key(ctx, atom, &index);
     if (numeric < 0) return -1;
@@ -453,7 +454,14 @@ static int own_property(JSContext *ctx, JSPropertyDescriptor *desc, JSValueConst
         const char *name = JS_ToCString(ctx, key);
         JS_FreeValue(ctx, key);
         if (name == NULL) return -1;
-        /* document.all's names are its own (d_all_named). */
+        /* document.all's names are its own, and asking whether it has one
+         * (`in`, hasOwnProperty) makes nothing: the collection a shared
+         * name answers is made only for a value. */
+        if (query->kind == D_QUERY_DOCUMENT_ALL && desc == NULL) {
+            bool supplied = d_all_supplied(query, name);
+            JS_FreeCString(ctx, name);
+            return supplied ? 1 : 0;
+        }
         value = query->kind == D_QUERY_DOCUMENT_ALL ? d_all_named(query, ctx, name)
             : os64_strcmp(name, "length") && os64_strcmp(name, "item") && os64_strcmp(name, "namedItem")
             ? named_item(query, ctx, name, true) : JS_NULL;
@@ -481,6 +489,21 @@ static int own_property(JSContext *ctx, JSPropertyDescriptor *desc, JSValueConst
     return 1;
 }
 
+/* Whether an element of document.all supplies the string key `atom`: 1,
+ * 0 (a Symbol too), or -1 with an exception. */
+static int all_supplies(DQuery *query, JSContext *ctx, JSAtom atom)
+{
+    JSValue key = JS_AtomToValue(ctx, atom);
+    if (JS_IsException(key)) return -1;
+    if (!JS_IsString(key)) { JS_FreeValue(ctx, key); return 0; }
+    const char *name = JS_ToCString(ctx, key);
+    JS_FreeValue(ctx, key);
+    if (name == NULL) return -1;
+    int supplied = !refresh(query, ctx) ? -1 : d_all_supplied(query, name) ? 1 : 0;
+    JS_FreeCString(ctx, name);
+    return supplied;
+}
+
 static int define_property(JSContext *ctx, JSValueConst object, JSAtom atom,
                             JSValueConst value, JSValueConst getter, JSValueConst setter, int flags)
 {
@@ -501,6 +524,18 @@ static int define_property(JSContext *ctx, JSValueConst object, JSAtom atom,
          * nonextensible object, without creating a shadow of a live index. */
         return JS_DefineProperty(ctx, query->dom->index_guard->value, atom,
                                   value, getter, setter, flags | JS_PROP_NO_EXOTIC);
+    }
+    if (query->kind == D_QUERY_DOCUMENT_ALL) {
+        /* WebIDL's [[DefineOwnProperty]]: with no named setter, a new
+         * property of a name an element supplies is refused, as the index
+         * above is (Object.defineProperty throws, a strict assignment
+         * too). The engine asks this only for a property the object does
+         * not hold. */
+        int supplied = all_supplies(query, ctx, atom);
+        if (supplied < 0) return -1;
+        if (supplied)
+            return JS_DefineProperty(ctx, query->dom->index_guard->value, atom,
+                                      value, getter, setter, flags | JS_PROP_NO_EXOTIC);
     }
     return JS_DefineProperty(ctx, object, atom, value, getter, setter, flags | JS_PROP_NO_EXOTIC);
 }

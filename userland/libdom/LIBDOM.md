@@ -237,15 +237,22 @@ engine's [[IsHTMLDDA]] flag (`JS_SetIsHTMLDDA`, ECMAScript Annex B):
 `typeof` answers "undefined", it is falsy, and it is loosely equal to
 undefined and null but strictly equal to neither, which is what a page's
 `v || v === document.all` test relies on. It is of its own class because it
-is callable: `document.all(x)` is `item(x)`, and an array-index string or a
-number is an index, anything else a name. A name is an id of any element, or
-a `name` of the elements HTML lists (a, button, embed, form, frame,
+is callable: `document.all(x)` is `item(x)`. An argument whose string is an
+array index (a canonical decimal integer below 2^32 - 1) is an index and any
+other is a name, so -1, 1.5 and 4294967295 are names; no argument, or
+undefined, answers null. A name is an id of any element, or
+a `name` of the HTML elements HTML lists (a, button, embed, form, frame,
 frameset, iframe, img, input, map, meta, object, select, textarea); one
 match answers the element, two or more a new live HTMLCollection (kind
-`D_QUERY_ALL_NAMED`), and its own keys list the names, unenumerable, after
-the indices. It is made at the first read of a document's `all` and kept on
-the document's entry, so every read answers the same object and a page that
-never reads it pays nothing. `Document.prototype.all` is its getter; the
+`D_QUERY_ALL_NAMED`) made in the document's realm, and asking whether it
+has a name makes nothing. Its own keys list the names, unenumerable, after
+the indices, but for a name the prototype chain has or the object holds as
+an ordinary property (an expando set before an element took the name, which
+reads as the expando); a new property of a name an element supplies is
+refused, as WebIDL refuses it with no named setter. It is made at the first
+read of a document's `all`, in the document's realm, and kept on the
+document's entry, so every read from any realm answers the same object and a
+page that never reads it pays nothing. `Document.prototype.all` is its getter; the
 `HTMLAllCollection` interface object is the interfaces row's.
 
 `querySelector` and `querySelectorAll` match with libgarb's selectors, the

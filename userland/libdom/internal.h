@@ -391,6 +391,10 @@ struct DQuery {
     /* A NodeList (as_node_list): its entries are reached by index alone,
      * with no named properties, whatever its kind. */
     bool node_list;
+    /* Set while a caller asks the engine for the object's ordinary own
+     * properties alone: the exotic answers none of its own
+     * (d_all_names). */
+    bool ordinary_only;
     /* The next of its form's RadioNodeLists (DValue.radio_lists). */
     DQuery *radio_next;
 };
@@ -2059,12 +2063,19 @@ JSClassID d_all_class(void);
 /* Whether `node` supplies `name` to a document's `all`: an element whose
  * id is `name`, or an "all"-named HTML element whose name attribute is. */
 bool d_all_named_match(const os64_html_node_t *node, const char *name);
+/* Whether an element of document.all supplies `name` (a supported property
+ * name), found by a scan that stops at the first. The caller has refreshed
+ * the query. */
+bool d_all_supplied(const DQuery *query, const char *name);
 /* What document.all answers for a name (its named getter's value): null
  * for none or the empty name, the element when one supplies it, else a new
- * live HTMLCollection of all of them. The caller has refreshed the query. */
+ * live HTMLCollection of all of them, made in the document's realm. The
+ * caller has refreshed the query. */
 JSValue d_all_named(DQuery *query, JSContext *ctx, const char *name);
 /* document.all's own keys: its indices, then its visible names in tree
- * order, unenumerable. The caller has refreshed the query. */
+ * order, unenumerable, leaving out a name the object holds as an ordinary
+ * own property, which the engine lists itself. The caller has refreshed
+ * the query. */
 int d_all_names(DQuery *query, JSContext *ctx, JSValueConst object, JSPropertyEnum **table, uint32_t *length);
 /* d_collection whose object is of class `id` (d_collection's is
  * HTMLCollection's). */
