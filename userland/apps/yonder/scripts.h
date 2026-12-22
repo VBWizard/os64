@@ -747,8 +747,8 @@ bool yonder_scripts_window_has(const yonder_scripts_t *scripts);
 // task is. yonder_frame_focus_step is the same in a frame's document.
 bool yonder_scripts_focus_step(yonder_scripts_t *scripts, os64_js_outcome_t *outcome);
 bool yonder_frame_focus_step(yonder_frame_t *frame, os64_js_outcome_t *outcome);
-// A key the window took for the page (os64_dom_key_seen): the page's
-// window's press flag cleared, which its frames share.
+// A key the window took for the page (os64_dom_key_seen): this document's
+// press flag cleared. Each document keeps its own; the window tells each.
 void yonder_scripts_key_seen(yonder_scripts_t *scripts);
 // Whether `type` could be heard. Before the page has a runtime, whether an
 // on<type> attribute in the document names it, looked at once per tree
