@@ -167,6 +167,28 @@ static const char kAllNames[] =
     "assert(['-1','1.5','4294967295'].every(function(n){return tag(d.all[n])==='p'&&tag(d.all(n))==='p'}),'-1, 1.5 and 4294967295 are names');"
     "assert(tag(d.all(-1))==='p'&&tag(d.all(1.5))==='p'&&tag(d.all(4294967295))==='p','as numbers too');"
     "assert(d.all['4294967294']===undefined&&names(d.all)==='-1,1.5,4294967295','4294967294 is an index');"
+    "d=made('<p id=\"007\"></p>');"
+    "assert(tag(d.all['007'])==='p'&&tag(d.all('007'))==='p'&&tag(d.all.item('007'))==='p'&&names(d.all)==='007','a leading zero makes a name');"
+    /* undefined is no argument to item (an optional DOMString) and the
+     * string "undefined" to namedItem (a required one). */
+    "d=made('<p id=\"undefined\"></p>');"
+    "assert(d.all.item(undefined)===null&&d.all(undefined)===null&&tag(d.all.namedItem(undefined))==='p'&&tag(d.all.undefined)==='p',"
+    "'undefined to item and the call, and to namedItem');"
+    /* A div's name is no name in any question. */
+    "d=made('<div name=\"dn\"></div>');"
+    "assert(!('dn' in d.all)&&!d.all.hasOwnProperty('dn')&&d.all.dn===undefined&&names(d.all)==='','a div\\'s name is not present');"
+    /* A tree changed after a read, then a question with no read between:
+     * each question sees the tree as it is. */
+    "var late=function(o,d){void o.length;var e=d.createElement('p');e.id='late';d.body.appendChild(e);return e};"
+    "d=made('<p></p>');e=late(d.all,d);"
+    "assert('late' in d.all&&d.all.hasOwnProperty('late')&&d.all.late===e,'a name added after a read is present');"
+    "d=made('<p></p>');e=late(d.all,d);threw='';try{Object.defineProperty(d.all,'late',{value:1})}catch(x){threw=x.name}"
+    "assert(threw==='TypeError'&&d.all.late===e,'defining a name added after a read throws');"
+    "d=made('<p></p>');e=late(d.all,d);assert(Reflect.deleteProperty(d.all,'late')===false&&d.all.late===e,'a name added after a read is not deleted');"
+    "d=made('<p></p>');var n=d.all.length;d.body.appendChild(d.createElement('i'));"
+    "assert(Reflect.deleteProperty(d.all,String(n))===false,'an index added after a read is not deleted');"
+    "d=made('<p></p>');var o=d.getElementsByTagName('*');e=late(o,d);"
+    "assert('late' in o&&o.hasOwnProperty('late')&&o.late===e&&Reflect.deleteProperty(o,'late')===false,'and so for another collection');"
     /* A shared name is present, unenumerable. */
     "d=made('<a name=\"twice\"></a><img name=\"twice\">');"
     "assert('twice' in d.all&&d.all.hasOwnProperty('twice')&&!Object.prototype.propertyIsEnumerable.call(d.all,'twice'),"
@@ -229,7 +251,13 @@ static const char kAllTraps[] =
     "Object.keys(kinds).forEach(function(k){Object.keys(traps).forEach(function(t){Object.keys(asks).forEach(function(a){"
     "var d=fresh('<a name=\"n1\"></a><a id=\"n2\" name=\"n3\"></a><img name=\"n1\"><a id=\"n4\"></a><a name=\"n5\"></a>'),"
     "o=kinds[k](d);proxied(o,traps[t](d,o));"
-    "try{asks[a](o)}catch(e){throw Error(k+' '+t+' '+a+': '+e)}})})});";
+    "try{asks[a](o)}catch(e){throw Error(k+' '+t+' '+a+': '+e)}})})});"
+    /* document.all's keys are those of the document as the listing began,
+     * the indices too, whatever the trap does: the count Chrome 159 lists,
+     * which never runs the trap here. */
+    "var d=fresh('<a name=\"n1\"></a><a id=\"n2\" name=\"n3\"></a><img name=\"n1\"><a id=\"n4\"></a><a name=\"n5\"></a>'),o=d.all;"
+    "proxied(o,traps.remove(d,o));var k=Reflect.ownKeys(o);"
+    "assert(k.join()==='0,1,2,3,4,5,6,7,8,n1,n2,n3,n4,n5','keys as the listing began: '+k.join());";
 
 static void dom_all_cases(bool modern)
 {

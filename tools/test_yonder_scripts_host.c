@@ -17337,12 +17337,20 @@ static void document_all_frame_cases(void) {
     if (!s_frames_switch) return;
     fake_answer(NULL,"https://fixture.test/all-frame.html",200,"Content-Type: text/html\r\n",
                 "<a name=pair></a><img name=pair><p id=one></p>");
-    frames_load_page("<p id=out>-</p><iframe id=a src=all-frame.html></iframe>","https://fixture.test/page",true);
+    frames_load_page("<p id=out>-</p><iframe id=a src=all-frame.html></iframe><iframe id=b src=all-frame.html></iframe>",
+                     "https://fixture.test/page",true);
     frames_turn();
     (void)frames_load_settle(NULL);
-    static const char want[]="true,true,true,true,true,true,true,true,true,true";
+    static const char want[]="true,true,true,true,true,true,true,true,true,true,true,true";
+    /* Frame b's object is made first by the PARENT's getter, and the
+     * parent's namedItem asks frame a's: each answers in the frame's realm
+     * all the same. */
     check(frames_js("var f=document.getElementById('a'),fd=f.contentDocument,fw=f.contentWindow,"
-                    "r=[fd.all instanceof fw.HTMLAllCollection,!(fd.all instanceof HTMLAllCollection),fd.all===fd.all,"
+                    "gb=document.getElementById('b'),"
+                    "r=[Object.getOwnPropertyDescriptor(Document.prototype,'all').get.call(gb.contentDocument)"
+                    "instanceof gb.contentWindow.HTMLAllCollection,"
+                    "Object.getPrototypeOf(HTMLAllCollection.prototype.namedItem.call(fd.all,'pair'))===fw.HTMLCollection.prototype,"
+                    "fd.all instanceof fw.HTMLAllCollection,!(fd.all instanceof HTMLAllCollection),fd.all===fd.all,"
                     "fw.eval('document.all')===fw.eval('document.all'),fd.all===fw.eval('document.all'),"
                     "Object.getPrototypeOf(fd.all.pair)===fw.HTMLCollection.prototype,"
                     "Object.getPrototypeOf(fd.all.namedItem('pair'))===fw.HTMLCollection.prototype,"

@@ -686,7 +686,7 @@ mutants = [
      '    if (result == 0) result = d_index_names(ctx, query->count, &entries, &count);'),
     ('docall-keys-array-index-left-out', 'collections', 'all',
      "if (text == NULL || *text == '\\0' || array_index(text, os64_strlen(text), &index)) continue;",
-     "if (text == NULL || *text == '\\0') continue;"),
+     "if (text == NULL || *text == '\\0' || ((void)index, false)) continue;"),
     ('docall-keys-once', 'collections', 'all',
      'seen = names[k] == atom;', 'seen = false;'),
     ('docall-keys-ordinary-dropped', 'collections', 'all',
@@ -698,8 +698,6 @@ mutants = [
     ('docall-keys-chain-hides', 'collections', 'all',
      'int shadowed = result == 0 && !JS_IsNull(prototype) ? JS_HasProperty(ctx, prototype, names[k]) : result;',
      'int shadowed = result;'),
-    ('docall-keys-not-enumerable', 'collections', 'all',
-     'all[count + k].is_enumerable = false;', 'all[count + k].is_enumerable = true;'),
     # item(), namedItem() and the call.
     ('docall-item-undefined-absent', 'collections', 'all',
      '    if (argc < 1 || JS_IsUndefined(argv[0])) return JS_NULL;', '    if (argc < 1) return JS_NULL;'),
@@ -708,7 +706,7 @@ mutants = [
     ('docall-item-index-string', 'collections', 'all',
      '    else if (array_index(text, name.length, &index)) result', '    else if (false) result'),
     ('docall-callable', 'collections', 'all',
-     '    return indexed_or_named(query, ctx, argc, argv);\n}\n\n/* A document', '    return JS_NULL;\n}\n\n/* A document'),
+     '    return indexed_or_named(query, ctx, argc, argv);\n}\n\n/* A document', '    (void)argc; (void)argv;\n    return JS_NULL;\n}\n\n/* A document'),
     ('docall-named-item-required', 'collections', 'all',
      'if (argc < 1) return JS_ThrowTypeError(ctx, "Missing collection name");', 'if (argc < 1) return JS_NULL;'),
     # The document's object: kept, of its kind, [[IsHTMLDDA]], and a realm

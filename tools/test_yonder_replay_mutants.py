@@ -455,7 +455,7 @@ mutants = [
      '(yonder_scripts_timer_next(g.page.scripts)==UINT64_MAX && animation_asked()==YONDER_NEVER)',
      'yonder_scripts_timer_next(g.page.scripts)==UINT64_MAX', PROOF),
     ('frames-answered-every-turn', RUNNER,
-     '(!any_frame || yonder_now_ms()-framed>=RP_FRAME_MS)', 'true', PROOF),
+     '(!any_frame || yonder_now_ms()-framed>=RP_FRAME_MS)', '((void)any_frame, (void)framed, true)', PROOF),
     ('turn-ends-unpainted', RUNNER,
      '        motion_painted();\n', '', PROOF),
     # yonder's side: a frame may answer what the scripts asked for when
