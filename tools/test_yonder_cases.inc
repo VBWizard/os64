@@ -538,6 +538,18 @@ static void paint_cases(void)
                     200, (os64_gui_rect_t){0, 0, 200, 100}, true,
                     "fill 0 0 200 100 #fefefe\n"
                     "fill 1 1 2 2 #ff0000\n");
+    // With the Modern Web switch off the shorthand takes the word and drops
+    // it, as before libgarb read the longhand, and paints the rest.
+    s_paint_modern_off = true;
+    paint_page_case("modern off: a fixed gradient still paints, the word dropped",
+                    "<!doctype html><style>body { margin: 0 } div { width: 4px; height: 1px;"
+                    " margin-left: 1px;"
+                    " background: linear-gradient(to right, #000000, #ffffff) fixed 0 0 / 2px 1px }"
+                    "</style><div></div>",
+                    200, (os64_gui_rect_t){0, 0, 200, 100}, true,
+                    "fill 0 0 200 100 #fefefe\n"
+                    "pixels 1 0 4 1 ff404040 ffbfbfbf ff404040 ffbfbfbf\n");
+    s_paint_modern_off = false;
     // A colour stop left out is spread between the COLOUR stops round it,
     // not from a hint (§ 3.5.3): white sits at 50%, so black to white is
     // bent by the hint at 10% (a fifth of its stretch: f^(ln 0.5 / ln 0.2))

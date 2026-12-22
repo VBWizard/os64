@@ -1312,6 +1312,31 @@ static void dom_view_style_split_cases(void)
     fixture_free(&f);
 }
 
+/* With the Modern Web switch off, `background-attachment` is a name the
+ * reading does not know, and `background` reads as it did before libgarb
+ * read the longhand: the word is taken and dropped, so the shorthand cannot
+ * answer for a longhand in it and a set inside it leaves it whole. */
+static void dom_view_style_split_off_cases(void)
+{
+    DomFixture f = view_fixture(false, "http://view.test/split.html");
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, VIEW_ASSERT
+        "var b=document.createElement('div');document.body.appendChild(b);var s=b.style;"
+        "function attr(){return b.getAttribute('style')}"
+        "assert(!('backgroundAttachment' in s),'the longhand is unknown');"
+        "s.cssText='background:url(a.png) fixed red';"
+        "assert(s.length===8&&s.backgroundColor===''&&s.getPropertyValue('background-attachment')==='',"
+        "'the word is taken and dropped: '+s.length+' '+s.backgroundColor);"
+        "s.backgroundColor='blue';"
+        "assert(attr()==='background:url(a.png) fixed red;background-color:blue;',attr());"
+        "s.cssText='background:red';s.backgroundColor='blue';"
+        "assert(attr()==='background:red;background-color:blue;',attr());"
+        "s.cssText='background-attachment:fixed';"
+        "assert(s.length===0&&s.getPropertyValue('background-attachment')==='',s.length);",
+        "split, modern off: a background keeps its attachment word and does not split");
+    fixture_free(&f);
+}
+
 static void dom_view_cases(void)
 {
     dom_view_scroll_cases();
@@ -1326,5 +1351,6 @@ static void dom_view_cases(void)
     dom_view_owed_cases();
     dom_view_attribute_cases();
     dom_view_style_split_cases();
+    dom_view_style_split_off_cases();
 }
 #undef VIEW_ASSERT

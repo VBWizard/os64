@@ -80,7 +80,7 @@ static const Prop kProps[GARB_NPROPS] = {
     [GARB_BACKGROUND_SIZE] = {"background-size", false, false},
     [GARB_BACKGROUND_ORIGIN] = {"background-origin", false, false},
     [GARB_BACKGROUND_CLIP] = {"background-clip", false, false},
-    [GARB_BACKGROUND_ATTACHMENT] = {"background-attachment", false, false},
+    [GARB_BACKGROUND_ATTACHMENT] = {"background-attachment", false, true},
     [GARB_MARGIN_TOP] = {"margin-top", false, false},
     [GARB_MARGIN_RIGHT] = {"margin-right", false, false},
     [GARB_MARGIN_BOTTOM] = {"margin-bottom", false, false},
@@ -657,7 +657,8 @@ typedef struct {
 // shorthand reads a part of its value only when a longhand that part sets
 // is known, so a value only a marked longhand's grammar takes makes the
 // shorthand invalid, as it would be in that engine; set() then leaves the
-// marked longhand's reset out of the answer.
+// marked longhand's reset out of the answer. `background`'s attachment is
+// the exception: that engine took the word and dropped it.
 static bool knows(const Sets *s, garb_prop_t p)
 {
     return !(s->modern_off && garb_prop_modern(p));
@@ -2040,8 +2041,10 @@ static bool background_layers(Sets *s, VCur *c, Layers lists[L_N], garb_val_t *c
             } else if (!have_rep && knows(s, GARB_BACKGROUND_REPEAT) && repeat(c, &v)) {
                 l[L_REPEAT] = v;
                 have_rep = true;
-            } else if (!have_att && knows(s, GARB_BACKGROUND_ATTACHMENT) &&
-                       (att = vc_keyword(c, kAttachment)) != NULL) {
+            } else if (!have_att && (att = vc_keyword(c, kAttachment)) != NULL) {
+                // Taken whether or not the reading knows the longhand: the
+                // engine without it (libgarb before it read the longhand)
+                // took the word and dropped it, and set() drops it here.
                 l[L_ATTACH] = kw(att);
                 have_att = true;
             } else if (boxes < 2 && (box[boxes] = vc_keyword(c, kClipBox)) != NULL) {
@@ -5513,21 +5516,24 @@ size_t garb_val_dump(const garb_val_t *v, char *out, size_t cap)
 // A shorthand whose reading drops a part its grammar accepts: splitting a
 // declaration of it into its longhands would lose that part. `font` drops
 // a stretch, and `text-decoration` keeps only the line, dropping its
-// colour, style and thickness.
-static bool shorthand_drops(Shorthand sh)
+// colour, style and thickness. A reading with `modern_off` does not know
+// `background-attachment`, so `background` drops the attachment.
+static bool shorthand_drops(Shorthand sh, bool modern_off)
 {
-    return sh == SH_FONT || sh == SH_TEXT_DECORATION;
+    return sh == SH_FONT || sh == SH_TEXT_DECORATION ||
+           (sh == SH_BACKGROUND && modern_off && garb_prop_modern(GARB_BACKGROUND_ATTACHMENT));
 }
 
 // Whether the writer writes `prop`: a longhand some shorthand sets whose
-// reading drops nothing. A longhand no such shorthand sets is never taken
-// out of a shorthand, so the walk does not prove it, and the writer
-// refuses it.
+// reading, one that knows every property, drops nothing. A longhand no such
+// shorthand sets is never taken out of a shorthand, so the walk does not
+// prove it, and the writer refuses it. What a reading with `modern_off`
+// drops more is refused before the writer is asked (garb_decl_splits).
 static bool written_longhand(garb_prop_t prop)
 {
     garb_prop_t props[GARB_SETS_MAX];
     for (size_t k = 0; k < sizeof(kShorthands) / sizeof(kShorthands[0]); k++) {
-        if (shorthand_drops(kShorthands[k].sh))
+        if (shorthand_drops(kShorthands[k].sh, false))
             continue;
         int n = shorthand_longhands(kShorthands[k].sh, props);
         for (int j = 0; j < n; j++)
@@ -5558,7 +5564,7 @@ bool garb_decl_splits(const garb_decl_t *decl, bool modern_off, const garb_set_t
 {
     int sh = longhand_named(decl->name, decl->len, modern_off) == NULL
                  ? shorthand_named(decl->name, decl->len, modern_off) : -1;
-    if (sh < 0 || !shorthand_drops((Shorthand)sh))
+    if (sh < 0 || !shorthand_drops((Shorthand)sh, modern_off))
         return true;
     for (int32_t k = 0; k < n; k++)
         if (sets[k].value.kind != GARB_V_WIDE)

@@ -403,7 +403,8 @@ static inline double garb_hold(double v, double limit)
 // Modern Web arc added (garb_prop_modern, and the shorthands and aliases
 // marked beside them) one libgarb does not read, answered 0 as any such
 // name is, and reads a shorthand as an engine without its marked longhands
-// would: a part of its value only one of them takes makes it invalid.
+// would: a part of its value only one of them takes makes it invalid,
+// except `background`'s attachment, which that engine took and dropped.
 // Zero for each is a standards-mode reading that knows them all.
 typedef struct {
     bool quirks;
@@ -444,8 +445,9 @@ size_t garb_val_dump(const garb_val_t *v, char *out, size_t cap);
 // text the same bytes. Like snprintf, or GARB_WRITE_REFUSED (with `out`
 // empty) for a value it cannot write so: an image, a colour rgb() would
 // clamp, a NaN, and any value of a longhand that only a shorthand
-// garb_decl_splits refuses sets (font's, text-decoration's, and every
-// longhand no shorthand sets), which `test_garb_host.sh
+// garb_decl_splits refuses for a reading that knows every property sets
+// (font's, text-decoration's, and every longhand no shorthand sets), which
+// `test_garb_host.sh
 // --val-write` does not prove. A CSS-wide keyword is written for every
 // longhand. Numbers come back with the fewest digits that read back
 // exactly, a colour as the keyword it was written as or else as rgb(),
@@ -456,7 +458,8 @@ size_t garb_val_write(garb_prop_t prop, const garb_val_t *v, char *out, size_t c
 // Whether a declaration, read into `sets` (`n` of them, its answer from
 // garb_read_declaration), may be taken apart into its longhands, each
 // written by garb_val_write: false for a shorthand whose reading drops a
-// part its grammar accepts (`font`, `text-decoration`),
+// part its grammar accepts (`font`, `text-decoration`, and with
+// `modern_off` `background`, whose attachment that reading drops),
 // unless it was given a CSS-wide keyword, which reaches every longhand
 // whole. The writer may still refuse a longhand's value.
 bool garb_decl_splits(const garb_decl_t *decl, bool modern_off, const garb_set_t *sets, int32_t n);

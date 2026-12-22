@@ -1042,6 +1042,11 @@ A host test enforces it, in the DOM host suite's style part:
   the same change: the members part fails on a listed difference that no
   longer differs, and the style object now holds the name as Chrome's does.
 
+A name libgarb learns as a Modern Web property (marked in `kProps`, as
+`background-attachment` is) is unknown with the switch off, and is then in
+neither table: under a Chrome agent with the switch off the style object
+does not hold it, as it holds no other marked name.
+
 ## Frames and windows
 
 Every member is installed by `install_binding`, which every realm goes

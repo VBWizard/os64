@@ -314,7 +314,8 @@ static void walk_decl(WalkTally *t, garb_reading_t how, const char *name, const 
 // refuse all the same: a colour past rgb()'s range (rgb() clamps, and no
 // colour function libgarb reads goes past it), a NaN, and each refused
 // kind given to a written longhand. And a CSS-wide keyword is written for
-// a longhand outside the written families.
+// a longhand outside the written families, and garb_decl_splits answers
+// for a reading with modern_off, which the walk does not read with.
 static int val_write_refusals(void)
 {
     int failed = 0;
@@ -352,6 +353,31 @@ static int val_write_refusals(void)
     if (garb_val_write(GARB_COLOR, &v, out, sizeof(out)) != 7 || strcmp(out, "inherit") != 0) {
         printf("val-write: a CSS-wide keyword outside the families was not written\n");
         failed = 1;
+    }
+    // A reading with modern_off drops `background`'s attachment, so the
+    // shorthand does not split there, but for a CSS-wide keyword; with the
+    // switch on it splits.
+    static const struct { const char *decl; bool off, on; } kSplits[] = {
+        {"background: red", false, true}, {"background: url(a.png) fixed red", false, true},
+        {"background: inherit", true, true}, {"background-position: 1px 2px", true, true},
+    };
+    for (size_t k = 0; k < sizeof(kSplits) / sizeof(kSplits[0]); k++) {
+        for (int off = 0; off < 2; off++) {
+            garb_reading_t how = {.modern_off = off == 1};
+            garb_parsed_t r;
+            garb_set_t sets[GARB_SETS_MAX];
+            bool splits = false;
+            if (garb_parse_one_declaration(kSplits[k].decl, strlen(kSplits[k].decl), &r) == GARB_OK) {
+                int32_t got = garb_read_declaration(&r, &r.decl, how, sets);
+                splits = got > 0 && garb_decl_splits(&r.decl, how.modern_off, sets, got);
+            }
+            garb_free(&r);
+            if (splits != (off ? kSplits[k].off : kSplits[k].on)) {
+                printf("val-write: %s %s modern_off: garb_decl_splits answered %s\n", kSplits[k].decl,
+                       off ? "with" : "without", splits ? "yes" : "no");
+                failed = 1;
+            }
+        }
     }
     return failed;
 }

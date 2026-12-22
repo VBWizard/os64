@@ -87,8 +87,10 @@ or removing a longhand writes a shorthand it reaches part of, in its place, as
 the rest of its longhands in the order the list names them, each keeping the
 shorthand's `!important`. A declaration the writer cannot write faithfully
 stays whole: `font` and `text-decoration`, whose readings drop
-parts of their grammar (`garb_decl_splits`), a value held for `var()`, an
-image, a colour `rgb()` would clamp. A split that would take the text past
+parts of their grammar (`garb_decl_splits`), and `background` with the
+Modern Web switch off, whose reading then drops the attachment; and a value
+held for `var()`, an
+image, or a colour `rgb()` would clamp. A split that would take the text past
 64 KiB throws the quota error and changes nothing.
 
 This is source-preserving inline editing, not full CSSOM canonical/shorthand

@@ -2116,8 +2116,11 @@ static int modern_marks(void)
         {"border-radius: 1px / 1px 2px 3px 4px", GARB_DECL_INVALID},
         {"border-top: red", GARB_DECL_INVALID}, {"border-top: 1px solid", 2}, {"border: red", 11},
         {"background: url(a.png) content-box padding-box", GARB_DECL_INVALID},
-        {"background: content-box", 7}, {"background: 0 0 / 10px", GARB_DECL_INVALID},
-        {"background: 0 0 red", 7},
+        {"background: content-box", 6}, {"background: 0 0 / 10px", GARB_DECL_INVALID},
+        {"background: 0 0 red", 6},
+        // The engine without `background-attachment` took the word in
+        // `background` and dropped it.
+        {"background: red fixed", 6}, {"background: url(a.png) local, red", 6},
     };
     for (size_t k = 0; k < sizeof(kParts) / sizeof(kParts[0]); k++) {
         int32_t got = modern_reads(kParts[k].decl, off, p, GARB_SETS_MAX);
@@ -2339,6 +2342,21 @@ static int supports_doors(void)
         garb_supports_property(marked, strlen(marked), "inherit", 7, off) != 0) {
         printf("libgarb supports: the Modern Web mark not honoured (%s)\n", marked != NULL ? marked : "no marked property");
         failed = 1;
+    }
+    // With modern_off `background-attachment` is unknown, and `background`
+    // takes the word and drops it, so nothing in it is approximated.
+    static const struct { const char *property, *value; int32_t want; } kOff[] = {
+        {"background-attachment", "scroll", 0}, {"background-attachment", "fixed", 0},
+        {"background", "red fixed", 1}, {"background", "red local", 1}, {"background", "url(a.png) scroll", 1},
+    };
+    for (size_t i = 0; i < sizeof(kOff) / sizeof(kOff[0]); i++) {
+        int32_t got = garb_supports_property(kOff[i].property, strlen(kOff[i].property), kOff[i].value,
+                                             strlen(kOff[i].value), off);
+        if (got != kOff[i].want) {
+            printf("libgarb supports: (%s, %s) with modern_off answered %d, not %d\n", kOff[i].property,
+                   kOff[i].value, got, kOff[i].want);
+            failed = 1;
+        }
     }
     printf("libgarb supports: %s\n", failed ? "FAILED" : "both forms answer as @supports does");
     return failed;

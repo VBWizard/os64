@@ -36,15 +36,6 @@ SVG's tags and the census that names them (`names`, against the --name-only
 probe, test_dom_name_only.inc and the member-miss cases, LIBDOM.md § The
 name-only interfaces); and the members other browsers have (`members`,
 against the --members probe, test_dom_members.inc, MEMBERS.md).
-
-Breaks are left out where nothing can tell them apart from the code: the
-style split losing its `garb_decl_splits` test, in the read of a longhand
-from inside a shorthand or in the write of a shorthand as the rest of its
-longhands. garb_val_write refuses every longhand of a shorthand whose
-reading drops a part (`written_longhand`), no shorthand that drops nothing
-sets one of those longhands, and a CSS-wide keyword splits either way, so
-the test changes no answer. A longhand set both by a shorthand that drops a
-part and by one that drops nothing makes the break testable.
 """
 import argparse
 import os
@@ -837,6 +828,15 @@ mutants = [
     # written before it ("split: a background splits, its attachment kept").
     ('split-refusal-half-written', 'scroll', 'style',
      'if (written != 2) { out->used = mark;return written; }', 'if (written != 2) { (void)mark;return written; }'),
+    # With the Modern Web switch off `background` drops its attachment while
+    # the writer writes its longhands, so the split's garb_decl_splits test
+    # is what keeps it whole ("split, modern off: ...").
+    ('split-read-unsplit-answers', 'scroll', 'style',
+     'size_t n = k >= 0 && garb_decl_splits(&parsed.decl,modern_off,sets,count) ?',
+     'size_t n = k >= 0 ?'),
+    ('split-unsplit-split', 'scroll', 'style',
+     'if (!shared || !garb_decl_splits(d,!store->dom->options.modern,sets,count)) return 1;',
+     'if (!shared) return 1;'),
     ('split-important-dropped', 'scroll', 'style',
      'if (important) { os64_memcpy(out->text + out->used,"!important",10);out->used += 10; }', '(void)important;'),
     ('split-past-quota', 'scroll', 'style',
