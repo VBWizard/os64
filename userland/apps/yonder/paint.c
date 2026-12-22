@@ -2027,25 +2027,13 @@ static void outline(const Painter *p, const flow_box_t *b)
     borders(p, &drawn);
 }
 
-// The picture or control inside an atom's borders and padding. A percentage
-// padding resolved against a width the public tree does not carry, so it
-// counts as none here; pictures and controls rarely have one.
+// The picture or control inside an atom's borders and padding: the content
+// box the layout placed (flow_box_t.content), so the painter and the layout
+// agree on every length kind a padding may be, a percentage and an em
+// included.
 os64_gui_rect_t yonder_content_rect(const flow_box_t *b)
 {
-    const flow_style_t *s = b->style;
-    int32_t e[4];
-    for (int k = 0; k < 4; k++) {
-        int32_t pad = s->padding[k].kind == FLOW_LENGTH_PX ? px(s->padding[k].value) : 0;
-        bool drawn = s->border_style[k] != FLOW_BORDER_NONE && s->border_style[k] != FLOW_BORDER_HIDDEN;
-        e[k] = pad + (drawn ? px(s->border_width[k]) : 0);
-    }
-    // An edge held to what an int32_t says, as the door holds the box's.
-    int64_t x = min64((int64_t)b->rect.x + e[FLOW_LEFT], INT32_MAX);
-    int64_t y = min64((int64_t)b->rect.y + e[FLOW_TOP], INT32_MAX);
-    int64_t w = max64(0, (int64_t)b->rect.w - e[FLOW_LEFT] - e[FLOW_RIGHT]);
-    int64_t h = max64(0, (int64_t)b->rect.h - e[FLOW_TOP] - e[FLOW_BOTTOM]);
-    return (os64_gui_rect_t){(int32_t)x, (int32_t)y, (int32_t)min64(w, INT32_MAX - x),
-                             (int32_t)min64(h, INT32_MAX - y)};
+    return b->content;
 }
 
 static void decorations(const Painter *p, const flow_box_t *b)

@@ -1287,6 +1287,10 @@ struct FFrag {
     const char *text;               // TEXT, MARKER: the bytes the run was laid out from
     uint32_t begin, end;            // TEXT: the byte range in the item's text
     int64_t x, y, w, h;             // TEXT, MARKER: the content area; ATOMIC: the border box
+    // ATOMIC: its border and padding, the left and top sides and the sums
+    // across and down, as its line measured them: what its content box is
+    // inset by (flow_box_t.content).
+    int64_t frame_l, frame_t, frame_w, frame_h;
     int64_t hang;                   // TEXT: the width at its end of pre-wrap spaces that hang
     int64_t baseline;               // absolute
     uint8_t decoration;             // FLOW_DECORATION_* drawn across it

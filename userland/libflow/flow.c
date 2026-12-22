@@ -1768,6 +1768,9 @@ static void public_frag(Build *bd, const FFrag *fr, flow_box_t *parent, flow_box
     build_clip(bd, b, clip);
     b->rect = rect_of(bd->ox + fr->x, bd->oy + fr->y, fr->w, fr->h);
     b->overflow = b->rect;
+    if (fr->kind == FF_ATOMIC)
+        b->content = rect_of(bd->ox + fr->x + fr->frame_l, bd->oy + fr->y + fr->frame_t,
+                             fr->w - fr->frame_w, fr->h - fr->frame_h);
     b->baseline = edge32(round_px(bd->oy + fr->baseline));
     b->link = fr->link;
     b->decoration = fr->decoration;

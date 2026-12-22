@@ -1222,7 +1222,9 @@ struct flow_box {
     // where a shadow paints nothing it is counted for (the bounds
     // contract, PILE3.md § Transforms, the painter, Booked).
     int32_t ink[4];
-    // Content box in the same frame coordinates as rect; set for box nodes.
+    // Content box in the same frame coordinates as rect; set for box nodes
+    // and for an atomic inline (a replaced element, a control, an
+    // inline-block), its border and padding as its line measured them.
     os64_gui_rect_t content;
     int32_t baseline;               // LINE, TEXT, ATOMIC, MARKER: the line's
     // TEXT, MARKER: the fragment's run, owned by the tree, and its bytes.

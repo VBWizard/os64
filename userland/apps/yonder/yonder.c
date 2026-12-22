@@ -19731,7 +19731,8 @@ static void control_place(FormWidget *fw, const flow_box_t *b, int64_t x, int64_
             control_hidden(fw, !reachable);
         // A field whose box the painter draws (flow_style_t.field) paints
         // its content box alone, inset from its bounds by the box's border
-        // and padding.
+        // and padding: the content box the layout placed, whatever length
+        // kind the padding is.
         os64_gui_rect_t content = yonder_content_rect(b);
         os64_ui_textfield_bare(&g.ui, &fw->u.field, b->style->field != FLOW_FIELD_NONE,
                                content.x - b->rect.x, content.y - b->rect.y,

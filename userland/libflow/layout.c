@@ -1065,7 +1065,8 @@ typedef struct {
     // — a tab's width depends on the pen it starts from.
     int64_t tab_interval, space_w;
     Replaced atom;          // ATOM: its content box
-    int64_t frame_w, frame_h, ml, mr, mt, mb;   // ATOM: border+padding, margins
+    // ATOM: border+padding across and down, its left and top sides, margins
+    int64_t frame_w, frame_h, frame_l, frame_t, ml, mr, mt, mb;
     // ATOM: its content is laid out; FLOAT: the float is laid out and
     // placed, set waiting, or set to go below its line. Done once, however
     // often its line is broken (lines(): a line broken again in a narrower
@@ -1511,6 +1512,8 @@ static void segments(L *l, FBox *ifc, int64_t cw, Segs *s)
                          len(st->padding[FLOW_TOP], cw) + len(st->padding[FLOW_BOTTOM], cw);
             g->frame_w = fw;
             g->frame_h = fh;
+            g->frame_l = st->border_width[FLOW_LEFT] + len(st->padding[FLOW_LEFT], cw);
+            g->frame_t = st->border_width[FLOW_TOP] + len(st->padding[FLOW_TOP], cw);
             // An atom with content of its own is laid out inside it, which
             // gives its height. A marquee is as wide as the line; any other
             // inline-block is its set width, or shrinks to fit (CSS 2.1 §
@@ -2233,6 +2236,10 @@ static void lines(L *l, const FStyles *styles, FBox *ifc, int64_t cx, int64_t cw
                     content_h = g->item->content->placed ? g->item->content->h - g->frame_h : 0;
                 }
                 fr->h = g->frame_h + content_h;
+                fr->frame_l = g->frame_l;
+                fr->frame_t = g->frame_t;
+                fr->frame_w = g->frame_w;
+                fr->frame_h = g->frame_h;
                 Paint p = paint_for(l, styles, g->item->node, g->item->node);
                 fr->link = g->item->link >= 0 ? g->item->link : p.link;
                 int64_t hm = g->mt + fr->h + g->mb;

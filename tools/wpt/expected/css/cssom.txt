@@ -635,6 +635,7 @@ getComputedStyle-property-order.html	Computed style properties should be sorted 
 getComputedStyle-pseudo-checkmark.html	Resolution of width is correct when pseudo-element argument is ignored (due to no colon)
 getComputedStyle-pseudo-checkmark.html	Resolution of width is correct when pseudo-element argument is ignored (due to single-colon)
 getComputedStyle-pseudo-class.html	getComputedStyle should return the default style, not :hover style
+getComputedStyle-pseudo-picker-icon.html	Resolution of width is correct when pseudo-element argument is ignored (due to no colon)
 getComputedStyle-pseudo-picker-icon.html	Resolution of width is correct when pseudo-element argument is ignored (due to single-colon)
 getComputedStyle-pseudo-picker.html	Invalid pseudo-element should return empty style: ::picker
 getComputedStyle-pseudo-picker.html	Invalid pseudo-element should return empty style: ::picker( )

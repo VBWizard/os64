@@ -179,6 +179,31 @@ static void field_cases(void)
     field_box("field: at a zoom, the same field in device pixels", "<!doctype html><input>", 2000,
               "      atomic input 16 16 302 45 control 0\n");
 
+    // An atomic inline's width and height are its content box's, which its
+    // line places inside the border and the padding of whatever length kind
+    // (flow_box_t.content), or its border box's where box-sizing says the
+    // page measures that one. The column is 784px, so 5% is 39.2px.
+    static const char kAtoms[] =
+        "<!doctype html><style>.f{padding:1em 5%;border:3px solid}</style>"
+        "<input id=t><input id=s type=search><input id=tp class=f>"
+        "<img id=im width=40 height=30 class=f>"
+        "<span id=ib class=f style=display:inline-block;width:50px;height:10px>x</span>"
+        "<button id=bu class=f style=width:60px;height:20px>Go</button>"
+        "<input id=cb type=checkbox class=f style=width:13px;height:13px>";
+    static const struct { const char *what, *id, *w, *h; } kAtomWants[] = {
+        {"content box: a text field's, inside the chapter's box", "t", "143px", "17px"},
+        {"content box: a search field's border box, its box-sizing", "s", "151px", "23px"},
+        {"content box: a field's with em and percent padding", "tp", "143px", "17px"},
+        {"content box: an image's", "im", "40px", "30px"},
+        {"content box: an inline-block's", "ib", "50px", "10px"},
+        {"content box: a button's border box, its box-sizing", "bu", "60px", "20px"},
+        {"content box: a checkbox's border box, its box-sizing", "cb", "13px", "13px"},
+    };
+    for (int32_t k = 0; k < F_ARRAY(kAtomWants); k++) {
+        field_computed(kAtomWants[k].what, kAtoms, kAtomWants[k].id, GARB_WIDTH, kAtomWants[k].w);
+        field_computed(kAtomWants[k].what, kAtoms, kAtomWants[k].id, GARB_HEIGHT, kAtomWants[k].h);
+    }
+
     // A fieldset's `disabled` restyles the field inside it, though no rule
     // of the page names either.
     {
