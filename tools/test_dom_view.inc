@@ -1213,7 +1213,10 @@ static void dom_view_style_split_cases(void)
     dom_script(&f, VIEW_ASSERT
         "var b=document.createElement('div');document.body.appendChild(b);var s=b.style;"
         "s.cssText='--a:'+'x'.repeat(65490)+';margin:1px';"
-        "throws('QuotaExceededError',()=>s.removeProperty('margin-top'));assert(s.margin==='1px','unchanged');",
+        "throws('QuotaExceededError',()=>s.removeProperty('margin-top'));assert(s.margin==='1px','unchanged');"
+        "s.cssText='--a:'+'x'.repeat(65400)+';border:1px solid red';"
+        "throws('QuotaExceededError',()=>{s.borderTopColor='blue'});"
+        "assert(b.getAttribute('style').length===65425,'a split that grew its room first is held to the quota too');",
         "split: a split past the style's quota throws, and changes nothing");
     /* CSSOM's removeProperty updates the style attribute only when it
      * removed something (cssom mutationrecord-003 and -004). */

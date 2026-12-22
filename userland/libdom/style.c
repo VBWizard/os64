@@ -278,11 +278,12 @@ typedef struct {
  * error thrown when that would take it past STYLE_MAX or memory is short. */
 static bool text_room(os64_dom_t *dom, JSContext *ctx, Text *out, size_t need)
 {
-    if (out->used + need < out->cap) return true;
+    // The cap first: room already grown may reach past it.
     if (need > STYLE_MAX || out->used + need > STYLE_MAX) {
         d_error(ctx,"QuotaExceededError","Inline style text quota exceeded");
         return false;
     }
+    if (out->used + need < out->cap) return true;
     size_t cap = out->cap * 2 > out->used + need + 1 ? out->cap * 2 : out->used + need + 1;
     char *grown = d_alloc(dom,cap);
     if (grown == NULL) { d_error(ctx,"QuotaExceededError","Inline style edit quota exceeded");return false; }
