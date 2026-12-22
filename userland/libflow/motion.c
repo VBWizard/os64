@@ -527,10 +527,11 @@ static double tr_end(const FRecord *r)
     return r->delay_ms + r->duration_ms;
 }
 
-// Its state at `now`: a running one past its end is finished.
+// Its state at `now`: a running one its clock, as it stands, has taken
+// past its end the way it runs is finished (garb_transition_over).
 static FTrState tr_state(const FRecord *r, double now)
 {
-    if (r->state == F_TR_RUNNING && local_time(r, now) >= tr_end(r))
+    if (r->state == F_TR_RUNNING && garb_transition_over(local_time(r, now), tr_end(r), r->rate))
         return F_TR_FINISHED;
     return r->state;
 }

@@ -1767,6 +1767,106 @@ static void wa_tr_host_clocks(void)
     fixture_free(&f);
 }
 
+/* A script moves the clock between two steps, and each is asked of the
+ * clock as it stands (Chrome t15, the kit's captures/t15.html). s01: seen
+ * running at 50, paused there and set to 50, then cancelled by the style
+ * at 110 before another step: a cancel at 50, not the end the clock last
+ * seen would have reached. s03: a new one, with a delay, sought to 500 at
+ * rate -1 before its first step: run, then start, both at that step,
+ * though its clock places its start and its run ahead, then its end where
+ * it runs back into its delay. s04: sought past its end at rate -1, its
+ * end at the seek; still running back, so the style's cancel there leaves
+ * its CSSTransition idle and sends nothing. */
+static void wa_tr_script_clocks(void)
+{
+    p2b_ms = 3000; p2b_us = 3000000;
+    os64_dom_options_t options = p2b_options(P2B_URL);
+    DomFixture f = fixture_new(&options);
+    if (!fixture_ready(&f)) return;
+    wa_tr_install(&f);
+    const os64_html_node_t *one = wa_by_id(f.document->document, "one"), *two = wa_by_id(f.document->document, "two");
+    p2b_script(&f,
+        "globalThis.log=[];for(const k of ['transitionrun','transitionstart','transitionend','transitioncancel'])"
+        "document.addEventListener(k,ev=>log.push(ev.type.slice(10)+':'+ev.target.id+':'+ev.elapsedTime));",
+        "web animations: script clocks: a listener");
+    os64_dom_css_transition_t *r = wa_tr_add(81, one, "opacity", 2990, 3000, 0, 100);
+    wa_step(&f, "web animations: script clocks: s01 runs");
+    p2b_ms = 3050; p2b_us = 3050000;
+    p2b_script(&f, "assert(log.join()==='run:one:0,start:one:0',log.join());log.length=0;"
+                   "globalThis.t=document.getElementById('one').getAnimations()[0];t.pause();t.currentTime=50;",
+               "web animations: script clocks: s01 paused at 50");
+    check(r->paused && r->hold_ms == 50, "web animations: script clocks: s01's record held at 50");
+    /* The style cancels it at 110, as libflow's tr_cancel does: where it
+     * had reached, as a clock from then at rate 1. */
+    r->state = OS64_DOM_TRANSITION_CANCELLED;
+    r->cancel_ms = 3110;
+    r->paused = false;
+    r->rate = 1;
+    r->start_ms = 3110 - r->hold_ms;
+    wa_css_version++;
+    p2b_ms = 3116; p2b_us = 3116000;
+    wa_step(&f, "web animations: script clocks: s01's cancel is seen");
+    p2b_script(&f, "assert(log.join()==='cancel:one:0.05'&&t.playState==='idle',log.join()+' '+t.playState);",
+               "web animations: script clocks: s01 cancelled where its paused clock stood");
+    wa_tr_remove(81);
+    p2b_advance(16);
+    wa_step(&f, "web animations: script clocks: s01 goes");
+
+    p2b_ms = 4000; p2b_us = 4000000;
+    r = wa_tr_add(82, one, "opacity", 3990, 0, 300, 1000);
+    r->started = false;
+    r->state = OS64_DOM_TRANSITION_PENDING;
+    r->paused = true;
+    p2b_script(&f, "log.length=0;globalThis.t=document.getElementById('one').getAnimations()[0];"
+                   "t.currentTime=500;t.playbackRate=-1;",
+               "web animations: script clocks: s03 sought to 500 at rate -1");
+    p2b_advance(16);
+    wa_step(&f, "web animations: script clocks: s03's first step");
+    p2b_script(&f, "assert(log.join()==='run:one:0,start:one:0',log.join());log.length=0;",
+               "web animations: script clocks: s03's run, then its start, at its first step");
+    p2b_advance(400);
+    wa_step(&f, "web animations: script clocks: s03 back in its delay");
+    p2b_script(&f, "assert(log.join()==='end:one:0',log.join());log.length=0;",
+               "web animations: script clocks: s03's end where it runs back into its delay");
+    /* Run back to its start, finished there, the style cancels it: nothing
+     * more (Chrome t13 r07). */
+    wa_tr_restyled_away(&f, 82, p2b_ms + 200, "web animations: script clocks: s03 restyled away");
+
+    p2b_ms = 5000; p2b_us = 5000000;
+    /* On the other element: s03's CSSTransition, finished at its start,
+     * still fills backwards and so is still listed on its own. */
+    r = wa_tr_add(83, two, "opacity", 4990, 5000, 0, 1000);
+    wa_step(&f, "web animations: script clocks: s04 runs");
+    /* No step is due until its end, so the script at 5400 reads the
+     * timeline as 5000's step left it: 1500 there is 1100 at 5400. */
+    p2b_ms = 5400; p2b_us = 5400000;
+    p2b_script(&f, "log.length=0;globalThis.t=document.getElementById('two').getAnimations()[0];"
+                   "t.playbackRate=-1;t.currentTime=1500;",
+               "web animations: script clocks: s04 sought past its end at rate -1");
+    p2b_advance(16);
+    wa_step(&f, "web animations: script clocks: s04's seek is seen");
+    p2b_script(&f, "assert(log.join()==='end:two:1'&&t.playState==='running',log.join()+' '+t.playState);"
+                   "log.length=0;",
+               "web animations: script clocks: s04's end at the seek, still running back");
+    /* The style cancels it at 5440, still past its end (libflow's
+     * tr_cancel: where it had reached, at rate 1). */
+    double local = (5440 - r->start_ms) * r->rate;
+    r->state = OS64_DOM_TRANSITION_CANCELLED;
+    r->cancel_ms = 5440;
+    r->rate = 1;
+    r->start_ms = 5440 - local;
+    wa_css_version++;
+    p2b_ms = 5456; p2b_us = 5456000;
+    wa_step(&f, "web animations: script clocks: s04's cancel is seen");
+    p2b_script(&f, "assert(log.length===0&&t.playState==='idle',log.join()+' '+t.playState);",
+               "web animations: script clocks: s04 restyled while running back past its end goes idle, unheard");
+    wa_tr_remove(83);
+    p2b_advance(16);
+    wa_step(&f, "web animations: script clocks: s04 goes");
+    check(os64_dom_transitions_unlisted(f.binding) == 0, "web animations: script clocks: nothing unlisted");
+    fixture_free(&f);
+}
+
 /* A CSSTransition at another rate or run back (TRANSITIONS.md § 7's
  * table; Chrome t13): the step's events by the clock its script gives the
  * record, with the elapsed times Chrome 159 gives them. */
@@ -2164,6 +2264,7 @@ static void dom_webanimation_cases(void)
     wa_tr_legacy();
     wa_tr_objects();
     wa_tr_host_clocks();
+    wa_tr_script_clocks();
     wa_tr_rates();
     wa_tr_host_finish();
     wa_tr_late_cancel();

@@ -315,7 +315,10 @@ sends its end, not a cancel.
 States: NONE (no record), PENDING (made, no frame has given it a start
 time), DELAY (started, the delay not run), RUNNING (in its active
 interval; a reversed transition is a running one whose factor is below 1),
-FINISHED (past its end, kept until a frame's update has listed it
+FINISHED (past its end while its clock does not run backwards,
+`garb_transition_over`, which the host and the binding both ask: one a
+script runs backwards past its end is heading back into its interval
+and stays RUNNING, Chrome t15 s02; kept until a frame's update has listed it
 finished and a layout at its end is shown; superseded, laying nothing,
 when a change or its element's going came first), CANCELLED (kept until
 the next frame's update). Events are listed in the order sent; "run,
@@ -627,7 +630,7 @@ window. Transitions ride the same paths:
 | after | active | start |
 | after | before | start, end |
 | before or active | cancelled | cancel |
-| before or active, its running clock ended (at its end, or run back to its start) by the cancel's time | cancelled | what that ending owes, and no cancel: its `CSSTransition` finished first (Chrome t13 r07) |
+| before or active, its running clock ended (at its end, or run back to its start) by the cancel's time, asked of the clock as it stood at the cancel (its `CSSTransition`'s: paused at 50 by a script, it owes a cancel at 50, Chrome t15 s01) | cancelled | what that ending owes, and no cancel: its `CSSTransition` finished first (Chrome t13 r07) |
 | after | cancelled | nothing (Transitions 2 § 6.1: only a transition neither idle nor after sends `transitioncancel`) |
 | idle (never seen) | cancelled | run, then start if it was in its active interval at the cancel, then cancel (Chrome c08) |
 
@@ -638,7 +641,11 @@ window. Transitions ride the same paths:
   (`tr_crossed`): a clock its `CSSTransition` now holds, finished, is
   dated by the clock it ran on at the step before, no later than the
   step, so a faster transition's end comes ahead of a slower one's
-  crossed in the same frame (t13 r01).
+  crossed in the same frame (t13 r01). Every crossing is dated no later
+  than the step that sees it, since it happened by then: a clock a script
+  sought back past a boundary places that boundary ahead (t15 s02, an end
+  at the seek; s03, a new transition's run and then its start, at its
+  first step).
 
 - **The order of one frame's events** (ruled, § 14 Q3): by scheduled time,
   then composite order for all four types, which puts transitions before
@@ -1619,6 +1626,19 @@ A cold reader's eight findings, each answered on the T4 branch.
   with the clock's direction (`tr_clock`), and `tr_seen_next` dues the
   boundaries it places both ways; a crossing is dated by the clock it
   ran on (`tr_crossed`). § 7's phase table and the note under it.
+- **A clock is asked as it stands** (Codex's round 3; Chrome t15,
+  `captures/t15.html` in the kit's transitions folder, s01 to s04): a
+  cancel is judged on the clock as it stood at the cancel, its
+  `CSSTransition`'s when it has one (s01); a transition is over only past
+  its end while it does not run backwards, one rule in libgarb
+  (`garb_transition_over`) that libflow's `tr_state` and libdom's listing
+  and relevance ask (s02; s04, restyled there, its `CSSTransition` goes
+  idle and sends nothing); a crossing is dated no later than the step
+  (s03). Cases: libdom `--web-animations` `wa_tr_script_clocks`, the
+  libflow case "run back past its end", the window's probe of the same.
+  DEBTS.md holds what is left: the ending a cancel finds owed is dated
+  on the clock last seen, and a crossing a forward seek jumped is dated
+  at its clock's time rather than at the seek.
 - **The host's finish finishes the object**: `tr_listed` keeps each
   listing's state and whether its clock had ended, `tr_settle` finishes
   the object once a listing says finished, and `css_vanish` leaves an

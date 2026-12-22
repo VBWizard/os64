@@ -652,6 +652,37 @@ static void transitions_object_cases(void) {
     check(os64_streq(probe_text_of("log"),"-transitionend:1|"), probe_text_of("log"));
     probe_drop();
 
+    /* Run back past its end (Chrome t15 s02): sought to 1100 at rate -1
+     * (by the timer at 2916, on the timeline as 2884's frame left it), its
+     * end is heard at the seek; heading back, it stays, its start is heard
+     * as it comes back inside and it is drawn there, and its end again at
+     * its start. */
+    now_ms=2500;clock_step=0;
+    probe_page("<!doctype html><style>body{margin:0}#a{transition:width 1s linear;width:100px;height:10px}"
+               "#a.off{width:300px}</style><div id=a></div><p id=log>-</p><script>"
+               "var L=document.getElementById('log'),A=document.getElementById('a');"
+               "for(const t of ['transitionrun','transitionstart','transitionend','transitioncancel'])"
+               "A.addEventListener(t,e=>{L.textContent+=e.type+':'+e.elapsedTime+'|'});"
+               "setTimeout(()=>{L.textContent='-';const t=A.getAnimations()[0];t.playbackRate=-1;"
+               "t.currentTime=1100;},400);</script>",true);
+    script_turn();
+    check(os64_html_set_attr(g.page.way.doc,probe_id("a"),"class","off",3)==OS64_HTML_OK && script_rebuild(),
+          "transitions object: the one run back's change is laid out");
+    tr_window_pass(2516);
+    tr_window_pass(2884);
+    tr_window_pass(2916);
+    tr_window_pass(2932);
+    check(tr_window_width("a")==300, "transitions object: sought past its end, its end drawn");
+    tr_window_pass(3032);
+    tr_window_pass(3184);
+    int back=tr_window_width("a");
+    check(back>=258 && back<=262, "transitions object: run back inside, drawn there");
+    tr_window_pass(4032);
+    tr_window_pass(4048);
+    check(os64_streq(probe_text_of("log"),"-transitionend:1|transitionstart:1|transitionend:0|"),
+          probe_text_of("log"));
+    probe_drop();
+
     /* The longest timing function the computed style writes (its y held
      * to GARB_EASING_Y_MAX, its numbers at twenty decimals) is handed on
      * whole: its CSSTransition reads the curve the style has. */

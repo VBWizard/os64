@@ -1469,6 +1469,24 @@ static void transition_driven_cases(void)
            trans_counts(&t).started == 2 && trans_opacity(&t, "a") >= 399 && trans_opacity(&t, "a") <= 401, NULL);
     close_trans(&t);
 
+    // Run back past its end (Chrome t15 s02): sought to local 1100 at rate
+    // -1, it is heading back into its interval, so it is not over: a
+    // frame's update leaves it, it stays listed drawing its end, and once
+    // its clock is back inside it is drawn there.
+    trans_open(&t, TR_STYLE "#a{transition:opacity 1s linear}#a.off{opacity:0}</style><div id=a></div>", 0);
+    trans_set(&t, "a", "class", "off", 10);
+    trans_frame(&t, 100);
+    trans_drive(&t, false, false, 1600, 0, -1);
+    trans_frame(&t, 516);
+    expect("transitions: driven: run back past its end, a frame leaves it running",
+           trans_counts(&t).finished == 0 && trans_record(&t, 0).state == FLOW_TRANSITION_RUNNING &&
+               trans_opacity(&t, "a") == 0,
+           NULL);
+    trans_frame(&t, 800);
+    expect("transitions: driven: back inside, it is drawn there", trans_counts(&t).finished == 0, NULL);
+    expect_near("transitions: driven: run back to local 800", trans_opacity(&t, "a"), 200, 1);
+    close_trans(&t);
+
     // A newer record of the longhand speaks over a cancelled one: back to
     // the start value after the cancel (a second record, from the
     // cancelled one's end), a script's seek of it to its middle before any

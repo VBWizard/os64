@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """One deliberate break at a time to CSS transitions running and sending
 their events (TRANSITIONS.md §§ 5-8, slices T2 to T4): transition.c's
-rules, the records on the timeline and their clock, the transitions' step
+rules, the records on the timeline and their clock (and libgarb's test of
+when a running one is over, which libdom asks too), the transitions' step
 in libflow's styles, the reads between writes that must restyle (N2) and
 the restyles that must decline (N1), yonder's choice of which layouts are
 style change events, libdom's seen table, phase table and order of the
@@ -60,6 +61,7 @@ PENDING = 'userland/libflow/pending.inc'
 RESTYLE = 'userland/libflow/restyle.inc'
 YONDER = 'userland/apps/yonder/yonder.c'
 GARB = 'userland/libgarb/cascade.c'
+GARB_TIMING = 'userland/libgarb/include/garb/timing.h'
 WA = 'userland/libdom/webanimation.c'
 KEEP = 'userland/libdom/window_keep.inc'
 
@@ -369,11 +371,11 @@ mutants = [
      '        if (a != NULL && r.state != OS64_DOM_TRANSITION_CANCELLED) a->css_pass = pass;\n'
      '        if (!listening) continue;\n        if (r.id > dom->wa_tr_listed) dom->wa_tr_listed = r.id;', DOM),
     ('seeding-hears-what-a-step-listed', WA,
-     '        tr_events(dom, &r, i, now, seeding && (r.id <= listed || r.settled));',
-     '        (void)listed;\n        tr_events(dom, &r, i, now, seeding && r.settled);', DOM),
+     '        tr_events(dom, a, &r, i, now, seeding && (r.id <= listed || r.settled));',
+     '        (void)listed;\n        tr_events(dom, a, &r, i, now, seeding && r.settled);', DOM),
     ('seeding-quiets-what-this-step-lists', WA,
-     '        tr_events(dom, &r, i, now, seeding && (r.id <= listed || r.settled));',
-     '        (void)listed;\n        tr_events(dom, &r, i, now, seeding && (r.id <= dom->wa_tr_listed || r.settled));',
+     '        tr_events(dom, a, &r, i, now, seeding && (r.id <= listed || r.settled));',
+     '        (void)listed;\n        tr_events(dom, a, &r, i, now, seeding && (r.id <= dom->wa_tr_listed || r.settled));',
      DOM + ' && ' + WINDOW),
     ('one-gone-unlisted-is-not-counted', WA,
      '            dom->wa_tr_unlisted++;',
@@ -385,11 +387,11 @@ mutants = [
      '        if (dom->wa_tr_seen[i].pass != pass) tr_seen_drop(dom, i);',
      '        (void)i;', DOM + ' && ' + DOOR),
     ('a-settled-one-is-heard-late', WA,
-     '        tr_events(dom, &r, i, now, seeding && (r.id <= listed || r.settled));',
-     '        tr_events(dom, &r, i, now, seeding && r.id <= listed);', DOM),
+     '        tr_events(dom, a, &r, i, now, seeding && (r.id <= listed || r.settled));',
+     '        tr_events(dom, a, &r, i, now, seeding && r.id <= listed);', DOM),
     ('a-listener-hears-the-past', WA,
-     '        tr_events(dom, &r, i, now, seeding && (r.id <= listed || r.settled));',
-     '        (void)listed; (void)seeding;\n        tr_events(dom, &r, i, now, false);', DOM),
+     '        tr_events(dom, a, &r, i, now, seeding && (r.id <= listed || r.settled));',
+     '        (void)listed; (void)seeding;\n        tr_events(dom, a, &r, i, now, false);', DOM),
     ('a-pending-step-is-not-due', WA,
      '    if (tr_heard && dom->wa_tr_pending) return 0;',
      '', DOM),
@@ -556,8 +558,14 @@ mutants = [
      '    bool ended = r->state == OS64_DOM_TRANSITION_CANCELLED && s->started && s->phase != TR_CANCELLED &&',
      '    bool ended = false &&', DOM),
     ('an-ended-cancel-is-judged-at-the-step', WA,
-     '                 tr_ended_by(s, r->cancel_ms);',
-     '                 tr_ended_by(s, now);', DOM),
+     '(a != NULL ? finished_by(a, r->cancel_ms - dom->wa_face) : tr_ended_by(&own, r->cancel_ms));',
+     '(a != NULL ? finished_by(a, now - dom->wa_face) : tr_ended_by(&own, now));', DOM),
+    ('a-cancel-reads-the-clock-last-seen', WA,
+     '(a != NULL ? finished_by(a, r->cancel_ms - dom->wa_face) : tr_ended_by(&own, r->cancel_ms));',
+     '((void)a, (void)own, tr_ended_by(s, r->cancel_ms));', DOM),
+    ('a-crossing-owed-is-dated-ahead', WA,
+     '    return fmin(tr_when(s, local, now), now);',
+     '    return tr_when(s, local, now);', DOM),
     ('a-retarget-reads-its-clock-forwards', MOTION,
      '    garb_clock_t k = clock_at(&t, local_time(r, now), r->rate < 0);',
      '    garb_clock_t k = clock_at(&t, local_time(r, now), false);', TRANS),
@@ -571,8 +579,16 @@ mutants = [
      '        a->css_tr_settle = true;\n    a->css_tr_state = r->state;',
      '        (void)0;\n    a->css_tr_state = r->state;', DOM),
     ('a-record-that-ended-by-its-clock-is-not-ended', WA,
-     '                      (r->state == OS64_DOM_TRANSITION_RUNNING &&\n                       tr_local(',
-     '                      (false &&\n                       tr_local(', DOM),
+     '                      (r->state == OS64_DOM_TRANSITION_RUNNING &&\n                       garb_transition_over(',
+     '                      (false &&\n                       garb_transition_over(', DOM),
+    ('the-listing-ends-a-clock-run-back', WA,
+     '                       garb_transition_over(tr_local(r, css_face_now(dom)), r->delay_ms + r->active_ms, r->rate));',
+     '                       tr_local(r, css_face_now(dom)) >= r->delay_ms + r->active_ms);', DOM),
+    # libgarb: when a running transition is over, which the host and the
+    # binding both ask.
+    ('a-run-back-past-its-end-is-over', GARB_TIMING,
+     '    return rate >= 0 && local >= end;',
+     '    (void)rate;\n    return local >= end;', TRANS + ' && ' + WINDOW),
 ]
 
 caught, missed, unbuilt = [], [], []
