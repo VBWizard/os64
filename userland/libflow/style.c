@@ -436,6 +436,7 @@ static flow_style_t initial(const Ctx *c)
     s.color = c->env->ink;
     s.fill = s.color;
     s.current_colours = FLOW_CURRENT_FILL;
+    s.placeholder_color = FLOW_PLACEHOLDER_GREY;
     s.backgrounds = kBackgrounds;
     s.masks = kMasks;
     s.opacity = 1000;
@@ -3987,6 +3988,7 @@ static bool lay_sets(Ctx *c, Spec *sp, const Spec *ua, const flow_style_t *paren
 
 static void medium_widths(Ctx *c, Spec *sp, garb_style_t st);
 static bool author_draws_box(garb_style_t st);
+static const garb_val_t *winner(garb_style_t st, garb_prop_t prop);
 
 static bool author(Ctx *c, const os64_html_node_t *n, Spec *sp, const Spec *ua,
                    const flow_style_t *parent)
@@ -4000,6 +4002,30 @@ static bool author(Ctx *c, const os64_html_node_t *n, Spec *sp, const Spec *ua,
         return false;
     medium_widths(c, sp, st);
     sp->s.author_box = author_draws_box(st);
+    return true;
+}
+
+// An <input>'s or a <textarea>'s placeholder colour
+// (flow_style_t.placeholder_color), from its ::placeholder's author
+// winners laid over the user agent's rule, which declares the grey and so
+// takes over the control's own colour: a `currentColor`, `inherit` or
+// `unset` there reaches the control's colour, a `revert` the grey. Its
+// other properties are not drawn (DEBTS). False on no memory only.
+static bool placeholder_colour(Ctx *c, const os64_html_node_t *n, Spec *el)
+{
+    if (c->env->cascade == NULL || (!is(n, OS64_HTML_TAG_INPUT) && !is(n, OS64_HTML_TAG_TEXTAREA)))
+        return true;
+    garb_style_t st = garb_style_for_pseudo(c->env->cascade, n, GARB_PSEUDO_PLACEHOLDER);
+    if (winner(st, GARB_COLOR) == NULL)
+        return true;
+    Spec sp;
+    os64_memset(&sp, 0, sizeof(sp));
+    sp.s = inherit(c, &el->s);
+    sp.s.color = FLOW_PLACEHOLDER_GREY;
+    Spec ua = sp;
+    if (!lay_sets(c, &sp, &ua, &el->s, st.sets, st.sheet, -1, st.n, NULL))
+        return false;
+    el->s.placeholder_color = sp.s.color;
     return true;
 }
 
@@ -4931,7 +4957,7 @@ static FStyled *style_element(Ctx *c, const os64_html_node_t *n)
             image_quirk(c, n, &ua);
             margin_quirks(c, n, &ua);
         }
-        if (!author(c, n, &sp, &ua, parent))
+        if (!author(c, n, &sp, &ua, parent) || !placeholder_colour(c, n, &sp))
             return NULL;
         // The scripting-mode noscript rule has user-agent importance;
         // author display declarations must not reveal its raw fallback text.

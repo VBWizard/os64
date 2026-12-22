@@ -91,6 +91,10 @@ static inline uint8_t flow_alpha(uint32_t colour)
     return (uint8_t)(255 - (colour >> 24));
 }
 
+// The user agent's placeholder colour (flow_style_t.placeholder_color): the
+// grey other browsers draw a text control's placeholder in.
+#define FLOW_PLACEHOLDER_GREY 0x757575u
+
 // ── The computed style ──────────────────────────────────────────────────
 //
 // EVERY FIELD IS ONE CSS PROPERTY'S COMPUTED VALUE, in the property's own
@@ -736,6 +740,11 @@ typedef struct {
     // headline does to let its background show through. Decorations,
     // shadows' currentColor and everything else still take `color`.
     uint32_t fill;
+    // The colour a text control's placeholder is drawn in (its ::placeholder,
+    // FORMS_PAINT.md): the user agent's grey unless a rule for it says
+    // otherwise. Only an <input> or a <textarea> has one; it is the initial
+    // value on every other box, and is not inherited.
+    uint32_t placeholder_color;
     bool has_background;            // false = transparent
     uint32_t background;            // a colour
     // An author declaration, a sheet's or the style attribute's, gives the

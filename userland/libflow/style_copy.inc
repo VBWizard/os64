@@ -2,7 +2,7 @@
  * sharing within the new arena; no pointer into the old tree is retained. */
 // Size changes require reviewing both the copy and equality inventories.
 // This tripwire does not replace checking pointer fields in a same-size edit.
-_Static_assert(sizeof(flow_style_t) == 1448, "review style copy/equality fields");
+_Static_assert(sizeof(flow_style_t) == 1456, "review style copy/equality fields");
 typedef struct { void *data; size_t bytes; } FCopySlice;
 typedef struct { FArena *arena; FMap slices; size_t bytes; bool budget; } FStyleCopy;
 static void *style_copy_bytes(FStyleCopy *c, const void *from, size_t bytes, bool *fresh)
@@ -222,6 +222,7 @@ static void style_paint_onto(const flow_style_t *a,flow_style_t *y_)
 {
     flow_style_t y=*y_;
     y.color=a->color;y.fill=a->fill;y.current_colours=a->current_colours;
+    y.placeholder_color=a->placeholder_color;
     y.has_background=a->has_background;y.background=a->background;
     y.backgrounds=a->backgrounds;
     for(int i=0;i<4;i++)y.border_color[i]=a->border_color[i];

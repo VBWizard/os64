@@ -91,12 +91,23 @@ typedef struct {
     int32_t universal;
 } Index;
 
-// The targets a cascade files for: an element's own rules, ::before's and
-// ::after's, a shadow host's from its own shadow tree (`:host`), and a
-// slotted element's from a slot's tree (`::slotted()`), the last two part
-// of the element's own winners (SHADOW_DOM.md § 6). A rule for another
-// pseudo-element is read and not filed.
-enum { TARGET_ELEMENT, TARGET_BEFORE, TARGET_AFTER, TARGET_HOST, TARGET_SLOTTED, TARGETS };
+// The targets a cascade files for: an element's own rules, ::before's,
+// ::after's and a text control's ::placeholder's, a shadow host's from its
+// own shadow tree (`:host`), and a slotted element's from a slot's tree
+// (`::slotted()`), the last two part of the element's own winners
+// (SHADOW_DOM.md § 6). A rule for another pseudo-element is read and not
+// filed. The pseudo-elements' targets run in a row from TARGET_BEFORE to
+// TARGET_PSEUDO_LAST, each with its winners in the slot's `pseudo`.
+enum {
+    TARGET_ELEMENT,
+    TARGET_BEFORE,
+    TARGET_AFTER,
+    TARGET_PLACEHOLDER,
+    TARGET_HOST,
+    TARGET_SLOTTED,
+    TARGETS,
+    TARGET_PSEUDO_LAST = TARGET_PLACEHOLDER
+};
 
 // The custom properties an element sees: its own, then those of the element
 // it inherits from (inherit_from).
@@ -167,9 +178,9 @@ typedef struct {
 typedef struct {
     const os64_html_node_t *node;
     garb_style_t style;
-    // Its ::before's and ::after's winners (TARGET_BEFORE - 1, TARGET_AFTER
-    // - 1), none when no rule for it matched.
-    garb_style_t pseudo[TARGET_AFTER];
+    // Its pseudo-elements' winners, at their target - 1 (TARGET_BEFORE to
+    // TARGET_PSEUDO_LAST), none when no rule for it matched.
+    garb_style_t pseudo[TARGET_PSEUDO_LAST];
     const CustomMap *customs;
     OwnFrames *frames;
     int32_t nframes;
@@ -1382,6 +1393,8 @@ static void add_style_rule(garb_cascade_t *c, garb_parsed_t *owner, const garb_r
             file_selector(c, index, s, TARGET_BEFORE);
         else if (pseudo == GARB_PSEUDO_AFTER)
             file_selector(c, index, s, TARGET_AFTER);
+        else if (pseudo == GARB_PSEUDO_PLACEHOLDER)
+            file_selector(c, index, s, TARGET_PLACEHOLDER);
     }
 }
 
@@ -3284,6 +3297,15 @@ static const os64_html_node_t *si_next(const os64_html_node_t *x, const os64_htm
     return NULL;
 }
 
+// An HTML element with a ::placeholder: an <input> or a <textarea>. Whether
+// it shows one (its type, its attribute, its value) is its painter's call;
+// the style is ready for it either way.
+static bool has_placeholder(const os64_html_node_t *x)
+{
+    return x->ns == OS64_HTML_NS_HTML &&
+           (x->tag == OS64_HTML_TAG_INPUT || x->tag == OS64_HTML_TAG_TEXTAREA);
+}
+
 // Element `x`'s winners and its pseudo-elements', its custom properties
 // taken from the element it inherits from, which the walks calling this
 // (si_next's order) have already styled; its pseudo-elements take its own.
@@ -3295,8 +3317,8 @@ static void cascade_whole(garb_cascade_t *c, const os64_html_node_t *x, Match **
     cascade_element(c, x, TARGET_ELEMENT, up != NULL ? up->customs : NULL, m, mcap, scratch);
     Slot *self = slot_for(c, x, false);
     if (self != NULL) self->from = from;
-    for (int32_t t = TARGET_BEFORE; t <= TARGET_AFTER; t++)
-        if (targeted(c, t))
+    for (int32_t t = TARGET_BEFORE; t <= TARGET_PSEUDO_LAST; t++)
+        if (targeted(c, t) && (t != TARGET_PLACEHOLDER || has_placeholder(x)))
             cascade_element(c, x, t, self != NULL ? self->customs : NULL, m, mcap, scratch);
 }
 
@@ -5581,7 +5603,7 @@ static bool restyle(garb_cascade_t *c, const os64_html_node_t *x, Slot *s, Match
     bool same = old.matched == s->matched && styles_same(&old.style, &s->style) &&
                 customs_same(old.customs, s->customs);
     bool pseudo_same = true;
-    for (int32_t t = 0; t < TARGET_AFTER; t++) pseudo_same &= styles_same(&old.pseudo[t], &s->pseudo[t]);
+    for (int32_t t = 0; t < TARGET_PSEUDO_LAST; t++) pseudo_same &= styles_same(&old.pseudo[t], &s->pseudo[t]);
     if (same && pseudo_same) {
         // The old record stands for its winners; what they were derived from
         // is the fresh one's (its map, its var() winners' declarations, its
@@ -6038,7 +6060,10 @@ garb_style_t garb_style_for(const garb_cascade_t *c, const os64_html_node_t *ele
 garb_style_t garb_style_for_pseudo(const garb_cascade_t *c, const os64_html_node_t *element, garb_pseudo_t pseudo)
 {
     garb_style_t none = {NULL, NULL, NULL, 0};
-    int32_t target = pseudo == GARB_PSEUDO_BEFORE ? TARGET_BEFORE : pseudo == GARB_PSEUDO_AFTER ? TARGET_AFTER : -1;
+    int32_t target = pseudo == GARB_PSEUDO_BEFORE        ? TARGET_BEFORE
+                     : pseudo == GARB_PSEUDO_AFTER       ? TARGET_AFTER
+                     : pseudo == GARB_PSEUDO_PLACEHOLDER ? TARGET_PLACEHOLDER
+                                                         : -1;
     if (c == NULL || target < 0)
         return none;
     const Slot *s = slot_for(c, element, false);
@@ -6290,8 +6315,11 @@ bool garb_cascade_compare(const garb_cascade_t *c, const garb_cascade_t *other, 
     if (cap > 0) why[0] = '\0';
     for (const os64_html_node_t *x = doc->document; x != NULL; x = si_next(x, doc->document, true)) {
         if (!is_el(x)) continue;
-        for (int32_t t = 0; t < 3; t++) {
-            garb_pseudo_t pseudo = t == 0 ? GARB_PSEUDO_NONE : t == 1 ? GARB_PSEUDO_BEFORE : GARB_PSEUDO_AFTER;
+        static const garb_pseudo_t kCompared[] = {GARB_PSEUDO_NONE, GARB_PSEUDO_BEFORE, GARB_PSEUDO_AFTER,
+                                                  GARB_PSEUDO_PLACEHOLDER};
+        static const char *const kComparedName[] = {" ", "::before ", "::after ", "::placeholder "};
+        for (int32_t t = 0; t < 4; t++) {
+            garb_pseudo_t pseudo = kCompared[t];
             garb_style_t a = t ? garb_style_for_pseudo(c, x, pseudo) : garb_style_for(c, x);
             garb_style_t b = t ? garb_style_for_pseudo(other, x, pseudo) : garb_style_for(other, x);
             int32_t ia, ib, prop = compare_styles(a, b, &ia, &ib);
@@ -6300,7 +6328,7 @@ bool garb_cascade_compare(const garb_cascade_t *c, const garb_cascade_t *other, 
             if (ia >= 0) garb_val_dump(&a.sets[ia].value, va, sizeof(va));
             if (ib >= 0) garb_val_dump(&b.sets[ib].value, vb, sizeof(vb));
             compare_path(&o, x);
-            puts_(&o, t == 1 ? "::before " : t == 2 ? "::after " : " ");
+            puts_(&o, kComparedName[t]);
             puts_(&o, garb_prop_name((garb_prop_t)prop));
             puts_(&o, ": ");
             puts_(&o, va);
@@ -6341,6 +6369,7 @@ size_t garb_cascade_dump(const garb_cascade_t *c, const os64_html_document_t *do
             dump_winners(&o, x, "", garb_style_for(c, x));
             dump_winners(&o, x, "::before", garb_style_for_pseudo(c, x, GARB_PSEUDO_BEFORE));
             dump_winners(&o, x, "::after", garb_style_for_pseudo(c, x, GARB_PSEUDO_AFTER));
+            dump_winners(&o, x, "::placeholder", garb_style_for_pseudo(c, x, GARB_PSEUDO_PLACEHOLDER));
         }
     return o.len;
 }

@@ -462,10 +462,18 @@ static int32_t field_inset(const os64_ui_theme_t *t)
 // paint after a font change allocates nothing. Its geometry answers the
 // caret, the click and the scroll; anything but OK is a refused layout, and
 // whatever needed the field's pixels does not happen.
+//
+// An EMPTY field has one place for the caret, at zero in any face, so its
+// geometry needs no run and the slot is left alone: while the field is
+// empty the slot holds its placeholder's run (field_paint), which a click or
+// a key on the empty field would otherwise swap for an empty one, and the
+// next paint lay out again.
 static os64_font_status_t field_geom(os64_ui_textfield_t *tf, os64_ui_t *ui,
                                      line_geom_t *g)
 {
 	*g = geom_whole(tf->buf, tf->len);
+	if (tf->len == 0)
+		return OS64_FONT_OK;
 	return os64_ui_run_resolve(ui, &tf->w.run, ui_role(&tf->w, OS64_FONT_ROLE_UI),
 	                           tf->buf, tf->len, &g->run);
 }
@@ -578,6 +586,15 @@ static void field_paint(os64_ui_widget_t *w, os64_draw_ctx_t *ctx,
 	int32_t origin = inner.x - tf->left_px;
 	os64_ui_draw_run(ui, g.run, ui_role(w, OS64_FONT_ROLE_UI), &ctx->surf, inner,
 	                 origin, ty, tf->buf, tf->len, t->field_fg, t->field_bg);
+	// An empty field shows its placeholder from its start, its run kept in
+	// the slot the text's would use, so a paint of the same empty field
+	// lays nothing out (field_geom). One the face refuses is not drawn.
+	void *ph = NULL;
+	if (tf->len == 0 && tf->placeholder_len > 0 &&
+	    os64_ui_run_resolve(ui, &w->run, ui_role(w, OS64_FONT_ROLE_UI), tf->placeholder,
+	                        tf->placeholder_len, &ph) == OS64_FONT_OK)
+		os64_ui_draw_run(ui, ph, ui_role(w, OS64_FONT_ROLE_UI), &ctx->surf, inner, inner.x, ty,
+		                 tf->placeholder, tf->placeholder_len, tf->placeholder_fg, t->field_bg);
 
 	if (tf->selected && tf->anchor != tf->cursor) {
 		size_t lo = tf->anchor < tf->cursor ? tf->anchor : tf->cursor;
@@ -814,6 +831,15 @@ void os64_ui_textfield_set(os64_ui_t *ui, os64_ui_textfield_t *tf,
 	tf->selected = false;
 	tf->left_px = 0;
 	field_keep_caret_visible(tf, ui);   // the caret is at the END of a long path
+	os64_ui_mark_dirty(ui, &tf->w);
+}
+
+void os64_ui_textfield_placeholder(os64_ui_t *ui, os64_ui_textfield_t *tf,
+                                   const char *text, uint32_t fg)
+{
+	tf->placeholder = text;
+	tf->placeholder_len = text ? os64_strlen(text) : 0;
+	tf->placeholder_fg = fg;
 	os64_ui_mark_dirty(ui, &tf->w);
 }
 

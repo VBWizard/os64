@@ -1056,6 +1056,12 @@ struct os64_ui_textfield
     // deleted, a cut or a paste — never after os64_ui_textfield_set. NULL
     // by default; set it after os64_ui_textfield(). Receives edit_user.
     void (*on_change)(os64_ui_textfield_t *tf, void *user);
+    // Shown in `placeholder_fg`, in the field's own face, while the field is
+    // empty, focused or not: a web page's placeholder. Storage is the APP's,
+    // set with os64_ui_textfield_placeholder; NULL for none.
+    const char *placeholder;
+    size_t placeholder_len;
+    uint32_t placeholder_fg;
 };
 
 void os64_ui_textfield(os64_ui_textfield_t *tf, char *buf, size_t cap,
@@ -1066,6 +1072,11 @@ void os64_ui_textfield(os64_ui_textfield_t *tf, char *buf, size_t cap,
 // bytes is cut at the last cluster boundary that fits, never inside a letter.
 void os64_ui_textfield_set(os64_ui_t *ui, os64_ui_textfield_t *tf,
                            const char *text);
+// The text an empty field shows, and its colour. `text` is the app's and is
+// read at every paint while it is set: it must stay alive and unchanged
+// until the next call (NULL or "" shows none). Each call repaints the field.
+void os64_ui_textfield_placeholder(os64_ui_t *ui, os64_ui_textfield_t *tf,
+                                   const char *text, uint32_t fg);
 // Select the whole content, the caret at its end: what Ctrl+A in the field
 // does, for an app's own way into it (a browser's Ctrl+L to its address).
 // It does not move focus.
