@@ -193,12 +193,27 @@ static const char *page_address(const os64_dom_t *dom)
  * standard leaves opaque, and so not at all; Chrome and Firefox both count
  * a file page secure, and a page yonder opens from /tests/pages is one, so
  * this does too. Only the secure context changes: libway's trustworthiness,
- * which the mixed-content rules ask, is untouched. */
+ * which the mixed-content rules ask, is untouched.
+ * A document that INHERITS its origin (an about: address, about:blank or
+ * about:srcdoc, bound with a tuple origin: its creator's) is judged by that
+ * origin (way_origin_trustworthy), as Secure Contexts judges an
+ * environment's origin, and not by its address, which libway counts
+ * trustworthy whoever made it: a frame's about:blank under an http page is
+ * not secure, and under an https page it is. That is also what keeps the
+ * answer the same when a kept window's first document arrives: the window
+ * is kept only for a document of the same origin, and the members installed
+ * once at install (crypto.subtle, the Chrome agent's secure members) were
+ * installed by this answer. An about: document bound with no origin or an
+ * opaque one inherits from nobody and keeps the address's answer. Whether
+ * the ancestors are secure too is not asked (DEBTS.md). */
 bool d_secure_context(const os64_dom_t *context)
 {
     const char *url = page_address(context);
     char scheme[OS64_URL_SCHEME_MAX];
-    if (os64_url_scheme_of(url, scheme, sizeof(scheme)) && os64_streq(scheme, "file")) return true;
+    bool known = os64_url_scheme_of(url, scheme, sizeof(scheme));
+    if (known && os64_streq(scheme, "file")) return true;
+    if (known && os64_streq(scheme, "about") && context->binding_origin && !context->binding_origin->opaque)
+        return way_origin_trustworthy(context->binding_origin);
     return way_url_trustworthy(url);
 }
 

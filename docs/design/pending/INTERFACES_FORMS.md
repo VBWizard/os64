@@ -365,9 +365,11 @@ classic fixes and say so. Each phase names its WPT oracle at the runner's pin
   **SVGAnimatedString** (`baseVal` reflects `class`, `animVal` reads it), and
   `SVGAnimatedString`'s interface object. Vue's mount. The SVG subclasses
   (`SVGSVGElement`, `SVGGraphicsElement`...) are slice 6's, whose members are
-  the renderer's (SVG.md); until then every SVG element is an SVGElement,
-  which is true, and no `instanceof SVGSVGElement` can lie because the name
-  does not exist. `className` becoming an object is § Rulings, 4.
+  the renderer's (SVG.md). Their names, with no member, and each SVG element
+  made as its tag's interface are CHROME_LIKE.md CL.35's: an element's
+  wrapper has its tag's own prototype, so `instanceof SVGSVGElement` is true
+  of an `svg` and of no other element. `className` becoming an object is
+  § Rulings, 4.
 - **`Node.getRootNode`**: pulled forward from 0e's P4a, since Vue's `v-model`
   calls it as soon as an app changes a field's value.
 - **The select's options**: OPTION and OPTGROUP kinds;
@@ -659,7 +661,8 @@ click a page dispatches is what WPT and pages ask the new constructor for.
   fragment parser, and worth a phase of its own).
 - **The SVG subclasses and SVG's types**, 95 interfaces: slice 6.
 - **The feature-announcing element interfaces** (§ Classification).
-- **`HTMLAllCollection`** (0e's P3c), **`XMLDocument`** (documents of their
+- **`HTMLAllCollection`** (0e's P3c; built 2026-12-22 with `document.all`),
+  **`XMLDocument`** (documents of their
   own share Document's prototype today) and **`MathMLElement`**.
 - **(b)'s deferred members** (Appendix B, class d): `files` (a FileList needs
   the file picker), `list` and `HTMLDataListElement` (§ Rulings, 6),
@@ -839,7 +842,7 @@ FAILED, then MISSING, then the scans.
 | `DOMRectList` | geometry | 65/27/82 |  |  |  | 0 (0) / 0 (0) |  | no such object | a |  | getClientRects answers a plain list |
 | `DOMStringList` | html | 65/27/82 |  |  |  | 0 (0) / 0 (0) |  | no such object | d |  | with its API |
 | `DataTransferItemList` | html | 65/27/82 |  |  |  | 0 (0) / 0 (0) |  | no such object | d |  | with its API |
-| `HTMLAllCollection` | html | 65/27/82 |  |  |  | 0 (0) / 0 (0) |  | no such object | p |  | P3c of WINDOW_DOCUMENT (document.all) |
+| `HTMLAllCollection` | html | 65/27/82 |  |  |  | 0 (0) / 0 (0) |  | no such object | p |  | built 2026-12-22 with document.all (WINDOW_DOCUMENT.md § P3c): the object in both profiles, the interface object with the switch |
 | `MediaList` | cssom | 65/27/82 |  |  |  | 0 (0) / 0 (0) |  | no such object | m |  | CSSOM sheets |
 | `SVGPointList` | SVG | 65/27/82 |  |  |  | 0 (0) / 0 (0) |  | no such object | p | slice 6 | slice 6 (SVG.md) |
 | `SourceBufferList` | media-source | 65/27/82 |  |  |  | 0 (0) / 0 (0) |  | no such object | d |  | with its API |

@@ -305,8 +305,9 @@ os64_html_document_t *os64_html_parser_document(os64_html_parser_t *p);
 os64_html_document_t *os64_html_parser_abandon(os64_html_parser_t *p);
 /* A DOCUMENT OF ITS OWN, WRITTEN (HTML § 8.4: document.open, write and
  * close on a document a script made). `document` is a DOCUMENT node of
- * `doc`'s arena other than its own (os64_html_create_document), HTML, not
- * XML; anything else is OS64_HTML_BAD_ARGUMENT. The parser builds in
+ * `doc`'s arena other than the arena's current document (`doc->document`;
+ * os64_html_create_document makes one), HTML, not XML; anything else is
+ * OS64_HTML_BAD_ARGUMENT. The parser builds in
  * place, in that arena: the nodes it makes are the arena's nodes, so an
  * element a verb moves out of the document (into the page) goes on
  * receiving what later appends add, wherever it now is, and a verb's rules
@@ -358,6 +359,58 @@ os64_html_document_t *os64_html_parser_abandon(os64_html_parser_t *p);
 os64_html_parser_t *os64_html_parser_for_document(os64_html_document_t *doc, os64_html_node_t *document,
                                                   uint8_t created_binding, int64_t *status);
 int64_t os64_html_parser_append(os64_html_parser_t *p, const char *utf8, size_t len);
+/* AN ARRIVAL, AND THE PROMOTE: an arena that already holds a document takes
+ * another as its own (a frame's first window keeping its about:blank's
+ * arena for the document that arrives; docs/design/pending/WINDOW_KEPT.md).
+ *
+ * `os64_html_parser_for_arrival` makes a new DOCUMENT node in `doc`'s
+ * arena and a parser that builds it with the page parser's behaviour:
+ * `options`' charset label (copied) and scripting, the sniff, the prescan
+ * and a late meta, and stops at a script; its limits are the arena's own
+ * parser's, counted from zero, and its nodes are charged to the arena's
+ * budget. OS64_HTML_BAD_ARGUMENT for an XML arena, a fragment's staging
+ * arena, an arena whose own parser is still open, and an arena with
+ * another arrival parser not yet promoted or released; NO_MEMORY with
+ * nothing kept. A document of its own's parser in flight blocks neither
+ * this constructor nor the promote: it builds its own document, whose
+ * nodes the promote does not move.
+ *
+ * CONSTRUCTION WRITES NO STATUS. Until the promote the parser's status is
+ * a block of its own (`os64_html_parser_status`), as a document of its
+ * own's is, and `doc`'s status still describes the document it held; only
+ * the arena's accounting (`node_count`, `arena_bytes`) moves, for what the
+ * parser allocated. Abandoning or destroying the parser before the promote
+ * gives all of that back: the arena then reads as it did before. A host
+ * holds nothing an arrival parses before its promote, since the abandon
+ * gives back its document and every node in it.
+ *
+ * `os64_html_document_promote` makes the parser's document the arena's
+ * document and the parser the arena's parser: `doc->document` and
+ * `doc->html` are the arrival's, `head` and `body` NULL, and the parse
+ * status (`quirks`, `refusal`, `truncated`, the charsets, `input_bytes`,
+ * `work`, the parse errors) is the arrival's from then on, so its limits
+ * are counted from zero. The document left behind keeps its mode on its
+ * own node's `quirks`, as a made document's is kept, and stays in the
+ * arena with every node it had. The parser is then the arena's: it is
+ * fed, ended and finished as `os64_html_parser_new`'s is, its finish
+ * seats its own `html` element if the parse made none, and destroying it
+ * is abandoning it (it never owned the arena). The arena's version moves,
+ * its change log is emptied, so every reader's next
+ * `os64_html_changes` answers -1 and rebuilds from the arena's document,
+ * and the placement stamp (`os64_html_iframe_placed`) moves.
+ * THE PROMOTE TELLS THE LISTENER NOTHING (`os64_html_observe`): no node
+ * moved, and DOM records no mutation for a document's replacement. A host
+ * with a listener resets what the listener derived from the old document.
+ *
+ * The promote requires an arrival parser of `doc` not yet promoted, neither
+ * fed nor ended.
+ * `os64_html_document_may_promote` answers whether it would be taken, and
+ * reads only; the promote answers the same verdict and, on any but
+ * OS64_HTML_OK, changes nothing. */
+os64_html_parser_t *os64_html_parser_for_arrival(os64_html_document_t *doc, const os64_html_options_t *options,
+                                                 int64_t *status);
+int64_t os64_html_document_may_promote(const os64_html_document_t *doc, const os64_html_parser_t *p);
+int64_t os64_html_document_promote(os64_html_document_t *doc, os64_html_parser_t *p);
 const os64_html_document_t *os64_html_parser_status(const os64_html_parser_t *p);
 const os64_html_attr_t *os64_html_attr(const os64_html_node_t *element, const char *name);
 /* The attribute of namespace `ns` (NULL for none) and local name `local`
@@ -545,6 +598,21 @@ uint64_t os64_html_iframe_placed(const os64_html_document_t *doc);
 uint64_t os64_html_iframe_src_stamp(const os64_html_document_t *doc);
 bool os64_html_iframe_src_marked(const os64_html_node_t *node);
 void os64_html_iframe_src_clear(const os64_html_node_t *node);
+/* THE INSERTION FACT: whether an HTML iframe was CONNECTED with an address.
+ * It is decided at each link that connects the iframe (its shadow-including
+ * root becomes a document), by the parser's links as by any verb's, from
+ * the `src` in no namespace as it stands then: an address is a value that,
+ * with ASCII whitespace stripped from both ends, is not empty and is not
+ * about:blank (ASCII case-insensitive, with or without a `?` or `#` part
+ * after it). A move within the document is a removal and an insertion, so
+ * it decides again. A link into a disconnected tree decides nothing, and
+ * neither does a `src` set or removed while the iframe stays where it is:
+ * the answer is the insertion's, which a host reading `src` later cannot
+ * recover (a frame's first window may be kept for its first document only
+ * when its iframe was inserted navigating). A removed iframe keeps the
+ * answer of its last insertion. A clone starts undecided. NULL, a node that
+ * is no HTML iframe, and an iframe never connected answer false. */
+bool os64_html_iframe_addressed(const os64_html_node_t *node);
 /* Whether a live node's current document record belongs to this arena,
  * connected or detached. Windowless document records can share an arena.
  * NULL answers false. This is mutation ownership, not storage membership. */

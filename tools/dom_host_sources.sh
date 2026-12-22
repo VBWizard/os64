@@ -5,20 +5,22 @@
 #   dom_host_libdom    libdom's units, each userland/libdom/<name>.c
 #   dom_host_support   what libdom links against beside the engine: the
 #                      runtime, libos64's pieces, the document, the page
-#                      state, styles, SVG, canvas and the calendar's clock
+#                      state, Web Audio's graph (libmedia), styles, SVG,
+#                      canvas and the calendar's clock
 #                      stand-in (test_js_port_calendar.c); a harness adds
 #                      host_suffix_sources (tools/host_build.sh) and its
 #                      own driver
 dom_host_libdom=(core node collection content inner_text event timer window geometry classic chrome style mixin modern view
-    storage performance url encoding screen base64 implementation attr exception abort blob fetch xhr
+    storage performance url encoding screen base64 implementation attr all exception abort blob fetch xhr
     browsing crypto subtle subtle_core report document frames clone clone_pack message idle animation webanimation pointer options selection importmap controls elements tables
     forms validity compare custom observer streams
-    sheets rules point rect intersection resize kept css svg_geometry image_data canvas canvas_path canvas_path2d canvas_text canvas_image mutation walker shadow adopted range data_nodes hit audio_buffer audio_context media mse video media_session fullscreen blob_url file_reader worker)
+    sheets rules point rect intersection resize kept css name_only svg_geometry image_data canvas canvas_path canvas_path2d canvas_text canvas_image mutation walker shadow adopted range data_nodes hit audio_buffer audio_context media mse video media_session fullscreen blob_url file_reader worker)
 dom_host_support=(userland/libjs/runtime/runtime.c userland/libjs/runtime/ledger.c userland/libjs/runtime/owner_incarnation.c userland/libjs/runtime/owner_tickets.c userland/libjs/intl/intl.c userland/libos64/str.c userland/libos64/fmt.c
     userland/libos64/text.c userland/libos64/text_cache.c userland/libos64/text_decode.c userland/libos64/text_bitmap.c
     userland/libos64/bidi.c userland/libos64/url.c userland/libos64/arena.c tools/test_js_port_calendar.c
     userland/libhtml/{core,encoding,tokenizer,tree,dom,fragment,serialize,serialize_xml,shadow,range}.c userland/libxml/xml.c
     userland/libpage/{core,state,resolve,value,submit,encode,refresh,activate,number,range}.c
+    userland/libmedia/{media_param,media_graph,media_wave,media_compressor,media_buffer_source,media_channels}.c
     userland/libpage/upstream/ryu/ryu/d2s.c
     userland/libgarb/{tokenize,parse,decode,dump,select,values,props,media,cascade,timing,write}.c
     userland/libsvg/{core,path,geometry,bounds,hit,stroke,scene,paint,gradient,cache}.c

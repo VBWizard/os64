@@ -250,6 +250,15 @@ static int request_error(os64_dom_t *dom, JSContext *ctx, JSValueConst self, con
 
 /* ── The answer ──────────────────────────────────────────────────────── */
 
+/* The event a failed answer ends with: a network error's, or, for a
+ * request its window cut when it kept that window for its next document
+ * (window_keep.inc), the abort steps' event, which other browsers fire
+ * there. */
+static const char *request_failure(const DRequest *request)
+{
+    return request->cut ? "abort" : "error";
+}
+
 static char *engine_copy(JSContext *ctx, const char *s, size_t n)
 {
     char *copy = js_malloc(ctx, n + 1);
@@ -471,6 +480,7 @@ static void xhr_part(os64_dom_t *dom, JSContext *ctx, DRequest *request, const u
                      os64_js_outcome_t *outcome)
 {
     uint32_t token = request->token;
+    const char *failure = request_failure(request);
     JSValue self = JS_DupValue(ctx, request->held[0]);
     DXhr *x = xhr_state(self);
     if (x == NULL) {
@@ -484,7 +494,7 @@ static void xhr_part(os64_dom_t *dom, JSContext *ctx, DRequest *request, const u
          * the response's failure, as a piece it refuses is. */
         bool kept = !ok || x->body == NULL || d_kept_join(x->body);
         if (!kept) dom->bodies_refused++;
-        if (!ok || !kept) (void)request_error(dom, ctx, self, "error", outcome);
+        if (!ok || !kept) (void)request_error(dom, ctx, self, ok ? "error" : failure, outcome);
         else (void)end_of_body(dom, ctx, self, outcome);
         JS_FreeValue(ctx, self);
         return;
@@ -528,6 +538,7 @@ static void xhr_answered(os64_dom_t *dom, JSContext *ctx, DRequest *request, con
 {
     bool headed = request->headed;
     uint32_t token = request->token;
+    const char *failure = request_failure(request);
     JSValue self = JS_DupValue(ctx, request->held[0]);
     DXhr *x = xhr_state(self);
     if (x == NULL) {
@@ -543,7 +554,7 @@ static void xhr_answered(os64_dom_t *dom, JSContext *ctx, DRequest *request, con
     }
     uint32_t generation = x->generation;
     if (!response->ok) {
-        (void)request_error(dom, ctx, self, "error", outcome);
+        (void)request_error(dom, ctx, self, failure, outcome);
         JS_FreeValue(ctx, self);
         return;
     }
@@ -602,7 +613,9 @@ static void xhr_answered(os64_dom_t *dom, JSContext *ctx, DRequest *request, con
 }
 
 /* An asynchronous request's timeout: data[1] is the object, magic its
- * generation when the timer was set. */
+ * generation when the timer was set. A request a kept window cut
+ * (d_requests_cut) is left to its queued failure, which takes the abort
+ * steps, so its timeout does nothing. */
 static JSValue timeout_fired(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic, JSValue *data)
 {
     (void)self; (void)argc; (void)argv;
@@ -611,6 +624,8 @@ static JSValue timeout_fired(JSContext *ctx, JSValueConst self, int argc, JSValu
     DXhr *x = xhr_state(data[1]);
     if (x == NULL || x->generation != (uint32_t)magic || !x->send_flag) return JS_UNDEFINED;
     x->timer = 0;
+    DRequest *request = x->token != 0 ? d_request_find(dom, x->token) : NULL;
+    if (request != NULL && request->cut) return JS_UNDEFINED;
     x->timed_out = true;
     terminate(dom, x);
     return request_error(dom, ctx, data[1], "timeout", NULL) < 0 ? JS_EXCEPTION : JS_UNDEFINED;

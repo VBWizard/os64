@@ -12,8 +12,12 @@ finish; and each refusal a child's creation keeps with script on the stack
 own refusals of a cluster without the settings, an origin-less member, a
 departed parent, an element outside the parent's tree and an element that
 already holds a context; the discard of a record whose window identity
-failed; and a root binding's refusal that would write an outcome an
-enclosing call is using.
+failed; a root binding's refusal that would write an outcome an
+enclosing call is using; and the keep (window_keep.inc, dom/frames.h § THE
+KEEP): the refusals of its prepare and of its commit a host can reach, the
+parts of the window it gives the arrived document, the Selection and timing
+entry made only for a window that has them, and its requests cut oldest
+first, each ending by its queued failure alone (fetch.c, xhr.c).
 
 The shape is test_dom_wrapper_mutants.py's: each mutant is applied to the
 tree's copy of its file, the suite is run, and the file is put back from the
@@ -40,6 +44,14 @@ CONTEXTS = 'userland/libdom/browsing_context.inc'
 FRAMES = 'userland/libdom/frames.c'
 BROWSING = 'userland/libdom/browsing.c'
 CORE = 'userland/libdom/core.c'
+KEEP = 'userland/libdom/window_keep.inc'
+FETCH = 'userland/libdom/fetch.c'
+XHR = 'userland/libdom/xhr.c'
+PREPARE = ('    if (!arrival || !arrival->url || !context_member(cluster, context) || binding != context->active ||\n'
+           '        !os64_dom_context_keeps(context, expected, arrival->origin)) {\n')
+COMMIT = ('    if (!arrival || !keep_context_fit(context, keep->expected) || context->active != dom ||\n'
+          '        os64_html_document_may_promote(dom->document, arrival) != OS64_HTML_OK ||\n'
+          '        os64_dom_fetches_pending(dom) > keep->failure_count)\n')
 
 mutants = [
     ('content-document-across-origins', FRAMES,
@@ -88,7 +100,7 @@ mutants = [
      '(!context_member(cluster, parent) || parent->discarded || !d_delivery_active(parent->active))',
      '(!context_member(cluster, parent) || parent->discarded)'),
     ('an-element-holding-a-context-takes-another', CONTEXTS,
-     '        if (at->frame_element == element) return false;\n',
+     '        if (at->frame_element == element && !at->frame_removed) return false;\n',
      '        if (!at) return false;\n'),
     ('a-member-without-an-origin', CONTEXTS,
      '        if (!cluster->members[i]->binding_origin) return false;\n',
@@ -108,6 +120,92 @@ mutants = [
     ('a-root-binding-writes-an-aliased-outcome', CORE,
      '        if (status == OS64_JS_OK) outcome->status = OS64_JS_BAD_ARGUMENT;\n        return admission;\n',
      '        (void)status;\n        outcome->status = OS64_JS_BAD_ARGUMENT;\n        return admission;\n'),
+    # The keep's prepare: a record with an address, for the context's
+    # active window, of a context that keeps; never while it is restless;
+    # a refusal for memory says so.
+    ('keep-prepare-without-a-record', KEEP, PREPARE, PREPARE.replace('!arrival || ', '')),
+    ('keep-prepare-without-an-address', KEEP, PREPARE, PREPARE.replace('!arrival->url || ', '')),
+    ('keep-prepare-for-another-binding', KEEP, PREPARE, PREPARE.replace(' binding != context->active ||', '')),
+    ('keep-prepare-where-nothing-keeps', KEEP, PREPARE,
+     PREPARE.replace('!os64_dom_context_keeps(context, expected, arrival->origin)', 'false')),
+    ('keep-prepare-while-restless', KEEP,
+     '    if (keep_restless(binding)) {\n', '    if (false && keep_restless(binding)) {\n'),
+    ('keep-prepare-while-animating', KEEP,
+     ' || dom->wa_count != 0 || dom->wa_nseen != 0;\n', ';\n'),
+    ('keep-prepare-no-memory-says-busy', KEEP,
+     '    if (made) return keep;\n    if (JS_HasException(ctx)) JS_FreeValue(ctx, JS_GetException(ctx));\n'
+     '    keep_free(keep);\n    outcome->status = os64_js_realm_context(binding->realm, OS64_JS_ABI_ID, &access) ? OS64_JS_ADMISSION_REFUSED',
+     '    if (made) return keep;\n    if (JS_HasException(ctx)) JS_FreeValue(ctx, JS_GetException(ctx));\n'
+     '    keep_free(keep);\n    outcome->status = os64_js_realm_context(binding->realm, OS64_JS_ABI_ID, &access) ? OS64_JS_BUSY'),
+    # What it makes: the referrer, and a Selection and a timing entry
+    # exactly when the window has them.
+    ('keep-prepare-drops-the-referrer', KEEP,
+     '        (!arrival->referrer || !arrival->referrer[0] || (keep->referrer = keep_copy(binding, arrival->referrer))) &&\n',
+     ''),
+    ('keep-prepare-no-selection', KEEP,
+     '        (!binding->selection || (keep->selection = d_selection_fresh(binding, ctx))) &&\n', ''),
+    ('keep-prepare-selection-always', KEEP,
+     '        (!binding->selection || (keep->selection = d_selection_fresh(binding, ctx))) &&\n',
+     '        (keep->selection = d_selection_fresh(binding, ctx)) &&\n'),
+    ('keep-prepare-no-timing-entry', KEEP,
+     '        (!binding->navigation_entry || (keep->entry = d_performance_entry_fresh(binding, ctx, arrival->url))) &&\n',
+     ''),
+    ('keep-prepare-timing-entry-always', KEEP,
+     '        (!binding->navigation_entry || (keep->entry = d_performance_entry_fresh(binding, ctx, arrival->url))) &&\n',
+     '        (keep->entry = d_performance_entry_fresh(binding, ctx, arrival->url)) &&\n'),
+    # The commit: an arrival not yet begun, no request since the prepare,
+    # and a record the context has not outlived; it discards the
+    # descendants, and the context's generation rises and it is initial no
+    # more.
+    ('keep-commit-a-begun-arrival', KEEP, COMMIT,
+     COMMIT.replace('        os64_html_document_may_promote(dom->document, arrival) != OS64_HTML_OK ||\n', '')),
+    ('keep-commit-with-a-later-request', KEEP, COMMIT,
+     COMMIT.replace(' ||\n        os64_dom_fetches_pending(dom) > keep->failure_count)', ')')),
+    ('keep-commit-an-outlived-record', KEEP, COMMIT,
+     COMMIT.replace(' !keep_context_fit(context, keep->expected) ||', '')),
+    ('keep-commit-keeps-descendants', KEEP,
+     '    context_discard_descendants(context);\n', ''),
+    ('keep-commit-same-generation', KEEP, '    context->generation++;\n', ''),
+    ('keep-commit-still-initial', KEEP, '    context->initial = false;\n', ''),
+    # The window the arrived document is given: its address, referrer and
+    # readiness, a null entry state, the fresh Selection, ranges and entry.
+    ('keep-swap-old-address', KEEP, '    dom->url = keep->url;\n', ''),
+    ('keep-swap-old-referrer', KEEP, '    dom->referrer = keep->referrer;\n', ''),
+    ('keep-swap-old-readiness', KEEP, '    dom->readiness = OS64_DOM_LOADING;\n', ''),
+    ('keep-swap-old-entry-state', KEEP,
+     '    d_free(dom, dom->entry_state);\n    dom->entry_state = NULL;\n    dom->entry_state_length = 0;\n', ''),
+    ('keep-swap-old-selection', KEEP,
+     '        dom->selection = keep->selection;\n        keep->selection = selection;\n', '        (void)selection;\n'),
+    ('keep-swap-old-ranges', KEEP, '    keep->holder = d_ranges_holder_swap(dom, keep->holder);\n', ''),
+    ('keep-swap-old-timing-entry', KEEP,
+     '    if (keep->entry) keep->entry = d_performance_entry_swap(dom, keep->entry);\n', ''),
+    # The settle: the named index drained, the census told, the posted
+    # failures the queue's.
+    ('keep-settle-old-names', KEEP, '    d_window_index_drain(dom);\n', ''),
+    ('keep-settle-census-unmarked', KEEP,
+     '    if (ctx) d_census_mark_document(dom, ctx, keep->census, keep->census_name, keep->census_count);\n'
+     '    else d_census_room_free(dom, keep->census, keep->census_name);\n',
+     '    (void)ctx;\n    d_census_room_free(dom, keep->census, keep->census_name);\n'),
+    ('keep-settle-frees-posted-failures', KEEP,
+     '    for (size_t i = 0; i < used; i++) keep->failures[i] = NULL;\n', '    (void)used;\n'),
+    # The cut: oldest first, marked, cancelled with its producer; its
+    # failure the producer's door; nothing else answers it.
+    ('cut-newest-first', FETCH,
+     '            if (!r->cut) oldest = r;\n', '            if (!r->cut && oldest == NULL) oldest = r;\n'),
+    ('cut-unmarked', FETCH, '        oldest->cut = true;\n', ''),
+    ('cut-not-cancelled', FETCH,
+     '        if (oldest->network.cancel != NULL) oldest->network.cancel(oldest->network.opaque, oldest->id);\n', ''),
+    ('cut-answer-taken', FETCH,
+     '    if (request == NULL || request->cut != cut || request->headed != body ||',
+     '    (void)cut;\n    if (request == NULL || request->headed != body ||'),
+    ('cut-headed-failed-as-whole', FETCH,
+     '    if (!request->headed) request_step(dom, token, STEP_WHOLE, &failed,',
+     '    if (true) request_step(dom, token, STEP_WHOLE, &failed,'),
+    ('cut-fetch-signal-answers', FETCH, '    if (request != NULL && request->cut) return;\n', ''),
+    ('cut-xhr-timeout-answers', XHR,
+     '    if (request != NULL && request->cut) return JS_UNDEFINED;\n', '    (void)request;\n'),
+    ('cut-xhr-says-error', XHR, '    return request->cut ? "abort" : "error";',
+     '    (void)request;\n    return "error";'),
 ]
 
 caught, missed, unbuilt = [], [], []

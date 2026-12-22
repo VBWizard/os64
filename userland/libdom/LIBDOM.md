@@ -192,7 +192,8 @@ Kind prototypes inherit Node. An HTML element's prototype is HTMLElement's,
 which inherits Element's, or, for the elements with members of their own
 (the form controls, option, optgroup, form, image, script, anchor, link,
 iframe and template), a prototype that inherits HTMLElement's; an SVG element's is
-SVGElement's, which inherits Element's; an element of any other namespace
+its tag's interface's (§ The name-only interfaces), over SVGElement's, which
+inherits Element's; an element of any other namespace
 (MathML) has Element's. A text node's prototype is Text's and a comment's
 Comment's, each inheriting CharacterData's. The supported properties and
 methods are placed on those chains:
@@ -227,6 +228,38 @@ definitions of future indices, and the object refuses preventExtensions so
 live growth can continue. Nonnumeric strings and Symbols remain expando keys.
 Every collection iterates as an array does (`[Symbol.iterator]` is
 Array.prototype.values, WebIDL's rule for an indexed list).
+
+**`document.all`** (`all.c`) is HTML's HTMLAllCollection, in both profiles:
+every element of its document in tree order, on the same query machinery
+(kind `D_QUERY_DOCUMENT_ALL`), so `length` and the indices cost a version
+compare on an unchanged tree and one walk after a change. It carries the
+engine's [[IsHTMLDDA]] flag (`JS_SetIsHTMLDDA`, ECMAScript Annex B):
+`typeof` answers "undefined", it is falsy, and it is loosely equal to
+undefined and null but strictly equal to neither, which is what a page's
+`v || v === document.all` test relies on. It is of its own class because it
+is callable: `document.all(x)` is `item(x)`. An argument whose string is an
+array index (a canonical decimal integer below 2^32 - 1) is an index and any
+other is a name, so -1, 1.5 and 4294967295 are names; no argument, or
+undefined, answers null. A name is an id of any element, or
+a `name` of the HTML elements HTML lists (a, button, embed, form, frame,
+frameset, iframe, img, input, map, meta, object, select, textarea); one
+match answers the element, two or more a new live HTMLCollection (kind
+`D_QUERY_ALL_NAMED`) made in the document's realm, and asking whether it
+has a name makes nothing. Its own keys list the names, unenumerable, after
+the indices, but for a name the prototype chain has or the object holds as
+an ordinary property (an expando set before an element took the name, which
+reads as the expando); a new property of a name an element supplies is
+refused, as WebIDL refuses it with no named setter. Like every collection
+with names (`collection.c`), it deletes neither an index in range nor a
+visible name an element supplies, which a strict `delete` throws for, and
+deletes an expando, an absent name and one the prototype has, as Chrome
+159 does. A collection asks its prototype chain before it reads its
+elements, and `d_all_names` takes the names into atoms of its own before
+asking it: a Proxy there runs the page's code, which may change the tree. It is made at the first
+read of a document's `all`, in the document's realm, and kept on the
+document's entry, so every read from any realm answers the same object and a
+page that never reads it pays nothing. `Document.prototype.all` is its getter; the
+`HTMLAllCollection` interface object is the interfaces row's.
 
 `querySelector` and `querySelectorAll` match with libgarb's selectors, the
 style sheets' own, over the receiver's descendants in tree order, with the
@@ -549,15 +582,15 @@ handler. With the Modern Web switch on, so do `scroll` and `resize`; window
 alone has `onpopstate` and `onhashchange`, and a MediaQueryList `onchange`
 (§ The view, computed style and the session's history), window alone
 has `ononline`, `onoffline` and `onlanguagechange`, whose events nothing
-here fires (§ P1-W's rows); window has `onerror`,
-`onunhandledrejection` and `onrejectionhandled` and the document `onerror`,
-whose events the binding fires for a script's failures (§ P2a's rows; an
-`onerror` content attribute on any element is a handler for an `error`
-event dispatched at it, though only a media element has the property);
+here fires (§ P1-W's rows); window, the document and every element have
+`onerror`, window's and the document's hearing the events the binding fires
+for a script's failures and an element's the `error` its host fires at it
+(a picture, a script or a sheet that failed to load), and window has
+`onunhandledrejection` and `onrejectionhandled` (§ P2a's rows);
 window has `onmessage` and `onmessageerror`, whose events a posted
 message's task fires (§ P2b's rows); window, every element and the
-document have the media element's events' handlers, and a media element
-`onerror` (§ The media row); and a document alone has `onreadystatechange`, `onvisibilitychange` and
+document have the media element's events' handlers (§ The media row);
+and a document alone has `onreadystatechange`, `onvisibilitychange` and
 `onprerenderingchange`, which HTML gives no content attribute, so no
 element's attribute of that name is a handler (§ P1-Da's rows). With it
 off none of these is a property, and
@@ -584,12 +617,10 @@ The body's window-reflecting handlers (`load`, `focus`, `blur`, and with the
 switch on `scroll`, `resize`, `popstate`, `hashchange`, `online`, `offline`,
 `languagechange`, `error`, `unhandledrejection`, `rejectionhandled`,
 `message` and `messageerror`) are window's. For the ones every element has a
-property for (`load`, `focus`, `blur`, `scroll`, `resize`) that is so from
-`<body onload>` and `document.body.onload` alike, and for the others
-HTMLBodyElement has them too (0f's P6a's WindowEventHandlers), but for
-`error`: no element but a media element has `onerror` here, so
-`document.body.onerror` is an ordinary expando, and only the content
-attribute is window's (DEBTS.md).
+property for (`load`, `focus`, `blur`, `scroll`, `resize`, `error`) that is
+so from `<body onerror>` and `document.body.onerror` alike, and a frameset's
+the same, and for the others HTMLBodyElement has them too (0f's P6a's
+WindowEventHandlers).
 
 The body is first checked by the intrinsic Function constructor, taken
 before any page script could replace it. QuickJS builds that function by
@@ -1165,11 +1196,15 @@ no-quirks document does in any page, as other browsers' does.
 `os64_dom_set_global_miss` tells an owner-thread hook each name a lookup on
 `window` did not find: a bare name, `typeof`, `window.x`, `window['x']`,
 `globalThis.x`. It does not hear `in`, `hasOwnProperty` or a descriptor
-ask. In a cluster, where `window` and `self` are the window's proxy, the
-proxy tells the hook what a lookup through it missed when the window
-asking is the window itself; another frame's reach for it is not that
-window's census. The hook hears the name before the lookup answers, and the answer
-(undefined, or the ReferenceError) is unchanged, so feature detection sees
+ask; those are the question census's (below). In a cluster, where `window`
+and `self` are the window's proxy, the proxy tells the window's hook what
+a lookup through it missed, whichever same-origin window's script looked
+(`frames[0].x`, `parent.x`), while the census is on in the window read,
+the reading script's and the one the read runs in (dom.h,
+`os64_dom_set_global_miss`, says which; `d_census_script_listens`); a
+window of another origin refuses the lookup. The hook hears the name
+before the lookup answers, and the answer (undefined, or the
+ReferenceError) is unchanged, so feature detection sees
 what it always saw. It must not enter JS. The engine side is libjs patch
 0008. Yonder's page file is the consumer
 ([YONDER_DIAGNOSTICS.md](../../../docs/design/pending/YONDER_DIAGNOSTICS.md)).
@@ -1183,19 +1218,99 @@ constructor on `window` and its `prototype`, the objects there when the
 hook is installed (before a page runs, so the platform's and the
 language's, and none of the page's). The hook hears the interface's name
 (`Navigator`, the constructor's name on window), the member's, and
-whether the object was the constructor itself. A lookup on any other
-object is not heard, an element's, an event's, or one whose chain passes
-through a watched object, nor is a lookup that starts at a watched object
-for another receiver (a proxy's or an exotic object's forward, `super`),
-and neither are `in`, `hasOwnProperty` and a descriptor ask, nor a lookup
-made by another window's script. The answer is unchanged, the hook must
+whether the object was the constructor itself. An instance of a platform
+interface (an object whose immediate prototype is a watched prototype, a
+2D context, a `DOMPoint`) is heard as that interface, a page's
+`Object.create` over the prototype included, unless it is a node or an
+event, a style declaration, an instance of an interface with named
+properties, or the language's (classic.c § THE INSTANCES; libdom marks
+the prototype for its instances, libjs patch 0064). A lookup on any other
+object is not heard, an element's, an event's, a page's subclass's, or
+one whose chain passes through a watched object further up, nor is a
+lookup that starts at a watched object for another receiver (a proxy's or
+an exotic object's forward, `super`), save one that begins at an exotic
+prototype for a receiver whose plain chain reaches it without the name,
+which the engine hears as that receiver's (libjs CONTRACT.md, the resumed
+walk), and neither are `in`, `hasOwnProperty` and a descriptor ask (the
+question census's). A lookup by another same-origin window's script is heard by
+the hook of the window that made the object (libjs patch 0064), while the
+census is on in the three windows dom.h names (`os64_dom_set_global_miss`).
+The answer is unchanged, the hook must
 not enter JS, and it is heard only while the global-miss hook is set.
 libdom marks each watched object for the engine (libjs patch 0052) and
 keeps a table, sorted by address, of what each is heard as (`DCensus`,
-classic.c); installing the hook again makes a new table, and the binding's
-end frees it. A framed window's `location` forwards its lookups to the
-object behind it, where the engine hears nothing for it, so its forward
-tells the miss itself (`location_get`, `d_member_miss_heard`).
+classic.c), holding only objects its own realm made; installing the hook
+again makes a new table, a departure's finish clears every hook and the
+table (`d_member_census_detach`), and the binding's end frees it. A framed
+window's `location` forwards its lookups to the object behind it, where
+the engine hears nothing for it, so its forward tells the miss itself to
+the location's window (`location_get`, `d_member_miss_heard`).
+
+## The question census
+
+A page finds out what the platform has by ASKING as often as by reading,
+and a question is a different act from a lookup: a record that heard both
+on one hook could not say afterwards which names a page only asked about.
+So questions have hooks of their own, and the miss hooks hear lookups
+alone. `os64_dom_set_global_asked` tells an owner-thread hook each name a
+page's question about `window` found missing, and
+`os64_dom_set_member_asked` each name one about a watched object found
+missing, with the interface and whether it is the constructor itself,
+named from the member census's table (so only while the member hook is
+installed). A question is `in` or `Reflect.has` answering no, or an
+own-property question (`hasOwnProperty`, `Object.hasOwn`, a descriptor
+query, `propertyIsEnumerable`) answering no for a name nothing on the
+object's chain has: `navigator.hasOwnProperty('userAgent')` is no in every
+browser, the name being the prototype's, and is not heard. The engine
+hears it where the page asks (libjs patch 0063), after the answer, which
+is unchanged. A window's proxy is heard as that window's `window`,
+whichever same-origin window's script asks: every proxy carries the
+engine's member mark from birth (`d_window_proxy`), and libdom answers a
+question about one for the window it names now, through that window's
+hooks (classic.c `census_proxy_window`), once that window's global-miss
+hook is set, whichever window made the proxy: a context's proxy keeps the
+realm of its first window for life, and when that realm has no hooks the
+engine hands the question or listing to the asking script's realm (libjs
+patch 0064, `js_census_hearer`), whose hooks answer it the same way. A
+question about an instance of a watched interface is heard as that
+interface, as its miss is (§ The member census). A question about
+another window's watched object is heard by that window's hooks, and a
+question about a window or a watched object only for a script of that
+window's origin (classic.c `census_asker_may`). Not heard: a page's own
+object (a `Proxy` over a watched one among them), a chain a page's `Proxy`
+answers for, an object whose chain passes through a watched one further
+up than its immediate prototype, and any question from a script of
+another origin, which is refused or, for an object it may reach (a frame's
+guarded `location`), heard by neither window. libdom's own forwards (the
+window proxy's and a framed `location`'s reads) are lookups and stay on
+the miss hooks. Both hooks are heard only while the global-miss hook is
+set, must not enter JS, and are cleared when the binding ends.
+
+## The listing census
+
+`os64_dom_set_member_listed` tells an owner-thread hook each time a page's
+script lists the own names of `window` (heard as `Window`) or of an object
+the member census watches (named as its table names it, and whether it
+is the constructor itself): `Object.keys` and its kin, `for-in`, a spread,
+`Object.assign`, `JSON.stringify`, and a serialization libdom makes with
+the language's JSON for a page's call (`Response.json(navigator)`), which
+lists as `JSON.stringify` does. A script libdom runs in the page's window
+for its own implementation counts as the page's, as its reads do. Not
+heard: a listing of symbols alone, libdom's own enumerations with
+`JS_GetOwnPropertyNames` (making the census is one), a script of another
+origin (whose listing of a window or its `location` is only the names any
+origin may reach), and a
+builtin called with no script on the stack, which is how
+a builtin a page gave a promise or a timer as its callback runs
+(`Promise.resolve(navigator).then(Object.keys)`) and looks to the engine
+like libdom's own call. The same holds for the questions the two ask
+hooks hear. A listing of another same-origin window, through its proxy,
+is heard as that window's `Window` by its hook, and one of another
+window's watched object by that window's hook. The engine hears a listing
+(libjs patch 0063) and gives libdom the object, while the global-miss
+hook is set; the
+watched objects are named only while the member hook is installed, since
+the table is that hook's. The hook must not enter JS.
 
 ## D11 classic consumers
 
@@ -1436,11 +1551,77 @@ only (they find their binding through the anchor, which is its own class's
 prototype in the binding's context); every other interface is an "Illegal
 constructor", `Document` among them, since `new Document()` makes an XML
 document. An interface
-whose nodes share a broader prototype (`HTMLDivElement`, `SVGSVGElement`)
+whose nodes share a broader prototype (`HTMLDialogElement`)
 is not installed: naming the broader prototype for it would make
 `instanceof` lie. Each prototype's `constructor` is its interface object; with the
 switch off it is what it was before the arc (`Image` for the image
 prototype, inherited from `Object.prototype` for the rest).
+
+### The name-only interfaces
+
+`name_only.c` is libdom's table of interfaces that are a name and no more:
+a row is an interface's name, its parent's name and its constants, and
+the table's one loop makes whatever a row names. SVG's are its
+first rows (CHROME_LIKE.md CL.35): every SVG interface a browser's window
+has but `SVGElement`, which `classic.c` makes and which is the rows' root.
+
+- **What a row gets.** At each binding's creation (`d_node_install`, the
+  switch on or off, so the prototype chains have the same levels either
+  way), a prototype for every row, whose parent is its parent row's
+  prototype, or a classic prototype the table's roots name, or, with no
+  parent, a plain object. With the switch on, the table's Modern Web row
+  (`d_name_only_install`) makes each interface object: its parent's
+  interface (a row's, or the root's from window; `Function.prototype`
+  with no parent), length 0, `new` and a call refused as
+  `Illegal constructor` by `d_interface_tagged` (the classic interfaces'
+  one way, naming the interface under Chrome's error dialect), its
+  `prototype` and the prototype's `constructor` and `Symbol.toStringTag`;
+  each constant on the interface and the prototype, enumerable and
+  neither writable nor configurable; and the window property, writable
+  and configurable, not enumerable.
+- **Adding a row.** Put it in `kRows` in strcmp order (the table is
+  bisected, and a binding whose table is out of order fails to be made,
+  saying which row), raise `D_NAME_ONLY_ROWS` (internal.h) to match, add
+  its name to the table's row in `modern.c`, whose names the DOM host
+  holds window to, and test it against a browser's capture. A parent
+  outside the table must be a root (`kRoots`: its name and its classic
+  prototype kind). A row may come before its parent; a parent is made
+  first whatever the order.
+- **The rule a row must meet.** The table makes a name cheap; it does not
+  make it true. A row has no member: no attribute, method or iterator. A
+  name with nothing behind it is honest only when a page can reach an
+  instance of it through no member that is there, so the page can learn
+  nothing false from an instance. A family whose instances a page can
+  already reach (an object some existing member returns) must make the
+  members it reaches work before its rows go in. And a row changes what
+  a page's detection by name concludes (`typeof X`, `'X' in window`, an
+  element's `Object.prototype.toString`): the page takes the path it
+  takes in a browser, whatever the feature does here. Weigh that for the
+  family first, and book the feature in DEBTS.md where it is owed
+  (CHROME_LIKE.md CL.35 says what it means for SVG).
+- **How an SVG element gets its interface.** `svg_geometry.c`'s `kTags` is
+  a constant table, in strcmp order, of the tag names with an interface
+  of their own, each with that interface's name; `d_svg_prototypes`
+  checks its order and resolves each tag to its row once per binding.
+  When a wrapper is made, `d_svg_prototype` (shadow.c's prototype pick)
+  bisects the table by the element's local name, exact in case, and an
+  element of the SVG namespace that is found takes its row's prototype;
+  every other one takes SVGElement's. So the parser, `createElementNS`, a
+  clone, an import and `innerHTML` give one answer, and `d_node_kind`
+  still answers `D_PROTO_SVG` for every SVG element, so every brand check
+  that takes an SVG element takes each of them. HTML's parser adjusts SVG
+  tag names in HTML text (`clippath` is `clipPath`); `createElementNS`
+  takes the name as given.
+- **What else hangs on a row.** A row's prototype is reachable by name
+  (`d_name_only_prototype`), which is how `svg_geometry.c` puts
+  `isPointInFill` on SVGGeometryElement's: such a member lives in the
+  file of the feature that makes it work, on a row of the table.
+- **The census** names a row as it names every constructor on window
+  (§ The member census): its prototype as `SVGCircleElement.x`, its
+  interface as `SVGCircleElement::x`. A read on an element interface's
+  prototype goes unheard in a binding with an origin, as HTMLElement's
+  does: its chain passes `EventTarget.prototype`, an exotic object there
+  (DEBTS.md).
 
 ### Slice 1a's rows: storage and the small globals
 
@@ -1848,8 +2029,9 @@ built `libdom.so` exports the header's names and none of the hidden ones.
 `media.c` (AUDIO_YONDER.md § The element in libdom): `HTMLMediaElement`
 and `HTMLAudioElement` over the binding's media prototypes (`D_PROTO_MEDIA`,
 and `D_PROTO_AUDIO` under it), `MediaError`, `TimeRanges`, the `Audio`
-factory, and the media events' handlers on window, Element and Document,
-with `onerror` on the media prototype. `video.c` adds `HTMLVideoElement`
+factory, and the media events' handlers on window, Element and Document
+(`onerror`, which a media element hears too, is every element's, § P2a's
+rows). `video.c` adds `HTMLVideoElement`
 (`D_PROTO_VIDEO`, under the media kind) AS A STAND-IN THAT PLAYS NO VIDEO
 (§ Y.4): a video element is a media element through all of this, plays a
 sound file as an audio does, and has its own `width`, `height`, `poster`
@@ -1877,7 +2059,7 @@ fake host.
 
 One row (MODERN_WEB.md § P2a, as built; WINDOW_DOCUMENT.md § P2a is the
 plan): window's `onerror`, `onunhandledrejection`, `onrejectionhandled` and
-`reportError`, the document's `onerror`, and `ErrorEvent` and
+`reportError`, the document's and every element's `onerror`, and `ErrorEvent` and
 `PromiseRejectionEvent` (`report.c`, and the two interfaces in `event.c`).
 
 **The binding is the runtime's script host** (libjs CONTRACT.md § A script
