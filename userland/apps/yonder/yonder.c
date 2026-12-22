@@ -27805,8 +27805,10 @@ static void view_step_owed(void *opaque)
 // scrollIntoView's door (the view provider's reveal; dom.h): the page on
 // screen's layout made current, or a frame's (frame_current), then in each
 // Page from the element's up to its root: libflow's walk asks every box the
-// target is scrolled inside to show it as `how` aligns it, each position
-// kept as a script's scroll is (page_keep_box_scroll), then the Page's own
+// target is scrolled inside to show it as `how` aligns it (in the
+// element's own Page the target is all its fragments,
+// yonder_fragments_next), each position kept as a script's scroll is
+// (page_keep_box_scroll), then the Page's own
 // view is moved by the same rule unless the target is fixed; the target in
 // the Page above is the frame's box, the rectangle the element's, where it
 // now shows in the frame's view. yonder holds the whole Page tree, so the
@@ -27833,11 +27835,30 @@ static bool view_reveal(void *opaque, const os64_html_node_t *element, const os6
     os64_gui_rect_t within = {0, 0, 0, 0};
     bool whole = true, moved = false;
     for (Page *at = p; at != NULL && at->tree != NULL; at = at->parent) {
-        const flow_box_t *b = flow_box_for(at->tree, node);
-        if (b == NULL)
+        const flow_box_t *b;
+        if (whole) {
+            // The element's own Page: all its fragments, a line each for
+            // an inline that wraps, united as getBoundingClientRect unites
+            // them, in the first's coordinates, as the snapshot's own
+            // union of their rects takes them.
+            yonder_fragments_t walk;
+            yonder_fragments_begin(&walk, at->tree, node);
+            b = yonder_fragments_next(&walk);
+            if (b == NULL)
+                break;
+            int64_t left = b->rect.x, top = b->rect.y;
+            int64_t right = left + b->rect.w, bottom = top + b->rect.h;
+            for (const flow_box_t *f; (f = yonder_fragments_next(&walk)) != NULL;) {
+                left = f->rect.x < left ? f->rect.x : left;
+                top = f->rect.y < top ? f->rect.y : top;
+                right = (int64_t)f->rect.x + f->rect.w > right ? (int64_t)f->rect.x + f->rect.w : right;
+                bottom = (int64_t)f->rect.y + f->rect.h > bottom ? (int64_t)f->rect.y + f->rect.h : bottom;
+            }
+            within = (os64_gui_rect_t){(int32_t)(left - b->rect.x), (int32_t)(top - b->rect.y),
+                                       (int32_t)(right - left), (int32_t)(bottom - top)};
+        } else if ((b = flow_box_for(at->tree, node)) == NULL) {
             break;
-        if (whole)
-            within = (os64_gui_rect_t){0, 0, b->rect.w, b->rect.h};
+        }
         bool contained = flow_box_scroller(b) >= 0;
         flow_scroll_reveal_aligned(at->tree, b, &within, how->block, how->inline_axis, how->nearest);
         s_scrolls_moved++;

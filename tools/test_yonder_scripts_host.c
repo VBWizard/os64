@@ -6306,6 +6306,40 @@ static void loop_view_reveal(void) {
           "reveal: a detached target's promise settles on an idle page");
     loop_drop();
 }
+/* scrollIntoView of an inline that wraps: the target is the union of its
+ * line fragments, getBoundingClientRect's rectangle, on both axes. Chrome
+ * 159 on this page (its view 785x585 inside its scroll bars, the span on
+ * five lines, its first line starting 96 px right of the union's left)
+ * puts the union's left and top at the view's for start, its right and
+ * bottom at the view's for end, its middle at the view's for center, and
+ * for nearest the edge that was out: end from the top, start from the
+ * far end. yonder's fonts set other lines, so the case pins the relation,
+ * to a pixel, not Chrome's numbers. The span's first child, a pixel-wide
+ * inline-block, says where its first line starts, since yonder's
+ * getClientRects answers the union alone (DEBTS.md). */
+static void loop_view_reveal_lines(void) {
+    loop_page("<style>html,body{margin:0}body{width:3000px;height:5000px;position:relative;font:16px/20px monospace}"
+        "#box{position:absolute;left:1500px;top:2000px;width:200px}</style><p id=out>-</p>"
+        "<div id=box>lead text <span id=s><i id=m style=display:inline-block;width:1px;height:1px></i>"
+        "one two three four five six seven eight nine ten eleven twelve "
+        "thirteen fourteen</span> tail</div><script>"
+        "onload=function(){var s=document.getElementById('s'),e=document.documentElement,bad=[];"
+        "var W=e.clientWidth,H=e.clientHeight,near=(a,b)=>Math.abs(a-b)<=1;"
+        "var u=s.getBoundingClientRect(),m=document.getElementById('m').getBoundingClientRect();"
+        "if(!(u.height>=50)||!(m.left>u.left+10))bad.push('lines '+u.width+'x'+u.height+', first at '+m.left);"
+        "function at(o,fx,fy){scrollTo(fx,fy);s.scrollIntoView(o);return s.getBoundingClientRect();}"
+        "var b=at({block:'start',inline:'start'},0,0);if(!near(b.left,0)||!near(b.top,0))bad.push('start '+b.left+','+b.top);"
+        "b=at({block:'end',inline:'end'},0,0);if(!near(b.right,W)||!near(b.bottom,H))bad.push('end '+b.right+','+b.bottom);"
+        "b=at({block:'center',inline:'center'},0,0);"
+        "if(!near((b.left+b.right)/2,W/2)||!near((b.top+b.bottom)/2,H/2))bad.push('center '+b.left+','+b.top);"
+        "b=at({block:'nearest',inline:'nearest'},0,0);if(!near(b.right,W)||!near(b.bottom,H))bad.push('nearest down '+b.right+','+b.bottom);"
+        "b=at({block:'nearest',inline:'nearest'},3000,5000);if(!near(b.left,0)||!near(b.top,0))bad.push('nearest up '+b.left+','+b.top);"
+        "document.getElementById('out').textContent=bad.length?bad.join(';'):'ok'}</script>");
+    bool ok=loop_settle() && probe_text_is("out","ok");
+    if (!ok) fprintf(stderr,"reveal lines: %s\n",probe_text_of("out"));
+    check(ok,"reveal: an inline on several lines is shown by the union of its lines, as Chrome 159 shows it");
+    loop_drop();
+}
 /* checkVisibility over yonder's style facts (script_text_style). */
 static void loop_view_visibility(void) {
     loop_page("<style>#o{opacity:0}#h{visibility:hidden}#n{display:none}#c{display:contents}</style>"
@@ -7342,6 +7376,7 @@ static void loop_view_cases(void) {
     loop_view_web_animations();
     loop_view_scroll();
     loop_view_reveal();
+    loop_view_reveal_lines();
     loop_view_visibility();
     loop_view_media();
     loop_view_history();

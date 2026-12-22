@@ -174,6 +174,29 @@ size_t yonder_text_rects(const os64_html_document_t *document, const flow_tree_t
     return count;
 }
 
+void yonder_fragments_begin(yonder_fragments_t *walk, const flow_tree_t *tree, const os64_html_node_t *node)
+{
+    *walk = (yonder_fragments_t){node, flow_box_for(tree, node), flow_root(tree)};
+}
+
+const flow_box_t *yonder_fragments_next(yonder_fragments_t *walk)
+{
+    for (const flow_box_t *box = walk->at; box != NULL; box = next_box(box)) {
+        // Text and marker boxes may name an element (generated text/alt).
+        // They are content, not another border-box fragment of that element,
+        // and neither is a box its ::before or ::after made, which names it
+        // too (GENERATED_CONTENT.md § 4).
+        bool caption = walk->principal != NULL && walk->principal->kind == FLOW_BOX_TABLE &&
+                       box->kind == FLOW_BOX_CAPTION && box->parent == walk->principal;
+        if ((box->node != walk->node && !caption) || box->pseudo != 0 || box->kind == FLOW_BOX_TEXT ||
+            box->kind == FLOW_BOX_MARKER || box->kind == FLOW_BOX_LINE) continue;
+        walk->at = next_box(box);
+        return box;
+    }
+    walk->at = NULL;
+    return NULL;
+}
+
 bool yonder_geometry_snapshot(const os64_html_document_t *document,
     const flow_tree_t *tree, const os64_html_node_t *node, int32_t width,
     int32_t height, uint32_t zoom, flow_point_t scroll, os64_dom_geometry_t *out)
@@ -187,18 +210,12 @@ bool yonder_geometry_snapshot(const os64_html_document_t *document,
     zoom = zoom != 0 ? zoom : 1000;
     if (os64_html_shadow_including_root(node) != document->document) return true;
     const flow_box_t *first = NULL;
-    const flow_box_t *principal = flow_box_for(tree, node);
+    yonder_fragments_t walk;
+    yonder_fragments_begin(&walk, tree, node);
+    const flow_box_t *principal = walk.principal;
     Bounds raw = {0}, visual = {0};
     os64_gui_rect_t first_visual = {0};
-    for (const flow_box_t *box = flow_root(tree); box != NULL; box = next_box(box)) {
-        // Text and marker boxes may name an element (generated text/alt).
-        // They are content, not another border-box fragment of that element,
-        // and neither is a box its ::before or ::after made, which names it
-        // too (GENERATED_CONTENT.md § 4).
-        bool caption = principal != NULL && principal->kind == FLOW_BOX_TABLE &&
-                       box->kind == FLOW_BOX_CAPTION && box->parent == principal;
-        if ((box->node != node && !caption) || box->pseudo != 0 || box->kind == FLOW_BOX_TEXT ||
-            box->kind == FLOW_BOX_MARKER || box->kind == FLOW_BOX_LINE) continue;
+    for (const flow_box_t *box; (box = yonder_fragments_next(&walk)) != NULL;) {
         os64_gui_rect_t rect = flow_box_doc_rect(box, scroll);
         if (first == NULL) { first = box; first_visual = rect; }
         include(&raw, box->rect);
