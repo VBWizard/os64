@@ -204,6 +204,9 @@ void d_image_decodes_changed(DValue *e)
 }
 void d_image_decodes_adopted(os64_dom_t *from,const os64_html_node_t *root)
 {
+    // image_decoders counts the decodes kept by wrappers `from` made, not
+    // the decodes of its document's images: a wrapper adopted from another
+    // window is passed over here (DEBTS.md).
     if(!from||!from->image_decoders)return;
     for(const os64_html_node_t *at=root;at;at=os64_html_shadow_including_next(root,at)) {
         if(at->kind!=OS64_HTML_ELEMENT||at->ns!=OS64_HTML_NS_HTML||at->tag!=OS64_HTML_TAG_IMG)continue;

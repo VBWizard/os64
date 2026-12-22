@@ -338,6 +338,8 @@ void d_documents_moved(os64_dom_t *dom, const os64_html_node_t *parent, const os
     os64_dom_t *from = d_owner(dom, node);
     d_images_moved(dom);
     if (from != dom) d_images_moved(from);
+    /* Decodes kept by wrappers `from` made, not its document's images'
+     * (internal.h, image_decoders). */
     if (!from->image_decoders) return;
     /* A fragment is empty once its children are in, so the run they make
      * under the parent, which ends at `stop`, is remembered. */

@@ -1007,9 +1007,11 @@ struct os64_dom {
      * call. */
     DValue *reveals;
     uint32_t reveals_owed;
-    /* How many of this binding's img wrappers keep decode() promises
-     * (canvas_image.c), so a move of a tree to another document looks for
-     * them only while there are some. */
+    /* How many img wrappers made in this window keep decode() promises
+     * (canvas_image.c), whatever document their img is in now: a wrapper's
+     * decodes are counted on the binding that made it. A move of a tree
+     * to another document looks for them only while there are some, which
+     * misses a wrapper adopted from another window (DEBTS.md). */
     uint32_t image_decoders;
     /* The view the MediaQueryLists were last judged against. */
     os64_dom_view_t media_judged;
