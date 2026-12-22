@@ -214,6 +214,30 @@ static void field_cases(void)
         field_computed(kAtomWants[k].what, kAtoms, kAtomWants[k].id, GARB_WIDTH, kAtomWants[k].w);
         field_computed(kAtomWants[k].what, kAtoms, kAtomWants[k].id, GARB_HEIGHT, kAtomWants[k].h);
     }
+    // Where the content box sits: inside the left and top sides, which
+    // differ here from the right and bottom ones, so a box placed from the
+    // wrong pair is caught (the painter's content edge and the bare
+    // widget's insets read it).
+    {
+        Sheeted p;
+        sheeted_open(&p, "<!doctype html><input id=a style=\"border:solid;border-width:1px 2px 3px 4px;"
+                         "padding:5px 6px 7px 8px\">", 800, 600);
+        flow_tree_t *tree = flow_layout(p.doc, p.page, 800, &p.env);
+        const flow_box_t *b = tree != NULL ? flow_box_for(tree, computed_find(p.doc->document, "a")) : NULL;
+        char detail[160] = "no box";
+        bool ok = false;
+        if (b != NULL) {
+            int32_t l = b->content.x - b->rect.x, t = b->content.y - b->rect.y;
+            int32_t r = (b->rect.x + b->rect.w) - (b->content.x + b->content.w);
+            int32_t bo = (b->rect.y + b->rect.h) - (b->content.y + b->content.h);
+            snprintf(detail, sizeof(detail), "sides left %d top %d right %d bottom %d, want 12 6 8 10", l, t, r,
+                     bo);
+            ok = l == 12 && t == 6 && r == 8 && bo == 10;
+        }
+        expect("content box: inside the left and top sides, not the right and bottom", ok, detail);
+        flow_free(tree);
+        sheeted_close(&p);
+    }
 
     // §10.4's limits hold a field or a frame, at its default size or the
     // page's, each side alone, as Chrome 159 holds them: in a 120px column
