@@ -1060,7 +1060,9 @@ struct os64_ui_textfield
     // empty, focused or not: a web page's placeholder. Storage is the APP's,
     // set with os64_ui_textfield_placeholder; NULL for none. The colour is
     // laid at `placeholder_alpha` of 255 over the background each paint
-    // fills the field with, the disabled one included.
+    // fills the field with, the disabled one included. The alpha is a
+    // field of its own because a libui colour's top byte is not its
+    // transparency (the theme's carry 0xff there).
     const char *placeholder;
     size_t placeholder_len;
     uint32_t placeholder_fg;
