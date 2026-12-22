@@ -761,6 +761,7 @@ static void members_form_cases(void)
 #include "test_dom_members_sampled.inc"
 #include "test_dom_members_reflect.inc"
 #include "test_dom_members_handlers.inc"
+#include "test_dom_members_html.inc"
 
 static void dom_members_cases(void)
 {
@@ -788,4 +789,5 @@ static void dom_members_cases(void)
     members_handler_place_cases();
     members_uncounted_cases();
     members_mathml_cases();
+    members_html_cases();
 }

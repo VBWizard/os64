@@ -2634,11 +2634,13 @@ static void read_exact(void *p, size_t n)
 }
 #ifndef HTML_TOKENIZER_ONLY
 #include "test_html_fragment.inc"
+#include "test_html_declarative.inc"
 #endif
 int main(int argc, char **argv)
 {
     if (argc > 1 && !strcmp(argv[1], "--fragments")) {
         fragment_checks();
+        declarative_checks();
         printf("html fragments: %zu run, %zu failed\n", checks_run, checks_failed);
         return checks_failed ? 1 : 0;
     }
@@ -2651,6 +2653,7 @@ int main(int argc, char **argv)
     }
     if (argc > 1 && strcmp(argv[1], "--checks") == 0) {
         fragment_checks();
+        declarative_checks();
         encoding_exports();
         form_owners();
         integration_end_tags();
