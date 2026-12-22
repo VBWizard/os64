@@ -2151,6 +2151,7 @@ idlharness.window.html	Stringification of document.timeline
 idlharness.window.html	Stringification of new Animation()
 idlharness.window.html	Stringification of new AnimationPlaybackEvent("cancel")
 idlharness.window.html	Stringification of new KeyframeEffect(null, null)
+idlharness.window.html	idl_test setup
 idlharness.window.html	idl_test validation
 interfaces/Animation/cancel.html	After cancelling an animation, it can still be re-used
 interfaces/Animation/cancel.html	After cancelling an animation, it can still be seeked

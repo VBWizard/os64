@@ -320,7 +320,27 @@ CSSStyleRule.html	Type of CSSRule#type and constant values
 CSSStyleRule.html	Values of CSSRule attributes
 CSSStyleRule.html	Values of CSSStyleRule attributes
 CSSStyleRule.html	Writability of CSSRule attributes
+CSSStyleSheet-constructable-cssRules.html	cssRules doesn't change on replace / replaceSync
+CSSStyleSheet-constructable-disallow-import.tentative.html	@import rules are not parsed in CSSStyleSheet.replace
+CSSStyleSheet-constructable-disallow-import.tentative.html	@import rules are not parsed in CSSStyleSheet.replaceSync
+CSSStyleSheet-constructable-disallow-import.tentative.html	Inserting an @import rule through insertRule on a constructed stylesheet throws an exception
+CSSStyleSheet-constructable-invalidation.html	mutating constructed CSSStyleSheet applied to root invalidates styles
+CSSStyleSheet-constructable-invalidation.html	mutating constructed CSSStyleSheet applied to shadowdom invalidates styles
+CSSStyleSheet-constructable-invalidation.html	mutating dependent constructed CSSStyleSheet applied to shadowdom invalidates styles
+CSSStyleSheet-constructable-replace-cssRules.html	cssRules tests (sync: false)
+CSSStyleSheet-constructable-replace-cssRules.html	cssRules tests (sync: true)
+CSSStyleSheet-constructable-replace-thenable.html	CSSStyleSheet.replace/replaceSync() when stylesheet is a thenable
 CSSStyleSheet-insertRule-computed.html	Styles should be recomputed correctly after insertRule even if the style cache was warmed up.
+CSSStyleSheet-replace-detach-old-rules.html	replace() nullifies parentStyleSheet on old rules after replacement
+CSSStyleSheet-replace-detach-old-rules.html	replaceSync() nullifies parentStyleSheet on old rules
+CSSStyleSheet-replace-parse-errors.html	replace() sheet remains usable after parse error
+CSSStyleSheet-replace-parse-errors.html	replace() with completely invalid CSS clears existing rules
+CSSStyleSheet-replace-parse-errors.html	replace() with empty string clears existing rules
+CSSStyleSheet-replace-parse-errors.html	replace() with mixed valid and invalid CSS keeps valid rules
+CSSStyleSheet-replace-parse-errors.html	replaceSync() sheet remains usable after parse error
+CSSStyleSheet-replace-parse-errors.html	replaceSync() with completely invalid CSS clears existing rules
+CSSStyleSheet-replace-parse-errors.html	replaceSync() with empty string clears existing rules
+CSSStyleSheet-replace-parse-errors.html	replaceSync() with mixed valid and invalid CSS keeps valid rules
 CSSStyleSheet.html	cssRules and rules are the same object
 CSSStyleSheet.html	cssRules returns the same object twice
 CSSStyleSheet.html	deleteRule on empty style sheet throws
@@ -355,10 +375,43 @@ StyleSheet-properties.html	Programmatically setting title on a <style> element i
 StyleSheet-properties.html	Removing a <link> element nulls ownerNode, parentStyleSheet, and ownerRule
 StyleSheet-properties.html	Removing a <style> element nulls ownerNode, parentStyleSheet, and ownerRule
 StyleSheet-properties.html	StyleSheet and CSSStyleSheet properties
+StyleSheetList-constructable-with-style-recalc.html	document.styleSheets does not include adopted style sheets
+StyleSheetList-constructable.html	document.styleSheets does not include adopted style sheets
 StyleSheetList.html	CSSOM - StyleSheetList interface
+adoptedstylesheets-cascade-order.html	Mutating a duplicated adopted stylesheet while inserting a leading sheet updates cascade order
+adoptedstylesheets-cascade-order.html	Reordering a document.adoptedStyleSheets suffix after a replacement updates cascade order
+adoptedstylesheets-cascade-order.html	Reordering a shadowRoot.adoptedStyleSheets suffix after a replacement updates cascade order
+adoptedstylesheets-cascade-order.html	Reordering adopted stylesheets while inserting one updates cascade order
+adoptedstylesheets-cascade-order.html	Reordering adopted stylesheets while removing one updates cascade order
+adoptedstylesheets-cascade-order.html	Reordering adopted stylesheets with media queries updates cascade order
+adoptedstylesheets-cascade-order.html	Reordering after an unchanged leading adopted stylesheet updates cascade order
+adoptedstylesheets-cascade-order.html	Reordering around a mutated adopted stylesheet updates cascade order
+adoptedstylesheets-cascade-order.html	Reordering document.adoptedStyleSheets updates cascade order
+adoptedstylesheets-cascade-order.html	Reordering shadowRoot.adoptedStyleSheets updates cascade order
+adoptedstylesheets-cascade-order.html	Rotating document.adoptedStyleSheets updates cascade order
+adoptedstylesheets-cascade-order.html	Rotating shadowRoot.adoptedStyleSheets updates cascade order
+adoptedstylesheets-modify-array-and-sheet.html	Add the two sheets. Text should be red.
+adoptedstylesheets-modify-array-and-sheet.html	Flip the two sheet. Still red.
+adoptedstylesheets-modify-array-and-sheet.html	Modify the color declaration. Should now be green.
+adoptedstylesheets-observablearray-removal.html	Document: modifying a sheet still applies after overwriting its duplicate
+adoptedstylesheets-observablearray-removal.html	Document: modifying a sheet still applies after popping its duplicate
+adoptedstylesheets-observablearray-removal.html	Document: modifying a sheet still applies after reassigning the array with it
+adoptedstylesheets-observablearray-removal.html	Document: modifying a sheet still applies after truncating its duplicate
+adoptedstylesheets-observablearray-removal.html	Document: setting length to 0 removes the adopted styles
+adoptedstylesheets-observablearray-removal.html	Document: shrinking length removes the truncated styles
+adoptedstylesheets-observablearray-removal.html	ShadowRoot: modifying a sheet still applies after overwriting its duplicate
+adoptedstylesheets-observablearray-removal.html	ShadowRoot: modifying a sheet still applies after popping its duplicate
+adoptedstylesheets-observablearray-removal.html	ShadowRoot: modifying a sheet still applies after reassigning the array with it
+adoptedstylesheets-observablearray-removal.html	ShadowRoot: modifying a sheet still applies after truncating its duplicate
+adoptedstylesheets-observablearray-removal.html	ShadowRoot: setting length to 0 removes the adopted styles
+adoptedstylesheets-observablearray-removal.html	ShadowRoot: shrinking length removes the truncated styles
+adoptedstylesheets-observablearray.html	adoptedStyleSheets defineProperty should reject accessors that become non-callable during descriptor conversion
+adoptedstylesheets-observablearray.html	adoptedStyleSheets should return true for isArray()
+adoptedstylesheets-observablearray.html	document.adoptedStyleSheets should allow mutation in-place
 border-shorthand-serialization.html	Border shorthand is serialized correctly if all border-image-* are set to their initial specified values.
 border-shorthand-serialization.html	Declaration with border longhands and border-image is not serialized to a border shorthand declaration.
 border-shorthand-serialization.html	Declaration with border longhands is not serialized to a border shorthand declaration.
+caretPositionFromPoint.html	document.caretPositionFromPoint() throws when called without the correct parameters
 computed-style-001.html	inherited_property_values
 computed-style-001.html	property_values
 computed-style-001.html	read_only
@@ -475,10 +528,13 @@ cssom-setProperty-shorthand.html	shorthand padding can be set with setProperty
 cssom-setProperty-shorthand.html	shorthand padding can be set with setProperty and priority !important
 cssstyledeclaration-all-shorthand.html	getPropertyValue('all') returns empty string
 cssstyledeclaration-all-shorthand.html	getPropertyValue('all') returns empty string when property overridden after 'all'
+cssstyledeclaration-all-shorthand.html	getPropertyValue('all') returns empty string when property overridden after 'all' via insertRule
 cssstyledeclaration-all-shorthand.html	getPropertyValue('all') returns empty string when property overridden after 'all' via setProperty
+cssstyledeclaration-all-shorthand.html	getPropertyValue('all') returns empty string when single property overridden after 'all' via insertRule
 cssstyledeclaration-all-shorthand.html	getPropertyValue('all') returns empty string when single property overriden
 cssstyledeclaration-all-shorthand.html	getPropertyValue('all') returns empty string when single property overriden via setProperty
 cssstyledeclaration-all-shorthand.html	getPropertyValue('all') returns empty string with shorthand 'margin'
+cssstyledeclaration-all-shorthand.html	getPropertyValue('all') returns empty string with shorthand 'margin' via insertRule
 cssstyledeclaration-all-shorthand.html	getPropertyValue('all') returns empty string with shorthand 'margin' via setProperty
 cssstyledeclaration-all-shorthand.html	removeProperty('all') removes an 'all' declaration
 cssstyledeclaration-csstext-all-shorthand.html	all:initial should not exclude custom from cssText
@@ -536,8 +592,11 @@ getComputedStyle-calc.html	getComputedStyle() returns computed value for calc(8p
 getComputedStyle-calc.html	getComputedStyle() returns computed value for calc(var(--gap) - 4px)
 getComputedStyle-detached-subtree.html	getComputedStyle returns no style for detached element
 getComputedStyle-display-none-001.html	getComputedStyle gets invalidated in display: none subtrees due to inherited changes to an ancestor
+getComputedStyle-display-none-001.html	getComputedStyle gets invalidated in display: none subtrees due to inherited changes to an ancestor shadow host
 getComputedStyle-display-none-002.html	getComputedStyle gets invalidated in display: none subtrees due to rule matching changes
 getComputedStyle-display-none-003.html	getComputedStyle gets invalidated in display: none subtrees due to attribute mutations
+getComputedStyle-display-none-shadow-invalidation.html	getComputedStyle gets invalidated for slotted content of a display: none shadow host
+getComputedStyle-display-none-shadow-invalidation.html	getComputedStyle gets invalidated in nested shadow trees of a display: none shadow host
 getComputedStyle-getter-v-properties.tentative.html	border
 getComputedStyle-getter-v-properties.tentative.html	border-bottom
 getComputedStyle-getter-v-properties.tentative.html	border-left
@@ -2011,6 +2070,9 @@ getComputedStyle-resolved-min-size-auto.html	Resolved value of min-width & min-h
 getComputedStyle-resolved-min-size-auto.html	Resolved value of min-width & min-height 'auto' keyword behaves as expected on element with id="grid-item"
 getComputedStyle-resolved-min-size-auto.html	Resolved value of min-width & min-height 'auto' keyword behaves as expected on element with id="inline-with-degenerate-aspect-ratio"
 getComputedStyle-resolved-min-size-auto.html	Resolved value of min-width & min-height 'auto' keyword behaves as expected on element with id="inline-with-valid-aspect-ratio"
+getComputedStyle-shadow-host.html	getComputedStyle() in shadow host
+getComputedStyle-shadow-inherit.html	Sanity check
+getComputedStyle-shadow-inherit.html	toggle shadowRoot.host visibility
 getComputedStyle-style-element-updates.html	Inserting a new CSS element that overrides the old one updates the computed style
 getComputedStyle-style-element-updates.html	Removing the inserted CSS element updates the computed style back to original value
 getComputedStyle-style-element-updates.html	Sanity check: getComputedStyle works as expected
@@ -2201,6 +2263,7 @@ idlharness.html	CSSStyleSheet interface: attribute ownerRule
 idlharness.html	CSSStyleSheet interface: attribute rules
 idlharness.html	CSSStyleSheet interface: calling deleteRule(unsigned long) on sheet with too few arguments must throw TypeError
 idlharness.html	CSSStyleSheet interface: calling insertRule(CSSOMString, optional unsigned long) on sheet with too few arguments must throw TypeError
+idlharness.html	CSSStyleSheet interface: calling replace(USVString) on sheet with too few arguments must throw TypeError
 idlharness.html	CSSStyleSheet interface: existence and properties of interface object
 idlharness.html	CSSStyleSheet interface: existence and properties of interface prototype object
 idlharness.html	CSSStyleSheet interface: existence and properties of interface prototype object's "constructor" property
@@ -2209,6 +2272,8 @@ idlharness.html	CSSStyleSheet interface: sheet must inherit property "cssRules" 
 idlharness.html	CSSStyleSheet interface: sheet must inherit property "deleteRule(unsigned long)" with the proper type
 idlharness.html	CSSStyleSheet interface: sheet must inherit property "insertRule(CSSOMString, optional unsigned long)" with the proper type
 idlharness.html	CSSStyleSheet interface: sheet must inherit property "ownerRule" with the proper type
+idlharness.html	CSSStyleSheet interface: sheet must inherit property "replace(USVString)" with the proper type
+idlharness.html	CSSStyleSheet interface: sheet must inherit property "replaceSync(USVString)" with the proper type
 idlharness.html	CSSStyleSheet interface: sheet must inherit property "rules" with the proper type
 idlharness.html	CSSStyleSheet must be primary interface of sheet
 idlharness.html	CharacterData includes ChildNode: member names are unique
@@ -2217,8 +2282,11 @@ idlharness.html	Document includes DocumentOrShadowRoot: member names are unique
 idlharness.html	Document includes NonElementParentNode: member names are unique
 idlharness.html	Document includes ParentNode: member names are unique
 idlharness.html	Document includes XPathEvaluatorBase: member names are unique
+idlharness.html	Document interface: attribute adoptedStyleSheets
 idlharness.html	Document interface: attribute styleSheets
+idlharness.html	Document interface: document must inherit property "adoptedStyleSheets" with the proper type
 idlharness.html	Document interface: document must inherit property "styleSheets" with the proper type
+idlharness.html	Document interface: new Document() must inherit property "adoptedStyleSheets" with the proper type
 idlharness.html	Document interface: new Document() must inherit property "styleSheets" with the proper type
 idlharness.html	DocumentFragment includes NonElementParentNode: member names are unique
 idlharness.html	DocumentFragment includes ParentNode: member names are unique
@@ -2257,6 +2325,7 @@ idlharness.html	SVGElement includes HTMLOrSVGOrMathMLElement: member names are u
 idlharness.html	SVGElement interface: svg_element must inherit property "style" with the proper type
 idlharness.html	SVGStyleElement includes LinkStyle: member names are unique
 idlharness.html	ShadowRoot includes DocumentOrShadowRoot: member names are unique
+idlharness.html	ShadowRoot interface: attribute adoptedStyleSheets
 idlharness.html	Stringification of document.styleSheets
 idlharness.html	Stringification of sheet
 idlharness.html	Stringification of sheet.cssRules
@@ -2348,6 +2417,7 @@ selectorSerialize.html	single pseudo (simple) selector "nth-of-child" which acce
 selectorSerialize.html	single pseudo (simple) selector which does not accept arguments in the sequence of simple selectors that is not a universal selector
 selectorSerialize.html	single type (simple) selector in the sequence of simple selectors that is not a universal selector
 selectorSerialize.html	single universal selector shows '*' when serialized.
+selectorText-modification-restyle-002.html	Check initial color.
 serialization-CSSDeclaration-with-important.html	Inline style declaration without whitespace between '!' and 'important'.
 serialization-CSSDeclaration-with-important.html	Style set dynamically via cssText without whitespace between '!' and 'important'.
 serialize-all-longhands.html	Computed style
@@ -2864,6 +2934,9 @@ serialize-variable-reference.html	Shorthand with variable preserves original ser
 serialize-whitespace.html	Serialize whitespace
 set-selector-text-attachment.html	Modifying property value invalidates style, even after selectorText mutation
 setproperty-null-undefined.html	Verify that setting a CSS property to undefined has no effect.
+shadow-dom-style-sheet.html	Style element in shadow root has a CSSStyleSheet
+shadow-dom-style-sheet.html	insertRule() and deleteRule() work on a pre-populated shadow root stylesheet
+shadow-dom-style-sheet.html	insertRule() works on a style element's sheet inside a shadow root
 shorthand-serialization.html	Shorthand serialization with 'initial' value, longhands set individually, one with important flag.
 shorthand-serialization.html	Shorthand serialization with 'initial' value, one longhand with important flag.
 shorthand-serialization.html	Shorthand serialization with 'initial' value.

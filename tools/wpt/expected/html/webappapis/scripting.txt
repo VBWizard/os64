@@ -695,6 +695,11 @@ events/event-handler-all-global-events.html	onselect: must be on the appropriate
 events/event-handler-all-global-events.html	onselect: the content attribute must be compiled into a function as the corresponding property
 events/event-handler-all-global-events.html	onselect: the content attribute must execute when an event is dispatched
 events/event-handler-all-global-events.html	onselect: the default value must be null
+events/event-handler-all-global-events.html	onslotchange: dispatching an Event at a <meta> element must trigger element.onslotchange
+events/event-handler-all-global-events.html	onslotchange: must be on the appropriate locations for GlobalEventHandlers
+events/event-handler-all-global-events.html	onslotchange: the content attribute must be compiled into a function as the corresponding property
+events/event-handler-all-global-events.html	onslotchange: the content attribute must execute when an event is dispatched
+events/event-handler-all-global-events.html	onslotchange: the default value must be null
 events/event-handler-all-global-events.html	onstalled: dispatching an Event at a <meta> element must trigger element.onstalled
 events/event-handler-all-global-events.html	onstalled: must be on the appropriate locations for GlobalEventHandlers
 events/event-handler-all-global-events.html	onstalled: the content attribute must be compiled into a function as the corresponding property
@@ -793,6 +798,7 @@ events/event-handler-attributes-body-alt.html	not shadowed securitypolicyviolati
 events/event-handler-attributes-body-alt.html	not shadowed seeked (document.createElement("body"))
 events/event-handler-attributes-body-alt.html	not shadowed seeking (document.createElement("body"))
 events/event-handler-attributes-body-alt.html	not shadowed select (document.createElement("body"))
+events/event-handler-attributes-body-alt.html	not shadowed slotchange (document.createElement("body"))
 events/event-handler-attributes-body-alt.html	not shadowed stalled (document.createElement("body"))
 events/event-handler-attributes-body-alt.html	not shadowed submit (document.createElement("body"))
 events/event-handler-attributes-body-alt.html	not shadowed suspend (document.createElement("body"))
@@ -897,6 +903,7 @@ events/event-handler-attributes-body-window.html	not shadowed securitypolicyviol
 events/event-handler-attributes-body-window.html	not shadowed seeked (document.body)
 events/event-handler-attributes-body-window.html	not shadowed seeking (document.body)
 events/event-handler-attributes-body-window.html	not shadowed select (document.body)
+events/event-handler-attributes-body-window.html	not shadowed slotchange (document.body)
 events/event-handler-attributes-body-window.html	not shadowed stalled (document.body)
 events/event-handler-attributes-body-window.html	not shadowed submit (document.body)
 events/event-handler-attributes-body-window.html	not shadowed suspend (document.body)
@@ -1020,6 +1027,7 @@ events/event-handler-attributes-frameset-alt.html	not shadowed securitypolicyvio
 events/event-handler-attributes-frameset-alt.html	not shadowed seeked (document.createElement("frameset"))
 events/event-handler-attributes-frameset-alt.html	not shadowed seeking (document.createElement("frameset"))
 events/event-handler-attributes-frameset-alt.html	not shadowed select (document.createElement("frameset"))
+events/event-handler-attributes-frameset-alt.html	not shadowed slotchange (document.createElement("frameset"))
 events/event-handler-attributes-frameset-alt.html	not shadowed stalled (document.createElement("frameset"))
 events/event-handler-attributes-frameset-alt.html	not shadowed submit (document.createElement("frameset"))
 events/event-handler-attributes-frameset-alt.html	not shadowed suspend (document.createElement("frameset"))
@@ -1092,6 +1100,7 @@ events/event-handler-attributes-frameset-window.html	not shadowed securitypolicy
 events/event-handler-attributes-frameset-window.html	not shadowed seeked (document.body)
 events/event-handler-attributes-frameset-window.html	not shadowed seeking (document.body)
 events/event-handler-attributes-frameset-window.html	not shadowed select (document.body)
+events/event-handler-attributes-frameset-window.html	not shadowed slotchange (document.body)
 events/event-handler-attributes-frameset-window.html	not shadowed stalled (document.body)
 events/event-handler-attributes-frameset-window.html	not shadowed submit (document.body)
 events/event-handler-attributes-frameset-window.html	not shadowed suspend (document.body)
@@ -1186,6 +1195,7 @@ events/event-handler-attributes-window-frameset.html	not shadowed securitypolicy
 events/event-handler-attributes-window-frameset.html	not shadowed seeked (window)
 events/event-handler-attributes-window-frameset.html	not shadowed seeking (window)
 events/event-handler-attributes-window-frameset.html	not shadowed select (window)
+events/event-handler-attributes-window-frameset.html	not shadowed slotchange (window)
 events/event-handler-attributes-window-frameset.html	not shadowed stalled (window)
 events/event-handler-attributes-window-frameset.html	not shadowed submit (window)
 events/event-handler-attributes-window-frameset.html	not shadowed suspend (window)
@@ -1261,6 +1271,7 @@ events/event-handler-attributes-window.html	not shadowed securitypolicyviolation
 events/event-handler-attributes-window.html	not shadowed seeked (window)
 events/event-handler-attributes-window.html	not shadowed seeking (window)
 events/event-handler-attributes-window.html	not shadowed select (window)
+events/event-handler-attributes-window.html	not shadowed slotchange (window)
 events/event-handler-attributes-window.html	not shadowed stalled (window)
 events/event-handler-attributes-window.html	not shadowed submit (window)
 events/event-handler-attributes-window.html	not shadowed suspend (window)
@@ -1477,6 +1488,8 @@ events/event-handler-attributes-windowless-body.html	seeking is unaffected on a 
 events/event-handler-attributes-windowless-body.html	seeking is unaffected on a windowless frameset
 events/event-handler-attributes-windowless-body.html	select is unaffected on a windowless body
 events/event-handler-attributes-windowless-body.html	select is unaffected on a windowless frameset
+events/event-handler-attributes-windowless-body.html	slotchange is unaffected on a windowless body
+events/event-handler-attributes-windowless-body.html	slotchange is unaffected on a windowless frameset
 events/event-handler-attributes-windowless-body.html	stalled is unaffected on a windowless body
 events/event-handler-attributes-windowless-body.html	stalled is unaffected on a windowless frameset
 events/event-handler-attributes-windowless-body.html	submit is unaffected on a windowless body

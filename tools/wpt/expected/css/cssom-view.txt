@@ -200,6 +200,22 @@ HTMLImageElement-x-and-y-ignore-transforms.html	HTMLImageElement's 'x' and 'y' p
 Screen-pixelDepth-Screen-colorDepth001.html	testColorDepth
 Screen-pixelDepth-Screen-colorDepth001.html	testPixelDepth
 background-change-during-smooth-scroll.html	background change during smooth scroll
+checkVisibility.html	checkVisibility on content of a closed details element.
+checkVisibility.html	checkVisibility on content of an open details element nested in a closed one.
+checkVisibility.html	checkVisibility on content-visibility:auto element.
+checkVisibility.html	checkVisibility on content-visibility:hidden element after forced layout update.
+checkVisibility.html	checkVisibility on display:contents element.
+checkVisibility.html	checkVisibility on display:none element.
+checkVisibility.html	checkVisibility on element not assigned to a slot.
+checkVisibility.html	checkVisibility on element not assigned to the only named slot.
+checkVisibility.html	checkVisibility on element slotted in display:none shadow host.
+checkVisibility.html	checkVisibility on element slotted in opacity: 0; shadow host.
+checkVisibility.html	checkVisibility on hidden option elements in a list box.
+checkVisibility.html	checkVisibility on nested content-visibility:auto containers reports that the content is visible.
+checkVisibility.html	checkVisibility on opacity:0 element.
+checkVisibility.html	checkVisibility on option and optgroup elements in a list box.
+checkVisibility.html	checkVisibility on root element with content-visibility: hidden returns true.
+checkVisibility.html	checkVisibility on visibility:hidden element.
 client-props-inline-list-item.html	client* returns the same for non-replaced inlines regardless of list-item-ness
 client-props-root.html	client* properties on the root element
 client-props-zoom.html	Client properties for elements with css zoom
@@ -309,6 +325,9 @@ elementsFromPoint-inline-vlr-ltr.html	elementsFromPoint should return all elemen
 elementsFromPoint-invalid-cases.html	An empty sequence is returned for queries outside the viewport
 elementsFromPoint-invalid-cases.html	The root element is the last element returned for otherwise empty queries within the viewport
 elementsFromPoint-invalid-cases.html	The root element is the last element returned for valid queries
+elementsFromPoint-shadowroot.html	elementsFromPoint on a shadow root should include elements in that shadow tree
+elementsFromPoint-shadowroot.html	elementsFromPoint on the document root should not return elements in shadow trees
+elementsFromPoint-shadowroot.html	elementsFromPoint() should throw TypeError with invalid arguments
 elementsFromPoint.html	First element to get mouse events with pointer-events css
 elementsFromPoint.html	Negative co-ordinates
 elementsFromPoint.html	No viewport available
@@ -649,6 +668,10 @@ parsing/scroll-behavior-invalid.html	e.style['scroll-behavior'] = "normal" shoul
 position-sticky-root-scroller-with-scroll-behavior.html	Sticky elements work with the root (document) scroller
 pt-to-px-width.html	10pt converted to offset/client/scroll width
 range-bounding-client-rect-with-nested-text.html	getClientRects should return non-empty rectangles for nested text nodes
+range-bounding-client-rect-with-shadow-dom.html	a collapsed range at a text node returns client rects
+range-bounding-client-rect-with-shadow-dom.html	getBoundingClientRect returns a zero rect for a range crossing a shadow boundary
+range-bounding-client-rect-with-shadow-dom.html	ranges entirely inside a shadow tree return client rects
+range-bounding-client-rect-with-shadow-dom.html	ranges in a detached tree return empty rects
 resize-event-on-initial-layout-001.html	resize events are not fired on the initial layout
 resize-event-on-initial-layout-002.html	resize events are not fired on the initial layout
 scroll-back-to-initial-position.html	Element should scroll back to initial position with auto behavior

@@ -1330,6 +1330,7 @@ DOMImplementation-hasFeature.html	hasFeature(undefined, "")
 Document-adoptNode-DocumentFragment-with-host.window.html	adoptNode() <template> element: content follows via template adopting steps
 Document-adoptNode-DocumentFragment-with-host.window.html	adoptNode() nested <template> elements: all owner documents update
 Document-adoptNode-DocumentFragment-with-host.window.html	adoptNode() plain DocumentFragment (no host): adopts and returns it
+Document-adoptNode-DocumentFragment-with-host.window.html	adoptNode() shadow root: throws HierarchyRequestError
 Document-adoptNode-DocumentFragment-with-host.window.html	adoptNode() template.content into browsing-context document
 Document-adoptNode-DocumentFragment-with-host.window.html	adoptNode() template.content: adopts fragment + children, returns it
 Document-adoptNode-DocumentFragment-with-host.window.html	appendChild() template.content: moves children, fragment ownerDocument stays
@@ -6823,6 +6824,8 @@ Node-insertBefore.html	Should check the 'parent' type before checking whether 'c
 Node-insertBefore.html	Should check whether 'child' is a child of 'parent' before checking whether 'node' can be inserted into the document given the kids the document has right now.
 Node-insertBefore.html	Should check whether 'child' is a child of 'parent' before checking whether 'node' is of a type that can have a parent of the type that 'parent' is.
 Node-insertBefore.html	Should check whether 'child' is a child of 'parent' before checking whether 'node' is of a type that can have a parent.
+Node-isConnected-shadow-dom.html	Node.isConnected in a closed shadow tree
+Node-isConnected-shadow-dom.html	Node.isConnected in a open shadow tree
 Node-isConnected.html	Test with ordinary child nodes
 Node-isEqualNode.html	comments should be compared on data
 Node-isEqualNode.html	doctypes should be compared on name, public ID, and system ID
@@ -7970,6 +7973,7 @@ ParentNode-querySelector-escapes.html	"🔑nonBMP" should match with "#\\\\1f511
 ParentNode-querySelector-escapes.html	"􀀀00" should match with "#\\\\10000000"
 ParentNode-querySelector-escapes.html	"􏿿" should match with "#\\\\10fFfF"
 ParentNode-querySelector-escapes.html	"􏿿0" should match with "#\\\\10fFfF0"
+ParentNode-querySelector-host-pseudo-class.html	Using :host pseudo-class selector in shadow DOM
 ParentNode-querySelector-hyphen-prefix.html	Class selector with hyphen-prefix followed by letters
 ParentNode-querySelector-hyphen-prefix.html	Class selector with hyphen-prefix followed by numbers
 ParentNode-querySelector-hyphen-prefix.html	ID selector with hyphen-prefix followed by letters
@@ -7997,6 +8001,7 @@ ParentNode-querySelector-scope.html	querySelector with :scope
 ParentNode-querySelector-scope.html	querySelector with id and sibling
 ParentNode-querySelector-scope.html	querySelectorAll with :scope
 ParentNode-querySelector-scope.html	querySelectorAll with id and sibling
+ParentNode-querySelector-shadowroot-nth-child.html	div:nth-child(2) should select #first when preceded by a style inside shadow root
 ParentNode-querySelector-svg-not-root.html	svg:not(:root) in a HTML document
 ParentNode-querySelector-tag-case.html	Case-insensitivity with non-standard tag names
 ParentNode-querySelector-tag-case.html	Mixed case selectors should work correctly
@@ -8050,8 +8055,10 @@ Text-splitText.html	Split text at end
 Text-wholeText.html	wholeText returns text of all Text nodes logically adjacent to the node, in document order.
 adoption.window.html	adoptNode() and DocumentFragment
 adoption.window.html	adoptNode() and DocumentFragment with host
+adoption.window.html	adoptNode() and ShadowRoot
 adoption.window.html	appendChild() and DocumentFragment
 adoption.window.html	appendChild() and DocumentFragment with host
+adoption.window.html	appendChild() and ShadowRoot
 attributes-namednodemap-cross-document.window.html	Moving an attribute between documents
 attributes-namednodemap-cross-document.window.html	Replacing an attribute across documents
 attributes-namednodemap.html	an attribute set by setAttribute should be accessible as a field on the `attributes` field of an Element
@@ -8534,12 +8541,14 @@ namespaced-attribute-mutations.html	remove a namespaced style attribute preserve
 namespaced-attribute-mutations.html	remove a namespaced style attribute preserves SVG inline style
 namespaced-attribute-mutations.html	replace a namespaced event handler attribute preserves an HTML event handler
 namespaced-attribute-mutations.html	replace a namespaced event handler attribute preserves an SVG event handler
+post-connection-steps-shadow-tree.html	Script post-connection steps run in a newly-connected shadow tree
 querySelector-empty-id.html	querySelector attribute matching empty id
 querySelector-id-nth-child.html	querySelector matching #id + constant nth-child()
 querySelector-id-nth-child.html	querySelectorAll matching #id + constant nth-child()
 querySelector-mixed-case.html	Mixed HTML/SVG/MathML tree with various mixed-case attributes
 remove-next-sibling-during-replace-with.html	remove-next-sibling-during-replace-with
 rootNode.html	getRootNode() must return a document fragment when a node is in the fragment
+rootNode.html	getRootNode() must return context object's shadow-including root if options's composed is true, and context object's root otherwise
 rootNode.html	getRootNode() must return the context object when it does not have any parent
 rootNode.html	getRootNode() must return the document when a node is in document
 rootNode.html	getRootNode() must return the parent node of the context object when the context object has a single ancestor not in a document

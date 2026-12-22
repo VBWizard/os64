@@ -8231,6 +8231,13 @@ aria-attribute-reflection.tentative.html	aria-rowindextext attribute reflects.
 aria-element-reflection-disconnected.html	Element references should stay valid when content is disconnected (element array)
 aria-element-reflection-disconnected.html	Element references should stay valid when content is disconnected (single element)
 aria-element-reflection.html	Adopting element keeps references.
+aria-element-reflection.html	Element reference set in invalid scope remains intact throughout move to valid scope.
+aria-element-reflection.html	Moving explicitly set elements across shadow DOM boundaries.
+aria-element-reflection.html	Moving explicitly set elements around within the same scope, and removing from the DOM.
+aria-element-reflection.html	Reparenting an element into a descendant shadow scope hides the element reference.
+aria-element-reflection.html	Reparenting referenced element cannot cause retargeting of reference.
+aria-element-reflection.html	Setting an element reference that crosses into a shadow tree is disallowed, but setting one that is in a shadow inclusive ancestor is allowed.
+aria-element-reflection.html	shadow DOM behaviour for FrozenArray element reflection.
 documents/dom-tree-accessors/Document.body.html	Body as the root node
 documents/dom-tree-accessors/Document.body.html	Body as the root node with a frameset child
 documents/dom-tree-accessors/Document.body.html	Body followed by frameset inside a non-HTML html element
@@ -8470,6 +8477,8 @@ elements/the-innertext-and-outertext-properties/getter.html	One blank line betwe
 elements/the-innertext-and-outertext-properties/getter.html	Remove leading/trailing whitespace in opacity:0 container ("<div style='opacity:0'> abc def ")
 elements/the-innertext-and-outertext-properties/getter.html	Replaced element <canvas> with display:block should be treated as block-level ("<div>abc <canvas style='display:block'></canvas> def")
 elements/the-innertext-and-outertext-properties/getter.html	Replaced element <img> with display:block should be treated as block-level ("<div>abc <img style='display:block'> def")
+elements/the-innertext-and-outertext-properties/getter.html	Shadow DOM contents ignored ("<div class='shadow'>")
+elements/the-innertext-and-outertext-properties/getter.html	Shadow DOM contents ignored ("<div><div class='shadow'>")
 elements/the-innertext-and-outertext-properties/getter.html	Simplest possible test ("<div>abc")
 elements/the-innertext-and-outertext-properties/getter.html	Soft breaks ignored in presence of word-break:break-word ("<div style='width:1px; word-break:break-word'>Hello Kitty</div>")
 elements/the-innertext-and-outertext-properties/getter.html	Soft line break at hyphen ignored ("<div style='width:0'>abc-def")
@@ -9900,10 +9909,38 @@ idlharness.https.html?exclude=(Document|Window|HTML.+)	Element includes NonDocum
 idlharness.https.html?exclude=(Document|Window|HTML.+)	Element includes ParentNode: member names are unique
 idlharness.https.html?exclude=(Document|Window|HTML.+)	Element includes Slottable: member names are unique
 idlharness.https.html?exclude=(Document|Window|HTML.+)	Element interface: attribute innerHTML
+idlharness.https.html?exclude=(Document|Window|HTML.+)	Element interface: calling afterHTMLUnsafe((TrustedHTML or DOMString), optional (SetHTMLUnsafeOptions or TrustedHTMLParserOptions)) on document.createElement("div") with too few arguments must throw TypeError
+idlharness.https.html?exclude=(Document|Window|HTML.+)	Element interface: calling afterHTMLUnsafe((TrustedHTML or DOMString), optional (SetHTMLUnsafeOptions or TrustedHTMLParserOptions)) on document.createElement("noscript") with too few arguments must throw TypeError
+idlharness.https.html?exclude=(Document|Window|HTML.+)	Element interface: calling appendHTMLUnsafe((TrustedHTML or DOMString), optional (SetHTMLUnsafeOptions or TrustedHTMLParserOptions)) on document.createElement("div") with too few arguments must throw TypeError
+idlharness.https.html?exclude=(Document|Window|HTML.+)	Element interface: calling appendHTMLUnsafe((TrustedHTML or DOMString), optional (SetHTMLUnsafeOptions or TrustedHTMLParserOptions)) on document.createElement("noscript") with too few arguments must throw TypeError
+idlharness.https.html?exclude=(Document|Window|HTML.+)	Element interface: calling beforeHTMLUnsafe((TrustedHTML or DOMString), optional (SetHTMLUnsafeOptions or TrustedHTMLParserOptions)) on document.createElement("div") with too few arguments must throw TypeError
+idlharness.https.html?exclude=(Document|Window|HTML.+)	Element interface: calling beforeHTMLUnsafe((TrustedHTML or DOMString), optional (SetHTMLUnsafeOptions or TrustedHTMLParserOptions)) on document.createElement("noscript") with too few arguments must throw TypeError
+idlharness.https.html?exclude=(Document|Window|HTML.+)	Element interface: calling getHTML(optional GetHTMLOptions) on document.createElement("div") with too few arguments must throw TypeError
+idlharness.https.html?exclude=(Document|Window|HTML.+)	Element interface: calling getHTML(optional GetHTMLOptions) on document.createElement("noscript") with too few arguments must throw TypeError
 idlharness.https.html?exclude=(Document|Window|HTML.+)	Element interface: calling insertAdjacentHTML(DOMString, (TrustedHTML or DOMString)) on document.createElement("div") with too few arguments must throw TypeError
 idlharness.https.html?exclude=(Document|Window|HTML.+)	Element interface: calling insertAdjacentHTML(DOMString, (TrustedHTML or DOMString)) on document.createElement("noscript") with too few arguments must throw TypeError
+idlharness.https.html?exclude=(Document|Window|HTML.+)	Element interface: calling prependHTMLUnsafe((TrustedHTML or DOMString), optional (SetHTMLUnsafeOptions or TrustedHTMLParserOptions)) on document.createElement("div") with too few arguments must throw TypeError
+idlharness.https.html?exclude=(Document|Window|HTML.+)	Element interface: calling prependHTMLUnsafe((TrustedHTML or DOMString), optional (SetHTMLUnsafeOptions or TrustedHTMLParserOptions)) on document.createElement("noscript") with too few arguments must throw TypeError
+idlharness.https.html?exclude=(Document|Window|HTML.+)	Element interface: calling replaceWithHTMLUnsafe((TrustedHTML or DOMString), optional (SetHTMLUnsafeOptions or TrustedHTMLParserOptions)) on document.createElement("div") with too few arguments must throw TypeError
+idlharness.https.html?exclude=(Document|Window|HTML.+)	Element interface: calling replaceWithHTMLUnsafe((TrustedHTML or DOMString), optional (SetHTMLUnsafeOptions or TrustedHTMLParserOptions)) on document.createElement("noscript") with too few arguments must throw TypeError
+idlharness.https.html?exclude=(Document|Window|HTML.+)	Element interface: calling setHTMLUnsafe((TrustedHTML or DOMString), optional (SetHTMLUnsafeOptions or TrustedHTMLParserOptions)) on document.createElement("div") with too few arguments must throw TypeError
+idlharness.https.html?exclude=(Document|Window|HTML.+)	Element interface: calling setHTMLUnsafe((TrustedHTML or DOMString), optional (SetHTMLUnsafeOptions or TrustedHTMLParserOptions)) on document.createElement("noscript") with too few arguments must throw TypeError
+idlharness.https.html?exclude=(Document|Window|HTML.+)	Element interface: document.createElement("div") must inherit property "afterHTMLUnsafe((TrustedHTML or DOMString), optional (SetHTMLUnsafeOptions or TrustedHTMLParserOptions))" with the proper type
+idlharness.https.html?exclude=(Document|Window|HTML.+)	Element interface: document.createElement("div") must inherit property "appendHTMLUnsafe((TrustedHTML or DOMString), optional (SetHTMLUnsafeOptions or TrustedHTMLParserOptions))" with the proper type
+idlharness.https.html?exclude=(Document|Window|HTML.+)	Element interface: document.createElement("div") must inherit property "beforeHTMLUnsafe((TrustedHTML or DOMString), optional (SetHTMLUnsafeOptions or TrustedHTMLParserOptions))" with the proper type
+idlharness.https.html?exclude=(Document|Window|HTML.+)	Element interface: document.createElement("div") must inherit property "getHTML(optional GetHTMLOptions)" with the proper type
 idlharness.https.html?exclude=(Document|Window|HTML.+)	Element interface: document.createElement("div") must inherit property "insertAdjacentHTML(DOMString, (TrustedHTML or DOMString))" with the proper type
+idlharness.https.html?exclude=(Document|Window|HTML.+)	Element interface: document.createElement("div") must inherit property "prependHTMLUnsafe((TrustedHTML or DOMString), optional (SetHTMLUnsafeOptions or TrustedHTMLParserOptions))" with the proper type
+idlharness.https.html?exclude=(Document|Window|HTML.+)	Element interface: document.createElement("div") must inherit property "replaceWithHTMLUnsafe((TrustedHTML or DOMString), optional (SetHTMLUnsafeOptions or TrustedHTMLParserOptions))" with the proper type
+idlharness.https.html?exclude=(Document|Window|HTML.+)	Element interface: document.createElement("div") must inherit property "setHTMLUnsafe((TrustedHTML or DOMString), optional (SetHTMLUnsafeOptions or TrustedHTMLParserOptions))" with the proper type
+idlharness.https.html?exclude=(Document|Window|HTML.+)	Element interface: document.createElement("noscript") must inherit property "afterHTMLUnsafe((TrustedHTML or DOMString), optional (SetHTMLUnsafeOptions or TrustedHTMLParserOptions))" with the proper type
+idlharness.https.html?exclude=(Document|Window|HTML.+)	Element interface: document.createElement("noscript") must inherit property "appendHTMLUnsafe((TrustedHTML or DOMString), optional (SetHTMLUnsafeOptions or TrustedHTMLParserOptions))" with the proper type
+idlharness.https.html?exclude=(Document|Window|HTML.+)	Element interface: document.createElement("noscript") must inherit property "beforeHTMLUnsafe((TrustedHTML or DOMString), optional (SetHTMLUnsafeOptions or TrustedHTMLParserOptions))" with the proper type
+idlharness.https.html?exclude=(Document|Window|HTML.+)	Element interface: document.createElement("noscript") must inherit property "getHTML(optional GetHTMLOptions)" with the proper type
 idlharness.https.html?exclude=(Document|Window|HTML.+)	Element interface: document.createElement("noscript") must inherit property "insertAdjacentHTML(DOMString, (TrustedHTML or DOMString))" with the proper type
+idlharness.https.html?exclude=(Document|Window|HTML.+)	Element interface: document.createElement("noscript") must inherit property "prependHTMLUnsafe((TrustedHTML or DOMString), optional (SetHTMLUnsafeOptions or TrustedHTMLParserOptions))" with the proper type
+idlharness.https.html?exclude=(Document|Window|HTML.+)	Element interface: document.createElement("noscript") must inherit property "replaceWithHTMLUnsafe((TrustedHTML or DOMString), optional (SetHTMLUnsafeOptions or TrustedHTMLParserOptions))" with the proper type
+idlharness.https.html?exclude=(Document|Window|HTML.+)	Element interface: document.createElement("noscript") must inherit property "setHTMLUnsafe((TrustedHTML or DOMString), optional (SetHTMLUnsafeOptions or TrustedHTMLParserOptions))" with the proper type
 idlharness.https.html?exclude=(Document|Window|HTML.+)	ElementInternals includes ARIAMixin: member names are unique
 idlharness.https.html?exclude=(Document|Window|HTML.+)	ErrorEvent interface object length
 idlharness.https.html?exclude=(Document|Window|HTML.+)	ErrorEvent interface object name
@@ -10061,6 +10098,7 @@ idlharness.https.html?exclude=(Document|Window|HTML.+)	MathMLElement interface: 
 idlharness.https.html?exclude=(Document|Window|HTML.+)	MathMLElement interface: attribute onseeked
 idlharness.https.html?exclude=(Document|Window|HTML.+)	MathMLElement interface: attribute onseeking
 idlharness.https.html?exclude=(Document|Window|HTML.+)	MathMLElement interface: attribute onselect
+idlharness.https.html?exclude=(Document|Window|HTML.+)	MathMLElement interface: attribute onslotchange
 idlharness.https.html?exclude=(Document|Window|HTML.+)	MathMLElement interface: attribute onstalled
 idlharness.https.html?exclude=(Document|Window|HTML.+)	MathMLElement interface: attribute onsubmit
 idlharness.https.html?exclude=(Document|Window|HTML.+)	MathMLElement interface: attribute onsuspend
@@ -10358,6 +10396,7 @@ idlharness.https.html?exclude=(Document|Window|HTML.+)	SVGElement interface: att
 idlharness.https.html?exclude=(Document|Window|HTML.+)	SVGElement interface: attribute onseeked
 idlharness.https.html?exclude=(Document|Window|HTML.+)	SVGElement interface: attribute onseeking
 idlharness.https.html?exclude=(Document|Window|HTML.+)	SVGElement interface: attribute onselect
+idlharness.https.html?exclude=(Document|Window|HTML.+)	SVGElement interface: attribute onslotchange
 idlharness.https.html?exclude=(Document|Window|HTML.+)	SVGElement interface: attribute onstalled
 idlharness.https.html?exclude=(Document|Window|HTML.+)	SVGElement interface: attribute onsubmit
 idlharness.https.html?exclude=(Document|Window|HTML.+)	SVGElement interface: attribute onsuspend
@@ -10377,6 +10416,8 @@ idlharness.https.html?exclude=(Document|Window|HTML.+)	SVGSVGElement includes SV
 idlharness.https.html?exclude=(Document|Window|HTML.+)	SVGSVGElement includes WindowEventHandlers: member names are unique
 idlharness.https.html?exclude=(Document|Window|HTML.+)	SVGScriptElement includes SVGURIReference: member names are unique
 idlharness.https.html?exclude=(Document|Window|HTML.+)	ShadowRoot includes DocumentOrShadowRoot: member names are unique
+idlharness.https.html?exclude=(Document|Window|HTML.+)	ShadowRoot interface: attribute activeElement
+idlharness.https.html?exclude=(Document|Window|HTML.+)	ShadowRoot interface: attribute innerHTML
 idlharness.https.html?exclude=(Document|Window|HTML.+)	SharedWorker includes AbstractWorker: member names are unique
 idlharness.https.html?exclude=(Document|Window|HTML.+)	SharedWorkerGlobalScope interface: existence and properties of interface object
 idlharness.https.html?exclude=(Document|Window|HTML.+)	Storage interface object length
@@ -35789,6 +35830,40 @@ reflection-misc.html	slot.lang: setAttribute() to object "test-valueOf"
 reflection-misc.html	slot.lang: setAttribute() to true
 reflection-misc.html	slot.lang: setAttribute() to undefined
 reflection-misc.html	slot.lang: typeof IDL attribute
+reflection-misc.html	slot.name: IDL get with DOM attribute unset
+reflection-misc.html	slot.name: IDL set to ""
+reflection-misc.html	slot.name: IDL set to "+100"
+reflection-misc.html	slot.name: IDL set to ".5"
+reflection-misc.html	slot.name: IDL set to "5%"
+reflection-misc.html	slot.name: IDL set to -Infinity
+reflection-misc.html	slot.name: IDL set to 1.5
+reflection-misc.html	slot.name: IDL set to 7
+reflection-misc.html	slot.name: IDL set to Infinity
+reflection-misc.html	slot.name: IDL set to NaN
+reflection-misc.html	slot.name: IDL set to false
+reflection-misc.html	slot.name: IDL set to null
+reflection-misc.html	slot.name: IDL set to object "[object Object]"
+reflection-misc.html	slot.name: IDL set to object "test-toString"
+reflection-misc.html	slot.name: IDL set to object "test-valueOf"
+reflection-misc.html	slot.name: IDL set to true
+reflection-misc.html	slot.name: IDL set to undefined
+reflection-misc.html	slot.name: setAttribute() to ""
+reflection-misc.html	slot.name: setAttribute() to "+100"
+reflection-misc.html	slot.name: setAttribute() to ".5"
+reflection-misc.html	slot.name: setAttribute() to "5%"
+reflection-misc.html	slot.name: setAttribute() to -Infinity
+reflection-misc.html	slot.name: setAttribute() to 1.5
+reflection-misc.html	slot.name: setAttribute() to 7
+reflection-misc.html	slot.name: setAttribute() to Infinity
+reflection-misc.html	slot.name: setAttribute() to NaN
+reflection-misc.html	slot.name: setAttribute() to false
+reflection-misc.html	slot.name: setAttribute() to null
+reflection-misc.html	slot.name: setAttribute() to object "[object Object]"
+reflection-misc.html	slot.name: setAttribute() to object "test-toString"
+reflection-misc.html	slot.name: setAttribute() to object "test-valueOf"
+reflection-misc.html	slot.name: setAttribute() to true
+reflection-misc.html	slot.name: setAttribute() to undefined
+reflection-misc.html	slot.name: typeof IDL attribute
 reflection-misc.html	slot.tabIndex: IDL set to -1
 reflection-misc.html	slot.tabIndex: IDL set to -2147483648
 reflection-misc.html	slot.tabIndex: IDL set to -36

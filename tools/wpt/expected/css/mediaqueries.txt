@@ -21,6 +21,13 @@ prefers-reduced-motion.html	Check that no-preference evaluates to false in the b
 [excluded]
 [passing]
 aspect-ratio-serialization.html	<ratio> serializes with spaces around the integer.
+at-custom-media-parsing.html	@custom-media --query false true is invalid
+at-custom-media-parsing.html	@custom-media --query true! is invalid
+at-custom-media-parsing.html	@custom-media --query(max-width: 30em) ! is invalid
+at-custom-media-parsing.html	@custom-media --query(max-width: 30em) is invalid
+at-custom-media-parsing.html	@custom-media -query(max-width: 30em) is invalid
+at-custom-media-parsing.html	@custom-media query () is invalid
+at-custom-media-parsing.html	@custom-media query (max-width: 30em) is invalid
 display-mode.html	Check that display-mode evaluates to true in the boolean context
 display-mode.html	Should be unknown: '(display-mode: 0)'
 display-mode.html	Should be unknown: '(display-mode: 1%)'

@@ -634,6 +634,47 @@ dir-selector-auto.html	Updated  directionality of element div3 is ltr
 dir-selector-querySelector.html	:dir() allows any ident value but strings other than ltr/rtl don't match
 dir-selector-querySelector.html	:dir() works in complex selectors
 dir-selector-querySelector.html	:dir() works in compound selectors
+featureless-006.html	* does not match the shadow host
+featureless-006.html	.host does not match the shadow host
+featureless-006.html	::before does not match the shadow host
+featureless-006.html	:has(.inner) does not match the shadow host
+featureless-006.html	:host matches the shadow host
+featureless-006.html	:host(.host) matches the shadow host
+featureless-006.html	:host(.nope) does not match the shadow host
+featureless-006.html	:host:nth-child(1 of :host) does not match the shadow host
+featureless-006.html	:not(.foo) does not match the shadow host
+featureless-006.html	:not(.foo:host) does not match the shadow host
+featureless-006.html	:not(:has(.inner)) does not match the shadow host
+featureless-006.html	:not(:has(.inner):host) does not match the shadow host
+featureless-006.html	:not(:host > .foo) does not match the shadow host
+featureless-006.html	:not(:host(#nope)) does not match the shadow host after an id change
+featureless-006.html	:not(:host(.host)) does not match the shadow host
+featureless-006.html	:not(:host(.nope)) does not match the shadow host after a class change
+featureless-006.html	:not(:host([a])) does not match the shadow host after an attribute change
+featureless-006.html	:not(:host) does not match the shadow host
+featureless-006.html	:not(:host.host) does not match the shadow host
+featureless-006.html	:not(:host:has(.inner)) does not match the shadow host
+featureless-006.html	:not(:hover) does not match the shadow host
+featureless-006.html	:not(:hover)::before does not match the shadow host
+featureless-006.html	:not(:is(:host, div)) does not match the shadow host
+featureless-006.html	:not(:not(:not(:host))) does not match the shadow host
+featureless-006.html	:not(:nth-of-type(99)) does not match the shadow host
+featureless-006.html	:not(div) does not match the shadow host
+featureless-006.html	:not(span) does not match the shadow host
+featureless-006.html	:nth-child(0 of :host) does not match the shadow host
+featureless-006.html	:nth-child(0):host does not match the shadow host
+featureless-006.html	:nth-child(1):host does not match the shadow host
+featureless-006.html	:nth-of-type(1) does not match the shadow host
+featureless-006.html	[a]:host does not match the shadow host
+featureless-006.html	[a^='']:host does not match the shadow host
+featureless-006.html	div does not match the shadow host
+featureless-007.html	:host(.host) does not match the shadow host with a foreign default namespace
+featureless-007.html	:is(:host) does not match the shadow host with a default namespace the host is in
+featureless-007.html	:is(:host) does not match the shadow host with a foreign default namespace
+featureless-007.html	:not(:not(:host)) does not match the shadow host with a default namespace the host is in
+featureless-007.html	:not(:not(:host)) does not match the shadow host with a foreign default namespace
+featureless-007.html	:where(:host) does not match the shadow host with a default namespace the host is in
+featureless-007.html	:where(:host) does not match the shadow host with a foreign default namespace
 first-child.html	A comment node should be ignored.
 first-child.html	Non-whitespace text node should be ignored.
 first-child.html	The second child should not be matched.
@@ -648,6 +689,7 @@ first-of-type.html	The second child element of the same type should not match.
 first-of-type.html	There is a prior child element of another type.
 first-of-type.html	Thre is another child element of the same type.
 first-of-type.html	Whitespace nodes should be ignored.
+focus-visible-020.html	":focus-visible" should be a valid selector
 focus-visible-024.html	":focus-visible" should be a valid selector
 focus-within-009.html	Detach 'container1' from the document
 focus-within-009.html	Initial State
@@ -730,6 +772,7 @@ has-relative-argument.html	.y:has(.g .h) matches expected elements
 has-relative-argument.html	.y:has(> .g .h) .i matches expected elements
 has-relative-argument.html	.y:has(> .g .h) matches expected elements
 has-where-computed.html	getComputedStyle()
+hash-collision-cssom.html	Test string hash collision in bucketing
 i18n/css3-selectors-lang-001.html	A :lang value that matches an identical lang attribute value on the same element will produce styling.
 i18n/css3-selectors-lang-002.html	A :lang value that matches an identical lang attribute value on a parent element will produce styling.
 i18n/css3-selectors-lang-004.html	A :lang value will match a lang attribute value regardless of case differences.
@@ -2393,7 +2436,13 @@ invalidation/heading-pseudo-class-in-has.html	Replace div with h1 in #ancestor: 
 invalidation/heading-pseudo-class-in-has.html	Replace div with h1 in #ancestor: #has_adjacent_heading_1
 invalidation/heading-pseudo-class-in-has.html	Replace div with h1 in #ancestor: #has_heading_2
 invalidation/heading-pseudo-class-in-has.html	Replace div with h1 in #ancestor: #has_heading_3
+invalidation/host-context-pseudo-class-in-has.html	After removing 'a' from #host_parent: Check #subject1 color
+invalidation/host-context-pseudo-class-in-has.html	After removing 'a' from #host_parent: Check #subject2 color
+invalidation/host-context-pseudo-class-in-has.html	Before adding 'a' to #host_parent: Check #subject1 color
+invalidation/host-context-pseudo-class-in-has.html	Before adding 'a' to #host_parent: Check #subject2 color
 invalidation/host-has-shadow-tree-element-at-subject-position.html	Initial color
+invalidation/host-pseudo-class-in-has.html	Before adding 'a' to #host: Check #subject1 color
+invalidation/host-pseudo-class-in-has.html	Before adding 'a' to #host: Check #subject2 color
 invalidation/input-pseudo-classes-in-has.html	:disabled invalidation
 invalidation/input-pseudo-classes-in-has.html	:read-only invalidation
 invalidation/input-pseudo-classes-in-has.html	:required invalidation
@@ -3467,6 +3516,8 @@ is-where-not.html	:not(:is(svg|div)) matches expected elements
 is-where-not.html	:not(:where(#b)) matches expected elements
 is-where-not.html	:not(:where(:root #c)) matches expected elements
 is-where-pseudo-classes.html	:is() combined with pseudo-classes
+is-where-shadow.html	:is() inside ::slotted()
+is-where-shadow.html	:is() inside :host()
 last-child.html	A comment node should be ignored.
 last-child.html	Non-whitespace text node should be ignored.
 last-child.html	The first child should not be matched.
@@ -3850,6 +3901,9 @@ query/query-where.html	Selector '.a :where(:is(:is(.b ~ .c)))" should find the e
 query/query-where.html	Selector '.a+:where(.b+.f, :where(.c>.e, .g))" should find the expected elements
 query/query-where.html	Selector '.b + :where(.c + .c + .c, .b + .c:not(span), .b + .c + .e) ~ .h" should find the expected elements
 quirks-mode-import.html	Importing quirks mode element into standards mode document
+scope-selector.html	querySelector() with ":scope" should return the document element, if present in the subtree
+scope-selector.html	scope-selector
+scope-selector.html	scope-selector 1
 selector-after-font-family.html	:empty is a valid selector
 selector-specificity.html	!important flag
 selector-specificity.html	Basic

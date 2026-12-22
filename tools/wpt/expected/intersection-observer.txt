@@ -202,6 +202,9 @@ scroll-margin-no-intersect.html	Test scroll margin intersection
 scroll-margin-non-scrolling-root.html	Test scroll margin intersection
 scroll-margin-not-contained.html	Test scroll margin intersection
 scroll-margin-zero.html	Test scroll margin intersection
+shadow-content.html	First rAF after creating shadow DOM.
+shadow-content.html	Observing a target inside shadow DOM.
+slotted-target.html	A slotted target is observed, though its flat tree parent is a slot
 svg-clipped-rect-target.html	IntersectionObserver observing a clipped SVG <rect> element
 svg-container-element.html	IntersectionObserver observing an SVG container element changing position
 svg-group-target.html	IntersectionObserver observing an SVG <g> element

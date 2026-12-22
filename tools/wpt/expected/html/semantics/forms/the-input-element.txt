@@ -1554,6 +1554,7 @@ radio-disconnected-group-owner.html	Disconnected radio buttons can serve as radi
 radio-disconnected-group-owner.html	Disconnected radio buttons should be contained by their tree root.
 radio-disconnected-group-owner.html	Non-HTML elements in disconnected trees can serve as radio group containers.
 radio-disconnected-group-owner.html	Removed elements are moved into separate radio groups.
+radio-disconnected-group-owner.html	Shadow roots in disconnected trees can serve as radio group containers.
 radio-form-owner.html	Adding checked radio button to a form updates radio buttons in same group
 radio-groupname-case.html	Among names like blah1, everything must be checkable at the same time
 radio-groupname-case.html	Among names like paSSfield-killroyß, everything must be checkable at the same time
