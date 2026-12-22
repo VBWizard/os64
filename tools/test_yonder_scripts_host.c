@@ -9057,6 +9057,31 @@ static char *classic_source(const char *directory, const char *name)
 
 static bool frames_js(const char *code);
 
+/* tools/pages/document-all.html, the file itself, in the window's own
+ * profile and with Modern Web off: its checks all pass, and the list its
+ * template-shaped binding shows or hides is laid out. Where document.all is
+ * missing the binding takes an undefined value for it, the cleaner answers
+ * its placeholder, and the list is hidden. */
+static void document_all_page_cases(void)
+{
+    char *html = classic_source("tools/pages", "document-all.html");
+    if (!html) return;
+    for (unsigned off = 0; off <= 1; ++off) {
+        probe_modern_off = off;
+        probe_page(html, true);
+        probe_modern_off = false;
+        script_turn();
+        const char *verdict = probe_text_of("verdict");
+        check(probe_text_is("verdict", "ALL PASS"), off ? "document.all page passes, Modern Web off"
+                                                         : "document.all page passes");
+        if (!probe_text_is("verdict", "ALL PASS")) fprintf(stderr, "document.all page: %s\n", verdict ? verdict : "(none)");
+        check(flow_box_for(g.page.tree, probe_id("results")) != NULL,
+              off ? "document.all page lays out its list, Modern Web off" : "document.all page lays out its list");
+        probe_drop();
+    }
+    free(html);
+}
+
 static void web_audio_page_cases(void)
 {
     char *html = classic_source("tools/pages", "web-audio-buffer.html");
@@ -17304,6 +17329,33 @@ static void frames_load_drop(void) {
     pool_open=false; g.pool=NULL;
     fake_fetch_reset();
 }
+/* A frame's document.all read from its parent (libdom/all.c): the object is
+ * the frame's, made in its realm whichever side reads it first, the same
+ * object from both sides, and a name two of its elements share answers a
+ * collection of the frame's realm, as Chrome 159 answers. */
+static void document_all_frame_cases(void) {
+    if (!s_frames_switch) return;
+    fake_answer(NULL,"https://fixture.test/all-frame.html",200,"Content-Type: text/html\r\n",
+                "<a name=pair></a><img name=pair><p id=one></p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=all-frame.html></iframe>","https://fixture.test/page",true);
+    frames_turn();
+    (void)frames_load_settle(NULL);
+    static const char want[]="true,true,true,true,true,true,true,true,true,true";
+    check(frames_js("var f=document.getElementById('a'),fd=f.contentDocument,fw=f.contentWindow,"
+                    "r=[fd.all instanceof fw.HTMLAllCollection,!(fd.all instanceof HTMLAllCollection),fd.all===fd.all,"
+                    "fw.eval('document.all')===fw.eval('document.all'),fd.all===fw.eval('document.all'),"
+                    "Object.getPrototypeOf(fd.all.pair)===fw.HTMLCollection.prototype,"
+                    "Object.getPrototypeOf(fd.all.namedItem('pair'))===fw.HTMLCollection.prototype,"
+                    "Object.getPrototypeOf(fd.all('pair'))===fw.HTMLCollection.prototype,"
+                    "fd.all.one instanceof fw.HTMLParagraphElement,"
+                    "fw.eval('Object.getPrototypeOf(document.all.pair)===HTMLCollection.prototype')];"
+                    "document.getElementById('out').textContent=r.join()"),
+          "document.all in a frame: the parent's script runs");
+    check(probe_text_is("out",want),"document.all in a frame: the frame's object and its realm, from both sides");
+    if (!probe_text_is("out",want)) fprintf(stderr,"document.all in a frame: %s\n",probe_text_of("out"));
+    frames_load_drop();
+}
+
 /* The unseen canvases' list (unseen_canvas_keep) is the program's and
  * lives as long as it does: freed at the end for the heap's count. */
 static void unseen_canvases_release(void) {
@@ -22499,11 +22551,14 @@ int main(void)
          * frame's modules and import maps alone; =motion a frame's
          * animations alone; =fonts a frame's web fonts alone, and
          * =fonts-cost what page_fonts and a text measure cost, =left a
-         * frame's request answered after its realm retired, and =keep a
-         * frame's first document in the window it was born with. */
+         * frame's request answered after its realm retired, =keep a
+         * frame's first document in the window it was born with, and =all
+         * a frame's document.all read from its parent. */
         const char *only = getenv("YONDER_FRAMES_ONLY");
         if (os64_streq(only,"input")) {
             frames_input_cases();
+        } else if (os64_streq(only,"all")) {
+            document_all_frame_cases();
         } else if (os64_streq(only,"keep")) {
             frames_keep_cases();
         } else if (os64_streq(only,"modules")) {
@@ -22783,6 +22838,8 @@ int main(void)
     node_census_cases();
     fairness_cases();
     web_audio_page_cases();
+    document_all_page_cases();
+    document_all_frame_cases();
     mse_switch_cases();
     media_failure_cases();
     layout_profile_cases();

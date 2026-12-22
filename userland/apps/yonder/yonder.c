@@ -17370,16 +17370,13 @@ static uint64_t tick_next(void)
     return tick_next_of(&g.page);
 }
 
-// Script frames use the rendering loop even when CSS animations are disabled:
-// pages also use them to deliver state. Covered windows retain requests but
-// spend no frames. Rebuild retries and unfinished paints precede another batch.
-// Web Animations' update step is on the same rendering step, before the
-// frame callbacks (script_turn), and both wait for a frame of the display;
-// so do the page's frames' update steps and the callbacks they asked for.
-static uint64_t animation_next(void)
+// When the shown page's scripts want their next frame: the earliest of its
+// requested animation frames, its Web Animations' update step, and its
+// frames' update steps and the callbacks they asked for, whatever holds
+// them back now (animation_next says when a frame may answer them).
+static uint64_t animation_asked(void)
 {
-    if (!g.scripts_on || g.covered || g.page.tree == NULL ||
-        page_rebuild_owed(&g.page) || g.raf_painting)
+    if (!g.scripts_on || g.page.tree == NULL)
         return YONDER_NEVER;
     uint64_t due = yonder_scripts_animation_next(g.page.scripts);
     uint64_t step = yonder_scripts_web_animations_next(g.page.scripts);
@@ -17398,6 +17395,19 @@ static uint64_t animation_next(void)
             due = stepped;
     }
     return due;
+}
+
+// Script frames use the rendering loop even when CSS animations are disabled:
+// pages also use them to deliver state. Covered windows retain requests but
+// spend no frames. Rebuild retries and unfinished paints precede another batch.
+// Web Animations' update step is on the same rendering step, before the
+// frame callbacks (script_turn), and both wait for a frame of the display;
+// so do the page's frames' update steps and the callbacks they asked for.
+static uint64_t animation_next(void)
+{
+    if (!g.scripts_on || g.covered || g.page.tree == NULL || page_rebuild_owed(&g.page) || g.raf_painting)
+        return YONDER_NEVER;
+    return animation_asked();
 }
 
 // pictures_schedule asks for the display's next frame when frame work is
