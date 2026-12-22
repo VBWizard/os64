@@ -152,9 +152,12 @@ static void decodes_settle(os64_dom_t *dom,JSContext *ctx,DValueMore *more,bool 
                 d_outcome_fold(outcome,&call);
             } else JS_FreeValue(ctx,JS_Call(ctx,fn,JS_UNDEFINED,1,&arg));
         }
-        if(!outcome&&JS_HasException(ctx)&&d_exception_catchable(ctx))JS_FreeValue(ctx,JS_GetException(ctx));
+        // A runtime that must stop keeps its exception and settles no more.
+        bool stop=!outcome&&JS_HasException(ctx)&&!d_exception_catchable(ctx);
+        if(!outcome&&!stop&&JS_HasException(ctx))JS_FreeValue(ctx,JS_GetException(ctx));
         JS_FreeValue(ctx,arg);
         JS_FreeValue(ctx,fn);
+        if(stop)break;
     }
     JS_FreeValue(ctx,list);
 }
@@ -197,6 +200,8 @@ bool os64_dom_image_settle(os64_dom_t *dom,const os64_html_node_t *node,bool fai
     bool resolve=!failed&&!e->more->decodes_doomed&&os64_html_node_document(node)==owner->document->document;
     char name[OS64_JS_SOURCE_NAME_CAP];
     os64_snprintf(name,sizeof(name),"%.*s#image-decode",(int)(sizeof(name)-40),owner->url?owner->url:"about:blank");
+    // Between tasks on a live realm the begin fails only once the runtime
+    // has failed for good, when nothing kept here can be settled again.
     if(os64_js_realm_task_begin(owner->realm,OS64_JS_ABI_ID,name,outcome)==OS64_JS_OK) {
         os64_js_outcome_t access;
         JSContext *ctx=os64_js_realm_context(owner->realm,OS64_JS_ABI_ID,&access);
@@ -215,7 +220,12 @@ static JSValue decode_job(JSContext *ctx,int argc,JSValueConst *argv)
     (void)argc;
     os64_dom_t *dom=d_binding(ctx);
     const os64_html_node_t *node=dom?d_node(dom,ctx,argv[2]):NULL;
-    if(!node){if(JS_HasException(ctx)&&d_exception_catchable(ctx))JS_FreeValue(ctx,JS_GetException(ctx));return JS_UNDEFINED;}
+    if(!node) {
+        if(!JS_HasException(ctx))return JS_UNDEFINED;
+        if(!d_exception_catchable(ctx))return JS_EXCEPTION;
+        JS_FreeValue(ctx,JS_GetException(ctx));
+        return JS_UNDEFINED;
+    }
     dom=d_owner(dom,node);
     DValue *e=d_find(dom,node);
     uint32_t changes=0;
@@ -283,6 +293,13 @@ JSValue d_image_decode_member(os64_dom_t *dom,JSContext *ctx,JSValueConst self,c
         JSValueConst job[4]={resolving[0],resolving[1],self,JS_NewUint32(ctx,more?more->image_changes:0)};
         if(!more||JS_EnqueueJobOwned(ctx,NULL,NULL,decode_job,4,job)<0)settled=JS_EXCEPTION;
     } else settled=JS_EXCEPTION;
+    // A failure rejects (WebIDL: an operation returning a promise turns its
+    // exceptions into one), unless the runtime made it uncatchable.
+    if(JS_IsException(settled)&&d_exception_catchable(ctx)) {
+        JSValue error=JS_GetException(ctx);
+        settled=JS_Call(ctx,resolving[1],JS_UNDEFINED,1,&error);
+        JS_FreeValue(ctx,error);
+    }
     JS_FreeValue(ctx,resolving[0]);
     JS_FreeValue(ctx,resolving[1]);
     if(JS_IsException(settled)){JS_FreeValue(ctx,promise);return JS_EXCEPTION;}

@@ -58,6 +58,18 @@ static void offset_position(const flow_tree_t *tree, const flow_box_t *box,
     }
 }
 
+// Where offset positions put `box`, in page coordinates: a fixed box's
+// offset position is against the view, so the view's scroll goes back on.
+static void page_position(const flow_tree_t *tree, const flow_box_t *box,
+                          flow_point_t scroll, int64_t *x, int64_t *y)
+{
+    offset_position(tree, box, scroll, x, y);
+    if (box->fixed) {
+        *x += scroll.x;
+        *y += scroll.y;
+    }
+}
+
 static bool named(const os64_html_node_t *node, const char *name)
 {
     return node != NULL && node->kind == OS64_HTML_ELEMENT && node->ns == OS64_HTML_NS_HTML &&
@@ -278,13 +290,13 @@ bool yonder_geometry_snapshot(const os64_html_document_t *document,
     out->border_left = css_integer(border(first, FLOW_LEFT), zoom);
     out->border_top = css_integer(border(first, FLOW_TOP), zoom);
     int64_t first_x, first_y;
-    offset_position(tree, first, scroll, &first_x, &first_y);
-    out->layout_x = css_integer(first_x, zoom);
-    out->layout_y = css_integer(first_y, zoom);
+    page_position(tree, first, scroll, &first_x, &first_y);
+    out->layout_x = css_integer(first_x - scroll.x, zoom);
+    out->layout_y = css_integer(first_y - scroll.y, zoom);
     // The layer origin, asked for alone (a mouse event's layerX): the
-    // first positioned box of the element and its flat ancestors, where
-    // offset positions put it, which is past any transform and any
-    // container's scroll.
+    // first positioned box of the element and its flat ancestors, in page
+    // coordinates where offset positions put it, which is past any
+    // transform and any container's scroll.
     if (need == OS64_DOM_NEED_LAYER) {
         const flow_box_t *layer = NULL;
         for (const os64_html_node_t *at = node; at != NULL && layer == NULL; at = os64_html_flat_parent(document, at)) {
@@ -293,7 +305,7 @@ bool yonder_geometry_snapshot(const os64_html_document_t *document,
         }
         if (layer != NULL) {
             int64_t lx, ly;
-            offset_position(tree, layer, scroll, &lx, &ly);
+            page_position(tree, layer, scroll, &lx, &ly);
             out->layer_x = css_integer(lx, zoom);
             out->layer_y = css_integer(ly, zoom);
         }

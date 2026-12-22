@@ -1274,20 +1274,24 @@ static int reveal_keep(os64_dom_t *dom, JSContext *ctx, JSValue resolve)
 /* Element.scrollIntoView: the scroll made at once, the promise settled at
  * the binding's next view step, after its resize and scroll events, which
  * is where Chrome settles it (after the scroll's end); a step is owed for
- * it whether or not anything moved (os64_dom_view_owed). An argument that
- * does not convert answers a rejected promise and scrolls nothing (WebIDL:
- * an operation returning a promise turns its exceptions into one), and a
- * binding with no view settles at once. A failure making the scroll (the
- * budget spent, no layout to be had) is thrown as `scrollTo` throws it: an
- * interruption has to reach the script's runner, and libdom cannot tell
- * the engine's uncatchable errors from the rest. */
+ * it whether or not anything moved (os64_dom_view_owed). A binding with no
+ * view settles at once. A target outside the window's tree (detached, or
+ * in a document of its own) asks the host nothing and settles at the step;
+ * a connected element with no box is asked about, since knowing it has
+ * none takes the layout. A failure, in converting the argument or in
+ * making the scroll (the host's service inactive, no layout to be had),
+ * rejects the promise (WebIDL: an operation returning a promise turns its
+ * exceptions into one), unless the runtime made it uncatchable (the
+ * budget spent, a cancel, a memory limit): that one stays pending and the
+ * call throws, so it reaches the script's runner. */
 JSValue d_view_member(os64_dom_t *dom, JSContext *ctx, JSValueConst self, const os64_html_node_t *node, int magic,
                       int argc, JSValueConst *argv)
 {
     (void)self, (void)magic;
     os64_dom_reveal_t how;
-    bool converted = reveal_options(ctx, argc > 0 ? argv[0] : JS_UNDEFINED, &how) == 0;
-    JSValue refusal = converted ? JS_UNDEFINED : JS_GetException(ctx);
+    bool failed = reveal_options(ctx, argc > 0 ? argv[0] : JS_UNDEFINED, &how) < 0;
+    if (failed && !d_exception_catchable(ctx)) return JS_EXCEPTION;
+    JSValue refusal = failed ? JS_GetException(ctx) : JS_UNDEFINED;
     JSValue resolving[2];
     JSValue promise = JS_NewPromiseCapability(ctx, resolving);
     if (JS_IsException(promise)) {
@@ -1295,9 +1299,7 @@ JSValue d_view_member(os64_dom_t *dom, JSContext *ctx, JSValueConst self, const 
         return promise;
     }
     JSValue settled = JS_UNDEFINED;
-    if (!converted) {
-        settled = JS_Call(ctx, resolving[1], JS_UNDEFINED, 1, &refusal);
-    } else if (dom->view.read == NULL) {
+    if (!failed && dom->view.read == NULL) {
         JSValue result = JS_NewObject(ctx);
         if (!JS_IsException(result) && JS_SetPropertyStr(ctx, result, "interrupted", JS_FALSE) < 0) {
             JS_FreeValue(ctx, result);
@@ -1305,14 +1307,19 @@ JSValue d_view_member(os64_dom_t *dom, JSContext *ctx, JSValueConst self, const 
         }
         settled = JS_IsException(result) ? result : JS_Call(ctx, resolving[0], JS_UNDEFINED, 1, &result);
         JS_FreeValue(ctx, result);
-    } else {
-        settled = reveal(dom, ctx, node, &how);
+    } else if (!failed) {
+        if (d_in_window_tree(dom, node)) settled = reveal(dom, ctx, node, &how);
         if (!JS_IsException(settled)) {
             int kept = reveal_keep(dom, ctx, resolving[0]);
             resolving[0] = JS_UNDEFINED;
             if (kept < 0) settled = JS_EXCEPTION;
         }
+        if (JS_IsException(settled) && d_exception_catchable(ctx)) {
+            failed = true;
+            refusal = JS_GetException(ctx);
+        }
     }
+    if (failed) settled = JS_Call(ctx, resolving[1], JS_UNDEFINED, 1, &refusal);
     JS_FreeValue(ctx, refusal);
     JS_FreeValue(ctx, resolving[0]);
     JS_FreeValue(ctx, resolving[1]);
@@ -1343,6 +1350,9 @@ static bool reveals_step(os64_dom_t *dom, os64_js_outcome_t *outcome)
     char name[OS64_JS_SOURCE_NAME_CAP];
     os64_snprintf(name, sizeof(name), "%.*s#scroll-into-view", (int)(sizeof(name) - 40),
                   dom->url != NULL ? dom->url : "about:blank");
+    // Between tasks on a live realm the begin fails only once the runtime
+    // has failed for good, when no promise can be settled again, so the
+    // list taken above is dropped with it.
     if (os64_js_realm_task_begin(dom->realm, OS64_JS_ABI_ID, name, outcome) == OS64_JS_OK) {
         os64_js_outcome_t access;
         JSContext *ctx = os64_js_realm_context(dom->realm, OS64_JS_ABI_ID, &access);
