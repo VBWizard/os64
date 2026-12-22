@@ -675,6 +675,35 @@ static int has_table( FT_Face ft, FT_ULong tag )
 }
 
 
+/* The face's average advance and the width of its glyphs' box, at its size
+ * (os64_font_face_info_t): OS/2's xAvgCharWidth and head's bounding box,
+ * scaled as FreeType scales every horizontal metric. A face without an
+ * average answers its '0''s advance, unhinted, and one without that or a
+ * box its widest advance. */
+static void face_widths( FT_Face ft, os64_font_face_t *face )
+{
+    FT_Fixed  scale = ft->size->metrics.x_scale;
+    FT_Pos    widest = ft->size->metrics.max_advance;
+    TT_OS2   *os2 = (TT_OS2 *)FT_Get_Sfnt_Table( ft, FT_SFNT_OS2 );
+    FT_Pos    avg = 0, box = 0;
+
+    if ( os2 != NULL && os2->version != 0xFFFFU && os2->xAvgCharWidth > 0 )
+        avg = FT_MulFix( os2->xAvgCharWidth, scale );
+    if ( avg <= 0 )
+    {
+        FT_UInt  zero = FT_Get_Char_Index( ft, '0' );
+
+        if ( zero != 0 &&
+             FT_Load_Glyph( ft, zero, FT_LOAD_NO_BITMAP | FT_LOAD_NO_HINTING ) == FT_Err_Ok )
+            avg = ft->glyph->advance.x;
+    }
+    if ( ft->bbox.xMax > ft->bbox.xMin )
+        box = FT_MulFix( ft->bbox.xMax - ft->bbox.xMin, scale );
+    face->info.avg_advance = (os64_font_pos_t)( avg > 0 ? avg : ( widest > 0 ? widest : 0 ) );
+    face->info.max_extent  = (os64_font_pos_t)( box > 0 ? box : ( widest > 0 ? widest : 0 ) );
+}
+
+
 static os64_font_status_t face_open( os64_font_engine_t *engine,
                                      const uint8_t *bytes, size_t length,
                                      const os64_font_face_options_t *options,
@@ -797,6 +826,7 @@ static os64_font_status_t face_open( os64_font_engine_t *engine,
     face->info.ascent      = ascent;
     face->info.descent     = descent;
     face->info.line_height = line_height;
+    face_widths( ft, face );
 
     if ( FT_IS_FIXED_WIDTH( ft ) )
         face->info.flags |= OS64_FONT_FACE_FIXED_WIDTH;

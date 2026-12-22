@@ -159,6 +159,9 @@ static os64_font_status_t test_fonts(void *ctx, const flow_family_list_t *famili
     primary->ascent = (int32_t)px * 48;
     primary->descent = (int32_t)px * 16;
     primary->line_height = (int32_t)px * 80;
+    // The test face's own widths (test_libflow_fonts.c).
+    primary->avg_advance = (int32_t)px * 32;
+    primary->max_extent = (int32_t)px * (kind == 'M' ? 32 : 48);
     return OS64_FONT_OK;
 }
 
@@ -1414,6 +1417,7 @@ static void layout_sweep(void)
 #include "test_libflow_computed.inc"
 #include "test_libflow_script.inc"
 #include "test_libflow_restyle.inc"
+#include "test_libflow_fields.inc"
 #include "test_libflow_snapshot.inc"
 #include "test_libflow_shadow.inc"
 #include "test_libflow_graft.inc"
@@ -1422,6 +1426,11 @@ static void layout_sweep(void)
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && strcmp(argv[1], "--fields") == 0) {
+        text_setup(); field_cases(); door_cases(); text_teardown();
+        printf("libflow fields: %d checks, %d failed%s\n", checks, failures, live ? " (AND LEAKED)" : "");
+        return failures != 0 || live != 0;
+    }
     if (argc == 2 && strcmp(argv[1], "--restyle") == 0) {
         text_setup(); restyle_in_place_cases(); pending_cases(); text_teardown();
         printf("libflow restyle: %d checks, %d failed%s\n", checks, failures, live ? " (AND LEAKED)" : "");
@@ -1636,6 +1645,7 @@ int main(int argc, char **argv)
     pending_cases();
     restyle_mutations();
     restyle_recompute_walk();
+    field_cases();
     computed_cases();
     computed_round1_cases();
     computed_round2_cases();

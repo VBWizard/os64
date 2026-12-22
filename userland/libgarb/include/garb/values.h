@@ -197,6 +197,12 @@ typedef enum {
     // CSS Overflow 4 § 5.1.1's legacy line clamp: the KEYWORD none, or a
     // NUMBER, an integer from 1, the lines a vertical legacy box shows.
     GARB_LINE_CLAMP,
+    // CSS UI 4 § 7.2: a KEYWORD, none, auto or one of the compatibility
+    // keywords (<compat-auto>, <compat-special>), kept as written, as its
+    // computed value is; each of those draws as auto does on the controls
+    // this library's readers draw. `-webkit-appearance` is its alias
+    // (Compatibility § 3.4.1).
+    GARB_APPEARANCE,
     GARB_NPROPS
 } garb_prop_t;
 

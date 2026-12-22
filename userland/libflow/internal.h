@@ -356,6 +356,7 @@ bool f_boxless(const flow_env_t *env, const os64_html_node_t *n);
 // its size the face's (replaced_size).
 bool f_audio_controls(const flow_env_t *env, const os64_html_node_t *n);
 bool f_shapeless(const flow_env_t *env, const os64_html_node_t *n);
+bool f_text_field(const os64_html_node_t *n);
 // Whether pass 2 draws anything inside element `n`, styled `s`: nothing
 // inside a boxless element, nor inside a replaced one unless it is laid
 // out through `display: contents` (a button's, whose content then flows
@@ -860,6 +861,9 @@ int64_t f_style_dump(const FStyles *styles, char *out, size_t cap);
 // `cursor`'s keywords in flow_cursor_t's order (CSS UI 4 § 5.1.1): what
 // pass 1 reads a keyword as, and what a dump writes back.
 extern const char *const f_cursor_words[FLOW_CURSOR_ZOOM_OUT + 1];
+// `appearance`'s keywords in flow_appearance_t's order (CSS UI 4 § 7.2),
+// the same two ways.
+extern const char *const f_appearance_words[FLOW_APPEARANCE_MENULIST_BUTTON + 1];
 
 // ── Pass 2: the box tree (boxes.c) ──────────────────────────────────────
 //

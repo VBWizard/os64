@@ -614,6 +614,58 @@ static void replaced_hold(const flow_style_t *s, Replaced *r, bool w_set, bool h
     }
 }
 
+// A positive integer attribute (HTML's rules for one), else `fallback`.
+static int64_t positive_attr(const os64_html_node_t *node, const char *name, int64_t fallback)
+{
+    const os64_html_attr_t *a = os64_html_attr(node, name);
+    int32_t v;
+    return a != NULL && f_parse_nonnegative(a->value, &v) && v > 0 ? v : fallback;
+}
+
+// A text field's content box (f_text_field; FORMS_PAINT.md § 6), Blink's
+// rule: an input `size` (20) average characters wide plus the face's
+// widest extent less one average, a textarea `cols` (20) averages plus the
+// 15px Chrome keeps for its scrollbar; one line tall, a textarea `rows`
+// (2). The face's metrics are taken at the style's own size, not the whole
+// pixel its face was opened at. The average is ROUNDED to a whole CSS
+// pixel: its error then has one direction, exact at the default size and
+// never wider than Chrome's at any size measured, so a field never
+// overflows a container Chrome's fits. The line is the style's line height,
+// the face's own where it is normal.
+static void text_field_size(L *l, const os64_html_node_t *node, const flow_style_t *s, Replaced *r)
+{
+    Fonts f;
+    if (!fonts_for(l, s, &f)) {
+        r->w = (int64_t)s->font_size * 10;
+        r->h = s->font_size;
+        return;
+    }
+    int64_t px = (s->font_size + 32) / 64;
+    int64_t opened = (px < 1 ? 1 : px > OS64_FONT_PIXEL_MAX ? OS64_FONT_PIXEL_MAX : px) * 64;
+    int64_t avg = mul_div(f.info.avg_advance, s->font_size, opened);
+    int64_t extent = mul_div(f.info.max_extent, s->font_size, opened);
+    if (avg <= 0)
+        avg = s->font_size / 2;
+    if (extent < avg)
+        extent = avg;
+    uint32_t z = l->env->zoom != 0 ? l->env->zoom : 1000;
+    int64_t whole = (avg * 1000 / z + 32) / 64;
+    avg = f_css_units(l->env, whole > 0 ? whole : 1);
+    int64_t line;
+    switch (s->line_height.kind) {
+    case FLOW_LINE_PX: line = s->line_height.value; break;
+    case FLOW_LINE_NUMBER: line = mul_div(s->font_size, s->line_height.value, 1000); break;
+    default: line = mul_div(f.info.line_height, s->font_size, opened); break;
+    }
+    if (node->tag == OS64_HTML_TAG_TEXTAREA) {
+        r->w = positive_attr(node, "cols", 20) * avg + f_css_units(l->env, 15);
+        r->h = positive_attr(node, "rows", 2) * line;
+    } else {
+        r->w = positive_attr(node, "size", 20) * avg + extent - avg;
+        r->h = line;
+    }
+}
+
 // A replaced box's size, against a containing block `cbw` wide and `cbh`
 // tall. Its ratio is the page's aspect-ratio where it gave one (Sizing 4 §
 // 4.1), else the picture's own. `cbh` is negative where that height is not definite, and then a
@@ -676,7 +728,9 @@ static Replaced replaced_size(L *l, const os64_html_node_t *node, const flow_sty
     // until it arrives, held by the limits an arrived one is
     // (replaced_hold); anything else keeps its own default on the side the
     // page left unset (the default object size, 300 by 150, a frame's and a
-    // video's, which has no picture here), or the ratio's, and is held the
+    // video's, which has no picture here; a text field's from its face,
+    // text_field_size; ten ems by a line for another control the face
+    // gives no size), or the ratio's, and is held the
     // same way where the page gave a side.
     bool img = node->ns == OS64_HTML_NS_HTML && node->tag == OS64_HTML_TAG_IMG;
     if (img && (w_set || h_set)) {
@@ -703,6 +757,8 @@ static Replaced replaced_size(L *l, const os64_html_node_t *node, const flow_sty
     if (object_sized || (l->env->svg && flow_svg_root(node))) {
         r.w = f_css_units(l->env, 300);
         r.h = f_css_units(l->env, 150);
+    } else if (f_text_field(node)) {
+        text_field_size(l, node, s, &r);
     } else {
         Fonts f;
         r.w = (int64_t)s->font_size * 10;

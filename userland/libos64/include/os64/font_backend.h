@@ -85,6 +85,12 @@ typedef struct {
     char style[OS64_FONT_NAME_CAP];
     /* Nonnegative distances; line_height >= ascent + descent. */
     os64_font_pos_t ascent, descent, line_height;
+    /* Nonnegative widths at the face's size, what a text field's default
+     * width is measured in: the face's average advance (OS/2's
+     * xAvgCharWidth) and the width of the box every glyph fits in (head's
+     * xMax - xMin). A face without the average answers its '0''s advance,
+     * and one without that or the box its widest advance. */
+    os64_font_pos_t avg_advance, max_extent;
 } os64_font_face_info_t;
 
 typedef struct {

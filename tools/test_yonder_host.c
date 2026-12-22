@@ -213,6 +213,9 @@ static os64_font_status_t test_fonts(void *ctx, const flow_family_list_t *famili
     primary->ascent = (int32_t)px * 48;
     primary->descent = (int32_t)px * 16;
     primary->line_height = (int32_t)px * 80;
+    // The test face's own widths (test_libflow_fonts.c).
+    primary->avg_advance = (int32_t)px * 32;
+    primary->max_extent = (int32_t)px * (kind == 'M' ? 32 : 48);
     return OS64_FONT_OK;
 }
 
@@ -694,7 +697,7 @@ static yonder_verbs_t verbs_of(Rec *rec)
                             rec_through_close, rec_clip_open, rec_clip_fill, rec_clip_close,
                             s_canvas_verb ? rec_canvas : NULL,
                             rec_layer_open, rec_layer_close, rec_backdrop_filter,
-                            rec_layer_take, NULL};
+                            rec_layer_take, NULL, NULL, 0};
 }
 
 // The oracle's caches: the suite's, which every page painted before fills,

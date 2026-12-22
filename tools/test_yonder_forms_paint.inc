@@ -200,6 +200,7 @@ static void fp_placeholder(bool modern);
 static void fp_placeholder_cut(bool modern);
 static void fp_placeholder_blend(bool modern);
 static void fp_placeholder_changes(bool modern);
+static void fp_field_box(bool modern);
 static void fp_frame_placeholder(bool modern);
 static void fp_planes(void);
 static void fp_damage(void);
@@ -221,6 +222,8 @@ static void forms_paint_cases(void)
     fp_placeholder_blend(false);
     fp_placeholder_changes(true);
     fp_placeholder_changes(false);
+    fp_field_box(true);
+    fp_field_box(false);
     if (s_frames_switch) {
         uint64_t started_cycles = s_started_cycles;
         int64_t started_us = s_started_us, step_was = clock_step;
@@ -718,11 +721,12 @@ static void fp_placeholder_cut(bool modern)
     fp_end();
 }
 
-/* 11. A colour that is not opaque is laid over the background the field
- * is painted on: the field's own when it is enabled, the disabled one when
- * it is disabled or readonly (yonder disables the widget for either). A
- * password field draws its placeholder while empty and none once typed
- * into. The red is rgba(200,0,0,.5). */
+/* 11. A colour that is not opaque is laid over the pixels the page painted
+ * under it (FORMS_PAINT.md § 6): the field's computed background, which
+ * for a disabled field is the chapter's translucent grey over the page's
+ * green, and for a readonly one the enabled field's white. A password
+ * field draws its placeholder while empty and none once typed into. The
+ * red is rgba(200,0,0,.5). */
 static void fp_placeholder_blend(bool modern)
 {
     char name[160];
@@ -743,8 +747,14 @@ static void fp_placeholder_blend(bool modern)
     }
     fp_paint();
     uint32_t alpha = flow_alpha(box->style->placeholder_color);
-    uint32_t over_field = fp_over(FP_RED, alpha, g.ui.theme.field_bg & 0xffffffu);
-    uint32_t over_disabled = fp_over(FP_RED, alpha, g.ui.theme.disabled_bg & 0xffffffu);
+    /* The paper, read where no placeholder reaches: the field's right end. */
+    os64_gui_rect_t dr = dis->w->bounds;
+    uint32_t white = fp_px(en->w->bounds.x + en->w->bounds.w - 8, en->w->bounds.y + en->w->bounds.h / 2);
+    uint32_t grey = fp_px(dr.x + dr.w - 8, dr.y + dr.h / 2);
+    check(white == 0xffffffu && fp_near(grey, fp_over(0xefefefu, 77, 0x00ff00u), 1),
+          fp_name(name, sizeof(name), "the paper under the placeholders is the field's computed background"));
+    uint32_t over_field = fp_over(FP_RED, alpha, white);
+    uint32_t over_disabled = fp_over(FP_RED, alpha, grey);
     os64_gui_rect_t r = en->w->bounds;
     int32_t en_right = fp_count(r.x + 4, r.y + 4, r.w - 8, r.h - 8, over_field, 1);
     int32_t en_wrong = fp_count(r.x + 4, r.y + 4, r.w - 8, r.h - 8, over_disabled, 8);
@@ -756,8 +766,8 @@ static void fp_placeholder_blend(bool modern)
     check(dis_right > 10 && dis_wrong == 0,
           fp_name(name, sizeof(name), "a translucent placeholder is laid over a disabled field's background"));
     r = ro->w->bounds;
-    int32_t ro_right = fp_count(r.x + 4, r.y + 4, r.w - 8, r.h - 8, over_disabled, 1);
-    int32_t ro_wrong = fp_count(r.x + 4, r.y + 4, r.w - 8, r.h - 8, over_field, 8);
+    int32_t ro_right = fp_count(r.x + 4, r.y + 4, r.w - 8, r.h - 8, over_field, 1);
+    int32_t ro_wrong = fp_count(r.x + 4, r.y + 4, r.w - 8, r.h - 8, over_disabled, 8);
     check(ro_right > 10 && ro_wrong == 0,
           fp_name(name, sizeof(name), "a translucent placeholder is laid over a readonly field's background"));
     if (en_right <= 10 || en_wrong != 0 || dis_right <= 10 || dis_wrong != 0 || ro_right <= 10 || ro_wrong != 0)
@@ -1033,8 +1043,130 @@ static void fp_frame_focus(bool modern)
     frames_load_drop();
 }
 
+/* Whether every pixel of window rect `r` is the pixel above it in row
+ * `ref`, or darker in every channel: ink laid over what the page painted,
+ * with no paper of its own behind it (a gradient that varies across alone
+ * is the same down a column). */
+static bool fp_darker_than_row(os64_gui_rect_t r, int32_t ref)
+{
+    for (int32_t y = r.y; y < r.y + r.h; y++)
+        for (int32_t x = r.x; x < r.x + r.w; x++) {
+            uint32_t p = fp_px(x, y), q = fp_px(x, ref);
+            for (int s = 0; s < 24; s += 8)
+                if (((p >> s) & 0xff) > ((q >> s) & 0xff) + 1)
+                    return false;
+        }
+    return true;
+}
+
+/* How many pixels of `r` are darker than the pixel above them in row `ref`
+ * by more than 32 in a channel: the ink. */
+static int32_t fp_inked(os64_gui_rect_t r, int32_t ref)
+{
+    int32_t n = 0;
+    for (int32_t y = r.y; y < r.y + r.h; y++)
+        for (int32_t x = r.x; x < r.x + r.w; x++) {
+            uint32_t p = fp_px(x, y), q = fp_px(x, ref);
+            bool dark = false;
+            for (int s = 0; s < 24; s += 8)
+                dark |= (int)((q >> s) & 0xff) - (int)((p >> s) & 0xff) > 32;
+            n += dark;
+        }
+    return n;
+}
+
+/* 12. The field's box (FORMS_PAINT.md § 6, P3a): Chrome's native well, a
+ * 1px #767676 edge round a white fill, drawn where the field's style draws
+ * nothing of its own; the box the page declares where it does, or where
+ * `appearance: none`; the focus ring, 2px #101010 inside the border box,
+ * on a focused field whose outline has no style, and the page's own
+ * outline instead where it has one; and the content drawn over what the
+ * page painted, so a gradient shows round the glyphs, no paper behind
+ * them. */
+static void fp_field_box(bool modern)
+{
+    char name[160];
+    fp_begin("<!doctype html><style>body{margin:0;background:#0f0}"
+             "input{position:absolute;left:20px;width:200px;height:24px;margin:0;box-sizing:border-box}"
+             "#w{top:20px}#ab{top:70px;border:3px solid #f00}#an{top:120px;appearance:none}"
+             "#ol{top:170px;outline:2px solid #00f}#on{top:220px;outline:none}"
+             ".g{background:linear-gradient(to right,#f00,#00f)}.g::placeholder{color:#000}"
+             "#g{top:270px}#gp{top:320px}</style>"
+             "<input id=w><input id=ab><input id=an><input id=ol><input id=on>"
+             "<input id=g class=g><input id=gp class=g placeholder=WWWWWW>",
+             modern);
+    FormWidget *w = probe_field("w"), *ol = probe_field("ol"), *on = probe_field("on"), *gf = probe_field("g"),
+               *gp = probe_field("gp");
+    if (w == NULL || ol == NULL || on == NULL || gf == NULL || gp == NULL) {
+        check(false, fp_name(name, sizeof(name), "the field box page's fields have widgets"));
+        fp_end();
+        return;
+    }
+    fp_paint();
+    check(fp_px(120, 20) == 0x767676u && fp_px(120, 21) == 0xffffffu && fp_px(20, 32) == 0x767676u &&
+              fp_px(21, 32) == 0xffffffu && fp_px(20, 20) != 0x767676u,
+          fp_name(name, sizeof(name), "a field the page gives no box of its own is the native well, 1px, round"));
+    check(fp_px(120, 70) == 0xff0000u && fp_px(120, 72) == 0xff0000u && fp_px(120, 73) == 0xffffffu &&
+              fp_px(20, 70) == 0xff0000u,
+          fp_name(name, sizeof(name), "a field with the page's border is drawn in it, square"));
+    /* The classic reading knows neither `appearance` nor `outline`: there
+     * the field is the well, and the outlined field has the ring. */
+    if (g.modern)
+        check(fp_px(120, 121) != 0xffffffu && fp_px(120, 122) == 0xffffffu,
+              fp_name(name, sizeof(name), "appearance: none draws the 2px border the field's style declares"));
+    else
+        check(fp_px(120, 120) == 0x767676u && fp_px(120, 121) == 0xffffffu,
+              fp_name(name, sizeof(name), "appearance, unknown to the classic reading, leaves the well"));
+
+    fp_click(120, 32);
+    fp_paint();
+    check(g.ui.focus == w->w && fp_px(120, 20) == 0x101010u && fp_px(120, 21) == 0x101010u &&
+              fp_px(120, 22) == 0xffffffu && fp_px(20, 32) == 0x101010u && fp_px(21, 32) == 0x101010u &&
+              fp_px(219, 32) == 0x101010u && fp_px(120, 43) == 0x101010u && fp_px(120, 19) == 0x00ff00u,
+          fp_name(name, sizeof(name), "a focused field's ring: 2px #101010 inside its border box"));
+    fp_click(600, 500);
+    fp_paint();
+    check(g.ui.focus != w->w && fp_px(120, 20) == 0x767676u && fp_px(120, 21) == 0xffffffu,
+          fp_name(name, sizeof(name), "blurred, the ring is gone"));
+
+    fp_click(120, 182);
+    fp_paint();
+    if (g.modern)
+        check(g.ui.focus == ol->w && fp_px(120, 170) == 0x767676u && fp_px(120, 168) == 0x0000ffu &&
+                  fp_px(120, 169) == 0x0000ffu,
+              fp_name(name, sizeof(name), "a field with the page's outline draws that, focused, and no ring"));
+    else
+        check(g.ui.focus == ol->w && fp_px(120, 170) == 0x101010u && fp_px(120, 169) == 0x00ff00u,
+              fp_name(name, sizeof(name), "outline, unknown to the classic reading, leaves the ring"));
+    fp_click(120, 232);
+    fp_paint();
+    /* Chrome draws no ring here: the page's `outline: none` is not
+     * honoured on a focused field until focus styles match (DEBTS). */
+    check(g.ui.focus == on->w && fp_px(120, 220) == 0x101010u && fp_px(120, 221) == 0x101010u,
+          fp_name(name, sizeof(name), "known difference: outline none on a focused field still draws the ring"));
+
+    fp_click(30, 282);
+    for (int k = 0; k < 6; k++)
+        fp_key('W', 0x11);
+    fp_click(600, 500);
+    fp_paint();
+    os64_gui_rect_t c = {24, 273, 192, 18};
+    int32_t ink = fp_inked(c, 272);
+    check(strcmp(gf->text, "WWWWWW") == 0 && ink > 10 && fp_darker_than_row(c, 272),
+          fp_name(name, sizeof(name), "typed text over a gradient is blended over it, no paper behind it"));
+    if (ink <= 10 || !fp_darker_than_row(c, 272))
+        printf("  ink %d; under the text %06x, above it %06x\n", (int)ink, (unsigned)fp_px(60, 282),
+               (unsigned)fp_px(60, 272));
+    c.y = 323;
+    int32_t hinted = fp_inked(c, 322);
+    check(gp->u.field.placeholder != NULL && hinted > 10 && fp_darker_than_row(c, 322),
+          fp_name(name, sizeof(name), "a placeholder over a gradient is laid over it, no paper behind it"));
+    fp_end();
+}
+
 /* 9. Planes: a field after a video in page order, over its picture, is in
- * the layer of what lies over it, opaque, inside the edit's overlays, and
+ * the layer of what lies over it, opaque but for its well's round corners,
+ * inside the edit's overlays, and
  * os64_ui_paint_after paints nothing of it; a field before the video is
  * under the picture. */
 static void fp_planes(void)
@@ -1057,6 +1189,12 @@ static void fp_planes(void)
     bool opaque = true, covered = true;
     for (int32_t y = field.y; y < field.y + field.h; y++)
         for (int32_t x = field.x; x < field.x + field.w; x++) {
+            /* The well's corners are round (2px), and the picture shows
+             * past them. */
+            int32_t dx = x - field.x < 2 ? 2 - (x - field.x) : x >= field.x + field.w - 2 ? x - (field.x + field.w - 3) : 0;
+            int32_t dy = y - field.y < 2 ? 2 - (y - field.y) : y >= field.y + field.h - 2 ? y - (field.y + field.h - 3) : 0;
+            if (dx > 0 && dy > 0)
+                continue;
             opaque &= (plane_screen.surf.pixels[(size_t)y * 800 + x] >> 24) == 0xff;
             bool in = false;
             for (uint32_t k = 0; n == 1 && k < edits[0].noverlays && !in; k++)

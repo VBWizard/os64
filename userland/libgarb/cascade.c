@@ -714,7 +714,8 @@ static const char *const kPrefixedRead[] = {
     "-webkit-transition-timing-function", "-webkit-transition",
     "-webkit-box-align", "-webkit-box-flex", "-webkit-box-ordinal-group", "-webkit-box-orient",
     "-webkit-box-pack", "-webkit-text-fill-color", "-webkit-text-stroke-color",
-    "-webkit-text-stroke-width", "-webkit-text-stroke", "-webkit-line-clamp", NULL,
+    "-webkit-text-stroke-width", "-webkit-text-stroke", "-webkit-line-clamp",
+    "-webkit-appearance", NULL,
 };
 
 static bool prefixed_read(const char *name, size_t len)

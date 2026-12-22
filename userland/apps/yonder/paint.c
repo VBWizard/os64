@@ -1955,6 +1955,55 @@ static void frame(const Painter *p, const flow_box_t *b)
         borders(p, b);
 }
 
+// `n` CSS pixels in the tree's units, at the verbs' zoom.
+static flow_unit_t css_units(const Painter *p, int32_t n)
+{
+    uint32_t z = p->v->zoom != 0 ? p->v->zoom : 1000;
+    return (flow_unit_t)(((int64_t)n * FLOW_UNITS_PER_PX * z + 500) / 1000);
+}
+
+// A text field's native well (FLOW_FIELD_WELL; FORMS_PAINT.md § 6),
+// Chrome's: the border box filled with the field's computed background
+// and edged 1px in its computed border colour, the corners 2px round,
+// drawn where frame() would draw the box its style declares, which it
+// replaces. A shadow the page gave it is drawn as frame() draws one.
+static void well(const Painter *p, const flow_box_t *b)
+{
+    flow_style_t s = *b->style;
+    for (int k = 0; k < 4; k++) {
+        s.border_width[k] = css_units(p, 1);
+        s.border_style[k] = FLOW_BORDER_SOLID;
+    }
+    for (int c = 0; c < 4; c++)
+        for (int k = 0; k < 2; k++)
+            s.radius[c][k] = (flow_length_t){FLOW_LENGTH_PX, css_units(p, 2), 0};
+    flow_box_t drawn = *b;
+    drawn.style = &s;
+    frame(p, &drawn);
+}
+
+// Chrome's focus ring on a text field (FORMS_PAINT.md § 6): 2px #101010
+// inside the border box from its edge, over the border's outer 2px, the
+// corners 2px round. Drawn after the field's content, at the box's place
+// in the paint, where focus styles would put an outline; the author's own
+// outline, where its style is not none, is drawn instead (outline, below).
+static void focus_ring(const Painter *p, const flow_box_t *b)
+{
+    flow_style_t s = *b->style;
+    int32_t w = px(css_units(p, 2)), widths[4] = {w, w, w, w}, radii[4][2];
+    for (int k = 0; k < 4; k++) {
+        s.border_style[k] = FLOW_BORDER_SOLID;
+        s.border_color[k] = 0x101010;
+    }
+    for (int c = 0; c < 4; c++)
+        radii[c][0] = radii[c][1] = w;
+    flow_box_t drawn = *b;
+    drawn.style = &s;
+    Round outer, inner;
+    round_shapes(&drawn, radii, widths, &outer, &inner);
+    round_borders(p, &drawn, &outer, &inner, widths);
+}
+
 // A box's outline (CSS UI 4 § 3): a ring of the outline's width, style and
 // colour round where libflow says it is (flow_outline_rect), drawn as a
 // square border is — so its styles are a border's, dotted to outset — when
@@ -2285,12 +2334,22 @@ static void paint_box(void *ctx, const flow_box_t *b)
         return;
     case FLOW_BOX_ATOMIC:
     case FLOW_BOX_REPLACED:
-        if (b->style->visibility == FLOW_VISIBLE)
-            frame(p, b);
+        if (b->style->visibility == FLOW_VISIBLE) {
+            if (b->style->field == FLOW_FIELD_WELL)
+                well(p, b);
+            else
+                frame(p, b);
+        }
         // What each of these draws changes with no tick to say so.
         if (b->control >= 0 && b->replaced) {
             spoil(p);
             p->v->control(p->v->ctx, b, on_page(p, yonder_content_rect(b)), on_page(p, p->view));
+            // While focus styles are not matched, a focused field's ring is
+            // drawn whatever `outline: none` says (DEBTS § Forms paint).
+            if (b->style->field != FLOW_FIELD_NONE && b->style->visibility == FLOW_VISIBLE &&
+                b->style->outline_style == FLOW_BORDER_NONE && p->v->focused != NULL &&
+                p->v->focused(p->v->ctx, b))
+                focus_ring(p, b);
         } else if (is_picture(b) || (b->replaced && flow_svg_root(b->node))) {
             spoil(p);
             p->v->image(p->v->ctx, b, on_page(p, yonder_content_rect(b)), on_page(p, p->view));

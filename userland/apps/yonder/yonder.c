@@ -8364,9 +8364,10 @@ static bool is_video_node(const os64_html_node_t *node)
 
 // The size libflow asks of a replaced box. A picture: the one that
 // arrived, or unknown. A control yonder draws as a widget: the size that
-// widget needs, since libflow's own guess is a text field's for every
-// control, and a tick drawn across ten ems is a slab while a list one line
-// high shows no rows at all. `ctx` is the page being laid out — the one on
+// widget needs, since libflow's own guess for a control is ten ems by a
+// line, and a tick drawn across ten ems is a slab while a list one line
+// high shows no rows at all. A text field libflow sizes itself
+// (FORMS_PAINT.md § 6). `ctx` is the page being laid out — the one on
 // screen, or one being built beside it — so nothing is measured from the
 // wrong page.
 static bool replaced_size(void *ctx, const os64_html_node_t *node, int32_t *w, int32_t *h)
@@ -19705,8 +19706,9 @@ static void field_placeholder(FormWidget *fw, const flow_box_t *b)
 // text scrolls by and where its own marks damage the view, which repaints
 // it there. Its moves mark nothing, since whatever moved it damages the
 // view itself, and it is never hovered, as libui's hit test never finds it.
-// A placement also hands a ghost its placeholder (field_placeholder), since
-// a layout that changes the attribute's text or its colour places it.
+// A placement also hands a ghost its placeholder (field_placeholder) and
+// its bareness, since a layout that changes the attribute, the colour or
+// the field's box places it.
 static void control_place(FormWidget *fw, const flow_box_t *b, int64_t x, int64_t y, int32_t w, int32_t h,
                           os64_gui_rect_t clip, bool reachable)
 {
@@ -19727,6 +19729,14 @@ static void control_place(FormWidget *fw, const flow_box_t *b, int64_t x, int64_
         }
         if (fw->w->hidden == reachable)
             control_hidden(fw, !reachable);
+        // A field whose box the painter draws (flow_style_t.field) paints
+        // its content box alone, inset from its bounds by the box's border
+        // and padding.
+        os64_gui_rect_t content = yonder_content_rect(b);
+        os64_ui_textfield_bare(&g.ui, &fw->u.field, b->style->field != FLOW_FIELD_NONE,
+                               content.x - b->rect.x, content.y - b->rect.y,
+                               (b->rect.x + b->rect.w) - (content.x + content.w),
+                               (b->rect.y + b->rect.h) - (content.y + content.h));
         field_placeholder(fw, b);
         if (g.ui.hover == fw->w)
             os64_ui_clear_hover(&g.ui);
@@ -31112,7 +31122,9 @@ static void glass_image(const Glass *gl, Page *p, const flow_box_t *b, os64_gui_
 // order: its widget onto this target at the field's border box, cut to the
 // walk's clip, so a box painted later lies over it, an opacity group fades
 // it, a layer filters it and an ancestor's overflow cuts it, focused or
-// not. Nothing is painted of a box that is not `visibility: visible`. Any
+// not. A field whose box the painter draws (flow_style_t.field) has a bare
+// widget, which paints its content box alone over that box (control_place
+// makes it so). Nothing is painted of a box that is not `visibility: visible`. Any
 // other control whose widget is showing draws itself; one hidden (out of
 // the view, or covered), or with no widget, is drawn inert: a white well
 // with a sunken edge. The widgets are those of the page on screen's tree,
@@ -31786,6 +31798,15 @@ static void pane_control(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os64
     GlassPane *gp = ctx;
     for (int32_t k = 0; k < gp->n; k++)
         glass_control(gp->now[k], gp->page, b, c, clip);
+}
+
+// paint.h's `focused`: whether the text field at box `b` of the pane's page
+// is the widget with the focus.
+static bool pane_focused(void *ctx, const flow_box_t *b)
+{
+    const GlassPane *gp = ctx;
+    const FormWidget *fw = form_widget(gp->page, os64_page_control_for(page_model(gp->page), b->node));
+    return fw != NULL && control_ghost(fw) && fw->w->focused;
 }
 
 // Asked with no area, it draws nothing, so one target answers.
@@ -33187,7 +33208,7 @@ static yonder_verbs_t view_verbs(GlassPane *pane)
                             timed_through_close, timed_clip_open, timed_clip_fill, timed_clip_close,
                             g.page.modern ? timed_canvas : NULL,
                             timed_layer_open, timed_layer_close, timed_backdrop_filter,
-                            timed_layer_take, s_frames_switch ? pane_frame : NULL};
+                            timed_layer_take, s_frames_switch ? pane_frame : NULL, pane_focused, g.zoom};
 }
 
 // `--damage-check`'s turn, once a render has painted every part it was
@@ -33229,7 +33250,7 @@ static yonder_verbs_t layer_verbs(GlassPane *pane)
                             pane_through_close, pane_clip_open, pane_clip_fill, pane_clip_close,
                             g.page.modern ? pane_canvas : NULL,
                             pane_layer_open, pane_layer_close, pane_backdrop_filter,
-                            pane_layer_take, s_frames_switch ? pane_frame : NULL};
+                            pane_layer_take, s_frames_switch ? pane_frame : NULL, pane_focused, g.zoom};
 }
 
 // `part` (window coordinates, inside `v`'s clip) filled with `paper` and

@@ -69,7 +69,9 @@ sheet; `field_paint` is deterministic.
 
 **The plane path** (a page with a video, VIDEO_PLANE.md § 5): a field later
 than the video in page order is painted by the hook in both of
-`plane_layer_paint`'s paints, opaque, and `plane_note_over` records what it
+`plane_layer_paint`'s paints, opaque but for the well's round corners (§ 6),
+where the picture shows as it does round any rounded box, and
+`plane_note_over` records what it
 drew, so the kernel's overlay rectangles hold it over the picture. A field
 earlier than the video is not walked there, which is right: it is under
 the picture. `os64_ui_paint_after` holds nothing of a field, whose clip is
@@ -179,12 +181,12 @@ from it.
 
 | State | Drawn | Takes the focus and keys |
 |---|---|---|
-| unfocused, empty | the widget at the field's place in paint order: the theme's box and the placeholder, if the element has one its type takes, in its `::placeholder` colour. Later boxes paint over it | yes |
+| unfocused, empty | at the field's place in paint order, the field's box (§ 6) and the widget's placeholder, if the element has one its type takes, in its `::placeholder` colour. Later boxes paint over it | yes |
 | unfocused, with text | the widget at its place draws the value and no placeholder; later boxes, translucent or not, paint over it | yes |
 | focused, empty | the widget at its place draws the placeholder and the caret | yes |
 | focused, with text | the widget draws the value, selection and caret at its place; a later label paints over them (fp1 A) | yes |
-| disabled | libui's disabled theme at its place; a press on it is swallowed, as libui swallows one on a disabled widget it hits. P3 draws Chrome's disabled look | no |
-| readonly | the same as disabled, grey, as before P1. P3 makes it a normal field, focusable and selectable, not editable | no (P3: yes) |
+| disabled | Chrome's disabled box (§ 6) at its place, the text in libui's disabled colour (P3b: the computed one); a press on it is swallowed, as libui swallows one on a disabled widget it hits | no |
+| readonly | Chrome's enabled box, the widget in libui's disabled mode, grey, as before P1. P3c makes it a normal field, focusable and selectable, not editable | no (P3c: yes) |
 | covered by a later box, or `pointer-events: none` | painted at its place, under what covers it; a press is the covering box's, or passes through the box that takes no pointer | yes |
 | in an `opacity: 0` subtree | not painted, where the page paints nothing; a press still focuses it | yes |
 | `visibility: hidden` or `collapse`, its own or inherited | not painted; the page's hit skips the box | no: out of Tab's order, a script's `focus()` refused |
@@ -217,7 +219,8 @@ from it.
   (`os64_ui_textfield_placeholder`) draws it from its start while the
   value is empty, in the run slot the value's would use, its colour laid
   over the background that paint fills the field with (a disabled
-  field's too), and stages it at a font change, so a paint of an empty
+  field's too; a bare field's, P3a, at its alpha over the pixels already
+  there), and stages it at a font change, so a paint of an empty
   field lays nothing out. Its font, a textarea's lines and an unknown
   `::-webkit-` pseudo-element in a list are DEBTS rows.
 - **P3, the field's look from its CSS**, in three slices, each leaving a
@@ -283,15 +286,22 @@ Chrome's fits (exact `avg` is wider at 14px). At `size=20`:
 The 2 to 4.5px short at the other sizes is a DEBTS row; Chrome's own
 snapping of the average is not guessed from these points.
 
-**Who draws what.** libflow lays out every row. The widget is placed at
-the CONTENT box and paints content only: text, placeholder, caret and
-selection, with no panel, well or border, and its glyphs are blended over
-the pixels the page painted there (libui's `os64_text_draw`, as the page's
-own text), so a field over a gradient or an image has no halo and a
-translucent placeholder lies at its alpha over what is under it. The well
-is drawn by the painter where `frame()` would draw the box, so what the
-page paints later (a floating label) stays on top; the ring in the
-painter's outline step for the box.
+**Who draws what.** libflow lays out every row (`flow_style_t.field` says
+which box: `FLOW_FIELD_WELL` or `FLOW_FIELD_BOX`). The widget's bounds stay
+the field's border box, so the damage of a focus change covers the ring,
+and the widget is BARE (`os64_ui_textfield_bare`, inset to the content
+box): it paints content only, text, placeholder, caret and selection, with
+no panel, well or border. Its glyphs are blended over the pixels the page
+painted there (`os64_ui_draw_run_over`, `os64_text_draw_alpha` beneath it,
+as the page's own text), so a field over a gradient or an image has no
+halo, and a translucent placeholder lies at its alpha over what is under
+it; the selection keeps its fill. Before P3a libui's text draw filled each
+run's box with the field's paper and blended the glyphs onto that. The
+well is drawn by the painter where `frame()` would draw the box, and the
+ring right after the widget, both at the box's place in the paint, so what
+the page paints later (a floating label) stays on top. A text-like input
+libflow does not call a text field (date, number and the like) keeps
+libui's whole widget until the other kinds' slice.
 
 | State | Fill and border | Well | Ring, focused | Text colours (P3a) |
 |---|---|---|---|---|
@@ -304,7 +314,8 @@ painter's outline step for the box.
 | `appearance: none`, each state | `frame()`: the user agent's box (2px inset, white; pale when disabled) | none | as author box | as author box |
 
 The well is drawn for a text field whose `appearance` is not `none`
-(`-webkit-appearance` is its alias; the compatibility keywords are `auto`)
+(`-webkit-appearance` is its alias; a compatibility keyword computes as
+written and draws as `auto`; the classic reading knows neither name)
 and whose author gave it no box of its own (`flow_style_t.author_box`: a
 background, border or radius). An author border drops the native look and
 `appearance: auto` does not bring it back (Chrome draws the two alike).
@@ -319,3 +330,12 @@ none` does NOT take the ring away: a page that writes it pairs it with a
 half alone would leave a styled form no sign of focus but the caret. Both
 halves are one DEBTS row, paid by focus styles matching, when this exception
 goes and the rule becomes Chrome's.
+
+**Installing it.** `os64_font_face_info_t` grew two fields at its end,
+`avg_advance` and `max_extent`. The font backend fills it (libfreetype's
+port, and libos64's built-in face) and libflow reads it, by pointer, across
+the libraries' boundaries at the size each was compiled with: no size is
+asserted and no reader checks one. A `libfreetype.so` older than the
+libraries reading it leaves the two fields unwritten, so libos64 (with
+libui's new bare field), libfreetype, libflow and yonder are installed
+together (`os64get -a`), as § 3 says of libui's entries.

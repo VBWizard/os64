@@ -121,6 +121,10 @@ garb_selector_dependencies_t garb_selectors_dependencies(const garb_selectors_t 
 // with any characters; comments and the like do not count.
 // The cascade asks it again at a change, so the two answers are one function.
 bool garb_element_empty(const os64_html_node_t *element);
+// What `:disabled` answers at `element` (HTML's disabled: the attribute, a
+// disabled optgroup, a disabled fieldset outside its first legend), for
+// a reader that styles a control by it outside a selector.
+bool garb_element_disabled(const os64_html_node_t *element);
 // Whether two elements are of one type as the -of-type pseudo-classes count
 // it: the same namespace and the same name.
 bool garb_element_same_type(const os64_html_node_t *a, const os64_html_node_t *b);

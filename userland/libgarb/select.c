@@ -1263,6 +1263,11 @@ static bool disabled(const os64_html_node_t *el)
     return false;
 }
 
+bool garb_element_disabled(const os64_html_node_t *el)
+{
+    return el != NULL && is_el(el) && disabled(el);
+}
+
 static bool is_link(const os64_html_node_t *el)
 {
     return (named(el, "a") || named(el, "area")) && attr(el, "href") != NULL;

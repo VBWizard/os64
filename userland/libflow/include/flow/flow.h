@@ -292,6 +292,24 @@ typedef enum {
     FLOW_USER_SELECT_CONTAIN, FLOW_USER_SELECT_ALL,
 } flow_user_select_t;
 
+// `appearance` (CSS UI 4 § 7.2): none, auto, then the compatibility
+// keywords, each kept as written and drawn as auto.
+typedef enum {
+    FLOW_APPEARANCE_NONE = 0, FLOW_APPEARANCE_AUTO, FLOW_APPEARANCE_SEARCHFIELD,
+    FLOW_APPEARANCE_TEXTAREA, FLOW_APPEARANCE_CHECKBOX, FLOW_APPEARANCE_RADIO,
+    FLOW_APPEARANCE_MENULIST, FLOW_APPEARANCE_LISTBOX, FLOW_APPEARANCE_METER,
+    FLOW_APPEARANCE_PROGRESS_BAR, FLOW_APPEARANCE_BUTTON, FLOW_APPEARANCE_TEXTFIELD,
+    FLOW_APPEARANCE_MENULIST_BUTTON,
+} flow_appearance_t;
+
+// Who draws a text field's box (FORMS_PAINT.md § 6), decided once its
+// style is: nobody here (FLOW_FIELD_NONE: not a text field this applies
+// to, and the face's widget draws its whole look), the native well
+// (FLOW_FIELD_WELL: the painter draws it, and the box the style declares
+// is not drawn), or the CSS box (FLOW_FIELD_BOX: frame() draws it, as any
+// box's). In both of the last two the widget paints its content alone.
+typedef enum { FLOW_FIELD_NONE = 0, FLOW_FIELD_WELL, FLOW_FIELD_BOX } flow_field_t;
+
 typedef enum { FLOW_SEPARATE = 0, FLOW_COLLAPSE_BORDERS } flow_border_collapse_t;
 typedef enum { FLOW_CAPTION_TOP = 0, FLOW_CAPTION_BOTTOM } flow_caption_side_t;
 typedef enum { FLOW_TABLE_AUTO = 0, FLOW_TABLE_FIXED } flow_table_layout_t;
@@ -754,6 +772,12 @@ typedef struct {
     // keeps a `<button>` from being the face's own button
     // (STYLED_BUTTONS.md § 2). Not inherited.
     bool author_box;
+    // `appearance` (flow_appearance_t), not inherited; auto on a form
+    // control by the chapter's sheet. What it changes is drawn by `field`.
+    uint8_t appearance;
+    // Who draws a text field's box (flow_field_t), from the element, its
+    // appearance and author_box. Not a property; not inherited.
+    uint8_t field;
     // Which of `background`, `border_color` and `fill` the page wrote as
     // currentColor (FLOW_CURRENT_*): resolved against this element's colour
     // above, and kept so that a child taking them by `inherit` — or, for

@@ -238,6 +238,7 @@ static void style_paint_onto(const flow_style_t *a,flow_style_t *y_)
     y.transform_origin_z=a->transform_origin_z;y.cursor=a->cursor;
     y.outline_width=a->outline_width;y.outline_offset=a->outline_offset;y.outline_style=a->outline_style;
     y.outline_auto=a->outline_auto;y.outline_color=a->outline_color;
+    y.appearance=a->appearance;y.field=a->field;
     *y_=y;
 }
 bool f_style_paint_only(const flow_style_t *a,const flow_style_t *b)

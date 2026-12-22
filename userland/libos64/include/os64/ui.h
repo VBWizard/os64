@@ -609,6 +609,14 @@ int32_t os64_ui_draw_run(os64_ui_t *ui, void *run, os64_font_role_t role,
                          os64_gui_surface_t *dst, os64_gui_rect_t clip,
                          int32_t x, int32_t top_y, const char *s, size_t len,
                          uint32_t fg, uint32_t bg);
+// The same rendering with NO PAPER: each glyph's coverage, scaled by
+// `alpha` of 255, is blended over the pixels already in `dst`, which is how
+// a page draws text over whatever it painted (os64_text_draw_alpha). With
+// no face (a NULL run) nothing is drawn, since the bitmap cell has no
+// coverage to blend. Returns the x the pen ended at.
+int32_t os64_ui_draw_run_over(os64_ui_t *ui, void *run, os64_font_role_t role,
+                              os64_gui_surface_t *dst, os64_gui_rect_t clip,
+                              int32_t x, int32_t top_y, uint32_t fg, uint8_t alpha);
 
 // The set this window holds (borrowed, NULL before first use), the status
 // that explains an absent set, and the engine's live bytes — the last for
@@ -1060,13 +1068,24 @@ struct os64_ui_textfield
     // empty, focused or not: a web page's placeholder. Storage is the APP's,
     // set with os64_ui_textfield_placeholder; NULL for none. The colour is
     // laid at `placeholder_alpha` of 255 over the background each paint
-    // fills the field with, the disabled one included. The alpha is a
+    // fills the field with, the disabled one included, or in a BARE field
+    // (below) over the pixels already there. The alpha is a
     // field of its own because a libui colour's top byte is not its
     // transparency (the theme's carry 0xff there).
     const char *placeholder;
     size_t placeholder_len;
     uint32_t placeholder_fg;
     uint8_t placeholder_alpha;
+    // BARE (os64_ui_textfield_bare): the app draws the field's box, and the
+    // field paints its content alone — text, placeholder, selection and
+    // caret — inside its bounds less the four insets, with no panel, well
+    // or border. Its glyphs and its placeholder are blended over the pixels
+    // already there (os64_ui_draw_run_over), as a page's own text is, so a
+    // gradient or a picture under the field shows between and around them;
+    // the selection keeps its fill. A click, the caret and the scroll are
+    // measured from the same inner box.
+    bool bare;
+    int32_t bare_left, bare_top, bare_right, bare_bottom;
 };
 
 void os64_ui_textfield(os64_ui_textfield_t *tf, char *buf, size_t cap,
@@ -1083,6 +1102,12 @@ void os64_ui_textfield_set(os64_ui_t *ui, os64_ui_textfield_t *tf,
 // until the next call (NULL or "" shows none). Each call repaints the field.
 void os64_ui_textfield_placeholder(os64_ui_t *ui, os64_ui_textfield_t *tf,
                                    const char *text, uint32_t fg, uint8_t alpha);
+// Make the field BARE, its content box inset from its bounds by the four
+// pixel counts (negative counts are 0), or, with `bare` false, give its
+// own furniture back. A change repaints the field and works its scroll out
+// afresh.
+void os64_ui_textfield_bare(os64_ui_t *ui, os64_ui_textfield_t *tf, bool bare, int32_t left,
+                            int32_t top, int32_t right, int32_t bottom);
 // Select the whole content, the caret at its end: what Ctrl+A in the field
 // does, for an app's own way into it (a browser's Ctrl+L to its address).
 // It does not move focus.

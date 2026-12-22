@@ -1499,7 +1499,9 @@ static void scripted_face_budget(void) {
         probe_borrow_font=true;
         os64_font_config_defaults(&s_fonts_conf);
         strcpy(s_fonts_conf.roles[OS64_FONT_CONFIG_WEB].face[0],"builtin");
-        probe_page("<style>#one{font-size:16px}#two{font-size:20px}#three{font-size:24px}"
+        // The field takes #one's size, so the page holds three sizes and
+        // not a fourth (a text field's own is 13.333px, Chrome's).
+        probe_page("<style>#one,#field{font-size:16px}#two{font-size:20px}#three{font-size:24px}"
             "@keyframes fade{to{opacity:0}}.changed{animation:fade 10s linear}</style>"
             "<p id=one>one<input id=field value=kept></p><p id=two>two</p><p id=three>three</p>"
             "<script>document.getElementById('one').setAttribute('class','changed');</script>"

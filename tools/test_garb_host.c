@@ -2143,6 +2143,12 @@ static int modern_marks(void)
                  modern_reads("transform: none", off, p, GARB_SETS_MAX) == 1 &&
                  modern_reads("-webkit-transform: none", on, p, GARB_SETS_MAX) == 1,
                  "a marked alias is unknown with modern_off, the name it stands for is not");
+    MODERN_CHECK(modern_reads("appearance: none", on, p, GARB_SETS_MAX) == 1 && p[0] == GARB_APPEARANCE &&
+                 modern_reads("-webkit-appearance: textfield", on, p, GARB_SETS_MAX) == 1 &&
+                 p[0] == GARB_APPEARANCE &&
+                 modern_reads("appearance: sideways", on, p, GARB_SETS_MAX) == GARB_DECL_INVALID &&
+                 modern_reads("-webkit-appearance: none", off, p, GARB_SETS_MAX) == 0,
+                 "appearance and its prefixed name read one keyword, and only with the marked names known");
     MODERN_CHECK(modern_reads("width: 10", (garb_reading_t){.quirks = true, .modern_off = true}, p,
                               GARB_SETS_MAX) == 1, "quirks still reads beside modern_off");
     MODERN_CHECK(modern_reads("animation-name: var(--a)", off, p, GARB_SETS_MAX) == 0,

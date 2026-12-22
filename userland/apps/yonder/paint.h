@@ -179,6 +179,13 @@ typedef struct {
     // drawn, for a frame it has no document for, which the painter then
     // gives the stand-in. NULL: every frame is a stand-in.
     bool (*frame)(void *ctx, const flow_box_t *box, os64_gui_rect_t content, os64_gui_rect_t clip);
+    // Whether a TEXT FIELD's box (flow_style_t.field) holds the focus, which
+    // draws its focus ring (FORMS_PAINT.md § 6). NULL: no ring is drawn.
+    bool (*focused)(void *ctx, const flow_box_t *box);
+    // The page's zoom in thousandths (flow_env_t.zoom), for what the painter
+    // draws in CSS pixels of its own: a text field's well and its ring. 0
+    // is 1000.
+    uint32_t zoom;
 } yonder_verbs_t;
 
 // Set in a `layer` handed to `backdrop`: the index is of a mask layer.

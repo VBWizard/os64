@@ -688,6 +688,44 @@ static bool legacy_font_size(const char *v, int32_t *keyword)
 
 // ── The user-agent sheet ────────────────────────────────────────────────
 
+// A text field's user-agent declarations (FORMS_PAINT.md § 6, f_text_field),
+// Chrome's: its box, its colours, and the small-control font, 13.333px
+// (Chrome's `font: -webkit-small-control`), sans-serif on an input and
+// monospace on a textarea. Disabled (garb_element_disabled, the matcher's
+// own `:disabled`) pales the border and background and greys the text.
+static void field_sheet(Ctx *c, const os64_html_node_t *n, Spec *sp)
+{
+    flow_style_t *s = &sp->s;
+    bool area = is(n, OS64_HTML_TAG_TEXTAREA);
+    if (area) {
+        border(c, sp, FLOW_BORDER_SOLID, 1);
+        padding_all(sp, px(c, 2));
+        monospace(sp);
+    } else {
+        border(c, sp, FLOW_BORDER_INSET, 2);
+        sp->padding[FLOW_TOP] = sp->padding[FLOW_BOTTOM] = px(c, 1);
+        sp->padding[FLOW_LEFT] = sp->padding[FLOW_RIGHT] = px(c, 2);
+        s->family = (flow_family_list_t){.generic = FLOW_GENERIC_SANS};
+        if (attr_is(n, "type", "search"))
+            s->box_sizing = FLOW_BORDER_BOX;
+    }
+    sp->fs_kind = FS_PX;
+    sp->fs_v = css(c, 40.0 / 3.0);
+    s->font_weight = 400;
+    s->font_style = FLOW_FONT_NORMAL;
+    sp->bolder = false;
+    s->line_height = (flow_line_height_t){FLOW_LINE_NORMAL, 0};
+    if (garb_element_disabled(n)) {
+        border_color(sp, 0xB2767676u);     // rgba(118, 118, 118, 0.3)
+        background(sp, 0xB2EFEFEFu);       // rgba(239, 239, 239, 0.3)
+        s->color = 0x545454u;
+    } else {
+        border_color(sp, 0x767676u);
+        background(sp, 0xFFFFFFu);
+        s->color = 0x000000u;
+    }
+}
+
 static void sheet(Ctx *c, const os64_html_node_t *n, Spec *sp)
 {
     flow_style_t *s = &sp->s;
@@ -922,13 +960,19 @@ static void sheet(Ctx *c, const os64_html_node_t *n, Spec *sp)
     // laid out (f_button_faced) and its content centred the chapter's way;
     // the face's own button centres its caption either way.
     // An audio's controls are one too (f_audio_controls); without them it
-    // makes no box at all (f_boxless), whatever its display.
+    // makes no box at all (f_boxless), whatever its display. A control's
+    // appearance is auto (CSS UI 4 § 7.2's "user agent stylesheet"), and a
+    // text field has Chrome's box and font (field_sheet).
     case OS64_HTML_TAG_INPUT: case OS64_HTML_TAG_BUTTON: case OS64_HTML_TAG_SELECT:
     case OS64_HTML_TAG_TEXTAREA: case OS64_HTML_TAG_METER: case OS64_HTML_TAG_PROGRESS:
     case OS64_HTML_TAG_AUDIO:
         s->display = FLOW_DISPLAY_INLINE_BLOCK;
         if (n->tag == OS64_HTML_TAG_BUTTON)
             s->text_align = FLOW_ALIGN_CENTER;
+        if (n->tag != OS64_HTML_TAG_AUDIO)
+            s->appearance = FLOW_APPEARANCE_AUTO;
+        if (f_text_field(n))
+            field_sheet(c, n, sp);
         break;
     // §15.4.1: a video's picture is contained in its box (`object-fit:
     // contain`), its display the inline one every element starts with.
@@ -1975,6 +2019,7 @@ static void take(Spec *dst, const Spec *src, garb_prop_t prop)
     case GARB_BOX_FLEX: d->box_flex = s->box_flex; break;
     case GARB_BOX_ORDINAL_GROUP: d->box_ordinal_group = s->box_ordinal_group; break;
     case GARB_LINE_CLAMP: d->line_clamp = s->line_clamp; break;
+    case GARB_APPEARANCE: d->appearance = s->appearance; break;
     case GARB_COLOR: d->color = s->color; break;
     case GARB_TEXT_FILL_COLOR:
         d->fill = s->fill;
@@ -3348,6 +3393,13 @@ const char *const f_cursor_words[] = {
     "nwse-resize", "col-resize", "row-resize", "all-scroll", "zoom-in", "zoom-out"};
 _Static_assert(F_ARRAY(f_cursor_words) == FLOW_CURSOR_ZOOM_OUT + 1, "flow_cursor_t");
 
+const char *const f_appearance_words[] = {
+    "none", "auto", "searchfield", "textarea", "checkbox", "radio", "menulist", "listbox",
+    "meter", "progress-bar", "button", "textfield", "menulist-button",
+};
+_Static_assert(F_ARRAY(f_appearance_words) == FLOW_APPEARANCE_MENULIST_BUTTON + 1,
+               "flow_appearance_t");
+
 static bool author_value(Author *a, Spec *sp, const garb_set_t *set)
 {
     const garb_val_t *v = &set->value;
@@ -3757,6 +3809,10 @@ static bool author_value(Author *a, Spec *sp, const garb_set_t *set)
     case GARB_LINE_CLAMP:
         // libgarb reads none or an integer from 1.
         s->line_clamp = v->kind == GARB_V_NUMBER ? round_i32(v->number) : 0;
+        break;
+    case GARB_APPEARANCE:
+        if ((i = pick(v, f_appearance_words, F_ARRAY(f_appearance_words))) >= 0)
+            s->appearance = (uint8_t)i;
         break;
     case GARB_GRID_TEMPLATE_COLUMNS: case GARB_GRID_TEMPLATE_ROWS:
     case GARB_GRID_AUTO_COLUMNS: case GARB_GRID_AUTO_ROWS: {
@@ -4959,6 +5015,12 @@ static FStyled *style_element(Ctx *c, const os64_html_node_t *n)
         }
         if (!author(c, n, &sp, &ua, parent) || !placeholder_colour(c, n, &sp))
             return NULL;
+        // A text field the page gave a box of its own, or `appearance:
+        // none`, is drawn as CSS draws any box; one it left alone, as the
+        // native well (FORMS_PAINT.md § 6).
+        if (f_text_field(n))
+            sp.s.field = sp.s.appearance != FLOW_APPEARANCE_NONE && !sp.s.author_box ? FLOW_FIELD_WELL
+                                                                                    : FLOW_FIELD_BOX;
         // The scripting-mode noscript rule has user-agent importance;
         // author display declarations must not reveal its raw fallback text.
         if (is(n, OS64_HTML_TAG_NOSCRIPT) && c->env->scripting)

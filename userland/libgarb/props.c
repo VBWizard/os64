@@ -56,6 +56,7 @@ static const Prop kProps[GARB_NPROPS] = {
     [GARB_BOX_FLEX] = {"-webkit-box-flex", false, true},
     [GARB_BOX_ORDINAL_GROUP] = {"-webkit-box-ordinal-group", false, true},
     [GARB_LINE_CLAMP] = {"-webkit-line-clamp", false, true},
+    [GARB_APPEARANCE] = {"appearance", false, true},
     [GARB_FILL] = {"fill", true, true},
     [GARB_STROKE] = {"stroke", true, true},
     [GARB_FILL_OPACITY] = {"fill-opacity", true, true},
@@ -620,6 +621,10 @@ static const char *const kOverflowWrap[] = {"normal", "break-word", "anywhere", 
 // CSS Overflow 4 § 4.1 as one value: its strings, fade() and the second
 // value of a pair are not read, and a value using one is invalid.
 static const char *const kTextOverflow[] = {"clip", "ellipsis", NULL};
+// CSS UI 4 § 7.2: none, auto, <compat-auto> and <compat-special>.
+static const char *const kAppearance[] = {"none", "auto", "searchfield", "textarea", "checkbox",
+                                          "radio", "menulist", "listbox", "meter", "progress-bar",
+                                          "button", "textfield", "menulist-button", NULL};
 // The legacy box's keywords (Compatibility § 3.4.4), as engines read them.
 static const char *const kBoxOrient[] = {"horizontal", "vertical", "inline-axis", "block-axis",
                                          NULL};
@@ -2515,7 +2520,7 @@ static const Longhand kLonghands[] = {
     {GARB_BOX_ORIENT, G_KEYWORDS, kBoxOrient}, {GARB_BOX_DIRECTION, G_KEYWORDS, kBoxDirection},
     {GARB_BOX_PACK, G_KEYWORDS, kBoxPack}, {GARB_BOX_ALIGN, G_KEYWORDS, kBoxAlign},
     {GARB_BOX_FLEX, G_FACTOR, NULL}, {GARB_BOX_ORDINAL_GROUP, G_ORDINAL, NULL},
-    {GARB_LINE_CLAMP, G_LINES, NULL},
+    {GARB_LINE_CLAMP, G_LINES, NULL}, {GARB_APPEARANCE, G_KEYWORDS, kAppearance},
     {GARB_OUTLINE_WIDTH, G_OUTLINE_WIDTH, NULL}, {GARB_OUTLINE_STYLE, G_KEYWORDS, kOutlineStyle},
     {GARB_OUTLINE_COLOR, G_OUTLINE_COLOR, NULL}, {GARB_OUTLINE_OFFSET, G_LENGTH, NULL},
     {GARB_OBJECT_FIT, G_KEYWORDS, kObjectFit}, {GARB_OBJECT_POSITION, G_POSITION, NULL},
@@ -4706,6 +4711,7 @@ static const struct {
     {"-webkit-flex-wrap", "flex-wrap", true},
     {"-webkit-justify-content", "justify-content", true},
     {"-webkit-order", "order", true},
+    {"-webkit-appearance", "appearance", true},
 };
 
 // CSS Logical 1's flow-relative longhands (§ 4) and the border sides'

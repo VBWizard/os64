@@ -1126,7 +1126,7 @@ static void fi_controls(bool modern) {
     "for(const id of ids){const e=document.getElementById(id),r=x=>x.relatedTarget?x.relatedTarget.id:'-';" \
     "e.addEventListener('focus',x=>L(id+':focus:'+r(x)));e.addEventListener('blur',x=>L(id+':blur:'+r(x)))}}</script>"
 /* A child's log and W, and its inputs as 100 by 25 blocks from its top. */
-#define FI_W_CHILD "<style>html,body{margin:0}input{display:block;width:100px;height:25px;margin:0;border:0}</style>" \
+#define FI_W_CHILD "<style>html,body{margin:0}input{display:block;width:100px;height:25px;margin:0;border:0;padding:0}</style>" \
     "<script>function L(s){var o=document.getElementById('log');o.textContent+=(o.textContent?'|':'')+s}</script>" FI_W
 /* The parent's controls p1 (before the frame), p2 and p3 (after it, a frame
  * `e` with no controls between them), 100 by 20 at 400 across. */
