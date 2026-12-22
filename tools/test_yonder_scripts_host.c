@@ -20052,6 +20052,16 @@ static void frames_reveal_cases(void) {
                     "q instanceof w.Promise,q instanceof Promise].join()") &&
           probe_text_is("out","true,false,true,false"),
           "frames reveal: a frame's member makes its promise in the frame's realm");
+    // A detached target in an idle frame scrolls nothing and still owes
+    // the frame's view step, so the frame's next turn settles it with
+    // nothing else to do.
+    frames_scripts_settle();
+    check(a!=NULL && !a->frame_view_owed, "frames reveal: the frame is idle, owing no view step");
+    check(frames_js("var w=document.getElementById('a').contentWindow;w.document.createElement('p').scrollIntoView()"
+                    ".then(function(){document.getElementById('out').textContent='detached settled'})"),
+          "frames reveal: the page asks for a detached target in the frame's document");
+    frames_scripts_settle();
+    check(probe_text_is("out","detached settled"), "frames reveal: an idle frame's detached target settles");
     // checkVisibility in a frame: its own document's facts, and false in
     // every way once its frame element is not rendered in the page.
     check(frames_js("var f=document.getElementById('a'),e=f.contentDocument.getElementById('far'),V={checkVisibilityCSS:true};"
@@ -20084,16 +20094,6 @@ static const char *siv_page_press(const char *button, const char *row) {
 static void scroll_into_view_page_cases(void) {
     char *page=classic_source("tools/pages","scroll-into-view.html");
     char *frame=classic_source("tools/pages","scroll-into-view-frame.html");
-    // A detached target in an idle frame scrolls nothing and still owes
-    // the frame's view step, so the frame's next turn settles it with
-    // nothing else to do.
-    frames_scripts_settle();
-    check(a!=NULL && !a->frame_view_owed, "frames reveal: the frame is idle, owing no view step");
-    check(frames_js("var w=document.getElementById('a').contentWindow;w.document.createElement('p').scrollIntoView()"
-                    ".then(function(){document.getElementById('out').textContent='detached settled'})"),
-          "frames reveal: the page asks for a detached target in the frame's document");
-    frames_scripts_settle();
-    check(probe_text_is("out","detached settled"), "frames reveal: an idle frame's detached target settles");
     if (page==NULL || frame==NULL) { free(page); free(frame); return; }
     fake_answer(NULL,"https://fixture.test/scroll-into-view-frame.html",200,"Content-Type: text/html\r\n",frame);
     frames_load_page(page,"https://fixture.test/scroll-into-view.html",true);
