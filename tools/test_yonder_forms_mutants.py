@@ -29,6 +29,7 @@ args.logs.mkdir(parents=True, exist_ok=True)
 root = pathlib.Path(subprocess.check_output(['git', 'rev-parse', '--show-toplevel'], text=True).strip())
 YONDER = 'userland/apps/yonder/yonder.c'
 UI = 'userland/libos64/ui.c'
+TEXT = 'userland/libos64/ui_text.c'
 PAINT_CASES = 'YONDER_FORMS_PAINT_ONLY=1 bash tools/test_yonder_scripts_host.sh'
 COST_CASES = 'YONDER_FORMS_COST_ONLY=1 bash tools/test_yonder_scripts_host.sh'
 
@@ -79,6 +80,25 @@ mutants = [
     ('the-entry-paints-a-stray-widget', UI, PAINT_CASES,
      ' || w->cls->paint == 0 || !belongs_to(ui, w))',
      ' || w->cls->paint == 0)'),
+    # The placeholder (P2).
+    ('a-placeholder-is-not-handed', YONDER, PAINT_CASES,
+     '        field_placeholder(fw, b);\n',
+     '        (void)field_placeholder;\n'),
+    ('a-placeholder-ignores-its-colour', YONDER, PAINT_CASES,
+     '    uint32_t colour = b->style->placeholder_color,',
+     '    uint32_t colour = FLOW_PLACEHOLDER_GREY,'),
+    ('a-date-takes-a-placeholder', YONDER, PAINT_CASES,
+     '        return c->element == OS64_PAGE_EL_INPUT;\n    default:\n        return false;',
+     '        return c->element == OS64_PAGE_EL_INPUT;\n    default:\n        return true;'),
+    ('a-placeholder-keeps-its-line-breaks', YONDER, PAINT_CASES,
+     "        if (*from != '\\n' && *from != '\\r')\n            want[n++] = *from;",
+     '        want[n++] = *from;'),
+    ('a-placeholder-shows-over-a-value', TEXT, PAINT_CASES,
+     '\tif (tf->len == 0 && tf->placeholder_len > 0 &&\n',
+     '\tif (tf->placeholder_len > 0 &&\n'),
+    ('an-empty-fields-geometry-takes-the-slot', TEXT, PAINT_CASES,
+     '\tif (tf->len == 0)\n\t\treturn OS64_FONT_OK;\n\treturn os64_ui_run_resolve',
+     '\treturn os64_ui_run_resolve'),
     # A field's marks spread by its filters.
     ('a-blurred-fields-marks-are-not-spread', YONDER, PAINT_CASES,
      '    if (filtered)\n        flow_box_marks(fw->page->tree, b, page_scroll(fw->page), ghost_spread_mark, fw->page);',

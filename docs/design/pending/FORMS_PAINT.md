@@ -179,9 +179,9 @@ from it.
 
 | State | Drawn | Takes the focus and keys |
 |---|---|---|
-| unfocused, empty | the widget at the field's place in paint order: the theme's box. No placeholder yet (P2). Later boxes paint over it | yes |
-| unfocused, with text | the widget at its place draws the value; later boxes, translucent or not, paint over it | yes |
-| focused, empty | the widget at its place draws the caret | yes |
+| unfocused, empty | the widget at the field's place in paint order: the theme's box and the placeholder, if the element has one its type takes, in its `::placeholder` colour. Later boxes paint over it | yes |
+| unfocused, with text | the widget at its place draws the value and no placeholder; later boxes, translucent or not, paint over it | yes |
+| focused, empty | the widget at its place draws the placeholder and the caret | yes |
 | focused, with text | the widget draws the value, selection and caret at its place; a later label paints over them (fp1 A) | yes |
 | disabled | libui's disabled theme at its place; a press on it is swallowed, as libui swallows one on a disabled widget it hits. P3 draws Chrome's disabled look | no |
 | readonly | the same as disabled, grey, as before P1. P3 makes it a normal field, focusable and selectable, not editable | no (P3: yes) |
@@ -202,6 +202,20 @@ from it.
 - **P2, the placeholder**, drawn by the field's painter while the value is
   empty, focused or not, in `::placeholder`'s colour, else the UA's grey.
   Acceptance: t12 row 5 and fp1 D.
+  *As built:* libflow lays each element's `::placeholder` rules over the
+  UA grey (`FLOW_PLACEHOLDER_GREY`, Chrome's #757575) into
+  `flow_style_t.placeholder_color`; libgarb files the rules for `input`
+  and `textarea` and matches no `:placeholder-shown`. yonder hands a
+  ghost its placeholder at each placement (`field_placeholder`): the
+  attribute for a `<textarea>` and the text-like input types it applies
+  to, its line breaks taken out, cut at a character's start to the
+  511 bytes its `FormWidget` keeps for the field to read, and a colour that is not opaque laid over the
+  field's paper, since the field draws its text opaque; the widget is
+  told only when the text or the colour changed. libui's field
+  (`os64_ui_textfield_placeholder`) draws it from its start while the
+  value is empty, in the run slot the value's would use, and stages it
+  at a font change, so a paint of an empty field lays nothing out.
+  Its font and a textarea's lines are DEBTS rows.
 - **P3, the field's look from its CSS**: the page's `frame()` draws the
   border and background and the widget only the content box's text,
   selection and caret; colour and font from the computed style; disabled
