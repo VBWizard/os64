@@ -249,7 +249,9 @@ all three, through providers that do not have them. A binding whose view
 has no `reveal` scrolls the viewport alone to the geometry provider's
 rectangle. The call returns `Promise<ScrollResult>` and the promise
 resolves with `{interrupted: false}` at the binding's next view step
-(`os64_dom_view_owed` asks the host for one whatever moved).
+(the view provider's `step_owed` tells the host one is owed for each
+promise kept, whatever moved and whatever the target, and
+`os64_dom_view_owed` answers a host that asks).
 `scrollIntoViewIfNeeded` (slice 5) is planned on the same verb, with a test
 of its own for whether the rectangle is wholly inside each container.
 

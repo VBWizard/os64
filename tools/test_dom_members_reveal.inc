@@ -1,7 +1,8 @@
 /* ELEMENT.SCROLLINTOVIEW (MEMBERS.md § scrollIntoView; slice 4a's design
  * state § 3.1 and its lifecycle table): the argument converted as WebIDL
  * converts the union, one `reveal` call a scroll, the promise settled at
- * the binding's next view step and not before, a step owed whatever moved,
+ * the binding's next view step and not before, a step owed whatever moved
+ * and the host told so for each promise kept, whatever its target,
  * no call for a target outside the window's tree and one for a connected
  * element with no box, a rejected promise for a bad enum or a failed
  * scroll, the budget's stop thrown and never taken as a rejection, the
@@ -10,7 +11,7 @@
 
 typedef struct {
     ViewFake view;
-    unsigned reveals;
+    unsigned reveals, steps_owed;
     os64_dom_reveal_t how;
     const os64_html_node_t *element;
     bool unlaid;    /* answer that no current layout could be made */
@@ -25,6 +26,11 @@ static bool fake_reveal(void *opaque, const os64_html_node_t *element, const os6
     r->element = element;
     cost->layouts = 1;
     return !r->unlaid;
+}
+
+static void fake_reveal_owed(void *opaque)
+{
+    ((RevealFake *)opaque)->steps_owed++;
 }
 
 static void fake_reveal_read(void *opaque, os64_dom_view_t *out)
@@ -64,7 +70,8 @@ static void members_reveal_cases(void)
         "members: scrollIntoView with no view");
     dom_script(&f, MEMBERS_ASSERT "assert(got.join()==='true',got.join());", "members: settled with no view");
     RevealFake r = {.view = {.view = {800, 457, 800, 500, 0, 0, false, false}}};
-    os64_dom_view_provider_t provider = {fake_reveal_read, fake_reveal_scroll, &r, NULL, false, NULL, fake_reveal};
+    os64_dom_view_provider_t provider = {fake_reveal_read, fake_reveal_scroll, &r, NULL, false, NULL, fake_reveal,
+                                         fake_reveal_owed};
     os64_dom_set_view(f.binding, &provider);
     while (reveal_step(&f)) {}
     check(!os64_dom_view_owed(f.binding), "members: no step owed before a call");
@@ -99,18 +106,19 @@ static void members_reveal_cases(void)
     while (reveal_step(&f)) {}
     check(!os64_dom_view_owed(f.binding), "members: the step pays what the calls owed");
     /* A target outside the window's tree (detached, or an element of a
-     * document of its own) asks the host nothing; a connected element with
+     * document of its own) asks the host for no scroll; a connected element with
      * no box is asked about, since knowing it has none takes the layout.
      * Each promise settles at the step. */
-    unsigned asked = r.reveals;
+    unsigned asked = r.reveals, owed = r.steps_owed;
     dom_script(&f, "globalThis.gone=[];document.createElement('div').scrollIntoView().then(()=>gone.push('detached'));"
                "document.implementation.createHTMLDocument('x').body.scrollIntoView()"
                ".then(()=>gone.push('own document'));var n=document.createElement('div');n.id='none';"
                "n.style.display='none';document.body.appendChild(n);n.scrollIntoView().then(()=>gone.push('no box'));",
                "members: scrollIntoView outside the window's tree");
     check(r.reveals == asked + 1 && r.element == native_id(f.document->document, "none"),
-          "members: a target outside the window's tree asks the host nothing, a connected one with no box is asked");
+          "members: a target outside the window's tree asks no scroll, a connected one with no box is asked");
     check(os64_dom_view_owed(f.binding), "members: and every promise waits for the step");
+    check(r.steps_owed == owed + 3, "members: each promise kept tells the host a step is owed, whatever its target");
     dom_script(&f, MEMBERS_ASSERT "assert(gone.join()==='',gone.join());", "members: pending until the step");
     while (reveal_step(&f)) {}
     dom_script(&f, MEMBERS_ASSERT "assert(gone.join()==='detached,own document,no box',gone.join());"
@@ -118,10 +126,12 @@ static void members_reveal_cases(void)
     /* A failure making the scroll rejects: scrollIntoView never throws a
      * catchable error. */
     r.unlaid = true;
+    owed = r.steps_owed;
     dom_script(&f, MEMBERS_ASSERT "globalThis.unlaid=[];var p=document.body.scrollIntoView();"
                "assert(p instanceof Promise,'a promise, not a throw');p.then(()=>unlaid.push('resolved'),e=>unlaid.push(e.name));",
                "members: no layout to be had");
     r.unlaid = false;
+    check(r.steps_owed == owed, "members: a rejected promise owes no step");
     dom_script(&f, MEMBERS_ASSERT "assert(unlaid.join()==='InvalidStateError',unlaid.join());",
                "members: no layout to be had rejects with InvalidStateError");
     while (reveal_step(&f)) {}

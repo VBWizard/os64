@@ -1247,8 +1247,8 @@ static JSValue reveal(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *e
     return JS_UNDEFINED;
 }
 
-// The promise's resolving function kept for the next view step. 0, or -1
-// with the exception pending.
+// The promise's resolving function kept for the next view step, which the
+// host is told it owes (step_owed). 0, or -1 with the exception pending.
 static int reveal_keep(os64_dom_t *dom, JSContext *ctx, JSValue resolve)
 {
     if (dom->reveals == NULL || JS_IsUndefined(dom->reveals->value)) {
@@ -1268,15 +1268,20 @@ static int reveal_keep(os64_dom_t *dom, JSContext *ctx, JSValue resolve)
     }
     if (JS_SetPropertyUint32(ctx, dom->reveals->value, dom->reveals_owed, resolve) < 0) return -1;
     dom->reveals_owed++;
+    if (dom->view.step_owed != NULL && d_provider_enter(dom)) {
+        dom->view.step_owed(dom->view.opaque);
+        d_provider_leave(dom);
+    }
     return 0;
 }
 
 /* Element.scrollIntoView: the scroll made at once, the promise settled at
  * the binding's next view step, after its resize and scroll events, which
  * is where Chrome settles it (after the scroll's end); a step is owed for
- * it whether or not anything moved (os64_dom_view_owed). A binding with no
+ * it whether or not anything moved, which the host is told (step_owed) and
+ * may ask (os64_dom_view_owed). A binding with no
  * view settles at once. A target outside the window's tree (detached, or
- * in a document of its own) asks the host nothing and settles at the step;
+ * in a document of its own) makes no scroll and settles at the step;
  * a connected element with no box is asked about, since knowing it has
  * none takes the layout. A failure, in converting the argument or in
  * making the scroll (the host's service inactive, no layout to be had),

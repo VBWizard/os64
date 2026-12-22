@@ -1051,15 +1051,21 @@ typedef struct {
      * host goes on to show the frame's box, the element's rectangle in it,
      * in the documents above it, to the window's, across origins as the
      * standard's walk does. `how->nearest` stops at the nearest container
-     * (the view, when there is none). The host owes the binding a view step
-     * after the call whether or not anything moved: the promise settles
-     * there. The binding asks only for an element in its window's tree; one
+     * (the view, when there is none). The promise settles at the view step
+     * `step_owed` asks for, whether or not anything moved. The binding asks
+     * only for an element in its window's tree; one
      * with no box (which the layout is needed to know) moves nothing and
      * answers true. False when no current layout could be made. NULL: the
      * view alone is scrolled, by `scroll`, to show the element's
      * rectangle. */
     bool (*reveal)(void *opaque, const os64_html_node_t *element, const os64_dom_reveal_t *how,
                    os64_dom_geometry_stats_t *cost);
+    /* A view step is owed whatever the view does: a scrollIntoView promise
+     * was kept, whatever its target (one outside the window's tree asks
+     * `reveal` nothing). Called while the script that made it runs; the
+     * host offers os64_dom_view_step for this binding after it, and does
+     * not enter JS here. NULL: the host asks os64_dom_view_owed. */
+    void (*step_owed)(void *opaque);
 } os64_dom_view_provider_t;
 /* Copied; NULL removes it, after which the view reads as zeros and a
  * scroll moves nothing. The callbacks are owner-thread and must not enter

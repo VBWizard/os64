@@ -6273,7 +6273,8 @@ static void loop_view_scroll(void) {
 /* scrollIntoView (MEMBERS.md § scrollIntoView's seam): the view moves to
  * the element by its alignment, a box it is scrolled inside moves first,
  * and the promise settles at the view step after the scroll event, asked
- * for by the call alone on a page that is otherwise idle. */
+ * for by the call alone on a page that is otherwise idle, a detached
+ * target's as well. */
 static void loop_view_reveal(void) {
     loop_page("<style>body{margin:0;height:3000px}#box{height:100px;overflow:auto}"
         "#t{position:absolute;top:1500px;height:40px;width:10px}</style>"
@@ -6297,6 +6298,12 @@ static void loop_view_reveal(void) {
     int32_t i=box!=NULL && g.page.tree!=NULL ? flow_scroller_for(g.page.tree,box) : -1;
     check(i>=0 && flow_scroll_at(g.page.tree,i).y>300 && g.sy>0,
           "reveal: the scroller shows its element, then the view the scroller");
+    // A detached target scrolls nothing and still owes the step, which an
+    // otherwise idle page takes.
+    check(view_turns() && yonder_scripts_address(g.page.scripts,"javascript:void(document.createElement('p')"
+              ".scrollIntoView().then(function(){document.getElementById('out').textContent='detached settled'}))",NULL) &&
+          view_turns() && probe_text_is("out","detached settled"),
+          "reveal: a detached target's promise settles on an idle page");
     loop_drop();
 }
 /* checkVisibility over yonder's style facts (script_text_style). */
@@ -20012,8 +20019,8 @@ static void fnav_asker_load(const char *html) {
 /* scrollIntoView in a frame (view_reveal's climb): the frame's view moves
  * to the element, then the page's view to where the element shows in the
  * frame's box; with container "nearest" the frame's view alone. The
- * frame's promise settles at its own view step. Then checkVisibility on
- * the same frame. */
+ * frame's promise settles at its own view step, a detached target's in an
+ * idle frame as well. Then checkVisibility on the same frame. */
 static void frames_reveal_cases(void) {
     if (!s_frames_switch) return;
     fnav_asker_load("<style>body{margin:0}</style><p id=out>-</p><div style='height:2000px'></div>"
@@ -20077,6 +20084,16 @@ static const char *siv_page_press(const char *button, const char *row) {
 static void scroll_into_view_page_cases(void) {
     char *page=classic_source("tools/pages","scroll-into-view.html");
     char *frame=classic_source("tools/pages","scroll-into-view-frame.html");
+    // A detached target in an idle frame scrolls nothing and still owes
+    // the frame's view step, so the frame's next turn settles it with
+    // nothing else to do.
+    frames_scripts_settle();
+    check(a!=NULL && !a->frame_view_owed, "frames reveal: the frame is idle, owing no view step");
+    check(frames_js("var w=document.getElementById('a').contentWindow;w.document.createElement('p').scrollIntoView()"
+                    ".then(function(){document.getElementById('out').textContent='detached settled'})"),
+          "frames reveal: the page asks for a detached target in the frame's document");
+    frames_scripts_settle();
+    check(probe_text_is("out","detached settled"), "frames reveal: an idle frame's detached target settles");
     if (page==NULL || frame==NULL) { free(page); free(frame); return; }
     fake_answer(NULL,"https://fixture.test/scroll-into-view-frame.html",200,"Content-Type: text/html\r\n",frame);
     frames_load_page(page,"https://fixture.test/scroll-into-view.html",true);

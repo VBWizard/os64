@@ -1376,8 +1376,9 @@ typedef struct Page {
     uint64_t frames_version;
     // A FRAME'S VIEW STEP (frame_view_owe): set when something its scripts
     // hear through its view may have moved (its laid size, zoom or
-    // settings, its scroll), cleared once its binding's view step has no
-    // event left; at its root, `frames_view_owed` counts the frames set.
+    // settings, its scroll) or a scrollIntoView promise waits on it,
+    // cleared once its binding's view step has no event left; at its
+    // root, `frames_view_owed` counts the frames set.
     bool frame_view_owed;
     int32_t frames_view_owed;
     // The fragment of the address it committed or its fragment navigation
@@ -4569,7 +4570,8 @@ static uint64_t s_frames_view_reads, s_frames_view_steps;
 
 // Something frame `c`'s scripts hear through its view may have moved: its
 // laid size, zoom or settings (frame_lay_out), or its scroll
-// (frame_scroll_set). Marked here and counted at its root, so its view
+// (frame_scroll_set); or a scrollIntoView promise waits on its view step
+// (view_step_owed). Marked here and counted at its root, so its view
 // step runs in a turn of its once due (frame_view_due, frame_view_turn),
 // and a tree with nothing marked asks no frame's view. A frame whose host
 // cannot take a turn (none, or ended with its root's retire) is never
@@ -23677,6 +23679,7 @@ static bool view_scroll_element(void *opaque, const os64_html_node_t *element, d
                                 os64_dom_geometry_stats_t *cost);
 static bool view_reveal(void *opaque, const os64_html_node_t *element, const os64_dom_reveal_t *how,
                         os64_dom_geometry_stats_t *cost);
+static void view_step_owed(void *opaque);
 static size_t script_hit(void *, double, double, const os64_html_node_t **, size_t, os64_dom_geometry_stats_t *);
 static const os64_html_node_t *element_in(Page *p, const flow_box_t *b, int32_t dx, int32_t dy,
                                           const os64_html_node_t **link, const os64_html_node_t **boxed);
@@ -24109,7 +24112,7 @@ static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state
         .kept_module = script_kept_module,
         .activate = script_activate, .write = script_write, .now_ms = script_now, .geometry = script_geometry, .svg_hit = script_svg_hit, .hit = script_hit, .text_rects = script_text_rects,
         .intersections = script_intersections, .resizes = script_resizes, .opaque = doc,
-        .view = {view_read, view_scroll, doc, view_scroll_element, false, view_position, view_reveal}, .computed = script_computed, .text_style = script_text_style,
+        .view = {view_read, view_scroll, doc, view_scroll_element, false, view_position, view_reveal, view_step_owed}, .computed = script_computed, .text_style = script_text_style,
         .draw_image_observer = s_ledger == YONDER_LEDGER_PROFILE ? count_image_draw : NULL,
         .images={canvas_source,canvas_source_release,doc,image_sources_update,canvas_source_answers},
         .media = {(void *)(uintptr_t)serial, media_open, media_close, media_play, media_pause, media_seek,
@@ -27788,6 +27791,17 @@ static bool view_scroll_element(void *opaque, const os64_html_node_t *element, d
     return true;
 }
 
+// A view step owed to the binding of the document `opaque` (the view
+// provider's step_owed; dom.h): a scrollIntoView promise waits on it,
+// whatever its target. A frame's is marked for its turn (frame_view_owe);
+// the root's the loop asks for itself (os64_dom_view_owed).
+static void view_step_owed(void *opaque)
+{
+    Page *frame = opaque != page_doc(&g.page) ? frame_of_doc(opaque) : NULL;
+    if (frame != NULL)
+        frame_view_owe(frame);
+}
+
 // scrollIntoView's door (the view provider's reveal; dom.h): the page on
 // screen's layout made current, or a frame's (frame_current), then in each
 // Page from the element's up to its root: libflow's walk asks every box the
@@ -27801,9 +27815,8 @@ static bool view_scroll_element(void *opaque, const os64_html_node_t *element, d
 // when there is none, and climbs no further. A page not yet shown, a frame
 // with nothing laid out, and an element with no box move nothing and answer
 // true; the page on screen with no layout to be had answers false, as its
-// other reads do (read_unlaid_answers). The element's binding is owed a
-// view step whatever moved: a frame's through frame_view_owe, the root's
-// through os64_dom_view_owed, which the loop's deadline offers.
+// other reads do (read_unlaid_answers). The view step the promise waits on
+// is asked for by its keeping (view_step_owed), whatever moved.
 static bool view_reveal(void *opaque, const os64_html_node_t *element, const os64_dom_reveal_t *how,
                         os64_dom_geometry_stats_t *cost)
 {
@@ -27813,8 +27826,6 @@ static bool view_reveal(void *opaque, const os64_html_node_t *element, const os6
         return false;
     if (p != &g.page && frame == NULL)
         return true;
-    if (frame != NULL)
-        frame_view_owe(frame);
     flow_env_t env;
     if (layout_current(opaque, &env, &cost->layouts, &cost->elapsed_us) == NULL)
         return read_unlaid_answers(opaque);
