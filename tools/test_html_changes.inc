@@ -67,6 +67,46 @@ static void t_change_log(void)
     check(live==start_live,"log: identities and payloads released");
 }
 
+/* STATE BITS AND THE SPARES (html.h, ELEMENT STATE; dom.c THE SPARES): a
+ * state change names the bits that moved, other STATE changes name none,
+ * and once the log has let go of plain entries a run of state changes
+ * allocates nothing, as a focus move must not (FOCUS.md § 6). */
+static void t_change_log_state(void)
+{
+    size_t start_live = live;
+    os64_html_document_t *d = parse("<body><input id=a><input id=b>");
+    HNode *a = id_in(d, "a"), *b = id_in(d, "b");
+    os64_html_reader_t *r = os64_html_reader_new(d, os64_html_version(d));
+    const os64_html_change_entry_t *entries = NULL;
+    check(r && os64_html_set_state(d, a, OS64_HTML_STATE_FOCUS | OS64_HTML_STATE_FOCUS_WITHIN) == 0 &&
+              os64_html_set_state(d, a, OS64_HTML_STATE_FOCUS_WITHIN) == 0,
+          "state: focus bits are bits set_state takes");
+    check(os64_html_set_state(d, a, 1u << 7) == OS64_HTML_BAD_ARGUMENT, "state: an unnamed bit is refused");
+    check(os64_html_changes(r, &entries) == 2 && entries->kind == OS64_HTML_CHANGE_STATE &&
+              entries->state_moved == (OS64_HTML_STATE_FOCUS | OS64_HTML_STATE_FOCUS_WITHIN) &&
+              entries->next->state_moved == OS64_HTML_STATE_FOCUS,
+          "state: each entry names the bits that moved");
+    check(os64_html_touch(d, a) == 0 && os64_html_changes(r, &entries) == 1 && entries->state_moved == 0,
+          "state: touch names no bits");
+    // Warm the spares: two moves, read, so the log lets their entries go.
+    for (int i = 0; i < 2; i++) {
+        (void)os64_html_set_state(d, a, i % 2 ? OS64_HTML_STATE_FOCUS : 0);
+        (void)os64_html_set_state(d, b, i % 2 ? 0 : OS64_HTML_STATE_FOCUS);
+        (void)os64_html_changes(r, &entries);
+    }
+    size_t allocs = allocations, arena = d->arena_bytes;
+    for (int i = 0; i < 20; i++) {
+        (void)os64_html_set_state(d, a, i % 2 ? OS64_HTML_STATE_FOCUS : 0);
+        (void)os64_html_set_state(d, b, i % 2 ? 0 : OS64_HTML_STATE_FOCUS);
+        check(os64_html_changes(r, &entries) == 2, "state: each move is read");
+    }
+    check(allocations == allocs && d->arena_bytes == arena, "state: a steady run of moves allocates nothing");
+    os64_html_reader_free(r);
+    check(os64_html_changes_bytes(d) == 0 && d->arena_bytes < arena, "state: the last reader frees the spares");
+    os64_html_document_free(d);
+    check(live == start_live, "state: everything released");
+}
+
 /* MERGING (dom.c, log_merge): an attribute set again or a text replaced
  * again takes the place of its entry, moved to the tail, unless a CHILDREN
  * entry lies after it. */

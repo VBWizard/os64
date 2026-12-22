@@ -739,6 +739,44 @@ static void log_refs(HDoc *d, const os64_html_change_entry_t *e, bool add)
     for (size_t i = 0; i < e->nadded; ++i) log_ref(d, e->added[i], add);
     for (size_t i = 0; i < e->nremoved; ++i) log_ref(d, e->removed[i], add);
 }
+/* THE SPARES (HDoc.log_spares): a plain entry, one with no names and no
+ * node arrays, is all an HChange and nothing after it, so one the log lets
+ * go of serves the next plain change as it is. */
+#define LOG_SPARES 32
+static bool log_plain(const os64_html_change_entry_t *e)
+{
+    return e->nadded == 0 && e->nremoved == 0 && !e->attr_name && !e->attr_ns && !e->attr_local;
+}
+static void log_let_go(HDoc *d, HChange *c)
+{
+    if (d->log_nspares < LOG_SPARES && log_plain(&c->entry)) {
+        c->prev = d->log_spares;
+        d->log_spares = c;
+        d->log_nspares++;
+        return;
+    }
+    h_free(d, c);
+}
+static HChange *log_spare_take(HDoc *d)
+{
+    HChange *c = d->log_spares;
+    if (!c) return NULL;
+    d->log_spares = c->prev;
+    d->log_nspares--;
+    // log_change writes every field of the entry but its link.
+    c->entry.next = NULL;
+    c->prev = NULL;
+    return c;
+}
+static void log_spares_free(HDoc *d)
+{
+    while (d->log_spares) {
+        HChange *c = d->log_spares;
+        d->log_spares = c->prev;
+        h_free(d, c);
+    }
+    d->log_nspares = 0;
+}
 static void log_drop(HDoc *d)
 {
     HChange *c = d->log_head;
@@ -757,7 +795,7 @@ static void log_drop(HDoc *d)
     if (c->entry.version > d->log_floor) d->log_floor = c->entry.version;
     d->log_bytes -= c->bytes;
     log_refs(d, &c->entry, false);
-    h_free(d, c);
+    log_let_go(d, c);
 }
 /* A reader whose version is below the floor is LOST: its next read answers
  * -1 whatever the log holds, so it holds nothing back. The entries are kept
@@ -809,6 +847,7 @@ void os64_html_reader_free(os64_html_reader_t *r)
     *at = r->next;
     h_free(d, r);
     log_prune(d);
+    if (!d->readers) log_spares_free(d);
     d_collect(d);
 }
 int64_t os64_html_changes(os64_html_reader_t *r, const os64_html_change_entry_t **out)
@@ -1088,7 +1127,7 @@ static void log_merge(HDoc *d, const os64_html_change_t *c)
     if (next) next->prev = prev; else d->log_tail = prev;
     d->log_bytes -= at->bytes;
     log_refs(d, &at->entry, false);
-    h_free(d, at);
+    log_let_go(d, at);
 }
 static void log_change(HDoc *d, const os64_html_change_t *c)
 {
@@ -1123,17 +1162,20 @@ static void log_change(HDoc *d, const os64_html_change_t *c)
     }
     if (bytes > cap) { log_lost(d); return; }
     while (d->log_head && bytes > cap - d->log_bytes) log_drop(d);
-    int64_t why = OS64_HTML_OK;
-    size_t before = d->pub.arena_bytes;
-    HChange *copy = d_alloc(d, bytes, &why);
-    if (!copy) { log_lost(d); return; }
-    copy->bytes = d->pub.arena_bytes - before;
+    HChange *copy = bytes == sizeof(HChange) ? log_spare_take(d) : NULL;
+    if (!copy) {
+        int64_t why = OS64_HTML_OK;
+        size_t before = d->pub.arena_bytes;
+        copy = d_alloc(d, bytes, &why);
+        if (!copy) { log_lost(d); return; }
+        copy->bytes = d->pub.arena_bytes - before;
+    }
     /* Include the allocator's header in the cap, without duplicating its
      * private layout. A refused log never refuses the mutation itself. */
     while (d->log_head && copy->bytes > cap - d->log_bytes) log_drop(d);
     if (copy->bytes > cap) { h_free(d, copy); log_lost(d); return; }
     os64_html_change_entry_t *e = &copy->entry;
-    e->version = d->version; e->kind = c->kind; e->target = c->target;
+    e->version = d->version; e->kind = c->kind; e->target = c->target; e->state_moved = c->state_moved;
     e->previous_sibling = c->previous_sibling; e->next_sibling = c->next_sibling;
     e->nadded = c->nadded; e->nremoved = c->nremoved;
     const HNode **nodes = (const HNode **)(copy + 1);
@@ -2591,8 +2633,9 @@ int64_t os64_html_set_state(os64_html_document_t *doc, HNode *e, uint8_t state)
         return OS64_HTML_BAD_ARGUMENT;
     if (e->state != state) {
         d_version_advance(d);
+        uint8_t moved = (uint8_t)(e->state ^ state);
         e->state = state;
-        os64_html_change_t change = {.kind = OS64_HTML_CHANGE_STATE, .target = e};
+        os64_html_change_t change = {.kind = OS64_HTML_CHANGE_STATE, .target = e, .state_moved = moved};
         log_change(d, &change);
     }
     return OS64_HTML_OK;

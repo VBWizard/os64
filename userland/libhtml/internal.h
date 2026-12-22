@@ -129,6 +129,15 @@ struct HDoc {
     size_t log_bytes, log_limit;
     uint64_t log_floor;
     bool log_limited;
+    /* Plain entries the log let go of (no names, no node arrays: a STATE
+     * or a TEXT change), kept for the next plain change so that a focus
+     * move, a few STATE changes, allocates nothing in steady state
+     * (dom.c log_spare_take). At most LOG_SPARES; past that an entry is
+     * freed, and with none kept log_change allocates as for any entry.
+     * Linked through `prev`; freed when the last reader goes. Their bytes
+     * stay charged to the arena, not to log_bytes. */
+    HChange *log_spares;
+    uint32_t log_nspares;
     /* Each shadow root's slot assignment as last computed, and as last
      * reported to os64_html_slot_changes (shadow.c): open-addressed tables
      * keyed by the root. `slot_dirty` lists the roots a change may have
