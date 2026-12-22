@@ -1859,6 +1859,27 @@ static void wa_tr_script_clocks(void)
     p2b_advance(16);
     wa_step(&f, "web animations: script clocks: s04 goes");
 
+    /* s04 again, its record gone from the list with no cancel listed (a
+     * frame settled it while no step was owed): its CSSTransition is
+     * judged by its last listing, running back past its end and so not
+     * over, and is cancelled, idle as in Chrome. */
+    p2b_advance(100);
+    r = wa_tr_add(88, two, "opacity", (double)p2b_ms - 10, (double)p2b_ms, 0, 1000);
+    wa_step(&f, "web animations: script clocks: s04, unlisted, runs");
+    p2b_script(&f, "log.length=0;globalThis.t=document.getElementById('two').getAnimations()[0];"
+                   "t.playbackRate=-1;t.currentTime=1100;",
+               "web animations: script clocks: s04, unlisted, sought past its end at rate -1");
+    p2b_advance(16);
+    wa_step(&f, "web animations: script clocks: s04, unlisted, its seek is seen");
+    p2b_script(&f, "assert(log.join()==='end:two:1'&&t.playState==='running',log.join()+' '+t.playState);",
+               "web animations: script clocks: s04, unlisted, its end, still running back");
+    wa_tr_remove(88);
+    wa_css_version++;
+    p2b_advance(16);
+    wa_step(&f, "web animations: script clocks: s04, unlisted, goes");
+    p2b_script(&f, "assert(t.playState==='idle',t.playState);",
+               "web animations: script clocks: s04, unlisted, its CSSTransition cancelled");
+
     /* A script's own cancel of a clock it reversed (Chrome t15 s05, s05b,
      * s06): sought to 1100 at rate -1 and cancelled before a step, its
      * cancel at 1.1; sought there, a step sending its end, then cancelled,
