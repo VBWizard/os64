@@ -436,7 +436,11 @@ the events (activeElement and the bits agree inside every handler):
   (`os64_dom_key_seen`, told to every binding of the tree, a modifier
   alone included) clear it. A press in one document does not decide
   another's: a press on the parent's button, then the frame's own
-  `focus()` of its field, shows the ring (m8). The element losing focus
+  `focus()` of its field, shows the ring, and so do a press in the frame
+  (on its field or its button) then the parent's script focusing the
+  parent's field, and a press on a parent's button then the parent's
+  script focusing the frame's field (m8, its `xdoc` ways, same-origin and
+  cross-origin where they can be). The element losing focus
   does not decide it (b11).
 - A script's `focus()` that moves the focus into another document, run
   from a timer or a message rather than inside a window event, carries
