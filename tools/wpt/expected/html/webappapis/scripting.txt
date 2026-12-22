@@ -391,8 +391,6 @@ event-loops/raf-from-animation-event-serviced-in-same-rendering-update.html	rAF 
 event-loops/task_microtask_ordering.html	Basic task and microtask ordering
 event-loops/task_microtask_ordering.html	Level 1 bossfight (synthetic click)
 events/body-onload.html	body.onload should set the window.onload handler
-events/compile-event-handler-lexical-scopes-form-owner.html	<div> doesn't have a form owner
-events/compile-event-handler-lexical-scopes-form-owner.html	<input> has a form owner
 events/event-handler-all-global-events.html	onabort: dispatching an Event at a <meta> element must trigger element.onabort
 events/event-handler-all-global-events.html	onabort: must be on the appropriate locations for GlobalEventHandlers
 events/event-handler-all-global-events.html	onabort: the content attribute must be compiled into a function as the corresponding property

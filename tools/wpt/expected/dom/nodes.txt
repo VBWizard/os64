@@ -8406,11 +8406,8 @@ namespaced-attribute-mutations.html	remove a namespaced style attribute preserve
 namespaced-attribute-mutations.html	remove a namespaced style attribute preserves SVG inline style
 namespaced-attribute-mutations.html	replace a namespaced event handler attribute preserves an HTML event handler
 namespaced-attribute-mutations.html	replace a namespaced event handler attribute preserves an SVG event handler
-querySelector-empty-id.html	querySelector attribute matching empty id
-querySelector-id-nth-child.html	querySelector matching #id + constant nth-child()
 querySelector-id-nth-child.html	querySelectorAll matching #id + constant nth-child()
 querySelector-mixed-case.html	Mixed HTML/SVG/MathML tree with various mixed-case attributes
-remove-next-sibling-during-replace-with.html	remove-next-sibling-during-replace-with
 rootNode.html	getRootNode() must return a document fragment when a node is in the fragment
 rootNode.html	getRootNode() must return the context object when it does not have any parent
 rootNode.html	getRootNode() must return the document when a node is in document

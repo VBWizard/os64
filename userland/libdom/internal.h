@@ -1427,11 +1427,8 @@ JSValueConst d_window_this(os64_dom_t *);
 int d_window_identity_prepare(JSContext *, os64_dom_t *, DBrowsingContext *);
 bool d_window_identity_fit(os64_dom_t *);
 bool d_browsing_context_rename(DBrowsingContext *, uint64_t, os64_dom_t *, const char *, size_t);
-/* The global's bootstrap prototypes: the immutable-prototype object a private
- * origin-bearing Window's chain uses (an ordinary one without an origin;
- * undefined selects Object.prototype for the EventTarget prototype's
- * parent), and WindowProperties, the object between Window.prototype and
- * `parent`, which every Window has. */
+/* Bootstrap prototypes for private origin-bearing Windows; undefined selects
+ * Object.prototype for the EventTarget prototype's parent. */
 JSValue d_global_prototype(os64_dom_t *, JSContext *, JSValueConst);
 JSValue d_window_named_prototype(os64_dom_t *, JSContext *, JSValueConst);
 JSValue d_binding_global(os64_dom_t *, JSContext *);
@@ -1478,6 +1475,9 @@ void d_navigation_authority_free(os64_dom_cluster_t *);
  * d_context refuses first, for a member that answers without it. */
 bool d_closed(const os64_dom_t *dom);
 bool d_context(os64_dom_t *dom, JSContext *ctx, const char *abi);
+/* d_context's answer for libdom's own ABI, with nothing thrown: for a hook
+ * whose refusal is an answer of its own rather than an error. */
+bool d_context_usable(os64_dom_t *dom, JSContext *ctx);
 /* Scheduling eligibility is separate from retained-object usability. */
 bool d_activity_eligible(const os64_dom_t *dom);
 bool d_delivery_active(const os64_dom_t *dom);

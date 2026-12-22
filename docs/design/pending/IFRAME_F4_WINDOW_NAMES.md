@@ -2,13 +2,10 @@
 
 Current mutable-name storage, lookup and reset rules are specified in
 [Window.name](IFRAME_F4_WINDOW_NAME.md); layout and immutable-name statements
-below describe this brief's original milestone. Since 2026-12-21 every
-binding's Window has the `WindowProperties` object, origin or none (named
-access to the document's elements is the Window's, not the frames switch's);
-a binding without an origin has no browsing context, so its elements alone
-answer. `WindowProperties` keeps its own immutable prototype link in every
-binding; the other immutable links along the chain (`d_global_prototype`)
-stay origin-bearing.
+below describe this brief's original milestone. A binding without an origin
+(frames off) has no `WindowProperties` between `Window.prototype` and
+`EventTarget.prototype`, and so no named access: DEBTS, "Window named
+access is absent for a binding with no origin", says why and what lifts it.
 
 Implementation PR **#676**, based on merged userland `92dcdc0e`.
 
