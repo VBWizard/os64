@@ -3762,6 +3762,10 @@ typedef struct {
     char text[512];                 // a field's buffer, a button's caption
     char secret[512];               // a password's value: the field shows bullets
     size_t secret_len;
+    // A text field's placeholder as its widget shows it (field_placeholder):
+    // the storage libui's field reads at every paint.
+    char placeholder[512];
+    size_t placeholder_len;
     // A text field's selection and libpage's record of it as each stood
     // when they were last in step, in UTF-16 code units of the value
     // (field_selection_push and _pull): whichever moved since then is the
@@ -19613,6 +19617,70 @@ static void ghosts_spread(void)
     }
 }
 
+// Whether a text control shows a `placeholder` (HTML § 4.10.5.3.10,
+// § 4.10.11): a <textarea>, and an <input> whose type the attribute
+// applies to. A date, a time, a colour or a range drawn as a text field
+// takes none, as the attribute does not apply to them.
+static bool control_has_placeholder(const os64_page_control_t *c)
+{
+    if (c->element == OS64_PAGE_EL_TEXTAREA)
+        return true;
+    switch (c->input) {
+    case OS64_PAGE_INPUT_TEXT:
+    case OS64_PAGE_INPUT_SEARCH:
+    case OS64_PAGE_INPUT_TEL:
+    case OS64_PAGE_INPUT_URL:
+    case OS64_PAGE_INPUT_EMAIL:
+    case OS64_PAGE_INPUT_PASSWORD:
+    case OS64_PAGE_INPUT_NUMBER:
+        return c->element == OS64_PAGE_EL_INPUT;
+    default:
+        return false;
+    }
+}
+
+// A ghost's placeholder, handed to its widget (libui's field draws it while
+// the value is empty, focused or not; FORMS_PAINT.md § 5, P2): the
+// element's `placeholder` attribute with its line breaks taken out, as
+// HTML says for an input's, in the colour its ::placeholder gives
+// (flow_style_t.placeholder_color). The field draws its text opaque, so a
+// colour that is not is laid over the field's paper here. The widget is
+// told only when the text or the colour changed, so a placement repaints
+// nothing and copies nothing. A text longer than the buffer is cut at a
+// character's start. A <textarea>'s line breaks are taken out as well,
+// since the field is one line (DEBTS).
+static void field_placeholder(FormWidget *fw, const flow_box_t *b)
+{
+    const os64_page_control_t *c = os64_page_control(page_model(fw->page), widget_control(fw));
+    const os64_html_attr_t *a = c != NULL && control_has_placeholder(c) ? os64_html_attr(fw->node, "placeholder") : NULL;
+    const char *from = a != NULL && a->value != NULL ? a->value : "";
+    char want[sizeof(fw->placeholder)];
+    size_t n = 0;
+    for (; *from != '\0' && n + 1 < sizeof(want); from++)
+        if (*from != '\n' && *from != '\r')
+            want[n++] = *from;
+    if (((unsigned char)*from & 0xc0) == 0x80) {   // cut inside a character: drop its first bytes too
+        while (n > 0 && ((unsigned char)want[n - 1] & 0xc0) == 0x80)
+            n--;
+        if (n > 0)
+            n--;
+    }
+    want[n] = '\0';
+    uint32_t colour = b->style->placeholder_color, paper = g.ui.theme.field_bg, fg = 0;
+    uint32_t alpha = flow_alpha(colour);
+    for (int shift = 0; shift < 24; shift += 8) {
+        uint32_t ink = (colour >> shift) & 0xff, under = (paper >> shift) & 0xff;
+        fg |= ((ink * alpha + under * (255 - alpha) + 127) / 255) << shift;
+    }
+    os64_ui_textfield_t *tf = &fw->u.field;
+    if (n == fw->placeholder_len && os64_memcmp(want, fw->placeholder, n) == 0 &&
+        (n == 0 || fg == tf->placeholder_fg))
+        return;
+    os64_memcpy(fw->placeholder, want, n + 1);
+    fw->placeholder_len = n;
+    os64_ui_textfield_placeholder(&g.ui, tf, n > 0 ? fw->placeholder : NULL, fg);
+}
+
 // One widget at window rect (x, y, w, h) of box `b`, clipped to `clip` in
 // the window: shown when some of it is in the clip and `reachable` (its
 // control not covered in its own document), hidden otherwise. A ghost is
@@ -19624,6 +19692,8 @@ static void ghosts_spread(void)
 // text scrolls by and where its own marks damage the view, which repaints
 // it there. Its moves mark nothing, since whatever moved it damages the
 // view itself, and it is never hovered, as libui's hit test never finds it.
+// A placement also hands a ghost its placeholder (field_placeholder), since
+// a layout that changes the attribute's text or its colour places it.
 static void control_place(FormWidget *fw, const flow_box_t *b, int64_t x, int64_t y, int32_t w, int32_t h,
                           os64_gui_rect_t clip, bool reachable)
 {
@@ -19644,6 +19714,7 @@ static void control_place(FormWidget *fw, const flow_box_t *b, int64_t x, int64_
         }
         if (fw->w->hidden == reachable)
             control_hidden(fw, !reachable);
+        field_placeholder(fw, b);
         if (g.ui.hover == fw->w)
             os64_ui_clear_hover(&g.ui);
         return;

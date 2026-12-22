@@ -526,9 +526,21 @@ static os64_font_status_t field_prepare(os64_ui_widget_t *w, os64_ui_t *ui)
 	os64_font_status_t status = os64_ui_stage_caption(w, ui);
 	if (status != OS64_FONT_OK)
 		return status;
-	// An empty field stages no run, and its caret is at zero either way.
+	// An empty field's slot holds its placeholder's run (field_paint), so
+	// that is what is staged for it, and a paint in the new face lays
+	// nothing out.
+	if (tf->len == 0 && tf->placeholder_len > 0) {
+		void *run = (void *)0;
+		status = os64_ui_run_layout(ui, ui_role(w, OS64_FONT_ROLE_UI), tf->placeholder,
+		                            tf->placeholder_len, &run);
+		if (status != OS64_FONT_OK)
+			return status;
+		os64_ui_run_release(w->run_staged);
+		w->run_staged = run;
+	}
+	// An empty field's caret is at zero whatever run is staged.
 	line_geom_t g = geom_whole(tf->buf, tf->len);
-	g.run = w->run_staged;
+	g.run = tf->len > 0 ? w->run_staged : (void *)0;
 	int32_t cx = 0;
 	status = geom_caret(&g, tf->cursor, &cx);
 	if (status != OS64_FONT_OK)

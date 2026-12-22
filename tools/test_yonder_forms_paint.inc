@@ -196,6 +196,8 @@ static void fp_box_bar(bool modern);
 static void fp_no_allocation(bool modern);
 static void fp_frame_round(bool modern);
 static void fp_frame_focus(bool modern);
+static void fp_placeholder(bool modern);
+static void fp_frame_placeholder(bool modern);
 static void fp_planes(void);
 static void fp_damage(void);
 static void forms_paint_cases(void)
@@ -208,6 +210,8 @@ static void forms_paint_cases(void)
     fp_box_bar(false);
     fp_no_allocation(true);
     fp_no_allocation(false);
+    fp_placeholder(true);
+    fp_placeholder(false);
     if (s_frames_switch) {
         uint64_t started_cycles = s_started_cycles;
         int64_t started_us = s_started_us, step_was = clock_step;
@@ -216,6 +220,8 @@ static void forms_paint_cases(void)
         fp_frame_round(false);
         fp_frame_focus(true);
         fp_frame_focus(false);
+        fp_frame_placeholder(true);
+        fp_frame_placeholder(false);
         s_started_cycles = started_cycles;
         s_started_us = started_us;
         clock_step = step_was;
@@ -503,6 +509,121 @@ static void fp_entry_keeps(os64_ui_widget_t *w)
     os64_ui_paint_widget_at(&g.ui, &stray, &fp_screen.surf, (os64_gui_rect_t){400, 300, 60, 20}, g.view.bounds);
     check(s_fp_marking_paints == 0 && stray.ui == NULL,
           fp_name(name, sizeof(name), "the entry paints no widget outside the ui's tree"));
+}
+
+/* How many pixels of window rect (x, y, w, h) are within `tol` of `c`. */
+static int32_t fp_count(int32_t x, int32_t y, int32_t w, int32_t h, uint32_t c, int tol)
+{
+    int32_t n = 0;
+    for (int32_t j = y; j < y + h; j++)
+        for (int32_t i = x; i < x + w; i++)
+            n += fp_near(fp_px(i, j), c, tol);
+    return n;
+}
+
+/* The inside of field `fw`'s widget, its border left out: where its text
+ * and its placeholder are drawn. */
+static int32_t fp_ink(const FormWidget *fw, uint32_t c)
+{
+    os64_gui_rect_t r = fw->w->bounds;
+    return fp_count(r.x + 4, r.y + 4, r.w - 8, r.h - 8, c, 16);
+}
+
+/* 9. The placeholder (FORMS_PAINT.md § 5, P2): an empty field draws its
+ * `placeholder` in the user agent's grey, or in its ::placeholder's colour;
+ * focused and empty, too; a typed key hides it and clearing the field shows
+ * it again; a field with a value, and a type the attribute does not apply
+ * to, draw none. A paint of an empty field whose placeholder was drawn
+ * before allocates nothing. The red is rgb(200,0,0), which nothing else on
+ * the page draws. */
+#define FP_RED 0xc80000u
+static void fp_placeholder(bool modern)
+{
+    char name[160];
+    fp_begin("<!doctype html><style>body{margin:0;background:#0f0}"
+             "input{position:absolute;left:20px;width:300px;height:30px;margin:0}"
+             ".r::placeholder{color:rgb(200,0,0)}</style>"
+             "<input id=a style=top:20px placeholder=WWWWWWWW>"
+             "<input id=b class=r style=top:70px placeholder=WWWWWWWW>"
+             "<input id=c class=r style=top:120px placeholder=WWWWWWWW value=x>"
+             "<input id=d class=r type=date style=top:170px placeholder=WWWWWWWW>"
+             "<textarea id=e class=r style=position:absolute;left:20px;top:220px;width:300px;height:30px;margin:0 "
+             "placeholder=WWWW&#10;WWWW></textarea>",
+             modern);
+    FormWidget *a = probe_field("a"), *b = probe_field("b"), *c = probe_field("c"), *d = probe_field("d"),
+               *e = probe_field("e");
+    if (a == NULL || b == NULL || c == NULL || d == NULL || e == NULL) {
+        check(false, fp_name(name, sizeof(name), "the placeholder page's fields have widgets"));
+        fp_end();
+        return;
+    }
+    fp_paint();
+    int32_t grey = fp_ink(a, FLOW_PLACEHOLDER_GREY), red = fp_ink(b, FP_RED);
+    check(grey > 10 && fp_ink(a, FP_RED) == 0,
+          fp_name(name, sizeof(name), "an empty field draws its placeholder in the user agent's grey"));
+    check(red > 10, fp_name(name, sizeof(name), "an empty field draws its placeholder in its ::placeholder's colour"));
+    check(fp_ink(c, FP_RED) == 0, fp_name(name, sizeof(name), "a field with a value draws no placeholder"));
+    check(fp_ink(d, FP_RED) == 0,
+          fp_name(name, sizeof(name), "a date drawn as a text field draws no placeholder, as it takes none"));
+    check(fp_ink(e, FP_RED) > 10 && strchr(e->placeholder, '\n') == NULL && strlen(e->placeholder) == 8,
+          fp_name(name, sizeof(name), "a textarea draws its placeholder, its line break taken out"));
+    if (grey <= 10 || red <= 10)
+        printf("  grey ink %d, red ink %d\n", (int)grey, (int)red);
+    os64_gui_rect_t br = b->w->bounds;
+    fp_click(br.x + br.w - 20, br.y + br.h / 2);
+    fp_paint();
+    check(g.ui.focus == b->w && fp_ink(b, FP_RED) > 10,
+          fp_name(name, sizeof(name), "a focused empty field draws its placeholder"));
+    size_t was = attempts;
+    os64_ui_paint_widget_at(&g.ui, b->w, &fp_screen.surf, b->w->bounds, g.view.bounds);
+    check(attempts == was, fp_name(name, sizeof(name), "a paint of an empty field's placeholder allocates nothing"));
+    fp_key('k', 0x25);
+    fp_paint();
+    check(strcmp(b->text, "k") == 0 && fp_ink(b, FP_RED) == 0,
+          fp_name(name, sizeof(name), "a typed key hides the placeholder"));
+    fp_key(0x08, 0x0e);
+    fp_paint();
+    check(b->text[0] == '\0' && fp_ink(b, FP_RED) > 10,
+          fp_name(name, sizeof(name), "a field typed into and cleared draws its placeholder again"));
+    fp_end();
+}
+
+/* 9 in a frame: the frame's field draws its placeholder in its document's
+ * ::placeholder colour. The frame's content box is 200 by 100 at 104,54. */
+static void fp_frame_placeholder(bool modern)
+{
+    char name[160];
+    Page *a = fi_page("", "https://fixture.test/fp-ph",
+                      "<style>html,body{margin:0;background:#0f0}"
+                      "input{position:absolute;left:10px;top:10px;width:150px;height:30px;margin:0}"
+                      "input::placeholder{color:rgb(200,0,0)}</style><input id=f placeholder=WWWWWW>",
+                      modern);
+    const FormWidget *f = a != NULL ? fi_widget(a, "f") : NULL;
+    if (f == NULL) {
+        check(false, fp_name(name, sizeof(name), "a frame's placeholder: its field has a widget"));
+        frames_load_drop();
+        return;
+    }
+    g.running = true;
+    g.view.cls = &kViewClass;
+    g.root.bounds = g.view.bounds;
+    forms_place();
+    fp_screen = (os64_draw_ctx_t){0};
+    fp_screen.surf.width = fp_screen.surf.pitch_px = 800;
+    fp_screen.surf.height = 600;
+    fp_screen.surf.pixels = os64_calloc(800u * 600u, sizeof(uint32_t));
+    g.paint_cache = yonder_paint_cache_new(32u << 20);
+    g.paint_scratch = yonder_scratch_new();
+    fp_paint();
+    check(fp_ink(f, FP_RED) > 10 && fp_count(104, 54, 200, 100, FP_RED, 16) == fp_ink(f, FP_RED),
+          fp_name(name, sizeof(name), "a frame's empty field draws its placeholder in its ::placeholder colour"));
+    yonder_paint_cache_free(g.paint_cache);
+    g.paint_cache = NULL;
+    yonder_scratch_free(g.paint_scratch);
+    g.paint_scratch = NULL;
+    os64_free(fp_screen.surf.pixels);
+    fp_screen.surf.pixels = NULL;
+    frames_load_drop();
 }
 
 /* 8. No allocation per paint: the field's own paint allocates nothing, and
