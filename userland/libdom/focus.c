@@ -728,10 +728,15 @@ static int person_move(os64_dom_t *dom, JSContext *ctx, const void *arg, os64_js
     return steps(dom, ctx, m->target, m->visible, outcome);
 }
 
-/* A press marks the document's press flag when it focuses something (and
- * clears it when it focuses nothing: Chrome's b09), a key clears it, both
- * before the steps, so a listener's focus() reads the move it is inside.
- * FOCUS_VISIBLE: a key shows it, a press on what takes typing does. */
+/* A press that focuses an element marks the document's press flag and a
+ * key's move clears it, both before the steps, so a listener's focus()
+ * reads the move it is inside. A press that focuses nothing, one that only
+ * lets the focus go or one on the element already focused, leaves the
+ * flag as it was: what decides a script's ring is how the last focus was
+ * made (m10: a press on a button then on the empty page, a script's
+ * focus() shows none; a Tab then the same press, it shows one; a press on
+ * nothing in a fresh page, it shows one, Chrome's b09). FOCUS_VISIBLE: a
+ * key shows it, a press on what takes typing does. */
 os64_js_status_t os64_dom_focus_at(os64_dom_t *dom, const os64_html_node_t *node, os64_dom_focus_how_t how,
                                    bool *ran, os64_js_outcome_t *outcome)
 {
@@ -757,7 +762,7 @@ os64_js_status_t os64_dom_focus_at(os64_dom_t *dom, const os64_html_node_t *node
     /* Nothing to change costs no task: a key to nothing focusable is one. */
     if (how == OS64_DOM_FOCUS_LET_GO ? now != node : blur ? now == NULL : target == NULL || target == now)
         return outcome->status;
-    if (how == OS64_DOM_FOCUS_POINTER) dom->focus_pointer = target != NULL;
+    if (how == OS64_DOM_FOCUS_POINTER && target != NULL) dom->focus_pointer = true;
     else if (how == OS64_DOM_FOCUS_KEY) dom->focus_pointer = false;
     PersonMove move = {target, how == OS64_DOM_FOCUS_KEY || takes_typing(target)};
     return in_task(dom, blur ? "blur" : "focus", (FocusTask){person_move, &move}, ran, outcome);
@@ -783,9 +788,16 @@ bool os64_dom_focus_adopt(os64_dom_t *dom, const os64_html_node_t *node)
     return true;
 }
 
+/* A key clears the press flag and shows the focus where it stands: a
+ * pressed button matches :focus-visible from the first key, a letter or a
+ * modifier alone (m10). Written once, on the key that changes it. */
 void os64_dom_key_seen(os64_dom_t *dom)
 {
-    if (dom != NULL) dom->focus_pointer = false;
+    if (dom == NULL || dom->closed) return;
+    dom->focus_pointer = false;
+    if (dom->focus_visible) return;
+    dom->focus_visible = true;
+    focus_bits(dom, d_focus_now(dom), true);
 }
 
 /* The bits written first, then every other one swept, so a bit that stands

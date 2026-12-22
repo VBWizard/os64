@@ -377,14 +377,23 @@ the events (activeElement and the bits agree inside every handler):
   host). A script's `focus()` follows its `focusVisible` option, else shows
   it unless the last focus in that document was a person's press and no
   key has come since (b09 to b13, b25). The flag is `focus_pointer`, each
-  binding's own: a POINTER move through that binding's steps sets it, a
-  KEY move there and every key the window takes for the page
-  (`os64_dom_key_seen`, told to every binding of the tree, a modifier
-  alone included) clear it. A press in one document does not decide
-  another's: a press on the parent's button, then the frame's own
-  `focus()` of its field, shows the ring, and so do a press in the frame
-  (on its field or its button) then the parent's script focusing the
-  parent's field, and a press on a parent's button then the parent's
+  binding's own: a press through that binding's steps that focuses an
+  element sets it; a press that focuses nothing (only lets the focus go)
+  or lands on the element already focused leaves it as it was, since the
+  flag says how the last focus was MADE (m10: a press on a button, then
+  on the empty page, then a script's `focus()`, shows no ring; a Tab
+  before the same press, it does). A KEY move there and every key the
+  page has clear it (`os64_dom_key_seen`, told to every binding of the
+  tree, a modifier alone included), and that key shows the ring on the
+  element focused: a pressed button matches `:focus-visible` from the
+  first key (m10). A key typed into the window's own controls (the
+  address field) is not the page's input and changes neither. A document
+  with no binding keeps the same flag in the window (`s_focus_pressed`,
+  set by a press that moves the focus into a page's widget). A press in
+  one document does not decide another's: a press on the parent's
+  button, then the frame's own `focus()` of its field, shows the ring,
+  and so do a press in the frame (on its field or its button) then the
+  parent's script focusing the parent's field, and a press on a parent's button then the parent's
   script focusing the frame's field (m8, its `xdoc` ways, same-origin and
   cross-origin where they can be). The element losing focus
   does not decide it (b11).

@@ -3890,9 +3890,9 @@ static os64_ui_widget_t *s_tab_first;
 // focus_follow turns into the document's move as a press's, not a key's:
 // a press shows no focus ring where a key would (FOCUS.md § 6).
 static bool s_focus_by_press;
-// Whether the window's last word on the focus was a press rather than a
-// key, for a document with no binding (focus_state_sync); a binding keeps
-// its own (os64_dom_key_seen).
+// Whether the last focus of a page's widget was made by a press and no key
+// the page has came since, for a document with no binding
+// (focus_state_sync); a binding keeps its own (os64_dom_key_seen).
 static bool s_focus_pressed;
 
 // What a box was before its click, which a cancelled click puts back.
@@ -38051,6 +38051,11 @@ static void ui_dispatch(const os64_gui_event_t *ev)
         field_selection_chosen(g.ui.focus);
     if (ev->type == OS64_GUI_EVENT_MOUSE_BUTTON_DOWN && g.ui.focus != had)
         s_focus_by_press = true;
+    // A move into a page's widget is the window's last word on how a focus
+    // was made, for a document with no binding: a press's or a key's. A
+    // press that focuses nothing of the page leaves the word (m10).
+    if (g.ui.focus != had && page_widget_node(g.ui.focus) != NULL)
+        s_focus_pressed = ev->type == OS64_GUI_EVENT_MOUSE_BUTTON_DOWN;
 }
 
 #include "pointer_input.inc"
@@ -38084,16 +38089,17 @@ static void page_touch_note(const os64_gui_event_t *ev)
         g.held.skip = false;
 }
 
-// A press or a key, as the focus ring's modality reads it (FOCUS.md § 6): a
-// press marks the window's last word a press's for a document with no
-// binding (s_focus_pressed); a key unmarks it and tells each binding of the
-// tree (os64_dom_key_seen), a modifier alone included, as Chrome counts
-// one (b25).
+// A key the page has, as the focus ring's modality reads it (FOCUS.md
+// § 6): it unmarks the window's last word for a document with no binding
+// (s_focus_pressed, which a press that moves the focus into a page's
+// widget marks, ui_dispatch) and tells each binding of the tree
+// (os64_dom_key_seen), which shows the focus where it stands, a modifier
+// alone included, as Chrome counts one (b25, m10). A key typed into the
+// window's own controls (the address field) is not the page's input, so
+// it leaves the page's modality as it was.
 static void focus_modality_note(const os64_gui_event_t *ev)
 {
-    if (ev->type == OS64_GUI_EVENT_MOUSE_BUTTON_DOWN) {
-        s_focus_pressed = true;
-    } else if (ev->type == OS64_GUI_EVENT_KEY_DOWN) {
+    if (ev->type == OS64_GUI_EVENT_KEY_DOWN && focus_is_page()) {
         s_focus_pressed = false;
         yonder_scripts_key_seen(g.page.scripts);
         for (const Page *c = frames_next_in(&g.page, &g.page); c != NULL; c = frames_next_in(&g.page, c))

@@ -724,8 +724,47 @@ static void focus_born_in_move_case(void) {
     probe_drop();
 }
 
+/* m10: a key that moves no focus rings a pressed button, a page with a
+ * binding and one with none alike (os64_dom_key_seen, the bare path's
+ * press flag); and a key typed into the address field is not the page's,
+ * so it leaves the press flag as it was. */
+static void focus_key_rings_pressed_case(bool scripts) {
+    const uint8_t F=OS64_HTML_STATE_FOCUS, V=OS64_HTML_STATE_FOCUS_VISIBLE;
+    probe_page(scripts ? "<button id=bt>b</button><input id=f><script>var ran=1;</script>"
+                       : "<button id=bt>b</button><input id=f>",scripts);
+    if(scripts) script_turn();
+    script_rebuild();
+    inputs_run();
+    char name[96];
+    const char *how=scripts?"a binding":"no binding";
+    ui_click_on("bt");
+    const os64_html_node_t *bt=probe_id("bt");
+    snprintf(name,sizeof(name),"key rings (%s): the pressed button shows no ring",how);
+    check(bt!=NULL && (bt->state&(F|V))==F,name);
+    os64_gui_event_t key={.type=OS64_GUI_EVENT_KEY_DOWN,.key={.ascii='x'}};
+    focus_modality_note(&key);
+    input_key('x');
+    snprintf(name,sizeof(name),"key rings (%s): a key rings it",how);
+    check((bt->state&(F|V))==(F|V),name);
+    if(!scripts) {
+        os64_ui_set_focus(&g.ui,&g.view);
+        inputs_run();
+        ui_click_on("bt");
+        check(s_focus_pressed,"key rings: a press on the button marks the bare flag");
+        os64_ui_textfield(&g.field,g.field_buf,sizeof(g.field_buf),NULL,NULL,NULL);
+        os64_ui_add_child(&g.root,&g.field.w);
+        os64_ui_set_focus(&g.ui,&g.field.w);
+        inputs_run();
+        focus_modality_note(&key);
+        check(s_focus_pressed,"key rings: a key in the address field leaves the bare flag");
+    }
+    probe_drop();
+}
+
 static void focus_cases(void) {
     focus_count_case();
+    focus_key_rings_pressed_case(true);
+    focus_key_rings_pressed_case(false);
     focus_born_away_case();
     focus_has_focus_controls_case();
     focus_born_in_move_case();
