@@ -301,11 +301,17 @@ mutants = [
     ('turn-image-unlisted', 'turn', 'node', '        dom->images[dom->nimages++] = entry;\n', '        (void)0;\n'),
     ('turn-image-room-unmade', 'turn', 'node', '        !d_turn_list_room(dom, &dom->images, dom->nimages, &dom->images_cap, dom->nimages + 1)) {', '        false) {'),
     ('turn-image-made-unmoved', 'turn', 'node', '        d_images_moved(dom);\n    }\n    return JS_DupValue(ctx, entry->value);', '    }\n    return JS_DupValue(ctx, entry->value);'),
-    ('turn-source-change-unmoved', 'turn', 'canvas_image', '    if(!e->image_generation)e->image_reported=false;\n    d_images_moved(dom);', '    if(!e->image_generation)e->image_reported=false;'),
-    ('turn-insertion-across-documents-unmoved', 'turn', 'node', '    d_documents_moved(dom, parent, node);\n    DAdopting scope;\n    d_adopting_begin(dom, &scope, node, parent);\n    int64_t status = os64_page_node_insert(', '    DAdopting scope;\n    d_adopting_begin(dom, &scope, node, parent);\n    int64_t status = os64_page_node_insert('),
+    ('turn-source-change-unmoved', 'turn', 'canvas_image', '    if(!same)d_image_decodes_changed(e);\n    d_images_moved(dom);\n}', '    if(!same)d_image_decodes_changed(e);\n}'),
+    # A verb that stops reporting a move across documents: the turn's image
+    # list is not marked and no kept decode is adopted; a catch by a check of
+    # either counts.
+    ('turn-insertion-across-documents-unmoved', 'turn', 'node', '    d_documents_moved(dom, parent, node, before, &moved);\n', '    moved = (DMoved){0};\n'),
     ('turn-documents-moved-never', 'turn', 'node', '    if (!node || !parent || os64_html_node_document(node) == os64_html_node_document(parent)) return;', '    if (parent || !parent) return;'),
-    ('turn-replace-across-documents-unmoved', 'turn', 'node', '    d_documents_moved(dom, parent, node);\n    DAdopting scope;\n    d_adopting_begin(dom, &scope, node, parent);\n    int64_t status = os64_page_node_replace(', '    DAdopting scope;\n    d_adopting_begin(dom, &scope, node, parent);\n    int64_t status = os64_page_node_replace('),
-    ('turn-replace-children-across-documents-unmoved', 'turn', 'content', '    d_documents_moved(dom, parent, replacement);\n', ''),
+    ('turn-replace-across-documents-unmoved', 'turn', 'node', '    d_documents_moved(dom, parent, node, old != NULL ? old->next : NULL, &moved);\n', '    moved = (DMoved){0};\n'),
+    ('turn-replace-children-across-documents-unmoved', 'turn', 'content', '    d_documents_moved(dom, parent, replacement, NULL, &moved);\n', '    moved = (DMoved){0};\n'),
+    # The move's report itself, without the verbs: the turn rule alone.
+    ('turn-documents-moved-unmarked', 'turn', 'node', '    d_images_moved(dom);\n    if (from != dom) d_images_moved(from);', '    if (from != dom) d_images_moved(from);'),
+    ('turn-picture-source-change-unmoved', 'turn', 'canvas_image', '        if(moved)d_images_moved(dom);\n', '        (void)moved;\n'),
     ('turn-adoption-unmoved', 'turn', 'implementation', '        d_images_moved(dom);\n        d_custom_adopted(dom, node, from, document);', '        d_custom_adopted(dom, node, from, document);'),
     ('turn-key-ignores-answers', 'turn', 'canvas_image', 'uint64_t key=(answers^(serial*0x9E3779B97F4A7C15ull))*0xBF58476D1CE4E5B9ull;', 'uint64_t key=(1^(serial*0x9E3779B97F4A7C15ull))*0xBF58476D1CE4E5B9ull;'),
     ('turn-key-ignores-serial', 'turn', 'canvas_image', 'uint64_t key=(answers^(serial*0x9E3779B97F4A7C15ull))*0xBF58476D1CE4E5B9ull;', 'uint64_t key=(answers^(0*serial*0x9E3779B97F4A7C15ull))*0xBF58476D1CE4E5B9ull;'),
@@ -815,6 +821,9 @@ mutants = [
     ('members-color-without-body', 'members', 'members',
      '    return body != NULL && html_is(body, OS64_HTML_TAG_BODY) ? body : NULL;',
      '    return body;'),
+    ('members-decodes-unadopted', 'members', 'node',
+     '        d_image_decodes_adopted(moved->from, at);',
+     '        (void)at;'),
     # The style split (test_dom_view.inc): a longhand read from inside a
     # shorthand, and the shorthand written as the rest of its longhands.
     ('split-read-shorthand-silent', 'scroll', 'style',
