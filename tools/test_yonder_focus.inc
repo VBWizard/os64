@@ -761,8 +761,58 @@ static void focus_key_rings_pressed_case(bool scripts) {
     probe_drop();
 }
 
+/* Twenty focus moves on a page whose faces have unicode-ranges, each its
+ * own task and rebuild: a focus restyle kept in the shown tree moves no
+ * character, so the document's characters are not walked again for it
+ * (webfonts_chars keys on the version beyond the focus bits); a kept
+ * restyle that is not the focus's (a class) walks them. */
+static void focus_webfonts_walk_case(void) {
+    probe_page("<!doctype html><style>@font-face{font-family:Web;src:url(w.ttf);unicode-range:U+61-7F}"
+        "p,input{font-family:Web}.x{color:red}</style><input id=a><input id=b><p id=t>hello</p>"
+        "<p id=go onclick=\"window.n=(window.n|0)+1;document.getElementById(n%2?'a':'b').focus()\">go</p>"
+        "<p id=cls onclick=\"document.getElementById('t').classList.toggle('x')\">cls</p>",true);
+    script_turn();
+    script_rebuild();
+    inputs_run();
+    os64_dom_event_t click={.type="click",.bubbles=true};
+    os64_js_outcome_t outcome;
+    yonder_scripts_dispatch(g.page.scripts,probe_id("go"),&click,NULL,&outcome);
+    script_rebuild();
+    asks_perform(g.page.scripts,page_doc(&g.page),true);
+    inputs_run();
+    script_rebuild();
+    uint64_t beyond=os64_html_version_beyond_focus(g.page.way.doc), walks=0;
+    int kept=0;
+    for (int i=0;i<20;i++) {
+        const flow_tree_t *was=g.page.tree;
+        uint64_t counted=s_webfonts_counted;
+        yonder_scripts_dispatch(g.page.scripts,probe_id("go"),&click,NULL,&outcome);
+        script_rebuild();
+        asks_perform(g.page.scripts,page_doc(&g.page),true);
+        inputs_run();
+        script_rebuild();
+        if (g.page.tree==was) {
+            kept++;
+            walks+=s_webfonts_counted-counted;
+        }
+    }
+    const os64_html_node_t *focused=NULL;
+    check(yonder_scripts_focused(g.page.scripts,&focused) && focused==probe_id("a"),"webfonts walk: the twentieth move's field");
+    printf("  webfonts walk: %d of 20 moves kept the shown tree, %llu walks in them\n",kept,(unsigned long long)walks);
+    check(os64_html_version_beyond_focus(g.page.way.doc)==beyond && kept>=19,
+          "webfonts walk: the moves are focus restyles, kept in the shown tree");
+    check(walks==0,"webfonts walk: no walk of the document's characters for a kept focus move");
+    const flow_tree_t *was=g.page.tree;
+    uint64_t counted=s_webfonts_counted;
+    yonder_scripts_dispatch(g.page.scripts,probe_id("cls"),&click,NULL,&outcome);
+    script_rebuild();
+    check(g.page.tree==was && s_webfonts_counted==counted+1,"webfonts walk: a kept class restyle walks them once");
+    probe_drop();
+}
+
 static void focus_cases(void) {
     focus_count_case();
+    focus_webfonts_walk_case();
     focus_key_rings_pressed_case(true);
     focus_key_rings_pressed_case(false);
     focus_born_away_case();

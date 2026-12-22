@@ -248,6 +248,46 @@ static void fr_late_case(bool same, bool into_frame)
     frames_load_drop();
 }
 
+/* Twenty focus moves inside one frame, each its own task (the frame's own
+ * script, on the parent's message): each costs the frame one layout, for
+ * its :focus rules, and no gathering of its sheets (frame_gather). */
+#define FR_CHILD_TOGGLE FR_CHILD_STYLE \
+    "<script>var n=0;addEventListener('message',e=>{if(e.data==='focus')" \
+    "document.getElementById(++n%2?'ff':'fb').focus()})</script>"
+static void fr_moves_case(void)
+{
+    char name[300];
+    Page *a = fi_page_around("", FR_PARENT_AFTER, "https://fixture.test/fr-child", FR_CHILD_TOGGLE, true);
+    if (a == NULL || fi_widget(a, "ff") == NULL) {
+        check(false, fi_name(name, sizeof(name), "frame moves: the frame is laid out"));
+        frames_load_drop();
+        return;
+    }
+    g.running = true;
+    g.view.cls = &kViewClass;
+    g.root.bounds = g.view.bounds;
+    forms_place();
+    fi_key('m');
+    for (int i = 0; i < 3; i++)
+        fi_settle();
+    uint64_t laid = s_frames_laid, tables = g.pages_made, beyond = os64_html_version_beyond_focus(page_doc(a));
+    for (int i = 0; i < 20; i++) {
+        fi_key('m');
+        for (int k = 0; k < 3; k++)
+            fi_settle();
+    }
+    a = frames_of(&g.page, "a");
+    const os64_html_node_t *ff = a != NULL ? probe_id_in(page_doc(a), "ff") : NULL;
+    printf("  frame moves: 20 moves, %llu frame layouts, %llu sheet tables, beyond %s\n",
+           (unsigned long long)(s_frames_laid - laid), (unsigned long long)(g.pages_made - tables),
+           a != NULL && os64_html_version_beyond_focus(page_doc(a)) == beyond ? "kept" : "moved");
+    check(ff != NULL && (ff->state & OS64_HTML_STATE_FOCUS) != 0, fi_name(name, sizeof(name), "frame moves: the twentieth move's element"));
+    check(a != NULL && g.pages_made == tables && a->frame_gathered_at == os64_html_version(page_doc(a)),
+          fi_name(name, sizeof(name), "frame moves: no sheet table is made again for a focus move"));
+    check(s_frames_laid - laid <= 20, fi_name(name, sizeof(name), "frame moves: one frame layout a move at most"));
+    frames_load_drop();
+}
+
 static void focus_frame_ring_cases(void)
 {
     if (!s_frames_switch)
@@ -264,6 +304,7 @@ static void focus_frame_ring_cases(void)
     fr_late_case(true, true);
     fr_late_case(true, false);
     fr_late_case(false, false);
+    fr_moves_case();
     s_started_cycles = started_cycles;
     s_started_us = started_us;
     clock_step = step_was;

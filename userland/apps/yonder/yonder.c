@@ -511,9 +511,11 @@ typedef struct WebFonts {
     int32_t retried_width;
     // The table's character sets (WebFontSets), NULL in a frame's table
     // whose faces have no range. `chars` is the document `chars_doc` at its
-    // version `chars_version`, as the layout `chars_layout` began
-    // (webfonts_layout_now): a record's write may ask for another page's
-    // (diag_fonts), so all three key them. `met` is every character the
+    // version beyond the focus bits `chars_version` (which change no
+    // character), as the layout `chars_layout` began (webfonts_layout_now),
+    // or the kept restyle of that document that came next (webfonts_chars):
+    // a record's write may ask for another page's (diag_fonts), so all
+    // three key them. `met` is every character the
     // document `met_doc` has held across its layouts since another
     // document's last (webfonts_newly_met). A face newly met changes the
     // lists of text it does not draw (the list's first font gives a line its
@@ -2258,6 +2260,9 @@ static uint64_t geometry_layout_total;
 // (webfonts_layout_now), so a frame laid out between two of the root's
 // lookups does not make the root count its characters again.
 static uint64_t s_root_layouts;
+// A restyle kept in the shown tree is judging its fonts
+// (restyle_kept_shown, webfonts_chars).
+static bool s_webfonts_kept;
 
 // A script changed the page since it was last laid out to be shown: its
 // next layout is script_rebuild's staged one, and no other may be made of
@@ -9746,7 +9751,9 @@ static flow_tree_t *restyle_kept_shown(Page *p, Page *reclaim, int32_t width, in
         return NULL;
     // The inputs the layout that follows would graft with, the fonts'
     // revision brought up to date first, as profile_flow_layout does.
+    s_webfonts_kept = true;
     layout_font_dependencies(p);
+    s_webfonts_kept = false;
     flow_reuse_inputs_t inputs = layout_inputs(p, NULL);
     // A script's rebuild collects what the kept styles painted
     // (LAYOUT_NEEDS_N3.md § 3 A); a declined restyle's marks are not the
@@ -14375,8 +14382,13 @@ static uint64_t webfonts_layout_now(const WebFonts *t)
 static uint64_t s_webfonts_counted;
 
 // The document's characters (the table's `chars`), found once a layout:
-// its text nodes, but for those webfonts_undrawn holds. Text a page shows
-// that is in no text node (generated content, a list marker, an image's
+// its text nodes, but for those webfonts_undrawn holds. A restyle kept in
+// the shown tree, coming straight after the root layout that counted them,
+// counts them again only if the document moved beyond its focus bits: its
+// document is the shown tree's, alive since that tree was laid out, at or
+// before the layout that counted, so the pointer names the document the
+// count was made of, and a focus move kept that way walks nothing. Text a
+// page shows that is in no text node (generated content, a list marker, an image's
 // alt text, a control's value and placeholder, and what text-transform
 // makes of a character) is not read (DEBTS), so a face only such text
 // would meet is never fetched, and no layout's lists depend on it either.
@@ -14384,10 +14396,13 @@ static uint64_t s_webfonts_counted;
 static void webfonts_chars(WebFonts *t, const Page *p)
 {
     const os64_html_document_t *doc = page_doc(p);
-    uint64_t version = doc != NULL ? os64_html_version(doc) : 0;
+    uint64_t version = os64_html_version_beyond_focus(doc);
     uint64_t layout = webfonts_layout_now(t);
-    if (t->chars_layout == layout && t->chars_doc == doc && t->chars_version == version)
+    if (t->chars_doc == doc && t->chars_version == version &&
+        (t->chars_layout == layout || (s_webfonts_kept && t == &s_web && t->chars_layout + 1 == layout))) {
+        t->chars_layout = layout;
         return;
+    }
     s_webfonts_counted++;
     WebFontSets *s = t->sets;
     t->chars_layout = layout;
