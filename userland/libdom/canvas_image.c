@@ -225,8 +225,12 @@ bool os64_dom_image_settle(os64_dom_t *dom,const os64_html_node_t *node,bool fai
     bool armed=e->more->report_armed&&e->more->report_changes==e->more->image_changes;
     e->more->report_armed=false;
     if(!armed||!e->more->decodes_owed)return false;
+    // The promises settle in the realm of the wrapper's maker, but the
+    // request was the reporting binding's: an img adopted from a
+    // same-origin window decodes in its new document, whose provider this
+    // is, and a move away since then has already rejected what it kept.
     os64_dom_t *owner=e->dom;
-    bool resolve=!failed&&!e->more->decodes_doomed&&os64_html_node_document(node)==owner->document->document;
+    bool resolve=!failed&&!e->more->decodes_doomed&&os64_html_node_document(node)==dom->document->document;
     char name[OS64_JS_SOURCE_NAME_CAP];
     os64_snprintf(name,sizeof(name),"%.*s#image-decode",(int)(sizeof(name)-40),owner->url?owner->url:"about:blank");
     // Between tasks on a live realm the begin fails only once the runtime
