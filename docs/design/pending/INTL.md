@@ -315,6 +315,14 @@ The hard part, because pages pass zone names and read them back:
   keeps one: a realm's first `(1234.5).toLocaleString()` costs 1.3 ms,
   its first `new Date().toLocaleString()` 5 ms (the field patterns' table
   A1 builds at its first field bag), and later calls the format alone.
+- **A Date's text (CHROME_LIKE.md § 5 CL.14).** Date's local text names
+  the machine's zone from a C table generated from the same CLDR input
+  as the data (`tools/intl_cldr.py --zone-names`), not from the data, so
+  a Date loads none of it: a text allocates its string and nothing else,
+  the process keeping the zone's two names. Measured on the host before
+  the table, when the name came from this script, a realm's first text
+  cost 9,482 allocations and 939 KB (a later realm's; the process's first
+  also compiled the data) and every later one 63 and 5,267 bytes.
 - **The page's bytecode cache.** A kept blob is keyed by the engine's
   build identity, a hash over upstream and the libjs patch series
   (BYTECODE_CACHE.md). Intl's script is not among those sources, and a
@@ -340,7 +348,6 @@ The hard part, because pages pass zone names and read them back:
   region with several replacements is the one exception the data makes:
   it holds the likely region of each language and language-script that
   picks one other than the first ("hy-SU" is "hy-AM").
-- Changing what `Date.prototype.toString` prints (ECMA-262's, not 402's).
 
 ## 8. Proof
 

@@ -29,7 +29,8 @@ is required before treating this as an accepted browser gate.
 libmath/libos64 libraries. The default build also produces `libjs.so`, as the
 `js` runner's library, so os64get can serve it. The normal ext2 root and FAT
 rescue image install `/bin/js`, `/lib/libjs.so`, its libmath/libos64 dependencies,
-and the pinned QuickJS notice at `/etc/licenses/quickjs.txt`.
+the pinned QuickJS notice at `/etc/licenses/quickjs.txt`, and V8's notice
+for the parts of V8 the patches carry at `/etc/licenses/v8.txt`.
 `js-runtime-test` additionally builds the guest consumer at
 `userland/obj/js/runtime-core-test`, for installation as `/tests/jsembedtest`
 in a disposable validation image. Its reserved slot preserves the existing

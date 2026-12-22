@@ -223,7 +223,7 @@ static void dom_chrome_ua_cases(void)
         "var p=Screen.prototype,d=Object.getOwnPropertyDescriptor(p,'isExtended');"
         "assert(d&&d.get.name==='get isExtended'&&d.set===undefined&&d.enumerable&&d.configurable,'an attribute');"
         "var k=Object.keys(p);assert(k[k.length-1]==='isExtended','Screen\\'s last: '+k.join());"
-        "var e;try{d.get.call({})}catch(x){e=x}assert(e instanceof TypeError,'on a screen only');",
+        "var e;try{d.get.call({})}catch(x){e=x}assert(e instanceof TypeError&&e.message==='Illegal invocation','on a screen only');",
         "chrome-screen-extended");
     chrome_agent = FIREFOX_UA;
     os64_dom_set_user_agent(f.binding, chrome_agent_of, NULL);
@@ -357,10 +357,41 @@ static void dom_chrome_to_string_held_cases(void)
     "navigator.plugins.length,String(Array.prototype.push),'userAgentData' in navigator].join('|')}" \
     "function versions(b){return b.filter(function(x){return x.brand.indexOf('Not')!==0})" \
     ".map(function(x){return x.brand+'/'+x.version}).sort().join()}"
-static void chrome_agent_now(DomFixture *f, const char *agent)
+/* 1 when the realm's Error holds both of V8's members, 0 when it holds
+ * neither, -1 otherwise: the two come and go with the dialect (CL.12). */
+static int chrome_error_members(JSContext *ctx)
+{
+    static const char *const names[] = { "captureStackTrace", "stackTraceLimit" };
+    JSValue global = JS_GetGlobalObject(ctx);
+    JSValue error = JS_GetPropertyStr(ctx, global, "Error");
+    int held = 0;
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        JSAtom name = JS_NewAtom(ctx, names[i]);
+        int has = name == JS_ATOM_NULL ? -1 : JS_GetOwnProperty(ctx, NULL, error, name);
+        JS_FreeAtom(ctx, name);
+        if (has < 0) held = -1;
+        else if (held >= 0) held += has;
+    }
+    JS_FreeValue(ctx, error);
+    JS_FreeValue(ctx, global);
+    return held < 0 ? -1 : held == 2 ? 1 : held == 0 ? 0 : -1;
+}
+/* The agent set, Chrome's members expected in or not (`shown`): the
+ * engine's error dialect is V8's exactly while they are in. */
+static void chrome_agent_shown(DomFixture *f, const char *agent, bool shown)
 {
     chrome_agent = agent;
     os64_dom_set_user_agent(f->binding, chrome_agent_of, NULL);
+    os64_js_outcome_t outcome;
+    JSContext *ctx = os64_js_context(f->runtime, OS64_JS_ABI_ID, &outcome);
+    JSErrorDialect expected = shown ? JS_ERROR_DIALECT_V8 : JS_ERROR_DIALECT_DEFAULT;
+    check(ctx != NULL && JS_GetErrorDialect(ctx) == expected, "chrome: the error dialect follows the agent");
+    check(ctx != NULL && chrome_error_members(ctx) == shown,
+          "chrome: Error holds captureStackTrace and stackTraceLimit exactly under V8's dialect");
+}
+static void chrome_agent_now(DomFixture *f, const char *agent)
+{
+    chrome_agent_shown(f, agent, strstr(agent, "Chrome/") != NULL);
 }
 static void dom_chrome_agent_change_cases(void)
 {
@@ -387,7 +418,37 @@ static void dom_chrome_agent_change_cases(void)
         "window.ua=navigator.userAgentData;window.brands158=ua.brands;window.chrome158=window.chrome;"
         "window.chromeToString=t;window.firstPlugin=navigator.plugins[0];"
         "window.memory=Object.getOwnPropertyDescriptor(Navigator.prototype,'deviceMemory').get;"
-        "assert(versions(ua.brands)==='Chromium/158,Google Chrome/158',versions(ua.brands));",
+        "assert(versions(ua.brands)==='Chromium/158,Google Chrome/158',versions(ua.brands));"
+        /* V8's stack, its two members on Error and its own-key orders. */
+        "function made(){return new Error('x')}var st=made().stack.split('\\n');"
+        "assert(st[0]==='Error: x'&&/^    at made \\(chrome-change-158:1:\\d+\\)$/.test(st[1]),st.join('|'));"
+        "assert(Object.getOwnPropertyNames(made()).join()==='stack,message',Object.getOwnPropertyNames(made()).join());"
+        "assert(Error.stackTraceLimit===10&&Error.captureStackTrace.length===2,'Error\\'s members');"
+        "var held={};Error.captureStackTrace(held);assert(/^Error\\n    at /.test(held.stack),held.stack);"
+        "var bad=null;try{RealFunction('(')}catch(e){bad=e}"
+        "assert(bad instanceof SyntaxError&&!bad.hasOwnProperty('fileName')&&!bad.hasOwnProperty('lineNumber'),"
+        "'a SyntaxError has no fileName or lineNumber');"
+        "window.keptCapture=Error.captureStackTrace;"
+        /* V8's and Blink's words (the reference report's fnPrint, and the
+         * kit's chrome_ctor.txt for what the report does not try). */
+        "window.words=function(f){try{f()}catch(e){return e.name+': '+e.message}return 'none'};"
+        "var ill=\"TypeError: Failed to construct 'Navigator': Illegal constructor\";"
+        "assert(words(function(){new Navigator()})===ill,words(function(){new Navigator()}));"
+        "assert(words(function(){Reflect.construct(Navigator,[],Object)})===ill,'the interface\\'s own name');"
+        "Object.defineProperty(Navigator,'name',{value:'X',configurable:true});"
+        "assert(words(function(){new Navigator()})===ill,'whatever the page made of its name');"
+        "assert(words(function(){Navigator()})==='TypeError: Illegal constructor','a call');"
+        "assert(words(function(){new HTMLElement()})===\"TypeError: Failed to construct 'HTMLElement': Illegal constructor\","
+        "words(function(){new HTMLElement()}));"
+        "assert(words(function(){return Navigator.prototype.userAgent})==='TypeError: Illegal invocation',"
+        "words(function(){return Navigator.prototype.userAgent}));"
+        "assert(words(function(){return memory.call({})})==='TypeError: Illegal invocation','Chrome\\'s own member');"
+"window.borrowed=function(){var g=function(n,k){return Object.getOwnPropertyDescriptor(window[n].prototype,k).get};"
+        "return [['Navigator','userAgent'],['Screen','width'],['PluginArray','length'],['MimeTypeArray','length']]"
+        ".map(function(m){return words(function(){return g(m[0],m[1]).call({})})}).join('|')};"
+        "assert(borrowed()==='TypeError: Illegal invocation|TypeError: Illegal invocation|TypeError: Illegal invocation|"
+        "TypeError: Illegal invocation',borrowed());"
+        "assert(words(function(){new 5})==='TypeError: 5 is not a constructor','V8\\'s words');",
         "chrome-change-158");
     /* A typed Chrome agent of another major is a change. */
     chrome_agent_now(&f, CHROME_120_UA);
@@ -419,6 +480,14 @@ static void dom_chrome_agent_change_cases(void)
         "assert(refused(function(){return memory.call(navigator)}),'a kept getter');"
         "assert(refused(function(){return chrome158.loadTimes()})&&refused(function(){return chrome158.app.getDetails()}),"
         "'a kept window.chrome');"
+        "assert(!('captureStackTrace' in Error)&&!('stackTraceLimit' in Error)&&refused(function(){keptCapture({})}),"
+        "'a kept captureStackTrace');"
+        "assert(new Error('x').stack.indexOf('Error: x')!==0,'QuickJS\\'s stack again');"
+        "assert(words(function(){new Navigator()})==='TypeError: Illegal constructor'&&"
+        "words(function(){return Navigator.prototype.userAgent})==='TypeError: Expected a Navigator'&&"
+        "words(function(){new 5})==='TypeError: not a function','the binding\\'s and QuickJS\\'s words again');"
+        "assert(borrowed()==='TypeError: Expected a Navigator|TypeError: Expected a Screen|TypeError: Expected a PluginArray|"
+        "TypeError: Expected a MimeTypeArray',borrowed());"
         "window.rejected=null;ua.getHighEntropyValues([]).catch(function(e){rejected=e.name});",
         "chrome-change-back");
     dom_script(&f, CHROME_ASSERT "assert(rejected==='TypeError','a kept getHighEntropyValues rejects');",
@@ -502,7 +571,7 @@ static void dom_chrome_agent_page_property_cases(void)
         dom_script(&f, source, "chrome-page-property-held");
         const char *expected = i == 0 ? kAll : kNone;
         for (int set = 0; set < 2; set++) {
-            chrome_agent_now(&f, CHROME_UA);
+            chrome_agent_shown(&f, CHROME_UA, i == 0);
             snprintf(source, sizeof(source), CHROME_ASSERT "%s"
                      "assert(navigator.userAgent==='" CHROME_UA "','the agent');"
                      "assert(members()==='%s','case %zu, set %d: '+members());assert(%s,'the page\\'s own stays');",
@@ -530,10 +599,27 @@ static void dom_chrome_agent_sweep_cases(void)
         DomFixture f = fixture_new(&options);
         if (!fixture_ready(&f)) return;
         chrome_agent = CHROME_UA;
+        os64_js_outcome_t outcome;
+        JSContext *ctx = os64_js_context(f.runtime, OS64_JS_ABI_ID, &outcome);
         size_t start = attempts;
         if (cut != 0) cut_arm(&engine_cut, start + cut);
         os64_dom_set_user_agent(f.binding, chrome_agent_of, NULL);
         cut_disarm(&engine_cut);
+        /* None rather than some: the dialect is V8's exactly when every
+         * member went in, which a refusal after the members is no bar to. */
+        int installed = -1;
+        if (ctx != NULL) {
+            JSValue global = JS_GetGlobalObject(ctx);
+            JSAtom name = JS_NewAtom(ctx, "chrome");
+            installed = name == JS_ATOM_NULL ? -1 : JS_HasProperty(ctx, global, name);
+            JS_FreeAtom(ctx, name);
+            JS_FreeValue(ctx, global);
+        }
+        check(installed >= 0 && (cut != 0 || installed == 1) &&
+              (JS_GetErrorDialect(ctx) == JS_ERROR_DIALECT_V8) == (installed == 1),
+              "chrome agent sweep: the error dialect is V8's only when every member went in");
+        check(ctx != NULL && chrome_error_members(ctx) == (JS_GetErrorDialect(ctx) == JS_ERROR_DIALECT_V8),
+              "chrome agent sweep: Error holds V8's two members exactly under V8's dialect");
         if (cut == 0) {
             count = attempts - start;
             check(count > 0, "chrome agent sweep: setting the agent allocates");

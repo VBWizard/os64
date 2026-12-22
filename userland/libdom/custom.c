@@ -832,7 +832,7 @@ JSValue d_html_element_constructor(JSContext *ctx, JSValueConst new_target, int 
     if (dom == NULL) return JS_EXCEPTION;
     struct DCustomState *s = dom->custom;
     DDefinition *d = s != NULL ? definition_constructed_by(s, new_target) : NULL;
-    if (d == NULL) return JS_ThrowTypeError(ctx, "Illegal constructor");
+    if (d == NULL) return d_throw_illegal_constructor(ctx, "HTMLElement");
     JSValue prototype = JS_GetPropertyStr(ctx, new_target, "prototype");
     if (JS_IsException(prototype)) return prototype;
     if (!JS_IsObject(prototype)) {

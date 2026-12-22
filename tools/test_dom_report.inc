@@ -792,10 +792,152 @@ static void dom_report_frame_cases(void)
     fixture_free(&f);
 }
 
+/* AN ERROR'S STACK IS THE PAGE'S (CHROME_LIKE.md § 5, CL.30): it names
+ * each script by its address, while where an error was made, and the
+ * frames the record keeps, come from what the engine captured, which no
+ * page can write. */
+static void dom_report_stack_cases(void)
+{
+    os64_dom_options_t options = report_options(true);
+    DomFixture f = fixture_new(&options);
+    if (!fixture_ready(&f)) return;
+    os64_js_outcome_t outcome;
+    dom_script(&f, "globalThis.log=[];globalThis.first=function(e){return e.stack.split('\\n')[0]};"
+               "addEventListener('error',function(e){log.push([e.filename,e.lineno,e.colno].join(' '))});",
+               "stack: the page listens");
+    check(report_script(&f, "function inner(){return new Error('probe')}\nlog.push(first(inner()))",
+                        "page.html#inline-1", NULL, &outcome) == OS64_JS_OK, "stack: an inline script");
+    report_log_is(&f, "'    at inner (" REPORT_URL ":1:34)'", "stack: names the document's address");
+    check(report_script(&f, "function lib(){return new Error('lib')}", "lib.js", "https://example.test/js/lib.js",
+                        &outcome) == OS64_JS_OK, "stack: a script from a file");
+    check(report_script(&f, "function theirs(){return new Error('theirs')}", "other.js", "https://other.test/other.js",
+                        &outcome) == OS64_JS_OK, "stack: a script from another site");
+    check(report_script(&f, "log.push(lib().stack, first(theirs()))", "page.html#inline-2", NULL, &outcome) ==
+          OS64_JS_OK, "stack: the page calls both");
+    report_log_is(&f, "'    at lib (https://example.test/js/lib.js:1:32)\\n    at <eval> (" REPORT_URL ":1:13)\\n"
+                  "|    at theirs (https://other.test/other.js:1:35)'",
+                  "stack: each frame names its own script, another site's in full");
+    /* The engine's own name for eval'd source and JSON text is no script's. */
+    check(report_script(&f, "try{JSON.parse('{')}catch(e){log.push(first(e))}"
+                        "try{eval('1 +')}catch(e){log.push(first(e),e.fileName)}",
+                        "page.html#inline-3", NULL, &outcome) == OS64_JS_OK, "stack: JSON and eval refuse");
+    report_log_is(&f, "'    at <input>:1:2|    at <input>:1:4|<input>'", "stack: <input> stays as compiled");
+    /* A thrown error: the page's stack names the address, the record the
+     * compiled name, and the place is where it was thrown. */
+    check(report_script(&f, "\nfunction thrower(){throw new TypeError('t')}\nthrower()", "page.html#inline-4", NULL,
+                        &outcome) == OS64_JS_EXCEPTION, "stack: an inline script throws");
+    check(strstr(outcome.stack_trace, "    at thrower (os64-script:0:2:") == outcome.stack_trace,
+          "stack: the record's frames are under the compiled name");
+    report_log_is(&f, "'" REPORT_URL " 2 39'", "stack: and the event's place is the throw's");
+    /* A stack the page wrote moves neither the place nor the record. */
+    check(report_script(&f, "\nvar e=new Error('written');e.stack='    at f (os64-script:0:99:7)\\n';throw e",
+                        "page.html#inline-5", NULL, &outcome) == OS64_JS_EXCEPTION, "stack: a written stack");
+    check(strstr(outcome.stack_trace, ":99:") == NULL && strstr(outcome.stack_trace, "os64-script:0:2:") != NULL,
+          "stack: the record keeps where it was made");
+    report_log_is(&f, "'" REPORT_URL " 2 16'", "stack: and so does the event");
+    /* Nor does a function's name, which the page may write to break the
+     * line and imitate a place: the event's place is read from the frames
+     * themselves, and the record's text keeps a frame a line, ending in
+     * its own place, which is what a host's reader takes. */
+    check(report_script(&f, "\nfunction f(){throw new Error('x')}"
+                        "Object.defineProperty(f,'name',{value:'g (os64-script:0:99:7)\\n    at h'});f()",
+                        "page.html#inline-5", NULL, &outcome) == OS64_JS_EXCEPTION, "stack: a forged name");
+    os64_dom_frame_t forged;
+    check(strstr(outcome.stack_trace, "    at g (os64-script:0:99:7)?    at h (os64-script:0:2:29)\n") ==
+              outcome.stack_trace &&
+          os64_dom_stack_frame(outcome.stack_trace, &forged) && forged.line == 2 && forged.column == 29,
+          "stack: the record's frame is one line, and its place the throw's");
+    report_log_is(&f, "'" REPORT_URL " 2 29'", "stack: and the event's is too");
+    /* The event's place is a frame's, not the text's: a native frame named
+     * past the record's space leaves the text no whole line, and the place
+     * is still the script frame that called it. */
+    check(report_script(&f, "\nObject.defineProperty(Array.prototype.map,'name',{value:'m'.repeat(1100)});"
+                        "try{[1].map(null)}finally{Object.defineProperty(Array.prototype.map,'name',{value:'map'})}",
+                        "page.html#inline-5", NULL, &outcome) == OS64_JS_EXCEPTION &&
+          strchr(outcome.stack_trace, '\n') == NULL, "stack: a native frame's name fills the record");
+    report_log_is(&f, "'" REPORT_URL " 2 87'", "stack: and the event's place is the script's frame");
+    /* The page's own script failing to compile names its address too. */
+    dom_script(&f, "onerror=function(m,s,l,c,e){"
+               "log.push(first(e),e.fileName,l)};", "stack: the page hears a compile error");
+    check(report_script(&f, "\n\n  var = 1", "page.html#inline-6", NULL, &outcome) == OS64_JS_EXCEPTION &&
+          strstr(outcome.stack_trace, "    at os64-script:0:3:") == outcome.stack_trace,
+          "stack: a compile error's record names the compiled name");
+    report_log_is(&f, "'" REPORT_URL " 3 7|    at " REPORT_URL ":3:7|" REPORT_URL "|3'",
+                  "stack: and the page's error its address");
+    fixture_free(&f);
+}
+
+/* A CLONED ERROR THROWN (libjs patch 0061, CHROME_LIKE.md CL.30): the
+ * reader gives the clone the original's `stack` and no frames, and its
+ * first throw from script gives it that throw's, so the error event is
+ * placed at the throw, with Chrome's fields (the kit's
+ * chrome-like/d5/chrome_r3_throw.txt), the record has the frames, and the
+ * page's `stack` is still the original's. A clone rejected and never
+ * thrown holds none. */
+static void dom_report_clone_cases(void)
+{
+    os64_dom_options_t options = report_options(true);
+    DomFixture f = fixture_new(&options);
+    if (!fixture_ready(&f)) return;
+    os64_js_outcome_t outcome;
+    dom_script(&f, "globalThis.log=[];"
+               "onerror=function(m,s,l,c,e){log.push([m,s,l,c,e.stack.indexOf('page.html:2:34)')>0].join(' '))};"
+               "onunhandledrejection=function(e){log.push(e.reason.stack.indexOf('page.html:1:')>0)};",
+               "clone: the page listens");
+    check(report_script(&f, "\n  throw structuredClone(new Error('x'))", "page.html#inline-1", NULL, &outcome) ==
+          OS64_JS_EXCEPTION && strstr(outcome.stack_trace, "    at <eval> (os64-script:0:2:3)") == outcome.stack_trace,
+          "clone: thrown, the outcome holds the throw's frames");
+    report_log_is(&f, "'Uncaught Error: x " REPORT_URL " 2 3 true'",
+                  "clone: the event is placed at the throw, the stack the original's");
+    check(report_script(&f, "Promise.reject(structuredClone(new Error('r')))", "page.html#inline-2", NULL, &outcome) ==
+          OS64_JS_UNHANDLED_REJECTION && outcome.stack_trace[0] == '\0',
+          "clone: rejected and never thrown, the record holds no frames");
+    report_log_is(&f, "'true'", "clone: and the reason's stack is the original's");
+    fixture_free(&f);
+}
+
+/* AN ERROR THE BROWSER'S OWN IMPLEMENTATION THROWS (libjs patch 0062,
+ * CHROME_LIKE.md CL.30): Chrome places one at the page's call (the kit's
+ * chrome-like/d5/chrome_r4_own_code.txt), so the error event passes over the
+ * Streams script's frames, which `stack` shows as native, and takes the
+ * page's line; the column is the engine's for the call. The record keeps
+ * the Streams script's frame first, under its compiled name, which yonder's
+ * FAILED line marks a Streams throw by. The script is a host implementation
+ * in a binding with the composed callback settings (streams.c), so this one
+ * is made with them. */
+static void dom_report_host_cases(void)
+{
+    os64_dom_options_t options = report_options(true);
+    DomFixture f = fixture_base(0, 0, 0);
+    os64_js_outcome_t outcome;
+    if (f.runtime && f.state)
+        f.binding = os64_dom_create_with_browser_jobs(f.runtime, f.document, f.state, &options, &outcome);
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, "globalThis.log=[];onerror=function(m,s,l,c){log.push([m,l,c].join(' '))};",
+               "own code: the page listens");
+    static const char kFirst[] = "    at extractHighWaterMark (" OS64_DOM_STREAMS_SCRIPT ":";
+    check(report_script(&f, "\n\n  new ReadableStream({}, {highWaterMark: -1})", "page.html#inline-1", NULL, &outcome) ==
+          OS64_JS_EXCEPTION && strncmp(outcome.stack_trace, kFirst, sizeof(kFirst) - 1) == 0,
+          "own code: a bad highWaterMark's record starts in the Streams script");
+    report_log_is(&f, "'Uncaught RangeError: Invalid highWaterMark 3 21'",
+                  "own code: a bad highWaterMark is placed on the page's line");
+    check(report_script(&f, "\n  var rs = new ReadableStream({}); rs.getReader();\n  rs.getReader()", "page.html#inline-2",
+                        NULL, &outcome) == OS64_JS_EXCEPTION &&
+          strstr(outcome.stack_trace, "(" OS64_DOM_STREAMS_SCRIPT ":") != NULL &&
+          strstr(outcome.stack_trace, "(" OS64_DOM_STREAMS_SCRIPT ":") < strstr(outcome.stack_trace, "(os64-script:"),
+          "own code: a second getReader's record starts in the Streams script");
+    report_log_is(&f, "'Uncaught TypeError: The stream is locked 3 15'",
+                  "own code: a second getReader is placed on the page's line");
+    fixture_free(&f);
+}
+
 static void dom_report_cases(void)
 {
     dom_report_frame_cases();
     dom_report_error_cases();
+    dom_report_stack_cases();
+    dom_report_clone_cases();
+    dom_report_host_cases();
     dom_report_muting_cases();
     dom_report_nested_cases();
     dom_report_task_cases();

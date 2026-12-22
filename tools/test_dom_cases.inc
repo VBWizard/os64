@@ -589,7 +589,7 @@ static void dom_budget_cases(void)
     }
     /* Allow interface installation in both engine builds, then exhaust the
      * runtime with retained nodes rather than failing during setup. */
-    DomFixture f=fixture_base(0,0,2*1024*1024);os64_js_outcome_t outcome;
+    DomFixture f=fixture_base(0,0,3*1024*1024);os64_js_outcome_t outcome;
     f.binding=os64_dom_create(f.runtime,f.document,f.state,NULL,&outcome);
     if(!fixture_ready(&f))return;
     const char *source="try { let list=[];for(let i=0;i<100000;i++)list.push(document.createElement('div')); } catch(e) {}";

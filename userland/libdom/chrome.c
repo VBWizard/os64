@@ -38,6 +38,21 @@ static int32_t device_memory(uint64_t bytes)
     return (int32_t)(nearer / 1024);
 }
 
+/* THE BINDING'S OWN WORDS UNDER THE CHROME AGENT (CHROME_LIKE.md § 5,
+ * CL.11): Blink's for a member's refused receiver and for an interface
+ * with no constructor, keyed on the realm's error dialect, which follows
+ * the agent. */
+JSValue d_throw_receiver(JSContext *ctx, const char *own)
+{
+    return JS_ThrowTypeError(ctx, "%s", JS_GetErrorDialect(ctx) == JS_ERROR_DIALECT_V8 ? "Illegal invocation" : own);
+}
+
+JSValue d_throw_illegal_constructor(JSContext *ctx, const char *name)
+{
+    if (JS_GetErrorDialect(ctx) != JS_ERROR_DIALECT_V8) return JS_ThrowTypeError(ctx, "Illegal constructor");
+    return JS_ThrowTypeError(ctx, "Failed to construct '%s': Illegal constructor", name);
+}
+
 /* Whether Chrome's members are installed: a member of theirs a page kept
  * hold of refuses as Blink refuses a member called on what is not its
  * object, since under another agent there is none. */
@@ -823,9 +838,11 @@ static int screen_extended(os64_dom_t *dom, JSContext *ctx, bool show)
     return done;
 }
 
-/* Every one of Chrome's members away, whichever of them are there. */
+/* Every one of Chrome's members away, whichever of them are there, the
+ * engine's error dialect its default first. */
 static void take_away(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype)
 {
+    (void)JS_SetErrorDialect(ctx, JS_ERROR_DIALECT_DEFAULT);
     for (int i = 0; i < CH_NAVIGATOR; i++) {
         JSAtom atom = JS_NewAtom(ctx, kNavigator[i]);
         if (atom == JS_ATOM_NULL) continue;
@@ -848,10 +865,11 @@ static void take_away(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype)
     (void)screen_extended(dom, ctx, false);
 }
 
-/* All of Chrome `major`'s members in place; -1, with an exception
- * pending, when one could not be. Each member on a prototype a page can
- * reach is made as WebIDL has an attribute, named and placed, by the call
- * that defines it, so what a page keeps on that prototype is not touched. */
+/* All of Chrome `major`'s members in place, the engine's error dialect
+ * V8's last (CHROME_LIKE.md § 4); -1, with an exception pending, when one
+ * could not be. Each member on a prototype a page can reach is made as
+ * WebIDL has an attribute, named and placed, by the call that defines it,
+ * so what a page keeps on that prototype is not touched. */
 static int put_in_place(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype, unsigned major)
 {
     JSValue global = d_binding_global(dom, ctx);
@@ -863,6 +881,7 @@ static int put_in_place(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype,
     if (placed == 0 && d_secure_context(dom)) placed = screen_extended(dom, ctx, true);
     if (placed == 0) placed = put(ctx, global, "chrome", chrome_object(dom, ctx));
     if (placed == 0) placed = to_string_show(dom, ctx);
+    if (placed == 0) placed = JS_SetErrorDialect(ctx, JS_ERROR_DIALECT_V8);
     JS_FreeValue(ctx, global);
     return placed;
 }

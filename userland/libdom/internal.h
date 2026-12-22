@@ -1483,7 +1483,8 @@ bool d_same_object(JSValueConst value, const DValue *held);
  * when `self` is its own object of `kind`, else the binding of its cluster
  * whose object it is and that was made with the Modern Web's objects or
  * without them as `dom` was. NULL, with a TypeError pending, when there
- * is none. The binding found is not asked at d_context's door: a
+ * is none (d_throw_receiver's words: Blink's under the Chrome agent). The
+ * binding found is not asked at d_context's door: a
  * cluster's members close together, and one whose install failed holds no
  * object to be found by. What its member reads through a provider is
  * refused there once its document has departed, as for its own member. */
@@ -2053,6 +2054,15 @@ void d_chrome_agent(os64_dom_t *dom);
  * whatever the agent (chrome.c): HTML's Plugin and MimeType interfaces,
  * and the intrinsics Chrome's toString uses, taken before any page runs. */
 int d_chrome_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
+/* A member's receiver refused (chrome.c): Blink's "Illegal invocation"
+ * while the realm's error dialect is V8's, `own` otherwise. Throws and
+ * returns JS_EXCEPTION. */
+JSValue d_throw_receiver(JSContext *ctx, const char *own);
+/* A construction of an interface that has no constructor (chrome.c):
+ * Blink's "Failed to construct 'name': Illegal constructor" while the
+ * realm's error dialect is V8's, "Illegal constructor" otherwise. Throws
+ * and returns JS_EXCEPTION. */
+JSValue d_throw_illegal_constructor(JSContext *ctx, const char *name);
 /* What navigator.plugins (`plugins`) or navigator.mimeTypes holds while
  * the PDF viewer is shown: its length, its entry at `index` and the one
  * named `name` (a new reference, or null). */
@@ -2300,10 +2310,14 @@ JSValue d_rejection_event_new(os64_dom_t *dom, JSContext *ctx, const char *type,
  * message, a primitive's own spelling, and for any other object a fixed
  * phrase. */
 void d_error_text(os64_dom_t *dom, JSContext *ctx, JSValueConst value, char *out, size_t cap);
-/* An Error's own `stack` into `out` (an outcome's stack_trace), read as a
- * data property so no page code runs, "" for anything else; true when it
- * was cut short. */
+/* The frames the engine captured when the Error was made, written into
+ * `out` (an outcome's stack_trace) under the scripts' compiled names
+ * (os64_js_error_stack), "" for a value that holds none; true when it was
+ * cut short. The page's `stack` is never read. */
 bool d_error_stack(JSContext *ctx, JSValueConst error, char *out, size_t cap);
+/* Name each script by its address in the stacks the binding's realm lays
+ * out (JS_SetScriptAddressHandler), once the binding is installed. */
+void d_report_addresses(os64_dom_t *dom, JSContext *ctx);
 /* The DOMException's own name and message (exception.c), borrowed; false
  * for a value that is not one. */
 bool d_dom_exception_fields(JSValueConst value, const char **name, const char **message);

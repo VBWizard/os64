@@ -1919,11 +1919,13 @@ runs), another object's message read the same way, a primitive as it is,
 else a fixed phrase.
 Its filename is the address of the script whose failure it is (the one
 the host gave `os64_dom_script_name`), else the page's; its line and
-column are the first placed frame of an Error's own stack, counted from
-the start of the script the engine compiled (an inline script's from the
-script, not the document), else where the running script is when the
-binding is the one reporting, else 0. The place is read from the stack's
-text; whose failure it is never is.
+column are the first placed frame of the frames the engine captured when
+the Error was made, read from the frames themselves (`JS_GetErrorFrames`;
+a `stack` the page wrote, or a name it gave a function, moves nothing),
+counted from the start of the script the engine
+compiled (an inline script's from the script, not the document), else
+where the running script is when the binding is the one reporting, else
+0. The place is read from those frames; whose failure it is never is.
 
 **Muted errors.** What a script from another origin than the page's
 (HTML's muted errors; the host fetches every script without CORS) throws
@@ -1944,10 +1946,14 @@ the binding's, else the script handing it over (a bound function, one
 are the page's, as HTML makes them. So a function of another site's that
 the page's own code calls, and that throws through it, is the page's
 failure, as HTML's "run a classic script" reports it, while a rejection
-it makes is the other site's. The record keeps them all whole. The cost
-of the names: a page's `error.stack` and a function's `fileName` say
-`os64-script:<n>` where a browser names the address (DEBTS.md). A
-PromiseRejectionEvent carries the promise and its reason.
+it makes is the other site's. The record keeps them all whole. A page's
+`error.stack`, and a SyntaxError's `fileName`, name each script by its
+address as other browsers do: the engine asks the binding
+(`JS_SetScriptAddressHandler`) for the address of each compiled name, and
+the binding answers from its records, the document's address for the
+page's own scripts (CHROME_LIKE.md § 5 CL.30). A function's `fileName`
+still says `os64-script:<n>` (DEBTS.md). A PromiseRejectionEvent carries
+the promise and its reason.
 
 **The record.** A rejection no `unhandledrejection` listener cancelled is
 the task's failure: UNHANDLED_REJECTION, `unhandled rejection: <reason>`,
@@ -1960,13 +1966,16 @@ size, and none goes unrecorded. An
 exception's outcome is libjs's diagnostic as before, whatever an error
 listener did with its event. A failure carries the stack its value has:
 libjs's diagnostic takes an exception's, and the binding takes a
-rejection's reason's and an error's it reported itself (an Error's own
-`stack`, read as a data property so no page code runs, `d_error_stack`)
-into the outcome's `stack_trace`, and gives it to `options.failed`
+rejection's reason's and an error's it reported itself (the frames the
+engine captured, under the scripts' compiled names, so no page code runs
+and nothing the page wrote is read, `d_error_stack`) into the outcome's
+`stack_trace`, and gives it to `options.failed`
 beside the message. A DOMException carries none here, nor does a thrown
 primitive (DEBTS.md). A host finds where a failure happened with
 `os64_dom_stack_frame` (a stack's first frame that names a place in a
-script) and `os64_dom_frame_script` (the address of the script that
+script, read from the line's end, which `os64_js_error_stack`'s form keeps
+the frame's own whatever a page named its functions) and
+`os64_dom_frame_script` (the address of the script that
 frame's file names, or the page's own), rather than reading the engine's
 text itself; yonder's record is the first such host
 (YONDER_DIAGNOSTICS.md).
@@ -2381,7 +2390,8 @@ submission's validation asks too, so a control no page holds is judged.
 The binding matches its `pattern` with the engine: compiled alone with
 the `v` flag first, then `^(?:pattern)$`, by the RegExp constructor and
 `exec` taken before any page ran, a pattern that does not compile being
-no constraint. A ValidityState is made once an element and read live;
+no constraint, with RegExp's legacy statics held so that the match leaves
+the page's last match where it was. A ValidityState is made once an element and read live;
 `willValidate`, `validity`, `validationMessage`, `checkValidity`,
 `reportValidity` and `setCustomValidity` are on input, select, textarea,
 button, fieldset and output, and a form's `checkValidity` and

@@ -258,6 +258,25 @@ const char *os64_dom_script_address(const os64_dom_t *dom, const char *name)
     return script != D_NO_SCRIPT ? dom->script_names[script].address : NULL;
 }
 
+/* The address a stack the engine lays out names a script by
+ * (JS_SetScriptAddressHandler, libjs patch 0053): a classic script's own,
+ * the document's for the page's inline scripts, and none for any other
+ * name, the cross-site placeholder's among them, which the engine then
+ * prints as compiled. A closed binding names none. */
+static const char *stack_address(void *opaque, const char *name)
+{
+    const os64_dom_t *dom = opaque;
+    if (dom->closed) return NULL;
+    uint32_t script = script_named(dom, name);
+    if (script == D_SCRIPT_PAGE) return dom->url != NULL ? dom->url : "about:blank";
+    return script != D_NO_SCRIPT ? dom->script_names[script].address : NULL;
+}
+
+void d_report_addresses(os64_dom_t *dom, JSContext *ctx)
+{
+    JS_SetScriptAddressHandler(ctx, stack_address, dom);
+}
+
 const char *os64_dom_frame_script(const os64_dom_t *dom, const os64_dom_frame_t *frame, bool *page)
 {
     if (page != NULL) *page = false;
@@ -752,7 +771,10 @@ bool os64_dom_stack_frame(const char *stack, os64_dom_frame_t *frame)
             *frame = (os64_dom_frame_t){.file = text, .file_length = (size_t)(file_end - text),
                                         .line = line, .column = column};
             /* "f (file:line:col)": the file is after the last " (", the
-             * function before it; the binding's names hold no " (". */
+             * function before it. A function's name is the page's and may
+             * hold " (" too; the search runs back from the place, so it
+             * finds the one the writer put before the file, which is a
+             * name the binding or the engine gave and holds none. */
             if (last != end)
                 for (const char *open = file_end; open > text + 1; open--)
                     if (open[-1] == '(' && open[-2] == ' ') {
@@ -781,57 +803,49 @@ bool os64_dom_stack_frame(const char *stack, os64_dom_frame_t *frame)
     return false;
 }
 
-/* An Error's own `stack`, as the engine wrote it, read as a data property
- * so no page code runs; a stack the page wrote there is read the same way
- * and believed: it is the page's own error. NULL for anything else; the
- * caller frees the text. */
-static const char *own_stack(JSContext *ctx, JSValueConst error)
-{
-    if (!JS_IsError(ctx, error)) return NULL;
-    JSAtom atom = JS_NewAtom(ctx, "stack");
-    if (atom == JS_ATOM_NULL) { discard(ctx); return NULL; }
-    JSPropertyDescriptor descriptor;
-    int present = JS_GetOwnProperty(ctx, &descriptor, error, atom);
-    JS_FreeAtom(ctx, atom);
-    if (present < 0) { discard(ctx); return NULL; }
-    if (present == 0) return NULL;
-    const char *text = !(descriptor.flags & JS_PROP_GETSET) && JS_IsString(descriptor.value)
-        ? JS_ToCString(ctx, descriptor.value) : NULL;
-    if (JS_IsString(descriptor.value) && text == NULL) discard(ctx);
-    JS_FreeValue(ctx, descriptor.value);
-    JS_FreeValue(ctx, descriptor.getter);
-    JS_FreeValue(ctx, descriptor.setter);
-    return text;
-}
-
 bool d_error_stack(JSContext *ctx, JSValueConst error, char *out, size_t cap)
 {
-    if (cap != 0) out[0] = '\0';
-    const char *text = own_stack(ctx, error);
-    if (text == NULL) return false;
-    bool truncated = os64_strcopy(out, cap, text) >= cap;
-    JS_FreeCString(ctx, text);
+    bool truncated = false;
+    (void)os64_js_error_stack(ctx, error, out, cap, &truncated);
     return truncated;
 }
 
-/* Where an error was made, its line and column: its own stack's first
- * frame that names a place (os64_dom_stack_frame). It says where, never
- * whose: that is the script's name's (running_script), which no text
+/* Where an error was made, its line and column: the first frame the
+ * engine captured (JS_GetErrorFrames) that names a place in a script, read
+ * from the frames themselves, so no text a page chose (its `stack`, its
+ * functions' names) is parsed for it. A native frame has no place; a host
+ * implementation's frame (the Streams script's, where the binding prepares
+ * it as one) is laid out in `stack` as a native one, and an error it
+ * throws is placed at the page's call, as Chrome places it; a compile that
+ * failed in a file the engine or the binding names in angle brackets (JSON
+ * text, eval'd source) is no script's: each is passed over. It says where,
+ * never whose: that is the script's name's (running_script), which no text
  * decides. */
 static void error_location(JSContext *ctx, JSValueConst error, uint32_t *line, uint32_t *col)
 {
     *line = *col = 0;
-    const char *text = own_stack(ctx, error);
-    if (text == NULL) return;
-    os64_dom_frame_t frame;
-    if (os64_dom_stack_frame(text, &frame)) {
-        *line = frame.line;
-        *col = frame.column;
+    int count = JS_GetErrorFrames(ctx, error, 0, NULL, 0);
+    for (int i = 0; i < count; i++) {
+        JSErrorFrame frame;
+        JS_GetErrorFrames(ctx, error, i, &frame, 1);
+        if (frame.kind == JS_ERROR_FRAME_NATIVE || frame.kind == JS_ERROR_FRAME_HOST || frame.file == JS_ATOM_NULL ||
+            frame.line <= 0)
+            continue;
+        if (frame.kind == JS_ERROR_FRAME_COMPILE) {
+            const char *file = JS_AtomToCString(ctx, frame.file);
+            if (file == NULL) { discard(ctx); continue; }
+            size_t length = os64_strlen(file);
+            bool bracketed = length >= 2 && file[0] == '<' && file[length - 1] == '>';
+            JS_FreeCString(ctx, file);
+            if (bracketed) continue;
+        }
+        *line = (uint32_t)frame.line;
+        *col = frame.column > 0 ? (uint32_t)frame.column : 0;
+        return;
     }
-    JS_FreeCString(ctx, text);
 }
 
-/* Where the running script is, for a value thrown with no stack of its own:
+/* Where the running script is, for a value thrown with no frames of its own:
  * the place an Error made now says it was made, which is the nearest
  * script frame (the engine leaves out the constructor's own, and a
  * binding's native function has none). */
