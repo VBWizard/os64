@@ -39,6 +39,8 @@ LIBDOM_SRCS += libdom/media.c libdom/mse.c libdom/video.c libdom/audio_buffer.c 
 LIBDOM_SRCS += libdom/media_session.c
 # VIDEO.md § 9: the Fullscreen API.
 LIBDOM_SRCS += libdom/fullscreen.c
+# FOCUS.md: the focus, its steps and its events.
+LIBDOM_SRCS += libdom/focus.c
 # P2a: a script's failures, as the window's error and rejection events.
 LIBDOM_SRCS += libdom/report.c
 # P1-Da: the document's state reads and document.body's setter.
