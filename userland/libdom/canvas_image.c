@@ -302,6 +302,10 @@ JSValue d_image_decode_member(os64_dom_t *dom,JSContext *ctx,JSValueConst self,c
         settled=JS_IsException(error)?error:JS_Call(ctx,resolving[1],JS_UNDEFINED,1,&error);
         JS_FreeValue(ctx,error);
     } else if(kind==1) {
+        // Kept against the img's change count, which counts the DOM's
+        // changes to what chooses its source; a request the host replaces
+        // with no such change (a resize choosing another candidate) leaves
+        // the count, and they settle at the replacement's report (DEBTS.md).
         DValueMore *more=d_more(dom,ctx,e);
         if(!more)settled=JS_EXCEPTION;
         else {
