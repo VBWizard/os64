@@ -62,7 +62,7 @@ make -C userland -j8 js-runtime-test > "$work/build.log" 2>&1 || { cat "$work/bu
 flags=(-O2 -g -std=gnu11 -Wall -Wextra -Werror -ffreestanding -fno-builtin
     -fno-tree-loop-distribute-patterns -fno-stack-protector -DOS64_JS_TARGET
     '-DLIBDOM_AUDIO_JS="userland/libdom/audio_context.js"' '-DLIBDOM_STREAMS_JS="userland/libdom/streams.js"' '-DLIBJS_INTL_DIR="userland/libjs/intl/"'
-    -Iuserland/libmath/include -Iuserland/libjs/port -Iuserland/libjs/include
+    -Iuserland/libmath/include -Iuserland/libmedia/include -Iuserland/libjs/port -Iuserland/libjs/include
     -Iuserland/libsvg/include -Iuserland/libpng/include -Iuserland/libcanvas/include -Iuserland/libdraw2d/include -Iuserland/libdom/include -Iuserland/libhtml/include -Iuserland/libxml/include -Iuserland/libpage/include
     -Iuserland/libgarb/include -Iuserland/libway/include -Iuserland/libway -Iuserland/libpage/upstream/ryu -Iuserland/libos64/include -Iabi/include
     -Iuserland/libtls/upstream/inc -isystem userland/obj/js/upstream -fsanitize=address,undefined -fno-sanitize-recover=all
@@ -120,7 +120,8 @@ if grep -n '^[[:space:]]*#[[:space:]]*include[[:space:]]*"' tools/test_dom_frame
 fi
 compile cc -O2 -g -std=gnu11 -Wall -Wextra -Werror -ffreestanding -fno-builtin -fno-stack-protector \
     -Iuserland/libdom/include -Iuserland/libhtml/include -Iuserland/libpage/include -Iuserland/libway/include \
-    -Iuserland/libjs/include -Iuserland/libos64/include -Iabi/include -fsanitize=address,undefined \
+    -Iuserland/libjs/include -Iuserland/libos64/include -Iuserland/libcanvas/include \
+    -Iuserland/libdraw2d/include -Iabi/include -fsanitize=address,undefined \
     -fno-sanitize-recover=all -c tools/test_dom_frames_door.c -o "$work/frames-door.o"
 objects+=("$work/frames-door.o")
 # Source-local interception counts binding allocations without attributing

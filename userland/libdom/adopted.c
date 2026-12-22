@@ -5,8 +5,11 @@
  *
  * A constructed sheet is a CSSStyleSheet with no owner node and a record
  * of its own (DSheetText): the text replace or replaceSync last gave it, a
- * generation that moves with each and with each change of its rules, and a
- * key the host knows it by. The host's cascade reads the text, as it reads
+ * generation that moves with each and with each change of its rules, a
+ * key the host knows it by, and its CONSTRUCTOR DOCUMENT (CSSOM), the
+ * window's document when it was made, held for the sheet's life: the
+ * window's document is not a constant once a kept window takes another,
+ * and a sheet made for the first is not the second's. The host's cascade reads the text, as it reads
  * a `style` element's; once a script has changed the sheet's rules
  * (rules.c), it reads their texts joined instead (or no text, when they
  * cannot be joined), and replace starts again from the text it is given.
@@ -31,6 +34,7 @@ struct DSheetText {
     uint64_t key, generation;
     char *text;
     size_t length;
+    const os64_html_node_t *document;   /* the constructor document, held */
 };
 
 struct DAdopted {
@@ -61,6 +65,7 @@ void d_adopted_free(os64_dom_t *dom, DValue *entry)
     DValueMore *more = entry->more;
     if (more == NULL) return;
     if (more->constructed != NULL) {
+        if (more->constructed->document != NULL) os64_html_release(dom->document, more->constructed->document);
         d_free(dom, more->constructed->text);
         d_free(dom, more->constructed);
         more->constructed = NULL;
@@ -116,6 +121,8 @@ JSValue d_sheet_constructor(JSContext *ctx, JSValueConst new_target, int argc, J
     }
     os64_memset(text, 0, sizeof(*text));
     text->key = ++dom->sheet_keys;
+    text->document = dom->document->document;
+    os64_html_hold(dom->document, text->document);
     entry->dom = dom;
     more->constructed = text;
     JS_SetOpaque(object, entry);
@@ -192,6 +199,11 @@ const char *d_sheet_text(const DValue *entry, size_t *length, uint64_t *key, uin
     return text->text != NULL ? text->text : "";
 }
 
+const os64_html_node_t *d_sheet_document(const DValue *entry)
+{
+    return d_more_peek(entry)->constructed->document;
+}
+
 void d_sheet_text_changed(DValue *entry)
 {
     d_more_peek(entry)->constructed->generation++;
@@ -231,9 +243,8 @@ static JSValue sheet_replace(JSContext *ctx, JSValueConst self, int argc, JSValu
 
 /* check(root, value, size): the factory's traps ask before a value goes
  * into a root's array that will then hold `size` values: a constructed
- * sheet, made in the root's document — the window's, the only one a
- * constructor makes sheets for (CSSOM: NotAllowedError otherwise) — and
- * room in the root's list for `size`. */
+ * sheet whose constructor document is the root's document (CSSOM:
+ * NotAllowedError otherwise), and room in the root's list for `size`. */
 static JSValue adopt_check(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
 {
     (void)self;
@@ -243,7 +254,7 @@ static JSValue adopt_check(JSContext *ctx, JSValueConst self, int argc, JSValueC
     if (sheet == NULL) return JS_EXCEPTION;
     const os64_html_node_t *root = d_node(dom, ctx, argv[0]);
     if (root == NULL) return JS_EXCEPTION;
-    if (d_node_document(dom, root) != sheet->dom->document->document)
+    if (d_node_document(dom, root) != d_more_peek(sheet)->constructed->document)
         return d_error(ctx, "NotAllowedError", "A sheet is adopted only in the document it was made for");
     /* The list's room for the length the array will have, taken now, while
      * a refusal still leaves the array as it was: `changed` then never has

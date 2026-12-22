@@ -34,7 +34,8 @@ static void dom_classic_cases(void)
         "assert(a instanceof HTMLAnchorElement&&s instanceof HTMLScriptElement&&!(a instanceof HTMLScriptElement));"
         "var holder=document.createElement('div');holder.innerHTML='<svg><circle/></svg>';"
         "var svg=holder.firstChild;"
-        "assert(svg instanceof Element&&!(svg instanceof HTMLElement)&&svg.constructor===SVGGraphicsElement);"
+        "assert(svg instanceof Element&&!(svg instanceof HTMLElement)&&svg.constructor===SVGSVGElement);"
+        "assert(svg.firstChild.constructor===SVGCircleElement&&svg instanceof SVGGraphicsElement);"
         "assert(svg instanceof SVGElement&&svg.firstChild instanceof SVGElement&&!(b instanceof SVGElement));"
         "assert(Object.getPrototypeOf(SVGElement)===Element&&Object.getPrototypeOf(SVGElement.prototype)===Element.prototype);"
         "holder.innerHTML='<math><mi>x</mi></math>';var mathml=holder.firstChild.firstChild;"
@@ -46,7 +47,7 @@ static void dom_classic_cases(void)
         "assert(d.writable&&d.configurable&&!d.enumerable);"
         "d=Object.getOwnPropertyDescriptor(Element,'prototype');"
         "assert(!d.writable&&!d.configurable&&!d.enumerable);"
-        "assert(typeof HTMLDialogElement==='undefined'&&typeof SVGSVGElement==='undefined');"
+        "assert(typeof HTMLDialogElement==='undefined');"
         /* Text and Comment: each its own prototype under CharacterData, and
          * a constructor (DOM § 4.11, § 4.14) */
         "var tn=document.createTextNode('t'),cn=document.createComment('c');"

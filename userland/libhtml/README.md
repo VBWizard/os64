@@ -60,9 +60,20 @@ parser and those of other documents (one per document, the caller's rule), and t
 stops, keeps a status block of its own (`os64_html_parser_status`) instead
 of the document's, and takes its limits from the arena's own parser. Inside,
 every parser reaches its status, document and html element through
-`p->status`, `p->root` and `p->html`, which for the arena's own parser are
-`&d->pub`, `&d->root` and `&d->html`. The contract is in `html.h` under A
-DOCUMENT OF ITS OWN, WRITTEN.
+`p->status`, `p->root` and `p->html`, which for the parser
+`os64_html_parser_new` makes are `&d->pub`, `&d->root` and `&d->html`. The
+contract is in `html.h` under A DOCUMENT OF ITS OWN, WRITTEN.
+
+An arena whose own parse is over can take another document as its own,
+which is how a frame's first window keeps its about:blank's arena for the
+document that arrives. `os64_html_parser_for_arrival(doc, options, &status)`
+makes a new document node and a parser of the same second kind for it, with
+the page parser's behaviour (sniff, prescan, scripts that stop), writing no
+status of the arena's; `os64_html_document_promote(doc, p)`, before the
+parser is fed, makes that document `doc->document`, the parser the arena's,
+and its status the arena's, leaving the about:blank in the arena as a made
+document. The promote tells the listener nothing; every change reader
+answers -1. The contract is in `html.h` under AN ARRIVAL, AND THE PROMOTE.
 
 Nodes and attributes are read-only views. A document is changed
 through the verbs at the foot of `html.h` (create, insert, replace, remove,
@@ -223,7 +234,11 @@ its status apart from the page's both ways, its elements moved into the
 page and still written to, two parsers open at once, appends that allocate
 only what their nodes keep, the refusal when an element it may link under
 next went to another arena, the frees it guards, and every allocation failed in turn
-(`--made-cost` times a 4 KiB text write with and without a listener). Corpus snapshots can be regenerated
+(`--made-cost` times a 4 KiB text write with and without a listener), and
+in another (`--arrival`) an arrival and its promote: the arena unchanged by
+construction and given back whole by an abandon, each refusal, each field
+the promote moves, the verbs that mean the arena's document with both
+documents in the arena, and every allocation failed in turn. Corpus snapshots can be regenerated
 with `tools/test_html_corpus.py --driver <host-driver> --refresh-snapshots`.
 
 

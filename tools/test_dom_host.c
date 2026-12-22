@@ -17,7 +17,8 @@
 void *dom_host_private_alloc(os64_dom_t *, size_t);
 void d_free(os64_dom_t *, void *);
 
-void dom_frames_door_cases(void (*check)(int, const char *), bool (*settled)(void), void (*cut)(size_t));
+void dom_frames_door_cases(void (*check)(int, const char *), bool (*settled)(void), void (*cut)(size_t),
+                           bool (*cut_end)(void));
 
 /* Internal installation seam, exercised without exposing child bindings in Yonder. */
 os64_dom_t *d_create_in_realm(os64_js_runtime_t *, os64_js_realm_t *,
@@ -311,6 +312,7 @@ static void dom_warm_process(const char *family)
 #include "test_dom_modern.inc"
 #include "test_dom_chrome.inc"
 #include "test_dom_names.inc"
+#include "test_dom_all.inc"
 #include "test_dom_storage.inc"
 #include "test_dom_text.inc"
 #include "test_dom_canvas.inc"
@@ -333,6 +335,7 @@ static void dom_warm_process(const char *family)
 #include "test_dom_message.inc"
 #include "test_dom_animation.inc"
 #include "test_dom_webanimation.inc"
+#include "test_dom_transition_names.inc"
 #include "test_dom_intersection.inc"
 #include "test_dom_resize.inc"
 #include "test_dom_media.inc"
@@ -374,6 +377,7 @@ static void dom_warm_process(const char *family)
 #include "test_dom_fullscreen_frame.inc"
 #include "test_dom_mse_frame.inc"
 #include "test_dom_chrome_frame.inc"
+#include "test_dom_name_only.inc"
 #include "test_dom_recovery.inc"
 #include "test_dom_recovery_host.inc"
 #include "test_dom_retention.inc"
@@ -401,6 +405,8 @@ static void dom_cut(size_t after)
     if (after) cut_arm(&binding_cut, dom_attempts + after);
     else cut_disarm(&binding_cut);
 }
+/* Its end with no complaint, for a sweep: whether the arm was met. */
+static bool dom_cut_end(void) { return cut_end(&binding_cut); }
 #include "test_dom_frames_refusals.inc"
 #include "test_dom_frame_message.inc"
 #include "test_dom_window_open.inc"
@@ -677,7 +683,7 @@ static void dom_element_scroll_cases(void)
 
 /* Patch 0008: what a lookup on the global object did not find, heard
  * without changing the answer the page gets (YONDER_DIAGNOSTICS.md). */
-typedef struct { char names[1024]; unsigned heard; } MissFixture;
+typedef struct { char names[2048]; unsigned heard; } MissFixture;
 static void heard_miss(void *opaque, const char *name)
 {
     MissFixture *m=opaque;
@@ -690,7 +696,7 @@ static void heard_miss(void *opaque, const char *name)
 static void miss_form(DomFixture *f, MissFixture *m, const char *source, const char *heard, const char *what)
 {
     *m=(MissFixture){0};
-    char script[1024];
+    char script[4096];
     snprintf(script,sizeof(script),GEOMETRY_ASSERT "%s",source);
     dom_script(f,script,what);
     if(strcmp(m->names,heard)) fprintf(stderr,"%s: heard '%s', wanted '%s'\n",what,m->names,heard);
@@ -707,6 +713,36 @@ static void heard_member(void *opaque, const char *interface, const char *name, 
     m->heard++;
 }
 static void ignore_global(void *opaque, const char *name) { (void)opaque; (void)name; }
+/* Patch 0063 through os64_dom_set_member_listed: a page listing window or a
+ * watched object's own names, heard as `list Interface` (`list Interface::`
+ * for the constructor itself), in the same string as the misses so the
+ * order of both is checked. */
+static void heard_listed(void *opaque, const char *interface, bool statics)
+{
+    MissFixture *m=opaque;
+    size_t at=strlen(m->names);
+    snprintf(m->names+at,sizeof(m->names)-at,"list %s%s|",interface,statics?"::":"");
+    m->heard++;
+}
+/* Patch 0063 through os64_dom_set_global_asked and os64_dom_set_member_asked:
+ * a page's question that found a name missing, heard as `?name` for window
+ * and `?Interface.name` (`?Interface::name`) for a watched object, in the
+ * same string as the reads' misses and the listings, so the kind of each
+ * hearing and the order of all of them are checked. */
+static void heard_asked(void *opaque, const char *name)
+{
+    MissFixture *m=opaque;
+    size_t at=strlen(m->names);
+    snprintf(m->names+at,sizeof(m->names)-at,"?%s|",name);
+    m->heard++;
+}
+static void heard_asked_member(void *opaque, const char *interface, const char *name, bool statics)
+{
+    MissFixture *m=opaque;
+    size_t at=strlen(m->names);
+    snprintf(m->names+at,sizeof(m->names)-at,"?%s%s%s|",interface,statics?"::":".",name);
+    m->heard++;
+}
 static void dom_member_miss_cases(void)
 {
     DomFixture f=fixture_new(NULL);
@@ -742,6 +778,49 @@ static void dom_member_miss_cases(void)
               "","member miss: what is found, a symbol, an index, in, hasOwnProperty and a descriptor are not heard");
     miss_form(&f,&m,"window.Mine=function(){};Mine.noSuchMember;navigator.noSuchMember=1;navigator.noSuchMember;",
               "","member miss: a page's own constructor, and a member it made, are not heard");
+    /* A name-only interface (name_only.c) is on window, so the census holds
+     * it: its prototype's and its constructor's reads are heard by its
+     * name; its element's are not, as no element's is. */
+    miss_form(&f,&m,"assert(SVGCircleElement.prototype.cx===undefined&&SVGLength.noSuchMember===undefined);"
+              "assert(SVGLength.SVG_LENGTHTYPE_PX===5&&SVGLength.prototype.SVG_LENGTHTYPE_PX===5);"
+              "assert(document.createElementNS('http://www.w3.org/2000/svg','circle').cx===undefined);",
+              "SVGCircleElement.cx|SVGLength::noSuchMember|",
+              "member miss: a name-only interface's prototype and constructor, by its name; its element is not heard");
+    /* An instance of a platform interface is heard as its interface, named
+     * for its immediate prototype (libjs patch 0064, classic.c § THE
+     * INSTANCES), and so is an object a page made over that prototype. */
+    miss_form(&f,&m,"var c=document.createElement('canvas').getContext('2d');assert(c.noSuchA===undefined);"
+              "assert(new DOMPoint().noSuchB===undefined&&new DOMPointReadOnly().noSuchB===undefined);"
+              "assert(new EventTarget().noSuchC===undefined&&new URL('https://a.test/').noSuchD===undefined);"
+              "assert(Object.create(DOMPoint.prototype).noSuchE===undefined);",
+              "CanvasRenderingContext2D.noSuchA|DOMPoint.noSuchB|DOMPointReadOnly.noSuchB|EventTarget.noSuchC|"
+              "URL.noSuchD|DOMPoint.noSuchE|",
+              "member miss: an instance of a platform interface, by its own interface");
+    /* The language's own lookups count as a page's: JSON.stringify asks
+     * each instance it meets for toJSON. */
+    miss_form(&f,&m,"JSON.stringify({q:new URLSearchParams('a=1'),e:new DOMException('x')});",
+              "URLSearchParams.toJSON|DOMException.toJSON|",
+              "member miss: JSON.stringify's toJSON on an instance whose interface has none");
+    /* Three families are not: a node or an event, a style declaration, and
+     * an interface with named properties; nor the language's instances, a
+     * page's subclass, or a page's Proxy over an instance, whose traps the
+     * census runs none of. */
+    miss_form(&f,&m,"var p=document.getElementById('one');"
+              "assert(p.noSuchF===undefined&&p.firstChild.noSuchF===undefined&&document.createComment('x').noSuchF===undefined);"
+              "assert(new Event('x').noSuchF===undefined&&new CustomEvent('x').noSuchF===undefined);"
+              "assert(p.style.noSuchF===undefined&&getComputedStyle(p).noSuchF===undefined);"
+              "assert(p.dataset.noSuchF===undefined&&document.forms.noSuchF===undefined&&p.attributes.noSuchF===undefined);"
+              "assert(navigator.plugins.noSuchF===undefined&&navigator.mimeTypes.noSuchF===undefined);",
+              "","member miss: a node, an event, a style declaration and named properties are not heard");
+    miss_form(&f,&m,"assert([].noSuchG===undefined&&(()=>1).noSuchG===undefined&&Promise.resolve().noSuchG===undefined);"
+              "assert(new Map().noSuchG===undefined&&new TypeError('x').noSuchG===undefined&&/x/.noSuchG===undefined);"
+              "assert(new Uint8Array(1).noSuchG===undefined&&[][Symbol.iterator]().noSuchG===undefined);"
+              "class Mine extends DOMPoint{};assert(new Mine().noSuchG===undefined);"
+              "var c=document.createElement('canvas').getContext('2d'),traps=[];"
+              "var h={};for(const t of ['get','has','getOwnPropertyDescriptor','getPrototypeOf','ownKeys'])"
+              "h[t]=function(...a){traps.push(t);return Reflect[t](...a)};"
+              "assert(new Proxy(c,h).noSuchG===undefined&&traps.join()==='get','the page\\'s own trap alone: '+traps);",
+              "","member miss: the language's instances, a page's subclass and a page's Proxy are not heard");
     os64_dom_set_member_miss(f.binding,NULL,NULL);
     miss_form(&f,&m,"assert(screen.anotherMember===undefined);","","member miss: nobody asked, nothing is heard");
     os64_dom_set_global_miss(f.binding,NULL,NULL);
@@ -760,6 +839,277 @@ static void dom_member_miss_cases(void)
               "member miss: a classic window's navigator");
     os64_dom_set_member_miss(f.binding,NULL,NULL);
     os64_dom_set_global_miss(f.binding,NULL,NULL);
+    fixture_free(&f);
+}
+/* The instance mark leaves the language's prototypes alone, as the engine
+ * names them (JS_IsLanguagePrototype): driven from every constructor on
+ * window, an object made over a language prototype is heard for nothing
+ * and one over a platform interface's is heard, unless one of the three
+ * families keeps it out, some of each side pinned by name. The browser's
+ * own scripts, running a stream and a body to their ends, leave no
+ * instance line. */
+static void dom_member_instance_cases(void)
+{
+    DomFixture f=fixture_new(NULL);
+    if(!fixture_ready(&f)) return;
+    os64_js_outcome_t outcome;
+    JSContext *ctx=os64_js_context(f.runtime,OS64_JS_ABI_ID,&outcome);
+    MissFixture m={0};
+    os64_dom_set_global_miss(f.binding,ignore_global,NULL);
+    os64_dom_set_member_miss(f.binding,heard_member,&m);
+    static const char *const kLanguage[]={"Object","Function","Array","Promise","Map","TypeError","Uint8Array",
+                                          "ArrayBuffer","Date","RegExp"};
+    JSValue global=JS_GetGlobalObject(ctx);
+    for(size_t i=0;i<sizeof(kLanguage)/sizeof(kLanguage[0]);i++){
+        JSValue constructor=JS_GetPropertyStr(ctx,global,kLanguage[i]);
+        JSValue proto=JS_GetPropertyStr(ctx,constructor,"prototype");
+        if(!JS_IsLanguagePrototype(ctx,proto)) fprintf(stderr,"instances: %s.prototype is not the language's\n",kLanguage[i]);
+        check(JS_IsLanguagePrototype(ctx,proto),"instances: the engine names the language's prototypes");
+        JS_FreeValue(ctx,proto);
+        JS_FreeValue(ctx,constructor);
+    }
+    JSValue constructor=JS_GetPropertyStr(ctx,global,"DOMPoint");
+    JSValue point=JS_GetPropertyStr(ctx,constructor,"prototype");
+    check(JS_IsObject(point)&&!JS_IsLanguagePrototype(ctx,point),
+          "instances: a platform interface's prototype is not the language's");
+    JS_FreeValue(ctx,point);
+    JS_FreeValue(ctx,constructor);
+    JSPropertyEnum *own=NULL;
+    uint32_t count=0;
+    check(JS_GetOwnPropertyNames(ctx,&own,&count,global,JS_GPN_STRING_MASK)==0,"instances: window's own names");
+    unsigned language=0,platform=0,quiet_platform=0;
+    /* Some by name, so a family wrongly kept out, or let in, is caught. */
+    static const struct { const char *name; bool heard; } kPinned[]={
+        {"DOMPoint",true},{"URL",true},{"CanvasRenderingContext2D",true},{"URLSearchParams",true},
+        {"DOMException",true},{"HTMLCollection",false},{"CSSStyleDeclaration",false},
+        {"HTMLParagraphElement",false},{"Event",false}};
+    bool pinned_met[sizeof(kPinned)/sizeof(kPinned[0])]={0};
+    for(uint32_t i=0;i<count;i++){
+        JSPropertyDescriptor desc;
+        if(JS_GetOwnProperty(ctx,&desc,global,own[i].atom)<=0) continue;
+        JSValue value=(desc.flags&JS_PROP_GETSET)?JS_UNDEFINED:desc.value;
+        JS_FreeValue(ctx,desc.getter);
+        JS_FreeValue(ctx,desc.setter);
+        JSValue proto=JS_IsConstructor(ctx,value)?JS_GetPropertyStr(ctx,value,"prototype"):JS_UNDEFINED;
+        if(JS_IsObject(proto)){
+            const char *name=JS_AtomToCString(ctx,own[i].atom);
+            bool is_language=JS_IsLanguagePrototype(ctx,proto);
+            char script[256];
+            snprintf(script,sizeof(script),"Object.create(globalThis['%s'].prototype).noSuchInstance;",name);
+            m=(MissFixture){0};
+            os64_js_status_t ran=os64_js_run(f.runtime,script,strlen(script),"instances: a window constructor",&outcome);
+            check(ran==OS64_JS_OK,"instances: an object over each window constructor's prototype");
+            if(is_language){
+                language++;
+                if(m.heard) fprintf(stderr,"instances: the language's %s heard as '%s'\n",name,m.names);
+                check(m.heard==0,"instances: an object over a language prototype is not heard");
+            }
+            else if(m.heard) platform++;
+            else quiet_platform++;
+            for(size_t p=0;p<sizeof(kPinned)/sizeof(kPinned[0]);p++){
+                if(strcmp(name,kPinned[p].name)) continue;
+                pinned_met[p]=true;
+                if((m.heard!=0)!=kPinned[p].heard)
+                    fprintf(stderr,"instances: %s heard %u, wanted %s\n",name,m.heard,kPinned[p].heard?"heard":"quiet");
+                check((m.heard!=0)==kPinned[p].heard,"instances: a pinned interface heard or quiet as named");
+            }
+            JS_FreeCString(ctx,name);
+        }
+        JS_FreeValue(ctx,proto);
+        JS_FreeValue(ctx,value);
+    }
+    JS_FreePropertyEnum(ctx,own,count);
+    JS_FreeValue(ctx,global);
+    for(size_t p=0;p<sizeof(kPinned)/sizeof(kPinned[0]);p++){
+        if(!pinned_met[p]) fprintf(stderr,"instances: %s is not on window\n",kPinned[p].name);
+        check(pinned_met[p],"instances: each pinned interface is on window");
+    }
+    if(language<20||platform<20||quiet_platform<20)
+        fprintf(stderr,"instances: language %u, platform heard %u, platform not heard %u\n",language,platform,quiet_platform);
+    check(language>=20&&platform>=20&&quiet_platform>=20,
+          "instances: window's constructors fall on both sides, and the three families keep some out");
+    /* The browser's own scripts and bodies, run to their ends. */
+    m=(MissFixture){0};
+    dom_script(&f,"globalThis.ends=[];"
+        "new ReadableStream({start(c){c.enqueue('a');c.close()}})"
+        ".pipeTo(new WritableStream({write(){}})).then(()=>ends.push('piped'));"
+        "new Response('body').text().then(t=>ends.push(t));"
+        "(async()=>{const r=new Response('read').body.getReader();while(!(await r.read()).done);ends.push('read')})();"
+        "new Blob(['blob']).text().then(t=>ends.push(t));",
+        "instances: a stream piped and bodies read to their ends");
+    dom_script(&f,"if(ends.length!==4)throw new Error('ends: '+ends.join());","instances: every end reached");
+    if(m.heard) fprintf(stderr,"instances: the browser's own scripts were heard: '%s'\n",m.names);
+    check(m.heard==0,"instances: the browser's own scripts leave no instance line");
+    os64_dom_set_member_miss(f.binding,NULL,NULL);
+    os64_dom_set_global_miss(f.binding,NULL,NULL);
+    fixture_free(&f);
+}
+/* Patch 0063: a page's question that finds a name missing is heard by the
+ * ask hooks (`?`), never by the miss hooks, which hear the page's reads
+ * (no mark), and a page's listing by the list hook (`list`), with every
+ * answer the page gets asserted beside what was heard. The questions are
+ * each asked of `O` and `nothere` in the template below. */
+#define ASKS_QUESTIONS \
+    "assert(!('nothere' in O),'in');assert(!Reflect.has(O,'nothere'),'Reflect.has');" \
+    "assert(!O.hasOwnProperty('nothere'),'hasOwnProperty');assert(!Object.hasOwn(O,'nothere'),'hasOwn');" \
+    "assert(Object.getOwnPropertyDescriptor(O,'nothere')===undefined,'descriptor');" \
+    "assert(Reflect.getOwnPropertyDescriptor(O,'nothere')===undefined,'Reflect descriptor');" \
+    "assert(!Object.prototype.propertyIsEnumerable.call(O,'nothere'),'propertyIsEnumerable');"
+#define ASKS_LISTINGS \
+    "assert(Array.isArray(Object.keys(O))&&Array.isArray(Object.values(O))&&Array.isArray(Object.entries(O)),'keys');" \
+    "assert(Object.getOwnPropertyNames(O).length===Reflect.ownKeys(O).filter(k=>typeof k==='string').length,'names');" \
+    "assert(typeof Object.getOwnPropertyDescriptors(O)==='object','descriptors');" \
+    "for(const k in O){}assert(typeof {...O}==='object'&&typeof Object.assign({},O)==='object','copies');"
+static void asks_form(DomFixture *f, MissFixture *m, const char *object, const char *body, const char *heard,
+                      const char *what)
+{
+    char script[3072];
+    snprintf(script,sizeof(script),"(function(O){%s})(%s);",body,object);
+    miss_form(f,m,script,heard,what);
+}
+static void dom_census_asks_cases(void)
+{
+    DomFixture f=fixture_new(NULL);
+    if(!fixture_ready(&f)) return;
+    MissFixture m={0};
+    /* Installed listing hook first: making the member census lists window
+     * through the C API, which is libdom's listing and not a page's. */
+    os64_dom_set_global_miss(f.binding,heard_miss,&m);
+    os64_dom_set_member_listed(f.binding,heard_listed,&m);
+    m=(MissFixture){0};
+    os64_dom_set_member_miss(f.binding,heard_member,&m);
+    check(m.heard==0,"census asks: making the member census is neither a question nor a listing");
+    if(m.heard) fprintf(stderr,"census asks: heard '%s' while the census was made\n",m.names);
+    /* The miss hooks hear reads alone: with no ask hook a question is heard
+     * by nobody, while the read beside it is the miss hook's. */
+    miss_form(&f,&m,"assert(!('nothere' in window)&&!navigator.hasOwnProperty('nothere')&&!Reflect.has(Navigator,'nothere'));"
+              "assert(navigator.nothere===undefined);",
+              "Navigator.nothere|","census asks: with no ask hook, a question is heard by nobody, a read by the miss hook");
+    os64_dom_set_global_asked(f.binding,heard_asked,&m);
+    os64_dom_set_member_asked(f.binding,heard_asked_member,&m);
+    static const char *const windows[]={"window","self","globalThis","frames","parent","top"};
+    for(size_t i=0;i<sizeof(windows)/sizeof(windows[0]);i++){
+        char what[128];
+        snprintf(what,sizeof(what),"census asks: each question about %s, heard as a global's",windows[i]);
+        asks_form(&f,&m,windows[i],ASKS_QUESTIONS,
+                  "?nothere|?nothere|?nothere|?nothere|?nothere|?nothere|?nothere|",what);
+        snprintf(what,sizeof(what),"census asks: each listing of %s, heard as Window",windows[i]);
+        asks_form(&f,&m,windows[i],ASKS_LISTINGS,
+                  "list Window|list Window|list Window|list Window|list Window|list Window|list Window|"
+                  "list Window|list Window|",what);
+    }
+    asks_form(&f,&m,"navigator",ASKS_QUESTIONS,
+              "?Navigator.nothere|?Navigator.nothere|?Navigator.nothere|?Navigator.nothere|?Navigator.nothere|"
+              "?Navigator.nothere|?Navigator.nothere|","census asks: each question about an instance");
+    asks_form(&f,&m,"Navigator.prototype",ASKS_QUESTIONS,
+              "?Navigator.nothere|?Navigator.nothere|?Navigator.nothere|?Navigator.nothere|?Navigator.nothere|"
+              "?Navigator.nothere|?Navigator.nothere|","census asks: each question about a prototype");
+    asks_form(&f,&m,"Navigator",ASKS_QUESTIONS,
+              "?Navigator::nothere|?Navigator::nothere|?Navigator::nothere|?Navigator::nothere|?Navigator::nothere|"
+              "?Navigator::nothere|?Navigator::nothere|","census asks: each question about a constructor");
+    asks_form(&f,&m,"SVGCircleElement.prototype","assert(!('cx' in O)&&!O.hasOwnProperty('r')&&'isPointInFill' in O);",
+              "?SVGCircleElement.cx|?SVGCircleElement.r|","census asks: a question about a name-only interface's prototype");
+    asks_form(&f,&m,"navigator",ASKS_LISTINGS,
+              "list Navigator|list Navigator|list Navigator|list Navigator|list Navigator|list Navigator|"
+              "list Navigator|list Navigator|list Navigator|","census asks: each listing of an instance");
+    /* An instance of a platform interface is asked about as its interface,
+     * and its listing is not heard; an element's style is not asked about. */
+    asks_form(&f,&m,"document.createElement('canvas').getContext('2d')",ASKS_QUESTIONS,
+              "?CanvasRenderingContext2D.nothere|?CanvasRenderingContext2D.nothere|?CanvasRenderingContext2D.nothere|"
+              "?CanvasRenderingContext2D.nothere|?CanvasRenderingContext2D.nothere|?CanvasRenderingContext2D.nothere|"
+              "?CanvasRenderingContext2D.nothere|","census asks: each question about a platform interface's instance");
+    asks_form(&f,&m,"new DOMPoint()",ASKS_LISTINGS,"","census asks: an instance's listing is not heard");
+    asks_form(&f,&m,"document.body.style","assert(!('nothere' in O)&&!O.hasOwnProperty('nothere'));",
+              "","census asks: a question about an element's style is not heard");
+    asks_form(&f,&m,"Navigator.prototype","assert(Object.keys(O).includes('userAgent')===O.propertyIsEnumerable('userAgent'));",
+              "list Navigator|","census asks: a prototype's listing");
+    asks_form(&f,&m,"Navigator","assert(!Object.getOwnPropertyNames(O).includes('nothere'));",
+              "list Navigator::|","census asks: a constructor's listing");
+    /* Array.prototype is a fast array, which for-in walks by its count
+     * without asking it for names: it is listed all the same. */
+    asks_form(&f,&m,"Array.prototype","for(const k in O){}assert(Object.keys(O).length===0);",
+              "list Array|list Array|","census asks: a fast array's for-in is a listing, as its keys are");
+    miss_form(&f,&m,"assert(JSON.stringify(navigator)==='{}');",
+              "Navigator.toJSON|list Navigator|","census asks: JSON.stringify reads toJSON, then lists");
+    miss_form(&f,&m,"assert(navigator.nothere===undefined&&!('nothere' in navigator));"
+              "assert(window.noSuchG===undefined&&!window.hasOwnProperty('noSuchG'));",
+              "Navigator.nothere|?Navigator.nothere|noSuchG|?noSuchG|",
+              "census asks: a name read and asked is heard as each, a read and a question");
+    /* What is not heard, each answer asserted. */
+    miss_form(&f,&m,"assert('userAgent' in navigator&&Reflect.has(window,'document')&&'Navigator' in window);"
+              "assert(Object.hasOwn(window,'Navigator')&&typeof window.propertyIsEnumerable('Navigator')==='boolean');",
+              "","census asks: a question answered yes is not heard");
+    miss_form(&f,&m,"assert(!navigator.hasOwnProperty('userAgent')&&!Object.hasOwn(navigator,'userAgent'));"
+              "assert(Object.getOwnPropertyDescriptor(navigator,'userAgent')===undefined);"
+              "assert(!navigator.propertyIsEnumerable('userAgent')&&!Navigator.hasOwnProperty('toString'));"
+              "assert(!window.hasOwnProperty('addEventListener')&&!Object.hasOwn(window,'toString'));",
+              "","census asks: an own question about a name the chain has is not heard");
+    miss_form(&f,&m,"assert(!(Symbol.iterator in navigator)&&!navigator.hasOwnProperty(Symbol.iterator));"
+              "assert(!Reflect.has(window,Symbol('x'))&&Object.getOwnPropertyDescriptor(window,Symbol.iterator)===undefined);",
+              "","census asks: a symbol is no name");
+    miss_form(&f,&m,"assert(!(3 in navigator)&&!('3' in navigator)&&!window.hasOwnProperty(0)&&!(7 in window));",
+              "","census asks: an index is no name");
+    miss_form(&f,&m,"var o={a:1};assert(!('nothere' in o)&&!o.hasOwnProperty('nothere'));"
+              "assert(Object.keys(o).length===1&&JSON.stringify(o)==='{\"a\":1}');",
+              "","census asks: a page's own object is not heard");
+    miss_form(&f,&m,"var c=Object.create(navigator);assert(!('nothere' in c)&&!c.hasOwnProperty('nothere'));"
+              "assert(Object.keys(c).length===0);for(const k in c){}",
+              "","census asks: an object whose chain passes through a watched one is not heard");
+    miss_form(&f,&m,"assert(Object.getOwnPropertySymbols(window).length>=0&&Object.getOwnPropertySymbols(navigator).length===0);",
+              "","census asks: getOwnPropertySymbols is no listing of names");
+    /* A serialization libdom makes with the language's JSON for a page's
+     * call lists as JSON.stringify does, the page's script beneath it. */
+    miss_form(&f,&m,"assert(Response.json(navigator).status===200);",
+              "Navigator.toJSON|list Navigator|","census asks: Response.json lists what it serializes, as the page's");
+    /* A builtin run as a promise's reaction has no script beneath it and is
+     * not heard, as libdom's own call is not; the read of `then` that
+     * resolving with navigator makes is the script's. The second script
+     * holds that the reaction ran, whichever script's end ran it. */
+    miss_form(&f,&m,"var jobRan=0;Promise.resolve(navigator).then(Object.keys).then(function(k){jobRan=1+k.length;});",
+              "Navigator.then|","census asks: a builtin given to a promise as its reaction is not heard");
+    miss_form(&f,&m,"assert(jobRan===1,'the reaction ran: '+jobRan);",
+              "","census asks: the reaction ran, and nothing was heard for it");
+    /* A page's Proxy is the page's: asked about or listed, through to a
+     * watched target with no trap, it is not heard, as a read through it
+     * is not; and a chain a page's Proxy answers for is not heard either,
+     * with none of its traps run by the census. */
+    miss_form(&f,&m,"var p=new Proxy(navigator,{}),w=new Proxy(window,{});"
+              "assert(!('nothere' in p)&&!p.hasOwnProperty('nothere')&&!Reflect.has(w,'nothere'));"
+              "assert(Object.getOwnPropertyDescriptor(p,'nothere')===undefined&&p.nothere===undefined);"
+              "assert(Object.keys(p).length===0&&Object.keys(w).length>0);",
+              "","census asks: a page's Proxy over a watched object is not heard");
+    miss_form(&f,&m,"var n={has:0,proto:0,own:0},old=Object.getPrototypeOf(navigator);"
+              "var trap=new Proxy(old,{has(t,k){n.has++;return false},getPrototypeOf(t){n.proto++;return null},"
+              "getOwnPropertyDescriptor(t,k){n.own++;return undefined}});"
+              "Object.setPrototypeOf(navigator,trap);"
+              "var a='nothere' in navigator,b=navigator.hasOwnProperty('nothere'),"
+              "c=Object.getOwnPropertyDescriptor(navigator,'nothere');"
+              "Object.setPrototypeOf(navigator,old);"
+              "assert(a===false&&b===false&&c===undefined,'answers');"
+              "assert(n.has===1&&n.proto===0&&n.own===0,JSON.stringify(n));",
+              "","census asks: a chain a page's Proxy answers for is not heard, and none of its traps run");
+    os64_dom_set_member_listed(f.binding,NULL,NULL);
+    miss_form(&f,&m,"assert(Object.keys(navigator).length===0&&!('nothere' in navigator));",
+              "?Navigator.nothere|","census asks: with no listing hook, a question is still heard and a listing not");
+    os64_dom_set_member_asked(f.binding,NULL,NULL);
+    miss_form(&f,&m,"assert(navigator.nothere===undefined&&!('nothere' in navigator)&&!('nothere' in window));",
+              "Navigator.nothere|?nothere|",
+              "census asks: with no member ask hook, a question about a watched object is heard by nobody");
+    os64_dom_set_global_asked(f.binding,NULL,NULL);
+    miss_form(&f,&m,"assert(!('nothere' in window)&&window.noSuchG===undefined);",
+              "noSuchG|","census asks: with no global ask hook, a question about window is heard by nobody");
+    os64_dom_set_global_asked(f.binding,heard_asked,&m);
+    os64_dom_set_member_asked(f.binding,heard_asked_member,&m);
+    os64_dom_set_member_miss(f.binding,NULL,NULL);
+    os64_dom_set_member_listed(f.binding,heard_listed,&m);
+    miss_form(&f,&m,"assert(Object.keys(navigator).length===0&&!('nothere' in navigator)&&Object.keys(window).length>0);",
+              "list Window|","census asks: with no member census, window is still listed and navigator is no one's");
+    os64_dom_set_global_miss(f.binding,NULL,NULL);
+    miss_form(&f,&m,"assert(Object.keys(window).length>0&&!('nothere' in window)&&!Reflect.has(Navigator,'nothere'));",
+              "","census asks: nothing is heard while the global census is off, its ask hooks set or not");
+    os64_dom_set_member_listed(f.binding,NULL,NULL);
+    os64_dom_set_global_asked(f.binding,NULL,NULL);
+    os64_dom_set_member_asked(f.binding,NULL,NULL);
     fixture_free(&f);
 }
 static void dom_global_miss_cases(void)
@@ -873,6 +1223,7 @@ int main(int argc, char **argv)
     if(argc==2&&!strcmp(argv[1],"--classic-methods")){dom_classic_method_cases();printf("DOM classic methods probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--animation")){dom_animation_cases();printf("DOM animation probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--web-animations")){dom_webanimation_cases();printf("DOM web animations probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
+    if(argc==2&&!strcmp(argv[1],"--transition-names")){dom_transition_names_cases();printf("DOM transition names probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--scroll")){dom_geometry_cases();dom_element_scroll_cases();dom_view_cases();printf("DOM scroll probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--intersection")){dom_intersection_cases();printf("DOM intersection probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--resize")){dom_resize_cases();printf("DOM resize probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
@@ -889,6 +1240,7 @@ int main(int argc, char **argv)
     if(argc==2&&!strcmp(argv[1],"--performance")){dom_performance_cases();dom_performance_observer_cases();printf("DOM performance probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--p2b")){dom_p2b_cases();dom_p2b_sweep_cases();printf("DOM P2b probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--clone-pack")){dom_clone_pack_cases();dom_clone_pack_sweep_cases();printf("DOM clone pack probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
+    if(argc==2&&!strcmp(argv[1],"--name-only")){dom_name_only_cases();dom_member_miss_cases();dom_census_asks_cases();printf("DOM name-only probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--observer")){dom_observer_cases();printf("DOM observer probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--custom")){dom_custom_cases();printf("DOM custom probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--events")){dom_event_cases();printf("DOM events probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
@@ -921,7 +1273,7 @@ int main(int argc, char **argv)
     if(argc==2&&!strcmp(argv[1],"--location-context")){dom_location_context_cases();printf("DOM Location context: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--navigation-authority")){dom_navigation_authority_cases();printf("DOM navigation authority: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--browsing-context")){dom_browsing_context_cases();printf("DOM browsing contexts: %u checks, %u failed\n",checks,failures);return failures?1:0;}
-    if(argc==2&&!strcmp(argv[1],"--frames-door")){dom_frames_door_cases(check,dom_settled,dom_cut);dom_frames_refusal_cases();printf("DOM frames door: %u checks, %u failed\n",checks,failures);return failures?1:0;}
+    if(argc==2&&!strcmp(argv[1],"--frames-door")){dom_frames_door_cases(check,dom_settled,dom_cut,dom_cut_end);dom_frames_refusal_cases();printf("DOM frames door: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&(!strcmp(argv[1],"--c3-lifetimes")||!strcmp(argv[1],"--c3-lifetimes-controls"))){lifetime_controls=!strcmp(argv[1],"--c3-lifetimes-controls");dom_lifetime_cases();printf("DOM C3 lifetimes: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--window-authority")){dom_window_authority_cases();printf("DOM Window authority: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--binding-authority")){dom_binding_authority_cases();printf("DOM binding authority: %u checks, %u failed\n",checks,failures);return failures?1:0;}
@@ -967,7 +1319,7 @@ int main(int argc, char **argv)
     if(dom_part("window-authority")){dom_window_authority_cases();}
     if(dom_part("browsing-context")){dom_browsing_context_cases();}
     if(dom_part("navigation-authority")){dom_navigation_authority_cases();}
-    if(dom_part("frames-door")){dom_frames_door_cases(check,dom_settled,dom_cut);dom_frames_refusal_cases();}
+    if(dom_part("frames-door")){dom_frames_door_cases(check,dom_settled,dom_cut,dom_cut_end);dom_frames_refusal_cases();}
     if(dom_part("window-proxy")){dom_window_proxy_cases();window_proxy_allocation_cases();}
     if(dom_part("window-identity")){dom_window_identity_cases();}
     if(dom_part("window-names")){dom_window_names_cases();}
@@ -1013,7 +1365,9 @@ int main(int argc, char **argv)
     if(dom_part("classic")){dom_classic_cases();dom_classic_statics_sweep();}
     if(dom_part("modern")){dom_modern_cases();}
     if(dom_part("chrome")){dom_chrome_cases();dom_chrome_frame_cases();}
+    if(dom_part("name-only")){dom_name_only_cases();}
     if(dom_part("names")){dom_names_cases();}
+    if(dom_part("all")){dom_all_cases(true);dom_all_cases(false);dom_all_cost(true);dom_all_cost(false);}
     if(dom_part("pointer")){dom_pointer_cases();}
     if(dom_part("custom")){dom_custom_cases();}
     if(dom_part("observer")){dom_observer_cases();}
@@ -1041,6 +1395,7 @@ int main(int argc, char **argv)
     if(dom_part("clone-pack")){dom_clone_pack_cases();}
     if(dom_part("animation")){dom_animation_cases();}
     if(dom_part("web-animations")){dom_webanimation_cases();}
+    if(dom_part("transition-names")){dom_transition_names_cases();}
     if(dom_part("intersection")){dom_intersection_cases();}
     if(dom_part("resize")){dom_resize_cases();}
     if(dom_part("web-audio")){dom_audio_buffer_cases();}
@@ -1059,7 +1414,7 @@ int main(int argc, char **argv)
     if(dom_part("geometry")){dom_geometry_cases();}
     if(dom_part("element-scroll")){dom_element_scroll_cases();}
     if(dom_part("global-miss")){dom_global_miss_cases();}
-    if(dom_part("member-miss")){dom_member_miss_cases();}
+    if(dom_part("member-miss")){dom_member_miss_cases();dom_member_instance_cases();dom_census_asks_cases();}
     if(dom_part("surface")){dom_surface_cases();}
     if(dom_part("identity")){dom_identity_cases();}
     if(dom_part("collection")){dom_collection_cases();}
