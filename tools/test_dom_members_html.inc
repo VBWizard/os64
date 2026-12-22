@@ -208,6 +208,41 @@ static void members_html_own_cases(void)
         "assert(h.getHTML()===h.innerHTML&&typeof ShadowRoot==='undefined','getHTML is innerHTML');",
         "members: the HTML family with shadow trees off");
     fixture_free(&f);
+
+    /* The receiver adopted into a frame's document while the markup's
+     * toString (R3) or the options' sanitizer getter (Z3) runs: the parse
+     * is the new owner's. The capture pages' fixture has no frame, so this
+     * is the sixth page's step on a parent and its frame; the answer is
+     * Chrome 159's for the same step with an iframe's contentDocument. */
+    ChildInstallFixture cf;
+    if (child_install_open(&cf, OS64_JS_TEARDOWN_FATAL, true)) {
+        os64_js_outcome_t out;
+        cf.pending = child_install_document();
+        os64_dom_child_t child = child_install_attempt(&cf, &out);
+        check(child.state == OS64_DOM_CHILD_ACTIVE, "members: a frame for the adopted receiver");
+        child_install_unconsumed(&cf.pending, child);
+        if (child.state == OS64_DOM_CHILD_ACTIVE) {
+            child_install_publish(&cf, child, "C");
+            realm_script(cf.parent, MEMBERS_ASSERT
+                "function d(n){if(n.nodeType===3)return JSON.stringify(n.data);if(n.nodeType!==1)return n.nodeName;"
+                "return n.localName+'['+[...n.childNodes].map(d).join(',')+']';}"
+                "function adopted(viaOptions){var fd=C.document;var p=document.createElement('p');"
+                "document.body.appendChild(p);var act=()=>fd.body.appendChild(p);"
+                "if(viaOptions)p.appendHTMLUnsafe('<b>x</b>',{get sanitizer(){act();return undefined;}});"
+                "else p.appendHTMLUnsafe({toString(){act();return '<b>x</b>';}});"
+                "var b=p.firstChild;var r='p in frame '+(p.ownerDocument===fd)+' child '+(b?d(b):'none')+"
+                "' child owner frame '+(b?b.ownerDocument===fd:'-');p.remove();return r;}"
+                "globalThis.adopted=adopted;globalThis.want='p in frame true child b[\"x\"] child owner frame true';",
+                "members: the adopted receiver's step");
+            realm_script(cf.parent, MEMBERS_ASSERT "var r3=adopted(false);"
+                "assert(r3===want,'R3 append, the receiver adopted into a frame document while converting: '+r3);",
+                "members: a receiver adopted into a frame's document while its markup converts");
+            realm_script(cf.parent, MEMBERS_ASSERT "var z3=adopted(true);"
+                "assert(z3===want,'Z3 the same through the sanitizer getter: '+z3);",
+                "members: a receiver adopted into a frame's document while its options convert");
+        }
+    }
+    child_install_close(&cf, OS64_JS_TEARDOWN_FATAL);
 }
 
 static void members_html_cases(void)

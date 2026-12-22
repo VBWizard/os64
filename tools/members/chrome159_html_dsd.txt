@@ -1,4 +1,4 @@
-# Chrome 159's answers to tools/members/html_dsd.js, its five pages in order, one line a
+# Chrome 159's answers to tools/members/html_dsd.js, its six pages in order, one line a
 # log() call, the document parser's own line left out (DEBTS.md: the document parser makes no
 # declarative roots). Read by tools/test_dom_members_html.inc.
 lengths: setHTMLUnsafe 1 getHTML 0 SR.setHTMLUnsafe 1 parseHTMLUnsafe function 1
@@ -181,3 +181,7 @@ Y7 no-parent partial converts the string?: str
 Y8 ShadowRoot.appendHTMLUnsafe of a declarative template: span root true
 Y9 CharacterData partial argument length 0 throws?: THROWS TypeError (Failed to execute 'afterHTMLUnsafe' on 'CharacterData': 1 argument required, but only 0 present.)
 Y10 append on a host element keeps root: root k light <template shadowrootmode="open">z</template>
+R1 after, the receiver removed while converting: div[] p.parent none
+R2 after, the receiver moved into a tbody while converting: old div[] table table[tbody[p[],tr[td["z"]]]]
+Z1 after, the receiver removed while converting: div[] p.parent none
+Z2 after, the receiver moved into a tbody while converting: old div[] table table[tbody[p[],tr[td["z"]]]]

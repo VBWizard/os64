@@ -1,5 +1,5 @@
 // The HTML family's capture pages (MEMBERS.md's HTML family slice), as run in Chrome 159 for
-// tools/members/chrome159_html_dsd.txt: five pages, each from a '//==== page' line, run in
+// tools/members/chrome159_html_dsd.txt: six pages, each from a '//==== page' line, run in
 // turn by tools/test_dom_members_html.inc, each into its own <pre id=out>.
 var out=[];function log(s){out.push(s);}
 function tryit(name,f){try{log(name+': '+f());}catch(e){log(name+': THROWS '+e.name+(e.message?' ('+e.message+')':''));}}
@@ -221,4 +221,23 @@ tryit('Y7 no-parent partial converts the string?',()=>{var o=[];var e=document.c
 tryit('Y8 ShadowRoot.appendHTMLUnsafe of a declarative template',()=>{var host=document.createElement('div');var r=host.attachShadow({mode:'open'});r.appendHTMLUnsafe('<span><template shadowrootmode=open>in</template></span>');return 'span root '+!!r.firstChild.shadowRoot;});
 tryit('Y9 CharacterData partial argument length 0 throws?',()=>{document.createTextNode('t').afterHTMLUnsafe();return 'no throw';});
 tryit('Y10 append on a host element keeps root',()=>{var h=document.createElement('div');var r=h.attachShadow({mode:'open'});r.innerHTML='k';h.appendHTMLUnsafe('<template shadowrootmode=open>z</template>');return 'root '+r.innerHTML+' light '+h.innerHTML;});
+document.getElementById('out').textContent=out.join('\n');
+//==== page
+// The receiver changed while the arguments convert: through the markup's
+// toString (R) and through the options' sanitizer getter (Z). The case that
+// adopts the receiver into a frame's document while converting needs a
+// frame, which these pages' fixture has not: it is members_html_own_cases'.
+var out=[];function log(s){out.push(s);}
+function tryit(name,f){try{log(name+': '+f());}catch(e){log(name+': THROWS '+e.name+' ('+e.message+')');}}
+function d(n){if(n.nodeType===3)return JSON.stringify(n.data);if(n.nodeType!==1)return n.nodeName;return n.localName+'['+[...n.childNodes].map(d).join(',')+']';}
+function steps(viaOptions){
+  var tag=viaOptions?'Z':'R';
+  function call(p,verb,markup,act){
+    if(viaOptions)return p[verb](markup,{get sanitizer(){act();return undefined;}});
+    return p[verb]({toString(){act();return markup;}});
+  }
+  tryit(tag+'1 after, the receiver removed while converting',()=>{var w=document.createElement('div');var p=document.createElement('p');w.appendChild(p);document.body.appendChild(w);call(p,'afterHTMLUnsafe','<b>x</b>',()=>p.remove());var r=d(w)+' p.parent '+(p.parentNode?p.parentNode.localName:'none');w.remove();return r;});
+  tryit(tag+'2 after, the receiver moved into a tbody while converting',()=>{var w=document.createElement('div');var p=document.createElement('p');w.appendChild(p);var t=document.createElement('table');var tb=t.appendChild(document.createElement('tbody'));document.body.append(w,t);call(p,'afterHTMLUnsafe','<tr><td>z</td></tr>',()=>tb.appendChild(p));var r='old '+d(w)+' table '+d(t);w.remove();t.remove();return r;});
+}
+steps(false);steps(true);
 document.getElementById('out').textContent=out.join('\n');
