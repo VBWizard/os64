@@ -2,7 +2,8 @@
  * paints cost the window as it renders them (os64_ui_render_list, the view
  * and the widgets over it), for typing, arrow keys, a drag selection and a
  * scroll. 200 fields; in field 150, 20 typed keys, 20 arrow keys and 20
- * drag moves; then 10 scroll steps of the page. Each step is followed by
+ * drag moves; then 10 scroll steps of the page; and, with frames on, 20
+ * keys typed into a field in a frame. Each step is followed by
  * the window's render, and the numbers are read per render: the rects, the
  * boxes handed the painter, the allocations. It uses nothing but what any
  * tree of the window has, so the same case measures a tree before a change
@@ -203,8 +204,80 @@ static void forms_cost_round(bool modern)
     probe_drop();
 }
 
+/* What one render after a key in a frame's field costs beyond FC_STEP_*:
+ * the boxes the walk hands the painter at the field in the frame's
+ * document and in the parent's, and libflow's allocations for each of the
+ * two documents' paints. */
+#define FC_FRAME_STEP_BOXES 5u
+#define FC_FRAME_PAINT_ALLOCATIONS (2u * FC_PAINT_ALLOCATIONS)
+
+/* A field in a frame with no filter round it, in its document or the
+ * parent's: each typed key renders its widget's rect alone, as a field in
+ * the page does, with the boxes and allocations above (ghost_spread asks
+ * the frame's chain and finds nothing to spread). */
+static void forms_cost_frame(bool modern)
+{
+    Page *a = fi_page_around("", "", "https://fixture.test/fc-frame",
+                             "<style>html,body{margin:0}input{display:block;width:150px;height:24px;margin:4px}"
+                             "</style><input id=f value=framed>",
+                             modern);
+    FormWidget *f = a != NULL ? fi_widget(a, "f") : NULL;
+    if (f == NULL) {
+        check(false, "forms cost: the frame's field");
+        frames_load_drop();
+        return;
+    }
+    g.running = true;
+    g.view.cls = &kViewClass;
+    g.root.bounds = g.view.bounds;
+    forms_place();
+    fc_screen = (os64_draw_ctx_t){0};
+    fc_screen.surf.width = fc_screen.surf.pitch_px = (uint32_t)(g.view.bounds.x + g.view.bounds.w);
+    fc_screen.surf.height = (uint32_t)(g.view.bounds.y + g.view.bounds.h);
+    fc_screen.surf.pixels = os64_calloc((size_t)fc_screen.surf.width * fc_screen.surf.height, sizeof(uint32_t));
+    os64_draw_ctx_t *saved = g.ui.ctx;
+    g.ui.ctx = &fc_screen;
+    g.paint_cache = yonder_paint_cache_new(32u << 20);
+    g.paint_scratch = yonder_scratch_new();
+    os64_ui_mark_dirty(&g.ui, &g.root);
+    FormsCost settle = {0}, typed = {0};
+    fc_render(&settle);
+    os64_ui_set_focus(&g.ui, f->w);
+    fc_render(&settle);
+    os64_gui_rect_t r = f->w->bounds;
+    for (int i = 0; i < 20; i++) {
+        fc_key((char)('a' + i % 26), 0x1e);
+        fc_render(&typed);
+    }
+    fc_say("frame keys", &typed, 20);
+    int64_t field = (int64_t)r.w * r.h;
+    check(typed.renders == 20 && typed.rects == 20 && typed.most_rects == 1 && typed.most_area == field &&
+              typed.area == 20 * field && typed.boxes == 20 * FC_FRAME_STEP_BOXES &&
+              typed.most_boxes == FC_FRAME_STEP_BOXES && typed.most_allocations <= FC_FRAME_PAINT_ALLOCATIONS,
+          "forms cost: each key typed in a frame with no filter renders the field's rect alone, its boxes, "
+          "libflow's allocations");
+    g.ui.ctx = saved;
+    yonder_paint_cache_free(g.paint_cache);
+    g.paint_cache = NULL;
+    yonder_scratch_free(g.paint_scratch);
+    g.paint_scratch = NULL;
+    os64_free(fc_screen.surf.pixels);
+    fc_screen.surf.pixels = NULL;
+    frames_load_drop();
+}
+
 static void forms_cost_cases(void)
 {
     forms_cost_round(true);
     forms_cost_round(false);
+    if (s_frames_switch) {
+        uint64_t started_cycles = s_started_cycles;
+        int64_t started_us = s_started_us, step_was = clock_step;
+        frames_budget(false);
+        forms_cost_frame(true);
+        forms_cost_frame(false);
+        s_started_cycles = started_cycles;
+        s_started_us = started_us;
+        clock_step = step_was;
+    }
 }
