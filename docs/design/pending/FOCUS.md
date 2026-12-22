@@ -479,7 +479,12 @@ corners the box's radius plus the growth. Where a widget is drawn over
 the box (a button the face draws, a checkbox), the dark ring lies wholly
 outside the border box at least, so the widget does not cover it; Chrome
 draws a button's inside, over its border, which yonder's widget would
-hide.
+hide. Where both rings lie is libflow's (`flow_focus_ring`), and every
+pixel they paint is the box's outline as libflow measures it
+(`flow_outline_ink`): its ink, the outline walk a repaint's part asks and
+what the box draws for `flow_box_covered`, so a focus move repainted in
+parts reaches the white edge where the ring comes and where it goes
+(`fp_ring_ink` and the forms-paint damage case 14).
 An author's `outline: none` takes it away, an author's outline draws in its
 place, and an inline box's pieces each get a ring (one round all of them is
 a DEBTS row).

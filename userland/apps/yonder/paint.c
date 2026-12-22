@@ -2032,16 +2032,18 @@ static void solid_ring(const Painter *p, const flow_box_t *b, os64_gui_rect_t at
 // whose widget is drawn over its box (a button the face draws, a
 // checkbox) would hide whatever of the ring lies on the box, so there the
 // dark ring is pushed out to lie wholly outside the border box at least.
-// The corners follow the box's radius grown by how far the ring lies
-// outside the border edge, and are 2px round at least. A wrapped inline's
-// ring is one per fragment (DEBTS).
-static void outline_auto(const Painter *p, const flow_box_t *b, os64_gui_rect_t ring)
+// Where each ring lies is libflow's (flow_focus_ring), so the box's ink
+// and the walk for the outlines a repaint meets hold every pixel drawn
+// here. The corners follow the box's radius grown by how far the ring
+// lies outside the border edge, and are 2px round at least. A wrapped
+// inline's ring is one per fragment (DEBTS).
+static void outline_auto(const Painter *p, const flow_box_t *b)
 {
-    int32_t dark = px(css_units(p, 2)), light = px(css_units(p, 1));
-    bool field = b->control >= 0 && b->style->field != FLOW_FIELD_NONE;
-    os64_gui_rect_t at = field ? b->rect : ring;
-    if (!field && b->replaced && b->control >= 0 && at.x > b->rect.x - dark)
-        at = (os64_gui_rect_t){b->rect.x - dark, b->rect.y - dark, b->rect.w + 2 * dark, b->rect.h + 2 * dark};
+    flow_focus_ring_t focus;
+    if (!flow_focus_ring(b, p->v->zoom, &focus))
+        return;
+    int32_t dark = focus.dark, light = focus.light;
+    os64_gui_rect_t at = focus.at;
     int32_t grow = b->rect.x - at.x;
     int32_t base[4][2], radii[4][2], outside[4][2];
     flow_box_radii(b, base);
@@ -2051,8 +2053,7 @@ static void outline_auto(const Painter *p, const flow_box_t *b, os64_gui_rect_t 
             radii[c][k] = r > dark ? r : dark;
             outside[c][k] = radii[c][k] + light;
         }
-    os64_gui_rect_t around = {at.x - light, at.y - light, at.w + 2 * light, at.h + 2 * light};
-    solid_ring(p, b, around, light, outside, 0xFFFFFF);
+    solid_ring(p, b, focus.extent, light, outside, 0xFFFFFF);
     solid_ring(p, b, at, dark, radii, b->style->outline_color);
 }
 
@@ -2068,7 +2069,7 @@ static void outline(const Painter *p, const flow_box_t *b)
     if (p->penned || !flow_outline_rect(b, &ring))
         return;
     if (b->style->outline_auto) {
-        outline_auto(p, b, ring);
+        outline_auto(p, b);
         return;
     }
     flow_style_t s = *b->style;

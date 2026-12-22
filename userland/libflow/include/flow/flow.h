@@ -1219,7 +1219,8 @@ struct flow_box {
     os64_gui_rect_t overflow;
     // How far past `overflow` what it or anything in it paints may reach,
     // in pixels, on each side in CSS's side order: its shadows and its
-    // outline, which are in no box's overflow, and the glyph ink,
+    // outline (flow_outline_ink, the focus ring's white edge included),
+    // which are in no box's overflow, and the glyph ink,
     // decorations and marker shapes the painter draws past it. A group that composites the box
     // must hold it, so this is AT LEAST that far: never less, and more
     // where a shadow paints nothing it is counted for (the bounds
@@ -2081,6 +2082,26 @@ os64_gui_rect_t flow_decoration_rect(const flow_box_t *box, uint32_t line);
 // width, a style of none, or a box that paints no frame of its own and is
 // no inline box's piece (a text, a line, a marker).
 bool flow_outline_rect(const flow_box_t *box, os64_gui_rect_t *out);
+
+// `outline-style: auto` as a painter draws it (FOCUS.md § 6): Chrome's
+// focus ring, two tones, a `dark` ring in the outline's colour with a
+// `light` ring of white outside it, 2px and 1px at the zoom given
+// (flow_env_t.zoom, 0 for 100%), in device pixels. `at` is the dark ring's
+// outer edge: the border box on a text field (a control with a field
+// look), the outline's rect (flow_outline_rect) on anything else, pushed
+// out to lie wholly outside the border box on a replaced control whose
+// widget is drawn over its box. `extent` is `at` grown by the light ring:
+// every pixel the ring paints. False for a box with no `auto` outline.
+typedef struct {
+    os64_gui_rect_t at, extent;
+    int32_t dark, light;
+} flow_focus_ring_t;
+bool flow_focus_ring(const flow_box_t *box, uint32_t zoom, flow_focus_ring_t *out);
+// Every pixel `box`'s outline paints at `zoom`: the focus ring's extent
+// for `auto`, flow_outline_rect's rect for any other style. What a box's
+// ink, and a walk for the outlines a view meets, measure; false for a box
+// that draws none.
+bool flow_outline_ink(const flow_box_t *box, uint32_t zoom, os64_gui_rect_t *out);
 
 // Where a LINE of a block with an ellipsis (flow_box_t.ellipsis) ends in
 // it (CSS Overflow 4 § 4.1), in the line's coordinates: off when the

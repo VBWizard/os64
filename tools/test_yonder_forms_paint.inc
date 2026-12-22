@@ -201,6 +201,7 @@ static void fp_placeholder_cut(bool modern);
 static void fp_placeholder_blend(bool modern);
 static void fp_placeholder_changes(bool modern);
 static void fp_field_box(bool modern);
+static void fp_ring_ink(bool modern);
 static void fp_inks(bool modern);
 static void fp_frame_placeholder(bool modern);
 static void fp_planes(void);
@@ -225,6 +226,8 @@ static void forms_paint_cases(void)
     fp_placeholder_changes(false);
     fp_field_box(true);
     fp_field_box(false);
+    fp_ring_ink(true);
+    fp_ring_ink(false);
     fp_inks(true);
     fp_inks(false);
     if (s_frames_switch) {
@@ -1236,6 +1239,95 @@ static void fp_field_box(bool modern)
     fp_end();
 }
 
+/* Whether every pixel painted near element `id`'s box — any not the page's
+ * green within 8px of it — lies inside what libflow says the box paints:
+ * its overflow grown by its ink, which is what a repaint of the box marks;
+ * and whether a repaint of that ink's edge alone paints it again. */
+static bool fp_inside_ink(const char *id)
+{
+    const flow_box_t *b = flow_box_for(g.page.tree, probe_id(id));
+    if (b == NULL)
+        return false;
+    flow_point_t o = flow_box_doc_offset(b, (flow_point_t){0, 0});
+    os64_gui_rect_t r = b->rect, ov = b->overflow;
+    int32_t x0 = o.x + ov.x - b->ink[FLOW_LEFT], y0 = o.y + ov.y - b->ink[FLOW_TOP];
+    int32_t x1 = o.x + ov.x + ov.w + b->ink[FLOW_RIGHT], y1 = o.y + ov.y + ov.h + b->ink[FLOW_BOTTOM];
+    bool inside = true;
+    for (int32_t y = o.y + r.y - 8; y < o.y + r.y + r.h + 8; y++)
+        for (int32_t x = o.x + r.x - 8; x < o.x + r.x + r.w + 8; x++)
+            if (x >= 0 && y >= 0 && x < 800 && y < 600 && fp_px(x, y) != 0x00ff00u &&
+                (x < x0 || y < y0 || x >= x1 || y >= y1)) {
+                if (inside)
+                    printf("  %s: painted at (%d, %d), its ink [%d, %d) by [%d, %d)\n", id, (int)x, (int)y, (int)x0,
+                           (int)x1, (int)y0, (int)y1);
+                inside = false;
+            }
+    if (!inside)
+        return false;
+    /* A repaint of the ink's top row alone, which the ring's white edge
+     * holds and its border box does not, paints it again as the whole
+     * view's paint did: the walk for the outlines a part meets finds it. */
+    os64_gui_rect_t row = {x0, y0, x1 - x0, 1};
+    uint32_t was[1024];
+    if (row.w <= 0 || row.w > 1024 || row.x < 0 || row.y < 0)
+        return false;
+    uint32_t *line = fp_screen.surf.pixels + (size_t)row.y * fp_screen.surf.pitch_px + (size_t)row.x;
+    for (int32_t i = 0; i < row.w; i++) {
+        was[i] = line[i];
+        line[i] = 0x123456u;
+    }
+    g.ui.dirty = row;
+    view_paint(&g.view, &fp_screen, NULL);
+    g.ui.dirty = (os64_gui_rect_t){0, 0, 0, 0};
+    for (int32_t i = 0; i < row.w; i++)
+        if ((line[i] & 0x00ffffffu) != (was[i] & 0x00ffffffu)) {
+            printf("  %s: the ink's top row painted alone differs at x %d: %06x, whole %06x\n", id, (int)(row.x + i),
+                   (unsigned)(line[i] & 0x00ffffffu), (unsigned)(was[i] & 0x00ffffffu));
+            return false;
+        }
+    return true;
+}
+
+/* The ring page: a field, a button the face draws, a link and a checkbox
+ * over green paper, in Tab's order but the link, which Tab passes over. */
+static const char kFormsRingPage[] =
+    "<!doctype html><style>body{margin:0;background:#0f0;font:13px sans-serif}"
+    "input,button,a{position:absolute;left:20px;margin:0}"
+    "#f{top:20px;width:200px;height:24px;box-sizing:border-box}"
+    "#b{top:70px;width:100px;height:30px;box-sizing:border-box}"
+    "#l{top:130px;color:#000}#c{top:170px}</style>"
+    "<input id=f><button id=b>Go</button><a id=l href=#x>a link</a><input id=c type=checkbox>";
+
+/* 12b. The focus ring's ink (FOCUS.md § 6): every pixel the ring paints,
+ * its white edge included, lies inside the box's ink, so a repaint of the
+ * box reaches all of it — on a field, a button the face draws and a
+ * checkbox, each reached by Tab so its ring shows, and a link given the
+ * keyboard's bits as a document with no binding is. */
+static void fp_ring_ink(bool modern)
+{
+    char name[160];
+    fp_begin(kFormsRingPage, modern);
+    static const char *const kIds[] = {"f", "b", "c", "l"};
+    fp_click(120, 32);
+    for (int i = 0; i < 4; i++) {
+        if (i == 3) {
+            os64_dom_focus_bare(page_doc(&g.page), probe_id("l"), false, true);
+            (void)script_rebuild();
+        } else if (i > 0) {
+            fp_key('\t', 0x0F);
+        }
+        fp_paint();
+        const os64_html_node_t *n = probe_id(kIds[i]);
+        bool ringed = n != NULL && (n->state & OS64_HTML_STATE_FOCUS_VISIBLE) != 0;
+        char what[96];
+        snprintf(what, sizeof(what), "#%s focused: every pixel of its ring lies inside the box's ink", kIds[i]);
+        check(ringed && fp_inside_ink(kIds[i]), fp_name(name, sizeof(name), what));
+        if (!ringed)
+            printf("  #%s has no :focus-visible\n", kIds[i]);
+    }
+    fp_end();
+}
+
 /* How many pixels of `r` are lighter than the pixel above them in row `ref`
  * by more than 32 in a channel: the ink on a dark paper. */
 static int32_t fp_lit(os64_gui_rect_t r, int32_t ref)
@@ -1483,6 +1575,45 @@ static void fp_damage(void)
                    (unsigned long)reset.compared, (unsigned long)reset.differed, fw->text);
     } else {
         check(false, "forms paint, damage check: the blurred group's field");
+    }
+    damage_end();
+
+    /* 14. --damage-check: the focus ring moving from a field to a button
+     * and a checkbox by Tab, to a link as a document with no binding gives
+     * it the keyboard's bits, and off the page, the ring's restyle painted
+     * in parts agrees with the whole view each time: the parts reach the
+     * ring's white edge, where it comes and where it goes. */
+    damage_begin(kFormsRingPage);
+    fw = probe_field("f");
+    if (fw != NULL) {
+        g.running = true;
+        g.view.cls = &kViewClass;
+        os64_ui_set_focus(&g.ui, fw->w);
+        inputs_run();
+        (void)fp_damage_typed();
+        static const char *const kMoves[] = {"to the button", "to the checkbox", "to the link", "off the page"};
+        for (int i = 0; i < 4; i++) {
+            g.ui.any_dirty = false;
+            if (i == 2) {
+                os64_dom_focus_bare(page_doc(&g.page), probe_id("l"), false, true);
+                (void)script_rebuild();
+            } else if (i == 3) {
+                os64_dom_focus_bare(page_doc(&g.page), NULL, false, true);
+                (void)script_rebuild();
+            } else {
+                fp_damage_key('\t', 0x0F);
+            }
+            DamageSaid said = fp_damage_typed();
+            char what[128];
+            snprintf(what, sizeof(what), "forms paint, damage check: the focus ring moving %s, the parts agree "
+                     "with the whole", kMoves[i]);
+            check(said.compared == 1 && said.differed == 0, what);
+            if (said.compared != 1 || said.differed != 0)
+                printf("  said %s, rects %u, compared %lu, differed %lu\n", said.said, (unsigned)said.rects,
+                       (unsigned long)said.compared, (unsigned long)said.differed);
+        }
+    } else {
+        check(false, "forms paint, damage check: the ring page's field");
     }
     damage_end();
     if (s_frames_switch) {
