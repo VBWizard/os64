@@ -28,7 +28,7 @@ typedef struct {
 static const DModernRow kModern[] = {
     {(const char *const[]){"Node", "CharacterData", "Text", "Comment", "DocumentFragment", "Document",
                            "DocumentType", "Attr", "NamedNodeMap", "NodeList", "HTMLCollection",
-                           "DOMTokenList", "DOMStringMap", "Element", "SVGElement",
+                           "DOMTokenList", "DOMStringMap", "HTMLAllCollection", "Element", "SVGElement",
                            "HTMLElement", "HTMLFormElement", "HTMLInputElement",
                            "HTMLTextAreaElement", "HTMLSelectElement", "HTMLOptionElement",
                            "HTMLOptGroupElement", "HTMLTemplateElement", "HTMLButtonElement",
@@ -188,8 +188,8 @@ static const DModernRow kModern[] = {
     {(const char *const[]){"requestIdleCallback", "cancelIdleCallback", "IdleDeadline", NULL}, d_idle_install},
     {(const char *const[]){"requestAnimationFrame", "cancelAnimationFrame", NULL}, d_animation_install},
     /* WEB_ANIMATIONS.md: Element.animate and what it makes, CSSAnimation
-     * (and CSSTransition, which nothing is while CSS transitions are not
-     * run), the CSS animation and transition events' interfaces and
+     * and CSSTransition (TRANSITIONS.md § 7), the CSS animation and
+     * transition events' interfaces and
      * handlers, and the handlers of DOM's legacy webkit types, after the
      * event row whose Event
      * AnimationPlaybackEvent, AnimationEvent and TransitionEvent inherit. */
@@ -299,7 +299,7 @@ int d_modern_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     }
     if (dom->web_audio.reserve_samples &&
         (d_audio_buffer_install(dom, ctx, global) < 0 || JS_HasException(ctx))) return -1;
-    if (dom->audio_live && (d_audio_context_install(dom, ctx, global) < 0 || JS_HasException(ctx))) return -1;
+    if (dom->web_audio.reserve_samples && (d_audio_context_install(dom, ctx, global) < 0 || JS_HasException(ctx))) return -1;
     return 0;
 }
 

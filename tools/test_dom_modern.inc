@@ -182,6 +182,25 @@ static void dom_modern_cases(void)
         "assert(b.style.color==='red'&&b.getAttribute('style').indexOf('red')>=0,'style forwards to cssText');"
         "b.style='';assert(b.style.color==='','and back');",
         "modern-on-css-supports");
+    /* Transitions' names and values, as Chrome 159 answers them
+     * (TRANSITIONS.md § 9): -webkit- twins of all but transition-behavior,
+     * which came after the prefix. */
+    dom_script(&f, MODERN_ASSERT
+        "var cases=[[['-webkit-transition-behavior','normal'],false],[['transition','none 1s'],true],"
+        "[['transition','opacity 1s, none'],false],[['transition-property','all'],true],"
+        "[['transition-property','opacity, all'],true],[['transition','inherit'],true],"
+        "[['transition-property','default'],false],[['transition','unset'],true],"
+        "[['transition-duration','1s, -1s'],false],[['transition-delay','-1s'],true],"
+        "[['transition','opacity 1s ease-in 2s allow-discrete'],true],[['transition','allow-discrete opacity'],true],"
+        "[['transition','opacity normal normal'],false],[['transition-behavior','allow-discrete, normal'],true],"
+        "[['-webkit-transition-property','opacity'],true],[['transition',''],false],"
+        "[['transition-property','-webkit-transform, foo'],true]];"
+        "var wrong=cases.filter(c=>CSS.supports.apply(CSS,c[0])!==c[1]).map(c=>JSON.stringify(c[0]));"
+        "assert(wrong.length===0,'wrong: '+wrong.join(' '));"
+        "var s=document.body.style;"
+        "assert(!('webkitTransitionBehavior' in s)&&!('WebkitTransitionBehavior' in s),'no prefixed behavior');"
+        "assert('transitionBehavior' in s&&'webkitTransitionDelay' in s&&'WebkitTransition' in s&&'transition' in s);",
+        "modern-on-transition-names");
     dom_script(&f, MODERN_ASSERT
         "function tag(o){return Object.prototype.toString.call(o)}"
         "assert(tag(document.body)==='[object HTMLBodyElement]'&&tag(document)==='[object Document]');"

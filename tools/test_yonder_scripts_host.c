@@ -48,21 +48,21 @@ static int64_t host_frame_request(int64_t handle, uint32_t flags)
 #include "os64/conf.h"
 #include <sys/wait.h>
 #include <unistd.h>
+#include <time.h>
 extern os64_image_status_t image_decode_gif(const uint8_t *,size_t,os64_image_t *);
 extern os64_image_status_t fixture_gif_sequence_decode(const uint8_t *,size_t,os64_image_sequence_t **);
 extern void fixture_gif_sequence_free(os64_image_sequence_t *);
 extern const os64_image_frame_t *fixture_gif_sequence_frame(const os64_image_sequence_t *);
 extern os64_image_status_t fixture_gif_sequence_default(const os64_image_sequence_t *,os64_image_t *);
 extern os64_image_status_t fixture_gif_sequence_next(os64_image_sequence_t *);
-/* media.h, hosted: there is no sound here (libmedia, its threads and
- * /dev/audio are the OS's). A session never opens, which the element sees
- * as its network error, so the rest is never reached; libdom's own suite
- * (tools/test_dom_media.inc) plays the element against a fake host. */
+/* Offline Web Audio uses the real render worker. The host polls for
+ * transitions between turns and has no encoded audio decoder or device.
+ * Media element sessions use the fakes below. */
 const os64_dom_audio_decode_t yonder_audio_decode_ops = {0};
 void yonder_audio_decode_init(int64_t window, uint32_t bit) { (void)window; (void)bit; }
 void yonder_audio_decode_shutdown(void) {}
-const os64_dom_audio_live_t yonder_audio_live_ops = {0};
-void yonder_audio_source_duration(void *source, double input_frames) { (void)source; (void)input_frames; }
+static void offline_ready(void) {}
+
 void yonder_media_start(const yonder_media_env_t *env) { (void)env; }
 void yonder_media_stop(void) {}
 /* Unless `fake_media_on`: then a session opens and plays, a long clip
@@ -8529,6 +8529,7 @@ static uint32_t *stand_in_shot(void) {
 #include "test_yonder_svg_images.inc"
 #include "test_yonder_canvas.inc"
 #include "test_yonder_animation.inc"
+#include "test_yonder_transitions.inc"
 #include "test_yonder_data_pictures.inc"
 #include "test_yonder_picture_sizes.inc"
 #include "test_yonder_image_cache.inc"
@@ -9055,6 +9056,34 @@ static char *classic_source(const char *directory, const char *name)
     check(read==(size_t)length,"consumer source reads");
     return source;
 }
+
+static bool frames_js(const char *code);
+
+/* tools/pages/document-all.html, the file itself, in the window's own
+ * profile and with Modern Web off: its checks all pass, and the list its
+ * template-shaped binding shows or hides is laid out. Where document.all is
+ * missing the binding takes an undefined value for it, the cleaner answers
+ * its placeholder, and the list is hidden. */
+static void document_all_page_cases(void)
+{
+    char *html = classic_source("tools/pages", "document-all.html");
+    if (!html) return;
+    for (unsigned off = 0; off <= 1; ++off) {
+        probe_modern_off = off;
+        probe_page(html, true);
+        probe_modern_off = false;
+        script_turn();
+        const char *verdict = probe_text_of("verdict");
+        check(probe_text_is("verdict", "ALL PASS"), off ? "document.all page passes, Modern Web off"
+                                                         : "document.all page passes");
+        if (!probe_text_is("verdict", "ALL PASS")) fprintf(stderr, "document.all page: %s\n", verdict ? verdict : "(none)");
+        check(flow_box_for(g.page.tree, probe_id("results")) != NULL,
+              off ? "document.all page lays out its list, Modern Web off" : "document.all page lays out its list");
+        probe_drop();
+    }
+    free(html);
+}
+
 static void web_audio_page_cases(void)
 {
     char *html = classic_source("tools/pages", "web-audio-buffer.html");
@@ -9070,8 +9099,97 @@ static void web_audio_page_cases(void)
         probe_drop();
         check(s_audio_sample_bytes == 0, "leaving the page releases its audio samples");
     }
-    s_web_audio = false;
     free(html);
+    html = classic_source("tools/pages", "web-audio-lifetime.html");
+    if (html) {
+        probe_page(html, true);
+        script_turn(); // Install the page listener before dispatching the click.
+        check(frames_js("document.getElementById('start').click()"), "start audio capacity checks inside dispatch");
+        for (unsigned i=0; i<30 && probe_text_is("result","Checking"); ++i) {
+            now_ms += 5;
+            script_turn();
+        }
+        check(probe_text_is("result","PASS"), "Web Audio lifetime and heap pressure page");
+        if (!probe_text_is("result","PASS")) fprintf(stderr,"lifetime: %s\n",probe_text_of("result"));
+        if (getenv("YONDER_WEB_AUDIO_TIMINGS")) fprintf(stderr,"%s\n",probe_text_of("report"));
+        probe_drop();
+        free(html);
+    }
+    yonder_audio_graph_init(offline_ready);
+    probe_page("<p id=out>waiting</p>", true);
+    // Both sources are scheduled for frame 256. Assign a before
+    // rendering and b at frame 128. Check PCM and event order.
+    check(frames_js("const c=new OfflineAudioContext(1,384,48000), a=c.createBufferSource(), b=c.createBufferSource();"
+                    "const clip=c.createBuffer(1,1,48000);clip.getChannelData(0)[0]=1;"
+                    "let ends='', paused;a.onended=()=>ends+='a';b.onended=()=>ends+='b';"
+                    "for(const s of [a,b]){s.connect(c.destination);s.start(256/48000)}"
+                    "a.buffer=clip;"
+                    "c.suspend(128/48000).then(()=>{paused=ends;b.buffer=clip;c.resume()});"
+                    "c.startRendering().then(buf=>{const pcm=buf.getChannelData(0);"
+                    "const ok=paused==='b'&&ends==='ba'&&pcm[255]===0&&pcm[256]===1&&pcm[257]===0;"
+                    "document.getElementById('out').textContent=ok?'ok':'bad'});"),
+          "assign buffers after start on either side of the first render quantum");
+    for (unsigned i=0; i<300 && probe_text_is("out","waiting"); ++i) {
+        media_turn();
+        script_turn();
+        nanosleep(&(struct timespec){.tv_nsec=1000000}, NULL);
+    }
+    check(probe_text_is("out","ok"), "an empty source ends at first render and cannot be revived at the pause");
+    probe_drop();
+    check(!s_audio_sample_bytes, "late buffer assignment releases its samples");
+    html = classic_source("tools/pages", "web-audio-offline.html");
+    if (html) {
+        probe_page(html, true);
+        for (unsigned i = 0; i < 2000 && probe_text_is("result", "Rendering"); ++i) {
+            media_turn();
+            script_turn();
+            nanosleep(&(struct timespec){.tv_nsec=1000000}, NULL);
+        }
+        check(probe_text_is("result", "PASS"), "offline page completes through the worker and Window");
+        if (!probe_text_is("result", "PASS")) fprintf(stderr, "render: %s\n", probe_text_of("result"));
+        if (getenv("YONDER_WEB_AUDIO_SAMPLES")) printf("%s\n", probe_text_of("samples"));
+        probe_drop();
+        check(!s_audio_sample_bytes, "offline page releases acquired and rendered buffers");
+        free(html);
+    }
+    if (s_frames_switch) {
+        probe_page("<p id=out>waiting</p><iframe id=f></iframe>", true);
+        frames_turn();
+        yonder_scripts_activate(g.page.scripts);
+        check(frames_js("const w=document.getElementById('f').contentWindow;"
+                        "const out=document.getElementById('out'), live=new w.AudioContext();"
+                        "out.textContent=live.state;live.resume().then(()=>{out.textContent=live.state;live.close()});")
+              && probe_text_is("out","suspended"), "a parent gesture does not activate the child context");
+        Page *child = g.page.first_child;
+        check(child && page_host(child), "live child Window has an input host");
+        if (child) yonder_scripts_activate(page_host(child));
+        now_ms += 120; // Let the pending resume retry after the frame's gesture.
+        for (unsigned i=0; i<8 && probe_text_is("out","suspended"); ++i) { media_turn(); script_turn(); }
+        check(probe_text_is("out","running"), "child activation settles resume and starts its live context");
+        check(frames_js("document.getElementById('out').textContent='waiting'"), "reset render result");
+        check(frames_js("const f=document.getElementById('f'), w=f.contentWindow;"
+                        "const c=new w.OfflineAudioContext(1,257,44100), t=c.createConstantSource();"
+                        "t.connect(c.destination);t.start();c.startRendering().then(b=>"
+                        "document.getElementById('out').textContent=b.getChannelData(0)[256]===1?'child':'bad');"),
+              "start a child Window render");
+        for (unsigned i=0; i<300 && probe_text_is("out","waiting"); ++i) {
+            media_turn();
+            script_turn();
+            nanosleep(&(struct timespec){.tv_nsec=1000000}, NULL);
+        }
+        check(probe_text_is("out","child"), "deliver samples from a child Window");
+        check(frames_js("const f=document.getElementById('f'), w=f.contentWindow;"
+                        "const c=new w.OfflineAudioContext(1,4096,44100);"
+                        "c.startRendering().then(()=>document.getElementById('out').textContent='stale');"
+                        "f.remove();document.body.appendChild(document.createElement('iframe'));"),
+              "remove frame with a pending render");
+        frames_turn();
+        for (unsigned i=0; i<8; ++i) { media_turn(); script_turn(); }
+        check(probe_text_is("out","child"), "retired Window cannot deliver into its replacement");
+        probe_drop();
+        check(!s_audio_sample_bytes, "child teardown releases private render planes");
+    }
+    s_web_audio = false;
 }
 static void classic_downloaded_cases(void)
 {
@@ -9262,7 +9380,6 @@ static void hover_batch_cases(void)
     }
 }
 
-#include <time.h>
 static double hover_seconds(void)
 {
     struct timespec ts;clock_gettime(CLOCK_MONOTONIC,&ts);
@@ -17214,6 +17331,33 @@ static void frames_load_drop(void) {
     pool_open=false; g.pool=NULL;
     fake_fetch_reset();
 }
+/* A frame's document.all read from its parent (libdom/all.c): the object is
+ * the frame's, made in its realm whichever side reads it first, the same
+ * object from both sides, and a name two of its elements share answers a
+ * collection of the frame's realm, as Chrome 159 answers. */
+static void document_all_frame_cases(void) {
+    if (!s_frames_switch) return;
+    fake_answer(NULL,"https://fixture.test/all-frame.html",200,"Content-Type: text/html\r\n",
+                "<a name=pair></a><img name=pair><p id=one></p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=all-frame.html></iframe>","https://fixture.test/page",true);
+    frames_turn();
+    (void)frames_load_settle(NULL);
+    static const char want[]="true,true,true,true,true,true,true,true,true,true";
+    check(frames_js("var f=document.getElementById('a'),fd=f.contentDocument,fw=f.contentWindow,"
+                    "r=[fd.all instanceof fw.HTMLAllCollection,!(fd.all instanceof HTMLAllCollection),fd.all===fd.all,"
+                    "fw.eval('document.all')===fw.eval('document.all'),fd.all===fw.eval('document.all'),"
+                    "Object.getPrototypeOf(fd.all.pair)===fw.HTMLCollection.prototype,"
+                    "Object.getPrototypeOf(fd.all.namedItem('pair'))===fw.HTMLCollection.prototype,"
+                    "Object.getPrototypeOf(fd.all('pair'))===fw.HTMLCollection.prototype,"
+                    "fd.all.one instanceof fw.HTMLParagraphElement,"
+                    "fw.eval('Object.getPrototypeOf(document.all.pair)===HTMLCollection.prototype')];"
+                    "document.getElementById('out').textContent=r.join()"),
+          "document.all in a frame: the parent's script runs");
+    check(probe_text_is("out",want),"document.all in a frame: the frame's object and its realm, from both sides");
+    if (!probe_text_is("out",want)) fprintf(stderr,"document.all in a frame: %s\n",probe_text_of("out"));
+    frames_load_drop();
+}
+
 /* The unseen canvases' list (unseen_canvas_keep) is the program's and
  * lives as long as it does: freed at the end for the heap's count. */
 static void unseen_canvases_release(void) {
@@ -22409,11 +22553,14 @@ int main(void)
          * frame's modules and import maps alone; =motion a frame's
          * animations alone; =fonts a frame's web fonts alone, and
          * =fonts-cost what page_fonts and a text measure cost, =left a
-         * frame's request answered after its realm retired, and =keep a
-         * frame's first document in the window it was born with. */
+         * frame's request answered after its realm retired, =keep a
+         * frame's first document in the window it was born with, and =all
+         * a frame's document.all read from its parent. */
         const char *only = getenv("YONDER_FRAMES_ONLY");
         if (os64_streq(only,"input")) {
             frames_input_cases();
+        } else if (os64_streq(only,"all")) {
+            document_all_frame_cases();
         } else if (os64_streq(only,"keep")) {
             frames_keep_cases();
         } else if (os64_streq(only,"modules")) {
@@ -22606,6 +22753,16 @@ int main(void)
         printf("yonder animation: %u checks, %u failures\n",checks,failures);
         return failures ? 1 : 0;
     }
+    if(getenv("YONDER_TRANSITIONS_ONLY")) {
+        transitions_window_cases();
+        transitions_event_cases();
+        transitions_object_cases();
+        os64_text_font_release(probe_font);
+        check(os64_text_destroy(probe_text)==OS64_FONT_OK,"transitions: text released");
+        check(live==0,"transitions: heap empty");
+        printf("yonder transitions: %u checks, %u failures\n",checks,failures);
+        return failures ? 1 : 0;
+    }
     if(getenv("YONDER_INTERFACE_ONLY")) {
         interface_font_cases();
         os64_text_font_release(probe_font);
@@ -22678,6 +22835,9 @@ int main(void)
     }
     pointer_window_cases();
     animation_window_cases();
+    transitions_window_cases();
+    transitions_event_cases();
+    transitions_object_cases();
     classic_browser_cases();
     address_key_cases();
     interface_font_cases();
@@ -22688,6 +22848,8 @@ int main(void)
     node_census_cases();
     fairness_cases();
     web_audio_page_cases();
+    document_all_page_cases();
+    document_all_frame_cases();
     mse_switch_cases();
     media_failure_cases();
     layout_profile_cases();

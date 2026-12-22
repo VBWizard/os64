@@ -36,6 +36,20 @@ WPT_DIRS=(
     dom/traversal
     dom/ranges
     webstorage
+    webaudio/resources
+    webaudio/js
+    webaudio/the-audio-api/the-gainnode-interface
+    webaudio/the-audio-api/the-channelmergernode-interface
+    webaudio/the-audio-api/the-channelsplitternode-interface
+    webaudio/the-audio-api/the-oscillatornode-interface
+    webaudio/the-audio-api/the-constantsourcenode-interface
+    webaudio/the-audio-api/the-dynamicscompressornode-interface
+    webaudio/the-audio-api/the-periodicwave-interface
+    webaudio/the-audio-api/the-audioparam-interface
+    webaudio/the-audio-api/the-offlineaudiocontext-interface
+    webaudio/the-audio-api/the-audiobuffer-interface
+    webaudio/the-audio-api/the-audiobuffersourcenode-interface
+    webaudio/the-audio-api/the-audionode-interface
     url
     encoding
     hr-time
@@ -70,6 +84,7 @@ WPT_DIRS=(
     WebCryptoAPI
     web-animations
     css/css-animations
+    css/css-transitions
     page-visibility
     html/interaction/focus
     dom/events

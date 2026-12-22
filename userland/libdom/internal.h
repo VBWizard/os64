@@ -279,6 +279,8 @@ typedef struct DValueMore {
      * `link`'s CSSStyleSheet: made when first asked for, and made again
      * once that one Detaches (sheets.c, rules.c). */
     DQuery *style_sheets;
+    /* A document's `all`, made at its first read ([SameObject], all.c). */
+    DQuery *all;
     DValue *sheet;
     /* A constructed CSSStyleSheet's own entry: its text (adopted.c). */
     struct DSheetText *constructed;
@@ -402,6 +404,10 @@ struct DQuery {
     /* A NodeList (as_node_list): its entries are reached by index alone,
      * with no named properties, whatever its kind. */
     bool node_list;
+    /* Set while a caller asks the engine for the object's ordinary own
+     * properties alone: the exotic answers none of its own
+     * (d_all_names). */
+    bool ordinary_only;
     /* The next of its form's RadioNodeLists (DValue.radio_lists). */
     DQuery *radio_next;
 };
@@ -662,12 +668,14 @@ struct os64_dom {
     size_t audio_sample_bytes;
     os64_dom_web_audio_provider_t web_audio;
     const os64_dom_audio_live_t *audio_live;
+    const os64_dom_audio_graph_t *audio_graph;
     os64_dom_audio_source_duration_fn audio_source_duration;
     const os64_dom_audio_decode_t *audio_decode;
     struct DAudioDecode *audio_jobs;
     uint64_t audio_decode_owner;
-    struct DLiveContext *audio_contexts;
+    struct DAudioContext *audio_contexts;
     uint32_t audio_handle_id;
+    uint64_t audio_collect_after;
     os64_dom_image_provider_t image_provider;
     os64_dom_draw_image_fn draw_image_observer;
     void *draw_image_opaque;
@@ -1132,17 +1140,23 @@ struct os64_dom {
     const struct garb_effect **wa_index_fx;
     size_t wa_index_n;
     DValue *wa_timeline, *wa_event_prototype, *wa_promise_then;
-    /* CSS animations (CSSAnimation and the CSS animation events): the
-     * host's (count NULL for none); the ones the last step saw, for their
-     * events; CSSAnimation's prototype, AnimationEvent's and
-     * TransitionEvent's. */
+    /* CSS animations and transitions (CSSAnimation and the CSS animation
+     * and transition events): the host's (count NULL for none); the
+     * animations and the transitions the last step saw, for their events;
+     * CSSAnimation's prototype, AnimationEvent's and TransitionEvent's. */
     os64_dom_css_animations_t wa_css;
     struct DWaSeen *wa_seen;
     size_t wa_nseen, wa_seen_cap;
+    struct DWaTrSeen *wa_tr_seen;
+    size_t wa_tr_nseen, wa_tr_seen_cap;
     uint32_t wa_css_pass;
     uint64_t wa_css_version;            /* the host's version as the last step read it */
     bool wa_css_listening;              /* whether the last step heard a CSS animation event's listener */
-    DValue *wa_css_prototype, *wa_css_event_prototype, *wa_transition_event_prototype;
+    bool wa_tr_listening;               /* and a transition event's */
+    bool wa_tr_pending;                 /* the last step listed a transition with no start yet */
+    uint64_t wa_tr_unlisted;            /* os64_dom_transitions_unlisted */
+    uint64_t wa_tr_listed;              /* the highest transition id a step has listed (tr_step) */
+    DValue *wa_css_prototype, *wa_tr_prototype, *wa_css_event_prototype, *wa_transition_event_prototype;
     DIdle *idle;
     size_t idle_count, idle_cap, idle_head, idle_split, idle_live, idle_runnable;
     uint32_t idle_handle;
@@ -2013,6 +2027,10 @@ enum {
  * a fieldset's listed elements (d_listed) among its descendants. SHEETS is
  * a document's style sheets, by libpage's rule (os64_page_names_sheet),
  * whose entries are each node's CSSStyleSheet (d_sheet), not the node.
+ * DOCUMENT_ALL is every element of a document, in tree order, and
+ * ALL_NAMED those of them that supply `named` to it (all.c,
+ * d_all_named_match): document.all and the collection a lookup of a name
+ * two or more elements supply answers.
  * The table kinds (0f's P6b, d_table_query): TBODIES a table's tbody
  * children; TABLE_ROWS a table's rows, its tr children and its sections'
  * (thead, tbody, tfoot children of it), the thead's first and the tfoot's
@@ -2022,7 +2040,8 @@ enum {
 enum { D_QUERY_GENERIC, D_QUERY_IMAGES, D_QUERY_FORMS, D_QUERY_LINKS, D_QUERY_SCRIPTS, D_QUERY_CONTROLS,
        D_QUERY_DOCUMENT_NAMES,
        D_QUERY_CLASSES, D_QUERY_NAME, D_QUERY_OPTIONS, D_QUERY_SELECTED_OPTIONS, D_QUERY_LABELS,
-       D_QUERY_FIELDSET, D_QUERY_SHEETS, D_QUERY_WINDOW_NAMES, D_QUERY_TBODIES, D_QUERY_TABLE_ROWS, D_QUERY_SECTION_ROWS,
+       D_QUERY_FIELDSET, D_QUERY_SHEETS, D_QUERY_WINDOW_NAMES, D_QUERY_DOCUMENT_ALL, D_QUERY_ALL_NAMED,
+       D_QUERY_TBODIES, D_QUERY_TABLE_ROWS, D_QUERY_SECTION_ROWS,
        D_QUERY_CELLS, D_QUERY_AREAS };
 /* The live HTMLCollection of a table kind (above) that `owner` has,
  * made once ([SameObject]) and kept on its entry; NULL with an exception
@@ -2082,6 +2101,32 @@ JSValue d_special_collection(os64_dom_t *dom, JSContext *ctx, const os64_html_no
                              const char *named, const DValue *keeper);
 JSValue d_classic_collection(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, unsigned kind);
 int d_classic_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
+/* document.all (all.c, HTML § 2.6.2.1): the HTMLAllCollection class, its
+ * prototype and Document.prototype's `all`, in both profiles. */
+int d_all_install(os64_dom_t *dom, JSContext *ctx);
+/* The class of document.all's objects, registered by d_all_install. */
+JSClassID d_all_class(void);
+/* Whether `node` supplies `name` to a document's `all`: an element whose
+ * id is `name`, or an "all"-named HTML element whose name attribute is. */
+bool d_all_named_match(const os64_html_node_t *node, const char *name);
+/* Whether an element of document.all supplies `name` (a supported property
+ * name), found by a scan that stops at the first. The caller has refreshed
+ * the query. */
+bool d_all_supplied(const DQuery *query, const char *name);
+/* What document.all answers for a name (its named getter's value): null
+ * for none or the empty name, the element when one supplies it, else a new
+ * live HTMLCollection of all of them, made in the document's realm. The
+ * caller has refreshed the query. */
+JSValue d_all_named(DQuery *query, JSContext *ctx, const char *name);
+/* document.all's own keys: its indices, then its visible names in tree
+ * order, unenumerable, leaving out a name the object holds as an ordinary
+ * own property, which the engine lists itself. The caller has refreshed
+ * the query. */
+int d_all_names(DQuery *query, JSContext *ctx, JSValueConst object, JSPropertyEnum **table, uint32_t *length);
+/* d_collection whose object is of class `id` (d_collection's is
+ * HTMLCollection's). */
+JSValue d_collection_of_class(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *root, bool descendants,
+                              bool elements, const char *name, const DValue *keeper, JSClassID id);
 /* NEVER SWALLOW A RUNTIME'S FAILURE. Whether the exception pending may be
  * taken (JS_GetException) and replaced, discarded or handed to a page: false
  * once the runtime has failed or its budget says stop (an interrupt at its
@@ -2177,9 +2222,9 @@ uint32_t d_pdf_list_length(const os64_dom_t *dom, bool plugins);
 JSValue d_pdf_list_item(os64_dom_t *dom, JSContext *ctx, bool plugins, uint32_t index);
 JSValue d_pdf_list_named(os64_dom_t *dom, JSContext *ctx, bool plugins, const char *name);
 void d_audio_contexts_reap(os64_dom_t *dom);
-bool d_audio_decode_poll(os64_dom_t *);
-bool d_audio_decode_due(const os64_dom_t *);
-bool d_audio_decode_fire(os64_dom_t *, os64_js_outcome_t *);
+void d_audio_sweep(os64_dom_t *dom);
+bool d_audio_jobs_poll(const os64_dom_t *);
+bool d_audio_jobs_fire(os64_dom_t *, os64_js_outcome_t *);
 bool d_is_array_buffer(JSValueConst value);
 void d_audio_contexts_close(os64_dom_t *dom);
 int d_audio_context_install(os64_dom_t *, JSContext *, JSValueConst global);

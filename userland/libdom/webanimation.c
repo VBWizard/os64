@@ -119,7 +119,15 @@ struct DWaAnimation {
      * cleared); its animation-name; animation-play-state, and the timing,
      * as its style last gave them; whether a script has taken its play
      * state over from that property (css_take_over); and the step's pass
-     * that last found it. */
+     * that last found it. A CSSTransition (`css_transition`, TRANSITIONS.md
+     * § 7, A script's CSSTransition) is one too, the host's id its
+     * transition's, `css_name` its transitionProperty, and its cancel
+     * keeps the current time it had then, which the host's transition
+     * takes (css_push); the state its transition was last listed in,
+     * whether its clock then said it had ended, when the host cancelled
+     * it (on the host's clock, NAN if it has not), and whether a
+     * listing's finish is still to be taken (tr_listed, tr_settle,
+     * css_vanish). */
     bool css;
     uint64_t css_id;
     char *css_name;
@@ -127,13 +135,18 @@ struct DWaAnimation {
     bool css_style_paused, css_overridden;
     garb_timing_t css_timing;
     uint32_t css_pass;
+    bool css_transition;
+    double css_cancel_local;
+    int32_t css_tr_state;
+    bool css_tr_ended, css_tr_settle;
+    double css_tr_cancel;
 };
 
 /* An animation event waiting for the next update step (§ 4.4.18,
  * Animation events: the "pending animation event queue"), in the order it
- * was queued: a playback event at its animation, or a CSS animation event
- * at `element` (held), with its animation-name and elapsed time in
- * seconds. */
+ * was queued: a playback event at its animation, or a CSS animation or
+ * transition event (`transition`) at `element` (held), with its
+ * animation-name or longhand and elapsed time in seconds. */
 typedef struct DWaEvent DWaEvent;
 struct DWaEvent {
     DWaEvent *next;
@@ -145,6 +158,7 @@ struct DWaEvent {
     char *name;
     size_t name_len;
     double elapsed;
+    bool transition;
 };
 
 /* A CSS animation as the last step saw it, kept while a CSS animation
@@ -165,6 +179,26 @@ struct DWaSeen {
     garb_timing_t timing;
     WaCssPhase phase;
     double iteration;
+    int32_t place;
+    uint32_t pass;
+};
+
+/* A CSS transition as the last step saw it, kept while a transition event
+ * has a listener (TRANSITIONS.md § 8): its element (held), its longhand,
+ * its clock (a start once it has one, as the host hands it, its delay and
+ * active duration), its phase then (Transitions 2 § 6.1; idle until it
+ * has a start) and its place in the host's list then, which orders the
+ * cancels of those that went unseen. */
+typedef enum { TR_IDLE, TR_BEFORE, TR_ACTIVE, TR_AFTER, TR_CANCELLED } WaTrPhase;
+typedef struct DWaTrSeen DWaTrSeen;
+struct DWaTrSeen {
+    uint64_t id;
+    const os64_html_node_t *element;
+    char *property;
+    size_t property_len;
+    bool started, paused;
+    double start, hold, rate, delay, active;
+    WaTrPhase phase;
     int32_t place;
     uint32_t pass;
 };
@@ -736,6 +770,10 @@ static int finish(JSContext *ctx, DWaAnimation *a)
 /* § 4.4.14, Canceling an animation, with its reset of the pending tasks. */
 static int cancel(JSContext *ctx, DWaAnimation *a)
 {
+    if (a->css_transition) {
+        double t = current_time(a);
+        a->css_cancel_local = isnan(t) ? 0 : t;
+    }
     if (play_state(a) != WA_IDLE) {
         if (a->pending_play || a->pending_pause) {
             a->pending_play = a->pending_pause = false;
@@ -957,14 +995,11 @@ static int frame_append(JSContext *ctx, WaFrame *k, const char *name, const char
     return 0;
 }
 
-/* An easing as a script writes it ("ease-in", "cubic-bezier(...)"): read
- * as animation-timing-function's value is, one item of it. TypeError for
- * any other text ("parse an easing", § 6.6.3). */
-static int easing_of(JSContext *ctx, JSValueConst v, garb_easing_t *out)
+/* An easing written as text ("ease-in", "cubic-bezier(...)"): read as
+ * animation-timing-function's value is, one item of it; false for any
+ * other text. */
+static bool easing_read(const char *text, size_t len, garb_easing_t *out)
 {
-    size_t len;
-    const char *text = JS_ToCStringLen(ctx, &len, v);
-    if (text == NULL) return -1;
     static const char kPrefix[] = "animation-timing-function:";
     char buf[512];
     bool ok = false;
@@ -984,6 +1019,17 @@ static int easing_of(JSContext *ctx, JSValueConst v, garb_easing_t *out)
         }
         garb_free(&p);
     }
+    return ok;
+}
+
+/* An easing as a script writes it: TypeError for text easing_read refuses
+ * ("parse an easing", § 6.6.3). */
+static int easing_of(JSContext *ctx, JSValueConst v, garb_easing_t *out)
+{
+    size_t len;
+    const char *text = JS_ToCStringLen(ctx, &len, v);
+    if (text == NULL) return -1;
+    bool ok = easing_read(text, len, out);
     JS_FreeCString(ctx, text);
     if (!ok) {
         JS_ThrowTypeError(ctx, "Not an easing");
@@ -2522,13 +2568,11 @@ static JSValue animation_member(JSContext *ctx, JSValueConst self, int argc, JSV
         return JS_NewFloat64(ctx, a->rate + 0.0);   /* reverse() at a rate of 0 makes -0 */
     case A_STATE: return JS_NewString(ctx, kStates[play_state(a)]);
     case A_CSS_NAME:
-        if (!a->css) return JS_ThrowTypeError(ctx, "Expected a CSSAnimation");
+        if (!a->css || a->css_transition) return JS_ThrowTypeError(ctx, "Expected a CSSAnimation");
         return JS_NewStringLen(ctx, a->css_name, a->css_name_len);
     case A_CSS_PROPERTY:
-        /* No animation is a CSSTransition: CSS transitions are not run
-         * (PILE3.md § Transitions), so the interface has no instances to
-         * answer for. */
-        return JS_ThrowTypeError(ctx, "Expected a CSSTransition");
+        if (!a->css_transition) return JS_ThrowTypeError(ctx, "Expected a CSSTransition");
+        return JS_NewStringLen(ctx, a->css_name, a->css_name_len);
     case A_REPLACE:
         return JS_NewString(ctx, a->replace == WA_REMOVED ? "removed" : a->replace == WA_PERSISTED ? "persisted"
                                                                                                   : "active");
@@ -2697,7 +2741,8 @@ static DWaAnimation *css_find(os64_dom_t *dom, uint64_t id)
 
 /* The clock goes to the host, as the CSS animation's: held while the hold
  * time is resolved, running from the start time at the rate, and canceled
- * while idle; and the target's style moves (os64_html_touch), so the host
+ * while idle (a CSSTransition's cancel with its time and the current time
+ * it had); and the target's style moves (os64_html_touch), so the host
  * lays it out again — a held clock moved would otherwise wait for
  * something else to draw it. */
 static void css_push(DWaAnimation *a)
@@ -2706,9 +2751,14 @@ static void css_push(DWaAnimation *a)
     if (a->css_id == 0 || dom == NULL || dom->wa_css.drive == NULL || !d_provider_enter(dom)) return;
     os64_dom_css_animations_t host = dom->wa_css;
     bool paused = !isnan(a->held), canceled = !paused && isnan(a->start);
-    double start = paused || canceled ? 0 : a->start + dom->wa_face;
+    double start = paused || canceled ? 0 : a->start + dom->wa_face, hold = paused ? a->held : 0;
+    /* A transition's cancel says when, and where it had reached. */
+    if (canceled && a->css_transition) {
+        start = css_face_now(dom);
+        hold = a->css_cancel_local;
+    }
     /* False only when the host's animation went: the next step finds that. */
-    if (host.drive(host.opaque, a->css_id, paused, canceled, start, paused ? a->held : 0, a->rate) &&
+    if (host.drive(host.opaque, a->css_id, paused, canceled, start, hold, a->rate) &&
         d_delivery_active(dom) && wa_target(a) != NULL)
         (void)os64_html_touch(d_owner(dom, wa_target(a))->document, (os64_html_node_t *)wa_target(a));
     d_provider_leave(dom);
@@ -2756,12 +2806,35 @@ static void css_pull(JSContext *ctx, DWaAnimation *a, const os64_dom_css_animati
     }
 }
 
+/* Whether it is finished and already was at timeline time `at`: when the
+ * clock it runs on reached its end (or its start, run back), from its
+ * start time and rate; one finished with no start is taken as finished
+ * then. A NAN `at` asks about now. */
+static bool finished_by(DWaAnimation *a, double at)
+{
+    if (play_state(a) != WA_FINISHED) return false;
+    if (isnan(at) || isnan(a->start)) return true;
+    return a->start + (a->rate > 0 ? effect_end(a) : 0) / a->rate <= at;
+}
+
 /* The CSS animation went (its name left the list, its element went or
- * stopped making a box): its CSSAnimation is canceled and has no owning
- * element from now on. */
+ * stopped making a box), or the transition went or was cancelled: its
+ * CSSAnimation or CSSTransition is canceled and has no owning element from
+ * now on — but not a CSSTransition that finished before its transition
+ * ended: one whose transition was last listed ended (Chrome t7 g01: a
+ * transition's record goes once a frame has seen it end), or one whose
+ * clock had reached its end, or its start run back, by the time the host
+ * cancelled it (Chrome t13 r07: reversed to its start, then restyled, it
+ * stays finished). Judged at the cancel, not at this later look: a
+ * transition cancelled a little short of its end and looked at past it
+ * reads finished by its own clock, which ran on meanwhile, and is
+ * cancelled. One whose transition went with no cancel listed is judged
+ * now. */
 static void css_vanish(JSContext *ctx, DWaAnimation *a)
 {
-    css_quietly(ctx, cancel(ctx, a));
+    double at = a->css_tr_cancel - a->dom->wa_face;
+    if (!a->css_transition || (!a->css_tr_ended && !finished_by(a, at)))
+        css_quietly(ctx, cancel(ctx, a));
     a->css_id = 0;
 }
 
@@ -2826,6 +2899,132 @@ static DWaAnimation *css_wrap(os64_dom_t *dom, JSContext *ctx, const os64_dom_cs
     return a;
 }
 
+/* ── CSS transitions (CSSTransition; TRANSITIONS.md § 7) ───────────────── */
+
+/* A script sees a host's transition as a CSSTransition, made as a
+ * CSSAnimation is and kept the same way, driving the transition's clock
+ * from then on (css_push); its effect has the transition's timing: its
+ * duration, its delay, filling backwards, its timing function as the
+ * effect's easing, one iteration. A record the host cancels, or drops,
+ * cancels it at the next look (css_vanish). */
+
+/* The transition's local time at `now` on the host's clock. */
+static double tr_local(const os64_dom_css_transition_t *r, double now)
+{
+    return r->paused ? r->hold_ms : (now - r->start_ms) * r->rate;
+}
+
+/* Relevant as wa_relevant reads a CSSTransition: pending, or running and
+ * not over by its clock as it stands (garb_transition_over: short of its
+ * end, in effect through its delay as it fills backwards, or running
+ * back). */
+static bool tr_record_relevant(os64_dom_t *dom, const os64_dom_css_transition_t *r)
+{
+    if (r->state == OS64_DOM_TRANSITION_PENDING) return true;
+    if (r->state != OS64_DOM_TRANSITION_RUNNING) return false;
+    return !garb_transition_over(tr_local(r, css_face_now(dom)), r->delay_ms + r->active_ms, r->rate);
+}
+
+/* What the CSSTransition keeps of its transition as the host lists it: the
+ * state, when it was cancelled, and whether it has ended, as the host
+ * reads it (one running that its clock, as it stands, has taken over,
+ * garb_transition_over, is finished there); the first listing that says
+ * finished leaves a finish to be taken (tr_settle). */
+static void tr_listed(os64_dom_t *dom, DWaAnimation *a, const os64_dom_css_transition_t *r)
+{
+    if (r->state == OS64_DOM_TRANSITION_FINISHED && a->css_tr_state != OS64_DOM_TRANSITION_FINISHED)
+        a->css_tr_settle = true;
+    a->css_tr_state = r->state;
+    a->css_tr_cancel = r->state == OS64_DOM_TRANSITION_CANCELLED ? r->cancel_ms : NAN;
+    a->css_tr_ended = r->state == OS64_DOM_TRANSITION_FINISHED ||
+                      (r->state == OS64_DOM_TRANSITION_RUNNING &&
+                       garb_transition_over(tr_local(r, css_face_now(dom)), r->delay_ms + r->active_ms, r->rate));
+}
+
+/* A transition the host finished by itself (a zoom, the animations turned
+ * off) finishes its CSSTransition, which its clock alone would leave
+ * running or held: as finish() does (its end, or its start for one running
+ * back; a rate of 0 cannot finish and is left as it is), its finished
+ * promise resolved, and nothing cancelled. Once, when a listing first says
+ * finished (`css_tr_settle`): a script may play it again after. One a
+ * script cancelled stays idle (a cancel at its end finishes the host's
+ * transition). Outside the host's loan: the promise may run a page's
+ * getter. */
+static void tr_settle(JSContext *ctx, DWaAnimation *a)
+{
+    if (!a->css_tr_settle) return;
+    a->css_tr_settle = false;
+    WaState state = play_state(a);
+    if (state != WA_FINISHED && state != WA_IDLE) css_quietly(ctx, finish(ctx, a));
+}
+
+/* The CSSTransition of `r`, made on first sight with its clock as the host
+ * holds it — a pending one waits for the next step to start, as a play
+ * does — and from then on driving the host's. NULL with an exception
+ * pending. */
+static DWaAnimation *tr_wrap(os64_dom_t *dom, JSContext *ctx, const os64_dom_css_transition_t *r)
+{
+    WaFrames none = {0};
+    DWaData *d = data_make(dom, ctx, &none);
+    if (d == NULL) {
+        d_error(ctx, "QuotaExceededError", "No room for a CSS transition's effect");
+        return NULL;
+    }
+    garb_timing_t t, unused;
+    os64_memset(&t, 0, sizeof(t));
+    t.duration_ms = r->active_ms;
+    t.delay_ms = r->delay_ms;
+    t.iterations = 1;
+    t.direction = GARB_DIRECTION_NORMAL;
+    t.fill = GARB_FILL_BACKWARDS;
+    /* What the host's computed style wrote reads back; linear otherwise. */
+    if (!easing_read(r->easing, os64_strlen(r->easing), &t.easing)) os64_memset(&t.easing, 0, sizeof(t.easing));
+    d->fx.timing = t;
+    WaSpec spec;
+    timing_default(&unused, &spec);
+    spec.fill_auto = spec.duration_auto = false;
+    JSValue effect = effect_new(dom, ctx, r->element, d, &spec, JS_UNDEFINED);
+    if (JS_IsException(effect)) return NULL;
+    char *name = js_malloc(ctx, r->property_len + 1);
+    JSValue animation = name == NULL ? JS_EXCEPTION : animation_new(dom, ctx, JS_NULL, NULL, dom->wa_tr_prototype->value);
+    if (JS_IsException(animation)) {
+        js_free(ctx, name);
+        JS_FreeValue(ctx, effect);
+        return NULL;
+    }
+    DWaAnimation *a = wa_state(animation);
+    os64_memcpy(name, r->property, r->property_len);
+    name[r->property_len] = '\0';
+    a->css = true;
+    a->css_transition = true;
+    a->css_id = r->id;
+    a->css_name = name;
+    a->css_name_len = r->property_len;
+    a->css_timing = t;
+    tr_listed(dom, a, r);
+    if (r->state == OS64_DOM_TRANSITION_PENDING) {
+        a->held = 0;
+        a->pending_play = true;
+        if (ready_pending(a) < 0) {
+            JS_FreeValue(ctx, effect);
+            JS_FreeValue(ctx, animation);
+            return NULL;
+        }
+    } else if (r->paused) {
+        a->held = r->hold_ms;
+    } else {
+        a->start = r->start_ms - dom->wa_face;
+    }
+    a->rate = r->rate;
+    set_effect(ctx, a, effect);
+    JS_FreeValue(ctx, effect);
+    /* As css_wrap: the registry's hold before the last value goes. */
+    if (!d_require_active(dom, ctx)) { JS_FreeValue(ctx, animation); return NULL; }
+    wa_keep(ctx, a);
+    JS_FreeValue(ctx, animation);
+    return a;
+}
+
 /* ── The CSS animation events (CSS Animations 2 § 4.2) ──────────────── */
 
 /* Whether the CSS animation events are worth making: something listens
@@ -2884,26 +3083,36 @@ static DWaSeen *seen_of(os64_dom_t *dom, const os64_dom_css_animation_t *r)
     return s;
 }
 
+/* A CSS animation or transition event at `element`, named `name` (its
+ * animation-name or longhand), `elapsed` milliseconds into its active
+ * interval, scheduled at `scheduled` on the timeline. */
+static void css_queue_at(os64_dom_t *dom, const os64_html_node_t *element, const char *name, size_t len,
+                         const char *type, double elapsed, double scheduled, bool transition)
+{
+    if (!d_delivery_active(dom)) return;
+    DWaEvent *e = d_alloc(dom, sizeof(*e));
+    char *copy = e != NULL ? d_alloc(dom, len + 1) : NULL;
+    if (copy == NULL) {
+        d_free(dom, e);
+        return;
+    }
+    os64_memcpy(copy, name, len);
+    copy[len] = '\0';
+    os64_html_hold(dom->document, element);
+    *e = (DWaEvent){.animation = JS_UNDEFINED, .type = type, .current = NAN, .timeline = NAN,
+                    .scheduled = scheduled, .element = element, .name = copy, .name_len = len,
+                    .elapsed = elapsed / 1000, .wrapper = d_holder_take(dom, element), .transition = transition};
+    if (dom->wa_events_last != NULL) dom->wa_events_last->next = e;
+    else dom->wa_events = e;
+    dom->wa_events_last = e;
+}
+
 /* A CSS animation event at the seen animation's element, scheduled when
  * its boundary was crossed on the timeline: `elapsed` milliseconds into
  * its active interval, for a clock that runs; now, for one that stands. */
 static void css_queue(os64_dom_t *dom, const DWaSeen *s, const char *type, double elapsed, double scheduled)
 {
-    if (!d_delivery_active(dom)) return;
-    DWaEvent *e = d_alloc(dom, sizeof(*e));
-    char *name = e != NULL ? d_alloc(dom, s->name_len + 1) : NULL;
-    if (name == NULL) {
-        d_free(dom, e);
-        return;
-    }
-    os64_memcpy(name, s->name, s->name_len + 1);
-    os64_html_hold(dom->document, s->element);
-    *e = (DWaEvent){.animation = JS_UNDEFINED, .type = type, .current = NAN, .timeline = NAN,
-                    .scheduled = scheduled, .element = s->element, .name = name, .name_len = s->name_len,
-                    .elapsed = elapsed / 1000, .wrapper = d_holder_take(dom, s->element)};
-    if (dom->wa_events_last != NULL) dom->wa_events_last->next = e;
-    else dom->wa_events = e;
-    dom->wa_events_last = e;
+    css_queue_at(dom, s->element, s->name, s->name_len, type, elapsed, scheduled, false);
 }
 
 /* The seen animation's active time at `now` on the host's clock, by its
@@ -2980,8 +3189,294 @@ static void css_events(os64_dom_t *dom, const os64_dom_css_animation_t *r, int32
     if (phase != CSS_IDLE) s->iteration = k.iteration;
 }
 
+/* ── The CSS transition events (Transitions 2 § 6.1, TRANSITIONS.md § 7) ── */
+
+/* Whether the transition events are worth making: something listens for
+ * one of the four, or for webkitTransitionEnd, which d_event_listens
+ * answers for transitionend. */
+static bool tr_listening(os64_dom_t *dom)
+{
+    for (int kind = D_EVENT_TRANSITIONRUN; kind <= D_EVENT_TRANSITIONCANCEL; kind++)
+        if (d_event_listens(dom, kind)) return true;
+    return false;
+}
+
+static void tr_seen_drop(os64_dom_t *dom, size_t i)
+{
+    DWaTrSeen *s = &dom->wa_tr_seen[i];
+    os64_html_release(dom->document, s->element);
+    d_free(dom, s->property);
+    dom->wa_tr_nseen--;
+    if (i < dom->wa_tr_nseen)
+        os64_memmove(&dom->wa_tr_seen[i], &dom->wa_tr_seen[i + 1], (dom->wa_tr_nseen - i) * sizeof(*s));
+}
+
+static void tr_seen_clear(os64_dom_t *dom)
+{
+    while (dom->wa_tr_nseen > 0) tr_seen_drop(dom, dom->wa_tr_nseen - 1);
+    d_free(dom, dom->wa_tr_seen);
+    dom->wa_tr_seen = NULL;
+    dom->wa_tr_seen_cap = 0;
+    dom->wa_tr_pending = false;
+}
+
+/* `r` as the table knows it, a new one first seen idle; NULL on no memory. */
+static DWaTrSeen *tr_seen_of(os64_dom_t *dom, const os64_dom_css_transition_t *r)
+{
+    for (size_t i = 0; i < dom->wa_tr_nseen; i++)
+        if (dom->wa_tr_seen[i].id == r->id) return &dom->wa_tr_seen[i];
+    if (dom->wa_tr_nseen == dom->wa_tr_seen_cap) {
+        size_t grown = dom->wa_tr_seen_cap > 0 ? dom->wa_tr_seen_cap * 2 : 8;
+        DWaTrSeen *more = d_alloc(dom, grown * sizeof(*more));
+        if (more == NULL) return NULL;
+        if (dom->wa_tr_nseen > 0) os64_memcpy(more, dom->wa_tr_seen, dom->wa_tr_nseen * sizeof(*more));
+        d_free(dom, dom->wa_tr_seen);
+        dom->wa_tr_seen = more;
+        dom->wa_tr_seen_cap = grown;
+    }
+    char *property = d_alloc(dom, r->property_len + 1);
+    if (property == NULL) return NULL;
+    os64_memcpy(property, r->property, r->property_len);
+    property[r->property_len] = '\0';
+    DWaTrSeen *s = &dom->wa_tr_seen[dom->wa_tr_nseen++];
+    os64_memset(s, 0, sizeof(*s));
+    s->id = r->id;
+    os64_html_hold(dom->document, r->element);
+    s->element = r->element;
+    s->property = property;
+    s->property_len = r->property_len;
+    s->phase = TR_IDLE;
+    return s;
+}
+
+/* The seen transition's clock at local time `local`, as libgarb reads a
+ * CSS animation's: a boundary belongs to the phase its clock moves into,
+ * the way its rate goes (Web Animations § 4.5.5). */
+static garb_clock_t tr_clock(const DWaTrSeen *s, double local)
+{
+    garb_timing_t t;
+    os64_memset(&t, 0, sizeof(t));
+    t.duration_ms = s->active;
+    t.delay_ms = s->delay;
+    t.iterations = 1;
+    return garb_clock_at(&t, local, s->rate < 0);
+}
+
+/* The seen transition's phase at local time `local`. */
+static WaTrPhase tr_phase_at(const DWaTrSeen *s, double local)
+{
+    garb_clock_t k = tr_clock(s, local);
+    return k.phase == GARB_PHASE_BEFORE ? TR_BEFORE : k.phase == GARB_PHASE_ACTIVE ? TR_ACTIVE : TR_AFTER;
+}
+
+/* Its local time at host time `at`, by its clock. */
+static double tr_seen_local(const DWaTrSeen *s, double at)
+{
+    return s->paused ? s->hold : (at - s->start) * s->rate;
+}
+
+/* When on the host's clock its local time is `local`: `now` for a clock
+ * that stands. */
+static double tr_when(const DWaTrSeen *s, double local, double now)
+{
+    if (s->paused || s->rate == 0) return now;
+    return s->start + local / s->rate;
+}
+
+/* When it crossed local time `local`, `last` being its clock as the step
+ * before saw it: where its clock as it stands reaches `local`; or, held
+ * now and running then, where the clock it ran on did — its CSSTransition
+ * holds it where it finished (at its end, or at its start run back), and
+ * the boundary was crossed when that clock reached it (Chrome t13 r01: a
+ * rate 2 end at half the duration). Either way no later than `now`: a
+ * crossing owed at a step happened by that step, though a clock a script
+ * sought back past the boundary places it ahead (Chrome t15 s02, s03: an
+ * end, and a new one's run and start, at the step that sees them). */
+static double tr_crossed(const DWaTrSeen *s, const DWaTrSeen *last, double local, double now)
+{
+    if ((s->paused || s->rate == 0) && last->started && !last->paused && last->rate != 0)
+        return fmin(tr_when(last, local, now), now);
+    return fmin(tr_when(s, local, now), now);
+}
+
+/* Whether by host time `at` its clock, as it stands, had ended the way it
+ * runs: at or past its end, or back at or before its start. A held clock
+ * counts: a finished CSSTransition holds its transition there
+ * (css_push). */
+static bool tr_ended_by(const DWaTrSeen *s, double at)
+{
+    double local = tr_seen_local(s, at);
+    return s->rate > 0 ? local >= s->delay + s->active : s->rate < 0 && local <= 0;
+}
+
+/* Its active time at host time `at`, as transitioncancel's elapsed time
+ * reads it: 0 with no start or in its delay, and past its end the time
+ * its clock had reached less the delay, not held at the duration (Chrome
+ * t15 s05, s07b, s08b: a script's cancel of one sought to 1100, 1.1; with
+ * a delay of 300 and sought to 1500, 1.2). */
+static double tr_active_at(const DWaTrSeen *s, double at)
+{
+    if (!s->started) return 0;
+    return fmax(tr_seen_local(s, at) - s->delay, 0);
+}
+
+static void tr_queue(os64_dom_t *dom, const DWaTrSeen *s, const char *type, double elapsed, double at)
+{
+    css_queue_at(dom, s->element, s->property, s->property_len, type, elapsed, at - dom->wa_face, true);
+}
+
+/* The events the transition owes since the last step, by its phase then
+ * and now (TRANSITIONS.md § 7's table), each scheduled on the host's clock
+ * where its clock crossed the boundary and no later than the step
+ * (tr_crossed: now, for a clock a script holds that was not running at
+ * the step before):
+ * run at its start (when the style change made it, for
+ * one cancelled before it had a start), start where its delay ends, end
+ * at its end, cancel when it was cancelled (unless its clock had ended
+ * by then, asked of its CSSTransition `a` when it has one); one the
+ * change made finished
+ * ran at once, so all of its at the change, which puts them before any of
+ * a later change's. Transitions one frame started so share their times,
+ * and composite order sorts them. `quiet` takes where it is and owes
+ * nothing; one with no start yet keeps its phase. */
+static void tr_events(os64_dom_t *dom, DWaAnimation *a, const os64_dom_css_transition_t *r, int32_t place,
+                      double now, bool quiet)
+{
+    DWaTrSeen *s = tr_seen_of(dom, r);
+    if (s == NULL) return;
+    DWaTrSeen last = *s;
+    DWaTrSeen own = *s;
+    own.paused = r->paused;
+    own.start = r->start_ms;
+    own.hold = r->hold_ms;
+    own.rate = r->rate;
+    /* Cancelled after its clock had ended the way it runs (its end, or its
+     * start run back): its CSSTransition finished first and stays so, so
+     * it owes what that ending owes, on the clock last seen, and no cancel
+     * (Chrome t13 r07). Whether it had is asked of the clock as it stood
+     * at the cancel: its CSSTransition's, which is how a script moves the
+     * clock, as css_vanish asks (paused at 50 then cancelled past the end
+     * of the clock last seen, it owes a cancel at 50: Chrome t15 s01); with
+     * none, the record's own. The host's cancel rewrites a script's clock
+     * to rate 1 from where it had reached, so the record's alone cannot
+     * say which way it ran. */
+    bool ended = r->state == OS64_DOM_TRANSITION_CANCELLED && s->started && s->phase != TR_CANCELLED &&
+                 (a != NULL ? finished_by(a, r->cancel_ms - dom->wa_face) : tr_ended_by(&own, r->cancel_ms));
+    s->pass = dom->wa_css_pass;
+    s->place = place;
+    if (!ended) {
+        s->started = r->started;
+        s->paused = r->paused;
+        s->start = r->start_ms;
+        s->hold = r->hold_ms;
+        s->rate = r->rate;
+        s->delay = r->delay_ms;
+        s->active = r->active_ms;
+    }
+    if (r->state != OS64_DOM_TRANSITION_CANCELLED && !r->started) return;
+    WaTrPhase phase = ended ? tr_phase_at(s, tr_seen_local(s, r->cancel_ms))
+                    : r->state == OS64_DOM_TRANSITION_CANCELLED ? TR_CANCELLED
+                    : tr_phase_at(s, tr_seen_local(s, now));
+    WaTrPhase was = quiet ? phase : s->phase;
+    s->phase = ended ? TR_CANCELLED : phase;
+    if (was == phase) return;
+    double from = fmin(fmax(-s->delay, 0), s->active);
+    double run_at = s->started ? tr_crossed(s, &last, 0, now) : r->made_ms;
+    double start_at = s->started ? tr_crossed(s, &last, fmax(s->delay, 0), now) : run_at;
+    double end_at = tr_crossed(s, &last, s->delay + s->active, now);
+    if (r->born_finished) run_at = start_at = end_at = r->made_ms;
+    if (phase == TR_CANCELLED) {
+        /* Never seen started: its run, and its start if it was in its
+         * active interval when cancelled (a pending one is at local time
+         * 0), then its cancel (Chrome c08). */
+        if (was == TR_IDLE) {
+            tr_queue(dom, s, "transitionrun", from, run_at);
+            if (tr_phase_at(s, s->started ? tr_seen_local(s, r->cancel_ms) : 0) == TR_ACTIVE)
+                tr_queue(dom, s, "transitionstart", from, start_at);
+        }
+        if (was != TR_AFTER)
+            tr_queue(dom, s, "transitioncancel", tr_active_at(s, r->cancel_ms), r->cancel_ms);
+        return;
+    }
+    if (was == TR_IDLE) tr_queue(dom, s, "transitionrun", from, run_at);
+    if ((was == TR_IDLE || was == TR_BEFORE) && phase != TR_BEFORE)
+        tr_queue(dom, s, "transitionstart", from, start_at);
+    if (was == TR_AFTER) tr_queue(dom, s, "transitionstart", s->active, end_at);
+    if (phase == TR_AFTER || (was == TR_ACTIVE && phase == TR_BEFORE) || (was == TR_AFTER && phase == TR_BEFORE))
+        tr_queue(dom, s, "transitionend", phase == TR_AFTER ? s->active : from, phase == TR_AFTER ? end_at : start_at);
+}
+
+/* The step's look at the transitions, inside the host's loan. Every step
+ * keeps the highest id it listed (`wa_tr_listed`; the host's ids only
+ * grow), gives each CSSTransition what it lists of its transition
+ * (tr_listed, which css_step then acts on: tr_settle), and marks found
+ * each whose transition it lists not cancelled (css_step cancels the
+ * rest, css_vanish), listening or not; while a
+ * transition event has a listener
+ * each record's crossed boundaries are queued, in the host's composite
+ * order. In the first step that hears a listener, a record an earlier
+ * step listed, or one the host has settled (a frame's time passed its end
+ * or cancel with no step owed, as none is while nobody listens), is taken
+ * where it stands: its past was sent to nobody. One made since is heard
+ * from idle, whether its listener came before it or after. The host
+ * keeps a record until a step has
+ * listed it finished or cancelled, so a seen one that went from the list
+ * while last seen before or active is the host's fault: it is counted
+ * (os64_dom_transitions_unlisted) and sent its cancel at the step, in the
+ * order the host last listed them. */
+static void tr_step(os64_dom_t *dom, const os64_dom_css_animations_t *h, bool listening, bool seeding, double now,
+                    uint32_t pass)
+{
+    uint64_t listed = dom->wa_tr_listed;
+    if (listening) dom->wa_tr_pending = false;
+    int32_t n = h->transitions(h->opaque);
+    for (int32_t i = 0; i < n && d_delivery_active(dom); i++) {
+        os64_dom_css_transition_t r;
+        if (!h->transition_at(h->opaque, i, &r) || !d_delivery_active(dom)) break;
+        if (r.id > dom->wa_tr_listed) dom->wa_tr_listed = r.id;
+        DWaAnimation *a = css_find(dom, r.id);
+        if (a != NULL) tr_listed(dom, a, &r);
+        if (a != NULL && r.state != OS64_DOM_TRANSITION_CANCELLED) a->css_pass = pass;
+        if (!listening) continue;
+        if (!r.started && r.state != OS64_DOM_TRANSITION_CANCELLED) dom->wa_tr_pending = true;
+        tr_events(dom, a, &r, i, now, seeding && (r.id <= listed || r.settled));
+    }
+    if (!listening) return;
+    for (int32_t next = INT32_MIN; d_delivery_active(dom);) {
+        DWaTrSeen *first = NULL;
+        for (size_t i = 0; i < dom->wa_tr_nseen; i++) {
+            DWaTrSeen *s = &dom->wa_tr_seen[i];
+            if (s->pass != pass && s->place >= next && (first == NULL || s->place < first->place)) first = s;
+        }
+        if (first == NULL) break;
+        if (first->phase == TR_BEFORE || first->phase == TR_ACTIVE) {
+            dom->wa_tr_unlisted++;
+            tr_queue(dom, first, "transitioncancel", tr_active_at(first, now), now);
+        }
+        if (first->place == INT32_MAX) break;
+        next = first->place + 1;
+    }
+    for (size_t i = dom->wa_tr_nseen; i-- > 0;)
+        if (dom->wa_tr_seen[i].pass != pass) tr_seen_drop(dom, i);
+}
+
+/* When a seen transition next crosses a boundary after `then`, the way its
+ * clock runs: where its delay ends, or its end, each as tr_clock places it;
+ * INFINITY for one with no start, cancelled, held, or at or past its last
+ * boundary that way. */
+static double tr_seen_next(const DWaTrSeen *s, double then)
+{
+    if (!s->started || s->phase == TR_CANCELLED || s->paused || s->rate == 0) return INFINITY;
+    double local = tr_seen_local(s, then);
+    garb_clock_t k = tr_clock(s, local);
+    double b = s->rate > 0 ? (local < k.before_end ? k.before_end : local < k.active_end ? k.active_end : NAN)
+                           : (local > k.active_end ? k.active_end : local > k.before_end ? k.before_end : NAN);
+    return isnan(b) ? INFINITY : tr_when(s, b, then);
+}
+
 /* The step's look at the CSS animations: each CSSAnimation takes what its
- * style changed, one whose CSS animation went is canceled, and while a CSS
+ * style changed, one whose CSS animation went is canceled (and a
+ * CSSTransition whose transition went or was cancelled, css_vanish), and while a CSS
  * animation event has a listener each animation's crossed boundaries are
  * queued — a cancel for one that went before its end. In the first step
  * that hears a listener, an animation that was there at the step before
@@ -2989,7 +3484,8 @@ static void css_events(os64_dom_t *dom, const os64_dom_css_animation_t *r, int32
  * -INFINITY before the first — is taken where it stands: what it crossed
  * then, nobody was listening for, and a listener added once it had ended
  * must not hear its end. (A record holds the time it was made until a
- * play moves it, which is never later; a driven, held one hands 0.) */
+ * play moves it, which is never later; a driven, held one hands 0.) The
+ * host's transitions are looked at in the same loan (tr_step). */
 static void css_step(JSContext *ctx, os64_dom_t *dom, double now, double since)
 {
     if (!d_delivery_active(dom) || d_provider_busy(dom)) return;
@@ -2998,12 +3494,21 @@ static void css_step(JSContext *ctx, os64_dom_t *dom, double now, double since)
     bool seeding = listening && !dom->wa_css_listening;
     dom->wa_css_listening = listening;
     if (!listening) seen_clear(dom);
+    bool tr_listening_now = h->count != NULL && h->transitions != NULL && h->transition_at != NULL &&
+                            tr_listening(dom);
+    bool tr_seeding = tr_listening_now && !dom->wa_tr_listening;
+    dom->wa_tr_listening = tr_listening_now;
+    if (!tr_listening_now) tr_seen_clear(dom);
     if (h->count == NULL || h->at == NULL || !d_provider_enter(dom)) return;
     /* Names and nodes returned by at remain borrowed through consumption.
      * Keep one loan across the snapshot, including any CSS clock push. */
     dom->wa_css_version = h->version != NULL ? h->version(h->opaque) : 0;
     if (!d_delivery_active(dom)) { d_provider_leave(dom); return; }
     uint32_t pass = ++dom->wa_css_pass;
+    /* The transitions first: at one change, in composite order, their
+     * events come before the CSS animations' (TRANSITIONS.md § 14 Q3). */
+    if (h->transitions != NULL && h->transition_at != NULL) tr_step(dom, h, tr_listening_now, tr_seeding, now, pass);
+    if (!d_delivery_active(dom)) { d_provider_leave(dom); return; }
     int32_t n = h->count(h->opaque, false);
     for (int32_t i = 0; i < n && d_delivery_active(dom); i++) {
         os64_dom_css_animation_t r;
@@ -3022,17 +3527,23 @@ static void css_step(JSContext *ctx, os64_dom_t *dom, double now, double since)
     }
     d_provider_leave(dom);
     if (!d_delivery_active(dom)) return;
-    /* Each gone one held while all are canceled: a cancel settles promises,
-     * which may run a page's getter, which may make or drop animations. */
+    /* Each gone one, and each CSSTransition whose transition the host
+     * finished, held while all are canceled or finished: either settles
+     * promises, which may run a page's getter, which may make or drop
+     * animations. */
     size_t ngone = 0;
-    for (DWaAnimation *a = dom->wa_first; a != NULL; a = a->next) ngone += a->css_id != 0 && a->css_pass != pass;
+    for (DWaAnimation *a = dom->wa_first; a != NULL; a = a->next)
+        ngone += a->css_id != 0 && (a->css_pass != pass || a->css_tr_settle);
     JSValue *gone = ngone > 0 ? js_malloc(ctx, ngone * sizeof(*gone)) : NULL;
     size_t k = 0;
     for (DWaAnimation *a = dom->wa_first; gone != NULL && a != NULL && k < ngone; a = a->next)
-        if (a->css_id != 0 && a->css_pass != pass) gone[k++] = JS_DupValue(ctx, a->target.value);
+        if (a->css_id != 0 && (a->css_pass != pass || a->css_tr_settle)) gone[k++] = JS_DupValue(ctx, a->target.value);
     for (size_t i = 0; i < k; i++) {
         DWaAnimation *a = wa_state(gone[i]);
-        if (a != NULL && a->css_id != 0 && d_delivery_active(dom)) css_vanish(ctx, a);
+        if (a != NULL && a->css_id != 0 && d_delivery_active(dom)) {
+            tr_settle(ctx, a);
+            if (a->css_pass != pass && a->css_id != 0 && d_delivery_active(dom)) css_vanish(ctx, a);
+        }
         JS_FreeValue(ctx, gone[i]);
     }
     js_free(ctx, gone);
@@ -3072,18 +3583,20 @@ static double seen_next(const DWaSeen *s, double then)
     return s->start + b;
 }
 
-/* When the CSS animations next owe the step a look: at once when the
- * host's animations moved and a CSSAnimation or a listener cares, or a
- * listener came or went; else at the next boundary a listener may hear;
- * UINT64_MAX for never. */
+/* When the CSS animations and transitions next owe the step a look: at
+ * once when the host's records moved and a CSSAnimation or a listener
+ * cares, a listener came or went, or a transition listened for waits for
+ * its start (the frame gives it in place); else at the next boundary a
+ * listener may hear; UINT64_MAX for never. */
 static uint64_t css_due(os64_dom_t *dom)
 {
     os64_dom_css_animations_t host = dom->wa_css, *h = &host;
     if (h->count == NULL) return UINT64_MAX;
     bool listening = css_listening(dom), wrapped = false;
+    bool tr_heard = h->transitions != NULL && h->transition_at != NULL && tr_listening(dom);
     for (DWaAnimation *a = dom->wa_first; a != NULL && !wrapped; a = a->next) wrapped = a->css_id != 0;
-    if (listening != dom->wa_css_listening) return 0;
-    if (!listening && !wrapped) return UINT64_MAX;
+    if (listening != dom->wa_css_listening || tr_heard != dom->wa_tr_listening) return 0;
+    if (!listening && !wrapped && !tr_heard) return UINT64_MAX;
     if (h->version != NULL) {
         if (!d_provider_enter(dom)) return UINT64_MAX;
         uint64_t version = h->version(h->opaque);
@@ -3091,9 +3604,10 @@ static uint64_t css_due(os64_dom_t *dom)
         if (!d_delivery_active(dom)) return UINT64_MAX;
         if (version != dom->wa_css_version) return 0;
     }
-    if (!listening) return UINT64_MAX;
-    double due = INFINITY;
-    for (size_t i = 0; i < dom->wa_nseen; i++) due = fmin(due, seen_next(&dom->wa_seen[i], (double)dom->wa_last_step));
+    if (tr_heard && dom->wa_tr_pending) return 0;
+    double due = INFINITY, then = (double)dom->wa_last_step;
+    for (size_t i = 0; listening && i < dom->wa_nseen; i++) due = fmin(due, seen_next(&dom->wa_seen[i], then));
+    for (size_t i = 0; tr_heard && i < dom->wa_tr_nseen; i++) due = fmin(due, tr_seen_next(&dom->wa_tr_seen[i], then));
     return isinf(due) ? UINT64_MAX : due <= 0 ? 0 : (uint64_t)ceil(due);
 }
 
@@ -3102,6 +3616,11 @@ void os64_dom_set_css_animations(os64_dom_t *dom, const os64_dom_css_animations_
     if (dom == NULL || d_provider_busy(dom) || dom->departure_finishing || dom->departure_finished) return;
     if (css != NULL) dom->wa_css = *css;
     else os64_memset(&dom->wa_css, 0, sizeof(dom->wa_css));
+}
+
+uint64_t os64_dom_transitions_unlisted(const os64_dom_t *dom)
+{
+    return dom != NULL ? dom->wa_tr_unlisted : 0;
 }
 
 /* Each binding keeps its creation-ordered records. Merge their heads by the
@@ -3134,10 +3653,11 @@ static bool animation_in_query(const os64_html_node_t *target, const os64_html_n
 
 /* getAnimations (§ 6.8 Animatable, § 6.10 DocumentOrShadowRoot): the relevant
  * animations of the element (of its subtree with `subtree`), or of the
- * document's connected elements, in composite order — the CSS animations
- * first, as the host orders them, each a CSSAnimation made on first sight
- * (the style made current first, as other browsers flush it), then the
- * rest in the order they were made. */
+ * document's connected elements, in composite order — the CSS transitions
+ * first, then the CSS animations, each as the host orders them, each a
+ * CSSTransition or CSSAnimation made on first sight (the style made
+ * current first, as other browsers flush it), then the rest in the order
+ * they were made. */
 static JSValue get_animations(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
                               JSValue *data)
 {
@@ -3168,7 +3688,35 @@ static JSValue get_animations(JSContext *ctx, JSValueConst self, int argc, JSVal
     os64_dom_css_animations_t host = dom->wa_css, *h = &host;
     bool borrowed = h->count != NULL && h->at != NULL && d_provider_enter(dom);
     int32_t ncss = borrowed ? h->count(h->opaque, true) : 0;
-    for (int32_t i = 0; i < ncss; i++) {
+    /* The transitions, before the CSS animations in composite order; one
+     * the host has cancelled since its CSSTransition last looked cancels
+     * it, and one the host has finished finishes it, once the loan is over
+     * (either may run a page's getter: tr_settle, css_vanish). */
+    int32_t ntr = borrowed && d_delivery_active(dom) && h->transitions != NULL && h->transition_at != NULL
+                      ? h->transitions(h->opaque) : 0;
+    JSValue *ended = NULL;
+    int32_t nended = 0;
+    bool broke = ntr > 0 && (ended = js_malloc(ctx, (size_t)ntr * sizeof(*ended))) == NULL;
+    for (int32_t i = 0; !broke && i < ntr; i++) {
+        os64_dom_css_transition_t r;
+        if (!d_delivery_active(dom) || !h->transition_at(h->opaque, i, &r) || !d_delivery_active(dom)) break;
+        bool mine = animation_in_query(r.element, root, subtree);
+        DWaAnimation *a = mine ? css_find(dom, r.id) : NULL;
+        if (a != NULL) tr_listed(dom, a, &r);
+        if (a != NULL && (r.state == OS64_DOM_TRANSITION_CANCELLED || a->css_tr_settle)) {
+            ended[nended++] = JS_DupValue(ctx, a->target.value);
+            continue;
+        }
+        if (a == NULL && mine && tr_record_relevant(dom, &r)) a = tr_wrap(dom, ctx, &r);
+        else if (a == NULL) continue;
+        if (a == NULL) {
+            broke = true;
+            break;
+        }
+        if (!wa_relevant(a)) continue;
+        broke = JS_SetPropertyUint32(ctx, list, n++, JS_DupValue(ctx, a->target.value)) < 0;
+    }
+    for (int32_t i = 0; !broke && i < ncss; i++) {
         os64_dom_css_animation_t r;
         if (!d_delivery_active(dom) || !h->at(h->opaque, i, &r) || !d_delivery_active(dom)) break;
         bool mine = animation_in_query(r.element, root, subtree);
@@ -3177,19 +3725,23 @@ static JSValue get_animations(JSContext *ctx, JSValueConst self, int argc, JSVal
         else if (mine && css_record_relevant(dom, &r)) a = css_wrap(dom, ctx, &r);
         else continue;
         if (a == NULL) {
-            if (borrowed) d_provider_leave(dom);
-            JS_FreeValue(ctx, list);
-            return JS_EXCEPTION;
+            broke = true;
+            break;
         }
         if (!wa_relevant(a)) continue;
-        if (JS_SetPropertyUint32(ctx, list, n++, JS_DupValue(ctx, a->target.value)) < 0) {
-            if (borrowed) d_provider_leave(dom);
-            JS_FreeValue(ctx, list);
-            return JS_EXCEPTION;
-        }
+        broke = JS_SetPropertyUint32(ctx, list, n++, JS_DupValue(ctx, a->target.value)) < 0;
     }
     if (borrowed) d_provider_leave(dom);
-    if (!d_require_active(dom, ctx)) { JS_FreeValue(ctx, list); return JS_EXCEPTION; }
+    for (int32_t k = 0; k < nended; k++) {
+        DWaAnimation *a = wa_state(ended[k]);
+        if (!broke && a != NULL && a->css_id != 0 && d_delivery_active(dom)) {
+            if (a->css_tr_state == OS64_DOM_TRANSITION_CANCELLED) css_vanish(ctx, a);
+            else tr_settle(ctx, a);
+        }
+        JS_FreeValue(ctx, ended[k]);
+    }
+    js_free(ctx, ended);
+    if (broke || !d_require_active(dom, ctx)) { JS_FreeValue(ctx, list); return JS_EXCEPTION; }
     DWaAnimation *heads[D_REALMS];
     size_t members = animation_heads(dom, heads);
     /* Array growth can collect unreferenced records. Pin each queued head;
@@ -3356,9 +3908,9 @@ static bool wa_busy(os64_dom_t *dom)
 
 /* § 5.5, Replacing animations: replaceable is finished, filling, has a
  * target connected to its current window document, has a document timeline,
- * and is not removed. A CSSAnimation never is (CSS Animations 2: one with
- * an owning element is not, and one without has no keyframes here to replace
- * anything). */
+ * and is not removed. A CSSAnimation or CSSTransition never is (CSS
+ * Animations 2 and Transitions 2: one with an owning element is not, and
+ * one without has no keyframes here to replace anything). */
 static bool wa_replaceable(DWaAnimation *a)
 {
     return !a->css && a->replace != WA_REMOVED && !a->no_timeline && wa_target(a) != NULL &&
@@ -3495,11 +4047,11 @@ bool os64_dom_web_animations_update(os64_dom_t *dom, uint64_t now, uint64_t fram
             events = e->next;
             DWaAnimation *a = wa_state(e->animation);
             if (ctx != NULL && d_delivery_active(dom) && e->element != NULL) {
-                JSValue event = d_event_new_proto(dom, ctx, dom->wa_css_event_prototype->value, e->type, true,
-                                                  false, true);
+                DValue *proto = e->transition ? dom->wa_transition_event_prototype : dom->wa_css_event_prototype;
+                JSValue event = d_event_new_proto(dom, ctx, proto->value, e->type, true, false, true);
                 if (!JS_IsException(event) &&
-                    d_css_event_set(dom, ctx, event, D_CSS_EVENT_ANIMATION, e->name, e->name_len, e->elapsed,
-                                    "", 0) == 0)
+                    d_css_event_set(dom, ctx, event, e->transition ? D_CSS_EVENT_TRANSITION : D_CSS_EVENT_ANIMATION,
+                                    e->name, e->name_len, e->elapsed, "", 0) == 0)
                     (void)d_dispatch_node_task(dom, ctx, event, e->element, out);
                 JS_FreeValue(ctx, event);
             } else if (ctx != NULL && d_delivery_active(dom) && a != NULL) {
@@ -3667,7 +4219,8 @@ void d_web_animations_cancel(os64_dom_t *dom)
     }
     dom->wa_events_last = NULL;
     seen_clear(dom);
-    dom->wa_css_listening = dom->wa_wanted = dom->wa_replace_check = false;
+    tr_seen_clear(dom);
+    dom->wa_css_listening = dom->wa_tr_listening = dom->wa_wanted = dom->wa_replace_check = false;
     for (DWaAnimation *a = dom->wa_first; a != NULL; a = a->next) {
         a->held = current_time(a);
         a->start = NAN;
@@ -3694,6 +4247,7 @@ void d_web_animations_drain(os64_dom_t *dom)
     }
     dom->wa_events_last = NULL;
     seen_clear(dom);
+    tr_seen_clear(dom);
     os64_memset(&dom->wa_css, 0, sizeof(dom->wa_css));
     /* The binding's holds first: an animation they alone kept goes now,
      * and finalizes against a live binding. Freeing one may free others
@@ -3830,16 +4384,20 @@ int d_web_animations_install(os64_dom_t *dom, JSContext *ctx, JSValueConst globa
         JS_FreeValue(ctx, event_interface);
         return -1;
     }
-    /* CSSAnimation's prototype inherits Animation's; AnimationEvent's and
-     * TransitionEvent's, Event's, each with its members' getters. */
+    /* CSSAnimation's and CSSTransition's prototypes inherit Animation's;
+     * AnimationEvent's and TransitionEvent's, Event's, each with its
+     * members' getters. */
     JSValue css_event_proto = JS_GetClassProto(ctx, dom->event_class);
     dom->wa_css_event_prototype = d_retain(dom, ctx, JS_NewObjectProto(ctx, css_event_proto));
     dom->wa_transition_event_prototype = d_retain(dom, ctx, JS_NewObjectProto(ctx, css_event_proto));
     JS_FreeValue(ctx, css_event_proto);
     dom->wa_css_prototype = dom->wa_css_event_prototype != NULL ? d_retain(dom, ctx, JS_NewObjectProto(ctx, ap->value))
                                                                 : NULL;
-    if (dom->wa_css_prototype == NULL || dom->wa_transition_event_prototype == NULL ||
+    dom->wa_tr_prototype = dom->wa_css_prototype != NULL ? d_retain(dom, ctx, JS_NewObjectProto(ctx, ap->value)) : NULL;
+    if (dom->wa_tr_prototype == NULL || dom->wa_transition_event_prototype == NULL ||
         d_accessor(dom, ctx, dom->wa_css_prototype->value, "animationName", animation_member, A_CSS_NAME, false) < 0 ||
+        d_accessor(dom, ctx, dom->wa_tr_prototype->value, "transitionProperty", animation_member, A_CSS_PROPERTY,
+                   false) < 0 ||
         d_css_event_members(dom, ctx, dom->wa_css_event_prototype->value, D_CSS_EVENT_ANIMATION) < 0 ||
         d_css_event_members(dom, ctx, dom->wa_transition_event_prototype->value, D_CSS_EVENT_TRANSITION) < 0) {
         JS_FreeValue(ctx, event_interface);
@@ -3892,16 +4450,9 @@ int d_web_animations_install(os64_dom_t *dom, JSContext *ctx, JSValueConst globa
             result = -1;
     }
     /* CSSTransition (CSS Transitions 2), Animation's other style-made
-     * subclass, with no constructor either. CSS transitions are not run
-     * (PILE3.md § Transitions), so nothing is ever one; the interface is there because pages test
-     * against it (`a instanceof CSSTransition` over getAnimations()'s
-     * answer), and in other browsers the name is always defined. */
+     * subclass, with no constructor either. */
     if (result == 0) {
-        JSValue proto = JS_NewObjectProto(ctx, ap->value);
-        JSValue f = JS_IsException(proto) ||
-                    d_accessor(dom, ctx, proto, "transitionProperty", animation_member, A_CSS_PROPERTY, false) < 0
-                    ? JS_EXCEPTION : d_interface_new(ctx, "CSSTransition", 0, NULL, proto, animation_interface);
-        JS_FreeValue(ctx, proto);
+        JSValue f = d_interface_new(ctx, "CSSTransition", 0, NULL, dom->wa_tr_prototype->value, animation_interface);
         if (JS_IsException(f) ||
             JS_DefinePropertyValueStr(ctx, global, "CSSTransition", f, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0)
             result = -1;

@@ -624,6 +624,7 @@ os64_dom_t *os64_dom_create_with_web_audio(os64_js_runtime_t *, os64_html_docume
 os64_dom_t *os64_dom_create_with_audio_renderer(os64_js_runtime_t *, os64_html_document_t *,
     os64_page_state_t *, const os64_dom_options_t *, bool browser_jobs,
     const os64_dom_web_audio_provider_t *, const os64_dom_audio_live_t *, os64_js_outcome_t *);
+void os64_dom_set_audio_graph(os64_dom_t *, const os64_dom_audio_graph_t *);
 void os64_dom_set_audio_decode(os64_dom_t *, const os64_dom_audio_decode_t *);
 void os64_dom_set_audio_source_duration(os64_dom_t *, os64_dom_audio_source_duration_fn);
 /* Host task selection: one cleanup, DOM reports and microtasks share its
@@ -1622,6 +1623,39 @@ typedef struct {
     double duration_ms, delay_ms, iterations;
     int32_t direction, fill;
 } os64_dom_css_animation_t;
+/* A CSS transition as its events see it (TRANSITIONS.md §§ 7, 8): an id,
+ * the same while it lives, never 0, and above every id the host listed
+ * before it was made for the same document (the first step that hears a
+ * listener tells the records a step listed from those made since by it);
+ * its element; its longhand's name (good until the next count); its state
+ * as recorded, so a running one past its end still says RUNNING and its
+ * clock tells; whether the host has settled it (a frame's time passed its
+ * end or its cancel and the frame's step listed it so, or no step was owed
+ * that frame, as none is while nobody listens; a listener that comes after
+ * hears nothing of it), after which it goes at the host's next layout;
+ * when the style change event that made it was; whether that
+ * event made it finished (the host's animations off: it ran at once);
+ * whether it has a start (none while pending, nor for one cancelled then)
+ * and its clock as an animation's is given, which its CSSTransition may
+ * have driven (local time = (now - start_ms) * rate, or hold_ms while
+ * `paused`); its delay, its active duration, its timing function as the
+ * computed style writes it (`easing` has room for the longest, a
+ * `cubic-bezier()` whose y controls the parser held to GARB_EASING_Y_MAX,
+ * each number written to six significant digits and twenty decimals at
+ * most (garb_css_number); `linear()` is not read), and when it was
+ * cancelled. Every time is on now_ms's clock. */
+enum { OS64_DOM_TRANSITION_PENDING, OS64_DOM_TRANSITION_RUNNING, OS64_DOM_TRANSITION_FINISHED,
+       OS64_DOM_TRANSITION_CANCELLED };
+typedef struct {
+    uint64_t id;
+    const os64_html_node_t *element;
+    const char *property;
+    size_t property_len;
+    int32_t state;
+    bool settled, born_finished, started, paused;
+    double made_ms, start_ms, hold_ms, rate, delay_ms, active_ms, cancel_ms;
+    char easing[160];
+} os64_dom_css_transition_t;
 typedef struct {
     /* How many there are, in composite order, the style made current first
      * when `current` (a script asked: getAnimations); else as the page
@@ -1631,7 +1665,10 @@ typedef struct {
     bool (*at)(void *opaque, int32_t i, os64_dom_css_animation_t *out);
     /* A script drives `id` from now on: its clock is the one given (as
      * `at` reads it), shown at once, and animation-play-state no longer
-     * moves it — the binding answers that property's changes itself. False
+     * moves it — the binding answers that property's changes itself. A
+     * transition's id is driven by its CSSTransition, and its cancel
+     * gives, in start_ms and hold_ms, when it was made and the local time
+     * reached then (TRANSITIONS.md § 7, A script's CSSTransition). False
      * when no animation has that id. */
     bool (*drive)(void *opaque, uint64_t id, bool paused, bool canceled, double start_ms, double hold_ms,
                   double rate);
@@ -1639,6 +1676,14 @@ typedef struct {
      * changed other than by drive (a layout the page shows). */
     uint64_t (*version)(void *opaque);
     void *opaque;
+    /* The CSS transitions as the page shows them, for their events
+     * (TRANSITIONS.md § 8), in composite order (the element's tree order,
+     * then the style change event that made each, then the longhand's
+     * name); NULL for none. version moves with them as with the
+     * animations, but for a pending one's start, which the frame gives in
+     * place: the binding looks again at the next step while one is pending. */
+    int32_t (*transitions)(void *opaque);
+    bool (*transition_at)(void *opaque, int32_t i, os64_dom_css_transition_t *out);
 } os64_dom_css_animations_t;
 /* Copied; NULL removes it, after which active getAnimations queries answer
  * script animations alone and no CSS animation event fires. A CSS snapshot
@@ -1649,6 +1694,12 @@ typedef struct {
  * timeline-scheduling methods refuse with InvalidStateError; exported object
  * identity and pure retained effect/time data remain available. */
 void os64_dom_set_css_animations(os64_dom_t *dom, const os64_dom_css_animations_t *css);
+/* A tripwire: how many CSS transitions went from the host's list while
+ * the step that last listed them saw them before or in their active
+ * interval. The host keeps a record until a step has listed it
+ * finished or cancelled (TRANSITIONS.md § 8), so the expected number is 0;
+ * each one counted was sent its cancel at the step that found it gone. */
+uint64_t os64_dom_transitions_unlisted(const os64_dom_t *dom);
 
 /* INTERSECTION OBSERVATIONS (Intersection Observer § 3.2.8, run from HTML's
  * "update the rendering"; INTERSECTION_OBSERVER.md). The binding keeps the

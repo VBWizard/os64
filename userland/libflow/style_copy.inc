@@ -2,7 +2,7 @@
  * sharing within the new arena; no pointer into the old tree is retained. */
 // Size changes require reviewing both the copy and equality inventories.
 // This tripwire does not replace checking pointer fields in a same-size edit.
-_Static_assert(sizeof(flow_style_t) == 1448, "review style copy/equality fields");
+_Static_assert(sizeof(flow_style_t) == 1512, "review style copy/equality fields");
 typedef struct { void *data; size_t bytes; } FCopySlice;
 typedef struct { FArena *arena; FMap slices; size_t bytes; bool budget; } FStyleCopy;
 static void *style_copy_bytes(FStyleCopy *c, const void *from, size_t bytes, bool *fresh)
@@ -132,6 +132,15 @@ static bool style_copy_value(FStyleCopy *c, flow_style_t *s)
     COPY(animations.name,s->animations.nname);
     if(fresh)for(int32_t i=0;i<s->animations.nname;i++) {
         flow_name_t *n=(flow_name_t *)&s->animations.name[i];
+        if(!style_copy_string(c,&n->text,n->len))return false;
+    }
+    COPY(transitions.duration,s->transitions.nduration);
+    COPY(transitions.delay,s->transitions.ndelay);
+    COPY(transitions.easing,s->transitions.neasing);
+    COPY(transitions.allow_discrete,s->transitions.nbehavior);
+    COPY(transitions.property,s->transitions.nproperty);
+    if(fresh)for(int32_t i=0;i<s->transitions.nproperty;i++) {
+        flow_name_t *n=(flow_name_t *)&s->transitions.property[i];
         if(!style_copy_string(c,&n->text,n->len))return false;
     }
     COPY(grid_areas,s->ngrid_areas);
@@ -305,6 +314,11 @@ static void style_flat(flow_style_t *x,flow_style_t *y)
     x->animations.fill=y->animations.fill=NULL;
     x->animations.paused=y->animations.paused=NULL;
     x->animations.name=y->animations.name=NULL;
+    x->transitions.duration=y->transitions.duration=NULL;
+    x->transitions.delay=y->transitions.delay=NULL;
+    x->transitions.easing=y->transitions.easing=NULL;
+    x->transitions.allow_discrete=y->transitions.allow_discrete=NULL;
+    x->transitions.property=y->transitions.property=NULL;
     x->grid_areas=y->grid_areas=NULL;
     x->grid_row_start.name=y->grid_row_start.name=NULL;
     x->grid_row_end.name=y->grid_row_end.name=NULL;
@@ -337,6 +351,10 @@ static bool style_lists_equal(const flow_style_t *a,const flow_style_t *b)
     if(!style_bytes_equal(a->animations.direction,b->animations.direction,(size_t)(a->animations.ndirection)*sizeof(*a->animations.direction)))return false;
     if(!style_bytes_equal(a->animations.fill,b->animations.fill,(size_t)(a->animations.nfill)*sizeof(*a->animations.fill)))return false;
     if(!style_bytes_equal(a->animations.paused,b->animations.paused,(size_t)(a->animations.npaused)*sizeof(*a->animations.paused)))return false;
+    if(!style_bytes_equal(a->transitions.duration,b->transitions.duration,(size_t)(a->transitions.nduration)*sizeof(*a->transitions.duration)))return false;
+    if(!style_bytes_equal(a->transitions.delay,b->transitions.delay,(size_t)(a->transitions.ndelay)*sizeof(*a->transitions.delay)))return false;
+    if(!style_bytes_equal(a->transitions.easing,b->transitions.easing,(size_t)(a->transitions.neasing)*sizeof(*a->transitions.easing)))return false;
+    if(!style_bytes_equal(a->transitions.allow_discrete,b->transitions.allow_discrete,(size_t)(a->transitions.nbehavior)*sizeof(*a->transitions.allow_discrete)))return false;
     for(uint32_t i=0;i<a->family.count;i++) {
         flow_family_name_t u=a->family.names[i],v=b->family.names[i];
         if(u.len!=v.len || !style_string_equal(u.name,v.name,u.len))return false;
@@ -347,6 +365,10 @@ static bool style_lists_equal(const flow_style_t *a,const flow_style_t *b)
     }
     for(int32_t i=0;i<a->animations.nname;i++) {
         flow_name_t u=a->animations.name[i],v=b->animations.name[i];
+        if(u.len!=v.len || !style_string_equal(u.text,v.text,u.len))return false;
+    }
+    for(int32_t i=0;i<a->transitions.nproperty;i++) {
+        flow_name_t u=a->transitions.property[i],v=b->transitions.property[i];
         if(u.len!=v.len || !style_string_equal(u.text,v.text,u.len))return false;
     }
     for(int32_t i=0;i<a->ngrid_areas;i++) {
