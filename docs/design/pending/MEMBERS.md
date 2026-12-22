@@ -18,8 +18,8 @@ them:
 4. Group D (another spelling of a property yonder draws) becomes a real
    alias and answers yes.
 5. Group E exists as a name only, checked against a capture.
-6. The transition names are the transitions builders' and are left out
-   here.
+6. The transition names are the transitions builders' (TRANSITIONS.md),
+   not this design's.
 7. A member goes in only if it is in the HTML, DOM, CSSOM or another
    standard's IDL, or two engines ship it.
 
@@ -1004,9 +1004,9 @@ in slice 1:
 | D without an alias | 8 | `grid` and `grid-template` (shorthands libgarb does not read), `-webkit-background-size` (libgarb refuses it as an alias: one length means both sizes), `-webkit-border-horizontal-spacing`, `-webkit-border-vertical-spacing`, `-webkit-transform-origin-x`, `-y`, `-z` (halves of properties, which Chrome keeps as longhands of their own) |
 
 The eleven transition names (`transition`, its five longhands and the
-five `-webkit-transition` spellings) are not in the list: the transitions
-builders make them real (rule 6). The four `view-transition-...` names are
-group C and are in it.
+five `-webkit-transition` spellings) are not in the list: libgarb reads
+them, as the transitions builders made it (rule 6). The four
+`view-transition-...` names are group C and are in it.
 
 ### Group D: aliases
 
@@ -1052,9 +1052,8 @@ A host test enforces it, in the DOM host suite's style part:
   `CSS.supports` is false, and a sheet declaring it leaves no trace in the
   rule's `cssText`. Under yonder's own agent the name is no property, and
   `CSS.supports` and the sheet are as before.
-- The transition names are in neither the undrawn list nor the alias rows
-  (so the transitions builders' change and this one cannot both claim
-  one).
+- The transition names are in neither the undrawn list nor the alias rows:
+  they are libgarb's own (rule 6).
 - A name that leaves the list leaves `tools/members/differences.txt` in
   the same change: the members part fails on a listed difference that no
   longer differs, and the style object now holds the name as Chrome's does.
@@ -1617,9 +1616,9 @@ what follows is what the code does.
   records; the sanitizer; manual slots; the template's slot assignment and
   registry attributes, ignored at parse and not written; `shadowRootMode`
   held back (difference 19); a custom element in the parsed markup
-  upgraded only once it is connected; `delegatesFocus` delegating nothing,
-  as for any root. In an XML document both setHTMLUnsafe and innerHTML
-  parse HTML, where Chrome parses innerHTML's markup as XML.
+  upgraded only once it is connected. In an XML document both
+  setHTMLUnsafe and innerHTML parse HTML, where Chrome parses innerHTML's
+  markup as XML.
 - **What a page sees.** A document's own `<template shadowrootmode>` stays
   an ordinary template, as before the slice: the document parser makes
   no declarative roots (DEBTS.md).

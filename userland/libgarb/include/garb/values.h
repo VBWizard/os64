@@ -463,11 +463,12 @@ size_t garb_val_dump(const garb_val_t *v, char *out, size_t cap);
 // structure, every number the same double bit for bit, every keyword and
 // text the same bytes. Like snprintf, or GARB_WRITE_REFUSED (with `out`
 // empty) for a value it cannot write so: an image, a colour rgb() would
-// clamp, a NaN, and any value of a longhand that only a shorthand
-// garb_decl_splits refuses for a reading that knows every property sets
-// (font's, text-decoration's, and every longhand no shorthand sets), which
-// `test_garb_host.sh
-// --val-write` does not prove. A CSS-wide keyword is written for every
+// clamp, a NaN, a name the longhand's grammar would not read back as that
+// name (no reading makes one), and any value of a longhand that only a
+// shorthand garb_decl_splits refuses for a reading that knows every
+// property sets (font's, text-decoration's, and every longhand no
+// shorthand sets), which `test_garb_host.sh --val-write` does not prove.
+// A CSS-wide keyword is written for every
 // longhand. Numbers come back with the fewest digits that read back
 // exactly, a colour as the keyword it was written as or else as rgb(),
 // names escaped: what is written is faithful, not canonical.

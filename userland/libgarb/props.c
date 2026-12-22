@@ -5557,6 +5557,15 @@ static void string_val(Out *o, const garb_val_t *v)
     case GARB_LIST_STYLE_TYPE:
         garb_out_string(&o->o, v->text, v->len);
         return;
+    case GARB_TRANSITION_PROPERTY:
+        // A name a transition names, an identifier in the grammar; the
+        // reading keeps none of the words it refuses as one.
+        if (v->len == 0 || ieq(v->text, v->len, "none") || ieq(v->text, v->len, "all") ||
+            word_in(v->text, v->len, kNotCustom))
+            o->refused = true;
+        else
+            garb_out_ident(&o->o, v->text, v->len);
+        return;
     default:
         o->refused = true;
         return;
