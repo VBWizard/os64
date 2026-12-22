@@ -948,25 +948,47 @@ static int focus_lost(os64_dom_t *dom, JSContext *ctx, const void *arg, os64_js_
 
 /* ── THE FOCUS STEP (os64_dom_focus_step) ───────────────────────────── */
 
+/* The host's style generation in `*generation`, and whether the step can
+ * key on it: with no style provider nothing the step judges reads style
+ * (shown() hides nothing), so 0 keys it; with a provider and no generation
+ * there is nothing to key on, and the step judges every time. Style moves
+ * without the document (a media query on a resize, a sheet's load, an
+ * animation's or a transition's tick: Chrome's m14 blurs at the next
+ * rendering update), so the document's version alone cannot key it. */
+static bool style_now(os64_dom_t *dom, uint64_t *generation)
+{
+    *generation = 0;
+    if (dom->text_style == NULL) return true;
+    if (dom->style_generation == NULL) return false;
+    *generation = dom->style_generation(dom->style_generation_opaque);
+    return true;
+}
+
 /* At the rendering update: a removal no reactions pop answered is answered
  * here, and a focused element that stopped being focusable (disabled,
- * hidden, inert: Chrome's a01 to a03) is let go through the steps, its
- * blur sent then and not before. One that stays has FOCUS_WITHIN recorded
- * again along the flat tree as it stands, which a slot, a slot's name or
- * an ancestor's new shadow root may have changed with no removal of it
- * (within_move: an unchanged chain writes nothing). All of it is judged
- * again only when the document moved beyond its focus bits, so a still
- * page, or one whose focus alone moved, costs one compare. */
+ * hidden, inert: Chrome's a01 to a03, m14) is let go through the steps,
+ * its blur sent then and not before. One that stays has FOCUS_WITHIN
+ * recorded again along the flat tree as it stands, which a slot, a slot's
+ * name or an ancestor's new shadow root may have changed with no removal
+ * of it (within_move: an unchanged chain writes nothing). All of it is
+ * judged again only when the document moved beyond its focus bits or the
+ * style moved (style_now), so a still page, or one whose focus alone
+ * moved, costs a compare and the host's one number. */
 os64_js_status_t os64_dom_focus_step(os64_dom_t *dom, bool *ran, os64_js_outcome_t *outcome)
 {
     if (outcome == NULL) return OS64_JS_BAD_ARGUMENT;
     if (!door_open(dom, ran, outcome, false)) return outcome->status;
     if (dom->focus_removed) return in_task(dom, "blur", (FocusTask){fixup_task, NULL}, ran, outcome);
-    uint64_t version = os64_html_version_beyond_focus(dom->document);
-    if (version == dom->focus_step_version) return outcome->status;
+    uint64_t style;
+    bool keyed = style_now(dom, &style);
+    if (dom->focus_step_judged && os64_html_version_beyond_focus(dom->document) == dom->focus_step_version &&
+        style == dom->focus_step_style)
+        return outcome->status;
     const os64_html_node_t *now = d_focus_now(dom);
     bool keep = now == NULL || d_focusable(dom, now, false);
+    /* Read after the asking, which may have made the style current. */
     dom->focus_step_version = os64_html_version_beyond_focus(dom->document);
+    dom->focus_step_judged = keyed && style_now(dom, &dom->focus_step_style);
     if (keep && now != NULL) within_move(dom, now);
     if (keep) return outcome->status;
     return in_task(dom, "blur", (FocusTask){focus_lost, NULL}, ran, outcome);

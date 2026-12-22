@@ -942,6 +942,10 @@ struct os64_dom {
     /* innerText's provider (os64_dom_set_text_style), and its opaque. */
     os64_dom_text_style_provider_t text_style;
     void *text_style_opaque;
+    /* The generation of the style it answers from
+     * (os64_dom_set_style_generation), and its opaque. */
+    os64_dom_style_generation_t style_generation;
+    void *style_generation_opaque;
     struct os64_dom_computed *snapshot;
     JSClassID computed_class, media_class;
     DValue *computed_prototype, *media_prototype, *media_event_prototype;
@@ -1209,9 +1213,12 @@ struct os64_dom {
     const os64_html_node_t **focus_chain, **focus_spare;
     size_t focus_chain_n, focus_chain_cap;
     /* The document version beyond its focus bits
-     * (os64_html_version_beyond_focus) the focus step last judged the
-     * focused element and recorded its chain at. */
-    uint64_t focus_step_version;
+     * (os64_html_version_beyond_focus) and the host's style generation the
+     * focus step last judged the focused element and recorded its chain
+     * at; `focus_step_judged` false until a step has, or after a step that
+     * had no generation to key on. */
+    uint64_t focus_step_version, focus_step_style;
+    bool focus_step_judged;
     DMutationConsumer focus_mutations;
     struct DMediaSession *media_session;   /* media_session.c */
     /* The traversal row's walkers and iterators (walker.c). */

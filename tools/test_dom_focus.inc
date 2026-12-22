@@ -21,6 +21,18 @@ static const os64_html_node_t *focus_asked;
 static unsigned focus_primes, focus_lookups;
 static unsigned focus_commits_taking, focus_commits_leaving;
 static const char *focus_edited;
+/* The style the fake answers from beyond the document: the id it hides as
+ * a media query would (focus_style_hides), and the generation it says
+ * (focus_style_generation_now), which a case moves by hand or leaves
+ * still. */
+static const char *focus_style_hides;
+static uint64_t focus_style_generation_now;
+
+static uint64_t focus_style_generation(void *opaque)
+{
+    (void)opaque;
+    return focus_style_generation_now;
+}
 
 static void focus_activate(void *opaque, const os64_html_node_t *node, os64_dom_activation_t what)
 {
@@ -50,6 +62,8 @@ static bool focus_text_style(void *opaque, const os64_html_node_t *element, os64
     /* libflow's UA sheet: an area is display: none. */
     if (element->tag == OS64_HTML_TAG_AREA) out->rendered = false;
     if (os64_html_attr(element, "data-invisible") != NULL) out->visible = false;
+    const os64_html_attr_t *id = os64_html_attr(element, "id");
+    if (focus_style_hides != NULL && id != NULL && strcmp(id->value, focus_style_hides) == 0) out->rendered = false;
     if (os64_html_attr(element, "data-contents") != NULL) out->display = OS64_DOM_TEXT_CONTENTS;
     return true;
 }
@@ -102,6 +116,9 @@ static DomFixture focus_fixture(bool modern)
     options.commit = focus_commit;
     DomFixture f = document_fixture(focus_html, "utf-8", &options);
     if (f.binding != NULL) os64_dom_set_text_style(f.binding, focus_text_style, NULL);
+    if (f.binding != NULL) os64_dom_set_style_generation(f.binding, focus_style_generation, NULL);
+    focus_style_hides = NULL;
+    focus_style_generation_now = 1;
     focus_asks_focus = focus_asks_blur = 0;
     focus_asked = NULL;
     focus_primes = focus_lookups = focus_commits_taking = focus_commits_leaving = 0;
@@ -887,6 +904,31 @@ static void dom_focus_state_cases(void)
     dom_script(&f, STORAGE_ASSERT "is(take(),'blur b rel - act body|focusout b rel - act body','a03');"
                "$('b').parentNode.removeAttribute('inert');",
                "focus state: after the inert step");
+    /* m14 (Chrome 159): a media query that hides the focused field on a
+     * resize, with no change to the document, blurs it at the next
+     * rendering update. The step keys on the host's style generation as
+     * well as the document's version: with neither moved it asks nothing,
+     * and the style the host changed is judged once its generation moves. */
+    dom_script(&f, STORAGE_ASSERT "$('c').focus();take();", "focus state: m14 the field the media query will hide");
+    focus_state_step(&f, false, "focus state: m14 the step after the focus");
+    unsigned primes = focus_primes, lookups = focus_lookups;
+    focus_style_hides = "c";
+    focus_state_step(&f, false, "focus state: m14 a step with neither the document nor the style moved runs nothing");
+    check(focus_primes == primes && focus_lookups == lookups,
+          "focus state: m14 a step with neither the document nor the style moved asks nothing");
+    focus_style_generation_now++;
+    focus_state_step(&f, true, "focus state: m14 the step after the style moved lets the hidden field go");
+    dom_script(&f, STORAGE_ASSERT "is(take(),'blur c rel - act body|focusout c rel - act body','m14 the events');"
+               "is(document.activeElement,document.body,'m14 after');",
+               "focus state: m14 after the step");
+    focus_style_hides = NULL;
+    /* With no generation to key on, the step asks every time it runs. */
+    os64_dom_set_style_generation(f.binding, NULL, NULL);
+    dom_script(&f, STORAGE_ASSERT "$('c').focus();take();", "focus state: no generation, a field focused");
+    focus_state_step(&f, false, "focus state: no generation, the first step");
+    primes = focus_primes;
+    focus_state_step(&f, false, "focus state: no generation, a second step");
+    check(focus_primes == primes + 1, "focus state: no generation, every step asks the style");
     fixture_free(&f);
     /* Q1: the classic reading writes the same bits. */
     DomFixture c = focus_fixture(false);

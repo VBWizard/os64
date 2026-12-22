@@ -360,7 +360,15 @@ its rendering step after the animation frame callbacks, runs the full
 focusable test (§ 2) on each focused element of the chain and unfocuses one
 that fails, as one task, and records FOCUS_WITHIN again for one that stays
 (§ 6). It judges again only when the document has moved beyond its focus
-bits. e04 follows: a control disabled and enabled again within a
+bits or the host's style generation moved (`os64_dom_set_style_generation`,
+`dom/text_style.h`): style changes with the document still, and Chrome
+blurs a field a media query hides on a resize at the next rendering update
+(m14; a rule the CSSOM inserts, `sheet.disabled` and a rule hiding it do
+the same). yonder's generation is its Page's count of trees given, which a
+layout and a kept restyle each move, and a sentinel while the page on
+screen owes a layout for its view, sheets, pictures or fonts, so the step
+asks and the asking lays out in the same update (`script_style_generation`;
+`loop_view_focus_style` in the scripts host). e04 follows: a control disabled and enabled again within a
 task is never unfocused, because nobody looked in between. `type=hidden`
 and a lost `href` wait for the update although they change the kind, which
 is Chrome's answer (d07, d09, e02, e03) and the reason the verb-time check

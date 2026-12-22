@@ -23985,6 +23985,7 @@ static os64_geometry_status_t script_svg_hit(void *, const os64_html_node_t *, d
     const os64_geometry_memory_t *, bool (*)(void *), void *, bool *, os64_dom_geometry_stats_t *);
 static bool script_computed(void *opaque, const os64_html_node_t *element, os64_dom_computed_t *out);
 static bool script_text_style(void *opaque, const os64_html_node_t *element, os64_dom_text_style_t *out);
+static uint64_t script_style_generation(void *opaque);
 static int32_t css_animations_count(void *opaque, bool current);
 static bool css_animations_at(void *opaque, int32_t i, os64_dom_css_animation_t *out);
 static bool css_animations_drive(void *opaque, uint64_t id, bool paused, bool canceled, double start_ms,
@@ -24421,6 +24422,7 @@ static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state
         .activate = script_activate, .write = script_write, .now_ms = script_now, .geometry = script_geometry, .svg_hit = script_svg_hit, .hit = script_hit, .text_rects = script_text_rects,
         .intersections = script_intersections, .resizes = script_resizes, .opaque = doc,
         .view = {view_read, view_scroll, doc, view_scroll_element, false, view_position}, .computed = script_computed, .text_style = script_text_style,
+        .style_generation = script_style_generation,
         .draw_image_observer = s_ledger == YONDER_LEDGER_PROFILE ? count_image_draw : NULL,
         .images={canvas_source,canvas_source_release,doc,image_sources_update,canvas_source_answers},
         .media = {(void *)(uintptr_t)serial, media_open, media_close, media_play, media_pause, media_seek,
@@ -26591,6 +26593,16 @@ static bool measured_for(const os64_html_document_t *doc, int32_t width, int32_t
     return measured_layout(stream_page(), g.stream.state, g.stream.head.url, width, height);
 }
 
+// The page on screen owes a layout at a view of `width` by `height`: it
+// has none, or one not finished, or one made at another size or zoom, or
+// its sheets, pictures or fonts moved since.
+static bool shown_layout_owed(int32_t width, int32_t height)
+{
+    return g.page.tree == NULL || flow_incomplete(g.page.tree) || g.page.laid_width != width ||
+           g.page.laid_height != height || g.page.laid_zoom != g.zoom || g.page.sheets_changed ||
+           g.pictures_moved || s_web.moved;
+}
+
 // The page on screen made current for a read of its geometry: its pending
 // rebuild, then a layout owed at the view's size, zoom, sheets, pictures or
 // fonts. `asking` is the read's kind (READ_RECTS ...), or -1 for the read
@@ -26606,9 +26618,7 @@ static bool script_current(int32_t width, int32_t height, int asking)
     s_asking = asking;
     bool ready = script_rebuild();
     s_asking = asked_before;
-    if (ready && (g.page.tree == NULL || flow_incomplete(g.page.tree) || g.page.laid_width != width ||
-                  g.page.laid_height != height || g.page.laid_zoom != g.zoom ||
-                  g.page.sheets_changed || g.pictures_moved || s_web.moved))
+    if (ready && shown_layout_owed(width, height))
         ready = relayout(true);
     if (noting && geometry_layout_total != before)
         counted_at(&s_forced, pending.verdict == FLOW_PENDING_NONE ? "nothing pending"
@@ -28224,6 +28234,30 @@ static bool script_text_style(void *opaque, const os64_html_node_t *element, os6
     return true;
 }
 
+// The generation of the style script_text_style answers from
+// (os64_dom_set_style_generation): the count of trees given the
+// document's Page (page_tree_given), which a layout and a restyle kept in
+// place each move, so a loaded sheet or an animation's flip moves it once
+// laid out. An animation's tick gives no tree, and changes nothing the
+// focus judges: `display` and `visibility` are outside libflow's tick
+// set, so an animation of either flips at a layout. The page on screen
+// owing a layout for its view, sheets, pictures or fonts
+// (shown_layout_owed: a resize's media queries) answers UINT64_MAX, a
+// count no session reaches, so the step asks, and the asking lays it out
+// in the same update, as a browser's rendering update would. A frame's
+// owed layout waits for the frames' own pass. A document with no Page
+// answers 0, and a Page's first tree moves it.
+static uint64_t script_style_generation(void *opaque)
+{
+    const Page *p = page_of_doc(opaque);
+    if (p == NULL)
+        return 0;
+    if (p == &g.page && shown_layout_owed(g.view.bounds.w > 0 ? g.view.bounds.w : 1,
+                                          g.view.bounds.h > 0 ? g.view.bounds.h : 1))
+        return UINT64_MAX;
+    return p->tree_given;
+}
+
 // A page's CSS animations as its scripts see them (os64_dom_set_css_animations):
 // the timeline the page on screen shows, or a frame's, the one its last
 // layout built, each made current first when a script asks (getAnimations,
@@ -28462,7 +28496,8 @@ static bool frames_animation_frames(PassClock *clock, uint64_t frame_us, FramesR
 // root's and then its frames', each in a task of its own when it lets a
 // focused element go: one that stopped being focusable, or one a removal
 // took that no script's verb answered. Judged again only where a
-// document's version moved. True when one ran.
+// document or its style moved (script_style_generation). True when one
+// ran.
 static bool focus_steps(PassClock *clock)
 {
     yonder_scripts_t *root = g.page.scripts;
