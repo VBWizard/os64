@@ -1559,6 +1559,9 @@ static void departure_detach(os64_dom_t *dom)
     dom->resizes_provider = NULL; dom->resizes_opaque = NULL;
     os64_dom_set_global_miss(dom, NULL, NULL);
     os64_dom_set_member_miss(dom, NULL, NULL);
+    os64_dom_set_member_listed(dom, NULL, NULL);
+    os64_dom_set_global_asked(dom, NULL, NULL);
+    os64_dom_set_member_asked(dom, NULL, NULL);
 }
 
 static bool child_runtime_failed(os64_js_status_t status)

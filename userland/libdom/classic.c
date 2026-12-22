@@ -602,9 +602,12 @@ void os64_dom_set_global_miss(os64_dom_t *dom, void (*heard)(void *opaque, const
     }
 }
 
-/* THE MEMBER CENSUS (os64_dom_set_member_miss). The engine hears a miss
- * on an object libdom marked (JS_SetMemberMissHeard, libjs patch 0052) and
- * gives the object back; this table says which interface it is heard as.
+/* THE MEMBER CENSUS (os64_dom_set_member_miss, os64_dom_set_member_asked,
+ * os64_dom_set_member_listed). The engine hears a lookup's miss, a page's
+ * question that found a name missing, and a page's listing, each through a
+ * handler of its own, on an object libdom marked (JS_SetMemberMissHeard,
+ * libjs patches 0052 and 0063) and gives the object back; this table says
+ * which interface it is heard as.
  * It is made when the hook is installed and holds no reference. An entry
  * whose object the page let go is asked for only if an object made at its
  * address is marked: one starts unmarked, this binding marks only as it
@@ -626,9 +629,9 @@ void d_member_census_free(os64_dom_t *dom)
     dom->census_count = 0;
 }
 
-static void member_miss(void *opaque, JSValueConst object, const char *name)
+/* The table's entry for `object`, NULL for an object it does not hold. */
+static const DCensus *census_find(const os64_dom_t *dom, JSValueConst object)
 {
-    os64_dom_t *dom = opaque;
     const void *at = JS_VALUE_GET_PTR(object);
     uint32_t low = 0, high = dom->census_count;
     while (low < high) {
@@ -636,9 +639,50 @@ static void member_miss(void *opaque, JSValueConst object, const char *name)
         if ((uintptr_t)dom->census[mid].object < (uintptr_t)at) low = mid + 1;
         else high = mid;
     }
-    if (low == dom->census_count || dom->census[low].object != at) return;
+    return low < dom->census_count && dom->census[low].object == at ? &dom->census[low] : NULL;
+}
+
+static void member_miss(void *opaque, JSValueConst object, const char *name)
+{
+    os64_dom_t *dom = opaque;
+    const DCensus *entry = census_find(dom, object);
+    if (entry == NULL) return;
     if (dom->member_miss != NULL && d_provider_enter(dom)) {
-        dom->member_miss(dom->member_miss_opaque, dom->census[low].name, name, dom->census[low].statics);
+        dom->member_miss(dom->member_miss_opaque, entry->name, name, entry->statics);
+        d_provider_leave(dom);
+    }
+}
+
+/* A page's question about a watched object that found a name missing
+ * (os64_dom_set_member_asked), named as member_miss names a lookup's. */
+static void member_asked(void *opaque, JSValueConst object, const char *name)
+{
+    os64_dom_t *dom = opaque;
+    const DCensus *entry = census_find(dom, object);
+    if (entry == NULL) return;
+    if (dom->member_asked != NULL && d_provider_enter(dom)) {
+        dom->member_asked(dom->member_asked_opaque, entry->name, name, entry->statics);
+        d_provider_leave(dom);
+    }
+}
+
+/* A page's listing of the own names of the global object or a watched one
+ * (os64_dom_set_member_listed): the engine hands over the global object,
+ * which is heard as `Window`, or a marked one, which is heard as the table
+ * says. An object of another binding's table is none of this one's. */
+static void member_listed(void *opaque, JSValueConst object)
+{
+    os64_dom_t *dom = opaque;
+    const char *name = "Window";
+    bool statics = false;
+    if (dom->window == NULL || JS_VALUE_GET_PTR(object) != JS_VALUE_GET_PTR(dom->window->value)) {
+        const DCensus *entry = census_find(dom, object);
+        if (entry == NULL) return;
+        name = entry->name;
+        statics = entry->statics;
+    }
+    if (dom->member_listed != NULL && d_provider_enter(dom)) {
+        dom->member_listed(dom->member_listed_opaque, name, statics);
         d_provider_leave(dom);
     }
 }
@@ -736,8 +780,10 @@ static int census_make(os64_dom_t *dom, JSContext *ctx)
      * window's members answer only inside a settings scope, and a read
      * that missed would be the global census's to hear. A classic window
      * has no screen and no performance. A framed window's location is an
-     * object that forwards its lookups, which the engine hears nothing
-     * for: its entry is the one its own forward asks (location_get). */
+     * object that forwards its lookups, whose misses the engine does not
+     * hear: its entry is the one its own forward asks (location_get). A
+     * page's question or listing is asked of it, and the engine hears
+     * those on it as on any marked object. */
     const DValue *held[] = {dom->navigator, dom->screen, dom->performance, dom->history, dom->location};
     for (size_t i = 0; fine && i < sizeof(held) / sizeof(held[0]); i++)
         if (held[i] != NULL && JS_IsObject(held[i]->value))
@@ -798,6 +844,71 @@ void os64_dom_set_member_miss(os64_dom_t *dom,
     dom->member_miss = heard;
     dom->member_miss_opaque = opaque;
     JS_SetMemberMissHandler(ctx, member_miss, dom);
+}
+
+void os64_dom_set_member_listed(os64_dom_t *dom, void (*heard)(void *opaque, const char *interface, bool statics),
+                                void *opaque)
+{
+    if (dom == NULL || dom->closed || (heard != NULL && !d_delivery_active(dom))) return;
+    /* As the global hook's: the native route is cleared before the context
+     * is asked for, which a failed realm cannot lend. */
+    if (heard == NULL) {
+        dom->member_listed = NULL;
+        dom->member_listed_opaque = NULL;
+    }
+    os64_js_outcome_t outcome;
+    JSContext *ctx = os64_js_realm_context(dom->realm, OS64_JS_ABI_ID, &outcome);
+    if (ctx == NULL) return;
+    dom->member_listed = heard;
+    dom->member_listed_opaque = heard != NULL ? opaque : NULL;
+    JS_SetMemberListHandler(ctx, heard != NULL ? member_listed : NULL, heard != NULL ? dom : NULL);
+}
+
+/* A page's question about the global object that found a name missing
+ * (os64_dom_set_global_asked). */
+static void global_asked(void *opaque, const char *name)
+{
+    os64_dom_t *dom = opaque;
+    if (dom->global_asked != NULL && d_provider_enter(dom)) {
+        dom->global_asked(dom->global_asked_opaque, name);
+        d_provider_leave(dom);
+    }
+}
+
+void os64_dom_set_global_asked(os64_dom_t *dom, void (*heard)(void *opaque, const char *name), void *opaque)
+{
+    if (dom == NULL || dom->closed || (heard != NULL && !d_delivery_active(dom))) return;
+    /* As the global hook's: the native route is cleared before the context
+     * is asked for, which a failed realm cannot lend. */
+    if (heard == NULL) {
+        dom->global_asked = NULL;
+        dom->global_asked_opaque = NULL;
+    }
+    os64_js_outcome_t outcome;
+    JSContext *ctx = os64_js_realm_context(dom->realm, OS64_JS_ABI_ID, &outcome);
+    if (ctx == NULL) return;
+    dom->global_asked = heard;
+    dom->global_asked_opaque = heard != NULL ? opaque : NULL;
+    JS_SetGlobalAskHandler(ctx, heard != NULL ? global_asked : NULL, heard != NULL ? dom : NULL);
+}
+
+void os64_dom_set_member_asked(os64_dom_t *dom,
+                               void (*heard)(void *opaque, const char *interface, const char *name, bool statics),
+                               void *opaque)
+{
+    if (dom == NULL || dom->closed || (heard != NULL && !d_delivery_active(dom))) return;
+    /* As the global hook's: the native route is cleared before the context
+     * is asked for, which a failed realm cannot lend. */
+    if (heard == NULL) {
+        dom->member_asked = NULL;
+        dom->member_asked_opaque = NULL;
+    }
+    os64_js_outcome_t outcome;
+    JSContext *ctx = os64_js_realm_context(dom->realm, OS64_JS_ABI_ID, &outcome);
+    if (ctx == NULL) return;
+    dom->member_asked = heard;
+    dom->member_asked_opaque = heard != NULL ? opaque : NULL;
+    JS_SetMemberAskHandler(ctx, heard != NULL ? member_asked : NULL, heard != NULL ? dom : NULL);
 }
 
 /* An interface object: there to be named, never to be called. Under V8's

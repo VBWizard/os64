@@ -9817,6 +9817,54 @@ static void diag_forget_key_case(void) {
           "diag: forgetting a key exactly keeps the lines that begin with it");
     yonder_diag_free(d);
 }
+/* The listing fact (yonder_diag_listed): one plain line after the others,
+ * grown in place, the objects in the order first listed; past the table,
+ * and for a name it cannot hold, the listings are `others`. Neither a token
+ * nor the verdict's. */
+static void diag_listed_case(void) {
+    yonder_diag_t *d=yonder_diag_new("http://fixture.test/",1,0);
+    static char text[16384];
+    yonder_diag_render(d,text,sizeof(text));
+    check(strstr(text,"listed")==NULL,"diag: a page that listed nothing has no listed line");
+    yonder_diag_fact(d,"a fact","here");
+    yonder_diag_listed(d,"Window");
+    yonder_diag_render(d,text,sizeof(text));
+    check(strstr(text,"\nverdict: clean\n")!=NULL && strstr(text,"\na fact: here\nlisted: Window 1\n")!=NULL,
+          "diag: a listing is a plain line after the others, and the page stays clean");
+    yonder_diag_listed(d,"Navigator");
+    yonder_diag_listed(d,"Window");
+    yonder_diag_listed(d,"Notification::");
+    yonder_diag_listed(d,"Window");
+    yonder_diag_render(d,text,sizeof(text));
+    const char *line=strstr(text,"\nlisted: ");
+    static const char grown[]="\nlisted: Window 3, Navigator 1, Notification:: 1\n";
+    check(line!=NULL && !strncmp(line,grown,sizeof(grown)-1) &&
+          strstr(line+1,"\nlisted: ")==NULL,
+          "diag: the line grows in place, each object counted, in the order first listed");
+    char name[16], wide[YONDER_DIAG_LISTED_NAME+1];
+    /* The wide name comes while the table has room, so its length alone
+     * is what makes it one of the others. */
+    memset(wide,'W',sizeof(wide)-1); wide[sizeof(wide)-1]='\0';
+    yonder_diag_listed(d,wide);
+    for(int i=3;i<YONDER_DIAG_LISTED_MAX;i++) { snprintf(name,sizeof(name),"I%d",i); yonder_diag_listed(d,name); }
+    yonder_diag_listed(d,"Further");
+    yonder_diag_listed(d,"Further");
+    yonder_diag_listed(d,"I3");
+    yonder_diag_render(d,text,sizeof(text));
+    snprintf(name,sizeof(name),", I%d 1, ",YONDER_DIAG_LISTED_MAX-1);
+    line=strstr(text,"\nlisted: ");
+    const char *end=line!=NULL ? strchr(line+1,'\n') : NULL;
+    check(end!=NULL && end-line>10 && !strncmp(end-10,", others 3",10) && strstr(line,", I3 2, ")!=NULL &&
+          strstr(line,name)!=NULL && strstr(text,"Further")==NULL && strstr(text,"WWWW")==NULL &&
+          strstr(text,"verdict: clean")!=NULL,
+          "diag: past the table, and for a name it cannot hold, the listings are others, never named");
+    yonder_diag_free(d);
+    d=yonder_diag_new("http://fixture.test/",1,0);
+    yonder_diag_listed(d,wide);
+    yonder_diag_render(d,text,sizeof(text));
+    check(strstr(text,"\nlisted: others 1\n")!=NULL,"diag: listings with no object the record can name are a line all the same");
+    yonder_diag_free(d);
+}
 /* Past the lines the record can tell apart, it says there are more and
  * never counts one twice. */
 static void diag_lost_overflow_case(void) {
@@ -10381,19 +10429,23 @@ static void diag_page_cases(void) {
     loop_drop();
     check(has(diag_file("/tmp/diag",name),"\nwritten: when the page was left\n"),"diag: leaving rewrites the file");
 
-    /* typeof noSuchGlobal: recorded, and the page's path unchanged. */
+    /* typeof noSuchGlobal: recorded, and the page's path unchanged. The
+     * page's question, `in`, is a line of its own kind beside the reads'. */
     loop_page("<p id=out>x</p><script>document.getElementById('out').textContent="
         "String('noSuchGlobal' in window)+' '+typeof noSuchGlobal+' '+(window.noSuchGlobal===undefined)+' '+(self.noSuchGlobal===undefined)</script>");
     check(loop_settle() && probe_text_is("out","false undefined true true"),
         "diag: the page that asks for noSuchGlobal sees what it always saw");
     yonder_diag_file_name(g.page.diag,name,sizeof(name)); text=diag_file("/tmp/diag",name);
-    check(has(text,"\nverdict: 1 MISSING\nMISSING global noSuchGlobal (3)\n") && !has(text,"global self"),
+    check(has(text,"\nverdict: 2 MISSING\n") && has(text,"\nMISSING global noSuchGlobal (3)\n") && !has(text,"global self"),
         "diag: `typeof noSuchGlobal`, `window.noSuchGlobal` and `self.noSuchGlobal` are one MISSING line counting all three asks");
-    check(!strcmp(g.badge_text,"MISSING 1") && !g.badge.hidden,"diag: the badge shows the file's own token and count");
+    check(has(text,"\nMISSING asked-global noSuchGlobal (1)\n"),
+        "diag: `'noSuchGlobal' in window` is an asked-global line of its own, with its own count");
+    check(!strcmp(g.badge_text,"MISSING 2") && !g.badge.hidden,"diag: the badge shows the file's own token and count");
     loop_drop();
 
     /* navigator.noSuchMember and its kin: `member:` lines, counted once a
-     * name, the page's path unchanged; a name a page made up, an element's
+     * name, the page's path unchanged, the page's question (`in`) a line of
+     * its own kind; a name a page made up, an element's
      * and a found member are not lines. With the frames' switch on, the
      * page's location is an object that forwards its lookups; either way
      * it is heard for itself and not for an object made over it, a symbol
@@ -10406,7 +10458,8 @@ static void diag_page_cases(void) {
     check(loop_settle() && probe_text_is("out","false undefined undefined"),
         "diag: the page that asks navigator and its location for what they lack sees what it always saw");
     yonder_diag_file_name(g.page.diag,name,sizeof(name)); text=diag_file("/tmp/diag",name);
-    bool members=has(text,"\nverdict: 4 MISSING\n") && has(text,"\nMISSING member Navigator.noSuchMember (2)\n") &&
+    bool members=has(text,"\nverdict: 5 MISSING\n") && has(text,"\nMISSING member Navigator.noSuchMember (2)\n") &&
+          has(text,"\nMISSING asked-member Navigator.noSuchMember (1)\n") &&
           has(text,"\nMISSING member Navigator::noSuchStatic (1)\n") && has(text,"\nMISSING member Screen.MAX_THING (1)\n") &&
           has(text,"\nMISSING member Location.noSuchPlace (2)\n") && !has(text,"noSuchOther") &&
           !has(text,"_mine") && !has(text,"$x") && !has(text,"my_flag") && !has(text,"HTML");
@@ -10433,6 +10486,48 @@ static void diag_page_cases(void) {
     text=diag_file("/tmp/diag",name);
     check(has(text,"\nverdict: 1 MISSING, 2 FAILED\n") && has(text,"FAILED script http://fixture.test/final#timer-1: TypeError"),
         "diag: the timer's death is in the departure write");
+
+    /* A page's QUESTIONS (libjs patch 0063): each form that answers no is
+     * an `asked-global` or `asked-member` line, a global whatever its name,
+     * a member only when the platform could have it, a constructor's as
+     * `Interface::name`; a question answered yes, or an own question about a
+     * name the prototype has, is none. A name both read and asked is two
+     * lines, each with its own count. Its LISTINGS are the `listed:` fact,
+     * grown when a later listing comes, and no part of the verdict or the
+     * badge. */
+    loop_page("<p id=out>x</p><script>var r=['nothereAsked' in window,Reflect.has(self,'nothereAsked'),"
+        "globalThis.hasOwnProperty('nothereAsked'),Object.hasOwn(window,'nothereAsked'),"
+        "Object.getOwnPropertyDescriptor(window,'nothereAsked'),Reflect.getOwnPropertyDescriptor(top,'nothereAsked'),"
+        "window.propertyIsEnumerable('nothereAsked'),'nothereAsked' in navigator,navigator.hasOwnProperty('nothereAsked'),"
+        "'_mine' in navigator,'$asked' in window,navigator.hasOwnProperty('userAgent'),'userAgent' in navigator,"
+        "Object.keys(window).length>0,Object.keys(navigator).length,Object.getOwnPropertyNames(Navigator).length>0,"
+        "navigator.nothereAsked===undefined,window.nothereAsked===undefined,'nothereStatic' in Navigator,"
+        "Navigator.hasOwnProperty('my_flag')];"
+        "setTimeout(function(){for(var k in navigator){}},50);"
+        "document.getElementById('out').textContent=r.map(String).join(' ')</script>");
+    check(loop_settle() && probe_text_is("out","false false false false undefined undefined false false false false false "
+                                                "false true true 0 true true true false false"),
+        "diag: the page that asks window and navigator what they lack sees what it always saw");
+    yonder_diag_file_name(g.page.diag,name,sizeof(name)); text=diag_file("/tmp/diag",name);
+    bool asks=has(text,"\nverdict: 6 MISSING\n") && has(text,"\nMISSING asked-global nothereAsked (7)\n") &&
+        has(text,"\nMISSING asked-member Navigator.nothereAsked (2)\n") && has(text,"\nMISSING asked-global $asked (1)\n") &&
+        has(text,"\nMISSING asked-member Navigator::nothereStatic (1)\n") &&
+        !has(text,"_mine") && !has(text,"my_flag") && !has(text,"userAgent") &&
+        has(text,"\nlisted: Window 1, Navigator 1, Navigator:: 1\n");
+    check(asks,"diag: each question that answers no is an asked- line, a constructor's by `::`, a made-up member is "
+        "none, and the listings are one listed: line");
+    if(!asks) fprintf(stderr,"%s\n",text);
+    check(has(text,"\nMISSING member Navigator.nothereAsked (1)\n") && has(text,"\nMISSING global nothereAsked (1)\n") &&
+          !has(text,"MISSING global $asked") && !has(text,"MISSING member Navigator::nothereStatic"),
+        "diag: a name read and asked is two lines, each counting its own; a name only asked is no read's line");
+    check(!strcmp(g.badge_text,"MISSING 6"),"diag: the badge counts the MISSING lines of both kinds, not the listings");
+    now_ms=300;
+    check(script_turn(),"diag: the timer that lists navigator fires on the shown page");
+    loop_drop();
+    text=diag_file("/tmp/diag",name);
+    check(has(text,"\nlisted: Window 1, Navigator 2, Navigator:: 1\n") && has(text,"\nverdict: 6 MISSING\n"),
+        "diag: a later listing grows the same line, and the verdict stands");
+    if(!has(text,"\nlisted: Window 1, Navigator 2, Navigator:: 1\n")) fprintf(stderr,"%s\n",text);
 
     /* A canvas by its kind; a skipped property. A module script runs now
      * (modules.c), and an import map registers (importmap.c): neither is
@@ -14028,6 +14123,7 @@ static void diag_cases(void) {
     diag_style_case();
     diag_lost_distinct_case();
     diag_forget_key_case();
+    diag_listed_case();
     picture_tick_cases();
     picture_text_cases();
     round_picture_glass_cases();

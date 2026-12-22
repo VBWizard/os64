@@ -1346,7 +1346,8 @@ lookup on the context's global object runs out of prototype chain for. The
 lookup can end in either of the engine's two places that answer "not
 found": the general property read, or the interpreter's inline field read.
 A symbol or an integer index is not heard, and neither is an `in`,
-`hasOwnProperty` or descriptor query, because none of those is a lookup.
+`hasOwnProperty` or descriptor query, because none of those is a lookup
+(patch 0063 tells those to handlers of their own, the section below).
 The handler runs before the lookup answers, and the answer is the engine's
 own (undefined, or the ReferenceError). The name is in the engine's stack
 buffer, truncated to its atom-print size, so hearing it allocates nothing.
@@ -1382,6 +1383,67 @@ must not enter the engine. The object is borrowed for the call. The mark is
 a bit of the object, cleared when any object is made, so it dies with the
 object and is never inherited from a freed one. libdom's
 `os64_dom_set_member_miss` is the browser's door to it.
+
+### Explicit browser questions and listings
+
+Patch 0063 adds to the census of a script's lookups a census of its
+questions and one of its listings, under the same switch: each is heard
+only while a global-miss handler is installed, and each place it is heard
+tests that handler's pointer first, so a context with none pays one test
+there and nothing else. The two miss handlers keep hearing lookups alone:
+a question is a different act from a lookup, and a host that heard both
+on one handler could not tell afterwards which names a script only asked
+about.
+
+`JS_SetGlobalAskHandler(ctx, handler, opaque)` and
+`JS_SetMemberAskHandler(ctx, handler, opaque)` hear each QUESTION that
+finds a name missing, the first for the global object, the second for a
+marked object, with the object, on the miss handlers' terms (the name in a
+stack buffer, the handler never entering the engine), once the question
+has its answer, which is unchanged. With no ask handler for the object
+asked, the question is heard by nobody. A question is `in`
+and `Reflect.has` answering false, and `hasOwnProperty`, `Object.hasOwn`,
+`Object.getOwnPropertyDescriptor`, `Reflect.getOwnPropertyDescriptor` and
+`propertyIsEnumerable` answering that the object has no own property of
+the name, when no object on its prototype chain has one either. The object
+asked must be the global object, the context's own `global_this` (patch
+0043), which is heard as the global object, or a marked object itself;
+an object whose chain passes through one is not heard. A chain with a
+`Proxy` on it is not heard, and is asked nothing: the walk finds the Proxy
+by the prototypes before it asks any object for the name, and asks each
+prototype for an own property without a descriptor, so no getter or trap
+runs. An exception raised by a host's exotic hook during that walk is
+dropped and nothing is heard. A symbol or an index is not heard. Questions
+are heard at the operator and the builtins, never inside `JS_HasProperty`,
+which also resolves global variables, a `with` scope and a proxy's
+forward. libdom's `os64_dom_set_global_asked` and
+`os64_dom_set_member_asked` are the browser's doors to them.
+
+A question or listing is the context's only when one of its scripts made
+it: the nearest script frame on the stack, below any builtin's, belongs to
+the context. A builtin runs in the realm of the method called, so another
+window's script calling this window's `hasOwnProperty` or `Object.keys`
+on this window is not heard. A host implementation's script
+(`JS_PrepareHostImplementation`) is one of the context's scripts here, so
+what it asks or lists is heard as a page's. With no script on the stack
+nothing is heard: that is a host's own call, and also a builtin run as a
+callback with nothing beneath it (one given to a promise as its reaction,
+or to a host's timer), which the engine does not tell apart.
+
+`JS_SetMemberListHandler(ctx, handler, opaque)` hears each LISTING of the
+own names of the global object, the context's `global_this` (as the global
+object) or a marked object, with the object, after the names are in hand
+(for a fast array's `for-in`, which is walked by its count, the count):
+`Object.keys`, `values` and `entries`, `getOwnPropertyNames`,
+`getOwnPropertyDescriptors`, `Reflect.ownKeys`, `JSON.stringify`'s list of
+an object's keys, `for-in` (the object it starts at, not the prototypes it
+walks), and the copy a spread, a rest and `Object.assign` make. A listing of
+symbols alone (`getOwnPropertySymbols`) is not heard, and neither is a
+host's listing through `JS_GetOwnPropertyNames`; a host's
+`JS_JSONStringify` lists as `JSON.stringify` does, and is heard when a
+script of the context is on the stack. The object is borrowed for
+the call, and the handler must not enter the engine. libdom's
+`os64_dom_set_member_listed` is the browser's door to it.
 
 ### Where an error was made, and the error dialect
 
