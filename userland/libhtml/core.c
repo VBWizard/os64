@@ -472,6 +472,7 @@ HNode *d_node_new(HDoc *d, os64_html_node_kind_t kind, int64_t *why)
     HNode *n = d->free_nodes;
     if (n) {
         d->free_nodes = n->next;
+        h_slot_unpoison(n);
         unsigned char *bytes = (unsigned char *)n;
         for (size_t i = 0; i < sizeof(*n) + sizeof(HMeta); i++)
             bytes[i] = 0;

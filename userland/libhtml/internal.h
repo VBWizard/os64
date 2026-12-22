@@ -48,6 +48,35 @@ typedef struct {
 #define H_NODE_WAIT 64u    /* queued for an older snapshot to leave */
 #define H_NODE_FRESH 32u   /* detachment completed at the storage epoch */
 static inline HMeta *h_meta(const HNode *n) { return (HMeta *)(n + 1); }
+/* A node slot on its arena's free list (HDoc.free_nodes) is POISONED in a
+ * build with AddressSanitizer, all of it but the `next` that links the list.
+ * A freed slot is zeroed, then reused by the next node made, so a pointer
+ * kept to a freed node reads zeros or a stranger and nothing else says it
+ * was ever freed; poisoned, the first read through it is a report. Slots are
+ * sixteen-byte aligned and `next` is a pointer, so both poisoned spans
+ * begin and end on ASan's eight-byte granules. A build without the
+ * sanitizer compiles both to nothing. */
+#if defined(__SANITIZE_ADDRESS__)
+#define H_POISON_SLOTS 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define H_POISON_SLOTS 1
+#endif
+#endif
+#ifdef H_POISON_SLOTS
+void __asan_poison_memory_region(void const volatile *addr, size_t size);
+void __asan_unpoison_memory_region(void const volatile *addr, size_t size);
+static inline void h_slot_poison(HNode *n)
+{
+    size_t link = offsetof(HNode, next), after = link + sizeof(n->next);
+    __asan_poison_memory_region(n, link);
+    __asan_poison_memory_region((char *)n + after, sizeof(*n) + sizeof(HMeta) - after);
+}
+static inline void h_slot_unpoison(HNode *n) { __asan_unpoison_memory_region(n, sizeof(*n) + sizeof(HMeta)); }
+#else
+static inline void h_slot_poison(HNode *n) { (void)n; }
+static inline void h_slot_unpoison(HNode *n) { (void)n; }
+#endif
 /* Snapshot slots record storage epochs; document revisions stay local. */
 #define H_PINS 16
 struct HDoc {

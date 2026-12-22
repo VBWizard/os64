@@ -2635,6 +2635,39 @@ static void read_exact(void *p, size_t n)
 #ifndef HTML_TOKENIZER_ONLY
 #include "test_html_fragment.inc"
 #include "test_html_declarative.inc"
+/* A node freed to its arena's free list is poisoned under AddressSanitizer
+ * (internal.h, h_slot_poison), all but the link that keeps the list, so a
+ * read through a pointer kept to it is a report; the next node made in the
+ * slot is readable again. A build without the sanitizer has nothing to
+ * check. */
+#ifdef H_POISON_SLOTS
+int __asan_address_is_poisoned(void const volatile *addr);
+#endif
+static void freed_slot_checks(void)
+{
+#ifdef H_POISON_SLOTS
+    os64_html_document_t *doc = fragment_document();
+    os64_html_census_t before, after;
+    os64_html_census(doc, &before);
+    HNode *span = os64_html_create_element(doc, OS64_HTML_NS_HTML, "span", NULL);
+    bool placed = span && os64_html_insert(doc, doc->body, span, NULL) == OS64_HTML_OK &&
+                  os64_html_remove(doc, span) == OS64_HTML_OK;
+    os64_html_census(doc, &after);
+    check(placed && after.free_slots == before.free_slots + 1, "a removed node's slot went to the free list (%zu, then %zu)",
+          before.free_slots, after.free_slots);
+    if (placed && after.free_slots == before.free_slots + 1) {
+        check(__asan_address_is_poisoned(&span->kind) && __asan_address_is_poisoned(&span->form_owner) &&
+                  __asan_address_is_poisoned(&h_meta(span)->serial),
+              "a freed node's fields are poisoned");
+        check(!__asan_address_is_poisoned(&span->next), "a freed node's free-list link is readable");
+        HNode *again = os64_html_create_element(doc, OS64_HTML_NS_HTML, "b", NULL);
+        check(again == span && !__asan_address_is_poisoned(&span->kind) &&
+                  !__asan_address_is_poisoned(&h_meta(span)->serial) && span->kind == OS64_HTML_ELEMENT,
+              "the node made in a freed slot is readable");
+    }
+    os64_html_document_free(doc);
+#endif
+}
 #endif
 int main(int argc, char **argv)
 {
@@ -2654,6 +2687,7 @@ int main(int argc, char **argv)
     if (argc > 1 && strcmp(argv[1], "--checks") == 0) {
         fragment_checks();
         declarative_checks();
+        freed_slot_checks();
         encoding_exports();
         form_owners();
         integration_end_tags();

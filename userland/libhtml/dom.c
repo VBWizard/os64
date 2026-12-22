@@ -394,7 +394,12 @@ static void node_free(HDoc *d, HNode *n)
 {
     d = h_meta(n)->allocation_owner;
     HMeta *m = h_meta(n);
-    HDoc *document = d_node_document_owner(n);
+    /* The owner of the node's document keeps three counts, and is found
+     * through the document node, which is read only for a node one of them
+     * counts. A node can be freed after its document node: an abandoned
+     * arrival's html element, never linked, is a unit of its own beside
+     * its document's (core.c, release), and counts in none of them. */
+    HDoc *document = n->form_owner || d_form_input(n) || d_iframe(n) ? d_node_document_owner(n) : NULL;
     if (n->form_owner) {
         if (!document->records)
             d_fatal("libhtml: form-owner record count underflow\n");
@@ -432,6 +437,7 @@ static void node_free(HDoc *d, HNode *n)
             bytes[i] = 0;
         n->next = d->free_nodes;
         d->free_nodes = n;
+        h_slot_poison(n);
     }
 }
 static void subtree_free(HDoc *d, HNode *root)
