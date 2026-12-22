@@ -108,10 +108,14 @@ static int enum_member(os64_dom_t *dom, JSContext *ctx, JSValueConst init, const
 }
 
 /* attachShadow(init) (DOM's "attach a shadow root"): ShadowRootInit's
- * members in WebIDL's order, mode required. A definition that disables
- * shadows, a host that is not a valid one or already has a root, and a
- * manual slotAssignment (manual slots are not built, DEBTS.md) are
- * NotSupportedError. */
+ * members in WebIDL's order, mode required, then the standard's steps in
+ * its order. A host that is not a valid one, a definition that disables
+ * shadows, and a host that already has a root are NotSupportedError, but
+ * a declarative root (setHTMLUnsafe's) of the mode asked for is emptied
+ * and handed back, keeping its own flags, and is declarative no more. A
+ * manual slotAssignment (manual slots are not built, DEBTS.md) is
+ * NotSupportedError after all of those, so that root comes back whatever
+ * slotAssignment asked for. */
 static JSValue attach_shadow(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, int argc,
                              JSValueConst *argv)
 {
@@ -130,14 +134,26 @@ static JSValue attach_shadow(os64_dom_t *dom, JSContext *ctx, const os64_html_no
     if (serializable < 0) return JS_EXCEPTION;
     int assignment = enum_member(dom, ctx, argv[0], "slotAssignment", kAssignments, 0);
     if (assignment < 0) return JS_EXCEPTION;
-    if (assignment == 1) return d_error(ctx, "NotSupportedError", "Manual slot assignment is not supported");
+    if (!os64_html_valid_shadow_host(node))
+        return d_error(ctx, "NotSupportedError", "This element cannot host a shadow root");
     if (d_custom_disables_shadow(dom, node))
         return d_error(ctx, "NotSupportedError", "This element's definition disables shadow roots");
+    dom = d_owner(dom, node);
+    os64_html_node_t *current = node->shadow_root;
+    if (current != NULL) {
+        bool same = (current->shadow & OS64_HTML_SHADOW_OPEN) == (mode == 0 ? OS64_HTML_SHADOW_OPEN : 0);
+        if (!os64_html_shadow_declarative(current) || !same)
+            return d_error(ctx, "NotSupportedError", "This element already hosts a shadow root");
+        int64_t emptied = d_replace_content(dom, current, NULL);
+        if (emptied < 0) return d_html_error(ctx, emptied);
+        os64_html_shadow_undeclare(dom->document, current);
+        return d_wrap(dom, ctx, current);
+    }
+    if (assignment == 1) return d_error(ctx, "NotSupportedError", "Manual slot assignment is not supported");
     uint8_t options = (mode == 0 ? OS64_HTML_SHADOW_OPEN : OS64_HTML_SHADOW_CLOSED) |
                       (delegates ? OS64_HTML_SHADOW_DELEGATES_FOCUS : 0) | (clonable ? OS64_HTML_SHADOW_CLONABLE : 0) |
                       (serializable ? OS64_HTML_SHADOW_SERIALIZABLE : 0);
     int64_t status = OS64_HTML_OK;
-    dom = d_owner(dom, node);
     os64_html_node_t *root = os64_html_attach_shadow(dom->document, (os64_html_node_t *)node, options, &status);
     return root != NULL ? d_wrap(dom, ctx, root) : d_html_error(ctx, status);
 }

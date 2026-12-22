@@ -25,23 +25,16 @@ yonder	img	absent	onwebkitfullscreenchange	slice 5: H: an uncounted handler
 yonder	img	absent	onwebkitfullscreenerror	slice 5: H: an uncounted handler
 yonder	img	absent	activeViewTransition	slice 5: null
 yonder	img	absent	computedStyleMap	slice 5: throws NotSupportedError
-yonder	img	absent	getHTML	slice 4: M
 yonder	img	absent	moveBefore	slice 4: M
 yonder	img	absent	requestPointerLock	slice 6: F:U
 yonder	img	absent	scrollIntoViewIfNeeded	slice 5: M: scrollIntoView's seam, if needed
-yonder	img	absent	setHTMLUnsafe	slice 4: M
 yonder	img	absent	startViewTransition	slice 5: throws NotSupportedError
 yonder	img	absent	ariaActionsElements	slice 5: R:element (a frozen list)
 yonder	img	absent	afterHTML	slice 5: throws NotSupportedError
-yonder	img	absent	afterHTMLUnsafe	slice 4: M
 yonder	img	absent	appendHTML	slice 5: throws NotSupportedError
-yonder	img	absent	appendHTMLUnsafe	slice 4: M
 yonder	img	absent	beforeHTML	slice 5: throws NotSupportedError
-yonder	img	absent	beforeHTMLUnsafe	slice 4: M
 yonder	img	absent	prependHTML	slice 5: throws NotSupportedError
-yonder	img	absent	prependHTMLUnsafe	slice 4: M
 yonder	img	absent	replaceWithHTML	slice 5: throws NotSupportedError
-yonder	img	absent	replaceWithHTMLUnsafe	slice 4: M
 yonder	img	absent	streamAfterHTML	slice 5: throws NotSupportedError
 yonder	img	absent	streamAfterHTMLUnsafe	slice 5: throws NotSupportedError
 yonder	img	absent	streamAppendHTML	slice 5: throws NotSupportedError
@@ -496,23 +489,16 @@ chrome	img	absent	onwebkitfullscreenchange	slice 5: H: an uncounted handler
 chrome	img	absent	onwebkitfullscreenerror	slice 5: H: an uncounted handler
 chrome	img	absent	activeViewTransition	slice 5: null
 chrome	img	absent	computedStyleMap	slice 5: throws NotSupportedError
-chrome	img	absent	getHTML	slice 4: M
 chrome	img	absent	moveBefore	slice 4: M
 chrome	img	absent	requestPointerLock	slice 6: F:U
 chrome	img	absent	scrollIntoViewIfNeeded	slice 5: M: scrollIntoView's seam, if needed
-chrome	img	absent	setHTMLUnsafe	slice 4: M
 chrome	img	absent	startViewTransition	slice 5: throws NotSupportedError
 chrome	img	absent	ariaActionsElements	slice 5: R:element (a frozen list)
 chrome	img	absent	afterHTML	slice 5: throws NotSupportedError
-chrome	img	absent	afterHTMLUnsafe	slice 4: M
 chrome	img	absent	appendHTML	slice 5: throws NotSupportedError
-chrome	img	absent	appendHTMLUnsafe	slice 4: M
 chrome	img	absent	beforeHTML	slice 5: throws NotSupportedError
-chrome	img	absent	beforeHTMLUnsafe	slice 4: M
 chrome	img	absent	prependHTML	slice 5: throws NotSupportedError
-chrome	img	absent	prependHTMLUnsafe	slice 4: M
 chrome	img	absent	replaceWithHTML	slice 5: throws NotSupportedError
-chrome	img	absent	replaceWithHTMLUnsafe	slice 4: M
 chrome	img	absent	streamAfterHTML	slice 5: throws NotSupportedError
 chrome	img	absent	streamAfterHTMLUnsafe	slice 5: throws NotSupportedError
 chrome	img	absent	streamAppendHTML	slice 5: throws NotSupportedError

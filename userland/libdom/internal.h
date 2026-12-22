@@ -1842,6 +1842,10 @@ const char *d_shadow_name(size_t index);
 /* Whether a custom element definition lists "shadow" in disabledFeatures
  * (custom.c). */
 bool d_custom_disables_shadow(os64_dom_t *dom, const os64_html_node_t *element);
+/* The same question for an element no binding has seen, in a parse's own
+ * document (content.c's declarative templates): its definition by name in
+ * `dom`'s registry. */
+bool d_custom_name_disables_shadow(os64_dom_t *dom, const os64_html_node_t *element);
 /* The interfaces that are a name and no more (name_only.c, LIBDOM.md
  * § The name-only interfaces): every row's prototype, made with the
  * binding's node prototypes, switch on or off, so a wrapper's chain is
@@ -3098,6 +3102,10 @@ DMemberFamily d_view_member;
 DMemberFamily d_visibility_member;
 /* HTMLImageElement's decode, canvas_image.c's (members.c's F_IMAGE row). */
 DMemberFamily d_image_decode_member;
+/* setHTMLUnsafe, getHTML and the HTMLUnsafe partials, content.c's
+ * (members.c's F_HTML rows), by magic. */
+enum { D_HTML_SET, D_HTML_GET, D_HTML_APPEND, D_HTML_PREPEND, D_HTML_BEFORE, D_HTML_AFTER, D_HTML_REPLACE_WITH };
+DMemberFamily d_html_member;
 void d_members_attr_changed(os64_dom_t *dom, const os64_html_node_t *node, const char *name);
 void d_members_made(const os64_html_node_t *made);
 int d_members_cloned(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *from, const os64_html_node_t *to);

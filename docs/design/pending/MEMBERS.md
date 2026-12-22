@@ -1189,7 +1189,8 @@ alone (R10), in R5's order.
    updates, with the tree builder's declarative shadow root behind the
    fragment parser's flag, `shadow-dom/declarative` judged first), and
    `moveBefore`, which waits for a design state of its own. The other A,
-   K and M rows are 4b.
+   K and M rows are 4b. The HTML family is built, the fragment parser's
+   declarative roots with it (§ The HTML family, as built).
 5. **R3's Chrome-keyed forms.** The 46 rows of § The sampled set's form
    table, gated on the Chrome agent, and their DEBTS rows (the
    NotSupportedError family, `pseudoTarget` on UIEvent beside
@@ -1569,6 +1570,57 @@ handlers, and kept for `offset*`, `focus`, `blur` and `click`.
   `the-window-object` 19, window's new handler names; `pointerevents` 6,
   `onpointerrawupdate`; `dom/nodes` 1). Passes both trees have and the
   expectations lack were left out.
+
+### The HTML family, as built
+
+The design state is the kit's `members/SLICE4A_HTML_DESIGN_STATE.md`;
+what follows is what the code does.
+
+- **The rows.** `getHTML`, `setHTMLUnsafe` and the five `Unsafe` partial
+  updates are `F_HTML` rows in members.c, on Element, on CharacterData
+  (`beforeHTMLUnsafe`, `afterHTMLUnsafe`, `replaceWithHTMLUnsafe`) and on
+  ShadowRoot (`getHTML`, `setHTMLUnsafe`, `appendHTMLUnsafe`,
+  `prependHTMLUnsafe`) at `D_PLACE_SHADOW_ROOT`, gated on the shadow
+  switch, all behind the modern switch. One body serves them all,
+  `d_html_member` in content.c beside innerHTML's, and each brand-checks
+  its holder's kind.
+- **A parse with the policy.** `setHTMLUnsafe` and the partials parse with
+  `os64_html_parse_fragment_declarative` when the shadow switch is on, so a
+  `<template shadowrootmode>` becomes its parent's shadow root; with the
+  switch off a page has no ShadowRoot and gets innerHTML's parse, the
+  template kept. Scripts in the markup are marked as innerHTML marks them,
+  roots included, and never run. The partials hand the parsed fragment to
+  the ChildNode and ParentNode verbs, so their records are those verbs'.
+- **The second argument.** `undefined`, `null`, or an options object with
+  no `sanitizer` (or `sanitizer: undefined`) proceeds; any other sanitizer
+  throws NotSupportedError before parsing. yonder has no Sanitizer, and
+  ignoring the option would hand a page that asked for filtering
+  unfiltered markup (DEBTS.md).
+- **getHTML** reads `serializableShadowRoots` then `shadowRoots` in WebIDL
+  order and serializes with `os64_html_serialize_with`: a root is written
+  as a `<template shadowrootmode>` when it is serializable and the option
+  asks for those, or when it is listed in `shadowRoots`. The template
+  carries `shadowrootdelegatesfocus`, `shadowrootserializable` and
+  `shadowrootclonable` as the root's flags say; slot assignment and
+  the registry are not written (DEBTS.md).
+- **attachShadow takes back a declarative root.** On a host with a root,
+  a declarative one of the same mode comes back emptied, no longer
+  declarative, its flags its own; any other root is NotSupportedError.
+  The refusal of `slotAssignment: 'manual'` comes after that branch, so a
+  declarative root is handed back whatever init named, and a host with no
+  root still throws it.
+- **Where yonder differs** from the captured Chrome 159 answers, each line
+  named in `tools/test_dom_members_html.inc` with its reason: no
+  `parseHTMLUnsafe`; no `outerHTML` setter (difference 9); replace-all
+  records; the sanitizer; manual slots; the template's slot assignment and
+  registry attributes, ignored at parse and not written; `shadowRootMode`
+  held back (difference 19); a custom element in the parsed markup
+  upgraded only once it is connected; `delegatesFocus` delegating nothing,
+  as for any root. In an XML document both setHTMLUnsafe and innerHTML
+  parse HTML, where Chrome parses innerHTML's markup as XML.
+- **What a page sees.** A document's own `<template shadowrootmode>` stays
+  an ordinary template, as before the slice: the document parser's
+  declarative roots are the arc's next slice.
 
 ## The first round's questions, as answered (R6)
 

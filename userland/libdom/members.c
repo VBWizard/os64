@@ -96,7 +96,7 @@ static const char *const kSlotAssignments[] = {"named", "manual", NULL};
     {{property, NULL, K_STRING, 0, NULL, NULL, NULL, 0}, where, NULL, true, false, M_METHOD, family, argc, magic}
 
 /* The families, each an index into kFamilies. */
-enum { F_ACTION, F_MOUSE, F_VIEW, F_VISIBILITY, F_IMAGE, F_NODE };
+enum { F_ACTION, F_MOUSE, F_VIEW, F_VISIBILITY, F_IMAGE, F_NODE, F_HTML };
 /* F_NODE's members (node_member), by magic. */
 enum { N_IMAGE_X, N_IMAGE_Y, N_ZOOM, N_REGISTRY, N_WEBKIT_MATCHES, N_TAG_NS, N_NAMESPACE };
 
@@ -269,6 +269,23 @@ static const DMember kMembers[] = {
     METHOD(D_PROTO_NODE, "isDefaultNamespace", F_NODE, N_NAMESPACE | D_NS_IS_DEFAULT << 4, 1),
     METHOD(D_PROTO_NODE, "lookupNamespaceURI", F_NODE, N_NAMESPACE | D_NS_LOOKUP_URI << 4, 1),
     METHOD(D_PROTO_NODE, "lookupPrefix", F_NODE, N_NAMESPACE | D_NS_LOOKUP_PREFIX << 4, 1),
+    /* HTML § 8.5's markup members: setHTMLUnsafe and getHTML on Element
+     * and ShadowRoot, the partials on Element, CharacterData and
+     * ShadowRoot (content.c). */
+    METHOD(D_PROTO_ELEMENT, "setHTMLUnsafe", F_HTML, D_HTML_SET, 1),
+    METHOD(D_PROTO_ELEMENT, "getHTML", F_HTML, D_HTML_GET, 0),
+    METHOD(D_PROTO_ELEMENT, "appendHTMLUnsafe", F_HTML, D_HTML_APPEND, 1),
+    METHOD(D_PROTO_ELEMENT, "prependHTMLUnsafe", F_HTML, D_HTML_PREPEND, 1),
+    METHOD(D_PROTO_ELEMENT, "beforeHTMLUnsafe", F_HTML, D_HTML_BEFORE, 1),
+    METHOD(D_PROTO_ELEMENT, "afterHTMLUnsafe", F_HTML, D_HTML_AFTER, 1),
+    METHOD(D_PROTO_ELEMENT, "replaceWithHTMLUnsafe", F_HTML, D_HTML_REPLACE_WITH, 1),
+    METHOD(D_PROTO_CHARACTER_DATA, "beforeHTMLUnsafe", F_HTML, D_HTML_BEFORE, 1),
+    METHOD(D_PROTO_CHARACTER_DATA, "afterHTMLUnsafe", F_HTML, D_HTML_AFTER, 1),
+    METHOD(D_PROTO_CHARACTER_DATA, "replaceWithHTMLUnsafe", F_HTML, D_HTML_REPLACE_WITH, 1),
+    METHOD(D_PLACE_SHADOW_ROOT, "setHTMLUnsafe", F_HTML, D_HTML_SET, 1),
+    METHOD(D_PLACE_SHADOW_ROOT, "getHTML", F_HTML, D_HTML_GET, 0),
+    METHOD(D_PLACE_SHADOW_ROOT, "appendHTMLUnsafe", F_HTML, D_HTML_APPEND, 1),
+    METHOD(D_PLACE_SHADOW_ROOT, "prependHTMLUnsafe", F_HTML, D_HTML_PREPEND, 1),
 };
 _Static_assert(sizeof(kMembers) / sizeof(kMembers[0]) < D_SET, "a row's index and D_SET share the magic");
 
@@ -936,6 +953,7 @@ static JSValue node_member(os64_dom_t *dom, JSContext *ctx, JSValueConst self, c
 static DMemberFamily *const kFamilies[] = {
     [F_ACTION] = action, [F_MOUSE] = d_mouse_member, [F_VIEW] = d_view_member,
     [F_VISIBILITY] = d_visibility_member, [F_IMAGE] = d_image_decode_member, [F_NODE] = node_member,
+    [F_HTML] = d_html_member,
 };
 
 static JSValue member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic, JSValue *data)
