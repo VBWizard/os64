@@ -273,6 +273,33 @@ size_t os64_dom_frames_observing(const os64_dom_t *dom)
     return dom != NULL && dom->cluster != NULL ? dom->cluster->frames_observing : 0;
 }
 
+bool d_work_check(os64_dom_t *dom, JSContext *ctx, const char *message)
+{
+    os64_js_outcome_t outcome;
+    if (os64_js_check_budget(dom->runtime, OS64_JS_ABI_ID, &outcome) == OS64_JS_OK) {
+        dom->work = 0;
+        return true;
+    }
+    dom->work = D_WORK_CHECK;
+    d_error(ctx, "InvalidStateError", message);
+    return false;
+}
+
+bool d_work(os64_dom_t *dom, JSContext *ctx, size_t units, const char *message)
+{
+    uint32_t left = D_WORK_CHECK - (dom->work < D_WORK_CHECK ? dom->work : D_WORK_CHECK);
+    if (units < left) {
+        dom->work += (uint32_t)units;
+        return true;
+    }
+    return d_work_check(dom, ctx, message);
+}
+
+bool d_work_after_layout(os64_dom_t *dom, JSContext *ctx, uint64_t layouts, const char *message)
+{
+    return layouts != 0 ? d_work_check(dom, ctx, message) : d_work(dom, ctx, D_WORK_ANSWERED, message);
+}
+
 bool d_require_active(os64_dom_t *dom, JSContext *ctx)
 {
     if (d_delivery_active(dom)) return true;

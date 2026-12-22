@@ -137,6 +137,57 @@ static void dom_browser_jobs_clock_case(void)
     }
 }
 
+/* The work counter (internal.h § The work counter): a loop of inline style
+ * reads reads the clock once for each D_WORK_CHECK bytes of declaration
+ * text walked, not once a read; and with a clock that runs out the budget
+ * in a few reads, a loop of them is stopped within a few thresholds' worth
+ * of reads. LEN is the style's text; the bounds allow the engine's own
+ * interrupt handler a few reads of its own among the loop's. */
+static void dom_style_work_case(void)
+{
+    os64_js_config_t config=fixture_config();config.limits.memory_bytes=64u<<20;
+    DomFixture f=fixture_configured(0,0,&config);
+    os64_dom_options_t options=p2b_options("https://a.test/");
+    os64_js_outcome_t out;
+    f.binding=os64_dom_create_with_browser_jobs(f.runtime,f.document,f.state,&options,&out);
+    check(f.binding!=NULL,"style work: binding created");
+    if(f.binding) {
+        JSContext *ctx=os64_js_context(f.runtime,OS64_JS_ABI_ID,&out);
+        JSValue global=JS_GetGlobalObject(ctx);
+        check(JS_SetPropertyStr(ctx,global,"reads",JS_NewCFunction(ctx,browser_clock_reads,"reads",0))>=0,
+              "style work: counter installed");
+        JS_FreeValue(ctx,global);
+        const char *count="const st=document.getElementById('box').style;st.cssText='left: 1px; top: 2px; color: green';"
+          "globalThis.len=st.cssText.length;let sink;const r0=reads();"
+          "for(let i=0;i<20000;i++)sink=st.left;globalThis.spent=reads()-r0;";
+        check(os64_js_run(f.runtime,count,strlen(count),"style-work",&out)==OS64_JS_OK,"style work: the reads ran");
+        global=JS_GetGlobalObject(ctx);
+        JSValue lv=JS_GetPropertyStr(ctx,global,"len"),sv=JS_GetPropertyStr(ctx,global,"spent");
+        int32_t len=0,spent=-1;
+        check(JS_ToInt32(ctx,&len,lv)==0&&JS_ToInt32(ctx,&spent,sv)==0&&len>0,"style work: the counts were kept");
+        int32_t due=(int32_t)(20000u*(uint32_t)len/16384u);
+        char message[160];
+        snprintf(message,sizeof(message),"style work: 20000 reads of %d bytes read the clock %d times, about %d due",
+                 len,spent,due);
+        check(spent>=due&&spent<=due+8,message);
+        JS_FreeValue(ctx,lv);JS_FreeValue(ctx,sv);JS_FreeValue(ctx,global);
+        const char *stop="globalThis.n=0;for(;;){n++;sink=st.left}";
+        dom_clock_step=200000;
+        os64_js_status_t ran=os64_js_run(f.runtime,stop,strlen(stop),"style-work-stop",&out);
+        dom_clock_step=0;
+        check(ran!=OS64_JS_OK&&out.status==OS64_JS_LIMIT,"style work: a loop of reads is stopped by the budget");
+        global=JS_GetGlobalObject(ctx);
+        JSValue nv=JS_GetPropertyStr(ctx,global,"n");int32_t n=-1;
+        int32_t per=16384/len;
+        check(JS_ToInt32(ctx,&n,nv)==0&&n>=per&&n<=8*per,
+              "style work: the loop stopped within a few thresholds' worth of reads");
+        printf("Style work: 20000 reads of %d bytes read the clock %d times (%d due); "
+               "a loop with the budget running out made %d reads (%d to a threshold)\n",len,spent,due,n,per);
+        JS_FreeValue(ctx,nv);JS_FreeValue(ctx,global);
+    }
+    fixture_free(&f);
+}
+
 static void dom_browser_jobs_budget_case(void)
 {
     os64_js_config_t config=fixture_config();config.limits.memory_bytes=64u<<20;

@@ -746,6 +746,9 @@ struct os64_dom {
      * CDATA section's Text kind and a PI's (data_nodes.c). */
     DValue *cdata_proto, *pi_proto;
     os64_dom_geometry_stats_t geometry_stats;
+    /* Native work charged since the script budget was last checked, in
+     * bytes of declaration text (d_work, § The work counter). */
+    uint32_t work;
     JSClassID anchor_class, node_class, collection_class, event_class, style_class, token_class, map_class;
     /* Attr and NamedNodeMap (attr.c), and the map's prototype. The
      * attached Attrs, found by element and name (a table of chains that
@@ -1518,6 +1521,43 @@ static inline bool d_own_realm(const os64_dom_t *target, const JSContext *asking
     return asking == target->own_context && target->browsing_context &&
         target->browsing_context->active == target;
 }
+/* THE WORK COUNTER. Native work cannot be preempted, so a call checks the
+ * script budget after it (os64_js_check_budget), and the check reads the
+ * clock: a system call on os64, and a millisecond of page time on the WPT
+ * runner's clock, which is more than a short style read costs. So a call
+ * charges `dom->work` for what it did (d_work), and the budget is checked
+ * when the count reaches D_WORK_CHECK, the count then starting over. Work
+ * done past the budget's end is at most one threshold's worth for each
+ * binding, a failed check throws at the call that made it, and every later
+ * call on that binding checks before it works.
+ * - The unit is a byte of declaration text a style walk passes: the walk
+ *   parses every declaration it passes, which is most of a style call's
+ *   cost.
+ * - D_WORK_CHECK is 16384 bytes: about 500 reads of a three-declaration
+ *   style, under 3 ms of host time at frames_cost's styleRead (5.4 us a
+ *   read of 33 bytes). The clock is read once in hundreds of such calls,
+ *   and a style loop overruns the budget by milliseconds.
+ * - D_WORK_ANSWERED is what a geometry, view or computed-style call
+ *   answered from a layout already made charges: about a short
+ *   declaration's walk. It is not measured; it only has to be small next
+ *   to the threshold and more than nothing, so a loop of such calls still
+ *   reaches a check.
+ * - A call that made a layout or a restyle checks at once (d_work_check):
+ *   its work has no bound worth counting. */
+#define D_WORK_CHECK ((uint32_t)16384)
+#define D_WORK_ANSWERED ((uint32_t)64)
+/* `units` charged to `dom`, then the budget checked if the count reached
+ * D_WORK_CHECK; false with InvalidStateError (`message`) thrown when the
+ * check fails, the count left at the threshold so the next call checks
+ * too. */
+bool d_work(os64_dom_t *dom, JSContext *ctx, size_t units, const char *message);
+/* The budget checked now, the count starting over: false with
+ * InvalidStateError (`message`) thrown when it fails. */
+bool d_work_check(os64_dom_t *dom, JSContext *ctx, const char *message);
+/* After a provider call that reported `layouts`: the budget checked now
+ * when it made a layout or a restyle, D_WORK_ANSWERED charged when it
+ * answered from one already made. */
+bool d_work_after_layout(os64_dom_t *dom, JSContext *ctx, uint64_t layouts, const char *message);
 /* Service-creating methods refuse inactive owners after argument conversion. */
 bool d_require_active(os64_dom_t *dom, JSContext *ctx);
 /* Owner-thread provider loans include consuming and releasing borrowed output.

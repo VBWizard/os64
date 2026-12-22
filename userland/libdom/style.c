@@ -24,12 +24,12 @@ static bool equal(const char *a, size_t n, const char *b)
     }
     return true;
 }
-static bool budget(os64_dom_t *dom, JSContext *ctx)
+/* `bytes` of declaration text walked, charged to the work counter (d_work):
+ * a call charges what its walks passed, and a call's entry charges nothing,
+ * which throws only when the last check failed. */
+static bool budget(os64_dom_t *dom, JSContext *ctx, size_t bytes)
 {
-    os64_js_outcome_t out;
-    if (os64_js_check_budget(dom->runtime,OS64_JS_ABI_ID,&out) == OS64_JS_OK) return true;
-    d_error(ctx,"InvalidStateError","Inline style work exceeded the script budget");
-    return false;
+    return d_work(dom,ctx,bytes,"Inline style work exceeded the script budget");
 }
 
 /* Find separators outside CSS strings, comments and bracketed component
@@ -258,7 +258,7 @@ static JSValue read(const Store *store, JSContext *ctx, const char *name, bool p
         at = end < len ? end+1 : len;
     }
     JSValue answer = failed;
-    if (!JS_IsException(failed) && budget(dom,ctx))
+    if (!JS_IsException(failed) && budget(dom,ctx,len))
         answer = priority ? JS_NewString(ctx,important ? "important" : "") :
                  from_set ? JS_NewStringLen(ctx,held != NULL ? held : stack,written) :
                  JS_NewStringLen(ctx,found ? text+first : "",found ? last-first : 0);
@@ -410,11 +410,12 @@ static JSValue write(const Store *store, JSContext *ctx, const char *name, const
         text[used++] = ';';
     }
     text[used] = '\0';
-    if (!budget(dom,ctx)) { d_free(dom,text);return JS_EXCEPTION; }
+    // The old text walked and the new one built, then the new one stored.
+    if (!budget(dom,ctx,old_len + used)) { d_free(dom,text);return JS_EXCEPTION; }
     JSValue status = store_set(store,ctx,text,used);
     d_free(dom,text);
     if (JS_IsException(status)) return status;
-    return budget(dom,ctx) ? JS_UNDEFINED : JS_EXCEPTION;
+    return budget(dom,ctx,used) ? JS_UNDEFINED : JS_EXCEPTION;
 }
 
 JSValue d_style_write(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, const char *name,
@@ -491,7 +492,7 @@ static int64_t listed(const Store *store, JSContext *ctx, uint32_t want, JSValue
     }
     d_free(dom,names);
     d_free(dom,ends);
-    if (count >= 0 && !budget(dom,ctx)) count = -1;
+    if (count >= 0 && !budget(dom,ctx,len)) count = -1;
     return count;
 }
 
@@ -810,7 +811,7 @@ static DValue *style_receiver(JSContext *ctx, JSValueConst object)
 static JSValue name_read(DValue *entry, JSContext *ctx, const DStyleKey *key)
 {
     if (key->kind == D_STYLE_UNDRAWN) return JS_NewString(ctx,"");
-    if (!budget(entry->dom,ctx)) return JS_EXCEPTION;
+    if (!budget(entry->dom,ctx,0)) return JS_EXCEPTION;
     Store store = store_of(entry->dom,entry);
     return read(&store,ctx,garb_prop_name_at(key->at),false);
 }
@@ -821,7 +822,7 @@ static JSValue name_read(DValue *entry, JSContext *ctx, const DStyleKey *key)
 static int name_write(DValue *entry, JSContext *ctx, const DStyleKey *key, JSValueConst value)
 {
     os64_dom_t *dom = entry->dom;
-    if (!budget(dom,ctx)) return -1;
+    if (!budget(dom,ctx,0)) return -1;
     DString text = {0};
     if (!JS_IsNull(value) && !d_string(dom,ctx,value,&text)) return -1;
     JSValue result = JS_UNDEFINED;
@@ -1049,7 +1050,7 @@ static JSValue member(JSContext *ctx, JSValueConst self, int argc,
                                  magic,set);
     }
     if (entry == NULL) return JS_ThrowTypeError(ctx,"Expected an inline style object");
-    if (!budget(dom,ctx)) return JS_EXCEPTION;
+    if (!budget(dom,ctx,0)) return JS_EXCEPTION;
     Store store = store_of(dom,entry);
     dom = store.dom;
     // An inline style belongs to no rule; a rule's style to its rule.
@@ -1076,16 +1077,17 @@ static JSValue member(JSContext *ctx, JSValueConst self, int argc,
             const char *text = store_text(&store,&length);
             if (length > STYLE_MAX) return d_error(ctx,"QuotaExceededError","Inline style text quota exceeded");
             JSValue value = JS_NewStringLen(ctx,text,length);
-            if (!JS_IsException(value) && !budget(dom,ctx)) { JS_FreeValue(ctx,value);return JS_EXCEPTION; }
+            if (!JS_IsException(value) && !budget(dom,ctx,length)) { JS_FreeValue(ctx,value);return JS_EXCEPTION; }
             return value;
         }
         DString value = {0};
         if (!d_string(dom,ctx,argc > 0 ? argv[0] : JS_UNDEFINED,&value)) return JS_EXCEPTION;
         JSValue status = value.length > STYLE_MAX ? d_page_error(ctx,-OS64_PAGE_REASON_TOO_LONG) :
             store_set(&store,ctx,value.data,value.length);
+        size_t stored = value.length;
         d_string_free(dom,&value);
         if (JS_IsException(status)) return status;
-        return budget(dom,ctx) ? JS_UNDEFINED : JS_EXCEPTION;
+        return budget(dom,ctx,stored) ? JS_UNDEFINED : JS_EXCEPTION;
     }
     DString name = {0}, value = {0}, priority = {0};
     const char *property = magic < S_TEXT ? garb_prop_name_at(magic) : NULL;

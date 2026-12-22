@@ -389,6 +389,10 @@ cssom-cssstyledeclaration-set.html	CSSStyleDeclaration on HTMLElement represents
 cssom-fontfacerule-constructors.html	@font-face declarations are instances of CSSFontFaceRule
 cssom-getPropertyValue-common-checks.html	All properties (except 'all') can serialize their initial value (specified)
 cssom-getPropertyValue-common-checks.html	All properties can serialize 'initial'
+cssom-getPropertyValue-common-checks.html	Can't serialize shorthand set to 'initial' when some longhand is missing
+cssom-getPropertyValue-common-checks.html	Can't serialize shorthand set to initial value when some longhand is missing
+cssom-getPropertyValue-common-checks.html	Can't serialize shorthand when longhands are set to different css-wide keywords
+cssom-getPropertyValue-common-checks.html	Can't serialize shorthand when longhands have different priority
 cssom-ruleTypeAndOrder.html	Type of #s-1 is expected to be @import rule
 cssom-ruleTypeAndOrder.html	Type of #s-2 is expected to be style rule
 cssom-ruleTypeAndOrder.html	Type of #s-4 is expected to be @font-face rule
@@ -544,6 +548,414 @@ getComputedStyle-getter-v-properties.tentative.html	max-width
 getComputedStyle-getter-v-properties.tentative.html	width
 getComputedStyle-important.html	getComputedStyle should return !important stylesheet value over inline style
 getComputedStyle-important.html	getComputedStyle should return !important stylesheet value rather than the subsequent stylesheet value
+getComputedStyle-insets-absolute.html	horizontal-tb ltr inside horizontal-tb ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	horizontal-tb ltr inside horizontal-tb ltr - If opposite sides are 'auto', they resolve to used value
+getComputedStyle-insets-absolute.html	horizontal-tb ltr inside horizontal-tb ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	horizontal-tb ltr inside horizontal-tb ltr - Percentages absolutize the computed value when overconstrained
+getComputedStyle-insets-absolute.html	horizontal-tb ltr inside horizontal-tb ltr - Percentages are absolutized into pixels
+getComputedStyle-insets-absolute.html	horizontal-tb ltr inside horizontal-tb ltr - Pixels resolve as-is
+getComputedStyle-insets-absolute.html	horizontal-tb ltr inside horizontal-tb ltr - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-absolute.html	horizontal-tb ltr inside horizontal-tb ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-absolute.html	horizontal-tb ltr inside horizontal-tb ltr - calc() is absolutized into pixels
+getComputedStyle-insets-absolute.html	horizontal-tb ltr inside horizontal-tb rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	horizontal-tb ltr inside horizontal-tb rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	horizontal-tb ltr inside horizontal-tb rtl - Percentages absolutize the computed value when overconstrained
+getComputedStyle-insets-absolute.html	horizontal-tb ltr inside horizontal-tb rtl - Percentages are absolutized into pixels
+getComputedStyle-insets-absolute.html	horizontal-tb ltr inside horizontal-tb rtl - Pixels resolve as-is
+getComputedStyle-insets-absolute.html	horizontal-tb ltr inside horizontal-tb rtl - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-absolute.html	horizontal-tb ltr inside horizontal-tb rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-absolute.html	horizontal-tb ltr inside horizontal-tb rtl - calc() is absolutized into pixels
+getComputedStyle-insets-absolute.html	horizontal-tb ltr inside vertical-lr ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	horizontal-tb ltr inside vertical-lr ltr - If opposite sides are 'auto', they resolve to used value
+getComputedStyle-insets-absolute.html	horizontal-tb ltr inside vertical-lr ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	horizontal-tb ltr inside vertical-lr ltr - Percentages absolutize the computed value when overconstrained
+getComputedStyle-insets-absolute.html	horizontal-tb ltr inside vertical-lr ltr - Percentages are absolutized into pixels
+getComputedStyle-insets-absolute.html	horizontal-tb ltr inside vertical-lr ltr - Pixels resolve as-is
+getComputedStyle-insets-absolute.html	horizontal-tb ltr inside vertical-lr ltr - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-absolute.html	horizontal-tb ltr inside vertical-lr ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-absolute.html	horizontal-tb ltr inside vertical-lr ltr - calc() is absolutized into pixels
+getComputedStyle-insets-absolute.html	horizontal-tb ltr inside vertical-lr rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	horizontal-tb ltr inside vertical-lr rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	horizontal-tb ltr inside vertical-lr rtl - Percentages absolutize the computed value when overconstrained
+getComputedStyle-insets-absolute.html	horizontal-tb ltr inside vertical-lr rtl - Percentages are absolutized into pixels
+getComputedStyle-insets-absolute.html	horizontal-tb ltr inside vertical-lr rtl - Pixels resolve as-is
+getComputedStyle-insets-absolute.html	horizontal-tb ltr inside vertical-lr rtl - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-absolute.html	horizontal-tb ltr inside vertical-lr rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-absolute.html	horizontal-tb ltr inside vertical-lr rtl - calc() is absolutized into pixels
+getComputedStyle-insets-absolute.html	horizontal-tb ltr inside vertical-rl ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	horizontal-tb ltr inside vertical-rl ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	horizontal-tb ltr inside vertical-rl ltr - Percentages absolutize the computed value when overconstrained
+getComputedStyle-insets-absolute.html	horizontal-tb ltr inside vertical-rl ltr - Percentages are absolutized into pixels
+getComputedStyle-insets-absolute.html	horizontal-tb ltr inside vertical-rl ltr - Pixels resolve as-is
+getComputedStyle-insets-absolute.html	horizontal-tb ltr inside vertical-rl ltr - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-absolute.html	horizontal-tb ltr inside vertical-rl ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-absolute.html	horizontal-tb ltr inside vertical-rl ltr - calc() is absolutized into pixels
+getComputedStyle-insets-absolute.html	horizontal-tb ltr inside vertical-rl rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	horizontal-tb ltr inside vertical-rl rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	horizontal-tb ltr inside vertical-rl rtl - Percentages absolutize the computed value when overconstrained
+getComputedStyle-insets-absolute.html	horizontal-tb ltr inside vertical-rl rtl - Percentages are absolutized into pixels
+getComputedStyle-insets-absolute.html	horizontal-tb ltr inside vertical-rl rtl - Pixels resolve as-is
+getComputedStyle-insets-absolute.html	horizontal-tb ltr inside vertical-rl rtl - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-absolute.html	horizontal-tb ltr inside vertical-rl rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-absolute.html	horizontal-tb ltr inside vertical-rl rtl - calc() is absolutized into pixels
+getComputedStyle-insets-absolute.html	horizontal-tb rtl inside horizontal-tb ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	horizontal-tb rtl inside horizontal-tb ltr - If opposite sides are 'auto', they resolve to used value
+getComputedStyle-insets-absolute.html	horizontal-tb rtl inside horizontal-tb ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	horizontal-tb rtl inside horizontal-tb ltr - Percentages absolutize the computed value when overconstrained
+getComputedStyle-insets-absolute.html	horizontal-tb rtl inside horizontal-tb ltr - Percentages are absolutized into pixels
+getComputedStyle-insets-absolute.html	horizontal-tb rtl inside horizontal-tb ltr - Pixels resolve as-is
+getComputedStyle-insets-absolute.html	horizontal-tb rtl inside horizontal-tb ltr - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-absolute.html	horizontal-tb rtl inside horizontal-tb ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-absolute.html	horizontal-tb rtl inside horizontal-tb ltr - calc() is absolutized into pixels
+getComputedStyle-insets-absolute.html	horizontal-tb rtl inside horizontal-tb rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	horizontal-tb rtl inside horizontal-tb rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	horizontal-tb rtl inside horizontal-tb rtl - Percentages absolutize the computed value when overconstrained
+getComputedStyle-insets-absolute.html	horizontal-tb rtl inside horizontal-tb rtl - Percentages are absolutized into pixels
+getComputedStyle-insets-absolute.html	horizontal-tb rtl inside horizontal-tb rtl - Pixels resolve as-is
+getComputedStyle-insets-absolute.html	horizontal-tb rtl inside horizontal-tb rtl - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-absolute.html	horizontal-tb rtl inside horizontal-tb rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-absolute.html	horizontal-tb rtl inside horizontal-tb rtl - calc() is absolutized into pixels
+getComputedStyle-insets-absolute.html	horizontal-tb rtl inside vertical-lr ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	horizontal-tb rtl inside vertical-lr ltr - If opposite sides are 'auto', they resolve to used value
+getComputedStyle-insets-absolute.html	horizontal-tb rtl inside vertical-lr ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	horizontal-tb rtl inside vertical-lr ltr - Percentages absolutize the computed value when overconstrained
+getComputedStyle-insets-absolute.html	horizontal-tb rtl inside vertical-lr ltr - Percentages are absolutized into pixels
+getComputedStyle-insets-absolute.html	horizontal-tb rtl inside vertical-lr ltr - Pixels resolve as-is
+getComputedStyle-insets-absolute.html	horizontal-tb rtl inside vertical-lr ltr - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-absolute.html	horizontal-tb rtl inside vertical-lr ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-absolute.html	horizontal-tb rtl inside vertical-lr ltr - calc() is absolutized into pixels
+getComputedStyle-insets-absolute.html	horizontal-tb rtl inside vertical-lr rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	horizontal-tb rtl inside vertical-lr rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	horizontal-tb rtl inside vertical-lr rtl - Percentages absolutize the computed value when overconstrained
+getComputedStyle-insets-absolute.html	horizontal-tb rtl inside vertical-lr rtl - Percentages are absolutized into pixels
+getComputedStyle-insets-absolute.html	horizontal-tb rtl inside vertical-lr rtl - Pixels resolve as-is
+getComputedStyle-insets-absolute.html	horizontal-tb rtl inside vertical-lr rtl - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-absolute.html	horizontal-tb rtl inside vertical-lr rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-absolute.html	horizontal-tb rtl inside vertical-lr rtl - calc() is absolutized into pixels
+getComputedStyle-insets-absolute.html	horizontal-tb rtl inside vertical-rl ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	horizontal-tb rtl inside vertical-rl ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	horizontal-tb rtl inside vertical-rl ltr - Percentages absolutize the computed value when overconstrained
+getComputedStyle-insets-absolute.html	horizontal-tb rtl inside vertical-rl ltr - Percentages are absolutized into pixels
+getComputedStyle-insets-absolute.html	horizontal-tb rtl inside vertical-rl ltr - Pixels resolve as-is
+getComputedStyle-insets-absolute.html	horizontal-tb rtl inside vertical-rl ltr - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-absolute.html	horizontal-tb rtl inside vertical-rl ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-absolute.html	horizontal-tb rtl inside vertical-rl ltr - calc() is absolutized into pixels
+getComputedStyle-insets-absolute.html	horizontal-tb rtl inside vertical-rl rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	horizontal-tb rtl inside vertical-rl rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	horizontal-tb rtl inside vertical-rl rtl - Percentages absolutize the computed value when overconstrained
+getComputedStyle-insets-absolute.html	horizontal-tb rtl inside vertical-rl rtl - Percentages are absolutized into pixels
+getComputedStyle-insets-absolute.html	horizontal-tb rtl inside vertical-rl rtl - Pixels resolve as-is
+getComputedStyle-insets-absolute.html	horizontal-tb rtl inside vertical-rl rtl - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-absolute.html	horizontal-tb rtl inside vertical-rl rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-absolute.html	horizontal-tb rtl inside vertical-rl rtl - calc() is absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-lr ltr inside horizontal-tb ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	vertical-lr ltr inside horizontal-tb ltr - If opposite sides are 'auto', they resolve to used value
+getComputedStyle-insets-absolute.html	vertical-lr ltr inside horizontal-tb ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	vertical-lr ltr inside horizontal-tb ltr - Percentages absolutize the computed value when overconstrained
+getComputedStyle-insets-absolute.html	vertical-lr ltr inside horizontal-tb ltr - Percentages are absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-lr ltr inside horizontal-tb ltr - Pixels resolve as-is
+getComputedStyle-insets-absolute.html	vertical-lr ltr inside horizontal-tb ltr - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-absolute.html	vertical-lr ltr inside horizontal-tb ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-lr ltr inside horizontal-tb ltr - calc() is absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-lr ltr inside horizontal-tb rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	vertical-lr ltr inside horizontal-tb rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	vertical-lr ltr inside horizontal-tb rtl - Percentages absolutize the computed value when overconstrained
+getComputedStyle-insets-absolute.html	vertical-lr ltr inside horizontal-tb rtl - Percentages are absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-lr ltr inside horizontal-tb rtl - Pixels resolve as-is
+getComputedStyle-insets-absolute.html	vertical-lr ltr inside horizontal-tb rtl - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-absolute.html	vertical-lr ltr inside horizontal-tb rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-lr ltr inside horizontal-tb rtl - calc() is absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-lr ltr inside vertical-lr ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	vertical-lr ltr inside vertical-lr ltr - If opposite sides are 'auto', they resolve to used value
+getComputedStyle-insets-absolute.html	vertical-lr ltr inside vertical-lr ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	vertical-lr ltr inside vertical-lr ltr - Percentages absolutize the computed value when overconstrained
+getComputedStyle-insets-absolute.html	vertical-lr ltr inside vertical-lr ltr - Percentages are absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-lr ltr inside vertical-lr ltr - Pixels resolve as-is
+getComputedStyle-insets-absolute.html	vertical-lr ltr inside vertical-lr ltr - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-absolute.html	vertical-lr ltr inside vertical-lr ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-lr ltr inside vertical-lr ltr - calc() is absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-lr ltr inside vertical-lr rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	vertical-lr ltr inside vertical-lr rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	vertical-lr ltr inside vertical-lr rtl - Percentages absolutize the computed value when overconstrained
+getComputedStyle-insets-absolute.html	vertical-lr ltr inside vertical-lr rtl - Percentages are absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-lr ltr inside vertical-lr rtl - Pixels resolve as-is
+getComputedStyle-insets-absolute.html	vertical-lr ltr inside vertical-lr rtl - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-absolute.html	vertical-lr ltr inside vertical-lr rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-lr ltr inside vertical-lr rtl - calc() is absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-lr ltr inside vertical-rl ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	vertical-lr ltr inside vertical-rl ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	vertical-lr ltr inside vertical-rl ltr - Percentages absolutize the computed value when overconstrained
+getComputedStyle-insets-absolute.html	vertical-lr ltr inside vertical-rl ltr - Percentages are absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-lr ltr inside vertical-rl ltr - Pixels resolve as-is
+getComputedStyle-insets-absolute.html	vertical-lr ltr inside vertical-rl ltr - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-absolute.html	vertical-lr ltr inside vertical-rl ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-lr ltr inside vertical-rl ltr - calc() is absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-lr ltr inside vertical-rl rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	vertical-lr ltr inside vertical-rl rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	vertical-lr ltr inside vertical-rl rtl - Percentages absolutize the computed value when overconstrained
+getComputedStyle-insets-absolute.html	vertical-lr ltr inside vertical-rl rtl - Percentages are absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-lr ltr inside vertical-rl rtl - Pixels resolve as-is
+getComputedStyle-insets-absolute.html	vertical-lr ltr inside vertical-rl rtl - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-absolute.html	vertical-lr ltr inside vertical-rl rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-lr ltr inside vertical-rl rtl - calc() is absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-lr rtl inside horizontal-tb ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	vertical-lr rtl inside horizontal-tb ltr - If opposite sides are 'auto', they resolve to used value
+getComputedStyle-insets-absolute.html	vertical-lr rtl inside horizontal-tb ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	vertical-lr rtl inside horizontal-tb ltr - Percentages absolutize the computed value when overconstrained
+getComputedStyle-insets-absolute.html	vertical-lr rtl inside horizontal-tb ltr - Percentages are absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-lr rtl inside horizontal-tb ltr - Pixels resolve as-is
+getComputedStyle-insets-absolute.html	vertical-lr rtl inside horizontal-tb ltr - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-absolute.html	vertical-lr rtl inside horizontal-tb ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-lr rtl inside horizontal-tb ltr - calc() is absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-lr rtl inside horizontal-tb rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	vertical-lr rtl inside horizontal-tb rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	vertical-lr rtl inside horizontal-tb rtl - Percentages absolutize the computed value when overconstrained
+getComputedStyle-insets-absolute.html	vertical-lr rtl inside horizontal-tb rtl - Percentages are absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-lr rtl inside horizontal-tb rtl - Pixels resolve as-is
+getComputedStyle-insets-absolute.html	vertical-lr rtl inside horizontal-tb rtl - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-absolute.html	vertical-lr rtl inside horizontal-tb rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-lr rtl inside horizontal-tb rtl - calc() is absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-lr rtl inside vertical-lr ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	vertical-lr rtl inside vertical-lr ltr - If opposite sides are 'auto', they resolve to used value
+getComputedStyle-insets-absolute.html	vertical-lr rtl inside vertical-lr ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	vertical-lr rtl inside vertical-lr ltr - Percentages absolutize the computed value when overconstrained
+getComputedStyle-insets-absolute.html	vertical-lr rtl inside vertical-lr ltr - Percentages are absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-lr rtl inside vertical-lr ltr - Pixels resolve as-is
+getComputedStyle-insets-absolute.html	vertical-lr rtl inside vertical-lr ltr - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-absolute.html	vertical-lr rtl inside vertical-lr ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-lr rtl inside vertical-lr ltr - calc() is absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-lr rtl inside vertical-lr rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	vertical-lr rtl inside vertical-lr rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	vertical-lr rtl inside vertical-lr rtl - Percentages absolutize the computed value when overconstrained
+getComputedStyle-insets-absolute.html	vertical-lr rtl inside vertical-lr rtl - Percentages are absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-lr rtl inside vertical-lr rtl - Pixels resolve as-is
+getComputedStyle-insets-absolute.html	vertical-lr rtl inside vertical-lr rtl - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-absolute.html	vertical-lr rtl inside vertical-lr rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-lr rtl inside vertical-lr rtl - calc() is absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-lr rtl inside vertical-rl ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	vertical-lr rtl inside vertical-rl ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	vertical-lr rtl inside vertical-rl ltr - Percentages absolutize the computed value when overconstrained
+getComputedStyle-insets-absolute.html	vertical-lr rtl inside vertical-rl ltr - Percentages are absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-lr rtl inside vertical-rl ltr - Pixels resolve as-is
+getComputedStyle-insets-absolute.html	vertical-lr rtl inside vertical-rl ltr - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-absolute.html	vertical-lr rtl inside vertical-rl ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-lr rtl inside vertical-rl ltr - calc() is absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-lr rtl inside vertical-rl rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	vertical-lr rtl inside vertical-rl rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	vertical-lr rtl inside vertical-rl rtl - Percentages absolutize the computed value when overconstrained
+getComputedStyle-insets-absolute.html	vertical-lr rtl inside vertical-rl rtl - Percentages are absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-lr rtl inside vertical-rl rtl - Pixels resolve as-is
+getComputedStyle-insets-absolute.html	vertical-lr rtl inside vertical-rl rtl - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-absolute.html	vertical-lr rtl inside vertical-rl rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-lr rtl inside vertical-rl rtl - calc() is absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-rl ltr inside horizontal-tb ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	vertical-rl ltr inside horizontal-tb ltr - If opposite sides are 'auto', they resolve to used value
+getComputedStyle-insets-absolute.html	vertical-rl ltr inside horizontal-tb ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	vertical-rl ltr inside horizontal-tb ltr - Percentages absolutize the computed value when overconstrained
+getComputedStyle-insets-absolute.html	vertical-rl ltr inside horizontal-tb ltr - Percentages are absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-rl ltr inside horizontal-tb ltr - Pixels resolve as-is
+getComputedStyle-insets-absolute.html	vertical-rl ltr inside horizontal-tb ltr - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-absolute.html	vertical-rl ltr inside horizontal-tb ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-rl ltr inside horizontal-tb ltr - calc() is absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-rl ltr inside horizontal-tb rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	vertical-rl ltr inside horizontal-tb rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	vertical-rl ltr inside horizontal-tb rtl - Percentages absolutize the computed value when overconstrained
+getComputedStyle-insets-absolute.html	vertical-rl ltr inside horizontal-tb rtl - Percentages are absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-rl ltr inside horizontal-tb rtl - Pixels resolve as-is
+getComputedStyle-insets-absolute.html	vertical-rl ltr inside horizontal-tb rtl - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-absolute.html	vertical-rl ltr inside horizontal-tb rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-rl ltr inside horizontal-tb rtl - calc() is absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-rl ltr inside vertical-lr ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	vertical-rl ltr inside vertical-lr ltr - If opposite sides are 'auto', they resolve to used value
+getComputedStyle-insets-absolute.html	vertical-rl ltr inside vertical-lr ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	vertical-rl ltr inside vertical-lr ltr - Percentages absolutize the computed value when overconstrained
+getComputedStyle-insets-absolute.html	vertical-rl ltr inside vertical-lr ltr - Percentages are absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-rl ltr inside vertical-lr ltr - Pixels resolve as-is
+getComputedStyle-insets-absolute.html	vertical-rl ltr inside vertical-lr ltr - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-absolute.html	vertical-rl ltr inside vertical-lr ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-rl ltr inside vertical-lr ltr - calc() is absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-rl ltr inside vertical-lr rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	vertical-rl ltr inside vertical-lr rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	vertical-rl ltr inside vertical-lr rtl - Percentages absolutize the computed value when overconstrained
+getComputedStyle-insets-absolute.html	vertical-rl ltr inside vertical-lr rtl - Percentages are absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-rl ltr inside vertical-lr rtl - Pixels resolve as-is
+getComputedStyle-insets-absolute.html	vertical-rl ltr inside vertical-lr rtl - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-absolute.html	vertical-rl ltr inside vertical-lr rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-rl ltr inside vertical-lr rtl - calc() is absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-rl ltr inside vertical-rl ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	vertical-rl ltr inside vertical-rl ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	vertical-rl ltr inside vertical-rl ltr - Percentages absolutize the computed value when overconstrained
+getComputedStyle-insets-absolute.html	vertical-rl ltr inside vertical-rl ltr - Percentages are absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-rl ltr inside vertical-rl ltr - Pixels resolve as-is
+getComputedStyle-insets-absolute.html	vertical-rl ltr inside vertical-rl ltr - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-absolute.html	vertical-rl ltr inside vertical-rl ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-rl ltr inside vertical-rl ltr - calc() is absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-rl ltr inside vertical-rl rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	vertical-rl ltr inside vertical-rl rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	vertical-rl ltr inside vertical-rl rtl - Percentages absolutize the computed value when overconstrained
+getComputedStyle-insets-absolute.html	vertical-rl ltr inside vertical-rl rtl - Percentages are absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-rl ltr inside vertical-rl rtl - Pixels resolve as-is
+getComputedStyle-insets-absolute.html	vertical-rl ltr inside vertical-rl rtl - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-absolute.html	vertical-rl ltr inside vertical-rl rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-rl ltr inside vertical-rl rtl - calc() is absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-rl rtl inside horizontal-tb ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	vertical-rl rtl inside horizontal-tb ltr - If opposite sides are 'auto', they resolve to used value
+getComputedStyle-insets-absolute.html	vertical-rl rtl inside horizontal-tb ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	vertical-rl rtl inside horizontal-tb ltr - Percentages absolutize the computed value when overconstrained
+getComputedStyle-insets-absolute.html	vertical-rl rtl inside horizontal-tb ltr - Percentages are absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-rl rtl inside horizontal-tb ltr - Pixels resolve as-is
+getComputedStyle-insets-absolute.html	vertical-rl rtl inside horizontal-tb ltr - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-absolute.html	vertical-rl rtl inside horizontal-tb ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-rl rtl inside horizontal-tb ltr - calc() is absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-rl rtl inside horizontal-tb rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	vertical-rl rtl inside horizontal-tb rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	vertical-rl rtl inside horizontal-tb rtl - Percentages absolutize the computed value when overconstrained
+getComputedStyle-insets-absolute.html	vertical-rl rtl inside horizontal-tb rtl - Percentages are absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-rl rtl inside horizontal-tb rtl - Pixels resolve as-is
+getComputedStyle-insets-absolute.html	vertical-rl rtl inside horizontal-tb rtl - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-absolute.html	vertical-rl rtl inside horizontal-tb rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-rl rtl inside horizontal-tb rtl - calc() is absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-rl rtl inside vertical-lr ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	vertical-rl rtl inside vertical-lr ltr - If opposite sides are 'auto', they resolve to used value
+getComputedStyle-insets-absolute.html	vertical-rl rtl inside vertical-lr ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	vertical-rl rtl inside vertical-lr ltr - Percentages absolutize the computed value when overconstrained
+getComputedStyle-insets-absolute.html	vertical-rl rtl inside vertical-lr ltr - Percentages are absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-rl rtl inside vertical-lr ltr - Pixels resolve as-is
+getComputedStyle-insets-absolute.html	vertical-rl rtl inside vertical-lr ltr - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-absolute.html	vertical-rl rtl inside vertical-lr ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-rl rtl inside vertical-lr ltr - calc() is absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-rl rtl inside vertical-lr rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	vertical-rl rtl inside vertical-lr rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	vertical-rl rtl inside vertical-lr rtl - Percentages absolutize the computed value when overconstrained
+getComputedStyle-insets-absolute.html	vertical-rl rtl inside vertical-lr rtl - Percentages are absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-rl rtl inside vertical-lr rtl - Pixels resolve as-is
+getComputedStyle-insets-absolute.html	vertical-rl rtl inside vertical-lr rtl - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-absolute.html	vertical-rl rtl inside vertical-lr rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-rl rtl inside vertical-lr rtl - calc() is absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-rl rtl inside vertical-rl ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	vertical-rl rtl inside vertical-rl ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	vertical-rl rtl inside vertical-rl ltr - Percentages absolutize the computed value when overconstrained
+getComputedStyle-insets-absolute.html	vertical-rl rtl inside vertical-rl ltr - Percentages are absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-rl rtl inside vertical-rl ltr - Pixels resolve as-is
+getComputedStyle-insets-absolute.html	vertical-rl rtl inside vertical-rl ltr - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-absolute.html	vertical-rl rtl inside vertical-rl ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-rl rtl inside vertical-rl ltr - calc() is absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-rl rtl inside vertical-rl rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	vertical-rl rtl inside vertical-rl rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-absolute.html	vertical-rl rtl inside vertical-rl rtl - Percentages absolutize the computed value when overconstrained
+getComputedStyle-insets-absolute.html	vertical-rl rtl inside vertical-rl rtl - Percentages are absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-rl rtl inside vertical-rl rtl - Pixels resolve as-is
+getComputedStyle-insets-absolute.html	vertical-rl rtl inside vertical-rl rtl - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-absolute.html	vertical-rl rtl inside vertical-rl rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-absolute.html	vertical-rl rtl inside vertical-rl rtl - calc() is absolutized into pixels
+getComputedStyle-insets-fixed.html	horizontal-tb ltr inside horizontal-tb ltr - Pixels resolve as-is
+getComputedStyle-insets-fixed.html	horizontal-tb ltr inside horizontal-tb ltr - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-fixed.html	horizontal-tb ltr inside horizontal-tb ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-fixed.html	horizontal-tb ltr inside horizontal-tb rtl - Pixels resolve as-is
+getComputedStyle-insets-fixed.html	horizontal-tb ltr inside horizontal-tb rtl - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-fixed.html	horizontal-tb ltr inside horizontal-tb rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-fixed.html	horizontal-tb ltr inside vertical-lr ltr - Pixels resolve as-is
+getComputedStyle-insets-fixed.html	horizontal-tb ltr inside vertical-lr ltr - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-fixed.html	horizontal-tb ltr inside vertical-lr ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-fixed.html	horizontal-tb ltr inside vertical-lr rtl - Pixels resolve as-is
+getComputedStyle-insets-fixed.html	horizontal-tb ltr inside vertical-lr rtl - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-fixed.html	horizontal-tb ltr inside vertical-lr rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-fixed.html	horizontal-tb ltr inside vertical-rl ltr - Pixels resolve as-is
+getComputedStyle-insets-fixed.html	horizontal-tb ltr inside vertical-rl ltr - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-fixed.html	horizontal-tb ltr inside vertical-rl ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-fixed.html	horizontal-tb ltr inside vertical-rl rtl - Pixels resolve as-is
+getComputedStyle-insets-fixed.html	horizontal-tb ltr inside vertical-rl rtl - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-fixed.html	horizontal-tb ltr inside vertical-rl rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-fixed.html	horizontal-tb rtl inside horizontal-tb ltr - Pixels resolve as-is
+getComputedStyle-insets-fixed.html	horizontal-tb rtl inside horizontal-tb ltr - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-fixed.html	horizontal-tb rtl inside horizontal-tb ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-fixed.html	horizontal-tb rtl inside horizontal-tb rtl - Pixels resolve as-is
+getComputedStyle-insets-fixed.html	horizontal-tb rtl inside horizontal-tb rtl - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-fixed.html	horizontal-tb rtl inside horizontal-tb rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-fixed.html	horizontal-tb rtl inside vertical-lr ltr - Pixels resolve as-is
+getComputedStyle-insets-fixed.html	horizontal-tb rtl inside vertical-lr ltr - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-fixed.html	horizontal-tb rtl inside vertical-lr ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-fixed.html	horizontal-tb rtl inside vertical-lr rtl - Pixels resolve as-is
+getComputedStyle-insets-fixed.html	horizontal-tb rtl inside vertical-lr rtl - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-fixed.html	horizontal-tb rtl inside vertical-lr rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-fixed.html	horizontal-tb rtl inside vertical-rl ltr - Pixels resolve as-is
+getComputedStyle-insets-fixed.html	horizontal-tb rtl inside vertical-rl ltr - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-fixed.html	horizontal-tb rtl inside vertical-rl ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-fixed.html	horizontal-tb rtl inside vertical-rl rtl - Pixels resolve as-is
+getComputedStyle-insets-fixed.html	horizontal-tb rtl inside vertical-rl rtl - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-fixed.html	horizontal-tb rtl inside vertical-rl rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-fixed.html	vertical-lr ltr inside horizontal-tb ltr - Pixels resolve as-is
+getComputedStyle-insets-fixed.html	vertical-lr ltr inside horizontal-tb ltr - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-fixed.html	vertical-lr ltr inside horizontal-tb ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-fixed.html	vertical-lr ltr inside horizontal-tb rtl - Pixels resolve as-is
+getComputedStyle-insets-fixed.html	vertical-lr ltr inside horizontal-tb rtl - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-fixed.html	vertical-lr ltr inside horizontal-tb rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-fixed.html	vertical-lr ltr inside vertical-lr ltr - Pixels resolve as-is
+getComputedStyle-insets-fixed.html	vertical-lr ltr inside vertical-lr ltr - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-fixed.html	vertical-lr ltr inside vertical-lr ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-fixed.html	vertical-lr ltr inside vertical-lr rtl - Pixels resolve as-is
+getComputedStyle-insets-fixed.html	vertical-lr ltr inside vertical-lr rtl - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-fixed.html	vertical-lr ltr inside vertical-lr rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-fixed.html	vertical-lr ltr inside vertical-rl ltr - Pixels resolve as-is
+getComputedStyle-insets-fixed.html	vertical-lr ltr inside vertical-rl ltr - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-fixed.html	vertical-lr ltr inside vertical-rl ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-fixed.html	vertical-lr ltr inside vertical-rl rtl - Pixels resolve as-is
+getComputedStyle-insets-fixed.html	vertical-lr ltr inside vertical-rl rtl - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-fixed.html	vertical-lr ltr inside vertical-rl rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-fixed.html	vertical-lr rtl inside horizontal-tb ltr - Pixels resolve as-is
+getComputedStyle-insets-fixed.html	vertical-lr rtl inside horizontal-tb ltr - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-fixed.html	vertical-lr rtl inside horizontal-tb ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-fixed.html	vertical-lr rtl inside horizontal-tb rtl - Pixels resolve as-is
+getComputedStyle-insets-fixed.html	vertical-lr rtl inside horizontal-tb rtl - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-fixed.html	vertical-lr rtl inside horizontal-tb rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-fixed.html	vertical-lr rtl inside vertical-lr ltr - Pixels resolve as-is
+getComputedStyle-insets-fixed.html	vertical-lr rtl inside vertical-lr ltr - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-fixed.html	vertical-lr rtl inside vertical-lr ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-fixed.html	vertical-lr rtl inside vertical-lr rtl - Pixels resolve as-is
+getComputedStyle-insets-fixed.html	vertical-lr rtl inside vertical-lr rtl - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-fixed.html	vertical-lr rtl inside vertical-lr rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-fixed.html	vertical-lr rtl inside vertical-rl ltr - Pixels resolve as-is
+getComputedStyle-insets-fixed.html	vertical-lr rtl inside vertical-rl ltr - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-fixed.html	vertical-lr rtl inside vertical-rl ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-fixed.html	vertical-lr rtl inside vertical-rl rtl - Pixels resolve as-is
+getComputedStyle-insets-fixed.html	vertical-lr rtl inside vertical-rl rtl - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-fixed.html	vertical-lr rtl inside vertical-rl rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-fixed.html	vertical-rl ltr inside horizontal-tb ltr - Pixels resolve as-is
+getComputedStyle-insets-fixed.html	vertical-rl ltr inside horizontal-tb ltr - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-fixed.html	vertical-rl ltr inside horizontal-tb ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-fixed.html	vertical-rl ltr inside horizontal-tb rtl - Pixels resolve as-is
+getComputedStyle-insets-fixed.html	vertical-rl ltr inside horizontal-tb rtl - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-fixed.html	vertical-rl ltr inside horizontal-tb rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-fixed.html	vertical-rl ltr inside vertical-lr ltr - Pixels resolve as-is
+getComputedStyle-insets-fixed.html	vertical-rl ltr inside vertical-lr ltr - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-fixed.html	vertical-rl ltr inside vertical-lr ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-fixed.html	vertical-rl ltr inside vertical-lr rtl - Pixels resolve as-is
+getComputedStyle-insets-fixed.html	vertical-rl ltr inside vertical-lr rtl - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-fixed.html	vertical-rl ltr inside vertical-lr rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-fixed.html	vertical-rl ltr inside vertical-rl ltr - Pixels resolve as-is
+getComputedStyle-insets-fixed.html	vertical-rl ltr inside vertical-rl ltr - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-fixed.html	vertical-rl ltr inside vertical-rl ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-fixed.html	vertical-rl ltr inside vertical-rl rtl - Pixels resolve as-is
+getComputedStyle-insets-fixed.html	vertical-rl ltr inside vertical-rl rtl - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-fixed.html	vertical-rl ltr inside vertical-rl rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-fixed.html	vertical-rl rtl inside horizontal-tb ltr - Pixels resolve as-is
+getComputedStyle-insets-fixed.html	vertical-rl rtl inside horizontal-tb ltr - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-fixed.html	vertical-rl rtl inside horizontal-tb ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-fixed.html	vertical-rl rtl inside horizontal-tb rtl - Pixels resolve as-is
+getComputedStyle-insets-fixed.html	vertical-rl rtl inside horizontal-tb rtl - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-fixed.html	vertical-rl rtl inside horizontal-tb rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-fixed.html	vertical-rl rtl inside vertical-lr ltr - Pixels resolve as-is
+getComputedStyle-insets-fixed.html	vertical-rl rtl inside vertical-lr ltr - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-fixed.html	vertical-rl rtl inside vertical-lr ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-fixed.html	vertical-rl rtl inside vertical-lr rtl - Pixels resolve as-is
+getComputedStyle-insets-fixed.html	vertical-rl rtl inside vertical-lr rtl - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-fixed.html	vertical-rl rtl inside vertical-lr rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-fixed.html	vertical-rl rtl inside vertical-rl ltr - Pixels resolve as-is
+getComputedStyle-insets-fixed.html	vertical-rl rtl inside vertical-rl ltr - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-fixed.html	vertical-rl rtl inside vertical-rl ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-fixed.html	vertical-rl rtl inside vertical-rl rtl - Pixels resolve as-is
+getComputedStyle-insets-fixed.html	vertical-rl rtl inside vertical-rl rtl - Pixels resolve as-is when overconstrained
+getComputedStyle-insets-fixed.html	vertical-rl rtl inside vertical-rl rtl - Relative lengths are absolutized into pixels
 getComputedStyle-insets-nobox.html	horizontal-tb ltr inside horizontal-tb ltr - If end side is 'auto' and start side is not, 'auto' resolves as-is
 getComputedStyle-insets-nobox.html	horizontal-tb ltr inside horizontal-tb ltr - If opposite sides are 'auto', they resolve as-is
 getComputedStyle-insets-nobox.html	horizontal-tb ltr inside horizontal-tb ltr - If start side is 'auto' and end side is not, 'auto' resolves as-is
@@ -760,6 +1172,762 @@ getComputedStyle-insets-nobox.html	vertical-rl rtl inside vertical-rl rtl - If s
 getComputedStyle-insets-nobox.html	vertical-rl rtl inside vertical-rl rtl - Percentages resolve as-is
 getComputedStyle-insets-nobox.html	vertical-rl rtl inside vertical-rl rtl - Pixels resolve as-is
 getComputedStyle-insets-nobox.html	vertical-rl rtl inside vertical-rl rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-relative.html	horizontal-tb ltr inside horizontal-tb ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	horizontal-tb ltr inside horizontal-tb ltr - If opposite sides are 'auto', they resolve to used value
+getComputedStyle-insets-relative.html	horizontal-tb ltr inside horizontal-tb ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	horizontal-tb ltr inside horizontal-tb rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	horizontal-tb ltr inside horizontal-tb rtl - If opposite sides are 'auto', they resolve to used value
+getComputedStyle-insets-relative.html	horizontal-tb ltr inside horizontal-tb rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	horizontal-tb ltr inside vertical-lr ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	horizontal-tb ltr inside vertical-lr ltr - If opposite sides are 'auto', they resolve to used value
+getComputedStyle-insets-relative.html	horizontal-tb ltr inside vertical-lr ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	horizontal-tb ltr inside vertical-lr rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	horizontal-tb ltr inside vertical-lr rtl - If opposite sides are 'auto', they resolve to used value
+getComputedStyle-insets-relative.html	horizontal-tb ltr inside vertical-lr rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	horizontal-tb ltr inside vertical-rl ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	horizontal-tb ltr inside vertical-rl ltr - If opposite sides are 'auto', they resolve to used value
+getComputedStyle-insets-relative.html	horizontal-tb ltr inside vertical-rl ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	horizontal-tb ltr inside vertical-rl rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	horizontal-tb ltr inside vertical-rl rtl - If opposite sides are 'auto', they resolve to used value
+getComputedStyle-insets-relative.html	horizontal-tb ltr inside vertical-rl rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	horizontal-tb rtl inside horizontal-tb ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	horizontal-tb rtl inside horizontal-tb ltr - If opposite sides are 'auto', they resolve to used value
+getComputedStyle-insets-relative.html	horizontal-tb rtl inside horizontal-tb ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	horizontal-tb rtl inside horizontal-tb rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	horizontal-tb rtl inside horizontal-tb rtl - If opposite sides are 'auto', they resolve to used value
+getComputedStyle-insets-relative.html	horizontal-tb rtl inside horizontal-tb rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	horizontal-tb rtl inside vertical-lr ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	horizontal-tb rtl inside vertical-lr ltr - If opposite sides are 'auto', they resolve to used value
+getComputedStyle-insets-relative.html	horizontal-tb rtl inside vertical-lr ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	horizontal-tb rtl inside vertical-lr rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	horizontal-tb rtl inside vertical-lr rtl - If opposite sides are 'auto', they resolve to used value
+getComputedStyle-insets-relative.html	horizontal-tb rtl inside vertical-lr rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	horizontal-tb rtl inside vertical-rl ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	horizontal-tb rtl inside vertical-rl ltr - If opposite sides are 'auto', they resolve to used value
+getComputedStyle-insets-relative.html	horizontal-tb rtl inside vertical-rl ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	horizontal-tb rtl inside vertical-rl rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	horizontal-tb rtl inside vertical-rl rtl - If opposite sides are 'auto', they resolve to used value
+getComputedStyle-insets-relative.html	horizontal-tb rtl inside vertical-rl rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	vertical-lr ltr inside horizontal-tb ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	vertical-lr ltr inside horizontal-tb ltr - If opposite sides are 'auto', they resolve to used value
+getComputedStyle-insets-relative.html	vertical-lr ltr inside horizontal-tb ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	vertical-lr ltr inside horizontal-tb rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	vertical-lr ltr inside horizontal-tb rtl - If opposite sides are 'auto', they resolve to used value
+getComputedStyle-insets-relative.html	vertical-lr ltr inside horizontal-tb rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	vertical-lr ltr inside vertical-lr ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	vertical-lr ltr inside vertical-lr ltr - If opposite sides are 'auto', they resolve to used value
+getComputedStyle-insets-relative.html	vertical-lr ltr inside vertical-lr ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	vertical-lr ltr inside vertical-lr rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	vertical-lr ltr inside vertical-lr rtl - If opposite sides are 'auto', they resolve to used value
+getComputedStyle-insets-relative.html	vertical-lr ltr inside vertical-lr rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	vertical-lr ltr inside vertical-rl ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	vertical-lr ltr inside vertical-rl ltr - If opposite sides are 'auto', they resolve to used value
+getComputedStyle-insets-relative.html	vertical-lr ltr inside vertical-rl ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	vertical-lr ltr inside vertical-rl rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	vertical-lr ltr inside vertical-rl rtl - If opposite sides are 'auto', they resolve to used value
+getComputedStyle-insets-relative.html	vertical-lr ltr inside vertical-rl rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	vertical-lr rtl inside horizontal-tb ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	vertical-lr rtl inside horizontal-tb ltr - If opposite sides are 'auto', they resolve to used value
+getComputedStyle-insets-relative.html	vertical-lr rtl inside horizontal-tb ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	vertical-lr rtl inside horizontal-tb rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	vertical-lr rtl inside horizontal-tb rtl - If opposite sides are 'auto', they resolve to used value
+getComputedStyle-insets-relative.html	vertical-lr rtl inside horizontal-tb rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	vertical-lr rtl inside vertical-lr ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	vertical-lr rtl inside vertical-lr ltr - If opposite sides are 'auto', they resolve to used value
+getComputedStyle-insets-relative.html	vertical-lr rtl inside vertical-lr ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	vertical-lr rtl inside vertical-lr rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	vertical-lr rtl inside vertical-lr rtl - If opposite sides are 'auto', they resolve to used value
+getComputedStyle-insets-relative.html	vertical-lr rtl inside vertical-lr rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	vertical-lr rtl inside vertical-rl ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	vertical-lr rtl inside vertical-rl ltr - If opposite sides are 'auto', they resolve to used value
+getComputedStyle-insets-relative.html	vertical-lr rtl inside vertical-rl ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	vertical-lr rtl inside vertical-rl rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	vertical-lr rtl inside vertical-rl rtl - If opposite sides are 'auto', they resolve to used value
+getComputedStyle-insets-relative.html	vertical-lr rtl inside vertical-rl rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	vertical-rl ltr inside horizontal-tb ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	vertical-rl ltr inside horizontal-tb ltr - If opposite sides are 'auto', they resolve to used value
+getComputedStyle-insets-relative.html	vertical-rl ltr inside horizontal-tb ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	vertical-rl ltr inside horizontal-tb rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	vertical-rl ltr inside horizontal-tb rtl - If opposite sides are 'auto', they resolve to used value
+getComputedStyle-insets-relative.html	vertical-rl ltr inside horizontal-tb rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	vertical-rl ltr inside vertical-lr ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	vertical-rl ltr inside vertical-lr ltr - If opposite sides are 'auto', they resolve to used value
+getComputedStyle-insets-relative.html	vertical-rl ltr inside vertical-lr ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	vertical-rl ltr inside vertical-lr rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	vertical-rl ltr inside vertical-lr rtl - If opposite sides are 'auto', they resolve to used value
+getComputedStyle-insets-relative.html	vertical-rl ltr inside vertical-lr rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	vertical-rl ltr inside vertical-rl ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	vertical-rl ltr inside vertical-rl ltr - If opposite sides are 'auto', they resolve to used value
+getComputedStyle-insets-relative.html	vertical-rl ltr inside vertical-rl ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	vertical-rl ltr inside vertical-rl rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	vertical-rl ltr inside vertical-rl rtl - If opposite sides are 'auto', they resolve to used value
+getComputedStyle-insets-relative.html	vertical-rl ltr inside vertical-rl rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	vertical-rl rtl inside horizontal-tb ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	vertical-rl rtl inside horizontal-tb ltr - If opposite sides are 'auto', they resolve to used value
+getComputedStyle-insets-relative.html	vertical-rl rtl inside horizontal-tb ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	vertical-rl rtl inside horizontal-tb rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	vertical-rl rtl inside horizontal-tb rtl - If opposite sides are 'auto', they resolve to used value
+getComputedStyle-insets-relative.html	vertical-rl rtl inside horizontal-tb rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	vertical-rl rtl inside vertical-lr ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	vertical-rl rtl inside vertical-lr ltr - If opposite sides are 'auto', they resolve to used value
+getComputedStyle-insets-relative.html	vertical-rl rtl inside vertical-lr ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	vertical-rl rtl inside vertical-lr rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	vertical-rl rtl inside vertical-lr rtl - If opposite sides are 'auto', they resolve to used value
+getComputedStyle-insets-relative.html	vertical-rl rtl inside vertical-lr rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	vertical-rl rtl inside vertical-rl ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	vertical-rl rtl inside vertical-rl ltr - If opposite sides are 'auto', they resolve to used value
+getComputedStyle-insets-relative.html	vertical-rl rtl inside vertical-rl ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	vertical-rl rtl inside vertical-rl rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value
+getComputedStyle-insets-relative.html	vertical-rl rtl inside vertical-rl rtl - If opposite sides are 'auto', they resolve to used value
+getComputedStyle-insets-relative.html	vertical-rl rtl inside vertical-rl rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value
+getComputedStyle-insets-static.html	horizontal-tb ltr inside horizontal-tb ltr - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	horizontal-tb ltr inside horizontal-tb ltr - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-static.html	horizontal-tb ltr inside horizontal-tb ltr - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	horizontal-tb ltr inside horizontal-tb ltr - Percentages resolve as-is
+getComputedStyle-insets-static.html	horizontal-tb ltr inside horizontal-tb ltr - Pixels resolve as-is
+getComputedStyle-insets-static.html	horizontal-tb ltr inside horizontal-tb ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-static.html	horizontal-tb ltr inside horizontal-tb rtl - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	horizontal-tb ltr inside horizontal-tb rtl - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-static.html	horizontal-tb ltr inside horizontal-tb rtl - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	horizontal-tb ltr inside horizontal-tb rtl - Percentages resolve as-is
+getComputedStyle-insets-static.html	horizontal-tb ltr inside horizontal-tb rtl - Pixels resolve as-is
+getComputedStyle-insets-static.html	horizontal-tb ltr inside horizontal-tb rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-static.html	horizontal-tb ltr inside vertical-lr ltr - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	horizontal-tb ltr inside vertical-lr ltr - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-static.html	horizontal-tb ltr inside vertical-lr ltr - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	horizontal-tb ltr inside vertical-lr ltr - Percentages resolve as-is
+getComputedStyle-insets-static.html	horizontal-tb ltr inside vertical-lr ltr - Pixels resolve as-is
+getComputedStyle-insets-static.html	horizontal-tb ltr inside vertical-lr ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-static.html	horizontal-tb ltr inside vertical-lr rtl - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	horizontal-tb ltr inside vertical-lr rtl - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-static.html	horizontal-tb ltr inside vertical-lr rtl - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	horizontal-tb ltr inside vertical-lr rtl - Percentages resolve as-is
+getComputedStyle-insets-static.html	horizontal-tb ltr inside vertical-lr rtl - Pixels resolve as-is
+getComputedStyle-insets-static.html	horizontal-tb ltr inside vertical-lr rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-static.html	horizontal-tb ltr inside vertical-rl ltr - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	horizontal-tb ltr inside vertical-rl ltr - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-static.html	horizontal-tb ltr inside vertical-rl ltr - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	horizontal-tb ltr inside vertical-rl ltr - Percentages resolve as-is
+getComputedStyle-insets-static.html	horizontal-tb ltr inside vertical-rl ltr - Pixels resolve as-is
+getComputedStyle-insets-static.html	horizontal-tb ltr inside vertical-rl ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-static.html	horizontal-tb ltr inside vertical-rl rtl - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	horizontal-tb ltr inside vertical-rl rtl - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-static.html	horizontal-tb ltr inside vertical-rl rtl - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	horizontal-tb ltr inside vertical-rl rtl - Percentages resolve as-is
+getComputedStyle-insets-static.html	horizontal-tb ltr inside vertical-rl rtl - Pixels resolve as-is
+getComputedStyle-insets-static.html	horizontal-tb ltr inside vertical-rl rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-static.html	horizontal-tb rtl inside horizontal-tb ltr - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	horizontal-tb rtl inside horizontal-tb ltr - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-static.html	horizontal-tb rtl inside horizontal-tb ltr - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	horizontal-tb rtl inside horizontal-tb ltr - Percentages resolve as-is
+getComputedStyle-insets-static.html	horizontal-tb rtl inside horizontal-tb ltr - Pixels resolve as-is
+getComputedStyle-insets-static.html	horizontal-tb rtl inside horizontal-tb ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-static.html	horizontal-tb rtl inside horizontal-tb rtl - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	horizontal-tb rtl inside horizontal-tb rtl - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-static.html	horizontal-tb rtl inside horizontal-tb rtl - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	horizontal-tb rtl inside horizontal-tb rtl - Percentages resolve as-is
+getComputedStyle-insets-static.html	horizontal-tb rtl inside horizontal-tb rtl - Pixels resolve as-is
+getComputedStyle-insets-static.html	horizontal-tb rtl inside horizontal-tb rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-static.html	horizontal-tb rtl inside vertical-lr ltr - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	horizontal-tb rtl inside vertical-lr ltr - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-static.html	horizontal-tb rtl inside vertical-lr ltr - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	horizontal-tb rtl inside vertical-lr ltr - Percentages resolve as-is
+getComputedStyle-insets-static.html	horizontal-tb rtl inside vertical-lr ltr - Pixels resolve as-is
+getComputedStyle-insets-static.html	horizontal-tb rtl inside vertical-lr ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-static.html	horizontal-tb rtl inside vertical-lr rtl - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	horizontal-tb rtl inside vertical-lr rtl - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-static.html	horizontal-tb rtl inside vertical-lr rtl - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	horizontal-tb rtl inside vertical-lr rtl - Percentages resolve as-is
+getComputedStyle-insets-static.html	horizontal-tb rtl inside vertical-lr rtl - Pixels resolve as-is
+getComputedStyle-insets-static.html	horizontal-tb rtl inside vertical-lr rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-static.html	horizontal-tb rtl inside vertical-rl ltr - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	horizontal-tb rtl inside vertical-rl ltr - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-static.html	horizontal-tb rtl inside vertical-rl ltr - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	horizontal-tb rtl inside vertical-rl ltr - Percentages resolve as-is
+getComputedStyle-insets-static.html	horizontal-tb rtl inside vertical-rl ltr - Pixels resolve as-is
+getComputedStyle-insets-static.html	horizontal-tb rtl inside vertical-rl ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-static.html	horizontal-tb rtl inside vertical-rl rtl - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	horizontal-tb rtl inside vertical-rl rtl - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-static.html	horizontal-tb rtl inside vertical-rl rtl - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	horizontal-tb rtl inside vertical-rl rtl - Percentages resolve as-is
+getComputedStyle-insets-static.html	horizontal-tb rtl inside vertical-rl rtl - Pixels resolve as-is
+getComputedStyle-insets-static.html	horizontal-tb rtl inside vertical-rl rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-static.html	vertical-lr ltr inside horizontal-tb ltr - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	vertical-lr ltr inside horizontal-tb ltr - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-static.html	vertical-lr ltr inside horizontal-tb ltr - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	vertical-lr ltr inside horizontal-tb ltr - Percentages resolve as-is
+getComputedStyle-insets-static.html	vertical-lr ltr inside horizontal-tb ltr - Pixels resolve as-is
+getComputedStyle-insets-static.html	vertical-lr ltr inside horizontal-tb ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-static.html	vertical-lr ltr inside horizontal-tb rtl - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	vertical-lr ltr inside horizontal-tb rtl - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-static.html	vertical-lr ltr inside horizontal-tb rtl - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	vertical-lr ltr inside horizontal-tb rtl - Percentages resolve as-is
+getComputedStyle-insets-static.html	vertical-lr ltr inside horizontal-tb rtl - Pixels resolve as-is
+getComputedStyle-insets-static.html	vertical-lr ltr inside horizontal-tb rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-static.html	vertical-lr ltr inside vertical-lr ltr - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	vertical-lr ltr inside vertical-lr ltr - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-static.html	vertical-lr ltr inside vertical-lr ltr - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	vertical-lr ltr inside vertical-lr ltr - Percentages resolve as-is
+getComputedStyle-insets-static.html	vertical-lr ltr inside vertical-lr ltr - Pixels resolve as-is
+getComputedStyle-insets-static.html	vertical-lr ltr inside vertical-lr ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-static.html	vertical-lr ltr inside vertical-lr rtl - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	vertical-lr ltr inside vertical-lr rtl - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-static.html	vertical-lr ltr inside vertical-lr rtl - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	vertical-lr ltr inside vertical-lr rtl - Percentages resolve as-is
+getComputedStyle-insets-static.html	vertical-lr ltr inside vertical-lr rtl - Pixels resolve as-is
+getComputedStyle-insets-static.html	vertical-lr ltr inside vertical-lr rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-static.html	vertical-lr ltr inside vertical-rl ltr - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	vertical-lr ltr inside vertical-rl ltr - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-static.html	vertical-lr ltr inside vertical-rl ltr - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	vertical-lr ltr inside vertical-rl ltr - Percentages resolve as-is
+getComputedStyle-insets-static.html	vertical-lr ltr inside vertical-rl ltr - Pixels resolve as-is
+getComputedStyle-insets-static.html	vertical-lr ltr inside vertical-rl ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-static.html	vertical-lr ltr inside vertical-rl rtl - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	vertical-lr ltr inside vertical-rl rtl - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-static.html	vertical-lr ltr inside vertical-rl rtl - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	vertical-lr ltr inside vertical-rl rtl - Percentages resolve as-is
+getComputedStyle-insets-static.html	vertical-lr ltr inside vertical-rl rtl - Pixels resolve as-is
+getComputedStyle-insets-static.html	vertical-lr ltr inside vertical-rl rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-static.html	vertical-lr rtl inside horizontal-tb ltr - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	vertical-lr rtl inside horizontal-tb ltr - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-static.html	vertical-lr rtl inside horizontal-tb ltr - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	vertical-lr rtl inside horizontal-tb ltr - Percentages resolve as-is
+getComputedStyle-insets-static.html	vertical-lr rtl inside horizontal-tb ltr - Pixels resolve as-is
+getComputedStyle-insets-static.html	vertical-lr rtl inside horizontal-tb ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-static.html	vertical-lr rtl inside horizontal-tb rtl - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	vertical-lr rtl inside horizontal-tb rtl - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-static.html	vertical-lr rtl inside horizontal-tb rtl - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	vertical-lr rtl inside horizontal-tb rtl - Percentages resolve as-is
+getComputedStyle-insets-static.html	vertical-lr rtl inside horizontal-tb rtl - Pixels resolve as-is
+getComputedStyle-insets-static.html	vertical-lr rtl inside horizontal-tb rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-static.html	vertical-lr rtl inside vertical-lr ltr - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	vertical-lr rtl inside vertical-lr ltr - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-static.html	vertical-lr rtl inside vertical-lr ltr - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	vertical-lr rtl inside vertical-lr ltr - Percentages resolve as-is
+getComputedStyle-insets-static.html	vertical-lr rtl inside vertical-lr ltr - Pixels resolve as-is
+getComputedStyle-insets-static.html	vertical-lr rtl inside vertical-lr ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-static.html	vertical-lr rtl inside vertical-lr rtl - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	vertical-lr rtl inside vertical-lr rtl - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-static.html	vertical-lr rtl inside vertical-lr rtl - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	vertical-lr rtl inside vertical-lr rtl - Percentages resolve as-is
+getComputedStyle-insets-static.html	vertical-lr rtl inside vertical-lr rtl - Pixels resolve as-is
+getComputedStyle-insets-static.html	vertical-lr rtl inside vertical-lr rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-static.html	vertical-lr rtl inside vertical-rl ltr - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	vertical-lr rtl inside vertical-rl ltr - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-static.html	vertical-lr rtl inside vertical-rl ltr - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	vertical-lr rtl inside vertical-rl ltr - Percentages resolve as-is
+getComputedStyle-insets-static.html	vertical-lr rtl inside vertical-rl ltr - Pixels resolve as-is
+getComputedStyle-insets-static.html	vertical-lr rtl inside vertical-rl ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-static.html	vertical-lr rtl inside vertical-rl rtl - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	vertical-lr rtl inside vertical-rl rtl - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-static.html	vertical-lr rtl inside vertical-rl rtl - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	vertical-lr rtl inside vertical-rl rtl - Percentages resolve as-is
+getComputedStyle-insets-static.html	vertical-lr rtl inside vertical-rl rtl - Pixels resolve as-is
+getComputedStyle-insets-static.html	vertical-lr rtl inside vertical-rl rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-static.html	vertical-rl ltr inside horizontal-tb ltr - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	vertical-rl ltr inside horizontal-tb ltr - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-static.html	vertical-rl ltr inside horizontal-tb ltr - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	vertical-rl ltr inside horizontal-tb ltr - Percentages resolve as-is
+getComputedStyle-insets-static.html	vertical-rl ltr inside horizontal-tb ltr - Pixels resolve as-is
+getComputedStyle-insets-static.html	vertical-rl ltr inside horizontal-tb ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-static.html	vertical-rl ltr inside horizontal-tb rtl - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	vertical-rl ltr inside horizontal-tb rtl - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-static.html	vertical-rl ltr inside horizontal-tb rtl - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	vertical-rl ltr inside horizontal-tb rtl - Percentages resolve as-is
+getComputedStyle-insets-static.html	vertical-rl ltr inside horizontal-tb rtl - Pixels resolve as-is
+getComputedStyle-insets-static.html	vertical-rl ltr inside horizontal-tb rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-static.html	vertical-rl ltr inside vertical-lr ltr - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	vertical-rl ltr inside vertical-lr ltr - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-static.html	vertical-rl ltr inside vertical-lr ltr - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	vertical-rl ltr inside vertical-lr ltr - Percentages resolve as-is
+getComputedStyle-insets-static.html	vertical-rl ltr inside vertical-lr ltr - Pixels resolve as-is
+getComputedStyle-insets-static.html	vertical-rl ltr inside vertical-lr ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-static.html	vertical-rl ltr inside vertical-lr rtl - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	vertical-rl ltr inside vertical-lr rtl - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-static.html	vertical-rl ltr inside vertical-lr rtl - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	vertical-rl ltr inside vertical-lr rtl - Percentages resolve as-is
+getComputedStyle-insets-static.html	vertical-rl ltr inside vertical-lr rtl - Pixels resolve as-is
+getComputedStyle-insets-static.html	vertical-rl ltr inside vertical-lr rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-static.html	vertical-rl ltr inside vertical-rl ltr - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	vertical-rl ltr inside vertical-rl ltr - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-static.html	vertical-rl ltr inside vertical-rl ltr - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	vertical-rl ltr inside vertical-rl ltr - Percentages resolve as-is
+getComputedStyle-insets-static.html	vertical-rl ltr inside vertical-rl ltr - Pixels resolve as-is
+getComputedStyle-insets-static.html	vertical-rl ltr inside vertical-rl ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-static.html	vertical-rl ltr inside vertical-rl rtl - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	vertical-rl ltr inside vertical-rl rtl - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-static.html	vertical-rl ltr inside vertical-rl rtl - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	vertical-rl ltr inside vertical-rl rtl - Percentages resolve as-is
+getComputedStyle-insets-static.html	vertical-rl ltr inside vertical-rl rtl - Pixels resolve as-is
+getComputedStyle-insets-static.html	vertical-rl ltr inside vertical-rl rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-static.html	vertical-rl rtl inside horizontal-tb ltr - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	vertical-rl rtl inside horizontal-tb ltr - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-static.html	vertical-rl rtl inside horizontal-tb ltr - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	vertical-rl rtl inside horizontal-tb ltr - Percentages resolve as-is
+getComputedStyle-insets-static.html	vertical-rl rtl inside horizontal-tb ltr - Pixels resolve as-is
+getComputedStyle-insets-static.html	vertical-rl rtl inside horizontal-tb ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-static.html	vertical-rl rtl inside horizontal-tb rtl - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	vertical-rl rtl inside horizontal-tb rtl - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-static.html	vertical-rl rtl inside horizontal-tb rtl - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	vertical-rl rtl inside horizontal-tb rtl - Percentages resolve as-is
+getComputedStyle-insets-static.html	vertical-rl rtl inside horizontal-tb rtl - Pixels resolve as-is
+getComputedStyle-insets-static.html	vertical-rl rtl inside horizontal-tb rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-static.html	vertical-rl rtl inside vertical-lr ltr - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	vertical-rl rtl inside vertical-lr ltr - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-static.html	vertical-rl rtl inside vertical-lr ltr - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	vertical-rl rtl inside vertical-lr ltr - Percentages resolve as-is
+getComputedStyle-insets-static.html	vertical-rl rtl inside vertical-lr ltr - Pixels resolve as-is
+getComputedStyle-insets-static.html	vertical-rl rtl inside vertical-lr ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-static.html	vertical-rl rtl inside vertical-lr rtl - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	vertical-rl rtl inside vertical-lr rtl - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-static.html	vertical-rl rtl inside vertical-lr rtl - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	vertical-rl rtl inside vertical-lr rtl - Percentages resolve as-is
+getComputedStyle-insets-static.html	vertical-rl rtl inside vertical-lr rtl - Pixels resolve as-is
+getComputedStyle-insets-static.html	vertical-rl rtl inside vertical-lr rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-static.html	vertical-rl rtl inside vertical-rl ltr - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	vertical-rl rtl inside vertical-rl ltr - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-static.html	vertical-rl rtl inside vertical-rl ltr - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	vertical-rl rtl inside vertical-rl ltr - Percentages resolve as-is
+getComputedStyle-insets-static.html	vertical-rl rtl inside vertical-rl ltr - Pixels resolve as-is
+getComputedStyle-insets-static.html	vertical-rl rtl inside vertical-rl ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-static.html	vertical-rl rtl inside vertical-rl rtl - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	vertical-rl rtl inside vertical-rl rtl - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-static.html	vertical-rl rtl inside vertical-rl rtl - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-static.html	vertical-rl rtl inside vertical-rl rtl - Percentages resolve as-is
+getComputedStyle-insets-static.html	vertical-rl rtl inside vertical-rl rtl - Pixels resolve as-is
+getComputedStyle-insets-static.html	vertical-rl rtl inside vertical-rl rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb ltr inside horizontal-tb ltr - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb ltr inside horizontal-tb ltr - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb ltr inside horizontal-tb ltr - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb ltr inside horizontal-tb ltr - Pixels resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb ltr inside horizontal-tb ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb ltr inside horizontal-tb rtl - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb ltr inside horizontal-tb rtl - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb ltr inside horizontal-tb rtl - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb ltr inside horizontal-tb rtl - Pixels resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb ltr inside horizontal-tb rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb ltr inside vertical-lr ltr - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb ltr inside vertical-lr ltr - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb ltr inside vertical-lr ltr - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb ltr inside vertical-lr ltr - Pixels resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb ltr inside vertical-lr ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb ltr inside vertical-lr rtl - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb ltr inside vertical-lr rtl - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb ltr inside vertical-lr rtl - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb ltr inside vertical-lr rtl - Pixels resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb ltr inside vertical-lr rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb ltr inside vertical-rl ltr - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb ltr inside vertical-rl ltr - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb ltr inside vertical-rl ltr - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb ltr inside vertical-rl ltr - Pixels resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb ltr inside vertical-rl ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb ltr inside vertical-rl rtl - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb ltr inside vertical-rl rtl - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb ltr inside vertical-rl rtl - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb ltr inside vertical-rl rtl - Pixels resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb ltr inside vertical-rl rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb rtl inside horizontal-tb ltr - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb rtl inside horizontal-tb ltr - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb rtl inside horizontal-tb ltr - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb rtl inside horizontal-tb ltr - Pixels resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb rtl inside horizontal-tb ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb rtl inside horizontal-tb rtl - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb rtl inside horizontal-tb rtl - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb rtl inside horizontal-tb rtl - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb rtl inside horizontal-tb rtl - Pixels resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb rtl inside horizontal-tb rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb rtl inside vertical-lr ltr - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb rtl inside vertical-lr ltr - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb rtl inside vertical-lr ltr - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb rtl inside vertical-lr ltr - Pixels resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb rtl inside vertical-lr ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb rtl inside vertical-lr rtl - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb rtl inside vertical-lr rtl - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb rtl inside vertical-lr rtl - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb rtl inside vertical-lr rtl - Pixels resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb rtl inside vertical-lr rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb rtl inside vertical-rl ltr - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb rtl inside vertical-rl ltr - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb rtl inside vertical-rl ltr - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb rtl inside vertical-rl ltr - Pixels resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb rtl inside vertical-rl ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb rtl inside vertical-rl rtl - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb rtl inside vertical-rl rtl - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb rtl inside vertical-rl rtl - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb rtl inside vertical-rl rtl - Pixels resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	horizontal-tb rtl inside vertical-rl rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr ltr inside horizontal-tb ltr - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr ltr inside horizontal-tb ltr - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr ltr inside horizontal-tb ltr - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr ltr inside horizontal-tb ltr - Pixels resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr ltr inside horizontal-tb ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr ltr inside horizontal-tb rtl - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr ltr inside horizontal-tb rtl - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr ltr inside horizontal-tb rtl - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr ltr inside horizontal-tb rtl - Pixels resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr ltr inside horizontal-tb rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr ltr inside vertical-lr ltr - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr ltr inside vertical-lr ltr - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr ltr inside vertical-lr ltr - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr ltr inside vertical-lr ltr - Pixels resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr ltr inside vertical-lr ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr ltr inside vertical-lr rtl - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr ltr inside vertical-lr rtl - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr ltr inside vertical-lr rtl - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr ltr inside vertical-lr rtl - Pixels resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr ltr inside vertical-lr rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr ltr inside vertical-rl ltr - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr ltr inside vertical-rl ltr - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr ltr inside vertical-rl ltr - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr ltr inside vertical-rl ltr - Pixels resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr ltr inside vertical-rl ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr ltr inside vertical-rl rtl - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr ltr inside vertical-rl rtl - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr ltr inside vertical-rl rtl - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr ltr inside vertical-rl rtl - Pixels resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr ltr inside vertical-rl rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr rtl inside horizontal-tb ltr - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr rtl inside horizontal-tb ltr - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr rtl inside horizontal-tb ltr - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr rtl inside horizontal-tb ltr - Pixels resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr rtl inside horizontal-tb ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr rtl inside horizontal-tb rtl - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr rtl inside horizontal-tb rtl - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr rtl inside horizontal-tb rtl - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr rtl inside horizontal-tb rtl - Pixels resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr rtl inside horizontal-tb rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr rtl inside vertical-lr ltr - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr rtl inside vertical-lr ltr - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr rtl inside vertical-lr ltr - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr rtl inside vertical-lr ltr - Pixels resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr rtl inside vertical-lr ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr rtl inside vertical-lr rtl - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr rtl inside vertical-lr rtl - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr rtl inside vertical-lr rtl - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr rtl inside vertical-lr rtl - Pixels resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr rtl inside vertical-lr rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr rtl inside vertical-rl ltr - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr rtl inside vertical-rl ltr - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr rtl inside vertical-rl ltr - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr rtl inside vertical-rl ltr - Pixels resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr rtl inside vertical-rl ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr rtl inside vertical-rl rtl - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr rtl inside vertical-rl rtl - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr rtl inside vertical-rl rtl - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr rtl inside vertical-rl rtl - Pixels resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-lr rtl inside vertical-rl rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl ltr inside horizontal-tb ltr - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl ltr inside horizontal-tb ltr - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl ltr inside horizontal-tb ltr - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl ltr inside horizontal-tb ltr - Pixels resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl ltr inside horizontal-tb ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl ltr inside horizontal-tb rtl - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl ltr inside horizontal-tb rtl - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl ltr inside horizontal-tb rtl - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl ltr inside horizontal-tb rtl - Pixels resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl ltr inside horizontal-tb rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl ltr inside vertical-lr ltr - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl ltr inside vertical-lr ltr - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl ltr inside vertical-lr ltr - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl ltr inside vertical-lr ltr - Pixels resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl ltr inside vertical-lr ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl ltr inside vertical-lr rtl - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl ltr inside vertical-lr rtl - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl ltr inside vertical-lr rtl - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl ltr inside vertical-lr rtl - Pixels resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl ltr inside vertical-lr rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl ltr inside vertical-rl ltr - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl ltr inside vertical-rl ltr - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl ltr inside vertical-rl ltr - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl ltr inside vertical-rl ltr - Pixels resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl ltr inside vertical-rl ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl ltr inside vertical-rl rtl - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl ltr inside vertical-rl rtl - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl ltr inside vertical-rl rtl - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl ltr inside vertical-rl rtl - Pixels resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl ltr inside vertical-rl rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl rtl inside horizontal-tb ltr - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl rtl inside horizontal-tb ltr - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl rtl inside horizontal-tb ltr - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl rtl inside horizontal-tb ltr - Pixels resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl rtl inside horizontal-tb ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl rtl inside horizontal-tb rtl - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl rtl inside horizontal-tb rtl - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl rtl inside horizontal-tb rtl - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl rtl inside horizontal-tb rtl - Pixels resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl rtl inside horizontal-tb rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl rtl inside vertical-lr ltr - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl rtl inside vertical-lr ltr - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl rtl inside vertical-lr ltr - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl rtl inside vertical-lr ltr - Pixels resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl rtl inside vertical-lr ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl rtl inside vertical-lr rtl - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl rtl inside vertical-lr rtl - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl rtl inside vertical-lr rtl - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl rtl inside vertical-lr rtl - Pixels resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl rtl inside vertical-lr rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl rtl inside vertical-rl ltr - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl rtl inside vertical-rl ltr - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl rtl inside vertical-rl ltr - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl rtl inside vertical-rl ltr - Pixels resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl rtl inside vertical-rl ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl rtl inside vertical-rl rtl - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl rtl inside vertical-rl rtl - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl rtl inside vertical-rl rtl - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl rtl inside vertical-rl rtl - Pixels resolve as-is
+getComputedStyle-insets-sticky-container-for-abspos.html	vertical-rl rtl inside vertical-rl rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky.html	horizontal-tb ltr inside horizontal-tb ltr - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	horizontal-tb ltr inside horizontal-tb ltr - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky.html	horizontal-tb ltr inside horizontal-tb ltr - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	horizontal-tb ltr inside horizontal-tb ltr - Percentages are absolutized into pixels
+getComputedStyle-insets-sticky.html	horizontal-tb ltr inside horizontal-tb ltr - Pixels resolve as-is
+getComputedStyle-insets-sticky.html	horizontal-tb ltr inside horizontal-tb ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky.html	horizontal-tb ltr inside horizontal-tb ltr - calc() is absolutized into pixels
+getComputedStyle-insets-sticky.html	horizontal-tb ltr inside horizontal-tb rtl - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	horizontal-tb ltr inside horizontal-tb rtl - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky.html	horizontal-tb ltr inside horizontal-tb rtl - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	horizontal-tb ltr inside horizontal-tb rtl - Percentages are absolutized into pixels
+getComputedStyle-insets-sticky.html	horizontal-tb ltr inside horizontal-tb rtl - Pixels resolve as-is
+getComputedStyle-insets-sticky.html	horizontal-tb ltr inside horizontal-tb rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky.html	horizontal-tb ltr inside horizontal-tb rtl - calc() is absolutized into pixels
+getComputedStyle-insets-sticky.html	horizontal-tb ltr inside vertical-lr ltr - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	horizontal-tb ltr inside vertical-lr ltr - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky.html	horizontal-tb ltr inside vertical-lr ltr - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	horizontal-tb ltr inside vertical-lr ltr - Percentages are absolutized into pixels
+getComputedStyle-insets-sticky.html	horizontal-tb ltr inside vertical-lr ltr - Pixels resolve as-is
+getComputedStyle-insets-sticky.html	horizontal-tb ltr inside vertical-lr ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky.html	horizontal-tb ltr inside vertical-lr ltr - calc() is absolutized into pixels
+getComputedStyle-insets-sticky.html	horizontal-tb ltr inside vertical-lr rtl - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	horizontal-tb ltr inside vertical-lr rtl - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky.html	horizontal-tb ltr inside vertical-lr rtl - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	horizontal-tb ltr inside vertical-lr rtl - Percentages are absolutized into pixels
+getComputedStyle-insets-sticky.html	horizontal-tb ltr inside vertical-lr rtl - Pixels resolve as-is
+getComputedStyle-insets-sticky.html	horizontal-tb ltr inside vertical-lr rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky.html	horizontal-tb ltr inside vertical-lr rtl - calc() is absolutized into pixels
+getComputedStyle-insets-sticky.html	horizontal-tb ltr inside vertical-rl ltr - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	horizontal-tb ltr inside vertical-rl ltr - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky.html	horizontal-tb ltr inside vertical-rl ltr - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	horizontal-tb ltr inside vertical-rl ltr - Percentages are absolutized into pixels
+getComputedStyle-insets-sticky.html	horizontal-tb ltr inside vertical-rl ltr - Pixels resolve as-is
+getComputedStyle-insets-sticky.html	horizontal-tb ltr inside vertical-rl ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky.html	horizontal-tb ltr inside vertical-rl ltr - calc() is absolutized into pixels
+getComputedStyle-insets-sticky.html	horizontal-tb ltr inside vertical-rl rtl - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	horizontal-tb ltr inside vertical-rl rtl - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky.html	horizontal-tb ltr inside vertical-rl rtl - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	horizontal-tb ltr inside vertical-rl rtl - Percentages are absolutized into pixels
+getComputedStyle-insets-sticky.html	horizontal-tb ltr inside vertical-rl rtl - Pixels resolve as-is
+getComputedStyle-insets-sticky.html	horizontal-tb ltr inside vertical-rl rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky.html	horizontal-tb ltr inside vertical-rl rtl - calc() is absolutized into pixels
+getComputedStyle-insets-sticky.html	horizontal-tb rtl inside horizontal-tb ltr - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	horizontal-tb rtl inside horizontal-tb ltr - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky.html	horizontal-tb rtl inside horizontal-tb ltr - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	horizontal-tb rtl inside horizontal-tb ltr - Percentages are absolutized into pixels
+getComputedStyle-insets-sticky.html	horizontal-tb rtl inside horizontal-tb ltr - Pixels resolve as-is
+getComputedStyle-insets-sticky.html	horizontal-tb rtl inside horizontal-tb ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky.html	horizontal-tb rtl inside horizontal-tb ltr - calc() is absolutized into pixels
+getComputedStyle-insets-sticky.html	horizontal-tb rtl inside horizontal-tb rtl - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	horizontal-tb rtl inside horizontal-tb rtl - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky.html	horizontal-tb rtl inside horizontal-tb rtl - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	horizontal-tb rtl inside horizontal-tb rtl - Percentages are absolutized into pixels
+getComputedStyle-insets-sticky.html	horizontal-tb rtl inside horizontal-tb rtl - Pixels resolve as-is
+getComputedStyle-insets-sticky.html	horizontal-tb rtl inside horizontal-tb rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky.html	horizontal-tb rtl inside horizontal-tb rtl - calc() is absolutized into pixels
+getComputedStyle-insets-sticky.html	horizontal-tb rtl inside vertical-lr ltr - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	horizontal-tb rtl inside vertical-lr ltr - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky.html	horizontal-tb rtl inside vertical-lr ltr - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	horizontal-tb rtl inside vertical-lr ltr - Percentages are absolutized into pixels
+getComputedStyle-insets-sticky.html	horizontal-tb rtl inside vertical-lr ltr - Pixels resolve as-is
+getComputedStyle-insets-sticky.html	horizontal-tb rtl inside vertical-lr ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky.html	horizontal-tb rtl inside vertical-lr ltr - calc() is absolutized into pixels
+getComputedStyle-insets-sticky.html	horizontal-tb rtl inside vertical-lr rtl - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	horizontal-tb rtl inside vertical-lr rtl - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky.html	horizontal-tb rtl inside vertical-lr rtl - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	horizontal-tb rtl inside vertical-lr rtl - Percentages are absolutized into pixels
+getComputedStyle-insets-sticky.html	horizontal-tb rtl inside vertical-lr rtl - Pixels resolve as-is
+getComputedStyle-insets-sticky.html	horizontal-tb rtl inside vertical-lr rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky.html	horizontal-tb rtl inside vertical-lr rtl - calc() is absolutized into pixels
+getComputedStyle-insets-sticky.html	horizontal-tb rtl inside vertical-rl ltr - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	horizontal-tb rtl inside vertical-rl ltr - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky.html	horizontal-tb rtl inside vertical-rl ltr - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	horizontal-tb rtl inside vertical-rl ltr - Percentages are absolutized into pixels
+getComputedStyle-insets-sticky.html	horizontal-tb rtl inside vertical-rl ltr - Pixels resolve as-is
+getComputedStyle-insets-sticky.html	horizontal-tb rtl inside vertical-rl ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky.html	horizontal-tb rtl inside vertical-rl ltr - calc() is absolutized into pixels
+getComputedStyle-insets-sticky.html	horizontal-tb rtl inside vertical-rl rtl - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	horizontal-tb rtl inside vertical-rl rtl - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky.html	horizontal-tb rtl inside vertical-rl rtl - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	horizontal-tb rtl inside vertical-rl rtl - Percentages are absolutized into pixels
+getComputedStyle-insets-sticky.html	horizontal-tb rtl inside vertical-rl rtl - Pixels resolve as-is
+getComputedStyle-insets-sticky.html	horizontal-tb rtl inside vertical-rl rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky.html	horizontal-tb rtl inside vertical-rl rtl - calc() is absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-lr ltr inside horizontal-tb ltr - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	vertical-lr ltr inside horizontal-tb ltr - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky.html	vertical-lr ltr inside horizontal-tb ltr - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	vertical-lr ltr inside horizontal-tb ltr - Percentages are absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-lr ltr inside horizontal-tb ltr - Pixels resolve as-is
+getComputedStyle-insets-sticky.html	vertical-lr ltr inside horizontal-tb ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-lr ltr inside horizontal-tb ltr - calc() is absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-lr ltr inside horizontal-tb rtl - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	vertical-lr ltr inside horizontal-tb rtl - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky.html	vertical-lr ltr inside horizontal-tb rtl - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	vertical-lr ltr inside horizontal-tb rtl - Percentages are absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-lr ltr inside horizontal-tb rtl - Pixels resolve as-is
+getComputedStyle-insets-sticky.html	vertical-lr ltr inside horizontal-tb rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-lr ltr inside horizontal-tb rtl - calc() is absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-lr ltr inside vertical-lr ltr - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	vertical-lr ltr inside vertical-lr ltr - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky.html	vertical-lr ltr inside vertical-lr ltr - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	vertical-lr ltr inside vertical-lr ltr - Percentages are absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-lr ltr inside vertical-lr ltr - Pixels resolve as-is
+getComputedStyle-insets-sticky.html	vertical-lr ltr inside vertical-lr ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-lr ltr inside vertical-lr ltr - calc() is absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-lr ltr inside vertical-lr rtl - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	vertical-lr ltr inside vertical-lr rtl - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky.html	vertical-lr ltr inside vertical-lr rtl - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	vertical-lr ltr inside vertical-lr rtl - Percentages are absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-lr ltr inside vertical-lr rtl - Pixels resolve as-is
+getComputedStyle-insets-sticky.html	vertical-lr ltr inside vertical-lr rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-lr ltr inside vertical-lr rtl - calc() is absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-lr ltr inside vertical-rl ltr - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	vertical-lr ltr inside vertical-rl ltr - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky.html	vertical-lr ltr inside vertical-rl ltr - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	vertical-lr ltr inside vertical-rl ltr - Percentages are absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-lr ltr inside vertical-rl ltr - Pixels resolve as-is
+getComputedStyle-insets-sticky.html	vertical-lr ltr inside vertical-rl ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-lr ltr inside vertical-rl ltr - calc() is absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-lr ltr inside vertical-rl rtl - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	vertical-lr ltr inside vertical-rl rtl - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky.html	vertical-lr ltr inside vertical-rl rtl - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	vertical-lr ltr inside vertical-rl rtl - Percentages are absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-lr ltr inside vertical-rl rtl - Pixels resolve as-is
+getComputedStyle-insets-sticky.html	vertical-lr ltr inside vertical-rl rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-lr ltr inside vertical-rl rtl - calc() is absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-lr rtl inside horizontal-tb ltr - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	vertical-lr rtl inside horizontal-tb ltr - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky.html	vertical-lr rtl inside horizontal-tb ltr - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	vertical-lr rtl inside horizontal-tb ltr - Percentages are absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-lr rtl inside horizontal-tb ltr - Pixels resolve as-is
+getComputedStyle-insets-sticky.html	vertical-lr rtl inside horizontal-tb ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-lr rtl inside horizontal-tb ltr - calc() is absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-lr rtl inside horizontal-tb rtl - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	vertical-lr rtl inside horizontal-tb rtl - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky.html	vertical-lr rtl inside horizontal-tb rtl - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	vertical-lr rtl inside horizontal-tb rtl - Percentages are absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-lr rtl inside horizontal-tb rtl - Pixels resolve as-is
+getComputedStyle-insets-sticky.html	vertical-lr rtl inside horizontal-tb rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-lr rtl inside horizontal-tb rtl - calc() is absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-lr rtl inside vertical-lr ltr - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	vertical-lr rtl inside vertical-lr ltr - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky.html	vertical-lr rtl inside vertical-lr ltr - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	vertical-lr rtl inside vertical-lr ltr - Percentages are absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-lr rtl inside vertical-lr ltr - Pixels resolve as-is
+getComputedStyle-insets-sticky.html	vertical-lr rtl inside vertical-lr ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-lr rtl inside vertical-lr ltr - calc() is absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-lr rtl inside vertical-lr rtl - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	vertical-lr rtl inside vertical-lr rtl - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky.html	vertical-lr rtl inside vertical-lr rtl - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	vertical-lr rtl inside vertical-lr rtl - Percentages are absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-lr rtl inside vertical-lr rtl - Pixels resolve as-is
+getComputedStyle-insets-sticky.html	vertical-lr rtl inside vertical-lr rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-lr rtl inside vertical-lr rtl - calc() is absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-lr rtl inside vertical-rl ltr - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	vertical-lr rtl inside vertical-rl ltr - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky.html	vertical-lr rtl inside vertical-rl ltr - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	vertical-lr rtl inside vertical-rl ltr - Percentages are absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-lr rtl inside vertical-rl ltr - Pixels resolve as-is
+getComputedStyle-insets-sticky.html	vertical-lr rtl inside vertical-rl ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-lr rtl inside vertical-rl ltr - calc() is absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-lr rtl inside vertical-rl rtl - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	vertical-lr rtl inside vertical-rl rtl - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky.html	vertical-lr rtl inside vertical-rl rtl - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	vertical-lr rtl inside vertical-rl rtl - Percentages are absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-lr rtl inside vertical-rl rtl - Pixels resolve as-is
+getComputedStyle-insets-sticky.html	vertical-lr rtl inside vertical-rl rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-lr rtl inside vertical-rl rtl - calc() is absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-rl ltr inside horizontal-tb ltr - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	vertical-rl ltr inside horizontal-tb ltr - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky.html	vertical-rl ltr inside horizontal-tb ltr - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	vertical-rl ltr inside horizontal-tb ltr - Percentages are absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-rl ltr inside horizontal-tb ltr - Pixels resolve as-is
+getComputedStyle-insets-sticky.html	vertical-rl ltr inside horizontal-tb ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-rl ltr inside horizontal-tb ltr - calc() is absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-rl ltr inside horizontal-tb rtl - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	vertical-rl ltr inside horizontal-tb rtl - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky.html	vertical-rl ltr inside horizontal-tb rtl - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	vertical-rl ltr inside horizontal-tb rtl - Percentages are absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-rl ltr inside horizontal-tb rtl - Pixels resolve as-is
+getComputedStyle-insets-sticky.html	vertical-rl ltr inside horizontal-tb rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-rl ltr inside horizontal-tb rtl - calc() is absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-rl ltr inside vertical-lr ltr - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	vertical-rl ltr inside vertical-lr ltr - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky.html	vertical-rl ltr inside vertical-lr ltr - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	vertical-rl ltr inside vertical-lr ltr - Percentages are absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-rl ltr inside vertical-lr ltr - Pixels resolve as-is
+getComputedStyle-insets-sticky.html	vertical-rl ltr inside vertical-lr ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-rl ltr inside vertical-lr ltr - calc() is absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-rl ltr inside vertical-lr rtl - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	vertical-rl ltr inside vertical-lr rtl - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky.html	vertical-rl ltr inside vertical-lr rtl - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	vertical-rl ltr inside vertical-lr rtl - Percentages are absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-rl ltr inside vertical-lr rtl - Pixels resolve as-is
+getComputedStyle-insets-sticky.html	vertical-rl ltr inside vertical-lr rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-rl ltr inside vertical-lr rtl - calc() is absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-rl ltr inside vertical-rl ltr - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	vertical-rl ltr inside vertical-rl ltr - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky.html	vertical-rl ltr inside vertical-rl ltr - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	vertical-rl ltr inside vertical-rl ltr - Percentages are absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-rl ltr inside vertical-rl ltr - Pixels resolve as-is
+getComputedStyle-insets-sticky.html	vertical-rl ltr inside vertical-rl ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-rl ltr inside vertical-rl ltr - calc() is absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-rl ltr inside vertical-rl rtl - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	vertical-rl ltr inside vertical-rl rtl - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky.html	vertical-rl ltr inside vertical-rl rtl - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	vertical-rl ltr inside vertical-rl rtl - Percentages are absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-rl ltr inside vertical-rl rtl - Pixels resolve as-is
+getComputedStyle-insets-sticky.html	vertical-rl ltr inside vertical-rl rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-rl ltr inside vertical-rl rtl - calc() is absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-rl rtl inside horizontal-tb ltr - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	vertical-rl rtl inside horizontal-tb ltr - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky.html	vertical-rl rtl inside horizontal-tb ltr - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	vertical-rl rtl inside horizontal-tb ltr - Percentages are absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-rl rtl inside horizontal-tb ltr - Pixels resolve as-is
+getComputedStyle-insets-sticky.html	vertical-rl rtl inside horizontal-tb ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-rl rtl inside horizontal-tb ltr - calc() is absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-rl rtl inside horizontal-tb rtl - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	vertical-rl rtl inside horizontal-tb rtl - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky.html	vertical-rl rtl inside horizontal-tb rtl - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	vertical-rl rtl inside horizontal-tb rtl - Percentages are absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-rl rtl inside horizontal-tb rtl - Pixels resolve as-is
+getComputedStyle-insets-sticky.html	vertical-rl rtl inside horizontal-tb rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-rl rtl inside horizontal-tb rtl - calc() is absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-rl rtl inside vertical-lr ltr - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	vertical-rl rtl inside vertical-lr ltr - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky.html	vertical-rl rtl inside vertical-lr ltr - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	vertical-rl rtl inside vertical-lr ltr - Percentages are absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-rl rtl inside vertical-lr ltr - Pixels resolve as-is
+getComputedStyle-insets-sticky.html	vertical-rl rtl inside vertical-lr ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-rl rtl inside vertical-lr ltr - calc() is absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-rl rtl inside vertical-lr rtl - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	vertical-rl rtl inside vertical-lr rtl - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky.html	vertical-rl rtl inside vertical-lr rtl - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	vertical-rl rtl inside vertical-lr rtl - Percentages are absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-rl rtl inside vertical-lr rtl - Pixels resolve as-is
+getComputedStyle-insets-sticky.html	vertical-rl rtl inside vertical-lr rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-rl rtl inside vertical-lr rtl - calc() is absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-rl rtl inside vertical-rl ltr - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	vertical-rl rtl inside vertical-rl ltr - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky.html	vertical-rl rtl inside vertical-rl ltr - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	vertical-rl rtl inside vertical-rl ltr - Percentages are absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-rl rtl inside vertical-rl ltr - Pixels resolve as-is
+getComputedStyle-insets-sticky.html	vertical-rl rtl inside vertical-rl ltr - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-rl rtl inside vertical-rl ltr - calc() is absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-rl rtl inside vertical-rl rtl - If end side is 'auto' and start side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	vertical-rl rtl inside vertical-rl rtl - If opposite sides are 'auto', they resolve as-is
+getComputedStyle-insets-sticky.html	vertical-rl rtl inside vertical-rl rtl - If start side is 'auto' and end side is not, 'auto' resolves as-is
+getComputedStyle-insets-sticky.html	vertical-rl rtl inside vertical-rl rtl - Percentages are absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-rl rtl inside vertical-rl rtl - Pixels resolve as-is
+getComputedStyle-insets-sticky.html	vertical-rl rtl inside vertical-rl rtl - Relative lengths are absolutized into pixels
+getComputedStyle-insets-sticky.html	vertical-rl rtl inside vertical-rl rtl - calc() is absolutized into pixels
 getComputedStyle-layout-dependent-removed-ib-sibling.html	getComputedStyle() should return the correct used value for nodes that have had an IB-split sibling removed
 getComputedStyle-layout-dependent-replaced-into-ib-split.html	getComputedStyle() should return used value correctly for nodes just inserted into the document, even if they're in an IB-split
 getComputedStyle-line-height.html	line-height: 1

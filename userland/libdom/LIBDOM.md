@@ -1041,8 +1041,11 @@ Non-HTML elements return numeric zeros, a null offsetParent, a zero rect and an
 empty list of rects without asking the HTML provider; SVG layout is outside
 this slice. Layout counts and
 elapsed microseconds are available through `os64_dom_geometry_stats`, including
-failed attempts. Callback budget checks bracket native work and preserve the
-turn's sticky limit classification. See [D10](../../../docs/design/pending/DOM_D10.md)
+failed attempts. A read that made a layout checks the callback budget at once;
+one answered from a layout already made charges a small fixed weight to the
+binding's work counter, which checks it when the count reaches its threshold
+(internal.h § The work counter). A failed check preserves the turn's sticky
+limit classification. See [D10](../../../docs/design/pending/DOM_D10.md)
 for provider semantics, stack measurements and the browser integration boundary.
 
 ## Intersection observations

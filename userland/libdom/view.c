@@ -18,13 +18,16 @@
 
 static JSClassID media_slot, computed_slot;
 
+/* The work counter (d_work) before a provider call, which throws only when
+ * the last check failed, and after it, by what the call made. */
 static bool budget(os64_dom_t *dom, JSContext *ctx)
 {
-    os64_js_outcome_t outcome;
-    if (os64_js_check_budget(dom->runtime, OS64_JS_ABI_ID, &outcome) == OS64_JS_OK)
-        return true;
-    d_error(ctx, "InvalidStateError", "The view requires a live script budget");
-    return false;
+    return d_work(dom, ctx, 0, "The view requires a live script budget");
+}
+
+static bool budget_after(os64_dom_t *dom, JSContext *ctx, uint64_t layouts)
+{
+    return d_work_after_layout(dom, ctx, layouts, "The view requires a live script budget");
 }
 
 static uint64_t add_count(uint64_t a, uint64_t b)
@@ -155,7 +158,7 @@ static JSValue view_scroll_to(os64_dom_t *dom, JSContext *ctx, double x, double 
     bool ready = dom->view.scroll(dom->view.opaque, x, y, &cost);
     d_provider_leave(dom);
     charge(dom, cost.layouts, cost.elapsed_us);
-    if (!budget(dom, ctx) || !d_require_active(dom, ctx)) return JS_EXCEPTION;
+    if (!budget_after(dom, ctx, cost.layouts) || !d_require_active(dom, ctx)) return JS_EXCEPTION;
     if (!ready) return d_error(ctx, "InvalidStateError", "A current layout could not be produced");
     return JS_UNDEFINED;
 }
@@ -278,7 +281,7 @@ static int snapshot_of(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *
     bool ready = dom->computed(dom->computed_opaque, element, s);
     d_provider_leave(dom);
     charge(dom, s->layouts, s->elapsed_us);
-    if (!budget(dom, ctx) || !d_require_active(dom, ctx)) return -1;
+    if (!budget_after(dom, ctx, s->layouts) || !d_require_active(dom, ctx)) return -1;
     if (s->refused) {
         d_error(ctx, "QuotaExceededError", "No room for a computed style");
         return -1;
@@ -1056,7 +1059,7 @@ static JSValue element_scroll_to(os64_dom_t *dom, JSContext *ctx, const os64_htm
     bool ready = dom->view.scroll_element(dom->view.opaque, element, x, y, by, &cost);
     d_provider_leave(dom);
     charge(dom, cost.layouts, cost.elapsed_us);
-    if (!budget(dom, ctx) || !d_require_active(dom, ctx)) return JS_EXCEPTION;
+    if (!budget_after(dom, ctx, cost.layouts) || !d_require_active(dom, ctx)) return JS_EXCEPTION;
     if (!ready) return d_error(ctx, "InvalidStateError", "A current layout could not be produced");
     return JS_UNDEFINED;
 }

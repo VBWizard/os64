@@ -72,7 +72,7 @@ args.logs.mkdir(parents=True,exist_ok=True)
 SUITE='bash tools/test_dom_host.sh --core'
 SUITE_TIMEOUT=2400
 PROBE_SECONDS='45'
-PROBES={'base':'--mutants','reclaim':'--reclaim','events':'--events','realms':'--realms','turn':'--canvas','fullscreen':'--fullscreen','mse':'--mse','messages':'--frame-message','made':'--made-write','birth':'--frame-birth-cases','methods':'--classic-methods','sheets':'--sheet-rules','names':'--name-only','members':'--members','scroll':'--scroll'}
+PROBES={'base':'--mutants','reclaim':'--reclaim','events':'--events','realms':'--realms','turn':'--canvas','fullscreen':'--fullscreen','mse':'--mse','messages':'--frame-message','made':'--made-write','birth':'--frame-birth-cases','methods':'--classic-methods','sheets':'--sheet-rules','names':'--name-only','members':'--members','scroll':'--scroll','jobs':'--browser-jobs'}
 
 # Each mutation breaks a separately specified visible rule; it does not supply
 # replacement expectations derived from the library's implementation.
@@ -838,6 +838,9 @@ mutants = [
      'if (need > STYLE_MAX || out->used + need > STYLE_MAX) {', 'if (need > STYLE_MAX) {'),
     ('split-never', 'scroll', 'style',
      'else if (valid > 0 && count > 0 && !target.custom)', 'else if (false)'),
+    # The work counter: a check is never reached, or made at every call.
+    ('work-threshold-never', 'jobs', 'core', 'if (units < left) {', 'if (true) {'),
+    ('work-always-reads', 'jobs', 'core', 'if (units < left) {', 'if (false) {'),
 ]
 
 # Runtime output is bounded independently of compiler object sizes. Never read
