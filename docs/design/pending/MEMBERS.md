@@ -1619,8 +1619,8 @@ what follows is what the code does.
   as for any root. In an XML document both setHTMLUnsafe and innerHTML
   parse HTML, where Chrome parses innerHTML's markup as XML.
 - **What a page sees.** A document's own `<template shadowrootmode>` stays
-  an ordinary template, as before the slice: the document parser's
-  declarative roots are the arc's next slice.
+  an ordinary template, as before the slice: the document parser makes
+  no declarative roots (DEBTS.md).
 
 ## The first round's questions, as answered (R6)
 
