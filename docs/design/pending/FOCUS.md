@@ -449,10 +449,11 @@ of white outside it), inside the border box of a text field, over the
 border's outer 2px, whether the field is the native well or a box of the
 page's own (a background, a border, a radius, `appearance: none`: the
 kit's m4 and m11 captures), and across the outline edge otherwise, its
-corners the box's radius plus the growth. Where a widget is drawn over the box (a button the face draws,
-a checkbox), the dark ring lies wholly outside the border box at least, so
-the widget does not cover it; Chrome draws a button's inside, over its
-border, which yonder's widget would hide.
+corners the box's radius plus the growth. Where a widget is drawn over
+the box (a button the face draws, a checkbox), the dark ring lies wholly
+outside the border box at least, so the widget does not cover it; Chrome
+draws a button's inside, over its border, which yonder's widget would
+hide.
 An author's `outline: none` takes it away, an author's outline draws in its
 place, and an inline box's pieces each get a ring (one round all of them is
 a DEBTS row).
