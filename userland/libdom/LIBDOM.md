@@ -1165,11 +1165,14 @@ no-quirks document does in any page, as other browsers' does.
 `window` did not find: a bare name, `typeof`, `window.x`, `window['x']`,
 `globalThis.x`. It does not hear `in`, `hasOwnProperty` or a descriptor
 ask; those are the question census's (below). In a cluster, where `window`
-and `self` are the window's proxy, the
-proxy tells the hook what a lookup through it missed when the window
-asking is the window itself; another frame's reach for it is not that
-window's census. The hook hears the name before the lookup answers, and the answer
-(undefined, or the ReferenceError) is unchanged, so feature detection sees
+and `self` are the window's proxy, the proxy tells the window's hook what
+a lookup through it missed, whichever same-origin window's script looked
+(`frames[0].x`, `parent.x`), while the census is on in the window read,
+the reading script's and the one the read runs in (dom.h,
+`os64_dom_set_global_miss`, says which; `d_census_script_listens`); a
+window of another origin refuses the lookup. The hook hears the name
+before the lookup answers, and the answer (undefined, or the
+ReferenceError) is unchanged, so feature detection sees
 what it always saw. It must not enter JS. The engine side is libjs patch
 0008. Yonder's page file is the consumer
 ([YONDER_DIAGNOSTICS.md](../../../docs/design/pending/YONDER_DIAGNOSTICS.md)).
@@ -1183,20 +1186,33 @@ constructor on `window` and its `prototype`, the objects there when the
 hook is installed (before a page runs, so the platform's and the
 language's, and none of the page's). The hook hears the interface's name
 (`Navigator`, the constructor's name on window), the member's, and
-whether the object was the constructor itself. A lookup on any other
-object is not heard, an element's, an event's, or one whose chain passes
-through a watched object, nor is a lookup that starts at a watched object
-for another receiver (a proxy's or an exotic object's forward, `super`),
-and neither are `in`, `hasOwnProperty` and a descriptor ask (the question
-census's), nor a lookup
-made by another window's script. The answer is unchanged, the hook must
+whether the object was the constructor itself. An instance of a platform
+interface (an object whose immediate prototype is a watched prototype, a
+2D context, a `DOMPoint`) is heard as that interface, a page's
+`Object.create` over the prototype included, unless it is a node or an
+event, a style declaration, an instance of an interface with named
+properties, or the language's (classic.c § THE INSTANCES; libdom marks
+the prototype for its instances, libjs patch 0064). A lookup on any other
+object is not heard, an element's, an event's, a page's subclass's, or
+one whose chain passes through a watched object further up, nor is a
+lookup that starts at a watched object for another receiver (a proxy's or
+an exotic object's forward, `super`), save one that begins at an exotic
+prototype for a receiver whose plain chain reaches it without the name,
+which the engine hears as that receiver's (libjs CONTRACT.md, the resumed
+walk), and neither are `in`, `hasOwnProperty` and a descriptor ask (the
+question census's). A lookup by another same-origin window's script is heard by
+the hook of the window that made the object (libjs patch 0064), while the
+census is on in the three windows dom.h names (`os64_dom_set_global_miss`).
+The answer is unchanged, the hook must
 not enter JS, and it is heard only while the global-miss hook is set.
 libdom marks each watched object for the engine (libjs patch 0052) and
 keeps a table, sorted by address, of what each is heard as (`DCensus`,
-classic.c); installing the hook again makes a new table, and the binding's
-end frees it. A framed window's `location` forwards its lookups to the
-object behind it, where the engine hears nothing for it, so its forward
-tells the miss itself (`location_get`, `d_member_miss_heard`).
+classic.c), holding only objects its own realm made; installing the hook
+again makes a new table, a departure's finish clears every hook and the
+table (`d_member_census_detach`), and the binding's end frees it. A framed
+window's `location` forwards its lookups to the object behind it, where
+the engine hears nothing for it, so its forward tells the miss itself to
+the location's window (`location_get`, `d_member_miss_heard`).
 
 ## The question census
 
@@ -1215,14 +1231,28 @@ query, `propertyIsEnumerable`) answering no for a name nothing on the
 object's chain has: `navigator.hasOwnProperty('userAgent')` is no in every
 browser, the name being the prototype's, and is not heard. The engine
 hears it where the page asks (libjs patch 0063), after the answer, which
-is unchanged, and the window's own proxy is heard as `window`. Not heard:
-a page's own object (a `Proxy` over a watched one among them), a chain a
-page's `Proxy` answers for, an object whose chain passes through a watched
-one, and a question asked by another window's script, judged as the
-listing census judges who lists (below). libdom's own forwards (the window
-proxy's and a framed `location`'s reads) are lookups and stay on the miss
-hooks. Both hooks are heard only while the global-miss hook is set, must
-not enter JS, and are cleared when the binding ends.
+is unchanged. A window's proxy is heard as that window's `window`,
+whichever same-origin window's script asks: every proxy carries the
+engine's member mark from birth (`d_window_proxy`), and libdom answers a
+question about one for the window it names now, through that window's
+hooks (classic.c `census_proxy_window`), once that window's global-miss
+hook is set, whichever window made the proxy: a context's proxy keeps the
+realm of its first window for life, and when that realm has no hooks the
+engine hands the question or listing to the asking script's realm (libjs
+patch 0064, `js_census_hearer`), whose hooks answer it the same way. A
+question about an instance of a watched interface is heard as that
+interface, as its miss is (§ The member census). A question about
+another window's watched object is heard by that window's hooks, and a
+question about a window or a watched object only for a script of that
+window's origin (classic.c `census_asker_may`). Not heard: a page's own
+object (a `Proxy` over a watched one among them), a chain a page's `Proxy`
+answers for, an object whose chain passes through a watched one further
+up than its immediate prototype, and any question from a script of
+another origin, which is refused or, for an object it may reach (a frame's
+guarded `location`), heard by neither window. libdom's own forwards (the
+window proxy's and a framed `location`'s reads) are lookups and stay on
+the miss hooks. Both hooks are heard only while the global-miss hook is
+set, must not enter JS, and are cleared when the binding ends.
 
 ## The listing census
 
@@ -1235,13 +1265,18 @@ the language's JSON for a page's call (`Response.json(navigator)`), which
 lists as `JSON.stringify` does. A script libdom runs in the page's window
 for its own implementation counts as the page's, as its reads do. Not
 heard: a listing of symbols alone, libdom's own enumerations with
-`JS_GetOwnPropertyNames` (making the census is one), another window's
-script's, and a builtin called with no script on the stack, which is how
+`JS_GetOwnPropertyNames` (making the census is one), a script of another
+origin (whose listing of a window or its `location` is only the names any
+origin may reach), and a
+builtin called with no script on the stack, which is how
 a builtin a page gave a promise or a timer as its callback runs
 (`Promise.resolve(navigator).then(Object.keys)`) and looks to the engine
 like libdom's own call. The same holds for the questions the two ask
-hooks hear. The engine hears a listing (libjs patch 0063)
-and gives libdom the object, while the global-miss hook is set; the
+hooks hear. A listing of another same-origin window, through its proxy,
+is heard as that window's `Window` by its hook, and one of another
+window's watched object by that window's hook. The engine hears a listing
+(libjs patch 0063) and gives libdom the object, while the global-miss
+hook is set; the
 watched objects are named only while the member hook is installed, since
 the table is that hook's. The hook must not enter JS.
 

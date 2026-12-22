@@ -74,6 +74,15 @@ typedef struct {
     const float *const *planes;
 } LiveProbe;
 static LiveProbe live_probe;
+/* The census over Web Audio: each member line heard, said on stderr. */
+static unsigned audio_census_heard;
+static void audio_census_global(void *opaque, const char *name) { (void)opaque; (void)name; }
+static void audio_census_member(void *opaque, const char *interface, const char *name, bool statics)
+{
+    (void)opaque;
+    fprintf(stderr, "Web Audio: the census heard %s%s%s\n", interface, statics ? "::" : ".", name);
+    audio_census_heard++;
+}
 
 static void *probe_context_open(void) { live_probe.open = true; return &live_probe; }
 static void probe_context_close(void *ctx)
@@ -199,6 +208,12 @@ static void audio_live_cases(void)
         "[AudioContext.prototype.createBufferSource,'createBufferSource']]){"
         "let t=String(fn);assert(t==='function '+name+'() {\\n    [native code]\\n}',t)}",
         "Web Audio prints as native functions");
+    /* Web Audio is the browser's own script in the page's window: running
+     * a context and a source through to the source's end leaves the census
+     * no instance line (libjs patch 0064, classic.c § THE INSTANCES). */
+    audio_census_heard = 0;
+    os64_dom_set_global_miss(f.binding, audio_census_global, NULL);
+    os64_dom_set_member_miss(f.binding, audio_census_member, NULL);
     media_script(&f, "globalThis.ac=new AudioContext();assert(ac.state==='suspended','activation');"
         "globalThis.clip=ac.createBuffer(1,8,16000);globalThis.view=clip.getChannelData(0);"
         "view[0]=.375;globalThis.tone=ac.createBufferSource();tone.buffer=clip;"
@@ -224,6 +239,9 @@ static void audio_live_cases(void)
         "assert(ac.state==='running','resumed');", "suspend and resume");
     live_probe.done = true;
     (void)os64_dom_media_turn(f.binding);
+    check(audio_census_heard == 0, "Web Audio: a context and a source run to its end leave no census line");
+    os64_dom_set_member_miss(f.binding, NULL, NULL);
+    os64_dom_set_global_miss(f.binding, NULL, NULL);
     os64_dom_set_audio_source_duration(f.binding, NULL);
     media_script(&f, "const next=ac.createBufferSource();next.buffer=clip;next.start(0,0,undefined);",
                  "an explicitly undefined duration uses the unbounded start");

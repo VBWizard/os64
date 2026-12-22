@@ -1557,11 +1557,7 @@ static void departure_detach(os64_dom_t *dom)
     os64_memset(&dom->history_host, 0, sizeof(dom->history_host));
     dom->intersections_provider = NULL; dom->intersections_opaque = NULL;
     dom->resizes_provider = NULL; dom->resizes_opaque = NULL;
-    os64_dom_set_global_miss(dom, NULL, NULL);
-    os64_dom_set_member_miss(dom, NULL, NULL);
-    os64_dom_set_member_listed(dom, NULL, NULL);
-    os64_dom_set_global_asked(dom, NULL, NULL);
-    os64_dom_set_member_asked(dom, NULL, NULL);
+    d_member_census_detach(dom);
 }
 
 static bool child_runtime_failed(os64_js_status_t status)

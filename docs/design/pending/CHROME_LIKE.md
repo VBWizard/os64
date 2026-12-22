@@ -985,23 +985,30 @@ Navigator.connection` for a member of an instance or a prototype, and
 
 The engine hears it (libjs patch 0052, after 0008's global census): libdom
 marks the objects it watches, and a lookup on a marked object itself (its
-receiver, not a forward from another object) that runs off the end of its
-chain is handed to libdom with the object, behind the
+receiver, not a forward from another object; patch 0064 counts the
+engine's field read resuming the lookup at an exotic prototype as the
+receiver's own) that runs off the end of its chain is handed to libdom
+with the object, behind the
 global census's one test on the lookup path, so with diagnostics off a
 lookup costs what it did, and libdom installs nothing. libdom's table says
 what each marked object is heard as: every constructor on `window` and its
 `prototype` when the census is installed, before the page runs (the
 platform's interfaces and the language's constructors), and `navigator`,
-`screen`, `performance`, `history`, `location` and the document. Elements,
-events, every other object, and the page's own constructors are not
-watched. A framed page's `location` forwards its lookups to the object
-behind it, which the engine hears nothing for, so the forward tells its
-own miss. The engine's own reads are lookups like a page's
-(`JSON.stringify` asking for `toJSON`, a promise asking for `then`), so a
-line says a name was asked for and not found; whether Chrome has it is the
-comparison's to say. yonder leaves out a name a page plainly made up (one with `_` or
-`$` outside an UPPER_CASE constant, or past 64 characters) and puts the
-line together on the stack, so a name heard before allocates nothing.
+`screen`, `performance`, `history`, `location` and the document. An
+instance of a platform interface is heard as its interface (libjs patch
+0064, YONDER_DIAGNOSTICS.md's member census), save elements and every
+other node, events, style declarations, instances of interfaces with
+named properties, and the language's; every other object, and the page's
+own constructors, are not watched. A framed page's `location` forwards
+its lookups to the object behind it, which the engine hears nothing for,
+so the forward tells its own miss. The engine's own reads are lookups
+like a page's (`JSON.stringify` asking for `toJSON`), so a line says a
+name was asked for and not found; whether Chrome has it is the
+comparison's to say. yonder leaves `then` out of member lines, read or
+asked, since the language asks it of every value a promise is resolved
+with, and leaves out a name a page plainly made up (one with `_` or `$`
+outside an UPPER_CASE constant, or past 64 characters); it puts the line
+together on the stack, so a name heard before allocates nothing.
 YONDER_DIAGNOSTICS.md's paragraph on the member census says what is
 counted and what is not.
 
@@ -1011,7 +1018,10 @@ on its lines, and nothing of a page's script is read. A page's questions
 and its listings are heard apart, on lines of a kind of their own and on
 a fact line, as CL.34 says. Tests: the DOM host's
 `member-miss` part (each watched object, a prototype, a constructor, the
-language's, and what is not heard, a forwarded lookup among them),
+language's, an instance of each kind heard and left out, every
+constructor on window driven against the engine's own list of the
+language's prototypes, and what is not heard, a forwarded lookup among
+them),
 yonder's diag case (the record's lines and counts, made-up names left out,
 and a framed page's `location`), and `tools/test_js_prepare.py` (0052's
 placement).
@@ -1230,16 +1240,17 @@ It now hears both, and no answer a page gets changes.
   `values`, `entries`, `getOwnPropertyNames`, `getOwnPropertyDescriptors`,
   `Reflect.ownKeys`, `for-in`, a spread, `Object.assign` and
   `JSON.stringify` list; `getOwnPropertySymbols` does not.
-- **The object asked is the object heard**, as for a read: window (the
-  window's own proxy, from its own script), or a watched object itself;
-  not an object whose chain passes through one, not another window's
-  objects asked about by this window's script, and not a page's `Proxy`
-  over a watched object, which is the page's object. A chain a page's
-  `Proxy` is on is not heard, and none of its traps runs for the census.
-- **The script asking is the window's own.** A builtin runs in the window
-  its method came from, so a frame's `parent.hasOwnProperty('x')` runs in
-  the parent; the engine takes the asker to be the nearest script on the
-  stack, and the parent's record does not hear the frame's question.
+- **A question is heard as a read is**, by the object asked or, for an
+  instance of a watched interface, by that interface, in the census of the
+  window that made it and only for a script of that window's origin
+  (YONDER_DIAGNOSTICS.md says which objects). A page's `Proxy` over a
+  watched object is the page's object, a chain a page's `Proxy` is on is
+  not heard, and none of its traps runs for the census.
+- **A script is asking.** A builtin runs in the window its method came
+  from, so a frame's `parent.hasOwnProperty('x')` runs in the parent, and
+  the parent's census hears it (libjs patch 0064: a window's objects are
+  its own census's whoever asks); a builtin called with no script on the
+  stack is not heard.
 
 The engine hears both (libjs patch 0063, after 0052) where the page asks,
 at the operator and the builtins, once the answer is in hand, behind the
@@ -1261,7 +1272,9 @@ on window by each of its names, on an instance, a prototype and a
 constructor, each answer asserted, each hearing marked a read, a question
 or a listing, a question heard by nobody without an ask hook, and each
 case that is not heard), its `frames-door` part (another window's
-script, each window's reads and questions by their own hooks), yonder's
+script reading, asking and listing a window and its objects, heard by
+that window's hooks both ways; nothing of another origin; a navigated
+frame's kept proxy and a removed frame), yonder's
 diag case (the lines of both kinds, the counts, a made-up member left out
 of either, the fact line as it grows), and `tools/test_js_prepare.py`
 (0063's placement, and that a question never reaches the miss
@@ -1327,13 +1340,12 @@ constructor on window: a read or a question on `SVGCircleElement.prototype`
 is heard as `SVGCircleElement.cx`, and on the constructor as
 `SVGCircleElement::cx`. An element's own read (`circle.cx`) is not heard,
 as no element's is (CL.29): elements are not watched. With the frames'
-switch on, a read on an element interface's prototype is not heard
-either, as `HTMLElement.prototype`'s was not before it: a binding with an
-origin makes `EventTarget.prototype` an exotic object, and a lookup whose
-chain passes it ends there for another receiver, which the engine takes
-for a forward (DEBTS.md). The value interfaces' chains do not pass it, so
-`SVGLength.prototype.unitType` is heard either way, and a question
-(`'r' in SVGCircleElement.prototype`) is heard either way.
+switch on, a binding with an origin makes `EventTarget.prototype` an
+exotic object, and the engine's field read hands a lookup whose chain
+passes it over to it with the first object as the receiver; libjs patch
+0064 takes that for the receiver's own miss, not a forward, so a read on
+an element interface's prototype is heard with the switch on as with it
+off, and so is a question (`'r' in SVGCircleElement.prototype`).
 
 What it costs: every binding, a frame's too, makes 96 more interfaces
 and prototypes. Measured with `tools/frames_cost.sh`'s bench (a page of
@@ -1357,3 +1369,89 @@ with interfaces of its own. The `member-miss` part and yonder's diag case
 hold the census's names, the `modern` part the table's names against
 window, and `tools/test_dom_mutants.py --names` breaks each rule. The
 page to look at is `/tests/pages/svg-interfaces.html`.
+
+### CL.36 The census across a page's windows, and on instances (diagnostics, every agent)
+
+A diagnostic, off unless yonder's diagnostics are on. CL.29 and CL.34's
+census heard a window's own script on that window's objects. It heard
+nothing when a script reached into another window of its page
+(`frame.contentWindow`, `frames[0]`, `parent`, `top`), and nothing when a
+name missed on an instance of a platform interface (a 2D context, a `URL`,
+a `DOMPoint`), which pages feature-test as often as `navigator`. It now
+hears both, and no answer a page gets changes.
+
+- **A window's objects are its own census's.** The engine hands each
+  hearing to the realm that made the object, whichever window's script
+  reached it (libjs patch 0064), so `parent.navigator.x` is a line of the
+  parent's census, and a read or a question through a window proxy is the
+  window it shows now. Heard while the census is on in the script's
+  window, the object's, and the one a builtin of another window runs in
+  when it does the act (dom.h, `os64_dom_set_global_miss`), and only for a
+  script of the window's own
+  origin: a window of another origin refuses a read and a question, and
+  its listing, or its `location`'s, gives only the names any origin may
+  reach, so none of them is a line. A removed or navigated frame's
+  objects are heard while libdom may still enter that window's provider,
+  and its gate alone decides; a
+  removal discards the frame's document and retires its realm, so what a
+  page kept of it is heard for nothing.
+- **An instance of a platform interface is heard as that interface**:
+  `MISSING member CanvasRenderingContext2D.x`, named for the instance's
+  immediate prototype, for a read or a question; its listing is not
+  heard. Left out, each for a reason of its own: nodes and events (a page
+  hangs its own names on them), style declarations (a missing CSS
+  property is the style engine's gap, not a member's), instances of
+  interfaces with named properties (a missing name there is a missing
+  datum), and the language's own. A page's `Object.create` over a
+  platform prototype is heard as an instance, since the engine sees only
+  the immediate prototype; a page's subclass's instance is not.
+- **`then` is no member line**, read or asked: the language asks it of
+  every value a promise is resolved with, and an animation's `ready`
+  resolves with the animation itself.
+
+The engine's part is one bit in a JSObject's existing flags (its size is
+asserted unchanged), set on a prototype by `JS_SetMemberInstancesHeard`;
+`JS_IsLanguagePrototype` names the language's own prototypes; and
+`JS_CensusChainLacks` is the chain test a window proxy's read and a
+framed `location`'s forward ask before they tell a miss, which runs no
+page code. With the frames' switch on, a binding with an origin makes
+`EventTarget.prototype` and the window's prototypes exotic, and the field
+read's walk resumed there is heard as the receiver's own miss (CL.35).
+libdom keeps in each window's table only what its own realm made
+(classic.c § THE MEMBER CENSUS, § THE INSTANCES); YONDER_DIAGNOSTICS.md
+says what is counted and what is not.
+
+The browser's own scripts make no instance line: a stream piped to its
+end, a `Response` and a `Blob` read to their ends, and a live
+`AudioContext` with a source run to its end leave the census empty.
+`OfflineAudioContext` is not in this tree, so an offline render is not
+among them.
+
+What it costs, measured on the host (one script reading a missing name a
+million times, `-O2`, no sanitizers, the census on): a plain object's
+miss costs what it did, about 9 ns more than a hit; an instance's miss,
+which was 10 to 16 ns more than a hit while the census did not watch it,
+is about 140 ns more, as a watched object's has been (about 135 ns),
+since each heard miss puts its line together and looks it up in the
+record's table. A repeated miss allocates nothing (a page's first miss
+of a name adds its line) and reads no clock.
+
+Tests: `tools/test_js_prepare.py` (0064's placement and pins); the DOM
+host's `member-miss` part (each kind of instance heard and left out, the
+language's prototypes driven from every constructor on window with some
+of each side pinned by name, `JSON.stringify`'s `toJSON` on an instance,
+and the
+browser's own scripts run to their ends), its `frames-door` part (each
+form both ways between windows, instances in windows with an origin,
+nothing of another origin, a cross-origin frame's `location` listed and
+asked about, the census off in either window, a frame's script with its
+census off and on calling the parent's builtins on the parent's objects
+(and with none on the stack, as a promise's reaction) and reading a third
+window through them, a navigated frame's kept
+proxy, with the window's global-miss hook set and cleared, and a removed
+frame), its `web-audio` part (a live
+context and source with the census on); and yonder's diag cases (an
+instance's lines, `then` read and asked, and with the frames' switch on a
+page's timer reading its frame's window). The page to look at is
+`/tests/pages/census-frames.html`, served by `tools/pages_serve.py` with
+frames on.

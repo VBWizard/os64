@@ -145,7 +145,28 @@ and `Document`, those of them the window has (a classic page's has no
 `screen` and no `performance`). A lookup on a watched object itself that
 runs off the end of its chain is heard with the object, at the same two
 ends of a lookup as a global miss and behind the same one test, so with
-diagnostics off the lookup path costs what it did. A framed page's
+diagnostics off the lookup path costs what it did. With the frames'
+switch on, `EventTarget.prototype` is an exotic object, and the engine's
+own field read hands a lookup that reaches it over to it, keeping the
+first object as the receiver; patch 0064 hears that as the receiver's own
+miss when no object between has the name, so a watched prototype under
+`EventTarget` (`HTMLElement.prototype`) is heard with the switch on as
+with it off. **An instance of a platform interface is heard as that
+interface** (patch 0064, `JS_SetMemberInstancesHeard`): libdom marks each
+watched prototype for its instances too, so a 2D context's missing member
+is `MISSING member CanvasRenderingContext2D.x`, named for the instance's
+immediate prototype; for an object that is neither marked nor an
+instance of a marked prototype the engine reads the object's flags, its
+shape's prototype and that prototype's flags to answer no. Four kinds
+of instance are left out, each for a reason of its own: a node or an
+event (a page hangs its own names on them), a style declaration (what it
+lacks is a CSS property, the style engine's gap), an instance of an
+interface with named properties (it answers names from data, so a missing
+name is a missing datum), and the language's own (an array, a promise).
+An object a page made with `Object.create` over a platform prototype is
+heard as an instance, since the engine sees only its immediate prototype;
+a page's subclass's instance, whose immediate prototype is the page's, is
+not. A framed page's
 `location` is an object that forwards its lookups to the one behind it,
 where the engine hears nothing for it, so that forward tells the miss
 itself (`location_get`), as a window proxy tells a global's. The line is
@@ -153,6 +174,27 @@ itself (`location_get`), as a window proxy tells a global's. The line is
 an instance or a prototype and `MISSING member Notification::permission`
 for the constructor itself, counted once a name; the line is put together
 on the stack, so a name heard before allocates nothing.
+
+**A window's objects are its own census's** (patch 0064). The engine hands
+a hearing to the window whose realm made the object, whichever window's
+script reached it, so a frame's `parent.navigator.x` is the parent's
+`member Navigator.x`, the top page's `frames[0].x` is the frame's `global
+x`, and a question about or a listing of another window or its objects is
+that window's. yonder installs the census in every window of a page and
+gives every window the page's one record, so each line lands there. A
+hearing needs the census on in three windows: the one reached, the one
+whose script reaches, and the one the act runs in, which is the script's
+own unless a builtin of another window does it (a builtin runs in its own
+window, so a frame's `parent.Object.keys(parent.navigator)` runs in the
+parent). A script that calls a builtin of a third window whose census is
+off is therefore not heard (yonder gives every window of a record the
+census or none, so the corner does not arise there). A read with no script
+running, a host's own, needs the first window and the third; a question
+and a listing are heard only when a script made them. A window of another
+origin is heard for nothing. A window whose document has gone (a removed
+frame, a frame that navigated) is heard for what libdom may still enter, its
+provider gate deciding as it does for the window's own script, and a
+proxy kept from before is the window it shows now.
 
 **A page's questions and listings are patch 0063.** Pages feature-detect
 by asking rather than reading as often as not, so a question that finds a
@@ -183,9 +225,15 @@ and `Reflect.has` answering no; and an own-property question
 `Reflect.getOwnPropertyDescriptor`, `propertyIsEnumerable`) answering no
 for a name nothing on the object's chain has either, since
 `navigator.hasOwnProperty('userAgent')` is no in every browser (the name
-is the prototype's) and is no gap. The object asked is the object heard:
-window (the window's own proxy, from its own script, is window), or a
-watched object itself. A chain with a page's `Proxy` on it is not heard,
+is the prototype's) and is no gap. A question is heard as a read is, by
+the object asked: a window (its proxy, `window`, `frames[0]`, `parent`,
+is that window), a watched object itself, or an instance of a platform
+interface, heard as that interface (the instances above, with the same
+kinds left out). Each is heard by its window's census (the window a proxy
+shows, or the window that made the object), and only for a script of
+that window's origin, which holds for a listing too, so another origin's
+listing of a frame's `location` is heard for nothing; a window's proxy is
+heard only while that window's census is on. A chain with a page's `Proxy` on it is not heard,
 as a read it answers is not, and the census asks such a chain nothing:
 it looks for the Proxy before it asks any object on the chain for a name,
 so none of the page's traps runs. A page's `Proxy` over a watched object
@@ -212,13 +260,15 @@ starts at; the prototypes it goes on to are the walk's), a spread
 since the language's own listing for a page is the page's; a
 serialization the browser makes with the language's JSON for a page's
 call (`Response.json(navigator)`) lists the same way. Not listed:
-`getOwnPropertySymbols` (no names), libdom's own enumerations (making the
-census lists window with `JS_GetOwnPropertyNames`), and another window's
-script, even calling this window's own `Object.keys` (the asker is the
-script on the stack, not the realm the builtin runs in).
+`getOwnPropertySymbols` (no names), libdom's own enumerations (making
+the census lists window with `JS_GetOwnPropertyNames`), and a window of
+another origin, whose listing gives only the names any origin may reach.
+A listing of another same-origin window or of its objects is that
+window's, whichever window's script made it with whichever window's
+`Object.keys`.
 
-Who is asking is the nearest script on the stack, for a question and a
-listing alike, and that has two edges. A script the browser runs in the
+A question or a listing is heard when a script is on the stack, and that
+has two edges. A script the browser runs in the
 page's window for its own implementation (the streams) counts as the
 page's, as its reads always have. And a builtin called with no script on
 the stack is not heard: that is the browser's own call, and it is also
@@ -240,26 +290,40 @@ being a fixed table of its own.
 
 What is counted and what is not:
 
-- Counted: a name read on one of those objects itself, by `.name`,
-  `['name']`, `typeof`, or an optional call, that none of its chain has,
-  as a `member` line; and a page's question about one of them that found
-  the name missing, in the forms above, as an `asked-member` line.
+- Counted: a name read on one of those objects itself or on an instance
+  of a platform interface (above), by `.name`, `['name']`, `typeof`, or an
+  optional call, that none of its chain has, as a `member` line; and a
+  page's question about one of them that found the name missing, in the
+  forms above, as an `asked-member` line. An instance's listing is not
+  heard.
   The engine's own reads count as a page's do, since the lookup is the
-  same one: `JSON.stringify(navigator)` asks for `toJSON`, a promise
-  resolved with a watched object asks it for `then`, and `Array.from`
-  asks for `length`. So a line says a name was asked for and not found,
-  by the page or by the language on its behalf; whether another browser
-  has it is the comparison's to say, since `toJSON` is a member of some
-  interfaces and not of others.
-- Not counted: elements, events, and every other object, including one
-  whose chain passes through a watched one (`Object.create(navigator)`), a
+  same one: `JSON.stringify(navigator)` asks for `toJSON`, and
+  `Array.from` asks for `length`. So a line says a name was asked for and
+  not found, by the page or by the language on its behalf; whether
+  another browser has it is the comparison's to say, since `toJSON` is a
+  member of some interfaces and not of others. That holds for an
+  instance too: `JSON.stringify` of a value holding a `URLSearchParams`
+  or a `DOMException` makes a `toJSON` line for its interface when the
+  interface has none, and no filter takes it out. `then` alone is left out
+  of member lines, read or asked (`member_left_out`): the language asks
+  it of every value a promise is resolved with, so each platform object a
+  page's promise carried would be a line nobody asked for.
+- Not counted: the four kinds of instance above (nodes and events, style
+  declarations, named properties, the language's), a page's subclass's
+  instance, and every other object, including one whose chain passes
+  through a watched object further up (`Object.create(navigator)`), a
   lookup that starts at a watched prototype on another object's behalf (a
   window proxy's or another exotic object's forward, `super`,
-  `Reflect.get` with another receiver), and a page's own constructors
-  (made after the census began, as is an interface a later change of agent
-  adds); a lookup made by another window's script (a frame reading
-  `parent.navigator.x`: the table asked is the running script's window's,
-  which holds its own objects, and its questions and listings likewise); a
+  `Reflect.get` with another receiver), save one that begins at an exotic
+  prototype for a receiver whose plain chain reaches it without the name,
+  which looks to the engine as the field read's resumed walk does and is
+  heard as it, whatever made it; and a page's own constructors (made
+  after the census began, as is an interface a later change of agent
+  adds); a window of another origin, which a script may not reach (a read
+  or a question is refused, and its listing gives only the names any
+  origin may reach), and anything a script of another origin does to
+  what it may reach (a frame's `location`); and a window or object whose
+  own census is off; a
   found member, a symbol, an index; a question answered yes, and an own
   question about a name the object's chain has.
 - A name a page plainly made up for itself is left out: one that does not
