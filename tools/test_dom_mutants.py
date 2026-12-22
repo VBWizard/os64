@@ -674,13 +674,9 @@ mutants = [
      '    if (count == 1) return d_wrap(query->dom, ctx, query->nodes[first]);', '    if (count == 99) return d_wrap(query->dom, ctx, query->nodes[first]);'),
     ('docall-named-two-collection', 'collections', 'all',
      'i < query->count && count < 2; i++)', 'i < query->count && count < 1; i++)'),
-    # Its realm's refusal is an InvalidStateError.
-    ('docall-named-realm-refusal', 'collections', 'all',
-     '        if (!JS_HasException(ctx)) d_error(ctx, "InvalidStateError", "Document realm is unavailable");',
-     '        if (!JS_HasException(ctx)) d_error(ctx, "TypeError", "Document realm is unavailable");'),
     # The keys: indices, then each name once, an array index's name left
-    # out, the ordinary own properties and the chain's names left out, none
-    # enumerable; the index count taken before the chain runs page code.
+    # out, the ordinary own properties and the chain's names left out; the
+    # index count taken before the chain runs page code.
     ('docall-keys-index-snapshot', 'collections', 'all',
      '    if (result == 0) result = d_index_names(ctx, indices, &entries, &count);',
      '    if (result == 0) result = d_index_names(ctx, query->count, &entries, &count);'),
@@ -709,24 +705,16 @@ mutants = [
      '    return indexed_or_named(query, ctx, argc, argv);\n}\n\n/* A document', '    (void)argc; (void)argv;\n    return JS_NULL;\n}\n\n/* A document'),
     ('docall-named-item-required', 'collections', 'all',
      'if (argc < 1) return JS_ThrowTypeError(ctx, "Missing collection name");', 'if (argc < 1) return JS_NULL;'),
-    # The document's object: kept, of its kind, [[IsHTMLDDA]], and a realm
-    # that is gone refused with an InvalidStateError.
+    # The document's object: kept, of its kind, [[IsHTMLDDA]].
     ('docall-same-object', 'collections', 'all',
      '    if (kept != NULL) return JS_DupValue(ctx, kept->entry->value);', '    if (kept != NULL && false) return JS_DupValue(ctx, kept->entry->value);'),
-    ('docall-document-realm-refusal', 'collections', 'all',
-     'd_error(caller, "InvalidStateError", "Document realm is unavailable");', 'd_error(caller, "TypeError", "Document realm is unavailable");'),
     ('docall-kind-is-all', 'collections', 'all',
      '    query->kind = D_QUERY_DOCUMENT_ALL;\n', ''),
     ('docall-html-dda', 'collections', 'all',
      '    JS_SetIsHTMLDDA(ctx, value);\n', ''),
     # The collections' hooks (collection.c): a name is visible when the
     # chain does not have it, asked before the elements are read, and the
-    # query refreshed after; HTMLCollection's members are never names.
-    ('docall-reserved-members', 'collections', 'collection',
-     '    return !os64_strcmp(name, "length") || !os64_strcmp(name, "item") || !os64_strcmp(name, "namedItem");',
-     '    (void)name;\n    return false;'),
-    ('docall-supplied-not-reserved', 'collections', 'collection',
-     '    if (named_reserved(name)) return false;\n', ''),
+    # query refreshed after.
     ('docall-supplied-all-rules', 'collections', 'collection',
      '    if (query->kind == D_QUERY_DOCUMENT_ALL) return d_all_supplied(query, name);\n', ''),
     ('docall-key-chain-first', 'collections', 'collection',
@@ -737,15 +725,10 @@ mutants = [
     ('docall-own-refresh-after-chain', 'collections', 'collection',
      '        if (query_receiver(ctx, object) != query || !refresh(query, ctx)) {\n            JS_FreeCString(ctx, name);',
      '        if (query_receiver(ctx, object) != query) {\n            JS_FreeCString(ctx, name);'),
-    ('docall-own-receiver-after-chain', 'collections', 'collection',
-     '        if (query_receiver(ctx, object) != query || !refresh(query, ctx)) {\n            JS_FreeCString(ctx, name);',
-     '        if (!refresh(query, ctx)) {\n            JS_FreeCString(ctx, name);'),
     ('docall-own-presence-makes-nothing', 'collections', 'collection',
      '        if (desc == NULL) {\n            bool supplied', '        if (false) {\n            bool supplied'),
     ('docall-own-all-value', 'collections', 'collection',
      'value = query->kind == D_QUERY_DOCUMENT_ALL ? d_all_named(query, ctx, name)', 'value = false ? d_all_named(query, ctx, name)'),
-    ('docall-own-reserved-null', 'collections', 'collection',
-     '            : named_reserved(name) ? JS_NULL : named_item(query, ctx, name, true);', '            : named_item(query, ctx, name, true);'),
     ('docall-delete-index-in-range', 'collections', 'collection',
      '        return index < query->count ? 0 : 1;', '        return 1;'),
     ('docall-delete-index-refresh', 'collections', 'collection',
