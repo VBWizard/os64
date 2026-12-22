@@ -53,6 +53,7 @@ EVENT_C = 'userland/libdom/event.c'
 UI_TEXT_C = 'userland/libos64/ui_text.c'
 CONTROLS_C = 'userland/libdom/controls.c'
 WINDOW_C = 'userland/libdom/window.c'
+FOCUS_C = 'userland/libdom/focus.c'
 FORMS_C = 'userland/libdom/forms.c'
 RESOLVE_C = 'userland/libpage/resolve.c'
 SHEETS_C = 'userland/libdom/sheets.c'
@@ -963,20 +964,27 @@ mutants = [
      '    if (html_element(node, OS64_HTML_TAG_BUTTON)) return false;', (DOM,)),
     ('canceled-box-kept', WINDOW_C, '        if (canceled) {\n            int64_t status = os64_page_node_set_checked',
      '        if (false) {\n            int64_t status = os64_page_node_set_checked', (DOM,)),
-    ('disabled-button-submits', WINDOW_C, '    if (form == NULL || disabled(node)) return 1;', '    if (form == NULL) return 1;', (DOM,)),
-    ('click-plain-with-switch', WINDOW_C, '    if (dom->ui_prototypes[D_UI_MOUSE] != NULL)\n        return fire_made',
-     '    if (false)\n        return fire_made', (DOM,)),
+    # DEFENSIVE, expected MISSED: the dispatch refuses a click on a disabled
+    # control before click_activate, so no path the suites drive reaches
+    # this check with one; it stays so the activation never depends on that.
+    ('disabled-button-submits', WINDOW_C, '    if (form == NULL || d_control_disabled(node)) return 1;',
+     '    if (form == NULL) return 1;', (DOM,)),
+    ('click-plain-with-switch', WINDOW_C,
+     '    if (dom->ui_prototypes[D_UI_MOUSE] != NULL) {\n        JSValue event = d_click_event_new',
+     '    if (false) {\n        JSValue event = d_click_event_new', (DOM,)),
     ('submit-plain-event', WINDOW_C, 'fire_made(dom, ctx, form, d_submit_event_new(dom, ctx, submitter))',
      'fire(dom, ctx, form, "submit", true, true)', (DOM,)),
     ('press-held-on-release', YONDER_C, 'bool held = pressed && kind != IN_MOUSEUP && kind != IN_CLICK;',
      'bool held = pressed;', (SCRIPTS,)),
     ('press-detail-zero', YONDER_C, '    ev.detail = press ? 1 : 0;', '    ev.detail = press ? 0 : 0;', (SCRIPTS,)),
-    ('focus-related-dropped', YONDER_C,
-     '            kind_event("focus", false, false, OS64_DOM_EVENT_FOCUS, in.node, in.related);',
-     '            kind_event("focus", false, false, OS64_DOM_EVENT_FOCUS, in.node, NULL);', (SCRIPTS,)),
-    ('blur-related-dropped', YONDER_C,
-     '            input_queue_in(lp, IN_BLUR, left, rp == lp ? reached : NULL, 0, 0, NULL, 0);',
-     '            input_queue_in(lp, IN_BLUR, left, NULL, 0, 0, NULL, 0);', (SCRIPTS,)),
+    # A person's focus move names the other element as relatedTarget: the
+    # document's own steps do (focus.c), which yonder's inputs run.
+    ('focus-related-dropped', FOCUS_C,
+     '"focus", false, OS64_DOM_EVENT_FOCUS, old, outcome);\n',
+     '"focus", false, OS64_DOM_EVENT_FOCUS, NULL, outcome);\n', (SCRIPTS,)),
+    ('blur-related-dropped', FOCUS_C,
+     '"blur", false, OS64_DOM_EVENT_FOCUS, target, outcome);\n',
+     '"blur", false, OS64_DOM_EVENT_FOCUS, NULL, outcome);\n', (SCRIPTS,)),
     ('submit-no-submitter', YONDER_C, '                           .related = by != NULL ? by->node : NULL};',
      '                           .related = (by != NULL && false) ? by->node : NULL};', (SCRIPTS,)),
     ('keypress-key-code', YONDER_C, '    key.char_code = a;\n    key.key_code = a;\n', '    key.char_code = a;\n', (SCRIPTS,)),

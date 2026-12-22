@@ -1,0 +1,694 @@
+# Focus: a script's focus() and blur() at once
+
+The design state for HTML's focusing steps in yonder. A script's
+`focus()` and `blur()` take effect during the call, as in other browsers:
+`document.activeElement` names the element when `focus()` returns, `blur`,
+`focusout`, `focus` and `focusin` are sent during the call in other
+browsers' order with their `relatedTarget`, `:focus` and its kin match the
+DOM's focused element, and a person's click or Tab runs the same steps.
+
+Every "Chrome" below was captured in the kit's headless Chrome 159 on a
+127.0.0.1 page: `~/os64-opus-kit/focus/f1.html` (cases c01 to c22, a01 to
+a04), `f2.html` with `f2frame.html` (k01 to k08, a parent and a
+same-origin frame) and `f3.html` (d01 to d10, e01 to e04), answers in
+`f1-chrome.json`, `f2-chrome.json` and `f3-chrome.json` beside them. A
+person's presses and keys are `f4.html` (p01 to p09), driven with trusted
+input through Chrome's debugging pipe by `drive.py`, answers in
+`f4-chrome.json`; what a click inside a label is the label's is `f5.html`
+(`drive5.py`, `f5-chrome.json`); whose click a label's control hears
+(p10) and `blur()` on a shadow host (b01 to b03) are `f6.html`
+(`drive6.py`, `f6-chrome.json`). Every capture is headless. The
+case that started this is the settle page's three `focus()` calls
+(`~/os64-opus-kit/chrome-like/settle/motion.html`): in Chrome each fires
+`focus` and `focusin` during the call and `activeElement` is the field when
+it returns (`reports/chrome159-motion-real-20261220-204749.json`); in
+yonder `activeElement` is not the field, `focus` arrives 10 to 20 ms later
+and `focusin` never does (`reports/yonder-names-20261221-002742.json`).
+
+## Where each part lives
+
+| Part | Where |
+|---|---|
+| A document's focused element, the cluster's focused document, the steps, the events | `libdom/focus.c` (new), `internal.h` (`D_EVENT_FOCUSIN`, `D_EVENT_FOCUSOUT`, appended) |
+| What is focusable | `libdom/focus.c` over `mixin.c`'s `focusable()` (which `tabIndex` keeps reading) and `window.c`'s `disabled()` |
+| `focus()`, `blur()`, `activeElement`, `hasFocus()`, `ShadowRoot.activeElement` | `libdom/window.c` (A_FOCUS, A_BLUR call the steps), `document.c` (`active_element`, `focus_read` read libdom's state) |
+| The removal check | `libdom/focus.c`'s mutation consumer, acted on at the [CEReactions] pop (`custom.c`) and at the focus step |
+| The rendering update's check, THE FOCUS STEP | `libdom/focus.c` (`os64_dom_focus_step`, new), which yonder calls in its rendering step after the animation frame callbacks, beside the resize and intersection steps |
+| `:focus`, `:focus-within`, `:focus-visible` | libhtml's state bits (`html.h` § ELEMENT STATE), libgarb `select.c` (P_USER_ACTION split), `cascade.c` (a state change marks only where a rule reads that state) |
+| The host following, and a person's click and Tab | yonder.c (`asks_perform_with_fallback`'s focus ask, `focus_follow`), `frames_input.inc` (`focus_page_move`, `focus_chain_answer`) |
+
+## 1. The lifecycle
+
+**The states.** Three facts, each with one owner.
+
+| Fact | Values | Owner | Read by |
+|---|---|---|---|
+| A document's FOCUSED ELEMENT | NONE, or one connected focusable element of that document (or of a shadow tree in it) | libdom, per document | `activeElement`, `ShadowRoot.activeElement`, the state bits, the target of the page's key events |
+| The cluster's FOCUSED DOCUMENT | one document of the cluster (its top-level one at birth), or NONE | libdom, per cluster (the top-level binding alone when there is no cluster) | `hasFocus()`, which windows hear `focus` and `blur`, the parent's `activeElement` |
+| The window has the SYSTEM'S FOCUS | yes / no | yonder (its GUI window); libdom asks `options.focus` | `hasFocus()` |
+| The host's KEYBOARD FOCUS and caret | a libui widget (a control's, a player's, the chrome's) or the view | yonder | where a key goes first |
+
+Only documents on the FOCUS CHAIN have a focused element: the focused
+document and, above it, each ancestor whose iframe holds it. When focus
+leaves a document its focused element goes to NONE (k02: Factive=body once
+the parent's field takes focus).
+
+**The transitions.** Each row is one call into the steps; the events are
+in the order sent. "old" is the focused element when the steps begin, "new"
+the target. relatedTarget is written `(rel x)`.
+
+| What happens | Steps | Events, in order | After | Chrome |
+|---|---|---|---|---|
+| `new.focus()`, nothing focused | focus | `focus` new (rel null), `focusin` new (rel null) | focused = new | c01 |
+| `new.focus()`, old focused | unfocus old, focus new | `blur` old (rel new), `focusout` old (rel new), `focus` new (rel old), `focusin` new (rel old) | focused = new | c02 |
+| `old.blur()` | unfocus old | `blur` old (rel null), `focusout` old (rel null) | focused = NONE; activeElement body | c03 |
+| `host.blur()` with the focus inside its shadow tree, its root delegating or not | unfocus the focused element | `blur` it (rel null), `focusout` it (rel null) | focused = NONE; activeElement body | b01, b02 |
+| `x.blur()` on an element not focused, a host whose tree does not hold the focus (b03); `old.focus()` again; `focus()` on something not focusable; `body.focus()`, `html.focus()`, `body.blur()` | nothing | none | unchanged | c04, c05, c06, c07, c08, d01 |
+| A listener for `blur` or `focusout` of old moves focus to c | the inner steps run whole; the outer target is ABANDONED | `blur` old (rel new), [`focus` c (rel null), `focusin` c (rel null)], `focusout` old (rel null) | focused = c; new never focused | c11, c12 |
+| A listener for `focus` of new moves focus to b | the inner steps run whole; the outer `focusin` is SKIPPED | `focus` new, [`blur` new (rel b), `focusout` new (rel b), `focus` b (rel new), `focusin` b (rel new)] | focused = b | c10 |
+| `new.blur()` inside new's own `focus` listener | inner unfocus; outer `focusin` skipped | `focus` new, [`blur` new (rel null), `focusout` new (rel null)] | focused = NONE | c13 |
+| The focused element (or an ancestor) removed or moved, by a script's verb | unfocus, DURING the verb | `blur` (rel null), `focusout` (rel null) | focused = NONE | c14, c15, a04 (headless) |
+| The focused element's `tabindex` removed, leaving it not focusable | unfocus, during the attribute's verb | `blur` (rel null), `focusout` (rel null) | focused = NONE | d08 (§ 12 Q1) |
+| The focused element made disabled, `display: none`, `visibility: hidden`, inert, `type=hidden`, or a link losing `href` | nothing in the task; the RENDERING UPDATE unfocuses it, after the frame callbacks | `blur` (rel null), `focusout` (rel null) at the update | focused = NONE | a01, a02, a03, d07, d09, e02, e03 |
+| The same, undone before the update | nothing | none | unchanged | e04 |
+| An element shown or enabled earlier in the same task, then `focus()` | focus (its style is fresh) | as c01 / c02 | focused = new | c09 |
+| An untrusted `new FocusEvent('focus')` dispatched | an event, not a step | the event alone | unchanged | c21 |
+| `preventDefault()` in `focus` or `focusin` | nothing more | — | unchanged by it | c17 |
+| `label.click()` | focus the labelled control | as c01 / c02 | focused = the control | d05 |
+| `button.click()` | nothing for focus | — | unchanged | d06 |
+| A person's press, `mousedown` prevented | nothing | none | unchanged; the caret stays, the next key types where it did | p01 |
+| A person's press on b whose `focus` listener blurs b | as c13 | `blur` a (rel b), `focusout` a (rel b), `focus` b (rel a), [`blur` b (rel null), `focusout` b (rel null)] | focused = NONE; keys go to the body | p02 |
+| A person's press inside a `tabindex` element, on a child that is not focusable | focus the nearest focusable ancestor | as c02, at the ancestor | focused = the ancestor | p04 |
+| A person's press on empty page | unfocus | `change` if owed, `blur` (rel null), `focusout` (rel null) | focused = NONE | p03, p04, p08 |
+| A person's Tab from an edited field | unfocus, focus the next | `keydown` Tab at the field, `change`, `blur` (rel next), `focusout`, `focus` next (rel field), `focusin`, `keyup` Tab at next | focused = next | p03 |
+
+**The event shapes** (c16, d02): every one is a `FocusEvent`, trusted,
+`composed` true, `cancelable` false, `view` the window, `detail` 0.
+`focus` and `blur` do not bubble; `focusin` and `focusout` do. With the
+Modern Web switch off they are plain `Event`s, as every host event is then
+(`os64_dom_event_kind_t`). `focus()` and `blur()` answer undefined (d10).
+
+**activeElement during the steps** (c02): body while `blur` and `focusout`
+run, new while `focus` and `focusin` run. So focused is set to NONE before
+`blur` is sent and to new before `focus` is sent, and the re-entry rules
+fall out of two comparisons: after `blur` and `focusout`, is focused still
+NONE (else abandon new, and `focusout` names no relatedTarget); after
+`focus`, is focused still new (else skip `focusin`).
+
+## 2. What is focusable
+
+An element is focusable when every test passes, cheapest first:
+
+1. It is connected, in a document with a browsing context.
+2. It is a FOCUSABLE KIND (c07): `input` but not `type=hidden`; `button`,
+   `select`, `textarea`; `a` and `area` with `href` in no namespace, SVG
+   `a` with `href`; `iframe`; `summary` that is its `details`' first
+   summary; `audio` and `video` with `controls`; an element whose
+   `tabindex` parses as an integer (`-1` included, d08); an editing host:
+   `contenteditable` true or `plaintext-only` (an empty value is true) on
+   an HTML element whose parent is not editable, the parent's editability
+   being the first `true`, `plaintext-only` or `false` up its node-tree
+   chain, a missing or unknown value inheriting, and a chain that reaches
+   the document or a shadow root not editable (f16 E1 to E11). Readonly
+   inputs and radios are focusable. `label`, `body` and `html` are not
+   (c07, d01).
+3. It is not disabled: its own `disabled`, or a disabled `fieldset`
+   ancestor outside that fieldset's first `legend` (c07; `disabled()` in
+   window.c is the rule, extended to the fieldset form). A `fieldset` is
+   never refused for being disabled: Chrome focuses one by its `tabindex`
+   (f16 D9, D10), though HTML counts it actually disabled.
+4. It is not inert: no `inert` ancestor (c07).
+5. It is not inside a closed `details`, outside its summary (c07).
+6. It is BEING RENDERED and visible: neither it nor an ancestor is
+   `display: none`, the `hidden` attribute included through the UA sheet,
+   it is not `display: contents` itself (no box of its own; Chrome's f15
+   E), and it is `visibility: visible` (c07). Two kinds have no box of
+   their own to ask about. An `area` is its shape on its picture: the
+   first `img` of the document (tree order, no shadow tree) whose
+   `usemap` is `#` and its `map`'s `name` or `id`, exactly, must be
+   rendered, visible and not inert, wherever the map is; an `object`
+   carries no map (f16 A1 to A15). Canvas fallback content asks its
+   nearest `canvas` instead, since a canvas the page draws lays out none
+   of its fallback (f16 F1); the fallback's own `visibility` is not read.
+
+Test 6 is the only one that needs style, and it goes last so a `focus()` on
+a `div`, a `span` or a disabled control costs no style at all. **libdom asks
+the text-style provider** (`dom/text_style.h`): a priming call with `element`
+NULL makes yonder's style current, a layout only when the tree changed since
+the last one, then one lookup answers `rendered` and `visible`. That is HTML's
+"being rendered" in exactly the shape this test needs, and it is what makes
+c09 true: an element shown earlier in the same task reads as shown, because
+the priming call sees the change. A loop of `focus()` calls with no tree
+change between them pays one lookup each; one that changes the tree each
+time pays what an `offsetWidth` read would. A frame's document asks its own
+binding's provider. With no provider, test 6 passes (a host with no style
+cannot hide anything), except for an area whose map no picture uses. An
+area's test walks the document for its picture, a walk made for an area
+alone. A person's press or key names an element the host
+shows, so test 6 is not asked of THAT element; an element reached from it,
+a shadow root's delegate or an ancestor the press climbs to, is asked as a
+script's `focus()` would ask it (Chrome's f15: a `display: none` or
+`visibility: hidden` first input is passed over for the visible one after
+it, and a press on a visible child does not focus a `tabindex` box round
+it that is `visibility: hidden` or `display: contents`).
+
+### HTML's focusable areas, one row a kind
+
+HTML lists what may be a focusable area as a table of kinds. Each row here
+says how libdom answers it and what Chrome 159 answers. Codes name rows of
+the kit's capture pages: c07, d01 and d08 are `f1`'s, the f15 rows
+`f15`'s, and the rest `f16`'s, which asks each element three ways (a
+script's `focus()`, a press at it, Tab from a button before it). **Tab is
+the exception in every row**: yonder's Tab walks the window's widgets
+(form controls and players, § 8), so a kind with no widget is never
+reached by a key; that is DEBTS "Tab reaches only the window's widgets",
+and the rows speak of `focus()` and a press.
+
+| HTML's kind | libdom | Chrome 159 | Verdict |
+|---|---|---|---|
+| an element with a `tabindex` that parses | focusable, `-1` included; `abc` and `""` are not | the same (c07, d08, K3, K4) | agrees |
+| `a` with `href` | focusable, `href=""` included; `a` without is not | the same (K1, K2) | agrees |
+| `button`, `input` not `type=hidden`, `select`, `textarea` | focusable; an `option` is not | the same (c07, K5, K10, K12) | agrees |
+| `summary` that is its `details`' first | focusable; a second is not | the same (H5, H7) | agrees |
+| an editing host | inherited editability read up the node tree (test 2) | the same: a nested `contenteditable` under an editable parent is no host, and a press on it focuses the host round it; `false` between makes a host; an unknown value inherits; a shadow root's child inherits nothing; an SVG element's attribute counts for nothing (E1 to E11) | agrees |
+| the document in design mode | `designMode` is absent | `html` is an editing host | DEBTS "An editing host takes the focus but not the keys" |
+| a navigable container: `iframe` | focusable | focusable (K6) | agrees |
+| a navigable container: `object`, `embed` | not a focusable kind | focusable while showing a document (K7, K8) | DEBTS "An `object` or `embed` showing a document is not focusable" |
+| `audio`, `video` with `controls` | focusable as the element | the same (c07, K11) | agrees |
+| a user agent's sub-widget (a video's control buttons, a number field's spinner) | the element is the focus | the element is the focus; the keyboard moves inside it | DEBTS "A user-agent sub-widget is not a focus target of its own" |
+| an `area` shape | its picture decides (test 6): the first `img` using its map, rendered, visible, not inert; no `object` | the same (A1 to A15); a `usemap` without `#`, or in another case, uses no map | agrees |
+| a scrollable region | never focusable | `overflow: auto` or `scroll` with overflow: `focus()` focuses it, Tab only when it holds nothing focusable, a press never (S1 to S3) | DEBTS "A scroller is never focusable" |
+| the viewport | `body.focus()` and `html.focus()` do nothing; with nothing focused, `activeElement` is the body | the same (d01, V2) | agrees |
+| canvas fallback content | focusable while its canvas is rendered; its own `visibility` is not read | focusable (F1) | agrees |
+| other fallback | follows what yonder lays out: an `object`'s fallback is laid out, a `video`'s is not | an `object` that fails shows its fallback, focusable (F2); a `video`'s is not rendered (F3) | agrees where yonder draws what Chrome draws; an `object` that loads in Chrome hides a fallback yonder shows (the `object` row) |
+| inside a closed `details`, outside its summary | refused | refused (c07, H4) | agrees |
+| `hidden`, `hidden=until-found`, `display: none` | refused (not rendered) | refused (H1, H2) | agrees |
+| `content-visibility: hidden` | follows yonder, which draws the subtree | refused (H3) | DEBTS "`content-visibility: hidden` hides nothing" |
+| `inert` | refused, up the flat tree | refused (c07, H6) | agrees |
+| `visibility: hidden`; `opacity: 0`; a box of no size; `display: contents` | refused; focusable; focusable; refused | the same, and a visible child of a hidden parent is focusable (f15 B, H8, H9, H10, K13) | agrees |
+| a disabled control | refused, `tabindex` or not | refused (D1, D2) | agrees |
+| `disabled` on what is no control | means nothing | the same (D3) | agrees |
+| a disabled `fieldset`'s descendants | its controls refused, outside its first `legend`; links, `tabindex` elements, `object` and `output` focusable | the same (c07, D4 to D8, D11, D12) | agrees |
+| a disabled `fieldset` itself, or one inside one | focusable by its `tabindex` (test 3) | focusable (D9, D10) | agrees |
+| `dialog` | closed is `display: none`, refused; `open` focusable | the same (G1, G2) | agrees |
+| a modal `dialog`, a popover | `showModal` and `showPopover` are absent: a popover stays hidden and refused, and nothing outside a dialog is made inert | `showModal` makes the rest inert and focuses inside (G4); an open popover is focusable | DEBTS "The top layer is the Fullscreen API's alone" |
+| `img`, `label` | not focusable | the same (K9, K14) | agrees |
+| SVG `a` with `href` | focusable | the same (c07, K15) | agrees |
+
+## 3. The two states, and who owns each
+
+**libdom owns the truth a script sees.** A document's focused element and
+the cluster's focused document change during `focus()`, `blur()` and the
+fixups, and `activeElement`, `hasFocus()` and the state bits read them.
+`options.focus` stops answering "what is focused": it answers only whether
+the window has the system's focus.
+
+**yonder owns the keyboard focus and caret, and FOLLOWS.** libdom's steps,
+having changed the state, queue the existing `OS64_DOM_ACTIVATE_FOCUS` ask
+(BLUR when the chain ends in NONE). When yonder performs it after the task,
+it does not take the ask's node as the answer: it reads libdom's state as it
+stands then (`os64_dom_focused`, new) and puts its keyboard focus there:
+
+- the focused element has a shown widget (a control's, a root player's):
+  that widget takes the focus, with its caret (a widget already holding
+  it keeps its caret where it was);
+- it has none (a link, a `tabindex` element, an editing host, a control
+  whose widget is hidden because it is scrolled out of the clip, a frame's
+  media element): the view takes the focus, and the page's key events go to
+  the focused element (§ 8);
+- NONE: the view takes the focus, as a press on empty page does today.
+
+Asks coalesce by reading the state, so a script that calls `focus()` a
+hundred times in one task moves the widget once, and inside the focused
+document the eight-ask limit (`g.asks`) no longer loses a focus: the
+reconcile reads the state whether an ask arrived or not. A `focus()` into
+another document still needs its ask to arrive, since the reconcile reads
+only the focused document's. **Following never runs a step**: yonder
+setting a widget's focus because libdom asked must not send events back,
+which today's `focus_follow` would (it queues IN_BLUR and IN_FOCUS from any
+widget focus change). The follow records the widget it set as the one the
+window has already followed (`g.focus_seen`), so `focus_follow` sees no
+move and sends nothing for it; the ask needs no generation. A request that
+reaches libdom for the element already focused is a no-op by § 4's first
+step anyway, so a missed suppression costs nothing but the request.
+
+**RECONCILING, ASK OR NO ASK.** A follow driven by asks alone misses the
+moves that run no step: a press whose `mousedown` was prevented (p01), or
+whose focus a listener took away again (p02), may have moved libui's focus
+inside the press, and no ask comes to put it back. So at the end of every
+window event's inputs (`inputs_run`), presses and Tabs among them, yonder
+RECONCILES: it reads the focused document's state and puts its keyboard
+focus where § 3's rules say, whether or not an ask was queued. A widget
+already holding the focus it should have is left alone, caret and all. The
+reconcile is the same function the ask's performance calls
+(`focus_to_dom`).
+
+**The keyboard moves only while it is the page's.** While the person is in
+the window's own controls (the address field, the bar), neither a
+reconcile nor a script's `focus()` takes the keyboard from them, as in
+other browsers: the document's focused element is recorded, and it has the
+keyboard when the person comes back to the page.
+
+**A binding is never born not knowing the window's focus.** A page's
+runtime, or a frame's host, can be made after the person focused a field
+(its first keyup heard by an `onkeyup` attribute). The new binding takes
+the element the window follows as focused with no events
+(`os64_dom_focus_adopt`, asked of yonder through the scripts host's
+`keyboard_at`), so the reconcile that follows does not read "nothing
+focused" and take the field's keyboard. A runtime or a frame's host made
+by a focus move itself takes the move as its first word instead.
+
+**A control's uncommitted edit** (HTML's focus update steps: a text field
+the person changed since it took focus fires `change` before `blur`) is the
+host's knowledge, since the value lives in libpage's model. libdom calls
+one new hook, `options.commit(opaque, node, leaving)`: with `leaving`
+false as an element takes focus, where the host keeps the control's value
+as it is then; with `leaving` true in the unfocusing steps, where the host
+answers whether the value differs from the one kept, and keeps the new one.
+libdom sends `change` on a true answer, before `blur` (p03). This is what
+today's IN_CHANGE does for the person's own focus moves; through the hook a
+script's `blur()` and a fixup commit too. A person's move no binding hears
+(no runtime yet) keeps the value in the window, as the hook would have;
+a binding made later adopts the focus and asks no `commit`, so the field's
+`change` is judged from the value it held when the person reached it.
+
+## 4. The steps
+
+`d_focus_run(dom, target, cause)`, where `target` is an element or NULL (an
+unfocus) and `cause` is SCRIPT, PERSON_KEY, PERSON_POINTER or FIXUP. All of
+`focus()`, `blur()`, `label.click()`, the fixups, a person's click and Tab
+come here.
+
+1. If `target` is not NULL and not focusable (§ 2), or is the focused
+   element, return. If `target` is NULL and nothing is focused in this
+   document, return. Nothing is allocated on this path.
+2. If `target` is in another document of the cluster than the focused one,
+   run the FRAMES steps (§ 7) and return.
+3. old = the focused element. If old is not NULL: set focused to NONE,
+   update the state bits; ask `commit` and send
+   `change` if owed; send `blur` at old (rel target); send `focusout` at old
+   (rel target if focused is still NONE, else null). If focused is no
+   longer NONE, a listener moved focus: return.
+4. If `target` is NULL, queue the ask and return.
+5. Set focused to target, update the state bits;
+   scroll it into view unless `preventScroll` (§ 10's F4); send `focus` at
+   target (rel old). If focused is no longer target, return. Send `focusin`
+   at target (rel old). Queue the ask.
+
+**Events are made only when someone listens.** Each of the four is built
+only when `d_event_listens` says a listener or handler for its kind exists
+in the cluster (or a handler attribute in this document); otherwise the
+step sets the state and sends nothing.
+
+**Shadow trees** (d03): the focused element may be in a shadow tree; the
+document's `activeElement` retargets to the host (libdom's `active_element`
+already does), `ShadowRoot.activeElement` names the inner element while
+focus is in that tree and null after, and the events dispatched at the
+inner element are retargeted by the ordinary event path. A shadow host with
+`delegatesFocus` given `focus()` focuses HTML's focus delegate (d04, f13):
+the first descendant of its root, in the node tree's order, with an
+`autofocus` attribute and a focusable area, else the first with one; a
+nested host's focusable area is what its own root delegates to when that
+delegates, else the host itself if focusable, so a non-delegating root is
+never entered, and a slotted light node is never reached (f14). Without
+`delegatesFocus` a host is not focusable unless its own kind makes it so.
+Inertness and a closed details are asked up the FLAT tree (f12): an input
+slotted under an inert wrapper in the shadow tree is inert.
+
+## 5. When focus leaves on its own
+
+Chrome has two times, and so does this design.
+
+**DURING THE VERB: removal and the focusable kind going away.** libdom's
+mutation consumer (fullscreen.c's shape) sets a flag when a CHILDREN change
+removes anything while a document holds focus, or when an ATTR change
+touches the focused element's `tabindex`. A consumer may not call out with
+the tree mid-change, so the flag is acted on when the verb ends: the DOM's
+mutating members are [CEReactions] in the standard's IDL (`ce_reactions.inc`
+wraps `removeChild`, `remove`, `innerHTML`, `textContent`,
+`removeAttribute` and the rest), and the outermost `d_reactions_pop` runs
+the check after the queue it pushed. The check: the focused element is still
+connected and still of a focusable kind, else `d_focus_run(NULL, FIXUP)` at
+that document. A removal no script verb made (the parser, the host) is
+checked at the next focus step. The wrapper exists while custom elements
+do, a Modern Web row (`modern.c`); with the Modern Web off the check runs at
+the focus step alone (§ 12 Q2).
+
+**AT THE RENDERING UPDATE: everything else** (a01, a02, a03, d07, d09,
+e02, e03). The focus step (`os64_dom_focus_step`), which yonder calls in
+its rendering step after the animation frame callbacks, runs the full
+focusable test (§ 2) on each focused element of the chain and unfocuses one
+that fails, as one task. e04 follows: a control disabled and enabled again within a
+task is never unfocused, because nobody looked in between. `type=hidden`
+and a lost `href` wait for the update although they change the kind, which
+is Chrome's answer (d07, d09, e02, e03) and the reason the verb-time check
+looks at `tabindex` only.
+
+## 6. :focus, :focus-within, :focus-visible
+
+Three libhtml state bits beside FULLSCREEN, set by libdom through
+`os64_html_set_state` as the steps change focus:
+
+- FOCUS on the focused element of a document on the focus chain. Not on an
+  iframe whose document holds focus (k01, k06: the iframe matches neither
+  `:focus` nor `:focus-within`).
+- FOCUS_WITHIN on the focused element and each of its ancestors in the
+  flat tree, a shadow host included (d03).
+- FOCUS_VISIBLE on the focused element when the focus is shown: a Tab
+  always; a press only for a control that takes typing (a text field, a
+  textarea, an editing host); a script's `focus()` when the person's last
+  input was a key or there was none (c20, a fresh page: true on a `div`
+  with `tabindex`), or the target takes typing, else when the element
+  losing focus had FOCUS_VISIBLE. That is the standard's suggested
+  heuristic, and the one other browsers use.
+
+libgarb's `P_USER_ACTION` splits: `:focus`, `:focus-within` and
+`:focus-visible` read their bits, `:hover` and `:active` keep answering
+false (DEBTS's row narrows to those two).
+
+**A state change restyles only where a rule reads that state.** Today a
+CHANGE_STATE is marked as an attribute change is (`mark_changed`), and a
+focus move sets bits on every ancestor, the root element included; marked
+that way, every focus move would restyle most of the page. libgarb's
+dependency summary gains one bit per state pseudo-class the rules read
+(`garb_selector_dependencies_t`), the change entry carries the bits as they
+were (`state_was`, so the cascade sees which bits moved), and a state change
+whose moved bits no rule reads marks nothing.
+
+**What a move restyles, as numbers.** Only elements whose bit MOVED are
+marked: FOCUS moves on the element left and the element reached;
+FOCUS_WITHIN moves on each from there up to their nearest common ancestor,
+which keeps it. A marked element is restyled alone when every rule reading
+the moved bit reads it in its subject compound (`input:focus`,
+`.box:focus-within`), and with its subtree when some rule reads it further
+left (`.box:focus-within .label`), which is `mark_changed`'s subtree walk.
+So, the counts F2's host test pins, for a hundred `focus()` calls
+alternating between two sibling fields:
+
+- no focus rule in the sheets: 0 elements restyled a move, 0 layouts;
+- `input:focus { color: ... }`: 2 elements a move (the two fields), 0
+  layouts, since colour moves no box;
+- `.box:focus-within { background: ... }` with both fields in the box: 2
+  elements a move, the fields, whose bits moved; the box keeps its bit and
+  is not restyled. Focus ENTERING or LEAVING the box restyles the box and
+  everything between it and the field as well.
+- the honest cost: a rule reading `:focus-within` left of a combinator
+  makes each element whose bit moved restyle its whole subtree, and the
+  root element's FOCUS_WITHIN moves whenever the document goes from
+  nothing focused to something or back (a first `focus()`, a `blur()`).
+  With such a rule on the root (`html:focus-within body`), those moves
+  restyle the page. Booked in DEBTS.md with F2, where the count is pinned.
+
+**F1 writes no state bits.** The gate is libgarb's, and libgarb is F2's
+(§ 10); a bit written before its gate exists would restyle the subtree of
+every element whose bit moved on every focus move, the root's included. The
+bits arrive with their gate.
+
+## 7. Frames
+
+libdom already holds the frame tree (`struct os64_dom_context`: `parent`,
+`frame_element`, `frame_holder`, `active`), so the cluster's focused
+document is one pointer on the cluster, and the steps cross documents
+without the host.
+
+**Focus moving into another document** (k01, k03, the frame's own script
+or the parent's script calling the frame field's `focus()`): with the
+focused document P and target in F,
+
+1. unfocus P's chain from the bottom up, each document's focused element as
+   § 4 step 3 with rel null (k01: `blur` pa rel null);
+2. `blur` at each window leaving the chain, bottom up (P's window);
+3. set the focused document to F; each ancestor of F's focused element
+   becomes the iframe holding the chain (for `activeElement`; no state bit);
+4. `focus` at each window joining the chain, top down (F's window);
+5. focus target in F as § 4 step 5, rel null.
+
+k02 is the same walk the other way: `blur` fi, `focusout` fi, F's window
+`blur`, P's window `focus`, `focus` pa, `focusin` pa.
+
+**`iframe.focus()` from the parent** (k06) is a focus of the iframe element
+in P: § 4 with rel the iframe (`blur` pa rel fr, `focusout` pa rel fr), then
+the window walk (P's window `blur`, F's window `focus`), then `focus` and
+`focusin` at the iframe (rel pa). F's activeElement is its body; the iframe
+matches no state.
+
+**`contentWindow.focus()`** (k07) and a frame's own `window.focus()`:
+unfocus P's chain, P's window `blur`, F's window `focus`, F's
+activeElement its body. The top-level window's `focus()` and `blur()` stay
+no-ops (c22; a page does not take the person's window).
+
+**`activeElement` in an ancestor** is the iframe holding the chain (k01,
+k05: still the iframe after the frame's field is blurred, since F stays the
+focused document). **`hasFocus()`** is "the window has the system's focus
+and this document is on the chain" (k01: both true; start: P true, F
+false).
+
+**A focused frame removed** (k08): its document leaves the cluster with no
+events, the focused document becomes NONE, and the parent's activeElement
+is its body and `hasFocus()` false, until the next focus change. § 12 Q3.
+
+**The host** follows the focused document as it follows an element, by
+reading libdom's state at the ask: yonder's `focus_page_move` and
+`focus_chain_answer` read libdom's focused document instead of `g.focus_doc`
+and `g.focus_node`, which retire.
+
+## 8. A person's click and Tab
+
+**Both become requests to libdom.** Today a widget takes focus on its own
+press or on Tab, and `focus_follow` turns that into queued IN_BLUR, IN_CHANGE
+and IN_FOCUS events. Instead:
+
+- **A press** that was not prevented (`mousedown`'s default) asks libdom to
+  run the click focusing steps at the pressed node as a task
+  (`os64_dom_focus_at(dom, node, OS64_DOM_FOCUS_POINTER)`): the nearest
+  inclusive ancestor in the flat tree that is focusable is the target, and
+  with none the target is NULL (focus leaves the focused element, as a
+  press on empty page does in other browsers). A press in a frame runs it in
+  the frame's document; the frames steps do the rest. As built, yonder
+  queues it (`focus_press`) after a primary `mousedown` nobody cancelled
+  that left the keyboard focus off every page widget; a press that reached
+  a widget is that widget's move, as Tab's is. The view taking the keyboard
+  focus for the press sends nothing of its own in the press's document:
+  the press's steps let go of the element left there, so its
+  `relatedTarget` names the element the press reached (p04).
+- **A label's click** focuses its labelled control and clicks it (d05,
+  p09): libdom's activation for a label, which `label.click()` and a
+  person's click both reach. A click whose target is interactive content
+  inside the label, the control itself included, is that content's alone.
+  The control hears the click the label heard (p10): a person's is
+  trusted at the control, with the press's detail and place, and what it
+  activates is the person's (a labelled submit's navigation is
+  user-activated); `label.click()`'s is untrusted, as the script's.
+- **Tab** keeps libui's order over the widgets (`os64_ui_focus_next`). When
+  Tab lands on a page widget, yonder asks libdom to focus that widget's
+  element (`OS64_DOM_FOCUS_KEY`). When the view takes the focus from a
+  page widget with no press (Escape in a field), yonder asks libdom to let
+  that element go (`OS64_DOM_FOCUS_LET_GO`). **What Tab may land on is
+  libdom's answer**: a Tab whose KEY move libdom refuses (no task ran, and
+  its focus is elsewhere: a control inside an `inert` subtree has a widget
+  libui orders) carries on to the next widget in the same direction
+  (`tab_carry_on`), stopping where it began when every candidate is
+  refused.
+- A press on a widget, or Tab onto one, may already have moved libui's
+  focus. At the end of every window event's inputs yonder reconciles
+  (§ 3), so a prevented `mousedown` leaves the focus and the caret where
+  they were (p01) and a listener that took the focus away wins (p02).
+- **Keys from the view go to the focused element**: `keydown`, `keypress`
+  and `keyup` dispatched by the view target the DOM's focused element, or
+  the body with none, which is what lets a `tabindex` element or a link
+  hear its keys.
+- **The view's default key actions survive.** A key no listener prevented
+  still does what it does today with the body as target: Space and
+  Shift+Space, the arrows, PageUp and PageDown, Home and End scroll the
+  page (p05); one a listener prevented does not (p06).
+- **Enter and Space on what has no widget are booked** (§ 11). Other
+  browsers make Enter on a focused link a click at it from the person
+  (p07a: `keydown`, `click`, the link followed), and Enter on a focused
+  button a click at `keydown`, Space at `keyup` (p07b). It is more than a
+  few lines over the existing dispatch: libdom has no door for a trusted
+  click a key makes, with its activation, and Space's click waits for a
+  `keyup` whose `keydown` nobody prevented. A button with a widget keeps
+  its widget's own handling.
+
+What Tab does not reach is booked (§ 11): links, `tabindex` elements and
+editing hosts are not in libui's order, and a positive `tabindex` orders
+nothing.
+
+## 9. Cost
+
+- **A `focus()` or `blur()` that changes nothing** costs the tests in § 2
+  up to the first that fails, or the comparison with the focused element.
+  No allocation, no style, no event. The rendered test runs only for an
+  element that passes the other five.
+- **A `focus()` that changes focus** costs at most one style priming (a
+  layout only if the tree changed since the last one), four events (each
+  made only when listened for), two `commit` calls, and one ask; from F2,
+  the state-bit writes of the elements whose bits moved (each a change-log
+  entry and a version move) and § 6's restyle.
+- **A version moved by a state bit alone lays nothing out.** The priming
+  call asks whether the layout is current; a state change whose moved bits
+  no rule reads restyles nothing (§ 6) and so moves no box, and the cascade
+  update answers that before any layout. F2's host test proves it as a
+  count (§ 6's numbers): 0 layouts over a hundred moves, with each rule
+  form.
+- **The host's follow** is one widget focus change per task however many
+  steps ran.
+- **The fixup** costs the rendering update one focusable test per document
+  on the chain (usually one), and the verb-time check a flag test per
+  mutation and one connectedness walk per verb that removed something while
+  focus was held.
+
+## 10. Slices
+
+Each slice ends with the DOM host run, the yonder scripts host run, the
+WPT focus directory's update, and a QEMU page load of its page.
+
+**F1, the steps in one document, in two commits** so a regression in
+typing can be found by bisecting. F1 and F3 stay out of libgarb and libflow.
+
+*F1 (a).* libdom's focused element; § 2's test; § 4's steps and the two
+new event kinds; `focus()`, `blur()`, `activeElement`,
+`ShadowRoot.activeElement`; the ask, yonder following and reconciling
+(§ 3); the `commit` hook; the person's existing
+focus moves (a press on a widget, Tab) routed into the same steps. After
+(a) every existing host case about typing, Tab order, change-before-blur
+and frames input passes with only the event order changed.
+
+*F1 (b).* A press on a focusable element that has no widget (§ 8's press,
+p04); keys from the view to the focused element and their default actions
+(§ 8); a label's click, `label.click()` and a person's (d05, p09). Enter
+and Space on what has no widget are booked (§ 11).
+
+*Frames in F1.* Each document's focused element is libdom's. A person's
+move from one document to another is completed by yonder as today, inside
+the press task: the element's `blur` in the document left, the windows'
+`blur` and `focus`, then the element's steps in the document reached. A
+SCRIPT's move into another document runs in the other order: the reached
+element's steps run in the call (its `focus` and `focusin` fire first),
+and the `blur` in the document left and the windows' events come after the
+task, at the next window event (focus_to_dom's IN_BLUR and
+focus_page_move); until then the parent's `activeElement` still names its
+old element. That order is booked in DEBTS.md for F3, as is the one
+`change` such a move loses (one commit value, `g.commit_node`, for the
+whole window). An ancestor's `activeElement` is the iframe holding the
+focus, answered through `options.focus` as today. F3 moves all of it into
+libdom.
+
+Host tests: a new `tools/test_dom_focus.inc` with one case per row of § 1
+that F1 covers (c01 to c13, c16, c17, c21, d01 to d06, d10) and § 2's
+priming count; `test_yonder_document.inc`'s `document_focus_case` flips to
+the synchronous answer; `test_yonder_frames_input.inc`'s `fi_widgets` order
+cases (`:1241`) and `test_yonder_scripts_host.c`'s `input_activation` and
+`input_ui_events` move to the four-event order; p01 (a prevented
+`mousedown` leaves `activeElement` and the caret), p02, p03, p04, p05 (one
+default key action), p06, p08, p09; the count of § 6's first line, which F1 meets
+with no bits: a hundred `focus()` calls alternating between two fields, 0
+layouts and 0 elements restyled.
+Page: `tools/pages/focus-order.html`, judged by eye in QEMU: each case's
+log on screen, and the plain person's path (click a field, type, Tab to the
+next, type, click empty page) with its log, which must look and feel as it
+does today.
+
+**F2, fixup and the state bits.** Waits for Fable's word, and begins by
+merging the transitions builder's branch, which changes libgarb and the
+cascade. § 5 both times; § 6's bits, libgarb's split and the
+dependency-gated restyle.
+Host tests: c14, c15, a01 to a04, d07 to d09, e02 to e04; libgarb cases for
+each pseudo-class; § 6's counts (0 / 2 / 2 restyled a move, 0 layouts, and
+the entering and leaving cases); c20. Page: `tools/pages/focus-styles.html`
+(a ring on the focused field, a highlighted container with
+`:focus-within`), judged by eye.
+
+**F3, frames.** § 7: the cluster's focused document, the windows' `focus`
+and `blur`, `contentWindow.focus()`, `hasFocus()`, the frame removed;
+yonder's frame focus reading libdom's. A frame of ANOTHER ORIGIN is
+captured first (f2's parent on one 127.0.0.1 port and its frame on another
+are two origins), and the DEBTS row for focus from another origin says what
+Chrome did.
+Host tests: k01 to k08 in `test_yonder_frames_input.inc` (fi_focus,
+fi_going and fi_focus_rule change with it), and the other-origin cases.
+Page: `tools/pages/focus-frames.html` with a same-origin frame.
+
+**F4, the focus scroll.** `focus()` scrolls the page's view so the element
+shows, unless `preventScroll` (c18), synchronously, as the view's scroll
+setters already are; a person's Tab onto a control scrolled out of the
+clip scrolls it in, and its widget then shows and takes the focus. Nested
+scroll containers and frames' parents stay booked. Host test: c18.
+
+## 11. Left out, to DEBTS.md
+
+Each becomes a DEBTS.md row, with its reason, in the slice whose work
+leaves it out.
+
+- **Sequential navigation in libdom**: links, `tabindex` elements and
+  editing hosts in Tab's order, positive `tabindex` ordering, Shift+Tab
+  through them. Tab stays libui's widget order.
+- **`autofocus`**, and the dialog and popover focusing steps (booked in
+  F1).
+- **A focus scroll in a nested scroll container or a frame's parent**
+  (DEBTS's scroll-into-view row).
+- **A caret in an editing host**: it takes focus and its key events, but
+  no caret or typing, and Space and the arrows at it scroll the page;
+  editability inherited from above its parent is not read (§ 2).
+- **Keys at a control whose widget is hidden** go to the view and, not
+  prevented, scroll the page (§ 3).
+- **A script's `focus()` into another document**: its order, and the
+  `change` it loses (§ 10 Frames in F1); F3 pays both.
+- **`:hover` and `:active`**: the existing row narrows to them.
+- **A `:focus-within` rule left of a combinator** restyles subtrees, the
+  page's when it sits on the root (§ 6's honest cost).
+- **Focus from a frame of another origin** with no gate (§ 12 Q4), saying
+  what Chrome does, from F3's capture.
+- **Enter and Space on a widgetless link or button** (§ 8), booked in
+  F1 (b) beside sequential navigation.
+- **`visibilityState`** and the window's `focus` and `blur` on the GUI
+  window's own focus (the `hasFocus()` row, narrowed to that).
+
+Rows paid by the slices: `focus()` after the task (F1), `focusin` and
+`focusout` never fired (F1), `:focus` and kin never matching (F2, narrowed
+to `:hover`/`:active`), a frame's `window.focus()` doing nothing (F3).
+
+## 12. Questions for Fable, each with my lean, and the rulings
+
+Ruled 2026-12-21: every lean below is taken. Q4's other-origin answer is
+captured in F3 rather than left unknown (§ 10).
+
+**Q1. `tabindex` removed: during the verb, or at the update?** Chrome
+unfocuses during `removeAttribute('tabindex')` (d08) but waits for the
+update when `href` or `type` makes the element unfocusable (d09, d07).
+*Lean: match Chrome.* It costs one attribute-name test in the consumer we
+need for removal anyway, and the difference is observable to a page that
+reads `activeElement` straight after.
+
+**Q2. Removal's events fire inside the verb.** That needs the
+[CEReactions] pop as the place (the consumer cannot call out mid-change),
+so with the Modern Web off (no custom elements, no wrapper) the check waits
+for the focus step. *Lean: accept it.* The order of events is unchanged,
+only their time, and with the Modern Web off they are plain `Event`s
+anyway.
+
+**Q3. A focused frame removed leaves no document focused** (k08:
+`hasFocus()` false in the parent). *Lean: match Chrome* for what a script
+reads; yonder's keys keep going to the top-level document's view meanwhile,
+and the next press or `focus()` puts the chain back.
+
+**Q4. A frame of another origin calling `focus()`.** The captures are
+same-origin. *Lean: no gate*, the frames steps run whatever the origins, and
+a DEBTS row names the activation gate other browsers may apply, to be
+captured when a page needs it.
+
+**Q5. Editing hosts and links focus with no widget.** They become
+focusable for `focus()` and a press, take key events at the element, and
+show `:focus`, but Tab skips them and an editing host has no caret. *Lean:
+yes, in F1*, since `activeElement` and the events are what scripts read;
+the rest is booked (§ 11).
+
+**Q6. A control whose widget is hidden** (scrolled out of the clip) when
+`focus()` is called with `preventScroll`. The DOM focus moves; the host's
+keyboard focus goes to the view, and the widget takes it when it shows
+again. *Lean: that*, rather than showing a widget outside the clip.
+
+**Q7. The window's own `focus` and `blur` on the GUI window's focus.**
+Cheap once § 7 sends window events. *Lean: leave it to its row* (the
+`hasFocus()` row), since it moves `hasFocus()` for every page on the P5 and
+deserves its own test on the machine.

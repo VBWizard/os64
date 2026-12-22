@@ -117,6 +117,7 @@ static bool pointer_default_frame(PointerDefault *p, const os64_html_node_t *nod
     }
     os64_ui_set_focus(&g.ui, &g.view);
     s_focus_want = p->page;
+    focus_press(p->page, node);
     return true;
 }
 
@@ -167,6 +168,9 @@ static bool pointer_default(void *opaque, const os64_html_node_t *node,
     ui_dispatch(&p->native);
     s_pointer_replay = false;
     p->replayed = true;
+    // A press the view took, on no widget, moves the focus by its own steps.
+    if (p->serial == g.page_serial && os64_streq(event->type, "mousedown"))
+        focus_press(&g.page, node);
     return p->serial == g.page_serial;
 }
 
