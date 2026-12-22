@@ -109,12 +109,21 @@ size_t garb_selectors_write(const garb_selectors_t *list, char *out, size_t cap)
 // that reads that attribute at an ancestor (:lang(), :dir(), :disabled and
 // :enabled and the two that read them), so its change can turn a match
 // anywhere under the element.
+// `state_subject`, `state_left`, `state_has`: the OS64_HTML_STATE_* bits
+// the pseudo-classes that read them (:focus, :focus-visible,
+// :focus-within) read in a subject compound, so that a change of the bit
+// turns only the element's own match; left of a combinator or in an
+// nth-child's `of S`, so that it can turn matches under the element or
+// beside it; and inside a :has() argument, so that it can turn a :has()
+// at an ancestor. :fullscreen is in none of them: the cascade restyles
+// round a change of its bit whatever the rules read.
 #define GARB_INDEX_MAX 16
 typedef struct {
     bool following, front_unbounded, back_unbounded, parent_state, filtered;
     bool ancestors, ancestors_preceding, has_filtered, style_attribute;
     bool up_lang, up_dir, up_disabled;
     uint8_t front_child, front_type, back_child, back_type;
+    uint8_t state_subject, state_left, state_has;
 } garb_selector_dependencies_t;
 garb_selector_dependencies_t garb_selectors_dependencies(const garb_selectors_t *list);
 // What `:empty` answers at `element`: no element child and no text child

@@ -1972,8 +1972,60 @@ static void update_attribute_readers(void)
     update_check(live==baseline,"attributes: the fixtures release what they hold");
 }
 
+// THE STATE GATE (cascade.c mark_state, FOCUS.md § 6): a focus bit's
+// change marks what the rules' reads of it can turn and nothing else;
+// FOCUS_VISIBLE always marks its element, the host's own ring reading it.
+static void st_set(RdCase *r, const char *id, uint8_t bits)
+{
+    os64_html_node_t *x=rd_id(r,id);
+    update_check(os64_html_set_state(r->doc,x,bits)==0,"state gate: the bits are taken");
+}
+#define ST_FORM "<form id=f><div id=row class=row><label id=l>L</label><input id=a></div>" \
+                "<div id=row2 class=row><input id=b></div></form><p id=after></p>"
+static void update_state_gate(void)
+{
+    size_t baseline=live;
+    RdCase r;
+    rd_begin(&r,"p{color:red}",ST_FORM);
+    st_set(&r,"a",OS64_HTML_STATE_FOCUS|OS64_HTML_STATE_FOCUS_WITHIN);
+    rd_end(&r,"state gate: a focus bit no rule reads marks nothing",0,NULL,-1);
+    rd_begin(&r,"p{color:red}",ST_FORM);
+    st_set(&r,"a",OS64_HTML_STATE_FOCUS_VISIBLE);
+    rd_end(&r,"state gate: FOCUS_VISIBLE marks its element for the host's ring",1,"a",-1);
+    rd_begin(&r,"input:focus{color:red}",ST_FORM);
+    st_set(&r,"a",OS64_HTML_STATE_FOCUS);
+    st_set(&r,"b",OS64_HTML_STATE_FOCUS);
+    rd_end(&r,"state gate: a subject read marks each element alone",2,"a b",-1);
+    rd_begin(&r,".row:focus-within{color:red}",ST_FORM);
+    st_set(&r,"row",OS64_HTML_STATE_FOCUS_WITHIN);
+    rd_end(&r,"state gate: :focus-within in a subject marks the element alone",1,"row",-1);
+    rd_begin(&r,".row:focus-within label{color:red}",ST_FORM);
+    st_set(&r,"row",OS64_HTML_STATE_FOCUS_WITHIN);
+    rd_end(&r,"state gate: a read left of a combinator marks the subtree",3,"row l a",-1);
+    rd_begin(&r,"input:focus + p, .row:focus-within ~ .row{color:red}",ST_FORM);
+    st_set(&r,"row",OS64_HTML_STATE_FOCUS_WITHIN);
+    rd_end(&r,"state gate: a read before `~` marks the siblings after too",-1,"row row2",-1);
+    rd_begin(&r,"form:has(input:focus){color:red}",ST_FORM);
+    st_set(&r,"a",OS64_HTML_STATE_FOCUS);
+    rd_end(&r,"state gate: a read inside :has() climbs to the anchor",-1,"f",-1);
+    rd_begin(&r,"input:not(:focus){color:red}",ST_FORM);
+    st_set(&r,"a",OS64_HTML_STATE_FOCUS);
+    rd_end(&r,"state gate: a read inside :not() in a subject marks the element alone",1,"a",-1);
+    rd_begin(&r,"input::before:focus{content:'x'}",ST_FORM);
+    st_set(&r,"a",OS64_HTML_STATE_FOCUS);
+    rd_end(&r,"state gate: a focus class after a pseudo-element reads no bit",0,NULL,-1);
+    rd_begin(&r,".row:nth-child(2 of .row:focus-within, #row2){color:red}",ST_FORM);
+    st_set(&r,"row",OS64_HTML_STATE_FOCUS_WITHIN);
+    rd_end(&r,"state gate: a read in an `of S` marks the siblings it counts",-1,"row2",-1);
+    rd_begin(&r,"p{color:red}",ST_FORM);
+    st_set(&r,"row",OS64_HTML_STATE_FULLSCREEN);
+    rd_end(&r,"state gate: the fullscreen bit is not gated, its subtree marked",3,"row l a",-1);
+    update_check(live==baseline,"state gate: the fixtures release what they hold");
+}
+
 static int cascade_updates(void)
 {
+    update_state_gate();
     update_has_subjects();
     update_readers();
     update_attribute_readers();

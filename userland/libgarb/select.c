@@ -22,7 +22,7 @@ typedef enum {
     P_ONLY_OF_TYPE, P_NTH_CHILD, P_NTH_LAST_CHILD, P_NTH_OF_TYPE, P_NTH_LAST_OF_TYPE, P_EMPTY,
     P_LINK, P_ANY_LINK, P_NEVER, P_USER_ACTION, P_ENABLED, P_DISABLED, P_CHECKED, P_LANG, P_DIR, P_NOT, P_IS,
     P_WHERE, P_HAS, P_REQUIRED, P_OPTIONAL, P_READ_ONLY, P_READ_WRITE, P_DEFINED, P_SCOPE,
-    P_HOST, P_SLOTTED, P_FULLSCREEN,
+    P_HOST, P_SLOTTED, P_FULLSCREEN, P_FOCUS, P_FOCUS_VISIBLE, P_FOCUS_WITHIN,
 } PKind;
 typedef enum { C_NONE, C_DESCENDANT, C_CHILD, C_NEXT, C_SUBSEQUENT } Comb;
 
@@ -360,8 +360,10 @@ static const struct {
     {"only-child", P_ONLY_CHILD, false}, {"first-of-type", P_FIRST_OF_TYPE, false},
     {"last-of-type", P_LAST_OF_TYPE, false}, {"only-of-type", P_ONLY_OF_TYPE, false}, {"empty", P_EMPTY, false},
     {"link", P_LINK, false}, {"any-link", P_ANY_LINK, false}, {"visited", P_NEVER, false},
-    {"hover", P_USER_ACTION, false}, {"active", P_USER_ACTION, false}, {"focus", P_USER_ACTION, false},
-    {"focus-within", P_USER_ACTION, false}, {"focus-visible", P_USER_ACTION, false},
+    // :hover and :active never match (DEBTS.md); the focus three read the
+    // element's state bits, which libdom writes (FOCUS.md § 6).
+    {"hover", P_USER_ACTION, false}, {"active", P_USER_ACTION, false}, {"focus", P_FOCUS, false},
+    {"focus-within", P_FOCUS_WITHIN, false}, {"focus-visible", P_FOCUS_VISIBLE, false},
     {"target", P_NEVER, false}, {"indeterminate", P_NEVER, false},
     {"enabled", P_ENABLED, false},
     {"disabled", P_DISABLED, false}, {"checked", P_CHECKED, false}, {"required", P_REQUIRED, false},
@@ -644,9 +646,15 @@ static bool parse_compound(Cur *c, Compound *cp, garb_pseudo_t *pseudo, int32_t 
                 if (!pseudo_class_named(u->text, u->len, &s))
                     return false;
                 // After a pseudo-element only the user-action classes may
-                // follow, and they never match here.
-                if (*pseudo != GARB_PSEUDO_NONE && s.pseudo != P_USER_ACTION)
+                // follow, and they never match here: a pseudo-element has
+                // no state of its own, and the focus three would otherwise
+                // read the originating element's.
+                bool user_action = s.pseudo == P_USER_ACTION || s.pseudo == P_FOCUS ||
+                                   s.pseudo == P_FOCUS_VISIBLE || s.pseudo == P_FOCUS_WITHIN;
+                if (*pseudo != GARB_PSEUDO_NONE && !user_action)
                     return false;
+                if (*pseudo != GARB_PSEUDO_NONE)
+                    s.pseudo = P_USER_ACTION;
             } else if (u->kind == GARB_FUNCTION) {
                 if (*pseudo != GARB_PSEUDO_NONE || !parse_pseudo_function(c, u, &s))
                     return false;
@@ -1419,6 +1427,13 @@ static bool pseudo_matches(const garb_selectors_t *sel, const Simple *s,
     // state bit; libhtml logs the change, so the cascade restyles it).
     case P_FULLSCREEN:
         return (el->state & OS64_HTML_STATE_FULLSCREEN) != 0;
+    // The focus's bits, likewise libdom's (FOCUS.md § 6): FOCUS on the
+    // focused element and each shadow host it is inside while the window
+    // has the focus, FOCUS_VISIBLE on the element alone when the focus is
+    // to be shown, FOCUS_WITHIN on it and its flat-tree ancestors.
+    case P_FOCUS: return (el->state & OS64_HTML_STATE_FOCUS) != 0;
+    case P_FOCUS_VISIBLE: return (el->state & OS64_HTML_STATE_FOCUS_VISIBLE) != 0;
+    case P_FOCUS_WITHIN: return (el->state & OS64_HTML_STATE_FOCUS_WITHIN) != 0;
     case P_LANG: return lang_matches(s, el);
     case P_DIR: return dir_matches(s, el);
     case P_NOT: return !match_list(sel, s->list, el, scope);
@@ -1747,6 +1762,15 @@ static void dependencies(const List *list, bool anchored, bool counted, bool in_
                 case P_LANG: out->up_lang = true; break;
                 case P_DIR: out->up_dir = true; break;
                 case P_ENABLED: case P_DISABLED: case P_READ_ONLY: case P_READ_WRITE: out->up_disabled = true; break;
+                case P_FOCUS: case P_FOCUS_VISIBLE: case P_FOCUS_WITHIN: {
+                    uint8_t bit = s->pseudo == P_FOCUS ? OS64_HTML_STATE_FOCUS
+                                : s->pseudo == P_FOCUS_VISIBLE ? OS64_HTML_STATE_FOCUS_VISIBLE
+                                                               : OS64_HTML_STATE_FOCUS_WITHIN;
+                    if (in_has) out->state_has |= bit;
+                    else if (left || counted) out->state_left |= bit;
+                    else out->state_subject |= bit;
+                    break;
+                }
                 case P_HAS:
                     out->ancestors |= !left;
                     out->has_filtered |= counted;
