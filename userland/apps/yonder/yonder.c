@@ -27894,6 +27894,9 @@ static bool view_reveal(void *opaque, const os64_html_node_t *element, const os6
             else
                 (void)frame_scroll_set(at, to);
         }
+        // The climb crosses origins as Chrome 159's does: a cross-origin
+        // frame's target moves its embedder's view too, where CSSOM View
+        // stops at a document not same origin with the target's.
         if (how->nearest || at->parent == NULL || at->frame_going || at->parent->tree == NULL)
             break;
         // Where the target now shows in the frame's view, taken into the

@@ -20107,6 +20107,52 @@ static void frames_reveal_cases(void) {
           "frames visibility: the frame's own facts, and its frame element's display none in the page");
     frames_load_drop();
 }
+/* scrollIntoView called by a cross-origin frame's own script on its own
+ * element: the frame's view moves, then the page's, as Chrome 159 moves
+ * them (its rows for this page, same-origin, same-site and cross-site
+ * alike: parent 2000, frame 1200; parent 2000, frame 1240, box 500;
+ * parent 1850, frame 1070 for block center at a 600-tall view). Its
+ * focus() moves both too (parent 1850, frame 1301), where yonder's moves
+ * neither (DEBTS.md). */
+static void frames_reveal_cross_cases(void) {
+    if (!s_frames_switch) return;
+    fake_answer(NULL,"https://b.test/far.html",200,"Content-Type: text/html\r\n",
+                "<style>body{margin:0}</style><div style='height:1200px'></div>"
+                "<p id=far style='margin:0;height:40px'>far</p>"
+                "<div id=box style='height:200px;overflow:auto'><div style='height:600px'>"
+                "<p id=in style='margin:500px 0 0;height:40px'>in</p></div></div>"
+                "<input id=field><div style='height:600px'></div><script>"
+                "onmessage=function(e){scrollTo(0,0);box.scrollTop=0;var k=e.data;"
+                "if(k=='a')far.scrollIntoView();if(k=='b')document.getElementById('in').scrollIntoView();"
+                "if(k=='c')field.focus();if(k=='d')far.scrollIntoView({block:'center'});"
+                "parent.postMessage(k+' frame '+Math.round(scrollY)+' box '+box.scrollTop,'*');}</script>");
+    fnav_asker_load("<style>body{margin:0}</style><p id=out style='margin:0;height:20px'>-</p>"
+                    "<div style='height:1980px'></div>"
+                    "<iframe id=a src='https://b.test/far.html' style='display:block;width:400px;height:300px;border:0'></iframe>"
+                    "<div style='height:2000px'></div>"
+                    "<script>onmessage=function(e){document.getElementById('out').textContent=e.data}</script>");
+    frames_resources();
+    (void)frames_lay_all();
+    Page *a=frames_of(&g.page,"a");
+    check(a!=NULL && a->tree!=NULL && g.sy==0, "frames reveal across origins: the frame is laid out, the page unscrolled");
+    static const struct { const char *ask, *said; int32_t page; const char *what; } kCases[]={
+        {"a","a frame 1200 box 0",2000,"frames reveal across origins: the frame's view, then the page's, as Chrome"},
+        {"b","b frame 1240 box 500",2000,"frames reveal across origins: the frame's scroller, its view, then the page's"},
+        {"d","d frame 1070 box 0",1850,"frames reveal across origins: centred in the frame's view and the page's"},
+        {"c","c frame 0 box 0",0,"frames reveal across origins: focus() moves no view (DEBTS.md)"},
+    };
+    for (size_t i=0;i<sizeof(kCases)/sizeof(kCases[0]);i++) {
+        scroll_to(0,0);
+        char js[64];
+        snprintf(js,sizeof(js),"frames[0].postMessage('%s','*')",kCases[i].ask);
+        check(frames_js(js),"frames reveal across origins: the page asks the frame");
+        for (int k=0;k<64 && !probe_text_is("out",kCases[i].said);k++) { (void)script_turn(); (void)frames_lay_all(); }
+        if (!probe_text_is("out",kCases[i].said) || g.sy!=kCases[i].page)
+            fprintf(stderr,"frames reveal across origins: %s, page %d\n",probe_text_of("out"),(int)g.sy);
+        check(probe_text_is("out",kCases[i].said) && g.sy==kCases[i].page,kCases[i].what);
+    }
+    frames_load_drop();
+}
 /* tools/pages/scroll-into-view.html, the page read by eye, loaded whole
  * and its buttons pressed as a person presses them. Each row names where
  * the views stopped, set beside Chrome 159's at an 800x600 view: the
@@ -22653,6 +22699,7 @@ int main(void)
             frames_input_cases();
         } else if (os64_streq(only,"reveal")) {
             frames_reveal_cases();
+            frames_reveal_cross_cases();
             scroll_into_view_page_cases();
         } else if (os64_streq(only,"keep")) {
             frames_keep_cases();
@@ -23039,6 +23086,7 @@ int main(void)
     frames_navigation_fairness_cases();
     frames_navigation_asker_cases();
     frames_reveal_cases();
+    frames_reveal_cross_cases();
     scroll_into_view_page_cases();
     frames_navigation_review_cases();
     frames_input_cases();
