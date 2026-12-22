@@ -2176,11 +2176,13 @@ enum {
  * (thead, tbody, tfoot children of it), the thead's first and the tfoot's
  * last, each group in tree order (HTML § 4.9.1); SECTION_ROWS a section's
  * tr children; CELLS a row's td and th children; AREAS a map's area
- * descendants. */
+ * descendants. TAG_NS is getElementsByTagNameNS's: elements whose local
+ * name is the query's `name` and whose namespace is its `named`; either
+ * may be "*" for any, and a NULL `named` is no namespace (d_collection_ns). */
 enum { D_QUERY_GENERIC, D_QUERY_IMAGES, D_QUERY_FORMS, D_QUERY_LINKS, D_QUERY_SCRIPTS, D_QUERY_CONTROLS,
        D_QUERY_DOCUMENT_NAMES,
        D_QUERY_CLASSES, D_QUERY_NAME, D_QUERY_OPTIONS, D_QUERY_SELECTED_OPTIONS, D_QUERY_LABELS,
-       D_QUERY_FIELDSET, D_QUERY_SHEETS, D_QUERY_WINDOW_NAMES, D_QUERY_TBODIES, D_QUERY_TABLE_ROWS, D_QUERY_SECTION_ROWS,
+       D_QUERY_FIELDSET, D_QUERY_SHEETS, D_QUERY_WINDOW_NAMES, D_QUERY_TAG_NS, D_QUERY_TBODIES, D_QUERY_TABLE_ROWS, D_QUERY_SECTION_ROWS,
        D_QUERY_CELLS, D_QUERY_AREAS };
 /* The live HTMLCollection of a table kind (above) that `owner` has,
  * made once ([SameObject]) and kept on its entry; NULL with an exception
@@ -2238,6 +2240,21 @@ const os64_html_node_t *d_form_control(const os64_html_node_t *form, uint32_t in
 /* `keeper` as d_collection's. */
 JSValue d_special_collection(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *root, unsigned kind,
                              const char *named, const DValue *keeper);
+/* getElementsByTagNameNS (DOM § 4.2.6): a new live collection of `root`'s
+ * descendant elements named `local` in namespace `ns` (NULL for none, "*"
+ * for any; `local` "*" for any). */
+JSValue d_collection_ns(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *root, const char *ns,
+                        const char *local);
+/* DOM § 4.4's namespace lookups from `start`, the element the node's
+ * steps begin at (an element itself, a document's document element, an
+ * Attr's element, another node's parent element; NULL for none):
+ * lookupPrefix, lookupNamespaceURI and isDefaultNamespace by `magic`, a
+ * D_NS_* below, argv[0] their argument. node.c's. */
+JSValue d_namespace_lookup(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *start, int magic, int argc,
+                           JSValueConst *argv);
+/* The element a node's namespace lookups begin at (d_namespace_lookup). */
+const os64_html_node_t *d_namespace_start(const os64_html_node_t *node);
+enum { D_NS_LOOKUP_PREFIX, D_NS_LOOKUP_URI, D_NS_IS_DEFAULT };
 JSValue d_classic_collection(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, unsigned kind);
 int d_classic_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 /* NEVER SWALLOW A RUNTIME'S FAILURE. Whether the exception pending may be
@@ -3025,8 +3042,9 @@ int d_custom_event_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
 int d_event_path_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 /* ── The node row (0f's P1a and after; INTERFACES_FORMS.md): Node's
  * getRootNode, baseURI and normalize, Text's own members and Element's
- * names (mixin.c), and Attr's answers to Node's three beside them
- * (attr.c), whose shadow covers Node.prototype whole. ── */
+ * names (mixin.c), and Attr's answers to Node's three beside them, and to
+ * the members table's namespace lookups on Node (attr.c), whose shadow
+ * covers Node.prototype whole. ── */
 int d_nodes_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 int d_attr_nodes_install(os64_dom_t *dom, JSContext *ctx);
 /* Node's `baseURI` for a node of a document (mixin.c): that document's base

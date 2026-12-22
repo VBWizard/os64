@@ -2,8 +2,6 @@
 # under yonder's agent and under Chrome's, each with its reason; the DOM host suite's members part
 # fails on a difference not listed here and on a listed one that no longer differs.
 # agent	chain	side	name	reason
-yonder	img	absent	x	slice 4: A
-yonder	img	absent	y	slice 4: A
 yonder	img	absent	inert	left out until its feature is built (R3)
 yonder	img	absent	editContext	slice 5: null
 yonder	img	absent	popover	left out until its feature is built (R3)
@@ -23,20 +21,16 @@ yonder	img	absent	onbeforecopy	slice 5: H: an uncounted handler
 yonder	img	absent	onbeforecut	slice 5: H: an uncounted handler
 yonder	img	absent	onbeforepaste	slice 5: H: an uncounted handler
 yonder	img	absent	onsearch	slice 5: H: an uncounted handler
-yonder	img	absent	customElementRegistry	slice 4: A
 yonder	img	absent	onwebkitfullscreenchange	slice 5: H: an uncounted handler
 yonder	img	absent	onwebkitfullscreenerror	slice 5: H: an uncounted handler
 yonder	img	absent	activeViewTransition	slice 5: null
 yonder	img	absent	computedStyleMap	slice 5: throws NotSupportedError
-yonder	img	absent	getElementsByTagNameNS	slice 4: M
 yonder	img	absent	getHTML	slice 4: M
 yonder	img	absent	moveBefore	slice 4: M
 yonder	img	absent	requestPointerLock	slice 6: F:U
 yonder	img	absent	scrollIntoViewIfNeeded	slice 5: M: scrollIntoView's seam, if needed
 yonder	img	absent	setHTMLUnsafe	slice 4: M
 yonder	img	absent	startViewTransition	slice 5: throws NotSupportedError
-yonder	img	absent	webkitMatchesSelector	slice 4: M
-yonder	img	absent	currentCSSZoom	slice 4: A
 yonder	img	absent	ariaActionsElements	slice 5: R:element (a frozen list)
 yonder	img	absent	afterHTML	slice 5: throws NotSupportedError
 yonder	img	absent	afterHTMLUnsafe	slice 4: M
@@ -63,9 +57,6 @@ yonder	img	absent	streamReplaceWithHTMLUnsafe	slice 5: throws NotSupportedError
 yonder	img	absent	ariaNotify	slice 5: M: does nothing
 yonder	img	absent	pseudo	slice 5: null
 yonder	img	absent	setHTML	slice 5: throws NotSupportedError
-yonder	img	absent	isDefaultNamespace	slice 4: M
-yonder	img	absent	lookupNamespaceURI	slice 4: M
-yonder	img	absent	lookupPrefix	slice 4: M
 yonder	img	absent	when	slice 5: throws NotSupportedError
 yonder	MouseEvent	absent	fromElement	slice 5: A: from the target and relatedTarget
 yonder	MouseEvent	absent	toElement	slice 5: A: from the target and relatedTarget
@@ -482,8 +473,6 @@ yonder	style	absent	writingMode	undrawn, a Chrome agent's name alone (R2); DEBTS
 yonder	style	absent	zoom	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
 yonder	style	extra	maskPositionX	difference 18: longhands libgarb reads that Chrome names otherwise
 yonder	style	extra	maskPositionY	difference 18: longhands libgarb reads that Chrome names otherwise
-chrome	img	absent	x	slice 4: A
-chrome	img	absent	y	slice 4: A
 chrome	img	absent	inert	left out until its feature is built (R3)
 chrome	img	absent	editContext	slice 5: null
 chrome	img	absent	popover	left out until its feature is built (R3)
@@ -503,20 +492,16 @@ chrome	img	absent	onbeforecopy	slice 5: H: an uncounted handler
 chrome	img	absent	onbeforecut	slice 5: H: an uncounted handler
 chrome	img	absent	onbeforepaste	slice 5: H: an uncounted handler
 chrome	img	absent	onsearch	slice 5: H: an uncounted handler
-chrome	img	absent	customElementRegistry	slice 4: A
 chrome	img	absent	onwebkitfullscreenchange	slice 5: H: an uncounted handler
 chrome	img	absent	onwebkitfullscreenerror	slice 5: H: an uncounted handler
 chrome	img	absent	activeViewTransition	slice 5: null
 chrome	img	absent	computedStyleMap	slice 5: throws NotSupportedError
-chrome	img	absent	getElementsByTagNameNS	slice 4: M
 chrome	img	absent	getHTML	slice 4: M
 chrome	img	absent	moveBefore	slice 4: M
 chrome	img	absent	requestPointerLock	slice 6: F:U
 chrome	img	absent	scrollIntoViewIfNeeded	slice 5: M: scrollIntoView's seam, if needed
 chrome	img	absent	setHTMLUnsafe	slice 4: M
 chrome	img	absent	startViewTransition	slice 5: throws NotSupportedError
-chrome	img	absent	webkitMatchesSelector	slice 4: M
-chrome	img	absent	currentCSSZoom	slice 4: A
 chrome	img	absent	ariaActionsElements	slice 5: R:element (a frozen list)
 chrome	img	absent	afterHTML	slice 5: throws NotSupportedError
 chrome	img	absent	afterHTMLUnsafe	slice 4: M
@@ -543,9 +528,6 @@ chrome	img	absent	streamReplaceWithHTMLUnsafe	slice 5: throws NotSupportedError
 chrome	img	absent	ariaNotify	slice 5: M: does nothing
 chrome	img	absent	pseudo	slice 5: null
 chrome	img	absent	setHTML	slice 5: throws NotSupportedError
-chrome	img	absent	isDefaultNamespace	slice 4: M
-chrome	img	absent	lookupNamespaceURI	slice 4: M
-chrome	img	absent	lookupPrefix	slice 4: M
 chrome	img	absent	when	slice 5: throws NotSupportedError
 chrome	MouseEvent	absent	fromElement	slice 5: A: from the target and relatedTarget
 chrome	MouseEvent	absent	toElement	slice 5: A: from the target and relatedTarget

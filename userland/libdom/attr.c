@@ -473,7 +473,9 @@ enum {
     A_NAME, A_LOCAL_NAME, A_PREFIX, A_NAMESPACE, A_VALUE, A_OWNER_ELEMENT, A_SPECIFIED,
     A_NODE_TYPE, A_NODE_VALUE, A_TEXT_CONTENT, A_NO_NODE, A_OWNER_DOCUMENT, A_CHILD_NODES,
     A_CONNECTED, A_APPEND, A_INSERT, A_REPLACE, A_REMOVE_CHILD, A_CLONE, A_HAS_CHILDREN, A_CONTAINS,
-    A_ROOT, A_BASE_URI, A_NORMALIZE
+    A_ROOT, A_BASE_URI, A_NORMALIZE,
+    /* Node's namespace lookups, each D_NS_* added to the first. */
+    A_NAMESPACE_LOOKUP
 };
 
 static JSValue empty_child_nodes(os64_dom_t *dom, JSContext *ctx, DAttr *rec)
@@ -617,6 +619,10 @@ static JSValue attr_member(JSContext *ctx, JSValueConst self, int argc, JSValueC
         if (JS_IsNull(arg) || JS_IsUndefined(arg)) return JS_FALSE;
         if (node_argument(dom, ctx, arg, false) < 0) return JS_EXCEPTION;
         return JS_NewBool(ctx, JS_VALUE_GET_PTR(arg) == JS_VALUE_GET_PTR(self));
+    /* DOM § 4.4: an Attr's lookups are its element's, none while detached. */
+    case A_NAMESPACE_LOOKUP + D_NS_LOOKUP_PREFIX: case A_NAMESPACE_LOOKUP + D_NS_LOOKUP_URI:
+    case A_NAMESPACE_LOOKUP + D_NS_IS_DEFAULT:
+        return d_namespace_lookup(dom, ctx, element, magic - A_NAMESPACE_LOOKUP, argc, argv);
     default: return JS_ThrowTypeError(ctx, "Unknown Attr member");
     }
 }
@@ -1361,6 +1367,9 @@ int d_attr_nodes_install(os64_dom_t *dom, JSContext *ctx)
     JSValueConst attr = dom->prototypes[D_PROTO_ATTR]->value;
     return d_method(dom, ctx, attr, "getRootNode", attr_member, 0, A_ROOT) < 0 ||
            d_method(dom, ctx, attr, "normalize", attr_member, 0, A_NORMALIZE) < 0 ||
+           d_method(dom, ctx, attr, "lookupPrefix", attr_member, 1, A_NAMESPACE_LOOKUP + D_NS_LOOKUP_PREFIX) < 0 ||
+           d_method(dom, ctx, attr, "lookupNamespaceURI", attr_member, 1, A_NAMESPACE_LOOKUP + D_NS_LOOKUP_URI) < 0 ||
+           d_method(dom, ctx, attr, "isDefaultNamespace", attr_member, 1, A_NAMESPACE_LOOKUP + D_NS_IS_DEFAULT) < 0 ||
            d_accessor(dom, ctx, attr, "baseURI", attr_member, A_BASE_URI, false) < 0 ? -1 : 0;
 }
 

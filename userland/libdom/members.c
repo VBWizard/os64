@@ -97,7 +97,9 @@ static const char *const kSlotAssignments[] = {"named", "manual", NULL};
     {{property, NULL, K_STRING, 0, NULL, NULL, NULL, 0}, where, NULL, true, false, M_METHOD, family, argc, magic}
 
 /* The families, each an index into kFamilies. */
-enum { F_ACTION, F_MOUSE, F_VIEW, F_VISIBILITY, F_IMAGE };
+enum { F_ACTION, F_MOUSE, F_VIEW, F_VISIBILITY, F_IMAGE, F_NODE };
+/* F_NODE's members (node_member), by magic. */
+enum { N_IMAGE_X, N_IMAGE_Y, N_ZOOM, N_REGISTRY, N_WEBKIT_MATCHES, N_TAG_NS, N_NAMESPACE };
 
 static const DMember kMembers[] = {
     /* ARIAMixin (WAI-ARIA 1.3 § 10.1), on Element: role and the ARIA
@@ -244,6 +246,28 @@ static const DMember kMembers[] = {
     METHOD(D_PROTO_ELEMENT, "checkVisibility", F_VISIBILITY, 0, 0),
     /* HTMLImageElement.decode (HTML § 4.8.4.4): canvas_image.c's. */
     METHOD(D_PROTO_IMAGE, "decode", F_IMAGE, 0, 0),
+    /* HTMLImageElement.x and .y (CSSOM View § 9): the geometry provider's. */
+    STATE(D_PROTO_IMAGE, "x", F_NODE, N_IMAGE_X),
+    STATE(D_PROTO_IMAGE, "y", F_NODE, N_IMAGE_Y),
+    /* Element.currentCSSZoom (CSSOM View § 6.1): the product of `zoom` up
+     * the flat tree, which yonder does not read (an undrawn name), so 1. */
+    STATE(D_PROTO_ELEMENT, "currentCSSZoom", F_NODE, N_ZOOM),
+    /* customElementRegistry (HTML § 4.13.4): the node document's window's
+     * registry, or null for a document with no window. */
+    STATE(D_PROTO_ELEMENT, "customElementRegistry", F_NODE, N_REGISTRY),
+    STATE(D_PROTO_DOCUMENT, "customElementRegistry", F_NODE, N_REGISTRY),
+    STATE(D_PLACE_SHADOW_ROOT, "customElementRegistry", F_NODE, N_REGISTRY),
+    /* Element.webkitMatchesSelector (DOM § 4.9): `matches` under its old
+     * name, a function of its own. */
+    METHOD(D_PROTO_ELEMENT, "webkitMatchesSelector", F_NODE, N_WEBKIT_MATCHES, 1),
+    /* getElementsByTagNameNS (DOM § 4.2.6, § 4.5), on Element and Document. */
+    METHOD(D_PROTO_ELEMENT, "getElementsByTagNameNS", F_NODE, N_TAG_NS, 2),
+    METHOD(D_PROTO_DOCUMENT, "getElementsByTagNameNS", F_NODE, N_TAG_NS, 2),
+    /* Node's namespace lookups (DOM § 4.4): node.c's; an Attr has its own
+     * (attr.c), which begin at its element. */
+    METHOD(D_PROTO_NODE, "isDefaultNamespace", F_NODE, N_NAMESPACE | D_NS_IS_DEFAULT << 4, 1),
+    METHOD(D_PROTO_NODE, "lookupNamespaceURI", F_NODE, N_NAMESPACE | D_NS_LOOKUP_URI << 4, 1),
+    METHOD(D_PROTO_NODE, "lookupPrefix", F_NODE, N_NAMESPACE | D_NS_LOOKUP_PREFIX << 4, 1),
 };
 _Static_assert(sizeof(kMembers) / sizeof(kMembers[0]) < D_SET, "a row's index and D_SET share the magic");
 
@@ -868,10 +892,49 @@ static JSValue action(os64_dom_t *dom, JSContext *ctx, JSValueConst self, const 
     return d_element_action(dom, ctx, node, magic);
 }
 
+/* F_NODE: the rows whose behaviour is a call or two into what libdom
+ * already has. */
+static JSValue node_member(os64_dom_t *dom, JSContext *ctx, JSValueConst self, const os64_html_node_t *node,
+                           int magic, int argc, JSValueConst *argv)
+{
+    (void)self;
+    switch (magic & 0xF) {
+    case N_IMAGE_X: case N_IMAGE_Y: {
+        // 0 with no box, as for a detached image or one not rendered.
+        os64_dom_geometry_t box;
+        if (dom->geometry == NULL) return JS_NewInt32(ctx, 0);
+        if (!d_geometry_read(dom, ctx, node, OS64_DOM_NEED_ALL, &box)) return JS_EXCEPTION;
+        return JS_NewInt32(ctx, !box.boxed ? 0 : magic == N_IMAGE_X ? box.layout_x : box.layout_y);
+    }
+    case N_ZOOM: return JS_NewFloat64(ctx, 1);
+    case N_REGISTRY:
+        return dom->custom != NULL && d_window_document(dom, node) ? d_custom_registry(dom, ctx) : JS_NULL;
+    case N_WEBKIT_MATCHES:
+        if (argc < 1) return JS_ThrowTypeError(ctx, "1 argument required, but only 0 present.");
+        return d_selector_test(dom, ctx, node, argv[0], false);
+    case N_TAG_NS: {
+        if (argc < 2) return JS_ThrowTypeError(ctx, "2 arguments required.");
+        // The namespace is a nullable DOMString, "" the same as null.
+        DString ns = {0}, local = {0};
+        bool no_ns = JS_IsNull(argv[0]) || JS_IsUndefined(argv[0]);
+        if ((!no_ns && !d_string(dom, ctx, argv[0], &ns)) || !d_string(dom, ctx, argv[1], &local)) {
+            d_string_free(dom, &ns);
+            return JS_EXCEPTION;
+        }
+        JSValue result = d_collection_ns(dom, ctx, node, no_ns || ns.length == 0 ? NULL : ns.data,
+                                         local.data != NULL ? local.data : "");
+        d_string_free(dom, &ns);
+        d_string_free(dom, &local);
+        return result;
+    }
+    default: return d_namespace_lookup(dom, ctx, d_namespace_start(node), magic >> 4, argc, argv);
+    }
+}
+
 /* Each family's behaviour, by F_*. */
 static DMemberFamily *const kFamilies[] = {
     [F_ACTION] = action, [F_MOUSE] = d_mouse_member, [F_VIEW] = d_view_member,
-    [F_VISIBILITY] = d_visibility_member, [F_IMAGE] = d_image_decode_member,
+    [F_VISIBILITY] = d_visibility_member, [F_IMAGE] = d_image_decode_member, [F_NODE] = node_member,
 };
 
 static JSValue member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic, JSValue *data)

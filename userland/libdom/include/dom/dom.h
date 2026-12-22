@@ -421,6 +421,10 @@ typedef struct {
      * too (client_left and client_top read 0 for one): a mouse event's
      * offsetX and offsetY are measured from the padding edge they make. */
     int32_t border_left, border_top;
+    /* The first box's border edge in page coordinates, ignoring transforms
+     * and the scroll of any container, where offset positions put it: an
+     * img's x and y (CSSOM View § 9). */
+    int32_t layout_x, layout_y;
     /* The layer origin, for NEED_LAYER alone (0 otherwise): the border
      * edge, in page coordinates and ignoring transforms and the scroll of
      * any container, of the element's

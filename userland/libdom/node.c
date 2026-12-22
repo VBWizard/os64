@@ -972,3 +972,93 @@ size_t os64_dom_wrappers(const os64_dom_t *dom, const os64_html_node_t **out, si
     }
     return n;
 }
+
+/* ── Namespace lookups (DOM § 4.4, "locate a namespace" and "locate a
+ * namespace prefix") ─────────────────────────────────────────────────── */
+
+#define NS_XML "http://www.w3.org/XML/1998/namespace"
+#define NS_XMLNS "http://www.w3.org/2000/xmlns/"
+
+static const os64_html_node_t *parent_element(const os64_html_node_t *node)
+{
+    const os64_html_node_t *parent = node->parent;
+    return parent != NULL && parent->kind == OS64_HTML_ELEMENT ? parent : NULL;
+}
+
+const os64_html_node_t *d_namespace_start(const os64_html_node_t *node)
+{
+    switch (node->kind) {
+    case OS64_HTML_ELEMENT: return node;
+    case OS64_HTML_DOCUMENT: return d_document_element(node);
+    case OS64_HTML_FRAGMENT: case OS64_HTML_DOCTYPE: return NULL;
+    default: return parent_element(node);
+    }
+}
+
+// An attribute's prefix is the part of its qualified name before the
+// first colon, when it is in a namespace.
+static bool attr_prefix_is(const os64_html_attr_t *attr, const char *prefix)
+{
+    const char *colon = attr->ns != NULL ? os64_strchr(attr->name, ':') : NULL;
+    if (prefix == NULL) return colon == NULL;
+    size_t length = os64_strlen(prefix);
+    return colon != NULL && (size_t)(colon - attr->name) == length && os64_memcmp(attr->name, prefix, length) == 0;
+}
+
+// "Locate a namespace" from `element` for `prefix` (NULL: null): the
+// namespace, or NULL for null.
+static const char *locate_namespace(const os64_html_node_t *element, const char *prefix)
+{
+    if (element != NULL && prefix != NULL && os64_strcmp(prefix, "xml") == 0) return NS_XML;
+    if (element != NULL && prefix != NULL && os64_strcmp(prefix, "xmlns") == 0) return NS_XMLNS;
+    for (const os64_html_node_t *at = element; at != NULL; at = parent_element(at)) {
+        const char *ns = os64_html_namespace_uri(at);
+        if (ns != NULL && (prefix == NULL ? at->prefix == NULL : at->prefix != NULL && os64_strcmp(at->prefix, prefix) == 0))
+            return ns;
+        for (const os64_html_attr_t *attr = at->attrs; attr != NULL; attr = attr->next) {
+            if (attr->ns == NULL || os64_strcmp(attr->ns, NS_XMLNS) != 0) continue;
+            const char *local = d_attr_local(attr->name, attr->ns);
+            bool declares = prefix != NULL ? attr_prefix_is(attr, "xmlns") && os64_strcmp(local, prefix) == 0
+                                           : attr_prefix_is(attr, NULL) && os64_strcmp(local, "xmlns") == 0;
+            if (declares) return attr->value[0] != '\0' ? attr->value : NULL;
+        }
+    }
+    return NULL;
+}
+
+// "Locate a namespace prefix" from `element` for `ns`: the prefix, or NULL.
+static const char *locate_prefix(const os64_html_node_t *element, const char *ns)
+{
+    for (const os64_html_node_t *at = element; at != NULL; at = parent_element(at)) {
+        const char *own = os64_html_namespace_uri(at);
+        if (own != NULL && at->prefix != NULL && os64_strcmp(own, ns) == 0) return at->prefix;
+        for (const os64_html_attr_t *attr = at->attrs; attr != NULL; attr = attr->next)
+            if (attr_prefix_is(attr, "xmlns") && os64_strcmp(attr->value, ns) == 0)
+                return d_attr_local(attr->name, attr->ns);
+    }
+    return NULL;
+}
+
+JSValue d_namespace_lookup(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *start, int magic, int argc,
+                           JSValueConst *argv)
+{
+    if (argc < 1) return JS_ThrowTypeError(ctx, "1 argument required, but only 0 present.");
+    // The argument is a nullable DOMString: undefined and null are null.
+    DString text = {0};
+    bool null = JS_IsNull(argv[0]) || JS_IsUndefined(argv[0]);
+    if (!null && !d_string(dom, ctx, argv[0], &text)) return JS_EXCEPTION;
+    const char *arg = null || text.length == 0 ? NULL : text.data;
+    JSValue result;
+    if (magic == D_NS_LOOKUP_PREFIX) {
+        const char *prefix = arg != NULL ? locate_prefix(start, arg) : NULL;
+        result = prefix != NULL ? JS_NewString(ctx, prefix) : JS_NULL;
+    } else if (magic == D_NS_LOOKUP_URI) {
+        const char *ns = locate_namespace(start, arg);
+        result = ns != NULL ? JS_NewString(ctx, ns) : JS_NULL;
+    } else {
+        const char *ns = locate_namespace(start, NULL);
+        result = JS_NewBool(ctx, ns == NULL ? arg == NULL : arg != NULL && os64_strcmp(ns, arg) == 0);
+    }
+    d_string_free(dom, &text);
+    return result;
+}

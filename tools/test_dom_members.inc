@@ -757,6 +757,7 @@ static void members_form_cases(void)
 #include "test_dom_members_reveal.inc"
 #include "test_dom_members_visibility.inc"
 #include "test_dom_members_decode.inc"
+#include "test_dom_members_small.inc"
 #include "test_dom_members_sampled.inc"
 #include "test_dom_members_reflect.inc"
 #include "test_dom_members_handlers.inc"
@@ -779,6 +780,7 @@ static void dom_members_cases(void)
     members_reveal_cases();
     members_visibility_cases();
     members_decode_cases();
+    members_small_cases();
     dom_members_sampled_cases();
     dom_members_reflect_cases();
     dom_members_aria_scope_cases();

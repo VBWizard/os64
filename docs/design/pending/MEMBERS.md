@@ -1176,7 +1176,13 @@ alone (R10), in R5's order.
    `customElementRegistry` and the sampled set's 16 methods complete
    (`scrollIntoView` through its seam); then the other A, K and M rows.
    Proof: the walk, the mouse numbers' case, one host case per method
-   family, WPT's DOM and HTML pages for them.
+   family, WPT's DOM and HTML pages for them. **Built** as slice 4a for
+   the sampled set but two families, each its own slice after it: the
+   HTML family (`getHTML`, `setHTMLUnsafe` and the `Unsafe` partial
+   updates, with the tree builder's declarative shadow root behind the
+   fragment parser's flag, `shadow-dom/declarative` judged first), and
+   `moveBefore`, which waits for a design state of its own. The other A,
+   K and M rows are 4b.
 5. **R3's Chrome-keyed forms.** The 46 rows of § The sampled set's form
    table, gated on the Chrome agent, and their DEBTS rows (the
    NotSupportedError family, `pseudoTarget` on UIEvent beside

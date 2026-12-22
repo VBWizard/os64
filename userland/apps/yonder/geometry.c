@@ -277,6 +277,10 @@ bool yonder_geometry_snapshot(const os64_html_document_t *document,
     out->offset_height = css_integer(raw.bottom - raw.top, zoom);
     out->border_left = css_integer(border(first, FLOW_LEFT), zoom);
     out->border_top = css_integer(border(first, FLOW_TOP), zoom);
+    int64_t first_x, first_y;
+    offset_position(tree, first, scroll, &first_x, &first_y);
+    out->layout_x = css_integer(first_x, zoom);
+    out->layout_y = css_integer(first_y, zoom);
     // The layer origin, asked for alone (a mouse event's layerX): the
     // first positioned box of the element and its flat ancestors, where
     // offset positions put it, which is past any transform and any

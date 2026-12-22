@@ -26326,7 +26326,9 @@ static void read_difference(const os64_dom_geometry_t *a, const os64_dom_geometr
         read_member_differs(out, cap, "clientTop", a->client_top, b->client_top) ||
         read_member_differs(out, cap, "clientWidth", a->client_width, b->client_width) ||
         read_member_differs(out, cap, "clientHeight", a->client_height, b->client_height) ||
-        read_member_differs(out, cap, "a box", a->boxed, b->boxed))
+        read_member_differs(out, cap, "a box", a->boxed, b->boxed) ||
+        read_member_differs(out, cap, "the first box's x", a->layout_x, b->layout_x) ||
+        read_member_differs(out, cap, "the first box's y", a->layout_y, b->layout_y))
         return;
     if (a->offset_parent != b->offset_parent) {
         os64_snprintf(out, cap, "offsetParent");
