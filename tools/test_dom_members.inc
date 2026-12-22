@@ -712,6 +712,47 @@ static void members_steps_cases(void)
     fixture_free(&f);
 }
 
+/* THE FORMS (slice 4a, MEMBERS.md): a row whose behaviour is a family's,
+ * installed and brand-checked by members.c. HTMLOrSVGElement's focus and
+ * blur and HTMLElement's click are on HTMLElement's, SVGElement's and
+ * MathMLElement's prototypes and not Element's, as in Chrome 159; a
+ * receiver of another interface throws; with the switch off the classic
+ * surface keeps all three on Element's. */
+static void members_form_cases(void)
+{
+    DomFixture f = event_fixture(event_html, "http://fixture.test/dir/page.html");
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, MEMBERS_ASSERT
+        "var own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k),S='http://www.w3.org/2000/svg';"
+        "for(const k of ['click','focus','blur'])assert(!own(Element.prototype,k)&&own(HTMLElement.prototype,k),k);"
+        "for(const k of ['focus','blur'])assert(own(SVGElement.prototype,k)&&own(MathMLElement.prototype,k),k);"
+        "assert(!own(SVGElement.prototype,'click')&&!own(MathMLElement.prototype,'click'),'click is HTMLElement\\'s');"
+        "var d=Object.getOwnPropertyDescriptor(HTMLElement.prototype,'focus');"
+        "assert(d.writable&&d.configurable&&d.value.length===0&&d.value.name==='focus','an operation');"
+        "var g=document.createElementNS(S,'g'),m=document.createElementNS('http://www.w3.org/1998/Math/MathML','mi');"
+        "throws('TypeError',()=>HTMLElement.prototype.focus.call(g));"
+        "throws('TypeError',()=>HTMLElement.prototype.click.call({}));"
+        "throws('TypeError',()=>SVGElement.prototype.blur.call(document.body));"
+        "throws('TypeError',()=>MathMLElement.prototype.focus.call(g));"
+        "g.focus();g.blur();m.focus();m.blur();"
+        "var n=0,b=document.body.appendChild(document.createElement('button'));"
+        "b.onclick=()=>n++;b.click();assert(n===1,'click still clicks');b.remove();",
+        "members: focus, blur and click are rows of HTMLElement, SVGElement and MathMLElement");
+    fixture_free(&f);
+    os64_dom_options_t options = os64_dom_default_options();
+    options.modern = false;
+    f = fixture_new(&options);
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, MEMBERS_ASSERT
+        "var E=Object.getPrototypeOf(Object.getPrototypeOf(document.createElement('div')));"
+        "while(E&&!Object.prototype.hasOwnProperty.call(E,'getAttribute'))E=Object.getPrototypeOf(E);"
+        "for(const k of ['click','focus','blur'])assert(Object.prototype.hasOwnProperty.call(E,k),'classic Element '+k);"
+        "var n=0,b=document.body.appendChild(document.createElement('button'));"
+        "b.onclick=()=>n++;b.click();assert(n===1,'a classic click');b.remove();",
+        "members: with the switch off, Element keeps click, focus and blur");
+    fixture_free(&f);
+}
+
 #include "test_dom_members_sampled.inc"
 #include "test_dom_members_reflect.inc"
 #include "test_dom_members_handlers.inc"
@@ -729,6 +770,7 @@ static void dom_members_cases(void)
     members_alias_cases();
     members_set_receiver_cases();
     members_steps_cases();
+    members_form_cases();
     dom_members_sampled_cases();
     dom_members_reflect_cases();
     dom_members_aria_scope_cases();

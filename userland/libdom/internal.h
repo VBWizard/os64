@@ -2033,6 +2033,9 @@ size_t d_script_collect(const os64_html_node_t *node,
 bool d_connected(const os64_html_node_t *node);
 bool d_in_window_tree(const os64_dom_t *dom, const os64_html_node_t *node);
 const os64_html_node_t *d_form_owner(const os64_html_node_t *node);
+/* An element's action (window.c), by A_*: a click, focus and blur, and a
+ * form's submit, requestSubmit with no submitter, and reset. */
+enum { A_CLICK, A_FOCUS, A_BLUR, A_SUBMIT, A_REQUEST_SUBMIT, A_RESET };
 JSValue d_element_action(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, int action);
 void d_navigate(os64_dom_t *dom, os64_dom_navigation_kind_t kind, const os64_html_node_t *node,
                 const os64_html_node_t *submitter, const char *url, int32_t delta);
@@ -3028,6 +3031,15 @@ int d_elements_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
  * set from `from`'s tree to `to`'s (the two have one shape, what
  * d_clone_walk_next visits). */
 int d_members_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
+/* A row's place that is no node kind's prototype: MouseEvent's (with the
+ * UI event row) and ShadowRoot's (with shadow trees). */
+enum { D_PLACE_MOUSE_EVENT = D_PROTO_COUNT, D_PLACE_SHADOW_ROOT };
+/* The behaviour of a members.c row of the state or method form, a family
+ * file's: called after the row's brand check, with the receiver's own
+ * binding, `node` the receiver (NULL at a place no node is), `magic` the
+ * row's own with D_SET for a set, and the call's arguments. */
+typedef JSValue DMemberFamily(os64_dom_t *dom, JSContext *ctx, JSValueConst self, const os64_html_node_t *node,
+                              int magic, int argc, JSValueConst *argv);
 void d_members_attr_changed(os64_dom_t *dom, const os64_html_node_t *node, const char *name);
 void d_members_made(const os64_html_node_t *made);
 int d_members_cloned(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *from, const os64_html_node_t *to);
@@ -3467,6 +3479,9 @@ JSValue d_message_event_new(os64_dom_t *dom, JSContext *ctx, const char *type, J
 /* ── 0f's P8: the UI event interfaces (event.c; INTERFACES_FORMS.md § P8,
  * LIBDOM.md § Events). ── */
 int d_ui_events_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
+/* Whether `value` is a MouseEvent, or one of its heirs', of this runtime:
+ * the brand check of members.c's rows at MouseEvent's place. */
+bool d_mouse_event_is(os64_dom_t *dom, JSValueConst value);
 /* The events a script's own action fires (window.c), untrusted, as HTML
  * makes them: element.click()'s, a MouseEvent whose view is the window when
  * `node` is in the window's document; and a submission's SubmitEvent, its

@@ -20,12 +20,27 @@
  * contentEditable, the `part` DOMTokenList, and the aria element
  * reflections (§ The aria element reflections).
  *
+ * A row of another FORM is a member whose behaviour is a family file's:
+ * M_STATE an attribute, M_METHOD an operation. members.c installs it and
+ * brand-checks its receiver; the family (kFamilies below) supplies the
+ * behaviour through the row's magic number and installs nothing itself,
+ * so a member of MEMBERS.md's sort has its place, form and brand check
+ * here whoever does its work. A row's place is a node kind's prototype, or
+ * one that is no node kind's (internal.h's D_PLACE_*), whose own brand
+ * check is here too; a place whose switch is off has no prototype, and its
+ * rows are not installed.
+ *
  * One row of the Modern Web table, naming nothing of window's. */
+
+enum { M_REFLECT, M_STATE, M_METHOD };
 
 typedef struct {
     /* The rule. Its `on` is unused: `where` (and `svg`) say where a row
-     * is and what a receiver must implement. */
+     * is and what a receiver must implement. An M_STATE or M_METHOD row
+     * uses only its `property`, the member's name. */
     DReflection rule;
+    /* A D_PROTO_* kind, or one of internal.h's D_PLACE_* for a prototype
+     * that is no node kind's. */
     uint8_t where;
     /* An SVG element interface's name (name_only.c's row), or NULL. */
     const char *svg;
@@ -33,6 +48,11 @@ typedef struct {
     /* An enumerated attribute whose reading is the rule's but whose null
      * or undefined set removes it (Chrome 159's script referrerPolicy). */
     bool null_removes;
+    /* M_REFLECT (0, every reflection row), M_STATE or M_METHOD; for the
+     * last two the family (D_FAMILY_*) and its magic, and a method's
+     * length. */
+    uint8_t form, family, argc;
+    uint16_t magic;
 } DMember;
 
 /* What a K_STEPS row's `number` names: the steps in its low byte, and for
@@ -56,7 +76,7 @@ static const char *const kShadowModes[] = {"open", "closed", NULL};
 static const char *const kSlotAssignments[] = {"named", "manual", NULL};
 
 #define ROW(where, svg, property, attribute, kind, keywords, missing, invalid, number, readonly) \
-    {{property, attribute, kind, 0, keywords, missing, invalid, number}, where, svg, readonly, false}
+    {{property, attribute, kind, 0, keywords, missing, invalid, number}, where, svg, readonly, false, M_REFLECT, 0, 0, 0}
 #define STRING(where, property, attribute) ROW(where, NULL, property, attribute, K_STRING, NULL, NULL, NULL, 0, false)
 #define NULLABLE(property, attribute) \
     ROW(D_PROTO_ELEMENT, NULL, property, attribute, K_STRING_NULLABLE, NULL, NULL, NULL, 0, false)
@@ -70,6 +90,14 @@ static const char *const kSlotAssignments[] = {"named", "manual", NULL};
     ROW(where, NULL, property, attribute, K_ENUM, keywords, missing, invalid, 0, false)
 #define STEPS(where, property, attribute, number) \
     ROW(where, NULL, property, attribute, K_STEPS, NULL, NULL, NULL, number, false)
+/* A readonly attribute and an operation of `family`'s, `magic` its own. */
+#define STATE(where, property, family, magic) \
+    {{property, NULL, K_STRING, 0, NULL, NULL, NULL, 0}, where, NULL, true, false, M_STATE, family, 0, magic}
+#define METHOD(where, property, family, magic, argc) \
+    {{property, NULL, K_STRING, 0, NULL, NULL, NULL, 0}, where, NULL, true, false, M_METHOD, family, argc, magic}
+
+/* The families, each an index into kFamilies. */
+enum { F_ACTION };
 
 static const DMember kMembers[] = {
     /* ARIAMixin (WAI-ARIA 1.3 § 10.1), on Element: role and the ARIA
@@ -161,7 +189,7 @@ static const DMember kMembers[] = {
     STRING(D_PROTO_SCRIPT, "charset", "charset"), STEPS(D_PROTO_SCRIPT, "async", "async", S_ASYNC),
     ENUM(D_PROTO_SCRIPT, "crossOrigin", "crossorigin", kCors, NULL, "anonymous"),
     {{"referrerPolicy", "referrerpolicy", K_ENUM, 0, d_referrer_policies, "", "", 0}, D_PROTO_SCRIPT, NULL, false,
-     true},
+     true, M_REFLECT, 0, 0, 0},
     ENUM(D_PROTO_SCRIPT, "fetchPriority", "fetchpriority", kPriorities, "auto", "auto"),
     STRING(D_PROTO_SCRIPT, "event", "event"), STRING(D_PROTO_SCRIPT, "htmlFor", "for"),
     STRING(D_PROTO_SCRIPT, "integrity", "integrity"),
@@ -191,6 +219,15 @@ static const DMember kMembers[] = {
     STEPS(D_PROTO_DOCUMENT, "fgColor", "text", S_COLOR), STEPS(D_PROTO_DOCUMENT, "linkColor", "link", S_COLOR),
     STEPS(D_PROTO_DOCUMENT, "vlinkColor", "vlink", S_COLOR), STEPS(D_PROTO_DOCUMENT, "alinkColor", "alink", S_COLOR),
     STEPS(D_PROTO_DOCUMENT, "bgColor", "bgcolor", S_COLOR),
+
+    /* HTMLOrSVGElement's focus and blur (HTML § 6.6.3), on HTMLElement,
+     * SVGElement and MathMLElement, and HTMLElement's click (§ 6.4.6):
+     * window.c's actions. Element has none of them in other browsers. */
+    METHOD(D_PROTO_HTML_ELEMENT, "click", F_ACTION, A_CLICK, 0),
+    METHOD(D_PROTO_HTML_ELEMENT, "focus", F_ACTION, A_FOCUS, 0),
+    METHOD(D_PROTO_HTML_ELEMENT, "blur", F_ACTION, A_BLUR, 0),
+    METHOD(D_PROTO_SVG, "focus", F_ACTION, A_FOCUS, 0), METHOD(D_PROTO_SVG, "blur", F_ACTION, A_BLUR, 0),
+    METHOD(D_PROTO_MATHML, "focus", F_ACTION, A_FOCUS, 0), METHOD(D_PROTO_MATHML, "blur", F_ACTION, A_BLUR, 0),
 };
 _Static_assert(sizeof(kMembers) / sizeof(kMembers[0]) < D_SET, "a row's index and D_SET share the magic");
 
@@ -213,9 +250,11 @@ static const os64_html_node_t *parent_element(const os64_html_node_t *node)
     return parent != NULL && parent->kind == OS64_HTML_ELEMENT ? parent : NULL;
 }
 
-/* WebIDL's "implements", as the file's head says. */
+/* WebIDL's "implements", as the file's head says, for a row whose place a
+ * node is. */
 static bool implements(os64_dom_t *owner, const os64_html_node_t *node, const DMember *row)
 {
+    if (row->where == D_PLACE_SHADOW_ROOT) return os64_html_shadow_host(node) != NULL;
     if (row->svg != NULL) {
         JSValueConst want = d_name_only_prototype(owner, row->svg);
         return node->kind == OS64_HTML_ELEMENT && node->ns == OS64_HTML_NS_SVG && JS_IsObject(want) &&
@@ -805,16 +844,37 @@ static JSValue steps(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *no
     }
 }
 
+/* An action of window.c's (d_element_action): the row's magic is its A_*. */
+static JSValue action(os64_dom_t *dom, JSContext *ctx, JSValueConst self, const os64_html_node_t *node, int magic,
+                      int argc, JSValueConst *argv)
+{
+    (void)self, (void)argc, (void)argv;
+    return d_element_action(dom, ctx, node, magic);
+}
+
+/* Each family's behaviour, by F_*. */
+static DMemberFamily *const kFamilies[] = {
+    [F_ACTION] = action,
+};
+
 static JSValue member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic, JSValue *data)
 {
     os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);
     if (dom == NULL) return JS_EXCEPTION;
+    bool set = (magic & D_SET) != 0;
+    const DMember *row = &kMembers[magic & ~D_SET];
+    /* A place no node is: an event's, whose brand check is its family's
+     * record, and whose family is handed no node. */
+    if (row->where == D_PLACE_MOUSE_EVENT) {
+        if (!d_mouse_event_is(dom, self)) return JS_ThrowTypeError(ctx, "Illegal invocation");
+        return kFamilies[row->family](dom, ctx, self, NULL, row->magic | (set ? D_SET : 0), argc, argv);
+    }
     const os64_html_node_t *node = d_node(dom, ctx, self);
     if (node == NULL) return JS_EXCEPTION;
     os64_dom_t *owner = d_owner(dom, node);
-    bool set = (magic & D_SET) != 0;
-    const DMember *row = &kMembers[magic & ~D_SET];
     if (!implements(owner, node, row)) return JS_ThrowTypeError(ctx, "Illegal invocation");
+    if (row->form != M_REFLECT)
+        return kFamilies[row->family](owner, ctx, self, node, row->magic | (set ? D_SET : 0), argc, argv);
     JSValueConst value = argc > 0 ? argv[0] : JS_UNDEFINED;
     if (row->rule.kind == K_STEPS) return steps(owner, ctx, node, self, row, set, value);
     if (set && row->null_removes && (JS_IsNull(value) || JS_IsUndefined(value)))
@@ -872,11 +932,16 @@ int d_members_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     if (dom->weak_ref[1] == NULL) return -1;
     for (size_t i = 0; i < sizeof(kMembers) / sizeof(kMembers[0]); i++) {
         const DMember *row = &kMembers[i];
-        JSValueConst target = row->svg != NULL ? d_name_only_prototype(dom, row->svg)
-                                               : dom->prototypes[row->where]->value;
-        if (!JS_IsObject(target) ||
-            d_accessor(dom, ctx, target, row->rule.property, member, (int)i, !row->readonly) < 0)
-            return -1;
+        const DValue *place = row->where == D_PLACE_MOUSE_EVENT ? dom->ui_prototypes[D_UI_MOUSE]
+                            : row->where == D_PLACE_SHADOW_ROOT ? dom->shadow_root_proto
+                            : dom->prototypes[row->where];
+        if (row->svg == NULL && place == NULL) continue;
+        JSValueConst target = row->svg != NULL ? d_name_only_prototype(dom, row->svg) : place->value;
+        if (!JS_IsObject(target)) return -1;
+        int made = row->form == M_METHOD
+            ? d_method(dom, ctx, target, row->rule.property, member, row->argc, (int)i)
+            : d_accessor(dom, ctx, target, row->rule.property, member, (int)i, !row->readonly);
+        if (made < 0) return -1;
     }
     return 0;
 }

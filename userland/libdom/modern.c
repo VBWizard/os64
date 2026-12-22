@@ -228,11 +228,6 @@ static const DModernRow kModern[] = {
     /* 0f's P6a: the element kinds whose members are reflections, members
      * of the interfaces row's prototypes and none of window's. */
     {(const char *const[]){NULL}, d_elements_install},
-    /* The members other browsers have (members.c, MEMBERS.md): members of
-     * the interfaces row's prototypes and of the SVG interfaces', none of
-     * window's. Before custom elements' row, whose [CEReactions] wrappers
-     * take the setters as they stand. */
-    {(const char *const[]){NULL}, d_members_install},
     /* 0f's P6b: the tables' tree verbs and collections, and a map's
      * areas, over the interfaces row's HTMLCollection. */
     {(const char *const[]){NULL}, d_tables_install},
@@ -284,6 +279,13 @@ static const DModernRow kModern[] = {
         "ontoggle", "onwheel", "onpointerrawupdate", "onafterprint", "onbeforeprint", "onbeforeunload", "onpagehide",
         "onpageshow", "onstorage", "onunload", "ongamepadconnected", "ongamepaddisconnected", "onpagereveal",
         "onpageswap", "ondevicemotion", "ondeviceorientation", NULL}, NULL},
+    /* The members other browsers have (members.c, MEMBERS.md): members of
+     * the interfaces row's prototypes, of the SVG interfaces', of the UI
+     * event row's MouseEvent and of ShadowRoot's, none of window's. After
+     * the UI event row, which makes MouseEvent's prototype, and before
+     * custom elements' row, whose [CEReactions] wrappers take the setters
+     * as they stand. */
+    {(const char *const[]){NULL}, d_members_install},
     /* 0f's P1b: last, since every interface whose prototype inherits
      * EventTarget.prototype is made to inherit EventTarget. */
     {(const char *const[]){"EventTarget", "Window", NULL}, d_targets_install},

@@ -419,9 +419,9 @@ tree, the parser, or state yonder already keeps, in one function. The 53:
   with their refusals (Chrome and Firefox both throw HierarchyRequestError
   for a node of another root, `calls.html`).
 - `HTMLElement`'s `blur`, `click`, `focus` and SVGElement's `blur` and
-  `focus` exist on Element.prototype today. They stay there and nothing is
-  built for them: they are counted as M because the experiment listed them,
-  and their place is listed with the chain differences below.
+  `focus` were on Element.prototype. Slice 4a moved them to Chrome's places
+  as members.c rows over window.c's actions, MathMLElement's pair with
+  them; with the Modern Web switch off Element keeps all three.
 - `checkVisibility`, `scrollIntoView` (layout state yonder has).
 - `HTMLCanvasElement.toBlob` (libpng encodes, as `toDataURL` does).
 - `decode` (HTMLImageElement, SVGImageElement): resolves when the image is
@@ -569,13 +569,14 @@ can change unnoticed:
    `AT_TARGET`, `BUBBLING_PHASE`, on the prototype and the constructor),
    and **Event.prototype has no `Symbol.toStringTag`**.
 5. **Some HTMLElement members live on Element.prototype**:
-   `offsetParent`/`offsetTop`/`offsetLeft`/`offsetWidth`/`offsetHeight`,
-   `blur`, `focus` and `click` are on Element (Chrome: HTMLElement,
-   SVGElement and MathMLElement), and Attr carries Node's members itself
-   (26). The handlers were on Element too, and the body's window-reflecting
-   ones (`onblur`, `onerror`, `onfocus`, `onload`, `onresize`, `onscroll`)
-   were Element's ordinary ones; slice 3 moved them to Chrome's places
-   (§ Slice 3's design state), so this item is the rest.
+   `offsetParent`/`offsetTop`/`offsetLeft`/`offsetWidth`/`offsetHeight`
+   are on Element (Chrome: HTMLElement), and Attr carries Node's members
+   itself (26). The handlers were on Element too, and the body's
+   window-reflecting ones (`onblur`, `onerror`, `onfocus`, `onload`,
+   `onresize`, `onscroll`) were Element's ordinary ones; slice 3 moved them
+   to Chrome's places (§ Slice 3's design state), and slice 4a moved
+   `blur`, `focus` and `click` (HTMLElement, SVGElement and MathMLElement),
+   so this item is the rest.
 6. **`Document.location` is on the prototype, not an unforgeable own
    property of each document, and its setter takes no receiver**:
    `Object.getOwnPropertyDescriptor(Document.prototype, 'location').set.call({}, x)`
@@ -1312,6 +1313,8 @@ whole in this slice:
   alike. That is difference 5's shape (and `style`'s place beside it), so a MathML element
   reaches them as an HTML element does, through the chain and not as its
   own. The walk counts them on another level, as it does for HTMLElement.
+  (Slice 4a made `focus` and `blur` MathMLElement's own, as Chrome has
+  them; `style` stays Element's.)
 - **`attributeStyleMap`, `focusGroup` and `focusGroupStart`** are slice 5's
   Chrome-keyed forms. Their rows name HTMLElement, SVGElement and
   MathMLElement together when that slice lands, so all three stay alike in
@@ -1321,7 +1324,8 @@ whole in this slice:
 MathMLElement's own members in yonder after this slice: the handlers yonder
 has at that commit, plus `autofocus`, `dataset`, `nonce`, `tabIndex` and
 `constructor`. With every handler in, that is **108 against Chrome's 114**.
-The six missing are the three on Element and the three slice 5 adds.
+The six missing are the three on Element and the three slice 5 adds; slice
+4a's `focus` and `blur` make it 110, `style` and slice 5's three missing.
 
 #### 3. What the move can break
 

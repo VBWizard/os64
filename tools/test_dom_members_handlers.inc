@@ -282,7 +282,8 @@ static void members_uncounted_cases(void)
 
 /* MathMLElement (MEMBERS.md § Slice 3's design state, 2): every element in
  * the MathML namespace, whatever its name; Illegal to construct; its own
- * names Chrome's but for the six its design names. */
+ * names Chrome's but for the four its design names (slice 4a made focus
+ * and blur its own). */
 static void members_mathml_cases(void)
 {
     char *capture = members_file("chrome159_handler_order.txt");
@@ -300,7 +301,7 @@ static void members_mathml_cases(void)
         "var theirs=new Set('%s'.split(',')),ours=Object.getOwnPropertyNames(MathMLElement.prototype),M='http://www.w3.org/1998/Math/MathML';"
         "assert(ours.filter(function(k){return !theirs.has(k);}).length===0,'none Chrome lacks: '+ours.filter(function(k){return !theirs.has(k);}));"
         "var lacking=Array.from(theirs).filter(function(k){return ours.indexOf(k)<0&&!/^on/.test(k);}).sort().join();"
-        "assert(lacking==='attributeStyleMap,blur,focus,focusGroup,focusGroupStart,style','the six: '+lacking);"
+        "assert(lacking==='attributeStyleMap,focusGroup,focusGroupStart,style','the four: '+lacking);"
         "assert(Object.getPrototypeOf(MathMLElement.prototype)===Element.prototype&&Object.getPrototypeOf(MathMLElement)===Element);"
         "assert(MathMLElement.prototype.constructor===MathMLElement&&MathMLElement.name==='MathMLElement');"
         "var r;try{new MathMLElement();}catch(e){r=e;}assert(r instanceof TypeError,'illegal to construct');"

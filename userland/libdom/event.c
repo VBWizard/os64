@@ -4375,6 +4375,12 @@ static JSValue ui_modifier_state(JSContext *ctx, const DEvent *event, int argc, 
     return JS_NewBool(ctx, on);
 }
 
+bool d_mouse_event_is(os64_dom_t *dom, JSValueConst value)
+{
+    const DEvent *event = JS_GetOpaque(value, dom->event_class);
+    return event != NULL && ui_implements(event, D_UI_MOUSE);
+}
+
 static JSValue ui_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic, JSValue *data)
 {
     os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);

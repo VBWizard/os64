@@ -678,8 +678,6 @@ static void notify(os64_dom_t *dom, const os64_html_node_t *node, os64_dom_activ
     }
 }
 
-enum { A_CLICK, A_FOCUS, A_BLUR, A_SUBMIT, A_REQUEST_SUBMIT, A_RESET };
-
 /* A form's submission: unless the script called submit() itself, HTML
  * validates the form's constraints (validity.c, with the Modern Web switch
  * on; skipped by the submitter's formnovalidate or the form's novalidate),
@@ -934,9 +932,11 @@ int d_window_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         d_method(dom, ctx, document_prototype, "writeln", window_member, 0, W_WRITELN) < 0 ||
         d_method(dom, ctx, document_prototype, "open", window_member, 0, W_OPEN) < 0 ||
         d_method(dom, ctx, document_prototype, "close", window_member, 0, W_CLOSE) < 0 ||
-        d_method(dom, ctx, element_prototype, "click", element_method, 0, A_CLICK) < 0 ||
-        d_method(dom, ctx, element_prototype, "focus", element_method, 0, A_FOCUS) < 0 ||
-        d_method(dom, ctx, element_prototype, "blur", element_method, 0, A_BLUR) < 0 ||
+        /* With the switch on, members.c's rows put these on HTMLElement's,
+         * SVGElement's and MathMLElement's prototypes instead. */
+        (!dom->options.modern && d_method(dom, ctx, element_prototype, "click", element_method, 0, A_CLICK) < 0) ||
+        (!dom->options.modern && d_method(dom, ctx, element_prototype, "focus", element_method, 0, A_FOCUS) < 0) ||
+        (!dom->options.modern && d_method(dom, ctx, element_prototype, "blur", element_method, 0, A_BLUR) < 0) ||
         d_method(dom, ctx, form_prototype, "submit", element_method, 0, A_SUBMIT) < 0 ||
         d_method(dom, ctx, form_prototype, "requestSubmit", element_method, 0, A_REQUEST_SUBMIT) < 0)
         return -1;
