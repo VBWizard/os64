@@ -84,6 +84,7 @@ WPT_DIRS=(
     WebCryptoAPI
     web-animations
     css/css-animations
+    css/css-transitions
     page-visibility
     html/interaction/focus
     dom/events

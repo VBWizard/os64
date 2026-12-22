@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""One deliberate break at a time to CSS transitions running
-(TRANSITIONS.md §§ 5-7, slice T2): transition.c's rules, the records on
-the timeline and their clock, the transitions' step in libflow's styles,
-the reads between writes that must restyle (N2) and the restyles that
-must decline (N1), and yonder's choice of which layouts are style change
-events — against the cases that state those rules: libflow's
---transitions and --restyle runs, and the yonder window's host. A mutant
+"""One deliberate break at a time to CSS transitions running and sending
+their events (TRANSITIONS.md §§ 5-8, slices T2 and T3): transition.c's
+rules, the records on the timeline and their clock, the transitions' step
+in libflow's styles, the reads between writes that must restyle (N2) and
+the restyles that must decline (N1), yonder's choice of which layouts are
+style change events, and libdom's seen table, phase table and order of
+the events — against the cases that state those rules: libflow's
+--transitions and --restyle runs, the yonder window's host, and the DOM
+host's web animations and frames door parts. A mutant
 is CAUGHT when they fail, MISSED when they pass, which means a test is
 missing and gets written. A build failure is neither.
 
@@ -48,10 +50,14 @@ PENDING = 'userland/libflow/pending.inc'
 RESTYLE = 'userland/libflow/restyle.inc'
 YONDER = 'userland/apps/yonder/yonder.c'
 GARB = 'userland/libgarb/cascade.c'
+WA = 'userland/libdom/webanimation.c'
+KEEP = 'userland/libdom/window_keep.inc'
 
 TRANS = 'bash tools/test_libflow_host.sh --transitions'
 REST = 'bash tools/test_libflow_host.sh --restyle'
 WINDOW = 'YONDER_TRANSITIONS_ONLY=1 bash tools/test_yonder_scripts_host.sh'
+DOM = 'bash tools/test_dom_host.sh --web-animations'
+DOOR = 'bash tools/test_dom_host.sh --frames-door'
 CASE_SECONDS = 900
 
 # (name, file, old, new, cases). Each breaks one rule the design states.
@@ -73,8 +79,8 @@ mutants = [
      '    *delay = tr->ndelay > 0 ? tr->delay[i % tr->ndelay] : 0;',
      '    *delay = tr->ndelay > i ? tr->delay[i] : 0;', TRANS),
     # The rules.
-    ('a-finished-record-is-never-dropped', TRANSITION,
-     '            if (!f_value_same(p, o->end, c->after))\n                c->fate[j] = F_TR_DROP;',
+    ('a-superseded-record-lays-its-end', TRANSITION,
+     '            if (!f_value_same(p, o->end, c->after))\n                c->fate[j] = F_TR_OUTDATE;',
      '            (void)0;', TRANS),
     ('an-unnamed-longhand-runs-on', TRANSITION,
      '            c->fate[j] = F_TR_CANCEL;   // rule 3',
@@ -206,11 +212,26 @@ mutants = [
      '        r->start = (double)frame_ms;',
      '        r->start = 0 * (double)frame_ms;', TRANS),
     ('a-seen-record-is-never-dropped', MOTION,
-     '            if (was->reported || (complete && state == F_TR_FINISHED))\n                continue;',
-     '            if (complete && state == F_TR_FINISHED)\n                continue;', TRANS),
+     '            if (was->reported)\n                continue;',
+     '            if (false)\n                continue;', TRANS),
     ('an-element-leaving-cancels-nothing', MOTION,
-     '            if (ok && complete && state != F_TR_CANCELLED) {',
-     '            if (false) {', TRANS),
+     '            } else if (ok && complete && state != F_TR_CANCELLED) {',
+     '            } else if (false) {', TRANS),
+    ('an-element-leaving-drops-a-finished-one-unlisted', MOTION,
+     '            FTrState state = tr_state(was, t->now);\n            FRecord *r = tr_carry(t, was);',
+     '            FTrState state = tr_state(was, t->now);\n            if (complete && state == F_TR_FINISHED)\n'
+     '                continue;\n            FRecord *r = tr_carry(t, was);', TRANS + ' && ' + WINDOW),
+    ('an-element-leaving-cancels-a-finished-one', MOTION,
+     '            if (ok && complete && state == F_TR_FINISHED) {\n                r->outdated = true;\n'
+     '            } else if',
+     '            if', TRANS + ' && ' + WINDOW),
+    ('a-superseded-record-is-dropped-unlisted', MOTION,
+     '        FTrState state = tr_state(was, now);\n        FRecord *r = tr_carry(t, was);',
+     '        FTrState state = tr_state(was, now);\n        if (fate[i] == F_TR_OUTDATE && state == F_TR_FINISHED)\n'
+     '            continue;\n        FRecord *r = tr_carry(t, was);', TRANS + ' && ' + WINDOW),
+    ('born-finished-is-not-handed-on', MOTION,
+     '                                   .born_finished = r->born_finished, .started = !r->paused,',
+     '                                   .started = !r->paused,', WINDOW),
     ('settle-counts-nothing-cancelled', MOTION,
      '        if (state == F_TR_CANCELLED)\n            t->counts.cancelled++;',
      '        if (state == F_TR_CANCELLED)\n            (void)0;', TRANS),
@@ -293,6 +314,94 @@ mutants = [
     ('a-relative-font-size-cuts-the-chain', STYLE,
      '    if (v->kind == GARB_V_LENGTH)\n        return v->unit != GARB_U_PX',
      '    if (v->kind == GARB_V_LENGTH)\n        return false && v->unit != GARB_U_PX', TRANS),
+    # libdom: the events (T3, §§ 7 and 8).
+    ('nobody-listens-for-a-transition', WA,
+     '    for (int kind = D_EVENT_TRANSITIONRUN; kind <= D_EVENT_TRANSITIONCANCEL; kind++)\n'
+     '        if (d_event_listens(dom, kind)) return true;',
+     '    (void)dom;\n    for (int kind = D_EVENT_TRANSITIONRUN; kind <= D_EVENT_TRANSITIONCANCEL; kind++)\n'
+     '        (void)kind;', DOM),
+    ('an-end-alone-is-not-listening', WA,
+     '    for (int kind = D_EVENT_TRANSITIONRUN; kind <= D_EVENT_TRANSITIONCANCEL; kind++)',
+     '    for (int kind = D_EVENT_TRANSITIONRUN; kind < D_EVENT_TRANSITIONEND; kind++)', DOM),
+    ('a-run-is-never-sent', WA,
+     '    if (was == TR_IDLE) tr_queue(dom, s, "transitionrun", from, run_at);',
+     '', DOM),
+    ('a-start-waits-for-no-delay', WA,
+     '    if ((was == TR_IDLE || was == TR_BEFORE) && phase != TR_BEFORE)',
+     '    if (was == TR_IDLE || was == TR_BEFORE)', DOM),
+    ('a-start-is-at-the-run', WA,
+     '    double start_at = run_at + (s->started ? fmax(s->delay, 0) : 0);',
+     '    double start_at = run_at;', DOM),
+    ('a-negative-delay-elapses-nothing', WA,
+     '    double from = fmin(fmax(-s->delay, 0), s->active);',
+     '    double from = 0;', DOM),
+    ('an-end-elapses-from-its-start', WA,
+     '        tr_queue(dom, s, "transitionend", phase == TR_AFTER ? s->active : from,',
+     '        tr_queue(dom, s, "transitionend", phase == TR_AFTER ? s->active - from : from,', DOM),
+    ('a-cancel-elapses-nothing', WA,
+     '        if (was != TR_AFTER) tr_queue(dom, s, "transitioncancel", tr_active_at(s, r->cancel_ms), r->cancel_ms);',
+     '        if (was != TR_AFTER) tr_queue(dom, s, "transitioncancel", 0, r->cancel_ms);', DOM),
+    ('a-cancel-is-never-sent', WA,
+     '        if (was != TR_AFTER) tr_queue(dom, s, "transitioncancel", tr_active_at(s, r->cancel_ms), r->cancel_ms);',
+     '', DOM),
+    ('one-gone-owes-no-cancel', WA,
+     '            tr_queue(dom, first, "transitioncancel", tr_active_at(first, now), now);',
+     '            (void)first;', DOM),
+    ('a-step-nobody-hears-lists-nothing', WA,
+     '        if (r.id > dom->wa_tr_listed) dom->wa_tr_listed = r.id;\n        if (!listening) continue;',
+     '        if (!listening) continue;\n        if (r.id > dom->wa_tr_listed) dom->wa_tr_listed = r.id;', DOM),
+    ('seeding-hears-what-a-step-listed', WA,
+     '        tr_events(dom, &r, i, now, seeding && (r.id <= listed || r.settled));',
+     '        (void)listed;\n        tr_events(dom, &r, i, now, seeding && r.settled);', DOM),
+    ('seeding-quiets-what-this-step-lists', WA,
+     '        tr_events(dom, &r, i, now, seeding && (r.id <= listed || r.settled));',
+     '        (void)listed;\n        tr_events(dom, &r, i, now, seeding && (r.id <= dom->wa_tr_listed || r.settled));',
+     DOM + ' && ' + WINDOW),
+    ('one-gone-unlisted-is-not-counted', WA,
+     '            dom->wa_tr_unlisted++;',
+     '            (void)0;', DOM),
+    ('born-finished-events-at-its-clock', WA,
+     '    if (r->born_finished) run_at = start_at = end_at = r->made_ms;\n',
+     '', DOM + ' && ' + WINDOW),
+    ('a-gone-one-stays-seen', WA,
+     '        if (dom->wa_tr_seen[i].pass != pass) tr_seen_drop(dom, i);',
+     '        (void)i;', DOM + ' && ' + DOOR),
+    ('a-settled-one-is-heard-late', WA,
+     '        tr_events(dom, &r, i, now, seeding && (r.id <= listed || r.settled));',
+     '        tr_events(dom, &r, i, now, seeding && r.id <= listed);', DOM),
+    ('a-listener-hears-the-past', WA,
+     '        tr_events(dom, &r, i, now, seeding && (r.id <= listed || r.settled));',
+     '        (void)listed; (void)seeding;\n        tr_events(dom, &r, i, now, false);', DOM),
+    ('a-pending-one-is-not-due', WA,
+     '    if (tr_heard && dom->wa_tr_pending) return 0;',
+     '', DOM),
+    ('a-transition-end-is-not-due', WA,
+     '    return s->start + s->delay + s->active;\n}',
+     '    return INFINITY;\n}', DOM),
+    ('events-sorted-unstably', WA,
+     '        while (*at != NULL && !(event_when(e) < event_when(*at))) at = &(*at)->next;',
+     '        while (*at != NULL && event_when(*at) < event_when(e)) at = &(*at)->next;', DOM),
+    ('a-transition-event-is-an-animation-event', WA,
+     '                DValue *proto = e->transition ? dom->wa_transition_event_prototype : dom->wa_css_event_prototype;',
+     '                DValue *proto = dom->wa_css_event_prototype;', DOM),
+    ('a-kept-window-carries-its-transitions', KEEP,
+     ' ||\n        dom->wa_tr_nseen != 0;',
+     ';', DOOR),
+    ('yonder-lists-no-transitions', YONDER,
+     '    return flow_timeline_transitions(css_animations_of(opaque, false));',
+     '    (void)opaque;\n    return 0;', WINDOW),
+    ('yonder-settles-nothing-for-the-binding', YONDER,
+     '                                       .settled = t.reported, .born_finished = t.born_finished,',
+     '                                       .born_finished = t.born_finished,', WINDOW + ' && ' + DOM),
+    ('the-settle-asks-the-binding-first', YONDER,
+     '        if (flow_timeline_transitions(p->timeline) == 0 || p->tr_stepped == s_tr_frame)',
+     '        if (p->tr_stepped == s_tr_frame)', WINDOW),
+    ('yonder-hands-on-no-born-finished', YONDER,
+     '                                       .settled = t.reported, .born_finished = t.born_finished,',
+     '                                       .settled = t.reported,', WINDOW),
+    ('yonder-settles-what-the-step-never-saw', YONDER,
+     '        if (flow_timeline_transitions(p->timeline) == 0 || p->tr_stepped == s_tr_frame)',
+     '        if (flow_timeline_transitions(p->timeline) == 0)', WINDOW),
 ]
 
 caught, missed, unbuilt = [], [], []

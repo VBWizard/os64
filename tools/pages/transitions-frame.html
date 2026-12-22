@@ -10,10 +10,21 @@ body{margin:0;background:#fff;font:12px sans-serif}
 </style>
 <div class="box" id="box"></div>
 <div class="box" id="vw"></div>
+<div id="heard" style="position:absolute;left:10px;top:2px;font:10px monospace"></div>
 <script>
 // The frame's own script widens its box every eight seconds; the page
 // around it narrows the box from outside, and resizes the frame, whose
-// 50vw box transitions with it (transitions.html).
+// 50vw box transitions with it (transitions.html). The line at the top
+// counts the transition events this frame's window heard: runs, starts,
+// ends and cancels.
+var counts = {transitionrun: 0, transitionstart: 0, transitionend: 0, transitioncancel: 0};
+Object.keys(counts).forEach(function (type) {
+  window.addEventListener(type, function () {
+    counts[type]++;
+    document.getElementById('heard').textContent = 'heard r' + counts.transitionrun + ' s' +
+      counts.transitionstart + ' e' + counts.transitionend + ' c' + counts.transitioncancel;
+  });
+});
 function widen() { document.getElementById('box').classList.add('on'); }
 widen();
 setInterval(widen, 8000);

@@ -1340,12 +1340,13 @@ void os64_dom_set_current_script(os64_dom_t *dom, const os64_html_node_t *script
 /* Whether anything on the page could hear `type`: a listener, a handler
  * property, or an on<type> content attribute in the document. O(1) unless the
  * tree moved since the last answer, when the attributes are counted again.
- * The types counted are the ones the host dispatches; the error,
- * unhandledrejection and rejectionhandled the binding fires at window;
- * readystatechange, which the binding fires at the document; and online,
- * offline, languagechange, visibilitychange and prerenderingchange, which
- * window or the document has handlers for and nothing fires. Any other type
- * is not counted and answers true. */
+ * The types counted are the binding's event kinds (libdom's internal.h
+ * names them and who fires each); any other type is not counted and
+ * answers true. animationstart, animationend, animationiteration and
+ * transitionend answer for their legacy webkit twins too
+ * (webkitAnimationStart and the rest): a trusted event of one is heard by
+ * its twin's name where nothing hears it by its own, so the twin's
+ * listener makes it worth making. */
 bool os64_dom_listens(os64_dom_t *dom, const char *type);
 /* A set of the event types os64_dom_listens counts, a bit each: GCC's
  * 128-bit integer, so `&` and `|` and a test against 0 work on it as on
@@ -1575,6 +1576,32 @@ typedef struct {
     double duration_ms, delay_ms, iterations;
     int32_t direction, fill;
 } os64_dom_css_animation_t;
+/* A CSS transition as its events see it (TRANSITIONS.md §§ 7, 8): an id,
+ * the same while it lives, never 0, and above every id the host listed
+ * before it was made for the same document (the first step that hears a
+ * listener tells the records a step listed from those made since by it);
+ * its element; its longhand's name (good until the next count); its state
+ * as recorded, so a running one past its end still says RUNNING and its
+ * clock tells; whether the host has settled it (a frame's time passed its
+ * end or its cancel and the frame's step listed it so, or no step was owed
+ * that frame, as none is while nobody listens; a listener that comes after
+ * hears nothing of it), after which it goes at the host's next layout;
+ * when the style change event that made it was; whether that
+ * event made it finished (the host's animations off: it ran at once);
+ * whether it has a start (none while pending, nor for one cancelled then)
+ * and that start; its delay, its active duration and when it was
+ * cancelled. Every time is on now_ms's clock. */
+enum { OS64_DOM_TRANSITION_PENDING, OS64_DOM_TRANSITION_RUNNING, OS64_DOM_TRANSITION_FINISHED,
+       OS64_DOM_TRANSITION_CANCELLED };
+typedef struct {
+    uint64_t id;
+    const os64_html_node_t *element;
+    const char *property;
+    size_t property_len;
+    int32_t state;
+    bool settled, born_finished, started;
+    double made_ms, start_ms, delay_ms, active_ms, cancel_ms;
+} os64_dom_css_transition_t;
 typedef struct {
     /* How many there are, in composite order, the style made current first
      * when `current` (a script asked: getAnimations); else as the page
@@ -1592,6 +1619,14 @@ typedef struct {
      * changed other than by drive (a layout the page shows). */
     uint64_t (*version)(void *opaque);
     void *opaque;
+    /* The CSS transitions as the page shows them, for their events
+     * (TRANSITIONS.md § 8), in composite order (the element's tree order,
+     * then the style change event that made each, then the longhand's
+     * name); NULL for none. version moves with them as with the
+     * animations, but for a pending one's start, which the frame gives in
+     * place: the binding looks again at the next step while one is pending. */
+    int32_t (*transitions)(void *opaque);
+    bool (*transition_at)(void *opaque, int32_t i, os64_dom_css_transition_t *out);
 } os64_dom_css_animations_t;
 /* Copied; NULL removes it, after which active getAnimations queries answer
  * script animations alone and no CSS animation event fires. A CSS snapshot
@@ -1602,6 +1637,12 @@ typedef struct {
  * timeline-scheduling methods refuse with InvalidStateError; exported object
  * identity and pure retained effect/time data remain available. */
 void os64_dom_set_css_animations(os64_dom_t *dom, const os64_dom_css_animations_t *css);
+/* A tripwire: how many CSS transitions went from the host's list while
+ * the step that last listed them saw them before or in their active
+ * interval. The host keeps a record until a step has listed it
+ * finished or cancelled (TRANSITIONS.md § 8), so the expected number is 0;
+ * each one counted was sent its cancel at the step that found it gone. */
+uint64_t os64_dom_transitions_unlisted(const os64_dom_t *dom);
 
 /* INTERSECTION OBSERVATIONS (Intersection Observer § 3.2.8, run from HTML's
  * "update the rendering"; INTERSECTION_OBSERVER.md). The binding keeps the

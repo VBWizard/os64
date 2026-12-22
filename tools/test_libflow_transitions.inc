@@ -1,4 +1,5 @@
-// tools/test_libflow_transitions.inc — CSS transitions (TRANSITIONS.md, T2),
+// tools/test_libflow_transitions.inc — CSS transitions (TRANSITIONS.md, T2,
+// and the listing T3's events read),
 // included by test_libflow_host.c after test_libflow_motion.inc, whose
 // Moving page and finders it uses. Each case is a sequence of layouts at
 // given times, as yonder lays a page out: a style change event is a layout
@@ -264,14 +265,37 @@ static void transition_change_cases(void)
     expect_near("transitions: a second reversal is shortened by both factors", trans_opacity(&t, "a"), 438, 2);
     close_trans(&t);
 
-    // Rule 2: a finished record whose end is no longer the value is dropped
-    // at the event that changes it, a frame or not since it finished.
+    // Rule 2: a finished record whose end is no longer the value leaves the
+    // element's completed transitions at the event that changes it, and is
+    // kept, superseded, until a frame's update has seen it end: its end is
+    // owed. Its end is the new transition's start, and it lays nothing
+    // after; the layout after the frame that settles it leaves it out.
     trans_open(&t, TR_STYLE "#a{transition:opacity 100ms linear}#a.off{opacity:0}#a.off.half{opacity:.5}</style>"
                             "<div id=a></div>", 0);
     trans_set(&t, "a", "class", "off", 0);
     trans_frame(&t, 0);
     trans_set(&t, "a", "class", "off half", 150);
-    expect_int("transitions: a finished record with an old end is dropped", f_timeline_records(t.m.tl), 1);
+    expect_int("transitions: a finished record superseded before a frame saw it is kept",
+               f_timeline_records(t.m.tl), 2);
+    expect_int("transitions: the new one starts from the superseded one's end", trans_opacity(&t, "a"), 0);
+    trans_frame(&t, 166);
+    expect_near("transitions: and runs from it", trans_opacity(&t, "a"), 0, 1);
+    trans_frame(&t, 216);
+    expect_int("transitions: the layout after the frame that saw it end leaves it out",
+               f_timeline_records(t.m.tl), 1);
+    expect_near("transitions: the new one half way", trans_opacity(&t, "a"), 250, 1);
+    close_trans(&t);
+    // A superseded record kept lays nothing: superseded by a change that
+    // starts nothing (its value jumps to .5), the next change before a
+    // frame starts from .5, not from the superseded one's end.
+    trans_open(&t, TR_STYLE "#a{transition:opacity 100ms linear}#a.off{opacity:0}"
+                            "#a.off.none{opacity:.5;transition:none}</style><div id=a></div>", 0);
+    trans_set(&t, "a", "class", "off", 0);
+    trans_frame(&t, 0);
+    trans_set(&t, "a", "class", "off none", 150);
+    expect_int("transitions: superseded by a change that starts nothing, kept", f_timeline_records(t.m.tl), 1);
+    trans_set(&t, "a", "class", "off", 155);
+    expect_int("transitions: a superseded record lays nothing into the next change", trans_opacity(&t, "a"), 500);
     close_trans(&t);
 
     // Turned off, born finished at its end: an event before a frame has
@@ -383,6 +407,25 @@ static void transition_life_cases(void)
     expect_int("transitions: seen, each cancel is counted once", (long)trans_counts(&t).cancelled, 2);
     close_trans(&t);
 
+    // Hidden just after its end, before a frame's update saw it end: it
+    // finished, so it is kept finished, not cancelled, until a frame sees
+    // its end, and goes at the layout after.
+    trans_open(&t, TR_STYLE "#a{transition:opacity 100ms linear}.off{opacity:0}.gone{display:none}</style>"
+                            "<div id=a></div>", 0);
+    trans_set(&t, "a", "class", "off", 0);
+    trans_frame(&t, 0);
+    trans_set(&t, "a", "class", "off gone", 105);
+    flow_css_transition_t hid;
+    expect("transitions: hidden after its end, it is kept",
+           flow_timeline_transitions(t.m.tl) == 1 && flow_timeline_transition_at(t.m.tl, 0, &hid) &&
+               hid.state != FLOW_TRANSITION_CANCELLED, NULL);
+    trans_frame(&t, 116);
+    expect_int("transitions: hidden after its end, it is seen finished", (long)trans_counts(&t).finished, 1);
+    expect_int("transitions: and not cancelled", (long)trans_counts(&t).cancelled, 0);
+    trans_frame(&t, 132);
+    expect_int("transitions: and goes at the layout after", f_timeline_records(t.m.tl), 0);
+    close_trans(&t);
+
     // A layout that is no style change event (a parser's sheet, a zoom
     // without the finish) starts nothing and carries the running on.
     trans_open(&t, TR_STYLE "#a,#b{transition:opacity 1s linear}.off{opacity:0}</style>"
@@ -492,6 +535,101 @@ static void transition_life_cases(void)
     expect_int("transitions: past the end, unseen, it shows the end", trans_opacity(&t, "b"), 0);
     flow_timeline_settle(t.m.tl, 130);
     expect_int("transitions: past the end and seen, none live", trans_counts(&t).live, 0);
+    close_trans(&t);
+}
+
+// ── The listing for the events (TRANSITIONS.md §§ 7, 8, T3) ─────────────
+//
+// What the host hands libdom: the records in composite order, elements in
+// tree order whichever was changed first, each element's by the change
+// that made them, then by name (Chrome sends the ends so, t3 o01 to o05),
+// a removed element's cancelled after them; and each record's clock.
+
+// The listing as "id:property:state" words, `|` between elements.
+static void trans_listing(const Trans *t, char *out, size_t cap)
+{
+    size_t k = 0;
+    out[0] = '\0';
+    const os64_html_node_t *last = NULL;
+    for (int32_t i = 0; i < flow_timeline_transitions(t->m.tl); i++) {
+        flow_css_transition_t r;
+        if (!flow_timeline_transition_at(t->m.tl, i, &r))
+            break;
+        const os64_html_attr_t *id = os64_html_attr(r.node, "id");
+        k += (size_t)snprintf(out + k, cap - k, "%s%s:%.*s:%d", i == 0 ? "" : last != r.node ? "|" : " ",
+                              id != NULL && id->value != NULL ? id->value : "?", (int)r.property_len, r.property,
+                              (int)r.state);
+        last = r.node;
+        if (k >= cap)
+            break;
+    }
+}
+
+static void transition_listing_cases(void)
+{
+    Trans t;
+    char got[512];
+    trans_open(&t, TR_STYLE "div{transition:opacity 1s linear,width 1s linear,color 1s linear}"
+                            ".on{opacity:0;width:50px;color:rgb(255,0,0)}.bg{background-color:rgb(0,0,255);"
+                            "transition:opacity 1s linear,width 1s linear,color 1s linear,background-color 1s linear}"
+                            "</style><div id=a></div><div id=b></div><div id=c></div>", 0);
+    expect_int("transitions: listing: none before a change", flow_timeline_transitions(t.m.tl), 0);
+    // c, then a, then b, in one change.
+    const char *order[] = {"c", "a", "b"};
+    for (int i = 0; i < 3; i++)
+        os64_html_set_attr(t.m.p.doc, (os64_html_node_t *)motion_find(t.m.p.doc->document, order[i]), "class", "on",
+                           2);
+    expect("transitions: listing: the cascade follows", garb_cascade_update(t.m.p.cascade), NULL);
+    trans_layout(&t, 100, true);
+    trans_listing(&t, got, sizeof(got));
+    expect("transitions: listing: tree order, then by name, all pending",
+           !strcmp(got, "a:color:0 a:opacity:0 a:width:0|b:color:0 b:opacity:0 b:width:0|c:color:0 c:opacity:0 "
+                        "c:width:0"),
+           got);
+    flow_css_transition_t r;
+    expect("transitions: listing: a pending one has no start",
+           flow_timeline_transition_at(t.m.tl, 0, &r) && !r.started && r.made_ms == 100 && r.active_ms == 1000 &&
+               r.delay_ms == 0 && !r.reported,
+           NULL);
+    (void)flow_timeline_ready(t.m.tl, 116);
+    expect("transitions: listing: the frame gives its start",
+           flow_timeline_transition_at(t.m.tl, 0, &r) && r.started && r.start_ms == 116 &&
+               r.state == FLOW_TRANSITION_RUNNING,
+           NULL);
+    // A later change of a: its new longhand after its older ones, whatever
+    // its name.
+    os64_html_set_attr(t.m.p.doc, (os64_html_node_t *)motion_find(t.m.p.doc->document, "a"), "class", "on bg", 5);
+    expect("transitions: listing: the cascade follows a", garb_cascade_update(t.m.p.cascade), NULL);
+    trans_layout(&t, 200, true);
+    trans_listing(&t, got, sizeof(got));
+    expect("transitions: listing: a later change after the earlier",
+           !strcmp(got, "a:color:1 a:opacity:1 a:width:1 a:background-color:0|b:color:1 b:opacity:1 b:width:1|"
+                        "c:color:1 c:opacity:1 c:width:1"),
+           got);
+    // b removed: its records cancelled, after the rest.
+    os64_html_node_t *b = (os64_html_node_t *)motion_find(t.m.p.doc->document, "b");
+    os64_html_remove(t.m.p.doc, b);
+    expect("transitions: listing: the cascade follows the removal", garb_cascade_update(t.m.p.cascade), NULL);
+    os64_page_t *page = os64_page_rebuild(t.m.p.page);
+    expect("transitions: listing: the model follows the removal", page != NULL, NULL);
+    os64_page_free(t.m.p.page);
+    t.m.p.page = page;
+    trans_layout(&t, 300, true);
+    trans_listing(&t, got, sizeof(got));
+    expect("transitions: listing: a removed element's cancelled, last",
+           !strcmp(got, "a:color:1 a:opacity:1 a:width:1 a:background-color:0|c:color:1 c:opacity:1 c:width:1|"
+                        "b:color:3 b:opacity:3 b:width:3"),
+           got);
+    expect("transitions: listing: a cancel's time and start",
+           flow_timeline_transition_at(t.m.tl, 7, &r) && r.state == FLOW_TRANSITION_CANCELLED && r.started &&
+               r.start_ms == 116 && r.cancel_ms == 300,
+           NULL);
+    // Settled: still listed, seen, until the next layout drops it.
+    flow_timeline_settle(t.m.tl, 300);
+    expect("transitions: listing: a settled one says so",
+           flow_timeline_transition_at(t.m.tl, 7, &r) && r.reported, NULL);
+    trans_layout(&t, 310, true);
+    expect_int("transitions: listing: the next layout drops it", flow_timeline_transitions(t.m.tl), 7);
     close_trans(&t);
 }
 
@@ -1196,6 +1334,7 @@ static void transition_cases(void)
     transition_start_cases();
     transition_change_cases();
     transition_life_cases();
+    transition_listing_cases();
     transition_inherit_cases();
     transition_effect_cases();
     transition_end_cases();

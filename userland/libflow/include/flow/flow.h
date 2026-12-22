@@ -1813,6 +1813,35 @@ typedef struct {
     int32_t live;
 } flow_transition_counts_t;
 void flow_timeline_transition_counts(const flow_timeline_t *t, flow_transition_counts_t *out);
+// The timeline's transitions, for their events (TRANSITIONS.md § 8), in
+// composite order: elements as the layout met them, which is tree order,
+// those it did not meet (each record cancelled with it) after them; each
+// element's by the style change event that made it, then by its
+// longhand's name. Each with
+// its id, the same through every layout it lives through; its element;
+// its longhand's name (the timeline's bytes, good while it is); its state
+// as recorded, so a running one past its end still says RUNNING and its
+// clock tells; whether a frame's update has seen it finished or cancelled
+// (flow_timeline_settle); when the style change event that made it was;
+// whether that event made it finished (yonder's animations off), when its
+// start is the change's time less its delay and duration; whether it has
+// a start (a pending one has none, nor one cancelled while pending), and
+// that start, on the face's clock; its delay and its active duration (the
+// reversing factor in it); and when it was cancelled.
+typedef enum {
+    FLOW_TRANSITION_PENDING, FLOW_TRANSITION_RUNNING, FLOW_TRANSITION_FINISHED, FLOW_TRANSITION_CANCELLED
+} flow_transition_state_t;
+typedef struct {
+    uint64_t id;
+    const os64_html_node_t *node;
+    const char *property;
+    uint32_t property_len;
+    flow_transition_state_t state;
+    bool reported, born_finished, started;
+    double made_ms, start_ms, delay_ms, active_ms, cancel_ms;
+} flow_css_transition_t;
+int32_t flow_timeline_transitions(const flow_timeline_t *t);
+bool flow_timeline_transition_at(const flow_timeline_t *t, int32_t i, flow_css_transition_t *out);
 
 #define FLOW_NEVER UINT64_MAX
 // When the page next shows another value than the layout at its time
@@ -1865,8 +1894,9 @@ int32_t flow_motion_entries(const flow_tree_t *tree, os64_gui_rect_t view, flow_
                             flow_motion_entry_t *out, int32_t cap);
 // One animation of the `entry`th element flow_motion_entries lists, the
 // `anim`th in composite order, said for a record of what a page started:
-// whether it is a script's effect (element.animate and the like) or a CSS
-// animation, and its name; its timing, and whether it is held (paused, or
+// whether it is a script's effect (element.animate and the like), a CSS
+// transition or a CSS animation, and its name (a transition's is its
+// longhand's, not NUL-terminated); its timing, and whether it is held (paused, or
 // a playback rate of 0: a script's effect by its own clock, a CSS animation
 // by its record, which a play state and a script's pause() both set) with,
 // for a script's effect, its local time at the layout's time, which may be
@@ -1879,7 +1909,7 @@ int32_t flow_motion_entries(const flow_tree_t *tree, os64_gui_rect_t view, flow_
 // not tick, the layout's time and none: INFINITY), and the tree's layout
 // time and last tick, all on the page's clock in milliseconds.
 typedef struct {
-    bool script;
+    bool script, transition;
     flow_name_t name;
     flow_animation_t timing;
     bool held;

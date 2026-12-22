@@ -69,9 +69,12 @@ void f_transitions_change(FTrChange *c)
         if (o->state == F_TR_CANCELLED)
             continue;               // kept until a frame's update sees it
         if (o->state == F_TR_FINISHED) {
-            // Rule 2.
+            // Rule 2, which removes it from the element's completed
+            // transitions; the record itself stays, superseded, until a
+            // frame's update lists it, since its end is owed (none the
+            // rules see has been listed so).
             if (!f_value_same(p, o->end, c->after))
-                c->fate[j] = F_TR_DROP;
+                c->fate[j] = F_TR_OUTDATE;
             continue;
         }
         if (item[p] < 0) {

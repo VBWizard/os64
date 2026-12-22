@@ -726,13 +726,15 @@ typedef struct {
 } FTrOld;
 
 // What one style change event does to a record (§ 5): carries it on,
-// drops it (a finished one whose end is not the new value), or cancels
-// it (rules 3 and 4). And what a layout that does not compare does to one
-// it leaves finished whose end is not its element's value (TRANSITIONS.md
-// § 6): carries it on OUTDATED, laying nothing into a before-change style
-// (f_transitions_before), which then holds the value that layout's tree
-// shows.
-typedef enum { F_TR_KEEP, F_TR_DROP, F_TR_CANCEL, F_TR_OUTDATE } FTrFate;
+// cancels it (rules 3 and 4), or carries it on OUTDATED: a finished one
+// whose end is not the new value (rule 2), or one a layout that does not
+// compare leaves finished with an end that is not its element's value
+// (TRANSITIONS.md § 6). An outdated record lays nothing into a later
+// before-change style (f_transitions_before), which holds the value the
+// element took since, and starts nothing and blocks no start; it is kept,
+// superseded, until a frame's update has listed it finished, which sends
+// its end (flow_timeline_settle).
+typedef enum { F_TR_KEEP, F_TR_CANCEL, F_TR_OUTDATE } FTrFate;
 
 // A transition one style change event starts: its longhand, the old
 // record it reverses (rule 4b) or -1, its factor, and its timing — the
