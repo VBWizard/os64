@@ -227,6 +227,7 @@ outline-offset-computed.html	Property outline-offset value '10px'
 outline-offset-computed.html	Property outline-offset value '2.5px'
 outline-offset-computed.html	Property outline-offset value 'calc(10px + 0.5em)'
 outline-offset-computed.html	Property outline-offset value 'calc(10px - 0.5em)'
+outline-offset-computed.html	outline-offset is independent of the value of outline-style
 outline-offset-invalid.html	e.style['outline-offset'] = "1%" should not set the property value
 outline-offset-invalid.html	e.style['outline-offset'] = "2px 3px" should not set the property value
 outline-offset-invalid.html	e.style['outline-offset'] = "3px inset" should not set the property value
@@ -280,6 +281,10 @@ outline-width-computed.html	Property outline-width value '0.5em'
 outline-width-computed.html	Property outline-width value '10px'
 outline-width-computed.html	Property outline-width value 'calc(10px + 0.5em)'
 outline-width-computed.html	Property outline-width value 'calc(10px - 0.5em)'
+outline-width-computed.html	Property outline-width value 'medium'
+outline-width-computed.html	Property outline-width value 'thick'
+outline-width-computed.html	Property outline-width value 'thin'
+outline-width-computed.html	outline-width is independent of the value of outline-style
 outline-width-invalid.html	e.style['outline-width'] = "1%" should not set the property value
 outline-width-invalid.html	e.style['outline-width'] = "auto" should not set the property value
 outline-width-invalid.html	e.style['outline-width'] = "thin medium thick medium thin" should not set the property value

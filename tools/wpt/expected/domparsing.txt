@@ -209,3 +209,4 @@ tentative/stream-positional.html	streamBeforeHTML is not exposed on DocumentType
 tentative/stream-positional.html	streamBeforeHTMLUnsafe is not exposed on DocumentType
 tentative/stream-positional.html	streamReplaceWithHTML is not exposed on DocumentType
 tentative/stream-positional.html	streamReplaceWithHTMLUnsafe is not exposed on DocumentType
+tentative/unclosed-script-already-started.html	Unclosed <script> from innerHTML never runs once connected

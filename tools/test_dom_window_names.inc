@@ -1,6 +1,6 @@
 /* Raw globals, native context records and explicit DOM queries are independent
- * oracles for the private Window named-property/prototype integration, and
- * for its absence from a binding with no origin. */
+ * oracles for the Window's named-property/prototype integration, a private
+ * Window's and an ordinary binding's. */
 extern JSValue __real_d_window_named_prototype(os64_dom_t *, JSContext *, JSValueConst);
 static bool window_names_install_armed, window_names_native;
 static size_t window_names_cut, window_names_allocations;
@@ -470,18 +470,29 @@ static void window_index_parser_case(void)
     check(live == 0 && dom_live == 0 && !dom_allocations, "name index, parser: teardown returns every allocation");
 }
 
-/* A binding with no origin (yonder's frames off) has no named access:
- * Window.prototype's parent is EventTarget.prototype, so the engine still
- * hears `window.x` misses (DEBTS: "Window named access is absent for a
- * binding with no origin"). */
+/* A binding with no origin (yonder's frames off) has the Window's named
+ * access too: it is the Window's, not the frames switch's. It has no
+ * browsing context, so its elements alone answer. */
 static void window_names_without_origin_case(void)
 {
     DomFixture f = fixture_new(NULL);
     if (!fixture_ready(&f)) return;
     check(f.binding->binding_origin == NULL, "Window names, no origin: the binding has none");
     dom_script(&f, "function assert(x,m){if(!x)throw Error(m||'assertion');}"
-        "assert(Object.getPrototypeOf(Window.prototype)===EventTarget.prototype,'no named properties object');"
-        "assert(document.getElementById('box')&&window.box===undefined&&typeof box==='undefined','an id names nothing');",
+        "const np=Object.getPrototypeOf(Window.prototype);"
+        "assert(Object.prototype.toString.call(np)==='[object WindowProperties]','the named properties object');"
+        "assert(Object.getPrototypeOf(np)===EventTarget.prototype,'between Window.prototype and EventTarget.prototype');"
+        "assert(!Reflect.setPrototypeOf(np,{})&&Object.getPrototypeOf(np)===EventTarget.prototype,'its own link is immutable');"
+        "assert(!Reflect.preventExtensions(np)&&Object.isExtensible(np),'it cannot be made inextensible');"
+        "assert(window.box===document.getElementById('box')&&box===window.box,'an id');"
+        "assert('form' in window&&!Object.hasOwn(window,'form')&&window.form===document.getElementById('form'),'not an own property');"
+        "const img=document.createElement('img');img.name='pictured';document.body.append(img);"
+        "assert(window.pictured===img,'an img by its name');img.remove();assert(window.pictured===undefined,'gone when removed');"
+        "document.body.insertAdjacentHTML('beforeend','<div id=twice></div><form name=twice></form>');"
+        "assert(window.twice instanceof HTMLCollection&&window.twice.length===2,'more than one match is a collection');"
+        "for(const [tag,qualified,slug] of [['div','id','ns-id'],['img','example:name','prefixed-name']]){"
+        "const e=document.createElement(tag);e.setAttributeNS('http://example.test/ns',qualified,slug);"
+        "document.body.append(e);assert(!(slug in window),slug+' is not exposed');e.remove();}",
         "window-names-no-origin.js");
     fixture_free(&f);
 }

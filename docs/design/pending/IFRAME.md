@@ -211,10 +211,9 @@ otherwise stated; function names are search anchors.
   `window.open` are WINDOW_OPEN.md's since.
 - **Still open from 0e:** P3a (`window.name`, `open` with a target,
   `stop`) has not landed; its DEBTS row stands ("`window.name` and
-  `Node.baseURI` are absent"). P3c (window named access) has landed for
-  an origin-bearing binding (frames on); a binding with no origin has none,
-  and its DEBTS row says why ("Window named access is absent for a binding
-  with no origin"). The sentences § What the
+  `Node.baseURI` are absent"). P3c (window named access) has: the Window's
+  named properties are every binding's since 2026-12-21, and its DEBTS
+  row ("Window named access is absent") is paid. The sentences § What the
   open slices do now gives P3a still bind whoever builds it, before or
   after F1.
 
@@ -352,14 +351,13 @@ P5 (its RESULT lines go to yonder's standard output, so `yonder
 --exit-when-loaded /tests/pages/js-bench.html > /tmp/js-bench.txt`
 keeps them). A record made with frames on replays with the switch off
 (DEBTS.md, the replay corpus).
-With frames on the window has named properties (an element's id, or a
-form's, image's, embed's or object's name, read as `window.x`, which the
-standalone binding does not offer: DEBTS, "Window named access is absent
-for a binding with no origin"), so a
-name the window lacks is asked of the window's name index however it is
-read, and twice read as `window.x` when the page has a record (the miss
-census); with frames off a miss asks nothing (js-bench's misses parts
-price it).
+The window has named properties (an element's id, or a form's, image's,
+embed's or object's name, read as `window.x`), with frames on or off: they
+are the Window's, not the switch's (since 2026-12-21; until then only a
+frames-on binding offered them). So a name the window lacks is asked of the
+window's name index however it is read, and twice read as `window.x` when
+the page has a record (the miss census); js-bench's misses parts price it.
+With frames off no frame is ever found, and the elements alone answer.
 
 **As built, F.7.10 (#842): a binding asks its hot questions through a
 pass.** The questions a binding asks on every call (which realm a context
@@ -2072,11 +2070,11 @@ not a claim that the remaining changes are one-line extensions.
   context's name, and `open` with `_self`/`_parent`/`_top`
   is a navigation ask that takes a stable target context. DEBTS: "`window.name`
   and `Node.baseURI` are absent".
-- **0e P3c — LANDED for an origin-bearing binding** (F.4's
-  WindowProperties): named access on the window resolves frames by name
-  first (the standard's order: the child contexts, then the tree's named
-  elements). A binding with no origin has none: DEBTS, "Window named
-  access is absent for a binding with no origin".
+- **0e P3c — LANDED** (F.4's WindowProperties, every binding's since
+  2026-12-21): named access on the window resolves frames by name first
+  (the standard's order: the child contexts, then the tree's named
+  elements); a binding with no origin has no child contexts, and its
+  elements alone answer. DEBTS: "Window named access is absent", paid.
 - **Slice 3 (modules) — LANDED, map per host.** `struct yonder_modules`
   hangs off the page's script host with the runtime, the import map and
   the record's compile totals. Since F.7.20 a frame's member host has a

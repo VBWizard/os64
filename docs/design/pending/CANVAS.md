@@ -707,10 +707,8 @@ while strokes, shadows, clipping and clearing composite operations retain their
 normal paths. The P5 browsing pass approved Starfield without blinking. Game of
 Life's remaining startup dependency is Window named access (WINDOW_DOCUMENT
 P3c), deferred to a separate browser slice; an explicit-lookup diagnostic runs
-its animation successfully. Named access is an origin-bearing binding's
-(frames on), which meets that dependency there; with frames off it is still
-absent (DEBTS, "Window named access is absent for a binding with no
-origin"). See [C6e validation](../../canvas-evidence/c6e-validation.md)
+its animation successfully. Named access is every binding's since 2026-12-21
+(IFRAME_F4_WINDOW_NAMES.md), so that dependency is met. See [C6e validation](../../canvas-evidence/c6e-validation.md)
 for the slice's checks and the integration brief below for final review status.
 
 Danlegt's signature wall and feature-section rainbow cursor are confirmed on

@@ -521,13 +521,15 @@ static void inside_departed_cases(bool settings)
     const os64_html_node_t *root = f.document->document;
     inside.depart = f.binding;
     const char *source = INSIDE_PRELUDE
-        "const fr=document.createDocumentFragment();fr.append(S(`alert('depart');globalThis.r0=1`,'r0'),"
-        "S('globalThis.r1=1','r1'));document.body.append(fr);";
+        "const fr=document.createDocumentFragment();fr.append(S(`alert('depart');globalThis.r0=1`,'s0'),"
+        "S('globalThis.r1=1','s1'));document.body.append(fr);";
     os64_js_outcome_t out;
     (void)os64_js_run(f.runtime, source, strlen(source), "inside-departed.js", &out);
     check(inside.connected == 1 && inside.ran == 0, "inside departed: the host is told nothing after the run");
+    /* The scripts' ids differ from the globals they set: an id is a
+     * named property of the window, and would answer for `r1`. */
     check(inside_global(&f, "r0") == 1 && inside_global(&f, "r1") == -2 &&
-          os64_dom_script_start(f.binding, native_id((os64_html_node_t *)root, "r1")) == 1,
+          os64_dom_script_start(f.binding, native_id((os64_html_node_t *)root, "s1")) == 1,
           "inside departed: the script that departed finished; the next is neither marked nor run");
     check(f.binding->current_script == NULL, "inside departed: currentScript is set back");
     inside.depart = NULL;

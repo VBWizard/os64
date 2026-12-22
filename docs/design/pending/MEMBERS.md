@@ -205,9 +205,9 @@ them either. Chrome 159's answers on `pages/review1.html` are the rules:
   lines (`tools/members/chrome159_aria_scope.txt`) and the steps of each
   rule (`members_steps_cases`). WPT's `aria-element-reflection*.html` and
   `aria-attribute-reflection.html` left `[excluded]` and run: the
-  attribute page passes whole, and of the element pages only the cases
-  that find their elements by `getElementById` pass, since the rest name
-  them as window's globals by id (DEBTS § Window named access is absent).
+  attribute page passes whole, and the element pages' cases pass but for
+  those that need a shadow tree (`attachShadow`), a computed label, or
+  `aria-owns`' reflection.
 
 ### contentEditable
 

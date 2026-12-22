@@ -3,16 +3,17 @@
  * opaque DValue holds the ordinary class-string backing and its document
  * owner through grouped teardown; the exotic itself has no own engine slots.
  * Which elements supply a name is the name index's to answer
- * (window_index.inc); what is visible and what a hit returns is here. An
- * origin-bearing binding's Window has the object; in one with no origin
- * (yonder's frames off) Window.prototype is an ordinary object whose parent
- * is EventTarget.prototype, because the engine hears a read of the global
- * that misses (`window.x`) only while the walk stays on the global, and an
- * exotic object in its chain moves the walk off it, hiding those misses from
- * the census (DEBTS: "Window named access is absent for a binding with no
- * origin"). The object's own prototype link
- * is immutable (WebIDL § named properties object), as are the links of the
- * prototypes around it (d_global_prototype). */
+ * (window_index.inc); what is visible and what a hit returns is here. Every
+ * binding's Window has the object, with an origin or without: named access
+ * to the document's elements is the Window's own. A binding with no origin
+ * (yonder's frames off) has no browsing context, so no child and no frame
+ * is ever found for it, and its elements alone answer. The object's own
+ * prototype link is immutable in every binding (WebIDL § named properties
+ * object); the links of the prototypes around it are immutable only in an
+ * origin-bearing one (d_global_prototype). The object sits in the global's
+ * chain, and the engine still hears a read of the global that misses on it
+ * (`window.x`: libjs patch 0064 hears a walk that resumed at it as the
+ * global's miss). */
 static JSClassID window_names_slot, global_prototype_slot;
 
 /* The first child with a name decides whether that name is supported. A
@@ -205,7 +206,6 @@ JSValue d_global_prototype(os64_dom_t *dom, JSContext *ctx, JSValueConst prototy
 
 JSValue d_window_named_prototype(os64_dom_t *dom, JSContext *ctx, JSValueConst parent)
 {
-    if (!dom->binding_origin) return JS_NewObjectProto(ctx, parent);
     JSClassID id = os64_js_class_id(&window_names_slot);
     const JSClassDef definition = {.class_name = "WindowProperties", .exotic = &window_names_methods};
     if (!JS_IsRegisteredClass(dom->engine, id) && JS_NewClass(dom->engine, id, &definition) < 0)

@@ -1114,8 +1114,64 @@ static void dom_census_asks_cases(void)
     os64_dom_set_member_asked(f.binding,NULL,NULL);
     fixture_free(&f);
 }
+/* The global's misses with the Window's named properties object in the
+ * global's chain (window_names.inc), frames off (a binding with no origin)
+ * and on (an origin-bearing one): a miss is heard as the global's, with its
+ * name, however the page reads it (libjs patch 0064 hears a walk that
+ * resumed at that object), a question is heard as a question, a name named
+ * access answers is no miss, and a bare name nothing answers still throws. */
+static const struct { const char *source, *heard, *what; } kNamedMissForms[] = {
+    {"assert(window.noSuchGlobal===undefined);", "noSuchGlobal|", "window.x"},
+    {"assert(window['noSuchGlobal']===undefined);", "noSuchGlobal|", "window['x']"},
+    {"assert(globalThis.noSuchGlobal===undefined);", "noSuchGlobal|", "globalThis.x"},
+    {"assert(window.noSuchGlobal?.('x')===undefined);", "noSuchGlobal|", "window.x?.()"},
+    {"var r;try{noSuchGlobal}catch(e){r=e.name}assert(r==='ReferenceError');", "noSuchGlobal|",
+     "a bare name, which still throws ReferenceError"},
+    {"assert(typeof noSuchGlobal==='undefined');", "noSuchGlobal|", "typeof a bare name"},
+    {"assert(!('noSuchGlobal' in window));", "?noSuchGlobal|", "'x' in window is a question"},
+    {"document.body.insertAdjacentHTML('beforeend','<div id=namedHere></div>');"
+     "const el=document.getElementById('namedHere');"
+     "assert(window.namedHere===el&&window['namedHere']===el&&globalThis.namedHere===el&&namedHere===el);"
+     "assert('namedHere' in window&&typeof namedHere==='object'&&window.namedHere?.nodeName==='DIV');el.remove();",
+     "", "a name named access answers is no miss"},
+};
+static void named_miss_forms(const char *profile, DomFixture *f, os64_js_realm_t *realm, os64_dom_t *binding)
+{
+    MissFixture m={0};
+    os64_dom_set_global_miss(binding,heard_miss,&m);
+    os64_dom_set_global_asked(binding,heard_asked,&m);
+    for(size_t i=0;i<sizeof(kNamedMissForms)/sizeof(kNamedMissForms[0]);i++){
+        char what[160], script[1024];
+        snprintf(what,sizeof(what),"global miss, named access %s: %s",profile,kNamedMissForms[i].what);
+        snprintf(script,sizeof(script),"{function assert(x,m){if(!x)throw Error(m||'assertion')}%s}",kNamedMissForms[i].source);
+        m=(MissFixture){0};
+        if(f) dom_script(f,script,what); else realm_script(realm,script,what);
+        if(strcmp(m.names,kNamedMissForms[i].heard))
+            fprintf(stderr,"%s: heard '%s', wanted '%s'\n",what,m.names,kNamedMissForms[i].heard);
+        check(!strcmp(m.names,kNamedMissForms[i].heard),what);
+    }
+    os64_dom_set_global_asked(binding,NULL,NULL);
+    os64_dom_set_global_miss(binding,NULL,NULL);
+}
+static void dom_global_miss_named_cases(void)
+{
+    DomFixture f=fixture_new(NULL);
+    if(fixture_ready(&f)){
+        check(f.binding->binding_origin==NULL,"global miss, named access frames off: the binding has no origin");
+        named_miss_forms("frames off",&f,NULL,f.binding);
+    }
+    fixture_free(&f);
+    for(int policy=OS64_JS_TEARDOWN_FATAL;policy<=OS64_JS_TEARDOWN_RECLAIM;policy++){
+        CeFixture ce;
+        if(!authority_bindings_open(&ce,policy,0)){check(false,"global miss, named access frames on: fixture");ce_close(&ce);continue;}
+        check(ce.bindings[0]->binding_origin!=NULL,"global miss, named access frames on: the binding has an origin");
+        named_miss_forms("frames on",NULL,ce_realms[0],ce.bindings[0]);
+        ce_close(&ce);
+    }
+}
 static void dom_global_miss_cases(void)
 {
+    dom_global_miss_named_cases();
     DomFixture f=fixture_new(NULL);
     if(!fixture_ready(&f)) return;
     os64_js_outcome_t outcome;
