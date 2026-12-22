@@ -34,7 +34,11 @@ meet its element (`tr_carry` taking `was->canceled` for
 `was->cancel_met`): a timeline is committed with the tree its layout
 made, so the next style change compares with a tree that has no style
 for the element, which starts nothing and looks at no record, and the
-layout that meets the element marks the cancel met either way.
+layout that meets the element marks the cancel met either way; and a
+record past its end by its clock taken as relevant by getAnimations
+(`tr_record_relevant` answering true): the CSSTransition made for it is
+finished, so not relevant, and is neither listed nor reachable, and the
+record going later cancels nothing, since it was listed ended.
 """
 import argparse
 import pathlib
@@ -488,9 +492,6 @@ mutants = [
     ('a-wrapped-transition-is-linear', WA,
      '    if (!easing_read(r->easing, os64_strlen(r->easing), &t.easing)) os64_memset(&t.easing, 0, sizeof(t.easing));',
      '    os64_memset(&t.easing, 0, sizeof(t.easing));', DOM),
-    ('a-finished-record-is-relevant', WA,
-     '    return r->rate < 0 || tr_local(r, css_face_now(dom)) < r->delay_ms + r->active_ms;',
-     '    (void)dom;\n    return true;', DOM),
     ('a-script-cancel-says-no-time', WA,
      '        start = css_face_now(dom);\n        hold = a->css_cancel_local;',
      '        hold = a->css_cancel_local;', DOM + ' && ' + WINDOW),
