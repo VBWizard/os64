@@ -856,7 +856,7 @@ interfaces/KeyframeEffect/iterationComposite.html	iterationComposite can be upda
 animation-model/keyframe-effects/effect-value-iteration-composite-operation.html	iteration composition of <color> type animation
 animation-model/keyframe-effects/effect-value-iteration-composite-operation.html	iteration composition of <color> type animation that green component is decreasing
 [excluded]
-interfaces/Animatable/getAnimations.html	its "Triggers a style change event" test waits for a CSS transition's transitionrun, and CSS transitions are not built (PILE3.md § Transitions): since slice B's constructors let that test reach the wait, the page times out whole. getAnimations is held by tools/test_dom_webanimation.inc meanwhile
+interfaces/Animatable/getAnimations.html	the runner opens no display frame, so no Web Animations update step runs and the page times out whole (its "Triggers a style change event" test waits for a CSS transition's transitionrun, which a step sends); it waits on the runner's display frames, the change on opus/wpt-frames (PR #926; DEBTS.md). getAnimations and its CSSTransitions are held by tools/test_dom_webanimation.inc meanwhile
 [passing]
 animation-model/animation-types/accumulation-per-property-001.html	Setup
 animation-model/animation-types/accumulation-per-property-001.html	align-content (type: discrete) has testAccumulation function

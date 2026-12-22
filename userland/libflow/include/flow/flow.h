@@ -1782,8 +1782,14 @@ bool flow_timeline_at(const flow_timeline_t *t, int32_t i, flow_css_animation_t 
 // `clock`, written into the timeline the page shows, whose tree reads it at
 // once and whose next layouts carry it on, leaving it alone when
 // animation-play-state changes — the script answers that itself (CSS
-// Animations 2: the change pauses or plays the CSSAnimation). False when
-// no animation has that id.
+// Animations 2: the change pauses or plays the CSSAnimation). A
+// transition's id is driven by its CSSTransition (TRANSITIONS.md § 7, A
+// script's CSSTransition): its clock from then on is the script's, a
+// pending one has its start, and a canceled clock is a cancel made at
+// `start_ms` where its local time had reached `hold_ms` — CANCELLED
+// there, wherever that is, applying nothing from then on; one the host
+// finished, or one cancelled, stays as it is, and one that ended by its
+// own clock is moved. False when no animation has that id.
 bool flow_timeline_drive(flow_timeline_t *t, uint64_t id, const flow_css_clock_t *clock);
 // CSS transitions on the timeline (TRANSITIONS.md § 7). A transition a
 // layout starts is PENDING, at its local time 0, until a frame gives it its
@@ -1799,7 +1805,8 @@ bool flow_timeline_ready(flow_timeline_t *t, uint64_t frame_ms);
 void flow_timeline_settle(flow_timeline_t *t, uint64_t frame_ms);
 // When the timeline's transitions next owe a frame, seen or not: at once
 // (`now_ms`) while one is pending, or cancelled or finished and not yet
-// settled; else the soonest end of one running; FLOW_NEVER with none.
+// settled; else the soonest end of one running (a clock a script holds,
+// or runs back, has none ahead); FLOW_NEVER with none.
 uint64_t flow_timeline_transitions_due(const flow_timeline_t *t, uint64_t now_ms);
 // Whether the timeline holds a transition pending or running, which is
 // what the counts' `live` says above 0, found without counting them all.
@@ -1826,8 +1833,11 @@ void flow_timeline_transition_counts(const flow_timeline_t *t, flow_transition_c
 // whether that event made it finished (yonder's animations off), when its
 // start is the change's time less its delay and duration; whether it has
 // a start (a pending one has none, nor one cancelled while pending), and
-// that start, on the face's clock; its delay and its active duration (the
-// reversing factor in it); and when it was cancelled.
+// its clock on the face's: while `paused` the local time it holds, else
+// the time its local time was 0 at and its rate (a script's
+// CSSTransition may hold it, seek it or change its rate); its delay, its
+// active duration (the reversing factor in it) and its timing function;
+// and when it was cancelled.
 typedef enum {
     FLOW_TRANSITION_PENDING, FLOW_TRANSITION_RUNNING, FLOW_TRANSITION_FINISHED, FLOW_TRANSITION_CANCELLED
 } flow_transition_state_t;
@@ -1837,8 +1847,9 @@ typedef struct {
     const char *property;
     uint32_t property_len;
     flow_transition_state_t state;
-    bool reported, born_finished, started;
-    double made_ms, start_ms, delay_ms, active_ms, cancel_ms;
+    bool reported, born_finished, started, paused;
+    double made_ms, start_ms, hold_ms, rate, delay_ms, active_ms, cancel_ms;
+    garb_easing_t easing;
 } flow_css_transition_t;
 int32_t flow_timeline_transitions(const flow_timeline_t *t);
 bool flow_timeline_transition_at(const flow_timeline_t *t, int32_t i, flow_css_transition_t *out);
@@ -2628,6 +2639,10 @@ bool flow_computed_styled(const flow_computed_t *c);
 // `prop` past the table.
 size_t flow_computed_text(const flow_computed_t *c, int32_t prop, char *out, size_t cap);
 void flow_computed_free(flow_computed_t *c);
+// An easing as the computed style writes it (a keyword when it was one,
+// else the function), like snprintf: the length the whole text needs,
+// what fits written.
+size_t flow_easing_text(const garb_easing_t *e, char *out, size_t cap);
 
 #pragma GCC visibility pop
 

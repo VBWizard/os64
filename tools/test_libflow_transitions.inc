@@ -1328,6 +1328,267 @@ static void transition_frame_cases(void)
     close_trans(&parent);
 }
 
+// ── A script's CSSTransition (TRANSITIONS.md § 7, Chrome t7) ────────────
+
+static flow_css_transition_t trans_record(const Trans *t, int32_t i)
+{
+    flow_css_transition_t r;
+    memset(&r, 0, sizeof(r));
+    (void)flow_timeline_transition_at(t->m.tl, i, &r);
+    return r;
+}
+
+static void trans_drive(Trans *t, bool paused, bool canceled, double start, double hold, double rate)
+{
+    flow_css_clock_t clock = {.paused = paused, .canceled = canceled, .start_ms = start, .hold_ms = hold,
+                              .rate = rate};
+    expect("transitions: driven: a transition's id is driven",
+           flow_timeline_drive(t->m.tl, trans_record(t, 0).id, &clock), NULL);
+}
+
+static int trans_ticked_opacity(Trans *t, const char *id, uint64_t now)
+{
+    (void)flow_motion_tick(t->m.tree, now, (flow_point_t){0, 0}, NULL, NULL, NULL);
+    return trans_opacity(t, id);
+}
+
+static void transition_driven_cases(void)
+{
+    Trans t;
+    const char *page = TR_STYLE "#a{transition:opacity 1s linear}#a.off{opacity:0}#a.gone{display:none}"
+                                "</style><div id=a></div>";
+    // Made while pending, its CSSTransition holds it at 0: out of pending,
+    // with a start, and the frame leaves it alone.
+    trans_open(&t, page, 0);
+    trans_set(&t, "a", "class", "off", 10);
+    trans_drive(&t, true, false, 0, 0, 1);
+    flow_css_transition_t r = trans_record(&t, 0);
+    expect("transitions: driven: held at 0 is running, with a start",
+           r.state == FLOW_TRANSITION_RUNNING && r.started && r.paused && r.hold_ms == 0, NULL);
+    expect_int("transitions: driven: a held one owes no frame", (long)(flow_timeline_transitions_due(t.m.tl, 20) ==
+                                                                       FLOW_NEVER), 1);
+    trans_frame(&t, 100);
+    r = trans_record(&t, 0);
+    expect("transitions: driven: the frame gives a driven one no start", r.paused && r.hold_ms == 0, NULL);
+    expect_int("transitions: driven: held, the start value", trans_opacity(&t, "a"), 1000);
+    // Its start, from the script's step: it runs from there.
+    trans_drive(&t, false, false, 100, 0, 1);
+    trans_frame(&t, 600);
+    expect_near("transitions: driven: runs from the script's start", trans_opacity(&t, "a"), 500, 1);
+    // Paused at 250, shown at once (Chrome g02), and held through a frame.
+    trans_drive(&t, true, false, 0, 250, 1);
+    expect_near("transitions: driven: a pause shows at once", trans_ticked_opacity(&t, "a", 650), 750, 1);
+    trans_frame(&t, 800);
+    expect_near("transitions: driven: held through a frame", trans_opacity(&t, "a"), 750, 1);
+    // A seek (Chrome g03).
+    trans_drive(&t, true, false, 0, 900, 1);
+    expect_near("transitions: driven: a seek shows at once", trans_ticked_opacity(&t, "a", 810), 100, 1);
+    // At rate 2 from 900 at 800: its end at 850 (Chrome g07).
+    trans_drive(&t, false, false, 350, 0, 2);
+    expect_int("transitions: driven: a rate moves its end", (long)flow_timeline_transitions_due(t.m.tl, 800), 850);
+    trans_frame(&t, 850);
+    r = trans_record(&t, 0);
+    expect("transitions: driven: finished at its end, settled", r.reported && trans_counts(&t).finished == 1, NULL);
+    close_trans(&t);
+
+    // A script's cancel short of the end (Chrome g05): CANCELLED where it
+    // had reached, applying nothing from then on; later drives change
+    // nothing.
+    trans_open(&t, page, 0);
+    trans_set(&t, "a", "class", "off", 10);
+    trans_frame(&t, 100);
+    trans_drive(&t, false, true, 400, 300, 0);
+    r = trans_record(&t, 0);
+    expect("transitions: driven: a cancel at 400, where it had reached",
+           r.state == FLOW_TRANSITION_CANCELLED && r.started && !r.paused && r.cancel_ms == 400 &&
+               r.start_ms == 100 && r.rate == 1,
+           NULL);
+    // A style change event at once, the tree on screen still showing the
+    // value it had reached (a script's read after its cancel): the
+    // element's before-change value is its own, and nothing starts.
+    trans_layout(&t, 400, true);
+    expect("transitions: driven: a restyle at the cancel starts nothing",
+           trans_counts(&t).started == 1 && trans_opacity(&t, "a") == 0, NULL);
+    expect_int("transitions: driven: cancelled, its element's value at once", trans_ticked_opacity(&t, "a", 410), 0);
+    trans_drive(&t, false, false, 400, 0, 1);
+    expect("transitions: driven: a cancelled one stays so", trans_record(&t, 0).state == FLOW_TRANSITION_CANCELLED,
+           NULL);
+    trans_layout(&t, 420, true);
+    expect("transitions: driven: carried, cancelled, through a layout",
+           trans_record(&t, 0).state == FLOW_TRANSITION_CANCELLED && trans_opacity(&t, "a") == 0 &&
+               trans_counts(&t).started == 1,
+           NULL);
+    trans_frame(&t, 450);
+    expect_int("transitions: driven: counted cancelled at the frame", (long)trans_counts(&t).cancelled, 1);
+    close_trans(&t);
+
+    // The reset idiom after a cancel (Chrome t13 r08): the value moved
+    // with no transition, a frame, the transition named again. The
+    // layout after the cancel took the element's own value, so the
+    // record lays nothing from then on and nothing starts.
+    trans_open(&t, TR_STYLE "#a{transition:opacity 1s linear}#a.off{opacity:0}#a.half{opacity:.5}"
+                            "#a.none{transition:none}</style><div id=a></div>", 0);
+    trans_set(&t, "a", "class", "off", 10);
+    trans_frame(&t, 100);
+    trans_drive(&t, false, true, 400, 300, 0);
+    trans_set(&t, "a", "class", "half none", 410);
+    expect("transitions: driven: a change with no transition after the cancel takes its value",
+           trans_counts(&t).started == 1 && trans_opacity(&t, "a") == 500, NULL);
+    trans_frame(&t, 420);
+    trans_set(&t, "a", "class", "half", 430);
+    expect("transitions: driven: the transition named again starts nothing",
+           trans_counts(&t).started == 1 && trans_opacity(&t, "a") == 500, NULL);
+    close_trans(&t);
+
+    // A retarget starts from what is drawn, read by the same clock: held
+    // at local 500 running back, where its delay ends, is in its delay
+    // (the boundary is the phase a clock moves into), so steps(1, start)
+    // draws the start value, and the new transition starts from it.
+    trans_open(&t, TR_STYLE "#a{transition:opacity 1s steps(1,start) .5s}#a.off{opacity:0}#a.half{opacity:.5}"
+                            "</style><div id=a></div>", 0);
+    trans_set(&t, "a", "class", "off", 10);
+    trans_frame(&t, 100);
+    trans_drive(&t, true, false, 0, 500, -1);
+    expect_int("transitions: driven: run back to its delay's end, the start value drawn",
+               trans_ticked_opacity(&t, "a", 110), 1000);
+    trans_set(&t, "a", "class", "half", 120);
+    expect("transitions: driven: a retarget there starts from the value drawn",
+           trans_counts(&t).started == 2 && trans_opacity(&t, "a") == 1000, NULL);
+    close_trans(&t);
+
+    // And mid-run on a clock running back: at local 600 the value drawn
+    // is the retarget's start.
+    trans_open(&t, TR_STYLE "#a{transition:opacity 1s linear}#a.off{opacity:0}#a.half{opacity:.5}"
+                            "</style><div id=a></div>", 0);
+    trans_set(&t, "a", "class", "off", 10);
+    trans_frame(&t, 100);
+    trans_drive(&t, false, false, 1000, 0, -1);
+    expect_near("transitions: driven: running back, drawn at local 600", trans_ticked_opacity(&t, "a", 400), 400, 1);
+    trans_set(&t, "a", "class", "half", 400);
+    expect("transitions: driven: a retarget running back starts from the value drawn",
+           trans_counts(&t).started == 2 && trans_opacity(&t, "a") >= 399 && trans_opacity(&t, "a") <= 401, NULL);
+    close_trans(&t);
+
+    // Run back past its end (Chrome t15 s02): sought to local 1100 at rate
+    // -1, it is heading back into its interval, so it is not over: a
+    // frame's update leaves it, it stays listed drawing its end, and once
+    // its clock is back inside it is drawn there.
+    trans_open(&t, TR_STYLE "#a{transition:opacity 1s linear}#a.off{opacity:0}</style><div id=a></div>", 0);
+    trans_set(&t, "a", "class", "off", 10);
+    trans_frame(&t, 100);
+    trans_drive(&t, false, false, 1600, 0, -1);
+    trans_frame(&t, 516);
+    expect("transitions: driven: run back past its end, a frame leaves it running",
+           trans_counts(&t).finished == 0 && trans_record(&t, 0).state == FLOW_TRANSITION_RUNNING &&
+               trans_opacity(&t, "a") == 0,
+           NULL);
+    trans_frame(&t, 800);
+    expect("transitions: driven: back inside, it is drawn there", trans_counts(&t).finished == 0, NULL);
+    expect_near("transitions: driven: run back to local 800", trans_opacity(&t, "a"), 200, 1);
+    close_trans(&t);
+
+    // A newer record of the longhand speaks over a cancelled one: back to
+    // the start value after the cancel (a second record, from the
+    // cancelled one's end), a script's seek of it to its middle before any
+    // frame, and the change back reverses it from there.
+    trans_open(&t, page, 0);
+    trans_set(&t, "a", "class", "off", 10);
+    trans_frame(&t, 100);
+    trans_drive(&t, false, true, 400, 300, 0);
+    trans_set(&t, "a", "class", "", 450);
+    expect_int("transitions: driven: a change after the cancel starts one", (long)trans_counts(&t).started, 2);
+    flow_css_clock_t seek = {.paused = true, .hold_ms = 500, .rate = 1};
+    expect("transitions: driven: the second is driven",
+           flow_timeline_drive(t.m.tl, trans_record(&t, 1).id, &seek), NULL);
+    expect_near("transitions: driven: the second at its middle", trans_ticked_opacity(&t, "a", 455), 500, 1);
+    trans_set(&t, "a", "class", "off", 460);
+    expect("transitions: driven: the change back reverses it from its middle",
+           trans_counts(&t).started == 3 && trans_opacity(&t, "a") == 500, NULL);
+    close_trans(&t);
+
+    // An older record of the longhand does not speak over a newer one a
+    // script cancelled: a retarget leaves the first cancelled beside the
+    // second, layouts meet the element before any frame (each carry
+    // reverses the element's chain, so one and two of them put the older
+    // record after the newer and before it), the second is cancelled while
+    // pending, and the layout after takes its end, the element's own value,
+    // so nothing starts. Listed with room for one, the newer is the one
+    // kept, in either order.
+    for (int carries = 1; carries <= 2; carries++) {
+        trans_open(&t, TR_STYLE "#a{transition:opacity 1s linear}#a.off{opacity:0}#a.half{opacity:.5}"
+                                "</style><div id=a></div>", 0);
+        trans_set(&t, "a", "class", "off", 10);
+        trans_frame(&t, 100);
+        trans_set(&t, "a", "class", "half", 200);
+        for (int i = 0; i < carries; i++)
+            trans_layout(&t, 210 + (uint64_t)i, true);
+        flow_timeline_t *next = f_timeline_begin(t.m.tl, 212, false);
+        FTrOld kept[1];
+        int32_t listed = next != NULL ? f_timeline_transitions_of(next, motion_find(t.m.p.doc->document, "a"), 212,
+                                                                  kept, 1)
+                                      : 0;
+        expect("transitions: driven: room for one keeps the newer record",
+               listed == 2 && kept[0].state == F_TR_PENDING, NULL);
+        flow_timeline_free(next);
+        uint64_t second = 0;
+        for (int32_t i = 0; i < 2; i++)
+            if (trans_record(&t, i).state == FLOW_TRANSITION_PENDING)
+                second = trans_record(&t, i).id;
+        flow_css_clock_t gone = {.canceled = true, .start_ms = 215};
+        expect("transitions: driven: the pending second is cancelled",
+               second != 0 && flow_timeline_drive(t.m.tl, second, &gone), NULL);
+        trans_layout(&t, 220, true);
+        expect("transitions: driven: the cancelled second's end is taken over the first",
+               trans_counts(&t).started == 2 && trans_opacity(&t, "a") == 500, NULL);
+        close_trans(&t);
+    }
+
+    // A script's cancel at or past the end cancels it there, whichever way
+    // its clock ran (Chrome t15 s07: finished, then cancelled; s05: run
+    // back from 1100, cancelled before it came back), and the element
+    // shows its own value; a cancel of one still pending leaves it with
+    // no start.
+    for (int back = 0; back < 2; back++) {
+        trans_open(&t, page, 0);
+        trans_set(&t, "a", "class", "off", 10);
+        trans_frame(&t, 100);
+        trans_drive(&t, false, true, 1200, back ? 1100 : 1000, back ? -1 : 1);
+        r = trans_record(&t, 0);
+        expect(back ? "transitions: driven: a cancel run back past its end cancels it"
+                    : "transitions: driven: a cancel at its end cancels it",
+               r.state == FLOW_TRANSITION_CANCELLED && r.cancel_ms == 1200 &&
+                   (1200 - r.start_ms) * r.rate == (back ? 1100 : 1000),
+               NULL);
+        trans_frame(&t, 1216);
+        expect(back ? "transitions: driven: run back, counted cancelled, its own value shown"
+                    : "transitions: driven: at its end, counted cancelled, its own value shown",
+               trans_counts(&t).finished == 0 && trans_counts(&t).cancelled == 1 && trans_opacity(&t, "a") == 0,
+               NULL);
+        close_trans(&t);
+    }
+    trans_open(&t, page, 0);
+    trans_set(&t, "a", "class", "off", 10);
+    trans_drive(&t, false, true, 12, 0, 0);
+    r = trans_record(&t, 0);
+    expect("transitions: driven: a pending one cancelled has no start",
+           r.state == FLOW_TRANSITION_CANCELLED && !r.started && r.cancel_ms == 12, NULL);
+    close_trans(&t);
+
+    // The style cancels one a script holds (display: none): its clock is
+    // kept as the local time it had reached, from a start at rate 1.
+    trans_open(&t, page, 0);
+    trans_set(&t, "a", "class", "off", 10);
+    trans_frame(&t, 100);
+    trans_drive(&t, true, false, 0, 250, 1);
+    trans_set(&t, "a", "class", "off gone", 700);
+    r = trans_record(&t, 0);
+    expect("transitions: driven: the style cancels a held one where it held",
+           r.state == FLOW_TRANSITION_CANCELLED && r.started && !r.paused && r.rate == 1 && r.start_ms == 450 &&
+               r.cancel_ms == 700,
+           NULL);
+    close_trans(&t);
+}
+
 static void transition_cases(void)
 {
     size_t held = live;
@@ -1335,6 +1596,7 @@ static void transition_cases(void)
     transition_change_cases();
     transition_life_cases();
     transition_listing_cases();
+    transition_driven_cases();
     transition_inherit_cases();
     transition_effect_cases();
     transition_end_cases();

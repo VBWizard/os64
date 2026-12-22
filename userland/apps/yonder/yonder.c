@@ -28114,9 +28114,11 @@ static bool css_transitions_at(void *opaque, int32_t i, os64_dom_css_transition_
     *out = (os64_dom_css_transition_t){.id = t.id, .element = t.node, .property = t.property,
                                        .property_len = t.property_len, .state = (int32_t)t.state,
                                        .settled = t.reported, .born_finished = t.born_finished,
-                                       .started = t.started, .made_ms = t.made_ms,
-                                       .start_ms = t.start_ms, .delay_ms = t.delay_ms, .active_ms = t.active_ms,
+                                       .started = t.started, .paused = t.paused, .made_ms = t.made_ms,
+                                       .start_ms = t.start_ms, .hold_ms = t.hold_ms, .rate = t.rate,
+                                       .delay_ms = t.delay_ms, .active_ms = t.active_ms,
                                        .cancel_ms = t.cancel_ms};
+    (void)flow_easing_text(&t.easing, out->easing, sizeof(out->easing));
     return true;
 }
 _Static_assert((int)FLOW_TRANSITION_PENDING == OS64_DOM_TRANSITION_PENDING &&

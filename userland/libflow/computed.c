@@ -873,6 +873,15 @@ static void easing(Out *o, const garb_easing_t *e)
     puts_(o, ")");
 }
 
+size_t flow_easing_text(const garb_easing_t *e, char *out, size_t cap)
+{
+    Out o = {out, cap, 0};
+    if (cap > 0)
+        out[0] = '\0';
+    easing(&o, e);
+    return o.len;
+}
+
 static void seconds(Out *o, double ms)
 {
     number(o, ms / 1000.0);

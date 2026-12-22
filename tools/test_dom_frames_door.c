@@ -3158,7 +3158,7 @@ static void door_transition_names_cases(door_settled_fn settled)
         "frames door transitions: the frame listens");
     door_tr_record = (os64_dom_css_transition_t){.id = 2, .element = inside, .property = "opacity",
         .property_len = 7, .state = OS64_DOM_TRANSITION_RUNNING, .started = true, .made_ms = 2190,
-        .start_ms = 2200, .active_ms = 100};
+        .start_ms = 2200, .rate = 1, .active_ms = 100};
     door_tr_n = 1;
     door_css_version_value++;
     door_css_step(first.binding, 2200, "frames door transitions: started");
@@ -3197,7 +3197,7 @@ static void door_keep_transition_cases(door_settled_fn settled)
     door_css_n = 0;
     door_tr_record = (os64_dom_css_transition_t){.id = 3, .element = blank.document->document->first_child,
         .property = "opacity", .property_len = 7, .state = OS64_DOM_TRANSITION_RUNNING, .started = true,
-        .made_ms = 2000, .start_ms = 2010, .active_ms = 1000};
+        .made_ms = 2000, .start_ms = 2010, .rate = 1, .active_ms = 1000};
     door_tr_n = 1;
     door_css_version_value++;
     os64_dom_set_css_animations(blank.child.binding, &css);

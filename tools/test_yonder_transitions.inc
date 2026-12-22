@@ -592,5 +592,143 @@ static void transitions_event_cases(void) {
 
     s_animations=was_animations;
 }
+
+/* A script's CSSTransition in the window (TRANSITIONS.md § 7, A script's
+ * CSSTransition; Chrome t7 g02 and g05): getAnimations hands the running
+ * transition as one; a pause holds the element's value where the pause's
+ * frame found it; a cancel shows the element's own value at once, starts
+ * nothing, and its transitioncancel carries the time it had reached. A
+ * timer runs in the pass's turn before its update step, so it reads the
+ * timeline as the frame before left it, and the pause takes effect at
+ * that pass's step. */
+static void transitions_object_cases(void) {
+    bool was_animations=s_animations;
+    s_animations=true;
+    now_ms=1000;clock_step=0;
+    probe_page("<!doctype html><style>body{margin:0}#a{transition:width 1s linear;width:100px;height:10px}"
+               "#a.off{width:300px}</style><div id=a></div><p id=log>-</p><script>"
+               "var L=document.getElementById('log'),A=document.getElementById('a'),T;"
+               "for(const t of ['transitionrun','transitionstart','transitionend','transitioncancel'])"
+               "A.addEventListener(t,e=>{L.textContent+=e.type+':'+e.elapsedTime+'|'});"
+               "setTimeout(()=>{const all=A.getAnimations();T=all[0];"
+               "L.textContent+=all.length+':'+(T instanceof CSSTransition)+':'+T.transitionProperty+':'+T.playState+':'"
+               "+T.currentTime+'|';T.pause();},100);"
+               "setTimeout(()=>{L.textContent+=T.playState+':'+T.currentTime+':'+getComputedStyle(A).width+'|';"
+               "T.cancel();L.textContent+=T.playState+':'+getComputedStyle(A).width+':'+A.getAnimations().length+'|';},"
+               "400);</script>",true);
+    script_turn();
+    check(os64_html_set_attr(g.page.way.doc,probe_id("a"),"class","off",3)==OS64_HTML_OK && script_rebuild(),
+          "transitions object: a class change is laid out");
+    tr_window_pass(1016);
+    tr_window_pass(1116);
+    check(tr_window_width("a")==120, "transitions object: held where the pause's frame found it");
+    tr_window_pass(1216);
+    check(tr_window_width("a")==120, "transitions object: held through a frame");
+    tr_window_pass(1416);
+    check(tr_window_width("a")==300, "transitions object: cancelled, the element's own value");
+    tr_window_pass(1432);
+    check(os64_streq(probe_text_of("log"),"-transitionrun:0|transitionstart:0|1:true:width:running:0|"
+                     "paused:100:120px|idle:300px:0|transitioncancel:0.1|"),
+          probe_text_of("log"));
+    flow_transition_counts_t c=tr_window_counts();
+    check(c.started==1 && c.cancelled==1 && c.live==0, "transitions object: one started, cancelled, nothing more");
+    probe_drop();
+
+    /* Paused and sought to its end: the record is held there, which the
+     * window hands on, and its end is heard at the full duration. */
+    now_ms=1500;clock_step=0;
+    probe_page("<!doctype html><style>body{margin:0}#a{transition:width 1s linear;width:100px;height:10px}"
+               "#a.off{width:300px}</style><div id=a></div><p id=log>-</p><script>"
+               "var L=document.getElementById('log'),A=document.getElementById('a');"
+               "A.addEventListener('transitionend',e=>{L.textContent+=e.type+':'+e.elapsedTime+'|'});"
+               "setTimeout(()=>{const t=A.getAnimations()[0];t.pause();t.currentTime=1000;},100);</script>",true);
+    script_turn();
+    check(os64_html_set_attr(g.page.way.doc,probe_id("a"),"class","off",3)==OS64_HTML_OK && script_rebuild(),
+          "transitions object: the sought one's change is laid out");
+    tr_window_pass(1516);
+    tr_window_pass(1616);
+    tr_window_pass(1632);
+    tr_window_pass(1648);
+    check(os64_streq(probe_text_of("log"),"-transitionend:1|"), probe_text_of("log"));
+    probe_drop();
+
+    /* Run back past its end (Chrome t15 s02): sought to 1100 at rate -1
+     * (by the timer at 2916, on the timeline as 2884's frame left it), its
+     * end is heard at the seek; heading back, it stays, its start is heard
+     * as it comes back inside and it is drawn there, and its end again at
+     * its start. */
+    now_ms=2500;clock_step=0;
+    probe_page("<!doctype html><style>body{margin:0}#a{transition:width 1s linear;width:100px;height:10px}"
+               "#a.off{width:300px}</style><div id=a></div><p id=log>-</p><script>"
+               "var L=document.getElementById('log'),A=document.getElementById('a');"
+               "for(const t of ['transitionrun','transitionstart','transitionend','transitioncancel'])"
+               "A.addEventListener(t,e=>{L.textContent+=e.type+':'+e.elapsedTime+'|'});"
+               "setTimeout(()=>{L.textContent='-';const t=A.getAnimations()[0];t.playbackRate=-1;"
+               "t.currentTime=1100;},400);</script>",true);
+    script_turn();
+    check(os64_html_set_attr(g.page.way.doc,probe_id("a"),"class","off",3)==OS64_HTML_OK && script_rebuild(),
+          "transitions object: the one run back's change is laid out");
+    tr_window_pass(2516);
+    tr_window_pass(2884);
+    tr_window_pass(2916);
+    tr_window_pass(2932);
+    check(tr_window_width("a")==300, "transitions object: sought past its end, its end drawn");
+    tr_window_pass(3032);
+    tr_window_pass(3184);
+    int back=tr_window_width("a");
+    check(back>=258 && back<=262, "transitions object: run back inside, drawn there");
+    tr_window_pass(4032);
+    tr_window_pass(4048);
+    check(os64_streq(probe_text_of("log"),"-transitionend:1|transitionstart:1|transitionend:0|"),
+          probe_text_of("log"));
+    probe_drop();
+
+    /* Run back past its end and cancelled by the script before a frame
+     * (Chrome t15 s05): cancelled, not finished, its cancel at 1.1 and no
+     * end; the element shows its own value. */
+    now_ms=4500;clock_step=0;
+    probe_page("<!doctype html><style>body{margin:0}#a{transition:width 1s linear;width:100px;height:10px}"
+               "#a.off{width:300px}</style><div id=a></div><p id=log>-</p><script>"
+               "var L=document.getElementById('log'),A=document.getElementById('a');"
+               "for(const t of ['transitionrun','transitionstart','transitionend','transitioncancel'])"
+               "A.addEventListener(t,e=>{L.textContent+=e.type+':'+e.elapsedTime+'|'});"
+               "setTimeout(()=>{L.textContent='-';const t=A.getAnimations()[0];t.playbackRate=-1;"
+               "t.currentTime=1100;t.cancel();L.textContent+=t.playState+'|';},400);</script>",true);
+    script_turn();
+    check(os64_html_set_attr(g.page.way.doc,probe_id("a"),"class","off",3)==OS64_HTML_OK && script_rebuild(),
+          "transitions object: the one cancelled run back's change is laid out");
+    tr_window_pass(4516);
+    tr_window_pass(4884);
+    tr_window_pass(4916);
+    tr_window_pass(4932);
+    tr_window_pass(4948);
+    check(tr_window_width("a")==300, "transitions object: cancelled run back, the element's own value");
+    check(os64_streq(probe_text_of("log"),"-idle|transitioncancel:1.1|"), probe_text_of("log"));
+    c=tr_window_counts();
+    check(c.cancelled==1 && c.finished==0 && c.live==0, "transitions object: cancelled run back, counted cancelled");
+    probe_drop();
+
+    /* The longest timing function the computed style writes (its y held
+     * to GARB_EASING_Y_MAX, its numbers at twenty decimals) is handed on
+     * whole: its CSSTransition reads the curve the style has. */
+    now_ms=2000;clock_step=0;
+    probe_page("<!doctype html><style>body{margin:0}#a{transition:width 1s "
+               "cubic-bezier(1.23456e-15,-1e300,1.23456e-15,-1.23456e-15);width:100px;"
+               "height:10px}#a.off{width:300px}</style><div id=a></div><p id=log>-</p><script>"
+               "var L=document.getElementById('log'),A=document.getElementById('a');"
+               "setTimeout(()=>{const t=A.getAnimations()[0];L.textContent+=(t?t.effect.getTiming().easing:'none')+'|'"
+               "+getComputedStyle(A).transitionTimingFunction+'|';},100);</script>",true);
+    script_turn();
+    check(os64_html_set_attr(g.page.way.doc,probe_id("a"),"class","off",3)==OS64_HTML_OK && script_rebuild(),
+          "transitions object: the longest curve's change is laid out");
+    tr_window_pass(2016);
+    tr_window_pass(2116);
+    tr_window_pass(2132);
+    check(os64_streq(probe_text_of("log"),"-cubic-bezier(0.00000000000000123456, -1000000, 0.00000000000000123456, "
+                     "-0.00000000000000123456)|cubic-bezier(0.00000000000000123456, -1000000, "
+                     "0.00000000000000123456, -0.00000000000000123456)|"), probe_text_of("log"));
+    probe_drop();
+    s_animations=was_animations;
+}
 #undef TR_EVENTS_PAGE
 #undef TR_TWO_PAGE
