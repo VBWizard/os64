@@ -38,7 +38,7 @@ the budget. A geometry read checks it after native work that made a layout;
 one answered from a layout already made charges a small fixed weight to the
 binding's work counter, which checks the budget when its count reaches a
 threshold (libdom internal.h § The work counter). After a failed check every
-call on that document checks again before native work, and a call that makes
+call on that binding checks again before native work, and a call that makes
 a layout always checks after it, so a script cannot catch a native overrun and
 continue forcing layouts. Native layout is
 synchronous and cannot be interrupted midway; its full elapsed wall time is

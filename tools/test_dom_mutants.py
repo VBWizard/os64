@@ -844,6 +844,14 @@ mutants = [
     # The work counter: a check is never reached, or made at every call.
     ('work-threshold-never', 'jobs', 'core', 'if (units < left) {', 'if (true) {'),
     ('work-always-reads', 'jobs', 'core', 'if (units < left) {', 'if (false) {'),
+    # A call that ends without an answer is not charged: one ending with an
+    # exception, or a set the reading refuses.
+    ('work-failed-call-uncounted', 'jobs', 'style',
+     'if (JS_IsException(result)) { d_work_count(store->work,bytes);return result; }',
+     'if (JS_IsException(result)) return result;'),
+    ('work-refused-set-uncharged', 'jobs', 'style',
+     'result = charged(store,ctx,walked + built.used,result);',
+     'if (built.text != NULL) result = charged(store,ctx,walked + built.used,result);'),
 ]
 
 # Runtime output is bounded independently of compiler object sizes. Never read

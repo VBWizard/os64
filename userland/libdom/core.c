@@ -295,6 +295,12 @@ bool d_work(os64_dom_t *dom, JSContext *ctx, size_t units, const char *message)
     return d_work_check(dom, ctx, message);
 }
 
+void d_work_count(os64_dom_t *dom, size_t units)
+{
+    uint32_t left = D_WORK_CHECK - (dom->work < D_WORK_CHECK ? dom->work : D_WORK_CHECK);
+    dom->work += units < left ? (uint32_t)units : left;
+}
+
 bool d_work_after_layout(os64_dom_t *dom, JSContext *ctx, uint64_t layouts, const char *message)
 {
     return layouts != 0 ? d_work_check(dom, ctx, message) : d_work(dom, ctx, D_WORK_ANSWERED, message);

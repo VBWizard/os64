@@ -137,12 +137,56 @@ static void dom_browser_jobs_clock_case(void)
     }
 }
 
+/* A loop of `loop` (which counts its calls in `n`), run with a clock that
+ * spends the budget in a few reads after `setup` ran with a still one, on
+ * a binding of its own (`max_bytes` of heap, 0 for the default), stops at
+ * the budget within a few thresholds' worth of calls when each call walks
+ * `bytes` or more of declaration text: whatever ends a call, an answer, a
+ * refused value or an exception, its walk is charged. */
+static void style_work_stops(const char *setup, const char *loop, int32_t bytes, size_t max_bytes, const char *what)
+{
+    os64_js_config_t config=fixture_config();config.limits.memory_bytes=64u<<20;
+    DomFixture f=fixture_configured(0,0,&config);
+    os64_dom_options_t options=p2b_options("https://a.test/");
+    if(max_bytes) options.max_bytes=max_bytes;
+    os64_js_outcome_t out;
+    char message[200];
+    f.binding=os64_dom_create_with_browser_jobs(f.runtime,f.document,f.state,&options,&out);
+    snprintf(message,sizeof(message),"style work: %s: binding created",what);
+    check(f.binding!=NULL,message);
+    if(f.binding) {
+        JSContext *ctx=os64_js_context(f.runtime,OS64_JS_ABI_ID,&out);
+        os64_js_status_t ran=os64_js_run(f.runtime,setup,strlen(setup),"style-work-setup",&out);
+        if(ran!=OS64_JS_OK) fprintf(stderr,"style work: %s: setup: %s\n",what,out.message);
+        snprintf(message,sizeof(message),"style work: %s: set up",what);
+        check(ran==OS64_JS_OK,message);
+        dom_clock_step=200000;
+        ran=os64_js_run(f.runtime,loop,strlen(loop),"style-work-loop",&out);
+        dom_clock_step=0;
+        snprintf(message,sizeof(message),"style work: %s: stopped by the budget",what);
+        check(ran!=OS64_JS_OK&&out.status==OS64_JS_LIMIT,message);
+        JSValue global=JS_GetGlobalObject(ctx);
+        JSValue nv=JS_GetPropertyStr(ctx,global,"n");int32_t n=-1;
+        int32_t per=16384/bytes>0?16384/bytes:1;
+        bool counted=JS_ToInt32(ctx,&n,nv)==0;
+        snprintf(message,sizeof(message),
+                 "style work: %s: stopped after %d calls of %d bytes or more (%d to a threshold)",what,n,bytes,per);
+        check(counted&&n>=1&&n<=8*per,message);
+        printf("Style work: %s: %d calls of %d bytes or more (%d to a threshold)\n",what,n,bytes,per);
+        JS_FreeValue(ctx,nv);JS_FreeValue(ctx,global);
+    }
+    fixture_free(&f);
+}
+
 /* The work counter (internal.h § The work counter): a loop of inline style
  * reads reads the clock once for each D_WORK_CHECK bytes of declaration
  * text walked, not once a read; and with a clock that runs out the budget
  * in a few reads, a loop of them is stopped within a few thresholds' worth
- * of reads. LEN is the style's text; the bounds allow the engine's own
- * interrupt handler a few reads of its own among the loop's. */
+ * of reads, as are loops of calls that end without an answer: sets the
+ * reading refuses, sets carrying their own !important, sets refused at the
+ * text's cap, and reads that fail. LEN is the style's text; the bounds
+ * allow the engine's own interrupt handler a few reads of its own among
+ * the loop's. */
 static void dom_style_work_case(void)
 {
     os64_js_config_t config=fixture_config();config.limits.memory_bytes=64u<<20;
@@ -186,6 +230,25 @@ static void dom_style_work_case(void)
         JS_FreeValue(ctx,nv);JS_FreeValue(ctx,global);
     }
     fixture_free(&f);
+    const char *kilo="const st=document.getElementById('box').style;st.cssText='left:1px;top:2px;--p:'+'x'.repeat(1000);";
+    style_work_stops(kilo,"globalThis.n=0;for(;;){n++;st.left='bogus'}",1000,0,"sets the reading refuses");
+    style_work_stops(kilo,"globalThis.n=0;for(;;){n++;st.left='1px !important'}",1000,0,
+                     "sets carrying their own !important");
+    // Under the cap as written, the split of `border` takes it past.
+    style_work_stops("const st=document.getElementById('box').style;"
+        "st.cssText='--p:'+'x'.repeat(65400)+';border:1px solid red';"
+        "try{st.borderTopColor='blue';throw Error('no refusal')}catch(e){if(e.name!=='QuotaExceededError')throw e}"
+        "if(document.getElementById('box').getAttribute('style').length!==65425)throw Error('the refusal changed the text');",
+        "globalThis.n=0;for(;;){n++;try{st.borderTopColor='blue'}catch(e){if(e.name!=='QuotaExceededError')throw e}}",
+        65400,0,"sets refused at the text's cap");
+    // A read whose answer, written from a shorthand into 512 bytes or more,
+    // is heap the binding has no room left for.
+    style_work_stops("const st=document.getElementById('box').style;"
+        "st.cssText='animation:'+'a'.repeat(700)+' 1s';"
+        "globalThis.keep=[];try{for(;;)keep.push(document.createElement('i'))}catch(e){}"
+        "try{st.animationName;throw Error('the read answered')}catch(e){if(e.name!=='QuotaExceededError')throw e}",
+        "globalThis.n=0;for(;;){n++;try{st.animationName}catch(e){if(e.name!=='QuotaExceededError')throw e}}",
+        700,512*1024,"reads that fail");
 }
 
 static void dom_browser_jobs_budget_case(void)

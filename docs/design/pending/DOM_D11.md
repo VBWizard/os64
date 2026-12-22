@@ -63,11 +63,14 @@ semicolons. A declaration's
 longhands are read into a table on the stack, one for each walk of the text;
 a value written in 512 bytes or more and a text a split lengthens are heap charged
 to the binding. Input is capped at 64 KiB; parser refusal is an error. A call
-charges the bytes of declaration text it walked to the binding's work counter,
-and the active task budget is checked, reading the clock, when the count
-reaches 16 KiB (`D_WORK_CHECK`, internal.h § The work counter): a short read
-then costs no clock read, work past the budget's end is at most that much, and
-the call that saw the failed check throws. Geometry, view and computed-style
+checks before it works and, by whatever path it ends (an answer, a refused
+value or an exception), charges the bytes of declaration text it walked to
+the work counter of the binding it came in through. The active task budget is
+checked, reading the clock, when the count reaches 16 KiB (`D_WORK_CHECK`,
+internal.h § The work counter): a short read then costs no clock read, work
+past the budget's end is at most that much and one call's own, and the call
+that saw the failed check throws (one that already ended with an exception
+keeps it, and the next call throws). Geometry, view and computed-style
 calls check at once when they made a layout or a restyle and charge a small
 fixed weight when they answered from one already made.
 

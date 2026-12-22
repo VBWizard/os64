@@ -746,8 +746,8 @@ struct os64_dom {
      * CDATA section's Text kind and a PI's (data_nodes.c). */
     DValue *cdata_proto, *pi_proto;
     os64_dom_geometry_stats_t geometry_stats;
-    /* Native work charged since the script budget was last checked, in
-     * bytes of declaration text (d_work, § The work counter). */
+    /* Native work charged since the script budget was last checked, in the
+     * units § The work counter names (d_work). */
     uint32_t work;
     JSClassID anchor_class, node_class, collection_class, event_class, style_class, token_class, map_class;
     /* Attr and NamedNodeMap (attr.c), and the map's prototype. The
@@ -1526,17 +1526,34 @@ static inline bool d_own_realm(const os64_dom_t *target, const JSContext *asking
  * clock: a system call on os64, and a millisecond of page time on the WPT
  * runner's clock, which is more than a short style read costs. So a call
  * charges `dom->work` for what it did (d_work), and the budget is checked
- * when the count reaches D_WORK_CHECK, the count then starting over. Work
- * done past the budget's end is at most one threshold's worth for each
- * binding, a failed check throws at the call that made it, and every later
- * call on that binding checks before it works.
+ * when the count reaches D_WORK_CHECK, the count then starting over.
+ * - A call checks before it works (an entry charge of nothing, which
+ *   checks when the count is at the threshold) and charges its work when
+ *   it is done, by whatever path it ends, refused or failed included: the
+ *   charge sits where the walk ends, not on the path that succeeds.
+ * - The charge and the check are on ONE binding, so the count a call
+ *   raises is the count its own next check reads: a style call's is the
+ *   binding it came in through (the member's own, or the style object's
+ *   for its exotic methods), a geometry or view call's the binding whose
+ *   provider it asks (an element's owner). Each is one of the running
+ *   script's cluster, and every binding of a cluster checks the same
+ *   budget: they share the cluster's runtime, which os64_js_check_budget
+ *   reads.
+ * - A failed check throws at the call that made it and leaves the count at
+ *   the threshold, so every later call on that binding checks before it
+ *   works. A call ending with an exception already pending counts its work
+ *   without a check (d_work_count), the exception standing, and the next
+ *   call checks.
+ * - So work done past the budget's end is at most a threshold and one
+ *   call's own work for each binding the script calls through; a style
+ *   call's own work is bounded by its text, STYLE_MAX (style.c).
  * - The unit is a byte of declaration text a style walk passes: the walk
  *   parses every declaration it passes, which is most of a style call's
  *   cost.
  * - D_WORK_CHECK is 16384 bytes: about 500 reads of a three-declaration
  *   style, under 3 ms of host time at frames_cost's styleRead (5.4 us a
  *   read of 33 bytes). The clock is read once in hundreds of such calls,
- *   and a style loop overruns the budget by milliseconds.
+ *   and a loop of short style calls overruns the budget by milliseconds.
  * - D_WORK_ANSWERED is what a geometry, view or computed-style call
  *   answered from a layout already made charges: about a short
  *   declaration's walk. It is not measured; it only has to be small next
@@ -1551,6 +1568,11 @@ static inline bool d_own_realm(const os64_dom_t *target, const JSContext *asking
  * check fails, the count left at the threshold so the next call checks
  * too. */
 bool d_work(os64_dom_t *dom, JSContext *ctx, size_t units, const char *message);
+/* `units` counted and nothing checked, the count stopping at D_WORK_CHECK:
+ * for a call that ends with an exception already pending, which a failed
+ * check must not replace. A count at the threshold makes the binding's
+ * next d_work check, so that call throws the budget's error. */
+void d_work_count(os64_dom_t *dom, size_t units);
 /* The budget checked now, the count starting over: false with
  * InvalidStateError (`message`) thrown when it fails. */
 bool d_work_check(os64_dom_t *dom, JSContext *ctx, const char *message);
@@ -3534,7 +3556,9 @@ bool d_prefix_valid(const char *text, size_t length);
 JSValue d_style(os64_dom_t *dom, JSContext *ctx, JSValueConst self);
 int d_style_install(os64_dom_t *dom, JSContext *ctx);
 /* Sets `name: value` in the element's style attribute, as
- * style.setProperty(name, value) does; an empty value removes it. */
+ * style.setProperty(name, value) does; an empty value removes it. The work
+ * is charged to and checked on `dom`, the calling binding (§ The work
+ * counter). */
 JSValue d_style_write(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, const char *name,
                       const char *value);
 extern JSClassExoticMethods d_node_exotic, d_style_exotic;

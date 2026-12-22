@@ -25,8 +25,8 @@ static bool equal(const char *a, size_t n, const char *b)
     return true;
 }
 /* `bytes` of declaration text walked, charged to the work counter (d_work):
- * a call charges what its walks passed, and a call's entry charges nothing,
- * which throws only when the last check failed. */
+ * a call charges what its walks passed (charged, below), and a call's entry
+ * charges nothing, which throws only when the count reached the threshold. */
 static bool budget(os64_dom_t *dom, JSContext *ctx, size_t bytes)
 {
     return d_work(dom,ctx,bytes,"Inline style work exceeded the script budget");
@@ -61,6 +61,7 @@ static size_t boundary(const char *s, size_t n, size_t at, char wanted)
  * back whole, so the text stays the one truth. */
 typedef struct {
     os64_dom_t *dom;                    /* the binding the text is read and written through */
+    os64_dom_t *work;                   /* the binding the call came in through, charged and checked (§ The work counter) */
     const os64_html_node_t *node;       /* the element, for an attribute's store */
     struct DRule *rule;                 /* the rule, for a rule's store */
     bool quirks;                        /* the reading's mode */
@@ -68,8 +69,8 @@ typedef struct {
 
 static Store store_of_node(os64_dom_t *dom, const os64_html_node_t *node)
 {
-    dom = d_owner(dom,node);
-    return (Store){dom, node, NULL, dom->document->quirks == OS64_HTML_QUIRKS};
+    os64_dom_t *owner = d_owner(dom,node);
+    return (Store){owner, dom, node, NULL, owner->document->quirks == OS64_HTML_QUIRKS};
 }
 
 static Store store_of(os64_dom_t *dom, const DValue *entry)
@@ -79,7 +80,20 @@ static Store store_of(os64_dom_t *dom, const DValue *entry)
     /* A rule's store reads with the mode its sheet's rules were written in,
      * its document's when the sheet was made, because that is the reading
      * its text was made canonical for and the one the cascade reads it with. */
-    return (Store){entry->dom, NULL, rule, d_rule_quirks(rule)};
+    return (Store){entry->dom, dom, NULL, rule, d_rule_quirks(rule)};
+}
+
+/* A walk's end: the `bytes` it passed charged to the call's binding, then
+ * `result` returned, or JS_EXCEPTION when the budget's check fails. When
+ * `result` is already an exception the bytes are counted and nothing is
+ * checked, so the pending exception stands; a count that reached the
+ * threshold makes the binding's next call check before it works. */
+static JSValue charged(const Store *store, JSContext *ctx, size_t bytes, JSValue result)
+{
+    if (JS_IsException(result)) { d_work_count(store->work,bytes);return result; }
+    if (budget(store->work,ctx,bytes)) return result;
+    JS_FreeValue(ctx,result);
+    return JS_EXCEPTION;
 }
 
 static const char *store_text(const Store *store, size_t *len)
@@ -198,11 +212,12 @@ static bool covered(const Stands *decl, const Stands *target)
  * name, a shorthand's or a custom property's, is answered by a declaration
  * of that name. */
 #define READ_STACK 512
-static JSValue read(const Store *store, JSContext *ctx, const char *name, bool priority)
+static JSValue read_walk(const Store *store, JSContext *ctx, const char *name, bool priority, size_t *walked)
 {
     os64_dom_t *dom = store->dom;
     size_t len, first = 0, last = 0;
     const char *text = store_text(store,&len);
+    *walked = len;
     bool found = false, important = false;
     if (len > STYLE_MAX) return d_error(ctx,"QuotaExceededError","Inline style text quota exceeded");
     int32_t longhand = name_longhand(dom,name,os64_strlen(name));
@@ -258,13 +273,28 @@ static JSValue read(const Store *store, JSContext *ctx, const char *name, bool p
         at = end < len ? end+1 : len;
     }
     JSValue answer = failed;
-    if (!JS_IsException(failed) && budget(dom,ctx,len))
+    if (!JS_IsException(failed))
         answer = priority ? JS_NewString(ctx,important ? "important" : "") :
                  from_set ? JS_NewStringLen(ctx,held != NULL ? held : stack,written) :
                  JS_NewStringLen(ctx,found ? text+first : "",found ? last-first : 0);
-    else if (!JS_IsException(failed)) answer = JS_EXCEPTION;
     if (held != NULL) d_free(dom,held);
     return answer;
+}
+
+/* THE CHARGE IS MADE WHERE THE WALK ENDS. A walk of the declarations runs
+ * inside a function of its own (`_walk`, `_build`), which sets `walked` to
+ * the text's length as soon as it has the text (measuring an attribute's
+ * passes every byte of it, before a quota is judged or a declaration
+ * parsed) and adds what more it parses; its caller checks the call's
+ * binding before it and charges `walked` after it, so whatever ended the
+ * walk, an answer, a refusal or an exception, no return inside it can skip
+ * the charge. */
+static JSValue read(const Store *store, JSContext *ctx, const char *name, bool priority)
+{
+    if (!budget(store->work,ctx,0)) return JS_EXCEPTION;
+    size_t walked = 0;
+    JSValue answer = read_walk(store,ctx,name,priority,&walked);
+    return charged(store,ctx,walked,answer);
 }
 
 /* The text a write builds: `cap` bytes at `text`, `used` of them written. */
@@ -349,8 +379,11 @@ static int split(const Store *store, JSContext *ctx, Text *out, const garb_decl_
     return 2;
 }
 
-static JSValue write(const Store *store, JSContext *ctx, const char *name, const char *value,
-                     const char *priority)
+/* A write's new text built into `*built` (its `text` NULL when there is
+ * nothing to store: a value or priority the reading refuses, a removal
+ * that matched nothing, or an exception, which is returned pending). */
+static JSValue write_build(const Store *store, JSContext *ctx, const char *name, const char *value,
+                           const char *priority, Text *built, size_t *walked)
 {
     os64_dom_t *dom = store->dom;
     size_t name_len = os64_strlen(name), value_len = os64_strlen(value);
@@ -362,6 +395,7 @@ static JSValue write(const Store *store, JSContext *ctx, const char *name, const
     if (*priority && !important && value_len != 0) return JS_UNDEFINED;
     size_t old_len;
     const char *old = store_text(store,&old_len);
+    *walked = old_len;
     if (old_len > STYLE_MAX || value_len > STYLE_MAX || old_len + value_len + name_len + 16 > STYLE_MAX)
         return d_error(ctx,"QuotaExceededError","Inline style text quota exceeded");
     // The declarations the new one takes the place of (covered): any whose
@@ -399,10 +433,7 @@ static JSValue write(const Store *store, JSContext *ctx, const char *name, const
     // A removal that matched nothing changes nothing: the attribute is not
     // rewritten and no mutation record is queued (CSSOM's removeProperty
     // updates the style attribute only when it removed a declaration).
-    if (value_len == 0 && !removed) {
-        d_free(dom,out.text);
-        return budget(dom,ctx,old_len) ? JS_UNDEFINED : JS_EXCEPTION;
-    }
+    if (value_len == 0 && !removed) { d_free(dom,out.text);return JS_UNDEFINED; }
     if (value_len != 0 && !text_room(dom,ctx,&out,name_len + value_len + 12)) { d_free(dom,out.text);return JS_EXCEPTION; }
     char *text = out.text;
     size_t used = out.used;
@@ -410,6 +441,7 @@ static JSValue write(const Store *store, JSContext *ctx, const char *name, const
         size_t start = used;
         os64_memcpy(text+used,name,name_len);used += name_len;text[used++] = ':';
         os64_memcpy(text+used,value,value_len);used += value_len;
+        *walked += used - start;
         garb_parsed_t parsed = {0};
         int32_t count;
         int valid = parse(store,ctx,text+start,used-start,&parsed,sets,&count);
@@ -420,12 +452,28 @@ static JSValue write(const Store *store, JSContext *ctx, const char *name, const
         text[used++] = ';';
     }
     text[used] = '\0';
-    // The old text walked and the new one built, then the new one stored.
-    if (!budget(dom,ctx,old_len + used)) { d_free(dom,text);return JS_EXCEPTION; }
-    JSValue status = store_set(store,ctx,text,used);
-    d_free(dom,text);
-    if (JS_IsException(status)) return status;
-    return budget(dom,ctx,used) ? JS_UNDEFINED : JS_EXCEPTION;
+    *built = (Text){text,out.cap,used};
+    return JS_UNDEFINED;
+}
+
+/* A write: the binding checked, the new text built and the walk charged
+ * (THE CHARGE IS MADE WHERE THE WALK ENDS, above), then the text stored and
+ * what it cost charged, so a call that fails the check stores nothing. */
+static JSValue write(const Store *store, JSContext *ctx, const char *name, const char *value,
+                     const char *priority)
+{
+    if (!budget(store->work,ctx,0)) return JS_EXCEPTION;
+    Text built = {0};
+    size_t walked = 0;
+    JSValue result = write_build(store,ctx,name,value,priority,&built,&walked);
+    result = charged(store,ctx,walked + built.used,result);
+    if (built.text == NULL || JS_IsException(result)) {
+        if (built.text != NULL) d_free(store->dom,built.text);
+        return result;
+    }
+    JSValue status = store_set(store,ctx,built.text,built.used);
+    d_free(store->dom,built.text);
+    return charged(store,ctx,built.used,status);
 }
 
 JSValue d_style_write(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, const char *name,
@@ -444,11 +492,12 @@ JSValue d_style_write(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *n
  * attribute. The entry `want` is put in `*out` as a string (none for
  * UINT32_MAX, or one past the end); the answer is the list's length, or -1
  * with an exception pending. */
-static int64_t listed(const Store *store, JSContext *ctx, uint32_t want, JSValue *out)
+static int64_t list_walk(const Store *store, JSContext *ctx, uint32_t want, JSValue *out, size_t *walked)
 {
     os64_dom_t *dom = store->dom;
     size_t len;
     const char *text = store_text(store,&len);
+    *walked = len;
     if (len > STYLE_MAX) { d_error(ctx,"QuotaExceededError","Inline style text quota exceeded");return -1; }
     // The custom names met so far, end to end in `names`: together no
     // longer than the text they came from.
@@ -502,8 +551,15 @@ static int64_t listed(const Store *store, JSContext *ctx, uint32_t want, JSValue
     }
     d_free(dom,names);
     d_free(dom,ends);
-    if (count >= 0 && !budget(dom,ctx,len)) count = -1;
     return count;
+}
+
+static int64_t listed(const Store *store, JSContext *ctx, uint32_t want, JSValue *out)
+{
+    if (!budget(store->work,ctx,0)) return -1;
+    size_t walked = 0;
+    int64_t count = list_walk(store,ctx,want,out,&walked);
+    return JS_IsException(charged(store,ctx,walked,count < 0 ? JS_EXCEPTION : JS_UNDEFINED)) ? -1 : count;
 }
 
 /* THE NAMES (MEMBERS.md § The style object): every name a declaration
@@ -821,7 +877,6 @@ static DValue *style_receiver(JSContext *ctx, JSValueConst object)
 static JSValue name_read(DValue *entry, JSContext *ctx, const DStyleKey *key)
 {
     if (key->kind == D_STYLE_UNDRAWN) return JS_NewString(ctx,"");
-    if (!budget(entry->dom,ctx,0)) return JS_EXCEPTION;
     Store store = store_of(entry->dom,entry);
     return read(&store,ctx,garb_prop_name_at(key->at),false);
 }
@@ -1085,10 +1140,9 @@ static JSValue member(JSContext *ctx, JSValueConst self, int argc,
         if (!set) {
             size_t length;
             const char *text = store_text(&store,&length);
-            if (length > STYLE_MAX) return d_error(ctx,"QuotaExceededError","Inline style text quota exceeded");
-            JSValue value = JS_NewStringLen(ctx,text,length);
-            if (!JS_IsException(value) && !budget(dom,ctx,length)) { JS_FreeValue(ctx,value);return JS_EXCEPTION; }
-            return value;
+            if (length > STYLE_MAX)
+                return charged(&store,ctx,length,d_error(ctx,"QuotaExceededError","Inline style text quota exceeded"));
+            return charged(&store,ctx,length,JS_NewStringLen(ctx,text,length));
         }
         DString value = {0};
         if (!d_string(dom,ctx,argc > 0 ? argv[0] : JS_UNDEFINED,&value)) return JS_EXCEPTION;
@@ -1096,8 +1150,7 @@ static JSValue member(JSContext *ctx, JSValueConst self, int argc,
             store_set(&store,ctx,value.data,value.length);
         size_t stored = value.length;
         d_string_free(dom,&value);
-        if (JS_IsException(status)) return status;
-        return budget(dom,ctx,stored) ? JS_UNDEFINED : JS_EXCEPTION;
+        return charged(&store,ctx,stored,status);
     }
     DString name = {0}, value = {0}, priority = {0};
     const char *property = magic < S_TEXT ? garb_prop_name_at(magic) : NULL;
