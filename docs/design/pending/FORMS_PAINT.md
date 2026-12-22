@@ -220,15 +220,102 @@ from it.
   field's too), and stages it at a font change, so a paint of an empty
   field lays nothing out. Its font, a textarea's lines and an unknown
   `::-webkit-` pseudo-element in a list are DEBTS rows.
-- **P3, the field's look from its CSS**: the page's `frame()` draws the
-  border and background and the widget only the content box's text,
-  selection and caret; colour and font from the computed style; disabled
-  as Chrome draws it; readonly focusable, selectable and not editable; an
-  unfocused field showing its value's start (DEBTS).
-  Acceptance: fp1 E, F, G and H, and t10 at rest.
+- **P3, the field's look from its CSS**, in three slices, each leaving a
+  field that looks whole:
+  - **P3a, the box** (§ 6): the user agent's declarations for a text
+    field, its size from `size`, `cols` and `rows`, the native well or the
+    CSS box, `appearance`, disabled as Chrome draws it, the focus ring, and
+    a widget that paints its content box alone. Acceptance: fp1 E and G,
+    `ua.html`'s rows, t10 at rest, t12 again (a floating label where it sat
+    against the field), fp2 in a frame, and a field over a gradient with
+    typed text, each beside Chrome's and read for position as well as look.
+  - **P3b, the text**: the computed colour, family, size and weight, and
+    the selection's colours.
+  - **P3c, readonly and the start**: readonly focusable, selectable and not
+    editable; an unfocused field showing its value's start (DEBTS). Two
+    captures come before its code: whether a focused readonly field shows
+    a caret, and what Tab into a field with a value selects beside a click.
 - **Then the other kinds** (check, button, select) in one slice. An open
   dropdown's list stays on libui's layer above the page, as a popup does in
   other browsers.
 
 Not in this arc: a multi-line `<textarea>` (fp1 I), its own widget work;
 and the media strips' `page_covered`, which stays: a strip is a plane.
+
+## 6. P3a: the field's box
+
+The captures are Chrome 159's, headless, on this machine, where its Arial
+is drawn with DejaVu Sans, so its numbers are on yonder's face.
+
+**The declarations.** A text field's user-agent rules enter where every
+other user-agent default does, libflow's `sheet()` (the Rendering chapter
+compiled), before the presentational hints and the author's winners, so
+any author rule beats them and `revert` returns to them:
+
+| Element | Declarations |
+|---|---|
+| `input` of a text-like type (none, text, search, url, tel, email, password) | border 2px inset #767676; padding 1px 2px; background white; colour black; font 13.333px sans-serif, line-height normal; margin 0 |
+| `input type=search` | also `box-sizing: border-box` |
+| `textarea` | border 1px solid #767676; padding 2px; background white; colour black; font 13.333px monospace |
+| either, disabled (`garb_element_disabled`, the matcher's own `:disabled`) | border colour rgba(118,118,118,.3); background rgba(239,239,239,.3); colour rgb(84,84,84) |
+
+**The size.** The content box is `size` (20 by default) average characters
+wide plus the face's widest extent less one average, Blink's formula:
+`size × avg + (max − avg)`, where `avg` is the face's OS/2 average advance
+ROUNDED to a whole pixel and `max` its bounding box's width. One normal
+line tall. A textarea is `cols × avg` of its monospace face plus 15px
+(Chrome reserves its scrollbar's width) by `rows` lines. An author width
+or height wins, `box-sizing` honoured. The average is rounded because its
+error then has one direction: exact at the default size and never wider
+than Chrome's at any size measured, so a field never overflows a container
+Chrome's fits (exact `avg` is wider at 14px). At `size=20`:
+
+| font px | Chrome | rounded `avg` (taken) | exact `avg` |
+|---|---|---|---|
+| 10 | 125 | 123.1 | 124.4 |
+| 12 | 150 | 147.8 | 149.3 |
+| 13.333 (the default) | 171 (170.5 at 2x) | 170.5 | 165.9 |
+| 14 | 174 | 172.4 | 174.2 |
+| 16 | 200 | 197.0 | 199.1 |
+| 20 | 249 | 246.3 | 248.9 |
+| 24 | 300 | 295.5 | 298.7 |
+
+The 2 to 4.5px short at the other sizes is a DEBTS row; Chrome's own
+snapping of the average is not guessed from these points.
+
+**Who draws what.** libflow lays out every row. The widget is placed at
+the CONTENT box and paints content only: text, placeholder, caret and
+selection, with no panel, well or border, and its glyphs are blended over
+the pixels the page painted there (libui's `os64_text_draw`, as the page's
+own text), so a field over a gradient or an image has no halo and a
+translucent placeholder lies at its alpha over what is under it. The well
+is drawn by the painter where `frame()` would draw the box, so what the
+page paints later (a floating label) stays on top; the ring in the
+painter's outline step for the box.
+
+| State | Fill and border | Well | Ring, focused | Text colours (P3a) |
+|---|---|---|---|---|
+| plain, enabled | none: the declared box is not drawn | 1px #767676, about 2px radius, white | yes | libui's field colour |
+| plain, disabled | none | the disabled fill and border colours above | never: it takes no focus | libui's disabled colour |
+| plain, readonly | none | as enabled (Chrome's look) | P3c, when it takes the focus | libui's disabled mode until P3c |
+| author box, enabled | `frame()`: the author's over the user agent's | none | yes, unless the author's outline is drawn | field colour |
+| author box, disabled | `frame()`: the disabled declarations where the author left them | none | never | disabled colour |
+| author box, readonly | `frame()`, as enabled | none | P3c | disabled mode until P3c |
+| `appearance: none`, each state | `frame()`: the user agent's box (2px inset, white; pale when disabled) | none | as author box | as author box |
+
+The well is drawn for a text field whose `appearance` is not `none`
+(`-webkit-appearance` is its alias; the compatibility keywords are `auto`)
+and whose author gave it no box of its own (`flow_style_t.author_box`: a
+background, border or radius). An author border drops the native look and
+`appearance: auto` does not bring it back (Chrome draws the two alike).
+
+**The ring** is Chrome's: 2px #101010, corners about 2px, drawn INSIDE the
+border box from its edge, over the border's outer 2px, in every state
+that takes the focus. Where the author's unconditional outline has a style
+other than `none`, that outline is drawn, focused or not, and no ring.
+While the cascade cannot match the focused state, an author's `outline:
+none` does NOT take the ring away: a page that writes it pairs it with a
+`:focus` rule of its own, which yonder cannot see, and honouring the first
+half alone would leave a styled form no sign of focus but the caret. Both
+halves are one DEBTS row, paid by focus styles matching, when this exception
+goes and the rule becomes Chrome's.
