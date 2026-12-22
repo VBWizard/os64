@@ -281,8 +281,9 @@ static void input_queue_in(Page *p, InputKind kind, const os64_html_node_t *node
 // node. No frame element hears focus or blur, and no document either: what
 // tools/pages/frames-focus-capture.html records in other browsers, Chrome's
 // order where they differ. Queued, so they run after the input that moved
-// the focus (inputs_run); with no page scripts the focus moves and nobody
-// is told.
+// the focus (inputs_run), or at the next turn for a task's move outside a
+// window event (script_turn); with no page scripts the focus moves and
+// nobody is told.
 static void focus_page_move(Page *to)
 {
     Page *from = focus_page();

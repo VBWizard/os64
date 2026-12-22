@@ -429,11 +429,22 @@ the events (activeElement and the bits agree inside every handler):
   same window condition. A person's move by key shows it; one by a press
   shows it on what takes typing (a text field, a textarea, an editing
   host). A script's `focus()` follows its `focusVisible` option, else shows
-  it unless the last focus was a person's press and no key has come since
-  (b09 to b13, b25). The flag is `pointer_focus` on the top-level binding:
-  a POINTER move through the steps sets it, a KEY move and every key the
-  window takes for the page (`os64_dom_key_seen`, a modifier alone
-  included) clear it. The element losing focus does not decide it (b11).
+  it unless the last focus in that document was a person's press and no
+  key has come since (b09 to b13, b25). The flag is `focus_pointer`, each
+  binding's own: a POINTER move through that binding's steps sets it, a
+  KEY move there and every key the window takes for the page
+  (`os64_dom_key_seen`, told to every binding of the tree, a modifier
+  alone included) clear it. A press in one document does not decide
+  another's: a press on the parent's button, then the frame's own
+  `focus()` of its field, shows the ring (m8). The element losing focus
+  does not decide it (b11).
+- A script's `focus()` that moves the focus into another document, run
+  from a timer or a message rather than inside a window event, carries
+  the window's focus there at the next turn (`script_turn` runs the
+  inputs `focus_page_move` queued, and `focus_state_sync` with them), so
+  the field matches `:focus` and draws its ring without waiting for the
+  person's next move (m8: every way into a frame's field shows it, in
+  Chrome, same-origin and cross-origin).
 
 Only bits that MOVE are written: FOCUS_WITHIN from the element left up to
 the nearest common ancestor with the element reached, and down from there;

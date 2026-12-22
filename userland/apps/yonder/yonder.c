@@ -28570,14 +28570,26 @@ static bool focus_steps(PassClock *clock)
     return ran;
 }
 
-// THE SHOWN PAGE'S TURN: the pass's one ordinary task, the root's or one
+static void inputs_run(void);
+
+// THE SHOWN PAGE'S TURN: first the inputs a task queued outside a window
+// event (inputs_run), then the pass's one ordinary task, the root's or one
 // of its frames' (realms_task), or an idle callback when none ran; then,
 // in an open frame of the display, the due Web Animations update steps,
 // the root's and then its frames', and the due animation callbacks in the
 // same order, and the focus's steps (focus_steps); then one rendering
 // step. Each task and callback has its own microtask checkpoint.
+//
+// A window event runs what it queued at its end; a task's focus() into
+// another document, run from a timer or a message, queues the windows'
+// blur and focus (focus_page_move) with no event to run them. Run here,
+// they carry the window's focus into the document that took it
+// (focus_state_sync), whose element then matches :focus and draws its
+// ring, as in other browsers, without waiting for the person's next move.
 static bool script_turn(void)
 {
+    if (g.ninputs > 0)
+        inputs_run();
     // A font-capacity retry may have released the old tree. Keep retrying
     // its owed DOM version before allowing another task to run.
     if (g.page.tree == NULL && (page_doc(&g.page) == NULL ||
@@ -38854,7 +38866,8 @@ int main(int argc, char **argv)
             (void)os64_gui_event_ring(g.win, BELL_FRAMES);
         if (s_bodies_asked)
             (void)os64_gui_event_ring(g.win, BELL_BODY);
-        if (coming_more || observed || media_more || script_followup(scripts_ready, painted_frame))
+        // Inputs a task queued are run by the next turn (script_turn).
+        if (coming_more || observed || media_more || g.ninputs > 0 || script_followup(scripts_ready, painted_frame))
             (void)os64_gui_event_ring(g.win, BELL_SCRIPTS);
         tr_checked_turn();
         tr_call(YONDER_TR_EXIT);

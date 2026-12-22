@@ -424,13 +424,6 @@ static void bits_relight(os64_dom_t *dom)
     within_move(dom, dom->focused);
 }
 
-/* The window's press flag (FOCUS_VISIBLE's rule 3): the cluster's, which
- * is the window's, or the binding's own outside one. */
-static bool *pointer_flag(os64_dom_t *dom)
-{
-    return dom->cluster != NULL ? &dom->cluster->focus_pointer : &dom->focus_pointer;
-}
-
 /* An element that takes typing, which a press shows the focus of: a text
  * field (an input in the text, search, url, tel, email, password or number
  * state, which a missing or unknown type is the first of), a textarea, an
@@ -588,8 +581,9 @@ static const os64_html_node_t *focus_target(os64_dom_t *dom, const os64_html_nod
 
 /* FOCUS_VISIBLE for a script's focus (Chrome's b08 to b13 and b25): the
  * option when it gave one; else shown, unless a person's press made the
- * last focus and no key has come since. A label's activation shows it on
- * a control that takes typing, as the press it stands for would. */
+ * last focus in this document and no key has come since. A label's
+ * activation shows it on a control that takes typing, as the press it
+ * stands for would. */
 int d_focus_element(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, int visible)
 {
     dom = d_owner(dom, node);
@@ -597,7 +591,7 @@ int d_focus_element(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *nod
     const os64_html_node_t *target = focus_target(dom, node, false);
     if (target == NULL) return 0;
     bool shown = visible == D_FOCUS_SHOWN || (visible == D_FOCUS_LABEL && takes_typing(target)) ||
-                 ((visible == D_FOCUS_SCRIPT || visible == D_FOCUS_LABEL) && !*pointer_flag(dom));
+                 ((visible == D_FOCUS_SCRIPT || visible == D_FOCUS_LABEL) && !dom->focus_pointer);
     return steps(dom, ctx, target, shown, NULL);
 }
 
@@ -674,7 +668,7 @@ static int person_move(os64_dom_t *dom, JSContext *ctx, const void *arg, os64_js
     return steps(dom, ctx, m->target, m->visible, outcome);
 }
 
-/* A press marks the window's press flag when it focuses something (and
+/* A press marks the document's press flag when it focuses something (and
  * clears it when it focuses nothing: Chrome's b09), a key clears it, both
  * before the steps, so a listener's focus() reads the move it is inside.
  * FOCUS_VISIBLE: a key shows it, a press on what takes typing does. */
@@ -703,8 +697,8 @@ os64_js_status_t os64_dom_focus_at(os64_dom_t *dom, const os64_html_node_t *node
     /* Nothing to change costs no task: a key to nothing focusable is one. */
     if (how == OS64_DOM_FOCUS_LET_GO ? now != node : blur ? now == NULL : target == NULL || target == now)
         return outcome->status;
-    if (how == OS64_DOM_FOCUS_POINTER) *pointer_flag(dom) = target != NULL;
-    else if (how == OS64_DOM_FOCUS_KEY) *pointer_flag(dom) = false;
+    if (how == OS64_DOM_FOCUS_POINTER) dom->focus_pointer = target != NULL;
+    else if (how == OS64_DOM_FOCUS_KEY) dom->focus_pointer = false;
     PersonMove move = {target, how == OS64_DOM_FOCUS_KEY || takes_typing(target)};
     return in_task(dom, blur ? "blur" : "focus", (FocusTask){person_move, &move}, ran, outcome);
 }
@@ -724,14 +718,14 @@ bool os64_dom_focus_adopt(os64_dom_t *dom, const os64_html_node_t *node)
     const os64_html_node_t *old = d_focus_now(dom);
     if (old != node) focus_bits(dom, old, false);
     focus_set(dom, node);
-    dom->focus_visible = takes_typing(node) || !*pointer_flag(dom);
+    dom->focus_visible = takes_typing(node) || !dom->focus_pointer;
     bits_relight(dom);
     return true;
 }
 
 void os64_dom_key_seen(os64_dom_t *dom)
 {
-    if (dom != NULL) *pointer_flag(dom) = false;
+    if (dom != NULL) dom->focus_pointer = false;
 }
 
 /* The bits written first, then every other one swept, so a bit that stands
@@ -879,7 +873,7 @@ bool os64_dom_autofocus_done(const os64_dom_t *dom)
 
 static int autofocus_task(os64_dom_t *dom, JSContext *ctx, const void *arg, os64_js_outcome_t *outcome)
 {
-    return steps(dom, ctx, arg, !*pointer_flag(dom), outcome);
+    return steps(dom, ctx, arg, !dom->focus_pointer, outcome);
 }
 
 /* HTML's flush autofocus candidates, for this binding's share of its

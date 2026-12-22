@@ -22490,6 +22490,7 @@ static void frames_navigation_review_cases(void) {
 #include "test_yonder_frames_input.inc"
 #include "test_yonder_forms_paint.inc"
 #include "test_yonder_focus_frames.inc"
+#include "test_yonder_focus_frame_ring.inc"
 #include "test_yonder_forms_cost.inc"
 #include "test_yonder_frames_motion.inc"
 #include "test_yonder_sheet_rules.inc"
@@ -22596,10 +22597,12 @@ int main(void)
         return failures != 0;
     }
     if (getenv("YONDER_FOCUS_ONLY")) {
-        /* The focus in the window (FOCUS.md), alone. */
+        /* The focus in the window (FOCUS.md), alone; with YONDER_FRAMES=on,
+         * a frame's field focused after its load too. */
         focus_cases();
         focus_load_cases();
         focus_frames_cases();
+        focus_frame_ring_cases();
         os64_text_font_release(probe_font);
         check(os64_text_destroy(probe_text)==OS64_FONT_OK,"focus: text released");
         printf("Yonder focus (%s): %u checks, %u failures\n",s_frames_switch?"on":"off",checks,failures);
@@ -22938,6 +22941,7 @@ int main(void)
     frames_input_cases();
     forms_paint_cases();
     focus_frames_cases();
+    focus_frame_ring_cases();
     forms_cost_cases();
     frames_motion_cases();
     frames_keep_cases();
