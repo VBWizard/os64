@@ -298,15 +298,19 @@ static void focus_page_move(Page *to)
 
 // The document of the page the window is bringing in, NULL while it brings
 // in none: the newest that has one, the stream's (once its parse has a
-// document), then the one whose DOMContentLoaded runs (g.finishing), then
-// the one waiting for its sheets (g.coming). HTML makes a navigation's
-// document the window's own as it commits, before its parse, so this is
-// the window's top-level document and the page on screen is the one
-// leaving (CHROME_LIKE.md § 5, CL.27).
+// document, and from the parse's finish until it lets the page go, while
+// the binding a scriptless page makes for its autofocus is born), then the
+// one whose DOMContentLoaded runs (g.finishing), then the one waiting for
+// its sheets (g.coming). HTML makes a navigation's document the window's
+// own as it commits, before its parse, so this is the window's top-level
+// document and the page on screen is the one leaving (CHROME_LIKE.md § 5,
+// CL.27).
 static const os64_html_document_t *arriving_doc(void)
 {
     if (g.stream.active && g.stream.parser != NULL)
         return os64_html_parser_document(g.stream.parser);
+    if (g.stream.active && g.stream.finished != NULL)
+        return g.stream.finished;
     if (g.finishing.page != NULL)
         return page_doc(g.finishing.page);
     if (g.coming.active)

@@ -4069,6 +4069,10 @@ static struct {
         bool coop_owed;
         way_coop_doc_t coop;
         os64_html_parser_t *parser; // NULL until the head (HTML), or until a text body's first bytes are in hand (stream_open)
+        // The parse's document from its finish until the stream lets the
+        // page go (stream_finish): still the window's arriving document
+        // (arriving_doc) while the bindings it makes there are born.
+        const os64_html_document_t *finished;
         bool text_utf8;
         // A text body's first bytes, gathered whole before its encoding is
         // judged (way_text_sniffs): the wire may hand a byte order mark
@@ -30355,6 +30359,7 @@ static void stream_finish(os64_fetch_status_t fetch, const char *reason)
         status_rest("Out of memory reading that page.");
         return;
     }
+    g.stream.finished = doc;
     // The scripts, their state and the document are the page's from here.
     // A scripted page that ran no script still gets its host: its handler
     // attributes, `<body onload>` first of all, are scripts too. So does a
