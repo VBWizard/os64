@@ -20106,6 +20106,33 @@ static void scroll_into_view_page_cases(void) {
     frames_load_drop();
     free(page); free(frame);
 }
+/* tools/pages/declarative-shadow.html, the HTML family's page read by eye,
+ * loaded whole with shadow trees on: each row it writes ends in "pass". */
+static void declarative_shadow_page_cases(void) {
+    char *page=classic_source("tools/pages","declarative-shadow.html");
+    if (page==NULL) return;
+    bool had_shadow=s_shadow_dom;
+    s_shadow_dom=true;
+    frames_load_page(page,"https://fixture.test/declarative-shadow.html",true);
+    frames_scripts_settle();
+    (void)frames_lay_all();
+    static const char *const kRows[]={
+        "1. setHTMLUnsafe: open root true, light child slotted true - pass",
+        "2. innerHTML: no root, template kept true - pass",
+        "3. getHTML: round trip through setHTMLUnsafe equal true - pass",
+        "4. scripts: a script inside a root ran false - pass",
+        "5. appendHTMLUnsafe: hosts with roots 2 - pass",
+    };
+    for (size_t i=0;i<sizeof(kRows)/sizeof(kRows[0]);i++) {
+        char id[4]={'r',(char)('1'+i),'\0','\0'};
+        const char *said=probe_text_of(id);
+        if (!os64_streq(said,kRows[i])) fprintf(stderr,"declarative-shadow page: %s\n",said);
+        check(os64_streq(said,kRows[i]),"declarative-shadow page: a row says pass");
+    }
+    frames_load_drop();
+    s_shadow_dom=had_shadow;
+    free(page);
+}
 static void frames_navigation_asker_cases(void) {
     if (!s_frames_switch) return;
 
@@ -22988,6 +23015,7 @@ int main(void)
     frames_navigation_asker_cases();
     frames_reveal_cases();
     scroll_into_view_page_cases();
+    declarative_shadow_page_cases();
     frames_navigation_review_cases();
     frames_input_cases();
     frames_motion_cases();
