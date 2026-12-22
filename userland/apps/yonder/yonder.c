@@ -26332,6 +26332,10 @@ static void read_difference(const os64_dom_geometry_t *a, const os64_dom_geometr
          read_member_differs(out, cap, "scrollWidth", a->scroll_width, b->scroll_width) ||
          read_member_differs(out, cap, "scrollHeight", a->scroll_height, b->scroll_height)))
         return;
+    if (need == OS64_DOM_NEED_LAYER &&
+        (read_member_differs(out, cap, "the layer's x", a->layer_x, b->layer_x) ||
+         read_member_differs(out, cap, "the layer's y", a->layer_y, b->layer_y)))
+        return;
 }
 
 // `--geometry-check` for a read the kept tree answered: the page made
@@ -26407,15 +26411,16 @@ static bool script_geometry(void *opaque, const os64_html_node_t *node,
             ready = yonder_geometry_snapshot(doc, s_measured.tree, node, width, height, g.zoom,
                                              (flow_point_t){0, 0}, out);
     } else {
-        // An offset or client read, or a scroll read with no transform
-        // pending, whose page has only paint-only writes pending: the tree
-        // on screen answers (N2, shown_pending), and the writes wait for
-        // the next asker that needs styles.
+        // An offset, client or layer read, or a scroll read with no
+        // transform pending, whose page has only paint-only writes pending:
+        // the tree on screen answers (N2, shown_pending), and the writes
+        // wait for the next asker that needs styles.
         os64_dom_geometry_need_t need = out->need;
         flow_pending_t pending = need != OS64_DOM_NEED_ALL || s_layout_profile
                                      ? shown_pending() : (flow_pending_t){.verdict = FLOW_PENDING_RESTYLE, .transforms = true};
         bool kept = ready && pending.verdict != FLOW_PENDING_RESTYLE &&
-                    (need == OS64_DOM_NEED_BOXES || (need == OS64_DOM_NEED_REACH && !pending.transforms));
+                    (need == OS64_DOM_NEED_BOXES || need == OS64_DOM_NEED_LAYER ||
+                     (need == OS64_DOM_NEED_REACH && !pending.transforms));
         if (kept) {
             ready = yonder_geometry_snapshot(doc, g.page.tree, node, width, height, g.zoom,
                                              (flow_point_t){g.sx, g.sy}, out);

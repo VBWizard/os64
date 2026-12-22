@@ -185,6 +185,12 @@ typedef struct {
     int16_t button;
     bool repeat, composing, native_activation;
     double screen_x, screen_y, client_x, client_y, page_x, page_y;
+    /* A MouseEvent's movementX and movementY (Pointer Lock § 7.1): its
+     * dictionary's, or for a move made from a host sample the sample's
+     * screen distance from the last one (DPointer). offsetX, offsetY,
+     * layerX and layerY are none of the event's: each is asked of the
+     * geometry provider at its read (d_mouse_member). */
+    double movement_x, movement_y;
     int32_t pointer_id, tilt_x, tilt_y;
     int32_t twist;
     uint8_t orientation_given;
@@ -3918,8 +3924,8 @@ enum {
  * converted as its IDL type says. The _LONG coordinates are
  * initMouseEvent's, longs where the dictionary's are doubles. */
 enum {
-    F_DETAIL, F_VIEW, F_WHICH, F_MODIFIER, F_BUTTON, F_BUTTONS, F_CLIENT_X, F_CLIENT_Y, F_RELATED,
-    F_SCREEN_X, F_SCREEN_Y, F_SCREEN_X_LONG, F_SCREEN_Y_LONG, F_CLIENT_X_LONG, F_CLIENT_Y_LONG,
+    F_DETAIL, F_VIEW, F_WHICH, F_MODIFIER, F_BUTTON, F_BUTTONS, F_CLIENT_X, F_CLIENT_Y, F_MOVEMENT_X,
+    F_MOVEMENT_Y, F_RELATED, F_SCREEN_X, F_SCREEN_Y, F_SCREEN_X_LONG, F_SCREEN_Y_LONG, F_CLIENT_X_LONG, F_CLIENT_Y_LONG,
     F_CHAR_CODE, F_CODE, F_COMPOSING, F_KEY, F_KEY_CODE, F_LOCATION, F_REPEAT,
     F_INPUT_DATA, F_DATA_TRANSFER, F_INPUT_TYPE, F_TARGET_RANGES, F_DATA, F_SUBMITTER,
     F_POINTER_ID, F_POINTER_TYPE, F_PRIMARY, F_WIDTH, F_HEIGHT, F_PRESSURE,
@@ -3935,6 +3941,7 @@ typedef struct { const char *name; uint8_t field, bit; } DUIMember;
 static const DUIMember kUIInit[] = {{"detail", F_DETAIL, 0}, {"view", F_VIEW, 0}, {"which", F_WHICH, 0}};
 static const DUIMember kMouseInit[] = {
     {"button", F_BUTTON, 0}, {"buttons", F_BUTTONS, 0}, {"clientX", F_CLIENT_X, 0}, {"clientY", F_CLIENT_Y, 0},
+    {"movementX", F_MOVEMENT_X, 0}, {"movementY", F_MOVEMENT_Y, 0},
     {"relatedTarget", F_RELATED, 0}, {"screenX", F_SCREEN_X, 0}, {"screenY", F_SCREEN_Y, 0}
 };
 static const DUIMember kPointerInit[] = {
@@ -4118,6 +4125,8 @@ static int ui_field(os64_dom_t *dom, JSContext *ctx, DEvent *event, int field, i
     case F_SCREEN_Y: return ui_double(ctx, value, &event->screen_y);
     case F_CLIENT_X: return ui_double(ctx, value, &event->client_x);
     case F_CLIENT_Y: return ui_double(ctx, value, &event->client_y);
+    case F_MOVEMENT_X: return ui_double(ctx, value, &event->movement_x);
+    case F_MOVEMENT_Y: return ui_double(ctx, value, &event->movement_y);
     case F_MODIFIER: case F_COMPOSING: case F_REPEAT: {
         int flag = JS_ToBool(ctx, value);
         if (flag < 0) return -1;
@@ -4381,6 +4390,38 @@ bool d_mouse_event_is(os64_dom_t *dom, JSValueConst value)
     return event != NULL && ui_implements(event, D_UI_MOUSE);
 }
 
+/* offsetX and the rest (CSSOM View § 11.1; MEMBERS.md § The numbers a
+ * mouse event carries): asked at each read, of the target's box as it is
+ * then, so an event nobody reads costs no geometry at all. An event whose
+ * target is an element of this binding cluster with a box measures offset
+ * from that box's padding edge (its client rectangle's corner plus its own
+ * border: one geometry read) and layer from the layer origin the provider
+ * finds (one read whatever the depth); any other, never dispatched, or
+ * read with no provider, answers its page position, as Chrome does. */
+JSValue d_mouse_member(os64_dom_t *dom, JSContext *ctx, JSValueConst self, const os64_html_node_t *node, int magic,
+                       int argc, JSValueConst *argv)
+{
+    (void)node, (void)argc, (void)argv;
+    const DEvent *event = JS_GetOpaque(self, dom->event_class);
+    if (magic == D_MOUSE_MOVEMENT_X || magic == D_MOUSE_MOVEMENT_Y)
+        return JS_NewFloat64(ctx, magic == D_MOUSE_MOVEMENT_X ? event->movement_x : event->movement_y);
+    bool x = magic == D_MOUSE_OFFSET_X || magic == D_MOUSE_LAYER_X;
+    bool layer = magic == D_MOUSE_LAYER_X || magic == D_MOUSE_LAYER_Y;
+    double page = x ? event->page_x : event->page_y;
+    DValue *entry = JS_GetOpaque(event->target, dom->node_class);
+    const os64_html_node_t *target = entry != NULL ? entry->node : NULL;
+    bool ours = target != NULL && (entry->dom == dom || (dom->cluster != NULL && entry->dom->cluster == dom->cluster));
+    if (!ours || target->kind != OS64_HTML_ELEMENT || d_owner(dom, target)->geometry == NULL)
+        return JS_NewFloat64(ctx, page);
+    os64_dom_geometry_t box;
+    if (!d_geometry_read(dom, ctx, target, layer ? OS64_DOM_NEED_LAYER : OS64_DOM_NEED_ALL, &box))
+        return JS_EXCEPTION;
+    if (!box.boxed) return JS_NewFloat64(ctx, page);
+    if (layer) return JS_NewFloat64(ctx, page - (x ? box.layer_x : box.layer_y));
+    double client = x ? event->client_x : event->client_y;
+    return JS_NewFloat64(ctx, client - (x ? box.x + box.border_left : box.y + box.border_top));
+}
+
 static JSValue ui_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic, JSValue *data)
 {
     os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);
@@ -4489,6 +4530,14 @@ static JSValue ui_host_event(os64_dom_t *dom, JSContext *ctx, const os64_dom_eve
         event->button = (int16_t)ev->button;
         event->buttons = ev->buttons;
         event->which = (uint32_t)(ev->button + 1);
+        /* Movement is a move's alone, and the sample's being dispatched
+         * (pointer.c): a click or a boundary event at the same sample has
+         * none. */
+        if (dom->pointer.running && ev->type != NULL &&
+            (os64_strcmp(ev->type, "mousemove") == 0 || os64_strcmp(ev->type, "pointermove") == 0)) {
+            event->movement_x = dom->pointer.movement_x;
+            event->movement_y = dom->pointer.movement_y;
+        }
     }
     if (kind == D_UI_POINTER) {
         JSValue type = JS_NewString(ctx, ev->pointer_type ? ev->pointer_type : "");

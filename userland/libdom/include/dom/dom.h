@@ -385,13 +385,15 @@ typedef enum {
  * before it calls the provider (`need`): BOXES, the offset and client
  * members and offset_parent, which no transform and no paint-only style
  * moves; REACH, the scroll members as well, which a transform's reach can
- * move; ALL, any member (the rectangles see through transforms). A provider
- * may make current only what the need reads, or ignore it and make
- * everything current. */
+ * move; ALL, any member (the rectangles see through transforms); LAYER,
+ * the BOXES members and the layer origin, the one member a provider fills
+ * only when asked. A provider may make current only what the need reads,
+ * or ignore it and make everything current. */
 typedef enum {
     OS64_DOM_NEED_ALL = 0,
     OS64_DOM_NEED_BOXES,
-    OS64_DOM_NEED_REACH
+    OS64_DOM_NEED_REACH,
+    OS64_DOM_NEED_LAYER
 } os64_dom_geometry_need_t;
 
 /* Numeric snapshot in CSS pixels. Offset/client members are integer pixels;
@@ -415,6 +417,17 @@ typedef struct {
      * provider's layout: what getClientRects answers an empty list without
      * (CSSOM View § 6.1), since a box can be empty and still be one. */
     bool boxed;
+    /* The first box's own left and top border widths, which an inline has
+     * too (client_left and client_top read 0 for one): a mouse event's
+     * offsetX and offsetY are measured from the padding edge they make. */
+    int32_t border_left, border_top;
+    /* The layer origin, for NEED_LAYER alone (0 otherwise): the border
+     * edge, in page coordinates and ignoring transforms and the scroll of
+     * any container, of the element's
+     * first box if it is positioned, else of its nearest positioned flat
+     * ancestor's, else the page origin. A mouse event's layerX and layerY
+     * are its page position less it. */
+    int32_t layer_x, layer_y;
 } os64_dom_geometry_t;
 
 typedef bool (*os64_dom_geometry_provider_t)(void *opaque,

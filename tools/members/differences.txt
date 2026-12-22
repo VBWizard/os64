@@ -70,14 +70,8 @@ yonder	img	absent	isDefaultNamespace	slice 4: M
 yonder	img	absent	lookupNamespaceURI	slice 4: M
 yonder	img	absent	lookupPrefix	slice 4: M
 yonder	img	absent	when	slice 5: throws NotSupportedError
-yonder	MouseEvent	absent	offsetX	slice 4: A
-yonder	MouseEvent	absent	offsetY	slice 4: A
-yonder	MouseEvent	absent	movementX	slice 4: A
-yonder	MouseEvent	absent	movementY	slice 4: A
 yonder	MouseEvent	absent	fromElement	slice 5: A: from the target and relatedTarget
 yonder	MouseEvent	absent	toElement	slice 5: A: from the target and relatedTarget
-yonder	MouseEvent	absent	layerX	slice 4: A
-yonder	MouseEvent	absent	layerY	slice 4: A
 yonder	MouseEvent	absent	sourceCapabilities	slice 5: A: null
 yonder	MouseEvent	absent	pseudoTarget	slice 5: A: null
 yonder	style	absent	accentColor	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
@@ -559,14 +553,8 @@ chrome	img	absent	isDefaultNamespace	slice 4: M
 chrome	img	absent	lookupNamespaceURI	slice 4: M
 chrome	img	absent	lookupPrefix	slice 4: M
 chrome	img	absent	when	slice 5: throws NotSupportedError
-chrome	MouseEvent	absent	offsetX	slice 4: A
-chrome	MouseEvent	absent	offsetY	slice 4: A
-chrome	MouseEvent	absent	movementX	slice 4: A
-chrome	MouseEvent	absent	movementY	slice 4: A
 chrome	MouseEvent	absent	fromElement	slice 5: A: from the target and relatedTarget
 chrome	MouseEvent	absent	toElement	slice 5: A: from the target and relatedTarget
-chrome	MouseEvent	absent	layerX	slice 4: A
-chrome	MouseEvent	absent	layerY	slice 4: A
 chrome	MouseEvent	absent	sourceCapabilities	slice 5: A: null
 chrome	MouseEvent	absent	pseudoTarget	slice 5: A: null
 chrome	style	absent	epubCaptionSide	difference 17: an -epub- spelling, which no page sets

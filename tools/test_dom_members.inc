@@ -753,6 +753,7 @@ static void members_form_cases(void)
     fixture_free(&f);
 }
 
+#include "test_dom_members_mouse.inc"
 #include "test_dom_members_sampled.inc"
 #include "test_dom_members_reflect.inc"
 #include "test_dom_members_handlers.inc"
@@ -771,6 +772,7 @@ static void dom_members_cases(void)
     members_set_receiver_cases();
     members_steps_cases();
     members_form_cases();
+    members_mouse_cases();
     dom_members_sampled_cases();
     dom_members_reflect_cases();
     dom_members_aria_scope_cases();

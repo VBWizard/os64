@@ -97,7 +97,7 @@ static const char *const kSlotAssignments[] = {"named", "manual", NULL};
     {{property, NULL, K_STRING, 0, NULL, NULL, NULL, 0}, where, NULL, true, false, M_METHOD, family, argc, magic}
 
 /* The families, each an index into kFamilies. */
-enum { F_ACTION };
+enum { F_ACTION, F_MOUSE };
 
 static const DMember kMembers[] = {
     /* ARIAMixin (WAI-ARIA 1.3 § 10.1), on Element: role and the ARIA
@@ -228,6 +228,15 @@ static const DMember kMembers[] = {
     METHOD(D_PROTO_HTML_ELEMENT, "blur", F_ACTION, A_BLUR, 0),
     METHOD(D_PROTO_SVG, "focus", F_ACTION, A_FOCUS, 0), METHOD(D_PROTO_SVG, "blur", F_ACTION, A_BLUR, 0),
     METHOD(D_PROTO_MATHML, "focus", F_ACTION, A_FOCUS, 0), METHOD(D_PROTO_MATHML, "blur", F_ACTION, A_BLUR, 0),
+
+    /* MouseEvent's numbers (CSSOM View § 11.1, Pointer Lock § 7.1, and
+     * Chrome's layerX and layerY): event.c's. */
+    STATE(D_PLACE_MOUSE_EVENT, "offsetX", F_MOUSE, D_MOUSE_OFFSET_X),
+    STATE(D_PLACE_MOUSE_EVENT, "offsetY", F_MOUSE, D_MOUSE_OFFSET_Y),
+    STATE(D_PLACE_MOUSE_EVENT, "movementX", F_MOUSE, D_MOUSE_MOVEMENT_X),
+    STATE(D_PLACE_MOUSE_EVENT, "movementY", F_MOUSE, D_MOUSE_MOVEMENT_Y),
+    STATE(D_PLACE_MOUSE_EVENT, "layerX", F_MOUSE, D_MOUSE_LAYER_X),
+    STATE(D_PLACE_MOUSE_EVENT, "layerY", F_MOUSE, D_MOUSE_LAYER_Y),
 };
 _Static_assert(sizeof(kMembers) / sizeof(kMembers[0]) < D_SET, "a row's index and D_SET share the magic");
 
@@ -854,7 +863,7 @@ static JSValue action(os64_dom_t *dom, JSContext *ctx, JSValueConst self, const 
 
 /* Each family's behaviour, by F_*. */
 static DMemberFamily *const kFamilies[] = {
-    [F_ACTION] = action,
+    [F_ACTION] = action, [F_MOUSE] = d_mouse_member,
 };
 
 static JSValue member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic, JSValue *data)

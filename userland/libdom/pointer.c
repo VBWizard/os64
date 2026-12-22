@@ -253,6 +253,13 @@ os64_js_status_t os64_dom_pointer_dispatch(os64_dom_t *dom, const os64_dom_point
     if (!d_delivery_active(dom)) return OS64_JS_OK;
     if (d_provider_busy(dom)) return out->status = OS64_JS_BUSY;
     if (!dom->options.modern) return OS64_JS_OK;
+    /* Every sample moves the last position, the unheard ones too, so the
+     * next move's movement is measured from where the pointer was. */
+    p->movement_x = p->seen ? s->event.screen_x - p->seen_x : 0;
+    p->movement_y = p->seen ? s->event.screen_y - p->seen_y : 0;
+    p->seen_x = s->event.screen_x;
+    p->seen_y = s->event.screen_y;
+    p->seen = true;
     bool hover = s->action == OS64_DOM_POINTER_MOVE || s->action == OS64_DOM_POINTER_BOUNDARY;
     if (hover && !p->buttons && !s->event.buttons && !p->capture && !p->pending &&
         !p->draining && !p->cancel_owed) {

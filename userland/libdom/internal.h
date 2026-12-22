@@ -552,6 +552,12 @@ typedef struct {
 typedef struct {
     const os64_html_node_t *physical, *effective, *legacy, *pending, *capture, *down[3];
     os64_dom_event_t last;
+    /* The screen position of the last sample this binding was given and
+     * whether there was one (`seen`, from the binding's birth on), and the
+     * current sample's distance from it: a move's movementX and movementY,
+     * 0 for the first sample. */
+    double seen_x, seen_y, movement_x, movement_y;
+    bool seen;
     uint16_t buttons;
     bool available, running, cancel_owed, canceling, draining, suppress, over_owed, mouse_over_owed;
     DMutationConsumer mutations;
@@ -3482,6 +3488,9 @@ int d_ui_events_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 /* Whether `value` is a MouseEvent, or one of its heirs', of this runtime:
  * the brand check of members.c's rows at MouseEvent's place. */
 bool d_mouse_event_is(os64_dom_t *dom, JSValueConst value);
+/* MouseEvent's numbers members.c's rows carry (event.c), by magic. */
+enum { D_MOUSE_OFFSET_X, D_MOUSE_OFFSET_Y, D_MOUSE_LAYER_X, D_MOUSE_LAYER_Y, D_MOUSE_MOVEMENT_X, D_MOUSE_MOVEMENT_Y };
+DMemberFamily d_mouse_member;
 /* The events a script's own action fires (window.c), untrusted, as HTML
  * makes them: element.click()'s, a MouseEvent whose view is the window when
  * `node` is in the window's document; and a submission's SubmitEvent, its

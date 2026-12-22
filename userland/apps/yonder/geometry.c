@@ -167,7 +167,9 @@ bool yonder_geometry_snapshot(const os64_html_document_t *document,
     int32_t height, uint32_t zoom, flow_point_t scroll, os64_dom_geometry_t *out)
 {
     if (out == NULL) return false;
+    os64_dom_geometry_need_t need = out->need;
     os64_memset(out, 0, sizeof(*out));
+    out->need = need;
     if (document == NULL || node == NULL || tree == NULL ||
         flow_incomplete(tree) || !os64_html_owns_node(document, node)) return false;
     zoom = zoom != 0 ? zoom : 1000;
@@ -273,6 +275,25 @@ bool yonder_geometry_snapshot(const os64_html_document_t *document,
     out->height = (visual.bottom - visual.top) * scale;
     out->offset_width = css_integer(raw.right - raw.left, zoom);
     out->offset_height = css_integer(raw.bottom - raw.top, zoom);
+    out->border_left = css_integer(border(first, FLOW_LEFT), zoom);
+    out->border_top = css_integer(border(first, FLOW_TOP), zoom);
+    // The layer origin, asked for alone (a mouse event's layerX): the
+    // first positioned box of the element and its flat ancestors, where
+    // offset positions put it, which is past any transform and any
+    // container's scroll.
+    if (need == OS64_DOM_NEED_LAYER) {
+        const flow_box_t *layer = NULL;
+        for (const os64_html_node_t *at = node; at != NULL && layer == NULL; at = os64_html_flat_parent(document, at)) {
+            const flow_box_t *box = at == node ? first : flow_box_for(tree, at);
+            if (box != NULL && box->style != NULL && box->style->position != FLOW_POSITION_STATIC) layer = box;
+        }
+        if (layer != NULL) {
+            int64_t lx, ly;
+            offset_position(tree, layer, scroll, &lx, &ly);
+            out->layer_x = css_integer(lx, zoom);
+            out->layer_y = css_integer(ly, zoom);
+        }
+    }
 
     bool fixed = first->style != NULL && first->style->position == FLOW_POSITION_FIXED;
     const flow_box_t *parent = NULL;

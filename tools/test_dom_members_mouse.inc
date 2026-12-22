@@ -1,0 +1,156 @@
+/* THE NUMBERS A MOUSE EVENT CARRIES (MEMBERS.md § The numbers a mouse
+ * event carries; slice 4a's design state § 3.4): offsetX and offsetY from
+ * the target's padding edge, layerX and layerY from the layer origin the
+ * provider finds, each asked at its read; movementX and movementY, a move's
+ * screen distance from the last sample. The boxes are Chrome 159's
+ * (`s4a-mouse`): #box at 50,40 with border 3, the layer origin itself, and
+ * its static child #inner at 71,63 with no border. Screen positions are
+ * the client's plus 1000, so a number from the wrong one shows. */
+
+typedef struct { const char *id; double x, y; int32_t border, layer_x, layer_y; bool boxed; } MouseBox;
+typedef struct {
+    MouseBox boxes[2];
+    unsigned calls, needs[OS64_DOM_NEED_LAYER + 1];
+} MouseGeometry;
+
+static bool mouse_geometry(void *opaque, const os64_html_node_t *node, os64_dom_geometry_t *out)
+{
+    MouseGeometry *g = opaque;
+    os64_dom_geometry_need_t need = out->need;
+    g->calls++;
+    if ((unsigned)need <= OS64_DOM_NEED_LAYER) g->needs[need]++;
+    *out = (os64_dom_geometry_t){.need = need};
+    const os64_html_attr_t *id = os64_html_attr(node, "id");
+    for (size_t i = 0; id != NULL && i < sizeof(g->boxes) / sizeof(g->boxes[0]); i++) {
+        const MouseBox *b = &g->boxes[i];
+        if (strcmp(id->value, b->id) != 0) continue;
+        out->x = b->x;
+        out->y = b->y;
+        out->width = out->height = 40;
+        out->border_left = out->border_top = b->border;
+        out->boxed = b->boxed;
+        if (need == OS64_DOM_NEED_LAYER) {
+            out->layer_x = b->layer_x;
+            out->layer_y = b->layer_y;
+        }
+    }
+    return true;
+}
+
+static void mouse_send(DomFixture *f, const char *id, os64_dom_pointer_action_t action, double x, double y,
+                       unsigned buttons)
+{
+    bool press = action == OS64_DOM_POINTER_DOWN || action == OS64_DOM_POINTER_UP;
+    os64_dom_pointer_sample_t sample = {.action = action, .hit = id ? native_id(f->document->document, id) : NULL,
+        .event = {.screen_x = x + 1000, .screen_y = y + 1000, .client_x = x, .client_y = y, .page_x = x,
+                  .page_y = y, .page_coordinates = true, .button = press ? 0 : -1, .buttons = buttons}};
+    os64_js_outcome_t out;
+    check(os64_dom_pointer_dispatch(f->binding, &sample, NULL, NULL, NULL, &out) == OS64_JS_OK,
+          "members: a mouse sample is dispatched");
+}
+
+static void members_mouse_cases(void)
+{
+    DomFixture f = fixture_new(NULL);
+    if (!fixture_ready(&f)) return;
+    MouseGeometry g = {.boxes = {{"box", 50, 40, 3, 50, 40, true}, {"inner", 71, 63, 0, 50, 40, true}}};
+    dom_script(&f, MEMBERS_ASSERT
+        "var own=k=>Object.getOwnPropertyDescriptor(MouseEvent.prototype,k);"
+        "for(const k of ['offsetX','offsetY','layerX','layerY','movementX','movementY']){var d=own(k);"
+        "assert(d&&d.get&&!d.set&&d.get.name==='get '+k,k);"
+        "throws('TypeError',()=>d.get.call(new Event('x')));"
+        "throws('TypeError',()=>d.get.call(new KeyboardEvent('x')));"
+        "assert(typeof d.get.call(new WheelEvent('x'))==='number'&&typeof d.get.call(new PointerEvent('x'))==='number',k);}"
+        /* constructed, never dispatched: the page position, and the dictionary's movement */
+        "var c=new MouseEvent('x',{clientX:70,clientY:60,movementX:5,movementY:-3});"
+        "assert(c.offsetX===c.pageX&&c.offsetY===c.pageY&&c.layerX===c.pageX&&c.layerY===c.pageY,'before a dispatch');"
+        "assert(c.movementX===5&&c.movementY===-3&&new MouseEvent('x').movementX===0,'the dictionary\\'s movement');"
+        "throws('TypeError',()=>new MouseEvent('x',{movementX:NaN}));"
+        "document.body.innerHTML='<div id=box><div id=inner></div></div>';"
+        /* no provider: the page position, never a throw */
+        "c=new MouseEvent('x',{clientX:70,clientY:60});document.getElementById('box').dispatchEvent(c);"
+        "assert(c.offsetX===c.pageX&&c.layerY===c.pageY,'no provider');globalThis.c=c;",
+        "members: MouseEvent's six, their brand, and an event no box measures");
+    os64_dom_set_geometry(f.binding, mouse_geometry, &g);
+    unsigned calls = g.calls;
+    dom_script(&f, MEMBERS_ASSERT
+        "assert(c.offsetX===17&&c.offsetY===17&&c.layerX===20&&c.layerY===20,'a dispatched constructed event');"
+        "globalThis.log=[];globalThis.types=['mousemove','pointermove','mousedown','mouseup','click'];"
+        "globalThis.L=e=>{log.push([e.type,e.target.id,e.offsetX,e.offsetY,e.layerX,e.layerY,e.movementX,e.movementY].join(' '));"
+        "if(e.type==='click')globalThis.late=e;};for(const t of types)document.addEventListener(t,L);",
+        "members: a dispatched event measures its target's box");
+    check(g.calls == calls + 4 && g.needs[OS64_DOM_NEED_ALL] == 2 && g.needs[OS64_DOM_NEED_LAYER] == 2,
+          "members: one geometry read for each offset or layer read");
+    mouse_send(&f, "box", OS64_DOM_POINTER_MOVE, 70, 60, 0);
+    mouse_send(&f, "box", OS64_DOM_POINTER_MOVE, 74, 57, 0);
+    mouse_send(&f, "inner", OS64_DOM_POINTER_MOVE, 75, 70, 0);
+    mouse_send(&f, "inner", OS64_DOM_POINTER_DOWN, 77, 71, 1);
+    mouse_send(&f, "inner", OS64_DOM_POINTER_UP, 77, 71, 0);
+    dom_script(&f, MEMBERS_ASSERT
+        "var want=['pointermove box 17 17 20 20 0 0','mousemove box 17 17 20 20 0 0',"
+        "'pointermove box 21 14 24 17 4 -3','mousemove box 21 14 24 17 4 -3',"
+        "'pointermove inner 4 7 25 30 1 13','mousemove inner 4 7 25 30 1 13',"
+        "'mousedown inner 6 8 27 31 0 0','mouseup inner 6 8 27 31 0 0','click inner 6 8 27 31 0 0'];"
+        "assert(log.join('|')===want.join('|'),log.join('|'));log=[];",
+        "members: offset, layer and movement over a sample sequence, movement a move's alone");
+    /* A late read measures the box as it is then. */
+    g.boxes[1].x = 81;
+    dom_script(&f, MEMBERS_ASSERT "assert(late.offsetX===-4&&late.layerX===27,'the box as it is at the read');",
+               "members: a late read asks again");
+    g.boxes[1].boxed = false;
+    dom_script(&f, MEMBERS_ASSERT
+        "assert(late.offsetX===late.pageX&&late.offsetY===late.pageY&&late.layerX===late.pageX,'no box: the page position');",
+        "members: a target with no box answers its page position");
+    g.boxes[1].boxed = true;
+    g.boxes[1].x = 71;
+    /* An unheard sample (nobody listens for a hover type: pointer.c's fast
+     * path) still moves the last position. */
+    dom_script(&f, "log=[];for(const t of types)document.removeEventListener(t,L);", "members: quiet");
+    mouse_send(&f, "box", OS64_DOM_POINTER_MOVE, 100, 100, 0);
+    dom_script(&f, "document.addEventListener('mousemove',L);", "members: heard again");
+    mouse_send(&f, "box", OS64_DOM_POINTER_MOVE, 103, 104, 0);
+    dom_script(&f, MEMBERS_ASSERT
+        "assert(log.join('|')==='mousemove box 50 61 53 64 3 4',log.join('|'));"
+        "document.removeEventListener('mousemove',L);",
+        "members: movement from the sample before, heard or not");
+    /* THE COST (design state § 4): a listener that reads clientX alone asks
+     * the provider nothing, and costs the binding no allocation movement's
+     * reads do not; an offset or layer read is one provider call. */
+    dom_script(&f, "globalThis.sum=0;document.onmousemove=e=>{sum+=e.clientX;};", "members: a clientX reader");
+    const int moves = 200;
+    calls = g.calls;
+    size_t binding = dom_attempts, engine = attempts;
+    for (int i = 0; i < moves; i++) mouse_send(&f, "box", OS64_DOM_POINTER_MOVE, 70 + i % 5, 60, 0);
+    size_t binding_plain = dom_attempts - binding, engine_plain = attempts - engine;
+    check(g.calls == calls, "members: a move nobody measures asks the provider nothing");
+    dom_script(&f, "document.onmousemove=e=>{sum+=e.clientX+e.movementX+e.movementY;};", "members: a movement reader");
+    binding = dom_attempts;
+    engine = attempts;
+    for (int i = 0; i < moves; i++) mouse_send(&f, "box", OS64_DOM_POINTER_MOVE, 70 + i % 5, 60, 0);
+    check(g.calls == calls, "members: movement asks the provider nothing");
+    check(dom_attempts - binding == binding_plain && attempts - engine == engine_plain,
+          "members: reading movement costs no allocation reading clientX does not");
+    if (getenv("MEMBERS_PRINT"))
+        printf("MEMBERS mouse: %d moves, binding allocations %zu, engine %zu\n", moves, binding_plain, engine_plain);
+    dom_script(&f, "document.onmousemove=e=>{sum+=e.offsetX;};", "members: an offset reader");
+    unsigned all = g.needs[OS64_DOM_NEED_ALL], layer = g.needs[OS64_DOM_NEED_LAYER];
+    for (int i = 0; i < moves; i++) mouse_send(&f, "inner", OS64_DOM_POINTER_MOVE, 75, 70 + i % 3, 0);
+    check(g.needs[OS64_DOM_NEED_ALL] - all == (unsigned)moves, "members: one geometry read an offsetX read");
+    dom_script(&f, "document.onmousemove=e=>{sum+=e.layerX;};", "members: a layer reader");
+    for (int i = 0; i < moves; i++) mouse_send(&f, "inner", OS64_DOM_POINTER_MOVE, 75, 70 + i % 3, 0);
+    check(g.needs[OS64_DOM_NEED_LAYER] - layer == (unsigned)moves,
+          "members: one geometry read a layerX read, whatever the depth");
+    os64_dom_set_geometry(f.binding, NULL, NULL);
+    fixture_free(&f);
+
+    /* A new binding starts with no last position. */
+    DomFixture n = fixture_new(NULL);
+    if (!fixture_ready(&n)) return;
+    dom_script(&n, "document.body.innerHTML='<div id=box></div>';globalThis.m=[];"
+               "document.onmousemove=e=>m.push(e.movementX+','+e.movementY);", "members: a second binding");
+    mouse_send(&n, "box", OS64_DOM_POINTER_MOVE, 5, 5, 0);
+    mouse_send(&n, "box", OS64_DOM_POINTER_MOVE, 10, 10, 0);
+    dom_script(&n, MEMBERS_ASSERT "assert(m.join('|')==='0,0|5,5',m.join('|'));",
+               "members: a binding's first move has no movement");
+    fixture_free(&n);
+}
