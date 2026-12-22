@@ -79,16 +79,16 @@ static void page_tree_shown(void) {
 
     /* The finders. */
     check(page_of_doc(child->way.doc)==child && page_of_host(child->scripts)==child &&
-          scripts_for(child->serial)==child->scripts && scripts_doc(child->scripts)==child->way.doc &&
+          scripts_for_document(child->serial)==child->scripts && scripts_for_window(child->serial)==child->scripts && scripts_doc(child->scripts)==child->way.doc &&
           page_of_serial(child->serial)==child && page_of_identity(child->identity)==child &&
-          page_of_doc(nested->way.doc)==nested && scripts_for(second->serial)==second->scripts,
+          page_of_doc(nested->way.doc)==nested && scripts_for_document(second->serial)==second->scripts,
         "page tree: every finder answers a frame");
     check(page_of_doc(page_doc(&g.page))==&g.page && page_of_host(g.page.scripts)==&g.page &&
-          scripts_for(yonder_scripts_serial(g.page.scripts))==g.page.scripts &&
+          scripts_for_window(yonder_scripts_window_serial(g.page.scripts))==g.page.scripts &&
           page_of_identity(g.page.identity)==&g.page && page_of_serial(g.page.serial)==&g.page,
         "page tree: and still the root");
     check(page_of_serial(g.pages_made+1)==NULL && page_of_identity(g.pages_made+1)==NULL &&
-          scripts_for(g.pages_made+1)==NULL,
+          scripts_for_document(g.pages_made+1)==NULL && scripts_for_window(g.pages_made+1)==NULL,
         "page tree: a number no Page holds finds none");
 
     /* A sheet naming the frame. */
@@ -246,7 +246,7 @@ static void page_tree_arriving(void) {
     Page *child=tree_frame(&g.stream.page,frame,
         "<!doctype html><p>frame</p><script>setTimeout(function(){},500)</script>");
     check(frame!=NULL && child!=NULL && tree_frame_run(child) && page_of_doc(child->way.doc)==child &&
-          page_of_identity(child->identity)==child && scripts_for(child->serial)==child->scripts,
+          page_of_identity(child->identity)==child && scripts_for_document(child->serial)==child->scripts,
         "page tree: a frame of the arriving page is found");
     if(child==NULL) { loop_drop(); return; }
     stream_post_verdict(true,OS64_FETCH_OK,"");

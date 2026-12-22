@@ -1443,6 +1443,182 @@ The runtime suite passes (9,885 checks on the target core, 27,514
 sanitized), and so do the DOM host (211,049) and yonder's scripted pages
 (16,569).
 
+## Census questions and listings validation
+
+Patch 0063 adds to the global and member census of a page's lookups a
+census of its questions and one of its listings, and exports
+`JS_SetGlobalAskHandler`, `JS_SetMemberAskHandler` and
+`JS_SetMemberListHandler`. The global-miss and member-miss records above
+say `in`, `hasOwnProperty` and a descriptor query are not heard by the
+miss handlers, and after 0063 they still are not: each is heard by the ask
+handler of the object asked when it answers that the name is missing (an
+own-property question only when nothing on the chain has the name), and
+the DOM host's global-miss and member-miss cases hold the miss handlers'
+records as they were before 0063. libdom's host part `member-miss` first
+holds that with miss hooks set and no ask hook a question is heard by
+nobody and a read by the miss hook, then asks every question form
+of window by each of its names (`window`, `self`, `globalThis`, `frames`,
+`parent`, `top`), of `navigator`, `Navigator.prototype` and `Navigator`,
+and lists each of them every way, with each answer asserted, and
+`Array.prototype` by `for-in`, which the engine walks as a fast array
+without asking it for names; a question
+answered yes, an own question about a name the chain has, a symbol, an
+index, a page's own object, an object made from a watched one,
+`getOwnPropertySymbols`, making the census, a page's `Proxy` over a
+watched object, and a chain a page's `Proxy` answers for (its traps
+counted: one `has`, from the page's own `in`, and none from the census)
+are not heard; a name read and asked is heard twice, once by each kind of
+hook, and clearing one ask hook leaves the other and the miss hooks
+hearing.
+`Response.json(navigator)` is heard as a listing, the host's
+`JS_JSONStringify` under the page's script; and `Object.keys` given to a
+promise as its reaction, which runs with no script on the stack, is not
+heard, a second script holding that the reaction ran. Part
+`frames-door` gives a parent and its frame a census each: each hears its
+own reads on its miss hook and its own questions on its ask hooks, and its
+listing, an own question about a name the window's
+named properties supply (an element's id, answered by the chain's exotic
+object without a descriptor) is not heard, and neither hears the other's
+script, through the other's proxy, its navigator, or the other's own
+builtins
+(`parent.hasOwnProperty`, `parent.Object.keys(parent)`), which run in the
+other's realm. An earlier placement of the helpers between 0008's hearing
+and `JS_GetPropertyInternal` failed `tools/test_js_prepare.py`'s 0008 pin,
+and the frames-door case failed before the asker check (the parent heard
+its frame's `parent.hasOwnProperty`). The full DOM host passes (707,586 target-core and
+1,249,349 sanitized-core checks, 0 failed); yonder's scripted-page host
+passes frames off and on (29,106 and 58,010 checks, 0 failed), its diag
+cases writing a read's `global` and `member` lines and a question's
+`asked-global` and `asked-member` lines apart;
+`tools/test_js_prepare.py` passes and pins every hearing site, the absence
+of one in `JS_HasProperty`, that a question reaches no miss handler, and
+the Proxy walk's order.
+
+## Census across windows validation
+
+Patch 0064 hands a member hearing to the realm that made the object,
+relaxes 0063's asker test to a script on the stack, recognises the field
+read's resumed walk, adds the instance mark, and exports
+`JS_SetMemberInstancesHeard`, `JS_IsLanguagePrototype` and
+`JS_CensusChainLacks`. `tools/test_js_prepare.py` passes (6 tests): 0008's
+two hunks moved only by the `return` after the global call, and 0064's
+pins: the order in `js_hear_global_miss` (named, then the resumed walk,
+then the owner), the owner's two handlers tested and no `ctx->member_miss`
+left, both bits cleared at birth, the instance test's body, `JSObject`'s
+size asserted, an asker test that compares no realm, the exported chain
+test asking the whole chain, and each hearing calling the owner's
+handlers. With the patch alone, libdom unchanged, the DOM host's
+`member-miss` and `frames-door` parts pass on both profiles (605 checks
+each, 0 failed) once the frames-door case expects what the relaxed asker
+hears: a frame's `parent.hasOwnProperty('x')`,
+`parent.Object.hasOwn(parent, 'x')` and `parent.Object.keys(parent)` heard
+by the parent, its parent's `frames[0].hasOwnProperty('x')` by the frame
+(the run before that change failed exactly those two checks); yonder's
+scripted-page host passes frames off (30,414 checks, 0 failed), and
+frames on failed one check of 60,624, the diag case's SVG page, which now
+writes `member SVGCircleElement.cx` and a verdict of 4 with the switch on
+as with it off: the resumed walk, the expectation that case had held
+since CL.35 booked the gap. The case now expects the line both ways; the
+record it printed is that expectation's text. A later revision of 0064
+changes comments alone (what `js_census_named` reads, and what
+`js_census_resumed` tests: any lookup of the resumed walk's shape, a
+`super` from such a home object included), so its hash moved in the
+manifest; `tools/test_js_prepare.py` passes (6 tests), and with libdom's
+asker test beside it the DOM host's `member-miss`, `frames-door` and
+`web-audio` parts pass on both profiles (1211 checks each, 0 failed) and
+yonder's scripted-page host passes frames off (30,418 checks) and on
+(60,633), 0 failed.
+
+The outside review's revision asks the asking script too. A builtin runs
+in its own realm, so a frame's script calling the parent's
+`Object.keys`, `Object.hasOwn`, `Reflect.has` or `Reflect.get` on the
+parent's objects left the parent as the only context tested, and was
+heard with the frame's census off. `js_census_script_realm` replaces the
+asker test and answers the nearest script frame's realm, or NULL: a
+question and a listing need it with its `global_miss` set; a member miss
+needs that only when it is not NULL (a host's own read stays heard), and
+asks after the object is named and its owner found; and 0008's global
+branch asks the same, which the frames-door case found: the window
+proxy's own-realm forward reads the parent's global in the parent's
+context for the frame's `parent.Reflect.get(parent, name)`. The export
+`JS_GetNearestScriptContext` gives a host the same answer, and libdom's
+two forwards that tell their own miss (the window proxy's and a framed
+`location`'s) ask it through `d_census_script_listens`, since the current
+settings they tested are the builtin's. `tools/test_js_prepare.py`
+passes (6 tests) with pins for the helper's body, its place after the
+owner in the miss, both miss guards, the question's and the listing's
+tests and the export. The DOM host's `member-miss`, `frames-door` and
+`web-audio` parts pass on both profiles (1227 checks each, 0 failed),
+the frames-door case now driving a frame's script with its census off
+and on through the parent's builtins (two listings each of navigator
+and the window, four questions, three reads, one through the parent's
+`location`), the same builtins as promise reactions with no script on
+the stack (the read heard, the listing and the question not), and a
+read of a third window through the parent's `Reflect.get`. A hand
+mutant per guard (the question's, the listing's, the member miss's
+removed and turned to refuse a host's read, the global branch's, and
+each libdom forward's) fails that part, each on one check. The heard
+miss costs what it did, within the run's noise (one script reading a
+missing name a million times, `-O2`, frames on, the census on: a plain
+object 9.4 ns over a hit, a `DOMPoint` 131 ns, an `EventTarget` 148 ns,
+navigator 134 ns, against 10.1, 135, 144 and 132 before). yonder's
+scripted-page host passes frames off (30,418 checks) and on (60,633), 0
+failed.
+
+The review's second round hears a kept proxy for the window it names.
+A context's proxy is made in its first binding's realm when the context
+is made, so a frame whose first window had no census left every question
+and listing through the parent's kept proxy unheard after the frame
+navigated to a window with the census on. `js_census_hearer` hands a
+question or a listing whose maker has no handler for it to the asking
+script's context when that one has it; a miss is untouched.
+`tools/test_js_prepare.py` passes (6 tests) with pins for the hearer's
+body, the question's and the listing's use of it, and its absence from
+the miss. The frames-door part's new case (a frame's first window with no
+hook ever set, the next with every one) hears the parent's question and
+listing through the kept proxy in the next window, before and after the
+first one's departure finishes, and nothing once that window's census is
+off; a hand mutant of the fallback (`return script` made `return NULL`)
+fails it on two checks. The DOM host's `member-miss`, `frames-door` and
+`web-audio` parts pass on both profiles (1,241 checks each, 0
+failed), and yonder's scripted-page host passes frames off (30,418
+checks) and on (60,633), 0 failed.
+
+The census's rules on libdom's and yonder's side are mutants of
+`tools/test_yonder_diag_mutants.py`, run through `tools/mutants_parallel.py`
+(`--with kernel`): a member the language asks of every resolved value is
+no line; an instance is heard as its interface, and the language's own
+instances, nodes and events, style declarations and named properties are
+not; a window's table holds only its own realm's objects and hears a
+question or a listing only for an asker of its origin; a window proxy is
+marked at birth, and its questions and listings are the window's it names
+and not its maker's, heard only for an asker of that window's origin; a
+forward that tells its own miss asks whether the reading script's census
+is on; a read of another same-origin window through its proxy is that
+window's line; a framed location's read is its own window's line and not
+the asker's, is not heard with the reader's census off, and its chain
+test runs no trap. Each mutant breaks one of these and is caught, as are
+the four older
+ones on libdom's census. Two of those named lines that now sit four
+spaces deeper; the constructor's mutant had matched only as the tail of
+the deeper line, where `statics = false` broke no rule, and both now name
+their lines whole. The mutant
+of a Proxy on a framed window's chain is not among them: no page can put
+one there (the frames-door part asserts the window's chain refuses it),
+so it changed nothing a page could see. Two rules had no case, and their
+mutants were missed until the frames-door part gained one each. The
+location's chain: the child puts a Proxy whose `has` trap counts on its
+Location's chain, the parent reads past it, nothing is heard and no trap
+runs. The table's realm: with the child's census off, the parent asks
+about and lists the child's constructor it hung before its own census was
+made, which reaches the parent's table only through the asker's fallback,
+and nothing is heard. The harness's
+case time is an hour, since a worker first runs every suite it names
+inside one case's time. `tools/test_dom_mutants.py`'s
+`census-untold-svg-prototypes` is caught. The engine's rules in patch
+0064 stay hand mutants, as recorded above: one per guard of the script
+realm's test, and the hearer's fallback.
+
 ## F.1 — shared-runtime realms (2026-11-10)
 
 The [F.1 validation record](../../docs/design/pending/IFRAME_F1_REALMS_VALIDATION.md)

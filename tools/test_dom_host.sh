@@ -41,10 +41,10 @@ localized() {
         --localize-symbol=memcmp "$object" "$object-local"
 }
 for name in core node collection content inner_text event timer window geometry classic chrome style mixin modern view \
-    storage performance url encoding screen base64 implementation attr exception abort blob fetch xhr \
+    storage performance url encoding screen base64 implementation attr all exception abort blob fetch xhr \
     browsing crypto subtle subtle_core report document frames clone clone_pack message idle animation webanimation pointer options selection importmap controls elements tables \
     forms validity compare custom observer streams \
-    sheets rules point rect intersection resize kept css svg_geometry image_data canvas canvas_path canvas_path2d canvas_text canvas_image mutation walker shadow adopted range data_nodes hit audio_buffer audio_context media mse video media_session fullscreen blob_url file_reader; do
+    sheets rules point rect intersection resize kept css name_only svg_geometry image_data canvas canvas_path canvas_path2d canvas_text canvas_image mutation walker shadow adopted range data_nodes hit audio_buffer audio_context media mse video media_session fullscreen blob_url file_reader; do
     test -f "userland/libdom/$name.c" || { echo "libdom implementation pending: $name.c" >&2; exit 1; }
 done
 # THE ONE DOOR (attr.c): libdom sets and removes attributes through d_set_attr
@@ -65,7 +65,7 @@ make -C userland -j8 js-runtime-test > "$work/build.log" 2>&1 || { cat "$work/bu
 flags=(-O2 -g -std=gnu11 -Wall -Wextra -Werror -ffreestanding -fno-builtin
     -fno-tree-loop-distribute-patterns -fno-stack-protector -DOS64_JS_TARGET
     '-DLIBDOM_AUDIO_JS="userland/libdom/audio_context.js"' '-DLIBDOM_STREAMS_JS="userland/libdom/streams.js"' '-DLIBJS_INTL_DIR="userland/libjs/intl/"'
-    -Iuserland/libmath/include -Iuserland/libjs/port -Iuserland/libjs/include
+    -Iuserland/libmath/include -Iuserland/libmedia/include -Iuserland/libjs/port -Iuserland/libjs/include
     -Iuserland/libsvg/include -Iuserland/libpng/include -Iuserland/libcanvas/include -Iuserland/libdraw2d/include -Iuserland/libdom/include -Iuserland/libhtml/include -Iuserland/libxml/include -Iuserland/libpage/include
     -Iuserland/libgarb/include -Iuserland/libway/include -Iuserland/libway -Iuserland/libpage/upstream/ryu -Iuserland/libos64/include -Iabi/include
     -Iuserland/libtls/upstream/inc -isystem userland/obj/js/upstream -fsanitize=address,undefined -fno-sanitize-recover=all
@@ -105,6 +105,7 @@ for source in "${host_suffix_sources[@]}" userland/libjs/runtime/runtime.c userl
     userland/libos64/bidi.c userland/libos64/url.c userland/libos64/arena.c tools/test_js_port_calendar.c tools/test_dom_host.c \
     userland/libhtml/{core,encoding,tokenizer,tree,dom,fragment,serialize,serialize_xml,shadow,range}.c userland/libxml/xml.c \
     userland/libpage/{core,state,resolve,value,submit,encode,refresh,activate,number,range}.c \
+    userland/libmedia/{media_param,media_graph,media_wave,media_compressor,media_buffer_source,media_channels}.c \
     userland/libpage/upstream/ryu/ryu/d2s.c \
     userland/libgarb/{tokenize,parse,decode,dump,select,values,props,media,cascade,timing,write}.c \
     userland/libsvg/{core,path,geometry,bounds,hit,stroke,scene,paint,gradient,cache}.c \
@@ -131,17 +132,18 @@ if grep -n '^[[:space:]]*#[[:space:]]*include[[:space:]]*"' tools/test_dom_frame
 fi
 compile cc -O2 -g -std=gnu11 -Wall -Wextra -Werror -ffreestanding -fno-builtin -fno-stack-protector \
     -Iuserland/libdom/include -Iuserland/libhtml/include -Iuserland/libpage/include -Iuserland/libway/include \
-    -Iuserland/libjs/include -Iuserland/libos64/include -Iabi/include -fsanitize=address,undefined \
+    -Iuserland/libjs/include -Iuserland/libos64/include -Iuserland/libcanvas/include \
+    -Iuserland/libdraw2d/include -Iabi/include -fsanitize=address,undefined \
     -fno-sanitize-recover=all -c tools/test_dom_frames_door.c -o "$work/frames-door.o"
 objects+=("$work/frames-door.o")
 # Source-local interception counts binding allocations without attributing
 # engine or tree allocations to the binding's own failure sweep. The private
 # allocator name is distinct because these DSOs share one host executable.
 for name in core node collection content inner_text event timer window geometry classic chrome style mixin modern view \
-    storage performance url encoding screen base64 implementation attr exception abort blob fetch xhr \
+    storage performance url encoding screen base64 implementation attr all exception abort blob fetch xhr \
     browsing crypto subtle subtle_core report document frames clone clone_pack message idle animation webanimation pointer options selection importmap controls elements tables \
     forms validity compare custom observer streams \
-    sheets rules point rect intersection resize kept css svg_geometry image_data canvas canvas_path canvas_path2d canvas_text canvas_image mutation walker shadow adopted range data_nodes hit audio_buffer audio_context media mse video media_session fullscreen blob_url file_reader; do
+    sheets rules point rect intersection resize kept css name_only svg_geometry image_data canvas canvas_path canvas_path2d canvas_text canvas_image mutation walker shadow adopted range data_nodes hit audio_buffer audio_context media mse video media_session fullscreen blob_url file_reader; do
     object="$work/dom-$name.o"
     compile cc "${flags[@]}" -Dd_alloc=dom_host_private_alloc -Dos64_malloc=dom_host_malloc -Dos64_calloc=dom_host_calloc \
         -Dos64_realloc=dom_host_realloc -Dos64_free=dom_host_free \

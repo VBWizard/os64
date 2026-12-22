@@ -457,7 +457,7 @@ static void t_made_lifetimes(void)
         os64_html_document_free(doc);
         check(false, "a document was freed with a made parser open");
     }
-    check(death_code == (int32_t)OS64_HTML_FATAL_EXIT && strstr(death_said, "its own"),
+    check(death_code == (int32_t)OS64_HTML_FATAL_EXIT && strstr(death_said, "second parser"),
           "freeing the arena under a made parser dies by name: %s", death_said);
     os64_html_parser_abandon(p);
     os64_html_document_t *other = parse("<body>");

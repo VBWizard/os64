@@ -22,7 +22,7 @@ cc -std=gnu11 -g -O1 -Wall -Wextra -Werror -fsanitize=address,undefined \
    -I userland/libwebp/include -I userland/libgzip/include -I userland/apps/yonder \
    -isystem userland/obj/js/upstream \
    tools/test_yonder_media_threads_host.c userland/apps/yonder/media_bytes.c \
-   userland/libmedia/media_buffer_source.c userland/libmedia/media_channels.c userland/libmedia/media_queue.c userland/libmedia/media_pcm.c \
+   userland/libmedia/media_graph.c userland/libmedia/media_wave.c userland/libmedia/media_compressor.c userland/libmedia/media_param.c userland/libmedia/media_buffer_source.c userland/libmedia/media_channels.c userland/libmedia/media_queue.c userland/libmedia/media_pcm.c \
    -lm -o "$work/test_yonder_media_threads"
 
 "$work/test_yonder_media_threads"

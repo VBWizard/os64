@@ -28,7 +28,7 @@ typedef struct {
 static const DModernRow kModern[] = {
     {(const char *const[]){"Node", "CharacterData", "Text", "Comment", "DocumentFragment", "Document",
                            "DocumentType", "Attr", "NamedNodeMap", "NodeList", "HTMLCollection",
-                           "DOMTokenList", "DOMStringMap", "Element", "SVGElement",
+                           "DOMTokenList", "DOMStringMap", "HTMLAllCollection", "Element", "SVGElement",
                            "HTMLElement", "HTMLFormElement", "HTMLInputElement",
                            "HTMLTextAreaElement", "HTMLSelectElement", "HTMLOptionElement",
                            "HTMLOptGroupElement", "HTMLTemplateElement", "HTMLButtonElement",
@@ -124,7 +124,38 @@ static const DModernRow kModern[] = {
     {(const char *const[]){"crypto", "Crypto", "SubtleCrypto", "CryptoKey", NULL}, d_crypto_install},
     {(const char *const[]){"DOMPointReadOnly", "DOMPoint", NULL}, d_point_install},
     {(const char *const[]){"DOMRectReadOnly", "DOMRect", "DOMRectList", NULL}, d_rect_install},
-    {(const char *const[]){"SVGGraphicsElement", "SVGGeometryElement", NULL}, d_svg_geometry_install},
+    /* The interfaces that are a name and no more (name_only.c), after the
+     * interfaces row, whose SVGElement the SVG rows inherit. */
+    {(const char *const[]){"SVGAElement", "SVGAngle", "SVGAnimateElement", "SVGAnimateMotionElement",
+                           "SVGAnimateTransformElement", "SVGAnimatedAngle", "SVGAnimatedBoolean",
+                           "SVGAnimatedEnumeration", "SVGAnimatedInteger", "SVGAnimatedLength",
+                           "SVGAnimatedLengthList", "SVGAnimatedNumber", "SVGAnimatedNumberList",
+                           "SVGAnimatedPreserveAspectRatio", "SVGAnimatedRect", "SVGAnimatedString",
+                           "SVGAnimatedTransformList", "SVGAnimationElement", "SVGCircleElement",
+                           "SVGClipPathElement", "SVGComponentTransferFunctionElement", "SVGDefsElement",
+                           "SVGDescElement", "SVGEllipseElement", "SVGFEBlendElement", "SVGFEColorMatrixElement",
+                           "SVGFEComponentTransferElement", "SVGFECompositeElement", "SVGFEConvolveMatrixElement",
+                           "SVGFEDiffuseLightingElement", "SVGFEDisplacementMapElement", "SVGFEDistantLightElement",
+                           "SVGFEDropShadowElement", "SVGFEFloodElement", "SVGFEFuncAElement", "SVGFEFuncBElement",
+                           "SVGFEFuncGElement", "SVGFEFuncRElement", "SVGFEGaussianBlurElement", "SVGFEImageElement",
+                           "SVGFEMergeElement", "SVGFEMergeNodeElement", "SVGFEMorphologyElement",
+                           "SVGFEOffsetElement", "SVGFEPointLightElement", "SVGFESpecularLightingElement",
+                           "SVGFESpotLightElement", "SVGFETileElement", "SVGFETurbulenceElement", "SVGFilterElement",
+                           "SVGForeignObjectElement", "SVGGElement", "SVGGeometryElement", "SVGGradientElement",
+                           "SVGGraphicsElement", "SVGImageElement", "SVGLength", "SVGLengthList", "SVGLineElement",
+                           "SVGLinearGradientElement", "SVGMPathElement", "SVGMarkerElement", "SVGMaskElement",
+                           "SVGMatrix", "SVGMetadataElement", "SVGNumber", "SVGNumberList", "SVGPathElement",
+                           "SVGPatternElement", "SVGPoint", "SVGPointList", "SVGPolygonElement",
+                           "SVGPolylineElement", "SVGPreserveAspectRatio", "SVGRadialGradientElement", "SVGRect",
+                           "SVGRectElement", "SVGSVGElement", "SVGScriptElement", "SVGSetElement", "SVGStopElement",
+                           "SVGStringList", "SVGStyleElement", "SVGSwitchElement", "SVGSymbolElement",
+                           "SVGTSpanElement", "SVGTextContentElement", "SVGTextElement", "SVGTextPathElement",
+                           "SVGTextPositioningElement", "SVGTitleElement", "SVGTransform", "SVGTransformList",
+                           "SVGUnitTypes", "SVGUseElement", "SVGViewElement", NULL},
+     d_name_only_install},
+    /* SVGGeometryElement's isPointInFill, a member of the row above's
+     * prototype and none of window's (as P1-Da's row). */
+    {(const char *const[]){NULL}, d_svg_geometry_install},
     {(const char *const[]){"ImageData", NULL}, d_image_data_install},
     {(const char *const[]){"CanvasRenderingContext2D", "CanvasGradient", "TextMetrics", "Path2D", NULL}, d_canvas_install},
     {(const char *const[]){"onerror", "onunhandledrejection", "onrejectionhandled", "reportError", "ErrorEvent",
@@ -157,14 +188,18 @@ static const DModernRow kModern[] = {
     {(const char *const[]){"requestIdleCallback", "cancelIdleCallback", "IdleDeadline", NULL}, d_idle_install},
     {(const char *const[]){"requestAnimationFrame", "cancelAnimationFrame", NULL}, d_animation_install},
     /* WEB_ANIMATIONS.md: Element.animate and what it makes, CSSAnimation
-     * (and CSSTransition, which nothing is while CSS transitions are not
-     * run) and the CSS animation
-     * events, after the event row whose Event AnimationPlaybackEvent and
-     * AnimationEvent inherit. */
+     * and CSSTransition (TRANSITIONS.md § 7), the CSS animation and
+     * transition events' interfaces and
+     * handlers, and the handlers of DOM's legacy webkit types, after the
+     * event row whose Event
+     * AnimationPlaybackEvent, AnimationEvent and TransitionEvent inherit. */
     {(const char *const[]){"Animation", "AnimationEffect", "KeyframeEffect", "AnimationTimeline",
                            "DocumentTimeline", "AnimationPlaybackEvent", "CSSAnimation", "CSSTransition",
-                           "AnimationEvent",
-                           "onanimationstart", "onanimationend", "onanimationiteration", "onanimationcancel", NULL},
+                           "AnimationEvent", "TransitionEvent",
+                           "onanimationstart", "onanimationend", "onanimationiteration", "onanimationcancel",
+                           "ontransitionrun", "ontransitionstart", "ontransitionend", "ontransitioncancel",
+                           "onwebkitanimationstart", "onwebkitanimationend", "onwebkitanimationiteration",
+                           "onwebkittransitionend", NULL},
      d_web_animations_install},
     /* INTERSECTION_OBSERVER.md: after the DOMRect row, whose rects its
      * entries carry. */
@@ -264,7 +299,7 @@ int d_modern_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     }
     if (dom->web_audio.reserve_samples &&
         (d_audio_buffer_install(dom, ctx, global) < 0 || JS_HasException(ctx))) return -1;
-    if (dom->audio_live && (d_audio_context_install(dom, ctx, global) < 0 || JS_HasException(ctx))) return -1;
+    if (dom->web_audio.reserve_samples && (d_audio_context_install(dom, ctx, global) < 0 || JS_HasException(ctx))) return -1;
     return 0;
 }
 

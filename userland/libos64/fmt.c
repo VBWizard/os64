@@ -198,14 +198,14 @@ int32_t os64_vsnprintf(char *buf, size_t size, const char *fmt, va_list args)
 					            save[3], save[4], save[5]);
 					s = "(POISONED-PTR)";
 				}
-				size_t len = 0;
-				while (s[len])
-					len++;
 				// Precision on %s = MAXIMUM chars (width is the minimum) —
 				// "%-40.39s" is the bulletproof column: clip at 39, pad to
-				// 40, alignment survives any filename.
-				if (prec >= 0 && (size_t)prec < len)
-					len = (size_t)prec;
+				// 40, alignment survives any filename. The scan stops there
+				// too, so "%.*s" may name bytes with no NUL after them (C11
+				// 7.21.6.1: the array need not be terminated).
+				size_t len = 0;
+				while ((prec < 0 || len < (size_t)prec) && s[len])
+					len++;
 				out_padded(&o, "", s, len, width, 0, left_align);
 				break;
 			}

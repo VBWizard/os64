@@ -127,17 +127,22 @@ static JSValue location_get(JSContext *ctx, JSValueConst object, JSAtom key, JSV
         JSValue result = JS_GetPropertyInternal(ctx, e->backing->value, key, receiver, false);
         /* The engine hears a member's miss on the object a lookup began
          * at, and this one began at the location and ran out on the object
-         * behind it: a page reading its own location for a name nothing
-         * has is told to the host here, as a window proxy tells a global's
-         * (window_proxy_get). Asked only of an undefined answer, for the
-         * location itself and no object made over it, while the host
-         * listens; a has-check that throws or a name that cannot be copied
-         * throws here. */
+         * behind it: a page reading a same-origin window's location, its
+         * own or another's, for a name nothing has is told to that window's
+         * host here, as a window proxy tells a global's (window_proxy_get).
+         * Asked only of an undefined answer, for the location itself and no
+         * object made over it, while the census listens in the location's
+         * window, in the context the read runs in (the current settings,
+         * another window's when its builtin read) and in the window whose
+         * script reads (d_census_script_listens), with the census's own
+         * chain test (no page code runs; a chain with a Proxy on it is not
+         * heard); a name that cannot be copied throws here. */
         int has = 1;
-        if (JS_IsUndefined(result) && source == e->dom && source->member_miss != NULL && source->global_miss != NULL &&
+        if (JS_IsUndefined(result) && e->dom->member_miss != NULL && e->dom->global_miss != NULL &&
+            source->global_miss != NULL && d_census_script_listens(e->dom, ctx) &&
             JS_VALUE_GET_TAG(receiver) == JS_TAG_OBJECT && JS_VALUE_GET_PTR(receiver) == JS_VALUE_GET_PTR(object))
-            has = JS_HasProperty(ctx, e->backing->value, key);
-        if (has == 0 && d_member_miss_heard(source, ctx, object, key) < 0) has = -1;
+            has = JS_CensusChainLacks(ctx, e->backing->value, key) ? 0 : 1;
+        if (has == 0 && d_member_miss_heard(e->dom, ctx, object, key) < 0) has = -1;
         return has < 0 ? JS_EXCEPTION : result;
     }
     JSPropertyDescriptor desc;

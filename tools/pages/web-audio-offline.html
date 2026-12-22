@@ -1,0 +1,76 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Web Audio · offline render</title>
+<style>
+body { font: 18px sans-serif; margin: 3em; color: #183447; background: #f4f7fb }
+h1 { font-size: 26px }
+#result { font-weight: bold; color: #075a65 }
+pre { line-height: 1.6; white-space: pre-wrap }
+</style>
+<h1>Offline audio</h1>
+<p id="result">Rendering</p>
+<pre id="report"></pre>
+<pre id="samples" style="display:none"></pre>
+<script>
+(async function () {
+    const result = document.getElementById("result");
+    const report = document.getElementById("report");
+    const capture = {};
+    function check(value, message) { if (!value) throw Error(message); }
+    async function measure(name, context, compressor) {
+        let completion;
+        context.oncomplete = e => { completion = e; };
+        const buffer = await context.startRendering();
+        check(completion instanceof OfflineAudioCompletionEvent && completion.renderedBuffer === buffer, "completion");
+        check(context.state === "closed" && buffer.length === context.length, "length and state");
+        check(Math.round(context.currentTime * context.sampleRate) === Math.ceil(buffer.length / 128) * 128, "clock");
+        const samples = Array.from(buffer.getChannelData(0));
+        let energy = 0;
+        for (let i = 0; i < samples.length; ++i) energy += samples[i] * samples[i];
+        check(energy > 0 && isFinite(energy), name + " silent or nonfinite");
+        const reduction = compressor ? compressor.reduction : 0;
+        capture[name] = {samples, reduction};
+        report.textContent += name + "   " + samples.length + " frames   RMS " +
+            Math.sqrt(energy / samples.length).toFixed(6) + "   reduction " + reduction.toFixed(4) + " dB\n";
+        return samples;
+    }
+    try {
+        const rate = 44100;
+        const context = new OfflineAudioContext(1, 257, rate);
+        const source = context.createBufferSource();
+        const gain = context.createGain();
+        source.buffer = context.createBuffer(1, 240, rate);
+        source.buffer.getChannelData(0).fill(1);
+        source.connect(gain).connect(context.destination);
+        gain.gain.setValueAtTime(1, 0).linearRampToValueAtTime(0, 256 / rate);
+        source.start(16 / rate);
+        const ramp = await measure("ramp", context);
+        for (let i = 0; i < ramp.length; ++i)
+            check(Math.abs(ramp[i] - (i < 16 ? 0 : 1 - i / 256)) < 1e-6, "ramp frame " + i);
+        for (const name of ["constant", "sine", "triangle", "custom", "compressed"]) {
+            const c = new OfflineAudioContext({numberOfChannels:1, length:4097, sampleRate:rate});
+            const tone = name === "constant" ? new ConstantSourceNode(c, {offset:.375}) : c.createOscillator();
+            if (name === "triangle" || name === "compressed") tone.type = "triangle";
+            if (name === "custom") tone.setPeriodicWave(c.createPeriodicWave([0,0,.25], [0,1,0]));
+            if (name !== "constant") tone.frequency.value = name === "custom" ? -330 : 440;
+            let compressor;
+            if (name === "compressed") {
+                compressor = c.createDynamicsCompressor();
+                compressor.threshold.value = -32;
+                compressor.attack.value = .002;
+                compressor.release.value = .08;
+                tone.connect(compressor).connect(c.destination);
+            } else tone.connect(c.destination);
+            tone.start();
+            tone.stop(3072 / rate);
+            const a = await measure(name, c, compressor);
+            if (compressor) check(compressor.reduction < 0 && a[100] === 0, "compression");
+            if (name === "constant") check(a[0] === .375 && a[3072] === 0, "constant");
+        }
+        document.getElementById("samples").textContent = JSON.stringify(capture);
+        result.textContent = "PASS";
+    } catch (e) {
+        result.textContent = "FAIL " + e.name + " " + e.message;
+    }
+})();
+</script>

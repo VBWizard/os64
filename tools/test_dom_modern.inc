@@ -79,12 +79,14 @@ static char *modern_chain_shape(DomFixture *f)
         "document.createElement('a'),document.createElement('script'),holder.firstChild,holder.firstChild.firstChild,"
         "document.createTextNode('t'),document.createComment('c'),document.createDocumentFragment(),"
         "document.doctype,document.implementation,document.implementation.createHTMLDocument('')];"
-        "var row=/(^constructor$|^isPointInFill$|^getClientRects$|_NODE$|^DOCUMENT_POSITION_|^onscroll$|^onresize$|^oninvalid$|^scrollingElement$"
+        "var row=/(^constructor$|^isPointInFill$|^SVG_ZOOMANDPAN_|^getClientRects$|_NODE$|^DOCUMENT_POSITION_|^onscroll$|^onresize$|^oninvalid$|^scrollingElement$"
         "|^defaultView$|^(willValidate|validity|validationMessage|checkValidity|reportValidity|setCustomValidity)$"
         "|^(valueAsNumber|valueAsDate|stepUp|stepDown)$"
         "|^(text|link|vLink|aLink|bgColor|background|onpopstate|onhashchange|ononline|onoffline|onlanguagechange"
         "|onmessage|onmessageerror|onunhandledrejection|onrejectionhandled)$"
-        "|^on(pointerdown|pointerup|pointermove|pointerover|pointerout|pointerenter|pointerleave|pointercancel|gotpointercapture|lostpointercapture|mouseenter|mouseleave|auxclick|animationstart|animationend|animationiteration|animationcancel)$"
+        "|^on(pointerdown|pointerup|pointermove|pointerover|pointerout|pointerenter|pointerleave|pointercancel|gotpointercapture|lostpointercapture|mouseenter|mouseleave|auxclick|animationstart|animationend|animationiteration|animationcancel"
+        "|transitionrun|transitionstart|transitionend|transitioncancel"
+        "|webkitanimationstart|webkitanimationend|webkitanimationiteration|webkittransitionend)$"
         "|^on(loadstart|progress|suspend|abort|emptied|stalled|loadedmetadata|loadeddata|canplay|canplaythrough|playing|waiting|seeking|seeked|ended|durationchange|timeupdate|play|pause|ratechange|volumechange)$"
         "|^(setPointerCapture|releasePointerCapture|hasPointerCapture)$|^(animate|getAnimations)$"
         "|^(requestFullscreen|webkitRequestFullscreen|webkitRequestFullScreen|onfullscreenchange|onfullscreenerror)$"
@@ -180,6 +182,25 @@ static void dom_modern_cases(void)
         "assert(b.style.color==='red'&&b.getAttribute('style').indexOf('red')>=0,'style forwards to cssText');"
         "b.style='';assert(b.style.color==='','and back');",
         "modern-on-css-supports");
+    /* Transitions' names and values, as Chrome 159 answers them
+     * (TRANSITIONS.md § 9): -webkit- twins of all but transition-behavior,
+     * which came after the prefix. */
+    dom_script(&f, MODERN_ASSERT
+        "var cases=[[['-webkit-transition-behavior','normal'],false],[['transition','none 1s'],true],"
+        "[['transition','opacity 1s, none'],false],[['transition-property','all'],true],"
+        "[['transition-property','opacity, all'],true],[['transition','inherit'],true],"
+        "[['transition-property','default'],false],[['transition','unset'],true],"
+        "[['transition-duration','1s, -1s'],false],[['transition-delay','-1s'],true],"
+        "[['transition','opacity 1s ease-in 2s allow-discrete'],true],[['transition','allow-discrete opacity'],true],"
+        "[['transition','opacity normal normal'],false],[['transition-behavior','allow-discrete, normal'],true],"
+        "[['-webkit-transition-property','opacity'],true],[['transition',''],false],"
+        "[['transition-property','-webkit-transform, foo'],true]];"
+        "var wrong=cases.filter(c=>CSS.supports.apply(CSS,c[0])!==c[1]).map(c=>JSON.stringify(c[0]));"
+        "assert(wrong.length===0,'wrong: '+wrong.join(' '));"
+        "var s=document.body.style;"
+        "assert(!('webkitTransitionBehavior' in s)&&!('WebkitTransitionBehavior' in s),'no prefixed behavior');"
+        "assert('transitionBehavior' in s&&'webkitTransitionDelay' in s&&'WebkitTransition' in s&&'transition' in s);",
+        "modern-on-transition-names");
     dom_script(&f, MODERN_ASSERT
         "function tag(o){return Object.prototype.toString.call(o)}"
         "assert(tag(document.body)==='[object HTMLBodyElement]'&&tag(document)==='[object Document]');"
@@ -187,7 +208,7 @@ static void dom_modern_cases(void)
         "assert(tag(document.createElement('input'))==='[object HTMLInputElement]');"
         "assert(tag(document.createTextNode('t'))==='[object Text]'&&tag(document.createComment('c'))==='[object Comment]');"
         "var holder=document.createElement('div');holder.innerHTML='<svg></svg>';"
-        "assert(tag(holder.firstChild)==='[object SVGGraphicsElement]');"
+        "assert(tag(holder.firstChild)==='[object SVGSVGElement]');"
         "assert(tag(document.createElement('option'))==='[object HTMLOptionElement]');"
         "assert(tag(new DocumentFragment())==='[object DocumentFragment]');"
         "var d=Object.getOwnPropertyDescriptor(HTMLElement.prototype,Symbol.toStringTag);"

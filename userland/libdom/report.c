@@ -128,7 +128,7 @@ void d_task_close(os64_dom_t *dom, const char *task, os64_js_outcome_t *outcome)
 
 /* A SAFE POINT: a task and its microtasks are over. Outside any dispatch,
  * this binding's dead collections and dead KeyframeEffects are freed (their
- * releases may free nodes).
+ * releases may free nodes). A shared task can abandon audio in any member.
  * With OS64_DOM_GC_STRESS (host test builds) a whole engine collection
  * runs here every time: a mark that reports a count its object does not
  * own trips the engine's assertion, and one that misses a count leaks,
@@ -143,6 +143,7 @@ void d_safe_point(os64_dom_t *dom)
 #ifdef OS64_DOM_GC_STRESS
     JS_RunGC(dom->engine);
 #endif
+    if (!dispatching) d_audio_sweep(dom);
 }
 
 static bool sticky(os64_js_status_t status)
@@ -1260,10 +1261,16 @@ int d_report_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     dom->error_constructor = dom->report_fire != NULL ? d_retain(dom, ctx, JS_GetPropertyStr(ctx, global, "Error"))
                                                       : NULL;
     if (dom->error_constructor == NULL || muting_install(dom, ctx, global) < 0) return -1;
+    /* onerror is GlobalEventHandlers', so window, Document and every element
+     * have it (HTML § 8.1.8.2): an element's is the plain one-argument
+     * handler for an error event dispatched at it, and a body's or
+     * frameset's is window's, the five-argument one (event.c,
+     * window_reflecting). */
     return d_error_events_install(dom, ctx, global) < 0 ||
         d_event_handler(dom, ctx, global, D_EVENT_ERROR) < 0 ||
         d_event_handler(dom, ctx, global, D_EVENT_UNHANDLEDREJECTION) < 0 ||
         d_event_handler(dom, ctx, global, D_EVENT_REJECTIONHANDLED) < 0 ||
         d_event_handler(dom, ctx, dom->prototypes[D_PROTO_DOCUMENT]->value, D_EVENT_ERROR) < 0 ||
+        d_event_handler(dom, ctx, dom->prototypes[D_PROTO_ELEMENT]->value, D_EVENT_ERROR) < 0 ||
         d_method(dom, ctx, global, "reportError", report_error, 1, 0) < 0 ? -1 : 0;
 }

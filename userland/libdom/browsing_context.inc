@@ -492,27 +492,35 @@ static os64_js_status_t context_change_check(DBrowsingContext *context, uint64_t
     return OS64_JS_OK;
 }
 
-/* The commit: allocation-free, no host callback, no engine entry. Each
- * descendant is retired and discarded and lets go of its frame element; a
- * discarded context lets go of its own, a replaced one keeps it. A
- * discarded context that asked for a window is marked ended_owed, which
- * the caller pays once the commit is whole (context_change_ended). */
-static void context_change_commit(DBrowsingContext *context, os64_dom_t *candidate, bool discard)
+/* Each descendant of `context` is retired and discarded and lets go of its
+ * frame element; one that asked for a window is marked ended_owed, which
+ * the caller pays once its commit is whole (context_change_ended).
+ * Allocation-free, no host callback, no engine entry. */
+static void context_discard_descendants(DBrowsingContext *context)
 {
-    os64_dom_cluster_t *cluster = context->cluster;
-    context_retire(context->active);
-    for (DBrowsingContext *at = cluster->contexts; at; at = at->registry_next) {
+    for (DBrowsingContext *at = context->cluster->contexts; at; at = at->registry_next) {
         if (at->discarded || !context_descendant(at, context)) continue;
         context_retire(at->active);
         context_release_frame(at);
         context_unlink(at);
         at->active = NULL;
         at->discarded = true;
+        at->initial = false;
         at->ended_owed = at->asked_window;
         at->generation++;
     }
+}
+
+/* The commit: allocation-free, no host callback, no engine entry. The
+ * descendants go (context_discard_descendants); a discarded context lets go
+ * of its frame element too, a replaced one keeps it. */
+static void context_change_commit(DBrowsingContext *context, os64_dom_t *candidate, bool discard)
+{
+    context_retire(context->active);
+    context_discard_descendants(context);
     context->active = discard ? NULL : candidate;
     context->generation++;
+    context->initial = false;
     if (discard) {
         context_release_frame(context);
         context_unlink(context);
@@ -707,22 +715,26 @@ static os64_js_status_t door_identity(DBrowsingContext *context, os64_dom_t *bin
     return outcome->status = OS64_JS_ADMISSION_REFUSED;
 }
 
-os64_dom_context_result_t os64_dom_context_create(os64_dom_cluster_t *cluster,
-    os64_dom_context_t *parent, os64_dom_t *initial, const os64_html_node_t *frame_element,
-    const char *name, os64_js_outcome_t *outcome)
+/* Both creates: `born_blank` is the host's word that the binding shows a
+ * frame's born about:blank (the context starts initial), which a root may
+ * not say. */
+static os64_dom_context_result_t door_create(os64_dom_cluster_t *cluster, os64_dom_context_t *parent,
+    os64_dom_t *binding, const os64_html_node_t *frame_element, const char *name, bool born_blank,
+    os64_js_outcome_t *outcome)
 {
     os64_dom_context_result_t result = {0};
     if (!outcome || (parent ? d_context_creatable(cluster, outcome) : d_browsing_quiescent(cluster, outcome)) !=
             OS64_JS_OK)
         return result;
-    if (!door_cluster_fit(cluster) || !context_candidate(cluster, initial) || !d_window_identity_fit(initial) ||
+    if (!door_cluster_fit(cluster) || !context_candidate(cluster, binding) || !d_window_identity_fit(binding) ||
         (parent ? !context_member(cluster, parent) || !door_frame_element(parent, frame_element)
-                : frame_element != NULL)) {
+                : frame_element != NULL || born_blank)) {
         outcome->status = OS64_JS_BAD_ARGUMENT;
         return result;
     }
-    DBrowsingContext *context = d_browsing_context_create(cluster, parent, initial, name ? name : "", outcome);
+    DBrowsingContext *context = d_browsing_context_create(cluster, parent, binding, name ? name : "", outcome);
     if (!context) return result;
+    context->initial = born_blank;
     if (parent) {
         context->frame_holder = parent->active;
         context->frame_element = frame_element;
@@ -731,7 +743,7 @@ os64_dom_context_result_t os64_dom_context_create(os64_dom_cluster_t *cluster,
         if (cluster->frame_wanted) frame_watch_start(parent->active);
     }
     result.consumed = true;
-    if (door_identity(context, initial, outcome) == OS64_JS_OK) {
+    if (door_identity(context, binding, outcome) == OS64_JS_OK) {
         result.context = context;
         return result;
     }
@@ -739,6 +751,20 @@ os64_dom_context_result_t os64_dom_context_create(os64_dom_cluster_t *cluster,
      * binding retired, and its element (connected, as just checked) let go. */
     context_change_commit(context, NULL, true);
     return result;
+}
+
+os64_dom_context_result_t os64_dom_context_create(os64_dom_cluster_t *cluster,
+    os64_dom_context_t *parent, os64_dom_t *initial, const os64_html_node_t *frame_element,
+    const char *name, os64_js_outcome_t *outcome)
+{
+    return door_create(cluster, parent, initial, frame_element, name, false, outcome);
+}
+
+os64_dom_context_result_t os64_dom_context_create_initial(os64_dom_cluster_t *cluster,
+    os64_dom_context_t *parent, os64_dom_t *binding, const os64_html_node_t *frame_element,
+    const char *name, os64_js_outcome_t *outcome)
+{
+    return door_create(cluster, parent, binding, frame_element, name, true, outcome);
 }
 
 os64_js_status_t os64_dom_context_replace(os64_dom_context_t *context, uint64_t expected,

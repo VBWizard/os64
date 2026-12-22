@@ -2874,6 +2874,9 @@ walked past; what replaced it is above, under **Muted errors**.)
 2. No element has an `onerror` property (`document.body.onerror` is an
    expando), though any element's `onerror` attribute is a handler for an
    `error` event dispatched at it: nothing fires `error` at an element yet.
+   (Turned round 2026-12-19, once yonder fired `error` at pictures,
+   scripts and sheets: the row gives every element `onerror`, a body's and
+   a frameset's window's; DEBTS.md's two rows on it are paid.)
 3. A failure's events fire in its own task, where HTML queues one (DEBTS).
 4. `onerror`'s location is the engine's (DEBTS): an inline script's line
    from the script, a non-Error's line 0.

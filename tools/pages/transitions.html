@@ -1,0 +1,177 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Transitions</title>
+<style>
+body{margin:0;background:#eef0e8;color:#2a2f22;font:14px sans-serif}
+main{margin:8px 16px}
+h1{font-size:22px;margin:2px 0 4px}
+p{margin:4px 0}
+.row{display:flex;gap:10px;align-items:center;height:30px}
+.row>*{flex:none}
+.name{width:230px;font-size:13px}
+.read{width:170px;font:12px monospace;color:#4b5340}
+.ev{width:330px;font:11px monospace;color:#6a4a20}
+.box{width:40px;height:24px;background:#3a6fb0;border-radius:4px}
+.slow{transition:opacity 4s linear}
+.slow.off{opacity:0}
+.wide{transition:width 4s linear}
+.wide.on{width:240px}
+.two{transition:width 4s linear,background-color 1s linear}
+.two.on{width:240px;background-color:#c0562a}
+.late{transition:opacity 2s linear 2s}
+.late.off{opacity:0}
+.none{transition:none}
+.none.on{width:240px}
+.all{transition:all 4s linear}
+.all.on{width:240px;background-color:#c0562a}
+.frames{display:flex;gap:10px;margin-top:6px}
+iframe{border:1px solid #7a8466;background:#fff;height:120px}
+#beside{width:300px;height:120px;border:1px solid #7a8466;background:#fff;position:relative;flex:none}
+#beside .box{position:absolute;left:10px;top:20px;transition:width 4s linear;width:50px;height:36px}
+#beside .box.on{width:150px}
+pre{font:11px monospace;margin:4px 0;color:#2a2f22}
+</style>
+<main>
+<h1>Transitions</h1>
+<p id="status">Scripts are off: nothing below moves.</p>
+<div class="row"><span class="name">a reversal (back at 1 s of 4)</span><div class="box slow" id="rev"></div><span class="read" id="rev-r"></span></div>
+<div class="row"><span class="name">a fade in: 0, a read, then 1</span><div class="box slow" id="read"></div><span class="read" id="read-r"></span></div>
+<div class="row"><span class="name">no read: 0 then 1, one change</span><div class="box slow" id="noread"></div><span class="read" id="noread-r"></span></div>
+<div class="row"><span class="name">a cancel (none at 2 s)</span><div class="box wide" id="cancel"></div><span class="read" id="cancel-r"></span></div>
+<div class="row"><span class="name">two longhands, 4 s and 1 s</span><div class="box two" id="two"></div><span class="read" id="two-r"></span></div>
+<div class="row"><span class="name">a delay of 2 s, then 2 s</span><div class="box late" id="late"></div><span class="read" id="late-r"></span></div>
+<div class="row"><span class="name">transition: none</span><div class="box none" id="none"></div><span class="read" id="none-r"></span></div>
+<div class="row"><span class="name">transition: all, 4 s</span><div class="box all" id="all"></div><span class="read" id="all-r"></span></div>
+<p>A frame, and the same box beside it in this page. Every eight seconds
+the frame's own script widens its box, this page's script narrows it at
+4 s, and this page narrows the frame at 6 s, so its green 50vw box
+narrows, widening it again at 7.9 s.</p>
+<div class="frames">
+<iframe id="frame" src="transitions-frame.html" width="300"></iframe>
+<div id="beside"><div class="box" id="mine"></div></div>
+</div>
+<pre id="history">Each row's values half a second, 1.5, 2.5, 3.5, 4.5 and 6.5 s into the cycle appear here.</pre>
+<p id="heard">The events each row heard this cycle appear at its right: r runs, s starts,
+e ends and c cancels, each end and cancel with its elapsedTime and the second
+of the cycle it came at. This page hears none of the frame's.</p>
+</main>
+<script>
+// Every eight seconds each row is set going. Its readout shows what
+// getComputedStyle says ten times a second, with the transition events
+// its element heard this cycle, and the table below keeps what the last
+// cycle read at fixed times, so one picture of the page says where each
+// transition was, where it had been and what it sent.
+function $(id) { return document.getElementById(id); }
+function later(ms, f) { setTimeout(f, ms); }
+function round(v) { return Math.round(parseFloat(v) * 100) / 100; }
+var rows = [['rev', 'opacity'], ['read', 'opacity'], ['noread', 'opacity'], ['cancel', 'width'],
+            ['two', 'width', 'backgroundColor'], ['late', 'opacity'], ['none', 'width'],
+            ['all', 'width', 'backgroundColor']];
+var AT = [500, 1500, 2500, 3500, 4500, 6500];
+function value(el, prop, view) {
+  var s = (view || window).getComputedStyle(el);
+  if (prop === 'width') return Math.round(parseFloat(s.width)) + 'px';
+  if (prop === 'opacity') return String(round(s.opacity));
+  return s[prop].replace(/rgb\((\d+), (\d+), (\d+)\)/, '$1,$2,$3');
+}
+function read(r) {
+  var out = [];
+  for (var i = 1; i < r.length; i++) out.push(value($(r[0]), r[i]));
+  return out.join(' ');
+}
+function frameRead() {
+  var d = $('frame').contentDocument;
+  var mine = 'beside ' + value($('mine'), 'width');
+  if (!d || !d.getElementById('box')) return 'frame unreadable; ' + mine;
+  return 'frame ' + value(d.getElementById('box'), 'width', d.defaultView) + ', 50vw ' +
+         value(d.getElementById('vw'), 'width', d.defaultView) + '; ' + mine;
+}
+var seen = {};
+// What each row's element heard this cycle, by a listener on the document
+// (the events bubble); the frame's events stay in the frame's window, so
+// any heard from another document is counted apart.
+var heard = {}, began = Date.now(), foreign = 0;
+var LETTER = {transitionrun: 'r', transitionstart: 's', transitionend: 'e', transitioncancel: 'c'};
+rows.forEach(function (r) {
+  var span = document.createElement('span');
+  span.className = 'ev';
+  span.id = r[0] + '-e';
+  $(r[0]).parentNode.appendChild(span);
+});
+Object.keys(LETTER).forEach(function (type) {
+  window.addEventListener(type, function (ev) {
+    if (ev.target.ownerDocument !== document) { foreign++; return; }
+    var h = heard[ev.target.id] = heard[ev.target.id] || {r: 0, s: 0, e: [], c: [], all: []};
+    var l = LETTER[type];
+    var when = ev.propertyName + ' ' + ev.elapsedTime.toFixed(2) + '@' + ((Date.now() - began) / 1000).toFixed(1);
+    if (l === 'r' || l === 's') h[l]++;
+    else h[l].push(when);
+    h.all.push(l + ' ' + when);
+  });
+});
+function cycle() {
+  heard = {};
+  began = Date.now();
+  $('rev').classList.add('off');
+  later(1000, function () { $('rev').classList.remove('off'); });
+  // A page's way to fade something in: opacity 0 with no transition, a
+  // read, then the transition back and opacity 1. The read is a style
+  // change event, so the first write is the second's before-change style
+  // and it fades from 0 to 1; with no read the writes are one change from
+  // what is on screen to the same value, and nothing moves.
+  [['read', true], ['noread', false]].forEach(function (w) {
+    var e = $(w[0]);
+    e.style.transition = 'none';
+    e.style.opacity = '0';
+    if (w[1]) void e.offsetWidth;
+    e.style.transition = '';
+    e.style.opacity = '1';
+  });
+  $('cancel').classList.add('on');
+  later(2000, function () { $('cancel').style.transition = 'none'; });
+  $('two').classList.add('on');
+  $('late').classList.add('off');
+  $('none').classList.add('on');
+  $('all').classList.add('on');
+  $('mine').classList.add('on');
+  later(4000, function () { $('mine').classList.remove('on'); });
+  later(5000, function () {
+    $('cancel').classList.remove('on');
+    ['two', 'late', 'none', 'all'].forEach(function (id) { $(id).classList.remove('on'); $(id).classList.remove('off'); });
+  });
+  later(7500, function () { $('cancel').style.transition = ''; });
+  // The frame: its own script widens its box every eight seconds from its
+  // load; this page narrows the box from outside, and resizes the frame.
+  later(4000, function () { var d = $('frame').contentDocument; if (d) d.getElementById('box').classList.remove('on'); });
+  later(6000, function () { $('frame').width = '200'; });
+  later(7900, function () { $('frame').width = '300'; });
+  AT.forEach(function (ms) {
+    later(ms, function () {
+      rows.forEach(function (r) { (seen[r[0]] = seen[r[0]] || [])[AT.indexOf(ms)] = read(r); });
+      (seen.frame = seen.frame || [])[AT.indexOf(ms)] = frameRead();
+    });
+  });
+  later(7000, function () {
+    var lines = ['at s:   ' + AT.map(function (ms) { return (ms / 1000).toFixed(1); }).join(' | ')];
+    rows.forEach(function (r) { lines.push(r[0] + ': ' + seen[r[0]].join(' | ')); });
+    lines.push('frame:');
+    seen.frame.forEach(function (f, i) { lines.push('  ' + (AT[i] / 1000).toFixed(1) + ' s: ' + f); });
+    lines.push('events so far, in order:');
+    rows.forEach(function (r) { if (heard[r[0]]) lines.push('  ' + r[0] + ': ' + heard[r[0]].all.join(', ')); });
+    $('history').textContent = lines.join('\n');
+  });
+}
+function readout() {
+  rows.forEach(function (r) {
+    $(r[0] + '-r').textContent = read(r);
+    var h = heard[r[0]];
+    $(r[0] + '-e').textContent = !h ? '-' : 'r' + h.r + ' s' + h.s +
+      (h.e.length ? ' e: ' + h.e.join(', ') : '') + (h.c.length ? ' c: ' + h.c.join(', ') : '');
+  });
+  if (foreign) $('heard').textContent = 'This page heard ' + foreign + ' events of another document.';
+}
+$('status').textContent = 'Scripts are on: every row starts again every eight seconds.';
+cycle();
+setInterval(cycle, 8000);
+setInterval(readout, 100);
+</script>

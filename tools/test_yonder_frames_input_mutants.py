@@ -144,8 +144,8 @@ mutants = [
     # An unprevented primary press moves the focused document, in both
     # inputs; a cancelled one and another button's do not.
     ('frame-focus-cancelled-press-classic', YONDER,
-     '        if (in->kind == IN_MOUSEDOWN && !prevented && frame_input_still(p, id, doc))\n            s_focus_want = p;',
-     '        if (in->kind == IN_MOUSEDOWN && (prevented || true) && frame_input_still(p, id, doc))\n            s_focus_want = p;', CASES),
+     '        if (in->kind == IN_MOUSEDOWN && !prevented && frame_input_still(p, id, commits, doc))\n            s_focus_want = p;',
+     '        if (in->kind == IN_MOUSEDOWN && (prevented || true) && frame_input_still(p, id, commits, doc))\n            s_focus_want = p;', CASES),
     ('frame-focus-press-up-front-classic', YONDER,
      '    if (!scripts_live() || at == NULL)\n        s_focus_want = inner;',
      '    s_focus_want = inner;', CASES),
@@ -309,7 +309,7 @@ mutants = [
       '!page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated))',
       'submit_event_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT))'), CASES),
     ('frame-still-click-record', POINTER,
-     '        if (!prevented && node != NULL && click && frame_input_still(p->page, p->identity, p->doc))',
+     '        if (!prevented && node != NULL && click && frame_input_still(p->page, p->identity, p->page_commits, p->doc))',
      '        if (!prevented && node != NULL && click)', CASES),
     # The click's record reads the frame's model brought up to its document.
     ('frame-click-record-stale-model', FRAMES,
