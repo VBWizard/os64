@@ -1215,6 +1215,30 @@ static void dom_view_style_split_cases(void)
         "s.cssText='--a:'+'x'.repeat(65490)+';margin:1px';"
         "throws('QuotaExceededError',()=>s.removeProperty('margin-top'));assert(s.margin==='1px','unchanged');",
         "split: a split past the style's quota throws, and changes nothing");
+    /* CSSOM's removeProperty updates the style attribute only when it
+     * removed something (cssom mutationrecord-003 and -004). */
+    dom_script(&f, VIEW_ASSERT
+        "var b=document.createElement('div');document.body.appendChild(b);var s=b.style;"
+        "function attr(){return b.getAttribute('style')}"
+        "var mo=new MutationObserver(()=>{});mo.observe(b,{attributes:true});"
+        "s.removeProperty('color');assert(!b.hasAttribute('style')&&mo.takeRecords().length===0,'no style attribute made');"
+        "b.setAttribute('style','margin:1px  ');mo.takeRecords();"
+        "s.removeProperty('color');s.color='';s.setProperty('color','');s.removeProperty('--a');"
+        "assert(attr()==='margin:1px  '&&mo.takeRecords().length===0,attr());"
+        "s.cssText='font:bold 12px serif';mo.takeRecords();s.removeProperty('font-weight');"
+        "assert(attr()==='font:bold 12px serif'&&mo.takeRecords().length===0,'a refused family is not split: '+attr());"
+        "s.cssText='margin:1px';mo.takeRecords();s.removeProperty('margin-top');"
+        "assert(mo.takeRecords().length===1&&s.length===3,'a removal that split');"
+        "s.removeProperty('margin-left');assert(mo.takeRecords().length===1&&s.length===2,'a removal');",
+        "split: a removal that matches nothing writes nothing and queues no record");
+    /* A set to the value the declaration already has rewrites the
+     * attribute and queues a record; Chrome 159 queues none (DEBTS.md). */
+    dom_script(&f, VIEW_ASSERT
+        "var b=document.createElement('div');document.body.appendChild(b);var s=b.style;"
+        "var mo=new MutationObserver(()=>{});mo.observe(b,{attributes:true});"
+        "s.cssText='color: red';mo.takeRecords();s.color='red';var n=mo.takeRecords().length;"
+        "assert(n===1&&b.getAttribute('style')==='color:red;',n+' '+b.getAttribute('style'));",
+        "split: a set to the value already there is written again");
     fixture_free(&f);
 }
 

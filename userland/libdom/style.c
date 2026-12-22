@@ -374,6 +374,7 @@ static JSValue write(const Store *store, JSContext *ctx, const char *name, const
     Text out = {d_alloc(dom,old_len + value_len + name_len + 16),old_len + value_len + name_len + 16,0};
     if (out.text == NULL) return d_error(ctx,"QuotaExceededError","Inline style edit quota exceeded");
     garb_set_t sets[GARB_SETS_MAX];
+    bool removed = false;   // a declaration taken away or split
     for (size_t at = 0; at < old_len;) {
         size_t end = boundary(old,old_len,at,';');
         garb_parsed_t parsed = {0};
@@ -387,11 +388,19 @@ static JSValue write(const Store *store, JSContext *ctx, const char *name, const
             kept = split(store,ctx,&out,&parsed.decl,sets,count,&decl,&target);
         garb_free(&parsed);
         if (valid < 0 || kept < 0) { d_free(dom,out.text);return JS_EXCEPTION; }
+        if (kept != 1) removed = true;
         if (kept == 1 && end > at) {
             if (!text_room(dom,ctx,&out,end - at + 1)) { d_free(dom,out.text);return JS_EXCEPTION; }
             os64_memcpy(out.text+out.used,old+at,end-at);out.used += end-at;out.text[out.used++] = ';';
         }
         at = end < old_len ? end+1 : old_len;
+    }
+    // A removal that matched nothing changes nothing: the attribute is not
+    // rewritten and no mutation record is queued (CSSOM's removeProperty
+    // updates the style attribute only when it removed a declaration).
+    if (value_len == 0 && !removed) {
+        d_free(dom,out.text);
+        return budget(dom,ctx,old_len) ? JS_UNDEFINED : JS_EXCEPTION;
     }
     if (value_len != 0 && !text_room(dom,ctx,&out,name_len + value_len + 12)) { d_free(dom,out.text);return JS_EXCEPTION; }
     char *text = out.text;

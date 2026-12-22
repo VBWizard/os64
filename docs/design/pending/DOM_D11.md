@@ -54,9 +54,12 @@ Camel-case accessors cover libgarb's longhands; `cssText`, `getPropertyValue`,
 `getPropertyPriority`, `setProperty` and `removeProperty` share the style
 attribute. Invalid values leave it unchanged. Property writes remove matching
 valid declarations and preserve unrelated text, so mouse motion does not grow
-an append-only attribute. Coercions finish before current native text is read.
-Custom names retain case, importance is honored, and strings/comments/nested
-component values do not split on embedded semicolons. A declaration's
+an append-only attribute. A removal that matches no declaration leaves the
+attribute as it was and queues no mutation record, as CSSOM's removeProperty
+updates the attribute only when it removed something. Coercions finish before
+current native text is read. Custom names retain case, importance is honored,
+and strings/comments/nested component values do not split on embedded
+semicolons. A declaration's
 longhands are read into a table on the stack, one for each walk of the text;
 a value written in 512 bytes or more and a text a split lengthens are heap charged
 to the binding. Input is capped at 64 KiB; parser refusal is an error. A call

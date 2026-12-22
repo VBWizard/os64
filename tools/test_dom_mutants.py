@@ -838,6 +838,7 @@ mutants = [
      'if (need > STYLE_MAX || out->used + need > STYLE_MAX) {', 'if (need > STYLE_MAX) {'),
     ('split-never', 'scroll', 'style',
      'else if (valid > 0 && count > 0 && !target.custom)', 'else if (false)'),
+    ('split-removal-of-nothing-writes', 'scroll', 'style', 'if (value_len == 0 && !removed) {', 'if (false) {'),
     # The work counter: a check is never reached, or made at every call.
     ('work-threshold-never', 'jobs', 'core', 'if (units < left) {', 'if (true) {'),
     ('work-always-reads', 'jobs', 'core', 'if (units < left) {', 'if (false) {'),
