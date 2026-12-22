@@ -112,7 +112,7 @@ static char *modern_chain_shape(DomFixture *f)
         "|virtualKeyboardPolicy|nonce|autofocus|webkitdirectory|async|crossOrigin|fetchPriority|event|htmlFor"
         "|integrity|click|focus|blur|scrollIntoView|checkVisibility|decode|x|y|currentCSSZoom"
         "|customElementRegistry|webkitMatchesSelector|getElementsByTagNameNS|isDefaultNamespace"
-        "|lookupNamespaceURI|lookupPrefix)$)/;"
+        "|lookupNamespaceURI|lookupPrefix|getHTML|setHTMLUnsafe|(append|prepend|before|after|replaceWith)HTMLUnsafe)$)/;"
         "var documentRow=/^(customElementRegistry|getElementsByTagNameNS|readyState|onreadystatechange|visibilityState|hidden|onvisibilitychange|referrer|"
         "activeElement|hasFocus|currentScript|title|prerendering|onprerenderingchange|domain|URL|documentURI|"
         "wasDiscarded|compatMode|dir|characterSet|charset|inputEncoding|contentType|lastModified|rootElement|"
