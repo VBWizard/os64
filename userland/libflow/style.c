@@ -2233,6 +2233,26 @@ static void take(Spec *dst, const Spec *src, garb_prop_t prop)
         d->animations.fill = s->animations.fill;
         d->animations.nfill = s->animations.nfill;
         break;
+    case GARB_TRANSITION_PROPERTY:
+        d->transitions.property = s->transitions.property;
+        d->transitions.nproperty = s->transitions.nproperty;
+        break;
+    case GARB_TRANSITION_DURATION:
+        d->transitions.duration = s->transitions.duration;
+        d->transitions.nduration = s->transitions.nduration;
+        break;
+    case GARB_TRANSITION_TIMING_FUNCTION:
+        d->transitions.easing = s->transitions.easing;
+        d->transitions.neasing = s->transitions.neasing;
+        break;
+    case GARB_TRANSITION_DELAY:
+        d->transitions.delay = s->transitions.delay;
+        d->transitions.ndelay = s->transitions.ndelay;
+        break;
+    case GARB_TRANSITION_BEHAVIOR:
+        d->transitions.allow_discrete = s->transitions.allow_discrete;
+        d->transitions.nbehavior = s->transitions.nbehavior;
+        break;
     case GARB_WILL_CHANGE: d->will_change = s->will_change; break;
     default: break;
     }
@@ -3314,6 +3334,75 @@ static bool author_animations(const Author *a, flow_style_t *s, garb_prop_t p, c
     return true;
 }
 
+// A `transition-*` longhand's list (values.h): one item a transition, an
+// item libflow cannot read the property's initial value. Past the lists'
+// budget (list_alloc), the list is left as it was.
+static bool author_transitions(const Author *a, flow_style_t *s, garb_prop_t p, const garb_val_t *v)
+{
+    const garb_val_t *items = v->kind == GARB_V_LAYERS ? v->items : v;
+    int32_t n = v->kind == GARB_V_LAYERS ? v->nitems : 1;
+    flow_transitions_t *tr = &s->transitions;
+    bool spent;
+    size_t each = p == GARB_TRANSITION_PROPERTY ? sizeof(flow_name_t)
+                : p == GARB_TRANSITION_TIMING_FUNCTION ? sizeof(garb_easing_t)
+                : p == GARB_TRANSITION_BEHAVIOR ? sizeof(bool) : sizeof(double);
+    void *list = n > 0 ? list_alloc(a->c, (size_t)n * each, &spent) : NULL;
+    if (list == NULL)
+        return n <= 0 || spent;
+    for (int32_t k = 0; k < n; k++) {
+        const garb_val_t *one = &items[k];
+        switch (p) {
+        case GARB_TRANSITION_PROPERTY:
+            ((flow_name_t *)list)[k] = one->kind == GARB_V_STRING
+                                           ? (flow_name_t){one->text, (uint32_t)one->len}
+                                       : is_word(one, "none") ? (flow_name_t){NULL, 0}
+                                                              : (flow_name_t){"all", 3};
+            break;
+        case GARB_TRANSITION_DURATION:
+        case GARB_TRANSITION_DELAY:
+            ((double *)list)[k] = ms_of(one);
+            break;
+        case GARB_TRANSITION_TIMING_FUNCTION:
+            if (!garb_easing_of(one, &((garb_easing_t *)list)[k]))
+                (void)garb_easing_of(&(garb_val_t){.kind = GARB_V_KEYWORD, .keyword = "ease"},
+                                &((garb_easing_t *)list)[k]);
+            break;
+        case GARB_TRANSITION_BEHAVIOR:
+            ((bool *)list)[k] = is_word(one, "allow-discrete");
+            break;
+        default:
+            break;
+        }
+    }
+    switch (p) {
+    case GARB_TRANSITION_PROPERTY: tr->property = list, tr->nproperty = n; break;
+    case GARB_TRANSITION_DURATION: tr->duration = list, tr->nduration = n; break;
+    case GARB_TRANSITION_DELAY: tr->delay = list, tr->ndelay = n; break;
+    case GARB_TRANSITION_TIMING_FUNCTION: tr->easing = list, tr->neasing = n; break;
+    case GARB_TRANSITION_BEHAVIOR: tr->allow_discrete = list, tr->nbehavior = n; break;
+    default: break;
+    }
+    return true;
+}
+
+// Whether a style's `transition-*` lists can start anything
+// (flow_transitions_t.runs): an item whose name is not `none`, each list
+// repeated to the names' length, with a combined duration above 0. An
+// unknown name counts, so it may say yes for names that name nothing. No
+// list of names is the initial one, `all` alone.
+static bool transitions_run(const flow_transitions_t *t)
+{
+    int32_t items = t->nproperty > 0 ? t->nproperty : 1;
+    for (int32_t i = 0; i < items; i++) {
+        double duration = t->nduration > 0 ? t->duration[i % t->nduration] : 0;
+        double delay = t->ndelay > 0 ? t->delay[i % t->ndelay] : 0;
+        bool names = t->nproperty == 0 || t->property[i].text != NULL;
+        if (names && (duration > 0 ? duration : 0) + delay > 0)
+            return true;
+    }
+    return false;
+}
+
 // `will-change`'s effects (FLOW_WILL_*): what it names, compared as a
 // property's name is, without case.
 static uint8_t will_change_of(const garb_val_t *v)
@@ -3887,6 +3976,12 @@ static bool author_value(Author *a, Spec *sp, const garb_set_t *set)
         if (!author_animations(a, s, p, v))
             return false;
         break;
+    case GARB_TRANSITION_PROPERTY: case GARB_TRANSITION_DURATION:
+    case GARB_TRANSITION_TIMING_FUNCTION: case GARB_TRANSITION_DELAY:
+    case GARB_TRANSITION_BEHAVIOR:
+        if (!author_transitions(a, s, p, v))
+            return false;
+        break;
     case GARB_WILL_CHANGE: s->will_change = will_change_of(v); break;
     default:
         break;
@@ -4182,6 +4277,7 @@ static void legacy_box(flow_style_t *s, const flow_style_t *parent)
 static void finish(const Ctx *c, Spec *sp, const flow_style_t *parent, bool item, bool root)
 {
     flow_style_t *s = &sp->s;
+    s->transitions.runs = transitions_run(&s->transitions);
     if (sp->fs_kind != FS_INHERIT)
         s->font_size = font_size(c, sp, parent);
     if (sp->bolder)

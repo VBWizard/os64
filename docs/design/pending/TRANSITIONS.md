@@ -1,0 +1,842 @@
+# CSS transitions in yonder
+
+The design state for CSS Transitions 1 and the parts of CSS Transitions 2
+other browsers ship: the five longhands and the shorthand, transitions
+started, reversed and cancelled at each style change event, the
+transitioned value drawn, laid out and read, the four events with their
+handler properties, DOM's legacy `webkit` event types, and `CSSTransition`
+in `getAnimations()`.
+
+It builds on PILE3.md §§ Animations (S8a, S8b), WEB_ANIMATIONS.md and
+BRIEF_LAYOUT_NEEDS.md N1/N2, and replaces PILE3.md § Transitions, whose
+plan for the before-change values cannot work (§ 3 says why). Every value
+said here to be Chrome's was captured in the kit's headless Chrome 159 on
+a 127.0.0.1 page (§ 11). The architect's review and rulings are in § 14.
+
+## 1. What a page sees when this is built
+
+- `transition-property`, `-duration`, `-timing-function`, `-delay` and
+  `-behavior`, the `transition` shorthand, and the `-webkit-` twins of all
+  but `-behavior` (which came after the prefix: Chrome reads no
+  `-webkit-transition-behavior`), parsed, cascaded and computed;
+  `getComputedStyle` writes them as Chrome does (§ 9), and `CSS.supports`
+  answers for them.
+- A change of a property a transition names, made by a script, a read
+  between writes or a resize, moves from the old value to the new one over
+  the duration, after the delay, on the easing: drawn, laid out, and
+  answered by `getComputedStyle` as a CSS animation's value is.
+- `transitionrun`, `transitionstart`, `transitionend`, `transitioncancel`
+  (`TransitionEvent`: `propertyName`, `elapsedTime`, `pseudoElement`), sent
+  at the frame's update, and their `on...` handler properties on elements,
+  documents and windows.
+- All of it inside a frame's document too, on the frame's own timeline,
+  drawn in the frame's box, its events in the frame's own window (§ 6).
+- With yonder's animations turned off, a transition is born finished: the
+  value is the end value at once, and its run, start and end are still
+  sent (§ 6), so a page that waits for `transitionend` goes on.
+- `webkitAnimationStart`, `webkitAnimationEnd`, `webkitAnimationIteration`
+  and `webkitTransitionEnd` heard where nobody listens for the standard
+  type at that object, and the four `onwebkit...` handler properties.
+- `element.getAnimations()` and `document.getAnimations()` list running
+  transitions as `CSSTransition`s, with `transitionProperty`, which a script
+  may pause, seek, finish and cancel.
+
+## 2. Where each part lives
+
+| Part | Where | Slice |
+|---|---|---|
+| The longhands, the shorthand, the `-webkit-` twins, `CSS.supports` | `userland/libgarb/props.c` (grammar, `transition_one`/`transition` beside `animation_one`, the aliases beside `-webkit-animation`'s) | T1 |
+| The computed lists on an element's style | `flow_style_t` (`flow.h`), read in `style.c`, deep-copied by `style_copy.inc` like the animation lists | T1 |
+| `getComputedStyle` of them | `computed.c` | T1 |
+| The start, reverse and cancel rules (§ 5) | `userland/libflow/transition.c`, new: pure over two styles, a list and the old records, so the host tests drive the rules alone | T2 |
+| A transition's record and its styles | `motion.c`'s timeline: a record of kind transition (§ 4) | T2 |
+| A transition's value | `motion.c`'s mix: each transition is an `FAnimation` of the element's `FMotion`, first in composite order | T2 |
+| Which layouts are style change events, animations on or off | yonder: `page_lay_out`'s caller sets `flow_env_t.transitions_from` and `flow_env_t.animations` (§ 6) | T2 |
+| A read between writes | `pending.inc` (N2) and `restyle.inc` (N1) (§ 6) | T2 |
+| The start time a frame gives | yonder's frame work calls `flow_timeline_ready` before the frame's layout or tick (§ 7) | T2 |
+| Finishing at once (born finished, a zoom) | `transition.c`, one rule for both (§ 6) | T2 |
+| The reading's `transitions:` line | yonder's reading (Ctrl+Shift+D) from the timeline's counts (§ 10) | T2 |
+| The events, `TransitionEvent`, the handler properties | `libdom/webanimation.c` (the transitions' seen table, beside the CSS animations'), `libdom/event.c` (the kinds, the handler slots) | T3 |
+| The legacy types | `libdom/event.c`'s inner invoke (§ 8) | T3 |
+| `CSSTransition` in `getAnimations()` | `libdom/webanimation.c` over the host's records, driven through `flow_timeline_drive` | T4 |
+
+## 3. The before-change style
+
+Transitions 1 § 3 compares, for each property the AFTER-CHANGE
+`transition-property` names, the element's before-change value with its
+after-change value. PILE3.md § Transitions planned to keep, on the
+timeline, each element's before-change values of the properties its
+`transition-property` names. That cannot work: the list that decides is
+the after-change one, so an element that named no transition before the
+change still transitions. Chrome (capture c01): a class that adds
+`opacity: 0; transition: opacity 400ms linear` to an element at once fades
+it, `transitionrun` and `transitionstart` sent, the value 0.5417 200 ms
+later. A timeline holding only named properties would hold nothing for
+that element.
+
+Every element's before-change style already exists, for free: **the shown
+tree's styles**. A layout is made beside the tree on screen (yonder hands
+it in as the tree a restyle comes from), and that tree's `FStyles` map
+every styled element to its style as of the last style change event. So:
+
+- The before-change style of an element is the shown tree's style of the
+  same node (`f_style_of`), with each property a live transition record
+  moves replaced by that record's value at the layout's time (mixed into a
+  scratch style in the layout's arena, only for an element that has such a
+  record).
+- An element the shown tree did not style (new, or inside a `display:
+  none` element, whose children the style pass does not walk) has no
+  before-change style and starts nothing, and nor does one the shown tree
+  styled `display: none` itself: Chrome c07, an element going from
+  `display: none` to shown with a changed value, starts nothing. On the
+  after-change side the same: an element styled `display: none` runs no
+  transitions, as it runs no CSS animations (`animate`).
+- A property a live CSS animation or script effect sets, before the change
+  or after it, is not compared. The spec gives it the animation's value at
+  the current time on both sides, which are equal while the animation goes
+  on; the shown tree holds that value at an older time, so comparing it
+  would start a transition nobody asked for. Chrome c10: `transition: all`
+  beside an animation of `opacity` transitions `color` alone.
+- `FStyles.previous`, which style reuse reads, is not this: it is dropped
+  on any change of the environment, and the before-change style is wanted
+  across a resize. `transitions_from` is its own input (§ 6).
+
+What it costs: an element whose style names no transition with a combined
+duration above 0, and has no live record, pays one test of a flag its
+style carries (`flow_style_t.transitions.runs`, set when the style is
+finished)
+and nothing else; an element whose style is reused unchanged compares
+nothing, since its before and after are the same style. An element that
+transitions pays the comparison of the named longhands (every animatable
+one for `all`, by `same_value`, motion.c's per-longhand equality) at each
+layout that restyles it, and its records' styles (§ 4).
+
+## 4. A transition's record
+
+A transition is a record on the page's timeline, the record kind CSS
+animations have (`FRecord`), so the timeline's rules hold for it: a layout
+builds its timeline from the shown one and changes nothing in it, a layout
+that fails or a tree the face discards takes its timeline with it, and the
+timeline is committed with the tree (`page_show`). The record adds:
+
+- the longhand (`garb_prop_t`) and its name, which `propertyName` and
+  `transitionProperty` read;
+- its clock: the start time (unresolved while pending, § 7), the delay,
+  the duration with the shortening factor applied, the easing, and the
+  pause, hold and rate a script's `CSSTransition` drives (T4);
+- the reversing shortening factor;
+- its styles: references to the start value, the end value and the
+  reversing-adjusted start value, each one of the styles of a block
+  (`FTransitionStyles`): whole `flow_style_t`s with their lists copied in
+  an arena of the block's (`style_copy.inc`), made when a transition
+  starts, never changed, and counted, so a timeline built from the shown
+  one shares the block instead of copying it. The transitions one style
+  change event starts on one element share one block of two styles (the
+  before-change style and the after-change style), whatever their number,
+  and a reversed one's reversing-adjusted start value is its old record's
+  end value, a style of the old record's block, which it holds a count
+  of;
+- its state: pending, running, finished or cancelled, whether it was born
+  finished (§ 6), and for a cancelled one the time of the cancel.
+
+A running record is carried into each new timeline while its element is
+styled with the property's transition still named; a finished one until
+the first layout at or after its end time is shown (that tree's own style
+then holds the end value, which is what the next before-change style
+reads) and its end has been through a frame's update; a cancelled one
+until the frame's update after its cancel has run (`flow_timeline_settle`,
+§ 7), so that a transition started and cancelled between two frames still
+sends its events (Chrome c08: run, start and cancel all sent for one
+cancelled by the second write).
+
+Memory: a block is two styles of 1512 bytes plus the lists they name, and
+an element keeps at most the blocks its live records refer to (two while
+a reversed transition runs); nothing on an element without a record.
+
+Allocation (ruled, § 14 Q2): a block when transitions start on an element
+(an event, not a frame or a layout); the timeline's records as it
+allocates CSS animation records, one per record per layout, and only
+while there are records. **A tick allocates nothing.** A layout with no
+transition record and no element with a transition allocates nothing for
+transitions. T2's As built states the allocations one layout makes for N
+live records.
+
+## 5. The rules at a style change event
+
+At each style change event, for each element the layout restyles and each
+longhand `p` its after-change `transition-property` names (the last
+matching item wins, a shorthand names its longhands, `all` names every
+animatable longhand, an alias names its standard longhand, an unknown name
+names nothing), Transitions 1 § 3 in yonder's words (`transition.c`):
+
+1. **Start** when `p` has no running record, the before and after values
+   differ (`same_value`) and interpolate (`mix_prop` says when a pair is
+   discrete: it then reports so instead of flipping), the item's combined
+   duration (`max(duration, 0) + delay`) is above 0, and no finished
+   record of `p` has the after-change value as its end. The new record:
+   start value the before-change value, end value the after-change value,
+   reversing-adjusted start value the start value, factor 1, pending
+   (§ 7). With animations off it is born finished instead (§ 6).
+2. A finished record whose end value differs from the after-change value
+   is dropped.
+3. A running record of a property no longer named is **cancelled**
+   (Chrome c05).
+4. A running record whose end value differs from the after-change value:
+   - (4a) **cancelled**, nothing started, when its current value equals
+     the after-change value, or the two do not interpolate, or the combined
+     duration is 0 or less (Chrome c08: the read made a transition from 1
+     to 0, the write back to 1 cancels it at its start value);
+   - (4b) else **reversed** when its reversing-adjusted start value equals
+     the after-change value: cancelled, and a new record from its current
+     value to the after-change value, reversing-adjusted start value its
+     end value, factor `clamp(|eased progress(now) x old factor + 1 - old
+     factor|, 0, 1)`, duration x factor, a negative delay x factor;
+   - (4c) else **retargeted**: cancelled, and a new record from its
+     current value with factor 1.
+5. A running record whose end value is the after-change value goes on,
+   whatever happened to the transition's other longhands: a change of the
+   `transition-*` values does not touch a running transition.
+
+Elements that stop running transitions (removed from the document,
+styled `display: none`, or inside such an element) cancel their running
+records when the layout ends its timeline (`f_timeline_end`, which finds
+their records unmet): Chrome c06 and c19 send `transitioncancel`, at the
+removed element itself.
+
+### The lifecycle of one transition
+
+States: NONE (no record), PENDING (made, no frame has given it a start
+time), DELAY (started, the delay not run), RUNNING (in its active
+interval; a reversed transition is a running one whose factor is below 1),
+FINISHED (past its end, kept until a layout at its end is shown),
+CANCELLED (kept until the next frame's update). Events are listed in the
+order sent; "run, start" means both at that frame's update.
+
+| What happens | NONE | PENDING | DELAY | RUNNING | FINISHED | CANCELLED |
+|---|---|---|---|---|---|---|
+| The value changes to a new value | Rule 1: PENDING; at the next frame run (and start, with no positive delay) | Retargeted (4c): this CANCELLED, a new PENDING; cancel, then run, start | Retargeted: cancel (elapsed 0), then run of the new | Retargeted: cancel (elapsed = active time), then run, start of the new (Chrome c20 sees only the last of two writes in one task) | Rule 2 drops it; rule 1 starts a new: run, start | Rule 1 as from NONE |
+| The value changes back to the start value | — | Cancelled (4a: its current value is still its start value): run, start (with no positive delay), cancel; nothing new (Chrome c08) | Cancelled (4a, the same reason): cancel, elapsed 0; nothing new | Reversed (4b): cancel, then run, start of the shortened one; its end's `elapsedTime` is the shortened duration (Chrome c04: 0.1833 for a reverse at 183 ms of 400; c27: reversed twice, factor 0.8335) | Rule 1 starts a new one back | as NONE |
+| The property leaves `transition-property` (or `transition: none`) | — | CANCELLED: run, start (with no positive delay), cancel | CANCELLED: cancel | CANCELLED: cancel (Chrome c05) | dropped at the next layout, nothing sent | — |
+| The duration becomes 0, value unchanged | — | goes on | goes on | goes on (rule 5) | — | — |
+| The duration is 0 and the value changes | nothing starts | cancelled (4a) | cancelled: cancel | cancelled: cancel | dropped | — |
+| The value changes between values that do not interpolate | nothing starts, the value jumps (Chrome c12 `float`, c17 `width: auto` to a length) | cancelled (4a) | cancelled: cancel | cancelled: cancel | dropped | — |
+| The element leaves the document | — | CANCELLED | CANCELLED: cancel | CANCELLED: cancel, at the removed element (Chrome c19) | dropped, nothing sent | its cancel is still sent |
+| `display: none` on it or an ancestor | — | CANCELLED | CANCELLED: cancel | CANCELLED: cancel (Chrome c06) | dropped | sent |
+| `display: none` to shown, with a change | nothing starts (Chrome c07) | — | — | — | — | — |
+| A script cancels its `CSSTransition` (T4) | — | CANCELLED: cancel | CANCELLED: cancel | CANCELLED: cancel | nothing sent (§ 7) | — |
+| The zoom changes | nothing starts | FINISHED at once: run, start, end (full duration) | FINISHED: start, end | FINISHED: end (full duration) | — | — |
+| The document goes away (navigation, a frame's document replaced) | — | the timeline goes with the page: no events | no events | no events | — | unsent events are dropped |
+| The window is covered, then shown | — | stays PENDING: no frame, no start | the clock runs on | the clock runs on; the first frame after shows its value now, and its update sends what was crossed, in order (for one finished while covered: start, end) | — | sent at the first frame |
+| yonder's animations are off when it would start | born FINISHED (§ 6): run, start, end (full duration) at the next frame | — | — | — | — | — |
+| yonder's animations are turned off while it runs | — | FINISHED at once: run, start, end | FINISHED: start, end | FINISHED: end | — | — |
+
+yonder keeps no page to bring back: going back loads the document anew,
+whose first layout starts nothing. The covered window is the nearest case
+yonder has, and its row is above.
+
+## 6. What a style change event is in yonder
+
+**A layout is a style change event when its caller says so**: yonder
+passes the tree on screen as `flow_env_t.transitions_from`, and NULL
+otherwise. NULL means this layout starts, reverses and cancels nothing,
+and carries the running records as they are (ruled, § 14 Q6: the caller
+says; the layout-reason tags, `lt_why`, are a record and not a switch).
+
+- **Yes**: the layout of a script's changes (`script_rebuild`, at a task's
+  end or a read's), a layout after a resize of the window or a frame's box
+  (Chrome transitions a value in `vw` on a resize), and the animations'
+  own layouts (harmless: nothing the cascade gives changed).
+- **No**: a page's first layout; a layout that lays in a sheet the parser
+  found (below); a change of zoom; measurements and other layouts of a
+  page not on screen.
+- **One task's writes are one change**: they reach the layout together
+  (Chrome c09: `opacity: 0` then `opacity: 1` with no read between starts
+  nothing; c20: `0.5` then `0` fades to 0 from 1).
+
+### Sheets: the parser's and a script's
+
+A sheet the parser found, arriving after the first layout, starts nothing
+(PILE3.md G4: a sheet that arrives late does not fade the page in). A
+sheet a script adds or changes is a script's change and does start
+transitions, as in other browsers: a `<style>` or `<link>` it inserts,
+`insertRule` and the other CSSOM edits, a constructed sheet it adopts, a
+`disabled` it flips.
+
+How they reach a layout: everything but a linked sheet's bytes is read
+when the staged rebuild builds its sheet table (`sheets_start` in
+`script_rebuild`, which reads the model's sheets, a `<style>`'s text as
+the CSSOM left it, and the adopted sheets), so it is in the layout of the
+script's change, which compares. A linked sheet's bytes arrive later
+(`sheet_arrived`), and the page on screen is laid out again then
+(`relayout`), a frame by `frame_owes`. The page arrives after its parse is
+over (`stream_finish`, then `arrive`, whose `sheets_start` builds the
+table the page arrives with). So the caller tells a linked sheet's
+arrival apart by where its entry came from:
+
+- A sheet entry is the **parser's** when it was gathered no later than
+  the gathering made when the document's parse ended: for the page on
+  screen, the table it arrived with; for a frame, whose sheets are
+  gathered again whenever its document changes (`frame_gather`, from the
+  frames' resources step), every gathering up to and including the one at
+  `frame_parse_over`. It keeps that mark when a later table reuses it
+  (`sheet_add` reuses by node). An entry a later gathering added (a staged
+  rebuild, or a frame's gathering after its parse, found a `<link>` the
+  table did not have) is a **script's**.
+- The Page counts the parser's sheets that became ready since its shown
+  tree was laid out. **A layout that lays in one or more of them passes
+  NULL**, whatever else reached it: when such a sheet and a script's
+  change reach one layout (a rebuild owed when the sheet arrives is paid
+  before any other layout of the page, and its staged table takes the
+  ready sheet), that layout starts none, and its styles
+  become the next layout's before-change style. A script's sheet arriving
+  alone gives a layout that compares.
+- A script's `<link>` inserted before the parse ended is in the arrival
+  table, so it counts as the parser's (booked, § 12).
+
+### Animations off: born finished
+
+Today a layout with yonder's animations off is handed no timeline
+(`page_lay_out`: `s_env.timeline = s_animations ? p->timeline : NULL`,
+`s_env.ticks` false), so no CSS animation runs, and the page keeps its
+timeline untouched (`motion_use`): turned on again, its animations are as
+far along as their start times say.
+
+With transitions, the layout is handed the timeline whatever the switch
+says, and a new `flow_env_t.animations` carries the switch:
+
+- **CSS animations keep today's behaviour**: `animate` runs them only with
+  `animations`, and a layout with it false carries every CSS animation
+  record into its timeline as it was (unmet but kept), so turned on again
+  they are as far along as their start times say. Ticks stay off with it.
+  Script effects run either way, as they do today.
+- **A transition that would start is born finished**: its record is made
+  FINISHED at the layout's time, its value the end value at once, nothing
+  drawn on the way. At the next frame's update it sends `transitionrun`,
+  `transitionstart` and `transitionend`, `elapsedTime` 0, 0 and the full
+  duration (a negative delay's run and start carry their `-delay`, as § 7
+  says).
+- **The switch turned off while transitions run** (`motion_use`'s
+  relayout) finishes them at once, the same way.
+- **One rule, three doors**: a transition finished at once (born finished,
+  the switch turned off, a zoom changed, ruled § 14 Q1) is one function of
+  `transition.c`; its record's end is the layout's time, and the frame
+  update's table (§ 7) sends what a record seen idle, or last seen before
+  or active, crosses into after.
+- **A frame comes for the events**: yonder's `animation_next` is not gated
+  by the switch, and the transitions' step is due at once while a
+  finished record is unreported and a page listens (§ 8).
+- **What it costs**: with animations off, a layout now builds a timeline
+  as it does with them on (the timeline object, its vectors and one record
+  per carried CSS animation or live transition), where today it builds
+  none. A page with neither animations nor transitions pays the empty
+  timeline.
+
+CSS animations' own gap with the switch off (`animationend` never sent,
+so a page waiting for it waits) is not this arc's: DEBTS.md gets a row.
+
+### A read between writes
+
+**A read between writes is a change** (Chrome c08 for `offsetWidth`, c09b
+for `getComputedStyle`: the first write's transition runs, starts and is
+cancelled by the second). A read that lays out already does it. A read
+N2 answers from the kept tree with only PAINT pending does not lay out,
+so `pending_judge` (pending.inc), which judges one element at a time,
+answers a pending inline write RESTYLE when (ruled, § 14 Q5):
+
+- the element written has the `transitions.runs` flag in its shown style, or a
+  live transition record (a record makes the element's `motion`, which
+  `pending_judge` already declines); or
+- the written longhand inherits (`garb_prop_inherited`) and any element of
+  the tree has the flag or a record: there a flag of the tree is the cheap
+  bound, since a descendant may transition the inherited value.
+
+Every other PAINT answer stands, so a page with one transition somewhere
+keeps N2 for the reads a script makes in a loop. pending.inc's comment on
+transitions becomes this rule. T2 measures it: the count of reads N2 still
+answers without a restyle on the tree's largest scripted page, before and
+after.
+
+**N1 declines** a restyle in place when any element it would restyle (an
+inheriting descendant as much as the written one) has an old or new style
+that names a transition with a combined duration above 0, or a transition
+record (N1 already declines an element with `motion`): writing the new
+value into the shown tree would show the end value with no transition,
+and the tree it writes into is the next layout's before-change style.
+
+### Frames
+
+Transitions work in frames as in the page on screen (ruled: a
+requirement, with proof in T2 and T3, § 13). CSS animations already do:
+a frame's document has its own timeline, its animations are laid out and
+ticked by the frames' motion (`frames_motion`, `frame_animations_tick`),
+and its binding has the CSS animations provider (scripts.c, the member's
+options, `opaque` the frame's document), so its events reach its own
+window. Transitions ride the same paths:
+
+- **Its own timeline, drawn in its own box.** A frame's document is a
+  Page of its own, with its own tree and its own timeline (`page_timeline`
+  in `frame_lay_out_run`), laid out by the frames' walk through the same
+  `page_lay_out`; its transitions' records live there and never in its
+  parent's, and their values are drawn in the frame's box as its CSS
+  animations' are.
+- **Its own window.** Its events are sent by its own update step, in its
+  own window (`yonder_frame_web_animations_update`, run in the root's
+  display frame by `frames_rendering_part`), to its own elements, and
+  bubble to its own document and window, where the path ends: nothing
+  reaches the parent's document or window.
+- **Its own style change events.** A change of the frame's document, made
+  by a script of the frame or by a script of a same-origin parent reaching
+  into it, is laid out by the frame's next layout, which restyles from the
+  frame's shown tree (`page_lay_out` with the frame's `Page.tree`): that
+  layout passes it as `transitions_from` and compares inside the frame. A
+  change of the frame's box by the parent (the parent's layout moved or
+  resized the `iframe`) reaches the frame as a layout of the frame's
+  document in a new box (`frame_view_found`); that layout compares too, so
+  a value in `vw` or a percentage of the frame's viewport transitions. In
+  the parent that change is whatever the parent's layout was. A frame's
+  first layout, and the first layout of a document that replaced the
+  frame's last one, start nothing.
+- **A frame not on screen.** Its pending records are given their start at
+  the display frame as anyone's (`flow_timeline_ready` runs for every Page
+  whose timeline holds a pending record, seen or not: it needs no layout),
+  so a running transition's clock runs whether or not it is seen; its
+  update step sends their events, since that step runs for every frame
+  whose step is due; its motion waits until it can be seen (`frames_motion`
+  passes over a frame `frame_place` refuses), and coming into view it is
+  brought to now before the paint (`frames_ticks_before_paint`), a
+  transition that ended meanwhile showing its end value.
+- **A frame of another origin** is served in its root's process like any
+  frame (yonder has no process per origin): its transitions run as a
+  same-origin frame's do, and only the parent's script reaching into its
+  document is refused.
+- **A document replaced, its window kept.** A frame's commit leaves the
+  old document (`frame_document_leave`), which frees its timeline: every
+  record goes, and no event is sent for any of them (the document has
+  gone, § 5). A window is kept across a commit only from its initial
+  document (libdom `keep_restless`), and is refused the keep while its
+  last step saw a CSS animation (`wa_nseen`); the transitions' seen table
+  joins that test (T3), so a kept window never carries a record of the
+  old document into the new one. The new document's first layout starts
+  nothing.
+
+## 7. The clock, the frame, and the numeric contract
+
+- **One clock: the face's**, in ms (`flow_env_t.now_ms`, yonder's
+  `animation_time_ms`: the open frame's time, else now), the clock CSS
+  animations and `document.timeline` already share. Record times are
+  doubles in ms, like the CSS animation records'.
+- **A new transition is pending until a frame**: Transitions 2 plays a
+  transition's `CSSTransition`, and a play waits for the next frame to
+  resolve its start time. Chrome (c01): 200 ms after the change, a 400 ms
+  linear fade reads 0.5417, so it started about 17 ms after, at the frame;
+  `getAnimations()` at once shows it running with `currentTime` 0 (c16).
+  While pending, a record is at local time 0: its start value, or with a
+  negative delay its value at `-delay`. At the frame, before the frame's
+  layout or tick, yonder calls `flow_timeline_ready(timeline, frame_ms)`,
+  which gives every pending record that start time (the shown timeline is
+  changed in place, as `flow_timeline_drive` changes it). The value at that
+  time is the one already shown, so nothing jumps. A pending record is due
+  at once (`flow_motion_due`), so a frame is asked for.
+- **Local time** = `(now - start) x rate`; the active interval is
+  `[delay, delay + duration x factor)`; the easing is applied to the
+  progress in it; before it, the start value (a transition fills
+  backwards: Chrome c02 reads 1 during a 300 ms delay); at and after its
+  end, the end value. A combined duration of 0 or less starts nothing; a
+  duration of 0 with a positive delay jumps at the delay's end (Chrome
+  c18: start and end at 207 ms, both with `elapsedTime` 0).
+- **A negative delay** starts the transition part way: its run and start
+  carry `elapsedTime = min(-delay, duration) / 1000` and its end comes
+  `duration + delay` after the start (Chrome c03: 0.2 for -200 ms, the end
+  200 ms after). A reversed transition's negative delay is multiplied by
+  the factor (rule 4b).
+- **The reversing-adjusted start value and the factor** follow rule 4b
+  exactly, the progress the old record's eased progress at the style
+  change's time (a pending record's progress is 0). Chrome c27 confirms the
+  arithmetic twice over: reversed at a quarter of the way (factor 0.25),
+  then reversed again a third of the way into that (factor 0.334 x 0.25 +
+  0.75 = 0.8335, a 333 ms end).
+- **Values** are on S8a's grids: lengths to 1/64 px, colours 8-bit
+  premultiplied, opacity to the thousandth, and the input domain clamps of
+  PILE3.md (times to +-1e12 ms).
+- **`elapsedTime`** is in seconds, the record's times in ms over 1000,
+  which with frame times in whole ms gives whole ms (Chrome's carries the
+  fractional ms of its own clock, 0.18330699993930755; the times are a
+  frame apart, not equal, and the lines compare all but times):
+
+| Event | `elapsedTime` | Scheduled at (the sort's time) |
+|---|---|---|
+| `transitionrun` | `min(max(-delay, 0), active duration)` | the start time |
+| `transitionstart` | the same | the start time + `max(delay, 0)` |
+| `transitionend` | the active duration (duration x factor) | its end |
+| `transitioncancel` | the active time at the cancel, clamped to the active interval; 0 for one cancelled pending or in its delay | the cancel's time |
+
+- **Which events a step sends** (Transitions 2 § 6.1, the phase table, by
+  the phase libdom last saw and the phase now: idle, before, active, after,
+  cancelled):
+
+| Last seen | Now | Sent |
+|---|---|---|
+| idle | before | run |
+| idle | active | run, start |
+| idle | after | run, start, end |
+| before | active | start |
+| before | after | start, end |
+| active | after | end |
+| active | before (a script's negative rate) | end |
+| after | active | start |
+| after | before | start, end |
+| before or active | cancelled | cancel |
+| after | cancelled | nothing (Transitions 2 § 6.1: only a transition neither idle nor after sends `transitioncancel`) |
+| idle (never seen) | cancelled | run, then start if it was in its active interval at the cancel, then cancel (Chrome c08) |
+
+- **The order of one frame's events** (ruled, § 14 Q3): by scheduled time,
+  then composite order for all four types, which puts transitions before
+  CSS animations, transitions in tree order of their elements, then the
+  order they were made, then the longhand's name by code point. Chrome
+  sends `transitionend`s in that order (c13, c14, c14b, c14c);
+  `transitionrun` and `transitionstart` it sends in another (c14c sends
+  the second element's first; c14 `width` before `opacity`), which yonder
+  does not copy.
+- **Events are sent at the frame's update** (`os64_dom_web_animations_update`,
+  where the CSS animation events are), never from inside a layout or a
+  script's read. After the step yonder calls `flow_timeline_settle`, which
+  marks the cancelled and finished records the step has seen as reported;
+  the next layout drops them.
+
+## 8. The events, the handlers, the legacy types
+
+- **The host lists transition records to libdom** as it lists CSS
+  animations (`os64_dom_css_animations_t`'s `at` gives a record with its
+  kind, longhand name, clock, state and cancel time), in composite order.
+- **libdom keeps a seen table of transitions only while a page listens**
+  for one of the four types or `webkitTransitionEnd`, by a listener or a
+  handler property, at any target (`os64_dom_listens` counts both). A
+  page that does not listen makes no table, no event and no step work for
+  transitions; the host's records are kept and settled all the same.
+  Listening that begins seeds the table with the phases records have,
+  sending nothing for the past, as the CSS animations' table does.
+- **`TransitionEvent`** (constructor with `propertyName`, `elapsedTime`,
+  `pseudoElement` and their defaults, Chrome s16), and the handler slots
+  `ontransitionrun`, `ontransitionstart`, `ontransitionend`,
+  `ontransitioncancel`, `onwebkitanimationstart`, `onwebkitanimationend`,
+  `onwebkitanimationiteration`, `onwebkittransitionend` on elements,
+  documents and windows (Chrome: all present, and own properties of the
+  window). The events bubble from the element to the window (Chrome c25
+  hears `window.ontransitionrun`).
+- **The legacy types** (DOM § 2.10, inner invoke): a trusted
+  `animationstart`, `animationend`, `animationiteration` or `transitionend`
+  that finds no listener of its type at an object (a handler property that
+  holds a function counts as one) is offered at that object again under
+  its legacy name, the event's `type` that name while its listeners run.
+  So `onwebkittransitionend` alone hears it (Chrome c24, as a
+  `TransitionEvent` of type `webkitTransitionEnd`), and with
+  `ontransitionend` set it does not (c23); a `transitionend` listener on
+  the document keeps the document's `webkitTransitionEnd` listener from
+  hearing it (c15). The legacy names count as listening for the standard
+  type's events (`css_listening` and its transition twin ask for them
+  too), so a page listening for a legacy name alone gets the events made,
+  and no page that listens for neither pays anything.
+
+## 9. Parsing and computing (Chrome's answers)
+
+From capture s01 to s16:
+
+- An element with nothing declared computes `transition` as `all`, the
+  longhands `all`, `0s`, `ease`, `0s`, `normal`.
+- The shorthand writes an item as its property, then the duration, the
+  easing and the delay, each left out when it is the initial value, the
+  property `all` left out when anything else is written (`all 3s` is
+  `3s`; `all 0s` is `all`), `allow-discrete` last when set:
+  `opacity 1s, transform 2s ease-in 0.5s`, `opacity 1s allow-discrete`.
+- The longhands keep their own list lengths in `getComputedStyle`
+  (`transition-duration: 1s, 2s` beside three properties stays `1s, 2s`);
+  the shorthand repeats them to the length of `transition-property`
+  (`opacity 1s, color 2s, width 1s`); the style declaration's shorthand of
+  such longhands is empty.
+- Times in seconds (`500ms` computes `0.5s`); a written order of
+  `500ms 1s ease opacity` computes `opacity 0.5s 1s`.
+- `none` is the whole value or nothing (`none, opacity 1s` is invalid;
+  `CSS.supports('transition-property', 'none, opacity')` is false).
+- An unknown name and `-webkit-transform` are kept as written; shorthand
+  names stay shorthand names (`border 1s, margin 2s`).
+- A negative time where the duration would be is taken as the delay:
+  `opacity -1s` computes duration `0s`, delay `-1s` (Chrome's reading,
+  ruled § 14 Q4).
+- `-webkit-transition` is the same property as `transition`;
+  `CSS.supports('transition-behavior', 'allow-discrete')` is true.
+
+From capture u01 to u32 (`t2.html`, for T1's parser):
+
+- A name is matched without case and written in its own spelling when the
+  browser reads it (`OPACITY` is `opacity`, `-WEBKIT-TRANSFORM` is
+  `-webkit-transform`, an alias stays the alias: `word-wrap`), and as
+  written otherwise (`FooBar`); a name may come twice.
+- The shorthand's parts come in any order (`linear 1s color` is
+  `color 1s linear`; `allow-discrete opacity` is valid), each at most once
+  (`opacity ease ease` and `opacity normal normal` are invalid); a time
+  needs its unit (`opacity 0` is invalid); a trailing comma is invalid; a
+  CSS-wide keyword is the whole value (`initial, opacity` is invalid); a
+  string is no name.
+- `none 1s` is valid and computes property `none`, duration `1s`.
+- No longhand inherits; `transition-duration` refuses a negative time,
+  `transition-delay` takes one.
+- There is no `-webkit-transition-behavior` (`CSS.supports` is false, and
+  no `webkitTransitionBehavior` member); the other four longhands have
+  their `-webkit-` names.
+- Chrome reads a time written as `calc()` (`calc(1s + 500ms)` is `1.5s`)
+  and writes a computed `step-start` as `steps(1, start)`; yonder does
+  neither (DEBTS.md, both booked with T1).
+
+## 10. What transitions cost
+
+### When nothing transitions
+
+What it is, by construction:
+
+- Parsing: the five longhands' lists on a style that declares none are
+  empty (no allocation); `flow_style_t` gains `flow_transitions_t`: five
+  list pointers, five counts and the `runs` flag, 64 bytes (a style is
+  1512).
+- The style pass: one flag test per restyled element; no lookup in the
+  shown tree, no scratch style, no comparison.
+- The timeline: no record, no block; a timeline with no transition record
+  skips the per-element lookup entirely (a count of the timeline's). With
+  animations off, the layout builds the empty timeline it builds with them
+  on (§ 6).
+- N2: one test of the written element's flag per judged write, and the
+  tree's flag for an inheriting longhand; N1: one test per element it
+  restyles.
+- libdom: no table, no event, nothing in the step.
+- Per frame: nothing.
+
+What gets measured, in T1 and again in T2, written in this file's As
+built: the host driver's style pass and whole layout of the tree's
+largest pages (`tools/pages/`), median of 20, before and after the slice,
+fenced and niced, beside the same for a page whose every element has
+`transition: all 0.2s` and no change (the worst case for parsing and the
+flag, still no comparison), and one that changes a class on 1000 such
+elements (the comparison's cost). T2 adds N2's count (§ 6).
+
+### While a transition runs
+
+A running transition costs what a CSS animation of the same longhand
+costs, because it is one in `FMotion`:
+
+- **No layout, a tick a frame** for the longhands that move in place
+  (`ticks_in_place`, motion.c): `transform`, `translate`, `rotate`,
+  `scale`, `transform-origin`, `opacity`, `background-color`,
+  `background-position-x`/`-y`, `background-size`, `mask-position-x`/`-y`,
+  `mask-size`, the four `border-*-color`s and `box-shadow`, when the
+  element meets the style pass's other conditions for ticking (`ticks()`
+  in style.c: no list refused, no text-clipped background, no picture
+  sized by it).
+- **A layout a frame, repainted in place**, for `color`,
+  `-webkit-text-fill-color`, `visibility`, `text-shadow` and the four
+  border radii (`repaints_in_place`): the layout is made, its paint is
+  only where the element draws.
+- **A layout a frame, and whatever it moves**, for every other longhand (a
+  height, a margin, a padding, a font size): on a page where one layout is
+  tens of ms, that is one such layout every frame for the transition's
+  duration, held to yonder's motion cost rule (`MOTION_COST_MS`,
+  `frame_plan_half_due`) as an animation's is: past it the motion
+  pauses, and the value catches up at the next layout that is made.
+
+**yonder's reading** (Ctrl+Shift+D) gains a `transitions:` line beside
+the motion lines: transitions started, finished, cancelled and born
+finished since the page arrived, the layouts and ticks made for them
+(motion layouts and ticks whose due came from a transition record), and
+the longest such layout. The counts are the timeline's (carried from
+timeline to timeline like its record ids), so a slow page's record says
+whether its transitions are what it spent its frames on.
+
+## 11. The capture
+
+`~/os64-opus-kit/transitions/captures/t1.html`, served from 127.0.0.1 by
+`serve.py` beside it and loaded in the kit's Chrome 159 (headless, its
+README's flags, real time), wrote `t1-chrome159.json` beside it: 30 cases
+each watched for 2.5 s with listeners for the four types, and 16
+computed-style facts. The cases this file cites by number (c01 to c27,
+s01 to s16) are that file's. `t2.html` beside it, the same way, wrote
+`t2-chrome.json`: 32 parsing facts for T1 (u01 to u32, § 9). What it
+settled is cited where it is used;
+what it did not cover (a transition on a pseudo-element, `@starting-style`,
+a zoom, a frame) is in § 12 or follows a ruling (§ 14).
+
+## 12. Booked, and what a page sees
+
+| Booked | What a page sees |
+|---|---|
+| Transitions of `::before` and `::after` (DEBTS.md's pseudo-element row) | Their values change at once and no event is sent |
+| `transition-behavior: allow-discrete` and `@starting-style` | The value is parsed and computed; a discrete property, and an element's first style, change at once |
+| A script's `<link>` inserted before the parse ended (§ 6) | Counted as the parser's: its arrival after the first layout starts nothing |
+| A property whose CSS animation ends at the same change that names its transition (ruled, § 14 Q7) | It jumps from the value underneath, where Chrome starts from the animation's value at that moment (§ 3) |
+| Two cancelled transitions of one property between two frames | Only the later one's run, start and cancel are sent (a record per element and longhand waits for the frame) |
+| A zoom during a transition (ruled, § 14 Q1) | It finishes at once: the end value, `transitionend` with the full duration, where Chrome's goes on |
+| CSS animations with yonder's animations off (DEBTS.md row) | No `animationend`, so a page waiting for it waits |
+| A transition through `auto` (`interpolate-size`) | Discrete: nothing starts (Chrome does the same without `interpolate-size`) |
+| `transition-*` on the SVG documents yonder shows as pages | As the HTML page's, untested |
+
+DEBTS.md's row "There are no CSS transitions" goes in the slice that makes
+it false (T2 for the running half, T3 for the events), with these rows
+written in its place.
+
+## 13. The slices
+
+T1, T2, T3, T4, in that order. T3 is the slice the stalled pages wait
+for, so nothing goes before it that it does not need. Each slice is
+buildable, testable and reviewable alone; each ends with its host tests
+and its mutants written (run on the architect's word only), and writes
+its As built here.
+
+T3 is built in two parts: the names (the legacy types, the handler
+properties, `TransitionEvent`, `css_listening` counting a legacy name)
+beside T1 and T2, on a branch of their own, by § 8's rules; the events
+made from records after T2, on top of that branch.
+
+- **T1. Parse and compute.** libgarb's five longhands, the shorthand, the
+  `-webkit-` twins and `CSS.supports`; the lists on `flow_style_t`;
+  `computed.c`; DEBTS.md row 613's shorthand for `transition`. Proof: the
+  garb host suite, libflow `--computed` cases from § 9, and motion.html's
+  `computed transition`, `CSS.supports` and `style.WebkitTransition` lines
+  agreeing with Chrome. Nothing moves yet.
+- **T2. Transitions run.** `transition.c`'s rules, the records and blocks
+  on the timeline, transitions in `FMotion` (values drawn, laid out, ticked
+  in place when the tick set allows, answered by `getComputedStyle`),
+  `transitions_from` and yonder's choice of style change events (sheets
+  included), `flow_env_t.animations` and born finished, finishing at once
+  on a zoom, pending starts and `flow_timeline_ready` (frames included),
+  N2's per-element RESTYLE and N1's decline, the reading's `transitions:`
+  line. Proof: host tests of every row of § 5's table as a sequence of
+  layouts at given times (`tools/test_libflow_transitions.inc`);
+  `tools/pages/transitions.html` with a reversal, a read between writes, a
+  cancel, two longhands of two durations, a delay, `transition: none` and
+  `all`, judged by eye in QEMU, with animations on and off, and a frame
+  case: the same transition inside an iframe, judged by eye beside the
+  one in the parent, started by the frame's script, by the parent's
+  script reaching into the frame, and by the parent resizing the frame
+  (a value in `vw`); host tests of a frame's layouts (its own timeline,
+  its box change comparing, its parent's timeline untouched, a frame not
+  on screen keeping its clock, a replaced document leaving no record);
+  the frames door suite (`tools/test_dom_frames_door.c`) run; motion.html's
+  `opacity on the way` line; N2's count and the allocations for N records
+  in the As built.
+- **T3. Events, handlers, legacy types.** The host's transition records
+  to libdom, the seen table, the phase table, the sort, `TransitionEvent`,
+  the handler slots, the legacy types and their four handlers (which
+  serve CSS animations as much as transitions), and the events of born
+  finished and finished-at-once records. Proof: libdom host tests
+  (`test_dom_webanimation.inc`'s shape) of the phase table and the order;
+  libdom tests that send the events inside a frame's document and check
+  that none reaches the parent's document or window, and that a kept
+  window refuses the keep while its transitions' table holds a record;
+  the frames door suite run; motion.html's transition and animation event
+  lines; WPT `css/css-transitions` added to `tools/wpt_fetch.sh` with its
+  expectations written.
+- **T4. `CSSTransition` in `getAnimations()`.** The records as
+  `CSSTransition`s in composite order, `transitionProperty`, and a script's
+  pause, seek, finish and cancel through `flow_timeline_drive` (a cancelled
+  one stays cancelled through later layouts, and sends `transitioncancel`
+  unless it had finished). Proof: libdom host tests; WPT
+  `getAnimations.html` un-excluded in
+  `tools/wpt/expected/web-animations.txt` (its "Triggers a style change
+  event" test waits for a `transitionrun`, which T3 sends).
+
+## 14. Rulings
+
+The architect's review of the first draft
+(`~/os64-opus-kit/transitions/DESIGN_REVIEW_1.md`) accepted the
+architecture and asked for six changes, all made above: animations off
+gives transitions born finished (§ 6); N2's test is per element (§ 6); a
+script's sheet compares and only a parser's sheet does not (§ 6); a
+finished transition that is cancelled sends nothing (§ 7); what frames
+get (§ 6); what a running transition costs, and the reading's line
+(§ 10). The questions of the first draft were ruled:
+
+- **Q1, a zoom change during a transition**: it finishes at once, its end
+  value, `transitionend` with the full duration; the same move as born
+  finished (§ 6).
+- **Q2, allocation**: the timeline's way (one allocation per record per
+  layout, only while there are records); a tick allocates nothing, and
+  T2's As built states the allocations one layout makes for N records.
+- **Q3, the order of one frame's events**: the spec's composite order for
+  all four types (§ 7).
+- **Q4, `transition: opacity -1s`**: Chrome's reading, the negative time
+  is the delay (§ 9).
+- **Q5, N2's test**: per element, with the tree's flag only for an
+  inheriting longhand (§ 6).
+- **Q6, which layouts compare**: the caller says (§ 6), sheets as § 6's
+  "the parser's and a script's" says.
+- **Q7, animated properties**: not compared on either side (§ 3); the
+  ending-animation edge booked (§ 12).
+- **Q8, `CSSTransition`**: built, as T4, last.
+- **Frames** (Chris's ruling, on top of the review): transitions work in
+  frames, not only described there: a frame's own timeline, box, events
+  and window, its own style change events (§ 6, Frames), proved in T2 and
+  T3 (§ 13).
+
+## 15. As built
+
+### T1, parse and compute
+
+- **libgarb** (`props.c`, `values.h`, `cascade.c`): the five longhands sit
+  in `garb_prop_t` right after the animation longhands, so the range
+  `GARB_ANIMATION_NAME..GARB_TRANSITION_BEHAVIOR` is what no animation sets
+  (`motion.c` `animatable`) and, but for `animation-timing-function` (a
+  keyframe's own easing), what no keyframe keeps (`garb_key_dropped`).
+  `transition-property` is a list of STRING names, `prop_spelling` giving
+  a known name (an alias included) in the table's
+  spelling and any other as written, or `all` as a keyword, or `none`
+  alone. The shorthand is `transition_one` (parts in any order, each once,
+  the time rule of § 9) and `transition` (the five lists).
+  `-webkit-transition`, `-webkit-transition-property`,
+  `-webkit-transition-duration`, `-webkit-transition-timing-function` and
+  `-webkit-transition-delay` are aliases.
+- **libflow**: `flow_style_t.transitions` is `flow_transitions_t`, the five
+  lists each at its own declared length (a reader cycles them, as Chrome's
+  computed lists do, s07), and `runs`, set in `finish()`: some item's name
+  is not `none` (the initial list is `all`; an unknown name counts too, so
+  the flag may say yes for names that name nothing) and has
+  `max(duration, 0) + delay > 0`, the lists cycled to the names' count.
+  That flag is the one test § 10 promises T2's style pass for an element
+  with no live transition record; an element with one is visited whatever
+  its new style says, since a style that names no transition cancels it
+  (§ 5, rules 3 and 4a). The style is
+  1512 bytes (was 1448). `style_copy.inc` copies and compares the lists
+  like every other list; `computed.c` writes the five longhands.
+- **libdom** (`view.c`): `getComputedStyle(...).transition` is written from
+  the five computed texts, an item at a time (`transition_value`, Chrome's
+  rule from § 9: the lists cycled to the property count, a part left out
+  when initial, the duration kept when a delay follows, `all` left out when
+  anything else is written).
+- **Booked** (DEBTS.md): a time written as `calc()` is invalid (Chrome
+  reads it); a computed `step-start` reads `steps(1, jump-start)` (Chrome
+  writes `steps(1, start)`). Row 613 now lists `transition` among the
+  shorthands written out.
+- **Proved by**: the garb host suite (`declarations.txt`'s Transitions
+  section, the keyframes page that drops transition longhands); libflow
+  `--computed` (the computed lists, the heir's initial values, and every
+  case of `runs`); libflow's restyle cases (a kept style's lists copied, a
+  change of delay alone not taken for no change); the DOM host suite
+  (`test_dom_view.inc`'s captured shorthand cases, `test_dom_modern.inc`'s
+  `CSS.supports` and accessor facts, u31 and u32). motion.html's lines were
+  not run: they need yonder in QEMU, and the facts they check are the host
+  cases above. Mutants are written, not run: `test_garb_mutants.py`'s
+  Transitions block and `test_dom_mutants.py`'s `view` set.
+- **What it costs** (§ 10's first reading; host, `-O2`, no sanitizers,
+  800x600, `f_style_build` and `flow_layout`, the median of 20 a round,
+  five rounds interleaved before and after on one fenced CPU; the minimum
+  and the median of the rounds, in µs):
+
+  | Page | Style, before | Style, after | Layout, before | Layout, after |
+  |---|---|---|---|---|
+  | lamplighter | 34 / 35 | 35 / 36 | 126 / 128 | 127 / 131 |
+  | js-bench-startup | 529 / 546 | 533 / 572 | 9425 / 9549 | 9553 / 10241 |
+  | 3000 elements, no transition | 3845 / 4452 | 3860 / 3921 | 12013 / 13386 | 11790 / 12145 |
+  | `div,p,span{transition:all 0.2s}`, 3000 elements | 2657 / 2789 | 3628 / 3734 | 10364 / 11314 | 11707 / 11914 |
+
+  A page without transitions is within the noise. The last page costs
+  about 0.3 µs a styled element for five lists, what any declared list
+  longhand costs (it lands beside the 3000-element page, which declares
+  one inherited colour); before T1 its `transition` was dropped unread,
+  which is why it was the cheaper page then. Comparing styles at a change
+  is T2's, and is measured there.

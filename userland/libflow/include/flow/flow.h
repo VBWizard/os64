@@ -614,6 +614,30 @@ typedef struct {
     int32_t nname, nduration, ndelay, neasing, niterations, ndirection, nfill, npaused;
 } flow_animations_t;
 
+// Each `transition-*` longhand's list as computed (TRANSITIONS.md): what
+// each transition names (`text` NULL for `none`, which is only ever the
+// list's one item; `all` and a name libgarb reads in its lowercase
+// spelling, any other name as written), durations and delays in
+// milliseconds, easings, and whether a discrete property transitions
+// (`allow-discrete`). A list whose count is 0 stands for the property's
+// initial value, one item long. `runs`: some item's name is not `none`
+// (`all`, a known name or an unknown one: it may say yes for a list whose
+// names name nothing) and its combined duration (`max(duration, 0) +
+// delay`) is above 0, each list repeated to `transition-property`'s
+// length. A style without it starts no transition: at a style change an
+// element whose new style lacks it and that has no live transition record
+// is compared no further, while one with a live record is visited whatever
+// its new style says, since that record may be cancelled (TRANSITIONS.md
+// § 3, § 5).
+typedef struct {
+    const flow_name_t *property;
+    const double *duration, *delay;
+    const garb_easing_t *easing;
+    const bool *allow_discrete;
+    int32_t nproperty, nduration, ndelay, neasing, nbehavior;
+    bool runs;
+} flow_transitions_t;
+
 // One animation, the `i`th `animation-name` names: each list repeated to
 // that list's length or cut to it (Values 4's coordinated lists).
 typedef struct {
@@ -912,6 +936,9 @@ typedef struct {
     // style's and living as long as it does, and `will-change`'s
     // FLOW_WILL_* bits.
     flow_animations_t animations;
+    // Transitions (TRANSITIONS.md): the `transition-*` lists, the style's
+    // and living as long as it does.
+    flow_transitions_t transitions;
     uint8_t will_change;
     // Not a property: of FLOW_WILL_*, what an animation that is current or
     // in effect animates (Web Animations 1 § 5.6) — which acts as if

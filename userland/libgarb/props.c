@@ -185,6 +185,11 @@ static const Prop kProps[GARB_NPROPS] = {
     [GARB_ANIMATION_PLAY_STATE] = {"animation-play-state", false, false},
     [GARB_ANIMATION_DELAY] = {"animation-delay", false, false},
     [GARB_ANIMATION_FILL_MODE] = {"animation-fill-mode", false, false},
+    [GARB_TRANSITION_PROPERTY] = {"transition-property", false, false},
+    [GARB_TRANSITION_DURATION] = {"transition-duration", false, false},
+    [GARB_TRANSITION_TIMING_FUNCTION] = {"transition-timing-function", false, false},
+    [GARB_TRANSITION_DELAY] = {"transition-delay", false, false},
+    [GARB_TRANSITION_BEHAVIOR] = {"transition-behavior", false, false},
     [GARB_WILL_CHANGE] = {"will-change", false, false},
     [GARB_CURSOR] = {"cursor", true, true},
     [GARB_USER_SELECT] = {"user-select", false, true},
@@ -604,6 +609,8 @@ static const char *const kDirection[] = {"normal", "reverse", "alternate", "alte
                                          NULL};
 static const char *const kPlayState[] = {"running", "paused", NULL};
 static const char *const kFillMode[] = {"none", "forwards", "backwards", "both", NULL};
+// Transitions 2 § 3: whether a discrete property transitions.
+static const char *const kBehavior[] = {"normal", "allow-discrete", NULL};
 // CSS UI 4 § 5.1.1: the shapes a cursor names.
 static const char *const kCursor[] = {
     "auto", "default", "none", "context-menu", "help", "pointer", "progress", "wait", "cell",
@@ -2371,6 +2378,10 @@ typedef enum {
     G_EASING,               // <easing-function>
     G_ITERATIONS,           // infinite | <number [0,∞]>
     G_ANIM_KEYWORD,
+    // A transition's (Transitions 1 § 2): what it names, read whole as a
+    // list, and its duration, a list item each.
+    G_TRANS_PROPERTY,       // none | [all | <custom-ident>]#
+    G_TRANS_DURATION,       // <time [0s,∞]>
     G_WILL_CHANGE,          // auto | <animateable-feature>#
     G_CURSOR,               // [[<url> | image-set()] [<x> <y>]?,]* <keyword>
     G_SPACING_TEXT,         // normal | <length>, a unitless one in quirks
@@ -2505,6 +2516,11 @@ static const Longhand kLonghands[] = {
     {GARB_ANIMATION_DIRECTION, G_ANIM_KEYWORD, kDirection},
     {GARB_ANIMATION_PLAY_STATE, G_ANIM_KEYWORD, kPlayState},
     {GARB_ANIMATION_DELAY, G_DELAY, NULL}, {GARB_ANIMATION_FILL_MODE, G_ANIM_KEYWORD, kFillMode},
+    {GARB_TRANSITION_PROPERTY, G_TRANS_PROPERTY, NULL},
+    {GARB_TRANSITION_DURATION, G_TRANS_DURATION, NULL},
+    {GARB_TRANSITION_TIMING_FUNCTION, G_EASING, NULL},
+    {GARB_TRANSITION_DELAY, G_DELAY, NULL},
+    {GARB_TRANSITION_BEHAVIOR, G_ANIM_KEYWORD, kBehavior},
     {GARB_WILL_CHANGE, G_WILL_CHANGE, NULL},
     {GARB_CURSOR, G_CURSOR, kCursor}, {GARB_USER_SELECT, G_KEYWORDS, kUserSelect},
     {GARB_WORD_BREAK, G_KEYWORDS, kWordBreak}, {GARB_OVERFLOW_WRAP, G_KEYWORDS, kOverflowWrap},
@@ -3314,6 +3330,60 @@ static bool will_change(Sets *s, VCur *c, garb_val_t *out)
     return layers_done(s, &list, out);
 }
 
+static const char *prop_spelling(const char *name, size_t len);
+
+// One item of what a transition names (Transitions 1 § 2.1): `all`, or an
+// identifier but none and the ones a <custom-ident> may not be. A name
+// this library reads by any spelling (garb_prop_name_at's) is kept in its
+// table's spelling, lowercase, so that what `getComputedStyle` writes and
+// what a transition matches agree whatever case the page wrote (Chrome
+// writes `OPACITY` as `opacity`, an alias as the alias); any other is kept
+// as written, since a name nobody reads is compared as it was written.
+static bool transition_property_one(VCur *c, garb_val_t *out)
+{
+    const garb_value_t *t = vc_peek(c);
+    if (t == NULL || t->kind != GARB_IDENT || ieq(t->text, t->len, "none"))
+        return false;
+    for (int k = 0; kNotCustom[k] != NULL; k++)
+        if (ieq(t->text, t->len, kNotCustom[k]))
+            return false;
+    c->i++;
+    if (ieq(t->text, t->len, "all")) {
+        *out = kw("all");
+        return true;
+    }
+    const char *known = prop_spelling(t->text, t->len);
+    os64_memset(out, 0, sizeof(*out));
+    out->kind = GARB_V_STRING;
+    out->text = known != NULL ? known : t->text;
+    out->len = known != NULL ? os64_strlen(known) : t->len;
+    return true;
+}
+
+// `transition-property` (Transitions 1 § 2.1): none alone, or a list of
+// what each transition names.
+static bool transition_properties(Sets *s, VCur *c, garb_val_t *out)
+{
+    const garb_value_t *t = vc_peek(c);
+    if (t != NULL && t->kind == GARB_IDENT && ieq(t->text, t->len, "none")) {
+        c->i++;
+        *out = kw("none");
+        return vc_done(c);
+    }
+    Layers list = {0};
+    for (;;) {
+        garb_val_t one;
+        if (!transition_property_one(c, &one) || !layers_add(s, &list, &one)) {
+            os64_free(list.v);
+            return false;
+        }
+        if (vc_peek(c) == NULL || vc_peek(c)->kind != GARB_COMMA)
+            break;
+        c->i++;
+    }
+    return layers_done(s, &list, out);
+}
+
 // The most items one `content` value is read with; a value with more is
 // invalid.
 #define CONTENT_ITEMS_MAX 32
@@ -3544,7 +3614,8 @@ static bool layered(const Longhand *l)
            l->g == G_BG_POS_Y || l->g == G_BG_SIZE || l->g == G_BG_BOX || l->g == G_MASK_KEYWORD ||
            l->g == G_MASK_LEGACY ||
            l->g == G_ANIM_NAME || l->g == G_DURATION || l->g == G_DELAY ||
-           l->g == G_EASING || l->g == G_ITERATIONS || l->g == G_ANIM_KEYWORD;
+           l->g == G_EASING || l->g == G_ITERATIONS || l->g == G_ANIM_KEYWORD ||
+           l->g == G_TRANS_DURATION;
 }
 
 // One number of a <ratio> (Values 4 § 5.7): <number [0,∞]>, a calc()
@@ -4021,6 +4092,8 @@ static bool longhand_one(Sets *s, VCur *c, const Longhand *l, garb_val_t *out)
         }
         return vc_time(c, false, out);
     case G_DELAY: return vc_time(c, true, out);
+    case G_TRANS_DURATION: return vc_time(c, false, out);
+    case G_TRANS_PROPERTY: return transition_properties(s, c, out);
     case G_EASING: return easing(s, c, out);
     case G_ITERATIONS: return iterations(s, c, out);
     case G_WILL_CHANGE: return will_change(s, c, out);
@@ -4068,7 +4141,7 @@ typedef enum {
     SH_BACKGROUND_POSITION, SH_FONT, SH_LIST_STYLE, SH_TEXT_DECORATION, SH_OVERFLOW, SH_INSET,
     SH_FLEX, SH_FLEX_FLOW, SH_GAP,
     SH_GRID_COLUMN, SH_GRID_ROW, SH_GRID_AREA, SH_PLACE_ITEMS, SH_PLACE_SELF, SH_PLACE_CONTENT,
-    SH_BORDER_RADIUS, SH_ANIMATION, SH_OUTLINE, SH_MASK, SH_MASK_POSITION,
+    SH_BORDER_RADIUS, SH_ANIMATION, SH_TRANSITION, SH_OUTLINE, SH_MASK, SH_MASK_POSITION,
     // CSS Logical 1's flow-relative pairs, each a start and an end.
     SH_MARGIN_INLINE, SH_MARGIN_BLOCK, SH_PADDING_INLINE, SH_PADDING_BLOCK, SH_INSET_INLINE,
     SH_INSET_BLOCK, SH_BORDER_INLINE, SH_BORDER_BLOCK, SH_BORDER_INLINE_WIDTH,
@@ -4094,7 +4167,8 @@ static const struct { const char *name; Shorthand sh; bool modern; } kShorthands
     {"grid-area", SH_GRID_AREA, false},
     {"place-items", SH_PLACE_ITEMS, false}, {"place-self", SH_PLACE_SELF, false},
     {"place-content", SH_PLACE_CONTENT, false}, {"border-radius", SH_BORDER_RADIUS, false},
-    {"animation", SH_ANIMATION, false}, {"outline", SH_OUTLINE, true},
+    {"animation", SH_ANIMATION, false}, {"transition", SH_TRANSITION, false},
+    {"outline", SH_OUTLINE, true},
     {"mask", SH_MASK, true}, {"mask-position", SH_MASK_POSITION, true},
     {"margin-inline", SH_MARGIN_INLINE, true}, {"margin-block", SH_MARGIN_BLOCK, true},
     {"padding-inline", SH_PADDING_INLINE, true}, {"padding-block", SH_PADDING_BLOCK, true},
@@ -4150,6 +4224,13 @@ static const garb_prop_t kAnimationProps[] = {
 };
 enum { A_NAME, A_DURATION, A_EASING, A_COUNT, A_DIRECTION, A_PLAY, A_DELAY, A_FILL, A_N };
 
+// What `transition` sets, in the order libgarb lists the longhands.
+static const garb_prop_t kTransitionProps[] = {
+    GARB_TRANSITION_PROPERTY, GARB_TRANSITION_DURATION, GARB_TRANSITION_TIMING_FUNCTION,
+    GARB_TRANSITION_DELAY, GARB_TRANSITION_BEHAVIOR,
+};
+enum { T_PROPERTY, T_DURATION, T_EASING, T_DELAY, T_BEHAVIOR, T_N };
+
 // The longhands a shorthand sets, for a CSS-wide keyword to reach them all.
 static int shorthand_longhands(Shorthand sh, garb_prop_t *out)
 {
@@ -4201,6 +4282,7 @@ static int shorthand_longhands(Shorthand sh, garb_prop_t *out)
     case SH_PLACE_CONTENT: out[n++] = GARB_ALIGN_CONTENT; out[n++] = GARB_JUSTIFY_CONTENT; break;
     case SH_BORDER_RADIUS: for (int k = 0; k < 4; k++) out[n++] = (garb_prop_t)(GARB_BORDER_TOP_LEFT_RADIUS + k); break;
     case SH_ANIMATION: for (int k = 0; k < A_N; k++) out[n++] = kAnimationProps[k]; break;
+    case SH_TRANSITION: for (int k = 0; k < T_N; k++) out[n++] = kTransitionProps[k]; break;
     case SH_OUTLINE:
         out[n++] = GARB_OUTLINE_WIDTH; out[n++] = GARB_OUTLINE_STYLE; out[n++] = GARB_OUTLINE_COLOR;
         break;
@@ -4309,6 +4391,90 @@ static bool animation(Sets *s, VCur *c)
         garb_val_t list;
         if (ok && layers_done(s, &lists[k], &list))
             set(s, kAnimationProps[k], &list);
+        else
+            ok = false;
+        os64_free(lists[k].v);
+        lists[k] = (Layers){0};
+    }
+    return ok;
+}
+
+// One transition of `transition` (Transitions 1 § 2.5, 2 § 3), its parts
+// in any order, each at most once: what it names (none too, which the
+// list allows only alone), an easing, a behavior, and up to two times. A
+// time is the duration while the duration is not given and the time is not
+// negative, else the delay (Chrome reads `opacity -1s` as a delay of -1s,
+// TRANSITIONS.md § 9). A keyword an easing or a behavior takes is theirs,
+// so no transition names a property `ease` or `normal`. What it leaves out
+// is the longhand's initial value.
+static bool transition_one(Sets *s, VCur *c, garb_val_t v[T_N], bool *none)
+{
+    bool have[T_N] = {false};
+    garb_val_t zero = {0};
+    zero.kind = GARB_V_TIME;
+    zero.unit = GARB_U_S;
+    v[T_PROPERTY] = kw("all");
+    v[T_DURATION] = zero;
+    v[T_EASING] = kw("ease");
+    v[T_DELAY] = zero;
+    v[T_BEHAVIOR] = kw("normal");
+    *none = false;
+    while (vc_peek(c) != NULL && vc_peek(c)->kind != GARB_COMMA) {
+        garb_val_t one;
+        const char *k;
+        const garb_value_t *t = vc_peek(c);
+        int got = -1;
+        if (vc_time(c, true, &one)) {
+            got = !have[T_DURATION] && one.number >= 0 ? T_DURATION : T_DELAY;
+        } else if (easing(s, c, &one)) {
+            got = T_EASING;
+        } else if ((k = vc_keyword(c, kBehavior)) != NULL) {
+            got = T_BEHAVIOR;
+            one = kw(k);
+        } else if (t->kind == GARB_IDENT && ieq(t->text, t->len, "none")) {
+            c->i++;
+            got = T_PROPERTY;
+            one = kw("none");
+            *none = true;
+        } else if (transition_property_one(c, &one)) {
+            got = T_PROPERTY;
+        }
+        if (got < 0 || have[got])
+            return false;
+        have[got] = true;
+        v[got] = one;
+    }
+    for (int k = 0; k < T_N; k++)
+        if (have[k])
+            return true;
+    return false;                       // a transition is at least one part
+}
+
+static bool transition(Sets *s, VCur *c)
+{
+    Layers lists[T_N];
+    os64_memset(lists, 0, sizeof(lists));
+    bool ok = true, none = false;
+    int32_t items = 0;
+    for (;;) {
+        garb_val_t v[T_N];
+        bool this_none;
+        ok = transition_one(s, c, v, &this_none);
+        none = none || this_none;
+        items++;
+        for (int k = 0; ok && k < T_N; k++)
+            ok = layers_add(s, &lists[k], &v[k]);
+        if (!ok || vc_peek(c) == NULL)
+            break;
+        c->i++;                         // the comma
+        if (vc_peek(c) == NULL)
+            ok = false;                 // a list may not end in one
+    }
+    ok = ok && !(none && items > 1);    // none is valid only alone
+    for (int k = 0; k < T_N; k++) {
+        garb_val_t list;
+        if (ok && layers_done(s, &lists[k], &list))
+            set(s, kTransitionProps[k], &list);
         else
             ok = false;
         os64_free(lists[k].v);
@@ -4484,6 +4650,7 @@ static bool shorthand(Sets *s, VCur *c, Shorthand sh)
     case SH_BACKGROUND: return background(s, c);
     case SH_MASK: return mask(s, c);
     case SH_ANIMATION: return animation(s, c);
+    case SH_TRANSITION: return transition(s, c);
     case SH_OUTLINE: return outline_shorthand(s, c);
     case SH_BORDER_INLINE: case SH_BORDER_BLOCK: {
         const garb_prop_t sides[2] = {sh == SH_BORDER_INLINE ? 3 : 0,
@@ -4666,6 +4833,13 @@ static const struct {
     {"-webkit-animation-play-state", "animation-play-state", false},
     {"-webkit-animation-delay", "animation-delay", false},
     {"-webkit-animation-fill-mode", "animation-fill-mode", false},
+    // Transitions 2's behavior came after the prefix: there is no
+    // -webkit-transition-behavior (Chrome 159 reads none).
+    {"-webkit-transition", "transition", false},
+    {"-webkit-transition-property", "transition-property", false},
+    {"-webkit-transition-duration", "transition-duration", false},
+    {"-webkit-transition-timing-function", "transition-timing-function", false},
+    {"-webkit-transition-delay", "transition-delay", false},
     // Every engine reads the prefixed mask names as the standard ones
     // (MASKS.md § 4). -webkit-mask-composite is not quite one: it is
     // mask-composite in the cascade but has words of its own, which
@@ -4852,6 +5026,18 @@ bool garb_prop_known(const char *name, size_t len, bool modern_off)
 {
     garb_prop_t props[GARB_SETS_MAX];
     return prop_longhands(name, len, modern_off, props) > 0;
+}
+
+// A name, ASCII case folded, in the spelling one of the tables gives it;
+// NULL when none lists it. Every table, whatever a reading's `modern_off`:
+// a spelling is not a reading.
+static const char *prop_spelling(const char *name, size_t len)
+{
+    const char *at;
+    for (int32_t k = 0; (at = garb_prop_name_at(k)) != NULL; k++)
+        if (ieq(name, len, at))
+            return at;
+    return NULL;
 }
 
 // ── Declarations ────────────────────────────────────────────────────────

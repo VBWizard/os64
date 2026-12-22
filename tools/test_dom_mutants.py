@@ -34,7 +34,8 @@ sheet's rules (`sheets`, against the --sheet-rules probe,
 test_dom_sheet_rules.inc, SHEET_RULES.md § 5); and the name-only interfaces,
 SVG's tags and the census that names them (`names`, against the --name-only
 probe, test_dom_name_only.inc and the member-miss cases, LIBDOM.md § The
-name-only interfaces).
+name-only interfaces); and the window's view and its computed style
+(`view`, against the --scroll probe, test_dom_view.inc).
 """
 import argparse
 import os
@@ -59,6 +60,7 @@ parser.add_argument('--birth',action='store_true',help="run the mutants of what 
 parser.add_argument('--methods',action='store_true',help="run the mutants the classic-methods cases catch")
 parser.add_argument('--sheets',action='store_true',help="run the mutants of a style sheet's rules")
 parser.add_argument('--names',action='store_true',help="run the mutants of the name-only interfaces and their census")
+parser.add_argument('--view',action='store_true',help="run the mutants of the window's view and its computed style")
 parser.add_argument('--only',default='',help='run only the mutants whose names hold this text, from every set')
 parser.add_argument('--probe',default='',help='select an existing host probe, e.g. --probe=--clone')
 args=parser.parse_args()
@@ -70,7 +72,7 @@ args.logs.mkdir(parents=True,exist_ok=True)
 SUITE='bash tools/test_dom_host.sh --core'
 SUITE_TIMEOUT=2400
 PROBE_SECONDS='45'
-PROBES={'base':'--mutants','reclaim':'--reclaim','events':'--events','realms':'--realms','turn':'--canvas','fullscreen':'--fullscreen','mse':'--mse','messages':'--frame-message','made':'--made-write','birth':'--frame-birth-cases','methods':'--classic-methods','sheets':'--sheet-rules','names':'--name-only'}
+PROBES={'base':'--mutants','reclaim':'--reclaim','events':'--events','realms':'--realms','turn':'--canvas','fullscreen':'--fullscreen','mse':'--mse','messages':'--frame-message','made':'--made-write','birth':'--frame-birth-cases','methods':'--classic-methods','sheets':'--sheet-rules','names':'--name-only','view':'--scroll'}
 
 # Each mutation breaks a separately specified visible rule; it does not supply
 # replacement expectations derived from the library's implementation.
@@ -630,6 +632,25 @@ mutants = [
      '    if (!d_string(dom, ctx, argv[0], &text)) return JS_EXCEPTION;\n'
      '    if (argc > 1 && JS_ToUint32(ctx, &index, argv[1]) < 0) {\n'
      '        d_string_free(dom, &text);\n        return JS_EXCEPTION;\n    }\n'),
+    # A computed `transition` from its longhands (view.c transition_value;
+    # TRANSITIONS.md § 9).
+    ('view-transition-duration-left-out-before-a-delay', 'view', 'view',
+     'bool write[5] = {false, !initial[1] || !initial[3], !initial[2], !initial[3], !initial[4]};',
+     'bool write[5] = {false, !initial[1], !initial[2], !initial[3], !initial[4]};'),
+    ('view-transition-all-always-written', 'view', 'view',
+     '        write[0] = !initial[0] || !(write[1] || write[2] || write[3] || write[4]);',
+     '        write[0] = true;'),
+    ('view-transition-lists-held-at-their-last', 'view', 'view',
+     '(void)list_item(text[k], length[k], i % counts[k], &part[k], &part_length[k]);',
+     '(void)list_item(text[k], length[k], i < counts[k] ? i : counts[k] - 1, &part[k], &part_length[k]);'),
+    ('view-transition-split-inside-an-easing', 'view', 'view',
+     "        if (i < length && text[i] == '(') depth++;", "        if (false) depth++;"),
+    ('view-transition-items-of-the-durations', 'view', 'view',
+     '    for (int32_t i = 0; i < counts[0]; i++) {\n        const char *part[5];',
+     '    for (int32_t i = 0; i < counts[1]; i++) {\n        const char *part[5];'),
+    ('view-transition-answers-nothing', 'view', 'view',
+     '    if (short_is_transition(s)) return transition_value(dom, ctx, text, length);\n',
+     '    if (false && short_is_transition(s)) return transition_value(dom, ctx, text, length);\n'),
 ]
 
 # Runtime output is bounded independently of compiler object sizes. Never read
@@ -645,7 +666,7 @@ def child_limits():
 if args.only:
     mutants=[m for m in mutants if args.only in m[0]]
 else:
-    chosen='realms' if args.realms else 'reclaim' if args.reclaim else 'events' if args.events else 'turn' if args.turn else 'fullscreen' if args.fullscreen else 'mse' if args.mse else 'messages' if args.messages else 'made' if args.made else 'birth' if args.birth else 'methods' if args.methods else 'sheets' if args.sheets else 'names' if args.names else 'base'
+    chosen='realms' if args.realms else 'reclaim' if args.reclaim else 'events' if args.events else 'turn' if args.turn else 'fullscreen' if args.fullscreen else 'mse' if args.mse else 'messages' if args.messages else 'made' if args.made else 'birth' if args.birth else 'methods' if args.methods else 'sheets' if args.sheets else 'names' if args.names else 'view' if args.view else 'base'
     mutants=[m for m in mutants if m[1]==chosen]
 
 def mode_of(m): return args.probe or PROBES[m[1]]
@@ -668,7 +689,7 @@ if args.objects is None:
 
 # The probes the chosen mutants run, each run once unmutated first (the sets
 # whose probe the host suite's own run does not cover).
-for mode in sorted({mode_of(m) for m in mutants if m[1] in ('realms','turn','fullscreen','mse','messages','made','birth','methods','sheets','names') or args.probe}):
+for mode in sorted({mode_of(m) for m in mutants if m[1] in ('realms','turn','fullscreen','mse','messages','made','birth','methods','sheets','names','view') or args.probe}):
     with (args.logs/f'baseline{mode}.log').open('w') as log:
         result=subprocess.run(['timeout',PROBE_SECONDS,str(args.objects/'sanitized-core-probe'),mode],stdout=log,stderr=log,preexec_fn=child_limits)
     if result.returncode: raise SystemExit(f'host baseline {mode} failed; no mutants run')
