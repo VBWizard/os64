@@ -4934,7 +4934,7 @@ typedef struct {
 // outdates each it leaves finished whose end is not `after`'s
 // (F_TR_OUTDATE). Its
 // pending and running ones
-// are `*live`, `*nlive` of them, in its FMotion's composite order.
+// are `*live`, `*nlive` of them, first in its FMotion (FMotion.ntr).
 // `own_outline` is the outline's own width (own_outline_width), which a
 // style its animations made keeps where its rules alone give 0: compared
 // with such a style, the after-change style takes it too, or every

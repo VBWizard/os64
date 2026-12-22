@@ -146,7 +146,9 @@ struct flow_timeline {
     int32_t *seen, nseen;
     // node -> its first record: the element's own, its ::before's, its
     // ::after's, by garb_pseudo_t; and its first transition record, a
-    // chain of its own (an element's, never a pseudo-element's: DEBTS.md).
+    // chain of its own (an element's, never a pseudo-element's: DEBTS.md)
+    // in no order a reader may use, since a layout's carry reverses it: a
+    // record's age is its id.
     FMap by_node[GARB_PSEUDO_AFTER + 1];
     FMap transitions;
     int32_t ntransitions;       // transition records, of `n`
@@ -686,9 +688,20 @@ int32_t f_timeline_transitions_of(const flow_timeline_t *t, const os64_html_node
         return 0;
     int32_t k = 0;
     for (const FRecord *r = f_map_get(&t->from->transitions, n); r != NULL; r = r->next) {
-        if (r->reported || k++ >= cap)
+        if (r->reported)
             continue;
-        out[k - 1] = (FTrOld){.prop = r->prop, .state = tr_state(r, now),
+        int32_t at = k++;
+        if (at >= cap) {
+            // Past the room, the oldest kept (the smallest id: the chain
+            // has no order to read) gives way to a newer one.
+            at = -1;
+            for (int32_t i = 0; i < cap; i++)
+                if (out[i].record->id < r->id && (at < 0 || out[i].record->id < out[at].record->id))
+                    at = i;
+            if (at < 0)
+                continue;
+        }
+        out[at] = (FTrOld){.prop = r->prop, .state = tr_state(r, now),
                             .end = &r->block->styles[1].style,
                             .reverse_start = &r->rblock->styles[r->rfrom].style,
                             .progress = tr_progress(r, now), .factor = r->factor, .record = r};
@@ -708,22 +721,22 @@ void f_transitions_before(const flow_timeline_t *t, const os64_html_node_t *n, d
     // one it took since, which the tree on screen holds. One a script
     // cancelled lays its end, the element's own value as of the change
     // that made it, into the first layout after the cancel that meets its
-    // element, unless a newer record of its longhand speaks instead (the
-    // list is newest first): the tree on screen was laid out while it ran,
-    // and its value read back is a change nobody made (Chrome t7 g05: a
-    // cancel starts nothing). Once such a layout is made (`cancel_met`),
-    // its tree holds the element's value, which a change since may have
-    // moved with no record of its own (Chrome t13 r08), so the record lays
-    // nothing.
+    // element, unless a newer record of its longhand (a larger id: the
+    // chain has no order to read, a carry reverses it) speaks instead: the
+    // tree on screen was laid out while it ran, and its value read back is
+    // a change nobody made (Chrome t7 g05: a cancel starts nothing). Once
+    // such a layout is made (`cancel_met`), its tree holds the element's
+    // value, which a change since may have moved with no record of its own
+    // (Chrome t13 r08), so the record lays nothing.
     const FRecord *head = f_map_get(&t->from->transitions, n);
     for (const FRecord *r = head; r != NULL; r = r->next) {
         if (r->state == F_TR_CANCELLED && r->canceled) {
             if (r->cancel_met)
                 continue;
-            const FRecord *newer = head;
-            while (newer != r && newer->prop != r->prop)
-                newer = newer->next;
-            if (newer == r)
+            bool newer = false;
+            for (const FRecord *o = head; o != NULL && !newer; o = o->next)
+                newer = o->prop == r->prop && o->id > r->id;
+            if (!newer)
                 f_value_take(r->prop, &r->block->styles[1].style, before);
         } else if (r->state != F_TR_CANCELLED && !r->outdated) {
             (void)f_transition_value(r, now, before, alloc, ctx);

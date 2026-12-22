@@ -531,7 +531,8 @@ typedef struct FResolved {
 // An element's animations: its style with none of them (each property's
 // underlying value, the implicit keyframes'; for its transitions, the
 // after-change style), and those that run, in composite order — its
-// pending and running transitions, the first `ntr`, then its CSS
+// pending and running transitions, the first `ntr` (in no order among
+// themselves: each sets a longhand none of the others does), then its CSS
 // animations in `animation-name` order, the next `ncss`, then its script
 // effects in the order they were made — a later one's value replacing an
 // earlier's.
@@ -789,10 +790,11 @@ FTransitionStyles *f_transition_styles_new(const flow_style_t *before, const flo
 void f_transition_styles_release(FTransitionStyles *b);
 
 // The element's transition records on the timeline the layout reads, as
-// the rules see them at `now` (FTrOld), the first `cap` into `out`: how
-// many there are, which may be more than `cap`. A record a frame's update
-// has seen finished or cancelled is gone (flow_timeline_settle), and not
-// listed.
+// the rules see them at `now` (FTrOld), the newest `cap` (by id) into
+// `out`, in no order: how many there are, which may be more than `cap`, so
+// a call with no room counts them for the call that lists them all. A
+// record a frame's update has seen finished or cancelled is gone
+// (flow_timeline_settle), and not listed.
 int32_t f_timeline_transitions_of(const flow_timeline_t *t, const os64_html_node_t *n, double now,
                                   FTrOld *out, int32_t cap);
 // Whether the timeline the layout reads keeps any transition record, and

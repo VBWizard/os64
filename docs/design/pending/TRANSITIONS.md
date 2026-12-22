@@ -90,8 +90,10 @@ every styled element to its style as of the last style change event. So:
   is a change nobody made, and starts another transition. A record a
   script cancelled lays its end too, into the first layout after the
   cancel that meets its element, unless a newer record of the same
-  longhand is listed (§ 7, A script's `CSSTransition`); one the style
-  cancelled lays nothing.
+  longhand is kept (§ 7, A script's `CSSTransition`); one the style
+  cancelled lays nothing. A record's age is its id: an element's records
+  are a chain in no order a reader may use, since each layout that
+  carries them reverses it.
 - An element the shown tree did not style (new, or inside a `display:
   none` element, whose children the style pass does not walk) has no
   before-change style and starts nothing, and nor does one the shown tree
@@ -728,7 +730,7 @@ transition of 1 s, linear unless said).
   (a script reads the style straight after its cancel, before any frame),
   so a record a script cancelled lays its end into the before-change
   style, the element's own value, unless a newer record of its longhand
-  is listed after it — and only into the first layout after the cancel
+  (a larger id) is kept — and only into the first layout after the cancel
   that meets its element (`cancel_met`). That layout's tree holds the
   element's value, which a change since may have moved with no record of
   its own: the reset idiom, `transition: none`, a new value, a flush, the
@@ -1575,7 +1577,8 @@ get (§ 6); what a running transition costs, and the reading's line
   second run and start). § 3's rule since: a record a script cancelled
   lays its end into the before-change style of the first layout after
   the cancel that meets its element, unless a newer record of its
-  longhand is listed, which the libflow cases pin both ways.
+  longhand (a larger id) is kept, which the libflow cases pin both ways,
+  the older record before the newer in the chain and after it.
 - **Chrome's answers, captured** (t7, `captures/t7-chrome.json` in the
   kit's transitions folder, g01 to g10): § 7's subsection cites each.
 - **Cases**: libdom `--web-animations` gained `wa_tr_objects` (the

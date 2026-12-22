@@ -1488,6 +1488,43 @@ static void transition_driven_cases(void)
            trans_counts(&t).started == 3 && trans_opacity(&t, "a") == 500, NULL);
     close_trans(&t);
 
+    // An older record of the longhand does not speak over a newer one a
+    // script cancelled: a retarget leaves the first cancelled beside the
+    // second, layouts meet the element before any frame (each carry
+    // reverses the element's chain, so one and two of them put the older
+    // record after the newer and before it), the second is cancelled while
+    // pending, and the layout after takes its end, the element's own value,
+    // so nothing starts. Listed with room for one, the newer is the one
+    // kept, in either order.
+    for (int carries = 1; carries <= 2; carries++) {
+        trans_open(&t, TR_STYLE "#a{transition:opacity 1s linear}#a.off{opacity:0}#a.half{opacity:.5}"
+                                "</style><div id=a></div>", 0);
+        trans_set(&t, "a", "class", "off", 10);
+        trans_frame(&t, 100);
+        trans_set(&t, "a", "class", "half", 200);
+        for (int i = 0; i < carries; i++)
+            trans_layout(&t, 210 + (uint64_t)i, true);
+        flow_timeline_t *next = f_timeline_begin(t.m.tl, 212, false);
+        FTrOld kept[1];
+        int32_t listed = next != NULL ? f_timeline_transitions_of(next, motion_find(t.m.p.doc->document, "a"), 212,
+                                                                  kept, 1)
+                                      : 0;
+        expect("transitions: driven: room for one keeps the newer record",
+               listed == 2 && kept[0].state == F_TR_PENDING, NULL);
+        flow_timeline_free(next);
+        uint64_t second = 0;
+        for (int32_t i = 0; i < 2; i++)
+            if (trans_record(&t, i).state == FLOW_TRANSITION_PENDING)
+                second = trans_record(&t, i).id;
+        flow_css_clock_t gone = {.canceled = true, .start_ms = 215};
+        expect("transitions: driven: the pending second is cancelled",
+               second != 0 && flow_timeline_drive(t.m.tl, second, &gone), NULL);
+        trans_layout(&t, 220, true);
+        expect("transitions: driven: the cancelled second's end is taken over the first",
+               trans_counts(&t).started == 2 && trans_opacity(&t, "a") == 500, NULL);
+        close_trans(&t);
+    }
+
     // A cancel at or past the end finishes it (Chrome g06), and a cancel of
     // one still pending leaves it with no start.
     trans_open(&t, page, 0);
