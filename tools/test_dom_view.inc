@@ -1147,6 +1147,24 @@ static void dom_view_style_split_cases(void)
         "assert(s.length===3&&s.marginTop==='revert'&&s.getPropertyPriority('margin-top')==='important');"
         "s.cssText='border-top:unset';s.removeProperty('border-top-style');assert(s.length===2&&s.borderTopColor==='unset');",
         "split: var() and the CSS-wide keywords");
+    /* A shorthand that sets the longhand and cannot answer for it answers
+     * "", with its own importance, over an earlier declaration; Chrome 159
+     * reads the same for var(), and `blue` where ours refuses `background`
+     * (DEBTS.md). */
+    dom_script(&f, VIEW_ASSERT
+        "var b=document.createElement('div');document.body.appendChild(b);var s=b.style;"
+        "function both(p){return s.getPropertyValue(p)+'|'+s.getPropertyPriority(p)}"
+        "s.cssText='margin-left: 5px; margin: var(--x)';assert(both('margin-left')==='|',both('margin-left'));"
+        "s.cssText='margin: var(--x) !important; margin-left: 5px';"
+        "assert(both('margin-left')==='|important',both('margin-left'));"
+        "s.cssText='margin: var(--x); margin-left: 5px';assert(both('margin-left')==='5px|',both('margin-left'));"
+        "s.cssText='background-color: red; background: blue';"
+        "assert(both('background-color')==='|',both('background-color'));"
+        "s.cssText='background: blue !important; background-color: red';"
+        "assert(both('background-color')==='|important',both('background-color'));"
+        "s.cssText='background: blue; background-color: red';"
+        "assert(both('background-color')==='red|',both('background-color'));",
+        "split: a shorthand that cannot answer is in force");
     dom_script(&f, VIEW_ASSERT
         "var b=document.createElement('div');document.body.appendChild(b);var s=b.style;"
         "function attr(){return b.getAttribute('style')}"

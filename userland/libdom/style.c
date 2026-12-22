@@ -205,12 +205,13 @@ static bool covered(const Stands *decl, const Stands *target)
  * or flow-relative name of one) is answered by every declaration that sets
  * that longhand. One whose own name stands for it gives its text as
  * written; any other, a shorthand, gives the longhand's value as libgarb's
- * writer writes it (garb_val_write), or does not answer when the writer
- * refuses it or the shorthand does not split (garb_decl_splits). A held
- * declaration (var()) answers only when its own name stands for the
- * longhand, there being no value to write before substitution. Any other
- * name, a shorthand's or a custom property's, is answered by a declaration
- * of that name. */
+ * writer writes it (garb_val_write). A shorthand that cannot answer, because
+ * the writer refuses the value, the shorthand does not split
+ * (garb_decl_splits) or it is held for var() with no value to write before
+ * substitution, answers "": it sets the longhand, so no earlier
+ * declaration's value is in force, and its importance is the answer's. Any
+ * other name, a shorthand's or a custom property's, is answered by a
+ * declaration of that name. */
 #define READ_STACK 512
 static JSValue read_walk(const Store *store, JSContext *ctx, const char *name, bool priority, size_t *walked)
 {
@@ -245,12 +246,26 @@ static JSValue read_walk(const Store *store, JSContext *ctx, const char *name, b
             if (own == -2) { failed = d_error(ctx,"QuotaExceededError","Inline style name quota exceeded");garb_free(&parsed);break; }
             if (longhand < 0) as_written = equal(parsed.decl.name,parsed.decl.len,name);
             else if (own == longhand) as_written = true;
-            else if (k >= 0 && garb_decl_splits(&parsed.decl,modern_off,sets,count)) {
-                // Measured first: a refusal must leave the answer so far.
-                size_t n = garb_val_write((garb_prop_t)longhand,&sets[k].value,NULL,0);
-                char *into = n == GARB_WRITE_REFUSED || n < sizeof(stack) ? stack : d_alloc(dom,n + 1);
-                if (into == NULL) { failed = d_error(ctx,"QuotaExceededError","Inline style value quota exceeded");garb_free(&parsed);break; }
-                if (n != GARB_WRITE_REFUSED) {
+            else if (k >= 0 || count == GARB_DECL_HELD) {
+                // A held declaration sets the longhand when its name's
+                // longhands include it (d_longhands).
+                int32_t props[D_LONGHANDS_MAX], n_props = k >= 0 ? 0 : d_longhands(dom,parsed.decl.name,parsed.decl.len,props);
+                if (n_props < 0) { failed = d_error(ctx,"QuotaExceededError","Inline style name quota exceeded");garb_free(&parsed);break; }
+                bool sets_it = k >= 0;
+                for (int32_t i = 0; i < n_props && !sets_it; i++) sets_it = props[i] == longhand;
+                size_t n = k >= 0 && garb_decl_splits(&parsed.decl,modern_off,sets,count) ?
+                    garb_val_write((garb_prop_t)longhand,&sets[k].value,NULL,0) : GARB_WRITE_REFUSED;
+                if (sets_it && n == GARB_WRITE_REFUSED) {
+                    // It cannot answer, and what it sets is in force over
+                    // any earlier declaration's value: the answer is empty,
+                    // with this declaration's importance.
+                    first = last = 0;
+                    found = true;
+                    from_set = false;
+                    important = parsed.decl.important;
+                } else if (n != GARB_WRITE_REFUSED) {
+                    char *into = n < sizeof(stack) ? stack : d_alloc(dom,n + 1);
+                    if (into == NULL) { failed = d_error(ctx,"QuotaExceededError","Inline style value quota exceeded");garb_free(&parsed);break; }
                     garb_val_write((garb_prop_t)longhand,&sets[k].value,into,n + 1);
                     if (held != NULL && held != into) d_free(dom,held);
                     held = into == stack ? NULL : into;

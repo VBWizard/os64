@@ -79,7 +79,10 @@ A longhand inside a shorthand declaration is read from it and edited in it
 of one, is answered by every declaration that sets it, the last winning and an
 important one over one that is not: one named for the longhand gives its text
 as written, a shorthand the longhand's value as libgarb's writer writes it
-(`garb_val_write`, whose text libgarb reads back as the same value). Setting
+(`garb_val_write`, whose text libgarb reads back as the same value). A
+shorthand that sets the longhand but cannot answer for it (one of those
+below that stays whole) answers "", with its own importance, so an earlier
+declaration's value is never read through it. Setting
 or removing a longhand writes a shorthand it reaches part of, in its place, as
 the rest of its longhands in the order the list names them, each keeping the
 shorthand's `!important`. A declaration the writer cannot write faithfully

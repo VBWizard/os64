@@ -839,6 +839,7 @@ mutants = [
     ('split-never', 'scroll', 'style',
      'else if (valid > 0 && count > 0 && !target.custom)', 'else if (false)'),
     ('split-removal-of-nothing-writes', 'scroll', 'style', 'if (value_len == 0 && !removed) {', 'if (false) {'),
+    ('split-unanswered-leaves-earlier', 'scroll', 'style', 'if (sets_it && n == GARB_WRITE_REFUSED) {', 'if (false) {'),
     ('split-grown-room-past-the-cap', 'scroll', 'style', 'if (need > STYLE_MAX || out->used + need > STYLE_MAX) {',
      'if (out->used + need < out->cap) return true;\n    if (need > STYLE_MAX || out->used + need > STYLE_MAX) {'),
     # The work counter: a check is never reached, or made at every call.
