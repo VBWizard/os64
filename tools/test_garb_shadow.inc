@@ -715,8 +715,60 @@ static void shadow_host_sibling(void)
     shadow_check(live == baseline, ":host() sibling: the fixture releases what it holds");
 }
 
+// THE FOCUS BITS ACROSS A SHADOW BOUNDARY (cascade.c's state gate, FOCUS.md
+// § 6): a host's FOCUS read by `:host(:focus)` and by `:host(:focus) .x`
+// in its tree, and a slotted element's read by `::slotted(:focus)`. Each
+// bit set, then cleared, through os64_html_set_state, and the winners
+// after each update equal a fresh cascade's.
+static void shadow_focus_case(const char *tree, const char *turn, const char *check, const char *want,
+                              const char *what)
+{
+    size_t baseline = live;
+    char said[200];
+    os64_html_document_t *doc = update_doc("<!doctype html><body><aside>" SHADOW_PAD SHADOW_PAD SHADOW_PAD
+                                           "</aside><div id=h><span id=lt></span></div>");
+    os64_html_node_t *root = doc ? sh_attach(doc, "h", "<p id=in class=x></p><slot></slot>") : NULL;
+    ShadowFixture f = {.doc = doc, .root = root};
+    const char *page = "p{z-index:1}";
+    garb_parse_sheet_text(page, strlen(page), &f.sheets[0]);
+    garb_parse_sheet_text(tree, strlen(tree), &f.sheets[1]);
+    f.in[0] = (garb_sheet_in_t){.sheet = &f.sheets[0], .parent = -1};
+    f.in[1] = (garb_sheet_in_t){.sheet = &f.sheets[1], .parent = -1};
+    f.page_list[0] = 0;
+    f.tree_list[0] = 1;
+    f.scopes[0] = (garb_scope_in_t){doc ? doc->document : NULL, f.page_list, 1};
+    f.scopes[1] = (garb_scope_in_t){root, f.tree_list, 1};
+    garb_cascade_t *c = root ? sh_cascade(&f) : NULL;
+    snprintf(said, sizeof(said), "%s: the fixture cascades", what);
+    shadow_check(c != NULL, said);
+    if (c) {
+        snprintf(said, sizeof(said), "%s: as built", what);
+        sh_expect(c, doc, check, "flex-grow", "", said);
+        os64_html_node_t *x = sh_find(doc, turn);
+        os64_html_set_state(doc, x, OS64_HTML_STATE_FOCUS | OS64_HTML_STATE_FOCUS_WITHIN);
+        snprintf(said, sizeof(said), "%s: the focus updates", what);
+        shadow_check(garb_cascade_update(c), said);
+        snprintf(said, sizeof(said), "%s: focused", what);
+        sh_expect(c, doc, check, "flex-grow", want, said);
+        sh_same_as_fresh(c, &f, said);
+        os64_html_set_state(doc, x, 0);
+        snprintf(said, sizeof(said), "%s: the blur updates", what);
+        shadow_check(garb_cascade_update(c), said);
+        snprintf(said, sizeof(said), "%s: blurred", what);
+        sh_expect(c, doc, check, "flex-grow", "", said);
+        sh_same_as_fresh(c, &f, said);
+    }
+    garb_cascade_free(c);
+    sh_close(&f);
+    snprintf(said, sizeof(said), "%s: the fixture releases what it holds", what);
+    shadow_check(live == baseline, said);
+}
+
 static int cascade_shadow(void)
 {
+    shadow_focus_case(":host(:focus){flex-grow:5}", "h", "h", "5", ":host(:focus)");
+    shadow_focus_case(":host(:focus) .x{flex-grow:5}", "h", "in", "5", ":host(:focus) .x");
+    shadow_focus_case("::slotted(:focus){flex-grow:5}", "lt", "lt", "5", "::slotted(:focus)");
     shadow_host_sibling();
     shadow_slotted_case(".x + slot::slotted(span){flex-grow:5}", "a slot's `+` pair made reaches what is slotted");
     shadow_slotted_case("slot:nth-child(3)::slotted(span){flex-grow:5}", "a slot's index turned reaches what is slotted");

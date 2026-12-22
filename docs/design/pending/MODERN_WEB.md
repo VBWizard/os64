@@ -1263,8 +1263,9 @@ the style object and WPT all see it go with the switch.
   step 10): `flow_visit_groups` hands each ring that meets the view to
   `flow_visitor_t.outline` in a layer of its own, after the context's
   members and before its group closes. The ring, not the box's overflow,
-  is what is asked to meet the view. There was no default focus ring to
-  move: `:focus` never matches, and yonder's widgets draw their own.
+  is what is asked to meet the view. The user agent's focus ring is one
+  of these outlines, `auto`, given to a `:focus-visible` element by
+  libflow's sheet (FOCUS.md § 6).
 - **`object-fit` and `object-position`** (Images 3 § 4.5, § 4.6): a
   picture is placed by `yonder_object_rect` and cut to its content box.
   Images 4's pairs (`cover scale-down`) are not read.

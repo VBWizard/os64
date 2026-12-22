@@ -772,13 +772,37 @@ static void dom_focus_state_cases(void)
     dom_script(&f, STORAGE_ASSERT "is(st('a'),'FVW','b03 a field');$('b').focus();is(st('b'),'FW','b11');",
                "focus state: a press on a field");
     focus_state_press(&f, "d");
+    dom_script(&f, STORAGE_ASSERT "is(st('d'),'FW','b06 a box');", "focus state: a press on a box");
     os64_dom_key_seen(f.binding);
-    dom_script(&f, STORAGE_ASSERT "is(st('d'),'FW','b06 a box');$('b').focus();is(st('b'),'FVW','b25 a key since');",
+    dom_script(&f, STORAGE_ASSERT "is(st('d'),'FVW','m10 the key rings the box');$('b').focus();"
+               "is(st('b'),'FVW','b25 a key since');",
                "focus state: a key after a press");
+    /* m10: a press that focuses nothing leaves the flag as the last focus
+     * made it: a press's (no ring), or a key's (b09, a ring). */
     focus_state_press(&f, "link");
     focus_state_press(&f, NULL);
-    dom_script(&f, STORAGE_ASSERT "is(st('link'),'','a press on nothing');$('b').focus();is(st('b'),'FVW','b09');",
+    dom_script(&f, STORAGE_ASSERT "is(st('link'),'','a press on nothing');$('b').focus();"
+               "is(st('b'),'FW','m10 a press on nothing after a press keeps the flag');$('b').blur();",
+               "focus state: a press on nothing after a press");
+    os64_dom_key_seen(f.binding);
+    focus_state_press(&f, NULL);
+    dom_script(&f, STORAGE_ASSERT "$('b').focus();is(st('b'),'FVW','b09 a press on nothing after a key');",
                "focus state: a press on nothing");
+    /* m10: a key shows the ring on a pressed button where it stands. */
+    focus_state_press(&f, "btn");
+    dom_script(&f, STORAGE_ASSERT "is(st('btn'),'FW','m10 a pressed button');", "focus state: a pressed button");
+    os64_dom_key_seen(f.binding);
+    dom_script(&f, STORAGE_ASSERT "is(st('btn'),'FVW','m10 a key rings it');$('btn').blur();",
+               "focus state: a key after a press rings the button");
+    /* m10: a press on the element a key focused keeps the key's flag. */
+    os64_js_outcome_t kout;
+    bool kran = false;
+    check(os64_dom_focus_at(f.binding, native_id(f.document->document, "btn"), OS64_DOM_FOCUS_KEY, &kran, &kout) == OS64_JS_OK,
+          "focus state: a key move to the button");
+    focus_state_press(&f, "btn");
+    dom_script(&f, STORAGE_ASSERT "is(st('btn'),'FVW','m10 pressed again, still ringed');$('d').focus();"
+               "is(st('d'),'FVW','m10 a script after it rings');$('d').blur();",
+               "focus state: a press on the element already focused");
     focus_state_press(&f, "ta");
     dom_script(&f, STORAGE_ASSERT "is(st('ta'),'FVW','a press on a textarea');", "focus state: a textarea");
     focus_state_press(&f, "lab");
@@ -915,9 +939,61 @@ static void dom_focus_state_cases(void)
     fixture_free(&n);
 }
 
+/* FOCUS_WITHIN cleared along the chain it was set along, not the flat
+ * tree as it stands at the loss: a slot removed, a slot attribute
+ * changed, an ancestor given a shadow root and fallback content replaced
+ * by an assigned node each cut the focused element off its flat
+ * ancestors before the blur, and a blur listener removing the common
+ * wrapper takes the foot out of the tree before the fixup that drops it
+ * (focus.c within_move, bits_clear_all). */
+static void dom_focus_within_chain_cases(void)
+{
+    DomFixture f = focus_fixture(true);
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, STORAGE_ASSERT FOCUS_LOG FOCUS_STATE
+        "globalThis.none=(m,...els)=>{const all=[...els,document.body,document.documentElement];"
+        "is(all.map(st).join(''),'',m)};"
+        "{const h=document.createElement('div');document.body.append(h);"
+        "const r=h.attachShadow({mode:'open'});r.innerHTML='<div id=w><slot></slot></div>';"
+        "h.innerHTML='<input id=s1>';const w=r.getElementById('w');$('s1').focus();"
+        "is(st(w)+st(h)+st(document.body),'WWW','a slot: the chain');"
+        "w.remove();$('s1').blur();none('a slot removed, then the blur',w,h);h.remove();}",
+        "focus within: a slot removed");
+    dom_script(&f, STORAGE_ASSERT
+        "{const h=document.createElement('div');document.body.append(h);"
+        "const r=h.attachShadow({mode:'open'});r.innerHTML='<p id=w2><slot name=x></slot></p><slot></slot>';"
+        "h.innerHTML='<input id=s2 slot=x>';const w=r.getElementById('w2');$('s2').focus();"
+        "is(st(w),'W','a named slot: the chain');"
+        "$('s2').setAttribute('slot','y');$('s2').blur();none('the slot attribute changed, then the blur',w,h);h.remove();}",
+        "focus within: the slot attribute changed");
+    dom_script(&f, STORAGE_ASSERT
+        "{const a=document.createElement('div');a.innerHTML='<span id=mid><input id=s3></span>';document.body.append(a);"
+        "$('s3').focus();is(st(a)+st('mid'),'WW','an ancestor: the chain');"
+        "a.attachShadow({mode:'open'});$('s3').blur();none('a shadow root on an ancestor, then the blur',a,$('mid'));a.remove();}",
+        "focus within: an ancestor given a shadow root");
+    dom_script(&f, STORAGE_ASSERT
+        "{const h=document.createElement('div');document.body.append(h);"
+        "const r=h.attachShadow({mode:'open'});r.innerHTML='<div id=w4><slot><input id=fb></slot></div>';"
+        "const w=r.getElementById('w4'),fb=r.getElementById('fb');fb.focus();"
+        "is(st(fb)+st(w)+st(h),'FVWWFW','fallback: the chain');"
+        "h.append(document.createElement('b'));fb.blur();none('a node assigned over the fallback, then the blur',w,h,fb);h.remove();}",
+        "focus within: a node assigned over focused fallback content");
+    /* The fixup with no focused element to let go: the blur moved the foot
+     * to the common wrapper, which the blur's listener removes. */
+    dom_script(&f, STORAGE_ASSERT
+        "{const wrap=document.createElement('div');wrap.innerHTML='<input id=x1><input id=x2>';document.body.append(wrap);"
+        "$('x1').focus();$('x1').addEventListener('blur',()=>wrap.remove(),{once:true});"
+        "const x2=$('x2');x2.focus();is(document.activeElement,document.body,'the common wrapper removed in the blur');"
+        "document.body.append(wrap);is(st(wrap)+st('x1')+st(x2),'','the wrapper put back holds no bit');"
+        "none('and nothing above it',wrap);wrap.remove();}",
+        "focus within: the common wrapper removed in the blur");
+    fixture_free(&f);
+}
+
 static void dom_focus_cases(void)
 {
     dom_focus_state_cases();
+    dom_focus_within_chain_cases();
     dom_focus_detach_case();
     dom_focus_host_blur_case();
     dom_focus_label_origin_case();

@@ -275,7 +275,14 @@ the element the window follows as focused with no events
 (`os64_dom_focus_adopt`, asked of yonder through the scripts host's
 `keyboard_at`), so the reconcile that follows does not read "nothing
 focused" and take the field's keyboard. A runtime or a frame's host made
-by a focus move itself takes the move as its first word instead.
+by a focus move itself takes the move as its first word instead, and
+adopts nothing (`os64_dom_focus_adopt` with no element), which still
+clears what yonder wrote bare. Before either, the binding is told the
+window's word (`window_word`, `os64_dom_window_focus`): one born while
+the GUI window is without the focus, or while the address field holds
+the keyboard, focuses its first element as `:focus-within` alone and
+sends nothing until the word comes (j01, j03). The word is
+`focus_window_word`, which `hasFocus()` answers from too.
 
 **A control's uncommitted edit** (HTML's focus update steps: a text field
 the person changed since it took focus fires `change` before `blur`) is the
@@ -431,14 +438,23 @@ the events (activeElement and the bits agree inside every handler):
   host). A script's `focus()` follows its `focusVisible` option, else shows
   it unless the last focus in that document was a person's press and no
   key has come since (b09 to b13, b25). The flag is `focus_pointer`, each
-  binding's own: a POINTER move through that binding's steps sets it, a
-  KEY move there and every key the window takes for the page
-  (`os64_dom_key_seen`, told to every binding of the tree, a modifier
-  alone included) clear it. A press in one document does not decide
-  another's: a press on the parent's button, then the frame's own
-  `focus()` of its field, shows the ring, and so do a press in the frame
-  (on its field or its button) then the parent's script focusing the
-  parent's field, and a press on a parent's button then the parent's
+  binding's own: a press through that binding's steps that focuses an
+  element sets it; a press that focuses nothing (only lets the focus go)
+  or lands on the element already focused leaves it as it was, since the
+  flag says how the last focus was MADE (m10: a press on a button, then
+  on the empty page, then a script's `focus()`, shows no ring; a Tab
+  before the same press, it does). A KEY move there and every key the
+  page has clear it (`os64_dom_key_seen`, told to every binding of the
+  tree, a modifier alone included), and that key shows the ring on the
+  element focused: a pressed button matches `:focus-visible` from the
+  first key (m10). A key typed into the window's own controls (the
+  address field) is not the page's input and changes neither. A document
+  with no binding keeps the same flag in the window (`s_focus_pressed`,
+  set by a press that moves the focus into a page's widget). A press in
+  one document does not decide another's: a press on the parent's
+  button, then the frame's own `focus()` of its field, shows the ring,
+  and so do a press in the frame (on its field or its button) then the
+  parent's script focusing the parent's field, and a press on a parent's button then the parent's
   script focusing the frame's field (m8, its `xdoc` ways, same-origin and
   cross-origin where they can be). The element losing focus
   does not decide it (b11).
@@ -452,14 +468,24 @@ the events (activeElement and the bits agree inside every handler):
 
 Only bits that MOVE are written: FOCUS_WITHIN from the element left up to
 the nearest common ancestor with the element reached, and down from there;
-the common ancestor keeps it through the `blur` (e02, e04).
+the common ancestor keeps it through the `blur` (e02, e04). The binding
+RECORDS the chain it wrote FOCUS_WITHIN on (each node held), and a move or
+a loss clears that record, not the flat tree as it stands then: a slot
+removed, a `slot` attribute changed, a shadow root attached to an
+ancestor or an assigned node replacing focused fallback content cuts the
+focused element off its flat ancestors before its blur, and a blur
+listener can remove the common ancestor the bit was left on; a climb of
+the tree as it is now would leave those ancestors matching
+`:focus-within` with nothing focused (`test_dom_focus.inc`
+`dom_focus_within_chain_cases`).
 
 **A document with no binding has bits too.** A page with scripts off, or
 a frame whose binding does not exist yet, has no libdom to write them, so
 yonder writes them through `os64_dom_focus_bare` with its own pointer flag
 and the window's word, and restyles the shown page when they moved. A
-binding's first word on the focus (`os64_dom_focus_adopt`) clears them, so
-a binding starts from its own.
+binding's first word on the focus (`os64_dom_focus_adopt`, given at every
+birth, with no element for a binding made by a focus move) clears them,
+so a binding starts from its own.
 
 libgarb's `P_USER_ACTION` splits: `:focus`, `:focus-within` and
 `:focus-visible` read their bits (nothing after a pseudo-element), `:hover`
@@ -480,12 +506,15 @@ that names no bits, mark the subtree as before.
 `sheet()` gives an element with FOCUS_VISIBLE `outline: auto 1px #101010`,
 offset 1px on a link and 2px on a checkbox (Chrome's computed values),
 and paint.c draws `auto` as Chrome does: two tones (a dark 2px ring, 1px
-of white outside it), inside the border box of a text field's native well
-and across the outline edge otherwise, its corners the box's radius plus
-the growth. Where a widget is drawn over the box (a button the face draws,
-a checkbox), the dark ring lies wholly outside the border box at least, so
-the widget does not cover it; Chrome draws a button's inside, over its
-border, which yonder's widget would hide.
+of white outside it), inside the border box of a text field, over the
+border's outer 2px, whether the field is the native well or a box of the
+page's own (a background, a border, a radius, `appearance: none`: the
+kit's m4 and m11 captures), and across the outline edge otherwise, its
+corners the box's radius plus the growth. Where a widget is drawn over
+the box (a button the face draws, a checkbox), the dark ring lies wholly
+outside the border box at least, so the widget does not cover it; Chrome
+draws a button's inside, over its border, which yonder's widget would
+hide.
 An author's `outline: none` takes it away, an author's outline draws in its
 place, and an inline box's pieces each get a ring (one round all of them is
 a DEBTS row).
@@ -690,16 +719,20 @@ and Space on what has no widget are booked (§ 11).
 move from one document to another is completed by yonder as today, inside
 the press task: the element's `blur` in the document left, the windows'
 `blur` and `focus`, then the element's steps in the document reached. A
-SCRIPT's move into another document runs in the other order: the reached
-element's steps run in the call (its `focus` and `focusin` fire first),
-and the `blur` in the document left and the windows' events come after the
-task, at the next window event (focus_to_dom's IN_BLUR and
-focus_page_move); until then the parent's `activeElement` still names its
-old element. That order is booked in DEBTS.md for F3, as is the one
-`change` such a move loses (one commit value, `g.commit_node`, for the
-whole window). An ancestor's `activeElement` is the iframe holding the
-focus, answered through `options.focus` as today. F3 moves all of it into
-libdom.
+SCRIPT's move into another document is queued: in the call the reached
+document's binding focuses the target without the window's word, so it
+sends nothing and lights only `:focus-within`, and its `activeElement`
+moves; the `blur` in the document left, the windows' events, and the
+target's `focus` and `focusin` with its `:focus` come at the next turn,
+in that order, when yonder runs the inputs `focus_to_dom` and
+`focus_page_move` queued and `focus_state_sync` gives the target its
+word. Until then a script reads a split state. DEBTS.md's row "A
+script's `focus()` into another document of the window is a turn late"
+is the record, with what each read answers; the one `change` such a move
+loses (one commit value, `g.commit_node`, for the whole window) has a row
+of its own.
+An ancestor's `activeElement` is the iframe holding the focus, answered
+through `options.focus` as today. F3 moves all of it into libdom.
 
 Host tests: a new `tools/test_dom_focus.inc` with one case per row of § 1
 that F1 covers (c01 to c13, c16, c17, c21, d01 to d06, d10) and § 2's
@@ -785,8 +818,8 @@ leaves it out.
   editability inherited from above its parent is not read (§ 2).
 - **Keys at a control whose widget is hidden** go to the view and, not
   prevented, scroll the page (§ 3).
-- **A script's `focus()` into another document**: its order, and the
-  `change` it loses (§ 10 Frames in F1); F3 pays both.
+- **A script's `focus()` into another document**: a turn late, its order
+  kept, and the `change` it loses (§ 10 Frames in F1); F3 pays both.
 - **`:hover` and `:active`**: the existing row narrows to them.
 - **A `:focus-within` rule left of a combinator** restyles subtrees, the
   page's when it sits on the root (§ 6's honest cost).

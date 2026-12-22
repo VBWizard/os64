@@ -1541,6 +1541,7 @@ static bool navigation_allow(void *opaque, const os64_dom_frame_nav_request_t *r
 // document in the root's runtime, so it answers whether that binding still
 // serves; one that does not is ended by its caller's retire, which for a
 // member touches nothing of the root's.
+static void focus_born(yonder_scripts_t *s, bool adopt);
 static bool ensure_runtime(yonder_scripts_t *s, os64_js_outcome_t *out)
 {
     static size_t engine_stack;
@@ -1644,10 +1645,33 @@ static bool ensure_runtime(yonder_scripts_t *s, os64_js_outcome_t *out)
         s->modules = module_map_new(s);
     // The window's focus, before any author script: a binding is never born
     // not knowing where the person left it (a field focused before the
-    // page's first script, an on<type> attribute's first event).
-    if (!s->focus_moving && s->options.keyboard_at != NULL)
-        (void)os64_dom_focus_adopt(s->dom, s->options.keyboard_at(s->options.opaque));
+    // page's first script, an on<type> attribute's first event). A binding
+    // made for a person's move takes the move as its first word instead.
+    focus_born(s, !s->focus_moving);
     return true;
+}
+
+// A binding's first knowledge of the window's focus (scripts.h
+// window_word, keyboard_at): the word, so a binding born while the window
+// is without the focus holds its first focus as :focus-within alone and
+// sends nothing for it, then the binding's first word on the focus
+// (os64_dom_focus_adopt), which clears the bits yonder wrote bare: the
+// keyboard's element taken with no events when `adopt`, else none, for a
+// binding whose first word is the person's move it was made for, which
+// would otherwise focus one element while another kept the bare bits.
+// Telling the window's word first is what keeps the adopted element
+// unlit; with nothing focused yet it runs no task.
+static void focus_born(yonder_scripts_t *s, bool adopt)
+{
+    if (s->options.window_word != NULL && !s->options.window_word(s->options.opaque)) {
+        os64_js_outcome_t told;
+        bool ran = false;
+        (void)os64_dom_window_focus(s->dom, false, &ran, &told);
+    }
+    const os64_html_node_t *at = NULL;
+    if (adopt && s->options.keyboard_at != NULL)
+        at = s->options.keyboard_at(s->options.opaque);
+    (void)os64_dom_focus_adopt(s->dom, at);
 }
 
 static char *keep(const char *text);
@@ -2186,8 +2210,7 @@ static void member_bound(yonder_scripts_t *m, const os64_dom_child_t *child, os6
         m->modules = module_map_new(m);
     // The window's focus, as a root's binding takes it (ensure_runtime): a
     // frame's field focused before its frame had a host keeps the keyboard.
-    if (m->options.keyboard_at != NULL)
-        (void)os64_dom_focus_adopt(m->dom, m->options.keyboard_at(m->options.opaque));
+    focus_born(m, true);
 }
 
 // A member ended and its storage freed. Its map is dropped here when no

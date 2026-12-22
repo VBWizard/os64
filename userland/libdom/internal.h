@@ -1198,10 +1198,21 @@ struct os64_dom {
      * FOCUS_WITHIN chain's foot, out of the tree, owing the fixup. */
     bool focus_window_away, focus_visible, focus_pointer, focus_removed;
     /* The element whose flat-tree inclusive ancestors hold FOCUS_WITHIN
-     * (held, or NULL); the focused element let go while the fixup was owed,
-     * whose blur that fixup sends (held, or NULL); and the document version
-     * the focus step last judged the focused element at. */
+     * (the recorded chain's foot, below, held there, or NULL); the focused
+     * element let go while the fixup was owed, whose blur that fixup sends
+     * (held, or NULL). */
     const os64_html_node_t *focus_within, *focus_gone;
+    /* Every node FOCUS_WITHIN was written on, foot first (each held), so a
+     * move or a loss clears the chain it set even where the flat tree has
+     * since changed under it (a slot removed, an ancestor given a shadow
+     * root, fallback content replaced) or a removal took part of it out:
+     * climbing the tree as it is now would miss those (focus.c
+     * within_move). `focus_spare` is the second buffer a move builds the
+     * new chain in. */
+    const os64_html_node_t **focus_chain, **focus_spare;
+    size_t focus_chain_n, focus_chain_cap;
+    /* The document version the focus step last judged the focused element
+     * at. */
     uint64_t focus_step_version;
     DMutationConsumer focus_mutations;
     /* The window document's autofocus candidates (focus.c § AUTOFOCUS):

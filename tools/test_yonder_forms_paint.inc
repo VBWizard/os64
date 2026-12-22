@@ -1084,10 +1084,10 @@ static int32_t fp_inked(os64_gui_rect_t r, int32_t ref)
  * `appearance: none`; the focus ring, the user-agent sheet's
  * `:focus-visible` outline (FOCUS.md § 6), drawn for `auto` as Chrome
  * draws it, 2px #101010 inside the border box with 1px of white outside
- * it; the page's own outline instead where it has one, and none where the
- * page says `outline: none`; and the content drawn over what the
- * page painted, so a gradient shows round the glyphs, no paper behind
- * them. */
+ * it, on the well and the page's own box alike; the page's own outline
+ * instead where it has one, and none where the page says `outline: none`;
+ * and the content drawn over what the page painted, so a gradient shows
+ * round the glyphs, no paper behind them. */
 static void fp_field_box(bool modern)
 {
     char name[160];
@@ -1154,6 +1154,27 @@ static void fp_field_box(bool modern)
     else
         check(g.ui.focus == on->w && fp_px(120, 220) == 0x101010u && fp_px(120, 221) == 0x101010u,
               fp_name(name, sizeof(name), "outline: none, unknown to the classic reading, leaves the ring"));
+    /* A field the page boxed, or gave `appearance: none`, has its ring
+     * where the well's is, over the border's outer 2px (m11 in the kit:
+     * Chrome 159 the same for its own background, a 1px and a 4px
+     * border, a radius and `appearance: none`). */
+    FormWidget *ab = probe_field("ab"), *an = probe_field("an");
+    fp_click(120, 82);
+    fp_paint();
+    check(ab != NULL && g.ui.focus == ab->w && fp_px(120, 70) == 0x101010u && fp_px(120, 71) == 0x101010u &&
+              fp_px(120, 72) == 0xff0000u && fp_px(120, 69) == 0xffffffu && fp_px(120, 68) == 0x00ff00u,
+          fp_name(name, sizeof(name), "a field with the page's border: the ring over the border's outer 2px"));
+    if (g.modern) {
+        fp_click(120, 132);
+        fp_paint();
+        check(an != NULL && g.ui.focus == an->w && fp_px(120, 120) == 0x101010u && fp_px(120, 121) == 0x101010u &&
+                  fp_px(120, 119) == 0xffffffu && fp_px(120, 118) == 0x00ff00u,
+              fp_name(name, sizeof(name), "appearance: none: the ring over the border's outer 2px"));
+        if (fp_px(120, 121) != 0x101010u)
+            printf("  rows 117 to 122: %06x %06x %06x %06x %06x %06x\n", (unsigned)fp_px(120, 117),
+                   (unsigned)fp_px(120, 118), (unsigned)fp_px(120, 119), (unsigned)fp_px(120, 120),
+                   (unsigned)fp_px(120, 121), (unsigned)fp_px(120, 122));
+    }
 
     fp_click(30, 282);
     for (int k = 0; k < 6; k++)
