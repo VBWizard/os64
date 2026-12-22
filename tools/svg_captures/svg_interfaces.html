@@ -1,0 +1,81 @@
+<!doctype html><title>svg interfaces</title><pre id="out">waiting</pre>
+<script>
+// The shape of every SVG interface a window has: its parent, its
+// constructor, its constants and its prototype's members by kind; then
+// which interface each SVG tag name is made as. Names and kinds only.
+var out = [];
+function say(s) { out.push(s); }
+var NS = 'http://www.w3.org/2000/svg';
+var names = Object.getOwnPropertyNames(window).filter(function (n) { return /^SVG/.test(n); }).sort();
+say('COUNT ' + names.length);
+function kind(d) {
+  if (d.get || d.set) return (d.get ? 'get' : '') + (d.get && d.set ? '/' : '') + (d.set ? 'set' : '');
+  if (typeof d.value === 'function') return 'method(' + d.value.length + ')';
+  return 'const=' + String(d.value);
+}
+function flags(d) { return (d.enumerable ? 'e' : '-') + (d.configurable ? 'c' : '-') + ('writable' in d ? (d.writable ? 'w' : '-') : ''); }
+names.forEach(function (n) {
+  var X = window[n], d = Object.getOwnPropertyDescriptor(window, n);
+  var parent = Object.getPrototypeOf(X), made;
+  try { new X(); made = 'constructs'; } catch (e) { made = e.name + ':' + e.message; }
+  say('I ' + n + ' parent=' + (parent === Function.prototype ? 'Function.prototype' : parent.name) +
+      ' length=' + X.length + ' new=' + made + ' window=' + flags(d) +
+      ' tag=' + X.prototype[Symbol.toStringTag] + ' protoParent=' +
+      (Object.getPrototypeOf(X.prototype) === Object.prototype ? 'Object.prototype'
+        : Object.getPrototypeOf(X.prototype).constructor.name));
+  Object.getOwnPropertyNames(X).forEach(function (p) {
+    if (p === 'length' || p === 'name' || p === 'prototype') return;
+    var pd = Object.getOwnPropertyDescriptor(X, p);
+    say('S ' + n + ' ' + p + ' ' + kind(pd) + ' ' + flags(pd));
+  });
+  Object.getOwnPropertyNames(X.prototype).forEach(function (p) {
+    var pd = Object.getOwnPropertyDescriptor(X.prototype, p);
+    say('P ' + n + ' ' + p + ' ' + (p === 'constructor' ? 'constructor' : kind(pd)) + ' ' + flags(pd));
+  });
+  Object.getOwnPropertySymbols(X.prototype).forEach(function (s) {
+    var pd = Object.getOwnPropertyDescriptor(X.prototype, s);
+    var v = pd.value;
+    say('Y ' + n + ' ' + s.description + ' ' +
+        (typeof v === 'function' ? (v === Array.prototype.values ? 'Array.prototype.values' : 'function ' + v.name)
+                                 : 'const=' + String(v)) + ' ' + flags(pd));
+  });
+});
+say('TOSTRING ' + String(window.SVGCircleElement));
+var tags = ['a', 'altGlyph', 'altGlyphDef', 'altGlyphItem', 'animate', 'animateColor', 'animateMotion',
+  'animateTransform', 'circle', 'clipPath', 'color-profile', 'cursor', 'defs', 'desc', 'discard', 'ellipse',
+  'feBlend', 'feColorMatrix', 'feComponentTransfer', 'feComposite', 'feConvolveMatrix', 'feDiffuseLighting',
+  'feDisplacementMap', 'feDistantLight', 'feDropShadow', 'feFlood', 'feFuncA', 'feFuncB', 'feFuncG', 'feFuncR',
+  'feGaussianBlur', 'feImage', 'feMerge', 'feMergeNode', 'feMorphology', 'feOffset', 'fePointLight',
+  'feSpecularLighting', 'feSpotLight', 'feTile', 'feTurbulence', 'filter', 'font', 'font-face',
+  'font-face-format', 'font-face-name', 'font-face-src', 'font-face-uri', 'foreignObject', 'g', 'glyph',
+  'glyphRef', 'hatch', 'hatchpath', 'hkern', 'image', 'line', 'linearGradient', 'marker', 'mask', 'mesh',
+  'meshgradient', 'meshpatch', 'meshrow', 'metadata', 'missing-glyph', 'mpath', 'path', 'pattern', 'polygon',
+  'polyline', 'radialGradient', 'rect', 'script', 'set', 'solidcolor', 'stop', 'style', 'svg', 'switch',
+  'symbol', 'text', 'textPath', 'title', 'tref', 'tspan', 'unknown', 'use', 'view', 'vkern',
+  'CIRCLE', 'clippath', 'foreignobject', 'div'];
+tags.forEach(function (t) {
+  var e = document.createElementNS(NS, t);
+  say('T ' + t + ' ' + e.constructor.name);
+});
+// What an element of each kind answers for a few reads a page makes.
+function attempt(name, f) { try { say('R ' + name + ': ' + f()); } catch (e) { say('R ' + name + ': THROWS ' + e.name); } }
+var svg = document.createElementNS(NS, 'svg'), c = document.createElementNS(NS, 'circle');
+attempt('circle.cx', function () { return Object.prototype.toString.call(c.cx); });
+attempt('circle.cx.baseVal', function () { return Object.prototype.toString.call(c.cx.baseVal); });
+attempt('circle.cx === circle.cx', function () { return c.cx === c.cx; });
+attempt('circle.cx.baseVal === circle.cx.baseVal', function () { return c.cx.baseVal === c.cx.baseVal; });
+attempt('circle.className', function () { return Object.prototype.toString.call(c.className); });
+attempt('circle.transform', function () { return Object.prototype.toString.call(c.transform); });
+attempt('circle.transform.baseVal', function () { return Object.prototype.toString.call(c.transform.baseVal); });
+attempt('svg.viewBox', function () { return Object.prototype.toString.call(svg.viewBox); });
+attempt('svg.viewBox.baseVal', function () { return Object.prototype.toString.call(svg.viewBox.baseVal); });
+attempt('svg.createSVGPoint()', function () { return Object.prototype.toString.call(svg.createSVGPoint()); });
+attempt('svg.createSVGMatrix()', function () { return Object.prototype.toString.call(svg.createSVGMatrix()); });
+attempt('svg.createSVGRect()', function () { return Object.prototype.toString.call(svg.createSVGRect()); });
+attempt('svg.createSVGLength()', function () { return Object.prototype.toString.call(svg.createSVGLength()); });
+attempt('svg.createSVGTransform()', function () { return Object.prototype.toString.call(svg.createSVGTransform()); });
+attempt('SVGPoint === DOMPoint', function () { return window.SVGPoint === window.DOMPoint; });
+attempt('SVGMatrix === DOMMatrix', function () { return window.SVGMatrix === window.DOMMatrix; });
+attempt('SVGRect === DOMRect', function () { return window.SVGRect === window.DOMRect; });
+document.getElementById('out').textContent = out.join('\n');
+</script>

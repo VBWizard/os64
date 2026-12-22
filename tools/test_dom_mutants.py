@@ -31,7 +31,10 @@ implementation.c § THE WRITER); and what a frame's window is born with
 IFRAME.md F.19); and the members the classic-methods cases read (`methods`,
 against the --classic-methods probe, test_dom_cases.inc); and a style
 sheet's rules (`sheets`, against the --sheet-rules probe,
-test_dom_sheet_rules.inc, SHEET_RULES.md § 5).
+test_dom_sheet_rules.inc, SHEET_RULES.md § 5); and the name-only interfaces,
+SVG's tags and the census that names them (`names`, against the --name-only
+probe, test_dom_name_only.inc and the member-miss cases, LIBDOM.md § The
+name-only interfaces).
 """
 import argparse
 import os
@@ -55,6 +58,7 @@ parser.add_argument('--made',action='store_true',help="run the mutants of a made
 parser.add_argument('--birth',action='store_true',help="run the mutants of what a frame's window is born with")
 parser.add_argument('--methods',action='store_true',help="run the mutants the classic-methods cases catch")
 parser.add_argument('--sheets',action='store_true',help="run the mutants of a style sheet's rules")
+parser.add_argument('--names',action='store_true',help="run the mutants of the name-only interfaces and their census")
 parser.add_argument('--only',default='',help='run only the mutants whose names hold this text, from every set')
 parser.add_argument('--probe',default='',help='select an existing host probe, e.g. --probe=--clone')
 args=parser.parse_args()
@@ -66,7 +70,7 @@ args.logs.mkdir(parents=True,exist_ok=True)
 SUITE='bash tools/test_dom_host.sh --core'
 SUITE_TIMEOUT=2400
 PROBE_SECONDS='45'
-PROBES={'base':'--mutants','reclaim':'--reclaim','events':'--events','realms':'--realms','turn':'--canvas','fullscreen':'--fullscreen','mse':'--mse','messages':'--frame-message','made':'--made-write','birth':'--frame-birth-cases','methods':'--classic-methods','sheets':'--sheet-rules'}
+PROBES={'base':'--mutants','reclaim':'--reclaim','events':'--events','realms':'--realms','turn':'--canvas','fullscreen':'--fullscreen','mse':'--mse','messages':'--frame-message','made':'--made-write','birth':'--frame-birth-cases','methods':'--classic-methods','sheets':'--sheet-rules','names':'--name-only'}
 
 # Each mutation breaks a separately specified visible rule; it does not supply
 # replacement expectations derived from the library's implementation.
@@ -534,6 +538,22 @@ mutants = [
     ('script-text-is-child-text', 'methods', 'elements',
      'return magic == E_ANCHOR_TEXT ? d_content_get(dom, ctx, node, D_TEXT_CONTENT) : d_child_text(dom, ctx, node);',
      'return magic != E_TITLE_TEXT ? d_content_get(dom, ctx, node, D_TEXT_CONTENT) : d_child_text(dom, ctx, node);'),
+    # The name-only interfaces (name_only.c, svg_geometry.c's tags; LIBDOM.md
+    # § The name-only interfaces), held to the SVG capture, and the census
+    # that names them.
+    ('svg-tag-neighbour', 'names', 'svg_geometry', 'const DValue *proto = dom->name_only[dom->svg_tag_rows[mid]];',
+     'const DValue *proto = dom->name_only[dom->svg_tag_rows[mid + 1 < D_SVG_TAGS ? mid + 1 : mid]];'),
+    ('svg-tag-case-folded', 'names', 'svg_geometry', 'int order = os64_strcmp(n->name, kTags[mid].tag);',
+     'int order = os64_streq_nocase(n->name, kTags[mid].tag) ? 0 : os64_strcmp(n->name, kTags[mid].tag);'),
+    ('name-only-wrong-parent', 'names', 'name_only', '{"SVGCircleElement", "SVGGeometryElement", NULL},',
+     '{"SVGCircleElement", "SVGGraphicsElement", NULL},'),
+    ('name-only-prototype-constant', 'names', 'name_only', ' || constants_put(ctx, prototype, r->constants) < 0', ''),
+    ('name-only-window-enumerable', 'names', 'name_only', 'JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0) {',
+     'JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE) < 0) {'),
+    ('census-untold-svg-prototypes', 'names', 'classic',
+     'if (fine && (proto.flags & JS_PROP_GETSET) == 0 && JS_IsObject(proto.value))',
+     "if (fine && (proto.flags & JS_PROP_GETSET) == 0 && JS_IsObject(proto.value) &&\n"
+     "                    !(name[0] == 'S' && name[1] == 'V' && name[2] == 'G'))"),
     # A style sheet's rules (rules.c; SHEET_RULES.md § 5, SR.2's design § 11).
     ('sheets-import-count', 'sheets', 'rules', '        if (kind == GARB_RULE_IMPORT && taken++ >= imports) continue;',
      '        (void)imports;\n        if (kind == GARB_RULE_IMPORT && taken++ < 0) continue;'),
@@ -625,7 +645,7 @@ def child_limits():
 if args.only:
     mutants=[m for m in mutants if args.only in m[0]]
 else:
-    chosen='realms' if args.realms else 'reclaim' if args.reclaim else 'events' if args.events else 'turn' if args.turn else 'fullscreen' if args.fullscreen else 'mse' if args.mse else 'messages' if args.messages else 'made' if args.made else 'birth' if args.birth else 'methods' if args.methods else 'sheets' if args.sheets else 'base'
+    chosen='realms' if args.realms else 'reclaim' if args.reclaim else 'events' if args.events else 'turn' if args.turn else 'fullscreen' if args.fullscreen else 'mse' if args.mse else 'messages' if args.messages else 'made' if args.made else 'birth' if args.birth else 'methods' if args.methods else 'sheets' if args.sheets else 'names' if args.names else 'base'
     mutants=[m for m in mutants if m[1]==chosen]
 
 def mode_of(m): return args.probe or PROBES[m[1]]
@@ -648,7 +668,7 @@ if args.objects is None:
 
 # The probes the chosen mutants run, each run once unmutated first (the sets
 # whose probe the host suite's own run does not cover).
-for mode in sorted({mode_of(m) for m in mutants if m[1] in ('realms','turn','fullscreen','mse','messages','made','birth','methods','sheets') or args.probe}):
+for mode in sorted({mode_of(m) for m in mutants if m[1] in ('realms','turn','fullscreen','mse','messages','made','birth','methods','sheets','names') or args.probe}):
     with (args.logs/f'baseline{mode}.log').open('w') as log:
         result=subprocess.run(['timeout',PROBE_SECONDS,str(args.objects/'sanitized-core-probe'),mode],stdout=log,stderr=log,preexec_fn=child_limits)
     if result.returncode: raise SystemExit(f'host baseline {mode} failed; no mutants run')

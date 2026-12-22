@@ -10467,6 +10467,32 @@ static void diag_page_cases(void) {
     if(!members) fprintf(stderr,"%s\n",text);
     loop_drop();
 
+    /* A name-only interface (libdom/name_only.c) is the census's like any
+     * other on window: a read and a question on its prototype, and a read
+     * on its constructor, are lines by its name; its element's read is
+     * none, as no element's is. With the frames' switch on, a binding with
+     * an origin makes EventTarget.prototype an exotic object (libdom's
+     * d_global_prototype), and a read whose chain passes it ends there for
+     * another receiver, a forward the engine does not hear: an element
+     * interface's prototype read is then no line, as HTMLElement's is not.
+     * SVGLength's chain does not pass it, so its read is a line either
+     * way. */
+    loop_page("<p id=out>x</p><svg><circle id=c /></svg><script>"
+        "var a=[SVGCircleElement.prototype.cx,'r' in SVGCircleElement.prototype,SVGCircleElement.noSuchStatic,"
+        "document.getElementById('c').cx,SVGLength.prototype.unitType];"
+        "document.getElementById('out').textContent=a.map(String).join(' ')</script>");
+    check(loop_settle() && probe_text_is("out","undefined false undefined undefined undefined"),
+        "diag: the page that reads an SVG interface's missing members sees what it always saw");
+    yonder_diag_file_name(g.page.diag,name,sizeof(name)); text=diag_file("/tmp/diag",name);
+    bool svg=has(text,s_frames_switch ? "\nverdict: 3 MISSING\n" : "\nverdict: 4 MISSING\n") &&
+        has(text,"\nMISSING member SVGLength.unitType (1)\n") &&
+        has(text,"\nMISSING asked-member SVGCircleElement.r (1)\n") &&
+        has(text,"\nMISSING member SVGCircleElement::noSuchStatic (1)\n") &&
+        has(text,"\nMISSING member SVGCircleElement.cx (1)\n") != s_frames_switch;
+    check(svg,"diag: an SVG interface's prototype and constructor are named SVGCircleElement, its element's read is none");
+    if(!svg) fprintf(stderr,"%s\n",text);
+    loop_drop();
+
     /* A dying script, and a timer that dies after the page arrived. */
     loop_page("<p id=out>x</p><script>nothere();</script>"
         "<script>setTimeout(function(){null.x},50)</script>");
