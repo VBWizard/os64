@@ -20,7 +20,9 @@
  * sets must have taken at least one sample that is not a CSS-wide keyword,
  * or the walk names it: coverage cannot shrink quietly. Values no reading
  * makes, built by hand, hold the refusals no sample can reach
- * (val_write_refusals). */
+ * (val_write_refusals), and a colour's text is pinned to what Chrome 159
+ * writes, which no round trip can see when the reading loses a keyword
+ * (val_write_colours). */
 
 static const char *const kWalkNumbers[] = {
     "0", "-0", "1", "-1", "0.5", "-2.75", "1.0000001", "2.5e-7", "1e-7", "1e300", "-1e300",
@@ -382,6 +384,67 @@ static int val_write_refusals(void)
     return failed;
 }
 
+// A colour's text. The walk catches a writer that gives a keyword the
+// reading did not keep, or loses one it kept, because same_val compares
+// the keyword; it cannot catch a reading that never keeps one, since the
+// writer then writes rgb() and reads back the same value. So each form is
+// pinned to what Chrome 159 gives back: a keyword as the keyword,
+// lowercase, an omitted background colour as `transparent`, and any other
+// colour as rgb(), a hex that names a colour too. And same_val must tell
+// `red` from `#f00`, or the walk passes a writer that loses the keyword.
+static int val_write_colours(void)
+{
+    int failed = 0;
+    static const struct { const char *decl; garb_prop_t prop; const char *want; } kColours[] = {
+        {"background-color: blue", GARB_BACKGROUND_COLOR, "blue"},
+        {"background-color: BLUE", GARB_BACKGROUND_COLOR, "blue"},
+        {"background-color: RebeccaPurple", GARB_BACKGROUND_COLOR, "rebeccapurple"},
+        {"background-color: transparent", GARB_BACKGROUND_COLOR, "transparent"},
+        {"background-color: currentColor", GARB_BACKGROUND_COLOR, "currentcolor"},
+        {"background-color: #00f", GARB_BACKGROUND_COLOR, "rgb(0, 0, 255)"},
+        {"background-color: #f00", GARB_BACKGROUND_COLOR, "rgb(255, 0, 0)"},
+        {"background-color: rgb(0 0 255)", GARB_BACKGROUND_COLOR, "rgb(0, 0, 255)"},
+        {"background-color: hsl(240 100% 50%)", GARB_BACKGROUND_COLOR, "rgb(0, 0, 255)"},
+        {"background-color: rgba(0, 0, 0, 0)", GARB_BACKGROUND_COLOR, "rgba(0, 0, 0, 0)"},
+        {"background: url(a.png)", GARB_BACKGROUND_COLOR, "transparent"},
+        {"border: 1px solid blue", GARB_BORDER_TOP_COLOR, "blue"},
+    };
+    const garb_reading_t standard = {0};
+    for (size_t k = 0; k < sizeof(kColours) / sizeof(kColours[0]); k++) {
+        char out[64] = "";
+        garb_parsed_t r;
+        garb_set_t sets[GARB_SETS_MAX];
+        int32_t got = GARB_DECL_INVALID;
+        if (garb_parse_one_declaration(kColours[k].decl, strlen(kColours[k].decl), &r) == GARB_OK)
+            got = garb_read_declaration(&r, &r.decl, standard, sets);
+        for (int32_t j = 0; j < got; j++)
+            if (sets[j].prop == kColours[k].prop)
+                garb_val_write(sets[j].prop, &sets[j].value, out, sizeof(out));
+        garb_free(&r);
+        if (strcmp(out, kColours[k].want) != 0) {
+            printf("val-write: %s: %s wrote \"%s\", not \"%s\"\n", kColours[k].decl,
+                   garb_prop_name(kColours[k].prop), out, kColours[k].want);
+            failed = 1;
+        }
+    }
+    static const char *const kRed[] = {"background-color: red", "background-color: #f00"};
+    garb_val_t red[2];
+    for (int k = 0; k < 2; k++) {
+        garb_parsed_t r;
+        garb_set_t sets[GARB_SETS_MAX];
+        memset(&red[k], 0, sizeof(red[k]));
+        if (garb_parse_one_declaration(kRed[k], strlen(kRed[k]), &r) == GARB_OK &&
+            garb_read_declaration(&r, &r.decl, standard, sets) == 1)
+            red[k] = sets[0].value; // a colour holds nothing in the parse's arena
+        garb_free(&r);
+    }
+    if (red[0].kind != GARB_V_COLOR || red[1].kind != GARB_V_COLOR || same_val(&red[0], &red[1])) {
+        printf("val-write: same_val did not tell `red` from `#f00`\n");
+        failed = 1;
+    }
+    return failed;
+}
+
 static int val_write_walk(void)
 {
     // The written families' longhands: what each shorthand sets (a
@@ -452,6 +515,7 @@ static int val_write_walk(void)
     for (int32_t p = 0; p < GARB_NPROPS; p++)
         nwritten += written[p];
     t.failed += val_write_refusals();
+    t.failed += val_write_colours();
     printf("libgarb val-write: %d values checked, %d written and read back, %d refused as the writer "
            "says it refuses, over %d written longhands%s\n",
            t.checked, t.written, t.refused_ok, nwritten,

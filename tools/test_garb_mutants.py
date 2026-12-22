@@ -46,6 +46,8 @@ SCRIPTS = 'tools/test_yonder_scripts_host.sh'
 WRITE = 'userland/libgarb/write.c'
 WRITERS = 'tools/test_garb_host.sh --writers'
 VALW = 'tools/test_garb_host.sh --val-write'
+VALUES = 'userland/libgarb/values.c'
+VALW_INC = 'tools/test_garb_val_write.inc'
 
 # (name, file, old, new, harness). Each breaks one rule the design states.
 mutants = [
@@ -857,6 +859,26 @@ mutants = [
     ('attachments-always-equal', COPY,
      '    if(!style_bytes_equal(a->attachment,b->attachment,(size_t)(a->nattachment)*sizeof(*a->attachment)))return false;\n',
      '', FLOW),
+    # A colour keyword is kept by the reading and written back as the
+    # keyword; any other colour is written as rgb().
+    ('colour-named-keyword-not-kept', VALUES,
+     '                out->keyword = (uint8_t)(GARB_COLOR_KEYWORD_TRANSPARENT + 1 + k);\n', '', VALW),
+    ('colour-transparent-keyword-not-kept', VALUES,
+     '            out->keyword = GARB_COLOR_KEYWORD_TRANSPARENT;\n', '', VALW),
+    ('colour-initial-transparent-not-kept', PROPS,
+     '    v.color.keyword = GARB_COLOR_KEYWORD_TRANSPARENT;\n', '', VALW),
+    ('colour-keyword-written-as-rgb', PROPS,
+     '    if (c->current || keyword != NULL) {', '    if (c->current) {', VALW),
+    ('colour-hex-written-as-a-name', VALUES,
+     '    if (c->keyword == GARB_COLOR_KEYWORD_TRANSPARENT)\n        return "transparent";\n',
+     '    for (size_t j = 0; c->keyword == 0 && !c->current && c->a == 1 &&\n'
+     '                       j < sizeof(kNamed) / sizeof(kNamed[0]); j++)\n'
+     '        if (kNamed[j].rgb == ((uint32_t)c->r << 16 | (uint32_t)c->g << 8 | (uint32_t)c->b))\n'
+     '            return kNamed[j].name;\n'
+     '    if (c->keyword == GARB_COLOR_KEYWORD_TRANSPARENT)\n        return "transparent";\n', VALW),
+    ('colour-walk-ignores-the-keyword', VALW_INC,
+     '        return a->color.current == b->color.current && a->color.keyword == b->color.keyword &&\n',
+     '        return a->color.current == b->color.current &&\n', VALW),
 ]
 
 caught, missed, unbuilt = [], [], []
