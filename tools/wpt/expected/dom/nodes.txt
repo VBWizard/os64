@@ -1959,6 +1959,20 @@ Document-getElementsByTagName.html	Shouldn't be able to set unsigned properties 
 Document-getElementsByTagName.html	Shouldn't be able to set unsigned properties on a HTMLCollection (strict mode)
 Document-getElementsByTagName.html	getElementsByTagName('*')
 Document-getElementsByTagName.html	getElementsByTagName() should be a live collection
+Document-getElementsByTagNameNS.html	ABC element in html namespace
+Document-getElementsByTagNameNS.html	AÇ, case sensitivity
+Document-getElementsByTagNameNS.html	BODY element in test namespace, no prefix
+Document-getElementsByTagNameNS.html	BODY element in test namespace, prefix
+Document-getElementsByTagNameNS.html	Document.getElementsByTagNameNS
+Document-getElementsByTagNameNS.html	Empty lists
+Document-getElementsByTagNameNS.html	Empty string namespace
+Document-getElementsByTagNameNS.html	abc element in html namespace
+Document-getElementsByTagNameNS.html	body element in test namespace, no prefix
+Document-getElementsByTagNameNS.html	body element in test namespace, prefix
+Document-getElementsByTagNameNS.html	getElementsByTagNameNS('*', '*')
+Document-getElementsByTagNameNS.html	getElementsByTagNameNS('*', 'body')
+Document-getElementsByTagNameNS.html	getElementsByTagNameNS('http://www.w3.org/1999/xhtml', '*')
+Document-getElementsByTagNameNS.html	getElementsByTagNameNS() should be a live collection
 Document-implementation.html	Getting implementation off different documents
 Document-implementation.html	Getting implementation off the same document
 Document-importNode.html	False 'deep' argument.
@@ -3452,6 +3466,22 @@ Element-getElementsByTagName.html	Shouldn't be able to set unsigned properties o
 Element-getElementsByTagName.html	Shouldn't be able to set unsigned properties on a HTMLCollection (strict mode)
 Element-getElementsByTagName.html	getElementsByTagName('*')
 Element-getElementsByTagName.html	getElementsByTagName() should be a live collection
+Element-getElementsByTagNameNS.html	ABC element in html namespace
+Element-getElementsByTagNameNS.html	AÇ, case sensitivity
+Element-getElementsByTagNameNS.html	BODY element in test namespace, no prefix
+Element-getElementsByTagNameNS.html	BODY element in test namespace, prefix
+Element-getElementsByTagNameNS.html	Element.getElementsByTagNameNS
+Element-getElementsByTagNameNS.html	Empty lists
+Element-getElementsByTagNameNS.html	Empty string namespace
+Element-getElementsByTagNameNS.html	Matching the context object (specific namespace)
+Element-getElementsByTagNameNS.html	Matching the context object (wildcard namespace)
+Element-getElementsByTagNameNS.html	abc element in html namespace
+Element-getElementsByTagNameNS.html	body element in test namespace, no prefix
+Element-getElementsByTagNameNS.html	body element in test namespace, prefix
+Element-getElementsByTagNameNS.html	getElementsByTagNameNS('*', '*')
+Element-getElementsByTagNameNS.html	getElementsByTagNameNS('*', 'body')
+Element-getElementsByTagNameNS.html	getElementsByTagNameNS('http://www.w3.org/1999/xhtml', '*')
+Element-getElementsByTagNameNS.html	getElementsByTagNameNS() should be a live collection
 Element-hasAttribute.html	hasAttribute should check for attribute presence, irrespective of namespace
 Element-hasAttribute.html	hasAttribute should work with all attribute casings
 Element-hasAttributes.html	element.hasAttributes() must return false when the element does not have attribute.
@@ -3486,8 +3516,11 @@ Element-matches-disabled-pseudo-class.html	querySelectorAll(':disabled') should 
 Element-matches-disabled-pseudo-class.html	querySelectorAll(':enabled') should not select elements in disabled fieldset
 Element-matches-disabled-pseudo-class.html	querySelectorAll('input:disabled') should select inputs with disabled attribute and in disabled fieldset
 Element-matches-namespaced-elements.html	empty string namespace, matches
+Element-matches-namespaced-elements.html	empty string namespace, webkitMatchesSelector
 Element-matches-namespaced-elements.html	has a namespace, *|, matches
+Element-matches-namespaced-elements.html	has a namespace, *|, webkitMatchesSelector
 Element-matches-namespaced-elements.html	has a namespace, matches
+Element-matches-namespaced-elements.html	has a namespace, webkitMatchesSelector
 Element-nextElementSibling.html	nextElementSibling
 Element-previousElementSibling.html	previousElementSibling
 Element-querySelectorAll-context-element.html	Query from document
@@ -6809,6 +6842,81 @@ Node-isSameNode.html	elements should be compared on reference (namespaced attrib
 Node-isSameNode.html	elements should be compared on reference (namespaced element)
 Node-isSameNode.html	processing instructions should be compared on reference
 Node-isSameNode.html	text nodes should be compared on reference
+Node-lookupNamespaceURI.html	Child element has namespace URI matching prefix
+Node-lookupNamespaceURI.html	Child element should have XMLNS namespace
+Node-lookupNamespaceURI.html	Child element should have null namespace
+Node-lookupNamespaceURI.html	Child element should inherit baz namespace
+Node-lookupNamespaceURI.html	Comment does not have bar namespace
+Node-lookupNamespaceURI.html	Comment should inherit  baz namespace
+Node-lookupNamespaceURI.html	Comment should inherit bar namespace
+Node-lookupNamespaceURI.html	Comment should inherit baz namespace
+Node-lookupNamespaceURI.html	Comment should inherit namespace URI matching prefix
+Node-lookupNamespaceURI.html	Connected Attr has namespace URI matching "xml"
+Node-lookupNamespaceURI.html	Connected Attr no namespace URI matching "xmlns"
+Node-lookupNamespaceURI.html	Disconnected Attr has no namespace URI matching "xml"
+Node-lookupNamespaceURI.html	Disconnected Attr has no namespace URI matching "xmlns"
+Node-lookupNamespaceURI.html	Document has bar namespace
+Node-lookupNamespaceURI.html	Document has no namespace URI matching prefix
+Node-lookupNamespaceURI.html	Document should have xhtml namespace, prefix ""
+Node-lookupNamespaceURI.html	Document should have xhtml namespace, prefix null
+Node-lookupNamespaceURI.html	Document without documentElement has no namespace URI matching "xml"
+Node-lookupNamespaceURI.html	Document without documentElement has no namespace URI matching "xmlns"
+Node-lookupNamespaceURI.html	DocumentFragment is in default namespace, prefix ""
+Node-lookupNamespaceURI.html	DocumentFragment is in default namespace, prefix "foo"
+Node-lookupNamespaceURI.html	DocumentFragment is in default namespace, prefix "xmlns"
+Node-lookupNamespaceURI.html	DocumentFragment is in default namespace, prefix null
+Node-lookupNamespaceURI.html	DocumentFragment should have null namespace, prefix ""
+Node-lookupNamespaceURI.html	DocumentFragment should have null namespace, prefix "foo"
+Node-lookupNamespaceURI.html	DocumentFragment should have null namespace, prefix "xml"
+Node-lookupNamespaceURI.html	DocumentFragment should have null namespace, prefix "xmlns"
+Node-lookupNamespaceURI.html	DocumentFragment should have null namespace, prefix null
+Node-lookupNamespaceURI.html	DocumentType is in default namespace, prefix ""
+Node-lookupNamespaceURI.html	DocumentType is in default namespace, prefix "foo"
+Node-lookupNamespaceURI.html	DocumentType is in default namespace, prefix "xmlns"
+Node-lookupNamespaceURI.html	DocumentType is in default namespace, prefix null
+Node-lookupNamespaceURI.html	DocumentType should have null namespace, prefix ""
+Node-lookupNamespaceURI.html	DocumentType should have null namespace, prefix "foo"
+Node-lookupNamespaceURI.html	DocumentType should have null namespace, prefix "xml"
+Node-lookupNamespaceURI.html	DocumentType should have null namespace, prefix "xmlns"
+Node-lookupNamespaceURI.html	DocumentType should have null namespace, prefix null
+Node-lookupNamespaceURI.html	Element has bar namespace
+Node-lookupNamespaceURI.html	Element has namespace URI matching prefix
+Node-lookupNamespaceURI.html	Element should have XML namespace
+Node-lookupNamespaceURI.html	Element should have XMLNS namespace
+Node-lookupNamespaceURI.html	Element should have baz namespace, prefix ""
+Node-lookupNamespaceURI.html	Element should have baz namespace, prefix null
+Node-lookupNamespaceURI.html	Element should have namespace with xmlns prefix
+Node-lookupNamespaceURI.html	Element should have null namespace, prefix ""
+Node-lookupNamespaceURI.html	Element should have null namespace, prefix null
+Node-lookupNamespaceURI.html	Element should not have namespace matching prefix with namespaceURI value
+Node-lookupNamespaceURI.html	Empty namespace is not default for child, prefix ""
+Node-lookupNamespaceURI.html	Empty namespace is not default for child, prefix null
+Node-lookupNamespaceURI.html	Empty namespace is not default on fooElem, prefix ""
+Node-lookupNamespaceURI.html	Empty namespace is not default on fooElem, prefix null
+Node-lookupNamespaceURI.html	Empty namespace is not default, prefix ""
+Node-lookupNamespaceURI.html	Empty namespace is not default, prefix null
+Node-lookupNamespaceURI.html	For comment, empty namespace is not default, prefix ""
+Node-lookupNamespaceURI.html	For comment, empty namespace is not default, prefix null
+Node-lookupNamespaceURI.html	For comment, fooNamespace is not default
+Node-lookupNamespaceURI.html	For comment, inherited bar namespace is not default
+Node-lookupNamespaceURI.html	For comment, inherited baz namespace is default
+Node-lookupNamespaceURI.html	For comment, xmlns namespace is not default
+Node-lookupNamespaceURI.html	For document, bar namespace is not default
+Node-lookupNamespaceURI.html	For document, baz namespace is not default
+Node-lookupNamespaceURI.html	For document, empty namespace is not default, prefix ""
+Node-lookupNamespaceURI.html	For document, empty namespace is not default, prefix null
+Node-lookupNamespaceURI.html	For document, fooNamespace is not default
+Node-lookupNamespaceURI.html	For document, xhtml namespace is default
+Node-lookupNamespaceURI.html	For document, xmlns namespace is not default
+Node-lookupNamespaceURI.html	bar namespace is not default
+Node-lookupNamespaceURI.html	bar namespace is not default for child
+Node-lookupNamespaceURI.html	baz namespace is default
+Node-lookupNamespaceURI.html	baz namespace is default for child
+Node-lookupNamespaceURI.html	childNamespace is default for child
+Node-lookupNamespaceURI.html	fooNamespace is not default
+Node-lookupNamespaceURI.html	fooNamespace is not default for child
+Node-lookupNamespaceURI.html	xmlns namespace is not default
+Node-lookupNamespaceURI.html	xmlns namespace is not default for child
 Node-mutation-adoptNode.html	Adopting an element into a different document update's the element's owner doc as well as the owner docs of it's attributes
 Node-mutation-adoptNode.html	simple append of foreign div with text
 Node-nodeName.html	For Comment nodes, nodeName should return "#comment".
@@ -8200,6 +8308,26 @@ case.html	getElementsByTagName a:ä
 case.html	getElementsByTagName abc
 case.html	getElementsByTagName Ä
 case.html	getElementsByTagName ä
+case.html	getElementsByTagNameNS ,ABC
+case.html	getElementsByTagNameNS ,Abc
+case.html	getElementsByTagNameNS ,abc
+case.html	getElementsByTagNameNS ,Ä
+case.html	getElementsByTagNameNS ,ä
+case.html	getElementsByTagNameNS http://FOO,ABC
+case.html	getElementsByTagNameNS http://FOO,Abc
+case.html	getElementsByTagNameNS http://FOO,abc
+case.html	getElementsByTagNameNS http://FOO,Ä
+case.html	getElementsByTagNameNS http://FOO,ä
+case.html	getElementsByTagNameNS http://www.w3.org/1999/xhtml,ABC
+case.html	getElementsByTagNameNS http://www.w3.org/1999/xhtml,Abc
+case.html	getElementsByTagNameNS http://www.w3.org/1999/xhtml,abc
+case.html	getElementsByTagNameNS http://www.w3.org/1999/xhtml,Ä
+case.html	getElementsByTagNameNS http://www.w3.org/1999/xhtml,ä
+case.html	getElementsByTagNameNS http://www.w3.org/2000/svg,ABC
+case.html	getElementsByTagNameNS http://www.w3.org/2000/svg,Abc
+case.html	getElementsByTagNameNS http://www.w3.org/2000/svg,abc
+case.html	getElementsByTagNameNS http://www.w3.org/2000/svg,Ä
+case.html	getElementsByTagNameNS http://www.w3.org/2000/svg,ä
 case.html	setAttribute ABC
 case.html	setAttribute Abc
 case.html	setAttribute abc

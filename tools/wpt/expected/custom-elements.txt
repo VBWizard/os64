@@ -248,6 +248,11 @@ reactions/Range.html	surroundContents on Range must enqueue a connected reaction
 reactions/Range.html	surroundContents on Range must enqueue a disconnected reaction, an adopted reaction, and a connected reaction when the custom element was in another document
 reactions/Selection.html	deleteFromDocument on Selection must enqueue a disconnected reaction
 reactions/customized-builtins/HTMLInputElement.html	No tests if HTMLInputEement has no "capture" IDL attribute
+registries/Document-customElementRegistry.html	customElementRegistry on a document should return window.customElements by default
+registries/Document-customElementRegistry.html	customElementRegistry on a document without a browsing context should return null
+registries/Element-customElementRegistry.html	customElementRegistry on a newly constrcuted element should return window.customElements by default
+registries/scoped-registry-append.html	Inserting a node from another document with null registry results in the custom element registry to be set and upgraded.
+registries/scoped-registry-append.html	customElementRegistry of an upgrade candidate created in a document without a browsing context uses null regsitry by default
 registries/upgrade.html	Elements inside a template contents DocumentFragment node
 registries/upgrade.html	Two elements as children of the upgraded node
 registries/upgrade.html	Two elements as descendants of the upgraded node
