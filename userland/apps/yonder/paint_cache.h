@@ -15,6 +15,11 @@
 // paint's, and making another never lets one of them, or one the paint
 // before used, go.
 void paint_cache_begin(yonder_paint_cache_t *c);
+// The scratch the paint's group walk works its groups' bounds in
+// (flow_visitor_t.scratch), kept with the cache because a frame's document
+// has a cache of its own, so its walk inside its parent's paint does not
+// find its scratch busy; NULL for a NULL cache.
+flow_walk_scratch_t *paint_cache_walk(yonder_paint_cache_t *c);
 // FNV-1a over `n` bytes, from `h` (a key's hash so far; paint_cache_hash
 // starts one), so a key's common part is hashed once.
 uint64_t paint_cache_hash_from(uint64_t h, const uint8_t *key, uint32_t n);

@@ -1383,7 +1383,7 @@ static void motion_effect_cases(void)
     expect("motion: will-change: opacity stacks it",
            w != NULL && w->stacked && w->style->animating == 0, NULL);
     MotionGroups seen = {{NULL}, 0};
-    flow_visitor_t v = {motion_group_visit, motion_group_open, NULL, &seen, NULL, NULL};
+    flow_visitor_t v = {motion_group_visit, motion_group_open, NULL, &seen, NULL, NULL, NULL};
     flow_visit_groups(m.tree, (os64_gui_rect_t){0, 0, 800, 600}, (flow_point_t){0, 0}, &v);
     bool g1_open = false, w_open = false;
     for (int32_t i = 0; i < seen.n; i++) {
@@ -4773,7 +4773,7 @@ static void motion_batch_a_cases(void)
                     0, true);
     bool ticked = flow_motion_tick(m.tree, 500, (flow_point_t){0, 0}, NULL, NULL, NULL);
     int32_t rings = 0;
-    flow_visitor_t vis = {motion_no_visit, NULL, NULL, &rings, motion_count_ring, NULL};
+    flow_visitor_t vis = {motion_no_visit, NULL, NULL, &rings, motion_count_ring, NULL, NULL};
     flow_visit_groups(m.tree, (os64_gui_rect_t){0, 0, 800, 600}, (flow_point_t){0, 0}, &vis);
     expect("tick: an outline below a ticked shadow is still painted", ticked && rings == 1, NULL);
     moving_close(&m);

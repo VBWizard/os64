@@ -28,6 +28,7 @@ struct yonder_paint_cache {
     uint64_t stamp;                 // this paint's; the first paint's is 1
     Entry *newest, *oldest;
     yonder_paint_cache_counts_t counts;
+    flow_walk_scratch_t walk;       // paint_cache_walk
 };
 
 static uint8_t *bytes_of(Entry *e)
@@ -132,7 +133,14 @@ void yonder_paint_cache_empty(yonder_paint_cache_t *c)
 void yonder_paint_cache_free(yonder_paint_cache_t *c)
 {
     yonder_paint_cache_empty(c);
+    if (c != NULL)
+        flow_walk_scratch_release(&c->walk);
     os64_free(c);
+}
+
+flow_walk_scratch_t *paint_cache_walk(yonder_paint_cache_t *c)
+{
+    return c != NULL ? &c->walk : NULL;
 }
 
 yonder_paint_cache_counts_t yonder_paint_cache_counts(const yonder_paint_cache_t *c)

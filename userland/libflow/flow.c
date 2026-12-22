@@ -3937,6 +3937,44 @@ static os64_gui_rect_t *all_group_bounds(const flow_tree_t *tree, flow_point_t s
     return out;
 }
 
+void flow_walk_scratch_release(flow_walk_scratch_t *s)
+{
+    if (s == NULL)
+        return;
+    os64_free(s->bounds);
+    os64_free(s->open);
+    *s = (flow_walk_scratch_t){0};
+}
+
+// group_bounds_into in a walk's scratch (flow_walk_scratch_t), grown when
+// the layer count passes what it holds and kept for the next walk, and
+// marked busy, which the walk clears at its end: NULL when there is none,
+// when another walk is using it, or when it cannot grow, and the walk then
+// uses all_group_bounds.
+static os64_gui_rect_t *scratch_group_bounds(const flow_tree_t *tree, flow_point_t scroll,
+                                             flow_walk_scratch_t *s)
+{
+    if (s == NULL || s->busy)
+        return NULL;
+    int32_t n = tree->nlayers > 0 ? tree->nlayers : 1;
+    if (n > s->cap) {
+        os64_gui_rect_t *out = os64_malloc((size_t)n * sizeof(*out));
+        FGroupOpen *stack = os64_malloc((size_t)n * sizeof(*stack));
+        if (out == NULL || stack == NULL) {
+            os64_free(out);
+            os64_free(stack);
+            return NULL;
+        }
+        flow_walk_scratch_release(s);
+        s->bounds = out;
+        s->open = stack;
+        s->cap = n;
+    }
+    group_bounds_into(tree, scroll, s->bounds, s->open);
+    s->busy = true;
+    return s->bounds;
+}
+
 // group_bounds_into in the tree's own storage for a tick's marks
 // (`tick_bounds`), grown when the layer count passes what it holds and
 // kept for the next tick: NULL when it cannot grow, as all_group_bounds.
@@ -3989,7 +4027,7 @@ static void visit_outlines(const flow_box_t *b, bool top, os64_gui_rect_t view,
 void flow_visit(const flow_tree_t *tree, os64_gui_rect_t viewport, flow_point_t scroll,
                 void (*visit)(void *ctx, const flow_box_t *box), void *ctx)
 {
-    flow_visitor_t v = {visit, NULL, NULL, ctx, NULL, NULL};
+    flow_visitor_t v = {visit, NULL, NULL, ctx, NULL, NULL, NULL};
     flow_visit_groups(tree, viewport, scroll, &v);
 }
 
@@ -4302,7 +4340,17 @@ void flow_visit_groups_from(const flow_tree_t *tree, os64_gui_rect_t viewport, f
     // pass through.
     int32_t from_part = from != NULL ? paint_part_of(tree, from) : -1;
     FromGate gate = {visit, ctx, from, false};
-    os64_gui_rect_t *bounds = visitor->open != NULL ? all_group_bounds(tree, scroll) : NULL;
+    // Every group's bounds, in the visitor's scratch when it has one free
+    // (scratch_group_bounds), else in storage of the walk's own.
+    flow_walk_scratch_t *kept = NULL;
+    os64_gui_rect_t *bounds = NULL;
+    if (visitor->open != NULL) {
+        bounds = scratch_group_bounds(tree, scroll, visitor->scratch);
+        if (bounds != NULL)
+            kept = visitor->scratch;
+        else
+            bounds = all_group_bounds(tree, scroll);
+    }
     // The view in the coordinates each open group drawn through its matrix
     // is painted in: the one outside taken back through the matrix and
     // grown a pixel all round, as the painter grows the sheet it fills (a
@@ -4406,7 +4454,10 @@ void flow_visit_groups_from(const flow_tree_t *tree, os64_gui_rect_t viewport, f
     }
     if (found != NULL)
         *found = from != NULL && gate.found;
-    os64_free(bounds);
+    if (kept != NULL)
+        kept->busy = false;
+    else
+        os64_free(bounds);
 }
 
 // One hit's walk: the tree, and the cuts of its lines that end in an
