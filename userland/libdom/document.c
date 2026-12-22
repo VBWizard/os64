@@ -25,11 +25,13 @@
  *     prerenderingchange never fires;
  *   - referrer is the Referer the document's own request carried, as the
  *     host gives it (options.referrer), "" for none;
- *   - activeElement is the element the host says has focus in it
- *     (options.focus), else its body, else its document element, else
- *     null; hasFocus() is whether the host says the document has the
- *     system's focus. A departed window document has neither: activeElement
- *     is null and hasFocus() is false without consulting the host;
+ *   - activeElement is the binding's focused element (focus.c), else the
+ *     element the host says has focus in it (options.focus: in an
+ *     ancestor document, the iframe holding a frame's focus), else its
+ *     body, else its document element, else null; hasFocus() is whether
+ *     the host says the document has the system's focus. A departed
+ *     window document has neither: activeElement is null and hasFocus()
+ *     is false without consulting the host;
  *   - currentScript is the script element the host says is running
  *     (os64_dom_set_current_script), null between scripts;
  *   - URL and documentURI are its address, as location reads it; domain is
@@ -195,8 +197,8 @@ static bool focus_read(os64_dom_t *dom, const os64_html_node_t **focused)
 
 const os64_html_node_t *d_focused(os64_dom_t *dom)
 {
-    const os64_html_node_t *focused;
-    (void)focus_read(dom, &focused);
+    const os64_html_node_t *focused = d_delivery_active(dom) ? d_focus_now(dom) : NULL;
+    if (focused == NULL) (void)focus_read(dom, &focused);
     return focused;
 }
 
@@ -204,7 +206,7 @@ const os64_html_node_t *d_focused(os64_dom_t *dom)
  * the document, so a focused element inside a shadow tree shows as its
  * outermost host; else the document, whose answer is its body, else its
  * element, else null. A departed window document answers null; it no longer
- * queries the host. Only an active window document has anything focused. */
+ * reads the focus. Only an active window document has anything focused. */
 static JSValue active_element(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *document, bool window)
 {
     const os64_html_node_t *focused = window ? d_focused(dom) : NULL;

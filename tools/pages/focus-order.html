@@ -1,0 +1,161 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Focus: the order of its events</title>
+<!--
+  FOCUS.md's F1, judged by eye. The top half is the plain person's path:
+  click the first field, type, Tab to the second, type, click the empty
+  page; the log beside it shows each event with its relatedTarget and what
+  activeElement read inside it. Other browsers (Chrome 159) show:
+
+    focus a - | focusin a - | change a - | blur a b | focusout a b |
+    focus b a | focusin b a | change b - | blur b - | focusout b -
+
+  The second half runs a script's cases at load, each against Chrome
+  159's answer, green when they agree. Then the person's cases that need
+  a hand: the tabindex box, the link, the label, the field whose press is
+  prevented; each says what to do and what other browsers do. A focus
+  ring (:focus, FOCUS.md's F2) and Enter on a focused link (a DEBTS.md
+  row) are not this page's to show.
+-->
+<style>
+body{margin:0;background:#efece6;color:#2f2b25;font:18px sans-serif}
+main{max-width:900px;margin:16px auto;padding:0 16px}
+h1{font-size:26px;margin:8px 0}
+h2{font-size:21px;margin:20px 0 6px}
+input{font:18px sans-serif;width:180px;margin-right:12px}
+#empty{height:60px;margin:10px 0;border:2px dashed #b4a88f;color:#7a6f5c;padding:6px}
+#log,#log2{font:15px monospace;background:#fbfaf7;border:2px solid #7a6f5c;padding:6px;min-height:44px;white-space:pre-wrap}
+table{border-collapse:collapse;margin-top:6px;font-size:15px}
+td,th{border:2px solid #7a6f5c;padding:4px 8px;text-align:left;vertical-align:top}
+td.got{font-family:monospace}
+.yes{background:#cfe8c4}.no{background:#f0c4bc}
+#box{display:inline-block;padding:10px 16px;background:#d9cfbd;border:2px solid #7a6f5c}
+</style>
+<main>
+<h1>Focus: the order of its events</h1>
+
+<h2>The person's path</h2>
+<p>Click <b>a</b>, type, press Tab, type in <b>b</b>, then click the empty box.</p>
+<input id="a" placeholder="a"><input id="b" placeholder="b">
+<button id="clear">clear the log</button>
+<div id="empty">empty page</div>
+<div id="log"></div>
+<p>Other browsers: <code>focus a - | focusin a - | change a - | blur a b | focusout a b |
+focus b a | focusin b a | change b - | blur b - | focusout b -</code></p>
+
+<h2>A script's cases, at load</h2>
+<table>
+<thead><tr><th>case</th><th>Chrome 159</th><th>here</th></tr></thead>
+<tbody id="rows"></tbody>
+</table>
+
+<h2>The person's cases</h2>
+<p><span id="box" tabindex="0"><span id="inner">a tabindex box: click this text</span></span>
+&nbsp; <a id="link" href="#linked">a link: click it</a></p>
+<p><label id="lab" for="c">a label for c: click this</label> <input id="c" placeholder="c">
+<input id="held" placeholder="press prevented"></p>
+<div id="log2"></div>
+<ul>
+<li>Click the box's text: <code>focus box -</code>; then click the empty box: <code>blur box -</code>.</li>
+<li>Click the link: <code>focus link</code> and <code>click link</code>, the page at "the link's target".</li>
+<li>Click the label: <code>focus c</code>, the caret in c.</li>
+<li>Click in a, then on "press prevented": a keeps the focus and its caret; the next key types into a.</li>
+<li>Click the box, press Space or the down arrow: <code>keydown box</code>, and the page scrolls.</li>
+</ul>
+<div style="height:1200px"></div>
+<p id="linked">the link's target</p>
+</main>
+<script>
+function name(e) { return e ? (e.id || e.tagName.toLowerCase()) : 'null'; }
+function rel(e) { return e.relatedTarget ? name(e.relatedTarget) : '-'; }
+var log = [];
+function note(s) { log.push(s); document.getElementById('log').textContent = log.join(' | '); }
+['a', 'b'].forEach(function (id) {
+    var el = document.getElementById(id);
+    ['focus', 'focusin', 'change', 'blur', 'focusout'].forEach(function (t) {
+        el.addEventListener(t, function (e) { note(t + ' ' + id + ' ' + rel(e)); });
+    });
+});
+document.getElementById('clear').addEventListener('click', function () {
+    log = []; document.getElementById('log').textContent = '';
+});
+var log2 = [];
+function note2(s) { log2.push(s); document.getElementById('log2').textContent = log2.join(' | '); }
+['box', 'link', 'c', 'held'].forEach(function (id) {
+    var el = document.getElementById(id);
+    ['focus', 'blur'].forEach(function (t) {
+        el.addEventListener(t, function (e) { note2(t + ' ' + id + ' ' + rel(e)); });
+    });
+});
+['link', 'box'].forEach(function (id) {
+    document.getElementById(id).addEventListener('keydown', function (e) { note2('keydown ' + id + ' ' + e.key); });
+});
+document.getElementById('link').addEventListener('click', function () { note2('click link'); });
+document.getElementById('held').addEventListener('mousedown', function (e) { e.preventDefault(); note2('mousedown held, prevented'); });
+
+/* Each case builds its fixture in a scratch div, runs, and says what it
+ * saw; the answer beside it is Chrome 159's. */
+var cases = [
+  ['focus() takes effect in the call', 'true', function (f) {
+      f.innerHTML = '<input id=x>'; var x = f.firstChild;
+      x.focus(); return String(document.activeElement === x); }],
+  ['a to b: the four events', 'blur x y | focusout x y | focus y x | focusin y x', function (f, say) {
+      f.innerHTML = '<input id=x><input id=y>';
+      var x = f.children[0], y = f.children[1];
+      x.focus();
+      [x, y].forEach(function (el) { ['blur', 'focusout', 'focus', 'focusin'].forEach(function (t) {
+          el.addEventListener(t, function (e) { say(t + ' ' + el.id + ' ' + rel(e)); }); }); });
+      y.focus(); }],
+  ['activeElement inside them', 'blur body | focus y', function (f, say) {
+      f.innerHTML = '<input id=x><input id=y>';
+      var x = f.children[0], y = f.children[1]; x.focus();
+      x.addEventListener('blur', function () { say('blur ' + name(document.activeElement)); });
+      y.addEventListener('focus', function () { say('focus ' + name(document.activeElement)); });
+      y.focus(); }],
+  ['a blur listener focuses z', 'focus z - | focusout x - | active z', function (f, say) {
+      f.innerHTML = '<input id=x><input id=y><input id=z>';
+      var x = f.children[0], y = f.children[1], z = f.children[2]; x.focus();
+      x.addEventListener('blur', function () { z.focus(); }, {once: true});
+      z.addEventListener('focus', function (e) { say('focus z ' + rel(e)); });
+      x.addEventListener('focusout', function (e) { say('focusout x ' + rel(e)); });
+      y.addEventListener('focus', function () { say('focus y'); });
+      y.focus(); say('active ' + name(document.activeElement)); }],
+  ['blur() in its own focus listener', 'focus x | blur x | active body', function (f, say) {
+      f.innerHTML = '<input id=x>'; var x = f.firstChild;
+      x.addEventListener('focus', function () { say('focus x'); x.blur(); });
+      x.addEventListener('blur', function () { say('blur x'); });
+      x.focus(); say('active ' + name(document.activeElement)); }],
+  ['a div with tabindex, a link, a plain div', 'true true false', function (f) {
+      f.innerHTML = '<div tabindex=-1>t</div><a href=#>l</a><div>p</div>';
+      var r = [];
+      for (var i = 0; i < 3; i++) { f.children[i].focus(); r.push(document.activeElement === f.children[i]); }
+      return r.join(' '); }],
+  ['focus() on a hidden field', 'false', function (f) {
+      f.innerHTML = '<input id=x style=display:none>'; f.firstChild.focus();
+      return String(document.activeElement === f.firstChild); }],
+  ['label.click()', 'focus y x | active y', function (f, say) {
+      f.innerHTML = '<input id=x><label for=yy>L</label><input id=yy>';
+      var x = f.children[0], l = f.children[1], y = f.children[2]; x.focus();
+      y.addEventListener('focus', function (e) { say('focus y ' + rel(e)); });
+      l.click(); say('active ' + (document.activeElement === y ? 'y' : name(document.activeElement))); }],
+];
+var scratch = document.createElement('div');
+document.querySelector('main').appendChild(scratch);
+cases.forEach(function (c) {
+    var said = [];
+    var got;
+    try {
+        got = c[2](scratch, function (s) { said.push(s); });
+        if (got === undefined) got = said.join(' | ');
+    } catch (e) { got = 'threw ' + e; }
+    if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+    scratch.innerHTML = '';
+    var tr = document.createElement('tr');
+    [c[0], c[1], got].forEach(function (v, i) {
+        var td = document.createElement('td'); td.textContent = v;
+        if (i === 2) td.className = 'got ' + (v === c[1] ? 'yes' : 'no');
+        tr.appendChild(td);
+    });
+    document.getElementById('rows').appendChild(tr);
+});
+</script>
