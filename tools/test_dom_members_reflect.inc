@@ -13,6 +13,8 @@
 
 static const struct { const char *interface, *member, *reason; } kReflectDiffer[] = {
     {"HTMLImageElement", "loading", "HTML's default, eager, where Chrome reads auto (MEMBERS.md difference 16)"},
+    {"HTMLTemplateElement", "shadowRootMode", "absent until the document parser makes declarative roots "
+                                              "(MEMBERS.md difference 19)"},
 };
 
 static void dom_members_reflect_cases(void)

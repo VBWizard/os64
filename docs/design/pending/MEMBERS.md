@@ -311,7 +311,7 @@ Chrome's R lines in the capture confirmed each on its rows:
 |---|---:|---|
 | Nullable string (`DOMString?`: null when the attribute is absent) | 44 | `role` and the 43 ARIA string members (`ariaLabel`, `ariaLevel`, ... `ariaRowIndexText`) on Element |
 | String | 28 | `accessKey`, `alt`, `useMap`, `align`, `border`, iframe's `scrolling`, `frameBorder`, `marginHeight`, `marginWidth`, link's `hreflang`, `imageSrcset`, `imageSizes`, `charset`, `rev`, `target`, script's `charset`, `event`, `htmlFor`, `integrity`, template's `shadowRootCustomElementRegistry` and `htmlFor`, `elementTiming`, SVG a's `download`, `ping`, `rel`, `hreflang`, `type` |
-| Enumerated | 17 | `enterKeyHint`, `inputMode`, `virtualKeyboardPolicy`, `referrerPolicy` (img, script, SVG a), `decoding` (img, SVG image), `fetchPriority` (img, link, script), `loading` (img, media), `crossOrigin` (script, SVG image; nullable), template's `shadowRootMode` and `shadowRootSlotAssignment` |
+| Enumerated | 17 | `enterKeyHint`, `inputMode`, `virtualKeyboardPolicy`, `referrerPolicy` (img, script, SVG a), `decoding` (img, SVG image), `fetchPriority` (img, link, script), `loading` (img, media), `crossOrigin` (script, SVG image; nullable), template's `shadowRootMode` (held back: difference 19) and `shadowRootSlotAssignment` |
 | Boolean | 10 | `autofocus` (HTML and SVG), `isMap`, `webkitdirectory`, link's `disabled`, `disableRemotePlayback`, `disablePictureInPicture`, template's `shadowRootDelegatesFocus`, `shadowRootClonable`, `shadowRootSerializable` |
 | Unsigned long | 4 | img's `hspace`, `vspace`; source's `width`, `height` |
 | URL | 3 | `longDesc` (img, iframe), `lowsrc` |
@@ -636,6 +636,13 @@ Review 1 adds the differences its forms make on purpose:
 18. **`maskPositionX` and `maskPositionY`** are style names yonder draws
     and lists that Chrome 159 has not (libgarb reads the `mask-position-x`
     and `-y` longhands).
+19. **`HTMLTemplateElement.shadowRootMode` is absent**, where Chrome 159
+    reflects it. `hasOwnProperty("shadowRootMode")` is how pages and
+    polyfills learn that the document parser makes declarative shadow
+    roots, and yonder's does not yet, so a page that trusted the name would
+    leave its components inside inert templates. It returns with the
+    document parser's declarative roots (DEBTS.md). The other five
+    shadowroot reflections are there.
 
 ## One table, not four hundred functions
 

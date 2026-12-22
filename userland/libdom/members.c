@@ -72,7 +72,6 @@ static const char *const kDecodings[] = {"async", "sync", "auto", NULL};
 static const char *const kPriorities[] = {"high", "low", "auto", NULL};
 static const char *const kLoadings[] = {"lazy", "eager", NULL};
 static const char *const kCors[] = {"anonymous", "use-credentials", NULL};
-static const char *const kShadowModes[] = {"open", "closed", NULL};
 static const char *const kSlotAssignments[] = {"named", "manual", NULL};
 
 #define ROW(where, svg, property, attribute, kind, keywords, missing, invalid, number, readonly) \
@@ -196,7 +195,9 @@ static const DMember kMembers[] = {
     STRING(D_PROTO_SCRIPT, "event", "event"), STRING(D_PROTO_SCRIPT, "htmlFor", "for"),
     STRING(D_PROTO_SCRIPT, "integrity", "integrity"),
     UNSIGNED(D_PROTO_SOURCE, "width", "width"), UNSIGNED(D_PROTO_SOURCE, "height", "height"),
-    ENUM(D_PROTO_TEMPLATE, "shadowRootMode", "shadowrootmode", kShadowModes, "", ""),
+    /* Not shadowRootMode: pages test for it to learn that the document
+     * parser makes declarative shadow roots, which yonder's does not
+     * (MEMBERS.md difference 19, DEBTS.md). */
     BOOLEAN(D_PROTO_TEMPLATE, "shadowRootDelegatesFocus", "shadowrootdelegatesfocus"),
     BOOLEAN(D_PROTO_TEMPLATE, "shadowRootClonable", "shadowrootclonable"),
     BOOLEAN(D_PROTO_TEMPLATE, "shadowRootSerializable", "shadowrootserializable"),
