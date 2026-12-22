@@ -6,14 +6,30 @@
  * the window's render, and the numbers are read per render: the rects, the
  * boxes handed the painter, the allocations. It uses nothing but what any
  * tree of the window has, so the same case measures a tree before a change
- * and after it. */
+ * and after it, and it bounds each render of a step by what the design
+ * says that step costs (fc_bound). */
 
 typedef struct {
     uint32_t renders, rects;
     uint64_t boxes;
     size_t allocations;
     int64_t area;
+    /* The most any one render of the steps took. */
+    uint32_t most_rects;
+    uint64_t most_boxes;
+    size_t most_allocations;
+    int64_t most_area;
 } FormsCost;
+
+/* What one render after a key, an arrow or a drag step costs: the field's
+ * own rect, the boxes the walk hands the painter there (the field, the
+ * body and the root under it), and what libflow allocates for the group
+ * bounds at every paint, page or field (FC_PAINT_ALLOCATIONS, named so
+ * that the change which takes those bounds from the paint's scratch sets
+ * it to zero). */
+#define FC_STEP_RECTS 1u
+#define FC_STEP_BOXES 3u
+#define FC_PAINT_ALLOCATIONS 2u
 
 static os64_draw_ctx_t fc_screen;
 
@@ -21,17 +37,38 @@ static os64_draw_ctx_t fc_screen;
 static void fc_render(FormsCost *c)
 {
     forms_flush();
+    ghosts_spread();
     backdrop_damage();
     os64_gui_rect_t damage[OS64_UI_DAMAGE_MAX];
     uint64_t boxes = yonder_paint_boxes;
     size_t was = attempts;
     uint32_t n = os64_ui_render_list(&g.ui, damage);
-    c->allocations += attempts - was;
-    c->boxes += yonder_paint_boxes - boxes;
+    size_t allocations = attempts - was;
+    uint64_t painted = yonder_paint_boxes - boxes;
+    int64_t area = 0;
+    for (uint32_t i = 0; i < n; i++)
+        area += (int64_t)damage[i].w * damage[i].h;
+    c->allocations += allocations;
+    c->boxes += painted;
     c->rects += n;
     c->renders += n > 0;
-    for (uint32_t i = 0; i < n; i++)
-        c->area += (int64_t)damage[i].w * damage[i].h;
+    c->area += area;
+    c->most_rects = n > c->most_rects ? n : c->most_rects;
+    c->most_boxes = painted > c->most_boxes ? painted : c->most_boxes;
+    c->most_allocations = allocations > c->most_allocations ? allocations : c->most_allocations;
+    c->most_area = area > c->most_area ? area : c->most_area;
+}
+
+/* Whether each of `steps` renders of a key, an arrow or a drag step cost
+ * exactly FC_STEP_RECTS rects, FC_STEP_BOXES boxes and `area` pixels (the
+ * field's rect), and at most FC_PAINT_ALLOCATIONS allocations: a total of
+ * steps times the value with no render over it is each render at it. */
+static bool fc_bound(const FormsCost *c, uint32_t steps, int64_t area)
+{
+    return c->renders == steps && c->rects == steps * FC_STEP_RECTS && c->most_rects == FC_STEP_RECTS &&
+           c->boxes == (uint64_t)steps * FC_STEP_BOXES && c->most_boxes == FC_STEP_BOXES &&
+           c->area == (int64_t)steps * area && c->most_area == area &&
+           c->most_allocations <= FC_PAINT_ALLOCATIONS;
 }
 
 static void fc_event(const os64_gui_event_t *ev)
@@ -147,6 +184,14 @@ static void forms_cost_round(bool modern)
         fc_say("scroll steps", &scrolls, 10);
         check(typed.renders == 20 && arrows.renders == 20 && drags.renders > 0 && scrolls.renders == 10,
               "forms cost: each key, each scroll step and the drag's moves are rendered");
+        int64_t field = (int64_t)r.w * r.h;
+        check(fc_bound(&typed, 20, field),
+              "forms cost: each typed key renders the field's rect alone, its three boxes, libflow's allocations");
+        check(fc_bound(&arrows, 20, field),
+              "forms cost: each arrow key renders the field's rect alone, its three boxes, libflow's allocations");
+        check(fc_bound(&drags, 20, field),
+              "forms cost: each drag step renders the field's rect alone, its three boxes, libflow's allocations");
+        check(scrolls.most_rects <= 1, "forms cost: each scroll step renders one rect");
     }
     g.ui.ctx = saved;
     yonder_paint_cache_free(g.paint_cache);

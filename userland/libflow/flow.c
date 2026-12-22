@@ -5159,6 +5159,15 @@ static void tick_marks(flow_tree_t *t, flow_point_t scroll,
     }
 }
 
+void flow_box_marks(const flow_tree_t *tree, const flow_box_t *box, flow_point_t scroll,
+                    void (*mark)(void *ctx, const flow_box_t *box, os64_gui_rect_t r), void *ctx)
+{
+    os64_gui_rect_t r;
+    MarkMemo memo = {.marked = false};
+    if (tree != NULL && box != NULL && !box->unpainted && layer_reach(&(Layer){box, PART_WHOLE}, scroll, &r))
+        mark_reach(tree, box, r, true, scroll, &memo, NULL, mark, ctx);
+}
+
 bool flow_motion_tick(flow_tree_t *tree, uint64_t now, flow_point_t scroll,
                       void (*mark)(void *ctx, const flow_box_t *box, os64_gui_rect_t r), void *ctx,
                       bool *moved)

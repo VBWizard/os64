@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""One deliberate break at a time to a text field painted in the page's
+order (docs/design/pending/FORMS_PAINT.md § 3 and § 4): which fields take
+the focus, a press on a bar, the field's marks spread by its filters, and
+what a key costs, against the cases that state those rules: the scripted
+page harness's forms-paint gate (YONDER_FORMS_PAINT_ONLY) and its
+forms-cost gate (YONDER_FORMS_COST_ONLY), each run with frames off and on.
+A mutant is CAUGHT when they fail, MISSED when they pass, which means a
+test is missing and gets written. A build failure is neither.
+
+The shape is test_yonder_scratch_mutants.py's: each mutant is applied to
+the worktree's copy of its file, the cases are run, and the file is put
+back from the bytes read before the change, checked byte for byte,
+whatever happens. Run it from a clean tree, and never beside another
+harness that edits the same tree; the per-mutant logs are in --logs.
+"""
+import argparse
+import pathlib
+import re
+import subprocess
+import sys
+
+parser = argparse.ArgumentParser()
+parser.add_argument('--logs', type=pathlib.Path, default=pathlib.Path('/tmp/yonder-forms-mutants'))
+parser.add_argument('--only', help='run the mutants whose name contains this')
+args = parser.parse_args()
+args.logs.mkdir(parents=True, exist_ok=True)
+
+root = pathlib.Path(subprocess.check_output(['git', 'rev-parse', '--show-toplevel'], text=True).strip())
+YONDER = 'userland/apps/yonder/yonder.c'
+UI = 'userland/libos64/ui.c'
+PAINT_CASES = 'YONDER_FORMS_PAINT_ONLY=1 bash tools/test_yonder_scripts_host.sh'
+COST_CASES = 'YONDER_FORMS_COST_ONLY=1 bash tools/test_yonder_scripts_host.sh'
+
+# (name, file, cases, old, new). Each breaks one rule the design states.
+mutants = [
+    # What a key costs: the field's rect alone, and no allocation of its own.
+    ('a-keys-paint-allocates', YONDER, COST_CASES,
+     '        if (fw->w->hidden || b->style->visibility != FLOW_VISIBLE)\n            return;\n',
+     '        if (fw->w->hidden || b->style->visibility != FLOW_VISIBLE)\n            return;\n'
+     '        os64_free(os64_malloc(64));\n'),
+    ('a-key-repaints-the-whole-view', YONDER, COST_CASES,
+     '    (void)tf;\n    if (scripts_live())\n        widget_input(user, IN_INPUT, NULL, 0, 0, false);',
+     '    (void)tf;\n    os64_ui_mark_dirty(&g.ui, &g.view);\n    if (scripts_live())\n'
+     '        widget_input(user, IN_INPUT, NULL, 0, 0, false);'),
+    # Which fields take the focus.
+    ('a-field-not-visible-takes-the-focus', YONDER, PAINT_CASES,
+     '    return drawn && yonder_box_visible(b);',
+     '    return drawn || yonder_box_visible(b);'),
+    ('a-hidden-frames-field-takes-the-focus', YONDER, PAINT_CASES,
+     '    return drawn && yonder_box_visible(b);',
+     '    return (void)drawn, yonder_box_visible(b);'),
+    ('a-covered-field-leaves-the-focus', YONDER, PAINT_CASES,
+     '                      control_ghost(fw) ? ghost_focusable(b, true) : !page_covered(b, scroll_now()));',
+     '                      !page_covered(b, scroll_now()));'),
+    # A press on a bar is the bar's.
+    ('a-press-on-a-bar-is-the-fields', YONDER, PAINT_CASES,
+     '    if (hit_on_bar(&h))\n        return NULL;\n',
+     '    (void)hit_on_bar;\n'),
+    ('a-frames-bar-is-not-a-bar', YONDER, PAINT_CASES,
+     '            if ((down && l->view_x >= content.w - BOX_BAR) || (across && l->view_y >= content.h - BOX_BAR))\n'
+     '                return true;',
+     '            (void)down, (void)across;'),
+    ('a-boxs-bar-is-not-a-bar', YONDER, PAINT_CASES,
+     '            if ((down && os64_rect_intersect(v, at, &hit)) || (across && os64_rect_intersect(hz, at, &hit)))\n'
+     '                return true;',
+     '            (void)hit;'),
+    # libui's entry keeps its promise.
+    ('the-entry-keeps-a-paints-mark', UI, PAINT_CASES,
+     '\tui->damage_count = damage_count;\n',
+     '\t(void)damage_count;\n'),
+    ('the-entry-paints-a-stray-widget', UI, PAINT_CASES,
+     ' || w->cls->paint == 0 || !belongs_to(ui, w))',
+     ' || w->cls->paint == 0)'),
+    # A field's marks spread by its filters.
+    ('a-blurred-fields-marks-are-not-spread', YONDER, PAINT_CASES,
+     '    if (filtered)\n        flow_box_marks(fw->page->tree, b, page_scroll(fw->page), ghost_spread_mark, fw->page);',
+     '    (void)filtered, (void)ghost_spread_mark;'),
+]
+
+caught, missed, unbuilt = [], [], []
+for name, rel, cases, old, new in mutants:
+    if args.only and args.only not in name:
+        continue
+    path = root / rel
+    original = path.read_bytes()
+    text = original.decode()
+    if text.count(old) != 1:
+        print(f'{name}: the text to break is not found once in {rel}', file=sys.stderr)
+        unbuilt.append(name)
+        continue
+    log = args.logs / f'{name}.log'
+    try:
+        path.write_text(text.replace(old, new))
+        with log.open('w') as out:
+            try:
+                result = subprocess.run(['bash', '-c', cases], cwd=root, stdout=out, stderr=out, timeout=2400)
+                code = result.returncode
+            except subprocess.TimeoutExpired:
+                code = 'timeout'
+    finally:
+        path.write_bytes(original)
+        if path.read_bytes() != original:
+            print(f'{name}: {rel} WAS NOT RESTORED', file=sys.stderr)
+            sys.exit(2)
+    body = log.read_text(errors='replace')
+    # A compiler's error, not a sanitizer's "runtime error:", which is a catch.
+    built = re.search(r'\.(c|h|inc):\d+:\d+: error:', body) is None and 'undefined reference' not in body
+    if not built:
+        unbuilt.append(name)
+        verdict = 'did not build'
+    elif code != 0:
+        caught.append(name)
+        verdict = 'caught'
+    else:
+        missed.append(name)
+        verdict = 'MISSED'
+    print(f'{name}: {verdict}', flush=True)
+
+print(f'\nyonder forms mutants: {len(caught)} caught, {len(missed)} missed, {len(unbuilt)} did not build')
+if missed:
+    print('missed: ' + ', '.join(missed))
+if unbuilt:
+    print('did not build: ' + ', '.join(unbuilt))
+sys.exit(1 if missed or unbuilt else 0)

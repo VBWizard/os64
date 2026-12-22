@@ -191,14 +191,21 @@ static const char kFormsPaintPage[] =
     "document.getElementById('p').addEventListener('mousedown',function(e){e.preventDefault()})</script>";
 
 static void fp_round(bool modern);
+static void fp_focus(bool modern);
+static void fp_box_bar(bool modern);
 static void fp_no_allocation(bool modern);
 static void fp_frame_round(bool modern);
+static void fp_frame_focus(bool modern);
 static void fp_planes(void);
 static void fp_damage(void);
 static void forms_paint_cases(void)
 {
     fp_round(true);
     fp_round(false);
+    fp_focus(true);
+    fp_focus(false);
+    fp_box_bar(true);
+    fp_box_bar(false);
     fp_no_allocation(true);
     fp_no_allocation(false);
     if (s_frames_switch) {
@@ -207,6 +214,8 @@ static void forms_paint_cases(void)
         frames_budget(false);
         fp_frame_round(true);
         fp_frame_round(false);
+        fp_frame_focus(true);
+        fp_frame_focus(false);
         s_started_cycles = started_cycles;
         s_started_us = started_us;
         clock_step = step_was;
@@ -351,6 +360,151 @@ static void fp_round(bool modern)
     fp_end();
 }
 
+/* Tab, as the window hands it. */
+static void fp_tab(void)
+{
+    fp_key('\t', 0x0f);
+}
+
+/* Which fields take the focus (FORMS_PAINT.md § 4), as fp3's capture in
+ * Chrome says: a field whose box is not drawn for its visibility, its own
+ * or inherited, is out of Tab's order and refuses a script's focus(); one
+ * covered, off the view, at `opacity: 0` or with `pointer-events: none`
+ * takes both. */
+static void fp_focus(bool modern)
+{
+    char name[160];
+    fp_begin("<!doctype html><style>body{margin:0;background:#0f0}"
+             "input{position:absolute;left:20px;width:200px;height:24px;margin:0}"
+             "#b0{top:20px}#hid{top:60px;visibility:hidden}#inh{top:100px}#cov{top:140px}"
+             "#cv{position:absolute;left:10px;top:130px;width:240px;height:44px;background:#f00}"
+             "#op{position:absolute;left:0;top:180px;width:300px;height:30px;opacity:0}#op0{top:0}"
+             "#pe{top:220px;pointer-events:none}#off{top:2000px}</style>"
+             "<input id=b0><input id=hid><span style=visibility:hidden><input id=inh></span>"
+             "<input id=cov><div id=cv></div><div id=op><input id=op0></div><input id=pe><input id=off>",
+             modern);
+    FormWidget *b0 = probe_field("b0"), *hid = probe_field("hid"), *inh = probe_field("inh"),
+               *cov = probe_field("cov"), *op0 = probe_field("op0"), *pe = probe_field("pe"), *off = probe_field("off");
+    if (b0 == NULL || hid == NULL || inh == NULL || cov == NULL || op0 == NULL || pe == NULL || off == NULL) {
+        check(false, fp_name(name, sizeof(name), "the focus page's fields have widgets"));
+        fp_end();
+        return;
+    }
+    check(hid->w->hidden && inh->w->hidden && !cov->w->hidden && !op0->w->hidden && !pe->w->hidden && !off->w->hidden,
+          fp_name(name, sizeof(name), "a field whose box is not visible is out of the focus; covered, off the view, "
+                                      "opacity: 0 and pointer-events: none are in"));
+    os64_ui_set_focus(&g.ui, b0->w);
+    const os64_ui_widget_t *order[4];
+    for (int i = 0; i < 4; i++) {
+        fp_tab();
+        order[i] = g.ui.focus;
+    }
+    check(order[0] == cov->w && order[1] == op0->w && order[2] == pe->w && order[3] == off->w,
+          fp_name(name, sizeof(name), "Tab skips a field not visible, its own or inherited, and reaches the "
+                                      "covered, the transparent, the one taking no pointer and the one off the view"));
+    os64_ui_set_focus(&g.ui, &g.view);
+    fp_click(120, 72);
+    check(g.ui.focus != hid->w, fp_name(name, sizeof(name), "a press where a field is not visible does not focus it"));
+    os64_ui_set_focus(&g.ui, hid->w);
+    fp_key('x', 0x2d);
+    check(g.ui.focus != hid->w && strchr(hid->text, 'x') == NULL,
+          fp_name(name, sizeof(name), "a field not visible takes neither the focus nor keys"));
+    if (modern) {
+        static const char *const refused[] = {"hid", "inh"};
+        static const char *const taken[] = {"cov", "op0", "pe", "off"};
+        char code[160];
+        for (int i = 0; i < 2; i++) {
+            os64_ui_set_focus(&g.ui, &g.view);
+            snprintf(code, sizeof(code), "document.getElementById('%s').focus()", refused[i]);
+            (void)frames_js(code);
+            inputs_run();
+            check(g.ui.focus == &g.view, fp_name(name, sizeof(name), "a script's focus() of a field not visible is refused"));
+        }
+        for (int i = 0; i < 4; i++) {
+            os64_ui_set_focus(&g.ui, &g.view);
+            snprintf(code, sizeof(code), "document.getElementById('%s').focus()", taken[i]);
+            (void)frames_js(code);
+            inputs_run();
+            check(g.ui.focus == probe_field(taken[i])->w,
+                  fp_name(name, sizeof(name), "a script's focus() of a covered, transparent, pointerless or "
+                                              "off-view field takes it"));
+        }
+    }
+    fp_end();
+}
+
+/* A press on an inner scroller's bar is the bar's: the full-width field
+ * under it is not focused, and one beside the bar is. The box's padding
+ * box is 200 by 100 at 20,20, its bar down the right edge. */
+static void fp_box_bar(bool modern)
+{
+    char name[160];
+    fp_begin("<!doctype html><style>body{margin:0;background:#0f0}"
+             "#s{position:absolute;left:20px;top:20px;width:200px;height:100px;overflow:auto}"
+             "input{display:block;width:100%;height:24px;box-sizing:border-box;margin:0}</style>"
+             "<div id=s><input id=w value=WWWWWWWWWWWWWWWWWWWWWWWW><div style=height:600px></div></div>",
+             modern);
+    FormWidget *w = probe_field("w");
+    if (w == NULL) {
+        check(false, fp_name(name, sizeof(name), "the scroller's field has a widget"));
+        fp_end();
+        return;
+    }
+    fp_paint();
+    int32_t bar_x = 20 + 200 - BOX_BAR / 2;
+    check(fp_px(bar_x, 22) == (BOX_BAR_THUMB & 0xffffffu),
+          fp_name(name, sizeof(name), "an inner box's thumb lies over its full-width field"));
+    os64_ui_set_focus(&g.ui, &g.view);
+    fp_click(bar_x, 22);
+    check(g.ui.focus != w->w, fp_name(name, sizeof(name), "a press on an inner box's bar does not focus the field under it"));
+    os64_ui_set_focus(&g.ui, &g.view);
+    fp_click(60, 32);
+    check(g.ui.focus == w->w, fp_name(name, sizeof(name), "a press on the field beside the bar focuses it"));
+    fp_end();
+}
+
+/* A paint that marks, standing in for a widget whose paint asks to be
+ * painted again: os64_ui_paint_widget_at drops the mark. */
+static uint32_t s_fp_marking_paints;
+static void fp_marking_paint(os64_ui_widget_t *w, os64_draw_ctx_t *ctx, const os64_ui_theme_t *t)
+{
+    (void)ctx, (void)t;
+    s_fp_marking_paints++;
+    os64_ui_mark_dirty(w->ui, w);
+}
+static const os64_ui_class_t fp_marking = {.name = "fp-marking", .paint = fp_marking_paint};
+
+/* libui's entry keeps its promise (os64/ui.h): the widget's bounds and ui
+ * and the ui's damage are as they were, though the paint marked; and a
+ * widget of no tree of this ui is not painted. `w` is one of the tree's. */
+static void fp_entry_keeps(os64_ui_widget_t *w)
+{
+    char name[160];
+    /* One small part owed, away from where the paint marks (its widget's
+     * bounds in the sub-surface, at the window's corner). */
+    g.ui.any_dirty = false, g.ui.damage_count = 0, g.ui.dirty = (os64_gui_rect_t){0, 0, 0, 0};
+    os64_ui_mark_dirty(&g.ui, w);
+    os64_gui_rect_t damage[OS64_UI_DAMAGE_MAX], bounds = w->bounds, dirty = g.ui.dirty;
+    os64_memcpy(damage, g.ui.damage, sizeof(damage));
+    uint32_t count = g.ui.damage_count;
+    bool any = g.ui.any_dirty;
+    const os64_ui_class_t *cls = w->cls;
+    w->cls = &fp_marking;
+    s_fp_marking_paints = 0;
+    os64_ui_paint_widget_at(&g.ui, w, &fp_screen.surf, (os64_gui_rect_t){400, 300, 60, 20}, g.view.bounds);
+    w->cls = cls;
+    check(s_fp_marking_paints == 1 && w->ui == &g.ui && os64_memcmp(&w->bounds, &bounds, sizeof(bounds)) == 0 &&
+              g.ui.any_dirty == any && g.ui.damage_count == count &&
+              os64_memcmp(&g.ui.dirty, &dirty, sizeof(dirty)) == 0 &&
+              os64_memcmp(g.ui.damage, damage, sizeof(damage)) == 0,
+          fp_name(name, sizeof(name), "the entry puts back the widget and the damage a marking paint changed"));
+    os64_ui_widget_t stray = {.cls = &fp_marking, .bounds = {0, 0, 60, 20}};
+    s_fp_marking_paints = 0;
+    os64_ui_paint_widget_at(&g.ui, &stray, &fp_screen.surf, (os64_gui_rect_t){400, 300, 60, 20}, g.view.bounds);
+    check(s_fp_marking_paints == 0 && stray.ui == NULL,
+          fp_name(name, sizeof(name), "the entry paints no widget outside the ui's tree"));
+}
+
 /* 8. No allocation per paint: the field's own paint allocates nothing, and
  * the page's paint after an arrow key in the focused field allocates what
  * the same paint did before the key and no more (the page's walk makes
@@ -382,6 +536,7 @@ static void fp_no_allocation(bool modern)
               fp_name(name, sizeof(name), "the paint after an arrow key in a focused field allocates nothing of its own"));
         if (keyed != base || attempts != was)
             printf("  the page's paint %zu before the key, %zu after; the field's %zu\n", base, keyed, attempts - was);
+        fp_entry_keeps(a->w);
     } else {
         check(false, fp_name(name, sizeof(name), "the plain page's field has a widget"));
     }
@@ -435,6 +590,15 @@ static void fp_frame_round(bool modern)
     if (fp_px(bar_x, 54 + 2) != (BOX_BAR_THUMB & 0xffffffu))
         printf("  at the thumb #%06x, the thumb #%06x\n", (unsigned)fp_px(bar_x, 54 + 2),
                (unsigned)(BOX_BAR_THUMB & 0xffffffu));
+    const FormWidget *wide = fi_widget(a, "w");
+    os64_ui_set_focus(&g.ui, &g.view);
+    fp_click(bar_x, 54 + 2);
+    check(wide != NULL && g.ui.focus != wide->w,
+          fp_name(name, sizeof(name), "a frame: a press on its bar does not focus the full-width field under it"));
+    os64_ui_set_focus(&g.ui, &g.view);
+    fp_click(104 + 100, 54 + 12);
+    check(wide != NULL && g.ui.focus == wide->w,
+          fp_name(name, sizeof(name), "a frame: a press on the full-width field beside its bar focuses it"));
     os64_ui_set_focus(&g.ui, &g.view);
     fp_click(104 + 20, 54 + 50);
     check(g.ui.focus == f->w, fp_name(name, sizeof(name), "a frame: a press through its label focuses its field"));
@@ -447,6 +611,55 @@ static void fp_frame_round(bool modern)
     g.paint_scratch = NULL;
     os64_free(fp_screen.surf.pixels);
     fp_screen.surf.pixels = NULL;
+    frames_load_drop();
+}
+
+/* Which fields of a frame take the focus, fp_focus's rule down the frames:
+ * the frame's own field not visible is out of Tab's order and refuses a
+ * script's focus(), its field below its view takes both, and a frame whose
+ * box is not visible has every field out (its climb is not taken). */
+static void fp_frame_focus(bool modern)
+{
+    char name[160];
+    fake_answer(NULL, "https://fixture.test/fp-hidden", 200, FI_HTML_TYPE, "<input id=g>");
+    Page *a = fi_page("<iframe id=b src=https://fixture.test/fp-hidden style=left:400px;visibility:hidden></iframe>",
+                      "https://fixture.test/fp-focus",
+                      "<style>html,body{margin:0}input{display:block;height:24px;margin:0}</style>"
+                      "<input id=f1><input id=fh style=visibility:hidden><input id=f2>"
+                      "<div style=height:300px></div><input id=foff>",
+                      modern);
+    Page *b = frames_of(&g.page, "b");
+    if (a == NULL || b == NULL) {
+        check(false, fp_name(name, sizeof(name), "a frame's focus: both frames laid out"));
+        frames_load_drop();
+        return;
+    }
+    g.running = true;
+    g.view.cls = &kViewClass;
+    g.root.bounds = g.view.bounds;
+    forms_place();
+    const FormWidget *f1 = fi_widget(a, "f1"), *fh = fi_widget(a, "fh"), *f2 = fi_widget(a, "f2"),
+                     *foff = fi_widget(a, "foff"), *gw = fi_widget(b, "g");
+    if (f1 == NULL || fh == NULL || f2 == NULL || foff == NULL || gw == NULL) {
+        check(false, fp_name(name, sizeof(name), "a frame's focus: its fields have widgets"));
+        frames_load_drop();
+        return;
+    }
+    check(fh->w->hidden && !f1->w->hidden && !f2->w->hidden && !foff->w->hidden && gw->w->hidden,
+          fp_name(name, sizeof(name), "a frame: its field not visible and a hidden frame's field are out of the "
+                                      "focus, its field below its view is in"));
+    os64_ui_set_focus(&g.ui, f1->w);
+    fp_tab();
+    check(g.ui.focus == f2->w, fp_name(name, sizeof(name), "a frame: Tab skips its field not visible"));
+    if (modern) {
+        os64_ui_set_focus(&g.ui, &g.view);
+        (void)frames_js("document.getElementById('a').contentDocument.getElementById('fh').focus()");
+        inputs_run();
+        check(g.ui.focus == &g.view, fp_name(name, sizeof(name), "a frame: a script's focus() of its field not visible is refused"));
+        (void)frames_js("document.getElementById('a').contentDocument.getElementById('foff').focus()");
+        inputs_run();
+        check(g.ui.focus == foff->w, fp_name(name, sizeof(name), "a frame: a script's focus() of its field below its view takes it"));
+    }
     frames_load_drop();
 }
 
@@ -497,6 +710,38 @@ static void fp_planes(void)
     plane_drop();
 }
 
+/* The render of what a key marked, as glass_paint renders libui's list
+ * (the field's marks spread by its filters, each part widened to the
+ * backdrops it reaches, the view painted once a part), followed by
+ * --damage-check's compare of the whole view. Unlike damage_step, which
+ * empties the list before its rebuild, it paints the field's own marks. */
+static DamageSaid fp_damage_typed(void)
+{
+    uint64_t compared = s_damage_compared, differed = s_damage_differed;
+    ghosts_spread();
+    backdrop_damage();
+    DamageSaid said = {0, 0, false, "the key's marks", g.ui.any_dirty ? g.ui.damage_count : 0};
+    for (uint32_t i = 0; i < said.rects; i++) {
+        g.ui.dirty = g.ui.damage[i];
+        view_paint(&g.view, &damage_screen, NULL);
+    }
+    s_damage_due = said.rects > 0;
+    view_damage_check(&g.view, &damage_screen);
+    g.ui.any_dirty = false;
+    g.ui.dirty = (os64_gui_rect_t){0, 0, 0, 0};
+    said.compared = s_damage_compared - compared;
+    said.differed = s_damage_differed - differed;
+    return said;
+}
+
+/* A key typed into the focused field, the window's way, its edit flushed. */
+static void fp_damage_key(char ascii, uint8_t scancode)
+{
+    os64_gui_event_t key = {.type = OS64_GUI_EVENT_KEY_DOWN, .key = {.ascii = ascii, .scancode = scancode}};
+    window_event(NULL, &key);
+    forms_flush();
+}
+
 /* 12. --damage-check: typing into a field after its box's own scroll, the
  * parts painted agree with the whole view painted, the field included. */
 static void fp_damage(void)
@@ -517,17 +762,57 @@ static void fp_damage(void)
         window_event(NULL, &wheel);
         (void)damage_step();
         os64_ui_set_focus(&g.ui, fw->w);
-        os64_gui_event_t key = {.type = OS64_GUI_EVENT_KEY_DOWN, .key = {.ascii = 'q', .scancode = 0x10}};
-        window_event(NULL, &key);
-        forms_flush();
-        DamageSaid said = damage_step();
-        check(said.differed == 0 && strchr(fw->text, 'q') != NULL,
+        (void)fp_damage_typed();
+        fp_damage_key('q', 0x10);
+        DamageSaid said = fp_damage_typed();
+        check(said.compared == 1 && said.differed == 0 && strchr(fw->text, 'q') != NULL,
               "forms paint, damage check: typing after an inner scroll, the parts agree with the whole");
-        if (said.differed != 0 || strchr(fw->text, 'q') == NULL)
-            printf("  said %s, compared %lu, differed %lu, text [%s]\n", said.said, (unsigned long)said.compared,
-                   (unsigned long)said.differed, fw->text);
+        if (said.compared != 1 || said.differed != 0 || strchr(fw->text, 'q') == NULL)
+            printf("  rects %u, compared %lu, differed %lu, text [%s]\n", (unsigned)said.rects,
+                   (unsigned long)said.compared, (unsigned long)said.differed, fw->text);
     } else {
         check(false, "forms paint, damage check: the page's field and box");
+    }
+    damage_end();
+
+    /* 13. --damage-check: typing into a field inside a blurred group, the
+     * parts painted agree with the whole view painted, the blur's halo
+     * past the field's box included; and so for the caret going as the
+     * focus leaves, and for a value the page sets (a form's reset) in the
+     * field unfocused. */
+    damage_begin("<!doctype html><style>body{margin:0}#b{filter:blur(6px);padding:30px;width:260px}"
+                 "input{width:200px}</style><form id=b><input id=in value=blurred></form>");
+    fw = probe_field("in");
+    if (fw != NULL) {
+        g.running = true;
+        g.view.cls = &kViewClass;
+        os64_ui_set_focus(&g.ui, fw->w);
+        (void)fp_damage_typed();
+        for (int i = 0; i < 3; i++) {
+            fp_damage_key('W', 0x11);
+            DamageSaid said = fp_damage_typed();
+            check(said.compared == 1 && said.differed == 0,
+                  "forms paint, damage check: typing in a blurred group, the parts agree with the whole");
+            if (said.compared != 1 || said.differed != 0)
+                printf("  rects %u, compared %lu, differed %lu, text [%s]\n", (unsigned)said.rects,
+                       (unsigned long)said.compared, (unsigned long)said.differed, fw->text);
+        }
+        os64_ui_set_focus(&g.ui, &g.view);
+        DamageSaid left = fp_damage_typed();
+        check(left.compared == 1 && left.differed == 0,
+              "forms paint, damage check: the focus leaving a blurred field, the parts agree with the whole");
+        const os64_page_control_t *c = os64_page_control(page_model(&g.page), widget_control(fw));
+        if (c != NULL)
+            form_reset(&g.page, c->form);
+        DamageSaid reset = fp_damage_typed();
+        check(c != NULL && reset.compared == 1 && reset.differed == 0 && strcmp(fw->text, "blurred") == 0,
+              "forms paint, damage check: a blurred field's value reset by its form, the parts agree with the whole");
+        if (left.differed != 0 || reset.compared != 1 || reset.differed != 0)
+            printf("  focus out: rects %u, differed %lu; reset: rects %u, compared %lu, differed %lu, text [%s]\n",
+                   (unsigned)left.rects, (unsigned long)left.differed, (unsigned)reset.rects,
+                   (unsigned long)reset.compared, (unsigned long)reset.differed, fw->text);
+    } else {
+        check(false, "forms paint, damage check: the blurred group's field");
     }
     damage_end();
 }

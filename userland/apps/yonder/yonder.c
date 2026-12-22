@@ -9849,12 +9849,14 @@ static int32_t s_paint_check_groups = -1;
 // both), those that marked nothing included, is followed, once its render
 // has painted every part, by the whole view painted the ordinary way and
 // compared with what the window held, to the pixel, the videos' boxes left
-// out (a picture moves by itself) and the page's widgets (the toolkit
-// paints them over the view). A difference is a part the rebuild or the
-// tick should have marked, or one something else should have; the record
-// says how many were compared, how many differed, and how many could not
-// be compared, and each that differed with where, what the rebuild or the
-// tick had marked (a rebuild's way, kept or laid out, and what the change
+// out (a picture moves by itself) and so are the widgets the toolkit paints
+// over the view, which the view's own paint does not draw (a text field is
+// the page's to paint, and is compared). A difference is a part the
+// rebuild or the tick should have marked, or one something else should
+// have; the record says how many were compared, how many differed, and
+// how many could not be compared, and each that differed with where,
+// what the rebuild or the tick had marked (a rebuild's way, kept or laid
+// out, and what the change
 // log held), what the page paints at its first pixel against what the
 // window held, and what changed the view since the check before
 // (damage_check, s_damage_since). One that marked nothing marks one pixel, so
@@ -18248,6 +18250,7 @@ static void backdrop_damage(void)
 }
 
 static void view_damage_check(os64_ui_widget_t *w, os64_draw_ctx_t *ctx);
+static void ghosts_spread(void);
 static void planes_prepare(void);
 static bool planes_judge(const os64_gui_rect_t *damage, uint32_t from, uint32_t count);
 static void planes_hole(const os64_gui_rect_t *damage, uint32_t count);
@@ -18266,11 +18269,12 @@ static void videos_glass_published(void);
 // libui's paint, timed (s_cost): its render, then each dirty rectangle
 // handed to the compositor, as os64_ui_paint does both, then counted
 // (paint_counted). What marked the view is this paint's, so it starts
-// again here. Each part is first widened to the backdrops it reaches. The
-// videos on planes decide their places around the render (the Videos on
-// planes section), and the publish carries them. True when the paint was
-// forced whole (whole_take), for the display frame's motion
-// (motion_paint_counted).
+// again here. A text field's own marks are first spread by the filters its
+// box is drawn through (ghosts_spread), then each part is widened to the
+// backdrops it reaches. The videos on planes decide their places around
+// the render (the Videos on planes section), and the publish carries them.
+// True when the paint was forced whole (whole_take), for the display
+// frame's motion (motion_paint_counted).
 static bool glass_paint(void)
 {
     // The load's timeline and the thread reading time the whole of it as
@@ -18278,6 +18282,7 @@ static bool glass_paint(void)
     // publish.
     int64_t drawn_from = s_lt.on ? os64_micros() : 0;
     uint64_t tr_drawn = tr_now();
+    ghosts_spread();
     backdrop_damage();
     os64_gui_rect_t damage[PAINT_DAMAGE_MAX];
     WholeBy by;
@@ -19535,7 +19540,8 @@ static const os64_ui_class_t *unpainted_class(const os64_ui_class_t *cls)
 // A text field's widget is a GHOST (FORMS_PAINT.md § 3): clipped to
 // nothing, so libui paints none of it and its hit test never finds it, and
 // never hidden for being covered or off the view, so it keeps its place in
-// Tab's order, the focus and the keys. The page paints the field at its box
+// Tab's order, the focus and the keys; it is hidden where its element takes
+// no focus (ghost_focusable). The page paints the field at its box
 // in the page's paint order (glass_control), and a press the page's own hit
 // gives the field reaches the widget (press_ghost).
 static bool control_ghost(const FormWidget *fw)
@@ -19543,14 +19549,81 @@ static bool control_ghost(const FormWidget *fw)
     return fw->kind == FW_TEXT || fw->kind == FW_PASSWORD;
 }
 
+// Whether a ghost's element takes the focus and the keys, as it does in
+// other browsers (FORMS_PAINT.md § 3, the lifecycle): not when the painter
+// does not draw its box for its visibility (yonder_box_visible) or its
+// frame is not drawn at all (`drawn`: the frame's climb was taken), and
+// whatever else hides it from the eye or the pointer — covered, off the
+// view, `opacity: 0`, `pointer-events: none` — since those it keeps.
+static bool ghost_focusable(const flow_box_t *b, bool drawn)
+{
+    return drawn && yonder_box_visible(b);
+}
+
+static void ghost_spread_mark(void *ctx, const flow_box_t *box, os64_gui_rect_t r)
+{
+    Page *p = ctx;
+    (void)box;
+    if (p == &g.page)
+        mark_part(r);
+    else
+        frames_mark(p, &r);
+}
+
+// What the page shows of ghost `fw` when its widget's own drawing changes
+// (a key, the caret, the selection, a new value). libui marks the widget's
+// bounds, which are the field's box; a filter the box is drawn through
+// spreads what it draws past them (a blur's halo), so the box is marked
+// too as a box whose drawing changed is marked (flow_box_marks), in its
+// document and up the frames (frames_mark). A box with no filter round it
+// in its document needs nothing more, and is asked nothing.
+static void ghost_spread(FormWidget *fw)
+{
+    if (fw->page->tree == NULL)
+        return;
+    const flow_box_t *b = flow_box_for(fw->page->tree, fw->node);
+    bool filtered = false;
+    for (const flow_box_t *a = b; a != NULL && !filtered; a = a->parent)
+        filtered = a->style->nfilter > 0;
+    if (filtered)
+        flow_box_marks(fw->page->tree, b, page_scroll(fw->page), ghost_spread_mark, fw->page);
+}
+
+// ghost_spread for every ghost whose bounds meet what is owed, since any
+// of them may have marked itself since the last render: a key, a caret
+// shown or taken away as the focus comes and goes, a drag's selection, a
+// value set from the page. Run before a render, ahead of backdrop_damage,
+// so a backdrop reaching the spread is joined with it. A ghost the owed
+// parts meet for another reason is spread too, which repaints more of a
+// filtered group than was needed and never less.
+static void ghosts_spread(void)
+{
+    if (!g.ui.any_dirty)
+        return;
+    for (int32_t i = 0; i < g.nfw; i++) {
+        FormWidget *fw = g.fw[i];
+        if (!control_ghost(fw) || fw->w->hidden)
+            continue;
+        bool owed = false;
+        os64_gui_rect_t meet;
+        for (uint32_t k = 0; k < g.ui.damage_count && !owed; k++)
+            owed = os64_rect_intersect(g.ui.damage[k], fw->w->bounds, &meet);
+        if (owed)
+            ghost_spread(fw);
+    }
+}
+
 // One widget at window rect (x, y, w, h) of box `b`, clipped to `clip` in
 // the window: shown when some of it is in the clip and `reachable` (its
-// control not covered in its own document), hidden otherwise. A ghost's
-// bounds are its rect whatever the clip and `reachable` say: they place a
-// click's caret, the width its text scrolls by and where its own marks
-// damage the view, which repaints it there. Its moves mark nothing, since
-// whatever moved it damages the view itself, and it is never hovered, as
-// libui's hit test never finds it.
+// control not covered in its own document), hidden otherwise. A ghost is
+// placed by `reachable` alone, which for a ghost is whether its element
+// takes the focus and the keys in other browsers (ghost_focusable): hidden
+// when it would not, so it is out of Tab's order and refuses a focus, and
+// shown when it would, covered, off the view or not. Its bounds are its
+// rect whatever the clip says: they place a click's caret, the width its
+// text scrolls by and where its own marks damage the view, which repaints
+// it there. Its moves mark nothing, since whatever moved it damages the
+// view itself, and it is never hovered, as libui's hit test never finds it.
 static void control_place(FormWidget *fw, const flow_box_t *b, int64_t x, int64_t y, int32_t w, int32_t h,
                           os64_gui_rect_t clip, bool reachable)
 {
@@ -19569,8 +19642,8 @@ static void control_place(FormWidget *fw, const flow_box_t *b, int64_t x, int64_
             fw->w->cls = cls;
             control_mark(fw);
         }
-        if (fw->w->hidden)
-            control_hidden(fw, false);
+        if (fw->w->hidden == reachable)
+            control_hidden(fw, !reachable);
         if (g.ui.hover == fw->w)
             os64_ui_clear_hover(&g.ui);
         return;
@@ -19618,13 +19691,15 @@ static const flow_box_t *control_box(FormWidget *fw)
 // all of them, and with it the window rect the frame's view shows in, cut
 // on the way to each frame's view less its own bars (frame_view_unbarred)
 // and to the window's view, which clips each of them, so no widget draws
-// over a frame's bar or takes a press there; each control's rect in its
-// document placed up the climb to the window (frame_climb_place), and
-// hidden when the frame is not the page on screen's or not laid out, when
-// nothing of it is in the clip, or when the pointer cannot reach the
-// control at the centre of what is seen of it (frame_control_reachable),
-// in its own document or any round it; a text field's ghost is placed at
-// its rect whatever of that holds (control_ghost). A frame with no widget of its own
+// over a frame's bar or takes a press there (a text field's ghost is drawn
+// by the page, under the bars, and refuses a press on one: hit_on_bar);
+// each control's rect in its document placed up the climb to the window
+// (frame_climb_place), and hidden when the frame is not the page on
+// screen's or not laid out, when nothing of it is in the clip, or when the
+// pointer cannot reach the control at the centre of what is seen of it
+// (frame_control_reachable), in its own document or any round it; a text
+// field's ghost is placed at its rect whatever of that holds, and hidden
+// as ghost_focusable says. A frame with no widget of its own
 // is not climbed; its widgets are found in its run of the list
 // (forms_spans). What hid them for want of the view is kept (Page.fw_off)
 // for a scroll of the root alone (forms_place_scrolled).
@@ -19664,15 +19739,17 @@ static void frame_controls_place(Page *c, os64_gui_rect_t v)
         if (b == NULL)
             continue;
         os64_gui_rect_t place = flow_box_doc_rect(b, page_scroll(c));
-        if (in)
+        if (climbed)
             place = frame_climb_place(&k, place);
         int64_t x = (int64_t)v.x + place.x - g.sx, y = (int64_t)v.y + place.y - g.sy;
         int64_t x0 = x > clip.x ? x : clip.x, y0 = y > clip.y ? y : clip.y;
         int64_t x1 = x + place.w < (int64_t)clip.x + clip.w ? x + place.w : (int64_t)clip.x + clip.w;
         int64_t y1 = y + place.h < (int64_t)clip.y + clip.h ? y + place.h : (int64_t)clip.y + clip.h;
-        bool reachable = control_ghost(fw) ||
-                         (in && x1 > x0 && y1 > y0 &&
-                          frame_control_reachable(c, b, fw->node, (int32_t)((x0 + x1) / 2), (int32_t)((y0 + y1) / 2)));
+        bool reachable = control_ghost(fw)
+                             ? ghost_focusable(b, climbed)
+                             : in && x1 > x0 && y1 > y0 &&
+                                   frame_control_reachable(c, b, fw->node, (int32_t)((x0 + x1) / 2),
+                                                           (int32_t)((y0 + y1) / 2));
         control_place(fw, b, x, y, place.w, place.h, clip, reachable);
     }
 }
@@ -19703,9 +19780,10 @@ static bool frame_view_still_off(const Page *c)
 // build); what marks a frame's stale is frame_forms_moved, which
 // forms_frames_turn answers, so an idle pass places nothing. For a scroll
 // of the root's view alone (`scrolled`), a frame whose view was off screen
-// and still is (frame_view_still_off) keeps its widgets hidden and is not
-// climbed, so a scroll step costs a climb for each frame with widgets on
-// screen, or coming on or going off it.
+// and still is (frame_view_still_off) keeps its widgets as they were (its
+// ghosts placed by ghost_focusable, the rest hidden) and is not climbed,
+// so a scroll step costs a climb for each frame with widgets on screen, or
+// coming on or going off it.
 static void forms_place_as(bool scrolled)
 {
     pointer_geometry_changed();
@@ -19719,7 +19797,7 @@ static void forms_place_as(bool scrolled)
             continue;
         os64_gui_rect_t at = flow_box_doc_rect(b, scroll_now());
         control_place(fw, b, (int64_t)v.x + at.x - g.sx, (int64_t)v.y + at.y - g.sy, at.w, at.h, v,
-                      control_ghost(fw) || !page_covered(b, scroll_now()));
+                      control_ghost(fw) ? ghost_focusable(b, true) : !page_covered(b, scroll_now()));
     }
     for (Page *c = g.page.frames_with_controls > 0 ? (Page *)frames_next_in(&g.page, &g.page) : NULL; c != NULL;
          c = (Page *)frames_next_in(&g.page, c))
@@ -30959,8 +31037,10 @@ static void glass_control(const Glass *gl, const Page *p, const flow_box_t *b, o
                           os64_gui_rect_t clip)
 {
     const FormWidget *fw = form_widget(p, os64_page_control_for(page_model(p), b->node));
-    if (fw != NULL && !fw->w->hidden && control_ghost(fw)) {
-        if (b->style->visibility != FLOW_VISIBLE)
+    if (fw != NULL && control_ghost(fw)) {
+        // A hidden ghost is one not placed yet, or one whose box or frame
+        // the painter does not draw (ghost_focusable): nothing is drawn.
+        if (fw->w->hidden || b->style->visibility != FLOW_VISIBLE)
             return;
         // The hook is handed the content box; the border box is the box's
         // rect at the same offset.
@@ -31141,35 +31221,59 @@ static void box_bar(Glass *gl, os64_gui_rect_t track, bool across, int32_t at, i
     glass_fill(&cut, r, BOX_BAR_THUMB);
 }
 
+// Where scroller `i` of `p`'s tree shows its bars, in its document's
+// coordinates at `p`'s scroll: the track down its right edge in `*v` when
+// `*down`, the one along its foot in `*h` when `*across`, each only where
+// the pointer reaches the box at the track's middle (reaches_box); false
+// when it shows none (a box not drawn, nothing a person scrolls, a padding
+// box too small for two) or its rect misses `within`, which is asked
+// before the pointer is. What box_bars draws, and what a press on a bar is
+// judged against (hit_on_bar).
+static bool box_bar_tracks(const Page *p, int32_t i, os64_gui_rect_t within, os64_gui_rect_t *v,
+                           os64_gui_rect_t *h, bool *down, bool *across)
+{
+    flow_tree_t *t = p->tree;
+    const flow_box_t *b = flow_scroller(t, i);
+    const flow_style_t *s = b->style;
+    if (b->unpainted || s->visibility != FLOW_VISIBLE)
+        return false;
+    flow_point_t range = flow_scroll_range(t, i);
+    *down = person_scrolls(s->overflow_y) && (range.y > 0 || s->overflow_y == FLOW_OVERFLOW_SCROLL);
+    *across = person_scrolls(s->overflow_x) && (range.x > 0 || s->overflow_x == FLOW_OVERFLOW_SCROLL);
+    if (!*down && !*across)
+        return false;
+    os64_gui_rect_t r = flow_box_doc_rect(b, page_scroll(p)), meet;
+    if (!os64_rect_intersect(r, within, &meet))
+        return false;
+    os64_gui_rect_t pad = padding_of(b, r);
+    if (pad.w < BOX_BAR * 2 || pad.h < BOX_BAR * 2)
+        return false;
+    int32_t corner = *down && *across ? BOX_BAR : 0;
+    *v = (os64_gui_rect_t){pad.x + pad.w - BOX_BAR, pad.y, BOX_BAR, pad.h - corner};
+    *h = (os64_gui_rect_t){pad.x, pad.y + pad.h - BOX_BAR, pad.w - corner, BOX_BAR};
+    *down = *down && reaches_box(p, b, v->x + v->w / 2, v->y + v->h / 2);
+    *across = *across && reaches_box(p, b, h->x + h->w / 2, h->y + h->h / 2);
+    return *down || *across;
+}
+
 // The bars of `p`'s scrolled boxes that meet `view`, in its document's
-// coordinates.
+// coordinates (box_bar_tracks).
 static void box_bars(Glass *gl, os64_gui_rect_t view, const Page *p)
 {
     flow_tree_t *t = p->tree;
     flow_point_t scroll = page_scroll(p);
     for (int32_t i = 0; i < flow_nscrollers(t); i++) {
+        os64_gui_rect_t v, h;
+        bool down, across;
+        if (!box_bar_tracks(p, i, view, &v, &h, &down, &across))
+            continue;
         const flow_box_t *b = flow_scroller(t, i);
         const flow_style_t *s = b->style;
-        if (b->unpainted || s->visibility != FLOW_VISIBLE)
-            continue;
         flow_point_t range = flow_scroll_range(t, i), at = flow_scroll_at(t, i);
-        bool down = person_scrolls(s->overflow_y) &&
-                    (range.y > 0 || s->overflow_y == FLOW_OVERFLOW_SCROLL);
-        bool across = person_scrolls(s->overflow_x) &&
-                      (range.x > 0 || s->overflow_x == FLOW_OVERFLOW_SCROLL);
-        os64_gui_rect_t r = flow_box_doc_rect(b, scroll), meet;
-        if ((!down && !across) || !os64_rect_intersect(r, view, &meet))
-            continue;
-        os64_gui_rect_t pad = padding_of(b, r);
-        if (pad.w < BOX_BAR * 2 || pad.h < BOX_BAR * 2)
-            continue;
         os64_gui_rect_t clip = b->clipped ? flow_box_doc_clip(b, scroll) : view;
-        int32_t corner = down && across ? BOX_BAR : 0;
-        os64_gui_rect_t v = {pad.x + pad.w - BOX_BAR, pad.y, BOX_BAR, pad.h - corner};
-        os64_gui_rect_t h = {pad.x, pad.y + pad.h - BOX_BAR, pad.w - corner, BOX_BAR};
-        if (down && reaches_box(p, b, v.x + v.w / 2, v.y + v.h / 2))
+        if (down)
             box_bar(gl, v, false, at.y, range.y, s->overflow_y == FLOW_OVERFLOW_SCROLL, clip);
-        if (across && reaches_box(p, b, h.x + h.w / 2, h.y + h.h / 2))
+        if (across)
             box_bar(gl, h, true, at.x, range.x, s->overflow_x == FLOW_OVERFLOW_SCROLL, clip);
     }
 }
@@ -37282,6 +37386,36 @@ static int64_t window_poll(void *user, int64_t handle, os64_gui_event_t *event)
     return yonder_event_batch_draining(&g.batch, event, event_poll, NULL, quarantine) ? 1 : 0;
 }
 
+// Whether the deep hit `h` is on a bar the paint draws there: a frame's own
+// (frame_bars_shown, over the far edges of its view) or a scrolled box's in
+// any document on the way down (box_bar_tracks), each judged by the
+// geometry it is drawn with.
+static bool hit_on_bar(const PageHit *h)
+{
+    for (int32_t k = 0; k < h->n; k++) {
+        const HitLevel *l = &h->at[k];
+        if (k > 0) {
+            os64_gui_rect_t content = yonder_content_rect(h->at[k - 1].box);
+            bool down, across;
+            frame_bars_shown(l->page, content.w, content.h, &down, &across);
+            if ((down && l->view_x >= content.w - BOX_BAR) || (across && l->view_y >= content.h - BOX_BAR))
+                return true;
+        }
+        if (l->page->tree == NULL)
+            continue;
+        os64_gui_rect_t at = {l->doc_x, l->doc_y, 1, 1}, v, hz;
+        for (int32_t i = 0; i < flow_nscrollers(l->page->tree); i++) {
+            bool down, across;
+            if (!box_bar_tracks(l->page, i, at, &v, &hz, &down, &across))
+                continue;
+            os64_gui_rect_t hit;
+            if ((down && os64_rect_intersect(v, at, &hit)) || (across && os64_rect_intersect(hz, at, &hit)))
+                return true;
+        }
+    }
+    return false;
+}
+
 // The text field's ghost a left press at window point (x, y) is for, NULL
 // for none: where libui would give the press to the page's view, the page's
 // own hit at the point (down through the frames, as a frame's input is
@@ -37289,13 +37423,16 @@ static int64_t window_poll(void *user, int64_t handle, os64_gui_event_t *event)
 // control's widget is a ghost (control_ghost). The page's hit honours
 // `pointer-events` and nothing else, so a press through a label that takes
 // no pointer reaches the field, and one on a box over the field is the
-// box's.
+// box's. A press on a bar is not a press on what lies under it
+// (hit_on_bar).
 static FormWidget *press_ghost(int32_t x, int32_t y)
 {
     if (os64_ui_widget_at(&g.ui, x, y) != &g.view || g.nfw == 0)
         return NULL;
     PageHit h;
     page_hit_deep(x, y, &h);
+    if (hit_on_bar(&h))
+        return NULL;
     const Page *p = h.at[h.n - 1].page;
     for (const os64_html_node_t *n = element_deep(&h, NULL); n != NULL && n->kind == OS64_HTML_ELEMENT;
          n = n->parent) {

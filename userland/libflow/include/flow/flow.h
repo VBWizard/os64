@@ -1841,6 +1841,15 @@ bool flow_motion_describe(const flow_tree_t *tree, const flow_env_t *env, int32_
 bool flow_motion_tick(flow_tree_t *tree, uint64_t now, flow_point_t scroll,
                       void (*mark)(void *ctx, const flow_box_t *box, os64_gui_rect_t r), void *ctx,
                       bool *moved);
+// What `box` of `tree` paints when what it draws changes and its place does
+// not, handed to `mark` in page coordinates at `scroll` as a tick's marks
+// are: its overflow grown by its ink and cut to its clip, spread by every
+// filter it is drawn through and taken out through every matrix
+// (flow.c § WHAT A CHANGE PAINTS, WHERE THE PAGE SHOWS IT). Nothing for a
+// box not painted. For a host that draws into a box itself (a text field's
+// widget), so its edit marks what the page shows of it.
+void flow_box_marks(const flow_tree_t *tree, const flow_box_t *box, flow_point_t scroll,
+                    void (*mark)(void *ctx, const flow_box_t *box, os64_gui_rect_t r), void *ctx);
 // Each element the tree's last taken tick (flow_motion_tick) changed,
 // handed to `each` once per longhand its animations set (`prop`, a
 // garb_prop_t), with its node and its pseudo-element (a garb_pseudo_t, 0

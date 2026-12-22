@@ -8,6 +8,7 @@
 #include "ui_internal.h"
 #include "os64/fmt.h"
 #include "os64/io.h"
+#include "os64/str.h"
 
 static size_t ui_strlen(const char *s)
 {
@@ -605,14 +606,16 @@ void os64_ui_paint_after(os64_ui_t *ui, const os64_ui_widget_t *from, os64_gui_r
 // surface), so the primitives' own clip to the canvas is the cut. The
 // paint is given a context of its own for the call, a copy of the tree's
 // when it has one, so the tree's context is never written and none is
-// needed (a headless ui has none). The widget's bounds, the context
-// pointer and the dirty rect are put back, since a caller may be inside a
-// paint of the tree (yonder paints a field from inside its view's paint).
+// needed (a headless ui has none). The widget's bounds and ui, the context
+// pointer and the whole damage state are put back: the caller may be
+// inside a paint of the tree, among drawing of its own, and a mark the
+// widget's paint makes is in the sub-surface's coordinates, a place in
+// nobody's window.
 void os64_ui_paint_widget_at(os64_ui_t *ui, os64_ui_widget_t *w, const os64_gui_surface_t *surf,
                              os64_gui_rect_t at, os64_gui_rect_t clip)
 {
 	if (ui == (os64_ui_t *)0 || w == (os64_ui_widget_t *)0 || surf == (const os64_gui_surface_t *)0 ||
-	    w->cls == (const os64_ui_class_t *)0 || w->cls->paint == 0)
+	    w->cls == (const os64_ui_class_t *)0 || w->cls->paint == 0 || !belongs_to(ui, w))
 		return;
 	os64_gui_rect_t canvas = {0, 0, (int32_t)surf->width, (int32_t)surf->height}, seen;
 	if (!os64_rect_intersect(at, clip, &seen) || !os64_rect_intersect(seen, canvas, &seen))
@@ -623,15 +626,25 @@ void os64_ui_paint_widget_at(os64_ui_t *ui, os64_ui_widget_t *w, const os64_gui_
 	own.surf.width = (uint32_t)seen.w;
 	own.surf.height = (uint32_t)seen.h;
 	os64_draw_ctx_t *tree = ui->ctx;
-	os64_gui_rect_t bounds = w->bounds, dirty = ui->dirty;
+	os64_gui_rect_t bounds = w->bounds, dirty = ui->dirty, damage[OS64_UI_DAMAGE_MAX];
+	os64_ui_t *was = w->ui;
+	bool any_dirty = ui->any_dirty;
+	uint32_t damage_count = ui->damage_count;
+	uint64_t collapses = ui->damage_collapses;
+	os64_memcpy(damage, ui->damage, sizeof(damage));
 	w->ui = ui;
 	ui->ctx = &own;
 	w->bounds = (os64_gui_rect_t){at.x - seen.x, at.y - seen.y, at.w, at.h};
 	os64_gui_rect_t moved = {0, 0, seen.w, seen.h};
 	paint_self(w, ui, &moved, 1, moved);
 	w->bounds = bounds;
+	w->ui = was;
 	ui->ctx = tree;
 	ui->dirty = dirty;
+	ui->any_dirty = any_dirty;
+	ui->damage_count = damage_count;
+	ui->damage_collapses = collapses;
+	os64_memcpy(ui->damage, damage, sizeof(damage));
 }
 
 os64_ui_widget_t *os64_ui_widget_at(os64_ui_t *ui, int32_t x, int32_t y)

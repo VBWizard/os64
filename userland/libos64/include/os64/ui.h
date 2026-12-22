@@ -825,12 +825,13 @@ uint32_t os64_ui_render_list(os64_ui_t *ui, os64_gui_rect_t out[OS64_UI_DAMAGE_M
 void os64_ui_paint_after(os64_ui_t *ui, const os64_ui_widget_t *from, os64_gui_rect_t rect);
 // `w` alone (not its children) painted onto `surf` as if its bounds were
 // `at`, cut to `clip` (both in surf's coordinates; `at` may lie partly off
-// the surface), whatever w's own clip, hidden flag or place in the tree,
+// the surface), whatever w's own clip, hidden flag or depth in the tree,
 // with the theme a paint of the tree would give it: for an app that paints
 // a widget at a place of its own choosing, such as among its own drawing.
-// Nothing outside at ∩ clip changes; w's bounds, the ui's context and the
-// damage are as they were on return, and nothing is allocated. A ui with
-// no context (a headless one) paints as well as one with.
+// Nothing outside at ∩ clip changes; w's bounds and ui, the ui's context
+// and its damage are as they were on return (a mark the paint makes is
+// dropped), and nothing is allocated. A widget not in this ui's tree is
+// not painted. A ui with no context (a headless one) paints as well as one with.
 void os64_ui_paint_widget_at(os64_ui_t *ui, os64_ui_widget_t *w, const os64_gui_surface_t *surf,
                              os64_gui_rect_t at, os64_gui_rect_t clip);
 // The widget a press at window point (x, y) would be given: the deepest

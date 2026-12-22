@@ -60,7 +60,7 @@ group verb works by changing those targets, so one rule covers each case:
 | perspective or `matrix3d` | drawn upright, where the page draws everything in that group |
 | `opacity` between 0 and 1 | painted between the group's open and close, so it fades with it |
 | `opacity: 0` | not walked, not painted; the widget keeps its focus and keys, and a press still focuses it, as in Chrome |
-| `visibility` not visible | the hook is called, and nothing is painted; the page's hit skips the box |
+| `visibility` not visible | the hook is called, and nothing is painted; the page's hit skips the box, and the field takes no focus (§ 4) |
 | `filter`, `mask`, `mix-blend-mode` | painted on the layer's sheets, so blurred, masked or blended with its group |
 | a kept group | a group holding a control is never kept (`paint_box` spoils it), so its inside is painted every time |
 
@@ -78,9 +78,12 @@ empty.
 **The ghost.** The libui widget keeps its place in the root's children, so
 it keeps Tab's order, the focus and the keys, but its clip is empty: libui
 paints none of it and its hit test never finds it (`control_ghost`,
-`control_place`). It is never hidden for being covered or off the view, only
-when its control has no box, so a focused field scrolled off the view keeps
-the focus, as in Chrome. Its bounds are still the field's rect on the
+`control_place`). It is never hidden for being covered or off the view, so
+a focused field scrolled off the view keeps the focus, as in Chrome. It is
+hidden, which takes it out of Tab's order and refuses it the focus and the
+keys, when its control has no box and when its element would take no focus
+in other browsers (`ghost_focusable`): its box is not drawn for its
+`visibility`, or it is in a frame that is not drawn at all (§ 4). Its bounds are still the field's rect on the
 window, written by the placements that always wrote them (the root's
 scroll, an inner box's scroll, a script's scroll, a layout, a motion tick,
 a frame's climb), because they place a click's caret (`ev.x - bounds.x`),
@@ -93,7 +96,14 @@ over that rect, which is the walk, which paints the field through the
 hook. A ghost that moves marks nothing: the scroll, layout or motion that
 moved it damages the view there itself, and nothing calls
 `os64_ui_set_hidden` (which marks the whole window) when a field crosses
-the view's edge. Nothing on the path allocates per paint: the entry works
+the view's edge. A filter the field's box is drawn through spreads what the
+field draws past its box (a blur's halo), so before each render every ghost
+the owed parts meet (a key, the caret coming or going with the focus, a
+drag's selection, a value set from the page) also marks its box as a box
+whose drawing changed is marked
+(`ghosts_spread`, `ghost_spread`, libflow's `flow_box_marks`, the walk a
+tick's marks take); a box with no filter round it in its document is asked
+nothing more. Nothing on the path allocates per paint: the entry works
 on the stack, the hook draws through `glass_cut`, the field's text run is
 cached on the widget and laid out again once per edit.
 `--damage-check` compares a field's pixels with the rest of the page's,
@@ -106,7 +116,10 @@ the frames, as a frame's input is hit); when the nearest control holding
 the element hit is a ghost, the press goes to that widget
 (`os64_ui_press_widget`), which takes libui's grab as `hit_test`'s path
 would, so the release and the moves of a drag follow it outside its box.
-Any other press goes to libui as before. The page's hit honours
+Any other press goes to libui as before. A press on a bar the paint draws
+there, a frame's or a scrolled box's, at any level of the hit, is the bar's
+and presses no field under it (`hit_on_bar`, judged by the geometry the
+bars are drawn with: `frame_bars_shown`, `box_bar_tracks`). The page's hit honours
 `pointer-events` and nothing else, so a press through a label that takes no
 pointer reaches the field, and a press on a box over the field is the
 box's. Under the Modern Web a press reaches `ui_dispatch` only as the
@@ -130,9 +143,12 @@ grab, as in Chrome.
   through a sub-surface whose corner is the corner of
   `at ∩ clip ∩ surf`, so the primitives' own clip to the canvas is the
   cut, with a draw context of its own for the call, so the tree's context
-  is never written and a headless ui needs none. `w`'s bounds, the ui's
-  context and its dirty rect are put back: it runs inside `view_paint`,
-  which is inside `paint_self` of the view.
+  is never written and a headless ui needs none. `w`'s bounds and ui, the
+  ui's context and its whole damage state (the dirty rect, the list, its
+  count and flag) are put back, so a mark the widget's paint makes is
+  dropped: it runs inside `view_paint`, which is inside `paint_self` of the
+  view, and the mark would be in the sub-surface's coordinates. A widget
+  not in the ui's tree is not painted.
 - `os64_ui_press_widget(ui, w, ev)` gives `w` a left press the caller's own
   hit found, taking the grab when `w` takes it, and refuses a widget that is
   not enabled or not the ui's, and refuses while a grab is held, as
@@ -148,17 +164,26 @@ already running keeps its copy until restarted.
 
 ## 4. Who draws what, in each state
 
-| State | Drawn |
-|---|---|
-| unfocused, empty | the widget at the field's place in paint order: the theme's box. No placeholder yet (P2). Later boxes paint over it |
-| unfocused, with text | the widget at its place draws the value; later boxes, translucent or not, paint over it |
-| focused, empty | the widget at its place draws the caret |
-| focused, with text | the widget draws the value, selection and caret at its place; a later label paints over them (fp1 A) |
-| disabled | libui's disabled theme at its place, not focusable; a press on it is swallowed, as libui swallows one on a disabled widget it hits. P3 draws Chrome's disabled look |
-| readonly | the same as disabled, grey and not focusable, as before P1. P3 makes it a normal field, focusable and selectable, not editable |
-| in a subtree that is not painted (`opacity: 0`, `display: none`, `visibility: hidden`) | not painted, where the page paints nothing |
-| off the view, or cut by overflow | cut by the walk's clip (fp1 C); the ghost keeps the focus |
-| in a frame | painted by the frame's own walk through the same hook, at its place in the frame's order, cut by the frame's clips; presses routed by the deep hit |
+The focus column is fp3's capture in Chrome, by Tab and by a script's
+`focus()`: an element takes the focus when its box is drawn for its
+`visibility`, whatever covers it, moves it out of view or takes the pointer
+from it.
+
+| State | Drawn | Takes the focus and keys |
+|---|---|---|
+| unfocused, empty | the widget at the field's place in paint order: the theme's box. No placeholder yet (P2). Later boxes paint over it | yes |
+| unfocused, with text | the widget at its place draws the value; later boxes, translucent or not, paint over it | yes |
+| focused, empty | the widget at its place draws the caret | yes |
+| focused, with text | the widget draws the value, selection and caret at its place; a later label paints over them (fp1 A) | yes |
+| disabled | libui's disabled theme at its place; a press on it is swallowed, as libui swallows one on a disabled widget it hits. P3 draws Chrome's disabled look | no |
+| readonly | the same as disabled, grey, as before P1. P3 makes it a normal field, focusable and selectable, not editable | no (P3: yes) |
+| covered by a later box, or `pointer-events: none` | painted at its place, under what covers it; a press is the covering box's, or passes through the box that takes no pointer | yes |
+| in an `opacity: 0` subtree | not painted, where the page paints nothing; a press still focuses it | yes |
+| `visibility: hidden` or `collapse`, its own or inherited | not painted; the page's hit skips the box | no: out of Tab's order, a script's `focus()` refused |
+| `display: none`, its own or an ancestor's | no box, nothing painted | no |
+| off the view, or cut by overflow | cut by the walk's clip (fp1 C) | yes; a focused field scrolled away keeps the focus |
+| in a frame | painted by the frame's own walk through the same hook, at its place in the frame's order, cut by the frame's clips; presses routed by the deep hit, and a press on the frame's bar is the bar's | as the rows above, in its frame |
+| in a frame that is not drawn (its own box not visible, or past the frames' paint depth) | not painted | no: the frame's climb is not taken (Chrome's `focus()` focuses into an iframe that is `visibility: hidden`, while Tab skips it: DEBTS) |
 
 ## 5. The slices
 
