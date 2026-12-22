@@ -19662,8 +19662,8 @@ static bool control_has_placeholder(const os64_page_control_t *c)
 // HTML says for an input's, in the colour its ::placeholder gives
 // (flow_style_t.placeholder_color). The field draws its text opaque, so a
 // colour that is not is laid over the field's paper here. The widget is
-// told only when the text or the colour changed, so a placement repaints
-// nothing and copies nothing. A text longer than the buffer is cut at a
+// told only when the text or the colour changed, so a placement that
+// changes neither repaints nothing. A text longer than the buffer is cut at a
 // character's start. A <textarea>'s line breaks are taken out as well,
 // since the field is one line (DEBTS).
 static void field_placeholder(FormWidget *fw, const flow_box_t *b)

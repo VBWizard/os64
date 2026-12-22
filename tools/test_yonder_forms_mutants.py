@@ -86,7 +86,7 @@ mutants = [
      '        (void)field_placeholder;\n'),
     ('a-placeholder-ignores-its-colour', YONDER, PAINT_CASES,
      '    uint32_t colour = b->style->placeholder_color,',
-     '    uint32_t colour = FLOW_PLACEHOLDER_GREY,'),
+     '    uint32_t colour = b != NULL ? FLOW_PLACEHOLDER_GREY : 0,'),
     ('a-date-takes-a-placeholder', YONDER, PAINT_CASES,
      '        return c->element == OS64_PAGE_EL_INPUT;\n    default:\n        return false;',
      '        return c->element == OS64_PAGE_EL_INPUT;\n    default:\n        return true;'),

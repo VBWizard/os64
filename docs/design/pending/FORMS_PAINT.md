@@ -209,8 +209,9 @@ from it.
   ghost its placeholder at each placement (`field_placeholder`): the
   attribute for a `<textarea>` and the text-like input types it applies
   to, its line breaks taken out, cut at a character's start to the
-  511 bytes its `FormWidget` keeps for the field to read, and a colour that is not opaque laid over the
-  field's paper, since the field draws its text opaque; the widget is
+  511 bytes its `FormWidget` keeps for the field to read, and a colour
+  that is not opaque laid over the field's paper, since the field draws
+  its text opaque; the widget is
   told only when the text or the colour changed. libui's field
   (`os64_ui_textfield_placeholder`) draws it from its start while the
   value is empty, in the run slot the value's would use, and stages it
