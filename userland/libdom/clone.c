@@ -1391,5 +1391,5 @@ void d_clone_detach(JSContext *ctx, DClone *clone, const JSValue *transfer, size
 int d_clone_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
 {
     if (d_clone_setup(dom, ctx, global) < 0) return -1;
-    return d_method_named(dom, ctx, global, "structuredClone", clone_method, 1, 0);
+    return d_method(dom, ctx, global, "structuredClone", clone_method, 1, 0);
 }

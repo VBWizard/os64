@@ -1501,8 +1501,8 @@ int d_intersections_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global
                        false) < 0)
             return -1;
     for (size_t i = 0; i < sizeof(kMethods) / sizeof(kMethods[0]); i++)
-        if (d_method_named(dom, ctx, observer->value, kMethods[i].name, observer_member, kMethods[i].argc,
-                           kMethods[i].magic) < 0)
+        if (d_method(dom, ctx, observer->value, kMethods[i].name, observer_member, kMethods[i].argc,
+                     kMethods[i].magic) < 0)
             return -1;
     for (int i = 0; i < E_FIELDS; i++)
         if (d_accessor(dom, ctx, s->entry_prototype->value, kEntryFields[i], entry_member, i, false) < 0) return -1;

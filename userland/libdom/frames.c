@@ -103,7 +103,7 @@ int d_frames_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     if (d_url_reflection(dom, ctx, prototype, "src") < 0 ||
         d_accessor(dom, ctx, prototype, "contentWindow", frame_member, F_CONTENT_WINDOW, false) < 0 ||
         d_accessor(dom, ctx, prototype, "contentDocument", frame_member, F_CONTENT_DOCUMENT, false) < 0 ||
-        d_method_named(dom, ctx, prototype, "getSVGDocument", frame_member, 0, F_SVG_DOCUMENT) < 0 ||
+        d_method(dom, ctx, prototype, "getSVGDocument", frame_member, 0, F_SVG_DOCUMENT) < 0 ||
         d_accessor(dom, ctx, prototype, "sandbox", frame_member, F_SANDBOX, true) < 0)
         return -1;
     for (size_t i = 0; i < sizeof(kRows) / sizeof(kRows[0]); i++)

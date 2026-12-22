@@ -694,6 +694,9 @@ int d_audio_context_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global
     for (int op = OPEN; op <= PAUSE; ++op)
         if (d_method(dom, ctx, helpers, names[op], command, 0, op) < 0) goto done;
     if (d_method(dom, ctx, helpers, "decode", decode, 4, 0) < 0) goto done;
+    /* Compiled without its source, as streams.c compiles its own: each
+     * function and class the page is given prints as a native one, as
+     * another browser's Web Audio does, under whichever toString. */
     JSRuntime *rt = JS_GetRuntime(ctx);
     int strip = JS_GetStripInfo(rt);
     JS_SetStripInfo(rt, strip | JS_STRIP_SOURCE);

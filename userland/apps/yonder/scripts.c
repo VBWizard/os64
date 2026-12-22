@@ -947,6 +947,45 @@ static void global_missed(void *opaque, const char *name)
     yonder_diag_missing(s->options.diag, "global", name, 1);
 }
 
+// Whether `name` is one the platform could have: a camelCase name (a
+// member, `connection`) or an UPPER_CASE one (a constant, `DOM_DELTA_LINE`),
+// of letters and digits, 64 characters at most, well past the platform's
+// longest. What a page makes up for itself is the rest (`_cache`, `$data`,
+// `my_flag`, `__zone_symbol__x`), and the census leaves it out.
+static bool member_named_as_platform(const char *name)
+{
+    bool upper = name[0] >= 'A' && name[0] <= 'Z', lower = name[0] >= 'a' && name[0] <= 'z';
+    if (!upper && !lower)
+        return false;
+    size_t n = 0;
+    bool lower_seen = false;
+    for (; name[n] != '\0'; n++) {
+        char c = name[n];
+        bool letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+        if (c >= 'a' && c <= 'z')
+            lower_seen = true;
+        if (!letter && !(c >= '0' && c <= '9') && !(c == '_' && upper))
+            return false;
+    }
+    return n <= 64 && !(upper && lower_seen && os64_strchr(name, '_') != NULL);
+}
+
+// A member the platform's own object did not have: `member:` lines of
+// the census, written `Interface.name` for an instance or a prototype and
+// `Interface::name` for the constructor itself (YONDER_DIAGNOSTICS.md).
+// The name is put together on the stack: a name heard before costs its
+// count and nothing allocated.
+static void member_missed(void *opaque, const char *interface, const char *name, bool statics)
+{
+    yonder_scripts_t *s = opaque;
+    if (!member_named_as_platform(name))
+        return;
+    char line[160];
+    int n = os64_snprintf(line, sizeof(line), "%s%s%s", interface, statics ? "::" : ".", name);
+    if (n > 0 && (size_t)n < sizeof(line))
+        yonder_diag_missing(s->options.diag, "member", line, 1);
+}
+
 // A rule found broken, the binding's (libdom's options.broken) or the order
 // of the inner runs (script_ran): the page's record says which, as a page
 // failure, since no one script did it.
@@ -1313,6 +1352,7 @@ static void binding_options(yonder_scripts_t *s, os64_dom_options_t *options)
     options->timing = timing;
     if (s->options.screen.width > 0 && s->options.screen.height > 0)
         options->screen = s->options.screen;
+    options->memory = s->options.memory;
     options->zoom = zoom;
     options->broken = broken;
     options->refused = refused;
@@ -1391,8 +1431,10 @@ static void binding_services(yonder_scripts_t *s)
         os64_dom_set_storage(s->dom, OS64_DOM_STORAGE_LOCAL, &local);
         os64_dom_set_storage(s->dom, OS64_DOM_STORAGE_SESSION, &session);
     }
-    if (s->options.diag != NULL)
+    if (s->options.diag != NULL) {
         os64_dom_set_global_miss(s->dom, global_missed, s);
+        os64_dom_set_member_miss(s->dom, member_missed, s);
+    }
     if (s->options.request != NULL) {
         const os64_dom_network_t network = {net_start, net_cancel, net_run, net_release, s, net_more};
         os64_dom_set_network(s->dom, &network);
@@ -4487,6 +4529,15 @@ void yonder_scripts_set_user_agent(yonder_scripts_t *s, const char *(*provider)(
     s->user_agent = provider;
     s->user_agent_opaque = opaque;
     os64_dom_set_user_agent(s->dom, provider, opaque);
+}
+
+void yonder_scripts_agent_changed(yonder_scripts_t *s)
+{
+    if (s == NULL || member_refused(s)) return;
+    if (s->dom != NULL) os64_dom_set_user_agent(s->dom, s->user_agent, s->user_agent_opaque);
+    for (yonder_frame_t *f = s->frames; f != NULL; f = f->next)
+        if (f->state == FRAME_LIVE && f->own != NULL && f->own->dom != NULL)
+            os64_dom_set_user_agent(f->own->dom, f->own->user_agent, f->own->user_agent_opaque);
 }
 
 void yonder_scripts_mark(yonder_scripts_t *s, os64_dom_milestone_t which, uint64_t now_us)

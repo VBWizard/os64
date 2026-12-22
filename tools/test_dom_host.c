@@ -308,6 +308,8 @@ static void dom_warm_process(const char *family)
 #include "test_dom_events.inc"
 #include "test_dom_classic.inc"
 #include "test_dom_modern.inc"
+#include "test_dom_chrome.inc"
+#include "test_dom_names.inc"
 #include "test_dom_storage.inc"
 #include "test_dom_text.inc"
 #include "test_dom_canvas.inc"
@@ -370,6 +372,7 @@ static void dom_warm_process(const char *family)
 #include "test_dom_own_realm.inc"
 #include "test_dom_fullscreen_frame.inc"
 #include "test_dom_mse_frame.inc"
+#include "test_dom_chrome_frame.inc"
 #include "test_dom_recovery.inc"
 #include "test_dom_recovery_host.inc"
 #include "test_dom_retention.inc"
@@ -611,7 +614,7 @@ static void dom_element_scroll_cases(void)
     scroll_fake = &s;
     os64_dom_set_geometry(f.binding, fake_scroll_geometry, &s);
     ViewFake v = {.view = {.width = 800, .height = 600}};
-    os64_dom_view_provider_t view = {fake_view_read, fake_view_scroll, &v, fake_scroll_box, false};
+    os64_dom_view_provider_t view = {fake_view_read, fake_view_scroll, &v, fake_scroll_box, false, NULL};
     os64_dom_set_view(f.binding, &view);
     dom_script(&f, GEOMETRY_ASSERT
         "var box=document.getElementById('box');"
@@ -690,6 +693,72 @@ static void miss_form(DomFixture *f, MissFixture *m, const char *source, const c
     dom_script(f,script,what);
     if(strcmp(m->names,heard)) fprintf(stderr,"%s: heard '%s', wanted '%s'\n",what,m->names,heard);
     check(!strcmp(m->names,heard),what);
+}
+/* Patch 0052 through os64_dom_set_member_miss: what a lookup on a platform
+ * object did not find, heard as `Interface.name` (`Interface::name` for the
+ * constructor itself), the answer unchanged. */
+static void heard_member(void *opaque, const char *interface, const char *name, bool statics)
+{
+    MissFixture *m=opaque;
+    size_t at=strlen(m->names);
+    snprintf(m->names+at,sizeof(m->names)-at,"%s%s%s|",interface,statics?"::":".",name);
+    m->heard++;
+}
+static void ignore_global(void *opaque, const char *name) { (void)opaque; (void)name; }
+static void dom_member_miss_cases(void)
+{
+    DomFixture f=fixture_new(NULL);
+    if(!fixture_ready(&f)) return;
+    MissFixture m={0};
+    /* Heard only while the global census runs. */
+    os64_dom_set_member_miss(f.binding,heard_member,&m);
+    miss_form(&f,&m,"assert(navigator.noSuchMember===undefined);","","member miss: nothing without the global census");
+    os64_dom_set_global_miss(f.binding,ignore_global,NULL);
+    os64_dom_set_member_miss(f.binding,heard_member,&m);
+    miss_form(&f,&m,"assert(navigator.noSuchMember===undefined&&navigator['noSuchMember']===undefined);",
+              "Navigator.noSuchMember|Navigator.noSuchMember|","member miss: navigator, by name and computed");
+    miss_form(&f,&m,"assert(screen.noSuchMember===undefined&&performance.noSuchMember===undefined&&"
+              "history.noSuchMember===undefined&&document.noSuchMember===undefined);",
+              "Screen.noSuchMember|Performance.noSuchMember|History.noSuchMember|Document.noSuchMember|",
+              "member miss: screen, performance, history and the document");
+    miss_form(&f,&m,"assert(location.noSuchMember===undefined);","Location.noSuchMember|","member miss: location");
+    miss_form(&f,&m,"assert(Navigator.prototype.noSuchMember===undefined&&Navigator.noSuchMember===undefined);",
+              "Navigator.noSuchMember|Navigator::noSuchMember|","member miss: a prototype, and the constructor itself");
+    miss_form(&f,&m,"assert(Event.noSuchMember===undefined&&Array.prototype.noSuchMember===undefined);",
+              "Event::noSuchMember|Array.noSuchMember|","member miss: any constructor on window, the language's too");
+    miss_form(&f,&m,"var p=document.createElement('p');p.noSuchMember;new Event('x').noSuchMember;"
+              "({}).noSuchMember;Object.create(navigator).noSuchMember;",
+              "","member miss: an element, an event, a plain object and an object over navigator are not heard");
+    miss_form(&f,&m,"Reflect.get(Navigator.prototype,'noSuchMember',navigator);"
+              "({m(){return super.noSuchMember;}}).m();"
+              "assert(Reflect.get(Object.prototype,'noSuchMember')===undefined);",
+              "Object.noSuchMember|","member miss: a lookup on a prototype for another receiver is a forward, not heard");
+    miss_form(&f,&m,"assert(navigator.userAgent.length>0&&screen.width>=0);"
+              "assert(navigator[Symbol.iterator]===undefined&&navigator[3]===undefined);"
+              "assert(!('noSuchMember' in navigator)&&!navigator.hasOwnProperty('noSuchMember'));"
+              "assert(Object.getOwnPropertyDescriptor(navigator,'noSuchMember')===undefined);",
+              "","member miss: what is found, a symbol, an index, in, hasOwnProperty and a descriptor are not heard");
+    miss_form(&f,&m,"window.Mine=function(){};Mine.noSuchMember;navigator.noSuchMember=1;navigator.noSuchMember;",
+              "","member miss: a page's own constructor, and a member it made, are not heard");
+    os64_dom_set_member_miss(f.binding,NULL,NULL);
+    miss_form(&f,&m,"assert(screen.anotherMember===undefined);","","member miss: nobody asked, nothing is heard");
+    os64_dom_set_global_miss(f.binding,NULL,NULL);
+    fixture_free(&f);
+    /* A classic window has no screen and no performance: the census is
+     * made without the global census hearing it look. */
+    os64_dom_options_t classic=os64_dom_default_options();classic.modern=false;
+    f=fixture_new(&classic);
+    if(!fixture_ready(&f)) return;
+    MissFixture g={0};
+    os64_dom_set_global_miss(f.binding,heard_miss,&g);
+    os64_dom_set_member_miss(f.binding,heard_member,&m);
+    check(g.heard==0,"member miss: making the census on a classic window is no global miss");
+    if(g.heard) fprintf(stderr,"member miss: the global census heard '%s'\n",g.names);
+    miss_form(&f,&m,"assert(navigator.noSuchMember===undefined);","Navigator.noSuchMember|",
+              "member miss: a classic window's navigator");
+    os64_dom_set_member_miss(f.binding,NULL,NULL);
+    os64_dom_set_global_miss(f.binding,NULL,NULL);
+    fixture_free(&f);
 }
 static void dom_global_miss_cases(void)
 {
@@ -940,6 +1009,8 @@ int main(int argc, char **argv)
     if(dom_part("frame-birth-engine-sweep")){dom_frame_birth_engine_sweep();}
     if(dom_part("classic")){dom_classic_cases();}
     if(dom_part("modern")){dom_modern_cases();}
+    if(dom_part("chrome")){dom_chrome_cases();dom_chrome_frame_cases();}
+    if(dom_part("names")){dom_names_cases();}
     if(dom_part("pointer")){dom_pointer_cases();}
     if(dom_part("custom")){dom_custom_cases();}
     if(dom_part("observer")){dom_observer_cases();}
@@ -984,6 +1055,7 @@ int main(int argc, char **argv)
     if(dom_part("geometry")){dom_geometry_cases();}
     if(dom_part("element-scroll")){dom_element_scroll_cases();}
     if(dom_part("global-miss")){dom_global_miss_cases();}
+    if(dom_part("member-miss")){dom_member_miss_cases();}
     if(dom_part("surface")){dom_surface_cases();}
     if(dom_part("identity")){dom_identity_cases();}
     if(dom_part("collection")){dom_collection_cases();}

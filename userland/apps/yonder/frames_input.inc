@@ -293,16 +293,40 @@ static void focus_page_move(Page *to)
     input_queue_in(to, IN_WFOCUS, NULL, NULL, 0, 0, NULL, 0);
 }
 
+// The document of the page the window is bringing in, NULL while it brings
+// in none: the newest that has one, the stream's (once its parse has a
+// document), then the one whose DOMContentLoaded runs (g.finishing), then
+// the one waiting for its sheets (g.coming). HTML makes a navigation's
+// document the window's own as it commits, before its parse, so this is
+// the window's top-level document and the page on screen is the one
+// leaving (CHROME_LIKE.md § 5, CL.27).
+static const os64_html_document_t *arriving_doc(void)
+{
+    if (g.stream.active && g.stream.parser != NULL)
+        return os64_html_parser_document(g.stream.parser);
+    if (g.finishing.page != NULL)
+        return page_doc(g.finishing.page);
+    if (g.coming.active)
+        return page_doc(&g.coming.page);
+    return NULL;
+}
+
 // document.activeElement's and hasFocus()'s answer for the document
-// `opaque` (script_focus): a document on the focus chain, the focused one
-// or one of its frames' ancestors, has the focus, and its active element
-// is the focused control (g.focus_node, of whichever document g.focus_doc
-// names) or, above the focused document, the frame element the focus is
-// inside.
+// `opaque` (script_focus). A page arriving has the focus, its active
+// element its body, since the window's controls are the page on screen's
+// until it is shown; no document of the page on screen has it, nor any
+// frame's of the arriving page. With none arriving, a
+// document on the focus chain, the focused one or one of its frames'
+// ancestors, has the focus, and its active element is the focused control
+// (g.focus_node, of whichever document g.focus_doc names) or, above the
+// focused document, the frame element the focus is inside.
 // Any other document has neither.
 static bool focus_chain_answer(const void *opaque, const os64_html_node_t **focused)
 {
     *focused = NULL;
+    const os64_html_document_t *arriving = arriving_doc();
+    if (arriving != NULL)
+        return arriving == opaque;
     for (const Page *p = focus_page(), *below = NULL; p != NULL; below = p, p = p->parent)
         if (page_doc(p) == opaque) {
             if (below != NULL)

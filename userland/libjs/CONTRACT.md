@@ -1355,6 +1355,34 @@ libdom's `os64_dom_set_global_miss` is the browser's door to it, and
 yonder's page file is the consumer
 ([YONDER_DIAGNOSTICS.md](../../../docs/design/pending/YONDER_DIAGNOSTICS.md)).
 
+### Explicit browser member-miss handler
+
+Patch 0052 exports `JS_SetMemberMissHandler(ctx, handler, opaque)` and
+`JS_SetMemberMissHeard(obj, heard)`. A host marks the objects whose
+members it wants counted; while a member handler AND a global-miss handler
+are installed, the member handler hears each string name that a lookup on
+a marked object itself runs out of prototype chain for, with that object,
+when the object is also the lookup's receiver. A lookup that starts at a
+prototype for another receiver (a proxy's or an exotic object's forward,
+`super`, `Reflect.get` with a receiver) is the miss of the object it
+started from, not of that prototype, and is not heard. That includes a
+marked object's own `o.x` when an exotic object is in its prototype
+chain: the field read hands the lookup to that object for `o`, so it is
+not heard, while `o['x']` is. A marked object whose class reads its
+properties through a hook of its own (`get_property`) answers there and
+is not heard by the engine; its host tells such a miss itself if it wants
+it counted.
+It is heard at the global-miss handler's two places and behind its one
+test, so a context with no global-miss handler hears nothing and pays
+nothing new on the lookup path. A lookup on an unmarked object whose chain
+passes through a marked one is not heard. The terms are the global
+handler's: no symbol, index, `in`, `hasOwnProperty` or descriptor query;
+the answer is the engine's own; the name is in a stack buffer; the handler
+must not enter the engine. The object is borrowed for the call. The mark is
+a bit of the object, cleared when any object is made, so it dies with the
+object and is never inherited from a freed one. libdom's
+`os64_dom_set_member_miss` is the browser's door to it.
+
 ### Named "not a function"
 
 Patch 0009 adds no export. When a call's method was fetched (`obj.m(...)`)

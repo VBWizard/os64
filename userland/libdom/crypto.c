@@ -212,11 +212,11 @@ int d_crypto_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     JSValue prototype;
     if (take_buffer_getters(dom, ctx, global) < 0) return -1;
     if (d_interface_class(dom, ctx, global, id, &crypto_class, &prototype) < 0 ||
-        d_method_named(dom, ctx, prototype, "getRandomValues", crypto_member, 1, C_GET_RANDOM_VALUES) < 0)
+        d_method(dom, ctx, prototype, "getRandomValues", crypto_member, 1, C_GET_RANDOM_VALUES) < 0)
         return -1;
     /* [SecureContext]: on a page that is not one, the member is not there. */
     if (d_secure_context(dom) &&
-        d_method_named(dom, ctx, prototype, "randomUUID", crypto_member, 0, C_RANDOM_UUID) < 0)
+        d_method(dom, ctx, prototype, "randomUUID", crypto_member, 0, C_RANDOM_UUID) < 0)
         return -1;
     JSValue crypto = JS_NewObjectClass(ctx, (int)id);
     dom->crypto = d_retain(dom, ctx, crypto);

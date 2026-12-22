@@ -366,6 +366,10 @@ int d_browsing_classic(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     JSAtom atom = JS_NewAtom(ctx, "top");
     if (atom == JS_ATOM_NULL) return -1;
     JSValue get = JS_NewCFunctionDataOwnRealm(ctx, browsing_member, 0, d_window_member_magic(dom, ctx, global, "top", B_CONTEXT + C_TOP, 1), 1, &dom->anchor->value);
+    if (!JS_IsException(get) && d_function_name(ctx, get, "get ", "top") < 0) {
+        JS_FreeValue(ctx, get);
+        get = JS_EXCEPTION;
+    }
     int result = JS_IsException(get) ? -1 : JS_DefinePropertyGetSet(ctx, global, atom, get, JS_UNDEFINED,
                                                                      JS_PROP_ENUMERABLE);
     JS_FreeAtom(ctx, atom);
@@ -391,8 +395,8 @@ int d_browsing_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
                        kAttributes[i].writable) < 0)
             return -1;
     for (size_t i = 0; i < sizeof(kMethods) / sizeof(kMethods[0]); i++)
-        if (d_method_named(dom, ctx, global, kMethods[i].name, browsing_member, kMethods[i].length,
-                           kMethods[i].magic) < 0)
+        if (d_method(dom, ctx, global, kMethods[i].name, browsing_member, kMethods[i].length,
+                     kMethods[i].magic) < 0)
             return -1;
     return d_event_handler(dom, ctx, global, D_EVENT_ONLINE) < 0 ||
            d_event_handler(dom, ctx, global, D_EVENT_OFFLINE) < 0 ||
@@ -423,8 +427,8 @@ int d_external_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     JSClassID id = os64_js_class_id(&external_slot);
     JSValue prototype;
     if (d_interface_class(dom, ctx, global, id, &external_class, &prototype) < 0 ||
-        d_method_named(dom, ctx, prototype, "AddSearchProvider", browsing_member, 0, B_SEARCH_PROVIDER) < 0 ||
-        d_method_named(dom, ctx, prototype, "IsSearchProviderInstalled", browsing_member, 0, B_SEARCH_PROVIDER) < 0)
+        d_method(dom, ctx, prototype, "AddSearchProvider", browsing_member, 0, B_SEARCH_PROVIDER) < 0 ||
+        d_method(dom, ctx, prototype, "IsSearchProviderInstalled", browsing_member, 0, B_SEARCH_PROVIDER) < 0)
         return -1;
     JSValue external = JS_NewObjectClass(ctx, (int)id);
     dom->external = d_retain(dom, ctx, external);

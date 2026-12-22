@@ -139,9 +139,82 @@ static void document_focus_case(void) {
     /* The window's next turn: the focus its widgets took is followed. */
     inputs_run();
     now_ms=200;
-    check(script_turn() && document_out_is("true|false|true|field|true"),
-        "document: the body before anything has focus, and no window focus while the page is not shown; "
+    check(script_turn() && document_out_is("true|true|true|field|true"),
+        "document: the body before anything has focus, and the window's focus while the page arrives; "
         "the focused input once the window carried out the focus() a script asked for");
+    loop_drop();
+}
+
+/* screenX, screenY and their old names are where the window's frame is,
+ * asked of the compositor at each read: a window moved between two reads
+ * answers where it is, and a refused read answers 0. */
+static bool document_place_reads(const char *want) {
+    const os64_html_node_t *out=probe_id("out");
+    os64_dom_event_t click={.type="click",.bubbles=true};
+    os64_js_outcome_t outcome;
+    yonder_scripts_dispatch(g.page.scripts,out,&click,NULL,&outcome);
+    return outcome.status==OS64_JS_OK && script_rebuild() && document_out_is(want);
+}
+
+static void document_window_place_case(void) {
+    loop_page("<p id=out onclick=\"this.textContent=[screenX,screenY,screenLeft,screenTop].join()\">x</p>");
+    check(loop_settle() && g.page.tree!=NULL,"document: the placed page arrives");
+    host_window_placed=true;
+    host_window_state_now=(os64_gui_window_state_t){240,-30,1024,768,0};
+    check(document_place_reads("240,-30,240,-30"),"document: screenX and screenY are the window's frame corner");
+    host_window_state_now.x=600;
+    host_window_state_now.y=12;
+    check(document_place_reads("600,12,600,12"),"document: moved, the window answers where it is now");
+    host_window_placed=false;
+    check(document_place_reads("0,0,0,0"),"document: a refused read answers 0 and 0");
+    loop_drop();
+}
+
+/* HTML's has focus steps while a page arrives (CHROME_LIKE.md § 5, CL.27):
+ * the arriving page is the window's document from its first script, at
+ * DOMContentLoaded and while it waits for its sheets; the page on screen
+ * it replaces is not. */
+static void document_focus_arriving_case(void) {
+    const os64_html_node_t *focused;
+    loop_final="http://fixture.test/a";
+    loop_page("<p>A</p>");
+    loop_final=NULL;
+    check(loop_settle() && g.page.tree!=NULL && focus_chain_answer(page_doc(&g.page),&focused) && focused==NULL,
+        "document: the page on screen, nothing arriving, has the focus");
+    const os64_html_document_t *a=page_doc(&g.page);
+    start_trip("http://fixture.test/b",NULL,NULL,NAV_GO,WAY_BY_BROWSER,NULL);
+    char *html=pad_page("<p id=out>x</p><script>"
+        "function at(w){return w+' '+document.hasFocus()+' '+document.activeElement.tagName}"
+        "var seen=[at('inline')];"
+        "document.addEventListener('DOMContentLoaded',function(){seen.push(at('ready'))});"
+        "addEventListener('load',function(){seen.push(at('load'))});"
+        "setTimeout(function(){seen.push(at('waiting'))},10);"
+        "setTimeout(function(){document.getElementById('out').textContent=seen.join('|')},10000)</script>"
+        "<script src=held.js></script><link rel=stylesheet href=wait.css><p>tail</p>");
+    way_head_t h=stream_head("text/html","",false);
+    os64_strcopy(h.url,sizeof(h.url),"http://fixture.test/b");
+    yonder_mail_post_head(g.stream.mail,&h);
+    stream_post_body((const uint8_t *)html,strlen(html),YONDER_STREAM_CHUNK);
+    stream_post_verdict(true,OS64_FETCH_OK,"");
+    free(html);
+    check(loop_settle() && g.stream.stopped && g.stream.parser!=NULL,"document: B's parse waits for a script");
+    const os64_html_document_t *b=g.stream.parser!=NULL ? os64_html_parser_document(g.stream.parser) : NULL;
+    check(b!=NULL && focus_chain_answer(b,&focused) && focused==NULL && !focus_chain_answer(a,&focused),
+        "document: while B is parsed, B has the focus and A, still on screen, has not");
+    check(script_land("/held.js","seen.push(at('parsed'))"),"document: B's script lands");
+    check(loop_settle() && g.coming.active && focus_chain_answer(b,&focused) && !focus_chain_answer(a,&focused),
+        "document: while B waits for its sheet, B has the focus and A has not");
+    now_ms+=50;
+    check(loop_settle() && g.coming.active,"document: B's timer runs while it waits");
+    /* Its wait ends as when its time is up. */
+    coming_show();
+    check(loop_settle() && page_doc(&g.page)==b && focus_chain_answer(b,&focused),
+        "document: B is shown, and has the focus");
+    now_ms+=10000;
+    check(script_turn() && document_out_is("inline true BODY|parsed true BODY|ready true BODY|waiting true BODY|"
+                                           "load true BODY"),
+        "document: B's inline script, DOMContentLoaded, its timer while it waits and load all hear hasFocus() true, "
+        "the body active");
     loop_drop();
 }
 
@@ -174,6 +247,8 @@ static void document_cases(void) {
     document_referrer_case();
     document_current_script_case();
     document_focus_case();
+    document_focus_arriving_case();
+    document_window_place_case();
     document_title_case();
     document_custom_event_case();
 }

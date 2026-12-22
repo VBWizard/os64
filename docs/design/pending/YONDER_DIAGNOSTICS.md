@@ -37,6 +37,8 @@ them ranks what to build first.
   lines.
 - `MISSING <kind> <name>`, once per name, with a count: a global reached
   for that is not there (bare `fetch`, `window.fetch`, `self.fetch`), a
+  member of the platform's own objects reached for that is not there
+  (`member Navigator.connection`; the member census below), a
   script yonder refuses to run (`type=module`, a worker, a service worker
   registration), an element whose content is not drawn (canvas, video,
   audio, SVG with Modern Web off, a custom element), a CSS property, at-rule or function the cascade
@@ -60,10 +62,11 @@ them ranks what to build first.
   return undefined, is REFUSED: `'fetch' in window` and `hasOwnProperty`
   would say yes, and pages feature-detect with exactly those. If the hook
   needs the engine, it is patch 0008 in the series, with context, under
-  `tools/test_js_prepare.py`'s rules. Property misses on DOM objects are
+  `tools/test_js_prepare.py`'s rules. Property misses on elements are
   NOT recorded (a page's own `el.flag` misses legitimately); a missing
-  DOM method shows up as FAILED when called, and silent feature
-  detection on an element is the stated gap.
+  element method shows up as FAILED when called, and silent feature
+  detection on an element is the stated gap. Misses on the platform's own
+  objects are the member census's (below).
 - The counters live whether or not the setting is on; the setting decides
   the file.
 - Existing `--script-audit` log lines stay as they are, so the log's
@@ -126,6 +129,59 @@ call `js_hear_global_miss`. The name arrives in a stack buffer, so hearing
 it allocates nothing, and the lookup's answer follows unchanged.
 `tools/test_js_prepare.py` pins both hunks' placement, and an exact-context
 drift check covers the inline one.
+
+**The member census is patch 0052**, `JS_SetMemberMissHandler` and
+`JS_SetMemberMissHeard`, reached through libdom's
+`os64_dom_set_member_miss`, which yonder's script host installs beside the
+global hook. When it is installed, before a page's scripts, libdom marks
+the objects it watches and keeps a table of what each is heard as: every
+constructor on window and its `prototype` (the platform's interfaces and
+the language's own, the only constructors there before a page runs), and
+`navigator`, `screen`, `performance`, `history`, `location` and the
+document, as `Navigator`, `Screen`, `Performance`, `History`, `Location`
+and `Document`, those of them the window has (a classic page's has no
+`screen` and no `performance`). A lookup on a watched object itself that
+runs off the end of its chain is heard with the object, at the same two
+ends of a lookup as a global miss and behind the same one test, so with
+diagnostics off the lookup path costs what it did. A framed page's
+`location` is an object that forwards its lookups to the one behind it,
+where the engine hears nothing for it, so that forward tells the miss
+itself (`location_get`), as a window proxy tells a global's. The line is
+`MISSING member Navigator.connection` for
+an instance or a prototype and `MISSING member Notification::permission`
+for the constructor itself, counted once a name; the line is put together
+on the stack, so a name heard before allocates nothing.
+
+What is counted and what is not:
+
+- Counted: a name read on one of those objects itself, by `.name`,
+  `['name']`, `typeof`, or an optional call, that none of its chain has.
+  The engine's own reads count as a page's do, since the lookup is the
+  same one: `JSON.stringify(navigator)` asks for `toJSON`, a promise
+  resolved with a watched object asks it for `then`, and `Array.from`
+  asks for `length`. So a line says a name was asked for and not found,
+  by the page or by the language on its behalf; whether another browser
+  has it is the comparison's to say, since `toJSON` is a member of some
+  interfaces and not of others.
+- Not counted: elements, events, and every other object, including one
+  whose chain passes through a watched one (`Object.create(navigator)`), a
+  lookup that starts at a watched prototype on another object's behalf (a
+  window proxy's or another exotic object's forward, `super`,
+  `Reflect.get` with another receiver), and a page's own constructors
+  (made after the census began, as is an interface a later change of agent
+  adds); a lookup made by another window's script (a frame reading
+  `parent.navigator.x`: the table asked is the running script's window's,
+  which holds its own objects); a found member, a symbol, an index; `in`,
+  `hasOwnProperty` and a descriptor query, which are feature tests and no
+  lookups.
+- A name a page plainly made up for itself is left out: one that does not
+  start with a letter, one holding anything but letters and digits (except
+  an UPPER_CASE constant's underscores, `DOM_DELTA_LINE`), and one longer
+  than 64 characters (`_cache`, `$data`, `my_flag`, `__zone_symbol__x`). A
+  page's camelCase name (`navigator.myApp`) is counted, as a global's is:
+  the census across pages tells it from a platform gap.
+- A vendor-prefixed member (`webkitTemporaryStorage`) is counted, unlike a
+  prefixed CSS name: Chrome still has many of them, and pages ask.
 
 **The cascade's half is in libgarb**: `garb_cascade_skips`, a tally the
 build keeps of each property with no reader, each at-rule it keeps no rule
@@ -722,7 +778,7 @@ names a `diagnostics` directory, each reading adds five lines:
   module's name, a request's address or a failure's place can be
   kilobytes of percent-encoded script on one line. The page's own
   `address:` line is written whole, since a replay loads the page from it.
-- **The kinds are** `global`, `script` (`module`), `element`,
+- **The kinds are** `global`, `member`, `script` (`module`), `element`,
   `css-property`, `css-at-rule`, `css-function`, `css-value` and `font`,
   and for pictures `picture-scheme` and `image`.
   `css-value` (Fable's round-one P3, ruled in by Chris) is `<property>:
@@ -736,8 +792,8 @@ names a `diagnostics` directory, each reading adds five lines:
   `display: contents`, `overflow: clip`, `white-space: break-spaces`) are
   read and laid out today, so they correctly record nothing. A worker shows
   up as `MISSING global Worker`. A service worker registration is a
-  property of `navigator`, so it falls under the stated gap and is
-  `FAILED` when called unguarded.
+  property of `navigator`, so it is `MISSING member
+  Navigator.serviceWorker`, and `FAILED` when called unguarded.
 - **Every global miss is recorded, including a page's own**
   (`if (!window.myApp) window.myApp = {}` gives `MISSING global myApp`).
   At the engine's miss, a platform name and a page's name cannot be told

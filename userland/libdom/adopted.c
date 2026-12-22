@@ -422,8 +422,8 @@ int d_adopted_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global, JSVa
     if (JS_IsException(made)) return -1;
     dom->adopt_factory = d_retain(dom, ctx, made);
     if (dom->adopt_factory == NULL ||
-        d_method_named(dom, ctx, sheet_prototype, "replaceSync", sheet_replace, 1, A_REPLACE_SYNC) < 0 ||
-        d_method_named(dom, ctx, sheet_prototype, "replace", sheet_replace, 1, A_REPLACE) < 0 ||
+        d_method(dom, ctx, sheet_prototype, "replaceSync", sheet_replace, 1, A_REPLACE_SYNC) < 0 ||
+        d_method(dom, ctx, sheet_prototype, "replace", sheet_replace, 1, A_REPLACE) < 0 ||
         d_accessor(dom, ctx, dom->prototypes[D_PROTO_DOCUMENT]->value, "adoptedStyleSheets", adopted_member, 0,
                    true) < 0 ||
         d_accessor(dom, ctx, root_prototype, "adoptedStyleSheets", adopted_member, 0, true) < 0)

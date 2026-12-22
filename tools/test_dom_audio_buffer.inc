@@ -193,6 +193,12 @@ static void audio_live_cases(void)
     os64_dom_set_media(f.binding, &media_provider);
     media_activated = false;
     live_probe = (LiveProbe){0};
+    /* libdom's Web Audio is script compiled without its source, so a page
+     * printing it sees native functions, as in another browser. */
+    media_script(&f, "for(let [fn,name] of [[AudioContext,'AudioContext'],"
+        "[AudioContext.prototype.createBufferSource,'createBufferSource']]){"
+        "let t=String(fn);assert(t==='function '+name+'() {\\n    [native code]\\n}',t)}",
+        "Web Audio prints as native functions");
     media_script(&f, "globalThis.ac=new AudioContext();assert(ac.state==='suspended','activation');"
         "globalThis.clip=ac.createBuffer(1,8,16000);globalThis.view=clip.getChannelData(0);"
         "view[0]=.375;globalThis.tone=ac.createBufferSource();tone.buffer=clip;"

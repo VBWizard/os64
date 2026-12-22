@@ -7865,6 +7865,18 @@ idlharness.any.html	Stringification of new URL("http://foo")
 idlharness.any.html	Stringification of new URLSearchParams("hi=there&thank=you")
 idlharness.any.html	URL interface object length
 idlharness.any.html	URL interface object name
+idlharness.any.html	URL interface: attribute hash
+idlharness.any.html	URL interface: attribute host
+idlharness.any.html	URL interface: attribute hostname
+idlharness.any.html	URL interface: attribute href
+idlharness.any.html	URL interface: attribute origin
+idlharness.any.html	URL interface: attribute password
+idlharness.any.html	URL interface: attribute pathname
+idlharness.any.html	URL interface: attribute port
+idlharness.any.html	URL interface: attribute protocol
+idlharness.any.html	URL interface: attribute search
+idlharness.any.html	URL interface: attribute searchParams
+idlharness.any.html	URL interface: attribute username
 idlharness.any.html	URL interface: calling canParse(USVString, optional USVString) on new URL("http://foo") with too few arguments must throw TypeError
 idlharness.any.html	URL interface: calling parse(USVString, optional USVString) on new URL("http://foo") with too few arguments must throw TypeError
 idlharness.any.html	URL interface: existence and properties of interface object
@@ -7890,6 +7902,7 @@ idlharness.any.html	URL interface: toJSON operation on new URL("http://foo")
 idlharness.any.html	URL must be primary interface of new URL("http://foo")
 idlharness.any.html	URLSearchParams interface object length
 idlharness.any.html	URLSearchParams interface object name
+idlharness.any.html	URLSearchParams interface: attribute size
 idlharness.any.html	URLSearchParams interface: calling append(USVString, USVString) on new URLSearchParams("hi=there&thank=you") with too few arguments must throw TypeError
 idlharness.any.html	URLSearchParams interface: calling delete(USVString, optional USVString) on new URLSearchParams("hi=there&thank=you") with too few arguments must throw TypeError
 idlharness.any.html	URLSearchParams interface: calling get(USVString) on new URLSearchParams("hi=there&thank=you") with too few arguments must throw TypeError

@@ -564,6 +564,9 @@ idlharness.any.html	Partial interface Document: member names are unique
 idlharness.any.html	Partial interface Document[2]: member names are unique
 idlharness.any.html	ProgressEvent interface object length
 idlharness.any.html	ProgressEvent interface object name
+idlharness.any.html	ProgressEvent interface: attribute lengthComputable
+idlharness.any.html	ProgressEvent interface: attribute loaded
+idlharness.any.html	ProgressEvent interface: attribute total
 idlharness.any.html	ProgressEvent interface: existence and properties of interface object
 idlharness.any.html	ProgressEvent interface: existence and properties of interface prototype object
 idlharness.any.html	ProgressEvent interface: existence and properties of interface prototype object's "constructor" property
@@ -579,6 +582,18 @@ idlharness.any.html	Stringification of new ProgressEvent("type")
 idlharness.any.html	Stringification of new XMLHttpRequest()
 idlharness.any.html	XMLHttpRequest interface object length
 idlharness.any.html	XMLHttpRequest interface object name
+idlharness.any.html	XMLHttpRequest interface: attribute onreadystatechange
+idlharness.any.html	XMLHttpRequest interface: attribute readyState
+idlharness.any.html	XMLHttpRequest interface: attribute response
+idlharness.any.html	XMLHttpRequest interface: attribute responseText
+idlharness.any.html	XMLHttpRequest interface: attribute responseType
+idlharness.any.html	XMLHttpRequest interface: attribute responseURL
+idlharness.any.html	XMLHttpRequest interface: attribute responseXML
+idlharness.any.html	XMLHttpRequest interface: attribute status
+idlharness.any.html	XMLHttpRequest interface: attribute statusText
+idlharness.any.html	XMLHttpRequest interface: attribute timeout
+idlharness.any.html	XMLHttpRequest interface: attribute upload
+idlharness.any.html	XMLHttpRequest interface: attribute withCredentials
 idlharness.any.html	XMLHttpRequest interface: calling getResponseHeader(ByteString) on new XMLHttpRequest() with too few arguments must throw TypeError
 idlharness.any.html	XMLHttpRequest interface: calling open(ByteString, USVString) on new XMLHttpRequest() with too few arguments must throw TypeError
 idlharness.any.html	XMLHttpRequest interface: calling open(ByteString, USVString, boolean, optional USVString?, optional USVString?) on new XMLHttpRequest() with too few arguments must throw TypeError
@@ -634,6 +649,13 @@ idlharness.any.html	XMLHttpRequestEventTarget interface: (new XMLHttpRequest()).
 idlharness.any.html	XMLHttpRequestEventTarget interface: (new XMLHttpRequest()).upload must inherit property "onloadstart" with the proper type
 idlharness.any.html	XMLHttpRequestEventTarget interface: (new XMLHttpRequest()).upload must inherit property "onprogress" with the proper type
 idlharness.any.html	XMLHttpRequestEventTarget interface: (new XMLHttpRequest()).upload must inherit property "ontimeout" with the proper type
+idlharness.any.html	XMLHttpRequestEventTarget interface: attribute onabort
+idlharness.any.html	XMLHttpRequestEventTarget interface: attribute onerror
+idlharness.any.html	XMLHttpRequestEventTarget interface: attribute onload
+idlharness.any.html	XMLHttpRequestEventTarget interface: attribute onloadend
+idlharness.any.html	XMLHttpRequestEventTarget interface: attribute onloadstart
+idlharness.any.html	XMLHttpRequestEventTarget interface: attribute onprogress
+idlharness.any.html	XMLHttpRequestEventTarget interface: attribute ontimeout
 idlharness.any.html	XMLHttpRequestEventTarget interface: existence and properties of interface object
 idlharness.any.html	XMLHttpRequestEventTarget interface: existence and properties of interface prototype object
 idlharness.any.html	XMLHttpRequestEventTarget interface: existence and properties of interface prototype object's "constructor" property

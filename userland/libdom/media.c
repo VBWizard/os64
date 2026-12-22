@@ -1968,7 +1968,7 @@ int d_media_elements_install(os64_dom_t *dom, JSContext *ctx, JSValueConst globa
         {"play", M_PLAY, 0}, {"pause", M_PAUSE, 0},
     };
     for (size_t i = 0; i < sizeof(kMethods) / sizeof(kMethods[0]); i++)
-        if (d_method_named(dom, ctx, media, kMethods[i].name, media_member, kMethods[i].argc, kMethods[i].magic) < 0)
+        if (d_method(dom, ctx, media, kMethods[i].name, media_member, kMethods[i].argc, kMethods[i].magic) < 0)
             return -1;
     static const char *const kNetwork[] = {"NETWORK_EMPTY", "NETWORK_IDLE", "NETWORK_LOADING", "NETWORK_NO_SOURCE"};
     static const char *const kReady[] = {"HAVE_NOTHING", "HAVE_METADATA", "HAVE_CURRENT_DATA", "HAVE_FUTURE_DATA",
@@ -2017,8 +2017,8 @@ int d_media_elements_install(os64_dom_t *dom, JSContext *ctx, JSValueConst globa
         d_accessor(dom, ctx, error_proto, "code", small_member, E_CODE, false) < 0 ||
         d_accessor(dom, ctx, error_proto, "message", small_member, E_MESSAGE, false) < 0 ||
         d_accessor(dom, ctx, ranges_proto, "length", small_member, T_LENGTH, false) < 0 ||
-        d_method_named(dom, ctx, ranges_proto, "start", small_member, 1, T_START) < 0 ||
-        d_method_named(dom, ctx, ranges_proto, "end", small_member, 1, T_END) < 0)
+        d_method(dom, ctx, ranges_proto, "start", small_member, 1, T_START) < 0 ||
+        d_method(dom, ctx, ranges_proto, "end", small_member, 1, T_END) < 0)
         return -1;
 
     /* TextTrackList (tracks_object): an EventTarget with its three
@@ -2034,7 +2034,7 @@ int d_media_elements_install(os64_dom_t *dom, JSContext *ctx, JSValueConst globa
         d_event_handler_named(dom, ctx, tracks_proto, "addtrack") < 0 ||
         d_event_handler_named(dom, ctx, tracks_proto, "removetrack") < 0 ||
         d_accessor(dom, ctx, tracks_proto, "length", small_member, L_LENGTH, false) < 0 ||
-        d_method_named(dom, ctx, tracks_proto, "getTrackById", small_member, 1, L_BY_ID) < 0 ||
+        d_method(dom, ctx, tracks_proto, "getTrackById", small_member, 1, L_BY_ID) < 0 ||
         d_iterable(ctx, tracks_proto, false) < 0)
         return -1;
 

@@ -344,7 +344,7 @@ static void provider_native_retirement_cases(void)
         "B.crypto.getRandomValues(B.random)", "assert(B.document.activeElement===null)",
         "assert(!B.document.hasFocus())", "B.box.focus()", "B.input.reportValidity()",
         "B.document.body.appendChild(B.scripts)", "B.document.cookie", "B.document.cookie='k=v'",
-        "B.navigator.cookieEnabled", "assert(B.navigator.userAgent==='Chrome/123')", "B.missingProbe()",
+        "B.navigator.cookieEnabled", NULL, "B.missingProbe()",
         "assert(B.attr.value===''&&B.attr.ownerElement===null)",
         "B.setTimeout(()=>{},1)", "B.setInterval(()=>{},1)", "B.requestAnimationFrame(()=>{})",
         "B.requestIdleCallback(()=>{},{timeout:1})", "B.postMessage('x','*',[B.buffer])",
@@ -517,9 +517,9 @@ static void provider_native_retirement_cases(void)
                 if (kind == RP_ENTROPY || kind == RP_COOKIE_READ)
                     realm_script(realms[0], "assert(operationThrew&&operationError==='InvalidStateError');",
                                  "provider retirement: entropy and retrying cookies refuse after mark");
-                if (kind == RP_FOCUS || kind == RP_HAS_FOCUS || kind == RP_AGENT || kind == RP_BROKEN)
+                if (kind == RP_FOCUS || kind == RP_HAS_FOCUS || kind == RP_BROKEN)
                     realm_script(realms[0], "assert(!operationThrew);",
-                                 "provider retirement: focus becomes inactive and borrowed agent text is copied");
+                                 "provider retirement: focus becomes inactive");
                 if ((kind >= RP_CLOCK_TIMER && kind <= RP_CLOCK_MEASURE) ||
                     (kind >= RP_ZOOM_RATIO && kind <= RP_ZOOM_MEDIA_READ) || kind == RP_CLOCK_NOW_MS)
                     realm_script(realms[0], "assert(operationThrew&&operationError==='InvalidStateError');",
@@ -540,6 +540,10 @@ static void provider_native_retirement_cases(void)
                 if (kind == RP_STORAGE_PRESSURE)
                     realm_script(realms[0], "assert(operationThrew&&operationError==='InvalidStateError');",
                                  "provider retirement: pressure commit retirement refuses new write");
+            } else if (kind == RP_AGENT) {
+                /* The agent is read when the host sets it, never by a
+                 * member, so setting it again is this kind's one call. */
+                os64_dom_set_user_agent(p[1].binding, retirement_agent, &p[1]);
             } else if (kind == RP_IMAGE_EVENT) {
                 check(!os64_dom_image_event(p[1].binding, NULL, NULL, false),
                       "provider retirement: native image task stops after acquisition retirement");

@@ -1120,14 +1120,14 @@ int d_rules_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     JSValueConst sheet = dom->sheet_prototype->value;
     if (d_accessor(dom, ctx, sheet, "cssRules", sheet_member, R_CSS_RULES, false) < 0 ||
         d_accessor(dom, ctx, sheet, "rules", sheet_member, R_CSS_RULES, false) < 0 ||
-        d_method_named(dom, ctx, sheet, "insertRule", sheet_member, 1, R_INSERT) < 0 ||
-        d_method_named(dom, ctx, sheet, "deleteRule", sheet_member, 1, R_DELETE) < 0)
+        d_method(dom, ctx, sheet, "insertRule", sheet_member, 1, R_INSERT) < 0 ||
+        d_method(dom, ctx, sheet, "deleteRule", sheet_member, 1, R_DELETE) < 0)
         return -1;
     /* CSSRuleList.prototype: `length`, item() and iteration by index. */
     JSValue list = JS_NewObject(ctx);
     dom->rule_list_prototype = d_retain(dom, ctx, list);
     if (dom->rule_list_prototype == NULL || d_accessor(dom, ctx, list, "length", list_member, R_LENGTH, false) < 0 ||
-        d_method_named(dom, ctx, list, "item", list_member, 1, R_ITEM) < 0 || d_iterable(ctx, list, false) < 0 ||
+        d_method(dom, ctx, list, "item", list_member, 1, R_ITEM) < 0 || d_iterable(ctx, list, false) < 0 ||
         define_interface(ctx, global, "CSSRuleList", d_interface_new(ctx, "CSSRuleList", 0, NULL, list, JS_UNDEFINED)) < 0)
         return -1;
     JS_SetClassProto(ctx, list_id, JS_DupValue(ctx, list));

@@ -54,6 +54,7 @@ idlharness.any.html	Partial interface mixin WindowOrWorkerGlobalScope: member na
 idlharness.any.html	Partial interface mixin WindowOrWorkerGlobalScope: original interface mixin defined
 idlharness.any.html	Performance interface object length
 idlharness.any.html	Performance interface object name
+idlharness.any.html	Performance interface: attribute timeOrigin
 idlharness.any.html	Performance interface: default toJSON operation on performance
 idlharness.any.html	Performance interface: existence and properties of interface object
 idlharness.any.html	Performance interface: existence and properties of interface prototype object

@@ -26,6 +26,19 @@ context membership and retain their defining binding. Receiver operations
 resolve the node's current document separately, including after conversions
 that can run script. Nested calls share the enclosing runtime task budget.
 
+Every function the binding installs is named as WebIDL names it: an
+operation and an interface by their identifiers, an attribute's accessors
+"get x" and "set x" (`d_method`, `d_accessor`, and `d_function_name` for a
+function made another way). An operation's `length` is its count of
+required arguments. That matched Chrome 159's for every function both
+had when the two were compared, except `IntersectionObserverEntry`, whose
+constructor keeps the spec's 1 where Chrome's is 0 (CHROME_LIKE.md CL.6).
+The DOM host's `names` part sweeps every function a page can reach from
+the global for its name, and checks the lengths of those it lists:
+Chrome's for the Navigator's members and the functions the reference
+prints, and Chrome 159's for the ones libdom had wrong
+(`tools/test_dom_names.inc`).
+
 The cluster wrapper cache maps a native node to one strongly retained JS
 object. Native creation metadata selects its prototype realm even when its
 first wrapper is made after adoption. Moving nodes preserves wrapper identity,
@@ -430,7 +443,9 @@ interface names (§ P1-Da's rows), and with it off makes a plain Event
 whatever it is asked. An event reads `type`, `target`, `srcElement`, `currentTarget`,
 `eventPhase`, `bubbles`, `cancelable`, `defaultPrevented`, `timeStamp` (the
 host's clock), `isTrusted`, and the writable old spellings `returnValue` and
-`cancelBubble`. With the switch off, host events also carry the mouse
+`cancelBubble`. `isTrusted` is [LegacyUnforgeable], so it is no member of
+`Event.prototype`: each event holds it as an own accessor, enumerable and
+not configurable, its getter one function per realm (`d_event_new_proto`). With the switch off, host events also carry the mouse
 fields (`clientX/Y`, `pageX/Y`, `screenX/Y`, `button`, `which`,
 `relatedTarget`) or the key fields (`key`, `keyCode`, `charCode`, `which`)
 and the modifier flags, as data; with it on, each is the UI event its kind
@@ -1159,6 +1174,29 @@ what it always saw. It must not enter JS. The engine side is libjs patch
 0008. Yonder's page file is the consumer
 ([YONDER_DIAGNOSTICS.md](../../../docs/design/pending/YONDER_DIAGNOSTICS.md)).
 
+## The member census
+
+`os64_dom_set_member_miss` tells an owner-thread hook each name a lookup
+did not find on one of the platform's own objects: `navigator`, `screen`,
+`performance`, `history`, `location` and the document, and every
+constructor on `window` and its `prototype`, the objects there when the
+hook is installed (before a page runs, so the platform's and the
+language's, and none of the page's). The hook hears the interface's name
+(`Navigator`, the constructor's name on window), the member's, and
+whether the object was the constructor itself. A lookup on any other
+object is not heard, an element's, an event's, or one whose chain passes
+through a watched object, nor is a lookup that starts at a watched object
+for another receiver (a proxy's or an exotic object's forward, `super`),
+and neither are `in`, `hasOwnProperty` and a descriptor ask, nor a lookup
+made by another window's script. The answer is unchanged, the hook must
+not enter JS, and it is heard only while the global-miss hook is set.
+libdom marks each watched object for the engine (libjs patch 0052) and
+keeps a table, sorted by address, of what each is heard as (`DCensus`,
+classic.c); installing the hook again makes a new table, and the binding's
+end frees it. A framed window's `location` forwards its lookups to the
+object behind it, where the engine hears nothing for it, so its forward
+tells the miss itself (`location_get`, `d_member_miss_heard`).
+
 ## D11 classic consumers
 
 The bounded widget surface is specified in
@@ -1197,20 +1235,56 @@ location, [LegacyUnforgeable], with its own `valueOf` and
 `Symbol.toPrimitive`, its prototype holding no member. Each object is made
 over a prototype level of its own, empty without the switch, so its chain
 has the same levels either way, and each member checks that it is called
-on its object, with the switch or without). With the switch the
+on its object, with the switch or without; a Navigator member called on
+another window's navigator answers for that window, as other browsers'
+do (`d_receiver_binding`)). With the switch the
 navigator has the rest of HTML's Navigator, beside the classic
 `userAgent`, `appName`, `appVersion` and `platform`: NavigatorID's
 constants (`appCodeName`, `product`, `vendorSub`, and `productSub` and
 `vendor` as the navigator compatibility mode of the agent's browser has
-them: Chrome's, WebKit's for Safari, else Gecko's), `language` and
+them: Chrome's (libway's `way_chrome_major`), WebKit's for Safari, else
+Gecko's), `language` and
 `languages` (libjs's `OS64_JS_LOCALE`, the locale Intl is to format in;
 `languages` one frozen array of it and its language alone, the tags every
 agent's Accept-Language sends), `onLine` true, since nothing tells a page
 the network went away, `cookieEnabled` (false with no cookie provider,
 else the provider's `enabled`, true when it has none), `hardwareConcurrency` 4,
-`maxTouchPoints` 0, and, there being no PDF viewer, `pdfViewerEnabled`
-and `javaEnabled()` false and `plugins` and `mimeTypes` an empty
-`PluginArray` and `MimeTypeArray`, each the same object every read.
+`maxTouchPoints` 0, `webdriver` false (WebDriver's
+NavigatorAutomationInformation: nothing can drive yonder remotely, and a
+page reads the attribute's absence as one somebody removed),
+`javaEnabled()` false, and `plugins` and `mimeTypes`, a `PluginArray` and
+a `MimeTypeArray`, each the same object every read, with `Plugin` and
+`MimeType` the interfaces of what they can hold; a member of either list
+called on another window's list answers for that window, as the
+navigator's do. yonder has no PDF viewer,
+so for every agent but Chrome's `pdfViewerEnabled` is false and both lists
+are empty.
+Under the Chrome agent the page is shown what Chrome shows it
+(`chrome.c`, docs/design/pending/CHROME_LIKE.md): Navigator.prototype has
+`deviceMemory` on a secure page, the host's `options.memory` approximated
+as Chrome does (the nearer power of two in GiB, the lower when halfway,
+held between 2 and 32; 2 when the host says nothing), and `doNotTrack`
+null; and
+`pdfViewerEnabled` is true and the lists hold HTML's PDF viewer plugins
+as Chrome lists them (five `Plugin`s of one description and file name,
+each with its own `application/pdf` and `text/pdf` `MimeType`s, and
+`mimeTypes` the first plugin's two), entries at their indices and,
+unenumerable, by their names, as data properties of the lists; and
+`window.chrome` holds Chrome's `loadTimes()` and `csi()`, which read the
+navigation's timing as `performance` does, and the `app` object Chrome
+gives a page that is no installed app; and `NavigatorUAData` is an
+interface, with `navigator.userAgentData` on a secure page, its brands the
+ones `sec-ch-ua` sends (`way_chrome_brands`) and the rest what Chrome 158
+on Windows reports; and `Function.prototype.toString` prints a native
+function on one line as V8 does (`function push() { [native code] }`, a
+bound function and a proxy with no name), over the engine's own, which
+prints a script's function and every other one. The host
+sets its agent after the binding is made (`os64_dom_set_user_agent`) and
+again whenever it changes. The binding copies the agent each time
+(`d_agent_changed`), every member that says the agent reads that copy, and
+in the same call these are put in place, taken away, or taken away and put
+back for another Chrome major (CHROME_LIKE.md § 4 is the table). Without
+the switch there is no Navigator interface and none of them.
 An element's own scroll is a row of its own (CSSOM View § 7, `view.c`'s
 `d_element_scroll_install`): setters beside the classic `scrollLeft` and
 `scrollTop` getters, `scrollWidth` and `scrollHeight`, and `scroll`,
@@ -1229,7 +1303,9 @@ hash setter asks whatever it is given, and history deltas do not add up
 
 **The view** (`os64_dom_set_view`) is read, never cached: `scrollX`/
 `pageXOffset`, `scrollY`/`pageYOffset`, `innerWidth`/`innerHeight` and
-`outerWidth`/`outerHeight` ask it at every read, and `scroll`, `scrollTo`
+`outerWidth`/`outerHeight` ask it at every read, `screenX`/`screenLeft` and
+`screenY`/`screenTop` ask its `position` door at every read (0 with none),
+and `scroll`, `scrollTo`
 and `scrollBy` ask it to scroll (smoothly asked is done at once), adding
 what its layout cost to the geometry counts. With no view they read zeros
 and move nothing. `document.scrollingElement` is CSSOM View's: the root
@@ -1485,8 +1561,13 @@ windows-1252 and its aliases, UTF-16 of either order), with `fatal`,
 
 **`screen`, `devicePixelRatio`** (`screen.c`): the display the host gives
 (`options.screen`, device pixels) in CSS pixels at the page's zoom
-(`options.zoom`), which is also `devicePixelRatio`; `screen.orientation`
-never changes, and its `lock()` rejects.
+(`options.zoom`), which is also `devicePixelRatio`, the area a window may
+take placed by `availLeft` and `availTop`, Chrome's, which may be negative;
+`screen.orientation` never changes, and its `lock()` rejects. Under the
+Chrome agent, in a secure context, Screen has Window Management's
+`isExtended` too, false (`chrome.c`). A Screen member called on another
+window's screen answers for that window, with its zoom and its
+orientation object (`d_receiver_binding`).
 
 **`btoa`, `atob`** (`base64.c`): HTML § 8.3, forgiving-base64, a string of
 bytes either way, `InvalidCharacterError` before any work.

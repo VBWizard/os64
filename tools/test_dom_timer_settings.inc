@@ -5,6 +5,11 @@ static os64_js_runtime_t *timer_settings_runtime;
 static os64_js_realm_t *timer_settings_realms[3];
 static os64_js_realm_t *timer_settings_entry, *timer_settings_incumbent;
 static unsigned timer_settings_calls;
+/* A Chrome agent for B: its window.chrome's installState sets a page timer
+ * of the binding's own (d_timer_page). The agent's provider is
+ * test_dom_chrome.inc's. */
+static const char timer_settings_chrome[] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                                            "(KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36";
 static JSValue timer_settings_probe(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
 {
     (void)self; (void)argc; (void)argv;
@@ -80,7 +85,7 @@ static void timer_proxy_lifetime(JSContext *owner)
 static void dom_timer_settings_cases(void)
 {
     for (int policy = OS64_JS_TEARDOWN_FATAL; policy <= OS64_JS_TEARDOWN_RECLAIM; policy++)
-    for (int retirement = -1; retirement < 6; retirement++) {
+    for (int retirement = -1; retirement < 9; retirement++) {
         p2b_ms = 1000; p2b_us = 1000000;
         os64_js_config_t config = fixture_config(); config.limits.memory_bytes = 64u << 20;
         os64_js_outcome_t out;
@@ -151,6 +156,17 @@ static void dom_timer_settings_cases(void)
                 check(timer_settings_calls == 3, "timer settings: root bodies executed");
                 timer_settings_calls = 0;
                 timer_settings_entry = timer_settings_realms[2];
+                /* A function the binding calls later for a page
+                 * (d_timer_page; chrome.app.installState's callback is
+                 * one) is captured and called as setTimeout's handler is:
+                 * A asks B's with C's function. */
+                chrome_agent = timer_settings_chrome;
+                os64_dom_set_user_agent(bindings[1], chrome_agent_of, NULL);
+                realm_script(timer_settings_realms[0], "B.chrome.app.installState(C.probe);",
+                             "timer settings: a binding's page timer registered");
+                check(os64_dom_timer_fire(bindings[1], p2b_ms, &out) && out.status == OS64_JS_OK && timer_settings_calls == 1,
+                      "timer settings: a binding's page timer delivered under its captured settings");
+                timer_settings_calls = 0;
                 realm_script(timer_settings_realms[0], "B.setTimeout(C.probe,0);", "timer settings: foreign native registered");
                 check(os64_dom_timer_fire(bindings[1], p2b_ms, &out) && out.status == OS64_JS_OK && timer_settings_calls == 1,
                       "timer settings: foreign native delivered");
@@ -233,6 +249,22 @@ static void dom_timer_settings_cases(void)
                 check(os64_dom_timer_fire(bindings[0], p2b_ms, &out) && out.status == OS64_JS_OK &&
                       timer_settings_calls == 0 && os64_dom_timer_next(bindings[0]) == UINT64_MAX,
                       "timer settings: entry retirement cancels live-target live-queue interval");
+            } else if (retirement >= 6) {
+                /* The same page timer with one of its three realms
+                 * retired before it is due: the function is not called.
+                 * B retired has no timer left to fire. */
+                chrome_agent = timer_settings_chrome;
+                os64_dom_set_user_agent(bindings[1], chrome_agent_of, NULL);
+                realm_script(timer_settings_realms[0], "B.chrome.app.installState(C.probe);",
+                             "timer settings: a binding's page timer registered before a retirement");
+                check(os64_dom_timer_next(bindings[1]) != UINT64_MAX, "timer settings: a binding's page timer is queued");
+                check(os64_js_realm_retire(timer_settings_realms[retirement - 6], OS64_JS_ABI_ID, &out) == OS64_JS_OK,
+                      "timer settings: a role of a binding's page timer retired");
+                if (retirement != 7)
+                    check(os64_dom_timer_fire(bindings[1], p2b_ms, &out) && out.status == OS64_JS_OK,
+                          "timer settings: a binding's page timer with a retired role fires quietly");
+                check(timer_settings_calls == 0 && os64_dom_timer_next(bindings[1]) == UINT64_MAX,
+                      "timer settings: retirement suppresses a binding's page timer");
             } else {
                 realm_script(timer_settings_realms[0], "B.setInterval(C.probe,0);", "timer settings: retirement interval registered");
                 check(os64_js_realm_retire(timer_settings_realms[retirement], OS64_JS_ABI_ID, &out) == OS64_JS_OK,

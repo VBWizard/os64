@@ -650,6 +650,7 @@ idlharness.any.html	Performance interface: performance must inherit property "ma
 idlharness.any.html	Performance interface: performance must inherit property "measure(DOMString, optional (DOMString or PerformanceMeasureOptions), optional DOMString)" with the proper type
 idlharness.any.html	PerformanceMark interface object length
 idlharness.any.html	PerformanceMark interface object name
+idlharness.any.html	PerformanceMark interface: attribute detail
 idlharness.any.html	PerformanceMark interface: existence and properties of interface object
 idlharness.any.html	PerformanceMark interface: existence and properties of interface prototype object
 idlharness.any.html	PerformanceMark interface: existence and properties of interface prototype object's "constructor" property
@@ -658,6 +659,7 @@ idlharness.any.html	PerformanceMark interface: mark must inherit property "detai
 idlharness.any.html	PerformanceMark must be primary interface of mark
 idlharness.any.html	PerformanceMeasure interface object length
 idlharness.any.html	PerformanceMeasure interface object name
+idlharness.any.html	PerformanceMeasure interface: attribute detail
 idlharness.any.html	PerformanceMeasure interface: existence and properties of interface object
 idlharness.any.html	PerformanceMeasure interface: existence and properties of interface prototype object
 idlharness.any.html	PerformanceMeasure interface: existence and properties of interface prototype object's "constructor" property

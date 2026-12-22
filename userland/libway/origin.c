@@ -2179,3 +2179,66 @@ bool way_response_has_body(const way_request_t *r, way_type_t type, int32_t stat
         return false;
     return status != 101 && status != 103 && status != 204 && status != 205 && status != 304;
 }
+
+// ── The Chrome agent ────────────────────────────────────────────────────
+
+unsigned way_chrome_major(const char *agent)
+{
+    static const char kName[] = "Chrome/";
+    for (const char *at = agent; at != NULL && *at != '\0'; at++) {
+        size_t matched = 0;
+        while (matched < sizeof(kName) - 1 && at[matched] == kName[matched])
+            matched++;
+        if (matched != sizeof(kName) - 1)
+            continue;
+        const char *digit = at + matched;
+        unsigned major = 0, n = 0;
+        for (; digit[n] >= '0' && digit[n] <= '9' && n < 5; n++)
+            major = major * 10 + (unsigned)(digit[n] - '0');
+        // A version is digits up to a dot, a space or the end; a sixth
+        // digit or anything else after them is no version.
+        if (n != 0 && major != 0 && (digit[n] == '.' || digit[n] == ' ' || digit[n] == '\0'))
+            return major;
+    }
+    return 0;
+}
+
+// Chromium's GenerateBrandVersionList and GetGreasedUserAgentBrandVersion,
+// seeded by the major version: the made-up brand is "Not", a GREASE
+// character, "A", the next one, "Brand", at one of three low versions, and
+// the list [made-up, Chromium, Google Chrome] is placed by one of the six
+// orders of three, each entry i going to place order[i].
+void way_chrome_brands(unsigned major, way_brand_t out[WAY_CHROME_BRANDS])
+{
+    static const char kGrease[] = " (:-./);=?_";
+    static const unsigned kVersions[] = {8, 99, 24};
+    static const unsigned char kOrders[6][WAY_CHROME_BRANDS] = {
+        {0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}};
+    const unsigned chars = sizeof(kGrease) - 1;
+    way_brand_t made[WAY_CHROME_BRANDS] = {{"Not?A?Brand", kVersions[major % 3]},
+                                           {"Chromium", major}, {"Google Chrome", major}};
+    made[0].brand[3] = kGrease[major % chars];
+    made[0].brand[5] = kGrease[(major + 1) % chars];
+    const unsigned char *order = kOrders[major % 6];
+    for (unsigned i = 0; i < WAY_CHROME_BRANDS; i++)
+        out[order[i]] = made[i];
+}
+
+size_t way_chrome_brand_list(unsigned major, char *out, size_t cap)
+{
+    if (cap == 0)
+        return 0;
+    way_brand_t brands[WAY_CHROME_BRANDS];
+    way_chrome_brands(major, brands);
+    size_t at = 0;
+    for (unsigned i = 0; i < WAY_CHROME_BRANDS; i++) {
+        int32_t n = os64_snprintf(out + at, cap - at, "%s\"%s\";v=\"%u\"", i == 0 ? "" : ", ", brands[i].brand,
+                                  brands[i].version);
+        if (n < 0 || (size_t)n >= cap - at) {
+            out[0] = '\0';
+            return 0;
+        }
+        at += (size_t)n;
+    }
+    return at;
+}

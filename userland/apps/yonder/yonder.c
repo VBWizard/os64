@@ -157,6 +157,9 @@ static uint64_t ledger_sample_ticks(void)
 static yonder_storage_t *s_storage;
 static char s_storage_said[OS64_PATH_MAX + 96];
 static os64_dom_screen_t s_screen;
+// The machine's installed memory, for navigator.deviceMemory; 0 when the
+// kernel would not say.
+static uint64_t s_memory;
 
 // THE COOKIE FILE (cookies.h): the jar kept in the profile folder, by
 // yonder.conf's `cookies`; NULL keeps the jar for the window's life alone.
@@ -11043,11 +11046,16 @@ static const char *starting_agent(void)
 }
 
 // An agent applied from the Settings window: every fetch from now on sends
-// it and its preset's lines, and the page's standing line says so.
+// it and its preset's lines, every live page's scripts see it from now on
+// (the page on screen, the one waiting for its sheets and the arriving
+// one, with their frames), and the page's standing line says so.
 static void agent_use(const char *agent)
 {
     g.way.agent = agent;
     g.way.identity = yonder_agent_identity(agent);
+    yonder_scripts_agent_changed(g.page.scripts);
+    yonder_scripts_agent_changed(g.stream.scripts);
+    yonder_scripts_agent_changed(g.coming.page.scripts);
     // The connections kept under the last identity go now. One still in use
     // is left to its fetches, and no fetch under the new identity is given
     // it (libfetch matches an HTTP/2 connection to who is asking).
@@ -23507,6 +23515,7 @@ static bool script_cookies_enabled(void *opaque)
 }
 
 static void view_read(void *opaque, os64_dom_view_t *out);
+static void view_position(void *opaque, int32_t *x, int32_t *y);
 static bool view_scroll(void *opaque, double x, double y, os64_dom_geometry_stats_t *cost);
 static bool view_scroll_element(void *opaque, const os64_html_node_t *element, double x, double y, bool by,
                                 os64_dom_geometry_stats_t *cost);
@@ -23529,10 +23538,11 @@ static bool history_fragment(void *opaque, const char *url, bool replace);
 static uint32_t history_length(void *opaque);
 
 // document.activeElement's and hasFocus()'s answer for the page whose
-// document is `opaque`: the focus chain's (focus_chain_answer), so the page
-// on screen and the frames holding the focus say they have it, and no page
-// off screen does. Whether the window itself has the person's focus is not
-// followed (DEBTS.md), so the page on screen always says it has.
+// document is `opaque` (focus_chain_answer): the page arriving says it has
+// the focus, from its first script; with none arriving, the page on screen
+// and the frames holding the focus say they have it; no other page does.
+// Whether the window itself has the person's focus is not followed
+// (DEBTS.md), so the window's current page always says it has.
 static bool focus_chain_answer(const void *opaque, const os64_html_node_t **focused);
 static bool script_focus(void *opaque, const os64_html_node_t **focused)
 {
@@ -23941,7 +23951,7 @@ static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state
         .kept_module = script_kept_module,
         .activate = script_activate, .write = script_write, .now_ms = script_now, .geometry = script_geometry, .svg_hit = script_svg_hit, .hit = script_hit, .text_rects = script_text_rects,
         .intersections = script_intersections, .resizes = script_resizes, .opaque = doc,
-        .view = {view_read, view_scroll, doc, view_scroll_element}, .computed = script_computed, .text_style = script_text_style,
+        .view = {view_read, view_scroll, doc, view_scroll_element, false, view_position}, .computed = script_computed, .text_style = script_text_style,
         .draw_image_observer = s_ledger == YONDER_LEDGER_PROFILE ? count_image_draw : NULL,
         .images={canvas_source,canvas_source_release,doc,image_sources_update,canvas_source_answers},
         .media = {(void *)(uintptr_t)serial, media_open, media_close, media_play, media_pause, media_seek,
@@ -23958,7 +23968,7 @@ static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state
         .fed = {(void *)(uintptr_t)serial, fed_open, fed_close, fed_add, fed_remove_buffer, fed_evict, fed_take,
                 fed_parse, fed_poll, fed_reset, fed_remove, fed_set, fed_ranges, fed_duration, fed_end,
                 fed_type_supported, fed_can_retype, fed_retype},
-        .storage = s_storage, .timing = &g.stream.timing, .screen = s_screen, .zoom = script_zoom,
+        .storage = s_storage, .timing = &g.stream.timing, .screen = s_screen, .memory = s_memory, .zoom = script_zoom,
         .request = script_request, .run = script_run, .release = script_release, .more = script_more,
         .referrer = referrer, .last_modified = modified, .focus = script_focus,
         .ledger = s_ledger != YONDER_LEDGER_OFF, .ledger_profile = s_ledger == YONDER_LEDGER_PROFILE,
@@ -27394,7 +27404,7 @@ static bool frame_view_box(Page *c, int32_t width, int32_t height)
 // CSS pixels at that layout's zoom (frame_view_box), 0 by 0 when it has
 // none; its own scroll once it is laid out, else the scroll asked for.
 // `outerWidth`, `devicePixelRatio` and `screen` stay the window's
-// (view_read), as in other browsers. A size read before the frame's box
+// (view_read), as `screenX` does (view_position), as in other browsers. A size read before the frame's box
 // was known is corrected by one `resize`, since the frame's binding
 // compares what a script read before its first view step (told_by_reads).
 static void frame_view(Page *p, os64_dom_view_t *out)
@@ -27409,6 +27419,22 @@ static void frame_view(Page *p, os64_dom_view_t *out)
     } else if (p->scroll_asked) {
         out->scroll_x = p->ask_x;
         out->scroll_y = p->ask_y;
+    }
+}
+
+// Where the window is on the display, for screenX and screenY (the view's
+// position door): its frame's corner, the compositor's answer at each read.
+// A move the person makes comes as a placement event, a maximize, a restore
+// or a fit as none, so asking is what is right after each. A refused read
+// leaves the corner at 0 and 0. Every frame's view asks it too: a frame's
+// screenX is its window's.
+static void view_position(void *opaque, int32_t *x, int32_t *y)
+{
+    (void)opaque;
+    os64_gui_window_state_t st;
+    if (os64_gui_window_get_state(g.win, &st) == 0) {
+        *x = st.x;
+        *y = st.y;
     }
 }
 
@@ -37387,11 +37413,15 @@ int main(int argc, char **argv)
     s_bells = true;
     os64_strcopy(s_title_worn, sizeof(s_title_worn), title);
     // The display, for `screen`: what a window may take of it is not known
-    // here, so it is all of it.
+    // here, so it is all of it, beginning at the display's corner. And the
+    // machine's memory, for navigator.deviceMemory.
     {
         uint32_t sw = 0, sh = 0;
         if (os64_gui_screen_info(&sw, &sh) == 0 && sw > 0 && sh > 0 && sw <= INT32_MAX && sh <= INT32_MAX)
-            s_screen = (os64_dom_screen_t){(int32_t)sw, (int32_t)sh, (int32_t)sw, (int32_t)sh, 24};
+            s_screen = (os64_dom_screen_t){(int32_t)sw, (int32_t)sh, (int32_t)sw, (int32_t)sh, 24, 0, 0};
+        os64_memory_t mem = {0};
+        if (os64_memory(&mem) == 0)
+            s_memory = mem.total;
     }
     g.hover_link = g.pressed_link = -1;
     s_env.replaced_size = replaced_size;

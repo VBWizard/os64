@@ -2098,7 +2098,7 @@ int d_subtle_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global, JSVal
     JSClassID id = os64_js_class_id(&subtle_slot);
     if (d_interface_class(dom, ctx, global, id, &subtle_class, &prototype) < 0) return -1;
     for (int i = 0; i < S_METHODS; i++)
-        if (d_method_named(dom, ctx, prototype, kMethods[i].name, subtle_method, kMethods[i].required, i) < 0)
+        if (d_method(dom, ctx, prototype, kMethods[i].name, subtle_method, kMethods[i].required, i) < 0)
             return -1;
     JSValue key_prototype;
     if (d_interface_class(dom, ctx, global, os64_js_class_id(&key_slot), &key_class, &key_prototype) < 0 ||
