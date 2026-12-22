@@ -342,7 +342,7 @@ static void provider_native_retirement_cases(void)
         "B.context.measureText('x')", NULL, NULL, NULL, NULL,
         "B.alert('hello')", "B.document.writeln('a','b')", "B.document.open()",
         "B.crypto.getRandomValues(B.random)", "assert(B.document.activeElement===null)",
-        "assert(!B.document.hasFocus())", "B.box.focus()", "B.input.reportValidity()",
+        "assert(!B.document.hasFocus())", "B.input.focus()", "B.input.reportValidity()",
         "B.document.body.appendChild(B.scripts)", "B.document.cookie", "B.document.cookie='k=v'",
         "B.navigator.cookieEnabled", NULL, "B.missingProbe()",
         "assert(B.attr.value===''&&B.attr.ownerElement===null)",
@@ -651,7 +651,7 @@ static void provider_native_retirement_cases(void)
                 "assert(refused(()=>B.document.open()));assert(refused(()=>B.crypto.getRandomValues(B.random)));"
                 "assert(refused(()=>B.crypto.randomUUID()));assert(B.random.every(x=>x===0));"
                 "assert(B.document.activeElement===null&&!B.document.hasFocus());"
-                "B.box.focus();B.box.blur();B.input.reportValidity();B.missingProbe();"
+                "B.input.focus();B.input.blur();B.input.reportValidity();B.missingProbe();"
                 "B.document.body.appendChild(B.scripts);"
                 "assert(refused(()=>B.document.cookie));assert(refused(()=>{B.document.cookie='late'}));"
                 "assert(refused(()=>B.navigator.cookieEnabled));assert(refused(()=>B.navigator.userAgent));"

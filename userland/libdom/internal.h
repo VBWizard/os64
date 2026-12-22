@@ -201,7 +201,17 @@ int d_proto_parent(int kind);
  * step fires them (webanimation.c); a media element's by the media row,
  * whose media turn fires them, with ERROR's (media.c); fullscreenchange's
  * and fullscreenerror's by the Fullscreen API's row, whose view-step turn
- * fires them (fullscreen.c).
+ * fires them (fullscreen.c); the CSS transition events' and the four
+ * legacy webkit types' by Web Animations' install too (webanimation.c;
+ * whether anything makes a transition event is DEBTS.md's CSS
+ * transitions row's to say).
+ * A legacy webkit type is never made: a trusted event of its standard
+ * twin is offered by that name where nothing heard it by its own
+ * (event.c § THE LEGACY TYPES).
+ * FOCUSIN and FOCUSOUT, which the focus's steps fire (focus.c), have a
+ * content attribute and no IDL property: HTML names no on<type> for
+ * either, and Chrome runs an element's onfocusin and onfocusout
+ * attributes all the same; no accessor is made for either.
  * READYSTATECHANGE, VISIBILITYCHANGE and PRERENDERINGCHANGE are the
  * document's alone: HTML gives them an IDL property on Document and no
  * content attribute, so no element's on<type> attribute is a handler for
@@ -224,7 +234,10 @@ enum {
     D_EVENT_LOADEDMETADATA, D_EVENT_LOADEDDATA, D_EVENT_CANPLAY, D_EVENT_CANPLAYTHROUGH, D_EVENT_PLAYING,
     D_EVENT_WAITING, D_EVENT_SEEKING, D_EVENT_SEEKED, D_EVENT_ENDED, D_EVENT_DURATIONCHANGE, D_EVENT_TIMEUPDATE,
     D_EVENT_PLAY, D_EVENT_PAUSE, D_EVENT_RATECHANGE, D_EVENT_VOLUMECHANGE,
-    D_EVENT_FULLSCREENCHANGE, D_EVENT_FULLSCREENERROR, D_EVENT_COUNT
+    D_EVENT_FULLSCREENCHANGE, D_EVENT_FULLSCREENERROR,
+    D_EVENT_TRANSITIONRUN, D_EVENT_TRANSITIONSTART, D_EVENT_TRANSITIONEND, D_EVENT_TRANSITIONCANCEL,
+    D_EVENT_WEBKIT_ANIMATIONSTART, D_EVENT_WEBKIT_ANIMATIONEND, D_EVENT_WEBKIT_ANIMATIONITERATION,
+    D_EVENT_WEBKIT_TRANSITIONEND, D_EVENT_FOCUSIN, D_EVENT_FOCUSOUT, D_EVENT_COUNT
 };
 /* The UI event interfaces (event.c, 0f's P8): UI Events' UIEvent and the
  * interfaces that inherit it, HTML's SubmitEvent, which inherits Event,
@@ -1123,14 +1136,15 @@ struct os64_dom {
     DValue *wa_timeline, *wa_event_prototype, *wa_promise_then;
     /* CSS animations (CSSAnimation and the CSS animation events): the
      * host's (count NULL for none); the ones the last step saw, for their
-     * events; CSSAnimation's prototype and AnimationEvent's. */
+     * events; CSSAnimation's prototype, AnimationEvent's and
+     * TransitionEvent's. */
     os64_dom_css_animations_t wa_css;
     struct DWaSeen *wa_seen;
     size_t wa_nseen, wa_seen_cap;
     uint32_t wa_css_pass;
     uint64_t wa_css_version;            /* the host's version as the last step read it */
     bool wa_css_listening;              /* whether the last step heard a CSS animation event's listener */
-    DValue *wa_css_prototype, *wa_css_event_prototype;
+    DValue *wa_css_prototype, *wa_css_event_prototype, *wa_transition_event_prototype;
     DIdle *idle;
     size_t idle_count, idle_cap, idle_head, idle_split, idle_live, idle_runnable;
     uint32_t idle_handle;
@@ -1165,6 +1179,9 @@ struct os64_dom {
     /* The Fullscreen API's state (fullscreen.c), made by its row; NULL with
      * the Modern Web off. */
     struct DFullscreen *fullscreen;
+    /* The window document's focused element (focus.c), held in the
+     * document, or NULL. */
+    const os64_html_node_t *focused;
     struct DMediaSession *media_session;   /* media_session.c */
     /* The traversal row's walkers and iterators (walker.c). */
     struct DWalks *walks;
@@ -1733,6 +1750,13 @@ void d_timer_cancel(os64_dom_t *dom, uint32_t id);
 int d_timer_page(os64_dom_t *dom, JSContext *ctx, JSValueConst function, JSValueConst argument);
 void d_window_free(os64_dom_t *dom);
 int d_event_kind(const char *type);
+/* os64_dom_listens for a kind (dom.h), read by index: a listener or a
+ * handler for it anywhere in the cluster, since its count stays with the
+ * binding that owned its target when it was set and an adoption can carry
+ * the target into another member's document, or a content attribute for
+ * it in this binding's document, read from the tree where it sits; or the
+ * same for its legacy twin when it has one. */
+bool d_event_listens(os64_dom_t *dom, int kind);
 /* A handler slot noticed in a content attribute must keep its place among
  * the listeners a script added before the attribute was set. */
 int d_handler_attribute_set(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node,
@@ -1760,8 +1784,10 @@ int d_dispatch(os64_dom_t *dom, JSContext *ctx, JSValueConst event, const os64_h
  * shadow trees pays one test a step. */
 const os64_html_node_t *d_event_parent(const os64_dom_t *dom, const os64_html_node_t *node, bool composed,
                                        const os64_html_node_t *first);
-/* The element the host says has focus, when it is one in the window's
- * tree (a shadow tree's included); else NULL (document.c). */
+/* The focused element (focus.c's d_focus_now) or, with none, the element
+ * the host says has focus (options.focus: the frame element the focus is
+ * inside), when it is one in the window's tree (a shadow tree's
+ * included); else NULL (document.c). */
 const os64_html_node_t *d_focused(os64_dom_t *dom);
 /* Event's `composed` (SHADOW_DOM.md § 8), which d_shadow_install puts on
  * Event's prototype with the rest of the surface. */
@@ -1820,6 +1846,20 @@ JSValue d_event_new_proto(os64_dom_t *dom, JSContext *ctx, JSValueConst prototyp
  * does before it reads the members of its own. */
 JSValue d_event_construct(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *argv,
                           JSValueConst prototype);
+/* CSS's two event interfaces, AnimationEvent (CSS Animations 1 § 4.1)
+ * and TransitionEvent (CSS Transitions 1 § 6.1): three members each, kept
+ * in the event's own record and read by getters on the interface's
+ * prototype, as other browsers keep them. */
+enum { D_CSS_EVENT_NONE, D_CSS_EVENT_ANIMATION, D_CSS_EVENT_TRANSITION };
+/* Make `event` one of `interface`'s (D_CSS_EVENT_ANIMATION or
+ * D_CSS_EVENT_TRANSITION) with its animationName or propertyName `name`,
+ * its elapsedTime and its pseudoElement. 0, or -1 with an exception
+ * pending. */
+int d_css_event_set(os64_dom_t *dom, JSContext *ctx, JSValueConst event, int interface, const char *name,
+                    size_t name_len, double elapsed, const char *pseudo, size_t pseudo_len);
+/* `interface`'s three getters on `prototype`. 0, or -1 with an exception
+ * pending. */
+int d_css_event_members(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype, int interface);
 /* One event the host dispatches as one task, as os64_dom_dispatch does: at
  * `node`, at window (both NULL), or at `plain`, a plain event target's
  * entry. `make` builds the Event inside the task (its own prototype and
@@ -2184,6 +2224,23 @@ void d_fullscreen_drain(os64_dom_t *dom);
  * is queued. */
 bool d_fullscreen_held(const os64_dom_t *dom);
 void d_fullscreen_free(os64_dom_t *dom);
+/* THE FOCUS (focus.c; dom.h's os64_dom_focused and os64_dom_focus_at are the
+ * host's side). d_focusable: HTML's focusable area test for an element;
+ * `person` says the host's hit or a key named this very element, which is
+ * therefore rendered and visible, so that is not asked of it (focus.c's
+ * d_focusable says what reaches it). d_focus_now: the focused element, or
+ * NULL, letting go of one that left the window's tree. d_focus_element
+ * and d_blur_element: a script's focus() and blur(), the steps run in the
+ * call; -1 with an exception pending when the binding refused its own
+ * storage. d_focus_drain lets the element go with the binding. */
+bool d_focusable(os64_dom_t *dom, const os64_html_node_t *node, bool person);
+const os64_html_node_t *d_focus_now(os64_dom_t *dom);
+int d_focus_element(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node);
+int d_blur_element(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node);
+void d_focus_drain(os64_dom_t *dom);
+/* A form control that is disabled (HTML § 4.10.18.5): its own attribute,
+ * or a disabled fieldset's outside that fieldset's first legend (window.c). */
+bool d_control_disabled(const os64_html_node_t *node);
 void d_media_elements_free(os64_dom_t *dom);
 /* For the media session (media_session.c): the page's AUDIBLE elements
  * (not muted, a volume, no error) as the window's state reads them (one not
@@ -3281,19 +3338,31 @@ JSValue d_message_event_new(os64_dom_t *dom, JSContext *ctx, const char *type, J
 /* ── 0f's P8: the UI event interfaces (event.c; INTERFACES_FORMS.md § P8,
  * LIBDOM.md § Events). ── */
 int d_ui_events_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
-/* The events a script's own action fires (window.c), untrusted, as HTML
- * makes them: element.click()'s, a MouseEvent whose view is the window when
- * `node` is in the window's document; and a submission's SubmitEvent, its
- * submitter `submitter` (NULL: none). A plain Event of the type with the
- * switch off. */
-JSValue d_click_event_new(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node);
+/* The events an element's action fires (window.c), as HTML makes them:
+ * a click at `node`, a PointerEvent whose view is the window when `node`
+ * is in the window's document, untrusted (element.click()'s) unless it
+ * stands for the click `origin` (a label's forwarded to its control): then
+ * it carries that click's trust, its native activation and its pointer's
+ * attributes, as Chrome's simulated click does; JS_UNDEFINED for none. And
+ * a submission's SubmitEvent, its submitter `submitter` (NULL: none). A
+ * plain Event of the type with the switch off. */
+JSValue d_click_event_new(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, JSValueConst origin);
 JSValue d_submit_event_new(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *submitter);
 /* A click's activation (window.c, which says what each half does): whether
- * an element has activation behaviour, and the halves before and after the
- * click's listeners, the second told whether the click was cancelled and
- * given what the first kept. Each -1 with an exception pending. */
-typedef struct { bool checkable, checkbox, was, was_indeterminate, native; } DActivation;
+ * an element has activation behaviour (d_activation_for: for a click whose
+ * target is `target`, which a label's asks), and the halves before and
+ * after the click's listeners, the second told whether the click was
+ * cancelled and given what the first kept. Each -1 with an exception
+ * pending. `origin` and `host` are the click being dispatched and its
+ * dispatch's host outcome (NULL for a script's), borrowed for the
+ * dispatch's length, which a label hands on to its control's click. */
+typedef struct {
+    bool checkable, checkbox, was, was_indeterminate, native;
+    JSValue origin;
+    os64_js_outcome_t *host;
+} DActivation;
 bool d_activation_has(const os64_html_node_t *node);
+bool d_activation_for(const os64_html_node_t *node, const os64_html_node_t *target);
 int d_activation_before(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, DActivation *saved);
 int d_activation_after(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, bool canceled,
                        const DActivation *saved);

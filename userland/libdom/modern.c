@@ -189,13 +189,17 @@ static const DModernRow kModern[] = {
     {(const char *const[]){"requestAnimationFrame", "cancelAnimationFrame", NULL}, d_animation_install},
     /* WEB_ANIMATIONS.md: Element.animate and what it makes, CSSAnimation
      * (and CSSTransition, which nothing is while CSS transitions are not
-     * run) and the CSS animation
-     * events, after the event row whose Event AnimationPlaybackEvent and
-     * AnimationEvent inherit. */
+     * run), the CSS animation and transition events' interfaces and
+     * handlers, and the handlers of DOM's legacy webkit types, after the
+     * event row whose Event
+     * AnimationPlaybackEvent, AnimationEvent and TransitionEvent inherit. */
     {(const char *const[]){"Animation", "AnimationEffect", "KeyframeEffect", "AnimationTimeline",
                            "DocumentTimeline", "AnimationPlaybackEvent", "CSSAnimation", "CSSTransition",
-                           "AnimationEvent",
-                           "onanimationstart", "onanimationend", "onanimationiteration", "onanimationcancel", NULL},
+                           "AnimationEvent", "TransitionEvent",
+                           "onanimationstart", "onanimationend", "onanimationiteration", "onanimationcancel",
+                           "ontransitionrun", "ontransitionstart", "ontransitionend", "ontransitioncancel",
+                           "onwebkitanimationstart", "onwebkitanimationend", "onwebkitanimationiteration",
+                           "onwebkittransitionend", NULL},
      d_web_animations_install},
     /* INTERSECTION_OBSERVER.md: after the DOMRect row, whose rects its
      * entries carry. */

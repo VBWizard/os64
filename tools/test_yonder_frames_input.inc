@@ -169,6 +169,11 @@ static void fi_widget_cost(bool modern);
 static void fi_still(bool modern);
 static void fi_span_button(bool modern);
 static void fi_scriptless(bool modern);
+static void fi_late_change(bool modern);
+static void fi_commit_going(bool modern);
+static void fi_press_in_focused(bool modern);
+static void fi_script_takes(bool modern);
+static void fi_tab_admits(bool modern);
 static void fi_door_gesture(bool modern);
 static void fi_validate(bool modern);
 static void fi_form_door(bool modern);
@@ -202,6 +207,11 @@ static void fi_round(bool modern) {
     fi_still(modern);
     fi_span_button(modern);
     fi_scriptless(modern);
+    fi_late_change(modern);
+    fi_commit_going(modern);
+    fi_press_in_focused(modern);
+    fi_script_takes(modern);
+    fi_tab_admits(modern);
     fi_door_gesture(modern);
     fi_validate(modern);
     fi_form_door(modern);
@@ -1435,9 +1445,11 @@ static void fi_widget_forms(bool modern) {
               fi_name(name,sizeof(name),"a script's value and focus() in a frame are its widgets' after the task"));
     }
     /* The frame navigated while its field has the focus: the old
-     * document's widgets go with it, the new one's come at its layout. */
-    fi_view();
-    fi_ui_click(110,60);
+     * document's widgets go with it, the new one's come at its layout.
+     * The press lands on cf's widget wherever it is: the records above
+     * count on the badge, which lays the window's rows out and moves the
+     * view once a task reports. */
+    if (cf!=NULL) fi_ui_click(cf->w->bounds.x+6,cf->w->bounds.y+6);
     check(fi_focused(a,"cf"),fi_name(name,sizeof(name),"the frame's field has the focus before its frame navigates"));
     fake_answer(NULL,"https://fixture.test/g.html",200,FI_HTML_TYPE,
                 FI_W_CHILD "<input id=g1><p id=log></p>");
@@ -2183,6 +2195,140 @@ static void fi_scriptless(bool modern) {
     }
 }
 
+/* A frame's field focused before its frame had a host keeps the keyboard
+ * and its `change` (member_bound's adoption, focus_window_takes): the
+ * press finds no handler a control's input fires, the first keyup admits
+ * the frame and installs onchange, and Tab away hears one change with the
+ * typed value, or none when the key was taken back. */
+static void fi_late_change(bool modern) {
+    if (!modern) return;
+    char name[240];
+    static const char child[]="<style>html,body{margin:0}input{display:block;width:100px;height:25px;margin:0;border:0}"
+                              "</style><input id=t onkeyup=\"this.onchange=()=>{const n=document.getElementById('n');"
+                              "n.textContent+=(n.textContent?'|':'')+'change '+this.value}\"><input id=u><p id=n></p>";
+    for (int edited=1;edited>=0;edited--) {
+        Page *a=fi_page_around("","","https://fixture.test/f.html",child,modern);
+        fi_ui_click(110,60);
+        check(a!=NULL && a->frame_host==NULL && fi_focused(a,"t"),
+              fi_name(name,sizeof(name),"a press focuses a frame's field and makes it no host"));
+        fi_key('x');
+        check(a!=NULL && a->frame_host!=NULL && fi_focused(a,"t"),
+              fi_name(name,sizeof(name),"the keyup that admits a frame leaves its field the keyboard"));
+        if (!edited) fi_key('\b');
+        fi_tab(false);
+        const char *got=a!=NULL ? frames_text_in(a,"n") : "", *want=edited ? "change x" : "";
+        if (!os64_streq(got,want)) fprintf(stderr,"frame late change: '%s'\n",got);
+        check(fi_focused(a,"u") && os64_streq(got,want),
+              fi_name(name,sizeof(name),edited ? "a frame's field focused before its host hears one change"
+                                               : "a frame's field focused before its host, left unedited, hears none"));
+        frames_load_drop();
+    }
+}
+
+/* A frame's field the focus took, which `change` is judged by, then the
+ * frame removed and freed: the window lets go of that field with the
+ * document (input_scrub), so a root field taking the focus after lets go
+ * of nothing of the freed document (ASan reads a release there as a
+ * failure). */
+static void fi_commit_going(bool modern) {
+    if (!modern) return;
+    char name[240];
+    static const char child[]="<style>html,body{margin:0}input{display:block;width:100px;height:25px;margin:0;border:0}"
+                              "</style><input id=t onfocus=\"document.getElementById('n').textContent+='focus '\">"
+                              "<p id=n></p>";
+    Page *a=fi_page_around("<style>body>input{position:absolute;left:400px;width:100px;height:20px;margin:0}</style>"
+                           "<input id=p1 style=top:20px>","","https://fixture.test/f.html",child,modern);
+    fi_ui_click(110,60);
+    check(a!=NULL && fi_focused(a,"t") && g.commit_node!=NULL && g.commit_doc==page_doc(a),
+          fi_name(name,sizeof(name),"a press on a frame's field makes it the field `change` is judged by"));
+    check(frames_js("document.getElementById('a').remove()"),fi_name(name,sizeof(name),"the parent removes the frame"));
+    frames_match(&g.page,page_doc(&g.page));
+    fi_settle();
+    check(g.page.first_child==NULL && g.commit_node==NULL,
+          fi_name(name,sizeof(name),"a freed frame leaves no field of its to judge `change` by"));
+    fi_ui_click(410,25);
+    check(fi_focused(&g.page,"p1") && g.commit_doc==page_doc(&g.page),
+          fi_name(name,sizeof(name),"a root field takes the focus after the frame that held it is freed"));
+    frames_load_drop();
+}
+
+/* A press in a frame off its widgets, the focus on its field: the press's
+ * document decides (focus_press under the Modern Web's input, the
+ * mousedown's default under the classic), so one whose mousedown is
+ * cancelled leaves the field focused with no blur, and one on a focusable
+ * element focuses it by the document's steps. */
+static void fi_press_in_focused(bool modern) {
+    char name[240];
+    static const char child[]="<style>html,body{margin:0}input,div{display:block;width:100px;height:25px;margin:0;border:0}"
+        "</style><input id=f><div id=d>d</div><div id=e tabindex=0>e</div><p id=log></p><script>"
+        "function L(s){var o=document.getElementById('log');o.textContent+=(o.textContent?'|':'')+s}"
+        "for(const id of ['f','e']){const n=document.getElementById(id);"
+        "n.addEventListener('focus',()=>L('focus '+id));n.addEventListener('blur',()=>L('blur '+id))}"
+        "document.getElementById('d').addEventListener('mousedown',e=>e.preventDefault())</script>";
+    Page *a=fi_page_around("","","https://fixture.test/f.html",child,modern);
+    fi_ui_click(110,60);
+    check(a!=NULL && fi_focused(a,"f") && fi_log_is(a,"focus f"),
+          fi_name(name,sizeof(name),"a press on a frame's field focuses it"));
+    fi_click(110,90);
+    fi_settle();
+    check(a!=NULL && fi_focused(a,"f") && fi_log_is(a,"focus f"),
+          fi_name(name,sizeof(name),"a cancelled press in the focused frame leaves its field focused, unblurred"));
+    if (!fi_log_is(a,"focus f")) fi_report("cancelled press in a focused frame",a);
+    fi_click(110,115);
+    fi_settle();
+    check(a!=NULL && fi_log_is(a,"focus f|blur f|focus e"),
+          fi_name(name,sizeof(name),"a press on a focusable element of the focused frame focuses it, the field blurred once"));
+    if (!fi_log_is(a,"focus f|blur f|focus e")) fi_report("press on a focusable element in a focused frame",a);
+    frames_load_drop();
+}
+
+/* A script's focus() in the parent while a frame's field holds the focus:
+ * the field is let go in its own document (it hears its blur) before the
+ * parent's field takes the keyboard. */
+static void fi_script_takes(bool modern) {
+    char name[240];
+    static const char child[]="<style>html,body{margin:0}input{display:block;width:100px;height:25px;margin:0;border:0}"
+        "</style><input id=f><p id=log></p><script>"
+        "function L(s){var o=document.getElementById('log');o.textContent+=(o.textContent?'|':'')+s}"
+        "const f=document.getElementById('f');f.addEventListener('focus',()=>L('focus f'));"
+        "f.addEventListener('blur',()=>L('blur f'))</script>";
+    Page *a=fi_page_around("<style>body>input{position:absolute;left:400px;width:100px;height:20px;margin:0}</style>"
+                           "<input id=p1 style=top:20px>","","https://fixture.test/f.html",child,modern);
+    fi_ui_click(110,60);
+    check(a!=NULL && fi_focused(a,"f") && fi_log_is(a,"focus f"),
+          fi_name(name,sizeof(name),"the script's-focus fixture's frame field holds the focus"));
+    check(frames_js("document.getElementById('p1').focus()"),fi_name(name,sizeof(name),"the parent's script focuses its field"));
+    inputs_run();
+    fi_settle();
+    check(a!=NULL && fi_focused(&g.page,"p1") && s_focus_page==NULL && fi_log_is(a,"focus f|blur f"),
+          fi_name(name,sizeof(name),"a parent's focus() takes the keyboard from a frame's field, which hears its blur"));
+    if (!fi_log_is(a,"focus f|blur f")) fi_report("parent's focus() from a frame's field",a);
+    frames_load_drop();
+}
+
+/* Tab into a frame no host serves, its field's onfocus the only handler:
+ * the move admits the frame and is its binding's first word on the focus,
+ * so the field hears its focus (s_focus_admitting) and keeps the
+ * keyboard. */
+static void fi_tab_admits(bool modern) {
+    if (!modern) return;
+    char name[240];
+    static const char child[]="<style>html,body{margin:0}input{display:block;width:100px;height:25px;margin:0;border:0}"
+                              "</style><input id=t onfocus=\"document.getElementById('n').textContent+='focus '\">"
+                              "<p id=n></p>";
+    Page *a=fi_page_around("<style>body>input{position:absolute;left:400px;width:100px;height:20px;margin:0}</style>"
+                           "<input id=p1 style=top:20px>","","https://fixture.test/f.html",child,modern);
+    fi_ui_click(410,25);
+    check(a!=NULL && a->frame_host==NULL && fi_focused(&g.page,"p1"),
+          fi_name(name,sizeof(name),"a frame with only onfocus has no host, the parent's field the focus"));
+    fi_tab(false);
+    const char *got=a!=NULL ? frames_text_in(a,"n") : "";
+    if (!os64_streq(got,"focus ")) fprintf(stderr,"frame tab admits: '%s'\n",got);
+    check(a!=NULL && a->frame_host!=NULL && fi_focused(a,"t") && os64_streq(got,"focus "),
+          fi_name(name,sizeof(name),"Tab into a frame admits it, and its field hears the focus once"));
+    frames_load_drop();
+}
+
 /* ONE DOOR A GESTURE (press_door_types, s_gesture_native): in a frame no
  * script element serves, each control on a page of its own, untouched
  * until the person's first use of it, whose handler attributes alone can
@@ -2378,7 +2524,11 @@ static void fi_form_door(bool modern) {
             char frame_status[sizeof(g.status_text)];
             memcpy(frame_status,g.status_text,sizeof(frame_status));
             unsigned long frame_times=frames_record_times(line);
-            /* Then the root's: rf at 20..45, rs below. */
+            /* Then the root's: rf at 20..45, rs below. The frame's record
+             * counts on the badge, which lays the window out at the next
+             * task's report, a focus's included, and would move the view
+             * under the clicks: fi_view settles it first. */
+            fi_view();
             fi_ui_click(410,25);
             if (button) fi_ui_click(410,50); else fi_key('\r');
             bool root_focus=fi_focused(&g.page,"rf");

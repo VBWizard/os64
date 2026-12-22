@@ -131,6 +131,10 @@ struct yonder_scripts {
     uint64_t view_asked_ms;
     bool cleanup_yield;             // alternate cleanup with ordinary ready work
     bool dead;                      // a sticky outcome retired the runtime
+    // A person's focus move is making the runtime (focus_move): the move
+    // itself tells the new binding where the focus goes, so ensure_runtime
+    // hands it nothing first.
+    bool focus_moving;
     // A navigation will replace this host's document (yonder_scripts_supersede):
     // it asks for no script more, and a src script it prepares fails as
     // one whose address cannot be fetched (src_fetch).
@@ -1110,6 +1114,14 @@ static bool focus(void *opaque, const os64_html_node_t **focused)
     return s->options.focus(s->options.opaque, focused);
 }
 
+// HTML's `change` owed when the focus leaves a control: the window's word,
+// for this page's document.
+static bool commit(void *opaque, const os64_html_node_t *node, bool leaving)
+{
+    yonder_scripts_t *s = opaque;
+    return s->options.commit(s->options.opaque, node, leaving);
+}
+
 // crypto.getRandomValues' and randomUUID's bytes: the system's entropy, read
 // by the door every TLS handshake draws from (libtls's os64_tls_entropy).
 static bool entropy(void *opaque, uint8_t *out, size_t length)
@@ -1421,6 +1433,7 @@ static void binding_options(yonder_scripts_t *s, os64_dom_options_t *options)
     options->referrer = s->referrer;
     options->last_modified = s->options.last_modified != 0 ? s->options.last_modified : OS64_DOM_NO_DATE;
     options->focus = s->options.focus != NULL ? focus : NULL;
+    options->commit = s->options.commit != NULL ? commit : NULL;
     options->host_opaque = s;
     options->blobs = blobs_of(s);
 }
@@ -1629,6 +1642,11 @@ static bool ensure_runtime(yonder_scripts_t *s, os64_js_outcome_t *out)
     // the page's modules failing, not its classic scripts.
     if (s->options.modern)
         s->modules = module_map_new(s);
+    // The window's focus, before any author script: a binding is never born
+    // not knowing where the person left it (a field focused before the
+    // page's first script, an on<type> attribute's first event).
+    if (!s->focus_moving && s->options.keyboard_at != NULL)
+        (void)os64_dom_focus_adopt(s->dom, s->options.keyboard_at(s->options.opaque));
     return true;
 }
 
@@ -2166,6 +2184,10 @@ static void member_bound(yonder_scripts_t *m, const os64_dom_child_t *child, os6
     binding_services(m);
     if (m->options.modern)
         m->modules = module_map_new(m);
+    // The window's focus, as a root's binding takes it (ensure_runtime): a
+    // frame's field focused before its frame had a host keeps the keyboard.
+    if (m->options.keyboard_at != NULL)
+        (void)os64_dom_focus_adopt(m->dom, m->options.keyboard_at(m->options.opaque));
 }
 
 // A member ended and its storage freed. Its map is dropped here when no
@@ -3816,6 +3838,81 @@ os64_js_status_t yonder_scripts_dispatch(yonder_scripts_t *s, const os64_html_no
     if (dispatch_event(s, node, event, prevented, out))
         judged(s, out);
     return out->status;
+}
+
+// A person's move of the focus in the page's document (os64_dom_focus_at),
+// within whatever task the caller is running: true when it ran one, which
+// is when it is counted and judged. A page with no runtime makes one only
+// when an on<type> attribute names an event the move may fire, and the
+// move itself is the new binding's first word on the focus. With none, the
+// move is the window's alone, and a binding made later takes the focus
+// from the window (ensure_runtime's keyboard_at).
+static bool focus_move(yonder_scripts_t *s, const os64_html_node_t *node, os64_dom_focus_how_t how,
+                       os64_js_outcome_t *out)
+{
+    os64_memset(out, 0, sizeof(*out));
+    if (s->dead)
+        return false;
+    if (s->dom == NULL) {
+        os64_dom_handler_mask_t fired = os64_dom_handler_bit("focus") | os64_dom_handler_bit("blur") |
+                                        os64_dom_handler_bit("change");
+        // focusin's and focusout's attributes are handlers with the Modern
+        // Web switch on alone (libdom's handler_on): with it off they are
+        // ordinary attributes, and a runtime made for one would run nothing.
+        if (s->options.modern)
+            fired |= os64_dom_handler_bit("focusin") | os64_dom_handler_bit("focusout");
+        if ((handler_types(s) & fired) == 0)
+            return false;
+        s->focus_moving = true;
+        bool made = ensure_runtime(s, out);
+        s->focus_moving = false;
+        if (!made) {
+            retire(s);
+            return false;
+        }
+    }
+    bool ran = false;
+    os64_dom_focus_at(s->dom, node, how, &ran, out);
+    return ran;
+}
+
+bool yonder_scripts_focus(yonder_scripts_t *s, const os64_html_node_t *node, os64_dom_focus_how_t how,
+                          os64_js_outcome_t *out)
+{
+    os64_memset(out, 0, sizeof(*out));
+    if (s == NULL)
+        return false;
+    s->task_address = NULL;
+    s->task_us = -1;
+    s->written = 0;
+    if (!focus_move(s, node, how, out))
+        return false;
+    judged(s, out);
+    return true;
+}
+
+bool yonder_frame_focus_fire(yonder_frame_t *f, const os64_html_node_t *node, os64_dom_focus_how_t how,
+                             os64_js_outcome_t *out)
+{
+    if (!frame_task_begin(f, out))
+        return false;
+    yonder_scripts_t *m = f->own;
+    m->task_address = NULL;
+    m->task_us = -1;
+    m->written = 0;
+    if (!focus_move(m, node, how, out))
+        return false;
+    judged(m, out);
+    return true;
+}
+
+bool yonder_scripts_focused(const yonder_scripts_t *s, const os64_html_node_t **focused)
+{
+    *focused = NULL;
+    if (s == NULL || s->dead || s->dom == NULL)
+        return false;
+    *focused = os64_dom_focused(s->dom);
+    return true;
 }
 
 bool yonder_scripts_form_validate(yonder_scripts_t *s, const os64_html_node_t *form,
