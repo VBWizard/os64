@@ -479,6 +479,7 @@ cssstyledeclaration-all-shorthand.html	getPropertyValue('all') returns empty str
 cssstyledeclaration-all-shorthand.html	removeProperty('all') removes an 'all' declaration
 cssstyledeclaration-csstext-all-shorthand.html	all:initial should not exclude custom from cssText
 cssstyledeclaration-csstext-final-delimiter.html	inline style - text - delimiters - zero declarations
+cssstyledeclaration-csstext-important.html	padding-left should be taken from the !important property
 cssstyledeclaration-csstext.html	cssText on computed style declaration returns the empty string
 cssstyledeclaration-csstext.html	uppercase property
 cssstyledeclaration-mutability.html	HTMLElement's CSSStyleDeclaration is mutable
@@ -490,8 +491,10 @@ cssstyledeclaration-mutationrecord-005.html	CSSStyleDeclaration.setPropertyValue
 cssstyledeclaration-removeProperty-all.html	CSSStyleDeclaration.removeProperty("all") 1
 cssstyledeclaration-setter-attr.html	Setting an invalid property via the declaration setter doesn't create a declaration
 cssstyledeclaration-setter-attr.html	Setting an invalid value via the declaration setter doesn't create a declaration
+cssstyledeclaration-setter-declarations.html	longhand property setter should update only the decoarations being set
 cssstyledeclaration-setter-declarations.html	property setter should update only the declaration being set
 cssstyledeclaration-setter-declarations.html	setProperty with longhand should update only the declaration being set
+cssstyledeclaration-setter-declarations.html	setProperty with shorthand should update only the declarations being set
 cssstyledeclaration-setter-form-controls.html	button element
 cssstyledeclaration-setter-form-controls.html	button input element
 cssstyledeclaration-setter-form-controls.html	checkbox input element
@@ -1136,6 +1139,7 @@ inline-style-001.html	CSSStyleDeclaration_accessible
 inline-style-001.html	csstext_write
 inline-style-001.html	property_write
 inline-style-001.html	read
+inline-style-001.html	shorthand_properties
 insertRule-font-face.html	insertRule with font-face rule should not throw
 insertRule-import-no-index.html	insertRule with import and omitted index argument
 insertRule-import-no-index.html	insertRule with import and undefined index argument
@@ -1688,6 +1692,7 @@ serialize-whitespace.html	Serialize whitespace
 set-selector-text-attachment.html	Modifying property value invalidates style, even after selectorText mutation
 setproperty-null-undefined.html	Verify that setting a CSS property to undefined has no effect.
 shorthand-serialization.html	Shorthand serialization with 'initial' value, longhands set individually, one with important flag.
+shorthand-serialization.html	Shorthand serialization with 'initial' value, one longhand with important flag.
 shorthand-serialization.html	Shorthand serialization with 'initial' value.
 shorthand-serialization.html	Shorthand serialization with variable and variable from other shorthand.
 shorthand-values.html	The serialization of border-width: 1px; should be canonical.

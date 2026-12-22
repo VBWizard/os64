@@ -466,8 +466,30 @@ parsing/animation-range-start-invalid.html	e.style['animation-range-start'] = "n
 parsing/animation-range-start-invalid.html	e.style['animation-range-start'] = "normal foo" should not set the property value
 parsing/animation-range-start-invalid.html	e.style['animation-range-start'] = "peek 50%" should not set the property value
 parsing/animation-shorthand.html	e.style['animation'] = "4 1s -3s cubic-bezier(0, -2, 1, 3), anim paused both reverse" should not set unrelated longhands
+parsing/animation-shorthand.html	e.style['animation'] = "4 1s -3s cubic-bezier(0, -2, 1, 3), anim paused both reverse" should set animation-delay
+parsing/animation-shorthand.html	e.style['animation'] = "4 1s -3s cubic-bezier(0, -2, 1, 3), anim paused both reverse" should set animation-direction
+parsing/animation-shorthand.html	e.style['animation'] = "4 1s -3s cubic-bezier(0, -2, 1, 3), anim paused both reverse" should set animation-fill-mode
+parsing/animation-shorthand.html	e.style['animation'] = "4 1s -3s cubic-bezier(0, -2, 1, 3), anim paused both reverse" should set animation-iteration-count
+parsing/animation-shorthand.html	e.style['animation'] = "4 1s -3s cubic-bezier(0, -2, 1, 3), anim paused both reverse" should set animation-name
+parsing/animation-shorthand.html	e.style['animation'] = "4 1s -3s cubic-bezier(0, -2, 1, 3), anim paused both reverse" should set animation-play-state
+parsing/animation-shorthand.html	e.style['animation'] = "4 1s -3s cubic-bezier(0, -2, 1, 3), anim paused both reverse" should set animation-timing-function
 parsing/animation-shorthand.html	e.style['animation'] = "anim paused both reverse 4 1s -3s cubic-bezier(0, -2, 1, 3)" should not set unrelated longhands
+parsing/animation-shorthand.html	e.style['animation'] = "anim paused both reverse 4 1s -3s cubic-bezier(0, -2, 1, 3)" should set animation-delay
+parsing/animation-shorthand.html	e.style['animation'] = "anim paused both reverse 4 1s -3s cubic-bezier(0, -2, 1, 3)" should set animation-direction
+parsing/animation-shorthand.html	e.style['animation'] = "anim paused both reverse 4 1s -3s cubic-bezier(0, -2, 1, 3)" should set animation-duration
+parsing/animation-shorthand.html	e.style['animation'] = "anim paused both reverse 4 1s -3s cubic-bezier(0, -2, 1, 3)" should set animation-fill-mode
+parsing/animation-shorthand.html	e.style['animation'] = "anim paused both reverse 4 1s -3s cubic-bezier(0, -2, 1, 3)" should set animation-iteration-count
+parsing/animation-shorthand.html	e.style['animation'] = "anim paused both reverse 4 1s -3s cubic-bezier(0, -2, 1, 3)" should set animation-name
+parsing/animation-shorthand.html	e.style['animation'] = "anim paused both reverse 4 1s -3s cubic-bezier(0, -2, 1, 3)" should set animation-play-state
+parsing/animation-shorthand.html	e.style['animation'] = "anim paused both reverse 4 1s -3s cubic-bezier(0, -2, 1, 3)" should set animation-timing-function
 parsing/animation-shorthand.html	e.style['animation'] = "anim paused both reverse, 4 1s -3s cubic-bezier(0, -2, 1, 3)" should not set unrelated longhands
+parsing/animation-shorthand.html	e.style['animation'] = "anim paused both reverse, 4 1s -3s cubic-bezier(0, -2, 1, 3)" should set animation-delay
+parsing/animation-shorthand.html	e.style['animation'] = "anim paused both reverse, 4 1s -3s cubic-bezier(0, -2, 1, 3)" should set animation-direction
+parsing/animation-shorthand.html	e.style['animation'] = "anim paused both reverse, 4 1s -3s cubic-bezier(0, -2, 1, 3)" should set animation-fill-mode
+parsing/animation-shorthand.html	e.style['animation'] = "anim paused both reverse, 4 1s -3s cubic-bezier(0, -2, 1, 3)" should set animation-iteration-count
+parsing/animation-shorthand.html	e.style['animation'] = "anim paused both reverse, 4 1s -3s cubic-bezier(0, -2, 1, 3)" should set animation-name
+parsing/animation-shorthand.html	e.style['animation'] = "anim paused both reverse, 4 1s -3s cubic-bezier(0, -2, 1, 3)" should set animation-play-state
+parsing/animation-shorthand.html	e.style['animation'] = "anim paused both reverse, 4 1s -3s cubic-bezier(0, -2, 1, 3)" should set animation-timing-function
 parsing/animation-timing-function-invalid.html	e.style['animation-timing-function'] = "steps(2 ())" should not set the property value
 parsing/animation-timing-function-invalid.html	e.style['animation-timing-function'] = "steps(2())" should not set the property value
 parsing/animation-timing-function-invalid.html	e.style['animation-timing-function'] = "steps(2, ())" should not set the property value
@@ -506,5 +528,9 @@ parsing/keyframes-name-invalid.html	invalid: @keyframes revert-layer, four { }
 parsing/keyframes-name-invalid.html	invalid: @keyframes unset { }
 stability/animation-event-destroy-renderer.html?animationiteration	Triggering the cancel of an animation during event handling does not crash.
 stability/animation-event-destroy-renderer.html?animationstart	Triggering the cancel of an animation during event handling does not crash.
+style-animation-parsing.html	Test a non-conflicting animation name.
+style-animation-parsing.html	Test an animation name that is the same as a possible animation direction.
+style-animation-parsing.html	Test an animation name that is the same as a possible animation fill-mode.
+style-animation-parsing.html	Test an animation name that is the same as a possible running state.
 style-animation-parsing.html	Test animation name being empty.
 text-decoration-inset-auto.html	Additive composition of auto and a length produces a length
