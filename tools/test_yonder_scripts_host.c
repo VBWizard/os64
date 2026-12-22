@@ -20012,6 +20012,57 @@ static void frames_reveal_cases(void) {
           "frames visibility: the frame's own facts, and its frame element's display none in the page");
     frames_load_drop();
 }
+/* tools/pages/scroll-into-view.html, the page read by eye, loaded whole
+ * and its buttons pressed as a person presses them. Each row names where
+ * the views stopped, set beside Chrome 159's at an 800x600 view: the
+ * page's form at 880; the nested one at inner 780, outer 263, page 2313;
+ * the frame's at frame 730, page 3539. Its frame is answered from the
+ * page's own origin, as tools/pages_serve.py serves it; with frames off
+ * the frame row says its document cannot be reached. */
+static const char *siv_page_press(const char *button, const char *row) {
+    os64_html_node_t *b=probe_id(button);
+    os64_dom_event_t click={.kind=OS64_DOM_EVENT_MOUSE,.type="click",.bubbles=true,.cancelable=true};
+    os64_js_outcome_t out;
+    check(b!=NULL && yonder_scripts_dispatch(g.page.scripts,b,&click,NULL,&out)==OS64_JS_OK,
+          "scroll-into-view page: a button is pressed");
+    for (int k=0;k<64 && strstr(probe_text_of(row),"promise")==NULL &&
+                  strstr(probe_text_of(row),"reached")==NULL;k++) {
+        frames_scripts_settle(); (void)frames_lay_all();
+    }
+    return probe_text_of(row);
+}
+static void scroll_into_view_page_cases(void) {
+    char *page=classic_source("tools/pages","scroll-into-view.html");
+    char *frame=classic_source("tools/pages","scroll-into-view-frame.html");
+    if (page==NULL || frame==NULL) { free(page); free(frame); return; }
+    fake_answer(NULL,"https://fixture.test/scroll-into-view-frame.html",200,"Content-Type: text/html\r\n",frame);
+    frames_load_page(page,"https://fixture.test/scroll-into-view.html",true);
+    frames_scripts_settle();
+    frames_resources();
+    (void)frames_lay_all();
+    const char *said=siv_page_press("b1","s1");
+    if (!os64_streq(said,"Page: Field 22 (required) shown, scrollY 880, promise resolved, interrupted false"))
+        fprintf(stderr,"scroll-into-view page: %s\n",said);
+    check(os64_streq(said,"Page: Field 22 (required) shown, scrollY 880, promise resolved, interrupted false") &&
+          g.sy==880,
+          "scroll-into-view page: the page's form, its first empty required field centred as Chrome does");
+    said=siv_page_press("b2","s2");
+    if (!os64_streq(said,"Nested: Field 22 (required) shown, inner 780, outer 263, scrollY 2313, "
+                         "promise resolved, interrupted false"))
+        fprintf(stderr,"scroll-into-view page: %s\n",said);
+    check(os64_streq(said,"Nested: Field 22 (required) shown, inner 780, outer 263, scrollY 2313, "
+                          "promise resolved, interrupted false"),
+          "scroll-into-view page: two scrollers deep, each view where Chrome leaves it");
+    said=siv_page_press("b3","s3");
+    const char *want=s_frames_switch
+        ? "Frame: Field 22 (required) shown, frame scrollY 730, scrollY 3539, promise resolved, interrupted false"
+        : "Frame: the frame's document cannot be reached (opened as file:? open the page over http)";
+    if (!os64_streq(said,want)) fprintf(stderr,"scroll-into-view page: %s\n",said);
+    check(os64_streq(said,want),
+          "scroll-into-view page: the frame's form, the frame's view then the page's as Chrome; with frames off, said so");
+    frames_load_drop();
+    free(page); free(frame);
+}
 static void frames_navigation_asker_cases(void) {
     if (!s_frames_switch) return;
 
@@ -22499,11 +22550,15 @@ int main(void)
          * frame's modules and import maps alone; =motion a frame's
          * animations alone; =fonts a frame's web fonts alone, and
          * =fonts-cost what page_fonts and a text measure cost, =left a
-         * frame's request answered after its realm retired, and =keep a
-         * frame's first document in the window it was born with. */
+         * frame's request answered after its realm retired, =keep a
+         * frame's first document in the window it was born with, and
+         * =reveal scrollIntoView through frames and the page read by eye. */
         const char *only = getenv("YONDER_FRAMES_ONLY");
         if (os64_streq(only,"input")) {
             frames_input_cases();
+        } else if (os64_streq(only,"reveal")) {
+            frames_reveal_cases();
+            scroll_into_view_page_cases();
         } else if (os64_streq(only,"keep")) {
             frames_keep_cases();
         } else if (os64_streq(only,"modules")) {
@@ -22888,6 +22943,7 @@ int main(void)
     frames_navigation_fairness_cases();
     frames_navigation_asker_cases();
     frames_reveal_cases();
+    scroll_into_view_page_cases();
     frames_navigation_review_cases();
     frames_input_cases();
     frames_motion_cases();
