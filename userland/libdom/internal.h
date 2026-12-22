@@ -14,6 +14,11 @@
 #include "quickjs.h"
 
 #define D_BUCKETS 256
+/* The autofocus candidates a binding keeps (focus.c § AUTOFOCUS): HTML's
+ * list has no bound, but the flush takes the first that can be focused,
+ * and a page inserting more before the first rendering update loses only
+ * the later ones. */
+#define D_AUTOFOCUS 16
 /* HTML's PDF viewer plugins, and the MIME types each has (chrome.c). */
 #define D_PDF_PLUGINS 5
 #define D_PDF_TYPES 2
@@ -1202,6 +1207,13 @@ struct os64_dom {
     const os64_html_node_t *focus_within, *focus_gone;
     uint64_t focus_step_version;
     DMutationConsumer focus_mutations;
+    /* The window document's autofocus candidates (focus.c § AUTOFOCUS):
+     * elements inserted with `autofocus`, in insertion order, each held;
+     * and whether the flush is done (a candidate focused, or the focus
+     * found elsewhere), after which none is taken. */
+    const os64_html_node_t *autofocus[D_AUTOFOCUS];
+    uint8_t nautofocus;
+    bool autofocus_done;
     struct DMediaSession *media_session;   /* media_session.c */
     /* The traversal row's walkers and iterators (walker.c). */
     struct DWalks *walks;
@@ -2253,8 +2265,11 @@ void d_fullscreen_free(os64_dom_t *dom);
  * and d_blur_element: a script's focus() and blur(), the steps run in the
  * call; -1 with an exception pending when the binding refused its own
  * storage. focus()'s `visible` is a D_FOCUS_* (below). d_focus_drain lets
- * the element go with the binding. d_focus_changed is the binding's
- * removal consumer (FOCUS.md § 5), which only notes; d_focus_fixup is what
+ * the element and the autofocus candidates go with the binding.
+ * d_focus_gather takes the candidates a document held before its binding
+ * was made. d_focus_changed is the binding's mutation consumer: it takes
+ * an insertion's autofocus candidates and notes a removal (FOCUS.md § 5);
+ * d_focus_fixup is what
  * it owes, run at the outermost reactions pop for every member of the
  * cluster (custom.c d_reactions_pop) and at the focus step: a focused
  * element a change took out is let go, the bits cleared and its blur
@@ -2270,6 +2285,7 @@ const os64_html_node_t *d_focus_now(os64_dom_t *dom);
 int d_focus_element(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, int visible);
 int d_blur_element(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node);
 void d_focus_drain(os64_dom_t *dom);
+void d_focus_gather(os64_dom_t *dom);
 void d_focus_changed(os64_dom_t *dom, const os64_html_change_t *change);
 void d_focus_fixup(os64_dom_t *dom, JSContext *ctx);
 /* A form control that is disabled (HTML § 4.10.18.5): its own attribute,

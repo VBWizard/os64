@@ -1304,6 +1304,7 @@ static int install_binding(os64_dom_t *dom, JSContext *ctx)
     if (selected.modern || cluster) {
         d_mutation_register(dom, &dom->focus_mutations, d_focus_changed);
         d_mutation_start(dom);
+        d_focus_gather(dom);
     }
     if (selected.url != NULL) {
         size_t size = os64_strlen(selected.url) + 1;

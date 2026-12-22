@@ -3955,6 +3955,36 @@ bool yonder_scripts_focus_step(yonder_scripts_t *s, os64_js_outcome_t *out)
     return ran;
 }
 
+bool yonder_scripts_autofocus_owed(const yonder_scripts_t *s)
+{
+    return s != NULL && !s->dead && os64_dom_autofocus_owed(s->dom);
+}
+
+bool yonder_scripts_autofocus_done(const yonder_scripts_t *s)
+{
+    return s != NULL && os64_dom_autofocus_done(s->dom);
+}
+
+bool yonder_scripts_autofocus_flush(yonder_scripts_t *s, bool may, os64_js_outcome_t *out)
+{
+    os64_memset(out, 0, sizeof(*out));
+    if (!yonder_scripts_autofocus_owed(s))
+        return false;
+    s->written = 0;
+    s->task_address = NULL;
+    s->task_us = -1;
+    bool ran = false;
+    os64_dom_autofocus_flush(s->dom, may, &ran, out);
+    if (ran)
+        judged(s, out);
+    return ran;
+}
+
+bool yonder_frame_autofocus_flush(yonder_frame_t *f, bool may, os64_js_outcome_t *out)
+{
+    return frame_task_begin(f, out) && yonder_scripts_autofocus_flush(f->own, may, out);
+}
+
 bool yonder_frame_focus_step(yonder_frame_t *f, os64_js_outcome_t *out)
 {
     return frame_task_begin(f, out) && yonder_scripts_focus_step(f->own, out);

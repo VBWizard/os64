@@ -747,6 +747,15 @@ bool yonder_scripts_window_has(const yonder_scripts_t *scripts);
 // task is. yonder_frame_focus_step is the same in a frame's document.
 bool yonder_scripts_focus_step(yonder_scripts_t *scripts, os64_js_outcome_t *outcome);
 bool yonder_frame_focus_step(yonder_frame_t *frame, os64_js_outcome_t *outcome);
+// AUTOFOCUS (os64_dom_autofocus_flush): whether the document has
+// candidates waiting for a flush not done, whether its flush is done, and
+// the flush, `may` being the window's word on the whole tree; true when it
+// focused one in a task, counted and judged as a task is.
+// yonder_frame_autofocus_flush is the flush in a frame's document.
+bool yonder_scripts_autofocus_owed(const yonder_scripts_t *scripts);
+bool yonder_scripts_autofocus_done(const yonder_scripts_t *scripts);
+bool yonder_scripts_autofocus_flush(yonder_scripts_t *scripts, bool may, os64_js_outcome_t *outcome);
+bool yonder_frame_autofocus_flush(yonder_frame_t *frame, bool may, os64_js_outcome_t *outcome);
 // A key the window took for the page (os64_dom_key_seen): the page's
 // window's press flag cleared, which its frames share.
 void yonder_scripts_key_seen(yonder_scripts_t *scripts);

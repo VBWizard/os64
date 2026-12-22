@@ -254,6 +254,20 @@ reconcile nor a script's `focus()` takes the keyboard from them, as in
 other browsers: the document's focused element is recorded, and it has the
 keyboard when the person comes back to the page.
 
+**A widget made after the steps takes the keyboard when it shows.** A
+`focus()` at a script the first load runs (i01, i02) has no widget to
+give: the steps run, `activeElement` and the bits say so at once, and the
+ask is performed while the page is not yet shown. The widget is made by
+the first layout, so when a control's widget is shown (`control_hidden`)
+and its element is the focused document's focused element, it takes the
+keyboard as the reconcile would give it (`focus_to_dom`, the keyboard
+still the page's), with nothing sent: the steps ran. No window event has
+to come first. A control hidden while focused (scrolled out of the clip)
+takes the keyboard back the same way when it shows again. A frame's own
+`focus()` at its load brings the window's focus into the frame as any
+script's move into another document does (§ 10, Frames in F1): the frame
+becomes the focused document, the parent's `activeElement` the iframe.
+
 **A binding is never born not knowing the window's focus.** A page's
 runtime, or a frame's host, can be made after the person focused a field
 (its first keyup heard by an `onkeyup` attribute). The new binding takes
@@ -319,6 +333,53 @@ never entered, and a slotted light node is never reached (f14). Without
 `delegatesFocus` a host is not focusable unless its own kind makes it so.
 Inertness and a closed details are asked up the FLAT tree (f12): an input
 slotted under an inert wrapper in the shadow tree is inert.
+
+**AUTOFOCUS** (HTML's autofocus candidates, as Chrome times them: i04,
+i05, m6). Each binding keeps its document's candidates (`focus.c`
+§ AUTOFOCUS): an element with an `autofocus` attribute inserted into the
+window's tree is appended, or moved to the end if listed already, up to
+`D_AUTOFOCUS`; setting the attribute on an element already in the tree
+adds nothing. A binding made after its document was parsed in part or
+whole (the runtime comes at the page's first need of script) takes the
+elements already there in tree order (`d_focus_gather`), and a document
+that ran no script is given its binding as its parse ends when it holds a
+candidate (yonder's `doc_has_autofocus`), the root at its arrival and a
+frame by joining (`frame_join`). The list is FLUSHED at the rendering
+update, before the focus fixup (`autofocus_steps`, in a display frame of
+a window not covered), never at an inline script, so a script after the
+element reads `activeElement` as the body (i04). The window makes the
+tree's lists one, the root's first, then its frames' in tree order, and
+the flush may focus only while the root is the focused document, its
+address named no element it scrolled to (`Page.targeted`) and nothing is
+focused in it. A frame's list may focus only when its origin is the
+root's, only one document focuses, and none does once any document of
+the tree has flushed. Each flush runs the steps on the
+first candidate still in the tree whose focusable area is found (a
+disabled one is passed over, m6), in a task with the script rule for
+`:focus-visible`, and then empties the list; a flush that may not focus,
+or finds the document already focused (a script's `focus()` came first),
+empties it too, and a list once flushed takes no more (the attribute on an
+element inserted later does nothing). Removing a candidate before the
+flush takes it out of the running: it is skipped as not in the tree.
+
+| What happens | After the load's rendering update | Chrome |
+|---|---|---|
+| One candidate | it is focused, `:focus` and `:focus-visible`, its widget has the keyboard | i04, i05 |
+| `activeElement` read by an inline script after the candidate | body, then the candidate after the update | i04 |
+| Two candidates | the first | m6 |
+| The first removed by a script, the second also a candidate | the second | m6 |
+| The first removed, no second | nothing | m6 |
+| The first disabled, the second a candidate | the second | m6 |
+| The first disabled, no second | nothing | m6 |
+| The address names an element of the page | nothing | m6 |
+| The address names none | the candidate | m6 |
+| A script focused another element first | that element | — |
+| A candidate a script inserted | it | — |
+| The attribute set on an element already in the tree | nothing | — |
+| A same-origin frame's candidate, nothing focused in the parent | it, the frame the focused document, the parent's `activeElement` the iframe | m6 |
+| The same with the parent's field focused | nothing; the parent's field keeps it | m6 |
+| A frame of another origin's candidate | nothing | m6 |
+| Scripts off | nothing (§ 11) | — |
 
 ## 5. When focus leaves on its own
 
@@ -666,8 +727,13 @@ highlighted container with `:focus-within`, floating labels, a form with
 on light and dark paper.
 
 *F2b, stacked on F2a.* The widget hand-off for a `focus()` during the
-first load's scripts, autofocus (the candidates flushed as Chrome times
-them), and both in frames.
+first load's scripts (§ 3), autofocus (§ 4's AUTOFOCUS: the candidates
+flushed as Chrome times them), and both in frames.
+Host tests: `test_yonder_focus_load.inc` (i01 and i02 launched and
+navigated, with no window event after the load; § 4's autofocus table
+for the root, scripts off included) and `test_yonder_focus_frames.inc`
+(a frame's inline `focus()` and its autofocus rows, modern and classic
+input), both in `YONDER_FOCUS_ONLY`.
 
 **F3, frames.** § 7: the cluster's focused document, the windows' `focus`
 and `blur`, `contentWindow.focus()`, `hasFocus()`, the frame removed;
@@ -695,6 +761,8 @@ leaves it out.
   through them. Tab stays libui's widget order.
 - **The dialog and popover focusing steps** (booked in F1; `autofocus`
   itself is F2b's).
+- **Autofocus with scripts off**: a page read without scripts has no
+  binding, so it keeps no candidates (F2b).
 - **A focus scroll in a nested scroll container or a frame's parent**
   (DEBTS's scroll-into-view row).
 - **A caret in an editing host**: it takes focus and its key events, but
@@ -720,8 +788,9 @@ leaves it out.
 
 Rows paid by the slices: `focus()` after the task (F1), `focusin` and
 `focusout` never fired (F1), `:focus` and kin never matching (F2, narrowed
-to `:hover`/`:active`), `hasFocus()` blind to the GUI window (F2a), a
-frame's `window.focus()` doing nothing (F3).
+to `:hover`/`:active`), `hasFocus()` blind to the GUI window (F2a),
+`autofocus` doing nothing (F2b, narrowed to scripts off and the dialog and
+popover steps), a frame's `window.focus()` doing nothing (F3).
 
 ## 12. Questions for Fable, each with my lean, and the rulings
 

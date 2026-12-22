@@ -5577,6 +5577,7 @@ static void loop_limit(void) {
         "loop: the next task runs under the limit Settings applied");
     loop_drop();
 }
+#include "test_yonder_focus_load.inc"
 static void loop_local_file(void) {
     stream_window();
     g.scripts_on=true; g.script_ms=5000;
@@ -7322,6 +7323,7 @@ static void loop_cases(void) {
     loop_teardown();
     loop_limit();
     loop_local_file();
+    focus_load_cases();
     loop_write_cases();
     loop_inside();
     loop_modern();
@@ -22487,6 +22489,7 @@ static void frames_navigation_review_cases(void) {
 
 #include "test_yonder_frames_input.inc"
 #include "test_yonder_forms_paint.inc"
+#include "test_yonder_focus_frames.inc"
 #include "test_yonder_forms_cost.inc"
 #include "test_yonder_frames_motion.inc"
 #include "test_yonder_sheet_rules.inc"
@@ -22595,6 +22598,8 @@ int main(void)
     if (getenv("YONDER_FOCUS_ONLY")) {
         /* The focus in the window (FOCUS.md), alone. */
         focus_cases();
+        focus_load_cases();
+        focus_frames_cases();
         os64_text_font_release(probe_font);
         check(os64_text_destroy(probe_text)==OS64_FONT_OK,"focus: text released");
         printf("Yonder focus (%s): %u checks, %u failures\n",s_frames_switch?"on":"off",checks,failures);
@@ -22932,6 +22937,7 @@ int main(void)
     frames_navigation_review_cases();
     frames_input_cases();
     forms_paint_cases();
+    focus_frames_cases();
     forms_cost_cases();
     frames_motion_cases();
     frames_keep_cases();

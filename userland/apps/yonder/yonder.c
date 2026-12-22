@@ -1662,6 +1662,10 @@ typedef struct Page {
     const os64_html_node_t *bare_node;
     uint64_t bare_version;
     bool bare_pressed, bare_window;
+    // Whether the address it arrived at named an element of it (HTML's
+    // target element), which keeps autofocus from taking the focus
+    // (autofocus_steps).
+    bool targeted;
 } Page;
 
 static yonder_scripts_t *page_scripts(const Page *p);
@@ -5897,6 +5901,22 @@ static yonder_scripts_t *frame_root_host(Page *c)
     return NULL;
 }
 
+// Whether an element of `doc` has `autofocus`. A document that ran no
+// script has no binding (it is made at the first need of script), and the
+// binding is what keeps autofocus's candidates (d_focus_gather) and
+// flushes them; autofocus is the document's, script or none, so such a
+// document is given its binding as its parse ends (autofocus_bind, and a
+// frame's join in frame_parse_over). The walk is paid only by a document
+// that ran no script.
+static bool doc_has_autofocus(const os64_html_document_t *doc)
+{
+    const os64_html_node_t *root = doc != NULL ? doc->document : NULL;
+    for (const os64_html_node_t *at = root; at != NULL; at = os64_html_shadow_including_next(root, at))
+        if (at->kind == OS64_HTML_ELEMENT && os64_html_attr_ns(at, NULL, "autofocus") != NULL)
+            return true;
+    return false;
+}
+
 // THE JOIN AT A FRAME'S FIRST SCRIPT (F7C2's note § 2): `c` is admitted as
 // script reading it would admit it (frame_wanted), its parent first when
 // that is a frame no script has touched. Its member, or NULL when it has
@@ -5904,7 +5924,8 @@ static yonder_scripts_t *frame_root_host(Page *c)
 // root has no host, or it was or is now refused a window, which the record
 // says once (frame_refusal_said) and which is not asked again for this
 // frame. A member made for a Page a person has touched is born with that
-// activation (frames_touch).
+// activation (frames_touch). A frame that ran no script joins the same way
+// when its parse ends holding an autofocus candidate (frame_parse_over).
 static yonder_scripts_t *frame_join(Page *c)
 {
     if (c->frame_host != NULL)
@@ -6112,10 +6133,11 @@ static bool frame_left(const FrameLoad *l)
 // names are gathered and sent for (frame_gather, a version's compare when
 // the frames' subresources step has already seen this document), since a
 // small document is parsed whole before that step runs. Then its wait for
-// its own frames begins (frames_wait_begin), its member's deferred scripts
-// may run, with DOMContentLoaded owed it before the load
-// (frame_loaded_task), and it owes its load (frame_load_task). A frame
-// with no member owes its load alone; one admitted later is made
+// its own frames begins (frames_wait_begin), a frame with no member whose
+// document holds an autofocus candidate joins (doc_has_autofocus), its
+// member's deferred scripts may run, with DOMContentLoaded owed it before
+// the load (frame_loaded_task), and it owes its load (frame_load_task). A
+// frame with no member owes its load alone; one admitted later is made
 // "interactive" (frame_document_of).
 static void frame_gather(Page *c);
 static void frame_parse_over(Page *c)
@@ -6125,6 +6147,9 @@ static void frame_parse_over(Page *c)
     if (!c->frame_going && !page_root(c)->frames_departed)
         frame_gather(c);
     frames_wait_begin(c, c->frame_ended_ms + FRAMES_WAIT_MS);
+    if (c->frame_host == NULL && c->scripting && (c->load == NULL || !c->load->scriptless) && !c->frame_going &&
+        !page_root(c)->frames_departed && doc_has_autofocus(page_doc(c)))
+        (void)frame_join(c);
     yonder_scripts_t *m = yonder_frame_member(c->frame_host);
     if (m != NULL) {
         page_mark(m, OS64_DOM_TIMING_DOM_INTERACTIVE);
@@ -11157,6 +11182,8 @@ static void scroll_to_node(const os64_html_node_t *node)
     scroll_to(to.x, to.y);
 }
 
+// The arriving page scrolled to the element its address's fragment names,
+// which is then its target (Page.targeted).
 static void scroll_to_fragment(const char *name)
 {
     const os64_html_node_t *node = NULL;
@@ -11165,6 +11192,7 @@ static void scroll_to_fragment(const char *name)
         status_rest(os64_page_reason_name(reason));
         return;
     }
+    g.page.targeted = true;
     scroll_to_node(node);
 }
 
@@ -11448,6 +11476,8 @@ static void streamed_cancel(uint64_t id);
 static void script_more(void *opaque, uint64_t id);
 static void streamed_orphaned(void);
 static bool scripts_live(void);
+static Page *focus_page(void);
+static void focus_to_dom(Page *p, bool take);
 static void input_queue(InputKind kind, const os64_html_node_t *node, const os64_html_node_t *related,
                         int32_t x, int32_t y, uint8_t was);
 static void inputs_drop(void);
@@ -16882,10 +16912,19 @@ static void control_mark(FormWidget *fw)
     os64_ui_mark_dirty(&g.ui, fw->w);
 }
 
+// A widget shown whose element is its document's focused one takes the
+// keyboard, as focus_to_dom gives it, while the keyboard is the page's: a
+// focus() before the first layout had no widget to give it to (FOCUS.md
+// § 3), and a control hidden while focused has none until it shows again.
+// No window event need come first, and nothing is sent: the steps ran.
 static void control_hidden(FormWidget *fw, bool hidden)
 {
     control_counted(fw, g.root.bounds, true);
     os64_ui_set_hidden(&g.ui, fw->w, hidden);
+    const os64_html_node_t *focused;
+    if (!hidden && g.ui.focus != fw->w && scripts_live() && fw->page == focus_page() &&
+        yonder_scripts_focused(page_host(fw->page), &focused) && focused == fw->node)
+        focus_to_dom(fw->page, false);
 }
 
 typedef struct {
@@ -28442,16 +28481,72 @@ static bool frames_animation_frames(PassClock *clock, uint64_t frame_us, FramesR
     return frames_rendering_part(clock, frame_us, true, r);
 }
 
+// AUTOFOCUS, HTML's flush of the top-level document's candidates: each
+// document keeps its own (os64_dom_autofocus_flush), and the window makes
+// them one list, the root's first and then its frames' in tree order. A
+// document may take the focus only while nothing in the tree has it, the
+// address names no element, the document is of the root's origin, and no
+// document of the tree has done its flush; once one focuses a candidate
+// the rest are dropped. The focus a flush asks for reaches the window as
+// any script's focus() does (asks_perform), a frame's bringing the
+// window's focus into it. True when one ran.
+static bool autofocus_steps(PassClock *clock)
+{
+    yonder_scripts_t *root = g.page.scripts;
+    bool owed = yonder_scripts_autofocus_owed(root), done = yonder_scripts_autofocus_done(root);
+    for (const Page *c = frames_next_in(&g.page, &g.page); c != NULL; c = frames_next_in(&g.page, c)) {
+        yonder_frame_t *f = c->frame_host;
+        if (f == NULL || !yonder_frame_serves(f) || yonder_frame_root(f) != root)
+            continue;
+        owed |= yonder_scripts_autofocus_owed(yonder_frame_member(f));
+        done |= yonder_scripts_autofocus_done(yonder_frame_member(f));
+    }
+    if (!owed)
+        return false;
+    const os64_html_node_t *focused = NULL;
+    bool may = !done && focus_page() == &g.page && !g.page.targeted &&
+               !(yonder_scripts_focused(root, &focused) && focused != NULL);
+    os64_js_outcome_t out;
+    bool ran = false;
+    int64_t began = task_begin(root);
+    if (yonder_scripts_autofocus_flush(root, may, &out)) {
+        pass_after_task(clock);
+        ran = true;
+        task_said(root, true, "focus", &out, began);
+    }
+    way_origin_t top;
+    page_origin(&g.page, &top);
+    uint64_t freed = s_frames_freed;
+    for (Page *c = (Page *)frames_next_in(&g.page, &g.page);
+         c != NULL && s_frames_freed == freed && g.page.scripts == root; c = (Page *)frames_next_in(&g.page, c)) {
+        yonder_frame_t *f = c->frame_host;
+        if (f == NULL || !yonder_frame_serves(f) || yonder_frame_root(f) != root ||
+            !yonder_scripts_autofocus_owed(yonder_frame_member(f)))
+            continue;
+        way_origin_t own;
+        page_origin(c, &own);
+        began = task_begin(root);
+        if (yonder_frame_autofocus_flush(f, may && !ran && way_origin_same(&own, &top), &out)) {
+            pass_after_task(clock);
+            ran = true;
+            s_task_realm = yonder_frame_member(f);
+            task_said(root, true, "focus", &out, began);
+        }
+    }
+    return ran;
+}
+
 // The focus's part of the rendering update (os64_dom_focus_step), the
 // root's and then its frames', each in a task of its own when it lets a
 // focused element go: one that stopped being focusable, or one a removal
 // took that no script's verb answered. Judged again only where a
-// document's version moved. True when one ran.
+// document's version moved. Autofocus's flush comes first
+// (autofocus_steps). True when one ran.
 static bool focus_steps(PassClock *clock)
 {
     yonder_scripts_t *root = g.page.scripts;
     os64_js_outcome_t out;
-    bool ran = false;
+    bool ran = autofocus_steps(clock);
     int64_t began = task_begin(root);
     if (yonder_scripts_focus_step(root, &out)) {
         pass_after_task(clock);
@@ -30182,6 +30277,15 @@ static bool stream_parser(const void *first, size_t n)
 
 static bool stream_open(void);
 
+// A page that ran no script, made its host as it arrives, has its binding
+// made too when an element of it has `autofocus` (doc_has_autofocus).
+static void autofocus_bind(yonder_scripts_t *host, const os64_html_document_t *doc)
+{
+    os64_js_outcome_t out;
+    if (doc_has_autofocus(doc))
+        (void)yonder_scripts_bind(host, &out);
+}
+
 // The parse is over: finish it, build what the page means — adopting the
 // control state the page's scripts already changed — write its standing
 // line, fire DOMContentLoaded, and arrive. `fetch` and `reason` are the
@@ -30238,6 +30342,7 @@ static void stream_finish(os64_fetch_status_t fetch, const char *reason)
             g.stream.state = NULL;
         } else {
             sheets_tell(&g.stream.page);
+            autofocus_bind(g.stream.scripts, doc);
         }
         stream_scripts_entry();
     }

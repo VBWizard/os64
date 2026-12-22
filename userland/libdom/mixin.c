@@ -432,7 +432,7 @@ static JSValue mixin_method(JSContext *ctx, JSValueConst this_value, int argc,
 /* ── Reflected attributes ─────────────────────────────────────────────── */
 
 enum { R_HIDDEN, R_LANG, R_DIR, R_TAB_INDEX, R_URL, R_CLASS_LIST, R_DATASET, R_CONNECTED,
-       R_TYPE, R_DEFER, R_NO_MODULE, R_REL, R_REL_LIST };
+       R_TYPE, R_DEFER, R_NO_MODULE, R_REL, R_REL_LIST, R_AUTOFOCUS };
 
 /* An element that can take focus without a tabindex: its tabIndex reads 0
  * where any other reads -1 (HTML § The tabindex attribute). */
@@ -500,7 +500,7 @@ static JSValue reflect(JSContext *ctx, JSValueConst this_value, int argc,
     const char *name = magic == R_HIDDEN ? "hidden" : magic == R_LANG ? "lang" : magic == R_DIR ? "dir" :
                        magic == R_TAB_INDEX ? "tabindex" : magic == R_CLASS_LIST ? "class" :
                        magic == R_TYPE ? "type" : magic == R_DEFER ? "defer" : magic == R_NO_MODULE ? "nomodule" :
-                       magic == R_REL || magic == R_REL_LIST ? "rel" :
+                       magic == R_REL || magic == R_REL_LIST ? "rel" : magic == R_AUTOFOCUS ? "autofocus" :
                        is_html(self, OS64_HTML_TAG_SCRIPT) || is_html(self, OS64_HTML_TAG_IFRAME) ? "src" : "href";
     if (magic == R_CLASS_LIST || magic == R_REL_LIST) {
         if (!set) return magic == R_CLASS_LIST ? d_class_list(dom, ctx, self) : d_rel_list(dom, ctx, self);
@@ -515,7 +515,7 @@ static JSValue reflect(JSContext *ctx, JSValueConst this_value, int argc,
     const os64_html_attr_t *attr = os64_html_attr(self, name);
     if (!set) {
         switch (magic) {
-        case R_HIDDEN: case R_DEFER: case R_NO_MODULE: return JS_NewBool(ctx, attr != NULL);
+        case R_HIDDEN: case R_DEFER: case R_NO_MODULE: case R_AUTOFOCUS: return JS_NewBool(ctx, attr != NULL);
         case R_DIR: return d_dir_value(ctx, self);
         case R_TAB_INDEX: {
             int32_t index;
@@ -536,7 +536,7 @@ static JSValue reflect(JSContext *ctx, JSValueConst this_value, int argc,
         default: return JS_NewString(ctx, attr != NULL ? attr->value : "");
         }
     }
-    if (magic == R_HIDDEN || magic == R_DEFER || magic == R_NO_MODULE) {
+    if (magic == R_HIDDEN || magic == R_DEFER || magic == R_NO_MODULE || magic == R_AUTOFOCUS) {
         int on = JS_ToBool(ctx, value);
         if (on < 0) return JS_EXCEPTION;
         return set_attribute(dom, ctx, self, name, "", 0, !on);
@@ -1238,6 +1238,7 @@ int d_mixin_install(os64_dom_t *dom, JSContext *ctx)
         // became the attribute hidden="false", which hides.
         {"hidden", R_HIDDEN, true, HTML_ELEMENTS}, {"lang", R_LANG, true, HTML_ELEMENTS},
         {"dir", R_DIR, true, HTML_ELEMENTS}, {"tabIndex", R_TAB_INDEX, true, HTML_OR_SVG},
+        {"autofocus", R_AUTOFOCUS, true, HTML_OR_SVG},
         {"classList", R_CLASS_LIST, true, ELEMENTS}, {"dataset", R_DATASET, false, HTML_OR_SVG},
         {"src", R_URL, true, D_KIND(D_PROTO_SCRIPT)},
         // What a loader sets before it connects a script (`type = 'module'`

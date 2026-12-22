@@ -1375,6 +1375,23 @@ void os64_dom_focus_bare(const os64_html_document_t *doc, const os64_html_node_t
  * inert) is let go with its `blur` and `focusout`, and a removal no
  * script's verb answered is answered, as one task (`*ran`). */
 os64_js_status_t os64_dom_focus_step(os64_dom_t *dom, bool *ran, os64_js_outcome_t *outcome);
+/* AUTOFOCUS (HTML's autofocus candidates): the binding keeps the elements
+ * inserted into its window document with an `autofocus` attribute, in
+ * order, until its flush is done. Owed: some are waiting and the flush is
+ * not done. The flush, at the rendering update, is this binding's share
+ * of its top-level document's: `may` is the host's word that the
+ * top-level document's focus is that document itself (nothing focused in
+ * it or in any frame of it), that it has no target element, that this
+ * document is the top-level one or one of its origin, and that no flush
+ * of that tree is done. With `may` false, or a focus already here, the
+ * candidates are dropped and the flush is done. Else the first candidate
+ * still in the tree that can be focused is focused as a script's focus()
+ * focuses it, in a task (`*ran`), and the flush is done; one gone or not
+ * focusable is passed over. Done stays done for the binding's life. */
+bool os64_dom_autofocus_owed(const os64_dom_t *dom);
+os64_js_status_t os64_dom_autofocus_flush(os64_dom_t *dom, bool may, bool *ran, os64_js_outcome_t *outcome);
+/* Whether the binding's flush is done (os64_dom_autofocus_flush). */
+bool os64_dom_autofocus_done(const os64_dom_t *dom);
 /* How many listeners and event handlers the host's dispatches have called
  * since the binding was made: read before and after a dispatch, it says
  * whether anything heard it, where os64_dom_listens says only that
