@@ -1661,6 +1661,7 @@ static void departure_detach(os64_dom_t *dom)
     dom->options.failed = NULL;
     dom->options.entropy = NULL;
     dom->options.focus = NULL;
+    dom->options.commit = NULL;
     dom->options.host_opaque = NULL;
     os64_memset(&dom->image_provider, 0, sizeof(dom->image_provider));
     os64_memset(&dom->media_provider, 0, sizeof(dom->media_provider));
@@ -1996,6 +1997,7 @@ static void binding_drain(os64_dom_t *dom)
     d_audio_contexts_close(dom);
     d_media_elements_drain(dom);
     d_fullscreen_drain(dom);
+    d_focus_drain(dom);
     d_media_session_drain(dom);
     /* The requests out are cancelled with the host and forgotten. */
     d_fetch_drain(dom);
@@ -2052,6 +2054,7 @@ static void binding_free(os64_dom_t *dom)
     d_media_elements_free(dom);
     d_media_session_free(dom);
     d_fullscreen_free(dom);
+    d_focus_drain(dom);
     d_walkers_free(dom);
     d_ranges_free(dom);
     d_window_index_free(dom);
