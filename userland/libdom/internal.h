@@ -629,10 +629,6 @@ struct os64_dom_cluster {
      * rises by one for each, so a host that saw the same number last time
      * knows no context of the cluster has been removed since. */
     uint64_t frames_removed;
-    /* A person's press made the window's last focus, and no key has come
-     * since (focus.c, FOCUS_VISIBLE's rule): the window's, so every member
-     * reads the one flag. */
-    bool focus_pointer;
 };
 
 struct os64_dom {
@@ -1190,9 +1186,10 @@ struct os64_dom {
      * STATE BITS): whether the window lacks the system's focus (the host's
      * word, os64_dom_window_focus; zero, the default, has it), whether the
      * focused element shows its focus (FOCUS_VISIBLE's rule), whether a
-     * person's press made the last focus with no key since (a binding's
-     * own when it is in no cluster; the cluster's `focus_pointer`
-     * otherwise), and whether a change took the focused element, or the
+     * person's press made this document's last focus with no key since
+     * (each document its own, as in Chrome: m8's frame field focused by
+     * script after a press on the parent's button shows its ring), and
+     * whether a change took the focused element, or the
      * FOCUS_WITHIN chain's foot, out of the tree, owing the fixup. */
     bool focus_window_away, focus_visible, focus_pointer, focus_removed;
     /* The element whose flat-tree inclusive ancestors hold FOCUS_WITHIN

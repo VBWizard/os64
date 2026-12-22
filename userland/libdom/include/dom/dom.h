@@ -1345,8 +1345,9 @@ os64_js_status_t os64_dom_focus_at(os64_dom_t *dom, const os64_html_node_t *node
  * answers. */
 bool os64_dom_focus_adopt(os64_dom_t *dom, const os64_html_node_t *node);
 /* A key the window took for the page (a keydown, a modifier alone, typing
- * into a widget): the last focus is no longer a press's, so a script's
- * focus() shows its ring again (`:focus-visible`, FOCUS.md § 6). */
+ * into a widget): the binding's document's last focus is no longer a
+ * press's, so a script's focus() there shows its ring again
+ * (`:focus-visible`, FOCUS.md § 6). Each document keeps its own. */
 void os64_dom_key_seen(os64_dom_t *dom);
 /* The window's word on whether the binding's document has the system's
  * focus (the window holds it and the keyboard is in this document), true
