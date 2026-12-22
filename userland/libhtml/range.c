@@ -162,9 +162,9 @@ os64_html_range_t *os64_html_range_new(os64_html_document_t *doc)
     os64_html_range_t *r = d_alloc(d, sizeof(*r), &why);
     if (r == NULL)
         return NULL;
-    *r = (os64_html_range_t){.doc = d, .node = {&d->root, &d->root}};
-    hold(d, &d->root);
-    hold(d, &d->root);
+    *r = (os64_html_range_t){.doc = d, .node = {d->pub.document, d->pub.document}};
+    hold(d, d->pub.document);
+    hold(d, d->pub.document);
     r->next = d->ranges;
     if (d->ranges != NULL)
         d->ranges->prev = r;

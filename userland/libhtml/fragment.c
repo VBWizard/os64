@@ -33,7 +33,7 @@ static HDoc *isolated(HDoc *owner, size_t budget, int64_t *why)
             d->charge_group->peak = d->charge_group->bytes;
     }
     d->creation_realm = owner->creation_realm;
-    d->node_document = owner->node_document ? owner->node_document : &owner->root;
+    d->node_document = owner->node_document ? owner->node_document : owner->pub.document;
     d->id = owner->id;
     d->version = owner->version;
     d->max_depth = owner->max_depth;

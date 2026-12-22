@@ -1,0 +1,66 @@
+# WPT's webaudio/the-audio-api/the-constantsourcenode-interface in yonder, at WPT a699fb16767be39ba3e61a8e8b6bef60383f08ee.
+# tools/test_yonder_wpt_host.c says what each section means. [required] and
+# [excluded] are written by hand; tools/test_yonder_wpt_host.sh webaudio/the-audio-api/the-constantsourcenode-interface --update
+# rewrites [passing].
+[required]
+constant-source-basic.html	ConstantSourceNode constructor creates a valid node with correct defaults
+[excluded]
+[passing]
+constant-source-basic.html	ConstantSourceNode constructor creates a valid node with correct defaults
+constant-source-basic.html	ConstantSourceNode start()/stop() should throw correct exceptions per spec
+constant-source-basic.html	context.createConstantSource() creates a ConstantSourceNode with correct defaults
+constant-source-basic.html	context.createConstantSource() node start()/stop() should throw correct exceptions per spec
+constant-source-onended-not-connected.html	ConstantSourceNode fires onended when not connected to the destination
+constant-source-onended.html	ConstantSourceNode onended event fired
+constant-source-output.html	  Automation: ConstantSourceNode after ramp contains only the constant 1.
+constant-source-output.html	  Automation: ConstantSourceNode.linearRamp(1, 0.5) equals [0.5,0.5001666666666666,0.5003333333333333,0.5005,0.5006666666666667,0.5008333333333334,0.501,0.5011666666666666,0.5013333333333333,0.5015,0.5016666666666667,0.5018333333333334,0.502,0.5021666666666667,0.5023333333333333,0.5025...] with an element-wise tolerance of {"absoluteThreshold":0,"relativeThreshold":7.161e-7}.
+constant-source-output.html	  Basic: ConstantSourceNode({offset: 0.5}) is identical to the array [0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5...].
+constant-source-output.html	  Connected param: ConstantSourceNode frames [0, 10) contains only the constant 0.
+constant-source-output.html	  Connected param: ConstantSourceNode frames [10, 6000) equals [1.5446388721466064,1.5920131206512451,1.6374237537384033,1.6807208061218262,1.7217600345611572,1.7604057788848877,1.796529769897461,1.8300120830535889,1.8607418537139893,1.8886170387268066,1.9135453701019287,1.9354437589645386,1.954240322113037,1.9698717594146729,1.9822871685028076,1.9914445877075195...] with an element-wise tolerance of {"absoluteThreshold":0,"relativeThreshold":0}.
+constant-source-output.html	  ConstantSourceNode with stop before start must output silence contains only the constant 0.
+constant-source-output.html	  ConstantSourceNode with stop equal to start  must output silence contains only the constant 0.
+constant-source-output.html	  start/stop: ConstantSourceNode frames [0, 10) contains only the constant 0.
+constant-source-output.html	  start/stop: ConstantSourceNode frames [10, 300) contains only the constant 1.
+constant-source-output.html	  start/stop: ConstantSourceNode frames [300, 6000) contains only the constant 0.
+constant-source-output.html	# AUDIT TASK RUNNER FINISHED: 6 tasks ran successfully.
+constant-source-output.html	# AUDIT TASK RUNNER STARTED.
+constant-source-output.html	< [basic automation] All assertions passed. (total 2 assertions)
+constant-source-output.html	< [connected audioparam] All assertions passed. (total 2 assertions)
+constant-source-output.html	< [constant source] All assertions passed. (total 1 assertions)
+constant-source-output.html	< [start/stop] All assertions passed. (total 3 assertions)
+constant-source-output.html	< [stop before start] All assertions passed. (total 1 assertions)
+constant-source-output.html	< [stop equal to start] All assertions passed. (total 1 assertions)
+constant-source-output.html	Audit report
+constant-source-output.html	Executing "basic automation"
+constant-source-output.html	Executing "connected audioparam"
+constant-source-output.html	Executing "constant source"
+constant-source-output.html	Executing "start/stop"
+constant-source-output.html	Executing "stop before start"
+constant-source-output.html	Executing "stop equal to start"
+ctor-constantsource.html	  context = new OfflineAudioContext(...) did not throw an exception.
+ctor-constantsource.html	  new ConstantSourceNode() threw TypeError: "Expected BaseAudioContext".
+ctor-constantsource.html	  new ConstantSourceNode(1) threw TypeError: "Expected BaseAudioContext".
+ctor-constantsource.html	  new ConstantSourceNode(context, 42) threw TypeError: "Expected options".
+ctor-constantsource.html	  node0 = new ConstantSourceNode(context) did not throw an exception.
+ctor-constantsource.html	  node0 instanceof ConstantSourceNode is equal to true.
+ctor-constantsource.html	  node0.channelCount is equal to 2.
+ctor-constantsource.html	  node0.channelCountMode is equal to max.
+ctor-constantsource.html	  node0.channelInterpretation is equal to speakers.
+ctor-constantsource.html	  node0.numberOfInputs is equal to 0.
+ctor-constantsource.html	  node0.numberOfOutputs is equal to 1.
+ctor-constantsource.html	  node0.offset.value is equal to 1.
+ctor-constantsource.html	# AUDIT TASK RUNNER FINISHED: 3 tasks ran successfully.
+ctor-constantsource.html	# AUDIT TASK RUNNER STARTED.
+ctor-constantsource.html	< [default constructor] All assertions passed. (total 8 assertions)
+ctor-constantsource.html	< [initialize] All assertions passed. (total 1 assertions)
+ctor-constantsource.html	< [invalid constructor] All assertions passed. (total 3 assertions)
+ctor-constantsource.html	Audit report
+ctor-constantsource.html	Executing "default constructor"
+ctor-constantsource.html	Executing "initialize"
+ctor-constantsource.html	Executing "invalid constructor"
+test-constantsourcenode.html	ConstantSourceNode can be constructed
+test-constantsourcenode.html	ConstantSourceNode onended event
+test-constantsourcenode.html	ConstantSourceNode start and stop when work
+test-constantsourcenode.html	ConstantSourceNode stop and start
+test-constantsourcenode.html	ConstantSourceNode with automation
+test-constantsourcenode.html	ConstantSourceNode with no automation

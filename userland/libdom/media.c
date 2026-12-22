@@ -967,7 +967,7 @@ bool os64_dom_media_turn(os64_dom_t *dom)
     struct DMediaElements *s = dom->media_elements;
     if (!d_provider_enter(dom)) return false;
     d_audio_contexts_reap(dom);
-    bool decoded = d_audio_decode_poll(dom);
+    bool audio_ready = d_audio_jobs_poll(dom);
     uint64_t version = os64_html_version(dom->document);
     if (!s->walked || version != s->version) {
         walk(dom);
@@ -981,12 +981,12 @@ bool os64_dom_media_turn(os64_dom_t *dom)
     }
     d_mse_turn(dom);
     d_provider_leave(dom);
-    return s->head != NULL || decoded;
+    return s->head != NULL || audio_ready;
 }
 
 bool os64_dom_media_due(const os64_dom_t *dom)
 {
-    return d_delivery_active(dom) && dom->media_elements != NULL && (dom->media_elements->head != NULL || d_audio_decode_due(dom));
+    return d_delivery_active(dom) && dom->media_elements != NULL && (dom->media_elements->head != NULL || d_audio_jobs_poll(dom));
 }
 
 /* ── The tasks ──────────────────────────────────────────────────────── */
@@ -1035,7 +1035,7 @@ bool os64_dom_media_fire(os64_dom_t *dom, os64_js_outcome_t *outcome)
     if (outcome != NULL) os64_memset(outcome, 0, sizeof(*outcome));
     struct DMediaElements *s = d_delivery_active(dom) ? dom->media_elements : NULL;
     if (outcome == NULL || s == NULL) return false;
-    if (d_audio_decode_due(dom)) return d_audio_decode_fire(dom, outcome);
+    if (d_audio_jobs_poll(dom)) return d_audio_jobs_fire(dom, outcome);
     if (s->head == NULL) return false;
     DMediaTask *t = s->head;
     s->head = t->next;
@@ -1099,6 +1099,36 @@ void d_media_elements_cancel(os64_dom_t *dom)
     if (dom->media_elements == NULL) return;
     for (DMediaElement *m = dom->media_elements->records; m != NULL; m = m->next) session_close(dom, m);
     tasks_drop(dom);
+}
+
+/* The media elements of `document`, which its window has left for another
+ * (a kept window, window_keep.inc): HTML pauses media in a document that
+ * is not fully active. Each is paused, with no event, lets go of its
+ * session, and loses the tasks queued for it: HTML runs no task of a
+ * document that is not fully active. */
+void d_media_elements_leave(os64_dom_t *dom, const os64_html_node_t *document)
+{
+    struct DMediaElements *s = dom->media_elements;
+    if (s == NULL) return;
+    for (DMediaElement *m = s->records; m != NULL; m = m->next)
+        if (os64_html_node_document(m->node) == document) {
+            session_close(dom, m);
+            m->paused = true;
+            m->autoplaying = false;
+        }
+    DMediaTask *last = NULL;
+    for (DMediaTask **at = &s->head; *at != NULL;) {
+        DMediaTask *t = *at;
+        if (t->media == NULL || os64_html_node_document(t->media->node) != document) {
+            last = t;
+            at = &t->next;
+            continue;
+        }
+        *at = t->next;
+        task_leaves(t);
+        task_free(dom, t);
+    }
+    s->tail = last;
 }
 
 void d_media_elements_drain(os64_dom_t *dom)
@@ -2049,15 +2079,12 @@ int d_media_elements_install(os64_dom_t *dom, JSContext *ctx, JSValueConst globa
     if (JS_DefinePropertyValueStr(ctx, global, "Audio", factory, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0)
         return -1;
 
-    /* The media events' handlers, where GlobalEventHandlers puts them; and
-     * onerror on the media element's own prototype, the one element the
-     * binding fires error at (window and Document have theirs from the
-     * report row, and no other element has one). */
+    /* The media events' handlers, where GlobalEventHandlers puts them.
+     * onerror, GlobalEventHandlers' too, is the report row's. */
     JSValueConst holders[] = {global, dom->prototypes[D_PROTO_ELEMENT]->value, dom->prototypes[D_PROTO_DOCUMENT]->value};
     for (int kind = D_EVENT_LOADSTART; kind <= D_EVENT_VOLUMECHANGE; kind++)
         for (size_t i = 0; i < sizeof(holders) / sizeof(holders[0]); i++)
             if (d_event_handler(dom, ctx, holders[i], kind) < 0) return -1;
-    if (d_event_handler(dom, ctx, media, D_EVENT_ERROR) < 0) return -1;
     d_mutation_register(dom, &s->mutations, src_changed);
     if (dom->options.media_source && d_mse_install(dom, ctx, global) < 0) return -1;
     return d_video_install(dom, ctx, global);

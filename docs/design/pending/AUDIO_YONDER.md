@@ -548,7 +548,9 @@ above:
   which yonder's handler walk reads too), so a set is still one value.
   `error` is the existing kind; the media element's prototype has its
   `onerror`, the first element the binding fires `error` at (the rest of
-  HTML's per-element `onerror` stays as LIBDOM.md § Events has it).
+  HTML's per-element `onerror` stays as LIBDOM.md § Events has it). Since
+  2026-12-19 every element has `onerror` from the report row, and the
+  media prototype's own is gone.
 - **The kernel refused nothing, silently**: an object's `DT_NEEDED` list
   was capped at 16 names, and a 17th was dropped without a word, so yonder,
   which names 17 libraries with libmedia, died at its first call into

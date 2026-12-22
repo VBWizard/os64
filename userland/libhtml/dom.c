@@ -605,7 +605,7 @@ static int64_t may_insert(HDoc *d, HNode *parent, HNode *node, HNode *child, boo
         }
     }
 
-    if (!d->pub.is_xml && parent == &d->root) {
+    if (!d->pub.is_xml && parent == d->pub.document) {
         if (element && !is_html(element, OS64_HTML_TAG_HTML))
             return OS64_HTML_ROOT_REQUIRED;
         /* Replacing the html element with anything that brings no element. */
@@ -613,8 +613,8 @@ static int64_t may_insert(HDoc *d, HNode *parent, HNode *node, HNode *child, boo
             return OS64_HTML_ROOT_REQUIRED;
     }
     HDoc *source = d_node_document_owner(node);
-    if (!source->pub.is_xml && node->parent == &source->root && node->kind == ELEMENT &&
-        parent != &source->root)
+    if (!source->pub.is_xml && node->parent == source->pub.document && node->kind == ELEMENT &&
+        parent != source->pub.document)
         return OS64_HTML_ROOT_REQUIRED;     /* moving the html element out of the document */
 
     size_t under = depth_of(parent, steps) + 1, limit = h_depth_limit(d);
@@ -635,7 +635,7 @@ static void landmarks(HDoc *d, uint64_t *steps)
         d->pub.html = d->pub.head = d->pub.body = NULL;
         return;
     }
-    HNode *html = child_of_kind(&d->root, ELEMENT, NULL, steps);
+    HNode *html = child_of_kind(d->pub.document, ELEMENT, NULL, steps);
     if (html)
         d->pub.html = html;
     d->pub.head = d->pub.body = NULL;
@@ -649,7 +649,7 @@ static void landmarks(HDoc *d, uint64_t *steps)
 }
 static bool is_landmark_parent(const HDoc *d, const HNode *n)
 {
-    return n == &d->root || n == d->pub.html;
+    return n == d->pub.document || n == d->pub.html;
 }
 
 /* "Reset the form owner", for the half of a move that takes a node out of
@@ -1417,7 +1417,7 @@ int64_t os64_html_remove(os64_html_document_t *doc, HNode *node)
         return OS64_HTML_BAD_ARGUMENT;
     if (!node->parent)
         return OS64_HTML_OK;
-    if (!d->pub.is_xml && node->parent == &d->root && node->kind == ELEMENT)
+    if (!d->pub.is_xml && node->parent == d->pub.document && node->kind == ELEMENT)
         return OS64_HTML_ROOT_REQUIRED;
     bool touched = is_landmark_parent(d, node->parent);
     HNode *parent = node->parent, *prev = node->prev, *next = node->next;
@@ -1481,7 +1481,7 @@ int64_t os64_html_may_adopt(const os64_html_document_t *destination, const HNode
     if (node->kind == DOCUMENT || os64_html_shadow_host(node))
         return OS64_HTML_HIERARCHY;
     HDoc *from = d_node_document_owner(node);
-    if (!from->pub.is_xml && node->parent == &from->root && node->kind == ELEMENT)
+    if (!from->pub.is_xml && node->parent == from->pub.document && node->kind == ELEMENT)
         return OS64_HTML_ROOT_REQUIRED;
     if (height_of((HNode *)node, NULL) > h_depth_limit(to)) return OS64_HTML_TOO_DEEP;
     return OS64_HTML_OK;
@@ -1594,20 +1594,76 @@ void d_unlink(HDoc *d, HNode *node, uint64_t *steps)
         landmarks(d, steps);
 }
 /* What a finished document promises: it has its `html` element. A parse
- * that ended before it seated one is given the one every document is born
- * with. No control has a form owner yet: the parser ties none before the
- * document has its element. */
-void d_seat_html(HDoc *d)
+ * that ended before it seated one is given the one its parser reserved
+ * for it: the embedded pair's, or an arrival's own (release). No control
+ * has a form owner yet: the parser ties none before the document has its
+ * element. */
+void d_seat_html(HDoc *d, HNode *document, HNode *html)
 {
-    if (child_of_kind(&d->root, ELEMENT, NULL, NULL))
+    if (child_of_kind(document, ELEMENT, NULL, NULL))
         return;
     HSeen seen;
-    d_seen(d, &d->root, &d->html, NULL, &seen);
-    h_attach(d, &d->root, NULL, &d->html);
+    d_seen(d, document, html, NULL, &seen);
+    h_attach(d, document, NULL, html);
     d_version_advance(d);
     if (d->disturbed)
         landmarks(d, NULL);
-    d_tell_placed(d, &d->root, &d->html, NULL, NULL, &seen, true);
+    d_tell_placed(d, document, html, NULL, NULL, &seen, true);
+}
+
+/* THE PROMOTE (html.h). Whether `p` is `doc`'s arrival parser, not yet
+ * promoted, and neither fed nor ended. Reads only. Being the arena's
+ * `arrival` is the whole of the parser's test: the constructor sets it
+ * only in an arena whose own parser is closed, on a second parser that is
+ * never `made`, and the promote clears it. Input is the whole of the
+ * begun test: a write needs a script, and work, errors and a refusal all
+ * come of input. */
+int64_t os64_html_document_may_promote(const os64_html_document_t *doc, const os64_html_parser_t *p)
+{
+    const HDoc *d = (const HDoc *)doc;
+    if (!d || !p || d->arrival != p || p->status->input_bytes || p->ended)
+        return OS64_HTML_BAD_ARGUMENT;
+    return OS64_HTML_OK;
+}
+/* The arrival's document becomes the arena's and its parser the arena's
+ * parser. The status moves: what the arena block said of the document it
+ * held is replaced by the arrival's (nothing yet, as the test above
+ * requires), and the block's own goes. The document left behind keeps its
+ * mode on its own node, where a made document's is read. No node moves, so
+ * no listener is told; the log is emptied after the version moves, so every
+ * reader rebuilds from the document the arena now has. */
+int64_t os64_html_document_promote(os64_html_document_t *doc, os64_html_parser_t *p)
+{
+    int64_t verdict = os64_html_document_may_promote(doc, p);
+    if (verdict != OS64_HTML_OK)
+        return verdict;
+    HDoc *d = (HDoc *)doc;
+    os64_html_document_t *block = p->status;
+    d->pub.document->quirks = (uint8_t)d->pub.quirks;
+    d->pub.document = p->root;
+    d->pub.html = p->html;
+    d->pub.head = block->head;
+    d->pub.body = block->body;
+    d->pub.quirks = block->quirks;
+    d->pub.refusal = block->refusal;
+    d->pub.truncated = block->truncated;
+    d->pub.charset = block->charset;
+    d->pub.charset_unsupported = block->charset_unsupported;
+    d->pub.charset_late_meta = block->charset_late_meta;
+    d->pub.input_bytes = block->input_bytes;
+    d->pub.work = block->work;
+    d->pub.parse_errors = block->parse_errors;
+    for (size_t i = 0; i < H_ARRAY(d->pub.first_errors); i++)
+        d->pub.first_errors[i] = block->first_errors[i];
+    p->status = &d->pub;
+    h_free(d, block);
+    d->writers--;
+    d->arrival = NULL;
+    d->parser = p;
+    d_version_advance(d);
+    log_lost(d);
+    d->iframe_placed++;
+    return OS64_HTML_OK;
 }
 
 /* ── New nodes ───────────────────────────────────────────────────────── */

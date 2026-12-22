@@ -105,10 +105,11 @@ typedef struct DActiveEvent { struct DActiveEvent *previous; JSValue value; } DA
 /* The wrappers' prototypes, one per kind of node the binding tells apart
  * (node.c's d_node_install builds the chain). An HTML element is an
  * HTML_ELEMENT, or one of the HTML kinds when it has one of its own; an
- * element in the SVG namespace has the SVG family, with graphics/geometry
- * prototypes refined by svg_geometry.c; an element of another namespace
- * is an ELEMENT. A text node is a TEXT and a comment a COMMENT, each under
- * CHARACTER_DATA, which no node is itself. ATTR is Attr's, which is a Node
+ * element in the SVG namespace is an SVG, its wrapper's prototype refined
+ * to its tag's interface by svg_geometry.c from the name-only table's
+ * (name_only.c); an element of another namespace is an ELEMENT. A text
+ * node is a TEXT and a comment a COMMENT, each under CHARACTER_DATA,
+ * which no node is itself. ATTR is Attr's, which is a Node
  * and no tree node: no Node member is installed on it, and it shadows
  * every one with its own answer (attr.c). A kind comes after the kind it
  * inherits, which is the order the prototypes are made in. */
@@ -137,7 +138,15 @@ enum {
 __extension__ typedef unsigned __int128 d_kinds_t;
 _Static_assert(D_PROTO_COUNT <= 128, "a set of prototype kinds is one d_kinds_t");
 #define D_KIND(kind) ((d_kinds_t)1 << (kind))
-/* The wrapper's base family; SVG graphics refine its prototype separately. */
+/* The rows of the table of interfaces that are a name and no more
+ * (name_only.c), and the SVG tag names with an interface of their own
+ * (svg_geometry.c); each file asserts its table's length. A row index fits
+ * a uint8_t. */
+#define D_NAME_ONLY_ROWS 96
+#define D_SVG_TAGS 63
+_Static_assert(D_NAME_ONLY_ROWS <= 256, "a name-only row is a uint8_t");
+/* The wrapper's base family; an SVG element's prototype is refined
+ * separately (d_svg_prototype). */
 int d_node_kind(const os64_html_node_t *node);
 /* Its nodeType (node.c): libhtml's kind, a CDATA section's 4. */
 int d_node_type(const os64_html_node_t *node);
@@ -193,7 +202,13 @@ int d_proto_parent(int kind);
  * step fires them (webanimation.c); a media element's by the media row,
  * whose media turn fires them, with ERROR's (media.c); fullscreenchange's
  * and fullscreenerror's by the Fullscreen API's row, whose view-step turn
- * fires them (fullscreen.c).
+ * fires them (fullscreen.c); the CSS transition events' and the four
+ * legacy webkit types' by Web Animations' install too (webanimation.c;
+ * whether anything makes a transition event is DEBTS.md's CSS
+ * transitions row's to say).
+ * A legacy webkit type is never made: a trusted event of its standard
+ * twin is offered by that name where nothing heard it by its own
+ * (event.c § THE LEGACY TYPES).
  * READYSTATECHANGE, VISIBILITYCHANGE and PRERENDERINGCHANGE are the
  * document's alone: HTML gives them an IDL property on Document and no
  * content attribute, so no element's on<type> attribute is a handler for
@@ -216,7 +231,10 @@ enum {
     D_EVENT_LOADEDMETADATA, D_EVENT_LOADEDDATA, D_EVENT_CANPLAY, D_EVENT_CANPLAYTHROUGH, D_EVENT_PLAYING,
     D_EVENT_WAITING, D_EVENT_SEEKING, D_EVENT_SEEKED, D_EVENT_ENDED, D_EVENT_DURATIONCHANGE, D_EVENT_TIMEUPDATE,
     D_EVENT_PLAY, D_EVENT_PAUSE, D_EVENT_RATECHANGE, D_EVENT_VOLUMECHANGE,
-    D_EVENT_FULLSCREENCHANGE, D_EVENT_FULLSCREENERROR, D_EVENT_COUNT
+    D_EVENT_FULLSCREENCHANGE, D_EVENT_FULLSCREENERROR,
+    D_EVENT_TRANSITIONRUN, D_EVENT_TRANSITIONSTART, D_EVENT_TRANSITIONEND, D_EVENT_TRANSITIONCANCEL,
+    D_EVENT_WEBKIT_ANIMATIONSTART, D_EVENT_WEBKIT_ANIMATIONEND, D_EVENT_WEBKIT_ANIMATIONITERATION,
+    D_EVENT_WEBKIT_TRANSITIONEND, D_EVENT_COUNT
 };
 /* The UI event interfaces (event.c, 0f's P8): UI Events' UIEvent and the
  * interfaces that inherit it, HTML's SubmitEvent, which inherits Event,
@@ -258,6 +276,8 @@ typedef struct DValueMore {
      * `link`'s CSSStyleSheet: made when first asked for, and made again
      * once that one Detaches (sheets.c, rules.c). */
     DQuery *style_sheets;
+    /* A document's `all`, made at its first read ([SameObject], all.c). */
+    DQuery *all;
     DValue *sheet;
     /* A constructed CSSStyleSheet's own entry: its text (adopted.c). */
     struct DSheetText *constructed;
@@ -381,6 +401,10 @@ struct DQuery {
     /* A NodeList (as_node_list): its entries are reached by index alone,
      * with no named properties, whatever its kind. */
     bool node_list;
+    /* Set while a caller asks the engine for the object's ordinary own
+     * properties alone: the exotic answers none of its own
+     * (d_all_names). */
+    bool ordinary_only;
     /* The next of its form's RadioNodeLists (DValue.radio_lists). */
     DQuery *radio_next;
 };
@@ -528,6 +552,10 @@ struct os64_dom_context {
     uint64_t generation;
     size_t charged_bytes;
     bool discarded;
+    /* The host made it showing a frame's born about:blank, whose first
+     * same-origin document may keep its window (dom/frames.h § A FRAME'S
+     * FIRST DOCUMENT); any commit through it and its discard clear it. */
+    bool initial;
     /* A child made through the door: its iframe and the binding whose
      * document held it at creation, with a counted node hold on the element
      * so a removed iframe stays readable until the link is let go. Both NULL
@@ -659,12 +687,14 @@ struct os64_dom {
     size_t audio_sample_bytes;
     os64_dom_web_audio_provider_t web_audio;
     const os64_dom_audio_live_t *audio_live;
+    const os64_dom_audio_graph_t *audio_graph;
     os64_dom_audio_source_duration_fn audio_source_duration;
     const os64_dom_audio_decode_t *audio_decode;
     struct DAudioDecode *audio_jobs;
     uint64_t audio_decode_owner;
-    struct DLiveContext *audio_contexts;
+    struct DAudioContext *audio_contexts;
     uint32_t audio_handle_id;
+    uint64_t audio_collect_after;
     os64_dom_image_provider_t image_provider;
     os64_dom_draw_image_fn draw_image_observer;
     void *draw_image_opaque;
@@ -692,7 +722,11 @@ struct os64_dom {
     /* A range's text rects (range.c). */
     os64_dom_text_rects_provider_t text_rects;
     void *text_rects_opaque;
-    DValue *svg_graphics_proto, *svg_geometry_proto;
+    /* The name-only interfaces' prototypes, by row (name_only.c), and the
+     * row each SVG tag with an interface of its own is made as, by the
+     * tag's place in svg_geometry.c's table. */
+    DValue *name_only[D_NAME_ONLY_ROWS];
+    uint8_t svg_tag_rows[D_SVG_TAGS];
     /* ShadowRoot's and HTMLSlotElement's prototypes, refining a shadow
      * root's DocumentFragment kind and a slot's HTMLElement kind (shadow.c);
      * NULL with the surface off. */
@@ -1136,16 +1170,23 @@ struct os64_dom {
     const struct garb_effect **wa_index_fx;
     size_t wa_index_n;
     DValue *wa_timeline, *wa_event_prototype, *wa_promise_then;
-    /* CSS animations (CSSAnimation and the CSS animation events): the
-     * host's (count NULL for none); the ones the last step saw, for their
-     * events; CSSAnimation's prototype and AnimationEvent's. */
+    /* CSS animations and transitions (CSSAnimation and the CSS animation
+     * and transition events): the host's (count NULL for none); the
+     * animations and the transitions the last step saw, for their events;
+     * CSSAnimation's prototype, AnimationEvent's and TransitionEvent's. */
     os64_dom_css_animations_t wa_css;
     struct DWaSeen *wa_seen;
     size_t wa_nseen, wa_seen_cap;
+    struct DWaTrSeen *wa_tr_seen;
+    size_t wa_tr_nseen, wa_tr_seen_cap;
     uint32_t wa_css_pass;
     uint64_t wa_css_version;            /* the host's version as the last step read it */
     bool wa_css_listening;              /* whether the last step heard a CSS animation event's listener */
-    DValue *wa_css_prototype, *wa_css_event_prototype;
+    bool wa_tr_listening;               /* and a transition event's */
+    bool wa_tr_pending;                 /* the last step listed a transition with no start yet */
+    uint64_t wa_tr_unlisted;            /* os64_dom_transitions_unlisted */
+    uint64_t wa_tr_listed;              /* the highest transition id a step has listed (tr_step) */
+    DValue *wa_css_prototype, *wa_tr_prototype, *wa_css_event_prototype, *wa_transition_event_prototype;
     DIdle *idle;
     size_t idle_count, idle_cap, idle_head, idle_split, idle_live, idle_runnable;
     uint32_t idle_handle;
@@ -1231,6 +1272,18 @@ struct os64_dom {
      * address (DCensus, classic.c). */
     void (*member_miss)(void *opaque, const char *interface, const char *name, bool statics);
     void *member_miss_opaque;
+    /* The listing census's hook (os64_dom_set_member_listed), which names
+     * what it hears from the same table. */
+    void (*member_listed)(void *opaque, const char *interface, bool statics);
+    void *member_listed_opaque;
+    /* The question census's hooks (os64_dom_set_global_asked,
+     * os64_dom_set_member_asked): what a page asked and found missing, apart
+     * from what its lookups missed; the member one names what it hears from
+     * the same table. */
+    void (*global_asked)(void *opaque, const char *name);
+    void *global_asked_opaque;
+    void (*member_asked)(void *opaque, const char *interface, const char *name, bool statics);
+    void *member_asked_opaque;
     struct DCensus *census;
     uint32_t census_count;
     /* The Window's name index (window_index.inc), NULL until a named lookup
@@ -1346,8 +1399,25 @@ int d_global_miss_heard(os64_dom_t *, JSContext *, JSAtom name);
  * off, for an object the census does not watch, or for a symbol or an
  * index; -1 with an exception pending when the text cannot be made. */
 int d_member_miss_heard(os64_dom_t *, JSContext *, JSValueConst object, JSAtom name);
+/* Whether the script reading has its census on, for a forward that tells
+ * the census its own miss: the binding of `any`'s cluster whose realm is
+ * the nearest script's on the stack (JS_GetNearestScriptContext) has its
+ * global-miss hook set. `ctx` is the context the read runs in, a builtin's
+ * when another window's builtin read, so it names no reader. True with no
+ * script on the stack, a host's own read; false for a script of no binding
+ * of the cluster. No allocation, no engine entry. */
+bool d_census_script_listens(const os64_dom_t *any, JSContext *);
 /* The member census's table, given back (binding_free; no engine call). */
 void d_member_census_free(os64_dom_t *);
+/* A kept window's mark for its new document (classic.c says how). */
+int d_census_room(os64_dom_t *dom, struct DCensus **room, char **name, uint32_t *room_count);
+void d_census_room_free(os64_dom_t *dom, struct DCensus *room, char *name);
+void d_census_mark_document(os64_dom_t *dom, JSContext *ctx, struct DCensus *room, char *name, uint32_t room_count);
+/* Every census hook of a departing binding cleared and its table given
+ * back, with no engine call: libdom's handlers stay on its context, where
+ * each finds its hook NULL, and a window proxy this realm made is still
+ * answered for the window it names now (classic.c § THE MEMBER CENSUS). */
+void d_member_census_detach(os64_dom_t *);
 void d_window_proxy_drain(os64_dom_t *);
 os64_dom_t *d_window_proxy_target(JSValueConst);
 JSValue d_window_identity(os64_dom_t *, JSContext *);
@@ -1496,6 +1566,10 @@ DValue *d_retain(os64_dom_t *dom, JSContext *ctx, JSValue value);
  * must still be the registry's head, nothing retained since, and its value
  * is freed with it. */
 void d_unretain(os64_dom_t *dom, JSContext *ctx, DValue *entry);
+/* The same for a plain retained value anywhere in the registry (a walk,
+ * for a rare caller): one no wrapper, listener or node record hangs on,
+ * which nothing else names. Absent, nothing is done. */
+void d_unretain_found(os64_dom_t *dom, JSContext *ctx, DValue *entry);
 /* An entry's DValueMore to read: its own, or an empty one when it has
  * none. Never written through. */
 extern const DValueMore d_no_more;
@@ -1649,6 +1723,9 @@ void d_adopted_mark(JSRuntime *rt, const DValueMore *more, JS_MarkFunc *mark);
 int d_point_install(os64_dom_t *, JSContext *, JSValueConst);
 int d_point_dictionary(JSContext *, JSValueConst, double out[4]);
 bool d_svg_geometry_node(const os64_html_node_t *);
+/* The prototype an SVG element's wrapper takes: its tag's interface's,
+ * exact in case, or SVGElement's for any other name; any other node's
+ * kind's (d_node_kind). */
 JSValueConst d_svg_prototype(os64_dom_t *, const os64_html_node_t *);
 /* Shadow trees' surface (shadow.c, SHADOW_DOM.md § 7): the two prototypes,
  * made at creation when the surface is on (NULL otherwise); the prototype
@@ -1671,7 +1748,20 @@ const char *d_shadow_name(size_t index);
 /* Whether a custom element definition lists "shadow" in disabledFeatures
  * (custom.c). */
 bool d_custom_disables_shadow(os64_dom_t *dom, const os64_html_node_t *element);
-int d_svg_geometry_prototypes(os64_dom_t *, JSContext *);
+/* The interfaces that are a name and no more (name_only.c, LIBDOM.md
+ * § The name-only interfaces): every row's prototype, made with the
+ * binding's node prototypes, switch on or off, so a wrapper's chain is
+ * the same either way; the Modern Web's row, which makes their interface
+ * objects and window properties; a row by name (-1 for none); and a row's
+ * prototype by name, undefined for none. */
+int d_name_only_prototypes(os64_dom_t *, JSContext *);
+int d_name_only_install(os64_dom_t *, JSContext *, JSValueConst);
+int d_name_only_row(const char *name);
+JSValueConst d_name_only_prototype(const os64_dom_t *, const char *name);
+/* Each SVG tag's row (svg_geometry.c), after d_name_only_prototypes; and
+ * the Modern Web's row that gives SVGGeometryElement.prototype its
+ * isPointInFill. */
+int d_svg_prototypes(os64_dom_t *, JSContext *);
 int d_svg_geometry_install(os64_dom_t *, JSContext *, JSValueConst);
 int d_geometry_install(os64_dom_t *dom, JSContext *ctx);
 /* An HTML element's geometry snapshot through the provider, the work
@@ -1708,6 +1798,13 @@ void d_timer_cancel(os64_dom_t *dom, uint32_t id);
 int d_timer_page(os64_dom_t *dom, JSContext *ctx, JSValueConst function, JSValueConst argument);
 void d_window_free(os64_dom_t *dom);
 int d_event_kind(const char *type);
+/* os64_dom_listens for a kind (dom.h), read by index: a listener or a
+ * handler for it anywhere in the cluster, since its count stays with the
+ * binding that owned its target when it was set and an adoption can carry
+ * the target into another member's document, or a content attribute for
+ * it in this binding's document, read from the tree where it sits; or the
+ * same for its legacy twin when it has one. */
+bool d_event_listens(os64_dom_t *dom, int kind);
 /* A handler slot noticed in a content attribute must keep its place among
  * the listeners a script added before the attribute was set. */
 int d_handler_attribute_set(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node,
@@ -1795,6 +1892,20 @@ JSValue d_event_new_proto(os64_dom_t *dom, JSContext *ctx, JSValueConst prototyp
  * does before it reads the members of its own. */
 JSValue d_event_construct(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *argv,
                           JSValueConst prototype);
+/* CSS's two event interfaces, AnimationEvent (CSS Animations 1 § 4.1)
+ * and TransitionEvent (CSS Transitions 1 § 6.1): three members each, kept
+ * in the event's own record and read by getters on the interface's
+ * prototype, as other browsers keep them. */
+enum { D_CSS_EVENT_NONE, D_CSS_EVENT_ANIMATION, D_CSS_EVENT_TRANSITION };
+/* Make `event` one of `interface`'s (D_CSS_EVENT_ANIMATION or
+ * D_CSS_EVENT_TRANSITION) with its animationName or propertyName `name`,
+ * its elapsedTime and its pseudoElement. 0, or -1 with an exception
+ * pending. */
+int d_css_event_set(os64_dom_t *dom, JSContext *ctx, JSValueConst event, int interface, const char *name,
+                    size_t name_len, double elapsed, const char *pseudo, size_t pseudo_len);
+/* `interface`'s three getters on `prototype`. 0, or -1 with an exception
+ * pending. */
+int d_css_event_members(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype, int interface);
 /* One event the host dispatches as one task, as os64_dom_dispatch does: at
  * `node`, at window (both NULL), or at `plain`, a plain event target's
  * entry. `make` builds the Event inside the task (its own prototype and
@@ -1950,6 +2061,10 @@ enum {
  * a fieldset's listed elements (d_listed) among its descendants. SHEETS is
  * a document's style sheets, by libpage's rule (os64_page_names_sheet),
  * whose entries are each node's CSSStyleSheet (d_sheet), not the node.
+ * DOCUMENT_ALL is every element of a document, in tree order, and
+ * ALL_NAMED those of them that supply `named` to it (all.c,
+ * d_all_named_match): document.all and the collection a lookup of a name
+ * two or more elements supply answers.
  * The table kinds (0f's P6b, d_table_query): TBODIES a table's tbody
  * children; TABLE_ROWS a table's rows, its tr children and its sections'
  * (thead, tbody, tfoot children of it), the thead's first and the tfoot's
@@ -1959,7 +2074,8 @@ enum {
 enum { D_QUERY_GENERIC, D_QUERY_IMAGES, D_QUERY_FORMS, D_QUERY_LINKS, D_QUERY_SCRIPTS, D_QUERY_CONTROLS,
        D_QUERY_DOCUMENT_NAMES,
        D_QUERY_CLASSES, D_QUERY_NAME, D_QUERY_OPTIONS, D_QUERY_SELECTED_OPTIONS, D_QUERY_LABELS,
-       D_QUERY_FIELDSET, D_QUERY_SHEETS, D_QUERY_WINDOW_NAMES, D_QUERY_TBODIES, D_QUERY_TABLE_ROWS, D_QUERY_SECTION_ROWS,
+       D_QUERY_FIELDSET, D_QUERY_SHEETS, D_QUERY_WINDOW_NAMES, D_QUERY_DOCUMENT_ALL, D_QUERY_ALL_NAMED,
+       D_QUERY_TBODIES, D_QUERY_TABLE_ROWS, D_QUERY_SECTION_ROWS,
        D_QUERY_CELLS, D_QUERY_AREAS };
 /* The live HTMLCollection of a table kind (above) that `owner` has,
  * made once ([SameObject]) and kept on its entry; NULL with an exception
@@ -2019,6 +2135,32 @@ JSValue d_special_collection(os64_dom_t *dom, JSContext *ctx, const os64_html_no
                              const char *named, const DValue *keeper);
 JSValue d_classic_collection(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, unsigned kind);
 int d_classic_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
+/* document.all (all.c, HTML § 2.6.2.1): the HTMLAllCollection class, its
+ * prototype and Document.prototype's `all`, in both profiles. */
+int d_all_install(os64_dom_t *dom, JSContext *ctx);
+/* The class of document.all's objects, registered by d_all_install. */
+JSClassID d_all_class(void);
+/* Whether `node` supplies `name` to a document's `all`: an element whose
+ * id is `name`, or an "all"-named HTML element whose name attribute is. */
+bool d_all_named_match(const os64_html_node_t *node, const char *name);
+/* Whether an element of document.all supplies `name` (a supported property
+ * name), found by a scan that stops at the first. The caller has refreshed
+ * the query. */
+bool d_all_supplied(const DQuery *query, const char *name);
+/* What document.all answers for a name (its named getter's value): null
+ * for none or the empty name, the element when one supplies it, else a new
+ * live HTMLCollection of all of them, made in the document's realm. The
+ * caller has refreshed the query. */
+JSValue d_all_named(DQuery *query, JSContext *ctx, const char *name);
+/* document.all's own keys: its indices, then its visible names in tree
+ * order, unenumerable, leaving out a name the object holds as an ordinary
+ * own property, which the engine lists itself. The caller has refreshed
+ * the query. */
+int d_all_names(DQuery *query, JSContext *ctx, JSValueConst object, JSPropertyEnum **table, uint32_t *length);
+/* d_collection whose object is of class `id` (d_collection's is
+ * HTMLCollection's). */
+JSValue d_collection_of_class(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *root, bool descendants,
+                              bool elements, const char *name, const DValue *keeper, JSClassID id);
 /* NEVER SWALLOW A RUNTIME'S FAILURE. Whether the exception pending may be
  * taken (JS_GetException) and replaced, discarded or handed to a page: false
  * once the runtime has failed or its budget says stop (an interrupt at its
@@ -2052,6 +2194,7 @@ int d_history_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 int d_window_objects_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 /* The view's records freed, after the engine (os64_dom_free). */
 void d_view_free(os64_dom_t *dom);
+void d_snapshot_forget(os64_dom_t *dom);
 int d_storage_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 int d_performance_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 /* PerformanceObserver (performance.c): the row, after performance's; the
@@ -2060,6 +2203,8 @@ int d_performance_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
  * of the registered list. */
 int d_performance_observers_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 void d_performance_loaded(os64_dom_t *dom, os64_js_outcome_t *outcome);
+DValue *d_performance_entry_fresh(os64_dom_t *dom, JSContext *ctx, const char *url);
+DValue *d_performance_entry_swap(os64_dom_t *dom, DValue *fresh);
 void d_performance_drain(os64_dom_t *dom);
 void d_performance_free(os64_dom_t *dom);
 int d_url_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
@@ -2117,9 +2262,9 @@ uint32_t d_pdf_list_length(const os64_dom_t *dom, bool plugins);
 JSValue d_pdf_list_item(os64_dom_t *dom, JSContext *ctx, bool plugins, uint32_t index);
 JSValue d_pdf_list_named(os64_dom_t *dom, JSContext *ctx, bool plugins, const char *name);
 void d_audio_contexts_reap(os64_dom_t *dom);
-bool d_audio_decode_poll(os64_dom_t *);
-bool d_audio_decode_due(const os64_dom_t *);
-bool d_audio_decode_fire(os64_dom_t *, os64_js_outcome_t *);
+void d_audio_sweep(os64_dom_t *dom);
+bool d_audio_jobs_poll(const os64_dom_t *);
+bool d_audio_jobs_fire(os64_dom_t *, os64_js_outcome_t *);
 bool d_is_array_buffer(JSValueConst value);
 void d_audio_contexts_close(os64_dom_t *dom);
 int d_audio_context_install(os64_dom_t *, JSContext *, JSValueConst global);
@@ -2149,6 +2294,7 @@ int d_media_elements_install(os64_dom_t *dom, JSContext *ctx, JSValueConst globa
  * VideoPlaybackQuality. */
 int d_video_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 void d_media_elements_cancel(os64_dom_t *dom);
+void d_media_elements_leave(os64_dom_t *dom, const os64_html_node_t *document);
 void d_media_elements_drain(os64_dom_t *dom);
 /* The Fullscreen API (fullscreen.c; dom/fullscreen.h is the host's side):
  * its row, its turn in the view step (one queued event or promise a call;
@@ -2157,6 +2303,9 @@ void d_media_elements_drain(os64_dom_t *dom);
 int d_fullscreen_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 bool d_fullscreen_step(os64_dom_t *dom, os64_js_outcome_t *outcome);
 void d_fullscreen_drain(os64_dom_t *dom);
+/* Whether an element is fullscreen, is asked to be, or a fullscreen task
+ * is queued. */
+bool d_fullscreen_held(const os64_dom_t *dom);
 void d_fullscreen_free(os64_dom_t *dom);
 void d_media_elements_free(os64_dom_t *dom);
 /* For the media session (media_session.c): the page's AUDIBLE elements
@@ -2469,9 +2618,16 @@ void d_writers_abandon(os64_dom_t *dom);
  * (`name`). `constructor` makes an instance, given new.target, and refuses
  * a call without `new` (JS_CFUNC_constructor); NULL makes an Illegal
  * constructor. `parent`, when an object, is the parent interface's object,
- * which this one inherits. JS_EXCEPTION when it could not be made. */
+ * which this one inherits. JS_EXCEPTION when it could not be made.
+ * d_interface_tagged is the same with Symbol.toStringTag's key given
+ * (d_string_tag_key's), for a caller making many: the key is read off the
+ * global's Symbol before any page has run, JS_ATOM_NULL when it cannot be
+ * read, and the caller frees it. */
 JSValue d_interface_new(JSContext *ctx, const char *name, int length, JSCFunction *constructor,
                         JSValueConst prototype, JSValueConst parent);
+JSValue d_interface_tagged(JSContext *ctx, JSAtom tag, const char *name, int length, JSCFunction *constructor,
+                           JSValueConst prototype, JSValueConst parent);
+JSAtom d_string_tag_key(JSContext *ctx);
 /* A string's text exactly as the engine holds it, as UTF-8 with a NUL a
  * byte like any other and, unless `scalar`, a lone surrogate as the
  * three bytes the engine writes for it (WTF-8): what JS_NewStringLen
@@ -2705,6 +2861,7 @@ struct DRequest {
     void (*depart)(os64_dom_t *, DRequest *); /* native bookkeeping, no author callbacks */
     bool headed;                /* its head came: the body is under way */
     bool asked;                 /* the host has been asked for more and has not answered */
+    bool cut;                   /* cancelled with its producer by a keep, its failure queued (d_requests_cut) */
     JSValue held[3];            /* C-held: the registry's fourth list, drain releases them */
 };
 DRequest *d_request_start(os64_dom_t *dom, JSContext *ctx, const os64_dom_request_t *request, DAnswer answer);
@@ -2712,6 +2869,13 @@ DRequest *d_request_find(os64_dom_t *dom, uint32_t token);
 /* Forgets a request: cancels it with the host when it is still out
  * (`cancel`), releases what it held and frees it. */
 void d_request_end(os64_dom_t *dom, DRequest *request, bool cancel);
+/* A KEPT WINDOW'S REQUESTS (window_keep.inc): each request out is cancelled
+ * with its producer, whose answers for it are discarded from then on, and
+ * its failure is queued on `reserved[i]` (d_message_reserve), in the order
+ * the requests were made, to come in a task of its own through the door a
+ * producer's network error comes through. *used says how many of `count`
+ * were taken; false, with nothing done, when the requests outnumber them. */
+bool d_requests_cut(os64_dom_t *dom, DMessage **reserved, size_t count, size_t *used);
 /* Asks the host for the next bytes of a headed request's body, unless it
  * has been asked already (the network's `more`). */
 void d_request_more(os64_dom_t *dom, DRequest *request);
@@ -2827,6 +2991,7 @@ int d_options_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 /* The text controls' selection members and the window's Selection
  * (selection.c, 0f's P2 core). */
 int d_selection_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
+DValue *d_selection_fresh(os64_dom_t *dom, JSContext *ctx);
 /* `len` bytes of UTF-8 in UTF-16 code units, the unit a script counts a
  * string's length in (selection.c). */
 uint32_t d_utf16_length(const char *text, size_t len);
@@ -2861,6 +3026,12 @@ bool d_tree_precedes(const os64_html_node_t *a, const os64_html_node_t *b);
  * (d_insert, d_remove, d_replace) and at the next creation; d_ranges_free
  * releases the rest, before the document goes. */
 int d_ranges_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
+/* A kept window's new Selection's range holder (window_keep.inc): made
+ * beforehand, retained (*out NULL with no ranges or no Selection; -1 on no
+ * memory, with an exception pending), then swapped in, which starts the
+ * direction over and answers the old holder for the caller to let go. */
+int d_ranges_holder_fresh(os64_dom_t *dom, JSContext *ctx, DValue **out);
+DValue *d_ranges_holder_swap(os64_dom_t *dom, DValue *fresh);
 const char *d_ranges_name(size_t index);
 /* The context a fragment parse takes when it has no element of its own to
  * take (insertAdjacentHTML, createContextualFragment; mixin.c). NULL with
@@ -2921,6 +3092,9 @@ void d_adopted_free(os64_dom_t *dom, DValue *entry);
  * moved for a change of its rules (adopted.c). */
 const char *d_sheet_text(const DValue *entry, size_t *length, uint64_t *key, uint64_t *generation);
 void d_sheet_text_changed(DValue *entry);
+/* A constructed sheet's constructor document (CSSOM): the window's
+ * document when the sheet was made, held for the sheet's life. */
+const os64_html_node_t *d_sheet_document(const DValue *entry);
 /* Every root adopting the constructed sheet `entry` touched, in every
  * member of the cluster (adopted.c), as d_sheet_root_touch touches. */
 void d_adopters_touch(os64_dom_t *dom, const DValue *entry);
@@ -3281,6 +3455,13 @@ void d_message_far_end(os64_dom_t *dom);
 typedef void (*DMessageTask)(os64_dom_t *dom, JSValueConst held, uint32_t token, os64_js_outcome_t *outcome);
 int d_message_task(os64_dom_t *dom, JSContext *ctx, const char *kind, DMessageTask run, JSValueConst held,
                    uint32_t token);
+/* The same task in two steps, for a caller that may not allocate when it
+ * posts: a queue node made beforehand (NULL on no memory), then posted,
+ * holding nothing, or freed unposted (NULL is ignored). */
+DMessage *d_message_reserve(os64_dom_t *dom);
+void d_message_reserved_post(os64_dom_t *dom, DMessage *message, const char *kind, DMessageTask run,
+                             uint32_t token);
+void d_message_reserved_free(os64_dom_t *dom, DMessage *message);
 void d_idle_drain(os64_dom_t *dom);
 void d_idle_free(os64_dom_t *dom);
 /* MessageEvent (event.c): the interface, and one made for a dispatch:

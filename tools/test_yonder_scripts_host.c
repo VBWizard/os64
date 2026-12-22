@@ -48,21 +48,21 @@ static int64_t host_frame_request(int64_t handle, uint32_t flags)
 #include "os64/conf.h"
 #include <sys/wait.h>
 #include <unistd.h>
+#include <time.h>
 extern os64_image_status_t image_decode_gif(const uint8_t *,size_t,os64_image_t *);
 extern os64_image_status_t fixture_gif_sequence_decode(const uint8_t *,size_t,os64_image_sequence_t **);
 extern void fixture_gif_sequence_free(os64_image_sequence_t *);
 extern const os64_image_frame_t *fixture_gif_sequence_frame(const os64_image_sequence_t *);
 extern os64_image_status_t fixture_gif_sequence_default(const os64_image_sequence_t *,os64_image_t *);
 extern os64_image_status_t fixture_gif_sequence_next(os64_image_sequence_t *);
-/* media.h, hosted: there is no sound here (libmedia, its threads and
- * /dev/audio are the OS's). A session never opens, which the element sees
- * as its network error, so the rest is never reached; libdom's own suite
- * (tools/test_dom_media.inc) plays the element against a fake host. */
+/* Offline Web Audio uses the real render worker. The host polls for
+ * transitions between turns and has no encoded audio decoder or device.
+ * Media element sessions use the fakes below. */
 const os64_dom_audio_decode_t yonder_audio_decode_ops = {0};
 void yonder_audio_decode_init(int64_t window, uint32_t bit) { (void)window; (void)bit; }
 void yonder_audio_decode_shutdown(void) {}
-const os64_dom_audio_live_t yonder_audio_live_ops = {0};
-void yonder_audio_source_duration(void *source, double input_frames) { (void)source; (void)input_frames; }
+static void offline_ready(void) {}
+
 void yonder_media_start(const yonder_media_env_t *env) { (void)env; }
 void yonder_media_stop(void) {}
 /* Unless `fake_media_on`: then a session opens and plays, a long clip
@@ -8555,6 +8555,7 @@ static uint32_t *stand_in_shot(void) {
 #include "test_yonder_svg_images.inc"
 #include "test_yonder_canvas.inc"
 #include "test_yonder_animation.inc"
+#include "test_yonder_transitions.inc"
 #include "test_yonder_data_pictures.inc"
 #include "test_yonder_picture_sizes.inc"
 #include "test_yonder_image_cache.inc"
@@ -9081,6 +9082,34 @@ static char *classic_source(const char *directory, const char *name)
     check(read==(size_t)length,"consumer source reads");
     return source;
 }
+
+static bool frames_js(const char *code);
+
+/* tools/pages/document-all.html, the file itself, in the window's own
+ * profile and with Modern Web off: its checks all pass, and the list its
+ * template-shaped binding shows or hides is laid out. Where document.all is
+ * missing the binding takes an undefined value for it, the cleaner answers
+ * its placeholder, and the list is hidden. */
+static void document_all_page_cases(void)
+{
+    char *html = classic_source("tools/pages", "document-all.html");
+    if (!html) return;
+    for (unsigned off = 0; off <= 1; ++off) {
+        probe_modern_off = off;
+        probe_page(html, true);
+        probe_modern_off = false;
+        script_turn();
+        const char *verdict = probe_text_of("verdict");
+        check(probe_text_is("verdict", "ALL PASS"), off ? "document.all page passes, Modern Web off"
+                                                         : "document.all page passes");
+        if (!probe_text_is("verdict", "ALL PASS")) fprintf(stderr, "document.all page: %s\n", verdict ? verdict : "(none)");
+        check(flow_box_for(g.page.tree, probe_id("results")) != NULL,
+              off ? "document.all page lays out its list, Modern Web off" : "document.all page lays out its list");
+        probe_drop();
+    }
+    free(html);
+}
+
 static void web_audio_page_cases(void)
 {
     char *html = classic_source("tools/pages", "web-audio-buffer.html");
@@ -9096,8 +9125,97 @@ static void web_audio_page_cases(void)
         probe_drop();
         check(s_audio_sample_bytes == 0, "leaving the page releases its audio samples");
     }
-    s_web_audio = false;
     free(html);
+    html = classic_source("tools/pages", "web-audio-lifetime.html");
+    if (html) {
+        probe_page(html, true);
+        script_turn(); // Install the page listener before dispatching the click.
+        check(frames_js("document.getElementById('start').click()"), "start audio capacity checks inside dispatch");
+        for (unsigned i=0; i<30 && probe_text_is("result","Checking"); ++i) {
+            now_ms += 5;
+            script_turn();
+        }
+        check(probe_text_is("result","PASS"), "Web Audio lifetime and heap pressure page");
+        if (!probe_text_is("result","PASS")) fprintf(stderr,"lifetime: %s\n",probe_text_of("result"));
+        if (getenv("YONDER_WEB_AUDIO_TIMINGS")) fprintf(stderr,"%s\n",probe_text_of("report"));
+        probe_drop();
+        free(html);
+    }
+    yonder_audio_graph_init(offline_ready);
+    probe_page("<p id=out>waiting</p>", true);
+    // Both sources are scheduled for frame 256. Assign a before
+    // rendering and b at frame 128. Check PCM and event order.
+    check(frames_js("const c=new OfflineAudioContext(1,384,48000), a=c.createBufferSource(), b=c.createBufferSource();"
+                    "const clip=c.createBuffer(1,1,48000);clip.getChannelData(0)[0]=1;"
+                    "let ends='', paused;a.onended=()=>ends+='a';b.onended=()=>ends+='b';"
+                    "for(const s of [a,b]){s.connect(c.destination);s.start(256/48000)}"
+                    "a.buffer=clip;"
+                    "c.suspend(128/48000).then(()=>{paused=ends;b.buffer=clip;c.resume()});"
+                    "c.startRendering().then(buf=>{const pcm=buf.getChannelData(0);"
+                    "const ok=paused==='b'&&ends==='ba'&&pcm[255]===0&&pcm[256]===1&&pcm[257]===0;"
+                    "document.getElementById('out').textContent=ok?'ok':'bad'});"),
+          "assign buffers after start on either side of the first render quantum");
+    for (unsigned i=0; i<300 && probe_text_is("out","waiting"); ++i) {
+        media_turn();
+        script_turn();
+        nanosleep(&(struct timespec){.tv_nsec=1000000}, NULL);
+    }
+    check(probe_text_is("out","ok"), "an empty source ends at first render and cannot be revived at the pause");
+    probe_drop();
+    check(!s_audio_sample_bytes, "late buffer assignment releases its samples");
+    html = classic_source("tools/pages", "web-audio-offline.html");
+    if (html) {
+        probe_page(html, true);
+        for (unsigned i = 0; i < 2000 && probe_text_is("result", "Rendering"); ++i) {
+            media_turn();
+            script_turn();
+            nanosleep(&(struct timespec){.tv_nsec=1000000}, NULL);
+        }
+        check(probe_text_is("result", "PASS"), "offline page completes through the worker and Window");
+        if (!probe_text_is("result", "PASS")) fprintf(stderr, "render: %s\n", probe_text_of("result"));
+        if (getenv("YONDER_WEB_AUDIO_SAMPLES")) printf("%s\n", probe_text_of("samples"));
+        probe_drop();
+        check(!s_audio_sample_bytes, "offline page releases acquired and rendered buffers");
+        free(html);
+    }
+    if (s_frames_switch) {
+        probe_page("<p id=out>waiting</p><iframe id=f></iframe>", true);
+        frames_turn();
+        yonder_scripts_activate(g.page.scripts);
+        check(frames_js("const w=document.getElementById('f').contentWindow;"
+                        "const out=document.getElementById('out'), live=new w.AudioContext();"
+                        "out.textContent=live.state;live.resume().then(()=>{out.textContent=live.state;live.close()});")
+              && probe_text_is("out","suspended"), "a parent gesture does not activate the child context");
+        Page *child = g.page.first_child;
+        check(child && page_host(child), "live child Window has an input host");
+        if (child) yonder_scripts_activate(page_host(child));
+        now_ms += 120; // Let the pending resume retry after the frame's gesture.
+        for (unsigned i=0; i<8 && probe_text_is("out","suspended"); ++i) { media_turn(); script_turn(); }
+        check(probe_text_is("out","running"), "child activation settles resume and starts its live context");
+        check(frames_js("document.getElementById('out').textContent='waiting'"), "reset render result");
+        check(frames_js("const f=document.getElementById('f'), w=f.contentWindow;"
+                        "const c=new w.OfflineAudioContext(1,257,44100), t=c.createConstantSource();"
+                        "t.connect(c.destination);t.start();c.startRendering().then(b=>"
+                        "document.getElementById('out').textContent=b.getChannelData(0)[256]===1?'child':'bad');"),
+              "start a child Window render");
+        for (unsigned i=0; i<300 && probe_text_is("out","waiting"); ++i) {
+            media_turn();
+            script_turn();
+            nanosleep(&(struct timespec){.tv_nsec=1000000}, NULL);
+        }
+        check(probe_text_is("out","child"), "deliver samples from a child Window");
+        check(frames_js("const f=document.getElementById('f'), w=f.contentWindow;"
+                        "const c=new w.OfflineAudioContext(1,4096,44100);"
+                        "c.startRendering().then(()=>document.getElementById('out').textContent='stale');"
+                        "f.remove();document.body.appendChild(document.createElement('iframe'));"),
+              "remove frame with a pending render");
+        frames_turn();
+        for (unsigned i=0; i<8; ++i) { media_turn(); script_turn(); }
+        check(probe_text_is("out","child"), "retired Window cannot deliver into its replacement");
+        probe_drop();
+        check(!s_audio_sample_bytes, "child teardown releases private render planes");
+    }
+    s_web_audio = false;
 }
 static void classic_downloaded_cases(void)
 {
@@ -9288,7 +9406,6 @@ static void hover_batch_cases(void)
     }
 }
 
-#include <time.h>
 static double hover_seconds(void)
 {
     struct timespec ts;clock_gettime(CLOCK_MONOTONIC,&ts);
@@ -9752,6 +9869,54 @@ static void diag_forget_key_case(void) {
     yonder_diag_render(d,text,sizeof(text));
     check(strstr(text,"\nscript profile: now\n")==NULL && strstr(text,"\nscript profile reading 1: then\n")!=NULL,
           "diag: forgetting a key exactly keeps the lines that begin with it");
+    yonder_diag_free(d);
+}
+/* The listing fact (yonder_diag_listed): one plain line after the others,
+ * grown in place, the objects in the order first listed; past the table,
+ * and for a name it cannot hold, the listings are `others`. Neither a token
+ * nor the verdict's. */
+static void diag_listed_case(void) {
+    yonder_diag_t *d=yonder_diag_new("http://fixture.test/",1,0);
+    static char text[16384];
+    yonder_diag_render(d,text,sizeof(text));
+    check(strstr(text,"listed")==NULL,"diag: a page that listed nothing has no listed line");
+    yonder_diag_fact(d,"a fact","here");
+    yonder_diag_listed(d,"Window");
+    yonder_diag_render(d,text,sizeof(text));
+    check(strstr(text,"\nverdict: clean\n")!=NULL && strstr(text,"\na fact: here\nlisted: Window 1\n")!=NULL,
+          "diag: a listing is a plain line after the others, and the page stays clean");
+    yonder_diag_listed(d,"Navigator");
+    yonder_diag_listed(d,"Window");
+    yonder_diag_listed(d,"Notification::");
+    yonder_diag_listed(d,"Window");
+    yonder_diag_render(d,text,sizeof(text));
+    const char *line=strstr(text,"\nlisted: ");
+    static const char grown[]="\nlisted: Window 3, Navigator 1, Notification:: 1\n";
+    check(line!=NULL && !strncmp(line,grown,sizeof(grown)-1) &&
+          strstr(line+1,"\nlisted: ")==NULL,
+          "diag: the line grows in place, each object counted, in the order first listed");
+    char name[16], wide[YONDER_DIAG_LISTED_NAME+1];
+    /* The wide name comes while the table has room, so its length alone
+     * is what makes it one of the others. */
+    memset(wide,'W',sizeof(wide)-1); wide[sizeof(wide)-1]='\0';
+    yonder_diag_listed(d,wide);
+    for(int i=3;i<YONDER_DIAG_LISTED_MAX;i++) { snprintf(name,sizeof(name),"I%d",i); yonder_diag_listed(d,name); }
+    yonder_diag_listed(d,"Further");
+    yonder_diag_listed(d,"Further");
+    yonder_diag_listed(d,"I3");
+    yonder_diag_render(d,text,sizeof(text));
+    snprintf(name,sizeof(name),", I%d 1, ",YONDER_DIAG_LISTED_MAX-1);
+    line=strstr(text,"\nlisted: ");
+    const char *end=line!=NULL ? strchr(line+1,'\n') : NULL;
+    check(end!=NULL && end-line>10 && !strncmp(end-10,", others 3",10) && strstr(line,", I3 2, ")!=NULL &&
+          strstr(line,name)!=NULL && strstr(text,"Further")==NULL && strstr(text,"WWWW")==NULL &&
+          strstr(text,"verdict: clean")!=NULL,
+          "diag: past the table, and for a name it cannot hold, the listings are others, never named");
+    yonder_diag_free(d);
+    d=yonder_diag_new("http://fixture.test/",1,0);
+    yonder_diag_listed(d,wide);
+    yonder_diag_render(d,text,sizeof(text));
+    check(strstr(text,"\nlisted: others 1\n")!=NULL,"diag: listings with no object the record can name are a line all the same");
     yonder_diag_free(d);
 }
 /* Past the lines the record can tell apart, it says there are more and
@@ -10318,38 +10483,116 @@ static void diag_page_cases(void) {
     loop_drop();
     check(has(diag_file("/tmp/diag",name),"\nwritten: when the page was left\n"),"diag: leaving rewrites the file");
 
-    /* typeof noSuchGlobal: recorded, and the page's path unchanged. */
+    /* typeof noSuchGlobal: recorded, and the page's path unchanged. The
+     * page's question, `in`, is a line of its own kind beside the reads'. */
     loop_page("<p id=out>x</p><script>document.getElementById('out').textContent="
         "String('noSuchGlobal' in window)+' '+typeof noSuchGlobal+' '+(window.noSuchGlobal===undefined)+' '+(self.noSuchGlobal===undefined)</script>");
     check(loop_settle() && probe_text_is("out","false undefined true true"),
         "diag: the page that asks for noSuchGlobal sees what it always saw");
     yonder_diag_file_name(g.page.diag,name,sizeof(name)); text=diag_file("/tmp/diag",name);
-    check(has(text,"\nverdict: 1 MISSING\nMISSING global noSuchGlobal (3)\n") && !has(text,"global self"),
+    check(has(text,"\nverdict: 2 MISSING\n") && has(text,"\nMISSING global noSuchGlobal (3)\n") && !has(text,"global self"),
         "diag: `typeof noSuchGlobal`, `window.noSuchGlobal` and `self.noSuchGlobal` are one MISSING line counting all three asks");
-    check(!strcmp(g.badge_text,"MISSING 1") && !g.badge.hidden,"diag: the badge shows the file's own token and count");
+    check(has(text,"\nMISSING asked-global noSuchGlobal (1)\n"),
+        "diag: `'noSuchGlobal' in window` is an asked-global line of its own, with its own count");
+    check(!strcmp(g.badge_text,"MISSING 2") && !g.badge.hidden,"diag: the badge shows the file's own token and count");
     loop_drop();
 
     /* navigator.noSuchMember and its kin: `member:` lines, counted once a
-     * name, the page's path unchanged; a name a page made up, an element's
+     * name, the page's path unchanged, the page's question (`in`) a line of
+     * its own kind; a name a page made up, an element's
      * and a found member are not lines. With the frames' switch on, the
      * page's location is an object that forwards its lookups; either way
      * it is heard for itself and not for an object made over it, a symbol
-     * or an index. */
+     * or an index. `then`, which a promise resolved with navigator asks of
+     * it, is no line (scripts.c's member_left_out). */
     loop_page("<p id=out>x</p><script>var a=[navigator.noSuchMember,navigator.noSuchMember,Navigator.noSuchStatic,"
         "screen.MAX_THING,navigator._mine,navigator.$x,navigator.my_flag,document.body.noSuchMember,navigator.userAgent,"
         "location.noSuchPlace,location['noSuchPlace'],Object.create(location).noSuchOther,location[Symbol.iterator],"
-        "location[7],location.href,String(location)];"
+        "location[7],location.href,String(location)];Promise.resolve(navigator);'then' in screen;"
         "document.getElementById('out').textContent=String('noSuchMember' in navigator)+' '+typeof a[0]+' '+typeof a[9]</script>");
     check(loop_settle() && probe_text_is("out","false undefined undefined"),
         "diag: the page that asks navigator and its location for what they lack sees what it always saw");
     yonder_diag_file_name(g.page.diag,name,sizeof(name)); text=diag_file("/tmp/diag",name);
-    bool members=has(text,"\nverdict: 4 MISSING\n") && has(text,"\nMISSING member Navigator.noSuchMember (2)\n") &&
+    bool members=has(text,"\nverdict: 5 MISSING\n") && has(text,"\nMISSING member Navigator.noSuchMember (2)\n") &&
+          has(text,"\nMISSING asked-member Navigator.noSuchMember (1)\n") &&
           has(text,"\nMISSING member Navigator::noSuchStatic (1)\n") && has(text,"\nMISSING member Screen.MAX_THING (1)\n") &&
           has(text,"\nMISSING member Location.noSuchPlace (2)\n") && !has(text,"noSuchOther") &&
-          !has(text,"_mine") && !has(text,"$x") && !has(text,"my_flag") && !has(text,"HTML");
-    check(members,"diag: a member the platform's object lacks is a member: line, a made-up name and an element's are none");
+          !has(text,"_mine") && !has(text,"$x") && !has(text,"my_flag") && !has(text,"HTML") && !has(text,".then");
+    check(members,"diag: a member the platform's object lacks is a member: line; a made-up name, an element's and "
+          "`then`, read or asked, are none");
     if(!members) fprintf(stderr,"%s\n",text);
     loop_drop();
+
+    /* A name-only interface (libdom/name_only.c) is the census's like any
+     * other on window: a read and a question on its prototype, and a read
+     * on its constructor, are lines by its name; its element's read is
+     * none, as no element's is. With the frames' switch on, a binding with
+     * an origin makes EventTarget.prototype an exotic object (libdom's
+     * d_global_prototype), and the engine's field read hands a read whose
+     * chain passes it over to it with the prototype kept as the receiver,
+     * which libjs patch 0064 hears as the prototype's own miss: each line
+     * is the same either way. */
+    loop_page("<p id=out>x</p><svg><circle id=c /></svg><script>"
+        "var a=[SVGCircleElement.prototype.cx,'r' in SVGCircleElement.prototype,SVGCircleElement.noSuchStatic,"
+        "document.getElementById('c').cx,SVGLength.prototype.unitType];"
+        "document.getElementById('out').textContent=a.map(String).join(' ')</script>");
+    check(loop_settle() && probe_text_is("out","undefined false undefined undefined undefined"),
+        "diag: the page that reads an SVG interface's missing members sees what it always saw");
+    yonder_diag_file_name(g.page.diag,name,sizeof(name)); text=diag_file("/tmp/diag",name);
+    bool svg=has(text,"\nverdict: 4 MISSING\n") &&
+        has(text,"\nMISSING member SVGLength.unitType (1)\n") &&
+        has(text,"\nMISSING asked-member SVGCircleElement.r (1)\n") &&
+        has(text,"\nMISSING member SVGCircleElement::noSuchStatic (1)\n") &&
+        has(text,"\nMISSING member SVGCircleElement.cx (1)\n");
+    check(svg,"diag: an SVG interface's prototype and constructor are named SVGCircleElement, its element's read is none");
+    if(!svg) fprintf(stderr,"%s\n",text);
+    loop_drop();
+
+    /* An instance of a platform interface is heard as its interface (libjs
+     * patch 0064, libdom's classic.c § THE INSTANCES), a read and a
+     * question alike; a style declaration and a plain object are not, and
+     * `then`, which a promise resolved with the navigator or a context asks
+     * of it, is no line (scripts.c's member_left_out). */
+    loop_page("<p id=out>x</p><script>var c=document.createElement('canvas').getContext('2d');"
+        "var a=[c.zzInstCanvas,'zzInstAsked' in c,new URL('http://a.test/').zzInstUrl,new EventTarget().zzInstTarget,"
+        "document.body.style.zzInstStyle,{}.zzInstPlain];Promise.resolve(navigator);Promise.resolve(c);"
+        "document.getElementById('out').textContent=a.map(String).join(' ')</script>");
+    check(loop_settle() && probe_text_is("out","undefined false undefined undefined undefined undefined"),
+        "diag: the page that reads instances for what they lack sees what it always saw");
+    yonder_diag_file_name(g.page.diag,name,sizeof(name)); text=diag_file("/tmp/diag",name);
+    bool instances=has(text,"\nverdict: 4 MISSING\n") &&
+        has(text,"\nMISSING member CanvasRenderingContext2D.zzInstCanvas (1)\n") &&
+        has(text,"\nMISSING asked-member CanvasRenderingContext2D.zzInstAsked (1)\n") &&
+        has(text,"\nMISSING member URL.zzInstUrl (1)\n") && has(text,"\nMISSING member EventTarget.zzInstTarget (1)\n") &&
+        !has(text,"zzInstStyle") && !has(text,"zzInstPlain") && !has(text,".then");
+    check(instances,"diag: an instance's miss is a line by its interface; a style's, a plain object's and `then` are none");
+    if(!instances) fprintf(stderr,"%s\n",text);
+    loop_drop();
+
+    /* With the frames' switch on, a page's script reading its frame's window
+     * is heard by the frame's census, and the frame's window shares the
+     * page's record: a read, a question, and its navigator's read, made by
+     * a timer once the frame is there and counted in the record written at
+     * departure. With it off the frame is a stand-in with no window. */
+    if (s_frames_switch) {
+        loop_page("<p id=out>x</p><iframe id=f></iframe><script>setTimeout(function(){"
+            "try{var w=document.getElementById('f').contentWindow;"
+            "var a=[w.zzCrossGlobal,'zzCrossAsked' in w,w.navigator.zzCrossMember];"
+            "document.getElementById('out').textContent=a.map(String).join(' ')}"
+            "catch(e){document.getElementById('out').textContent='threw '+e}},50)</script>");
+        check(loop_settle() && g.page.first_child!=NULL,"diag: frames on, a page with a frame arrives");
+        bool turned=true;
+        for(int i=0;i<5 && probe_text_is("out","x");i++){ now_ms+=100; turned=script_turn() && turned; (void)loop_settle(); }
+        check(turned && probe_text_is("out","undefined false undefined"),
+            "diag: frames on, the page that reads its frame's window for what it lacks sees what it always saw");
+        yonder_diag_file_name(g.page.diag,name,sizeof(name));
+        loop_drop();
+        text=diag_file("/tmp/diag",name);
+        bool across=has(text,"\nMISSING global zzCrossGlobal (1)\n") && has(text,"\nMISSING asked-global zzCrossAsked (1)\n") &&
+            has(text,"\nMISSING member Navigator.zzCrossMember (1)\n");
+        check(across,"diag: frames on, a read and a question of the frame's window are its census's lines, in the page's record");
+        if(!across) fprintf(stderr,"%s\n",text);
+    }
 
     /* A dying script, and a timer that dies after the page arrived. */
     loop_page("<p id=out>x</p><script>nothere();</script>"
@@ -10370,6 +10613,48 @@ static void diag_page_cases(void) {
     text=diag_file("/tmp/diag",name);
     check(has(text,"\nverdict: 1 MISSING, 2 FAILED\n") && has(text,"FAILED script http://fixture.test/final#timer-1: TypeError"),
         "diag: the timer's death is in the departure write");
+
+    /* A page's QUESTIONS (libjs patch 0063): each form that answers no is
+     * an `asked-global` or `asked-member` line, a global whatever its name,
+     * a member only when the platform could have it, a constructor's as
+     * `Interface::name`; a question answered yes, or an own question about a
+     * name the prototype has, is none. A name both read and asked is two
+     * lines, each with its own count. Its LISTINGS are the `listed:` fact,
+     * grown when a later listing comes, and no part of the verdict or the
+     * badge. */
+    loop_page("<p id=out>x</p><script>var r=['nothereAsked' in window,Reflect.has(self,'nothereAsked'),"
+        "globalThis.hasOwnProperty('nothereAsked'),Object.hasOwn(window,'nothereAsked'),"
+        "Object.getOwnPropertyDescriptor(window,'nothereAsked'),Reflect.getOwnPropertyDescriptor(top,'nothereAsked'),"
+        "window.propertyIsEnumerable('nothereAsked'),'nothereAsked' in navigator,navigator.hasOwnProperty('nothereAsked'),"
+        "'_mine' in navigator,'$asked' in window,navigator.hasOwnProperty('userAgent'),'userAgent' in navigator,"
+        "Object.keys(window).length>0,Object.keys(navigator).length,Object.getOwnPropertyNames(Navigator).length>0,"
+        "navigator.nothereAsked===undefined,window.nothereAsked===undefined,'nothereStatic' in Navigator,"
+        "Navigator.hasOwnProperty('my_flag')];"
+        "setTimeout(function(){for(var k in navigator){}},50);"
+        "document.getElementById('out').textContent=r.map(String).join(' ')</script>");
+    check(loop_settle() && probe_text_is("out","false false false false undefined undefined false false false false false "
+                                                "false true true 0 true true true false false"),
+        "diag: the page that asks window and navigator what they lack sees what it always saw");
+    yonder_diag_file_name(g.page.diag,name,sizeof(name)); text=diag_file("/tmp/diag",name);
+    bool asks=has(text,"\nverdict: 6 MISSING\n") && has(text,"\nMISSING asked-global nothereAsked (7)\n") &&
+        has(text,"\nMISSING asked-member Navigator.nothereAsked (2)\n") && has(text,"\nMISSING asked-global $asked (1)\n") &&
+        has(text,"\nMISSING asked-member Navigator::nothereStatic (1)\n") &&
+        !has(text,"_mine") && !has(text,"my_flag") && !has(text,"userAgent") &&
+        has(text,"\nlisted: Window 1, Navigator 1, Navigator:: 1\n");
+    check(asks,"diag: each question that answers no is an asked- line, a constructor's by `::`, a made-up member is "
+        "none, and the listings are one listed: line");
+    if(!asks) fprintf(stderr,"%s\n",text);
+    check(has(text,"\nMISSING member Navigator.nothereAsked (1)\n") && has(text,"\nMISSING global nothereAsked (1)\n") &&
+          !has(text,"MISSING global $asked") && !has(text,"MISSING member Navigator::nothereStatic"),
+        "diag: a name read and asked is two lines, each counting its own; a name only asked is no read's line");
+    check(!strcmp(g.badge_text,"MISSING 6"),"diag: the badge counts the MISSING lines of both kinds, not the listings");
+    now_ms=300;
+    check(script_turn(),"diag: the timer that lists navigator fires on the shown page");
+    loop_drop();
+    text=diag_file("/tmp/diag",name);
+    check(has(text,"\nlisted: Window 1, Navigator 2, Navigator:: 1\n") && has(text,"\nverdict: 6 MISSING\n"),
+        "diag: a later listing grows the same line, and the verdict stands");
+    if(!has(text,"\nlisted: Window 1, Navigator 2, Navigator:: 1\n")) fprintf(stderr,"%s\n",text);
 
     /* A canvas by its kind; a skipped property. A module script runs now
      * (modules.c), and an import map registers (importmap.c): neither is
@@ -13965,6 +14250,7 @@ static void diag_cases(void) {
     diag_style_case();
     diag_lost_distinct_case();
     diag_forget_key_case();
+    diag_listed_case();
     picture_tick_cases();
     picture_text_cases();
     round_picture_glass_cases();
@@ -17071,6 +17357,33 @@ static void frames_load_drop(void) {
     pool_open=false; g.pool=NULL;
     fake_fetch_reset();
 }
+/* A frame's document.all read from its parent (libdom/all.c): the object is
+ * the frame's, made in its realm whichever side reads it first, the same
+ * object from both sides, and a name two of its elements share answers a
+ * collection of the frame's realm, as Chrome 159 answers. */
+static void document_all_frame_cases(void) {
+    if (!s_frames_switch) return;
+    fake_answer(NULL,"https://fixture.test/all-frame.html",200,"Content-Type: text/html\r\n",
+                "<a name=pair></a><img name=pair><p id=one></p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=all-frame.html></iframe>","https://fixture.test/page",true);
+    frames_turn();
+    (void)frames_load_settle(NULL);
+    static const char want[]="true,true,true,true,true,true,true,true,true,true";
+    check(frames_js("var f=document.getElementById('a'),fd=f.contentDocument,fw=f.contentWindow,"
+                    "r=[fd.all instanceof fw.HTMLAllCollection,!(fd.all instanceof HTMLAllCollection),fd.all===fd.all,"
+                    "fw.eval('document.all')===fw.eval('document.all'),fd.all===fw.eval('document.all'),"
+                    "Object.getPrototypeOf(fd.all.pair)===fw.HTMLCollection.prototype,"
+                    "Object.getPrototypeOf(fd.all.namedItem('pair'))===fw.HTMLCollection.prototype,"
+                    "Object.getPrototypeOf(fd.all('pair'))===fw.HTMLCollection.prototype,"
+                    "fd.all.one instanceof fw.HTMLParagraphElement,"
+                    "fw.eval('Object.getPrototypeOf(document.all.pair)===HTMLCollection.prototype')];"
+                    "document.getElementById('out').textContent=r.join()"),
+          "document.all in a frame: the parent's script runs");
+    check(probe_text_is("out",want),"document.all in a frame: the frame's object and its realm, from both sides");
+    if (!probe_text_is("out",want)) fprintf(stderr,"document.all in a frame: %s\n",probe_text_of("out"));
+    frames_load_drop();
+}
+
 /* The unseen canvases' list (unseen_canvas_keep) is the program's and
  * lives as long as it does: freed at the end for the heap's count. */
 static void unseen_canvases_release(void) {
@@ -20938,6 +21251,7 @@ static void frames_layout_round(bool measure) {
 #include "test_yonder_frames_fonts.inc"
 #include "test_yonder_frames_geometry.inc"
 #include "test_yonder_frames_modules.inc"
+#include "test_yonder_frames_keep.inc"
 
 /* A FRAME'S LOAD, ITS RULES AT THE EDGES: the wake, the queue's order, a
  * page departing, the pool breaking, and the ends a load meets at every
@@ -21317,15 +21631,16 @@ static void frames_load_rules_cases(void) {
     }
 
     /* THE COMMIT REFUSED A WINDOW: the frame's window on about:blank holds
-     * the last the cluster gives, so its commit's new binding is refused;
+     * the last the cluster gives, so its commit's new binding (its document
+     * of another origin, so the window is not kept for it) is refused;
      * it goes on windowless, showing its document, with one FAILED line,
      * and the hook refuses at once after. Twice, the heap counted after the
      * first: the window keeps what the first refusal uses. */
     for (int pass=0;pass<2;pass++) {
         size_t before=live;
         probe_script_memory=(size_t)512<<20;       /* yonder's default script_memory_mb */
-        fake_answer(NULL,"https://fixture.test/same.html",200,html_type,"<p id=x>same</p>");
-        frames_load_page("<p id=out>-</p><iframe id=s src=same.html></iframe>","https://fixture.test/page",true);
+        fake_answer(NULL,"https://a.test/same.html",200,html_type,"<p id=x>same</p>");
+        frames_load_page("<p id=out>-</p><iframe id=s src=https://a.test/same.html></iframe>","https://fixture.test/page",true);
         probe_script_memory=0;
         script_turn(); frames_turn();
         check(frames_js("window.S=document.getElementById('s').contentWindow;var got=1;"
@@ -21335,7 +21650,7 @@ static void frames_load_rules_cases(void) {
               "frames windowless: the cluster's windows spent, one of them the frame's on about:blank");
         (void)frames_load_settle(NULL);
         Page *s=frames_of(&g.page,"s");
-        check(s!=NULL && s->load==NULL && os64_streq(s->way.url,"https://fixture.test/same.html") &&
+        check(s!=NULL && s->load==NULL && os64_streq(s->way.url,"https://a.test/same.html") &&
               os64_streq(frames_text_in(s,"x"),"same") && s->frame_windowless && s->frame_host==NULL &&
               frames_record_count("not admitted")==1,
               "frames windowless: a commit refused its window goes on without one, its document shown, one FAILED line");
@@ -21525,7 +21840,7 @@ static size_t frames_member_counts(void) {
         Page *a=frames_of(&g.page,"a");
         yonder_scripts_t *m=a!=NULL ? yonder_frame_member(a->frame_host) : NULL;
         check(m!=NULL && m!=g.page.scripts && yonder_scripts_alive(m) && os64_streq(yonder_scripts_url(m),"about:blank") &&
-              yonder_scripts_serial(m)==a->serial && a->serial!=g.page.serial &&
+              yonder_scripts_document_serial(m)==a->serial && yonder_scripts_window_serial(m)==a->serial && a->serial!=g.page.serial &&
               yonder_scripts_diag(m)==yonder_scripts_diag(g.page.scripts) &&
               yonder_scripts_execution_ms(m)==yonder_scripts_execution_ms(g.page.scripts) &&
               yonder_scripts_blobs(m)==yonder_scripts_blobs(g.page.scripts) &&
@@ -22264,11 +22579,17 @@ int main(void)
          * frame takes alone; =nav a frame's navigations alone; =modules a
          * frame's modules and import maps alone; =motion a frame's
          * animations alone; =fonts a frame's web fonts alone, and
-         * =fonts-cost what page_fonts and a text measure cost, and =left a
-         * frame's request answered after its realm retired. */
+         * =fonts-cost what page_fonts and a text measure cost, =left a
+         * frame's request answered after its realm retired, =keep a
+         * frame's first document in the window it was born with, and =all
+         * a frame's document.all read from its parent. */
         const char *only = getenv("YONDER_FRAMES_ONLY");
         if (os64_streq(only,"input")) {
             frames_input_cases();
+        } else if (os64_streq(only,"all")) {
+            document_all_frame_cases();
+        } else if (os64_streq(only,"keep")) {
+            frames_keep_cases();
         } else if (os64_streq(only,"modules")) {
             frames_module_cases();
         } else if (os64_streq(only,"nav")) {
@@ -22461,6 +22782,16 @@ int main(void)
         printf("yonder animation: %u checks, %u failures\n",checks,failures);
         return failures ? 1 : 0;
     }
+    if(getenv("YONDER_TRANSITIONS_ONLY")) {
+        transitions_window_cases();
+        transitions_event_cases();
+        transitions_object_cases();
+        os64_text_font_release(probe_font);
+        check(os64_text_destroy(probe_text)==OS64_FONT_OK,"transitions: text released");
+        check(live==0,"transitions: heap empty");
+        printf("yonder transitions: %u checks, %u failures\n",checks,failures);
+        return failures ? 1 : 0;
+    }
     if(getenv("YONDER_INTERFACE_ONLY")) {
         interface_font_cases();
         os64_text_font_release(probe_font);
@@ -22533,6 +22864,9 @@ int main(void)
     }
     pointer_window_cases();
     animation_window_cases();
+    transitions_window_cases();
+    transitions_event_cases();
+    transitions_object_cases();
     classic_browser_cases();
     address_key_cases();
     interface_font_cases();
@@ -22543,6 +22877,8 @@ int main(void)
     node_census_cases();
     fairness_cases();
     web_audio_page_cases();
+    document_all_page_cases();
+    document_all_frame_cases();
     mse_switch_cases();
     media_failure_cases();
     layout_profile_cases();
@@ -22664,6 +23000,7 @@ int main(void)
     frames_navigation_review_cases();
     frames_input_cases();
     frames_motion_cases();
+    frames_keep_cases();
     os64_text_font_release(probe_font);
     check(os64_text_destroy(probe_text)==OS64_FONT_OK,"all layout text released");
     yonder_canvas_keeps_free(g.canvas_keeps); g.canvas_keeps=NULL;
