@@ -979,7 +979,9 @@ int64_t os64_html_normalize(os64_html_document_t *doc, os64_html_node_t *node);
  *
  * OS64_HTML_SHADOW_DECLARATIVE marks a root a declarative template made
  * (os64_html_parse_fragment_declarative); `attach_shadow` refuses it as
- * an option, so only the parser sets it. `shadow_declarative` reads it and
+ * an option, so the parser sets it, and a clone of a clonable declarative
+ * root keeps it (DOM's clone sets the copy's root's declarative to the
+ * original's). `shadow_declarative` reads it and
  * `shadow_undeclare` clears it, which DOM's attachShadow does when it hands
  * the root back; nothing drawn depends on it, so neither moves the
  * version. */
