@@ -217,6 +217,33 @@ bool garb_prop_inherited(garb_prop_t prop)
     return prop < GARB_NPROPS && kProps[prop].inherited;
 }
 
+// The longhands whose definitions say "Animation type: not animatable":
+// Animations 1 § 3's own, Transitions 1 § 2's and Transitions 2's
+// transition-behavior, and Will Change 1's. A longhand added whose
+// definition says so joins this switch.
+bool garb_prop_animatable(garb_prop_t prop)
+{
+    switch (prop) {
+    case GARB_ANIMATION_NAME:
+    case GARB_ANIMATION_DURATION:
+    case GARB_ANIMATION_TIMING_FUNCTION:
+    case GARB_ANIMATION_ITERATION_COUNT:
+    case GARB_ANIMATION_DIRECTION:
+    case GARB_ANIMATION_PLAY_STATE:
+    case GARB_ANIMATION_DELAY:
+    case GARB_ANIMATION_FILL_MODE:
+    case GARB_TRANSITION_PROPERTY:
+    case GARB_TRANSITION_DURATION:
+    case GARB_TRANSITION_TIMING_FUNCTION:
+    case GARB_TRANSITION_DELAY:
+    case GARB_TRANSITION_BEHAVIOR:
+    case GARB_WILL_CHANGE:
+        return false;
+    default:
+        return prop < GARB_NPROPS;
+    }
+}
+
 // Whether a name of the tables is marked modern: the table's mark. The
 // harnesses prove the mark on names of every kind (a longhand, a
 // shorthand, an alias) before the arc has marked one of each, by compiling
@@ -5109,6 +5136,16 @@ bool garb_prop_known(const char *name, size_t len, bool modern_off)
 {
     garb_prop_t props[GARB_SETS_MAX];
     return prop_longhands(name, len, modern_off, props) > 0;
+}
+
+bool garb_prop_animatable_named(const char *name, size_t len, bool modern_off)
+{
+    garb_prop_t props[GARB_SETS_MAX];
+    int32_t n = prop_longhands(name, len, modern_off, props);
+    for (int32_t k = 0; k < n; k++)
+        if (garb_prop_animatable(props[k]))
+            return true;
+    return false;
 }
 
 bool garb_prop_shorthand_at(int32_t k)

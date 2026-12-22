@@ -935,12 +935,14 @@ static WaFrame *frames_add(JSContext *ctx, WaFrames *f)
 /* An IDL attribute name (`backgroundColor`, `cssFloat`) as its property's
  * (§ 6.6.2's "animation property name to IDL attribute name", reversed);
  * false for a name that is none: one with a hyphen, which no camel-cased
- * name has, and a custom property, which a script effect does not animate
- * yet. */
+ * name has, a custom property, which a script effect does not animate
+ * yet, and `float` and `offset`, whose properties' IDL names are cssFloat
+ * and cssOffset. */
 static bool css_name(const char *idl, char *out, size_t cap)
 {
     if (os64_streq(idl, "cssFloat")) return os64_strcopy(out, cap, "float") < cap;
     if (os64_streq(idl, "cssOffset")) return os64_strcopy(out, cap, "offset") < cap;
+    if (os64_streq(idl, "float") || os64_streq(idl, "offset")) return false;
     size_t n = 0;
     for (const char *c = idl; *c != '\0'; c++) {
         if (*c == '-') return false;
@@ -1086,9 +1088,10 @@ static int composite_read(JSContext *ctx, JSValueConst v, WaComposite *out)
 
 /* The properties of a keyframe-like object that animate: its own
  * enumerable string-keyed ones that are no member and name a property
- * libgarb reads (css_name, garb_prop_known), in ascending order of their
- * names, the order § 6.6.3 reads
- * them in. Each atom is the caller's to free (props_free). */
+ * libgarb reads and calls animatable (css_name,
+ * garb_prop_animatable_named), in ascending order of their names, the
+ * order § 6.6.3 reads them in. Each atom is the caller's to free
+ * (props_free). */
 typedef struct {
     JSAtom atom;
     char idl[128], css[128];
@@ -1117,12 +1120,14 @@ static int animation_props(JSContext *ctx, JSValueConst obj, WaProp **out, uint3
             break;
         }
         WaProp *p = &v[n];
-        /* Only a property libgarb reads: anything else on the object is
-         * the page's own (metadata, a symbol, a getter), never read. */
+        /* Only an animatable property libgarb reads: anything else on the
+         * object, a non-animatable property's name among it (transition,
+         * will-change), is the page's own and never read. */
         bool custom = name[0] == '-' && name[1] == '-' && name[2] != '\0';
         if (!member_is(name) && os64_strcopy(p->idl, sizeof(p->idl), name) < sizeof(p->idl) &&
             (custom ? os64_strcopy(p->css, sizeof(p->css), name) < sizeof(p->css)
-                    : css_name(name, p->css, sizeof(p->css)) && garb_prop_known(p->css, os64_strlen(p->css), false))) {
+                    : css_name(name, p->css, sizeof(p->css)) &&
+                      garb_prop_animatable_named(p->css, os64_strlen(p->css), false))) {
             p->atom = JS_DupAtom(ctx, props[i].atom);
             /* By name, as they come. */
             for (uint32_t j = n; j > 0 && os64_strcmp(v[j - 1].idl, v[j].idl) > 0; j--) {

@@ -219,6 +219,11 @@ typedef enum {
 // The longhand's name, and whether it is inherited by default.
 const char *garb_prop_name(garb_prop_t prop);
 bool garb_prop_inherited(garb_prop_t prop);
+// Whether a longhand is animatable: false for one whose definition says
+// "Animation type: not animatable" (the animations' and transitions' own
+// longhands, will-change), true for every other longhand. What an engine
+// declines to animate for its own reasons is its own to add.
+bool garb_prop_animatable(garb_prop_t prop);
 // Whether the Modern Web arc added it: a property so marked is known only
 // to a reading whose `modern_off` is clear (garb_reading_t, garb_env_t), so
 // the arc's switch (MODERN_WEB.md, rule 4) takes it away whole, as if
@@ -233,6 +238,12 @@ bool garb_prop_modern(garb_prop_t prop);
 // marked, are not read with it.
 const char *garb_prop_name_at(int32_t k);
 bool garb_prop_known(const char *name, size_t len, bool modern_off);
+// Whether a name libgarb reads, as garb_prop_known reads it, is
+// animatable: a longhand that is, or a shorthand or alias that sets at
+// least one longhand that is: a shorthand all of whose longhands are not
+// animatable is not animatable either. Web Animations 1's processing of
+// a keyframes argument reads only these names from a keyframe.
+bool garb_prop_animatable_named(const char *name, size_t len, bool modern_off);
 // Whether garb_prop_name_at's name `k` is a shorthand's own: one may set a
 // single longhand and still hold more than it (text-decoration), which an
 // alias or a flow-relative name of a longhand never does.

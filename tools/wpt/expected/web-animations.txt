@@ -862,6 +862,9 @@ animation-model/animation-types/accumulation-per-property-001.html	Setup
 animation-model/animation-types/accumulation-per-property-001.html	align-content (type: discrete) has testAccumulation function
 animation-model/animation-types/accumulation-per-property-001.html	align-items (type: discrete) has testAccumulation function
 animation-model/animation-types/accumulation-per-property-001.html	align-self (type: discrete) has testAccumulation function
+animation-model/animation-types/accumulation-per-property-001.html	background-attachment (type: discrete) has testAccumulation function
+animation-model/animation-types/accumulation-per-property-001.html	background-attachment: "fixed" onto "local"
+animation-model/animation-types/accumulation-per-property-001.html	background-attachment: "local" onto "fixed"
 animation-model/animation-types/accumulation-per-property-001.html	background-clip (type: discrete) has testAccumulation function
 animation-model/animation-types/accumulation-per-property-001.html	background-clip: "content-box" onto "padding-box"
 animation-model/animation-types/accumulation-per-property-001.html	background-clip: "padding-box" onto "content-box"
@@ -1188,6 +1191,9 @@ animation-model/animation-types/addition-per-property-001.html	Setup
 animation-model/animation-types/addition-per-property-001.html	align-content (type: discrete) has testAddition function
 animation-model/animation-types/addition-per-property-001.html	align-items (type: discrete) has testAddition function
 animation-model/animation-types/addition-per-property-001.html	align-self (type: discrete) has testAddition function
+animation-model/animation-types/addition-per-property-001.html	background-attachment (type: discrete) has testAddition function
+animation-model/animation-types/addition-per-property-001.html	background-attachment: "fixed" onto "local"
+animation-model/animation-types/addition-per-property-001.html	background-attachment: "local" onto "fixed"
 animation-model/animation-types/addition-per-property-001.html	background-clip (type: discrete) has testAddition function
 animation-model/animation-types/addition-per-property-001.html	background-clip: "content-box" onto "padding-box"
 animation-model/animation-types/addition-per-property-001.html	background-clip: "padding-box" onto "content-box"
@@ -1521,6 +1527,10 @@ animation-model/animation-types/interpolation-per-property-001.html	Setup
 animation-model/animation-types/interpolation-per-property-001.html	align-content (type: discrete) has testInterpolation function
 animation-model/animation-types/interpolation-per-property-001.html	align-items (type: discrete) has testInterpolation function
 animation-model/animation-types/interpolation-per-property-001.html	align-self (type: discrete) has testInterpolation function
+animation-model/animation-types/interpolation-per-property-001.html	background-attachment (type: discrete) has testInterpolation function
+animation-model/animation-types/interpolation-per-property-001.html	background-attachment uses discrete animation when animating between "fixed" and "local" with effect easing
+animation-model/animation-types/interpolation-per-property-001.html	background-attachment uses discrete animation when animating between "fixed" and "local" with keyframe easing
+animation-model/animation-types/interpolation-per-property-001.html	background-attachment uses discrete animation when animating between "fixed" and "local" with linear easing
 animation-model/animation-types/interpolation-per-property-001.html	background-clip (type: discrete) has testInterpolation function
 animation-model/animation-types/interpolation-per-property-001.html	background-clip uses discrete animation when animating between "padding-box" and "content-box" with effect easing
 animation-model/animation-types/interpolation-per-property-001.html	background-clip uses discrete animation when animating between "padding-box" and "content-box" with keyframe easing
@@ -2560,10 +2570,30 @@ interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	Reading from 
 interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	Reading from a custom iterator that returns a keyframe with a non finite floating-point offset value should throw
 interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	Reading from a custom iterator that returns a non-object keyframe and an invalid easing should throw
 interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	Reading from a custom iterator that returns a non-object keyframe should throw
+interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	non-animatable property 'animation' is not accessed when using a keyframe sequence
+interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	non-animatable property 'animation' is not accessed when using a property-indexed keyframe object
+interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	non-animatable property 'animationDelay' is not accessed when using a keyframe sequence
+interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	non-animatable property 'animationDelay' is not accessed when using a property-indexed keyframe object
+interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	non-animatable property 'animationDirection' is not accessed when using a keyframe sequence
+interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	non-animatable property 'animationDirection' is not accessed when using a property-indexed keyframe object
+interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	non-animatable property 'animationDuration' is not accessed when using a keyframe sequence
+interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	non-animatable property 'animationDuration' is not accessed when using a property-indexed keyframe object
+interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	non-animatable property 'animationFillMode' is not accessed when using a keyframe sequence
+interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	non-animatable property 'animationFillMode' is not accessed when using a property-indexed keyframe object
+interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	non-animatable property 'animationIterationCount' is not accessed when using a keyframe sequence
+interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	non-animatable property 'animationIterationCount' is not accessed when using a property-indexed keyframe object
+interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	non-animatable property 'animationName' is not accessed when using a keyframe sequence
+interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	non-animatable property 'animationName' is not accessed when using a property-indexed keyframe object
+interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	non-animatable property 'animationPlayState' is not accessed when using a keyframe sequence
+interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	non-animatable property 'animationPlayState' is not accessed when using a property-indexed keyframe object
+interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	non-animatable property 'animationTimingFunction' is not accessed when using a keyframe sequence
+interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	non-animatable property 'animationTimingFunction' is not accessed when using a property-indexed keyframe object
 interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	non-animatable property 'contain' is not accessed when using a keyframe sequence
 interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	non-animatable property 'contain' is not accessed when using a property-indexed keyframe object
 interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	non-animatable property 'direction' is not accessed when using a keyframe sequence
 interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	non-animatable property 'direction' is not accessed when using a property-indexed keyframe object
+interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	non-animatable property 'float' is not accessed when using a keyframe sequence
+interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	non-animatable property 'float' is not accessed when using a property-indexed keyframe object
 interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	non-animatable property 'font-size' is not accessed when using a keyframe sequence
 interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	non-animatable property 'font-size' is not accessed when using a property-indexed keyframe object
 interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	non-animatable property 'textCombineUpright' is not accessed when using a keyframe sequence
@@ -2584,6 +2614,8 @@ interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	non-animatabl
 interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	non-animatable property 'unicodeBidi' is not accessed when using a property-indexed keyframe object
 interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	non-animatable property 'unsupportedProperty' is not accessed when using a keyframe sequence
 interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	non-animatable property 'unsupportedProperty' is not accessed when using a property-indexed keyframe object
+interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	non-animatable property 'willChange' is not accessed when using a keyframe sequence
+interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	non-animatable property 'willChange' is not accessed when using a property-indexed keyframe object
 interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	non-animatable property 'writingMode' is not accessed when using a keyframe sequence
 interfaces/KeyframeEffect/processing-a-keyframes-argument-001.html	non-animatable property 'writingMode' is not accessed when using a property-indexed keyframe object
 interfaces/KeyframeEffect/processing-a-keyframes-argument-002.html	Invalid easing values are correctly rejected after doing all the iterating
@@ -3060,4 +3092,5 @@ timing-model/timelines/document-timelines.html	Document timelines report current
 timing-model/timelines/update-and-send-events.html	Fires cancel event before requestAnimationFrame
 timing-model/timelines/update-and-send-events.html	Fires finish event before requestAnimationFrame
 timing-model/timelines/update-and-send-events.html	Playback events with the same timeline retain the order in which they arequeued
+timing-model/timelines/update-and-send-events.html	Queues a cancel event in transitionstart event callback
 timing-model/timelines/update-and-send-events.html	Sorts finish events by scheduled event time

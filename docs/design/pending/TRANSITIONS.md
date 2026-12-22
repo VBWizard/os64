@@ -1133,10 +1133,13 @@ get (§ 6); what a running transition costs, and the reading's line
 ### T1, parse and compute
 
 - **libgarb** (`props.c`, `values.h`, `cascade.c`): the five longhands sit
-  in `garb_prop_t` right after the animation longhands, so the range
-  `GARB_ANIMATION_NAME..GARB_TRANSITION_BEHAVIOR` is what no animation sets
-  (`motion.c` `animatable`) and, but for `animation-timing-function` (a
-  keyframe's own easing), what no keyframe keeps (`garb_key_dropped`).
+  in `garb_prop_t` right after the animation longhands. They and
+  `will-change` are what `garb_prop_animatable` calls not animatable, so
+  no animation sets them (`motion.c` `animatable`) and no script's
+  keyframe reads them (`webanimation.c` `animation_props`); the range
+  `GARB_ANIMATION_NAME..GARB_TRANSITION_BEHAVIOR` is, but for
+  `animation-timing-function` (a keyframe's own easing), what no
+  `@keyframes` keyframe keeps (`garb_key_dropped`).
   `transition-property` is a list of STRING names, `prop_spelling` giving
   a known name (an alias included) in the table's
   spelling and any other as written, or `all` as a keyword, or `none`
