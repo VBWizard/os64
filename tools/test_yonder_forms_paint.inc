@@ -1192,6 +1192,27 @@ static void fp_field_box(bool modern)
               ef->bare_bottom == 10,
           fp_name(name, sizeof(name), "an em padding insets the bare widget"));
     fp_end();
+
+    /* A button the face draws is a widget over its box, which would hide
+     * a ring on the box: Tab's ring there lies wholly outside the border
+     * box, 2px #101010 and 1px white beyond. */
+    fp_begin("<!doctype html><style>body{margin:0;background:#0f0}"
+             "input,button{position:absolute;left:20px;margin:0;box-sizing:border-box}"
+             "input{top:20px;width:200px;height:24px}button{top:70px;width:100px;height:30px}</style>"
+             "<input id=w><button id=b>Go</button>",
+             modern);
+    fp_click(120, 32);
+    fp_key('\t', 0x0F);
+    fp_paint();
+    FormWidget *bw = probe_field("b");
+    bool on_button = bw != NULL && g.ui.focus == bw->w;
+    check(on_button && fp_px(70, 68) == 0x101010u && fp_px(70, 69) == 0x101010u && fp_px(70, 67) == 0xffffffu &&
+              fp_px(18, 85) == 0x101010u && fp_px(17, 85) == 0xffffffu && fp_px(70, 66) == 0x00ff00u,
+          fp_name(name, sizeof(name), "a Tab to a button: its ring wholly outside the box its widget draws over"));
+    if (!on_button || fp_px(70, 68) != 0x101010u)
+        printf("  focused b %d; above the button %06x %06x %06x\n", (int)on_button, (unsigned)fp_px(70, 67),
+               (unsigned)fp_px(70, 68), (unsigned)fp_px(70, 69));
+    fp_end();
 }
 
 /* How many pixels of `r` are lighter than the pixel above them in row `ref`
