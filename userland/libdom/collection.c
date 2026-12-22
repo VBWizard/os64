@@ -106,6 +106,8 @@ static bool matches(const DQuery *query, const os64_html_node_t *node)
 {
     if (query->elements && node->kind != OS64_HTML_ELEMENT) return false;
     if (query->kind == D_QUERY_WINDOW_NAMES) return d_window_named_match(node, query->named);
+    if (query->kind == D_QUERY_DOCUMENT_ALL) return true;
+    if (query->kind == D_QUERY_ALL_NAMED) return d_all_named_match(node, query->named);
     if (query->kind >= D_QUERY_TBODIES) return table_member(query, node);
     if (query->kind == D_QUERY_CLASSES) return has_classes(d_owner(query->dom, query->root), node, query->named);
     if (query->kind == D_QUERY_NAME) {
@@ -240,6 +242,12 @@ void d_queries_sweep(os64_dom_t *dom)
 JSValue d_collection(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *root,
                      bool descendants, bool elements, const char *name, const DValue *keeper)
 {
+    return d_collection_of_class(dom, ctx, root, descendants, elements, name, keeper, dom->collection_class);
+}
+
+JSValue d_collection_of_class(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *root, bool descendants,
+                              bool elements, const char *name, const DValue *keeper, JSClassID id)
+{
     if (!d_context(dom, ctx, OS64_JS_ABI_ID)) return JS_EXCEPTION;
     d_queries_sweep(dom);
     DQuery *query = d_alloc_kind(dom, sizeof(*query), OS64_DOM_MEM_COLLECTION);
@@ -265,7 +273,7 @@ JSValue d_collection(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *ro
     }
     JSValue holder = keeper != NULL ? JS_DupValue(ctx, keeper->value) : d_wrap(dom, ctx, root);
     if (JS_IsException(holder)) { d_query_free(dom, query); return holder; }
-    JSValue object = JS_NewObjectClass(ctx, dom->collection_class);
+    JSValue object = JS_NewObjectClass(ctx, id);
     if (JS_IsException(object)) {
         JS_FreeValue(ctx, holder);
         d_query_free(dom, query);
@@ -445,7 +453,9 @@ static int own_property(JSContext *ctx, JSPropertyDescriptor *desc, JSValueConst
         const char *name = JS_ToCString(ctx, key);
         JS_FreeValue(ctx, key);
         if (name == NULL) return -1;
-        value = os64_strcmp(name, "length") && os64_strcmp(name, "item") && os64_strcmp(name, "namedItem")
+        /* document.all's names are its own (d_all_named). */
+        value = query->kind == D_QUERY_DOCUMENT_ALL ? d_all_named(query, ctx, name)
+            : os64_strcmp(name, "length") && os64_strcmp(name, "item") && os64_strcmp(name, "namedItem")
             ? named_item(query, ctx, name, true) : JS_NULL;
         JS_FreeCString(ctx, name);
         if (JS_IsException(value)) return -1;
@@ -540,6 +550,7 @@ static int own_names(JSContext *ctx, JSPropertyEnum **table, uint32_t *length, J
     DQuery *query = query_receiver(ctx, object);
     if (query == NULL) return -1;
     if (!refresh(query, ctx)) return -1;
+    if (query->kind == D_QUERY_DOCUMENT_ALL) return d_all_names(query, ctx, object, table, length);
     return d_index_names(ctx, query->count, table, length);
 }
 

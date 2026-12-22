@@ -229,6 +229,25 @@ live growth can continue. Nonnumeric strings and Symbols remain expando keys.
 Every collection iterates as an array does (`[Symbol.iterator]` is
 Array.prototype.values, WebIDL's rule for an indexed list).
 
+**`document.all`** (`all.c`) is HTML's HTMLAllCollection, in both profiles:
+every element of its document in tree order, on the same query machinery
+(kind `D_QUERY_DOCUMENT_ALL`), so `length` and the indices cost a version
+compare on an unchanged tree and one walk after a change. It carries the
+engine's [[IsHTMLDDA]] flag (`JS_SetIsHTMLDDA`, ECMAScript Annex B):
+`typeof` answers "undefined", it is falsy, and it is loosely equal to
+undefined and null but strictly equal to neither, which is what a page's
+`v || v === document.all` test relies on. It is of its own class because it
+is callable: `document.all(x)` is `item(x)`, and an array-index string or a
+number is an index, anything else a name. A name is an id of any element, or
+a `name` of the elements HTML lists (a, button, embed, form, frame,
+frameset, iframe, img, input, map, meta, object, select, textarea); one
+match answers the element, two or more a new live HTMLCollection (kind
+`D_QUERY_ALL_NAMED`), and its own keys list the names, unenumerable, after
+the indices. It is made at the first read of a document's `all` and kept on
+the document's entry, so every read answers the same object and a page that
+never reads it pays nothing. `Document.prototype.all` is its getter; the
+`HTMLAllCollection` interface object is the interfaces row's.
+
 `querySelector` and `querySelectorAll` match with libgarb's selectors, the
 style sheets' own, over the receiver's descendants in tree order, with the
 receiver as `:scope` (a document's is its root). A list that does not parse

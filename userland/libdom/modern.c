@@ -28,7 +28,7 @@ typedef struct {
 static const DModernRow kModern[] = {
     {(const char *const[]){"Node", "CharacterData", "Text", "Comment", "DocumentFragment", "Document",
                            "DocumentType", "Attr", "NamedNodeMap", "NodeList", "HTMLCollection",
-                           "DOMTokenList", "DOMStringMap", "Element", "SVGElement",
+                           "DOMTokenList", "DOMStringMap", "HTMLAllCollection", "Element", "SVGElement",
                            "HTMLElement", "HTMLFormElement", "HTMLInputElement",
                            "HTMLTextAreaElement", "HTMLSelectElement", "HTMLOptionElement",
                            "HTMLOptGroupElement", "HTMLTemplateElement", "HTMLButtonElement",

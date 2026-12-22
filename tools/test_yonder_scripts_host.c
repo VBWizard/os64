@@ -9056,6 +9056,31 @@ static char *classic_source(const char *directory, const char *name)
 
 static bool frames_js(const char *code);
 
+/* tools/pages/document-all.html, the file itself, in the window's own
+ * profile and with Modern Web off: its checks all pass, and the list its
+ * template-shaped binding shows or hides is laid out. Where document.all is
+ * missing the binding takes an undefined value for it, the cleaner answers
+ * its placeholder, and the list is hidden. */
+static void document_all_page_cases(void)
+{
+    char *html = classic_source("tools/pages", "document-all.html");
+    if (!html) return;
+    for (unsigned off = 0; off <= 1; ++off) {
+        probe_modern_off = off;
+        probe_page(html, true);
+        probe_modern_off = false;
+        script_turn();
+        const char *verdict = probe_text_of("verdict");
+        check(probe_text_is("verdict", "ALL PASS"), off ? "document.all page passes, Modern Web off"
+                                                         : "document.all page passes");
+        if (!probe_text_is("verdict", "ALL PASS")) fprintf(stderr, "document.all page: %s\n", verdict ? verdict : "(none)");
+        check(flow_box_for(g.page.tree, probe_id("results")) != NULL,
+              off ? "document.all page lays out its list, Modern Web off" : "document.all page lays out its list");
+        probe_drop();
+    }
+    free(html);
+}
+
 static void web_audio_page_cases(void)
 {
     char *html = classic_source("tools/pages", "web-audio-buffer.html");
@@ -22769,6 +22794,7 @@ int main(void)
     node_census_cases();
     fairness_cases();
     web_audio_page_cases();
+    document_all_page_cases();
     mse_switch_cases();
     media_failure_cases();
     layout_profile_cases();
