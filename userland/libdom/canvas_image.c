@@ -314,8 +314,13 @@ JSValue d_image_decode_member(os64_dom_t *dom,JSContext *ctx,JSValueConst self,c
             if(!more->decodes||JS_IsException(more->decodes->value)) {
                 if(more->decodes)more->decodes->value=JS_UNDEFINED;
                 settled=JS_EXCEPTION;
-            } else if(JS_SetPropertyUint32(ctx,more->decodes->value,2*more->decodes_owed,JS_DupValue(ctx,resolving[0]))<0||
-                      JS_SetPropertyUint32(ctx,more->decodes->value,2*more->decodes_owed+1,JS_DupValue(ctx,resolving[1]))<0)
+            }
+            // Defined, not set: a set would ask a setter a page put on
+            // Array.prototype. A pair half written is past decodes_owed.
+            else if(JS_DefinePropertyValueUint32(ctx,more->decodes->value,2*more->decodes_owed,
+                                                 JS_DupValue(ctx,resolving[0]),JS_PROP_C_W_E)<0||
+                    JS_DefinePropertyValueUint32(ctx,more->decodes->value,2*more->decodes_owed+1,
+                                                 JS_DupValue(ctx,resolving[1]),JS_PROP_C_W_E)<0)
                 settled=JS_EXCEPTION;
             else if(more->decodes_owed++==0)e->dom->image_decoders++;
         }

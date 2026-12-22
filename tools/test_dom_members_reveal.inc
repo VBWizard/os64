@@ -52,8 +52,57 @@ static bool reveal_step(DomFixture *f)
     return ran;
 }
 
+/* What a page puts on Object.prototype and Array.prototype reaches no
+ * scrollIntoView: with an `interrupted` there that throws when set, one
+ * that is not writable, or one whose setter keeps nothing, and a throwing
+ * setter for each index the kept promises use, the promise resolves, at
+ * once with no view and at the step with one, and its result holds
+ * `interrupted` false as its own data property. The scripts use no array
+ * while the prototypes are changed. */
+#define REVEAL_POISON \
+    "function poison(kind){var d=kind==='frozen'?{configurable:true,writable:false,value:'inherited'}:" \
+    "{configurable:true,get(){return 'inherited'},set(){if(kind==='throw')throw Error('asked');}};" \
+    "Object.defineProperty(Object.prototype,'interrupted',d);" \
+    "for(var i=0;i<4;i++)Object.defineProperty(Array.prototype,i,{configurable:true," \
+    "get(){return undefined},set(){throw Error('Array.prototype asked');}});}" \
+    "function clean(){delete Object.prototype.interrupted;for(var i=0;i<4;i++)delete Array.prototype[i];}" \
+    "function own(r){var d=Object.getOwnPropertyDescriptor(r,'interrupted');" \
+    "return d?String(d.value)+(d.writable&&d.enumerable&&d.configurable?' data':' odd'):'inherited';}"
+
+static void members_reveal_prototype_cases(void)
+{
+    static const char *const kinds[] = {"throw", "frozen", "quiet"};
+    for (int with_view = 0; with_view < 2; with_view++) {
+        DomFixture f = fixture_new(NULL);
+        if (!fixture_ready(&f)) return;
+        RevealFake r = {.view = {.view = {800, 457, 800, 500, 0, 0, false, false}}};
+        os64_dom_view_provider_t provider = {fake_reveal_read, fake_reveal_scroll, &r, NULL, false, NULL, fake_reveal,
+                                             fake_reveal_owed};
+        if (with_view) os64_dom_set_view(f.binding, &provider);
+        for (size_t k = 0; k < sizeof(kinds) / sizeof(kinds[0]); k++) {
+            char script[2048];
+            snprintf(script, sizeof(script), REVEAL_POISON
+                     "globalThis.out={};poison('%s');"
+                     "try{for(var n=0;n<2;n++)document.body.scrollIntoView().then("
+                     "function(r){out['r'+(out.n=(out.n|0)+1)]=own(r);},function(e){out.rejected=e.message;});}"
+                     "catch(e){clean();throw e;}",
+                     kinds[k]);
+            dom_script(&f, script, "members: scrollIntoView beside a changed prototype");
+            while (reveal_step(&f)) {}
+            char read[2048];
+            snprintf(read, sizeof(read), MEMBERS_ASSERT REVEAL_POISON
+                     "clean();assert(out.rejected===undefined,'rejected: '+out.rejected);"
+                     "assert(out.r1==='false data'&&out.r2==='false data','%s %s: '+out.r1+', '+out.r2);",
+                     with_view ? "at the step" : "at once", kinds[k]);
+            dom_script(&f, read, "members: scrollIntoView's result is its own");
+        }
+        fixture_free(&f);
+    }
+}
+
 static void members_reveal_cases(void)
 {
+    members_reveal_prototype_cases();
     DomFixture f = fixture_new(NULL);
     if (!fixture_ready(&f)) return;
     /* No view at all: settled at once, a plain ScrollResult. */

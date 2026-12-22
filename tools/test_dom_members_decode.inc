@@ -276,5 +276,21 @@ static void members_decode_cases(void)
         dom_script(&f, MEMBERS_ASSERT "assert(got.retry==='resolved','the new request resolves it: '+got.retry);",
                    "members: the retry resolves at its own report");
     }
+    /* What keeps the promises asks no setter a page put on
+     * Array.prototype: with a throwing one for each index used, two
+     * decodes are kept and resolve at the report. */
+    decode_later = OS64_DOM_IMAGE_PENDING;
+    dom_script(&f, MEMBERS_ASSERT
+        "for(var i=0;i<8;i++)Object.defineProperty(Array.prototype,i,{configurable:true,"
+        "get(){return undefined},set(){throw Error('Array.prototype asked');}});"
+        "try{var kept=new Image();kept.src='later';note('array1',kept.decode());note('array2',kept.decode());}"
+        "finally{for(var j=0;j<8;j++)delete Array.prototype[j];}"
+        "assert(got.array1==='pending'&&got.array2==='pending','kept: '+got.array1+' '+got.array2);",
+        "members: decode kept beside a changed Array.prototype");
+    decode_later = OS64_DOM_IMAGE_READY;
+    decode_report(&f, false);
+    dom_script(&f, MEMBERS_ASSERT
+        "assert(got.array1==='resolved'&&got.array2==='resolved','resolved: '+got.array1+' '+got.array2);",
+        "members: the decodes kept beside a changed Array.prototype resolve");
     fixture_free(&f);
 }

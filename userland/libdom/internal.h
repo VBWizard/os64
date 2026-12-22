@@ -999,11 +999,12 @@ struct os64_dom {
     os64_dom_view_t view_seen;
     bool view_stepped;
     /* The resolving functions of the scrollIntoView promises the next view
-     * step settles, in call order: an engine array, made at the first call
-     * and held by the registry, so a binding's close lets them go
-     * unsettled with its other held values (view.c). `reveals_owed` is how
-     * many it holds; a step takes the array and leaves the entry holding
-     * undefined until the next call. */
+     * step settles, each promise's resolve then reject, in call order: an
+     * engine array, made at the first call and held by the registry, so a
+     * binding's close lets them go unsettled with its other held values
+     * (view.c). `reveals_owed` is how many promises it holds; a step takes
+     * the array and leaves the entry holding undefined until the next
+     * call. */
     DValue *reveals;
     uint32_t reveals_owed;
     /* How many of this binding's img wrappers keep decode() promises

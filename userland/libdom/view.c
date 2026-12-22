@@ -1247,32 +1247,48 @@ static JSValue reveal(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *e
     return JS_UNDEFINED;
 }
 
-// The promise's resolving function kept for the next view step, which the
-// host is told it owes (step_owed). 0, or -1 with the exception pending.
-static int reveal_keep(os64_dom_t *dom, JSContext *ctx, JSValue resolve)
+// The promise's resolving functions kept for the next view step, which the
+// host is told it owes (step_owed). The caller keeps its own references.
+// 0, or -1 with the exception pending.
+static int reveal_keep(os64_dom_t *dom, JSContext *ctx, const JSValue resolving[2])
 {
     if (dom->reveals == NULL || JS_IsUndefined(dom->reveals->value)) {
         JSValue list = JS_NewArray(ctx);
-        if (JS_IsException(list)) {
-            JS_FreeValue(ctx, resolve);
-            return -1;
-        }
+        if (JS_IsException(list)) return -1;
         if (dom->reveals == NULL) {
-            if ((dom->reveals = d_retain(dom, ctx, list)) == NULL) {
-                JS_FreeValue(ctx, resolve);
-                return -1;
-            }
+            if ((dom->reveals = d_retain(dom, ctx, list)) == NULL) return -1;
         } else {
             dom->reveals->value = list;
         }
     }
-    if (JS_SetPropertyUint32(ctx, dom->reveals->value, dom->reveals_owed, resolve) < 0) return -1;
+    // Defined, not set: a set would ask a setter a page put on
+    // Array.prototype. A pair half written is past reveals_owed, so the
+    // step never reads it and the next call writes over it.
+    uint32_t at = 2 * dom->reveals_owed;
+    if (JS_DefinePropertyValueUint32(ctx, dom->reveals->value, at, JS_DupValue(ctx, resolving[0]), JS_PROP_C_W_E) < 0 ||
+        JS_DefinePropertyValueUint32(ctx, dom->reveals->value, at + 1, JS_DupValue(ctx, resolving[1]),
+                                     JS_PROP_C_W_E) < 0)
+        return -1;
     dom->reveals_owed++;
     if (dom->view.step_owed != NULL && d_provider_enter(dom)) {
         dom->view.step_owed(dom->view.opaque);
         d_provider_leave(dom);
     }
     return 0;
+}
+
+// A fresh ScrollResult, its `interrupted` an own data property as WebIDL
+// makes a dictionary's members, so nothing on Object.prototype is asked.
+// JS_EXCEPTION, with the exception pending, only when memory ran out.
+static JSValue scroll_result(JSContext *ctx)
+{
+    JSValue result = JS_NewObject(ctx);
+    if (!JS_IsException(result) &&
+        JS_DefinePropertyValueStr(ctx, result, "interrupted", JS_FALSE, JS_PROP_C_W_E) < 0) {
+        JS_FreeValue(ctx, result);
+        return JS_EXCEPTION;
+    }
+    return result;
 }
 
 /* Element.scrollIntoView: the scroll made at once, the promise settled at
@@ -1283,10 +1299,11 @@ static int reveal_keep(os64_dom_t *dom, JSContext *ctx, JSValue resolve)
  * view settles at once. A target outside the window's tree (detached, or
  * in a document of its own) makes no scroll and settles at the step;
  * a connected element with no box is asked about, since knowing it has
- * none takes the layout. A failure, in converting the argument or in
- * making the scroll (the host's service inactive, no layout to be had),
- * rejects the promise (WebIDL: an operation returning a promise turns its
- * exceptions into one), unless the runtime made it uncatchable (the
+ * none takes the layout. A failure, in converting the argument, in
+ * making the scroll (the host's service inactive, no layout to be had)
+ * or in making the result or keeping the promise, rejects the promise
+ * (WebIDL: an operation returning a promise turns its exceptions into
+ * one), unless the runtime made it uncatchable (the
  * budget spent, a cancel, a memory limit): that one stays pending and the
  * call throws, so it reaches the script's runner. */
 JSValue d_view_member(os64_dom_t *dom, JSContext *ctx, JSValueConst self, const os64_html_node_t *node, int magic,
@@ -1305,19 +1322,17 @@ JSValue d_view_member(os64_dom_t *dom, JSContext *ctx, JSValueConst self, const 
     }
     JSValue settled = JS_UNDEFINED;
     if (!failed && dom->view.read == NULL) {
-        JSValue result = JS_NewObject(ctx);
-        if (!JS_IsException(result) && JS_SetPropertyStr(ctx, result, "interrupted", JS_FALSE) < 0) {
-            JS_FreeValue(ctx, result);
-            result = JS_EXCEPTION;
-        }
-        settled = JS_IsException(result) ? result : JS_Call(ctx, resolving[0], JS_UNDEFINED, 1, &result);
+        JSValue result = scroll_result(ctx);
+        if (!JS_IsException(result)) settled = JS_Call(ctx, resolving[0], JS_UNDEFINED, 1, &result);
+        else if (d_exception_catchable(ctx)) {
+            failed = true;
+            refusal = JS_GetException(ctx);
+        } else settled = JS_EXCEPTION;
         JS_FreeValue(ctx, result);
     } else if (!failed) {
         if (d_in_window_tree(dom, node)) settled = reveal(dom, ctx, node, &how);
         if (!JS_IsException(settled)) {
-            int kept = reveal_keep(dom, ctx, resolving[0]);
-            resolving[0] = JS_UNDEFINED;
-            if (kept < 0) settled = JS_EXCEPTION;
+            if (reveal_keep(dom, ctx, resolving) < 0) settled = JS_EXCEPTION;
         }
         if (JS_IsException(settled) && d_exception_catchable(ctx)) {
             failed = true;
@@ -1342,7 +1357,8 @@ bool os64_dom_view_owed(const os64_dom_t *dom)
 }
 
 // The view step's scrollIntoView task: every promise kept since the last
-// step resolved, in call order, with a fresh ScrollResult each. The array
+// step resolved, in call order, with a fresh ScrollResult each (rejected
+// when memory runs out making one). The array
 // is taken first, so a call a resolution runs (a page's `then` getter on
 // Object.prototype) waits for the next step.
 static bool reveals_step(os64_dom_t *dom, os64_js_outcome_t *outcome)
@@ -1363,17 +1379,28 @@ static bool reveals_step(os64_dom_t *dom, os64_js_outcome_t *outcome)
         JSContext *ctx = os64_js_realm_context(dom->realm, OS64_JS_ABI_ID, &access);
         if (ctx == NULL) d_outcome_fold(outcome, &access);
         for (uint32_t i = 0; ctx != NULL && i < n && d_delivery_active(dom); i++) {
-            JSValue resolve = JS_GetPropertyUint32(ctx, list, i);
-            JSValue result = JS_IsException(resolve) ? JS_EXCEPTION : JS_NewObject(ctx);
+            JSValue resolving[2] = {JS_GetPropertyUint32(ctx, list, 2 * i), JS_GetPropertyUint32(ctx, list, 2 * i + 1)};
+            JSValue result = scroll_result(ctx);
+            bool resolved = !JS_IsException(result), stop = false;
+            // A result memory could not make rejects with the engine's
+            // error, unless the runtime made it uncatchable: then nothing
+            // more is settled, and the task's end reports why.
+            if (!resolved) {
+                stop = !d_exception_catchable(ctx);
+                result = JS_GetException(ctx);
+            }
+            JSValue settle = resolving[resolved ? 0 : 1];
             // Through the realm's own call, so the budget and guard apply to
             // whatever page code a resolution runs.
-            if (!JS_IsException(result) && JS_SetPropertyStr(ctx, result, "interrupted", JS_FALSE) >= 0) {
+            if (!stop && !JS_IsException(settle)) {
                 os64_js_outcome_t call;
-                os64_js_realm_call(dom->realm, OS64_JS_ABI_ID, resolve, JS_UNDEFINED, 1, &result, NULL, &call);
+                os64_js_realm_call(dom->realm, OS64_JS_ABI_ID, settle, JS_UNDEFINED, 1, &result, NULL, &call);
                 d_outcome_fold(outcome, &call);
             }
             JS_FreeValue(ctx, result);
-            JS_FreeValue(ctx, resolve);
+            JS_FreeValue(ctx, resolving[0]);
+            JS_FreeValue(ctx, resolving[1]);
+            if (stop) break;
         }
         d_task_finish(dom, outcome);
     }
