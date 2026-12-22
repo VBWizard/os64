@@ -219,9 +219,10 @@ static HNode *copy_result(os64_html_parser_t *p, const HNode *root, size_t maxim
     h_free(p->d, depth);
     return out;
 }
-HNode *h_parse_fragment(os64_html_document_t *doc, const HNode *context,
-                       const char *utf8, size_t len, bool scripting, bool keep_root,
-                       uint64_t max_work, uint64_t *work, int64_t *status)
+static HNode *parse_fragment(os64_html_document_t *doc, const HNode *context,
+                             const char *utf8, size_t len, bool scripting, bool keep_root,
+                             const os64_html_declarative_t *declarative,
+                             uint64_t max_work, uint64_t *work, int64_t *status)
 {
     if (work)
         *work = 0;
@@ -262,6 +263,7 @@ HNode *h_parse_fragment(os64_html_document_t *doc, const HNode *context,
     p->opt.max_work = max_work;
     p->opt.scripting = scripting;
     p->fragment_context = context;
+    p->declarative = declarative;
     p->frameset_ok = true;
     p->started = p->straight = true;
     p->utf16_byte = -1;
@@ -353,6 +355,18 @@ done:
     answer(status, why);
     return why ? NULL : out;
 }
+HNode *h_parse_fragment(os64_html_document_t *doc, const HNode *context,
+                       const char *utf8, size_t len, bool scripting, bool keep_root,
+                       uint64_t max_work, uint64_t *work, int64_t *status)
+{
+    return parse_fragment(doc, context, utf8, len, scripting, keep_root, NULL, max_work, work, status);
+}
+HNode *h_parse_fragment_declarative(os64_html_document_t *doc, const HNode *context, const char *utf8,
+                                   size_t len, bool scripting, const os64_html_declarative_t *declarative,
+                                   uint64_t max_work, uint64_t *work, int64_t *status)
+{
+    return parse_fragment(doc, context, utf8, len, scripting, false, declarative, max_work, work, status);
+}
 os64_html_node_t *os64_html_parse_fragment(os64_html_document_t *doc,
                                            const os64_html_node_t *context,
                                            const char *utf8, size_t len,
@@ -360,6 +374,15 @@ os64_html_node_t *os64_html_parse_fragment(os64_html_document_t *doc,
 {
     uint64_t budget = len > (UINT64_MAX - 4096) / 256 ? UINT64_MAX : 4096 + 256 * (uint64_t)len;
     return h_parse_fragment(doc, context, utf8, len, scripting, false, budget, NULL, status);
+}
+os64_html_node_t *os64_html_parse_fragment_declarative(os64_html_document_t *doc,
+                                                       const os64_html_node_t *context,
+                                                       const char *utf8, size_t len, bool scripting,
+                                                       const os64_html_declarative_t *declarative,
+                                                       int64_t *status)
+{
+    uint64_t budget = len > (UINT64_MAX - 4096) / 256 ? UINT64_MAX : 4096 + 256 * (uint64_t)len;
+    return h_parse_fragment_declarative(doc, context, utf8, len, scripting, declarative, budget, NULL, status);
 }
 os64_html_node_t *os64_html_parse_fragment_root(os64_html_document_t *doc,
                                                 const os64_html_node_t *context,

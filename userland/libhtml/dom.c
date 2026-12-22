@@ -1695,21 +1695,25 @@ static HNode *contents_new(HDoc *d, HNode *template, int64_t *why)
     }
     return fragment;
 }
-/* A root for `host`, however it is made (attached, or a clonable host's
- * copy): from now every change to the document is described, for slot
- * marking, and the root's first assignment is one to report. */
+/* `root`, a FRAGMENT nobody owns, becomes `host`'s shadow root, however it
+ * was made (attached, a clonable host's copy, a declarative template's):
+ * from now every change to the document is described, for slot marking,
+ * and the root's first assignment is one to report. */
+void d_shadow_link(HDoc *d, HNode *host, HNode *root, uint8_t options)
+{
+    *h_word(root) = (size_t)host;
+    root->shadow = options;
+    host->shadow_root = root;
+    h_meta(root)->document = (HNode *)os64_html_node_document(host);
+    root->xml_document = host->xml_document;
+    d->shadows = true;
+    h_slots_mark(d, root);
+}
 static HNode *shadow_new(HDoc *d, HNode *host, uint8_t options, int64_t *why)
 {
     HNode *root = node_new(d, FRAGMENT, why);
-    if (root) {
-        *h_word(root) = (size_t)host;
-        root->shadow = options;
-        host->shadow_root = root;
-        h_meta(root)->document = (HNode *)os64_html_node_document(host);
-        root->xml_document = host->xml_document;
-        d->shadows = true;
-        h_slots_mark(d, root);
-    }
+    if (root)
+        d_shadow_link(d, host, root, options);
     return root;
 }
 
@@ -2673,6 +2677,17 @@ os64_html_node_t *os64_html_attach_shadow(os64_html_document_t *doc, os64_html_n
     }
     say(status, why);
     return root;
+}
+
+bool os64_html_shadow_declarative(const os64_html_node_t *root)
+{
+    return os64_html_shadow_host(root) && (root->shadow & OS64_HTML_SHADOW_DECLARATIVE);
+}
+
+void os64_html_shadow_undeclare(os64_html_document_t *doc, os64_html_node_t *root)
+{
+    if (doc && os64_html_shadow_host(root) && ours((HDoc *)doc, root))
+        root->shadow &= (uint8_t)~OS64_HTML_SHADOW_DECLARATIVE;
 }
 
 const os64_html_node_t *os64_html_shadow_host(const os64_html_node_t *n)
