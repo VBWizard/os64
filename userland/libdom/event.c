@@ -23,7 +23,8 @@ static const char *const kinds[D_EVENT_COUNT] = {
     "canplaythrough", "playing", "waiting", "seeking", "seeked", "ended", "durationchange", "timeupdate", "play",
     "pause", "ratechange", "volumechange", "fullscreenchange", "fullscreenerror",
     "transitionrun", "transitionstart", "transitionend", "transitioncancel",
-    "webkitAnimationStart", "webkitAnimationEnd", "webkitAnimationIteration", "webkitTransitionEnd"
+    "webkitAnimationStart", "webkitAnimationEnd", "webkitAnimationIteration", "webkitTransitionEnd",
+    "focusin", "focusout"
 };
 /* A page's handler attributes are a bit per kind in an
  * os64_dom_handler_mask_t (os64_dom_handler_attributes, attribute_mask). */
@@ -1481,7 +1482,7 @@ static void path_walk(const Dispatch *d, const os64_html_node_t *node, const os6
     p->clear = false;
     if (now == target && related != target) return;
     path_step(p, target, target, now, false);
-    if (activation && d_activation_has(target)) p->activation = target;
+    if (activation && d_activation_for(target, node)) p->activation = target;
     /* DOM's slottable: the assigned node the path last climbed from, whose
      * parent on the path is its slot. */
     const os64_html_node_t *slottable = assigned(dom, target) ? target : NULL;
@@ -1497,7 +1498,7 @@ static void path_walk(const Dispatch *d, const os64_html_node_t *node, const os6
         now = plain ? related : os64_html_retarget(related, parent);
         bool inside = !(previous == home && os64_html_shadow_host(home) == parent);
         if (inside) {
-            if (activation && d->event->bubbles && p->activation == NULL && d_activation_has(parent))
+            if (activation && d->event->bubbles && p->activation == NULL && d_activation_for(parent, node))
                 p->activation = parent;
             path_step(p, parent, NULL, now, closed_slot);
         } else if (parent == now) {
@@ -1505,7 +1506,7 @@ static void path_walk(const Dispatch *d, const os64_html_node_t *node, const os6
         } else {
             target = parent;
             home = tree_root(target);
-            if (activation && p->activation == NULL && d_activation_has(target)) p->activation = target;
+            if (activation && p->activation == NULL && d_activation_for(target, node)) p->activation = target;
             path_step(p, parent, parent, now, closed_slot);
         }
         previous = parent;
@@ -1652,6 +1653,8 @@ static int dispatch(Dispatch *d, const os64_html_node_t *node)
     DActivation saved = {0};
     int result = activation != NULL && d_activation_before(dom, ctx, activation, &saved) < 0 ? -1 : 0;
     saved.native = event->native_activation && event->trusted && d->host != NULL;
+    saved.origin = d->object;
+    saved.host = d->host;
     for (size_t i = count; result == 0 && i > 0; i--)
         result = invoke_at(d, path, nodes, depth, i - 1, at_target(d, i - 1) ? PHASE_AT_TARGET : PHASE_CAPTURING,
                            true);
@@ -4195,10 +4198,13 @@ static JSValue ui_host_event(os64_dom_t *dom, JSContext *ctx, const os64_dom_eve
     return object;
 }
 
-JSValue d_click_event_new(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node)
+JSValue d_click_event_new(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, JSValueConst origin)
 {
     if (dom->ui_prototypes[D_UI_MOUSE] == NULL) return d_event_new(dom, ctx, "click", true, true, false);
-    JSValue object = d_event_new_proto(dom, ctx, dom->ui_prototypes[D_UI_POINTER]->value, "click", true, true, false);
+    const DEvent *from = JS_GetOpaque(origin, dom->event_class);
+    if (from != NULL && !ui_is_mouse(from->ui)) from = NULL;
+    JSValue object = d_event_new_proto(dom, ctx, dom->ui_prototypes[D_UI_POINTER]->value, "click", true, true,
+                                       from != NULL && from->trusted);
     if (JS_IsException(object)) return object;
     DEvent *event = JS_GetOpaque(object, dom->event_class);
     if (ui_defaults(dom, ctx, event, D_UI_POINTER) < 0) {
@@ -4209,6 +4215,28 @@ JSValue d_click_event_new(os64_dom_t *dom, JSContext *ctx, const os64_html_node_
     /* HTML's synthetic pointer event is composed. */
     event->composed = true;
     if (d_window_document(dom, node)) ui_set(ctx, event, U_VIEW, d_window_identity(dom, ctx));
+    if (from != NULL) {
+        /* Chrome 159 (FOCUS.md p10): a label's control hears the click the
+         * label heard, its trust, its detail and its pointer's place. */
+        event->native_activation = from->native_activation;
+        event->ui_detail = from->ui_detail;
+        event->modifiers = from->modifiers;
+        event->screen_x = from->screen_x;
+        event->screen_y = from->screen_y;
+        event->client_x = from->client_x;
+        event->client_y = from->client_y;
+        event->page_x = from->page_x;
+        event->page_y = from->page_y;
+        event->button = from->button;
+        event->buttons = from->buttons;
+        event->which = from->which;
+        if (from->ui == D_UI_POINTER) {
+            ui_set(ctx, event, U_TEXT, JS_DupValue(ctx, from->detail[U_TEXT]));
+            event->pointer_id = from->pointer_id;
+            event->is_primary = from->is_primary;
+            event->pressure = from->pressure;
+        }
+    }
     return object;
 }
 
