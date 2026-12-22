@@ -39,8 +39,10 @@ typedef enum {
 /* `rendered` is HTML's "being rendered": the element is styled, and neither
  * it nor an ancestor is `display: none` (`display: contents` is rendered:
  * its children have boxes). `visible` is `visibility: visible`.
- * `transparent` is the element's own `opacity` of 0, which innerText does
- * not read. The others are read only when it is rendered. */
+ * `transparent` is the element's own `opacity` at 0 as the host keeps it
+ * (yonder: in thousandths, rounded, so an opacity under 0.0005 is 0: a
+ * DEBTS.md row), which innerText does not read. The others are read only
+ * when it is rendered. */
 typedef struct {
     bool rendered;
     bool visible;

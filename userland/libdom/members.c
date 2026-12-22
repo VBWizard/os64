@@ -49,7 +49,7 @@ typedef struct {
      * or undefined set removes it (Chrome 159's script referrerPolicy). */
     bool null_removes;
     /* M_REFLECT (0, every reflection row), M_STATE or M_METHOD; for the
-     * last two the family (D_FAMILY_*) and its magic, and a method's
+     * last two the family (F_*, below) and its magic, and a method's
      * length. */
     uint8_t form, family, argc;
     uint16_t magic;

@@ -4397,7 +4397,10 @@ bool d_mouse_event_is(os64_dom_t *dom, JSValueConst value)
  * from that box's padding edge (its client rectangle's corner plus its own
  * border: one geometry read) and layer from the layer origin the provider
  * finds (one read whatever the depth); any other, never dispatched, or
- * read with no provider, answers its page position, as Chrome does. */
+ * read with no provider, answers its page position, as Chrome does. So
+ * does a target outside the HTML namespace, an svg element or one inside
+ * it, which the geometry answer gives no box: there Chrome measures from
+ * the outer svg element's box (a DEBTS.md row). */
 JSValue d_mouse_member(os64_dom_t *dom, JSContext *ctx, JSValueConst self, const os64_html_node_t *node, int magic,
                        int argc, JSValueConst *argv)
 {
