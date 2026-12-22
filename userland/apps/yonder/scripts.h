@@ -982,6 +982,10 @@ bool yonder_scripts_view_due(const yonder_scripts_t *scripts, uint64_t now);
 // schedule's wake for a frame's owed view step. YONDER_NEVER's value,
 // UINT64_MAX, for a host with none.
 uint64_t yonder_scripts_view_due_at(const yonder_scripts_t *scripts);
+// Whether the view's events are owed whatever the view does
+// (os64_dom_view_owed: a scrollIntoView promise waits on the step), so the
+// loop offers the root's step as a deadline.
+bool yonder_scripts_view_owed(const yonder_scripts_t *scripts);
 // INTERSECTION OBSERVATIONS (INTERSECTION_OBSERVER.md; dom.h): how many
 // targets the page observes and whether one waits for its first
 // observation; the step, which runs no script, true when entries wait;

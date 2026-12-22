@@ -236,15 +236,22 @@ scroll):
 The host case asserts Chrome's numbers on the same boxes through the
 fixture's geometry provider.
 
-**`scrollIntoView`'s seam** is the view provider's: the target's rectangle
-from the geometry provider, then for each scroll container from the
-target outward `scroll_element` with `by` set to the distance that brings
-the rectangle into the container's view by CSSOM View's block and inline
-alignment (`start`, `center`, `end`, `nearest`), and last the viewport's
-`scroll`. The if-needed test of `scrollIntoViewIfNeeded` asks first
-whether the rectangle is wholly inside each one, and moves only one that
-it is not inside. A binding with no `scroll_element` scrolls the viewport
-alone, as `scrollTo` does today.
+**`scrollIntoView`'s seam** is one verb of the view provider's, `reveal`
+(dom.h), given the element and the converted options (`os64_dom_reveal_t`:
+CSSOM View's block and inline alignment, `start`, `center`, `end` or
+`nearest`, and `container: "nearest"`). The host walks the containers: in
+yonder it is libflow's `flow_scroll_reveal_aligned`, the walk a fragment's
+target already took, which knows which ancestors scroll, whether the
+target is fixed (then no view moves) and, through yonder's Page tree, the
+frame's box in its parent, so the walk climbs to the window's view across
+origins as Chrome's does. libdom walking the containers itself would need
+all three, through providers that do not have them. A binding whose view
+has no `reveal` scrolls the viewport alone to the geometry provider's
+rectangle. The call returns `Promise<ScrollResult>` and the promise
+resolves with `{interrupted: false}` at the binding's next view step
+(`os64_dom_view_owed` asks the host for one whatever moved).
+`scrollIntoViewIfNeeded` (slice 5) is planned on the same verb, with a test
+of its own for whether the rectangle is wholly inside each container.
 
 ## The sort
 

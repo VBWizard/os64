@@ -1107,7 +1107,7 @@ allocates nothing (8.0, 8.1 and 19 to 20 µs). Not built, each a DEBTS.md
 row: the one measured slot a frame still being parsed shares with its
 root under a root not on screen, a frame's forced layouts on the status line, the paint-only
 shortcut for a frame's box reads, and a scroll into view carried to the
-parent. `scrollIntoView` is built in no document. Cases:
+parent (`scrollIntoView`'s does carry: MEMBERS.md § scrollIntoView's seam). Cases:
 `tools/test_yonder_frames_geometry.inc` (`YONDER_FRAMES_ONLY=geometry`):
 a frame's canvas drawn by its own script, by its parent's and by its own
 task, each marked where it shows, a frame's marked in each of 100 passes

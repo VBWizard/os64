@@ -1,0 +1,168 @@
+/* ELEMENT.SCROLLINTOVIEW (MEMBERS.md § scrollIntoView; slice 4a's design
+ * state § 3.1 and its lifecycle table): the argument converted as WebIDL
+ * converts the union, one `reveal` call a scroll, the promise settled at
+ * the binding's next view step and not before, a step owed whatever moved,
+ * a rejected promise for a bad enum, the view alone moved by a provider
+ * with no `reveal`, and the promises let go unsettled by a closing
+ * binding. Uses test_dom_view.inc's fake view. */
+
+typedef struct {
+    ViewFake view;
+    unsigned reveals;
+    os64_dom_reveal_t how;
+    const os64_html_node_t *element;
+} RevealFake;
+
+static bool fake_reveal(void *opaque, const os64_html_node_t *element, const os64_dom_reveal_t *how,
+                        os64_dom_geometry_stats_t *cost)
+{
+    RevealFake *r = opaque;
+    r->reveals++;
+    r->how = *how;
+    r->element = element;
+    cost->layouts = 1;
+    return true;
+}
+
+static void fake_reveal_read(void *opaque, os64_dom_view_t *out)
+{
+    fake_view_read(&((RevealFake *)opaque)->view, out);
+}
+
+static bool fake_reveal_scroll(void *opaque, double x, double y, os64_dom_geometry_stats_t *cost)
+{
+    return fake_view_scroll(&((RevealFake *)opaque)->view, x, y, cost);
+}
+
+static bool reveal_step(DomFixture *f)
+{
+    os64_js_outcome_t out;
+    bool ran = os64_dom_view_step(f->binding, &out);
+    if (ran && out.status != OS64_JS_OK) fprintf(stderr, "members: view step: %d %s\n", out.status, out.message);
+    check(!ran || out.status == OS64_JS_OK, "members: a view step's task completes");
+    return ran;
+}
+
+static void members_reveal_cases(void)
+{
+    DomFixture f = fixture_new(NULL);
+    if (!fixture_ready(&f)) return;
+    /* No view at all: settled at once, a plain ScrollResult. */
+    dom_script(&f, MEMBERS_ASSERT
+        "var d=Object.getOwnPropertyDescriptor(Element.prototype,'scrollIntoView');"
+        "assert(d&&typeof d.value==='function'&&d.value.length===0&&d.value.name==='scrollIntoView'&&d.writable&&d.configurable);"
+        "assert(!('scrollIntoView' in document.createTextNode('t')),'a text node has none');"
+        "var h=document.createElement('div');h.innerHTML='<svg><rect/></svg>';"
+        "assert(typeof h.firstChild.firstChild.scrollIntoView==='function','an svg rect has it');"
+        "throws('TypeError',()=>d.value.call(document));"
+        "globalThis.got=[];var p=document.body.scrollIntoView();assert(p instanceof Promise);"
+        "p.then(r=>got.push(Object.getPrototypeOf(r)===Object.prototype&&r.interrupted===false&&"
+        "Object.keys(r).join()==='interrupted'));",
+        "members: scrollIntoView with no view");
+    dom_script(&f, MEMBERS_ASSERT "assert(got.join()==='true',got.join());", "members: settled with no view");
+    RevealFake r = {.view = {.view = {800, 457, 800, 500, 0, 0, false, false}}};
+    os64_dom_view_provider_t provider = {fake_reveal_read, fake_reveal_scroll, &r, NULL, false, NULL, fake_reveal};
+    os64_dom_set_view(f.binding, &provider);
+    while (reveal_step(&f)) {}
+    check(!os64_dom_view_owed(f.binding), "members: no step owed before a call");
+    /* The union's conversion: each argument is one reveal with its options. */
+    static const struct { const char *arg; uint8_t block, inline_axis; bool nearest; } kArgs[] = {
+        {"", OS64_DOM_ALIGN_START, OS64_DOM_ALIGN_NEAREST, false},
+        {"true", OS64_DOM_ALIGN_START, OS64_DOM_ALIGN_NEAREST, false},
+        {"{}", OS64_DOM_ALIGN_START, OS64_DOM_ALIGN_NEAREST, false},
+        {"null", OS64_DOM_ALIGN_START, OS64_DOM_ALIGN_NEAREST, false},
+        {"undefined", OS64_DOM_ALIGN_START, OS64_DOM_ALIGN_NEAREST, false},
+        {"'x'", OS64_DOM_ALIGN_START, OS64_DOM_ALIGN_NEAREST, false},
+        {"1", OS64_DOM_ALIGN_START, OS64_DOM_ALIGN_NEAREST, false},
+        {"false", OS64_DOM_ALIGN_END, OS64_DOM_ALIGN_NEAREST, false},
+        {"0", OS64_DOM_ALIGN_END, OS64_DOM_ALIGN_NEAREST, false},
+        {"{block:'center',inline:'end'}", OS64_DOM_ALIGN_CENTER, OS64_DOM_ALIGN_END, false},
+        {"{block:'nearest',inline:'start',behavior:'smooth'}", OS64_DOM_ALIGN_NEAREST, OS64_DOM_ALIGN_START, false},
+        {"{block:'end',container:'nearest'}", OS64_DOM_ALIGN_END, OS64_DOM_ALIGN_NEAREST, true},
+    };
+    for (size_t i = 0; i < sizeof(kArgs) / sizeof(kArgs[0]); i++) {
+        char script[160];
+        snprintf(script, sizeof(script), "document.getElementById('one').scrollIntoView(%s);", kArgs[i].arg);
+        unsigned before = r.reveals;
+        dom_script(&f, script, "members: a scrollIntoView call");
+        bool right = r.reveals == before + 1 && r.how.block == kArgs[i].block &&
+                     r.how.inline_axis == kArgs[i].inline_axis && r.how.nearest == kArgs[i].nearest &&
+                     r.element == native_id(f.document->document, "one");
+        if (!right) fprintf(stderr, "members: scrollIntoView(%s) gave %u %u %d\n", kArgs[i].arg, r.how.block,
+                            r.how.inline_axis, r.how.nearest);
+        check(right, "members: scrollIntoView converts its argument as WebIDL's union");
+    }
+    check(os64_dom_view_owed(f.binding), "members: a call owes a view step");
+    while (reveal_step(&f)) {}
+    check(!os64_dom_view_owed(f.binding), "members: the step pays what the calls owed");
+    /* The dictionary's members, read in its order; a bad enum is a rejected
+     * promise, and nothing is revealed or kept. */
+    unsigned before = r.reveals;
+    dom_script(&f, MEMBERS_ASSERT
+        "var order=[],init=new Proxy({},{get(t,k){if(typeof k==='string')order.push(k)}});"
+        "document.body.scrollIntoView(init);assert(order.join()==='behavior,block,container,inline',order.join());"
+        "globalThis.bad=[];for(const o of [{block:'bogus'},{inline:'bogus'},{behavior:'bogus'},{container:'bogus'}]){"
+        "var q=document.body.scrollIntoView(o);assert(q instanceof Promise,'a promise, not a throw');"
+        "q.then(()=>bad.push('resolved'),e=>bad.push(e.name));}",
+        "members: scrollIntoView's dictionary");
+    check(r.reveals == before + 1, "members: a bad enum reveals nothing");
+    dom_script(&f, MEMBERS_ASSERT "assert(bad.join()==='TypeError,TypeError,TypeError,TypeError',bad.join());",
+               "members: a bad enum rejects");
+    while (reveal_step(&f)) {}
+    /* The promise waits for the step: after microtasks and tasks of its
+     * own, it is still pending; two calls settle at one step, in order. */
+    dom_script(&f, "globalThis.order=[];document.body.scrollIntoView().then(()=>order.push(1));"
+               "document.getElementById('one').scrollIntoView(false).then(()=>order.push(2));"
+               "Promise.resolve().then(()=>order.push('micro'));", "members: two calls");
+    dom_script(&f, MEMBERS_ASSERT "assert(order.join()==='micro',order.join());", "members: pending after a task");
+    check(os64_dom_view_owed(f.binding), "members: two calls owe a step");
+    check(reveal_step(&f), "members: the step settles them as a task");
+    dom_script(&f, MEMBERS_ASSERT "assert(order.join()==='micro,1,2',order.join());", "members: both settled in order");
+    check(!reveal_step(&f) && !os64_dom_view_owed(f.binding), "members: nothing is owed after");
+    /* A scroll the view made is told before the promises settle. */
+    r.view.view.scroll_y = 300;
+    dom_script(&f, "globalThis.seen=[];window.onscroll=()=>seen.push('scroll');"
+               "document.body.scrollIntoView().then(()=>seen.push('settled'));", "members: a scroll then a promise");
+    while (reveal_step(&f)) {}
+    dom_script(&f, MEMBERS_ASSERT "assert(seen.join()==='scroll,settled',seen.join());window.onscroll=null;",
+               "members: the scroll event comes first");
+    /* A page's then getter on Object.prototype runs inside a resolution:
+     * its own call waits for the next step. */
+    dom_script(&f, "globalThis.again=0;Object.defineProperty(Object.prototype,'then',{configurable:true,"
+               "get(){delete Object.prototype.then;document.body.scrollIntoView().then(()=>again++);return undefined}});"
+               "document.body.scrollIntoView();", "members: a then getter");
+    check(reveal_step(&f), "members: the first step");
+    check(os64_dom_view_owed(f.binding), "members: a call a resolution made waits for the next step");
+    while (reveal_step(&f)) {}
+    dom_script(&f, MEMBERS_ASSERT "assert(again===1,'settled at the next step');", "members: the next step");
+    /* A provider with no reveal: the view alone, to the element's
+     * rectangle (1.25,-3.5 by the mouse fixture's 40x40). */
+    MouseGeometry geometry = {.boxes = {{"one", 1.25, -3.5, 0, 0, 0, true}}};
+    os64_dom_set_geometry(f.binding, mouse_geometry, &geometry);
+    provider.reveal = NULL;
+    os64_dom_set_view(f.binding, &provider);
+    while (reveal_step(&f)) {}
+    r.view.view.scroll_x = 0;
+    r.view.view.scroll_y = 300;
+    unsigned scrolls = r.view.scrolls;
+    dom_script(&f, "document.getElementById('one').scrollIntoView({block:'end',inline:'start'});",
+               "members: no reveal");
+    check(r.view.scrolls == scrolls + 1 && r.view.asked_x == 1.25 && r.view.asked_y == 300 - 3.5 + 40 - 457,
+          "members: with no reveal the view alone shows the rectangle");
+    check(os64_dom_view_owed(f.binding), "members: and the promise waits for the step");
+    os64_dom_set_geometry(f.binding, NULL, NULL);
+    /* Torn down with promises owed: let go unsettled, nothing leaks. */
+    provider.reveal = fake_reveal;
+    os64_dom_set_view(f.binding, &provider);
+    dom_script(&f, "for(let i=0;i<3;i++)document.body.scrollIntoView().then(()=>{throw Error('settled')});",
+               "members: owed at close");
+    fixture_free(&f);
+
+    /* With the switch off there is no scrollIntoView. */
+    os64_dom_options_t options = os64_dom_default_options();
+    options.modern = false;
+    DomFixture classic = fixture_new(&options);
+    if (!fixture_ready(&classic)) return;
+    dom_script(&classic, MEMBERS_ASSERT "assert(!('scrollIntoView' in document.body));", "members: classic");
+    fixture_free(&classic);
+}

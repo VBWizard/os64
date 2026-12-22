@@ -978,6 +978,14 @@ struct os64_dom {
     os64_dom_view_provider_t view;
     os64_dom_view_t view_seen;
     bool view_stepped;
+    /* The resolving functions of the scrollIntoView promises the next view
+     * step settles, in call order: an engine array, made at the first call
+     * and held by the registry, so a binding's close lets them go
+     * unsettled with its other held values (view.c). `reveals_owed` is how
+     * many it holds; a step takes the array and leaves the entry holding
+     * undefined until the next call. */
+    DValue *reveals;
+    uint32_t reveals_owed;
     /* The view the MediaQueryLists were last judged against. */
     os64_dom_view_t media_judged;
     /* getComputedStyle's provider, and the snapshot it writes into, made
@@ -3046,6 +3054,9 @@ enum { D_PLACE_MOUSE_EVENT = D_PROTO_COUNT, D_PLACE_SHADOW_ROOT };
  * row's own with D_SET for a set, and the call's arguments. */
 typedef JSValue DMemberFamily(os64_dom_t *dom, JSContext *ctx, JSValueConst self, const os64_html_node_t *node,
                               int magic, int argc, JSValueConst *argv);
+/* Element's scrollIntoView, view.c's (members.c's F_VIEW rows), by magic. */
+enum { D_VIEW_SCROLL_INTO_VIEW };
+DMemberFamily d_view_member;
 void d_members_attr_changed(os64_dom_t *dom, const os64_html_node_t *node, const char *name);
 void d_members_made(const os64_html_node_t *made);
 int d_members_cloned(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *from, const os64_html_node_t *to);

@@ -23,7 +23,7 @@ static bool mouse_geometry(void *opaque, const os64_html_node_t *node, os64_dom_
     const os64_html_attr_t *id = os64_html_attr(node, "id");
     for (size_t i = 0; id != NULL && i < sizeof(g->boxes) / sizeof(g->boxes[0]); i++) {
         const MouseBox *b = &g->boxes[i];
-        if (strcmp(id->value, b->id) != 0) continue;
+        if (b->id == NULL || strcmp(id->value, b->id) != 0) continue;
         out->x = b->x;
         out->y = b->y;
         out->width = out->height = 40;

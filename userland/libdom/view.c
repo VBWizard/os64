@@ -1160,6 +1160,213 @@ int d_element_scroll_install(os64_dom_t *dom, JSContext *ctx, JSValueConst globa
     return 0;
 }
 
+/* ── scrollIntoView (CSSOM View § 7.1; MEMBERS.md § scrollIntoView) ───── */
+
+static const char *const kAligns[] = {"start", "center", "end", "nearest"};
+static const char *const kContainers[] = {"all", "nearest"};
+static const char *const kBehaviors[] = {"auto", "instant", "smooth"};
+
+// `options`' member `name` as one of the enum's `n` `words`: its index, the
+// default `fallback` when the member is undefined, or -1 with a TypeError
+// pending.
+static int enum_member(JSContext *ctx, JSValueConst options, const char *name, const char *const *words, int n,
+                       int fallback)
+{
+    JSValue value = JS_GetPropertyStr(ctx, options, name);
+    if (JS_IsException(value)) return -1;
+    if (JS_IsUndefined(value)) return fallback;
+    const char *word = JS_ToCString(ctx, value);
+    JS_FreeValue(ctx, value);
+    if (word == NULL) return -1;
+    int found = -1;
+    for (int i = 0; i < n && found < 0; i++)
+        if (os64_strcmp(word, words[i]) == 0) found = i;
+    JS_FreeCString(ctx, word);
+    if (found < 0) JS_ThrowTypeError(ctx, "The provided value is not a valid enum value of %s", name);
+    return found;
+}
+
+// The argument, (boolean or ScrollIntoViewOptions), as WebIDL converts the
+// union: undefined, null and any object are the dictionary, its members
+// read in its order (behavior, then block, container, inline); anything
+// else a boolean, true the dictionary's defaults and false `block: end`.
+// 0, or -1 with the exception pending.
+static int reveal_options(JSContext *ctx, JSValueConst arg, os64_dom_reveal_t *how)
+{
+    *how = (os64_dom_reveal_t){OS64_DOM_ALIGN_START, OS64_DOM_ALIGN_NEAREST, false};
+    if (!JS_IsUndefined(arg) && !JS_IsNull(arg) && !JS_IsObject(arg)) {
+        if (!JS_ToBool(ctx, arg)) how->block = OS64_DOM_ALIGN_END;
+        return 0;
+    }
+    if (!JS_IsObject(arg)) return 0;
+    int behavior = enum_member(ctx, arg, "behavior", kBehaviors, 3, 0);
+    int block = behavior < 0 ? -1 : enum_member(ctx, arg, "block", kAligns, 4, OS64_DOM_ALIGN_START);
+    int container = block < 0 ? -1 : enum_member(ctx, arg, "container", kContainers, 2, 0);
+    int inline_axis = container < 0 ? -1 : enum_member(ctx, arg, "inline", kAligns, 4, OS64_DOM_ALIGN_NEAREST);
+    if (inline_axis < 0) return -1;
+    *how = (os64_dom_reveal_t){(uint8_t)block, (uint8_t)inline_axis, container == 1};
+    return 0;
+}
+
+// Where along one axis a view [at, at + view) must start to show [b0, b1)
+// as `how` aligns it: the host's rule (libflow's flow_reveal_axis), for a
+// provider with no `reveal`, which can move the view alone.
+static double align_axis(double at, double view, double b0, double b1, int how)
+{
+    if (how == OS64_DOM_ALIGN_START) return b0;
+    if (how == OS64_DOM_ALIGN_END) return b1 - view;
+    if (how == OS64_DOM_ALIGN_CENTER) return b0 + (b1 - b0 - view) / 2;
+    bool before = b0 < at, after = b1 > at + view;
+    if (before == after) return at;
+    return before == (b1 - b0 <= view) ? b0 : b1 - view;
+}
+
+// The scroll itself: the provider's `reveal`, or with none the view moved
+// to show the element's rectangle. JS_UNDEFINED or JS_EXCEPTION.
+static JSValue reveal(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *element, const os64_dom_reveal_t *how)
+{
+    if (dom->view.reveal == NULL) {
+        os64_dom_geometry_t g;
+        if (!d_geometry_read(dom, ctx, element, OS64_DOM_NEED_ALL, &g)) return JS_EXCEPTION;
+        if (!g.boxed) return JS_UNDEFINED;
+        os64_dom_view_t now = view_now(dom);
+        double x = align_axis(now.scroll_x, now.width, now.scroll_x + g.x, now.scroll_x + g.x + g.width,
+                              how->inline_axis);
+        double y = align_axis(now.scroll_y, now.height, now.scroll_y + g.y, now.scroll_y + g.y + g.height,
+                              how->block);
+        return view_scroll_to(dom, ctx, x, y);
+    }
+    if (!d_require_active(dom, ctx)) return JS_EXCEPTION;
+    if (!budget(dom, ctx) || !d_provider_begin(dom, ctx)) return JS_EXCEPTION;
+    os64_dom_geometry_stats_t cost = {0};
+    bool ready = dom->view.reveal(dom->view.opaque, element, how, &cost);
+    d_provider_leave(dom);
+    charge(dom, cost.layouts, cost.elapsed_us);
+    if (!budget_after(dom, ctx, cost.layouts) || !d_require_active(dom, ctx)) return JS_EXCEPTION;
+    if (!ready) return d_error(ctx, "InvalidStateError", "A current layout could not be produced");
+    return JS_UNDEFINED;
+}
+
+// The promise's resolving function kept for the next view step. 0, or -1
+// with the exception pending.
+static int reveal_keep(os64_dom_t *dom, JSContext *ctx, JSValue resolve)
+{
+    if (dom->reveals == NULL || JS_IsUndefined(dom->reveals->value)) {
+        JSValue list = JS_NewArray(ctx);
+        if (JS_IsException(list)) {
+            JS_FreeValue(ctx, resolve);
+            return -1;
+        }
+        if (dom->reveals == NULL) {
+            if ((dom->reveals = d_retain(dom, ctx, list)) == NULL) {
+                JS_FreeValue(ctx, resolve);
+                return -1;
+            }
+        } else {
+            dom->reveals->value = list;
+        }
+    }
+    if (JS_SetPropertyUint32(ctx, dom->reveals->value, dom->reveals_owed, resolve) < 0) return -1;
+    dom->reveals_owed++;
+    return 0;
+}
+
+/* Element.scrollIntoView: the scroll made at once, the promise settled at
+ * the binding's next view step, after its resize and scroll events, which
+ * is where Chrome settles it (after the scroll's end); a step is owed for
+ * it whether or not anything moved (os64_dom_view_owed). An argument that
+ * does not convert answers a rejected promise and scrolls nothing (WebIDL:
+ * an operation returning a promise turns its exceptions into one), and a
+ * binding with no view settles at once. A failure making the scroll (the
+ * budget spent, no layout to be had) is thrown as `scrollTo` throws it: an
+ * interruption has to reach the script's runner, and libdom cannot tell
+ * the engine's uncatchable errors from the rest. */
+JSValue d_view_member(os64_dom_t *dom, JSContext *ctx, JSValueConst self, const os64_html_node_t *node, int magic,
+                      int argc, JSValueConst *argv)
+{
+    (void)self, (void)magic;
+    os64_dom_reveal_t how;
+    bool converted = reveal_options(ctx, argc > 0 ? argv[0] : JS_UNDEFINED, &how) == 0;
+    JSValue refusal = converted ? JS_UNDEFINED : JS_GetException(ctx);
+    JSValue resolving[2];
+    JSValue promise = JS_NewPromiseCapability(ctx, resolving);
+    if (JS_IsException(promise)) {
+        JS_FreeValue(ctx, refusal);
+        return promise;
+    }
+    JSValue settled = JS_UNDEFINED;
+    if (!converted) {
+        settled = JS_Call(ctx, resolving[1], JS_UNDEFINED, 1, &refusal);
+    } else if (dom->view.read == NULL) {
+        JSValue result = JS_NewObject(ctx);
+        if (!JS_IsException(result) && JS_SetPropertyStr(ctx, result, "interrupted", JS_FALSE) < 0) {
+            JS_FreeValue(ctx, result);
+            result = JS_EXCEPTION;
+        }
+        settled = JS_IsException(result) ? result : JS_Call(ctx, resolving[0], JS_UNDEFINED, 1, &result);
+        JS_FreeValue(ctx, result);
+    } else {
+        settled = reveal(dom, ctx, node, &how);
+        if (!JS_IsException(settled)) {
+            int kept = reveal_keep(dom, ctx, resolving[0]);
+            resolving[0] = JS_UNDEFINED;
+            if (kept < 0) settled = JS_EXCEPTION;
+        }
+    }
+    JS_FreeValue(ctx, refusal);
+    JS_FreeValue(ctx, resolving[0]);
+    JS_FreeValue(ctx, resolving[1]);
+    if (JS_IsException(settled)) {
+        JS_FreeValue(ctx, promise);
+        return JS_EXCEPTION;
+    }
+    JS_FreeValue(ctx, settled);
+    return promise;
+}
+
+bool os64_dom_view_owed(const os64_dom_t *dom)
+{
+    return dom != NULL && dom->reveals_owed != 0 && dom->view.read != NULL;
+}
+
+// The view step's scrollIntoView task: every promise kept since the last
+// step resolved, in call order, with a fresh ScrollResult each. The array
+// is taken first, so a call a resolution runs (a page's `then` getter on
+// Object.prototype) waits for the next step.
+static bool reveals_step(os64_dom_t *dom, os64_js_outcome_t *outcome)
+{
+    if (dom->reveals_owed == 0 || dom->reveals == NULL) return false;
+    JSValue list = dom->reveals->value;
+    uint32_t n = dom->reveals_owed;
+    dom->reveals->value = JS_UNDEFINED;
+    dom->reveals_owed = 0;
+    char name[OS64_JS_SOURCE_NAME_CAP];
+    os64_snprintf(name, sizeof(name), "%.*s#scroll-into-view", (int)(sizeof(name) - 40),
+                  dom->url != NULL ? dom->url : "about:blank");
+    if (os64_js_realm_task_begin(dom->realm, OS64_JS_ABI_ID, name, outcome) == OS64_JS_OK) {
+        os64_js_outcome_t access;
+        JSContext *ctx = os64_js_realm_context(dom->realm, OS64_JS_ABI_ID, &access);
+        if (ctx == NULL) d_outcome_fold(outcome, &access);
+        for (uint32_t i = 0; ctx != NULL && i < n && d_delivery_active(dom); i++) {
+            JSValue resolve = JS_GetPropertyUint32(ctx, list, i);
+            JSValue result = JS_IsException(resolve) ? JS_EXCEPTION : JS_NewObject(ctx);
+            // Through the realm's own call, so the budget and guard apply to
+            // whatever page code a resolution runs.
+            if (!JS_IsException(result) && JS_SetPropertyStr(ctx, result, "interrupted", JS_FALSE) >= 0) {
+                os64_js_outcome_t call;
+                os64_js_realm_call(dom->realm, OS64_JS_ABI_ID, resolve, JS_UNDEFINED, 1, &result, NULL, &call);
+                d_outcome_fold(outcome, &call);
+            }
+            JS_FreeValue(ctx, result);
+            JS_FreeValue(ctx, resolve);
+        }
+        d_task_finish(dom, outcome);
+    }
+    d_task_close(dom, name, outcome);
+    JS_FreeValueRT(dom->engine, list);
+    return true;
+}
+
 static JSValue view_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv,
                            int magic, JSValue *data)
 {
@@ -1591,6 +1798,10 @@ bool os64_dom_view_step(os64_dom_t *dom, os64_js_outcome_t *outcome)
             return true;
         }
     }
+    // The scrollIntoView promises, after the scroll they waited on has been
+    // told.
+    if (reveals_step(dom, outcome))
+        return true;
     // The fullscreen steps: one queued fullscreenchange or fullscreenerror
     // (or a promise settled alone) a call (fullscreen.c).
     if (d_fullscreen_step(dom, outcome))

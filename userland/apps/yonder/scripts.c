@@ -4604,6 +4604,11 @@ uint64_t yonder_scripts_view_due_at(const yonder_scripts_t *s)
                                                    : UINT64_MAX;
 }
 
+bool yonder_scripts_view_owed(const yonder_scripts_t *s)
+{
+    return s != NULL && !s->dead && s->dom != NULL && os64_dom_view_owed(s->dom);
+}
+
 size_t yonder_scripts_intersections_observed(const yonder_scripts_t *s)
 {
     return s != NULL && !s->dead ? os64_dom_intersections_observed(s->dom) : 0;

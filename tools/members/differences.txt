@@ -34,7 +34,6 @@ yonder	img	absent	getElementsByTagNameNS	slice 4: M
 yonder	img	absent	getHTML	slice 4: M
 yonder	img	absent	moveBefore	slice 4: M
 yonder	img	absent	requestPointerLock	slice 6: F:U
-yonder	img	absent	scrollIntoView	slice 4: M
 yonder	img	absent	scrollIntoViewIfNeeded	slice 5: M: scrollIntoView's seam, if needed
 yonder	img	absent	setHTMLUnsafe	slice 4: M
 yonder	img	absent	startViewTransition	slice 5: throws NotSupportedError
@@ -517,7 +516,6 @@ chrome	img	absent	getElementsByTagNameNS	slice 4: M
 chrome	img	absent	getHTML	slice 4: M
 chrome	img	absent	moveBefore	slice 4: M
 chrome	img	absent	requestPointerLock	slice 6: F:U
-chrome	img	absent	scrollIntoView	slice 4: M
 chrome	img	absent	scrollIntoViewIfNeeded	slice 5: M: scrollIntoView's seam, if needed
 chrome	img	absent	setHTMLUnsafe	slice 4: M
 chrome	img	absent	startViewTransition	slice 5: throws NotSupportedError

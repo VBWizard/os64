@@ -6270,6 +6270,35 @@ static void loop_view_scroll(void) {
     check(loop_settle() && g.page.tree!=NULL && g.sy==400,"view: a scroll asked for while the page arrived is made");
     loop_drop();
 }
+/* scrollIntoView (MEMBERS.md § scrollIntoView's seam): the view moves to
+ * the element by its alignment, a box it is scrolled inside moves first,
+ * and the promise settles at the view step after the scroll event, asked
+ * for by the call alone on a page that is otherwise idle. */
+static void loop_view_reveal(void) {
+    loop_page("<style>body{margin:0;height:3000px}#box{height:100px;overflow:auto}"
+        "#t{position:absolute;top:1500px;height:40px;width:10px}</style>"
+        "<p id=out>-</p><div id=box><div style='height:400px'></div><p id=deep>deep</p></div>"
+        "<div id=t></div><script>var log=[];"
+        "function o(){document.getElementById('out').textContent=log.join(',')}"
+        "addEventListener('scroll',function(){log.push('scroll '+scrollY);o()});"
+        "onload=function(){document.getElementById('t').scrollIntoView({block:'center'})"
+        ".then(function(r){log.push('settled '+r.interrupted);o()})}</script>");
+    check(loop_settle() && g.page.tree!=NULL && g.sy==1500+20-(int)g.view.bounds.h/2,
+          "reveal: block center puts the element's middle at the view's");
+    char want[64];
+    snprintf(want,sizeof(want),"scroll %d,settled false",1500+20-(int)g.view.bounds.h/2);
+    check(view_turns() && probe_text_is("out",want), "reveal: the scroll event, then the promise");
+    // The box first, then the view by nearest: the box is in view, so the
+    // view stays where block:start's walk left it.
+    check(yonder_scripts_address(g.page.scripts,"javascript:void(scrollTo(0,0),"
+              "document.getElementById('deep').scrollIntoView({block:'start'}))",NULL) && view_turns(),
+          "reveal: an element inside a scroller");
+    const os64_html_node_t *box=probe_id_in(g.page.way.doc,"box");
+    int32_t i=box!=NULL && g.page.tree!=NULL ? flow_scroller_for(g.page.tree,box) : -1;
+    check(i>=0 && flow_scroll_at(g.page.tree,i).y>300 && g.sy>0,
+          "reveal: the scroller shows its element, then the view the scroller");
+    loop_drop();
+}
 /* A resize owes resize, and a list whose answer moved its change. */
 static void loop_view_media(void) {
     loop_page("<p id=out>-</p><script>var log=[];var m=matchMedia('(min-width: 700px)');"
@@ -7291,6 +7320,7 @@ static void loop_view_cases(void) {
     loop_view_computed();
     loop_view_web_animations();
     loop_view_scroll();
+    loop_view_reveal();
     loop_view_media();
     loop_view_history();
     loop_view_skips();
@@ -19929,6 +19959,35 @@ static void fnav_asker_load(const char *html) {
     frames_load_page(html,"https://fixture.test/page",true);
     frames_scripts_settle();
 }
+/* scrollIntoView in a frame (view_reveal's climb): the frame's view moves
+ * to the element, then the page's view to where the element shows in the
+ * frame's box; with container "nearest" the frame's view alone. The
+ * frame's promise settles at its own view step. */
+static void frames_reveal_cases(void) {
+    if (!s_frames_switch) return;
+    fnav_asker_load("<style>body{margin:0}</style><p id=out>-</p><div style='height:2000px'></div>"
+                    "<iframe id=a src=tall.html style='width:300px;height:150px;border:0'></iframe>"
+                    "<div style='height:2000px'></div>");
+    frames_resources();
+    (void)frames_lay_all();
+    Page *a=frames_of(&g.page,"a");
+    check(a!=NULL && a->tree!=NULL && a->frame_scroll.y==0 && g.sy==0, "frames reveal: the frame is laid out, unscrolled");
+    check(frames_js("var f=document.getElementById('a').contentDocument;"
+                    "f.getElementById('far').scrollIntoView({container:'nearest'})"
+                    ".then(function(){document.getElementById('out').textContent='settled '+scrollY})"),
+          "frames reveal: the page asks with container nearest");
+    (void)frames_lay_all();
+    check(a!=NULL && a->frame_scroll.y>2800 && g.sy==0, "frames reveal: nearest moves the frame's view alone");
+    for (int k=0;k<64 && !probe_text_is("out","settled 0");k++) { (void)script_turn(); (void)frames_lay_all(); }
+    check(probe_text_is("out","settled 0"), "frames reveal: the frame's promise settles at its view step");
+    if (a!=NULL) (void)frame_scroll_set(a,(flow_point_t){0,0});
+    check(frames_js("document.getElementById('a').contentDocument.getElementById('far').scrollIntoView()"),
+          "frames reveal: the page asks again, climbing");
+    (void)frames_lay_all();
+    check(a!=NULL && a->frame_scroll.y>2800 && g.sy>1900 && g.sy<2200,
+          "frames reveal: the frame's view, then the page's to the element in the frame's box");
+    frames_load_drop();
+}
 static void frames_navigation_asker_cases(void) {
     if (!s_frames_switch) return;
 
@@ -22804,6 +22863,7 @@ int main(void)
     frames_navigation_cases();
     frames_navigation_fairness_cases();
     frames_navigation_asker_cases();
+    frames_reveal_cases();
     frames_navigation_review_cases();
     frames_input_cases();
     frames_motion_cases();

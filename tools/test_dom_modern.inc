@@ -110,7 +110,7 @@ static char *modern_chain_shape(DomFixture *f)
         "|^(role|aria[A-Z]\\w*|elementTiming|part|translate|accessKey|draggable|spellcheck|autocapitalize"
         "|writingSuggestions|autocorrect|contentEditable|isContentEditable|enterKeyHint|inputMode"
         "|virtualKeyboardPolicy|nonce|autofocus|webkitdirectory|async|crossOrigin|fetchPriority|event|htmlFor"
-        "|integrity|click|focus|blur)$)/;"
+        "|integrity|click|focus|blur|scrollIntoView)$)/;"
         "var documentRow=/^(readyState|onreadystatechange|visibilityState|hidden|onvisibilitychange|referrer|"
         "activeElement|hasFocus|currentScript|title|prerendering|onprerenderingchange|domain|URL|documentURI|"
         "wasDiscarded|compatMode|dir|characterSet|charset|inputEncoding|contentType|lastModified|rootElement|"

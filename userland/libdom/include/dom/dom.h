@@ -978,6 +978,25 @@ typedef struct {
     bool dark, reduced_motion;
 } os64_dom_view_t;
 
+/* Where scrollIntoView puts an edge of the element in what holds it, on
+ * one axis (CSSOM View's ScrollLogicalPosition). The block axis is the
+ * vertical one and the inline axis the horizontal, as a host that lays out
+ * horizontal-tb left to right has them. */
+typedef enum {
+    OS64_DOM_ALIGN_START,
+    OS64_DOM_ALIGN_CENTER,
+    OS64_DOM_ALIGN_END,
+    OS64_DOM_ALIGN_NEAREST
+} os64_dom_align_t;
+
+/* scrollIntoView's options (ScrollIntoViewOptions), converted: `block` and
+ * `inline_axis` are os64_dom_align_t; `nearest` is `container: "nearest"`.
+ * `behavior` is not here: every scroll is made at once. */
+typedef struct {
+    uint8_t block, inline_axis;
+    bool nearest;
+} os64_dom_reveal_t;
+
 typedef struct {
     /* The view as it is now: no layout, but for a view `told_by_reads`. */
     void (*read)(void *opaque, os64_dom_view_t *out);
@@ -1018,6 +1037,21 @@ typedef struct {
      * their old names screenLeft and screenTop) read. Asked at each read,
      * so a window moved since answers where it is now. NULL: 0 and 0. */
     void (*position)(void *opaque, int32_t *x, int32_t *y);
+    /* scrollIntoView's door (CSSOM View § 7, "scroll an element into
+     * view"): the page's layout made current, then every scroll container
+     * `element` is scrolled inside, innermost first, and the view, each
+     * moved at once to show it as `how` aligns it, each moved where the
+     * ones inside left it; a box that is fixed moves no view. A frame's
+     * host goes on to show the frame's box, the element's rectangle in it,
+     * in the documents above it, to the window's, across origins as the
+     * standard's walk does. `how->nearest` stops at the nearest container
+     * (the view, when there is none). The host owes the binding a view step
+     * after the call whether or not anything moved: the promise settles
+     * there. An element with no box moves nothing and answers true. False
+     * when no current layout could be made. NULL: the view alone is
+     * scrolled, by `scroll`, to show the element's rectangle. */
+    bool (*reveal)(void *opaque, const os64_html_node_t *element, const os64_dom_reveal_t *how,
+                   os64_dom_geometry_stats_t *cost);
 } os64_dom_view_provider_t;
 /* Copied; NULL removes it, after which the view reads as zeros and a
  * scroll moves nothing. The callbacks are owner-thread and must not enter
@@ -1028,13 +1062,20 @@ void os64_dom_set_view(os64_dom_t *dom, const os64_dom_view_provider_t *view);
 /* THE VIEW'S EVENTS (HTML § Update the rendering, the steps CSSOM View
  * adds), at most ONE per call, as one task: `resize` at window when the
  * view's size moved since the last step; else `scroll` at the document,
- * bubbling to window, when the scroll moved; else `change` at the first
+ * bubbling to window, when the scroll moved; else every scrollIntoView
+ * promise made since the last step resolved, in call order, with
+ * `{interrupted: false}` (os64_dom_view_owed); else `change` at the first
  * MediaQueryList, in the order the page made them, whose `matches` moved,
  * as a MediaQueryListEvent. A change nothing could hear is noted and
  * passed over without a task. True when one ran, its outcome filled;
  * false when nothing was owed, the binding has no view, or modern is off.
  * Owner thread, between tasks: the host calls it until it answers false. */
 bool os64_dom_view_step(os64_dom_t *dom, os64_js_outcome_t *outcome);
+/* Whether a view step is owed whatever the view does: a scrollIntoView
+ * promise waits on it. A host that steps only when its view moved offers
+ * a step while this is true, so an otherwise idle page still settles.
+ * Owner thread. */
+bool os64_dom_view_owed(const os64_dom_t *dom);
 
 /* GETCOMPUTEDSTYLE (CSSOM § getComputedStyle): the provider writes an
  * element's resolved style, one text per property of libgarb's table
