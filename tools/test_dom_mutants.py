@@ -36,6 +36,15 @@ SVG's tags and the census that names them (`names`, against the --name-only
 probe, test_dom_name_only.inc and the member-miss cases, LIBDOM.md § The
 name-only interfaces); and the members other browsers have (`members`,
 against the --members probe, test_dom_members.inc, MEMBERS.md).
+
+Breaks are left out where nothing can tell them apart from the code: the
+style split losing its `garb_decl_splits` test, in the read of a longhand
+from inside a shorthand or in the write of a shorthand as the rest of its
+longhands. garb_val_write refuses every longhand of a shorthand whose
+reading drops a part (`written_longhand`), no shorthand that drops nothing
+sets one of those longhands, and a CSS-wide keyword splits either way, so
+the test changes no answer. A longhand set both by a shorthand that drops a
+part and by one that drops nothing makes the break testable.
 """
 import argparse
 import os
@@ -818,33 +827,25 @@ mutants = [
     # The style split (test_dom_view.inc): a longhand read from inside a
     # shorthand, and the shorthand written as the rest of its longhands.
     ('split-read-shorthand-silent', 'scroll', 'style',
-     'else if (k >= 0 && garb_decl_splits(&parsed.decl,modern_off,sets,count)) {',
-     'else if (false && k >= 0 && garb_decl_splits(&parsed.decl,modern_off,sets,count)) {'),
-    ('split-read-unsplit-answers', 'scroll', 'style',
-     'else if (k >= 0 && garb_decl_splits(&parsed.decl,modern_off,sets,count)) {',
-     'else if (k >= 0) {'),
+     'else if (k >= 0 || count == GARB_DECL_HELD) {',
+     'else if (false && (k >= 0 || count == GARB_DECL_HELD)) {'),
     ('split-read-long-value-lost', 'scroll', 'style',
      'held = into == stack ? NULL : into;', 'held = NULL;'),
     ('split-shorthand-as-alias', 'scroll', 'view',
      'if (name_at < 0 || garb_prop_shorthand_at(name_at)) return -1;', 'if (name_at < 0) return -1;'),
-    ('split-refusal-half-written', 'scroll', 'style',
-     'if (written != 2) { out->used = mark;return written; }', 'if (written != 2) return written;'),
-    ('split-unsplit-split', 'scroll', 'style',
-     'if (!shared || !garb_decl_splits(d,!store->dom->options.modern,sets,count)) return 1;',
-     'if (!shared) return 1;'),
     ('split-important-dropped', 'scroll', 'style',
      'if (important) { os64_memcpy(out->text + out->used,"!important",10);out->used += 10; }', '(void)important;'),
     ('split-past-quota', 'scroll', 'style',
      'if (need > STYLE_MAX || out->used + need > STYLE_MAX) {', 'if (need > STYLE_MAX) {'),
     ('split-never', 'scroll', 'style',
      'else if (valid > 0 && count > 0 && !target.custom)', 'else if (false)'),
-    ('split-removal-of-nothing-writes', 'scroll', 'style', 'if (value_len == 0 && !removed) {', 'if (false) {'),
+    ('split-removal-of-nothing-writes', 'scroll', 'style', 'if (value_len == 0 && !removed) {', 'if (false && !removed) {'),
     ('split-unanswered-leaves-earlier', 'scroll', 'style', 'if (sets_it && n == GARB_WRITE_REFUSED) {', 'if (false) {'),
     ('split-grown-room-past-the-cap', 'scroll', 'style', 'if (need > STYLE_MAX || out->used + need > STYLE_MAX) {',
      'if (out->used + need < out->cap) return true;\n    if (need > STYLE_MAX || out->used + need > STYLE_MAX) {'),
     # The work counter: a check is never reached, or made at every call.
-    ('work-threshold-never', 'jobs', 'core', 'if (units < left) {', 'if (true) {'),
-    ('work-always-reads', 'jobs', 'core', 'if (units < left) {', 'if (false) {'),
+    ('work-threshold-never', 'jobs', 'core', 'if (units < left) {', 'if (units < left || true) {'),
+    ('work-always-reads', 'jobs', 'core', 'if (units < left) {', 'if (units < left && false) {'),
     # A call that ends without an answer is not charged: one ending with an
     # exception, or a set the reading refuses.
     ('work-failed-call-uncounted', 'jobs', 'style',
