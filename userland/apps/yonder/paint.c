@@ -2000,39 +2000,69 @@ static void well(const Painter *p, const flow_box_t *b)
     frame(p, &drawn);
 }
 
-// Chrome's focus ring on a text field (FORMS_PAINT.md § 6): 2px #101010
-// inside the border box from its edge, over the border's outer 2px, the
-// corners 2px round. Drawn after the field's content, at the box's place
-// in the paint, where focus styles would put an outline; the author's own
-// outline, where its style is not none, is drawn instead (outline, below).
-static void focus_ring(const Painter *p, const flow_box_t *b)
+// A solid ring `w` px wide whose outer edge is `at`, in `colour`, its
+// corners `radii` px round at that edge.
+static void solid_ring(const Painter *p, const flow_box_t *b, os64_gui_rect_t at, int32_t w,
+                       const int32_t radii[4][2], uint32_t colour)
 {
     flow_style_t s = *b->style;
-    int32_t w = px(css_units(p, 2)), widths[4] = {w, w, w, w}, radii[4][2];
+    int32_t widths[4] = {w, w, w, w};
     for (int k = 0; k < 4; k++) {
         s.border_style[k] = FLOW_BORDER_SOLID;
-        s.border_color[k] = 0x101010;
+        s.border_color[k] = colour;
     }
-    for (int c = 0; c < 4; c++)
-        radii[c][0] = radii[c][1] = w;
     flow_box_t drawn = *b;
     drawn.style = &s;
+    drawn.rect = at;
     Round outer, inner;
     round_shapes(&drawn, radii, widths, &outer, &inner);
     round_borders(p, &drawn, &outer, &inner, widths);
+}
+
+// `outline-style: auto` (FOCUS.md § 6): what Chrome draws for its focus
+// ring, which the user-agent sheet gives a :focus-visible element. Two
+// tones, a 2px ring in the outline's colour with 1px of white outside it,
+// so it shows on dark paper too. On a control with a native appearance the
+// dark ring lies inside the border box from its edge, over the border's
+// outer 2px (Chrome's ring on a text field); on anything else it straddles
+// the outline's edge, 1px each side (flow_outline_rect's ring is 1px wide,
+// its outer edge the dark ring's). The corners follow the box's radius
+// grown by how far the ring lies outside the border edge, and are 2px
+// round at least. A wrapped inline's ring is one per fragment (DEBTS).
+static void outline_auto(const Painter *p, const flow_box_t *b, os64_gui_rect_t ring)
+{
+    int32_t dark = px(css_units(p, 2)), light = px(css_units(p, 1));
+    bool native = b->control >= 0 && b->style->appearance != FLOW_APPEARANCE_NONE;
+    os64_gui_rect_t at = native ? b->rect : ring;
+    int32_t grow = b->rect.x - at.x;
+    int32_t base[4][2], radii[4][2], outside[4][2];
+    flow_box_radii(b, base);
+    for (int c = 0; c < 4; c++)
+        for (int k = 0; k < 2; k++) {
+            int32_t r = base[c][k] > 0 ? base[c][k] + grow : 0;
+            radii[c][k] = r > dark ? r : dark;
+            outside[c][k] = radii[c][k] + light;
+        }
+    os64_gui_rect_t around = {at.x - light, at.y - light, at.w + 2 * light, at.h + 2 * light};
+    solid_ring(p, b, around, light, outside, 0xFFFFFF);
+    solid_ring(p, b, at, dark, radii, b->style->outline_color);
 }
 
 // A box's outline (CSS UI 4 § 3): a ring of the outline's width, style and
 // colour round where libflow says it is (flow_outline_rect), drawn as a
 // square border is — so its styles are a border's, dotted to outset — when
 // the walk hands it over, last in its stacking context, over everything
-// painted in it (paint_outline). Square whatever the box's radius:
-// following the corners is booked.
+// painted in it (paint_outline). Square whatever the box's radius, unless
+// it is `auto` (outline_auto, above).
 static void outline(const Painter *p, const flow_box_t *b)
 {
     os64_gui_rect_t ring;
     if (p->penned || !flow_outline_rect(b, &ring))
         return;
+    if (b->style->outline_auto) {
+        outline_auto(p, b, ring);
+        return;
+    }
     flow_style_t s = *b->style;
     for (int k = 0; k < 4; k++) {
         s.border_width[k] = b->style->outline_width;
@@ -2355,13 +2385,6 @@ static void paint_box(void *ctx, const flow_box_t *b)
             yonder_field_ink_t ink = {text_fill(p, b->style), ink_of(p, b->style->placeholder_color)};
             p->v->control(p->v->ctx, b, on_page(p, yonder_content_rect(b)), on_page(p, p->view),
                           b->style->field != FLOW_FIELD_NONE ? &ink : NULL);
-            // While focus styles are not matched, a focused field's ring is
-            // drawn whatever `outline: none` says (DEBTS, "A focused text
-            // field's ring ignores the page's focus styles").
-            if (b->style->field != FLOW_FIELD_NONE && b->style->visibility == FLOW_VISIBLE &&
-                b->style->outline_style == FLOW_BORDER_NONE && p->v->focused != NULL &&
-                p->v->focused(p->v->ctx, b))
-                focus_ring(p, b);
         } else if (is_picture(b) || (b->replaced && flow_svg_root(b->node))) {
             spoil(p);
             p->v->image(p->v->ctx, b, on_page(p, yonder_content_rect(b)), on_page(p, p->view));

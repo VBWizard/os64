@@ -24,7 +24,8 @@ static const flow_box_t *batch_a_box(const flow_box_t *b, os64_html_tag_t tag, f
 // width, 1 + 2, on every side: -3 -3 26 16, reaching 3 past the box on
 // every side. Its ink is measured past its overflow, which its span's 20
 // tall line takes 10 below it: 3 above, right and left, none below. The
-// span is an inline box's piece, which draws none. A negative offset
+// span is an inline box's piece, whose ring is round the piece, grown by
+// its width, 1, on every side. A negative offset
 // that would turn the ring inside out is held: the ring's outside is
 // never under twice its width each way (CSS UI 4 § 3.5).
 static void outline_door_cases(void)
@@ -48,8 +49,10 @@ static void outline_door_cases(void)
     snprintf(ink, sizeof(ink), "%d %d %d %d", div ? div->ink[0] : -1, div ? div->ink[1] : -1,
              div ? div->ink[2] : -1, div ? div->ink[3] : -1);
     expect("outline: in the box's ink, past its overflow", strcmp(ink, "3 3 0 3") == 0, ink);
-    expect("outline: an inline box's piece draws none (booked)",
-           span != NULL && !flow_outline_rect(span, &r), NULL);
+    expect("outline: an inline box's piece draws its own ring round the piece",
+           span != NULL && flow_outline_rect(span, &r) && r.x == span->rect.x - 1 && r.y == span->rect.y - 1 &&
+               r.w == span->rect.w + 2 && r.h == span->rect.h + 2 && span->rect.w > 0,
+           NULL);
     // p: 10 x 4 at y 10, right after the div's 10 (its 20 tall line
     // overflows it), less 4 a side and plus 1: across, 10 - 6 = 4, which is
     // at least twice the width, 2, so 3..7; down, 4 - 6 = -2 is held to 2,

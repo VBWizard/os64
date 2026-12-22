@@ -322,18 +322,21 @@ static const os64_html_document_t *arriving_doc(void)
 // ancestors, has the focus. Above the focused document, the active element
 // is the frame element the focus is inside; a document's own focused
 // element is its binding's (os64_dom_focused), which libdom reads first.
-// Any other document has neither.
+// Any other document has neither. While the GUI window is without the
+// person's focus no document has it, and the active element stands
+// (Chrome's j01: hasFocus() false, activeElement unchanged).
 static bool focus_chain_answer(const void *opaque, const os64_html_node_t **focused)
 {
     *focused = NULL;
+    bool window = !g.ui.window_blurred;
     const os64_html_document_t *arriving = arriving_doc();
     if (arriving != NULL)
-        return arriving == opaque;
+        return window && arriving == opaque;
     for (const Page *p = focus_page(), *below = NULL; p != NULL; below = p, p = p->parent)
         if (page_doc(p) == opaque) {
             if (below != NULL)
                 *focused = below->frame;
-            return true;
+            return window;
         }
     return false;
 }

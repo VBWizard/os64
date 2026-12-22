@@ -1309,6 +1309,7 @@ static void probe_page(const char *html, bool scripts) {
     sheets_start(&g.page);
     check(page_lay_out(&g.page,800,600,g.zoom,&g.page),"fixture layout builds");
     g.page.model_version=g.page.rendered_version=os64_html_version(g.page.way.doc);
+    g.page.model_beyond=os64_html_version_beyond_focus(g.page.way.doc);
     g.page.state_version=os64_page_state_version(os64_page_shared_state(g.page.way.model));
     forms_build();
     g.script_ms=5000;
@@ -3245,6 +3246,7 @@ static void snapshot_actions(void) {
     os64_page_t *model=os64_page_rebuild(page_model(&g.page));
     os64_page_free(g.page.way.model); g.page.way.model=model;
     g.page.model_version=os64_html_version(g.page.way.doc);
+    g.page.model_beyond=os64_html_version_beyond_focus(g.page.way.doc);
     os64_html_pin_t pins[512]; size_t n=0;
     while(n<512 && (pins[n]=os64_html_pin(g.page.way.doc))!=0) n++;
     check(n<512 && !script_rebuild(),"layout pin exhaustion retains old snapshot with current model");
@@ -3258,6 +3260,7 @@ static void snapshot_actions(void) {
     model=os64_page_rebuild(page_model(&g.page));
     os64_page_free(g.page.way.model); g.page.way.model=model;
     g.page.model_version=os64_html_version(g.page.way.doc);
+    g.page.model_beyond=os64_html_version_beyond_focus(g.page.way.doc);
     check(link_at(x,y)==-1,"detached old box does not activate another current link");
     probe_drop();
 }
@@ -4792,12 +4795,15 @@ static void checkbox_indeterminate(void) {
     check(probe_field("a")->u.check.indeterminate && probe_field("b")->u.check.indeterminate &&
           !probe_field("r")->u.check.indeterminate,
           "indeterminate: drawn on a checkbox a script set it on, and on no radio");
+    /* The model is read after each click: the click's focus moves the
+     * document's version, and the model is made again from it. */
+    ui_click_on("a");
     os64_page_t *model=page_model(&g.page);
     const os64_page_control_t *a=os64_page_control(model,os64_page_control_for(model,probe_id("a")));
-    ui_click_on("a");
     check(!probe_field("a")->u.check.indeterminate && a->checked && !a->indeterminate,
           "indeterminate: a person's click clears it, in the widget and the model");
     ui_click_on("b");
+    model=page_model(&g.page);
     const os64_page_control_t *b=os64_page_control(model,os64_page_control_for(model,probe_id("b")));
     check(probe_field("b")->u.check.indeterminate && !b->checked && b->indeterminate,
           "indeterminate: a cancelled click puts it back with the box");
@@ -12541,6 +12547,7 @@ static void webfont_cases(void) {
         os64_page_t *model=os64_page_rebuild(page_model(&g.page));
         os64_page_free(g.page.way.model); g.page.way.model=model;
         g.page.model_version=os64_html_version(g.page.way.doc);
+        g.page.model_beyond=os64_html_version_beyond_focus(g.page.way.doc);
         os64_html_pin_t pins[512]; size_t n=0;
         while(n<512 && (pins[n]=os64_html_pin(g.page.way.doc))!=0) n++;
         check(n<512 && !script_rebuild() && late>=0 && s_web.files[late].state==WF_WAITING,
@@ -15461,6 +15468,7 @@ static void schedule_late_animation_cases(void)
     relayout(true);
     check(motion_next() == YONDER_NEVER && tick_next() == YONDER_NEVER, "late animation: at rest, nothing is due");
     g.page.model_version = g.page.rendered_version = os64_html_version(g.page.way.doc);
+    g.page.model_beyond = os64_html_version_beyond_focus(g.page.way.doc);
     os64_html_set_attr(g.page.way.doc, probe_id("far"), "class", "on", 2);
     script_rebuild();
     motion_painted();
@@ -15780,6 +15788,7 @@ static void node_census_cases(void)
     probe_page(html, false);
     relayout(true);
     g.page.model_version = g.page.rendered_version = os64_html_version(g.page.way.doc);
+    g.page.model_beyond = os64_html_version_beyond_focus(g.page.way.doc);
     os64_html_census_t c;
     flow_census_t f;
     os64_html_census(g.page.way.doc, &c);

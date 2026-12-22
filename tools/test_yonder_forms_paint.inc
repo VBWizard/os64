@@ -1081,9 +1081,11 @@ static int32_t fp_inked(os64_gui_rect_t r, int32_t ref)
 /* 12. The field's box (FORMS_PAINT.md § 6, P3a): Chrome's native well, a
  * 1px #767676 edge round a white fill, drawn where the field's style draws
  * nothing of its own; the box the page declares where it does, or where
- * `appearance: none`; the focus ring, 2px #101010 inside the border box,
- * on a focused field whose outline has no style, and the page's own
- * outline instead where it has one; and the content drawn over what the
+ * `appearance: none`; the focus ring, the user-agent sheet's
+ * `:focus-visible` outline (FOCUS.md § 6), drawn for `auto` as Chrome
+ * draws it, 2px #101010 inside the border box with 1px of white outside
+ * it; the page's own outline instead where it has one, and none where the
+ * page says `outline: none`; and the content drawn over what the
  * page painted, so a gradient shows round the glyphs, no paper behind
  * them. */
 static void fp_field_box(bool modern)
@@ -1112,8 +1114,9 @@ static void fp_field_box(bool modern)
     check(fp_px(120, 70) == 0xff0000u && fp_px(120, 72) == 0xff0000u && fp_px(120, 73) == 0xffffffu &&
               fp_px(20, 70) == 0xff0000u,
           fp_name(name, sizeof(name), "a field with the page's border is drawn in it, square"));
-    /* The classic reading knows neither `appearance` nor `outline`: there
-     * the field is the well, and the outlined field has the ring. */
+    /* The classic reading knows neither `appearance` nor the page's
+     * `outline`: there the field is the well, and the outlined field has
+     * the user-agent ring, which it does know. */
     if (g.modern)
         check(fp_px(120, 121) != 0xffffffu && fp_px(120, 122) == 0xffffffu,
               fp_name(name, sizeof(name), "appearance: none draws the 2px border the field's style declares"));
@@ -1125,8 +1128,9 @@ static void fp_field_box(bool modern)
     fp_paint();
     check(g.ui.focus == w->w && fp_px(120, 20) == 0x101010u && fp_px(120, 21) == 0x101010u &&
               fp_px(120, 22) == 0xffffffu && fp_px(20, 32) == 0x101010u && fp_px(21, 32) == 0x101010u &&
-              fp_px(219, 32) == 0x101010u && fp_px(120, 43) == 0x101010u && fp_px(120, 19) == 0x00ff00u,
-          fp_name(name, sizeof(name), "a focused field's ring: 2px #101010 inside its border box"));
+              fp_px(219, 32) == 0x101010u && fp_px(120, 43) == 0x101010u && fp_px(120, 19) == 0xffffffu &&
+              fp_px(120, 18) == 0x00ff00u && fp_px(19, 32) == 0xffffffu,
+          fp_name(name, sizeof(name), "a focused field's ring: 2px #101010 inside its border box, 1px white outside"));
     fp_click(600, 500);
     fp_paint();
     check(g.ui.focus != w->w && fp_px(120, 20) == 0x767676u && fp_px(120, 21) == 0xffffffu,
@@ -1139,14 +1143,17 @@ static void fp_field_box(bool modern)
                   fp_px(120, 169) == 0x0000ffu,
               fp_name(name, sizeof(name), "a field with the page's outline draws that, focused, and no ring"));
     else
-        check(g.ui.focus == ol->w && fp_px(120, 170) == 0x101010u && fp_px(120, 169) == 0x00ff00u,
+        check(g.ui.focus == ol->w && fp_px(120, 170) == 0x101010u && fp_px(120, 169) == 0xffffffu,
               fp_name(name, sizeof(name), "outline, unknown to the classic reading, leaves the ring"));
     fp_click(120, 232);
     fp_paint();
-    /* Chrome draws no ring here: the page's `outline: none` is not
-     * honoured on a focused field until focus styles match (DEBTS). */
-    check(g.ui.focus == on->w && fp_px(120, 220) == 0x101010u && fp_px(120, 221) == 0x101010u,
-          fp_name(name, sizeof(name), "known difference: outline none on a focused field still draws the ring"));
+    if (g.modern)
+        check(g.ui.focus == on->w && fp_px(120, 220) == 0x767676u && fp_px(120, 221) == 0xffffffu &&
+                  fp_px(120, 219) == 0x00ff00u,
+              fp_name(name, sizeof(name), "outline: none on a focused field draws no ring"));
+    else
+        check(g.ui.focus == on->w && fp_px(120, 220) == 0x101010u && fp_px(120, 221) == 0x101010u,
+              fp_name(name, sizeof(name), "outline: none, unknown to the classic reading, leaves the ring"));
 
     fp_click(30, 282);
     for (int k = 0; k < 6; k++)

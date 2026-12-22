@@ -1104,6 +1104,20 @@ static void sheet(Ctx *c, const os64_html_node_t *n, Spec *sp)
         if (is_list(n) && !in_list && selector_above(c, n) != NULL && selector_above(c, n)->items > 0)
             s->list_style_position = FLOW_LIST_OUTSIDE;
     }
+
+    // The focus ring (FOCUS.md § 6): Chrome's `:focus-visible { outline:
+    // auto 1px #101010 }`, offset 1px on a link and 2px on a checkbox (its
+    // m3 capture), at this origin so a page's outline wins. The cascade
+    // counts the bit as read here (libgarb cascade.c, STATE_UA_SUBJECT).
+    if (n->state & OS64_HTML_STATE_FOCUS_VISIBLE) {
+        s->outline_style = FLOW_BORDER_SOLID;
+        s->outline_auto = true;
+        sp->outline_px = css(c, 1);
+        sp->outline_color_set = true;
+        s->outline_color = 0x101010u;
+        bool link = (is(n, OS64_HTML_TAG_A) || is(n, OS64_HTML_TAG_AREA)) && has(n, "href");
+        sp->outline_offset = px(c, link ? 1 : is(n, OS64_HTML_TAG_INPUT) && attr_is(n, "type", "checkbox") ? 2 : 0);
+    }
 }
 
 // ── The presentational hints ────────────────────────────────────────────
@@ -3671,7 +3685,8 @@ static bool author_value(Author *a, Spec *sp, const garb_set_t *set)
         break;
     case GARB_OUTLINE_WIDTH: author_border_width(a, v, &sp->outline_px); break;
     case GARB_OUTLINE_STYLE:
-        // `auto` is the platform's ring; here it is drawn solid.
+        // `auto` is the platform's ring: solid in the style, with
+        // `outline_auto` telling a painter to draw its focus ring.
         s->outline_auto = is_word(v, "auto");
         if (s->outline_auto)
             s->outline_style = FLOW_BORDER_SOLID;

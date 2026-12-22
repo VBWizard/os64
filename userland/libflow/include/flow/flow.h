@@ -965,8 +965,9 @@ typedef struct {
     // over everything painted in it (flow_visitor_t.outline), and taking no
     // room (flow_outline_rect). The width is the computed one (CSS UI 4 §
     // 3.2), kept whatever the style, so `inherit` passes it on; a style of
-    // none draws nothing, the width ignored (§ 3.3). `auto` is drawn solid,
-    // and `outline_auto` says it was asked for. The colour's currentColor, and its `auto`,
+    // none draws nothing, the width ignored (§ 3.3). `auto` keeps the style
+    // solid and sets `outline_auto`, which a painter draws as its focus
+    // ring, whatever the width. The colour's currentColor, and its `auto`,
     // are the element's colour (current_colours). Not inherited.
     flow_unit_t outline_width, outline_offset;
     flow_border_style_t outline_style;
@@ -2074,9 +2075,11 @@ os64_gui_rect_t flow_decoration_rect(const flow_box_t *box, uint32_t line);
 // grown on every side by the outline's offset and then its width, the
 // outline the ring between that and the border box grown by the offset
 // alone — or, where a negative offset would make it smaller, twice the
-// width each way, about the box's middle (§ 3.5). False for a box that draws none: no width, a style of none, or a
-// box that paints no frame of its own (a text, a line, an inline box's
-// piece — whose outline is booked).
+// width each way, about the box's middle (§ 3.5). An inline box's piece
+// has a ring of its own, round the piece; one ring round all of an inline
+// box's pieces is booked (DEBTS). False for a box that draws none: no
+// width, a style of none, or a box that paints no frame of its own and is
+// no inline box's piece (a text, a line, a marker).
 bool flow_outline_rect(const flow_box_t *box, os64_gui_rect_t *out);
 
 // Where a LINE of a block with an ellipsis (flow_box_t.ellipsis) ends in

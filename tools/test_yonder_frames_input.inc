@@ -1149,12 +1149,16 @@ static void fi_controls(bool modern) {
  * answered `child`, then `after`, for the input `modern` names; the frame
  * `e` answered a document with no control. fi_page_around's parent is at
  * https://fixture.test/page. */
+/* Whether fi_page_around_at's parent is a standards-mode page: the
+ * fixture's pages are quirks-mode, whose restyles are never kept. */
+static bool fi_standards;
 static Page *fi_page_around_at(const char *url, const char *before, const char *after, const char *child_url,
                                const char *child, bool modern) {
     static char html[8192];
     fake_answer(NULL,child_url,200,FI_HTML_TYPE,child);
     fake_answer(NULL,"https://fixture.test/e.html",200,FI_HTML_TYPE,"<p>nothing to press</p>");
-    snprintf(html,sizeof(html),FI_PARENT "%s<iframe id=a src=%s></iframe>%s",before,child_url,after);
+    snprintf(html,sizeof(html),"%s" FI_PARENT "%s<iframe id=a src=%s></iframe>%s",fi_standards ? "<!doctype html>" : "",
+             before,child_url,after);
     probe_modern_off=!modern;
     frames_load_page(html,url,true);
     probe_modern_off=false;
@@ -1534,7 +1538,9 @@ static void fi_pass(void) {
 }
 
 /* What a frame's controls cost: the splice's tree-order compares are made
- * only where the list is built, none for ten Tabs; an idle pass of the
+ * only where the list is built, which ten Tabs do only where the page's
+ * cascade is renewed (libgarb's retained budget, met in a few moves on a
+ * page this small), laying it out whole; an idle pass of the
  * loop (fi_pass's steps) over 64 frames with controls builds, places and
  * climbs nothing, allocates nothing outside its paint, and its paint
  * allocates what the same frames' does with no controls; a frame's scroll
@@ -1542,18 +1548,28 @@ static void fi_pass(void) {
  * page round it. */
 static void fi_widget_cost(bool modern) {
     char name[240];
-    /* Nothing listens, so a Tab changes no document and lays nothing out
-     * (a layout rebuilds the list, and that is where the compares go). */
+    /* Nothing listens, so a Tab moves only the focus's state bits: they
+     * restyle, kept in the trees of standards-mode pages, and the list,
+     * whose build is where the compares go, is built again only with a
+     * tree laid out whole. */
+    fi_standards=true;
     Page *a=fi_page_around("<style>body>input{position:absolute;left:400px;width:100px;height:20px;margin:0}</style>"
                            "<input id=p1 style=top:20px>","<input id=p2 style=top:60px>","https://fixture.test/f.html",
-                           FI_W_CHILD "<input id=f1><input id=f2><input id=c type=checkbox><p id=log></p>"
+                           "<!doctype html>" FI_W_CHILD "<input id=f1><input id=f2><input id=c type=checkbox><p id=log></p>"
                            "<div style=height:600px></div>",modern);
+    fi_standards=false;
     check(a!=NULL && s_forms_tree_compares>0,fi_name(name,sizeof(name),"the list's build compared tree order"));
     fi_ui_click(410,25);
-    uint64_t compares=s_forms_tree_compares, builds=s_frame_forms_builds;
-    for (int i=0;i<10;i++) fi_tab(false);
-    check(s_forms_tree_compares==compares && s_frame_forms_builds==builds,
-          fi_name(name,sizeof(name),"ten Tabs make no tree-order compare and build nothing"));
+    uint64_t compares=s_forms_tree_compares, builds=s_frame_forms_builds, lists=s_forms_lists;
+    int renewals=0;
+    for (int i=0;i<10;i++) {
+        const garb_cascade_t *was=g.page.cascade;
+        fi_tab(false);
+        renewals+=g.page.cascade!=was;
+    }
+    check(s_frame_forms_builds==builds && s_forms_lists-lists==(uint64_t)renewals &&
+              (renewals>0 || s_forms_tree_compares==compares),
+          fi_name(name,sizeof(name),"ten Tabs build no frame's list, and the page's only where its cascade is renewed"));
     uint64_t places=s_frame_forms_places, climbs=s_frame_climbs;
     FormWidget *f1=fi_widget(a,"f1");
     check(a!=NULL && frame_scroll_set(a,(flow_point_t){0,5}),fi_name(name,sizeof(name),"the frame scrolled by 5"));

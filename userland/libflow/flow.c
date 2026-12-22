@@ -1307,7 +1307,9 @@ bool flow_outline_rect(const flow_box_t *box, os64_gui_rect_t *out)
 {
     const flow_style_t *s = box->style;
     int64_t w = size_px(s->outline_width);
-    if (w <= 0 || s->outline_style == FLOW_BORDER_NONE || !paints_frame(box))
+    // An inline box's piece has its own ring: CSS UI 4 § 3 lets a ring
+    // follow each fragment, and one round all of them is booked (DEBTS).
+    if (w <= 0 || s->outline_style == FLOW_BORDER_NONE || (!paints_frame(box) && box->kind != FLOW_BOX_SPAN))
         return false;
     // The offset may be negative and take the ring inside the border box;
     // its outside is then held to twice its width at least, each way on

@@ -328,12 +328,12 @@ date and time, whose box in Chrome is not a text field's: monospace, a
 padding of 0 0 0 1px, a picker's width) keeps libui's whole widget until
 the other kinds' slice.
 
-| State | Fill and border | Well | Ring, focused | Value and placeholder colour |
+| State | Fill and border | Well | Ring, focused (the UA's `:focus-visible` outline, unless the page's outline wins) | Value and placeholder colour |
 |---|---|---|---|---|
 | plain, enabled | none: the declared box is not drawn | 1px #767676, about 2px radius, white | yes | the box's text fill (black) and `::placeholder` colour |
 | plain, disabled | none | the disabled fill and border colours above | never: it takes no focus | as enabled: the disabled declarations give #545454 |
 | plain, readonly | none | as enabled (Chrome's look) | P3c, when it takes the focus | as enabled (the widget stays in libui's disabled mode until P3c) |
-| author box, enabled | `frame()`: the author's over the user agent's | none | yes, unless the author's outline is drawn | as plain, the author's `color` where it set one |
+| author box, enabled | `frame()`: the author's over the user agent's | none | yes | as plain, the author's `color` where it set one |
 | author box, disabled | `frame()`: the disabled declarations where the author left them | none | never | as plain |
 | author box, readonly | `frame()`, as enabled | none | P3c | as plain |
 | `appearance: none`, each state | `frame()`: the user agent's box (2px inset, white; pale when disabled) | none | as author box | as author box |
@@ -364,16 +364,19 @@ well, its animated colour not drawn, while the same colour declared draws
 the box. yonder keeps the well too, but draws it in the animated colour
 (DEBTS).
 
-**The ring** is Chrome's: 2px #101010, corners about 2px, drawn INSIDE the
-border box from its edge, over the border's outer 2px, in every state
-that takes the focus. Where the author's unconditional outline has a style
-other than `none`, that outline is drawn, focused or not, and no ring.
-While the cascade cannot match the focused state, an author's `outline:
-none` does NOT take the ring away: a page that writes it pairs it with a
-`:focus` rule of its own, which yonder cannot see, and honouring the first
-half alone would leave a styled form no sign of focus but the caret. Both
-halves are one DEBTS row, paid by focus styles matching, when this exception
-goes and the rule becomes Chrome's.
+**The ring** is the outline, as in Chrome: the user-agent sheet gives a
+`:focus-visible` element `outline: auto 1px #101010` (libflow `sheet()`,
+FOCUS.md § 6), and the painter draws `auto` as Chrome's ring, 2px #101010
+with 1px of white outside it, corners about 2px, on a field INSIDE the
+border box from its edge, over the border's outer 2px (paint.c
+`outline_auto`). A field takes typing, so a press on it shows the ring as
+Tab does. It is a style, so the page's rules decide it as they decide any
+outline: `outline: none` takes it away (with or without a `:focus` rule of
+the page's own), an author outline of another style is drawn instead of
+it, focused or not, and a `:focus` border or background draws the CSS box
+in place of the well (m4's capture). A focus move restyles the elements
+whose state bits a rule reads, kept in the laid-out tree when only paint
+changes (FOCUS.md § 6).
 
 **Installing it.** `os64_font_face_info_t` grew two fields at its end,
 `avg_advance` and `max_extent`, and nothing checks its size: it crosses

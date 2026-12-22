@@ -63,6 +63,7 @@ static void damage_begin(const char *html)
     layout();
     page_lay_out(&g.page, g.view.bounds.w, g.view.bounds.h, g.zoom, &g.page);
     g.page.model_version = g.page.rendered_version = os64_html_version(g.page.way.doc);
+    g.page.model_beyond = os64_html_version_beyond_focus(g.page.way.doc);
     damage_screen = (os64_draw_ctx_t){0};
     damage_screen.surf.width = damage_screen.surf.pitch_px = 900;
     damage_screen.surf.height = 720;

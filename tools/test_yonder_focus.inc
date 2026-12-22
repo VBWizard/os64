@@ -4,19 +4,35 @@
  * keys. */
 
 /* § 6's first count: a hundred focus() calls alternating between two
- * fields, with no focus rule in the sheets, lay nothing out and restyle
- * nothing: no layout, no cascade update, the document's version unmoved.
- * The window follows once, to the last field's widget. */
+ * fields, with no focus rule in the sheets. Each call asks whether its
+ * target is rendered, which brings the page's style current: the bits the
+ * call before it moved are restyled as the UA ring alone reads them, kept
+ * in the shown tree, the model never rebuilt, and nothing but the focus's
+ * bits moved the document. The window follows once, to the last field's
+ * widget. Then the hot paths a focus rides: a key with no press since,
+ * and the window's loss and activation with nothing focused, cost nothing;
+ * and with an element focused the loss leaves hasFocus() false and the
+ * active element standing (j01). */
 static void focus_count_case(void) {
-    probe_page("<input id=a><input id=b><p id=go "
-        "onclick=\"for(let i=0;i<100;i++)document.getElementById(i%2?'a':'b').focus()\">go</p>",true);
+    probe_page("<!doctype html><input id=a><input id=b><p id=warm onclick=\"document.getElementById('b').focus()\">"
+        "warm</p><p id=go onclick=\"for(let i=0;i<100;i++)document.getElementById(i%2?'a':'b').focus()\">go</p>"
+        "<p id=out onclick=\"document.activeElement.blur()\">out</p>"
+        "<p id=ask onclick=\"document.getElementById('log').textContent=document.hasFocus()+' '+document.activeElement.id\">ask</p><p id=log></p>",true);
     script_turn();
     script_rebuild();
     inputs_run();
-    uint64_t layouts=s_cost.layouts, version=os64_html_version(g.page.way.doc);
-    uint64_t updates=g.page.cascade!=NULL ? garb_cascade_updates(g.page.cascade) : 0;
+    /* One move first, so the tree measured from is a script's rebuild's,
+     * laid out in the window's own environment, not the fixture's. */
     os64_dom_event_t click={.type="click",.bubbles=true};
     os64_js_outcome_t outcome;
+    yonder_scripts_dispatch(g.page.scripts,probe_id("warm"),&click,NULL,&outcome);
+    script_rebuild();
+    asks_perform(g.page.scripts,page_doc(&g.page),true);
+    inputs_run();
+    script_rebuild();
+    uint64_t beyond=os64_html_version_beyond_focus(g.page.way.doc), version=os64_html_version(g.page.way.doc);
+    const flow_tree_t *tree=g.page.tree;
+    const os64_page_t *model=page_model(&g.page);
     yonder_scripts_dispatch(g.page.scripts,probe_id("go"),&click,NULL,&outcome);
     check(outcome.status==OS64_JS_OK && script_rebuild(),"focus count: the hundred calls run");
     asks_perform(g.page.scripts,page_doc(&g.page),true);
@@ -25,13 +41,44 @@ static void focus_count_case(void) {
     check(yonder_scripts_focused(g.page.scripts,&focused) && focused==probe_id("a"),
           "focus count: the last call's field is focused");
     check(g.ui.focus==probe_field("a")->w,"focus count: the window follows to the last field's widget");
-    uint64_t updated=g.page.cascade!=NULL ? garb_cascade_updates(g.page.cascade) : 0;
-    if(s_cost.layouts!=layouts || updated!=updates || os64_html_version(g.page.way.doc)!=version)
-        fprintf(stderr,"focus count: layouts %llu, cascade updates %llu, version moved %d\n",
-                (unsigned long long)(s_cost.layouts-layouts),(unsigned long long)(updated-updates),
-                os64_html_version(g.page.way.doc)!=version);
-    check(s_cost.layouts==layouts && updated==updates && os64_html_version(g.page.way.doc)==version,
-          "focus count: a hundred moves lay out nothing and restyle nothing");
+    script_rebuild();
+    check(os64_html_version(g.page.way.doc)!=version && os64_html_version_beyond_focus(g.page.way.doc)==beyond,
+          "focus count: the focus's bits alone moved the document");
+    check(page_model(&g.page)==model,"focus count: the model is never rebuilt");
+    check(g.page.tree==tree && g.page.rendered_version==os64_html_version(g.page.way.doc),
+          "focus count: each restyle is kept in the shown tree");
+    uint64_t before=os64_html_version(g.page.way.doc);
+    size_t made=attempts;
+    os64_gui_event_t key={.type=OS64_GUI_EVENT_KEY_DOWN};
+    focus_modality_note(&key);
+    check(os64_html_version(g.page.way.doc)==before && attempts==made,
+          "focus count: a key with no press since writes no change and allocates nothing");
+    /* j01: without the GUI window's focus the page has none, and its
+     * active element stands. */
+    g.ui.window_blurred=true;
+    focus_state_sync();
+    yonder_scripts_dispatch(g.page.scripts,probe_id("ask"),&click,NULL,&outcome);
+    const char *asked=probe_text_of("log");
+    check(asked!=NULL && strcmp(asked,"false a")==0,"focus count: a window without the focus: hasFocus() false, activeElement a");
+    g.ui.window_blurred=false;
+    focus_state_sync();
+    yonder_scripts_dispatch(g.page.scripts,probe_id("ask"),&click,NULL,&outcome);
+    asked=probe_text_of("log");
+    check(asked!=NULL && strcmp(asked,"true a")==0,"focus count: the window's focus back: hasFocus() true");
+    yonder_scripts_dispatch(g.page.scripts,probe_id("out"),&click,NULL,&outcome);
+    script_rebuild();
+    asks_perform(g.page.scripts,page_doc(&g.page),true);
+    inputs_run();
+    script_rebuild();
+    check(yonder_scripts_focused(g.page.scripts,&focused) && focused==NULL,"focus count: nothing is focused");
+    before=os64_html_version(g.page.way.doc);
+    made=attempts;
+    g.ui.window_blurred=true;
+    focus_state_sync();
+    g.ui.window_blurred=false;
+    focus_state_sync();
+    check(os64_html_version(g.page.way.doc)==before && attempts==made,
+          "focus count: the window's loss and activation with nothing focused cost nothing");
     probe_drop();
 }
 
@@ -176,9 +223,12 @@ static void focus_late_change_case(bool edited) {
 #define FOCUS_PAGE_LOG "<script>" FOCUS_LOG_JS "</script>"
 
 /* A script's focus() while the address field holds the keyboard: the
- * document's focus moves (a field, then a tabindex box), the keyboard
- * stays in the address field, and a press on the box then gives the page
- * the keyboard where the script left the focus, with no event more. */
+ * document's focus moves (a field, then a tabindex box) and the keyboard
+ * stays in the address field. The window's focus is not the page's then
+ * (FOCUS.md § 6), so the moves send no event, as Chrome sends none while
+ * its address bar has the focus. A press on the box gives the page the
+ * keyboard where the script left the focus: the window's focus coming
+ * back sends the box its `focus` (no relatedTarget), and nothing more. */
 static void focus_window_controls_case(void) {
     probe_page("<input id=f><div id=box tabindex=0>box</div><p id=go>go</p><p id=log>-</p>"
                "<script>" FOCUS_LOG_JS "document.getElementById('go').onclick=()=>{"
@@ -205,7 +255,7 @@ static void focus_window_controls_case(void) {
     check(g.ui.focus==&g.view && yonder_scripts_focused(g.page.scripts,&focused) && focused==probe_id("box"),
           "window controls: a press on the box gives the page the keyboard at the box");
     input_key('x');
-    const char *got=probe_text_of("log"), *want="focus f -|blur f box|focus box f|keydown box x";
+    const char *got=probe_text_of("log"), *want="focus box -|keydown box x";
     if(strcmp(got,want)!=0) fprintf(stderr,"window controls: %s\n",got);
     check(strcmp(got,want)==0,"window controls: no event more for the press, and the key reaches the box");
     probe_drop();
@@ -450,16 +500,19 @@ static void focus_blur_reads_value_case(void) {
 }
 
 /* A press on a field the document refuses (inside an inert subtree) moves
- * libui's focus onto its widget, and no ask follows: the reconcile after
- * the inputs gives the keyboard back to the field the document holds. */
+ * libui's focus onto its widget. The press's steps climb from the field
+ * and find nothing focusable, so the field the document held goes, as a
+ * press on nothing focusable lets it go (Chrome's p04), and the reconcile
+ * after the inputs gives the keyboard to the view, not to the refused
+ * field's widget. */
 static void focus_refused_widget_press_case(void) {
     probe_page("<input id=a><div inert><input id=mid></div><input id=c><script>void 0</script>",true);
     script_turn();
     ui_click_on("a");
     ui_click_on("mid");
-    const os64_html_node_t *focused=NULL;
-    check(yonder_scripts_focused(g.page.scripts,&focused) && focused==probe_id("a") &&
-          g.ui.focus==probe_field("a")->w,"refused widget press: the field the document holds keeps the keyboard");
+    const os64_html_node_t *focused=probe_id("a");
+    check(yonder_scripts_focused(g.page.scripts,&focused) && focused==NULL && g.ui.focus==&g.view,
+          "refused widget press: the document lets its field go, and the keyboard is the view's");
     probe_drop();
 }
 
@@ -548,8 +601,58 @@ static void focus_press_reached_case(void) {
     s_shadow_dom=had;
 }
 
+/* The transitions' case: a focus move reaches style as a class toggle
+ * does, a state change the cascade's update marks and the restyle kept in
+ * the shown tree writes, so whatever starts a transition at a style that
+ * restyle changes starts one at :focus as at a class (FOCUS.md § 10: the
+ * transitions' own cases are run here once both arcs are in one tree). */
+static void focus_like_a_class_case(void) {
+    probe_page("<!doctype html><style>#a:focus,.on{color:rgb(255,0,0)}</style><input id=a><input id=w><p id=b>b</p>"
+        "<p id=warm onclick=\"document.getElementById('w').focus()\">warm</p>"
+        "<p id=go onclick=\"document.getElementById('a').focus()\">go</p>"
+        "<p id=cls onclick=\"document.getElementById('b').className='on'\">cls</p>",true);
+    g.page.diag=diag_new_claimed("https://fixture.test/focus-like-a-class",1);
+    s_layout_profile=true;
+    script_turn();
+    script_rebuild();
+    inputs_run();
+    /* One move first, so the tree compared from is laid out in the
+     * window's own environment (focus_count_case). */
+    static const char *const ids[]={"warm","go","cls"}, *const subjects[]={NULL,"a","b"};
+    static const char *const names[]={NULL,"focus like a class: a focus move","focus like a class: a class toggle"};
+    os64_dom_event_t click={.type="click",.bubbles=true};
+    os64_js_outcome_t outcome;
+    for (int i=0;i<3;i++) {
+        const char *kept=yonder_diag_fact_value(g.page.diag,"layout kept");
+        const char *at=kept?strstr(kept,"paint only "):NULL;
+        int painted=at?atoi(at+11):0;
+        const flow_tree_t *tree=g.page.tree;
+        const flow_style_t *s=subjects[i]?flow_style_for(g.page.tree,probe_id(subjects[i])):NULL;
+        uint32_t was=s?s->color:0;
+        yonder_scripts_dispatch(g.page.scripts,probe_id(ids[i]),&click,NULL,&outcome);
+        script_rebuild();
+        asks_perform(g.page.scripts,page_doc(&g.page),true);
+        inputs_run();
+        script_rebuild();
+        if (subjects[i]==NULL)
+            continue;
+        garb_update_marks_t marks=garb_cascade_update_marks(g.page.cascade);
+        kept=yonder_diag_fact_value(g.page.diag,"layout kept");
+        char want[32];
+        snprintf(want,sizeof(want),"paint only %d",painted+1);
+        s=flow_style_for(g.page.tree,probe_id(subjects[i]));
+        char name[96];
+        snprintf(name,sizeof(name),"%s is marked by the cascade's update and kept as paint",names[i]);
+        check(marks.marked>0 && g.page.tree==tree && kept && strstr(kept,want) && s && s->color!=was,name);
+        if (!(kept && strstr(kept,want))) printf("  layout kept: %s\n",kept?kept:"(none)");
+    }
+    s_layout_profile=false;
+    probe_drop();
+}
+
 static void focus_cases(void) {
     focus_count_case();
+    focus_like_a_class_case();
     focus_move_makes_binding_case();
     focus_in_out_attributes_case();
     focus_change_own_value_case();

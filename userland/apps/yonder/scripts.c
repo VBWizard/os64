@@ -3915,6 +3915,57 @@ bool yonder_scripts_focused(const yonder_scripts_t *s, const os64_html_node_t **
     return true;
 }
 
+bool yonder_scripts_window_focus(yonder_scripts_t *s, bool has, os64_js_outcome_t *out)
+{
+    os64_memset(out, 0, sizeof(*out));
+    if (s == NULL || s->dead || s->dom == NULL)
+        return false;
+    s->written = 0;
+    s->task_address = NULL;
+    s->task_us = -1;
+    bool ran = false;
+    os64_dom_window_focus(s->dom, has, &ran, out);
+    if (ran)
+        judged(s, out);
+    return ran;
+}
+
+bool yonder_frame_window_focus(yonder_frame_t *f, bool has, os64_js_outcome_t *out)
+{
+    return frame_task_begin(f, out) && yonder_scripts_window_focus(f->own, has, out);
+}
+
+bool yonder_scripts_window_has(const yonder_scripts_t *s)
+{
+    return s != NULL && !s->dead && os64_dom_window_has_focus(s->dom);
+}
+
+bool yonder_scripts_focus_step(yonder_scripts_t *s, os64_js_outcome_t *out)
+{
+    os64_memset(out, 0, sizeof(*out));
+    if (s == NULL || s->dead || s->dom == NULL)
+        return false;
+    s->written = 0;
+    s->task_address = NULL;
+    s->task_us = -1;
+    bool ran = false;
+    os64_dom_focus_step(s->dom, &ran, out);
+    if (ran)
+        judged(s, out);
+    return ran;
+}
+
+bool yonder_frame_focus_step(yonder_frame_t *f, os64_js_outcome_t *out)
+{
+    return frame_task_begin(f, out) && yonder_scripts_focus_step(f->own, out);
+}
+
+void yonder_scripts_key_seen(yonder_scripts_t *s)
+{
+    if (s != NULL && !s->dead && s->dom != NULL)
+        os64_dom_key_seen(s->dom);
+}
+
 bool yonder_scripts_form_validate(yonder_scripts_t *s, const os64_html_node_t *form,
                                   const os64_html_node_t *submitter, bool *valid, os64_js_outcome_t *out)
 {

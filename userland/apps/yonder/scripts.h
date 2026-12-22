@@ -733,6 +733,23 @@ bool yonder_frame_focus_fire(yonder_frame_t *frame, const os64_html_node_t *node
 // The page's focused element (os64_dom_focused), or NULL; false when the
 // page has no live runtime, which keeps no focus to follow.
 bool yonder_scripts_focused(const yonder_scripts_t *scripts, const os64_html_node_t **focused);
+// The window's word on whether the page's document has the focus
+// (os64_dom_window_focus): true when the change ran a task, its focused
+// element's focus and focusin or blur and focusout, which is then counted
+// and judged. yonder_frame_window_focus is the same in a frame's document.
+bool yonder_scripts_window_focus(yonder_scripts_t *scripts, bool has, os64_js_outcome_t *outcome);
+bool yonder_frame_window_focus(yonder_frame_t *frame, bool has, os64_js_outcome_t *outcome);
+// The window's word as the page's binding holds it
+// (os64_dom_window_has_focus); false with no live runtime.
+bool yonder_scripts_window_has(const yonder_scripts_t *scripts);
+// The focus's part of the rendering update (os64_dom_focus_step): true
+// when it let the focused element go in a task, counted and judged as a
+// task is. yonder_frame_focus_step is the same in a frame's document.
+bool yonder_scripts_focus_step(yonder_scripts_t *scripts, os64_js_outcome_t *outcome);
+bool yonder_frame_focus_step(yonder_frame_t *frame, os64_js_outcome_t *outcome);
+// A key the window took for the page (os64_dom_key_seen): the page's
+// window's press flag cleared, which its frames share.
+void yonder_scripts_key_seen(yonder_scripts_t *scripts);
 // Whether `type` could be heard. Before the page has a runtime, whether an
 // on<type> attribute in the document names it, looked at once per tree
 // version.
