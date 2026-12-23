@@ -1533,7 +1533,11 @@ frame-only steps once the head arrives:
   and answers 0, which the host must honour by running nothing for it,
   classic, module or import map, and going on with the parse;
   `os64_dom_import_map` refuses; a handler attribute reads as none and is
-  never compiled; a page's `setTimeout` and `setInterval` answer a fresh id
+  never compiled, and at a keep's commit the window's handler slots forget
+  the old document's attributes (one compiled from an attribute is
+  emptied, so the arrival's attribute is a new set under the new word,
+  while a function assigned to a window handler stays and runs, as the
+  kept window's own properties do); a page's `setTimeout` and `setInterval` answer a fresh id
   and queue nothing (clearing one is harmless), and a page timer set before
   a keep gave the window such a word is dropped unrun at the next fire; scripting
   is disabled for the document, so `<noscript>` parses as markup and
@@ -1545,7 +1549,9 @@ frame-only steps once the head arrives:
   these tells the host's `sandbox_refused` one sentence, at most once a door
   for each document (the binding's `sandbox_told` mask, cleared with the
   word at a keep), so a page asking a thousand times costs one line and
-  nothing allocates after it. A frame's navigation request carries its
+  nothing allocates after it; the hook is called as every host hook is, so
+  a retired binding tells nothing and a host calling back in from it is
+  refused as re-entrant. A frame's navigation request carries its
   source's word as `restrictions`, which the binding writes after the
   policy's snapshot; judging a `_top` navigation by it is yonder's, as are
   the frame's word itself, its opaque origin, autofocus and popups

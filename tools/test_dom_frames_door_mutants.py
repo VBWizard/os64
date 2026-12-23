@@ -30,8 +30,9 @@ a frame's word holding its parent's and a word refusing an origin refused
 a tuple one, at each door that makes a binding or gives a window a
 document; the doors it shuts (scripts by a verb and by the parser, import
 maps, handler attributes, timers, noscript's parse, dialogs, forms,
-document.domain), the navigation request's restrictions, and the one line
-per door per document.
+document.domain), the window's handlers at a keep, the navigation
+request's restrictions, and the one line per door per document, told as
+every host hook is.
 
 The shape is test_dom_wrapper_mutants.py's: each mutant is applied to the
 tree's copy of its file, the suite is run, and the file is put back from the
@@ -386,6 +387,19 @@ mutants = [
     ('sandbox-form-submits', WINDOW, '    if (d_sandboxed(document, WAY_SANDBOX_FORMS)) {\n', '    if (false) {\n'),
     ('sandbox-domain-set', DOCUMENT, '    if (window && d_sandboxed(dom, WAY_SANDBOX_DOMAIN)) {\n', '    if (false) {\n'),
     ('sandbox-restrictions-from-snapshot', AUTHORITY, '    request.snapshot.restrictions = source->options.sandbox;\n', ''),
+    ('sandbox-keep-handlers-remembered', KEEP, '    d_window_handlers_forget(dom);\n', ''),
+    ('sandbox-keep-compiled-handler-kept', EVENT,
+     '            (slot->handler == D_SLOT_FUNCTION && slot->compiled)) {\n', '            false) {\n'),
+    ('sandbox-keep-assigned-handler-dropped', EVENT,
+     '            (slot->handler == D_SLOT_FUNCTION && slot->compiled)) {\n',
+     '            slot->handler == D_SLOT_FUNCTION) {\n'),
+    ('sandbox-hook-outside-provider', CORE,
+     '    if (dom->options.sandbox_refused != NULL && d_provider_enter(dom)) {\n'
+     '        dom->options.sandbox_refused(dom->options.host_opaque, sentence);\n'
+     '        d_provider_leave(dom);\n'
+     '    }\n',
+     '    if (dom->options.sandbox_refused != NULL)\n'
+     '        dom->options.sandbox_refused(dom->options.host_opaque, sentence);\n'),
 ]
 
 caught, missed, unbuilt = [], [], []

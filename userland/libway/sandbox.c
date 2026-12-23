@@ -3,9 +3,10 @@
 // HTML § 7.1.5 "parse a sandboxing directive": every flag is set, then each
 // token found lifts the flags it names. The table is the tokens Chrome 159
 // knows (its DOMTokenList.supports answers exactly these):
-// `allow-top-navigation-to-custom-protocols` is HTML's and not Chrome's,
-// so it lifts nothing here, and the custom-protocols flag is lifted by the
-// popup and top-navigation tokens as HTML also says.
+// HTML lifts the custom-protocols flag for three tokens:
+// `allow-top-navigation-to-custom-protocols`, `allow-popups` and
+// `allow-top-navigation`. The first is HTML's and not Chrome's, so it is
+// unknown here and lifts nothing; the other two lift it.
 
 #include "way/sandbox.h"
 
@@ -29,7 +30,7 @@ static const Token kTokens[] = {
     // HTML: the token that allows top navigation without the person's act
     // allows it with one too.
     {"allow-top-navigation", WAY_SANDBOX_TOP | WAY_SANDBOX_TOP_USER | WAY_SANDBOX_CUSTOM_PROTOCOLS},
-    {"allow-top-navigation-by-user-activation", WAY_SANDBOX_TOP_USER | WAY_SANDBOX_CUSTOM_PROTOCOLS},
+    {"allow-top-navigation-by-user-activation", WAY_SANDBOX_TOP_USER},
     {"allow-storage-access-by-user-activation", WAY_SANDBOX_STORAGE_ACCESS},
     {"allow-same-site-none-cookies", WAY_SANDBOX_SAME_SITE_NONE},
 };

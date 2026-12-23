@@ -1092,7 +1092,12 @@ void d_sandbox_refused(os64_dom_t *dom, uint32_t flag, const char *sentence)
 {
     if (dom->sandbox_told & flag) return;
     dom->sandbox_told |= flag;
-    if (dom->options.sandbox_refused) dom->options.sandbox_refused(dom->options.host_opaque, sentence);
+    /* As every host hook is called: a retired binding tells nothing, and a
+     * host calling back in from the hook is refused as re-entrant. */
+    if (dom->options.sandbox_refused != NULL && d_provider_enter(dom)) {
+        dom->options.sandbox_refused(dom->options.host_opaque, sentence);
+        d_provider_leave(dom);
+    }
 }
 
 /* Whether `origin` may be a binding's, made with sandbox word `sandbox`. A

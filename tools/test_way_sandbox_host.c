@@ -3,7 +3,9 @@
 //
 // Every token alone, against the bits HTML § 7.1.5 says it lifts; the
 // tokens that interact (top navigation's two, scripts and automatic
-// features, the custom-protocols flag's three lifters); the split (each of
+// features, the custom-protocols flag's lifters: HTML's three, of which
+// Chrome knows two, and the by-user-activation token, which is not one);
+// the split (each of
 // HTML's five whitespace characters splits, a vertical tab, U+00A0 and a
 // comma do not); case; whole-token matching (a prefix or a suffix of a real
 // token lifts nothing); duplicates; a very long value; NULL and ""; a
@@ -69,7 +71,7 @@ static const struct {
     {"allow-same-origin", WAY_SANDBOX_ORIGIN},
     {"allow-scripts", WAY_SANDBOX_SCRIPTS | WAY_SANDBOX_AUTOMATIC},
     {"allow-top-navigation", WAY_SANDBOX_TOP | WAY_SANDBOX_TOP_USER | WAY_SANDBOX_CUSTOM_PROTOCOLS},
-    {"allow-top-navigation-by-user-activation", WAY_SANDBOX_TOP_USER | WAY_SANDBOX_CUSTOM_PROTOCOLS},
+    {"allow-top-navigation-by-user-activation", WAY_SANDBOX_TOP_USER},
     {"allow-storage-access-by-user-activation", WAY_SANDBOX_STORAGE_ACCESS},
     {"allow-same-site-none-cookies", WAY_SANDBOX_SAME_SITE_NONE},
 };
@@ -125,6 +127,10 @@ int main(void)
            (parse("allow-scripts") & (WAY_SANDBOX_TOP | WAY_SANDBOX_TOP_USER)) ==
                (WAY_SANDBOX_TOP | WAY_SANDBOX_TOP_USER));
     expect("allow-popups lifts custom protocols", (parse("allow-popups") & WAY_SANDBOX_CUSTOM_PROTOCOLS) == 0);
+    expect("allow-top-navigation lifts custom protocols",
+           (parse("allow-top-navigation") & WAY_SANDBOX_CUSTOM_PROTOCOLS) == 0);
+    expect("allow-top-navigation-by-user-activation keeps custom protocols",
+           (parse("allow-top-navigation-by-user-activation") & WAY_SANDBOX_CUSTOM_PROTOCOLS) != 0);
     expect("allow-popups leaves the sandbox following a popup",
            (parse("allow-popups") & WAY_SANDBOX_PROPAGATES) != 0);
     expect("the two the probe captured together",

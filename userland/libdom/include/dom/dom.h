@@ -255,7 +255,9 @@ typedef struct {
      * door per document, so a sandboxed page that asks a thousand times
      * costs one line, and asking again after the first allocates and
      * formats nothing. On the owner thread; the host records it and must
-     * not enter JS. NULL: the refusal is all anyone is told. */
+     * not enter JS, and a call back into the binding from it is refused as
+     * re-entrant (BUSY); a retired binding tells nothing. NULL: the refusal
+     * is all anyone is told. */
     void (*sandbox_refused)(void *opaque, const char *sentence);
     /* A failure of the task being run past the one its outcome carries: an
      * unhandled rejection (`message` begins "unhandled rejection: "), or

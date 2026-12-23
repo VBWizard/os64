@@ -602,6 +602,7 @@ static void slot_state(os64_dom_t *dom, DListener *slot, uint8_t state)
     if (state != D_SLOT_FUNCTION) {
         set_callback(dom, slot, JS_UNDEFINED);
         slot->script = D_SCRIPT_PAGE;
+        slot->compiled = false;
     }
 }
 
@@ -814,6 +815,24 @@ static int slot_refresh(os64_dom_t *dom, JSContext *ctx, DValue *entry, DListene
     return 0;
 }
 
+void d_window_handlers_forget(os64_dom_t *dom)
+{
+    DValue *window = dom->window;
+    if (window == NULL) return;
+    bool changed = false;
+    for (DListener *slot = window->listeners; slot != NULL; slot = slot->next) {
+        if (slot->handler == D_LISTENER || slot->removed) continue;
+        if (slot->handler == D_SLOT_UNCOMPILED || slot->handler == D_SLOT_ERROR ||
+            (slot->handler == D_SLOT_FUNCTION && slot->compiled)) {
+            slot_state(dom, slot, D_SLOT_EMPTY);
+            changed = true;
+        }
+        d_free(dom, slot->seen);
+        slot->seen = NULL;
+    }
+    if (changed) listeners_changed(dom, window);
+}
+
 /* A slot for an attribute nobody has looked at yet goes to the head of an
  * ELEMENT's list: the parser and innerHTML give an element its attributes
  * before any script can reach it, and a script's own setAttribute makes its
@@ -934,6 +953,7 @@ static JSValue handler_assign(os64_dom_t *dom, JSContext *ctx, DValue *entry,
         else set_callback(dom, slot, JS_DupValue(ctx, value));
         slot->script = script;
         slot->callback_owner = owner;
+        slot->compiled = false;
     } else slot_state(dom, slot, D_SLOT_EMPTY);
     listeners_changed(dom, entry);
     result = JS_UNDEFINED;
@@ -1053,6 +1073,7 @@ static int slot_compile_body(os64_dom_t *dom, JSContext *ctx, DValue *entry, DLi
         set_callback_record(dom, slot, captured.value, &captured, associated);
     } else set_callback(dom, slot, function);
     slot->script = D_SCRIPT_PAGE;
+    slot->compiled = true;
     slot->callback_owner = dom;
     return 0;
 }
