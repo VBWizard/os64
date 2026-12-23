@@ -223,7 +223,7 @@ static DMadeWriter *writer_open(os64_dom_t *owner, JSContext *ctx, const os64_ht
     DValue *entry = d_find(owner, document);
     os64_html_parser_t *parser = os64_html_parser_for_document_declarative(
         owner->document, (os64_html_node_t *)document, D_BINDING_STARTED,
-        entry != NULL && entry->declarative_roots && owner->options.shadow_trees ? &kNoRegistry : NULL, &status);
+        d_more_peek(entry)->declarative_roots && owner->options.shadow_trees ? &kNoRegistry : NULL, &status);
     if (parser == NULL) {
         d_html_error(ctx, status);
         d_free(owner, made);
@@ -967,7 +967,13 @@ static JSValue parse_html_unsafe(JSContext *ctx, JSValueConst self, int argc, JS
     if (d_reactions_pop(dom, ctx) < 0) return JS_EXCEPTION;
     if (status != OS64_HTML_OK) return d_html_error(ctx, status);
     JSValue made = document_new(dom, ctx, document, D_DOCUMENT_HTML);
-    if (!JS_IsException(made)) d_find(dom, document)->declarative_roots = true;
+    if (JS_IsException(made)) return made;
+    DValueMore *more = d_more(dom, ctx, d_find(dom, document));
+    if (more == NULL) {
+        JS_FreeValue(ctx, made);
+        return JS_EXCEPTION;
+    }
+    more->declarative_roots = true;
     return made;
 }
 

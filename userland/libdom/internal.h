@@ -362,6 +362,10 @@ typedef struct DValueMore {
     DValue *decodes;
     uint32_t decodes_owed, image_changes, report_changes;
     bool decodes_doomed, report_armed;
+    /* A document Document.parseHTMLUnsafe made: it allows declarative
+     * shadow roots, its parse's and a later open()'s (implementation.c).
+     * Here and not in the DValue, which every node's wrapper pays for. */
+    bool declarative_roots;
 } DValueMore;
 /* A wrapper, or another engine value the binding holds strongly: the
  * members an entry of any kind is likely to use, among them a node's
@@ -383,9 +387,6 @@ struct DValue {
     DValueMore *more;
     /* What kind of document a document's entry is (D_DOCUMENT_*). */
     uint8_t document_type;
-    /* A document Document.parseHTMLUnsafe made: it allows declarative
-     * shadow roots, its parse's and a later open()'s (implementation.c). */
-    bool declarative_roots;
     /* A DOMTokenList's own entry: the attribute it is over (D_TOKENS_*). */
     uint8_t tokens;
     bool image_reported;
