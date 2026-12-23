@@ -31,6 +31,7 @@
 #include "census.h"
 #include "script_job.h"
 #include "storage.h"
+#include "worker.h"
 
 typedef struct yonder_scripts yonder_scripts_t;
 bool yonder_scripts_finalization_pending(const yonder_scripts_t *);
@@ -314,6 +315,10 @@ typedef struct {
     // opaque, given to the host's binding and to each frame member's.
     // Zeroed, window.open answers null for a new window.
     os64_dom_windows_t windows;
+    // The workers a script starts (dom/workers.h), with the provider's own
+    // opaque, given to the host's binding and to each frame member's.
+    // Zeroed, a Worker hears `error` and nothing else.
+    os64_dom_workers_t workers;
     // A window a script's window.open started (WINDOW_OPEN.md § 6), asked
     // with `opaque` at each top document's runtime, before any author
     // script: true for such a window, with its parent link
@@ -338,6 +343,8 @@ typedef struct {
 // for the hosts made from now on: 1 unless this is called. libjs ends a
 // page's scripts at a write that fails, so the handle must take writes.
 void yonder_scripts_console(int32_t handle);
+// That handle, which a worker's console writes to as well.
+int32_t yonder_scripts_console_handle(void);
 
 // The script engine's stack, out of yonder's window thread's `stack` bytes
 // (SCRIPT_STACK.md § 5): what is left above layout's headroom, which shares
@@ -488,6 +495,9 @@ bool yonder_frame_message_fire(yonder_frame_t *frame, os64_js_outcome_t *out);
 bool yonder_frame_window_message(yonder_frame_t *frame, os64_dom_link_t link,
                                  const os64_dom_window_message_t *message, os64_dom_arrival_t *arrival,
                                  os64_dom_arrival_refusal_t *refusal, os64_js_outcome_t *out);
+// A worker's item, run as yonder_scripts_worker_item runs one in the
+// frame's member.
+bool yonder_frame_worker_item(yonder_frame_t *frame, yonder_worker_item_t *item, os64_js_outcome_t *out);
 bool yonder_frame_animation_fire(yonder_frame_t *frame, uint64_t now, uint64_t frame_us, os64_js_outcome_t *out);
 bool yonder_frame_web_animations_update(yonder_frame_t *frame, uint64_t now, uint64_t frame_us,
                                         os64_js_outcome_t *out);
@@ -823,6 +833,14 @@ const char *yonder_scripts_message_kind(const yonder_scripts_t *scripts);
 bool yonder_scripts_window_message(yonder_scripts_t *scripts, os64_dom_link_t link,
                                    const os64_dom_window_message_t *message, os64_dom_arrival_t *arrival,
                                    os64_dom_arrival_refusal_t *refusal, os64_js_outcome_t *out);
+// What one of the document's workers sent it (worker.h's items: a message,
+// an error its global did not cancel, its end), run now as one task of
+// the host's document and judged as a message's task is; an error the
+// document does not cancel either is a FAILED line on its record. True
+// when a task ran; a message nobody hears, or a host with no binding,
+// runs none. A message's `unread` and `lane_broken` are set from its
+// arrival, for the caller's yonder_workers_ran.
+bool yonder_scripts_worker_item(yonder_scripts_t *scripts, yonder_worker_item_t *item, os64_js_outcome_t *out);
 // The page's idle callbacks (os64_dom_idle_next/_run): when one may run,
 // on yonder_now_ms' clock (0: now; UINT64_MAX: none), and one run as one
 // task, which the binding refuses while the page has a task of its own

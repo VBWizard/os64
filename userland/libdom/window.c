@@ -1788,7 +1788,7 @@ static int pdf_list_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global
  * agent.c), as other browsers derive both from one list; a frozen array,
  * the same one every read, since the person's languages never change
  * here. */
-static int languages_install(os64_dom_t *dom, JSContext *ctx)
+int d_languages_install(os64_dom_t *dom, JSContext *ctx)
 {
     JSValue array = JS_NewArray(ctx);
     if (JS_IsException(array)) return -1;
@@ -1849,7 +1849,7 @@ int d_window_objects_install(os64_dom_t *dom, JSContext *ctx, JSValueConst globa
             result = -1;
         JS_FreeValue(ctx, prototype);
     }
-    if (result == 0 && (languages_install(dom, ctx) < 0 ||
+    if (result == 0 && (d_languages_install(dom, ctx) < 0 ||
                         pdf_list_install(dom, ctx, global, "PluginArray", true, &dom->plugins) < 0 ||
                         pdf_list_install(dom, ctx, global, "MimeTypeArray", false, &dom->mime_types) < 0 ||
                         d_chrome_install(dom, ctx, global) < 0))

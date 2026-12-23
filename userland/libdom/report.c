@@ -72,6 +72,7 @@ struct DPending {
 #define D_REJECTIONS_TOLD 16
 
 static bool sticky(os64_js_status_t status);
+static void escape_release(os64_dom_t *dom);
 
 /* The strings remain borrowed through the callback. Recheck for each notice:
  * an earlier notice may retire this document while the task closes. */
@@ -92,6 +93,7 @@ static void task_close_one(os64_dom_t *dom, const char *task, os64_js_outcome_t 
     dom->rejections_told = 0;
     dom->rejections_untold = 0;
     dom->task_script = dom->thrown_script = D_NO_SCRIPT;
+    escape_release(dom);
     if (!d_delivery_active(dom)) return;
     bool tell = !sticky(outcome->status);
     /* The binding's own report (d_report's first error) is this task's,
@@ -604,6 +606,34 @@ bool d_script_page_name(char *out, size_t cap)
     return (size_t)os64_snprintf(out, cap, D_SCRIPT_PREFIX "%u", D_SCRIPT_PAGE) < cap;
 }
 
+uint32_t d_script_import(os64_dom_t *dom, const char *address, bool muted, char *out, size_t cap)
+{
+    uint32_t script = script_record(dom, address, muted);
+    if (script == D_NO_SCRIPT) script = muted ? D_SCRIPT_FOREIGN : D_SCRIPT_PAGE;
+    os64_snprintf(out, cap, D_SCRIPT_PREFIX "%u", script);
+    return script;
+}
+
+/* The escaped error let go of: heard, or its task closed. */
+static void escape_release(os64_dom_t *dom)
+{
+    if (!dom->escape_held) return;
+    dom->escape_held = false;
+    JS_FreeValueRT(dom->engine, dom->escape_error);
+}
+
+void d_script_import_escaped(os64_dom_t *dom, JSContext *ctx, JSValueConst error, uint32_t script)
+{
+    if (!JS_IsObject(error)) return;
+    if (dom->escape_held && JS_VALUE_GET_PTR(dom->escape_error) == JS_VALUE_GET_PTR(error)) return;
+    escape_release(dom);
+    dom->escape_error = JS_DupValue(ctx, error);
+    dom->escape_script = script;
+    dom->escape_held = true;
+}
+
+static void nested_hold(os64_dom_t *dom, JSContext *ctx, JSValueConst error, uint32_t script, bool running);
+
 /* THE SCRIPT HOST'S HOOKS, called inside the wrapper's guard: each keeps
  * the value, or answers, and runs nothing. */
 static void host_exception(void *opaque, JSContext *ctx, JSValue error)
@@ -611,7 +641,15 @@ static void host_exception(void *opaque, JSContext *ctx, JSValue error)
     os64_dom_t *dom = opaque;
     uint32_t script = dom->thrown_script != D_NO_SCRIPT ? dom->thrown_script : current_script(dom);
     dom->thrown_script = D_NO_SCRIPT;
-    if (!d_delivery_active(dom) || !dom->options.modern || dom->reporting_error) return;
+    if (dom->escape_held && JS_IsObject(error)
+        && JS_VALUE_GET_PTR(dom->escape_error) == JS_VALUE_GET_PTR(error))
+        script = dom->escape_script;
+    escape_release(dom);
+    if (!d_delivery_active(dom) || !dom->options.modern) return;
+    if (dom->reporting_error) {
+        nested_hold(dom, ctx, error, script, false);
+        return;
+    }
     pending_push(dom, ctx, error, true, script);
 }
 
@@ -648,6 +686,7 @@ void d_report_drain(os64_dom_t *dom)
     (void)os64_js_realm_set_script_host(dom->realm, OS64_JS_ABI_ID, NULL, &outcome);
     while (dom->errors != NULL) JS_FreeValueRT(dom->engine, pending_pop(dom, true, NULL));
     while (dom->handled != NULL) JS_FreeValueRT(dom->engine, pending_pop(dom, false, NULL));
+    escape_release(dom);
     os64_memset(&dom->report, 0, sizeof(dom->report));
     dom->rejections_told = dom->rejections_untold = 0;
 }
@@ -861,16 +900,79 @@ static void here_location(os64_dom_t *dom, JSContext *ctx, uint32_t *line, uint3
  * another site's script "Script error." and nothing else, so no page reads
  * another site's failure; any other names the script's address and the
  * place the error was made. */
-static JSValue error_event(os64_dom_t *dom, JSContext *ctx, JSValueConst error, uint32_t script, bool running)
-{
-    if (script_muted(dom, script)) return d_error_event_new(dom, ctx, "Script error.", "", 0, 0, JS_NULL);
+typedef struct {
+    char message[OS64_JS_MESSAGE_CAP + 16];
+    const char *filename;      /* the binding's, while it lives */
     uint32_t line, col;
-    error_location(ctx, error, &line, &col);
-    char text[OS64_JS_MESSAGE_CAP], message[OS64_JS_MESSAGE_CAP + 16];
+} ErrorFacts;
+
+static void error_facts(os64_dom_t *dom, JSContext *ctx, JSValueConst error, uint32_t script, bool running,
+                        ErrorFacts *f)
+{
+    if (script_muted(dom, script)) {
+        *f = (ErrorFacts){.filename = ""};
+        os64_strcopy(f->message, sizeof(f->message), "Script error.");
+        return;
+    }
+    error_location(ctx, error, &f->line, &f->col);
+    char text[OS64_JS_MESSAGE_CAP];
     d_error_text(dom, ctx, error, text, sizeof(text));
-    os64_snprintf(message, sizeof(message), "Uncaught %s", text);
-    if (line == 0 && running) here_location(dom, ctx, &line, &col);
-    return d_error_event_new(dom, ctx, message, script_address(dom, script), line, col, error);
+    os64_snprintf(f->message, sizeof(f->message), "Uncaught %s", text);
+    if (f->line == 0 && running) here_location(dom, ctx, &f->line, &f->col);
+    f->filename = script_address(dom, script);
+}
+
+static JSValue error_event(os64_dom_t *dom, JSContext *ctx, JSValueConst error, uint32_t script, const ErrorFacts *f)
+{
+    return d_error_event_new(dom, ctx, f->message, f->filename, f->line, f->col,
+                             script_muted(dom, script) ? JS_NULL : error);
+}
+
+/* An error a worker's global did not cancel (nothing listened, or nothing
+ * cancelled it) goes on to its owner, where HTML's "report an exception"
+ * for a worker continues: an ErrorEvent at the Worker object. */
+static void worker_unhandled(os64_dom_t *dom, const ErrorFacts *f)
+{
+    if (!d_is_worker(dom) || dom->workers.report == NULL) return;
+    os64_dom_worker_report_t report = {.message = f->message, .filename = f->filename != NULL ? f->filename : "",
+                                       .line = f->line, .column = f->col};
+    dom->workers.report(dom->workers.opaque, dom->worker_link, &report);
+}
+
+/* AN ERROR THROWN WHILE A WORKER'S GLOBAL FIRES ONE (its onerror threw):
+ * HTML's error reporting mode dispatches it at no global, and, not
+ * handled, it goes on to the Worker. It is held in the firing frame's
+ * slot and told after the error being fired, Chrome's order (the kit's
+ * capture: the message handler's error, then the error handler's). One
+ * is held: a held error's own dispatch never runs, so none can nest in
+ * it. A window's goes no further. */
+typedef struct DNested {
+    ErrorFacts facts;
+    bool held;
+} DNested;
+
+static void nested_hold(os64_dom_t *dom, JSContext *ctx, JSValueConst error, uint32_t script, bool running)
+{
+    DNested *n = dom->nested_error;
+    if (!d_is_worker(dom) || n == NULL || n->held) return;
+    error_facts(dom, ctx, error, script, running, &n->facts);
+    n->held = true;
+}
+
+/* The error event being fired at a worker's global, then any error its
+ * handlers threw: each told to the Worker when not handled. */
+static void nested_begin(os64_dom_t *dom, DNested *n)
+{
+    n->held = false;
+    dom->nested_error = n;
+    dom->reporting_error = true;
+}
+static void nested_end(os64_dom_t *dom, DNested *n, bool told, const ErrorFacts *facts)
+{
+    dom->reporting_error = false;
+    dom->nested_error = NULL;
+    if (told) worker_unhandled(dom, facts);
+    if (n->held) worker_unhandled(dom, &n->facts);
 }
 
 /* Fires `event` at window inside the open task, through os64_js_call:
@@ -899,19 +1001,31 @@ static JSValue fire(JSContext *ctx, JSValueConst self, int argc, JSValueConst *a
 
 void d_report_error(os64_dom_t *dom, JSContext *ctx, JSValueConst error, uint32_t script)
 {
-    if (!d_delivery_active(dom) || !dom->options.modern || dom->reporting_error || dom->error_event_prototype == NULL) return;
+    if (!d_delivery_active(dom) || !dom->options.modern || dom->error_event_prototype == NULL) return;
+    if (dom->reporting_error) {
+        nested_hold(dom, ctx, error, script, true);
+        return;
+    }
     os64_js_outcome_t probe;
     os64_js_status_t running = os64_js_check_budget(dom->runtime, OS64_JS_ABI_ID, &probe);
     if (running == OS64_JS_BAD_ARGUMENT) {
         pending_push(dom, ctx, error, true, script);
         return;
     }
-    if (running != OS64_JS_OK || !os64_dom_listens(dom, "error")) return;
-    JSValue event = error_event(dom, ctx, error, script, true);
+    bool listens = os64_dom_listens(dom, "error");
+    if (running != OS64_JS_OK || (!listens && !d_is_worker(dom))) return;
+    ErrorFacts facts;
+    error_facts(dom, ctx, error, script, true, &facts);
+    if (!listens) {
+        worker_unhandled(dom, &facts);
+        return;
+    }
+    JSValue event = error_event(dom, ctx, error, script, &facts);
     if (JS_IsException(event)) { discard(ctx); return; }
-    dom->reporting_error = true;
+    DNested nested;
+    nested_begin(dom, &nested);
     int result = d_dispatch(dom, ctx, event, NULL);
-    dom->reporting_error = false;
+    nested_end(dom, &nested, result > 0, &facts);
     JS_FreeValue(ctx, event);
     /* The callers carry on as after any reported error; a runtime that
      * failed under the dispatch fails their next step again. */
@@ -925,13 +1039,18 @@ void d_errors_fire(os64_dom_t *dom, os64_js_outcome_t *outcome)
     while (dom->errors != NULL) {
         uint32_t script;
         JSValue error = pending_pop(dom, true, &script);
-        if (ctx != NULL && d_delivery_active(dom) && !sticky(outcome->status) && os64_dom_listens(dom, "error")) {
-            JSValue event = error_event(dom, ctx, error, script, false);
+        bool listens = ctx != NULL && os64_dom_listens(dom, "error");
+        if (ctx != NULL && d_delivery_active(dom) && !sticky(outcome->status) && (listens || d_is_worker(dom))) {
+            ErrorFacts facts;
+            error_facts(dom, ctx, error, script, false, &facts);
+            JSValue event = listens ? error_event(dom, ctx, error, script, &facts) : JS_UNDEFINED;
             if (JS_IsException(event)) discard(ctx);
+            else if (JS_IsUndefined(event)) worker_unhandled(dom, &facts);
             else {
-                dom->reporting_error = true;
-                fire_event(dom, event, outcome);
-                dom->reporting_error = false;
+                DNested nested;
+                nested_begin(dom, &nested);
+                bool cancelled = fire_event(dom, event, outcome);
+                nested_end(dom, &nested, !cancelled && !sticky(outcome->status), &facts);
                 JS_FreeValue(ctx, event);
             }
         }
@@ -1266,7 +1385,12 @@ int d_report_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
      * handler for an error event dispatched at it, and a body's or
      * frameset's is window's, the five-argument one (event.c,
      * window_reflecting). The two rejection handlers are
-     * WindowEventHandlers', which event.c installs too. */
+     * WindowEventHandlers', which event.c installs too. A worker's global
+     * has none of those runs: its onerror and the two rejection handlers
+     * are WorkerGlobalScope's, installed here. */
     return d_error_events_install(dom, ctx, global) < 0 ||
+        (d_is_worker(dom) && (d_event_handler(dom, ctx, global, D_EVENT_ERROR) < 0 ||
+                              d_event_handler(dom, ctx, global, D_EVENT_UNHANDLEDREJECTION) < 0 ||
+                              d_event_handler(dom, ctx, global, D_EVENT_REJECTIONHANDLED) < 0)) ||
         d_method(dom, ctx, global, "reportError", report_error, 1, 0) < 0 ? -1 : 0;
 }

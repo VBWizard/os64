@@ -10555,6 +10555,14 @@ idlharness.https.html?exclude=(Document|Window|HTML.+)	Window includes WindowOrW
 idlharness.https.html?exclude=(Document|Window|HTML.+)	Window includes WindowSessionStorage: member names are unique
 idlharness.https.html?exclude=(Document|Window|HTML.+)	Worker includes AbstractWorker: member names are unique
 idlharness.https.html?exclude=(Document|Window|HTML.+)	Worker includes MessageEventTarget: member names are unique
+idlharness.https.html?exclude=(Document|Window|HTML.+)	Worker interface object length
+idlharness.https.html?exclude=(Document|Window|HTML.+)	Worker interface object name
+idlharness.https.html?exclude=(Document|Window|HTML.+)	Worker interface: attribute onerror
+idlharness.https.html?exclude=(Document|Window|HTML.+)	Worker interface: attribute onmessage
+idlharness.https.html?exclude=(Document|Window|HTML.+)	Worker interface: existence and properties of interface object
+idlharness.https.html?exclude=(Document|Window|HTML.+)	Worker interface: existence and properties of interface prototype object
+idlharness.https.html?exclude=(Document|Window|HTML.+)	Worker interface: existence and properties of interface prototype object's "constructor" property
+idlharness.https.html?exclude=(Document|Window|HTML.+)	Worker interface: existence and properties of interface prototype object's @@unscopables property
 idlharness.https.html?exclude=(Document|Window|HTML.+)	WorkerGlobalScope includes WindowOrWorkerGlobalScope: member names are unique
 idlharness.https.html?exclude=(Document|Window|HTML.+)	WorkerGlobalScope interface: existence and properties of interface object
 idlharness.https.html?exclude=(Document|Window|HTML.+)	WorkerLocation interface: existence and properties of interface object
@@ -58693,3 +58701,4 @@ reflection-text.html	wbr.title: setAttribute() to true
 reflection-text.html	wbr.title: setAttribute() to undefined
 reflection-text.html	wbr.title: typeof IDL attribute
 self-origin.any.html	self.origin should be correct
+self-origin.any.worker.html	self.origin should be correct

@@ -51,6 +51,11 @@ typedef struct {
     uint32_t kind;                  // YONDER_JOB_FETCH
     uint64_t page;                  // the page it belongs to (the script host's serial)
     uint32_t token;                 // which of that page's requests
+    // A dedicated worker's request (worker.h): the worker's token, 0 for
+    // the page's own, and which of its requests. Its answer goes to the
+    // window's workers.
+    uint64_t worker;
+    uint64_t relay;
     const char *agent;              // the browser's, read-only for the run
     const way_identity_t *identity; // the agent's preset lines, NULL for none
     // Borrowed for the run: the consumer's Accept fallback when neither
@@ -165,7 +170,8 @@ void yonder_fetch_release(void *job, void *product);
 // Frees a product alone.
 void yonder_fetched_free(yonder_fetched_t *got);
 
-// Fetch § 6's data: URL processor, pure for the host's tests: the body
+// Fetch § 6's data: URL processor (data_url.c), pure for the host's tests
+// and the script job: the body
 // (os64_malloc'd) and its Content-Type. False when the URL is not one, its
 // base64 is not, or the body would pass `max_body`.
 bool yonder_fetch_data_url(const char *url, uint64_t max_body, uint8_t **body, size_t *len,

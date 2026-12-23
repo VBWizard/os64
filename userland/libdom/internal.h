@@ -28,6 +28,7 @@
 #include <dom/media.h>
 #include <dom/pointer.h>
 #include <dom/windows.h>
+#include <dom/workers.h>
 
 /* The handles for windows a script opened that one holder keeps
  * (window_open.inc): a browsing context's, or a binding's that has none.
@@ -705,6 +706,13 @@ struct os64_dom_cluster {
     uint64_t frames_removed;
 };
 
+/* Whose global a binding is (WORKERS.md § The binding). A window's has a
+ * document. A dedicated worker's has none (`document` and `state` are
+ * NULL): its global is built from the worker floor and the modern rows
+ * exposed to workers, and a row installed in both kinds never reads the
+ * document. */
+enum { D_KIND_WINDOW, D_KIND_WORKER };
+
 struct os64_dom {
     os64_js_runtime_t *runtime;
     os64_js_realm_t *realm;
@@ -725,6 +733,21 @@ struct os64_dom {
     DBrowsingContext *browsing_context; /* Retained across document departure. */
     way_origin_t *binding_origin; /* Private immutable authority, separate from mutable URL/base. */
     bool browser_jobs; /* Standalone opt-in to the composed callback settings. */
+    uint8_t kind;      /* D_KIND_WINDOW or D_KIND_WORKER, fixed at creation. */
+    /* A worker's binding (worker.c): its name, `worker_name_length` bytes
+     * of the binding's memory (NULL for ""); its WorkerLocation;
+     * WorkerGlobalScope.prototype (NULL until the modern rows make it);
+     * and whether its script called close(). */
+    char *worker_name;
+    size_t worker_name_length;
+    DValue *worker_location, *worker_scope;
+    bool worker_closing;
+    /* The workers' provider (dom/workers.h), copied; in a worker, its own
+     * link to its owner. The Worker objects whose workers live, each held
+     * until its end is taken (worker.c). */
+    os64_dom_workers_t workers;
+    os64_dom_link_t worker_link;
+    struct DWorkerObject *workers_live;
     bool closed;
     bool departure_finishing, departure_finished;
     bool installing;
@@ -909,7 +932,8 @@ struct os64_dom {
     unsigned ua_brands_major;
     /* Function.prototype.toString under the Chrome agent (chrome.c):
      * Function.prototype, the engine's toString, bind and Proxy, taken at
-     * the binding's install (d_chrome_install), before any page ran, and
+     * the binding's install (d_chrome_install, a worker's
+     * d_chrome_worker_install), before any page ran, and
      * Chrome's own toString, made the first time it is put in place; NULL
      * without the Modern Web's switch. A bound function's class and a
      * proxy's are learned at Chrome's toString's first call (fn_classes),
@@ -1139,12 +1163,15 @@ struct os64_dom {
      * values the two hold (the registry's fifth list); the promise whose
      * unhandledrejection is being fired and whether a handler reached it
      * meanwhile; and whether an error event is being fired, when a second
-     * error is reported to no page (HTML's error reporting mode). */
+     * error is dispatched at no global (HTML's error reporting mode): a
+     * window's goes no further, and a worker's is held in the firing
+     * frame's slot (`nested_error`, report.c's DNested) for its Worker. */
     DValue *error_event_prototype, *rejection_event_prototype, *report_fire, *error_constructor;
     struct DPending *errors, *errors_last, *handled, *handled_last;
     size_t pending_held;
     const void *rejection_firing;
     bool rejection_handled, reporting_error;
+    struct DNested *nested_error;
     /* The rejections past the task's first failure told to the host one by
      * one so far, and those only counted (report.c's D_REJECTIONS_TOLD). */
     uint32_t rejections_told;
@@ -1169,6 +1196,13 @@ struct os64_dom {
     struct DScriptName *script_names;
     uint32_t script_name_count, script_name_cap;
     uint32_t running_script, calling_script, task_script, thrown_script;
+    /* An error that left an imported script (a worker's importScripts) and
+     * that script, held until the error is heard or the task closes: told
+     * uncaught, it is the import's, as Chrome names its file (report.c's
+     * d_script_import_escaped). `escape_held` says whether one is. */
+    JSValue escape_error;
+    uint32_t escape_script;
+    bool escape_held;
     DValue *filename_getter, *weak_set[3], *muted_promises;
     bool muted_forgotten;
     /* The engine's WeakRef and WeakRef.prototype.deref, taken before any
@@ -1642,6 +1676,8 @@ bool d_work_check(os64_dom_t *dom, JSContext *ctx, const char *message);
  * when it made a layout or a restyle, D_WORK_ANSWERED charged when it
  * answered from one already made. */
 bool d_work_after_layout(os64_dom_t *dom, JSContext *ctx, uint64_t layouts, const char *message);
+
+static inline bool d_is_worker(const os64_dom_t *dom) { return dom->kind == D_KIND_WORKER; }
 /* Service-creating methods refuse inactive owners after argument conversion. */
 bool d_require_active(os64_dom_t *dom, JSContext *ctx);
 /* Owner-thread provider loans include consuming and releasing borrowed output.
@@ -1654,6 +1690,13 @@ bool d_provider_begin(os64_dom_t *dom, JSContext *ctx);
 void d_provider_hold(os64_dom_t *dom);
 void d_provider_leave(os64_dom_t *dom);
 bool d_provider_busy(const os64_dom_t *dom);
+/* The stop a host's synchronous run asks between its waits (a synchronous
+ * XMLHttpRequest, importScripts), `ctx` the binding: true once the binding
+ * is inactive or the script task is out of budget. libjs's check answers
+ * no once the task's deadline has passed or the runtime was cancelled, and
+ * latches it, so a run that outlives the task ends the task the way any
+ * script out of time ends: one mechanism, not two. */
+bool d_task_stop(void *ctx);
 /* Read-only host queries borrow mutable provider state. Inactive documents
  * return their saved samples without calling the host. Service creators
  * must recheck activity after a clock callback before publishing work. */
@@ -2349,11 +2392,14 @@ bool d_exception_catchable(JSContext *ctx);
  * anchor is the anchor class's prototype there); NULL, with the error
  * d_context throws, when it is closed or unavailable. */
 os64_dom_t *d_binding(JSContext *ctx);
-/* The Modern Web arc's surface (modern.c): the table's rows installed when
- * options.modern is set, and each name a row declares, by index across the
- * table, NULL past the last, for the harness that holds the rows to it. */
+/* The Modern Web arc's surface (modern.c): the table's rows for the
+ * binding's kind installed when options.modern is set, and each name a row
+ * declares for window (d_modern_name) or for a worker's global
+ * (d_modern_worker_name), by index across the table, NULL past the last,
+ * for the harness that holds the rows to it. */
 int d_modern_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 const char *d_modern_name(size_t index);
+const char *d_modern_worker_name(size_t index);
 /* The table's rows' installers, each in the file its slice owns. */
 int d_interfaces_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 int d_view_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
@@ -2414,6 +2460,9 @@ void d_chrome_agent(os64_dom_t *dom);
  * whatever the agent (chrome.c): HTML's Plugin and MimeType interfaces,
  * and the intrinsics Chrome's toString uses, taken before any page runs. */
 int d_chrome_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
+/* d_chrome_install's for a dedicated worker's global (chrome.c): the
+ * intrinsics alone. */
+int d_chrome_worker_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 /* A member's receiver refused (chrome.c): Blink's "Illegal invocation"
  * while the realm's error dialect is V8's, `own` otherwise. Throws and
  * returns JS_EXCEPTION. */
@@ -2583,7 +2632,9 @@ void d_report_free(os64_dom_t *dom);
  * fired now when a script is running, which is HTML's timing, or else left
  * for the task's next turn between calls. `script` is the script whose
  * failure it is, which decides whether it is muted. Nothing with the switch off, while an
- * error event is being fired, or after a sticky failure. */
+ * error event is being fired, or after a sticky failure. In a worker, an
+ * error nothing cancelled (nothing listening included) goes to the
+ * provider's `report` (dom/workers.h). */
 void d_report_error(os64_dom_t *dom, JSContext *ctx, JSValueConst error, uint32_t script);
 /* d_report for `script`'s failure (event.c): a nested dispatch's listener's,
  * or reportError's, whose script is the one that called it. d_report
@@ -2598,6 +2649,17 @@ void d_report_named(os64_dom_t *dom, JSContext *ctx, JSValueConst error, uint32_
  * runs itself; os64_dom_script_name writes it too, but also makes it the
  * running script. False when `cap` is too small. */
 bool d_script_page_name(char *out, size_t cap);
+/* A worker's imported script's name, written to `out` as
+ * os64_dom_script_name writes one, for its own address: muted as the host
+ * judged its response, not by the address. It does not make it the running
+ * script. Its number, which is the page's or the foreign placeholder's
+ * when the binding's budget refused a record. */
+uint32_t d_script_import(os64_dom_t *dom, const char *address, bool muted, char *out, size_t cap);
+/* `error` left the imported script `script` uncaught there: held, so that
+ * if it is heard uncaught it is that script's. An error already held is
+ * kept, the innermost import's, as it passes out through the scripts that
+ * imported it. */
+void d_script_import_escaped(os64_dom_t *dom, JSContext *ctx, JSValueConst error, uint32_t script);
 /* The script a callback handed to the binding belongs to, asked as it is
  * handed over: the name it was compiled under when that is one of the
  * binding's (read through Function.prototype's own fileName getter), else
@@ -2855,6 +2917,25 @@ int d_fetch_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 int d_xhr_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 /* FileReader (file_reader.c; BLOB_URLS.md decision 10). */
 int d_file_reader_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
+/* A dedicated worker's global (worker.c; WORKERS.md § The worker's own
+ * members): the scopes, WorkerLocation, WorkerNavigator and the global's
+ * own members, a row of workers alone; the name and nothing else of the
+ * worker's freed with its binding. */
+int d_worker_scope_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
+/* After every row: WorkerGlobalScope's members moved from the global to
+ * its prototype (worker.c). */
+int d_worker_scope_settle(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
+void d_worker_free(os64_dom_t *dom);
+/* The Worker interface (worker.c), a row of windows and workers both; and
+ * the Worker objects a binding holds, let go, each worker's host told its
+ * owner is gone, at the binding's departure or its drain, whichever is
+ * first. */
+int d_worker_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
+void d_workers_drain(os64_dom_t *dom);
+/* WorkerNavigator.prototype's members (classic.c), answered as the
+ * window's Navigator answers each, and navigator.languages (window.c). */
+int d_worker_navigator_install(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype);
+int d_languages_install(os64_dom_t *dom, JSContext *ctx);
 /* ProgressEvent (event.c): the interface, and one made for a dispatch. */
 int d_progress_event_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 JSValue d_progress_event_new(os64_dom_t *dom, JSContext *ctx, const char *type, bool computable, double loaded,
@@ -3497,11 +3578,13 @@ typedef struct {
  * leaves the transfer list as it was. */
 uint8_t *d_clone_pack(JSContext *ctx, const DClone *clone, const uint32_t *lanes, size_t *length);
 void d_clone_pack_free(uint8_t *bytes);
-/* Where a pack came from, for the ports it carries: the link, and the low
- * bit of every lane the sender gives (dom/windows.h). */
+/* Where a pack came from, for the ports it carries: the link, the low bit
+ * of every lane the sender gives (dom/windows.h), and whether the link is a
+ * worker's (its lanes told through the workers provider). */
 typedef struct {
     os64_dom_link_t link;
     uint8_t introducer;
+    bool worker;
 } DLaneSource;
 /* Bytes a pack, as a record of `dom`'s engine that d_clone_read takes; or
  * NULL with `refusal` naming the rule the bytes broke and no exception
@@ -3515,6 +3598,25 @@ typedef struct {
  * slot (D_UNPACK_LANE). */
 DClone *d_clone_unpack(os64_dom_t *dom, JSContext *ctx, const uint8_t *bytes, size_t length,
                        const DLaneSource *source, DUnpackRefusal *refusal);
+/* A message that crossed to `dom` as a pack (window_open.inc): from
+ * another window, or between a worker and its owner. */
+typedef struct {
+    const uint8_t *pack;
+    size_t pack_length;
+    const char *origin;            /* event.origin */
+    const DLaneSource *lanes;      /* where its ports came from; NULL refuses a port */
+    os64_dom_arrival_refusal_t *refusal;
+    bool refused;                  /* it became a messageerror */
+    bool unpacked;                 /* the pack became a record: the lanes it names opened here */
+} DArrival;
+/* The event a message's task fires, made in the task: `source` its source
+ * (held by the event), its data the pack read in the target's realm and
+ * its ports those the pack carried (each lane opened by the unpack, and
+ * landed once the event exists), or messageerror with the rule broken
+ * when the bytes are no pack (or, rule 0, when the read threw something a
+ * page may catch). A pack that breaks a lane's rule sets the refusal's
+ * `lane`. JS_EXCEPTION when the engine failed. */
+JSValue d_arrival_event(os64_dom_t *dom, JSContext *ctx, DArrival *a, JSValueConst source);
 /* The lanes a pack's transfer slots name, from its bytes alone, each given
  * to `each` in slot order (os64_dom_pack_lanes is the host's face of it). */
 os64_dom_pack_lanes_t d_clone_pack_lanes(const uint8_t *bytes, size_t length, uint8_t introducer,
@@ -3551,6 +3653,16 @@ void d_lanes_free(DLanes *lanes);
 /* A lane an unpack opened, ended without a word: its pack made no record,
  * and the host closes every lane such a pack names. */
 void d_lane_forget(os64_dom_t *dom, os64_dom_link_t link, uint32_t lane);
+/* Every lane of `link` in `dom`'s runtime ended without a word: the link
+ * delivers nothing more (os64_dom_link_ended), or its worker is going. */
+void d_lanes_link_end(os64_dom_t *dom, os64_dom_link_t link);
+/* A message to the worker at the other end of `link` (worker.c's post,
+ * from a Worker object or a worker's global): each port in the transfer
+ * list given a lane of that link, as a post to another window's are. 1
+ * when posted, 0 for a post that answers nothing (the link is gone), -1
+ * with the exception pending. */
+int d_worker_post(os64_dom_t *dom, JSContext *ctx, os64_dom_link_t link, DClone *clone, const JSValue *transfer,
+                  size_t count);
 /* A new frozen array of `count` values, each duplicated (event.c): what
  * WebIDL's FrozenArray is. */
 JSValue d_frozen_array(JSContext *ctx, const JSValue *values, size_t count);
@@ -3564,6 +3676,13 @@ int d_clone_setup(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 int d_clone_transfer(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *argv, int at, JSValue **list,
                      size_t *count);
 int d_clone_objects(JSContext *ctx, const JSValue *list, size_t count);
+/* postMessage(message, transfer) and postMessage(message, {transfer})
+ * (message.c): argv[1] told apart as WebIDL's overload resolution tells a
+ * sequence from a dictionary, the list each an object, freed by the
+ * caller with d_sequence_free whatever this answers. 0, or -1 with an
+ * exception pending. */
+int d_post_transfer(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *argv, JSValue **transfer,
+                    size_t *count);
 int d_clone_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 int d_message_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 double d_performance_now(const os64_dom_t *dom);

@@ -23,11 +23,26 @@
  * (tools/test_dom_modern.inc), so a name a row installs without listing,
  * or lists without installing, fails the suite. The rows run in order,
  * once, at creation, after the classic window is whole; a row that fails
- * fails the creation, as every installer does. */
+ * fails the creation, as every installer does.
+ *
+ * A row is also the names it puts on a dedicated worker's global (WebIDL's
+ * [Exposed], WORKERS.md § The binding), and a worker's creation walks the
+ * table for those. The DOM host holds a worker's global to them as it holds
+ * window's. A row installed in a worker never reads the document, which a
+ * worker's binding does not have. A row whose window gets more than its
+ * worker asks d_is_worker for the difference. */
+
+/* A row's `worker` when it puts the same names on both globals. */
+static const char *const kSame[] = {NULL};
 
 typedef struct {
-    const char *const *names;   /* NULL-terminated */
+    /* What the row puts on window, NULL-terminated; NULL: not a window's. */
+    const char *const *names;
     int (*install)(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
+    /* What it puts on a worker's global, or on WorkerGlobalScope.prototype
+     * where WorkerGlobalScope's members live (worker.c): NULL, not a
+     * worker's; kSame, the names above; or a list of its own. */
+    const char *const *worker;
 } DModernRow;
 
 static const DModernRow kModern[] = {
@@ -49,9 +64,9 @@ static const DModernRow kModern[] = {
                            "HTMLDirectoryElement", "HTMLFontElement", "HTMLHRElement", "HTMLHeadingElement",
                            "HTMLHtmlElement", "HTMLMenuElement", "HTMLParagraphElement", "HTMLPreElement",
                            "HTMLSpanElement", "HTMLTableCaptionElement", "HTMLTitleElement", "HTMLSourceElement", NULL},
-     d_interfaces_install},
+     d_interfaces_install, NULL},
     /* After the interfaces row, whose HTMLElement its interface inherits. */
-    {(const char *const[]){"HTMLIFrameElement", NULL}, d_frames_install},
+    {(const char *const[]){"HTMLIFrameElement", NULL}, d_frames_install, NULL},
     /* AUDIO_YONDER.md: the media element, after the interfaces row, whose
      * HTMLElement its interface inherits; the media events' handlers on
      * window with it; HTMLVideoElement, which plays sound and no picture
@@ -62,73 +77,85 @@ static const DModernRow kModern[] = {
                            "onloadedmetadata", "onloadeddata", "oncanplay", "oncanplaythrough", "onplaying",
                            "onwaiting", "onseeking", "onseeked", "onended", "ondurationchange", "ontimeupdate",
                            "onplay", "onpause", "onratechange", "onvolumechange", NULL},
-     d_media_elements_install},
+     d_media_elements_install, NULL},
     /* CDATASection and ProcessingInstruction, over the row above's Text
      * and CharacterData, with Document's createCDATASection and
      * createProcessingInstruction (data_nodes.c). */
-    {(const char *const[]){"CDATASection", "ProcessingInstruction", NULL}, d_data_install},
+    {(const char *const[]){"CDATASection", "ProcessingInstruction", NULL}, d_data_install, NULL},
     {(const char *const[]){"scrollX", "pageXOffset", "scrollY", "pageYOffset", "innerWidth",
                            "innerHeight", "screenX", "screenLeft", "screenY", "screenTop", "outerWidth",
                            "outerHeight", "scroll", "scrollTo",
                            "scrollBy", "onscroll", "onresize", "focus", "blur", NULL},
-     d_view_install},
+     d_view_install, NULL},
     /* CSSOM View § 7: an element's scroll, members of Element's prototype
      * and none of window's (as P1-Da's row); scrollLeft and scrollTop gain
      * setters beside the classic getters. */
-    {(const char *const[]){NULL}, d_element_scroll_install},
-    {(const char *const[]){"matchMedia", "MediaQueryList", "MediaQueryListEvent", NULL}, d_media_install},
-    {(const char *const[]){"getComputedStyle", "CSSStyleDeclaration", NULL}, d_computed_install},
+    {(const char *const[]){NULL}, d_element_scroll_install, NULL},
+    {(const char *const[]){"matchMedia", "MediaQueryList", "MediaQueryListEvent", NULL}, d_media_install, NULL},
+    {(const char *const[]){"getComputedStyle", "CSSStyleDeclaration", NULL}, d_computed_install, NULL},
     {(const char *const[]){"onpopstate", "onhashchange", "PopStateEvent", "HashChangeEvent", NULL},
-     d_history_install},
+     d_history_install, NULL},
     /* 0f's P7: location, history and navigator as their interfaces', after
      * the history row, whose members History.prototype takes. */
     {(const char *const[]){"Location", "History", "Navigator", "PluginArray", "MimeTypeArray", "Plugin",
                            "MimeType", NULL},
-     d_window_objects_install},
+     d_window_objects_install, NULL},
     /* AUDIO_YONDER.md § Y.6: navigator.mediaSession, after the row above,
      * whose Navigator.prototype it joins. */
-    {(const char *const[]){"MediaSession", "MediaMetadata", NULL}, d_media_session_install},
+    {(const char *const[]){"MediaSession", "MediaMetadata", NULL}, d_media_session_install, NULL},
     /* VIDEO.md § 9: the Fullscreen API, members of Element's and Document's
      * prototypes and none of window's, so the row lists no name (as P1-Da's
      * document row). */
-    {(const char *const[]){NULL}, d_fullscreen_install},
-    {(const char *const[]){"localStorage", "sessionStorage", "Storage", NULL}, d_storage_install},
+    {(const char *const[]){NULL}, d_fullscreen_install, NULL},
+    {(const char *const[]){"localStorage", "sessionStorage", "Storage", NULL}, d_storage_install, NULL},
     {(const char *const[]){"performance", "Performance", "PerformanceEntry", "PerformanceMark",
                            "PerformanceMeasure", "PerformanceResourceTiming", "PerformanceNavigationTiming",
                            "PerformanceTiming", "PerformanceNavigation", NULL},
-     d_performance_install},
+     d_performance_install,
+     /* A worker has no navigation, so neither its timing nor its entry. */
+     (const char *const[]){"performance", "Performance", "PerformanceEntry", "PerformanceMark",
+                           "PerformanceMeasure", "PerformanceResourceTiming", NULL}},
     /* After the performance row, whose entries it is told of. */
     {(const char *const[]){"PerformanceObserver", "PerformanceObserverEntryList", NULL},
-     d_performance_observers_install},
-    {(const char *const[]){"URL", "URLSearchParams", NULL}, d_url_install},
-    {(const char *const[]){"TextEncoder", "TextDecoder", NULL}, d_encoding_install},
-    {(const char *const[]){"screen", "devicePixelRatio", "Screen", "ScreenOrientation", NULL}, d_screen_install},
-    {(const char *const[]){"btoa", "atob", NULL}, d_base64_install},
-    {(const char *const[]){"DOMImplementation", "DOMParser", "XMLSerializer", NULL}, d_implementation_install},
-    {(const char *const[]){"DOMException", NULL}, d_exception_install},
-    {(const char *const[]){"AbortController", "AbortSignal", NULL}, d_abort_install},
-    {(const char *const[]){"Blob", "File", "FormData", "FileList", NULL}, d_blob_install},
-    {(const char *const[]){"fetch", "Headers", "Request", "Response", NULL}, d_fetch_install},
+     d_performance_observers_install, kSame},
+    {(const char *const[]){"URL", "URLSearchParams", NULL}, d_url_install, kSame},
+    {(const char *const[]){"TextEncoder", "TextDecoder", NULL}, d_encoding_install, kSame},
+    {(const char *const[]){"screen", "devicePixelRatio", "Screen", "ScreenOrientation", NULL}, d_screen_install, NULL},
+    {(const char *const[]){"btoa", "atob", NULL}, d_base64_install, kSame},
+    {(const char *const[]){"DOMImplementation", "DOMParser", "XMLSerializer", NULL}, d_implementation_install, NULL},
+    {(const char *const[]){"DOMException", NULL}, d_exception_install, kSame},
+    {(const char *const[]){"AbortController", "AbortSignal", NULL}, d_abort_install, kSame},
+    {(const char *const[]){"Blob", "File", "FormData", "FileList", NULL}, d_blob_install, kSame},
+    /* A worker's requests go to its host's network as a window's do
+     * (WORKERS.md § Fetch). */
+    {(const char *const[]){"fetch", "Headers", "Request", "Response", NULL}, d_fetch_install, kSame},
     {(const char *const[]){"XMLHttpRequest", "XMLHttpRequestEventTarget", "XMLHttpRequestUpload", "ProgressEvent",
                            NULL},
-     d_xhr_install},
+     d_xhr_install, kSame},
     /* After the blob row, whose Blobs it reads; its events are the XHR
      * row's ProgressEvents. */
-    {(const char *const[]){"FileReader", NULL}, d_file_reader_install},
+    {(const char *const[]){"FileReader", NULL}, d_file_reader_install, kSame},
     {(const char *const[]){"opener", "closed", "clientInformation", "isSecureContext", "frameElement", "origin",
                            "crossOriginIsolated", "originAgentCluster", "close", "moveTo", "moveBy", "resizeTo",
                            "resizeBy", "captureEvents", "releaseEvents", "queueMicrotask", "open", "ononline",
                            "onoffline", "onlanguagechange", NULL},
-     d_browsing_install},
+     d_browsing_install,
+     /* WindowOrWorkerGlobalScope's and WorkerGlobalScope's, less ononline
+      * and onoffline, which Chrome's worker has not; the rest is a
+      * window's. */
+     (const char *const[]){"isSecureContext", "origin", "crossOriginIsolated", "queueMicrotask",
+                           "onlanguagechange", NULL}},
     {(const char *const[]){"locationbar", "menubar", "personalbar", "scrollbars", "statusbar", "toolbar", "BarProp",
                            NULL},
-     d_bars_install},
-    {(const char *const[]){"external", "External", NULL}, d_external_install},
+     d_bars_install, NULL},
+    {(const char *const[]){"external", "External", NULL}, d_external_install, NULL},
     /* After the encoding row, whose DataView it tells a view by. The two
      * interfaces are [SecureContext], installed on a secure page only. */
-    {(const char *const[]){"crypto", "Crypto", "SubtleCrypto", "CryptoKey", NULL}, d_crypto_install},
-    {(const char *const[]){"DOMPointReadOnly", "DOMPoint", NULL}, d_point_install},
-    {(const char *const[]){"DOMRectReadOnly", "DOMRect", "DOMRectList", NULL}, d_rect_install},
+    {(const char *const[]){"crypto", "Crypto", "SubtleCrypto", "CryptoKey", NULL}, d_crypto_install, kSame},
+    {(const char *const[]){"DOMPointReadOnly", "DOMPoint", NULL}, d_point_install, kSame},
+    /* DOMRectList is an element's getClientRects, a window's. */
+    {(const char *const[]){"DOMRectReadOnly", "DOMRect", "DOMRectList", NULL}, d_rect_install,
+     (const char *const[]){"DOMRectReadOnly", "DOMRect", NULL}},
     /* The interfaces that are a name and no more (name_only.c), after the
      * interfaces row, whose SVGElement the SVG rows inherit. */
     {(const char *const[]){"SVGAElement", "SVGAngle", "SVGAnimateElement", "SVGAnimateMotionElement",
@@ -157,27 +184,27 @@ static const DModernRow kModern[] = {
                            "SVGTSpanElement", "SVGTextContentElement", "SVGTextElement", "SVGTextPathElement",
                            "SVGTextPositioningElement", "SVGTitleElement", "SVGTransform", "SVGTransformList",
                            "SVGUnitTypes", "SVGUseElement", "SVGViewElement", NULL},
-     d_name_only_install},
+     d_name_only_install, NULL},
     /* SVGGeometryElement's isPointInFill, a member of the row above's
      * prototype and none of window's (as P1-Da's row). */
-    {(const char *const[]){NULL}, d_svg_geometry_install},
-    {(const char *const[]){"ImageData", NULL}, d_image_data_install},
-    {(const char *const[]){"CanvasRenderingContext2D", "CanvasGradient", "TextMetrics", "Path2D", NULL}, d_canvas_install},
+    {(const char *const[]){NULL}, d_svg_geometry_install, NULL},
+    {(const char *const[]){"ImageData", NULL}, d_image_data_install, kSame},
+    {(const char *const[]){"CanvasRenderingContext2D", "CanvasGradient", "TextMetrics", "Path2D", NULL}, d_canvas_install, NULL},
     {(const char *const[]){"onerror", "onunhandledrejection", "onrejectionhandled", "reportError", "ErrorEvent",
                            "PromiseRejectionEvent", NULL},
-     d_report_install},
+     d_report_install, kSame},
     /* P1-Da: the document's state reads, members of Document's prototype
      * and none of window's, so the row lists no name; the DOM host's chain
      * shape holds them instead (tools/test_dom_modern.inc). */
-    {(const char *const[]){NULL}, d_document_install},
-    {(const char *const[]){"CustomEvent", NULL}, d_custom_event_install},
+    {(const char *const[]){NULL}, d_document_install, NULL},
+    {(const char *const[]){"CustomEvent", NULL}, d_custom_event_install, kSame},
     /* Event's composedPath, a member of Event's prototype and none of
      * window's (as P1-Da's row). */
-    {(const char *const[]){NULL}, d_event_path_install},
+    {(const char *const[]){NULL}, d_event_path_install, kSame},
     /* P2b. The clone is read and written through the encoding row's
      * DataView, the blob row's File and the exception row's DOMException,
      * all installed above. */
-    {(const char *const[]){"structuredClone", NULL}, d_clone_install},
+    {(const char *const[]){"structuredClone", NULL}, d_clone_install, kSame},
     /* The Streams standard (streams.c), after the rows its captures take
      * from: TextDecoder and TextEncoder (encoding), queueMicrotask
      * (browsing), AbortController (abort) and structuredClone (clone),
@@ -187,11 +214,13 @@ static const DModernRow kModern[] = {
                            "ReadableStreamBYOBRequest", "WritableStream", "WritableStreamDefaultWriter", "WritableStreamDefaultController",
                            "TransformStream", "TransformStreamDefaultController", "ByteLengthQueuingStrategy",
                            "CountQueuingStrategy", "TextDecoderStream", "TextEncoderStream", NULL},
-     d_streams_install},
+     d_streams_install, kSame},
+    /* A worker's postMessage is its own scope's, not a window's. */
     {(const char *const[]){"postMessage", "onmessage", "onmessageerror", "MessageEvent", "MessagePort", "MessageChannel",
-                           NULL}, d_message_install},
-    {(const char *const[]){"requestIdleCallback", "cancelIdleCallback", "IdleDeadline", NULL}, d_idle_install},
-    {(const char *const[]){"requestAnimationFrame", "cancelAnimationFrame", NULL}, d_animation_install},
+                           NULL}, d_message_install,
+     (const char *const[]){"onmessage", "onmessageerror", "MessageEvent", "MessagePort", "MessageChannel", NULL}},
+    {(const char *const[]){"requestIdleCallback", "cancelIdleCallback", "IdleDeadline", NULL}, d_idle_install, NULL},
+    {(const char *const[]){"requestAnimationFrame", "cancelAnimationFrame", NULL}, d_animation_install, NULL},
     /* WEB_ANIMATIONS.md: Element.animate and what it makes, CSSAnimation
      * and CSSTransition (TRANSITIONS.md § 7), the CSS animation and
      * transition events' interfaces and
@@ -205,69 +234,69 @@ static const DModernRow kModern[] = {
                            "ontransitionrun", "ontransitionstart", "ontransitionend", "ontransitioncancel",
                            "onwebkitanimationstart", "onwebkitanimationend", "onwebkitanimationiteration",
                            "onwebkittransitionend", NULL},
-     d_web_animations_install},
+     d_web_animations_install, NULL},
     /* INTERSECTION_OBSERVER.md: after the DOMRect row, whose rects its
      * entries carry. */
-    {(const char *const[]){"IntersectionObserver", "IntersectionObserverEntry", NULL}, d_intersections_install},
-    {(const char *const[]){"ResizeObserver", "ResizeObserverEntry", "ResizeObserverSize", NULL}, d_resizes_install},
+    {(const char *const[]){"IntersectionObserver", "IntersectionObserverEntry", NULL}, d_intersections_install, NULL},
+    {(const char *const[]){"ResizeObserver", "ResizeObserverEntry", "ResizeObserverSize", NULL}, d_resizes_install, NULL},
     /* DOM § 6: TreeWalker, NodeIterator and NodeFilter, and Document's two
      * factories. */
-    {(const char *const[]){"TreeWalker", "NodeIterator", "NodeFilter", NULL}, d_walkers_install},
+    {(const char *const[]){"TreeWalker", "NodeIterator", "NodeFilter", NULL}, d_walkers_install, NULL},
     /* 0f's node row: members of Node's, Attr's, Text's and a template's
      * prototypes, none of window's (as P1-Da's row). */
-    {(const char *const[]){NULL}, d_nodes_install},
+    {(const char *const[]){NULL}, d_nodes_install, NULL},
     /* After the interfaces row, whose HTMLCollection its
      * HTMLOptionsCollection inherits. */
-    {(const char *const[]){"Option", "HTMLOptionsCollection", NULL}, d_options_install},
+    {(const char *const[]){"Option", "HTMLOptionsCollection", NULL}, d_options_install, NULL},
     /* 0f's P2 core: the text controls' members, and the Selection; their
      * selection sets fire select. */
-    {(const char *const[]){"getSelection", "Selection", "onselect", NULL}, d_selection_install},
+    {(const char *const[]){"getSelection", "Selection", "onselect", NULL}, d_selection_install, NULL},
     /* 0f's P3a: the controls' reflections and state, members of the
      * interfaces row's control prototypes and none of window's. */
-    {(const char *const[]){NULL}, d_controls_install},
+    {(const char *const[]){NULL}, d_controls_install, NULL},
     /* 0f's P6a: the element kinds whose members are reflections, members
      * of the interfaces row's prototypes and none of window's. */
-    {(const char *const[]){NULL}, d_elements_install},
+    {(const char *const[]){NULL}, d_elements_install, NULL},
     /* 0f's P6b: the tables' tree verbs and collections, and a map's
      * areas, over the interfaces row's HTMLCollection. */
-    {(const char *const[]){NULL}, d_tables_install},
+    {(const char *const[]){NULL}, d_tables_install, NULL},
     /* Node's comparisons, members of Node's and Attr's prototypes and none
      * of window's. */
-    {(const char *const[]){NULL}, d_compare_install},
+    {(const char *const[]){NULL}, d_compare_install, NULL},
     /* elementFromPoint and elementsFromPoint (hit.c): members of Document's
      * prototype, and ShadowRoot's with shadow trees, none of window's. */
-    {(const char *const[]){NULL}, d_hit_install},
+    {(const char *const[]){NULL}, d_hit_install, NULL},
     /* 0f's P3b: a form's controls collection and RadioNodeList, over the
      * interfaces row's HTMLCollection and NodeList; and the form's,
      * label's, fieldset's, legend's and output's own members. */
-    {(const char *const[]){"HTMLFormControlsCollection", "RadioNodeList", NULL}, d_form_collections_install},
-    {(const char *const[]){NULL}, d_forms_install},
+    {(const char *const[]){"HTMLFormControlsCollection", "RadioNodeList", NULL}, d_form_collections_install, NULL},
+    {(const char *const[]){NULL}, d_forms_install, NULL},
     /* 0f's P4: constraint validation, members of the interfaces row's
      * control and form prototypes, and ValidityState and oninvalid. */
-    {(const char *const[]){"ValidityState", "oninvalid", NULL}, d_validity_install},
+    {(const char *const[]){"ValidityState", "oninvalid", NULL}, d_validity_install, NULL},
     /* The page's style sheets: StyleSheetList, StyleSheet and
      * CSSStyleSheet, document.styleSheets, and a link's and a style's
      * `sheet` (sheets.c), after the interfaces row's HTMLStyleElement. */
-    {(const char *const[]){"StyleSheetList", "StyleSheet", "CSSStyleSheet", NULL}, d_sheets_install},
+    {(const char *const[]){"StyleSheetList", "StyleSheet", "CSSStyleSheet", NULL}, d_sheets_install, NULL},
     /* A sheet's rules: cssRules, insertRule and deleteRule on the sheets
      * row's CSSStyleSheet.prototype, CSSRuleList, CSSRule and a rule's
      * interfaces (rules.c). */
     {(const char *const[]){"CSSRule", "CSSRuleList", "CSSStyleRule", "CSSImportRule", "CSSMediaRule",
                            "CSSFontFaceRule", "CSSKeyframesRule", "CSSSupportsRule", "CSSLayerBlockRule",
                            "CSSLayerStatementRule", NULL},
-     d_rules_install},
+     d_rules_install, NULL},
     /* The CSS namespace: CSS.escape and CSS.supports (css.c). */
-    {(const char *const[]){"CSS", NULL}, d_css_install},
+    {(const char *const[]){"CSS", NULL}, d_css_install, NULL},
     /* Import maps: HTMLScriptElement.supports, a member of the interfaces
      * row's HTMLScriptElement and none of window's (as P1-Da's row). */
-    {(const char *const[]){NULL}, d_import_map_install},
+    {(const char *const[]){NULL}, d_import_map_install, NULL},
     /* 0f's P8: the UI event interfaces, which inherit Event. */
     {(const char *const[]){"UIEvent", "MouseEvent", "KeyboardEvent", "FocusEvent", "InputEvent", "CompositionEvent",
                            "SubmitEvent", "PointerEvent", "WheelEvent", NULL},
-     d_ui_events_install},
+     d_ui_events_install, NULL},
     {(const char *const[]){"onpointerdown", "onpointerup", "onpointermove", "onpointerover", "onpointerout",
         "onpointerenter", "onpointerleave", "onpointercancel", "ongotpointercapture", "onlostpointercapture",
-        "onmouseenter", "onmouseleave", "onauxclick", NULL}, d_pointer_install},
+        "onmouseenter", "onmouseleave", "onauxclick", NULL}, d_pointer_install, NULL},
     /* MEMBERS.md's slice 3: window's handlers for the uncounted types
      * (event.c's kUncounted), whose events no feature of yonder's raises
      * but a script's, or whose feature has no row. event.c installs them,
@@ -278,34 +307,45 @@ static const DModernRow kModern[] = {
         "onformdata", "onscrollend", "onsecuritypolicyviolation", "onselectstart", "onselectionchange",
         "ontoggle", "onwheel", "onpointerrawupdate", "onafterprint", "onbeforeprint", "onbeforeunload", "onpagehide",
         "onpageshow", "onstorage", "onunload", "ongamepadconnected", "ongamepaddisconnected", "onpagereveal",
-        "onpageswap", "ondevicemotion", "ondeviceorientation", NULL}, NULL},
+        "onpageswap", "ondevicemotion", "ondeviceorientation", NULL}, NULL, NULL},
     /* The members other browsers have (members.c, MEMBERS.md): members of
      * the interfaces row's prototypes, of the SVG interfaces', of the UI
      * event row's MouseEvent and of ShadowRoot's, none of window's. After
      * the UI event row, which makes MouseEvent's prototype, and before
      * custom elements' row, whose [CEReactions] wrappers take the setters
      * as they stand. */
-    {(const char *const[]){NULL}, d_members_install},
+    {(const char *const[]){NULL}, d_members_install, NULL},
+    /* A dedicated worker's global (worker.c): before the targets row, which
+     * gives WorkerGlobalScope its parent. */
+    {NULL, d_worker_scope_install,
+     (const char *const[]){"WorkerGlobalScope", "DedicatedWorkerGlobalScope", "self", "location", "navigator",
+                           "name", "postMessage", "close", "importScripts", "WorkerLocation", "WorkerNavigator", NULL}},
+    /* The Worker interface (worker.c), before the targets row too; a
+     * worker's throws NotSupportedError. */
+    {(const char *const[]){"Worker", NULL}, d_worker_install, kSame},
     /* 0f's P1b: last, since every interface whose prototype inherits
      * EventTarget.prototype is made to inherit EventTarget. */
-    {(const char *const[]){"EventTarget", "Window", NULL}, d_targets_install},
+    {(const char *const[]){"EventTarget", "Window", NULL}, d_targets_install,
+     (const char *const[]){"EventTarget", NULL}},
     /* MutationObserver and MutationRecord (CUSTOM_ELEMENTS.md, the third
      * cut), fed by the document's listener the custom elements row installs. */
-    {(const char *const[]){"MutationObserver", "MutationRecord", NULL}, d_observers_install},
+    {(const char *const[]){"MutationObserver", "MutationRecord", NULL}, d_observers_install, NULL},
     /* Custom elements (CUSTOM_ELEMENTS.md): the registry, the document's
      * listener, and the [CEReactions] wrappers, which is why it is last: it
      * wraps the members the rows before it made. The interfaces row's
      * HTMLElement is its constructor. */
-    {(const char *const[]){"customElements", "CustomElementRegistry", NULL}, d_custom_install},
+    {(const char *const[]){"customElements", "CustomElementRegistry", NULL}, d_custom_install, NULL},
 };
 
 int d_modern_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
 {
     if (!dom->options.modern) return 0;
+    bool worker = d_is_worker(dom);
     /* A row that leaves an exception pending failed, whatever it answered:
      * the engine's function constructors define `length` and `name`
      * without saying when that ran out of memory. */
     for (size_t i = 0; i < sizeof(kModern) / sizeof(kModern[0]); i++) {
+        if ((worker ? kModern[i].worker : kModern[i].names) == NULL) continue;
         /* Shadow trees' surface has a switch of its own beside this one
          * (options.shadow_trees, shadow.c) and inherits the interfaces
          * row's interfaces. It goes in before custom elements' row, whose
@@ -328,10 +368,16 @@ int d_modern_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     return 0;
 }
 
-const char *d_modern_name(size_t index)
+static const char *row_name(bool worker, size_t index)
 {
-    for (size_t i = 0; i < sizeof(kModern) / sizeof(kModern[0]); i++)
-        for (const char *const *name = kModern[i].names; *name != NULL; name++)
-            if (index-- == 0) return *name;
+    for (size_t i = 0; i < sizeof(kModern) / sizeof(kModern[0]); i++) {
+        const char *const *names = worker ? kModern[i].worker : kModern[i].names;
+        if (names == kSame) names = kModern[i].names;
+        for (; names != NULL && *names != NULL; names++)
+            if (index-- == 0) return *names;
+    }
     return NULL;
 }
+
+const char *d_modern_name(size_t index) { return row_name(false, index); }
+const char *d_modern_worker_name(size_t index) { return row_name(true, index); }

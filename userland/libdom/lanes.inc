@@ -1,7 +1,12 @@
-/* A PORT CROSSES A LINK (WINDOW_OPEN.md § WO.6, as built), included by
- * message.c, whose ports it pairs across windows.
+/* A PORT CROSSES A LINK (WINDOW_OPEN.md § WO.6, as built; WORKERS.md § W3,
+ * as built), included by message.c, whose ports it pairs across windows,
+ * and between a page and its workers.
  *
- * A port sent to another window leaves a FAR port behind in its place: an
+ * A link is another window's or a worker's; each lane remembers which, and
+ * its asks go to that kind's provider (lanes_tell), so a far port paired
+ * with another of the other kind relays between a window and a worker.
+ *
+ * A port sent across a link leaves a FAR port behind in its place: an
  * ordinary DPort whose `far` names a LANE, unlisted and never exposed. Its
  * partner is the port that stayed, so what that port posts reaches the far
  * port, which sends it down the lane as a PORT_POST (far_post). At the
@@ -19,7 +24,8 @@
  * would be collected and the other window's replies lost; other browsers
  * keep such a port too while its other end can still post to it. A lane
  * therefore ends only by close() or a give-up at either end, its port's
- * document going, the runtime retiring, or the link ending.
+ * document going, the runtime retiring, or the link ending (for a
+ * worker's, its terminate() or its end).
  *
  *   state       | what it is                                  | leaves by
  *   RESERVED    | asked of the host for a post not yet taken  | the post taken: SHIPPED; refused: dropped unsaid
@@ -56,11 +62,12 @@ static size_t lanes_open(const DLanes *t, os64_dom_link_t link)
     return open;
 }
 
-static DLane *lane_add(DLanes *t, os64_dom_link_t link, uint32_t lane, uint8_t state)
+static DLane *lane_add(DLanes *t, os64_dom_link_t link, uint32_t lane, uint8_t state, bool worker)
 {
     DLane *e = os64_malloc(sizeof(*e));
     if (e == NULL) return NULL;
-    *e = (DLane){.next = t->first, .table = t, .link = link, .lane = lane, .state = state, .proxy = JS_UNDEFINED};
+    *e = (DLane){.next = t->first, .table = t, .link = link, .lane = lane, .state = state, .worker = worker,
+                 .proxy = JS_UNDEFINED};
     t->first = e;
     return e;
 }
@@ -100,28 +107,38 @@ static void lane_end(DLane *e)
     JS_FreeValueRT(rt, proxy);
 }
 
-/* The binding whose host carries the runtime's lanes: the one given the
- * windows provider (the top document's), found from any member. */
-static os64_dom_t *lanes_provider(os64_dom_t *dom)
+/* Whether `dom` carries links of that kind: a window's through the windows
+ * provider, a worker's through the workers provider. */
+static bool lanes_carries(const os64_dom_t *dom, bool worker)
 {
-    if (dom->windows.link != NULL) return dom;
+    return worker ? dom->workers.link != NULL : dom->windows.link != NULL;
+}
+
+/* The binding whose host carries the runtime's lanes of a kind: the one
+ * given that provider (a window's, the top document's), found from any
+ * member. */
+static os64_dom_t *lanes_provider(os64_dom_t *dom, bool worker)
+{
+    if (lanes_carries(dom, worker)) return dom;
     if (dom->cluster != NULL)
         for (size_t i = 0; i < dom->cluster->count; i++)
-            if (dom->cluster->members[i]->windows.link != NULL) return dom->cluster->members[i];
+            if (lanes_carries(dom->cluster->members[i], worker)) return dom->cluster->members[i];
     return NULL;
 }
 
-/* An ask of the host about a lane. While the runtime drains, its bindings
- * are closed, and the provider is borrowed without the delivery check: the
- * PORT_CLOSEs a retiring runtime owes go out on links that live on. */
+/* An ask of the host about a lane on a link of that kind. While the
+ * runtime drains, its bindings are closed, and the provider is borrowed
+ * without the delivery check: the PORT_CLOSEs a retiring runtime owes go
+ * out on links that live on. */
 static os64_dom_link_answer_t lanes_tell(os64_dom_t *dom, os64_dom_link_t link, const os64_dom_link_ask_t *ask,
-                                         bool draining)
+                                         bool draining, bool worker)
 {
-    os64_dom_t *provider = lanes_provider(dom);
+    os64_dom_t *provider = lanes_provider(dom, worker);
     if (provider == NULL || link == OS64_DOM_NO_LINK) return OS64_DOM_LINK_CLOSED;
     if (draining) d_provider_hold(provider);
     else if (!d_provider_enter(provider)) return OS64_DOM_LINK_CLOSED;
-    os64_dom_link_answer_t answer = provider->windows.link(provider->windows.opaque, link, ask);
+    os64_dom_link_answer_t answer = worker ? provider->workers.link(provider->workers.opaque, link, ask)
+                                           : provider->windows.link(provider->windows.opaque, link, ask);
     d_provider_leave(provider);
     return answer;
 }
@@ -131,21 +148,25 @@ static os64_dom_link_answer_t lanes_tell(os64_dom_t *dom, os64_dom_link_t link, 
  * draining, when it ends all the same: nothing will ask again. Ending a
  * lane can owe another's close (a relay), which this settle tells too.
  * A provider that cannot be entered (its document departed, its cluster
- * poisoned or recovering) leaves every close owed rather than ending the
- * lanes untold: the drain that follows a departure or a poisoning tells
- * them, and a settle after the recovery does. A runtime with no provider
- * has no link to tell, and its lanes end. */
+ * poisoned or recovering) leaves the closes of its kind's lanes owed rather
+ * than ending the lanes untold: the drain that follows a departure or a
+ * poisoning tells them, and a settle after the recovery does. A runtime
+ * with no provider of a lane's kind has no link to tell, and that lane
+ * ends. */
 static void lanes_settle(DLanes *t, os64_dom_t *dom, bool draining)
 {
-    os64_dom_t *provider = lanes_provider(dom);
-    if (!draining && provider != NULL && !d_delivery_active(provider)) return;
     for (DLane *e = t->first; e != NULL; e = e->next) e->tried = false;
     while (t->owed != 0) {
         DLane *e = t->first;
         while (e != NULL && (e->state != L_CLOSE_OWED || e->tried)) e = e->next;
         if (e == NULL) return;
+        os64_dom_t *provider = lanes_provider(dom, e->worker);
+        if (!draining && provider != NULL && !d_delivery_active(provider)) {
+            e->tried = true;
+            continue;
+        }
         os64_dom_link_ask_t ask = {.verb = OS64_DOM_LINK_PORT_CLOSE, .lane = e->lane};
-        if (lanes_tell(dom, e->link, &ask, draining) == OS64_DOM_LINK_FULL && !draining) {
+        if (lanes_tell(dom, e->link, &ask, draining, e->worker) == OS64_DOM_LINK_FULL && !draining) {
             e->tried = true;
             continue;
         }
@@ -234,7 +255,16 @@ static bool waiting_pack(void *opaque, DMessage *message)
 
 static os64_dom_link_answer_t far_tell(DFarPost *post, const os64_dom_link_ask_t *ask)
 {
-    return post->handle != NULL ? d_handle_tell(post->handle, ask) : lanes_tell(post->provider, post->link, ask, false);
+    return post->handle != NULL ? d_handle_tell(post->handle, ask)
+                                : lanes_tell(post->provider, post->link, ask, false, post->worker);
+}
+
+/* A refusal's words for the far end of `post`'s link, as seen from `dom`:
+ * from a worker's own scope the far end of its link is its page. */
+static const char *far_words(const os64_dom_t *dom, const DFarPost *post, const char *worker, const char *page,
+                             const char *window)
+{
+    return !post->worker ? window : d_is_worker(dom) ? page : worker;
 }
 
 /* A lane for the port `p` to cross `post`'s link on: asked of the host,
@@ -248,10 +278,13 @@ static int lane_reserve(os64_dom_t *dom, JSContext *ctx, DFarPost *post, DPort *
     if (far_tell(post, &ask) != OS64_DOM_LINK_OK || given == 0) return 0;
     DLanes *t = d_lanes(dom);
     if (lanes_open(t, post->link) >= OS64_DOM_LANES_MAX) {
-        d_error(ctx, "DataCloneError", "Too many MessagePorts are open to that window");
+        d_error(ctx, "DataCloneError",
+                far_words(dom, post, "Too many MessagePorts are open to that worker",
+                          "Too many MessagePorts are open to the worker's page",
+                          "Too many MessagePorts are open to that window"));
         return -1;
     }
-    DLane *e = lane_add(t, post->link, given, L_RESERVED);
+    DLane *e = lane_add(t, post->link, given, L_RESERVED, post->worker);
     if (e == NULL) {
         d_error(ctx, "QuotaExceededError", "DOM message quota exceeded");
         return -1;
@@ -319,7 +352,10 @@ static int far_post(os64_dom_t *dom, JSContext *ctx, DFarPost *post, DClone *clo
         DWaitingCount c = {0};
         waiting_each(p, transfer[i], waiting_count, &c);
         if (c.carries) {
-            d_error(ctx, "DataCloneError", "A MessagePort whose messages carry ports cannot be sent to another window");
+            d_error(ctx, "DataCloneError",
+                    far_words(dom, post, "A MessagePort whose messages carry ports cannot be sent to a worker",
+                              "A MessagePort whose messages carry ports cannot be sent to the worker's page",
+                              "A MessagePort whose messages carry ports cannot be sent to another window"));
             return -1;
         }
         follow += c.count;
@@ -362,7 +398,10 @@ static int far_post(os64_dom_t *dom, JSContext *ctx, DFarPost *post, DClone *clo
             lanes_commit(ctx, clone, transfer, count, entries);
         } else {
             if (answer == OS64_DOM_LINK_FULL)
-                d_error(ctx, "QuotaExceededError", "The other window's messages are not being taken");
+                d_error(ctx, "QuotaExceededError",
+                        far_words(dom, post, "The worker's messages are not being taken",
+                                  "The page's messages are not being taken",
+                                  "The other window's messages are not being taken"));
             result = answer == OS64_DOM_LINK_FULL ? -1 : 0;
         }
     }
@@ -387,7 +426,7 @@ static JSValue port_post_far(os64_dom_t *dom, JSContext *ctx, DPort *p, JSValueC
     if (result > 0 && !d_require_active(dom, ctx)) result = -1;
     DPort *partner = result > 0 && !p->closed && !p->shipped ? port_of(p->partner) : NULL;
     if (partner != NULL && partner->far != NULL) {
-        DFarPost post = {.provider = dom, .link = partner->far->link,
+        DFarPost post = {.provider = dom, .link = partner->far->link, .worker = partner->far->worker,
                          .ask = {.verb = OS64_DOM_LINK_PORT_POST, .lane = partner->far->lane}};
         result = far_post(dom, ctx, &post, clone, transfer, count);
     }
@@ -408,7 +447,7 @@ int d_lane_arrive(os64_dom_t *dom, JSContext *ctx, const DLaneSource *source, ui
     DPort *sp = port_of(s);
     port_unlist(sp);
     sp->shipped = true;
-    DLane *e = lane_add(t, source->link, lane, L_LANDING);
+    DLane *e = lane_add(t, source->link, lane, L_LANDING, source->worker);
     JSValue proxy = e != NULL && !over ? port_new(dom, ctx) : JS_UNDEFINED;
     if (e == NULL || JS_IsException(proxy)) {
         if (e != NULL) lane_remove(e);
@@ -460,7 +499,7 @@ static os64_dom_port_arrival_t port_relay(os64_dom_t *dom, DPort *to, const uint
     os64_memcpy(copy, pack, length);
     os64_dom_link_ask_t ask = {.verb = OS64_DOM_LINK_PORT_POST, .lane = to->far->lane, .pack = copy,
                                .pack_length = length};
-    os64_dom_link_answer_t answer = lanes_tell(dom, to->far->link, &ask, false);
+    os64_dom_link_answer_t answer = lanes_tell(dom, to->far->link, &ask, false, to->far->worker);
     if (answer == OS64_DOM_LINK_OK) return OS64_DOM_PORT_RELAYED;
     d_clone_pack_free(copy);
     if (answer == OS64_DOM_LINK_FULL) *full = true;
@@ -508,7 +547,8 @@ os64_dom_port_arrival_t os64_dom_port_message(os64_dom_t *dom, os64_dom_link_t l
     JSContext *ctx = os64_js_realm_context(home->realm, OS64_JS_ABI_ID, &access);
     if (ctx == NULL) d_outcome_fold(outcome, &access);
     else {
-        DLaneSource source = {.link = link, .introducer = introducer};
+        /* A lane its pack opens is of its own link's kind. */
+        DLaneSource source = {.link = link, .introducer = introducer, .worker = e->worker};
         DUnpackRefusal broke;
         message->clone = d_clone_unpack(home, ctx, pack, pack_length, &source, &broke);
         if (message->clone == NULL && broke.rule == D_UNPACK_NONE) {
@@ -549,9 +589,8 @@ bool os64_dom_port_closed(os64_dom_t *dom, os64_dom_link_t link, uint32_t lane)
     return true;
 }
 
-void os64_dom_link_ended(os64_dom_t *dom, os64_dom_link_t link)
+void d_lanes_link_end(os64_dom_t *dom, os64_dom_link_t link)
 {
-    if (dom == NULL || dom->closed) return;
     DLanes *t = d_lanes(dom);
     for (DLane *e = t->first; e != NULL;) {
         if (e->link != link) {
@@ -561,6 +600,19 @@ void os64_dom_link_ended(os64_dom_t *dom, os64_dom_link_t link)
         lane_end(e);
         e = t->first;
     }
+}
+
+void os64_dom_link_ended(os64_dom_t *dom, os64_dom_link_t link)
+{
+    if (dom == NULL || dom->closed) return;
+    d_lanes_link_end(dom, link);
+}
+
+int d_worker_post(os64_dom_t *dom, JSContext *ctx, os64_dom_link_t link, DClone *clone, const JSValue *transfer,
+                  size_t count)
+{
+    DFarPost post = {.provider = dom, .link = link, .worker = true, .ask = {.verb = OS64_DOM_LINK_POST}};
+    return far_post(dom, ctx, &post, clone, transfer, count);
 }
 
 size_t os64_dom_lanes_owed(const os64_dom_t *dom)
