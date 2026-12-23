@@ -389,6 +389,12 @@ static void dsd_doc_end_checks(void)
             char *got = dsd_describe(host->shadow_root->first_child);
             free(got);
         }
+        /* The template is met three deep (html, body, the div): a limit
+         * that leaves it no room refuses the parse before the root is
+         * made, so the host handed over keeps no empty root hiding its
+         * light children. */
+        check(!host || (host->shadow_root != NULL) == (depth > 3), "depth %zu: a root only where the template fits",
+              depth);
         if (!doc->refusal)
             dsd_doc_census(doc, 0, "depth");
         os64_html_document_free(doc);
