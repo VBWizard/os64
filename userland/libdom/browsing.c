@@ -30,8 +30,8 @@
  *     originAgentCluster are what the window's browsing context answers,
  *     asked of one function (context_answer, below) and none installed as
  *     a constant; for a root: frameElement null (no frame holds it),
- *     length 0, top and parent the window itself, origin the page's
- *     origin serialized (d_origin's, which storage keys on),
+ *     length 0, top and parent the window itself, origin its document's
+ *     origin serialized (d_document_origin's, which storage keys on),
  *     isSecureContext whether the page is a secure context
  *     (d_secure_context, below), and
  *     originAgentCluster true (each page's runtime is its own, so its
@@ -251,7 +251,7 @@ static JSValue context_answer(os64_dom_t *context, JSContext *ctx, int question)
     case C_TOP: case C_PARENT: return d_binding_global(context, ctx);
     case C_ORIGIN: {
         char origin[WAY_ORIGIN_TEXT_MAX];
-        return JS_NewString(ctx, d_origin(page_address(context), origin, sizeof(origin)) ? origin : "null");
+        return JS_NewString(ctx, d_document_origin_text(context, origin, sizeof(origin)) ? origin : "null");
     }
     case C_SECURE: return JS_NewBool(ctx, d_secure_context(context));
     case C_AGENT_CLUSTER: return JS_TRUE;
