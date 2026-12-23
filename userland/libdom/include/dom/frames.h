@@ -374,14 +374,14 @@ typedef enum { OS64_DOM_FRAME_NAV_ENQUEUE, OS64_DOM_FRAME_NAV_DISPATCH } os64_do
  * (`source_base`, `source_encrypted`: what an about:blank the source asks
  * for is made of). A request depends on its source at the ask and not
  * after (A REQUEST OUTLIVES ITS SOURCE, below), so whatever the perform needs
- * of the source travels here. The host's `snapshot` writes every field but
- * `restrictions`, which is the source document's sandbox word (way/sandbox.h,
- * os64_dom_options_t's `sandbox`) and which the binding writes after the
- * snapshot, whatever the snapshot put there. libdom reads the activation and
+ * of the source travels here. The host's `snapshot` writes every field, and
+ * the binding then writes `restrictions` again, whatever the snapshot put
+ * there: it is the source document's sandbox word (way/sandbox.h,
+ * os64_dom_options_t's `sandbox`). libdom reads the activation and
  * `target_loaded` (the navigation authority's policy); the host reads the
  * `source_` fields back out of the request when it performs it (yonder
- * scripts.c `navigation_consume`), and `restrictions` when it judges the
- * navigation (F3.3b). */
+ * scripts.c `navigation_consume`); judging a navigation by `restrictions`
+ * is the host's, and IFRAME.md F.13 tracks it. */
 typedef struct {
     bool transient_activation, target_loaded, source_encrypted;
     uint64_t restrictions;
