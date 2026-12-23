@@ -5361,9 +5361,9 @@ static void frame_referrer(const char *from, const char *to, bool inherits, bool
 // parsing nothing, and the document shown is the one before), whether its
 // load has begun (frame_load_task), which the about:blank a frame is born
 // with counts as from its birth, whatever load is queued behind it, as
-// other browsers' initial about:blank reads "complete", and in `text` its referrer
-// (frame_referrer: from its parent, or from the document whose script
-// navigated it, Page.frame_asker, when it does not inherit). And
+// other browsers' initial about:blank reads "complete"; and in `text` its
+// referrer (frame_referrer: from its parent, or from the document whose
+// script navigated it, Page.frame_asker, when it does not inherit), and
 // an inheriting document's fallback base, its creator's document base as
 // page_base_address reads it now (none when that cannot be read: its
 // scripts then resolve only absolute references, as about:blank does).
