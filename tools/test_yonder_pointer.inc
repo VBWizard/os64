@@ -222,6 +222,15 @@ static void pointer_clock_cases(void)
     if(!probe_text_is("out","one stamp")) fprintf(stderr,"pointer clock: %s\n",probe_text_of("out"));
     probe_drop();
 }
+/* A script run on the page by a javascript: address and a turn: the cases
+ * have no frames, and this file is built by hosts without the frames
+ * helpers. */
+static void pointer_page_js(const char *code)
+{
+    char address[1024];
+    snprintf(address,sizeof(address),"javascript:void(function(){%s}())",code);
+    if (yonder_scripts_address(g.page.scripts,address,NULL)) (void)script_turn();
+}
 /* ONE INPUT, ONE STAMP with Modern Web off (CLOCKS.md § 4): a mouse's
  * events are yonder's own input queue's, and a release's mouseup and click
  * still share its instant. What moves under a resting pointer is no input
@@ -257,7 +266,7 @@ static void pointer_clock_classic_cases(void)
     window_event(NULL,&entered);
     inputs_run();
     now_step=0;
-    (void)frames_js("document.getElementById('out').textContent="
+    pointer_page_js("document.getElementById('out').textContent="
         "s['mouseup:a']===s['click:a']&&s['mousedown:a']<s['mouseup:a']"
         "&&s['mouseover:b']>s['click:a']&&s['mouseout:b']<s['mouseover:c']?'stamped':JSON.stringify(s);");
     check(probe_text_is("out","stamped"),
@@ -278,7 +287,7 @@ static void pointer_clock_classic_cases(void)
     window_event(NULL,&tab);
     inputs_run();
     now_step=0;
-    (void)frames_js("document.getElementById('out').textContent="
+    pointer_page_js("document.getElementById('out').textContent="
         "s.keydown>0&&s.focus>s.keydown?'stamped':JSON.stringify(s);");
     check(probe_text_is("out","stamped"),"pointer clock classic: what a key causes is stamped as it is made");
     if(!probe_text_is("out","stamped")) fprintf(stderr,"pointer clock classic: %s\n",probe_text_of("out"));
