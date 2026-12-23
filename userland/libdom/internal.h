@@ -1227,8 +1227,14 @@ struct os64_dom {
      * the host's DOMContentLoaded and load dispatches; the referrer the
      * host gave, the binding's own copy (NULL for none); the script
      * element the host says is running, held; and CustomEvent's
-     * prototype (event.c). */
+     * prototype (event.c). `reopened` counts the document open steps run
+     * on the window's document (window.c, THE WINDOW'S DOCUMENT REOPENED),
+     * so a step that dispatched can tell that a listener reopened it;
+     * `written_muted` is set while the frame element hears the load such
+     * an end fires (written_end). */
     os64_dom_readiness_t readiness;
+    uint32_t reopened;
+    bool written_muted;
     char *referrer;
     const os64_html_node_t *current_script;
     DValue *custom_prototype;
@@ -2054,9 +2060,14 @@ int d_handler_attribute_set(os64_dom_t *dom, JSContext *ctx, const os64_html_nod
  * -1 with QuotaExceededError thrown; d_handlers_erase then removes every
  * listener, with immediate effect, and empties every handler, leaving a
  * content attribute deactivated until it is set again. Nothing else, the
- * window included, is touched. */
+ * window included, is touched. d_window_handlers_erase is the same second
+ * step for the binding's window (its listeners and handler slots), for
+ * the document open steps, which empty the document after it: no first
+ * step is needed, since an attribute that reflects onto the window is its
+ * body's, which the emptying removes. */
 int d_handlers_erase_ready(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *document);
 void d_handlers_erase(os64_dom_t *dom, const os64_html_node_t *document);
+void d_window_handlers_erase(os64_dom_t *dom);
 /* Script-mode dispatch from inside a script: listeners run as nested calls,
  * their exceptions are reported and the next one runs. Answers 1 when the
  * default was not prevented, 0 when it was, -1 with an exception pending

@@ -114,6 +114,78 @@ typedef struct {
     const char *message;
 } os64_dom_script_ran_t;
 
+/* THE WINDOW'S DOCUMENT REOPENED (docs/design/pending/IFRAME.md § A
+ * frame's document reopened): the host's half of open(), write() and
+ * close() on a window's document once its own parse is not running a
+ * script, which builds the document again in the same node, as HTML's
+ * document open steps do. The binding asks; the host owns the parser and
+ * the load.
+ *
+ * insertion: the question write() and open() ask first. POINT: a script
+ * the document's parser stopped at, or one it wrote, is running, so a
+ * write goes in at its insertion point (options.write) and open() answers
+ * the document unchanged. NONE_IGNORED: none, and a script that holds
+ * writes off is running (HTML's ignore-destructive-writes counter: a
+ * script from a file, or a module, of this document), so a
+ * write is ignored; open() takes it as NONE. NONE: none.
+ *
+ * prepare: open()'s first change, made before anything of the document
+ * changes: the host makes the parse that builds it again (libhtml's
+ * reopen parser, html.h § A REOPEN) and ends the load in hand, whatever
+ * state it is in. OK, or a refusal that leaves everything as it was:
+ * BAD_ARGUMENT for a document the host does not reopen (open() throws
+ * InvalidStateError), another libhtml status for a limit (thrown as the
+ * binding throws that status).
+ * commit: after the binding has erased the listeners and emptied the
+ * document, its address `url` from now on (copied): the host promotes
+ * the parse, which is the document's from then on. It cannot fail.
+ *
+ * append, resume and close: the parse made by prepare, its input text
+ * appended (`length` bytes of UTF-8, borrowed for the call), going on
+ * after a script the binding ran, and its input ended. Each answers
+ * libhtml's status, BAD_ARGUMENT when no such parse is in hand (the
+ * document was not reopened, or its parse is over), and what to do now
+ * in `*out`: `inside`, a classic script with no `src` the parse wrote and
+ * stopped at, which the binding runs inside the call (its connection
+ * told through options.script_connected, which the host answers RUN for
+ * it) and then calls resume; `end`, the end reached inside the call, and
+ * what of it fires now (OS64_DOM_WRITTEN_*: the readiness moves to
+ * interactive then complete in either case; DOMContentLoaded unless
+ * deferred scripts hold it; the window's load, then `element`'s load in
+ * the binding that owns it, unless something holds the load). What is
+ * held is the host's to fire later, as the frame's tasks; a later
+ * dispatch that would move the readiness where it already is moves
+ * nothing (os64_dom_readiness_after).
+ *
+ * Each is called on the owner thread inside the script's task, with
+ * `host_opaque`, and must not enter JS. The table lives as long as the
+ * binding. With none, the window's document is never reopened: open()
+ * and write() find an insertion point by an empty write and throw
+ * InvalidStateError without one, and close() does nothing. */
+typedef enum {
+    OS64_DOM_INSERTION_NONE = 0,
+    OS64_DOM_INSERTION_POINT,
+    OS64_DOM_INSERTION_NONE_IGNORED
+} os64_dom_insertion_t;
+enum {
+    OS64_DOM_WRITTEN_ENDED = 1,
+    OS64_DOM_WRITTEN_DOM_LOADED = 2,
+    OS64_DOM_WRITTEN_LOAD = 4
+};
+typedef struct {
+    const os64_html_node_t *inside;
+    uint8_t end;
+    const os64_html_node_t *element;
+} os64_dom_written_t;
+typedef struct {
+    os64_dom_insertion_t (*insertion)(void *opaque);
+    int64_t (*prepare)(void *opaque);
+    void (*commit)(void *opaque, const char *url);
+    int64_t (*append)(void *opaque, const char *utf8, size_t length, os64_dom_written_t *out);
+    int64_t (*resume)(void *opaque, os64_dom_written_t *out);
+    int64_t (*close)(void *opaque, os64_dom_written_t *out);
+} os64_dom_reopen_t;
+
 typedef struct {
     /* Covers binding-owned records, strings and live-query storage, including
      * staged allocations. Engine, document and control-state budgets remain
@@ -213,9 +285,13 @@ typedef struct {
      * for the host to hand to its parser (os64_html_parser_write): it answers
      * libhtml's status. OS64_HTML_BAD_ARGUMENT means there is no insertion
      * point, and the script gets InvalidStateError; anything else is not the
-     * script's business. An empty write asks without writing (open()). NULL
-     * is a host with no parser: every write is BAD_ARGUMENT. */
+     * script's business. An empty write asks without writing (open(), for
+     * a host with no `reopen`). NULL is a host with no parser: every write
+     * is BAD_ARGUMENT.
+     * reopen: the window's document reopened (os64_dom_reopen_t, above);
+     * NULL for a host that never reopens it. */
     int64_t (*write)(void *opaque, const char *utf8, size_t length);
+    const os64_dom_reopen_t *reopen;
     /* The host's microsecond clock, monotonic: performance.now() reads it
      * against the timing's origin. NULL reads now_ms's milliseconds. */
     uint64_t (*now_us)(void *opaque);

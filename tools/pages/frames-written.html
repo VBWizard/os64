@@ -1,0 +1,111 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frames - a frame's document written</title>
+<style>
+body{margin:0;background:#efece6;color:#2f2b25;font:17px sans-serif}
+main{max-width:900px;margin:24px auto;padding:0 24px}
+h1{font-size:34px;margin:6px 0 10px}.eyebrow{color:#7a6f5c;font-size:13px;letter-spacing:3px}
+#out li{font-family:monospace}.pass{color:#2f6b3a}.fail{color:#a4302a}
+.frames{display:flex;gap:16px;flex-wrap:wrap}
+.frames div{flex:1 1 260px}
+iframe{width:100%;height:150px;border:1px solid #b9b0a0;background:#fff}
+</style>
+<main>
+<p class="eyebrow">YONDER / FRAMES / A FRAME'S DOCUMENT WRITTEN</p>
+<h1>Three frames, written by their parent</h1>
+<p>Each frame below starts empty, and this page's script opens its
+document, writes it and closes it (<code>document.open()</code>,
+<code>write()</code>, <code>close()</code>). What each frame should show:</p>
+<ol>
+<li><b>Styled</b>: a large dark-red heading "Written and styled" on a pale
+yellow band, its style written with it.</li>
+<li><b>Its own script</b>: "changed by its own script" in green, which the
+written script put there while the write was still going on.</li>
+<li><b>Written twice</b>: "second write" in blue, and no "first write"
+anywhere: the second open() replaced the first document.</li>
+</ol>
+<p>With <code>frames = on</code> and <code>scripts = on</code> in
+<code>yonder.conf</code> every line should read <code>pass</code>, as in
+Chrome. Each line goes to the console too, so <code>yonder
+--exit-when-loaded</code> prints them.</p>
+<div class="frames">
+<div><iframe id="styled"></iframe></div>
+<div><iframe id="script"></iframe></div>
+<div><iframe id="twice"></iframe></div>
+</div>
+<ol id="out"></ol>
+<script>
+var results = [];
+function line(what, ok) { results.push([what, ok]); }
+
+// What a frame's document, its window and its element hear, in order.
+function listen(f, log) {
+    var d = f.contentDocument;
+    d.addEventListener('readystatechange', function () { log.push('readyState ' + d.readyState); });
+    d.addEventListener('DOMContentLoaded', function () { log.push('DOMContentLoaded'); });
+    f.contentWindow.addEventListener('load', function () { log.push('window load'); });
+}
+
+var script = document.getElementById('script'), xd = script.contentDocument, xlog = [];
+script.onload = function () { xlog.push('iframe load'); };
+var same = xd;
+xd.open();
+listen(script, xlog);
+line('open() leaves the document loading, at this page\'s address',
+     xd.readyState === 'loading' && xd.URL === document.URL.replace(/#.*$/, ''));
+xd.write('<p id="x" style="font:22px sans-serif;color:#1d6b2a;margin:18px 12px">written</p>' +
+         '<script>document.getElementById("x").textContent = "changed by its own script";' +
+         'parent.ranInside = document.getElementById("x").textContent;<\/script>');
+line('the written script ran inside the write', window.ranInside === 'changed by its own script');
+xd.close();
+line('and changed the written document', xd.getElementById('x').textContent === 'changed by its own script');
+line('close() fired the end inside itself, in order',
+     xlog.join(', ') === 'readyState interactive, DOMContentLoaded, readyState complete, window load, iframe load');
+line('the document is the same document, complete', same === script.contentDocument && xd.readyState === 'complete');
+
+// A written style element holds the load past close() (as Chrome does),
+// so this frame's load is what shows the results.
+var styled = document.getElementById('styled'), sd = styled.contentDocument, slog = [];
+styled.onload = function () { slog.push('iframe load'); finish(); };
+sd.open();
+listen(styled, slog);
+sd.write('<style>body{margin:0;font:15px sans-serif}h2{margin:0;padding:18px 12px;background:#fdf3c4;' +
+         'color:#8a1c1c;font-size:30px}</style><h2 id="h">Written and styled</h2>');
+sd.close();
+line('a written style element holds the load past close()',
+     slog.join(', ') === 'readyState interactive, DOMContentLoaded, readyState complete');
+var h = sd.getElementById('h');
+line('the written style applies', h !== null &&
+     styled.contentWindow.getComputedStyle(h).color === 'rgb(138, 28, 28)');
+
+var twice = document.getElementById('twice'), td = twice.contentDocument;
+td.open();
+td.write('<p id="first" style="font:22px sans-serif;color:#a4302a;margin:18px 12px">first write</p>');
+td.close();
+td.open();
+td.write('<p id="second" style="font:22px sans-serif;color:#1f4fa0;margin:18px 12px">second write</p>');
+td.close();
+line('the second open() replaced the first document',
+     td.getElementById('first') === null && td.getElementById('second') !== null);
+
+var finished = false;
+function finish() {
+    if (finished) return;
+    finished = true;
+    line('and fires it later, the readiness not moved again',
+         slog.join(', ') === 'readyState interactive, DOMContentLoaded, readyState complete, window load, iframe load');
+    var out = document.getElementById('out');
+    for (var i = 0; i < results.length; i++) {
+        var item = document.createElement('li');
+        item.className = results[i][1] ? 'pass' : 'fail';
+        item.textContent = (results[i][1] ? 'pass  ' : 'FAIL  ') + results[i][0];
+        out.appendChild(item);
+    }
+    document.title = 'frames written ' + results.filter(function (r) { return r[1]; }).length + '/' + results.length;
+    for (var j = 0; j < results.length; j++) console.log((results[j][1] ? 'pass  ' : 'FAIL  ') + results[j][0]);
+    console.log('RESULT ' + document.title);
+}
+// A frame whose load never comes still shows what was found.
+setTimeout(finish, 3000);
+</script>
+</main>

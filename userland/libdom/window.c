@@ -152,12 +152,15 @@ enum {
  * (LIBDOM.md § document.write): the binding joins the arguments, the
  * host's `write` answers libhtml's status, and that answer is all the
  * binding knows of parsing. A refusal of the parse is the page's and not
- * the script's; only "there is no insertion point" throws. A document of
- * its own has a parser of its own (implementation.c, THE WRITER), and
- * another window's document is that window's to write: this binding's host
- * parser is not its parser. */
+ * the script's; only "there is no insertion point" throws, for a document
+ * the host does not reopen. A document of its own has a parser of its own
+ * (implementation.c, THE WRITER). Another binding's window document is
+ * opened, written and closed through ITS host, which is the one with a
+ * parser for it, when that host reopens documents (THE WINDOW'S DOCUMENT
+ * REOPENED, below); without one, the call is refused. */
 #define WRITE_ENDED "document.write after the parse has ended would replace the document, which this browser does not do"
 #define WRITE_FOREIGN "another window's document is opened, written and closed by that window's own methods"
+#define OPEN_ORIGIN "The document to open is not of the origin of the script that opens it"
 
 /* A document of its own (implementation.c) as `this`: it has no window,
  * so no parser of the page's and no location. */
@@ -169,17 +172,17 @@ static bool windowless(os64_dom_t *dom, JSValueConst self)
 }
 
 /* open, write and close's `this`: a document of its own, or NULL for the
- * window's document and any other receiver; *foreign when it is another
- * binding's window document. */
-static const os64_html_node_t *write_target(os64_dom_t *dom, JSValueConst self, bool *foreign)
+ * window's document and any other receiver; *window is the binding whose
+ * window document it is (`dom` itself for any other receiver). */
+static const os64_html_node_t *write_target(os64_dom_t *dom, JSValueConst self, os64_dom_t **window)
 {
-    *foreign = false;
+    *window = dom;
     DValue *entry = JS_GetOpaque(self, dom->node_class);
     const os64_html_node_t *node = entry != NULL ? entry->node : NULL;
     if (node == NULL || node->kind != OS64_HTML_DOCUMENT) return NULL;
     os64_dom_t *owner = d_owner(dom, node);
     if (node != owner->document->document) return node;
-    *foreign = owner != dom;
+    *window = owner;
     return NULL;
 }
 
@@ -191,7 +194,256 @@ static int64_t host_write(os64_dom_t *dom, const char *utf8, size_t length)
     return status;
 }
 
-static JSValue document_write(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *argv, bool line)
+/* THE WINDOW'S DOCUMENT REOPENED (IFRAME.md § A frame's document
+ * reopened; dom.h's os64_dom_reopen_t is the host's half). With a host
+ * that reopens, write() with no insertion point, and open() with no script
+ * of the parser running, run HTML's document open steps: the entry
+ * settings' origin checked against the document's, then the host makes
+ * the new parse and ends the old load (prepare, which may still refuse,
+ * nothing changed), then the listeners and handlers of the document and of
+ * its window are erased, the document emptied, its address made the entry
+ * document's and its readiness "loading", and the host promotes the
+ * parse (commit). From then on write() appends to that parse and close()
+ * ends it, until its end is reached. A written classic inline script the
+ * parse stops at runs inside the call that wrote it (written_settle), and
+ * the end reached inside a call fires what the host says it may, there
+ * and then (written_end). `window` is the binding whose window document
+ * is reopened; the caller may be another binding of the cluster. */
+static size_t before_fragment(const char *url);
+static char *copy_text(os64_dom_t *dom, const char *text, size_t length);
+
+static os64_dom_insertion_t reopen_insertion(os64_dom_t *window)
+{
+    const os64_dom_reopen_t *reopen = window->options.reopen;
+    if (reopen == NULL || reopen->insertion == NULL || !d_provider_enter(window)) return OS64_DOM_INSERTION_NONE;
+    os64_dom_insertion_t at = reopen->insertion(window->options.host_opaque);
+    d_provider_leave(window);
+    return at;
+}
+
+enum { REOPEN_APPEND, REOPEN_RESUME, REOPEN_CLOSE };
+
+/* One of the written parse's verbs, its status; BAD_ARGUMENT with `*out`
+ * empty when the host has none, or the binding no longer delivers. */
+static int64_t reopen_call(os64_dom_t *window, int verb, const char *utf8, size_t length, os64_dom_written_t *out)
+{
+    *out = (os64_dom_written_t){0};
+    const os64_dom_reopen_t *reopen = window->options.reopen;
+    int64_t (*append)(void *, const char *, size_t, os64_dom_written_t *) = reopen != NULL ? reopen->append : NULL;
+    int64_t (*resume)(void *, os64_dom_written_t *) = reopen != NULL ? reopen->resume : NULL;
+    int64_t (*close)(void *, os64_dom_written_t *) = reopen != NULL ? reopen->close : NULL;
+    bool have = verb == REOPEN_APPEND ? append != NULL : verb == REOPEN_RESUME ? resume != NULL : close != NULL;
+    if (!have || !d_provider_enter(window)) return OS64_HTML_BAD_ARGUMENT;
+    void *opaque = window->options.host_opaque;
+    int64_t status = verb == REOPEN_APPEND ? append(opaque, utf8, length, out)
+                   : verb == REOPEN_RESUME ? resume(opaque, out) : close(opaque, out);
+    d_provider_leave(window);
+    if (status == OS64_HTML_BAD_ARGUMENT) *out = (os64_dom_written_t){0};
+    return status;
+}
+
+/* An event of the end at `node` (NULL: the window), in the realm of the
+ * binding that owns it, which need not be the caller's: an iframe's load
+ * is its parent document's. Nothing is fired for a binding that no longer
+ * delivers. -1 with an exception pending when the runtime failed under a
+ * listener. */
+static int written_fire(os64_dom_t *window, const os64_html_node_t *node, const char *type, bool bubbles)
+{
+    os64_dom_t *owner = node != NULL ? d_owner(window, node) : window;
+    if (!d_delivery_active(owner)) return 0;
+    os64_js_outcome_t outcome;
+    JSContext *ctx = os64_js_realm_context(owner->realm, OS64_JS_ABI_ID, &outcome);
+    if (ctx == NULL) return 0;
+    JSValue event = d_event_new(owner, ctx, type, bubbles, false, true);
+    int result = JS_IsException(event) ? -1 : d_dispatch(owner, ctx, event, node);
+    JS_FreeValue(ctx, event);
+    return result < 0 ? -1 : 0;
+}
+
+/* The readiness moved to `to`, with readystatechange fired at the
+ * document as the host's own dispatches fire it (d_readiness_moved); one
+ * already there or past it is not moved, and nothing fires. */
+static int written_readiness(os64_dom_t *window, os64_dom_readiness_t to)
+{
+    if (window->readiness >= to) return 0;
+    window->readiness = to;
+    if (!window->options.modern || !os64_dom_listens(window, "readystatechange")) return 0;
+    return written_fire(window, window->document->document, "readystatechange", false);
+}
+
+/* The end reached inside the call, in Chrome's order, which is not HTML's
+ * "the end": readiness "interactive"; DOMContentLoaded, unless the host
+ * holds it (deferred scripts); readiness "complete" whatever is held; then,
+ * unless the host holds the load (a sheet, a picture, a frame), the
+ * window's load and the frame element's. What the host holds it owes as
+ * the frame's tasks, whose dispatches find the readiness already
+ * "complete" and move nothing a second time (os64_dom_readiness_after). A
+ * listener that reopens the document,
+ * or ends its binding, ends the sequence: what is left belongs to a
+ * document that is gone. The element is held across the window's load,
+ * whose listeners may remove it, and hears its load only while still in
+ * its window's tree, and not again while it is hearing one: an open() and
+ * close() inside that listener is HTML's muted iframe load. */
+static int written_end(os64_dom_t *window, const os64_dom_written_t *w)
+{
+    uint32_t reopened = window->reopened;
+    const os64_html_node_t *document = window->document->document;
+    if (written_readiness(window, OS64_DOM_INTERACTIVE) < 0) return -1;
+    if (window->reopened != reopened || !d_delivery_active(window)) return 0;
+    if ((w->end & OS64_DOM_WRITTEN_DOM_LOADED) && written_fire(window, document, "DOMContentLoaded", true) < 0)
+        return -1;
+    if (window->reopened != reopened || !d_delivery_active(window)) return 0;
+    if (written_readiness(window, OS64_DOM_COMPLETE) < 0) return -1;
+    if (!(w->end & OS64_DOM_WRITTEN_LOAD) || window->reopened != reopened || !d_delivery_active(window)) return 0;
+    os64_dom_t *parent = w->element != NULL && !window->written_muted ? d_owner(window, w->element) : NULL;
+    if (parent != NULL) os64_html_hold(parent->document, w->element);
+    int result = written_fire(window, NULL, "load", false);
+    if (result == 0 && parent != NULL && d_in_window_tree(parent, w->element)) {
+        window->written_muted = true;
+        result = written_fire(window, w->element, "load", false);
+        window->written_muted = false;
+    }
+    if (parent != NULL) os64_html_release(parent->document, w->element);
+    return result;
+}
+
+/* What a written parse's verb answered, carried through: each inline
+ * script it stopped at runs here, through the door a verb's connected
+ * script takes (d_script_connected: marked started, the host answering
+ * RUN, run inside, script_ran), and the parse goes on (resume), until it
+ * has nothing more to run inside the call; then its end, if this call
+ * reached it. A refusal of the parse is the page's, never the script's.
+ * -1 with an exception pending when a script or a listener ended the
+ * runtime's turn. */
+static int written_settle(os64_dom_t *window, int64_t status, os64_dom_written_t *w)
+{
+    while (status != OS64_HTML_BAD_ARGUMENT && w->inside != NULL) {
+        const os64_html_node_t *script = w->inside;
+        if (d_script_connected(window, &script, 1) < 0) return -1;
+        status = reopen_call(window, REOPEN_RESUME, NULL, 0, w);
+    }
+    return status != OS64_HTML_BAD_ARGUMENT && w->end != 0 ? written_end(window, w) : 0;
+}
+
+/* The entry settings' binding (HTML's entry document): d_settings_binding's
+ * where bindings have origins, NULL when it names none; in a cluster with
+ * none, the member whose realm is the entry realm, else `caller`. The
+ * caller is the binding of the method called, which is the document's
+ * own when a script calls that window's methods from another realm. */
+static os64_dom_t *entry_binding(os64_dom_t *caller)
+{
+    if (caller->binding_origin != NULL) return d_settings_binding(caller, OS64_JS_SETTINGS_ENTRY);
+    os64_js_realm_t *realm =
+        caller->cluster != NULL ? os64_js_query_settings_realm(&caller->query, OS64_JS_SETTINGS_ENTRY) : NULL;
+    for (size_t i = 0; realm != NULL && i < caller->cluster->count; ++i) {
+        os64_dom_t *member = caller->cluster->members[i];
+        if (member->realm == realm && d_delivery_active(member)) return member;
+    }
+    return caller;
+}
+
+/* The document open steps from the origin check on (HTML § 8.4.1), asked
+ * of `window`'s document by a method of `caller`'s, the entry document
+ * giving the address: 1 when the document was left as it is (a script of
+ * its parser is running), 0 when it was reopened, -1 with an exception
+ * thrown. A refusal before the erase (the origin, no memory, the host's
+ * prepare) leaves the document, its listeners and its load as they were;
+ * one while emptying it (no memory) is thrown after the parse is promoted
+ * anyway, beside what could not be removed. */
+static int open_steps(os64_dom_t *window, os64_dom_t *caller, JSContext *ctx)
+{
+    os64_dom_t *entry = entry_binding(caller);
+    if (window->binding_origin != NULL &&
+        (entry == NULL || entry->binding_origin == NULL ||
+         !way_origin_same(entry->binding_origin, window->binding_origin))) {
+        d_error(ctx, "SecurityError", OPEN_ORIGIN);
+        return -1;
+    }
+    if (entry == NULL) entry = window;
+    if (reopen_insertion(window) == OS64_DOM_INSERTION_POINT) return 1;
+    const os64_html_node_t *document = window->document->document;
+    /* The entry document's address, its fragment dropped unless it is this
+     * document's own. */
+    const char *from = page_url(entry);
+    char *address = copy_text(window, from, entry == window ? os64_strlen(from) : before_fragment(from));
+    if (address == NULL) {
+        d_error(ctx, "QuotaExceededError", "document.open quota exceeded");
+        return -1;
+    }
+    if (d_handlers_erase_ready(window, ctx, document) < 0 || d_reactions_push(caller, ctx) < 0) {
+        d_free(window, address);
+        return -1;
+    }
+    const os64_dom_reopen_t *reopen = window->options.reopen;
+    int64_t status = OS64_HTML_BAD_ARGUMENT;
+    if (reopen->prepare != NULL && reopen->commit != NULL && d_provider_enter(window)) {
+        status = reopen->prepare(window->options.host_opaque);
+        d_provider_leave(window);
+    }
+    if (status != OS64_HTML_OK) {
+        d_free(window, address);
+        if (d_reactions_pop(caller, ctx) < 0) return -1;
+        if (status == OS64_HTML_BAD_ARGUMENT) d_error(ctx, "InvalidStateError", WRITE_ENDED);
+        else d_html_error(ctx, status);
+        return -1;
+    }
+    bool failed = false;
+    window->reopened++;
+    d_handlers_erase(window, document);
+    d_window_handlers_erase(window);
+    while (document->first_child != NULL)
+        if (d_tree_change(window, ctx, D_REMOVE, document, document->first_child, NULL) < 0) {
+            failed = true;
+            break;
+        }
+    d_free(window, window->url);
+    window->url = address;
+    /* The document's fallback base is its own new address: a base it
+     * inherited from its creator went with the document it was born as. */
+    d_free(window, window->base_url);
+    window->base_url = NULL;
+    window->readiness = OS64_DOM_LOADING;
+    if (d_provider_enter(window)) {
+        reopen->commit(window->options.host_opaque, page_url(window));
+        d_provider_leave(window);
+    }
+    if (d_reactions_pop(caller, ctx) < 0) failed = true;
+    return failed ? -1 : 0;
+}
+
+/* document.write's text for `window`'s document (THE WINDOW'S DOCUMENT
+ * REOPENED, above): at the insertion point of a running script, through
+ * the host's `write`; else at the end of a written parse in hand; else
+ * ignored, when the host says writes are held off; else after the open
+ * steps. A host that does not reopen keeps the old rule: its `write` or
+ * InvalidStateError. */
+static JSValue window_write(os64_dom_t *window, os64_dom_t *caller, JSContext *ctx, const char *text, size_t length)
+{
+    if (window->options.reopen == NULL) {
+        if (host_write(window, text, length) == OS64_HTML_BAD_ARGUMENT)
+            return d_error(ctx, "InvalidStateError", WRITE_ENDED);
+        return JS_UNDEFINED;
+    }
+    os64_dom_insertion_t at = reopen_insertion(window);
+    if (at == OS64_DOM_INSERTION_POINT) {
+        if (host_write(window, text, length) == OS64_HTML_BAD_ARGUMENT)
+            return d_error(ctx, "InvalidStateError", WRITE_ENDED);
+        return JS_UNDEFINED;
+    }
+    os64_dom_written_t w;
+    int64_t status = reopen_call(window, REOPEN_APPEND, text, length, &w);
+    if (status == OS64_HTML_BAD_ARGUMENT) {
+        if (at == OS64_DOM_INSERTION_NONE_IGNORED) return JS_UNDEFINED;
+        if (open_steps(window, caller, ctx) < 0) return JS_EXCEPTION;
+        status = reopen_call(window, REOPEN_APPEND, text, length, &w);
+    }
+    return written_settle(window, status, &w) < 0 ? JS_EXCEPTION : JS_UNDEFINED;
+}
+
+/* document.write and writeln on `window`'s document, called in `dom`'s
+ * realm, which joins the arguments. */
+static JSValue document_write(os64_dom_t *dom, os64_dom_t *window, JSContext *ctx, int argc, JSValueConst *argv,
+                              bool line)
 {
     DString *parts = argc > 0 ? d_alloc(dom, sizeof(*parts) * (size_t)argc) : NULL;
     if (argc > 0 && parts == NULL) return d_error(ctx, "QuotaExceededError", "document.write quota exceeded");
@@ -225,10 +477,9 @@ static JSValue document_write(os64_dom_t *dom, JSContext *ctx, int argc, JSValue
     for (int i = 0; i < done; i++) d_string_free(dom, &parts[i]);
     d_free(dom, parts);
     if (!ok) return JS_EXCEPTION;
-    int64_t status = host_write(dom, text, length);
+    JSValue result = window_write(window, dom, ctx, text, length);
     d_free(dom, text);
-    if (status == OS64_HTML_BAD_ARGUMENT) return d_error(ctx, "InvalidStateError", WRITE_ENDED);
-    return JS_UNDEFINED;
+    return result;
 }
 
 /* An address taken apart for a Location's readers (the page's, or a
@@ -455,9 +706,13 @@ static JSValue window_member(JSContext *ctx, JSValueConst self, int argc, JSValu
     if (magic <= L_TO_STRING) return location_member(dom, ctx, self, value, magic, set);
     if (magic >= H_BACK && magic <= H_LENGTH && !d_same_object(self, dom->history))
         return JS_ThrowTypeError(ctx, "Illegal invocation");
-    bool foreign = false;
-    const os64_html_node_t *made = magic >= W_WRITE ? write_target(dom, self, &foreign) : NULL;
-    if (foreign) return d_error(ctx, "InvalidStateError", WRITE_FOREIGN);
+    /* Another binding's window document is that window's host's to open,
+     * write and close; window.open, open() with three arguments, is
+     * always the caller's own window's. */
+    os64_dom_t *window = dom;
+    const os64_html_node_t *made = magic >= W_WRITE ? write_target(dom, self, &window) : NULL;
+    if (window != dom && (window->options.reopen == NULL || (magic == W_OPEN && argc >= 3)))
+        return d_error(ctx, "InvalidStateError", WRITE_FOREIGN);
     switch (magic) {
     case H_BACK: case H_FORWARD: case H_GO: {
         int32_t delta = magic == H_BACK ? -1 : 1;
@@ -500,7 +755,7 @@ static JSValue window_member(JSContext *ctx, JSValueConst self, int argc, JSValu
         return set ? JS_UNDEFINED : JS_NewString(ctx, "");
     case W_WRITE: case W_WRITELN:
         if (made != NULL) return d_made_write(dom, ctx, made, argc, argv, magic == W_WRITELN);
-        return document_write(dom, ctx, argc, argv, magic == W_WRITELN);
+        return document_write(dom, window, ctx, argc, argv, magic == W_WRITELN);
     case W_OPEN:
         /* With three arguments, open() is the window's window.open, for a
          * document that is fully active (window_fully_active): a document
@@ -511,18 +766,26 @@ static JSValue window_member(JSContext *ctx, JSValueConst self, int argc, JSValu
                 return d_error(ctx, "InvalidAccessError", "This document is not fully active");
             return d_window_open(dom, ctx, argc, argv);
         }
-        /* The window's open() over the parser that is running answers the
-         * document and changes nothing; once its parse has ended, open()
-         * would replace the page, which is refused (DEBTS.md). An empty
-         * write asks the host whether there is an insertion point. */
+        /* The window's open() over a script of its parser that is running
+         * answers the document and changes nothing. Otherwise a host that
+         * reopens runs the open steps (open_steps), and refuses a document
+         * it does not reopen (a page's own, DEBTS.md); a host that does
+         * not is asked by an empty write whether there is an insertion
+         * point, and without one open() is refused. */
         if (made != NULL) return d_made_open(dom, ctx, made);
+        if (window->options.reopen != NULL)
+            return open_steps(window, dom, ctx) < 0 ? JS_EXCEPTION : JS_DupValue(ctx, self);
         if (host_write(dom, "", 0) == OS64_HTML_BAD_ARGUMENT)
             return d_error(ctx, "InvalidStateError", WRITE_ENDED);
         return JS_DupValue(ctx, self);
-    case W_CLOSE:
-        /* close() acts only on a parser open() created, and the window's
-         * document's open() creates none. */
-        return made != NULL ? d_made_close(dom, ctx, made) : JS_UNDEFINED;
+    case W_CLOSE: {
+        /* close() acts only on a parser open() created: a document of its
+         * own's, or the written parse a host that reopens has in hand. */
+        if (made != NULL) return d_made_close(dom, ctx, made);
+        os64_dom_written_t w;
+        int64_t status = reopen_call(window, REOPEN_CLOSE, NULL, 0, &w);
+        return written_settle(window, status, &w) < 0 ? JS_EXCEPTION : JS_UNDEFINED;
+    }
     default: return JS_ThrowTypeError(ctx, "Unknown window member");
     }
 }

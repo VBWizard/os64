@@ -1567,24 +1567,32 @@ int d_handlers_erase_ready(os64_dom_t *dom, JSContext *ctx, const os64_html_node
  * text it has seen, so it reads null until the attribute changes. A
  * removal may unlink the records it marked, so each starts again from the
  * head of the list. */
+static void erase_entry(os64_dom_t *dom, DValue *entry)
+{
+    if (entry == NULL || entry->listeners == NULL) return;
+    for (;;) {
+        DListener *listener = entry->listeners;
+        while (listener != NULL && (listener->removed || listener->handler != D_LISTENER))
+            listener = listener->next;
+        if (listener == NULL) break;
+        remove_listener(dom, entry, listener);
+    }
+    for (DListener *slot = entry->listeners; slot != NULL; slot = slot->next)
+        if (!slot->removed && slot->handler != D_LISTENER && slot->handler != D_SLOT_EMPTY)
+            slot_state(dom, slot, D_SLOT_EMPTY);
+    listeners_changed(dom, entry);
+}
+
 void d_handlers_erase(os64_dom_t *dom, const os64_html_node_t *document)
 {
     dom = d_owner(dom, document);
-    for (const os64_html_node_t *at = document; at != NULL; at = os64_html_shadow_including_next(document, at)) {
-        DValue *entry = d_find(dom, at);
-        if (entry == NULL || entry->listeners == NULL) continue;
-        for (;;) {
-            DListener *listener = entry->listeners;
-            while (listener != NULL && (listener->removed || listener->handler != D_LISTENER))
-                listener = listener->next;
-            if (listener == NULL) break;
-            remove_listener(dom, entry, listener);
-        }
-        for (DListener *slot = entry->listeners; slot != NULL; slot = slot->next)
-            if (!slot->removed && slot->handler != D_LISTENER && slot->handler != D_SLOT_EMPTY)
-                slot_state(dom, slot, D_SLOT_EMPTY);
-        listeners_changed(dom, entry);
-    }
+    for (const os64_html_node_t *at = document; at != NULL; at = os64_html_shadow_including_next(document, at))
+        erase_entry(dom, d_find(dom, at));
+}
+
+void d_window_handlers_erase(os64_dom_t *dom)
+{
+    erase_entry(dom, dom->window);
 }
 
 /* invoke_target at path[i], DOM's "invoke": first the event's target

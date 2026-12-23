@@ -185,6 +185,14 @@ typedef struct {
     // is stopped at runs; any other write is OS64_HTML_BAD_ARGUMENT without
     // asking.
     int64_t (*write)(void *opaque, const char *utf8, size_t length);
+    // The document reopened (dom.h's os64_dom_reopen_t, given `opaque`):
+    // the parse and the load behind open(), write() and close() once no
+    // script of the document's parse is running. Its `insertion` is not
+    // asked: the host answers that from its own state. NULL: the document
+    // is never reopened and the binding gets no table (libdom's rule
+    // without one: open() and write() with no insertion point throw
+    // InvalidStateError, and no write is ignored).
+    const os64_dom_reopen_t *reopen;
     uint64_t (*now_ms)(void *opaque);
     // The page's current-layout provider (DOM.md § Geometry), given
     // `opaque`: it answers from a layout of the page as far as it has been
