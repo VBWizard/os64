@@ -17627,6 +17627,7 @@ static uint64_t resizes_due(void);
 static uint64_t videos_next(void);
 static uint64_t strips_next(void);
 static uint64_t plane_rate_due(void);
+static uint64_t focus_frame_due(void);
 
 // When the shown page's moving frames (Page.frames_moving) next have a
 // layout or a tick for their animations, by the rule the page's own are
@@ -17650,12 +17651,15 @@ static uint64_t frames_motion_next(void)
 // The earliest frame work the shown page has: a layout or a tick for its
 // CSS animations, or its frames' (frames_motion_next), the Web Animations
 // step and requestAnimationFrame's callbacks, a ResizeObserver step, the
-// pointer's re-hit, a video's picture or a layer pass it owes, and its
-// pages' transitions' start or end (transitions_next). Each runs only in
-// an open frame of the display; FRAME_PLAN_NEVER for none.
+// pointer's re-hit, a video's picture or a layer pass it owes, its pages'
+// transitions' start or end (transitions_next), and autofocus's flush or
+// the focus step (focus_frame_due). Each runs only in an open frame of the
+// display; FRAME_PLAN_NEVER for none.
 static uint64_t frame_work_due(void)
 {
-    uint64_t due = motion_next(), next;
+    uint64_t due = focus_frame_due(), next;
+    if ((next = motion_next()) < due)
+        due = next;
     if ((next = videos_next()) < due)
         due = next;
     if ((next = tick_next()) < due)
@@ -29004,7 +29008,7 @@ static bool frames_animation_frames(PassClock *clock, uint64_t frame_us, FramesR
 
 // The document share of frame `c`, a frame of the page on screen that its
 // turns serve, or NULL.
-static yonder_scripts_t *autofocus_share(const Page *c)
+static yonder_scripts_t *frame_share(const Page *c)
 {
     yonder_frame_t *f = c->frame_host;
     return f != NULL && yonder_frame_serves(f) && yonder_frame_root(f) == g.page.scripts ? yonder_frame_member(f)
@@ -29017,9 +29021,38 @@ static bool autofocus_owed(void)
     if (yonder_scripts_autofocus_owed(g.page.scripts))
         return true;
     for (const Page *c = frames_next_in(&g.page, &g.page); c != NULL; c = frames_next_in(&g.page, c))
-        if (yonder_scripts_autofocus_owed(autofocus_share(c)))
+        if (yonder_scripts_autofocus_owed(frame_share(c)))
             return true;
     return false;
+}
+
+// WHAT ASKS FOR THE FOCUS'S FRAME (FOCUS.md § 4, the frame's steps):
+// autofocus's flush and the focus step run only in an open frame of the
+// display (script_turn), and a page whose script set a timer and nothing
+// more, or that has no script, asks for no frame of its own. So their work
+// asks: now, while a share of the tree holds candidates and the root's
+// flag is unset (autofocus_owed), or the root or a frame its turns serve
+// owes its focus step (yonder_scripts_focus_step_owed). It asks nothing
+// with scripts off, no binding or tree on the page, or the window covered
+// (no step runs then), or
+// while the page owes a rebuild, as animation_next: a turn makes the
+// rebuild before its steps and the look after it asks, and a rebuild that
+// failed would otherwise ask a frame each refresh for turns that run no
+// step. Nor with nothing owed, so an idle page stays idle. Each turns
+// false once its step has run, or its share was closed or dropped, and
+// neither is owed where the document's binding cannot run the step's task.
+static uint64_t focus_frame_due(void)
+{
+    if (!g.scripts_on || g.covered || g.page.scripts == NULL || g.page.tree == NULL || page_rebuild_owed(&g.page))
+        return YONDER_NEVER;
+    if (!g.page.autofocus_processed && autofocus_owed())
+        return 0;
+    if (yonder_scripts_focus_step_owed(g.page.scripts))
+        return 0;
+    for (const Page *c = frames_next_in(&g.page, &g.page); c != NULL; c = frames_next_in(&g.page, c))
+        if (yonder_scripts_focus_step_owed(frame_share(c)))
+            return 0;
+    return YONDER_NEVER;
 }
 
 // The tree's flush is done: the processed flag set on the root's Page and
@@ -29030,7 +29063,7 @@ static void autofocus_done(void)
     g.page.autofocus_processed = true;
     yonder_scripts_autofocus_close(g.page.scripts);
     for (const Page *c = frames_next_in(&g.page, &g.page); c != NULL; c = frames_next_in(&g.page, c))
-        yonder_scripts_autofocus_close(autofocus_share(c));
+        yonder_scripts_autofocus_close(frame_share(c));
 }
 
 // Whether frame `c`'s share may not join the tree's flush, which HTML asks
@@ -29090,7 +29123,7 @@ static bool autofocus_steps(PassClock *clock)
     uint64_t freed = s_frames_freed;
     for (Page *c = (Page *)frames_next_in(&g.page, &g.page);
          c != NULL && !took && s_frames_freed == freed && g.page.scripts == root; c = (Page *)frames_next_in(&g.page, c)) {
-        yonder_scripts_t *share = autofocus_share(c);
+        yonder_scripts_t *share = frame_share(c);
         if (!yonder_scripts_autofocus_owed(share))
             continue;
         if (autofocus_refused(c)) {

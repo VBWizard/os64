@@ -59,6 +59,72 @@ static const char *focus_load_focused(void)
     return id != NULL ? id->value : "?";
 }
 
+/* The same where a frame of the display opens only when the window asked
+ * for one (host_frame_asked): the turn the 500 ms brought, then the loop's
+ * look and, when it asked, the frame's turn. */
+static const char *focus_load_focused_asked(void)
+{
+    now_ms += 500;
+    (void)script_turn();
+    (void)loop_settle();
+    if (host_frame_asked()) {
+        (void)script_turn();
+        (void)loop_settle();
+    }
+    const os64_html_node_t *focused = NULL;
+    if (!yonder_scripts_focused(g.page.scripts, &focused) || focused == NULL)
+        return "";
+    const os64_html_attr_t *id = os64_html_attr_ns(focused, NULL, "id");
+    return id != NULL ? id->value : "?";
+}
+
+/* WHAT ASKS FOR THE FRAME (FOCUS.md § 4's table of askers): with
+ * a frame opening only when the window asks for one, `page` loaded, then
+ * after `updates` looks 500 ms apart the focused element is `want` ("" for
+ * none); and once it is, a further look asks for no frame, so a page with
+ * nothing owed stays idle. */
+static void focus_asked_case(const char *how, const char *page, int updates, const char *want)
+{
+    char name[200];
+    loop_page(page);
+    bool arrived = loop_settle() && g.page.tree != NULL;
+    const char *got = "";
+    for (int i = 0; i < updates; i++)
+        got = focus_load_focused_asked();
+    snprintf(name, sizeof(name), "frame asked for (%s): %s", how,
+             want[0] != '\0' ? "the element is focused" : "nothing is focused");
+    check(arrived && os64_streq(got, want), name);
+    if (!os64_streq(got, want))
+        printf("  focused '%s', wanted '%s'\n", got, want);
+    now_ms += 500;
+    (void)script_turn();
+    (void)loop_settle();
+    snprintf(name, sizeof(name), "frame asked for (%s): then the page asks for no frame", how);
+    check(!host_frame_asked(), name);
+    loop_drop();
+}
+
+static void focus_asked_cases(void)
+{
+    focus_asked_case("a page with no script, its candidate", "<input id=a><input id=b autofocus>", 1, "b");
+    focus_asked_case("a timer and no animation frame, its candidate",
+                     "<input id=a autofocus><script>setTimeout(function(){},3000);</script>", 1, "a");
+    focus_asked_case("an idle page, a candidate a timer inserts",
+                     "<input id=a><script>setTimeout(function(){var i=document.createElement('input');i.id='late';"
+                     "i.autofocus=true;document.body.appendChild(i);},600);</script>",
+                     3, "late");
+    focus_asked_case("a script focuses a field and nothing more",
+                     "<input id=a><input id=b><script>document.getElementById('b').focus();</script>", 2, "b");
+    focus_asked_case("an idle page, a timer disables the focused field",
+                     "<input id=a><input id=b><script>document.getElementById('a').focus();"
+                     "setTimeout(function(){document.getElementById('a').disabled=true;},600);</script>",
+                     3, "");
+    focus_asked_case("an idle page, a timer hides the focused field",
+                     "<input id=a><input id=b><script>document.getElementById('a').focus();"
+                     "setTimeout(function(){document.getElementById('a').style.display='none';},600);</script>",
+                     3, "");
+}
+
 /* AUTOFOCUS at the top level (FOCUS.md § 4; Chrome's i04, i05 and m6's
  * variants): `page` loaded, then the element focused after the load is
  * `want` ("" for none). */
@@ -186,6 +252,7 @@ static void focus_autofocus_cases(void)
 static void focus_load_cases(void)
 {
     focus_autofocus_cases();
+    focus_asked_cases();
     static const char page[] = "<input id=a value=first> <input id=b value=second>"
                                "<script>document.getElementById('a').focus();</script>";
     loop_page(page);
