@@ -491,6 +491,50 @@ draw2d_damage_t draw2d_paint_general(const draw2d_surface_t *s, const uint8_t *c
     return touched.x1 ? touched : (draw2d_damage_t){0};
 }
 
+/* Solid source-over without a clip. The first and last covered samples
+ * determine each row's damage, even for transparent paint. Interior holes
+ * stay untouched. Partial coverage must precede premultiplication. */
+static draw2d_damage_t paint_solid_over(const draw2d_surface_t *s, const uint8_t *coverage,
+                                        uint32_t argb, uint16_t opacity)
+{
+    draw2d_pixel_t solid = draw2d_color(argb, opacity, 65535);
+    /* A translucent layer over a flat background, or a horizontal
+     * antialiased edge, can repeat both inputs to the same blend. */
+    uint8_t last_coverage = 0;
+    uint32_t last_dest = 0, last_result = 0;
+    draw2d_damage_t touched = {s->width, s->height, 0, 0};
+    for (uint32_t y = 0; y < s->height; ++y) {
+        const uint8_t *mask = coverage + (size_t)y * s->width;
+        uint32_t first = 0, end = s->width;
+        while (first < end && !mask[first]) ++first;
+        if (first == end) continue;
+        while (!mask[end - 1]) --end;
+        if (first < touched.x0) touched.x0 = first;
+        if (end > touched.x1) touched.x1 = end;
+        if (y < touched.y0) touched.y0 = y;
+        touched.y1 = y + 1;
+        if (!solid.a) continue;
+        uint32_t *row = (uint32_t *)((uint8_t *)s->pixels + (size_t)y * s->stride);
+        for (uint32_t x = first; x < end; ++x) {
+            uint8_t cv = mask[x];
+            if (!cv) continue;
+            if (cv == 255 && solid.a == 65535) {
+                row[x] = argb;
+                continue;
+            }
+            uint32_t dest = row[x];
+            if (cv != last_coverage || dest != last_dest) {
+                draw2d_pixel_t color = cv == 255 ? solid : draw2d_color(argb, opacity, cv * 257);
+                last_result = draw2d_pack(draw2d_over(color, draw2d_unpack(dest)));
+                last_dest = dest;
+                last_coverage = cv;
+            }
+            row[x] = last_result;
+        }
+    }
+    return touched.x1 ? touched : (draw2d_damage_t){0};
+}
+
 static draw2d_status_t paint_mask(const draw2d_surface_t *s,const uint8_t *coverage,
     const uint8_t *clip,size_t length,draw2d_solid_t source,draw2d_composite_t op,
     uint64_t max_pixels,draw2d_damage_t *damage,const draw2d_image_t *image,const draw2d_shader_t *shader,
@@ -506,6 +550,12 @@ static draw2d_status_t paint_mask(const draw2d_surface_t *s,const uint8_t *cover
     if(mask_bytes>length || count>max_pixels)return DRAW2D_LIMIT;
     if(count && !coverage)return DRAW2D_BAD_ARGUMENT;
     if (!count) return DRAW2D_OK;
+    if (!image && !shader && !clip && op.operation == DRAW2D_SOURCE_OVER &&
+        s->format == DRAW2D_ARGB8_PREMULTIPLIED) {
+        draw2d_damage_t touched = paint_solid_over(s, coverage, source.argb, op.opacity);
+        if (damage) *damage = touched;
+        return DRAW2D_OK;
+    }
     if (image) {
         draw2d_image_route_t route = draw2d_image_route(s->format, image, op, clip != NULL);
         if (route == DRAW2D_IMAGE_TEXEL_STORE || route == DRAW2D_IMAGE_TEXEL_BLEND) {

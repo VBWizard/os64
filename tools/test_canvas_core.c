@@ -332,6 +332,70 @@ static void sparse_paint(void)
         }
 }
 #include "test_draw2d_texels.inc"
+/* Exercise flat runs and changes of just one blend input, plus holes,
+ * partial edges, padding and empty rows. Damage follows the mask even
+ * when zero source alpha or global opacity leaves the pixels unchanged. */
+static void solid_mask_oracle(void)
+{
+    enum { W = 263, H = 8, STRIDE = W + 3, N = STRIDE * H };
+    uint32_t fast[N], reference[N];
+    uint8_t coverage[W*H] = {0}, clip[W*H];
+    for (unsigned x = 0; x < 256; ++x) {
+        coverage[W + 2 + x] = x;
+        coverage[2*W + 2 + x] = 255;
+        coverage[3*W + 5 + x] = x % 11 ? 127 : 0;
+        coverage[4*W + 1 + x] = 1 + (x / 16) * 16;
+        coverage[5*W + 3 + x] = x % 2 ? 255 : 73;
+    }
+    coverage[6*W + W-1] = 254;
+    for (unsigned i = 0; i < W*H; ++i) clip[i] = i * 13;
+    draw2d_surface_t d = {fast,W,H,STRIDE*4,sizeof(fast),DRAW2D_ARGB8_PREMULTIPLIED};
+    draw2d_surface_t ref = d;
+    ref.pixels = reference;
+    uint16_t opacity[] = {0, 1, 18341, 32768, 65534, 65535};
+    for (unsigned a = 0; a < 256; ++a)
+    for (unsigned k = 0; k < sizeof(opacity)/sizeof(*opacity); ++k)
+    for (unsigned form = 0; form < 3; ++form) {
+        draw2d_solid_t solid = {(a << 24) | 0x23baf1u};
+        draw2d_composite_t op = {form == 2 ? DRAW2D_COPY : DRAW2D_SOURCE_OVER, opacity[k]};
+        const uint8_t *cl = form == 1 ? clip : NULL;
+        for (unsigned i = 0; i < N; ++i) {
+            unsigned y = i / STRIDE;
+            fast[i] = y == 1 || y == 4 ? 0x7f501020u :
+                      y == 5 ? (i % 256) * 0x01010101u :
+                      y == 3 ? 0xff056000u + i / 9 : 0xff000000u | (i * 7919u & 0xffffff);
+        }
+        memcpy(reference, fast, sizeof(fast));
+        draw2d_damage_t got;
+        CHECK(draw2d_paint_mask(&d, coverage, cl, W*H, solid, op, W*H, &got) == DRAW2D_OK);
+        draw2d_damage_t want = draw2d_paint_general(&ref, coverage, cl, solid, op, NULL, NULL, 0, 0, false);
+        CHECK(!memcmp(fast, reference, sizeof(fast)));
+        CHECK(got.x0 == want.x0 && got.y0 == want.y0 && got.x1 == want.x1 && got.y1 == want.y1);
+    }
+    draw2d_damage_t damage;
+    draw2d_solid_t solid = {0xff334455};
+    draw2d_composite_t over = {DRAW2D_SOURCE_OVER, 65535};
+    CHECK(draw2d_paint_mask(&d, coverage, NULL, W*H-1, solid, over, W*H, &damage) == DRAW2D_LIMIT);
+    CHECK(draw2d_paint_mask(&d, coverage, NULL, W*H, solid, over, W*H-1, NULL) == DRAW2D_LIMIT);
+    memset(coverage, 0, sizeof(coverage));
+    CHECK(draw2d_paint_mask(&d, coverage, NULL, W*H, solid, over, W*H, &damage) == DRAW2D_OK);
+    CHECK(!damage.x0 && !damage.x1 && !damage.y0 && !damage.y1);
+    CHECK(!memcmp(fast, reference, sizeof(fast)));
+    /* The 8-bit shortcut must leave wide destinations and shader calls
+     * to the general loop, even with no clip. */
+    draw2d_pixel_t wide[2] = {{0}};
+    d = (draw2d_surface_t){wide,2,1,sizeof(wide),sizeof(wide),DRAW2D_ARGB16_PREMULTIPLIED};
+    coverage[0] = 255; coverage[1] = 115;
+    CHECK(draw2d_paint_mask(&d, coverage, NULL, 2, solid, over, 2, NULL) == DRAW2D_OK);
+    draw2d_pixel_t partial = draw2d_color(solid.argb,65535,115*257);
+    CHECK(draw2d_pack(wide[0]) == solid.argb && !memcmp(&wide[1],&partial,sizeof(partial)));
+    d = (draw2d_surface_t){fast,2,1,8,8,DRAW2D_ARGB8_PREMULTIPLIED};
+    size_t calls = 0;
+    draw2d_shader_t shader = {&calls, counted_paint};
+    CHECK(draw2d_paint_shader(&d, coverage, NULL, 2, &shader, over, 2, NULL) == DRAW2D_OK);
+    CHECK(calls == 2 && fast[0] == 0xff804020);
+}
+
 /* Compare pixels, row padding and damage against the general sampler. */
 static void scaled_image_oracle(void)
 {
@@ -427,7 +491,7 @@ static void revisions(void)
 
 int main(void)
 {
-    basics(); surfaces(); repeated_blends(); failures(); shared_owner(); pixels(); sparse_paint(); scaled_image_oracle(); texel_oracle(); shared_blur(); rectangle_spans(); rectangle_blend_table(); revisions();
+    basics(); surfaces(); repeated_blends(); failures(); shared_owner(); pixels(); sparse_paint(); solid_mask_oracle(); scaled_image_oracle(); texel_oracle(); shared_blur(); rectangle_spans(); rectangle_blend_table(); revisions();
     printf("Canvas core: %zu assertions passed (pixels, rounding, bounds, state, reset, refusal, ownership)\n", checks);
     return 0;
 }

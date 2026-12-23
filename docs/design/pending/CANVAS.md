@@ -465,6 +465,15 @@ whose transparent source changes the destination process the uncovered portion
 inside the clip as well. ImageData transfer still ignores drawing state. Canvas
 continues using C2's damage/presentation path; C3 adds no frame loop.
 
+For solid source-over on an unclipped premultiplied ARGB8 target, the
+first and last nonzero mask samples in each row determine damage. Holes
+stay untouched. Fully covered opaque pixels take the source word directly.
+Other pixels use the same 16-bit blend as the general loop, with coverage
+applied before premultiplication. A repeated coverage byte and destination
+word can reuse the previous blend for this paint. Transparent paint still
+reports the covered bounds. The Canvas core tests compare pixels, padding
+and damage against the general loop.
+
 Bindings add current-path construction, fill/stroke/clip, strokeRect, transform
 operations, setTransform's numeric and dictionary forms, line styles and dashes,
 and globalCompositeOperation. Numeric conversions and sequence iteration finish
