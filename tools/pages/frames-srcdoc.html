@@ -1,0 +1,66 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frames - srcdoc</title>
+<style>
+body{margin:0;background:#efece6;color:#2f2b25;font:17px sans-serif}
+main{max-width:900px;margin:24px auto;padding:0 24px}
+h1{font-size:34px;margin:6px 0 10px}.eyebrow{color:#7a6f5c;font-size:13px;letter-spacing:3px}
+#out li{font-family:monospace}.pass{color:#2f6b3a}.fail{color:#a4302a}
+iframe{width:260px;height:110px;border:2px solid #b9ae98;margin:0 12px 12px 0;vertical-align:top}
+</style>
+<main>
+<p class="eyebrow">YONDER / FRAMES / SRCDOC</p>
+<h1>Documents from an attribute</h1>
+<p>Three iframes whose documents are their <code>srcdoc</code> attributes.
+The first also has a <code>src</code>, which must not load: it should show
+a green card saying <b>srcdoc</b>. The second has a quirks doctype and
+still lays out in standards mode, and holds a third, nested srcdoc frame
+saying <b>deep</b>. The last starts with one card and is changed by the
+script to a blue one saying <b>changed</b>. With <code>frames = on</code>
+and <code>scripts = on</code> in <code>yonder.conf</code> every line should
+read <code>pass</code>; with frames off no frame has a document and the
+lines read <code>FAIL</code>. Each line goes to the console too.</p>
+<iframe id="a" src="frames-srcdoc-never.html"
+  srcdoc="<body style='margin:0;background:#2f6b3a;color:#fff;font:22px sans-serif'><p style='margin:16px'>srcdoc</p><p id=base style='margin:0 16px;font-size:12px'></p><script>document.getElementById('base').textContent=document.baseURI</script>"></iframe>
+<iframe id="b"
+  srcdoc="<!DOCTYPE HTML PUBLIC '-//W3C//DTD HTML 4.01 Transitional//EN'><body style='margin:0;background:#e8dcc0;font:16px sans-serif'><p style='margin:8px'>quirks doctype, no quirks</p><iframe id=deep style='width:200px;height:40px;border:1px solid #7a6f5c' srcdoc=&quot;<body style='margin:0;background:#7a6f5c;color:#fff'><p style='margin:6px'>deep</p>&quot;></iframe>"></iframe>
+<iframe id="c" srcdoc="<body style='margin:0;background:#b9ae98'><p style='margin:16px'>before</p>"></iframe>
+<ol id="out"></ol>
+<script>
+var results = [];
+function line(what, ok) { results.push([what, ok]); }
+function finish() {
+    var out = document.getElementById('out');
+    for (var i = 0; i < results.length; i++) {
+        var item = document.createElement('li');
+        item.className = results[i][1] ? 'pass' : 'fail';
+        item.textContent = (results[i][1] ? 'pass  ' : 'FAIL  ') + results[i][0];
+        out.appendChild(item);
+    }
+    document.title = 'frames srcdoc ' + results.filter(function (r) { return r[1]; }).length + '/' + results.length;
+    for (var j = 0; j < results.length; j++) console.log((results[j][1] ? 'pass  ' : 'FAIL  ') + results[j][0]);
+    console.log('RESULT ' + document.title);
+}
+window.addEventListener('load', function () {
+    var a = document.getElementById('a'), b = document.getElementById('b'), c = document.getElementById('c');
+    var da = a.contentDocument, db = b.contentDocument;
+    line('srcdoc wins over src', da !== null && da.URL === 'about:srcdoc' && da.body.textContent.indexOf('srcdoc') === 0);
+    line('its origin is the page\'s (its document is readable here)', da !== null && a.contentWindow.origin === window.origin);
+    line('its base is the page\'s', da !== null && da.baseURI === document.baseURI);
+    line('its referrer is the page\'s origin alone', da !== null &&
+         da.referrer === (location.protocol === 'file:' ? '' : location.origin + '/'));
+    line('a quirks doctype leaves it in standards mode', db !== null && db.compatMode === 'CSS1Compat');
+    var deep = db !== null ? db.getElementById('deep') : null;
+    line('a srcdoc inside a srcdoc loads', deep !== null && deep.contentDocument !== null &&
+         deep.contentDocument.URL === 'about:srcdoc' && deep.contentDocument.body.textContent === 'deep');
+    var before = c.contentWindow;
+    c.addEventListener('load', function () {
+        line('a changed srcdoc navigates, to a new window', c.contentWindow.document.body.textContent === 'changed' &&
+             c.contentWindow.mark === undefined);
+        finish();
+    }, {once: true});
+    before.mark = 'kept';
+    c.srcdoc = "<body style='margin:0;background:#2a4f7a;color:#fff'><p style='margin:16px'>changed</p>";
+});
+</script>
+</main>

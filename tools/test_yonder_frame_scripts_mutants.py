@@ -2,10 +2,10 @@
 """One deliberate break at a time to a frame's scripts, its load and its
 navigations (IFRAME.md F.7.18, the as-built paragraphs for C2b-1 and C2b-2,
 F.7.8's for C3a, F.7.22's for C3b and F.7.20's for C2c, a frame's modules,
-a frame's document.all read from its parent, and the fallback base an
-about:blank frame inherits), against the scripted-page host's frame script,
-load event, navigation, module, document.all, frame load and kept-window
-cases:
+a frame's document.all read from its parent, the fallback base an
+about:blank frame inherits, and F.12.3's srcdoc frames), against the
+scripted-page host's frame script, load event, navigation, module,
+document.all, frame load, kept-window and srcdoc cases:
 a mutant is CAUGHT when they
 fail, and MISSED when they pass, which means a test is missing and gets
 written. A build failure is neither.
@@ -14,7 +14,8 @@ The shape is test_yonder_loop_mutants.py's: each mutant is applied to the
 worktree's copy of its file, the cases are run with the frames switch on
 (YONDER_FRAMES_ONLY=scripts runs the script and load cases alone, =nav the
 navigation cases, =modules the module cases, =all the document.all
-cases, =load the frame load cases, =keep the kept-window cases), and the
+cases, =load the frame load cases, =keep the kept-window cases, =srcdoc
+the srcdoc cases), and the
 file is put back from
 the bytes read before the change, checked byte for byte, whatever happens.
 Run it from a clean tree, through tools/mutants_parallel.py; the
@@ -45,6 +46,7 @@ ALL_C = 'userland/libdom/all.c'
 ALLF = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=all bash tools/test_yonder_scripts_host.sh'
 LOAD = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=load bash tools/test_yonder_scripts_host.sh'
 KEPT = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=keep bash tools/test_yonder_scripts_host.sh'
+SRCDOC = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=srcdoc bash tools/test_yonder_scripts_host.sh'
 
 # (name, file, old, new, harness). Each breaks one rule a frame's scripts
 # keep; none supplies a replacement expectation.
@@ -651,6 +653,50 @@ mutants = [
      '    else if (!os64_page_base_in(s->doc, s->url, base, sizeof(base)) || (it->base = keep(base)) == NULL)', MODS),
     ('base-renewal-keeps-the-old', SCRIPTS,
      '    os64_free(m->base);\n    m->base = base;\n', '    os64_free(base);\n', KEPT),
+    # A srcdoc frame (F.12.3): born as any frame, its attribute winning
+    # over src, copied when asked, loaded with no trip, parsed as an iframe
+    # srcdoc document, committed inheriting its parent's origin, base,
+    # cookie address and (judged against about:srcdoc) referrer, kept as
+    # one that inherits, and reloaded from its attribute.
+    ('srcdoc-refused-a-page', YONDER,
+     '           os64_html_attr(n, "sandbox") == NULL;',
+     '           os64_html_attr(n, "sandbox") == NULL && os64_html_attr(n, "srcdoc") == NULL;', SRCDOC),
+    ('srcdoc-loses-to-src', YONDER,
+     '    const os64_html_attr_t *srcdoc = address == NULL ? os64_html_attr_ns(c->frame, NULL, "srcdoc") : NULL;',
+     '    const os64_html_attr_t *srcdoc = address == NULL && os64_html_attr(c->frame, "src") == NULL\n'
+     '                                         ? os64_html_attr_ns(c->frame, NULL, "srcdoc") : NULL;', SRCDOC),
+    ('srcdoc-bytes-not-copied', YONDER,
+     '    l->bytes = bytes;\n    l->bytes_len = srcdoc_len;',
+     '    os64_free(bytes);\n    l->bytes = srcdoc != NULL ? (uint8_t *)srcdoc->value : NULL;\n    l->bytes_len = srcdoc_len;',
+     SRCDOC),
+    ('srcdoc-empty-copy-fails', YONDER,
+     '    if (l == NULL || (srcdoc_len != 0 && bytes == NULL)) {',
+     '    if (l == NULL || (verdict == WAY_FRAME_SRCDOC && bytes == NULL)) {', SRCDOC),
+    ('srcdoc-load-takes-a-trip', YONDER,
+     '    if (l->srcdoc || l->local) {', '    if (l->local) {', SRCDOC),
+    ('srcdoc-origin-from-address', YONDER,
+     '    if (l->srcdoc)\n        page_origin(c->parent, &origin);',
+     '    if (false)\n        page_origin(c->parent, &origin);', SRCDOC),
+    ('srcdoc-quirks-not-asked', YONDER, '    opt.srcdoc = l->srcdoc;', '    opt.srcdoc = false;', SRCDOC),
+    ('srcdoc-commit-not-inheriting', YONDER,
+     "l->head.url, l->srcdoc ? NULL : &origin, &l->head)", "l->head.url, &origin, &l->head)", SRCDOC),
+    ('srcdoc-commit-facts-forget', YONDER,
+     '    c->frame_srcdoc = head != NULL && c->load != NULL && c->load->srcdoc;', '    c->frame_srcdoc = false;',
+     SRCDOC),
+    ('srcdoc-referrer-whole', YONDER,
+     '    out[0] = \'\\0\';\n    if (srcdoc) {', '    out[0] = \'\\0\';\n    if (false) {', SRCDOC),
+    ('srcdoc-reload-by-address', YONDER,
+     '        if (p->frame_srcdoc && os64_html_attr_ns(p->frame, NULL, "srcdoc") != NULL) {',
+     '        if (false && os64_html_attr_ns(p->frame, NULL, "srcdoc") != NULL) {', SRCDOC),
+    ('srcdoc-kept-own-origin', YONDER,
+     'frame_commit_kept(c, keep, parser, l->head.url, l->srcdoc ? NULL : origin, &l->head)',
+     'frame_commit_kept(c, keep, parser, l->head.url, origin, &l->head)', SRCDOC),
+    ('srcdoc-kept-base-not-inherited', YONDER,
+     '    bool based = l->srcdoc && parent_doc != NULL',
+     '    bool based = false && parent_doc != NULL', SRCDOC),
+    ('srcdoc-kept-renew-drops-requester', SCRIPTS,
+     '    if (!inherits) {\n        os64_free(m->requester);',
+     '    if (true) {\n        os64_free(m->requester);', SRCDOC),
 ]
 
 caught, missed, unbuilt = [], [], []

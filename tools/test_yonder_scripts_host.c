@@ -16660,16 +16660,17 @@ static void frames_child_cases(void) {
         return;
     }
 
-    /* A sandboxed or srcdoc iframe gets no Page, and no window when touched. */
+    /* A sandboxed iframe gets no Page, and no window when touched; a srcdoc
+     * one is born as any other (the srcdoc cases, test_yonder_frames_srcdoc.inc). */
     probe_page("<p id=out>-</p><iframe id=sb sandbox></iframe><iframe id=sd srcdoc='<p>x</p>'></iframe>"
                "<iframe id=ok></iframe>",true);
     frames_turn();
-    check(frames_children(&g.page)==1 && frames_of(&g.page,"ok")!=NULL,
-          "frames child: a sandboxed or srcdoc iframe is born no Page");
+    check(frames_children(&g.page)==2 && frames_of(&g.page,"ok")!=NULL && frames_of(&g.page,"sd")!=NULL,
+          "frames child: a sandboxed iframe is born no Page, a srcdoc one is");
     check(frames_js("document.getElementById('out').textContent=[document.getElementById('sb').contentWindow===null,"
                     "document.getElementById('sd').contentWindow===null].join(',')") &&
-          probe_text_is("out","true,true") && frames_children(&g.page)==1,
-          "frames child: and touched, it is refused a window");
+          probe_text_is("out","true,false") && frames_children(&g.page)==2,
+          "frames child: and touched, the sandboxed one is refused a window");
     probe_drop();
 
     /* The agent changed in Settings reaches the page and its live frame at
@@ -21752,6 +21753,7 @@ static void frames_layout_round(bool measure) {
 #include "test_yonder_frames_geometry.inc"
 #include "test_yonder_frames_modules.inc"
 #include "test_yonder_frames_keep.inc"
+#include "test_yonder_frames_srcdoc.inc"
 #include "test_yonder_dsd_document.inc"
 
 /* A FRAME'S LOAD, ITS RULES AT THE EDGES: the wake, the queue's order, a
@@ -23092,13 +23094,15 @@ int main(void)
          * =layout the layouts alone; =paint the paints, damage and scrolls
          * alone; =geometry what a frame's script reads and draws alone;
          * =member the member hosts alone; =scripts a frame's scripts, its
-         * load, its modules and its navigations alone; =input the input a
-         * frame takes alone; =nav a frame's navigations alone; =modules a
+         * load, its modules, its navigations and its srcdoc documents alone;
+         * =input the input a frame takes alone; =nav a frame's navigations
+         * alone; =modules a
          * frame's modules and import maps alone; =motion a frame's
          * animations alone; =fonts a frame's web fonts alone, and
          * =fonts-cost what page_fonts and a text measure cost, =left a
          * frame's request answered after its realm retired, =keep a
-         * frame's first document in the window it was born with, =dsd the
+         * frame's first document in the window it was born with, =srcdoc a
+         * frame's srcdoc document, =dsd the
          * declarative shadow roots of a page's and a frame's document and
          * the pages read by eye that show them, =reveal
          * scrollIntoView through frames and the page read by eye, and =all
@@ -23114,6 +23118,8 @@ int main(void)
             document_all_frame_cases();
         } else if (os64_streq(only,"keep")) {
             frames_keep_cases();
+        } else if (os64_streq(only,"srcdoc")) {
+            frames_srcdoc_cases();
         } else if (os64_streq(only,"dsd")) {
             declarative_shadow_page_cases();
             dsd_document_cases();
@@ -23152,6 +23158,7 @@ int main(void)
             frames_navigation_fairness_cases();
             frames_navigation_asker_cases();
             frames_navigation_review_cases();
+            frames_srcdoc_cases();
         } else if (os64_streq(only,"load")) {
             frames_load_cases();
             frames_load_rules_cases();
@@ -23568,6 +23575,7 @@ int main(void)
     forms_cost_cases();
     frames_motion_cases();
     frames_keep_cases();
+    frames_srcdoc_cases();
     os64_text_font_release(probe_font);
     check(os64_text_destroy(probe_text)==OS64_FONT_OK,"all layout text released");
     yonder_canvas_keeps_free(g.canvas_keeps); g.canvas_keeps=NULL;

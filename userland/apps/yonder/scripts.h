@@ -464,12 +464,13 @@ yonder_frame_admission_t yonder_frame_navigate(yonder_frame_t *frame, yonder_fra
 // parser still the caller's, to abandon and destroy). Then, before any
 // script can run, yonder_frame_renew renews the member for the document
 // at `url`: `document`'s facts, its serial the document's from now on,
-// the window serial unchanged. Called with the engine idle, never with
-// script on the stack.
+// the window serial unchanged, its cookies its own address's unless it
+// `inherits` (a srcdoc document), when they stay its holder's. Called
+// with the engine idle, never with script on the stack.
 bool yonder_frame_keeps(const yonder_frame_t *frame, const way_origin_t *origin);
 os64_dom_keep_t *yonder_frame_keep_prepare(yonder_frame_t *frame, const os64_dom_keep_arrival_t *arrival);
 bool yonder_frame_keep(yonder_frame_t *frame, os64_dom_keep_t *keep, os64_html_parser_t *arrival);
-void yonder_frame_renew(yonder_frame_t *frame, const char *url, const yonder_frame_document_t *document);
+void yonder_frame_renew(yonder_frame_t *frame, const char *url, bool inherits, const yonder_frame_document_t *document);
 // Whether the frame's context reads removed (its element, or one above it,
 // left or moved in its holder's document) while it is still to be discarded.
 bool yonder_frame_removed(const yonder_frame_t *frame);
@@ -1005,11 +1006,11 @@ bool yonder_scripts_encrypted(const yonder_scripts_t *scripts);
 const char *yonder_scripts_referrer(const yonder_scripts_t *scripts);
 
 // Who a frame's document asks as, for a member host: its frame's origin as
-// bound (an about:blank document's the one it inherited) in `origin` when
-// that is not NULL, and in `address` the address its document.cookie is of
-// (its own, or an about:blank document's the address of the document it
-// inherits from). False, both untouched, for any other host, which asks as
-// its address says.
+// bound (an about:blank or srcdoc document's the one it inherited) in
+// `origin` when that is not NULL, and in `address` the address its
+// document.cookie is of (its own, or an about:blank or srcdoc document's
+// the address of the document it inherits from). False, both untouched,
+// for any other host, which asks as its address says.
 bool yonder_scripts_requester(const yonder_scripts_t *scripts, way_origin_t *origin, const char **address);
 // With `frames`: the origin `scripts`' binding was made with, an opaque one
 // carrying its cluster's identity, so it is the same origin as the

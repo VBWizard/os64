@@ -23,7 +23,8 @@
  *
  * The rest reflect their attributes (HTML § 4.8.5), by controls.c's rules,
  * and libdom gives them no other meaning: srcdoc and sandbox change no
- * frame here. `sandbox`
+ * frame here (a srcdoc set or removed navigates by libhtml's navigate
+ * mark, which the host reads, as a src set does). `sandbox`
  * is a DOMTokenList, made once, and assigning it sets the attribute
  * ([PutForwards=value]). */
 
