@@ -203,6 +203,54 @@ static void workers_frame_case(void) {
     workers_page_drop();
 }
 
+/* The serial a pending script job whose address ends with `tail` carries
+ * back (job->page); 0 for none. */
+static uint64_t script_job_serial(const char *tail) {
+    for(int i=0;i<nscript_jobs;i++) {
+        const char *url=script_jobs[i].job->url;
+        size_t n=strlen(url), t=strlen(tail);
+        if(n>=t && strcmp(url+n-t,tail)==0) return script_jobs[i].job->page;
+    }
+    return 0;
+}
+
+/* A worker a frame's document made is that frame's window's: its script's
+ * job carries the frame's window serial, which finds the frame's host and
+ * not the page's, and its answer is a task of the frame's, heard by the
+ * frame's handler and never by the page's, though both have a worker of
+ * their own (the page's answers too, to the page). With the frames switch
+ * on, as above. */
+static void workers_frame_owner_case(void) {
+    if(!s_frames_switch) return;
+    workers_page("<p id=out>before</p><p id=f>none</p><iframe id=a></iframe><script>var w=new Worker('page.js');"
+        "w.onmessage=function(e){document.getElementById('out').textContent='page heard '+e.data}</script>");
+    frames_scripts_settle();
+    check(frames_js("var d=document.getElementById('a').contentDocument,s=d.createElement('script');"
+                    "s.text=\"window.fw=new Worker('https://fixture.test/owner.js');"
+                    "fw.onmessage=function(e){window.got=e.data}\";(d.body||d.documentElement).appendChild(s)"),
+        "workers frame owner: the frame's document makes a worker");
+    Page *frame=frames_of(&g.page,"a");
+    yonder_scripts_t *frame_host=frame!=NULL ? page_host(frame) : NULL;
+    uint64_t serial=script_job_serial("/owner.js");
+    check(frame_host!=NULL && serial!=0 && serial==yonder_scripts_window_serial(frame_host) &&
+          serial!=yonder_scripts_window_serial(g.page.scripts),
+        "workers frame owner: the frame's worker's script job carries the frame's window serial");
+    check(serial!=0 && scripts_for_window(serial)==frame_host,
+        "workers frame owner: that serial finds the frame's host");
+    check(script_land("/page.js","postMessage('from the page worker')"),
+        "workers frame owner: the page's worker's script is landed");
+    check(script_land("/owner.js","postMessage('from the frame worker')"),
+        "workers frame owner: the frame's worker's script is landed");
+    check(workers_settle(),"workers frame owner: the workers come to rest");
+    check(frames_js("var g=document.getElementById('a').contentWindow.got;"
+                    "document.getElementById('f').textContent=g===undefined?'nothing':g"),
+        "workers frame owner: the page reads what the frame heard");
+    check(probe_text_is("f","from the frame worker"),"workers frame owner: the frame's handler hears its own worker");
+    check(probe_text_is("out","page heard from the page worker"),
+        "workers frame owner: the page's handler hears its own worker and not the frame's");
+    workers_page_drop();
+}
+
 /* The window's turns until a worker's request ending with `tail` is out,
  * then that request run for real against the fake network and reaped
  * (request_land). A worker asks from its own thread, so the request
@@ -317,6 +365,7 @@ static void worker_page_cases(void) {
     workers_error_case();
     workers_terminate_case();
     workers_frame_case();
+    workers_frame_owner_case();
     workers_bound_case();
     workers_blob_case();
     workers_missing_case();

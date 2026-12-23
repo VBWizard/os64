@@ -155,9 +155,14 @@ struct Record {
     os64_bell_t *bell;          // the serving thread's, while it serves
     os64_js_runtime_t *runtime; // published while RUNNING
     // Its thread is waiting for work, with its next timer or message due
-    // at `parked_due` (UINT64_MAX for none): yonder_workers_quiet's.
+    // at `parked_due` (UINT64_MAX for none): yonder_workers_state's.
     bool parked;
     uint64_t parked_due;
+    // The relay its thread waits on inside relay_wait, a synchronous
+    // request's or an import's, from when its deadline first let it wait
+    // until it leaves; 0 when it is not waiting there:
+    // yonder_workers_state's.
+    uint64_t relay_waiting;
     yonder_worker_end_t end;
     char why[WORKER_SENTENCE];
     uint64_t ended_ms;
@@ -173,7 +178,7 @@ struct WThread {
     int64_t handle;             // negative: none made
     os64_bell_t bell;
     // A request's pipe rang since the thread last began to look for a
-    // task: news no queue shows, so yonder_workers_quiet reads it.
+    // task: news no queue shows, so yonder_workers_state reads it.
     bool rang;
     os64_lock_t lock;           // guards slot and leaving
     Record *slot;
@@ -433,6 +438,15 @@ static bool answer_append(Record *r, Answer *a)
     *r->answers_tail = a;
     r->answers_tail = &a->next;
     return true;
+}
+
+// Whether relay `relay`'s answer is queued, under the record's lock.
+static bool answer_held(const Record *r, uint64_t relay)
+{
+    for (const Answer *a = r->answers; a != NULL; a = a->next)
+        if (a->relay == relay)
+            return true;
+    return false;
 }
 
 // Under the record's lock: the oldest answer for `relay`, or the oldest of
@@ -1197,14 +1211,24 @@ static void relay_more(void *opaque, uint64_t id)
 static Answer *relay_wait(Serving *s, uint64_t relay, bool (*stop)(void *stop_ctx), void *stop_ctx)
 {
     Record *r = s->r;
+    // `relay_waiting` is said once `stop` has first let the thread wait and
+    // held across the polls, so a harness reading it sees one wait and not
+    // a run between each poll; it is unsaid on every way out. A poll that
+    // finds the deadline passed runs on while it still says it waits.
     for (;;) {
         os64_lock_acquire(&r->lock);
         Answer *a = answer_take(r, relay);
         bool going = r->state >= W_CLOSING;
+        if (a != NULL || going)
+            r->relay_waiting = 0;
         os64_lock_release(&r->lock);
         if (a != NULL)
             return a;
-        if (going || (stop != NULL && stop(stop_ctx))) {
+        bool stopped = going || (stop != NULL && stop(stop_ctx));
+        os64_lock_acquire(&r->lock);
+        r->relay_waiting = stopped ? 0 : relay;
+        os64_lock_release(&r->lock);
+        if (stopped) {
             (void)request_send(s, REQUEST_CANCEL, relay, NULL, NULL, NULL);
             return NULL;
         }
@@ -2182,28 +2206,42 @@ void yonder_workers_item_free(yonder_worker_item_t *item)
     os64_memset(item, 0, sizeof(*item));
 }
 
-bool yonder_workers_quiet(yonder_workers_t *w, uint64_t now)
+yonder_workers_state_t yonder_workers_state(yonder_workers_t *w, uint64_t now)
 {
-    bool quiet = true;
+    bool running = false, owed = false;
     for (Record *r = w != NULL ? w->records : NULL; r != NULL; r = r->next) {
         // A script in hand waits for the turn to give it a thread, unless
         // the bound holds it until another worker ends.
         if (!r->given) {
             if (r->script_ready && r->state == W_WAITING && w->counts.live < YONDER_WORKERS_LIVE)
-                quiet = false;
+                owed = true;
             continue;
         }
         os64_lock_acquire(&r->lock);
         bool idle = r->parked && r->inbox[0].count == 0 && r->answers == NULL &&
                     !(r->thread != NULL && __atomic_load_n(&r->thread->rang, __ATOMIC_ACQUIRE));
         bool due = idle && r->parked_due <= now;
-        if ((r->state != W_ENDED && !(idle && !due)) || r->requests != NULL)
-            quiet = false;
+        // Its thread inside relay_wait with that relay's answer not yet
+        // here: what wakes it is the window's answer, or its own deadline.
+        bool waiting = r->relay_waiting != 0 && !answer_held(r, r->relay_waiting);
+        // A closing worker's thread is on its way to ENDED, whatever it was
+        // doing when the close rang it: parked and waiting say only what
+        // it was doing before it woke.
+        bool closing = r->state == W_CLOSING;
+        if (r->state != W_ENDED && (closing || (!(idle && !due) && !waiting)))
+            running = true;
+        else if (waiting || r->requests != NULL)
+            owed = true;
         if (due && r->bell != NULL)
             (void)os64_bell_ring(r->bell);
         os64_lock_release(&r->lock);
     }
-    return quiet;
+    return running ? YONDER_WORKERS_RUNNING : owed ? YONDER_WORKERS_OWED : YONDER_WORKERS_AT_REST;
+}
+
+bool yonder_workers_quiet(yonder_workers_t *w, uint64_t now)
+{
+    return yonder_workers_state(w, now) == YONDER_WORKERS_AT_REST;
 }
 
 yonder_workers_counts_t yonder_workers_counts(const yonder_workers_t *w)

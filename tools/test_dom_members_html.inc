@@ -143,7 +143,8 @@ static void members_html_capture_cases(void)
 
 /* What the captures do not ask: attachShadow's refusal of manual slots on
  * a host with no root; the members with shadow trees off; an XML
- * document's markup; and the cost the slice adds to innerHTML. */
+ * document's markup; the cost the slice adds to innerHTML; and getHTML's
+ * shadowRoots listed in either order. */
 static void members_html_own_cases(void)
 {
     os64_dom_options_t options = os64_dom_default_options();
@@ -188,6 +189,16 @@ static void members_html_own_cases(void)
         printf("MEMBERS html: innerHTML set and read, binding allocations %zu, engine %zu\n", binding_cost, engine_cost);
     check(binding_cost == 2 && (!dom_host_engine_counts_every_allocation || engine_cost == 83),
           "members: innerHTML costs what it did before the HTML family");
+    /* getHTML's shadowRoots listed in either order: each root is written
+     * (the list is searched, so the order it arrives in must not matter). */
+    dom_script(&f, MEMBERS_ASSERT
+        "{const h=document.createElement('div'),a=document.createElement('div'),b=document.createElement('div');"
+        "h.append(a,b);const ra=a.attachShadow({mode:'open'}),rb=b.attachShadow({mode:'open'});ra.append('1');rb.append('2');"
+        "const want='<div><template shadowrootmode=\"open\">1</template></div>"
+        "<div><template shadowrootmode=\"open\">2</template></div>';"
+        "assert(h.getHTML({shadowRoots:[ra,rb]})===want&&h.getHTML({shadowRoots:[rb,ra]})===want,"
+        "'both roots written, listed either way');}",
+        "members: getHTML's shadowRoots in either order");
     fixture_free(&f);
 
     /* With shadow trees off: no ShadowRoot members and no shadowRootMode,
