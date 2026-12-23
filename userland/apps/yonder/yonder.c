@@ -9584,6 +9584,21 @@ static struct {
     int64_t from_us;
 } s_cost;
 
+// A dropped refresh can make a game stutter without a single slow turn.
+// Keep cumulative samples so sliding the window takes constant work, even
+// after a long pause. Times of the loop's calls are the thread reading's.
+#define FRAME_SPAN 30
+typedef struct {
+    uint64_t blank_us, skipped, gaps, late, animations, paint, wait;
+} FramePoint;
+
+static struct {
+    FramePoint ring[FRAME_SPAN], start, end;
+    unsigned next, count;
+    uint64_t intervals, gaps, late, most_skipped;
+    bool asked_late;
+} s_cadence;
+
 // A layout the profile timed, into the task's and the reading's forced
 // layouts by phase when a script's read asked for it (read_asked) and it
 // reached its cascade.
@@ -10209,6 +10224,7 @@ static void cost_reset(void)
     effects_reset();
     planes_counts_restart();
     videos_glass_reading_restart();
+    os64_memset(&s_cadence, 0, sizeof(s_cadence));
     os64_memset(&s_cost, 0, sizeof(s_cost));
     os64_memset(&s_needed_reading, 0, sizeof(s_needed_reading));
     os64_memset(&s_sizes_reading, 0, sizeof(s_sizes_reading));
@@ -16508,6 +16524,67 @@ static void diag_image_draw_reading(Page *p, uint32_t n)
     os64_free(t.s);
 }
 
+// Adjacent answers bound an interval only when the window asked again
+// as the previous frame closed. A rest or a fresh reading starts a new
+// run. The busiest run of skips survives even when play smooths out.
+static void frame_interval(bool chained, uint64_t skipped)
+{
+    if (!chained)
+        s_cadence.count = 0;
+    if (s_cadence.count) {
+        s_cadence.intervals++;
+        if (skipped) {
+            s_cadence.gaps++;
+            s_cadence.late += s_cadence.asked_late;
+            if (skipped > s_cadence.most_skipped)
+                s_cadence.most_skipped = skipped;
+        }
+    }
+    FramePoint now = {s_frames.blank_us, s_cost.frame_skipped, s_cadence.gaps, s_cadence.late,
+                      s_tr.call_ticks[YONDER_TR_FRAMES], s_tr.call_ticks[YONDER_TR_PAINT],
+                      s_tr.call_ticks[YONDER_TR_WAIT]};
+    FramePoint *old = &s_cadence.ring[s_cadence.next];
+    if (s_cadence.count < FRAME_SPAN)
+        s_cadence.count++;
+    else if (now.skipped - old->skipped > s_cadence.end.skipped - s_cadence.start.skipped) {
+        s_cadence.start = *old;
+        s_cadence.end = now;
+    }
+    *old = now;
+    s_cadence.next = (s_cadence.next + 1) % FRAME_SPAN;
+}
+
+static void diag_frame_reading(Page *p, uint32_t n)
+{
+    if (s_ledger != YONDER_LEDGER_PROFILE || !s_tr.on || !s_cadence.intervals)
+        return;
+    DiagText t = {0};
+    dt_put(&t, "%lu chained intervals, %lu with skips (%lu asked at least a period after blank), "
+           "most skipped in one interval %lu", (unsigned long)s_cadence.intervals,
+           (unsigned long)s_cadence.gaps, (unsigned long)s_cadence.late, (unsigned long)s_cadence.most_skipped);
+    const FramePoint *a = &s_cadence.start, *b = &s_cadence.end;
+    if (b->skipped > a->skipped) {
+        dt_put(&t, ", worst %u intervals skipped %lu refreshes in %lu gaps (%lu asked late)",
+               FRAME_SPAN, (unsigned long)(b->skipped - a->skipped), (unsigned long)(b->gaps - a->gaps),
+               (unsigned long)(b->late - a->late));
+        if (s_cost.from_us >= 0 && a->blank_us >= (uint64_t)s_cost.from_us && b->blank_us > a->blank_us)
+            dt_put(&t, " from %lu to %lu ms", (unsigned long)((a->blank_us - s_cost.from_us) / 1000),
+                   (unsigned long)((b->blank_us - s_cost.from_us) / 1000));
+        uint64_t rate = ledger_sample_ticks();
+        if (rate)
+            dt_put(&t, ", animation step %lu.%lu ms, paint %lu.%lu ms, waiting %lu.%lu ms",
+                   LEDGER_MS(ledger_tenths(b->animations - a->animations, rate)),
+                   LEDGER_MS(ledger_tenths(b->paint - a->paint, rate)),
+                   LEDGER_MS(ledger_tenths(b->wait - a->wait, rate)));
+    }
+    char key[48];
+    os64_snprintf(key, sizeof(key), "frame pacing reading %u", (unsigned)n);
+    yonder_diag_reading_fact(p->diag, key, t.short_of_memory ? "not written: no memory for frame pacing" : dt_text(&t));
+    if (t.short_of_memory)
+        yonder_diag_short(p->diag);
+    os64_free(t.s);
+}
+
 // The profile's functions that cost most since the ledger began or was
 // last reset (a reading resets it), each where it is defined and the
 // function it was called from, into `u`: the line `script profile` and
@@ -16887,6 +16964,7 @@ static void diag_paint_reading(Page *p, uint32_t n)
     diag_ledger_reading(p, n);
     diag_profile_reading(p, n);
     diag_image_draw_reading(p, n);
+    diag_frame_reading(p, n);
     diag_thread_reading(p, n);
     if (s_layout_profile) {
         char needed[768], nkey[40];
@@ -17736,6 +17814,13 @@ static uint64_t idle_render_due(uint64_t now_ms, uint64_t now_us)
 // is a window the GUI no longer knows, and leaves none out.
 static void frame_ask(void)
 {
+    // Sample just before the request. The display may still miss a
+    // refresh after a timely request, so this is a timing split only.
+    if (s_ledger == YONDER_LEDGER_PROFILE && s_tr.on && s_frames.chained) {
+        uint64_t now = yonder_now_us();
+        s_cadence.asked_late = s_frames.period_us && now >= s_frames.blank_us &&
+                              now - s_frames.blank_us >= s_frames.period_us;
+    }
     if (os64_gui_frame_request(g.win, 0) != 0)
         frame_plan_refused(&s_frames);
     else
@@ -17746,12 +17831,16 @@ static void frame_ask(void)
 // what the counts keep of it.
 static void frame_answered(const os64_gui_event_t *ev)
 {
+    bool chained = s_frames.chained;
     uint64_t skipped = s_frames.skipped, time_us;
     if (!frame_plan_answer(&s_frames, os64_gui_frame_number(ev), os64_gui_frame_blank_us(ev), ev->frame.period_ns,
                            &time_us))
         return;
     s_cost.frame_answers++;
-    s_cost.frame_skipped += s_frames.skipped - skipped;
+    uint64_t missed = s_frames.skipped - skipped;
+    s_cost.frame_skipped += missed;
+    if (s_ledger == YONDER_LEDGER_PROFILE && s_tr.on)
+        frame_interval(chained, missed);
 }
 
 // The turn's paint is done: an open frame closes, and the look after it

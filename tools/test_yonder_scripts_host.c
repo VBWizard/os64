@@ -15236,6 +15236,64 @@ static void file_reader_case(void)
     loop_drop();
 }
 
+/* A burst straddles the boundary between two groups of 30 frames, then
+ * scrolls out of the ring. Each blank is 10 ms apart. */
+static void frame_pacing_case(Page *p)
+{
+    char dir[sizeof(s_diag.dir)];
+    memcpy(dir, s_diag.dir, sizeof(dir));
+    snprintf(s_diag.dir, sizeof(s_diag.dir), "/tmp/diag");
+    frame_plan_t saved = s_frames;
+    uint64_t clock_was = now_ms;
+    unsigned requests = host_frame_requests;
+    s_frames = (frame_plan_t){0};
+    cost_reset();
+    s_cost.from_us = 1000000;
+    unsigned number = 1, blank = 1000;
+    for (int i = 0; i <= 75; ++i) {
+        bool gap = i >= 31 && i <= 40;
+        now_ms = blank + (gap && i <= 35 ? 10 : 9);
+        s_frames.asked = true;
+        s_frames.chained = i > 0;
+        frame_ask();
+        if (i > 0) {
+            unsigned steps = i == 40 ? 3 : gap ? 2 : 1;
+            number += steps;
+            blank += 10 * steps;
+            s_tr.call_ticks[YONDER_TR_FRAMES] += gap ? 8 : 4;
+            s_tr.call_ticks[YONDER_TR_PAINT] += 3;
+            s_tr.call_ticks[YONDER_TR_WAIT] += 2;
+        }
+        os64_gui_event_t ev = {.type=OS64_GUI_EVENT_FRAME,
+            .frame={.number_lo=number, .blank_lo=blank*1000, .period_ns=10000000}};
+        frame_answered(&ev);
+        frame_close();
+    }
+    diag_paint_reading(p, 3);
+    const char *line = yonder_diag_fact_value(p->diag, "frame pacing reading 3");
+    check(line && has(line, "75 chained intervals, 10 with skips (5 asked at least a period after blank)") &&
+          has(line, "most skipped in one interval 2") &&
+          has(line, "worst 30 intervals skipped 11 refreshes in 10 gaps (5 asked late) from 100 to 510 ms"),
+          "frame pacing: a rolling span retains the burst and separates late requests");
+    check(s_cadence.end.animations - s_cadence.start.animations == 160 &&
+          s_cadence.end.paint - s_cadence.start.paint == 90 && s_cadence.end.wait - s_cadence.start.wait == 60,
+          "frame pacing: the costs cover the same intervals as the skips");
+    cost_reset();
+    for (unsigned i = 0; i < 40; ++i) {
+        s_frames.blank_us += 10000;
+        s_cost.frame_skipped++;
+        frame_interval(i != 20, 1);
+    }
+    check(s_cadence.intervals == 38 && s_cadence.end.skipped == 0,
+          "frame pacing: a reading boundary and a break in requests each start a fresh run");
+    cost_reset();
+    s_frames = saved;
+    now_ms = clock_was;
+    host_frame_requests = requests;
+    memcpy(s_diag.dir, dir, sizeof(dir));
+    tr_restart();
+}
+
 /* The JS ledger in yonder (`ledger` in yonder.conf): each run of a page's
  * script is a frame on its runtime's ledger and all of them close; a size
  * script reads after changing the page forces a layout, which the ledger
@@ -15301,6 +15359,7 @@ static void ledger_case(void)
         check(second != NULL && !strncmp(second, "0 samples", 9),
               "ledger profile: a reading after the reset is its own span, here with nothing sampled");
         printf("  profile reading 1: %.200s\n", first ? first : "(none)");
+        frame_pacing_case(p);
     }
     loop_drop();
     s_ledger = YONDER_LEDGER_OFF;

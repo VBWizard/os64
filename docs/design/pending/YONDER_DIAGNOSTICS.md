@@ -655,6 +655,25 @@ was shown, or since its record was last written on asking:
   with no memory to sort its samples says `not written` and marks the
   record short of memory, since its samples go with the reset.
 
+- With `ledger = profile`, **`frame pacing reading N`** reports intervals
+  between display answers when Yonder asked for another frame as the last
+  one closed. It counts intervals with skipped refreshes, the most skips
+  in one interval, and how many gaps had a late request. A request counts
+  as late when the clock just before the call already reads at least one
+  reported period past the previous blank. This is an estimate of timing.
+  Even an earlier call can miss the compositor's deadline.
+
+  A rolling window keeps the first span of 30 consecutive intervals with
+  the most skips. If such a span contains skips, the line gives its counts,
+  its blank times in milliseconds from the reading's start when available,
+  and the loop's total time in animation steps, painting and waiting
+  between those answers. Other loop work can also occupy that span.
+  A pause in requests breaks the run. A new reading starts fresh, so an
+  interval across a reset can contribute to the paint line's skipped
+  refreshes without entering this line. With no complete chained interval
+  the line is omitted. To catch a brief hitch, take a reading before play
+  and another afterwards.
+
 - With `ledger = profile`, **`canvas drawImage reading N`** groups the
   visible document's calls by the area of the destination paint box in bitmap
   pixels, after transform and clipping, including any retained raster fringe.
