@@ -183,6 +183,8 @@ mutants = [
     ('reopen-asks-cookies-as-its-address', SCRIPTS,
      '    os64_free(s->requester);\n    s->requester = NULL;\n    s->options.reopen->commit(',
      '    s->options.reopen->commit(', WRITTEN),
+    ('reopen-is-no-srcdoc-document', YONDER,
+     '    c->frame_inherits = c->frame_srcdoc = false;', '    c->frame_inherits = false;', WRITTEN),
     ('reopen-keeps-its-inherited-encryption', YONDER,
      '    c->encrypted = page_encrypted(c);\n    c->frame_load_muted', '    c->frame_load_muted', WRITTEN),
 ]

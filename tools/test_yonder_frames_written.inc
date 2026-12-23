@@ -192,6 +192,42 @@ static void frames_written_cases(void) {
                "ok|false|framed","frames written: a write from a module is ignored");
     frames_load_drop();
 
+    /* A script the frame's own document runs (one inserted, so no insertion
+     * point) opens its own document: the entry document is that document,
+     * so the address stays its own, and its close fires the iframe its
+     * load inside the call (probe_f34's own-inline-script rows). */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<p id=x>framed</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>"
+                     "<script>window.loads=0;document.getElementById('a').onload=function(){loads++}</script>",
+                     "https://fixture.test/page",true);
+    frames_turn();
+    (void)frames_load_settle(NULL);
+    frames_scripts_settle();
+    written_is(written_run("var b=loads,s=d.createElement('script');s.textContent="
+                           "'document.open();document.write(\"<p id=own>own</p>\");document.close();window.ownURL=document.URL';"
+                           "d.body.appendChild(s);"
+                           "r=[w.ownURL,!!d.getElementById('own'),!!d.getElementById('x'),d.readyState,loads-b].join('|')"),
+               "https://fixture.test/f.html|true|false|complete|1",
+               "frames written: a frame's own script reopens its document at its own address");
+    frames_load_drop();
+
+    /* A srcdoc document reopened is one no more: its address is the
+     * opener's, and a reload would load that address and not the
+     * iframe's srcdoc. */
+    frames_load_page("<p id=out>-</p><iframe id=a srcdoc='<p id=s>from srcdoc</p>'></iframe>",
+                     "https://fixture.test/page",true);
+    frames_turn();
+    (void)frames_load_settle(NULL);
+    frames_scripts_settle();
+    {
+        Page *sd=frames_of(&g.page,"a");
+        check(sd!=NULL && sd->frame_srcdoc,"frames written: the srcdoc frame shows its srcdoc");
+        written_is(written_run("var was=d.URL;d.open();d.write('<p id=w>w</p>');d.close();r=was+'|'+d.URL"),
+                   "about:srcdoc|https://fixture.test/page","frames written: a reopened srcdoc document is at the opener's address");
+        check(sd!=NULL && !sd->frame_srcdoc,"frames written: and is a srcdoc document no more");
+    }
+    frames_load_drop();
+
     /* What the old document had in flight does not belong to the new one
      * (Q9): a deferred script and an async one still fetching never run,
      * and a sheet arriving after open() holds nothing and styles nothing. */
