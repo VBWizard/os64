@@ -470,9 +470,16 @@ page's script can see them.
   `src` to about:blank before its first answer commits a new about:blank
   document on the same window, which fires the window's
   `DOMContentLoaded` and `load` again. yonder keeps the born about:blank
-  for that navigation, as it does for every frame that never navigated,
-  and fires nothing. Both end the same: the frame's next document gets a
-  new realm (yonder.c `frame_navigate_to`).
+  for that navigation, as it does for every `src` of about:blank a frame
+  that never navigated is given, and fires nothing. Both end the same: the
+  frame's next document gets a new realm (yonder.c `frame_navigate_to`).
+  An about:blank a script asks for by the frame's `location` is a new
+  document in a new window, as in Chrome: of the asker's origin, except
+  that one a local file's document asks for is a new opaque origin the
+  asker cannot reach, as in Chrome. A `src` a local file's script sets to
+  about:blank stays its parent's, reachable, where Chrome makes it a new
+  opaque origin too (yonder.c `frame_blank`; frames-f3 kit
+  `chrome_f32_file.txt`).
 - **A frame keeps its window for its first document only while the window
   is at rest.** A fullscreen element or request, a Web Animation the
   window holds, or a CSS animation still running in the about:blank make

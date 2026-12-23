@@ -3,7 +3,9 @@
 § A frame's document reopened): libdom's half against the DOM host's own
 reopening host (tools/test_dom_frame_write.inc, `--frame-write`) and
 yonder's against the scripted-page host's written cases
-(tools/test_yonder_frames_written.inc, YONDER_FRAMES_ONLY=written). A
+(tools/test_yonder_frames_written.inc, YONDER_FRAMES_ONLY=written, and
+for a reopened about:blank a script asked for, the blank cases'
+tools/test_yonder_frames_blank.inc, YONDER_FRAMES_ONLY=blank). A
 mutant is CAUGHT when its cases fail, and MISSED when they pass, which
 means a test is missing and gets written. A build failure is neither.
 libhtml's reopen parser has its own mutants
@@ -35,6 +37,7 @@ SCRIPTS = 'userland/apps/yonder/scripts.c'
 YONDER = 'userland/apps/yonder/yonder.c'
 DOM = 'bash tools/test_dom_host.sh --frame-write'
 WRITTEN = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=written bash tools/test_yonder_scripts_host.sh'
+BLANK = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=blank bash tools/test_yonder_scripts_host.sh'
 
 # (name, file, old, new, harness). Each breaks one rule; none supplies a
 # replacement expectation.
@@ -186,6 +189,9 @@ mutants = [
      '        !frames_connected(c->frame_doc, element))', WRITTEN),
     ('mute-flag-cleared-by-the-next-commit', YONDER,
      '    c->frame_load_muted = false;\n', '', WRITTEN),
+    # yonder: a reopened about:blank a script asked for is the opener's.
+    ('reopen-ends-the-asked-blank', YONDER,
+     '    os64_free(c->frame_base);\n    c->frame_base = NULL;\n    c->frame_asked = false;\n', '', BLANK),
     # yonder: open() drops the born about:blank's load still owed.
     ('birth-load-dropped-by-open', YONDER,
      '    if (c->frame_birth_load) {\n        c->frame_birth_load = false;\n        if (c->frame_element_loads <= 1) {',
@@ -215,7 +221,7 @@ mutants = [
     ('reopen-is-no-srcdoc-document', YONDER,
      '    c->frame_inherits = c->frame_srcdoc = false;', '    c->frame_inherits = false;', WRITTEN),
     ('reopen-keeps-its-inherited-encryption', YONDER,
-     '    c->encrypted = page_encrypted(c);\n    c->frame_load_muted', '    c->frame_load_muted', WRITTEN),
+     '    c->encrypted = page_encrypted(c);\n    os64_free(c->frame_base);', '    os64_free(c->frame_base);', WRITTEN),
 ]
 
 caught, missed, unbuilt = [], [], []
