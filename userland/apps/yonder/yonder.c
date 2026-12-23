@@ -1701,11 +1701,11 @@ typedef struct Page {
     const os64_html_node_t *bare_node;
     uint64_t bare_version;
     bool bare_pressed, bare_window;
-    // Whether its address named an element of it (HTML's target element):
-    // the root's at its arrival (scroll_to_fragment), a frame's when its
-    // parse ends and at each fragment it scrolls to (frame_targeted). It
-    // keeps autofocus from taking the focus in this document and in the
-    // frames below it (autofocus_steps).
+    // Whether the fragment its address names now names an element of it
+    // (HTML's target element), decided by page_target at each change of
+    // that fragment; a new document starts with none. It keeps autofocus
+    // from taking the focus in this document and in the frames below it
+    // (autofocus_steps).
     bool targeted;
     // HTML's autofocus processed flag, kept on the root's Page, so it
     // lives as long as the top-level document: set when the tree's flush
@@ -6567,17 +6567,38 @@ static bool frame_model(Page *c)
     return true;
 }
 
-// Frame `c`'s target element, as its fragment names it in the whole
-// document (Page.targeted), for a fragment its first layout has not yet
-// scrolled to (Page.frame_fragment_owed), which that layout's scroll
-// answers again (frame_scroll_to_fragment). A model that cannot be had
-// leaves no target.
+// THE TARGET ELEMENT (HTML's, Page.targeted): the element `name`, the
+// fragment `p`'s address names now, names in `p`'s document, put in
+// `*node`, NULL for none. Every way a shown document's fragment changes,
+// root or frame, decides its target here: its arrival, a fragment
+// navigation (a link, `location.hash`) and a traversal between its own
+// entries, which Chrome 159 moves too though HTML's traversal does not
+// scroll to the fragment; `pushState` and `replaceState` move the address
+// and leave the target, in HTML and in Chrome (the kit's
+// `af-target-chrome.json`). An empty name and `top` name the document's
+// top, which is no target, and so does a name naming nothing; a frame
+// whose model cannot be had (no memory) has none either. Answers
+// libpage's reason for the name.
+static os64_page_reason_t page_target(Page *p, const char *name, const os64_html_node_t **node)
+{
+    *node = NULL;
+    os64_page_reason_t reason = p->parent != NULL && !frame_model(p)
+                                    ? OS64_PAGE_REASON_NO_MEMORY
+                                    : os64_page_resolve_fragment(page_model(p), name, node);
+    if (reason != OS64_PAGE_REASON_OK)
+        *node = NULL;
+    p->targeted = *node != NULL;
+    return reason;
+}
+
+// Frame `c`'s target element (page_target) for a fragment its first
+// layout has not yet scrolled to (Page.frame_fragment_owed), which that
+// layout's scroll decides again (frame_scroll_to_fragment).
 static void frame_targeted(Page *c)
 {
-    const os64_html_node_t *node = NULL;
-    c->targeted = c->frame_fragment_owed && frame_model(c) &&
-                  os64_page_resolve_fragment(page_model(c), c->frame_fragment, &node) == OS64_PAGE_REASON_OK &&
-                  node != NULL;
+    const os64_html_node_t *node;
+    if (c->frame_fragment_owed)
+        (void)page_target(c, c->frame_fragment, &node);
 }
 
 // Whether what `c`'s layout reads, but for its box and what arrives for
@@ -7308,15 +7329,13 @@ static bool frame_scroll_set(Page *c, flow_point_t to)
 // Frame `c` scrolled to its fragment's target (page_reveal, the page on
 // screen's rule: the target revealed in the boxes it is scrolled inside,
 // then in the frame's view), which is then its target element
-// (Page.targeted). A name that names nothing leaves it where it is, with
-// no target; its parent is not scrolled.
+// (page_target). A name that names nothing leaves it where it is, with no
+// target; its parent is not scrolled.
 static void frame_scroll_to_fragment(Page *c)
 {
-    const os64_html_node_t *node = NULL;
+    const os64_html_node_t *node;
     flow_point_t to;
-    bool named = os64_page_resolve_fragment(page_model(c), c->frame_fragment, &node) == OS64_PAGE_REASON_OK;
-    c->targeted = named && node != NULL;
-    if (named && page_reveal(c, node, c->laid_width, &to))
+    if (page_target(c, c->frame_fragment, &node) == OS64_PAGE_REASON_OK && page_reveal(c, node, c->laid_width, &to))
         (void)frame_scroll_set(c, to);
 }
 
@@ -11351,17 +11370,16 @@ static void scroll_to_node(const os64_html_node_t *node)
 }
 
 // The arriving page scrolled to the element its address's fragment names,
-// which is then its target (Page.targeted); an empty fragment and `top`
-// name the document's top, which is no target.
+// which is then its target (page_target); an empty fragment and `top`
+// name the document's top.
 static void scroll_to_fragment(const char *name)
 {
-    const os64_html_node_t *node = NULL;
-    os64_page_reason_t reason = os64_page_resolve_fragment(page_model(&g.page), name, &node);
+    const os64_html_node_t *node;
+    os64_page_reason_t reason = page_target(&g.page, name, &node);
     if (reason != OS64_PAGE_REASON_OK) {
         status_rest(os64_page_reason_name(reason));
         return;
     }
-    g.page.targeted = node != NULL;
     scroll_to_node(node);
 }
 
@@ -25641,7 +25659,7 @@ static bool unshown_place(const yonder_scripts_t *host, const char **url, char *
 // or a form of its own waits for it (DOM.md § D7b, as built: Booked).
 static Page *page_of_host(const yonder_scripts_t *host);
 static bool page_fragment(Page *p, const char *url, bool replace, bool tell);
-static void fragment_scroll(const os64_html_node_t *target, const char *name);
+static void fragment_scroll(const char *name);
 static bool page_traverse(Page *p, int32_t delta);
 static void session_go(int32_t delta, way_initiator_t by, const char *from);
 
@@ -25871,7 +25889,7 @@ static void page_go_url(const yonder_scripts_t *host, const char *url, bool repl
         if (p != NULL)
             (void)page_fragment(p, url, replace, true);
         if (shown) {
-            fragment_scroll(NULL, url + n + 1);
+            fragment_scroll(url + n + 1);
         } else {
             os64_strcopy(fragment, cap, url + n + 1);
             *has_fragment = true;
@@ -26015,10 +26033,11 @@ static bool frame_hashchange_task(Page *c, const char **what, os64_js_outcome_t 
 // as HTML's navigation to a fragment leaves it). Its binding hears the
 // address first, the step that can fail (yonder_frame_fragment: no memory,
 // nothing moved); then the Page's address moves, a hashchange is owed when
-// the fragment did, and the view scrolls to it (an empty one is the top),
-// now when the frame has a tree, else at its first layout. No entry is
-// added: a frame's navigations
-// step no history (DEBTS.md).
+// the fragment did, its target element is decided now (frame_targeted; a
+// fragment too long to keep names none), and the view scrolls to it (an
+// empty one is the top), now when the frame has a tree, else at its first
+// layout. No entry is added: a frame's navigations step no history
+// (DEBTS.md).
 static void frame_fragment_go(Page *c, const char *url)
 {
     if (yonder_frame_serves(c->frame_host) && !yonder_frame_fragment(c->frame_host, url))
@@ -26030,6 +26049,10 @@ static void frame_fragment_go(Page *c, const char *url)
         frame_hashchange_owe(c, old);
     c->frame_fragment_owed = os64_strcopy(c->frame_fragment, sizeof(c->frame_fragment),
                                           url + before_fragment(url) + 1) < sizeof(c->frame_fragment);
+    if (c->frame_fragment_owed)
+        frame_targeted(c);
+    else
+        c->targeted = false;
     if (c->tree != NULL && c->frame_fragment_owed) {
         frame_scroll_to_fragment(c);
         c->frame_fragment_owed = false;
@@ -27809,18 +27832,14 @@ static bool page_fragment(Page *p, const char *url, bool replace, bool tell)
     return true;
 }
 
-// A fragment navigation's scroll on the page on screen: to `target`, or
-// by the fragment's name; a name nothing in the page claims scrolls
-// nowhere, but `top`, which is the page's top (HTML § Scroll to the
-// fragment).
-static void fragment_scroll(const os64_html_node_t *target, const char *name)
+// A fragment navigation's scroll on the page on screen, to the element
+// the fragment `name` names, which is then its target (page_target); a
+// name nothing in the page claims scrolls nowhere, but `top`, which is the
+// page's top (HTML § Scroll to the fragment).
+static void fragment_scroll(const char *name)
 {
-    if (target != NULL) {
-        scroll_to_node(target);
-        return;
-    }
-    const os64_html_node_t *node = NULL;
-    if (os64_page_resolve_fragment(page_model(&g.page), name, &node) == OS64_PAGE_REASON_OK)
+    const os64_html_node_t *node;
+    if (page_target(&g.page, name, &node) == OS64_PAGE_REASON_OK)
         scroll_to_node(node);
     else if (name[0] == '\0' || os64_streq_nocase(name, "top"))
         scroll_to(g.sx, 0);
@@ -27828,7 +27847,8 @@ static void fragment_scroll(const os64_html_node_t *target, const char *name)
 
 // A TRAVERSAL of the page on screen `delta` entries back (below 0) or
 // forward, when every entry it crosses is this document's: no fetch; the
-// address and the state the entry's; popstate owed, and hashchange when
+// address and the state the entry's, and the target element the one its
+// fragment names; popstate owed, and hashchange when
 // the fragment moved; the scroll put back where it was unless the page
 // keeps its own. False, with nothing changed, when they are not all its;
 // true, with nothing changed but the status line, when the page's binding
@@ -27873,6 +27893,11 @@ static bool session_traverse(int32_t delta)
     g.page.entry_skip = arrived.skip;
     way_position_t at = arrived.position;
     page_address_moved(&g.page);
+    // The fragment the entry's address names decides the target
+    // (page_target); the scroll is the entry's own, put back below.
+    const os64_html_node_t *named;
+    size_t hash = before_fragment(g.page.way.url);
+    (void)page_target(&g.page, g.page.way.url + hash + (g.page.way.url[hash] == '#'), &named);
     page_event_owe(&g.page, false, NULL);
     if (fragments_differ(old, g.page.way.url))
         page_event_owe(&g.page, true, old);
@@ -28077,7 +28102,7 @@ static bool history_fragment(void *opaque, const char *url, bool replace)
     size_t cap;
     bool *has;
     if (p == &g.page)
-        fragment_scroll(NULL, name);
+        fragment_scroll(name);
     else if (page_fragment_slot(p, &fragment, &cap, &has)) {
         os64_strcopy(fragment, cap, name);
         *has = true;
@@ -29038,11 +29063,11 @@ static bool autofocus_refused(Page *c)
 // root document itself (an element of it focused, or the focus in a frame)
 // or the root targeted, the flag is set and every share closed. Else a
 // share HTML refuses is dropped (autofocus_refused), and the first share
-// with a candidate to focus sets
-// the flag, closes the rest and focuses it; a share with none is emptied
-// on the way. The focus a flush asks for reaches the window as any
-// script's focus() does (asks_perform), a frame's bringing the window's
-// focus into it. True when one ran.
+// with a candidate to focus sets the flag, closes the rest and focuses it;
+// a share with none is emptied on the way. The focus a flush asks for
+// reaches the window before the update steps' callbacks run
+// (focus_asks_now), a frame's bringing the window's focus into it. True
+// when one ran.
 static bool autofocus_steps(PassClock *clock)
 {
     yonder_scripts_t *root = g.page.scripts;
@@ -29123,23 +29148,70 @@ static bool focus_steps(PassClock *clock)
 
 static void inputs_run(void);
 
+// THE FOCUS ASKS OF A TURN, carried out before its update steps: the
+// focus and blur asks still waiting (autofocus's flush makes them; a
+// task's are performed after it, asks_perform), for documents of the tree
+// on screen, taken out of the asks and performed (focus_to_dom), then the
+// inputs queued since the turn's start run (inputs_run): a move
+// into another document's `blur` in the document left, the windows'
+// `blur` and `focus`, and the window's word to each document
+// (focus_state_sync), which sends the target's `focus` and `focusin`. So
+// the animation callbacks read the parent's `activeElement` the frame
+// element and the frame's `hasFocus()` true, after the frame's `focus`
+// and `focusin`, as Chrome 159 does for a frame's autofocus candidate and
+// for a timer's `focus()` into a frame (the kit's
+// `af-fraf-chrome.json`). A widget the tree does not have yet is given
+// the keyboard when it shows (control_hidden). With a constraint report
+// waiting, whose widget the report focuses, every ask waits for the
+// turn's end and the inputs for the next turn, so the window's keyboard
+// follows the asks in the order they were made; a form's reset and a
+// navigation always wait for the turn's end. True when any input ran.
+static bool focus_asks_now(PassClock *clock)
+{
+    if (!scripts_live())
+        return false;
+    for (int32_t i = 0; i < g.nasks; i++)
+        if (g.asks[i].what == OS64_DOM_ACTIVATE_REPORT)
+            return false;
+    int32_t kept = 0;
+    for (int32_t i = 0; i < g.nasks; i++) {
+        bool focus = g.asks[i].what == OS64_DOM_ACTIVATE_FOCUS || g.asks[i].what == OS64_DOM_ACTIVATE_BLUR;
+        Page *ap = focus ? shown_page_of_doc(g.asks[i].doc) : NULL;
+        if (ap == NULL) {
+            g.asks[kept++] = g.asks[i];
+            continue;
+        }
+        focus_to_dom(ap, g.asks[i].what == OS64_DOM_ACTIVATE_FOCUS);
+        os64_html_release(g.asks[i].doc, g.asks[i].node);
+    }
+    g.nasks = kept;
+    if (g.ninputs == 0)
+        return false;
+    inputs_run();
+    pass_after_task(clock);
+    return true;
+}
+
 // THE SHOWN PAGE'S TURN: first the inputs a task queued outside a window
 // event (inputs_run), then the pass's one ordinary task, the root's or one
 // of its frames' (realms_task), or an idle callback when none ran; then,
-// in an open frame of the display, autofocus's flush (autofocus_steps),
-// the due Web Animations update steps,
-// the root's and then its frames', and the due animation callbacks in the
-// same order, and the focus's steps (focus_steps); then one rendering
-// step. Each task and callback has its own microtask checkpoint.
+// in an open frame of the display, autofocus's flush (autofocus_steps);
+// then the focus the two asked for (focus_asks_now); then, in the open
+// frame, the due Web Animations update steps, the root's and then its
+// frames', and the due animation callbacks in the same order, and the
+// focus's steps (focus_steps); then one rendering step and the asks left.
+// Each task and callback has its own microtask checkpoint.
 // `s_update_steps_ran` says whether the turn reached the open frame's
 // update steps.
 //
-// A window event runs what it queued at its end; a task's focus() into
-// another document, run from a timer or a message, queues the windows'
-// blur and focus (focus_page_move) with no event to run them. Run here,
-// they carry the window's focus into the document that took it
-// (focus_state_sync), whose element then matches :focus and draws its
-// ring, as in other browsers, without waiting for the person's next move.
+// A window event runs what it queued at its end; a focus() into another
+// document from a task or a flush queues the windows' blur and focus
+// (focus_page_move) with no event to run them. Run in the same turn
+// (focus_asks_now), or at the start of the next for one asked later in
+// the turn or with a constraint report waiting, they carry the window's
+// focus into the document that took it (focus_state_sync), whose element
+// then matches :focus and draws its ring, as in other browsers, without
+// waiting for the person's next move.
 static bool s_update_steps_ran;
 static bool script_turn(void)
 {
@@ -29209,6 +29281,14 @@ static bool script_turn(void)
     // candidate focused, as in Chrome.
     if (s_frames.open && !g.covered && autofocus_steps(clock))
         ran = true;
+    // The focus the task and the flush asked for reaches the window before
+    // the update steps' script reads it (focus_asks_now). Its inputs' tasks
+    // may have taken the page.
+    if (focus_asks_now(clock)) {
+        ran = true;
+        if (page_doc(&g.page) != doc || g.page.scripts == NULL)
+            return true;
+    }
     if (framing && yonder_scripts_web_animations_next(g.page.scripts) <= pass_ms(clock)) {
         int64_t step_began = task_begin(g.page.scripts);
         uint64_t given = g.page.tree_given;
@@ -35003,10 +35083,7 @@ static void follow_link_asked(int32_t link, way_ask_t ask, way_initiator_t by)
             os64_snprintf(url, sizeof(url), "%.*s#%s", (int)keep, g.page.way.url, name);
             (void)page_fragment(&g.page, url, os64_strcmp(url, g.page.way.url) == 0, true);
         }
-        if (verdict == OS64_PAGE_FRAGMENT)
-            scroll_to_node(request.anchor);
-        else
-            fragment_scroll(NULL, name);
+        fragment_scroll(name);
         os64_page_request_free(&request);
     } else if (script) {
         // A `javascript:` link is the page's own code in an address: it

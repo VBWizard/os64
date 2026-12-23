@@ -82,8 +82,55 @@ static void focus_autofocus_case(const char *how, const char *page, const char *
     loop_drop();
 }
 
+/* The same after `updates` rendering updates 500 ms apart, for a page
+ * whose timers move its fragment and insert a candidate after it is
+ * shown. */
+static void focus_autofocus_case_after(const char *how, const char *page, int updates, const char *want)
+{
+    char name[200];
+    loop_page(page);
+    bool arrived = loop_settle() && g.page.tree != NULL;
+    const char *got = "";
+    for (int i = 0; i < updates; i++)
+        got = focus_load_focused();
+    snprintf(name, sizeof(name), "autofocus (%s): %s", how, want[0] != '\0' ? "the candidate is focused" : "nothing is focused");
+    check(arrived && os64_streq(got, want), name);
+    if (!os64_streq(got, want))
+        printf("  focused '%s', wanted '%s'\n", got, want);
+    loop_drop();
+}
+
+/* THE ROOT'S TARGET follows its fragment after the arrival (page_target):
+ * a fragment navigation to an element refuses a candidate inserted after
+ * it, one that leaves the element lets the next candidate in, a traversal
+ * back to the entry before it does too, and pushState leaves the target
+ * as it was (the kit's af-target-chrome.json). */
+static void focus_autofocus_target_cases(void)
+{
+#define FA_LATE "setTimeout(function(){var i=document.createElement('input');i.id='late';i.autofocus=true;" \
+                "document.body.appendChild(i);},%d);"
+    char page[600];
+    snprintf(page, sizeof(page), "<p id=t>t</p><script>setTimeout(function(){location.hash='t';},600);" FA_LATE
+             "</script>", 1200);
+    focus_autofocus_case_after("a fragment navigation to an element, then a candidate", page, 8, "");
+    snprintf(page, sizeof(page), "<p id=t>t</p><script>location.hash='t';"
+             "setTimeout(function(){location.hash='';},600);" FA_LATE "</script>", 1200);
+    focus_autofocus_case_after("arrived at an element, the fragment cleared, then a candidate", page, 8, "late");
+    snprintf(page, sizeof(page), "<p id=t>t</p><script>location.hash='t';"
+             "setTimeout(function(){location.hash='nowhere';},600);" FA_LATE "</script>", 1200);
+    focus_autofocus_case_after("arrived at an element, a fragment naming none, then a candidate", page, 8, "late");
+    snprintf(page, sizeof(page), "<p id=t>t</p><script>location.hash='t';"
+             "setTimeout(function(){history.back();},600);" FA_LATE "</script>", 1200);
+    focus_autofocus_case_after("arrived at an element, a traversal back to none, then a candidate", page, 8, "late");
+    snprintf(page, sizeof(page), "<p id=t>t</p><script>setTimeout(function(){history.pushState(null,'','#t');},600);"
+             FA_LATE "</script>", 1200);
+    focus_autofocus_case_after("pushState to an element's fragment, then a candidate", page, 8, "late");
+#undef FA_LATE
+}
+
 static void focus_autofocus_cases(void)
 {
+    focus_autofocus_target_cases();
     // A page with no script: its binding is made for its autofocus.
     focus_autofocus_case("one", "<input id=a><input id=b autofocus>", "b");
     loop_page("<input id=a autofocus><p id=out></p>"

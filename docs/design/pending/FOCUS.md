@@ -368,6 +368,29 @@ open frame runs before the flush, where Chrome's reads the candidate. It
 is never flushed at an inline script, so a script after the element reads
 `activeElement` as the body (i04).
 
+The focus a flush asks for reaches the WINDOW before the animation frame
+callbacks too (`focus_asks_now`, after the flush in `script_turn`): the
+focus and blur asks the turn's task and the flush made are carried out
+and the inputs they queued run, so a frame's candidate brings the
+windows' `blur` and `focus`, then the frame's `focus` and `focusin`, and
+both documents' callbacks read the parent's `activeElement` the iframe
+and the frame's `hasFocus()` true, as Chrome 159 does (the kit's
+`af-fraf-chrome.json`, a frame's candidate and a parent's timer
+focusing the frame's field). A constraint report waiting holds every ask
+to the turn's end, where the report's own focus keeps its place among
+them; a form's reset and a navigation are always carried out there.
+
+A document's TARGET (HTML's target element, `Page.targeted`) is the
+element the fragment its address names now names, decided in one place
+(`page_target`) at every change of that fragment, root and frame alike:
+its arrival, a fragment navigation (a link, `location.hash`), and a
+traversal between its own entries. HTML scrolls to the fragment, and so
+sets the target, only at the first two; Chrome 159 moves it at the
+traversal too, and yonder does as Chrome. `pushState` and
+`replaceState` move the address and leave the target, in HTML and in
+Chrome (the kit's `af-target-chrome.json`). An empty fragment, `top`
+and a name naming nothing leave no target.
+
 HTML keeps one list and one AUTOFOCUS PROCESSED flag for the top-level
 document. yonder keeps each document's share in its binding and the flag
 on the root's `Page` (`Page.autofocus_processed`), so it lives exactly as
@@ -386,9 +409,9 @@ the flag, and a binding closes only because the flag is set.
 | A binding made after its document's parse began (`d_focus_gather`) | the candidates in the tree, in tree order | — | — |
 | No share holds a candidate | — | — | read, not changed |
 | A share holds a candidate and the flag is set | every share closed | closed | stays set |
-| The root's focused area is not the root document (an element of the root focused, or the focus in a frame), or the root's address named an element (`Page.targeted`) | every share closed | closed | set |
+| The root's focused area is not the root document (an element of the root focused, or the focus in a frame), or the root is targeted (`Page.targeted`) | every share closed | closed | set |
 | A frame's share whose document has an ancestor document of another origin (HTML's insertion steps ask it of every ancestor, and Chrome 159 refuses a frame of the top's origin nested in one of another: the kit's `af-nest-chrome.json`) | dropped | open | not changed |
-| A frame's share whose document, or a frame document above it, is targeted (its address named an element: a frame's `Page.targeted`) | dropped | open | not changed |
+| A frame's share whose document, or a frame document above it, is targeted (a frame's `Page.targeted`) | dropped | open | not changed |
 | A share whose candidates are all gone from the tree or have no focusable area | emptied, one by one | open | not changed |
 | A share's candidate with a focusable area found | the steps run on it, in a task | every share closed | set |
 | A frame removed or navigated | goes with its binding; the new document's binding starts open | — | not changed |
@@ -426,6 +449,14 @@ not in the tree.
 | A candidate in a frame of the root's origin nested in a frame of another origin | nothing | af-nest |
 | The same nested in a frame of the root's origin | it | af-nest |
 | A same-origin frame's address names an element of it | nothing | m6 (its frame row: the parent focused too) |
+| A fragment navigation to an element after the load, then a candidate a timer inserts | nothing | af-target |
+| Arrived at an element, then the fragment cleared, or set to a name naming nothing, then a candidate | the candidate | af-target |
+| Arrived at an element, a traversal back to the entry before it, then a candidate | the candidate | af-target |
+| `pushState` to an element's fragment, then a candidate | the candidate | af-target |
+| A same-origin frame's own fragment navigation to an element, then its candidate | nothing | af-target (the frame's own) |
+| A same-origin frame arrived at an element, its fragment cleared, then its candidate | the candidate | af-target (the frame's own) |
+| A same-origin frame's candidate, then both documents' first animation frame callbacks | the windows' `blur` and `focus`, the frame's `focus` and `focusin`, then the callbacks, each reading the parent's `activeElement` the iframe, the frame's the candidate and its `hasFocus()` true | af-fraf |
+| A parent's timer focuses the frame's field, then the callbacks | the same after the task, the call itself reading the split state (§ 10 Frames in F1) | af-fraf |
 | A page with a script host and no binding when its parse ends (`<script nomodule>` under the Modern Web) | the candidate | — |
 | Scripts off | nothing (§ 11) | — |
 | The Modern Web and frames both off | nothing (§ 11) | — |
@@ -520,8 +551,10 @@ the events (activeElement and the bits agree inside every handler):
   does not decide it (b11).
 - A script's `focus()` that moves the focus into another document, run
   from a timer or a message rather than inside a window event, carries
-  the window's focus there at the next turn (`script_turn` runs the
-  inputs `focus_page_move` queued, and `focus_state_sync` with them), so
+  the window's focus there after the task, before the turn's animation
+  frame callbacks (`focus_asks_now` runs the inputs `focus_page_move`
+  queued, and `focus_state_sync` with them; one asked later in the turn
+  waits for the next turn's start), so
   the field matches `:focus` and draws its ring without waiting for the
   person's next move (m8: every way into a frame's field shows it, in
   Chrome, same-origin and cross-origin).
@@ -803,11 +836,15 @@ SCRIPT's move into another document is queued: in the call the reached
 document's binding focuses the target without the window's word, so it
 sends nothing and lights only `:focus-within`, and its `activeElement`
 moves; the `blur` in the document left, the windows' events, and the
-target's `focus` and `focusin` with its `:focus` come at the next turn,
+target's `focus` and `focusin` with its `:focus` come after the task,
 in that order, when yonder runs the inputs `focus_to_dom` and
 `focus_page_move` queued and `focus_state_sync` gives the target its
-word. Until then a script reads a split state. DEBTS.md's row "A
-script's `focus()` into another document of the window is a turn late"
+word: in the same turn, before its animation frame callbacks
+(`focus_asks_now`), for a move a task or autofocus's flush asked for,
+and at the next turn's start for one asked later. Until then a script
+reads a split state. DEBTS.md's row "A
+script's `focus()` into another document of the window is completed
+after the call"
 is the record, with what each read answers; the one `change` such a move
 loses (one commit value, `g.commit_node`, for the whole window) has a row
 of its own.
@@ -901,8 +938,9 @@ leaves it out.
   editability inherited from above its parent is not read (§ 2).
 - **Keys at a control whose widget is hidden** go to the view and, not
   prevented, scroll the page (§ 3).
-- **A script's `focus()` into another document**: a turn late, its order
-  kept, and the `change` it loses (§ 10 Frames in F1); F3 pays both.
+- **A script's `focus()` into another document**: completed after the
+  task rather than inside the call, its order kept, and the `change` it
+  loses (§ 10 Frames in F1); F3 pays both.
 - **`:hover` and `:active`**: the existing row narrows to them.
 - **A `:focus-within` rule left of a combinator** restyles subtrees, the
   page's when it sits on the root (§ 6's honest cost).

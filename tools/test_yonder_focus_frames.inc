@@ -160,6 +160,58 @@ static void ff_remembered(bool modern)
     frames_load_drop();
 }
 
+/* A FRAME'S FOCUS BEFORE THE UPDATE STEPS' CALLBACKS (focus_asks_now): a
+ * same-origin frame's autofocus candidate, or (`by_timer`) the parent's
+ * timer focusing the frame's field, then the parent's and the frame's
+ * next animation frame callbacks. Each record is the parent's
+ * activeElement, the frame's activeElement and the frame's hasFocus(), at
+ * the frame's focus and focusin and at each callback; the windows' blur
+ * and focus are recorded by name. Chrome 159 (the kit's
+ * af-fraf-chrome.json): the windows' pair, the frame's focus and focusin,
+ * then both callbacks, each reading the frame element, the field and
+ * true. A timer's call reads the split state inside it (DEBTS.md, "A
+ * script's focus() into another document of the window is completed
+ * after the call").
+ * The Modern Web's DOM alone: the classic one has no contentDocument. */
+static void ff_raf(bool modern, bool by_timer)
+{
+    char name[200], what[200], child[900], body[900];
+    static const char frame_head[] = "<style>html,body{margin:0}input{display:block;height:24px;margin:0}</style>";
+    /* The frame keeps the recorder: its parse can come before the
+     * parent's scripts after FI_PARENT's have run. */
+    snprintf(body, sizeof(body), "%s",
+             by_timer ? "<script>setTimeout(function(){var fw=document.getElementById('a').contentWindow;fw.arm();"
+                        "fw.document.getElementById('f').focus();fw.S('after');},900);</script>"
+                      : "");
+    snprintf(child, sizeof(child),
+             "%s<input id=f%s><script>var P=parent;function I(e){return e?(e.id||e.tagName):'null'}"
+             "function S(t){P.L(t+':'+I(P.document.activeElement)+','+I(document.activeElement)+','+"
+             "document.hasFocus())}"
+             "function arm(){P.requestAnimationFrame(function(){S('top-raf')});"
+             "requestAnimationFrame(function(){S('frame-raf')})}"
+             "P.addEventListener('blur',function(){P.L('wblur')});"
+             "addEventListener('focus',function(){P.L('wfocus')});"
+             "document.addEventListener('focus',function(e){S('focus@'+I(e.target))},true);"
+             "document.addEventListener('focusin',function(e){S('focusin@'+I(e.target))},true);%s</script>",
+             frame_head, by_timer ? "" : " autofocus", by_timer ? "" : "arm();");
+    const char *how = by_timer ? "a timer focuses the frame's field" : "a frame's candidate";
+    Page *a = fi_page_around(body, "", "https://fixture.test/ff-raf", child, modern);
+    g.running = true;
+    g.view.cls = &kViewClass;
+    g.root.bounds = g.view.bounds;
+    forms_place();
+    for (int i = 0; i < 4; i++)
+        ff_rendering_update();
+    const char *want = by_timer ? "after:BODY,f,false|wblur|wfocus|focus@f:a,f,true|focusin@f:a,f,true|"
+                                  "top-raf:a,f,true|frame-raf:a,f,true"
+                                : "wblur|wfocus|focus@f:a,f,true|focusin@f:a,f,true|top-raf:a,f,true|frame-raf:a,f,true";
+    snprintf(what, sizeof(what), "%s: the focus reaches the window before the animation frame callbacks", how);
+    check(a != NULL && fi_out_is(want), ff_name(name, sizeof(name), modern, what));
+    if (a == NULL || !fi_out_is(want))
+        printf("  out: %s\n", probe_text_of("out"));
+    frames_load_drop();
+}
+
 /* AUTOFOCUS'S FLAG AND ITS REFUSALS across the tree (FOCUS.md § 4's
  * lifecycle table): a share refused for its origin sets nothing, the
  * root's focus alone is asked, the flag outlives the frame whose candidate
@@ -188,6 +240,25 @@ static void focus_frames_autofocus_round(bool modern)
     fake_answer(NULL, "https://fixture.test/ff-frag", 200, FI_HTML_TYPE, child);
     ff_case(modern, "a frame's address names an element of it", "", "https://fixture.test/ff-frag#t", child, "", "");
     ff_case(modern, "a frame's address names none", "", "https://fixture.test/ff-frag#nowhere", child, "", "f");
+    /* A frame's target follows its fragment after its load (page_target):
+     * its own fragment navigation to an element refuses a candidate
+     * inserted after it; arrived at an element, a fragment leaving it lets
+     * the next one in. */
+    snprintf(child, sizeof(child), "%s<p id=t>t</p><script>setTimeout(function(){location.hash='t';},600);"
+             "setTimeout(function(){var i=document.createElement('input');i.id='late';i.autofocus=true;"
+             "document.body.appendChild(i);},1200);</script>", frame_head);
+    ff_case_after(modern, "a frame's fragment navigation to an element, then its candidate", "",
+                  "https://fixture.test/ff-tgo", child, 8, "", "");
+    snprintf(child, sizeof(child), "%s<p id=t>t</p><script>setTimeout(function(){location.hash='';},600);"
+             "setTimeout(function(){var i=document.createElement('input');i.id='late';i.autofocus=true;"
+             "document.body.appendChild(i);},1200);</script>", frame_head);
+    fake_answer(NULL, "https://fixture.test/ff-tleave", 200, FI_HTML_TYPE, child);
+    ff_case_after(modern, "a frame arrived at an element, its fragment cleared, then its candidate", "",
+                  "https://fixture.test/ff-tleave#t", child, 8, "", "late");
+    if (modern) {
+        ff_raf(modern, false);
+        ff_raf(modern, true);
+    }
 }
 
 static void focus_frames_round(bool modern)
