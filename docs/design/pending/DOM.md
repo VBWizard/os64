@@ -242,8 +242,9 @@ to break what every consumer assumes:
   exception is a REOPEN's (html.h, A REOPEN: document.open() on a window's
   document): from the reopen parser's construction to its promote the
   verbs let the element go, so the host can empty the document, and while
-  it has none `doc->html` names the reopen's own `html`, unlinked, as it
-  does after any promote until the parse links it.
+  it has none (once a verb has changed its children) `doc->html` names
+  the reopen's own `html`, unlinked, as it does after any promote until
+  the parse links it. The promote is refused while an element is left.
   `doc->head` and `doc->body` are recomputed by the verbs when a child of
   `html` changes, by the standard's definitions of them.
 - **A form-owner record is cleared by the mutation that invalidates it,
