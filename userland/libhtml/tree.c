@@ -76,7 +76,9 @@ static void remove_index(os64_html_parser_t *p, HNodes *list, size_t i)
     if (i >= list->n || !h_work(p, list->n - i))
         return;
 
-    if (list->v[i])
+    if (p->declarative && list == &p->stack)
+        h_stack_leave(p, list->v[i]);
+    else if (list->v[i])
         d_ref(p->d, list->v[i], true, false);
     for (size_t j = i + 1; j < list->n; j++)
         list->v[j - 1] = list->v[j];
@@ -138,6 +140,21 @@ static bool template_open(os64_html_parser_t *p)
         if (!h_work(p, 1))
             return false;
         if (named(p->stack.v[i - 1], "template"))
+            return true;
+    }
+    return false;
+}
+/* Whether what is being parsed lands in a template's contents, a document
+ * that runs nothing: an ordinary template is open. A declarative one does
+ * not count, since what it holds goes into its host's shadow root, in the
+ * host's document. */
+static bool contents_open(os64_html_parser_t *p)
+{
+    for (size_t i = p->stack.n; i; i--) {
+        if (!h_work(p, 1))
+            return false;
+        const HNode *n = p->stack.v[i - 1];
+        if (named(n, "template") && !(p->declarative && h_declarative_template(n)))
             return true;
     }
     return false;
@@ -362,8 +379,13 @@ static void associate_form(os64_html_parser_t *p, HNode *n, HNode *parent)
 /* An element for `t`, or for a copy of `like` (a formatting element
  * reconstructed, whose clone takes its attributes), made complete before it
  * is linked, so the listener told of its insertion is told of an element
- * with its attributes (html.h, THE LISTENER). */
-static HNode *element_like(os64_html_parser_t *p, HToken *t, os64_html_ns_t ns, bool push, const HNode *like)
+ * with its attributes (html.h, THE LISTENER).
+ *
+ * `root` is the shadow root a declarative template made: the template
+ * takes it as its contents and goes on the open stack only, inserted
+ * nowhere (no tree holds it, so no form is its owner either). */
+static HNode *element_like(os64_html_parser_t *p, HToken *t, os64_html_ns_t ns, bool push, const HNode *like,
+                           HNode *root)
 {
     if (push && p->stack.n >= p->opt.max_depth) {
         h_refuse(p, OS64_HTML_TOO_DEEP);
@@ -403,6 +425,10 @@ static HNode *element_like(os64_html_parser_t *p, HToken *t, os64_html_ns_t ns, 
     }
     p->d->form_inputs += d_form_input(n);
     p->d->iframes += d_iframe(n);
+    if (root) {
+        n->template_contents = root;
+        return push_open(p, n) ? n : NULL;
+    }
     if (named(n, "template")) {
         n->template_contents = h_node(p, FRAGMENT);
         if (!n->template_contents)
@@ -448,7 +474,7 @@ static HNode *element_like(os64_html_parser_t *p, HToken *t, os64_html_ns_t ns, 
 }
 static HNode *element(os64_html_parser_t *p, HToken *t, os64_html_ns_t ns, bool push)
 {
-    return element_like(p, t, ns, push, NULL);
+    return element_like(p, t, ns, push, NULL, NULL);
 }
 static HNode *synthetic(os64_html_parser_t *p, const char *name)
 {
@@ -514,7 +540,7 @@ static HNode *clone(os64_html_parser_t *p, HNode *old, bool insert)
         t.type = H_START;
         t.name.s = (char *)old->name;
         t.name.len = h_len(old->name);
-        return element_like(p, &t, old->ns, true, old);
+        return element_like(p, &t, old->ns, true, old, NULL);
     }
     n = h_node(p, ELEMENT);
     if (!n)
@@ -903,11 +929,12 @@ void h_fragment_start(os64_html_parser_t *p)
 }
 /* A script is whole: where a host that runs scripts gets its turn (html.h,
  * THE PARSE THAT STOPS). One inside a template's contents is in a document
- * that runs nothing. The walk that finds that out is charged whether or not
- * this parse stops, so a document costs the same work however it is driven. */
+ * that runs nothing; one inside a declarative template's root is in its
+ * host's. The walk that finds that out is charged whether or not this parse
+ * stops, so a document costs the same work however it is driven. */
 static void script_done(os64_html_parser_t *p, HNode *script)
 {
-    if (!p->opt.scripting || template_open(p) || p->straight || p->status->refusal)
+    if (!p->opt.scripting || contents_open(p) || p->straight || p->status->refusal)
         return;
     h_ref_set(p, &p->script, script);
 }
@@ -938,6 +965,68 @@ static bool ascii_ci_equal(const char *s, const char *word)
         word++;
     }
     return *s == *word;
+}
+static const HAttr *token_attr(const HToken *t, const char *name)
+{
+    for (const HAttr *a = t->attrs; a; a = a->next)
+        if (h_eq(a->name, name))
+            return a;
+    return NULL;
+}
+/* "In head", a `template` start tag, in a parse that allows declarative
+ * shadow roots (html.h, os64_html_parse_fragment_declarative and
+ * os64_html_options_t.declarative). False: an ordinary template, nothing
+ * made, and the caller goes on to make one. True: the token is taken,
+ * which is one of three things. The root is made on the current node and
+ * the template is on the open stack holding it. Or the parse is refused
+ * before anything is made (TOO_DEEP, or the root's node could not be had).
+ * Or the parse is refused after the root was linked to its host, when the
+ * template's element could not be made or pushed. The root then stays
+ * linked to its host, empty: a refused fragment parse copies nothing out
+ * and frees its temporary document whole, host and root together, and a
+ * refused document parse hands over its document as far as it was built,
+ * this root included. A document
+ * parse tells the root's birth to the change log before anything else can
+ * fail; a fragment parse's temporary document has no reader to tell. The
+ * cheap tests come first, so a policy's `refused` is asked only of a
+ * template that passed them; the first, `p->stack.n < 2`, keeps the
+ * parse's own root from being the host (a fragment's context element,
+ * outside the parse, or a document's html element). A host this parser's
+ * arena does not own (a script moved it into another frame's document) is
+ * no declarative host, as os64_html_attach_shadow refuses one: the root
+ * would be made here and booked against this document while it hangs from
+ * a node of another, and the ordinary template that results is left out of
+ * that document as every later link of this parse under the host is. */
+static bool declarative_template(os64_html_parser_t *p, HToken *t)
+{
+    const HAttr *mode = token_attr(t, "shadowrootmode");
+    uint8_t options = !mode ? 0
+                      : ascii_ci_equal(mode->value, "open")   ? OS64_HTML_SHADOW_OPEN
+                      : ascii_ci_equal(mode->value, "closed") ? OS64_HTML_SHADOW_CLOSED
+                                                              : 0;
+    HNode *host = h_current(p);
+    if (!options || p->stack.n < 2 || host->shadow_root || !os64_html_valid_shadow_host(host) ||
+        !os64_html_owns_node(&p->d->pub, host) ||
+        (p->declarative->refused && p->declarative->refused(p->declarative->opaque, host)))
+        return false;
+    if (token_attr(t, "shadowrootdelegatesfocus"))
+        options |= OS64_HTML_SHADOW_DELEGATES_FOCUS;
+    if (token_attr(t, "shadowrootclonable"))
+        options |= OS64_HTML_SHADOW_CLONABLE;
+    if (token_attr(t, "shadowrootserializable"))
+        options |= OS64_HTML_SHADOW_SERIALIZABLE;
+    if (p->stack.n >= p->opt.max_depth) {
+        h_refuse(p, OS64_HTML_TOO_DEEP);
+        return true;
+    }
+    HNode *root = h_node(p, FRAGMENT);
+    if (!root)
+        return true;
+    d_shadow_link(p->d, host, root, options | OS64_HTML_SHADOW_DECLARATIVE);
+    if (!p->fragment_context)
+        d_shadow_attached(p->d, host);
+    element_like(p, t, HTML, true, NULL, root);
+    return true;
 }
 static void doctype(os64_html_parser_t *p, HToken *t)
 {
@@ -1637,7 +1726,9 @@ static bool process(os64_html_parser_t *p, HToken *t, HMode mode)
             return false;
         }
         if (start(t, "template")) {
-            if (!element(p, t, HTML, true))
+            bool made = p->declarative && declarative_template(p, t) ? !p->status->refusal
+                                                                      : element(p, t, HTML, true) != NULL;
+            if (!made)
                 return false;
 
             h_nodes_push(p, &p->formatting, NULL);
@@ -2488,7 +2579,7 @@ void h_tree(os64_html_parser_t *p, HToken *t)
 
     while (again && !p->status->refusal) {
         if (!h_work(p, 1))
-            return;
+            break;
 
         HNode *n = h_adjusted_current(p);
 
@@ -2506,4 +2597,8 @@ void h_tree(os64_html_parser_t *p, HToken *t)
 
         again = html ? process(p, t, p->mode) : foreign(p, t);
     }
+    /* The token's handlers have returned, and with them every local that
+     * named a template they popped (h_stack_leave). */
+    if (p->left_templates)
+        h_templates_free(p);
 }

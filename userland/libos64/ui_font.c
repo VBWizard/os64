@@ -523,6 +523,25 @@ int32_t os64_ui_draw_run(os64_ui_t *ui, void *run_ptr, os64_font_role_t role,
 	return x + advance;
 }
 
+int32_t os64_ui_draw_run_over(os64_ui_t *ui, void *run_ptr, os64_font_role_t role,
+                              os64_gui_surface_t *dst, os64_gui_rect_t clip,
+                              int32_t x, int32_t top_y, uint32_t fg, uint8_t alpha)
+{
+	os64_text_run_t *run = (os64_text_run_t *)run_ptr;
+	os64_text_run_view_t rv;
+	if (!run || os64_text_run_view(run, &rv) != OS64_FONT_OK)
+		return x;
+	os64_ui_font_metrics_t m;
+	os64_ui_font_metrics(ui, role, &m);
+	int32_t advance = px_ceil(rv.advance_x);
+	// The row cuts the glyphs as os64_ui_draw_run's does.
+	os64_gui_rect_t row = { clip.x, top_y, clip.w, m.row_h };
+	os64_gui_rect_t row_clip;
+	if (os64_rect_intersect(clip, row, &row_clip))
+		os64_text_draw_alpha(run, dst, row_clip, x, top_y + m.baseline, fg, alpha);
+	return x + advance;
+}
+
 // ── the public binding surface ──────────────────────────────────────────────
 
 os64_text_context_t *os64_ui_font_context(os64_ui_t *ui)

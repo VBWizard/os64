@@ -91,6 +91,10 @@ static inline uint8_t flow_alpha(uint32_t colour)
     return (uint8_t)(255 - (colour >> 24));
 }
 
+// The user agent's placeholder colour (flow_style_t.placeholder_color):
+// Chrome's grey for a text control's placeholder, #757575.
+#define FLOW_PLACEHOLDER_GREY 0x757575u
+
 // ── The computed style ──────────────────────────────────────────────────
 //
 // EVERY FIELD IS ONE CSS PROPERTY'S COMPUTED VALUE, in the property's own
@@ -288,12 +292,35 @@ typedef enum {
     FLOW_USER_SELECT_CONTAIN, FLOW_USER_SELECT_ALL,
 } flow_user_select_t;
 
+// `appearance` (CSS UI 4 § 7.2): none, auto, then the compatibility
+// keywords, each kept as written and drawn as auto.
+typedef enum {
+    FLOW_APPEARANCE_NONE = 0, FLOW_APPEARANCE_AUTO, FLOW_APPEARANCE_SEARCHFIELD,
+    FLOW_APPEARANCE_TEXTAREA, FLOW_APPEARANCE_CHECKBOX, FLOW_APPEARANCE_RADIO,
+    FLOW_APPEARANCE_MENULIST, FLOW_APPEARANCE_LISTBOX, FLOW_APPEARANCE_METER,
+    FLOW_APPEARANCE_PROGRESS_BAR, FLOW_APPEARANCE_BUTTON, FLOW_APPEARANCE_TEXTFIELD,
+    FLOW_APPEARANCE_MENULIST_BUTTON,
+} flow_appearance_t;
+
+// Who draws a text field's box (FORMS_PAINT.md § 6), decided once its
+// style is: nobody here (FLOW_FIELD_NONE: not a text field this applies
+// to, and the face's widget draws its whole look), the native well
+// (FLOW_FIELD_WELL: the painter draws it in place of the box the style
+// declares, with that style's background and border colour and its shadows
+// and backdrop filter, but its own 1px edge and 2px corners), or the CSS
+// box (FLOW_FIELD_BOX: frame() draws it, as any box's). In both of the
+// last two the widget paints its content alone.
+typedef enum { FLOW_FIELD_NONE = 0, FLOW_FIELD_WELL, FLOW_FIELD_BOX } flow_field_t;
+
 typedef enum { FLOW_SEPARATE = 0, FLOW_COLLAPSE_BORDERS } flow_border_collapse_t;
 typedef enum { FLOW_CAPTION_TOP = 0, FLOW_CAPTION_BOTTOM } flow_caption_side_t;
 typedef enum { FLOW_TABLE_AUTO = 0, FLOW_TABLE_FIXED } flow_table_layout_t;
 typedef enum { FLOW_FLOAT_NONE = 0, FLOW_FLOAT_LEFT, FLOW_FLOAT_RIGHT } flow_float_t;
 typedef enum { FLOW_CONTENT_BOX = 0, FLOW_BORDER_BOX } flow_box_sizing_t;
 typedef enum { FLOW_REPEAT = 0, FLOW_REPEAT_X, FLOW_REPEAT_Y, FLOW_NO_REPEAT } flow_repeat_t;
+// What a background picture is placed against (Backgrounds 3 § 3.5). Kept
+// to be read back; every layer is drawn as SCROLL (DEBTS.md).
+typedef enum { FLOW_ATTACH_SCROLL = 0, FLOW_ATTACH_FIXED, FLOW_ATTACH_LOCAL } flow_attachment_t;
 typedef enum { FLOW_FIT_LENGTHS = 0, FLOW_FIT_COVER, FLOW_FIT_CONTAIN } flow_bg_fit_t;
 // A box a layer is placed in or cut to; NO_CLIP is a mask's clip that cuts
 // to nothing (Masking 1 § 7.5), never a background's.
@@ -614,6 +641,30 @@ typedef struct {
     int32_t nname, nduration, ndelay, neasing, niterations, ndirection, nfill, npaused;
 } flow_animations_t;
 
+// Each `transition-*` longhand's list as computed (TRANSITIONS.md): what
+// each transition names (`text` NULL for `none`, which is only ever the
+// list's one item; `all` and a name libgarb reads in its lowercase
+// spelling, any other name as written), durations and delays in
+// milliseconds, easings, and whether a discrete property transitions
+// (`allow-discrete`). A list whose count is 0 stands for the property's
+// initial value, one item long. `runs`: some item's name is not `none`
+// (`all`, a known name or an unknown one: it may say yes for a list whose
+// names name nothing) and its combined duration (`max(duration, 0) +
+// delay`) is above 0, each list repeated to `transition-property`'s
+// length. A style without it starts no transition: at a style change an
+// element whose new style lacks it and that has no live transition record
+// is compared no further, while one with a live record is visited whatever
+// its new style says, since that record may be cancelled (TRANSITIONS.md
+// § 3, § 5).
+typedef struct {
+    const flow_name_t *property;
+    const double *duration, *delay;
+    const garb_easing_t *easing;
+    const bool *allow_discrete;
+    int32_t nproperty, nduration, ndelay, neasing, nbehavior;
+    bool runs;
+} flow_transitions_t;
+
 // One animation, the `i`th `animation-name` names: each list repeated to
 // that list's length or cut to it (Values 4's coordinated lists).
 typedef struct {
@@ -683,14 +734,16 @@ typedef struct {
 } flow_bg_size_t;
 
 // Each background property's list (§ 3.1). The images say how many layers
-// there are; a shorter list is repeated to fill them, a longer one cut.
+// there are; a shorter list is repeated to fill them, a longer one cut. A
+// mask's lists have no attachment (NULL, 0).
 typedef struct {
     const flow_bg_image_t *image;
     const flow_repeat_t *repeat;
     const flow_length_t *x, *y;
     const flow_bg_size_t *size;
     const flow_edge_t *origin, *clip;
-    int32_t nimage, nrepeat, nx, ny, nsize, norigin, nclip;
+    const flow_attachment_t *attachment;
+    int32_t nimage, nrepeat, nx, ny, nsize, norigin, nclip, nattachment;
 } flow_backgrounds_t;
 
 // How a mask layer is laid onto the layers below it (Masking 1 § 7.8):
@@ -736,6 +789,11 @@ typedef struct {
     // headline does to let its background show through. Decorations,
     // shadows' currentColor and everything else still take `color`.
     uint32_t fill;
+    // The colour a text control's placeholder is drawn in (its ::placeholder,
+    // FORMS_PAINT.md): the user agent's grey unless a rule for it says
+    // otherwise. Only an <input> or a <textarea> has one; it is the initial
+    // value on every other box, and is not inherited.
+    uint32_t placeholder_color;
     bool has_background;            // false = transparent
     uint32_t background;            // a colour
     // An author declaration, a sheet's or the style attribute's, gives the
@@ -745,6 +803,12 @@ typedef struct {
     // keeps a `<button>` from being the face's own button
     // (STYLED_BUTTONS.md § 2). Not inherited.
     bool author_box;
+    // `appearance` (flow_appearance_t), not inherited; auto on a form
+    // control by the chapter's sheet. What it changes is drawn by `field`.
+    uint8_t appearance;
+    // Who draws a text field's box (flow_field_t), from the element, its
+    // appearance and author_box. Not a property; not inherited.
+    uint8_t field;
     // Which of `background`, `border_color` and `fill` the page wrote as
     // currentColor (FLOW_CURRENT_*): resolved against this element's colour
     // above, and kept so that a child taking them by `inherit` — or, for
@@ -912,6 +976,9 @@ typedef struct {
     // style's and living as long as it does, and `will-change`'s
     // FLOW_WILL_* bits.
     flow_animations_t animations;
+    // Transitions (TRANSITIONS.md): the `transition-*` lists, the style's
+    // and living as long as it does.
+    flow_transitions_t transitions;
     uint8_t will_change;
     // Not a property: of FLOW_WILL_*, what an animation that is current or
     // in effect animates (Web Animations 1 § 5.6) — which acts as if
@@ -930,8 +997,9 @@ typedef struct {
     // over everything painted in it (flow_visitor_t.outline), and taking no
     // room (flow_outline_rect). The width is the computed one (CSS UI 4 §
     // 3.2), kept whatever the style, so `inherit` passes it on; a style of
-    // none draws nothing, the width ignored (§ 3.3). `auto` is drawn solid,
-    // and `outline_auto` says it was asked for. The colour's currentColor, and its `auto`,
+    // none draws nothing, the width ignored (§ 3.3). `auto` keeps the style
+    // solid and sets `outline_auto`, which a painter draws as its focus
+    // ring, whatever the width. The colour's currentColor, and its `auto`,
     // are the element's colour (current_colours). Not inherited.
     flow_unit_t outline_width, outline_offset;
     flow_border_style_t outline_style;
@@ -1094,6 +1162,21 @@ typedef struct {
     // layout is the page at, on the face's clock in milliseconds.
     const struct flow_timeline *timeline;
     uint64_t now_ms;
+    // TRANSITIONS.md § 6. A layout is a style change event for the page's
+    // CSS transitions when its caller hands it the tree on screen
+    // (`transitions_from`), whose styles are each element's before-change
+    // style: it starts, reverses and cancels transitions by Transitions 1's
+    // rules (§ 5). NULL, and it starts, reverses and cancels none, carrying
+    // the running ones as they are. Either way it needs `timeline`.
+    // `animations_off` is the face's animations turned off: CSS animations
+    // do not run (their records carried on as they are, so they run on
+    // from their starts when turned on again), and every transition
+    // finishes at once, a new one born finished; the face that turns them
+    // off clears `ticks` too. And
+    // `transitions_finish` finishes every running transition at once, at
+    // `now_ms` (a change of zoom, § 14 Q1).
+    const struct flow_tree *transitions_from;
+    bool animations_off, transitions_finish;
     // The page's script effects on `node` (garb_effect_t), in composite
     // order (the order their animations were made), as `*out` and how
     // many; NULL, or 0, for none. They are laid over its CSS animations whether or not a
@@ -1183,13 +1266,16 @@ struct flow_box {
     os64_gui_rect_t overflow;
     // How far past `overflow` what it or anything in it paints may reach,
     // in pixels, on each side in CSS's side order: its shadows and its
-    // outline, which are in no box's overflow, and the glyph ink,
+    // outline (flow_outline_ink, the focus ring's white edge included),
+    // which are in no box's overflow, and the glyph ink,
     // decorations and marker shapes the painter draws past it. A group that composites the box
     // must hold it, so this is AT LEAST that far: never less, and more
     // where a shadow paints nothing it is counted for (the bounds
     // contract, PILE3.md § Transforms, the painter, Booked).
     int32_t ink[4];
-    // Content box in the same frame coordinates as rect; set for box nodes.
+    // Content box in the same frame coordinates as rect; set for box nodes
+    // and for an atomic inline (a replaced element, a control, an
+    // inline-block), its border and padding as its line measured them.
     os64_gui_rect_t content;
     int32_t baseline;               // LINE, TEXT, ATOMIC, MARKER: the line's
     // TEXT, MARKER: the fragment's run, owned by the tree, and its bytes.
@@ -1740,9 +1826,77 @@ bool flow_timeline_at(const flow_timeline_t *t, int32_t i, flow_css_animation_t 
 // `clock`, written into the timeline the page shows, whose tree reads it at
 // once and whose next layouts carry it on, leaving it alone when
 // animation-play-state changes — the script answers that itself (CSS
-// Animations 2: the change pauses or plays the CSSAnimation). False when
-// no animation has that id.
+// Animations 2: the change pauses or plays the CSSAnimation). A
+// transition's id is driven by its CSSTransition (TRANSITIONS.md § 7, A
+// script's CSSTransition): its clock from then on is the script's, a
+// pending one has its start, and a canceled clock is a cancel made at
+// `start_ms` where its local time had reached `hold_ms` — CANCELLED
+// there, wherever that is, applying nothing from then on; one the host
+// finished, or one cancelled, stays as it is, and one that ended by its
+// own clock is moved. False when no animation has that id.
 bool flow_timeline_drive(flow_timeline_t *t, uint64_t id, const flow_css_clock_t *clock);
+// CSS transitions on the timeline (TRANSITIONS.md § 7). A transition a
+// layout starts is PENDING, at its local time 0, until a frame gives it its
+// start: at a frame, before the frame's layout or tick, the face hands the
+// timeline the page shows the frame's time, which every pending
+// transition takes as its start, written in place (the tree shown reads it
+// at once, as flow_timeline_drive's clock). The value at that time is the
+// one already shown, so nothing jumps. True when one was pending.
+bool flow_timeline_ready(flow_timeline_t *t, uint64_t frame_ms);
+// After the frame's update step (the events, TRANSITIONS.md § 8): every
+// transition cancelled, or finished by `frame_ms`, is marked seen, and the
+// next layout leaves it out; what it counts is counted then.
+void flow_timeline_settle(flow_timeline_t *t, uint64_t frame_ms);
+// When the timeline's transitions next owe a frame, seen or not: at once
+// (`now_ms`) while one is pending, or cancelled or finished and not yet
+// settled; else the soonest end of one running (a clock a script holds,
+// or runs back, has none ahead); FLOW_NEVER with none.
+uint64_t flow_timeline_transitions_due(const flow_timeline_t *t, uint64_t now_ms);
+// Whether the timeline holds a transition pending or running, which is
+// what the counts' `live` says above 0, found without counting them all.
+bool flow_timeline_transitions_live(const flow_timeline_t *t);
+// What the timeline's transitions have done since the page's first
+// timeline, carried from timeline to timeline as its record ids are:
+// started (born finished among them), finished and cancelled, as the
+// frames' updates saw them; and how many are pending or running now.
+typedef struct {
+    uint64_t started, born_finished, finished, cancelled;
+    int32_t live;
+} flow_transition_counts_t;
+void flow_timeline_transition_counts(const flow_timeline_t *t, flow_transition_counts_t *out);
+// The timeline's transitions, for their events (TRANSITIONS.md § 8), in
+// composite order: elements as the layout met them, which is tree order,
+// those it did not meet (each record cancelled with it) after them; each
+// element's by the style change event that made it, then by its
+// longhand's name. Each with
+// its id, the same through every layout it lives through; its element;
+// its longhand's name (the timeline's bytes, good while it is); its state
+// as recorded, so a running one past its end still says RUNNING and its
+// clock tells; whether a frame's update has seen it finished or cancelled
+// (flow_timeline_settle); when the style change event that made it was;
+// whether that event made it finished (yonder's animations off), when its
+// start is the change's time less its delay and duration; whether it has
+// a start (a pending one has none, nor one cancelled while pending), and
+// its clock on the face's: while `paused` the local time it holds, else
+// the time its local time was 0 at and its rate (a script's
+// CSSTransition may hold it, seek it or change its rate); its delay, its
+// active duration (the reversing factor in it) and its timing function;
+// and when it was cancelled.
+typedef enum {
+    FLOW_TRANSITION_PENDING, FLOW_TRANSITION_RUNNING, FLOW_TRANSITION_FINISHED, FLOW_TRANSITION_CANCELLED
+} flow_transition_state_t;
+typedef struct {
+    uint64_t id;
+    const os64_html_node_t *node;
+    const char *property;
+    uint32_t property_len;
+    flow_transition_state_t state;
+    bool reported, born_finished, started, paused;
+    double made_ms, start_ms, hold_ms, rate, delay_ms, active_ms, cancel_ms;
+    garb_easing_t easing;
+} flow_css_transition_t;
+int32_t flow_timeline_transitions(const flow_timeline_t *t);
+bool flow_timeline_transition_at(const flow_timeline_t *t, int32_t i, flow_css_transition_t *out);
 
 #define FLOW_NEVER UINT64_MAX
 // When the page next shows another value than the layout at its time
@@ -1795,8 +1949,9 @@ int32_t flow_motion_entries(const flow_tree_t *tree, os64_gui_rect_t view, flow_
                             flow_motion_entry_t *out, int32_t cap);
 // One animation of the `entry`th element flow_motion_entries lists, the
 // `anim`th in composite order, said for a record of what a page started:
-// whether it is a script's effect (element.animate and the like) or a CSS
-// animation, and its name; its timing, and whether it is held (paused, or
+// whether it is a script's effect (element.animate and the like), a CSS
+// transition or a CSS animation, and its name (a transition's is its
+// longhand's, not NUL-terminated); its timing, and whether it is held (paused, or
 // a playback rate of 0: a script's effect by its own clock, a CSS animation
 // by its record, which a play state and a script's pause() both set) with,
 // for a script's effect, its local time at the layout's time, which may be
@@ -1809,7 +1964,7 @@ int32_t flow_motion_entries(const flow_tree_t *tree, os64_gui_rect_t view, flow_
 // not tick, the layout's time and none: INFINITY), and the tree's layout
 // time and last tick, all on the page's clock in milliseconds.
 typedef struct {
-    bool script;
+    bool script, transition;
     flow_name_t name;
     flow_animation_t timing;
     bool held;
@@ -1841,6 +1996,15 @@ bool flow_motion_describe(const flow_tree_t *tree, const flow_env_t *env, int32_
 bool flow_motion_tick(flow_tree_t *tree, uint64_t now, flow_point_t scroll,
                       void (*mark)(void *ctx, const flow_box_t *box, os64_gui_rect_t r), void *ctx,
                       bool *moved);
+// What `box` of `tree` paints when what it draws changes and its place does
+// not, handed to `mark` in page coordinates at `scroll` as a tick's marks
+// are: its overflow grown by its ink and cut to its clip, spread by every
+// filter it is drawn through and taken out through every matrix
+// (flow.c § WHAT A CHANGE PAINTS, WHERE THE PAGE SHOWS IT). Nothing for a
+// box not painted. For a host that draws into a box itself (a text field's
+// widget), so its edit marks what the page shows of it.
+void flow_box_marks(const flow_tree_t *tree, const flow_box_t *box, flow_point_t scroll,
+                    void (*mark)(void *ctx, const flow_box_t *box, os64_gui_rect_t r), void *ctx);
 // Each element the tree's last taken tick (flow_motion_tick) changed,
 // handed to `each` once per longhand its animations set (`prop`, a
 // garb_prop_t), with its node and its pseudo-element (a garb_pseudo_t, 0
@@ -2028,10 +2192,34 @@ os64_gui_rect_t flow_decoration_rect(const flow_box_t *box, uint32_t line);
 // grown on every side by the outline's offset and then its width, the
 // outline the ring between that and the border box grown by the offset
 // alone — or, where a negative offset would make it smaller, twice the
-// width each way, about the box's middle (§ 3.5). False for a box that draws none: no width, a style of none, or a
-// box that paints no frame of its own (a text, a line, an inline box's
-// piece — whose outline is booked).
+// width each way, about the box's middle (§ 3.5). An inline box's piece
+// has a ring of its own, round the piece; one ring round all of an inline
+// box's pieces is booked (DEBTS). False for a box that draws none: no
+// width, a style of none, or a box that paints no frame of its own and is
+// no inline box's piece (a text, a line, a marker).
 bool flow_outline_rect(const flow_box_t *box, os64_gui_rect_t *out);
+
+// `outline-style: auto` as a painter draws it (FOCUS.md § 6): Chrome's
+// focus ring, two tones, a `dark` ring in the outline's colour with a
+// `light` ring of white outside it, 2px and 1px at the zoom `tree` was
+// laid out at (flow_env_t.zoom, 0 for 100%), in device pixels: the zoom
+// the box's ink is measured at, so a painter asking the tree for the ring
+// paints it inside that ink whatever zoom its own view has. `at` is the
+// dark ring's outer edge: the border box on a text field (a control with a field
+// look), the outline's rect (flow_outline_rect) on anything else, pushed
+// out to lie wholly outside the border box on a replaced control whose
+// widget is drawn over its box. `extent` is `at` grown by the light ring:
+// every pixel the ring paints. False for a box with no `auto` outline.
+typedef struct {
+    os64_gui_rect_t at, extent;
+    int32_t dark, light;
+} flow_focus_ring_t;
+bool flow_focus_ring(const flow_tree_t *tree, const flow_box_t *box, flow_focus_ring_t *out);
+// Every pixel `box`'s outline paints in `tree`: the focus ring's extent
+// for `auto`, flow_outline_rect's rect for any other style. What a box's
+// ink, and a walk for the outlines a view meets, measure; false for a box
+// that draws none.
+bool flow_outline_ink(const flow_tree_t *tree, const flow_box_t *box, os64_gui_rect_t *out);
 
 // Where a LINE of a block with an ellipsis (flow_box_t.ellipsis) ends in
 // it (CSS Overflow 4 § 4.1), in the line's coordinates: off when the
@@ -2186,6 +2374,27 @@ int32_t flow_scroller_for(const flow_tree_t *tree, const os64_html_node_t *node)
 // wider than the view — as Firefox and Chrome reveal a fragment. Each is
 // held to its range; the page's own scroll is the face's.
 void flow_scroll_reveal(flow_tree_t *tree, const flow_box_t *box);
+// Where an edge of what is revealed goes in what holds it, on one axis
+// (CSSOM View's ScrollLogicalPosition; the block axis is y and the inline
+// axis x, as libflow lays out horizontal-tb left to right).
+typedef enum { FLOW_REVEAL_START, FLOW_REVEAL_CENTER, FLOW_REVEAL_END, FLOW_REVEAL_NEAREST } flow_reveal_align_t;
+// The scroll position, on one axis, that shows the span b0..b1 of a
+// container's content in its view of `view` from `at`, aligned by `how`
+// (CSSOM View's "determine the scroll-into-view position"): START puts b0
+// at the view's start, END b1 at its end, CENTER the span's middle at the
+// view's; NEAREST leaves a span that shows, or that covers the whole view,
+// where it is, and otherwise aligns the edge that is out when the span
+// fits and the other edge when it does not. Not held to any range.
+int64_t flow_reveal_axis(int64_t at, int64_t view, int64_t b0, int64_t b1, flow_reveal_align_t how);
+// flow_scroll_reveal's walk with an alignment on each axis
+// (Element.scrollIntoView), showing `within` (a rectangle in `box`'s border
+// box, from its top left; NULL for the whole box): every scroll container
+// `box` is in, innermost first, each asked to show it where the ones inside
+// have moved it, each held to its range; with `nearest`, the innermost
+// alone (scrollIntoView's `container: "nearest"`). The page's own scroll
+// is the face's, by flow_reveal_axis over where the walk left the box.
+void flow_scroll_reveal_aligned(flow_tree_t *tree, const flow_box_t *box, const os64_gui_rect_t *within,
+                                flow_reveal_align_t block, flow_reveal_align_t inline_axis, bool nearest);
 // The innermost scroll container whose scrolling moves `box`, or -1: its
 // containing blocks', which a scroll container's own box is not — asked of
 // one, this answers the container it is in. A wheel goes here when it is
@@ -2278,11 +2487,29 @@ void flow_visit(const flow_tree_t *tree, os64_gui_rect_t viewport, flow_point_t 
 // it between paints; or wholly, for one laying what it kept or painting
 // nothing of the group — the opens and closes of the groups inside still
 // come, and nothing else.
+// `scratch`, when not NULL, is where a walk with an `open` works out every
+// group's bounds; when NULL, busy with a walk this one runs inside, or
+// unable to grow, the walk allocates storage of its own and frees it at
+// its end.
 typedef enum {
     FLOW_INSIDE_VIEW = 0,
     FLOW_INSIDE_ALL,
     FLOW_INSIDE_NONE,
 } flow_inside_t;
+// Storage a group walk keeps between walks (flow_visitor_t.scratch), so
+// that a face painting one document many times allocates for its groups'
+// bounds only when the document's layers outgrow it. Zeroed is empty;
+// flow_walk_scratch_release frees what it holds. A face keeps one per
+// document it paints, since one document's walk may run inside another's
+// (a frame's, from its parent's paint); a walk handed a scratch another
+// walk is using finds it `busy` and allocates its own.
+typedef struct {
+    void *bounds;                   // a rect for each layer
+    void *open;                     // the stack of open groups, a slot for each layer
+    int32_t cap;                    // layers each holds
+    bool busy;                      // a walk is using it
+} flow_walk_scratch_t;
+void flow_walk_scratch_release(flow_walk_scratch_t *s);
 typedef struct {
     void (*visit)(void *ctx, const flow_box_t *box);
     void (*open)(void *ctx, const flow_box_t *box, os64_gui_rect_t bounds);
@@ -2290,6 +2517,7 @@ typedef struct {
     void *ctx;
     void (*outline)(void *ctx, const flow_box_t *box);
     flow_inside_t (*inside)(void *ctx, const flow_box_t *box);
+    flow_walk_scratch_t *scratch;
 } flow_visitor_t;
 
 void flow_visit_groups(const flow_tree_t *tree, os64_gui_rect_t viewport, flow_point_t scroll,
@@ -2528,6 +2756,10 @@ bool flow_computed_styled(const flow_computed_t *c);
 // `prop` past the table.
 size_t flow_computed_text(const flow_computed_t *c, int32_t prop, char *out, size_t cap);
 void flow_computed_free(flow_computed_t *c);
+// An easing as the computed style writes it (a keyword when it was one,
+// else the function), like snprintf: the length the whole text needs,
+// what fits written.
+size_t flow_easing_text(const garb_easing_t *e, char *out, size_t cap);
 
 #pragma GCC visibility pop
 

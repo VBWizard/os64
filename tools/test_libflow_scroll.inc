@@ -259,6 +259,81 @@ static void scroll_cases(void)
         sheeted_close(&q);
     }
 
+    // scrollIntoView's alignments (flow_reveal_axis), one axis: a span that
+    // shows, or covers the view, stays for nearest; one out before the view
+    // goes to the start when it fits and to the end when it does not; one
+    // out after it the other way about.
+    expect("scroll: reveal axis, start, end and centre",
+           flow_reveal_axis(10, 100, 300, 340, FLOW_REVEAL_START) == 300 &&
+               flow_reveal_axis(10, 100, 300, 340, FLOW_REVEAL_END) == 240 &&
+               flow_reveal_axis(10, 100, 300, 340, FLOW_REVEAL_CENTER) == 270, NULL);
+    expect("scroll: reveal axis, nearest",
+           flow_reveal_axis(0, 100, 20, 60, FLOW_REVEAL_NEAREST) == 0 &&
+               flow_reveal_axis(50, 100, 0, 300, FLOW_REVEAL_NEAREST) == 50 &&
+               flow_reveal_axis(50, 100, 30, 70, FLOW_REVEAL_NEAREST) == 30 &&
+               flow_reveal_axis(50, 100, 0, 120, FLOW_REVEAL_NEAREST) == 20 &&
+               flow_reveal_axis(50, 100, 120, 170, FLOW_REVEAL_NEAREST) == 70 &&
+               flow_reveal_axis(50, 100, 120, 260, FLOW_REVEAL_NEAREST) == 120, NULL);
+
+    // The aligned walk in a container with no bars: a 50x40 target at
+    // 500,600 in a 300x200 view.
+    static const struct {
+        const char *name;
+        flow_reveal_align_t block, inline_axis;
+        int32_t x, y;
+    } kAligned[] = {
+        {"scroll: aligned, block start and inline nearest", FLOW_REVEAL_START, FLOW_REVEAL_NEAREST, 250, 600},
+        {"scroll: aligned, block end", FLOW_REVEAL_END, FLOW_REVEAL_NEAREST, 250, 440},
+        {"scroll: aligned, centre on both", FLOW_REVEAL_CENTER, FLOW_REVEAL_CENTER, 375, 520},
+        {"scroll: aligned, inline start", FLOW_REVEAL_START, FLOW_REVEAL_START, 500, 600},
+    };
+    for (size_t k = 0; k < sizeof(kAligned) / sizeof(kAligned[0]); k++) {
+        sheeted_open(&q, "<!doctype html><style>body{margin:0}"
+                         "#s{position:relative;width:300px;height:200px;overflow:hidden}"
+                         "#t{position:absolute;left:500px;top:600px;width:50px;height:40px}"
+                         "#fill{width:2000px;height:2000px}</style>"
+                         "<div id=s><div id=fill></div><div id=t></div></div>",
+                     400, 600);
+        t = flow_layout(q.doc, q.page, 400, &q.env);
+        const flow_box_t *target = box_with_id(t, q.doc->document, "t");
+        flow_scroll_reveal_aligned(t, target, NULL, kAligned[k].block, kAligned[k].inline_axis, false);
+        flow_point_t at = flow_scroll_at(t, 0);
+        expect(kAligned[k].name, target != NULL && at.x == kAligned[k].x && at.y == kAligned[k].y, NULL);
+        // Nearest on both with the target shown moves nothing.
+        if (k == 0) {
+            flow_scroll_reveal_aligned(t, target, NULL, FLOW_REVEAL_NEAREST, FLOW_REVEAL_NEAREST, false);
+            flow_point_t again = flow_scroll_at(t, 0);
+            expect("scroll: aligned, nearest leaves a shown target", again.x == at.x && again.y == at.y, NULL);
+            // A part of the box: its bottom 10 rows, shown at the view's top.
+            os64_gui_rect_t part = {0, 30, 50, 10};
+            flow_scroll_reveal_aligned(t, target, &part, FLOW_REVEAL_START, FLOW_REVEAL_NEAREST, false);
+            expect("scroll: aligned, a rectangle within the box", flow_scroll_at(t, 0).y == 630, NULL);
+        }
+        flow_free(t);
+        sheeted_close(&q);
+    }
+
+    // `nearest`: the innermost container alone moves.
+    sheeted_open(&q, "<!doctype html><style>body{margin:0} div{overflow:hidden;position:relative}"
+                     "#o{width:200px;height:200px} #i{width:300px;height:1000px}"
+                     "#t{position:absolute;top:700px;width:10px;height:10px}</style>"
+                     "<div id=o><div id=pad style='height:500px'></div><div id=i>"
+                     "<div style='height:3000px'></div><div id=t></div></div></div>",
+                 400, 600);
+    t = flow_layout(q.doc, q.page, 400, &q.env);
+    const flow_box_t *deep = box_with_id(t, q.doc->document, "t");
+    int32_t inner_i = deep != NULL ? flow_box_scroller(deep) : -1;
+    int32_t outer_i = inner_i >= 0 ? flow_box_scroller(flow_scroller(t, inner_i)) : -1;
+    flow_scroll_reveal_aligned(t, deep, NULL, FLOW_REVEAL_START, FLOW_REVEAL_NEAREST, true);
+    expect("scroll: aligned with nearest moves the innermost container alone",
+           inner_i >= 0 && outer_i >= 0 && flow_scroll_at(t, inner_i).y == 700 && flow_scroll_at(t, outer_i).y == 0,
+           NULL);
+    flow_scroll_reveal_aligned(t, deep, NULL, FLOW_REVEAL_START, FLOW_REVEAL_NEAREST, false);
+    expect("scroll: aligned without it moves the outer too", outer_i >= 0 && flow_scroll_at(t, outer_i).y == 500,
+           NULL);
+    flow_free(t);
+    sheeted_close(&q);
+
     // Nested: the inner box's content moves by both.
     sheeted_open(&q, "<!doctype html><style>body{margin:0} p{margin:0}"
                      ".s{overflow:auto} #o{height:100px} #i{height:50px}</style>"

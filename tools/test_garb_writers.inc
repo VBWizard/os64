@@ -799,6 +799,11 @@ static const struct {
     {"a::BEFORE", "a::before"},
     {"a:hover::before:focus", "a:hover::before:focus"},
     {"::placeholder", "::placeholder"},
+    // The prefixed placeholder is written as it was named, its case folded,
+    // as Chrome serializes it.
+    {"a::-webkit-input-placeholder", "a::-webkit-input-placeholder"},
+    {"a::-WEBKIT-Input-Placeholder", "a::-webkit-input-placeholder"},
+    {"a::placeholder, a::-webkit-input-placeholder", "a::placeholder, a::-webkit-input-placeholder"},
     {"a ::first-line", "a ::first-line"},
     {"::slotted(.x)", "::slotted(.x)"},
     {"a::slotted(b.c)", "a::slotted(b.c)"},

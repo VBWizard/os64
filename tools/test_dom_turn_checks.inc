@@ -156,6 +156,16 @@ static void dom_turn_check_cases(void)
     dom_script(&f, "box.replaceChild(e,box.firstChild);", "turn checks: an image carried in by replaceChild");
     check(!turn_poll(&f, true, &node, &visited) && visited > 0,
           "turn checks: replaceChild from another document makes the next check walk");
+    /* A picture's source that changes what it offers chooses again for each
+     * wrapped img after it, so the next check walks. */
+    dom_script(&f, "var pic=document.createElement('picture');var src=document.createElement('source');"
+               "src.srcset='clean';var pi=document.createElement('img');pi.src='clean';"
+               "pic.append(src,pi);document.body.appendChild(pic);", "turn checks: a picture with a wrapped img");
+    while (turn_poll(&f, true, &node, &visited)) {}
+    check(!turn_poll(&f, true, &node, &visited) && visited == 0, "turn checks: quiet before a source change");
+    dom_script(&f, "src.srcset='pending';", "turn checks: the source's srcset changed");
+    check(!turn_poll(&f, true, &node, &visited) && visited > 0,
+          "turn checks: a picture source's change makes the next check walk");
 
     /* The canvas damage visit walks the canvases that may have something to
      * tell: a new context's whole bitmap until it is painted, then a drawn
@@ -257,8 +267,8 @@ static void dom_turn_check_cases(void)
     /* A provider with no answers makes every pass, as before. */
     provider.answers = NULL;
     os64_dom_set_images(f.binding, &provider);
-    check(!turn_poll(&f, false, &node, &visited) && visited == 7 &&
-          !turn_poll(&f, false, &node, &visited) && visited == 7,
+    check(!turn_poll(&f, false, &node, &visited) && visited == 8 &&
+          !turn_poll(&f, false, &node, &visited) && visited == 8,
           "turn checks: with no answers every pass walks the images");
 
     /* A listener removed under a dispatch is swept from its record when the

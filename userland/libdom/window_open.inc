@@ -1289,27 +1289,13 @@ os64_js_status_t os64_dom_window_opened(os64_dom_t *top, os64_dom_link_t parent,
 typedef struct {
     os64_dom_link_t link;
     const os64_dom_window_message_t *message;
-    os64_dom_arrival_refusal_t *refusal;
-    bool refused;
-    bool unpacked;             /* the pack became a record: the lanes it names opened here */
+    DArrival arrival;
 } Arrival;
 
-/* The event the message's task fires, made in the task: its source the
- * handle for the link it came by, its data the pack read in the target's
- * realm and its ports those the pack carried (each lane opened by the
- * unpack, and landed once the event exists), or messageerror with the rule
- * broken when the bytes are no pack (or, rule 0, when the read threw
- * something a page may catch). A pack that breaks a lane's rule sets the
- * refusal's `lane`; one that made no record, its `unread`. */
-static JSValue arrival_make(os64_dom_t *dom, JSContext *ctx, void *arg)
+JSValue d_arrival_event(os64_dom_t *dom, JSContext *ctx, DArrival *a, JSValueConst source)
 {
-    Arrival *a = arg;
-    bool parent = window_top(dom) && a->link == dom->parent_link;
-    JSValue source = d_handle(dom, ctx, a->link, parent);
-    if (JS_IsException(source)) return source;
     DUnpackRefusal broke = {0};
-    DLaneSource lanes = {.link = a->link, .introducer = a->message->introducer};
-    DClone *clone = d_clone_unpack(dom, ctx, a->message->pack, a->message->pack_length, &lanes, &broke);
+    DClone *clone = d_clone_unpack(dom, ctx, a->pack, a->pack_length, a->lanes, &broke);
     a->unpacked = clone != NULL;
     a->refusal->lane = broke.rule == D_UNPACK_LANE;
     JSValue data = JS_EXCEPTION, ports = JS_UNDEFINED;
@@ -1319,18 +1305,15 @@ static JSValue arrival_make(os64_dom_t *dom, JSContext *ctx, void *arg)
         if (JS_IsException(ports)) {
             JS_FreeValue(ctx, data);
             d_clone_free(dom->engine, clone);
-            JS_FreeValue(ctx, source);
             return JS_EXCEPTION;
         }
     } else if (broke.rule == D_UNPACK_NONE) {
-        JS_FreeValue(ctx, source);
         return JS_EXCEPTION;
     }
     const char *type = "message";
     if (!clone || JS_IsException(data)) {
         if (clone && !d_exception_catchable(ctx)) {
             d_clone_free(dom->engine, clone);
-            JS_FreeValue(ctx, source);
             return JS_EXCEPTION;
         }
         if (clone) JS_FreeValue(ctx, JS_GetException(ctx));
@@ -1342,11 +1325,22 @@ static JSValue arrival_make(os64_dom_t *dom, JSContext *ctx, void *arg)
     }
     /* A message from another window carries no post time over the pipe, so
      * it is stamped at its arrival here (CLOCKS.md § 4). */
-    JSValue event = d_message_event_new(dom, ctx, type, data, a->message->origin, source, ports, 0);
+    JSValue event = d_message_event_new(dom, ctx, type, data, a->origin, source, ports, 0);
     /* Only a message's ports land: a messageerror's record is freed, which
      * gives up the ports it carried, as its read reached them or not. */
     if (!JS_IsException(event) && !a->refused) d_clone_land(ctx, clone);
     d_clone_free(dom->engine, clone);
+    return event;
+}
+
+/* A window's message: its source the handle for the link it came by. */
+static JSValue arrival_make(os64_dom_t *dom, JSContext *ctx, void *arg)
+{
+    Arrival *a = arg;
+    bool parent = window_top(dom) && a->link == dom->parent_link;
+    JSValue source = d_handle(dom, ctx, a->link, parent);
+    if (JS_IsException(source)) return source;
+    JSValue event = d_arrival_event(dom, ctx, &a->arrival, source);
     JS_FreeValue(ctx, source);
     return event;
 }
@@ -1380,11 +1374,14 @@ os64_dom_arrival_t os64_dom_window_message(os64_dom_t *dom, os64_dom_link_t link
     }
     if (!os64_dom_listens(dom, "message") && !os64_dom_listens(dom, "messageerror"))
         return OS64_DOM_ARRIVAL_UNHEARD;
-    Arrival a = {.link = link, .message = message, .refusal = refusal};
+    DLaneSource lanes = {.link = link, .introducer = message->introducer};
+    Arrival a = {.link = link, .message = message,
+                 .arrival = {.pack = message->pack, .pack_length = message->pack_length, .origin = message->origin,
+                             .lanes = &lanes, .refusal = refusal}};
     os64_js_status_t status = d_host_dispatch(dom, NULL, NULL, "message", arrival_make, &a, NULL, outcome);
-    refusal->unread = !a.unpacked;
+    refusal->unread = !a.arrival.unpacked;
     if (status != OS64_JS_OK) return OS64_DOM_ARRIVAL_FAILED;
-    return a.refused ? OS64_DOM_ARRIVAL_ERROR : OS64_DOM_ARRIVAL_MESSAGE;
+    return a.arrival.refused ? OS64_DOM_ARRIVAL_ERROR : OS64_DOM_ARRIVAL_MESSAGE;
 }
 
 void os64_dom_pack_free(uint8_t *pack)

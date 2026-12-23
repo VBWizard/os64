@@ -61,9 +61,10 @@ typedef enum {
 /* A MESSAGEPORT CROSSES A LINK ON A LANE (WINDOW_OPEN.md § WO.6, as built).
  * A lane is a number the HOST gives, unique on its link for the link's
  * life and never 0, whose low bit is the role of the side that asked for
- * it (0 the opener, 1 the opened window), so the two sides never give the
- * same one. A pack names the lane of each port it carries in its transfer
- * slot; from then on what either end of the pair posts goes on that lane
+ * it (0 the opener, 1 the opened window; on a worker's link, dom/workers.h,
+ * 0 the owner, 1 the worker), so the two sides never give the same one. A
+ * pack names the lane of each port it carries in its transfer slot; from
+ * then on what either end of the pair posts goes on that lane
  * (PORT_POST), and the end that is closed, given up or whose document goes
  * says so once (PORT_CLOSE). A port's message waiting for it when it
  * crosses goes behind the record that names its lane, in the same ask:
@@ -195,11 +196,15 @@ os64_dom_arrival_t os64_dom_window_message(os64_dom_t *dom, os64_dom_link_t link
 /* A pack the host took with OS64_DOM_LINK_OK, freed from any thread. */
 void os64_dom_pack_free(uint8_t *pack);
 
-/* THE LANES (WINDOW_OPEN.md § WO.6, as built). Each runtime keeps the lanes
- * its documents' ports hold: the cluster's, or a binding's of its own
- * without one, reached through any of its bindings. The host's calls below
- * are made from its page loop with the engine idle, as the message calls
- * are; each answers nothing for a binding that is NULL. */
+/* THE LANES (WINDOW_OPEN.md § WO.6, as built; a worker's link's, WORKERS.md
+ * § W3, as built). Each runtime keeps the lanes its documents' ports hold:
+ * the cluster's, or a binding's of its own without one (a worker's),
+ * reached through any of its bindings. Each lane is told to the host
+ * through the provider of its link's kind: the windows provider's `link`,
+ * or the workers provider's. The host's calls below are made from its page
+ * loop with the engine idle, as the message calls are, and for a worker's
+ * binding from the worker's loop on its thread; each answers nothing for a
+ * binding that is NULL. */
 
 /* At most this many lanes a link carries in one runtime: a post that would
  * open more refuses with DataCloneError, and a lane arriving past it is
@@ -240,10 +245,11 @@ void os64_dom_link_ended(os64_dom_t *dom, os64_dom_link_t link);
  * were closed, given up or departed, which can happen in a collection,
  * where no host may be called. A read of one number. */
 size_t os64_dom_lanes_owed(const os64_dom_t *dom);
-/* The PORT_CLOSEs owed, asked of `dom`'s provider now. A lane whose close
- * the host answers FULL stays owed, and every one does while the provider
- * cannot be entered (its document departed, its cluster poisoned or
- * recovering): the drain or a later settle tells them. */
+/* The PORT_CLOSEs owed, asked now, each of the provider of its lane's
+ * kind (a window's link's or a worker's). A lane whose close the host
+ * answers FULL stays owed, and every one of a kind does while that kind's
+ * provider cannot be entered (its document departed, its cluster
+ * poisoned or recovering): the drain or a later settle tells them. */
 void os64_dom_lanes_settle(os64_dom_t *dom);
 /* How many lanes of `link` this runtime holds, for the host's record. */
 size_t os64_dom_lanes_live(const os64_dom_t *dom, os64_dom_link_t link);

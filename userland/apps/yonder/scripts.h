@@ -31,6 +31,7 @@
 #include "census.h"
 #include "script_job.h"
 #include "storage.h"
+#include "worker.h"
 
 typedef struct yonder_scripts yonder_scripts_t;
 bool yonder_scripts_finalization_pending(const yonder_scripts_t *);
@@ -213,7 +214,10 @@ typedef struct {
     os64_dom_view_provider_t view;
     os64_dom_computed_provider_t computed;
     // innerText's facts (given `opaque`); zeroed, innerText is textContent.
+    // The generation of the style they come from (given `opaque`), which
+    // keys the focus step; zeroed, the step judges every time it runs.
     os64_dom_text_style_provider_t text_style;
+    os64_dom_style_generation_t style_generation;
     os64_dom_image_provider_t images;
     os64_dom_draw_image_fn draw_image_observer;
     // The media elements' host (dom/media.h), with its own opaque; zeroed,
@@ -292,11 +296,16 @@ typedef struct {
     // options struct says; no server dates a page to 1970).
     const char *referrer;
     int64_t last_modified;
-    // What has focus, given `opaque` (os64_dom_options_t.focus): the
-    // element focused in this page's document, or NULL, and whether the
-    // page has the focus (yonder's: whether it is the page on screen).
-    // NULL: nothing has, and neither has it.
+    // The window's word on the focus, given `opaque`
+    // (os64_dom_options_t.focus): the element of this page's document the
+    // focus is inside when the binding's own focus names none (a frame's
+    // element), or NULL, and whether the page has the focus (yonder's:
+    // whether it is on the focus chain). NULL: neither has it.
     bool (*focus)(void *opaque, const os64_html_node_t **focused);
+    // Whether `change` is owed as the focus leaves `node` (`leaving`), or
+    // the value to judge it by, kept as the focus takes `node`
+    // (os64_dom_options_t.commit). NULL: never owed.
+    bool (*commit)(void *opaque, const os64_html_node_t *node, bool leaving);
     // The JS ledger (yonder.conf's `ledger`, os64_js_ledger_*): started on
     // the runtime when it is made, with a profile sampled every
     // ledger_sample_ticks of its clock when asked.
@@ -309,6 +318,10 @@ typedef struct {
     // opaque, given to the host's binding and to each frame member's.
     // Zeroed, window.open answers null for a new window.
     os64_dom_windows_t windows;
+    // The workers a script starts (dom/workers.h), with the provider's own
+    // opaque, given to the host's binding and to each frame member's.
+    // Zeroed, a Worker hears `error` and nothing else.
+    os64_dom_workers_t workers;
     // A window a script's window.open started (WINDOW_OPEN.md § 6), asked
     // with `opaque` at each top document's runtime, before any author
     // script: true for such a window, with its parent link
@@ -321,12 +334,28 @@ typedef struct {
     // links filed under its frames are severed then, whatever becomes of
     // each frame's own ending. NULL tells nothing.
     void (*retiring)(void *opaque, const yonder_scripts_t *root);
+    // The element of this page's document the window's keyboard focus
+    // stands for, or NULL, asked with `opaque` (a frame's member asks with
+    // its own document) when the document's binding is made, which takes
+    // it with no events (os64_dom_focus_adopt): a binding made after the
+    // person focused a field knows where the focus is. NULL asks nothing.
+    const os64_html_node_t *(*keyboard_at)(void *opaque);
+    // The window's word on whether this page's document has the system's
+    // focus, asked with `opaque` as keyboard_at is, when the document's
+    // binding is made and before keyboard_at: a binding born while the
+    // window is without the focus is
+    // told so before it takes the keyboard's element
+    // (os64_dom_window_focus), so it lights no :focus and sends no focus
+    // events until the word comes. NULL: born holding it.
+    bool (*window_word)(void *opaque);
 } yonder_scripts_options_t;
 
 // Where every realm's console writes (os64_js_install_output's handle),
 // for the hosts made from now on: 1 unless this is called. libjs ends a
 // page's scripts at a write that fails, so the handle must take writes.
 void yonder_scripts_console(int32_t handle);
+// That handle, which a worker's console writes to as well.
+int32_t yonder_scripts_console_handle(void);
 
 // The script engine's stack, out of yonder's window thread's `stack` bytes
 // (SCRIPT_STACK.md § 5): what is left above layout's headroom, which shares
@@ -477,6 +506,9 @@ bool yonder_frame_message_fire(yonder_frame_t *frame, os64_js_outcome_t *out);
 bool yonder_frame_window_message(yonder_frame_t *frame, os64_dom_link_t link,
                                  const os64_dom_window_message_t *message, os64_dom_arrival_t *arrival,
                                  os64_dom_arrival_refusal_t *refusal, os64_js_outcome_t *out);
+// A worker's item, run as yonder_scripts_worker_item runs one in the
+// frame's member.
+bool yonder_frame_worker_item(yonder_frame_t *frame, yonder_worker_item_t *item, os64_js_outcome_t *out);
 bool yonder_frame_animation_fire(yonder_frame_t *frame, uint64_t now, uint64_t frame_us, os64_js_outcome_t *out);
 bool yonder_frame_web_animations_update(yonder_frame_t *frame, uint64_t now, uint64_t frame_us,
                                         os64_js_outcome_t *out);
@@ -709,6 +741,36 @@ bool yonder_scripts_pointer_active(const yonder_scripts_t *);
 os64_js_status_t yonder_scripts_dispatch(yonder_scripts_t *scripts, const os64_html_node_t *node,
                                          const os64_dom_event_t *event, bool *prevented,
                                          os64_js_outcome_t *outcome);
+// A person's move of the focus in the page's document, `how` at `node`
+// (os64_dom_focus_at), as a task of the page's: true when one ran, which is
+// when it is counted and judged.
+// A page with no runtime makes one only for an on<type> attribute naming
+// focus, blur or change. yonder_frame_focus_fire is the same in a frame's
+// document, as a task of the frame's.
+bool yonder_scripts_focus(yonder_scripts_t *scripts, const os64_html_node_t *node, os64_dom_focus_how_t how,
+                          os64_js_outcome_t *outcome);
+bool yonder_frame_focus_fire(yonder_frame_t *frame, const os64_html_node_t *node, os64_dom_focus_how_t how,
+                             os64_js_outcome_t *outcome);
+// The page's focused element (os64_dom_focused), or NULL; false when the
+// page has no live runtime, which keeps no focus to follow.
+bool yonder_scripts_focused(const yonder_scripts_t *scripts, const os64_html_node_t **focused);
+// The window's word on whether the page's document has the focus
+// (os64_dom_window_focus): true when the change ran a task, its focused
+// element's focus and focusin or blur and focusout, which is then counted
+// and judged. yonder_frame_window_focus is the same in a frame's document.
+bool yonder_scripts_window_focus(yonder_scripts_t *scripts, bool has, os64_js_outcome_t *outcome);
+bool yonder_frame_window_focus(yonder_frame_t *frame, bool has, os64_js_outcome_t *outcome);
+// The window's word as the page's binding holds it
+// (os64_dom_window_has_focus); false with no live runtime.
+bool yonder_scripts_window_has(const yonder_scripts_t *scripts);
+// The focus's part of the rendering update (os64_dom_focus_step): true
+// when it let the focused element go in a task, counted and judged as a
+// task is. yonder_frame_focus_step is the same in a frame's document.
+bool yonder_scripts_focus_step(yonder_scripts_t *scripts, os64_js_outcome_t *outcome);
+bool yonder_frame_focus_step(yonder_frame_t *frame, os64_js_outcome_t *outcome);
+// A key the window took for the page (os64_dom_key_seen): this document's
+// press flag cleared. Each document keeps its own; the window tells each.
+void yonder_scripts_key_seen(yonder_scripts_t *scripts);
 // Whether `type` could be heard. Before the page has a runtime, whether an
 // on<type> attribute in the document names it, looked at once per tree
 // version.
@@ -799,6 +861,14 @@ const char *yonder_scripts_message_kind(const yonder_scripts_t *scripts);
 bool yonder_scripts_window_message(yonder_scripts_t *scripts, os64_dom_link_t link,
                                    const os64_dom_window_message_t *message, os64_dom_arrival_t *arrival,
                                    os64_dom_arrival_refusal_t *refusal, os64_js_outcome_t *out);
+// What one of the document's workers sent it (worker.h's items: a message,
+// an error its global did not cancel, its end), run now as one task of
+// the host's document and judged as a message's task is; an error the
+// document does not cancel either is a FAILED line on its record. True
+// when a task ran; a message nobody hears, or a host with no binding,
+// runs none. A message's `unread` and `lane_broken` are set from its
+// arrival, for the caller's yonder_workers_ran.
+bool yonder_scripts_worker_item(yonder_scripts_t *scripts, yonder_worker_item_t *item, os64_js_outcome_t *out);
 // The page's idle callbacks (os64_dom_idle_next/_run): when one may run,
 // on yonder_now_ms' clock (0: now; UINT64_MAX: none), and one run as one
 // task, which the binding refuses while the page has a task of its own
@@ -983,6 +1053,10 @@ bool yonder_scripts_view_due(const yonder_scripts_t *scripts, uint64_t now);
 // schedule's wake for a frame's owed view step. YONDER_NEVER's value,
 // UINT64_MAX, for a host with none.
 uint64_t yonder_scripts_view_due_at(const yonder_scripts_t *scripts);
+// Whether the view's events are owed whatever the view does
+// (os64_dom_view_owed: a scrollIntoView promise waits on the step), so the
+// loop offers the root's step as a deadline.
+bool yonder_scripts_view_owed(const yonder_scripts_t *scripts);
 // INTERSECTION OBSERVATIONS (INTERSECTION_OBSERVER.md; dom.h): how many
 // targets the page observes and whether one waits for its first
 // observation; the step, which runs no script, true when entries wait;

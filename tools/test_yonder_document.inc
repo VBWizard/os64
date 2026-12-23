@@ -136,12 +136,12 @@ static void document_focus_case(void) {
         "setTimeout(function(){seen.push(document.activeElement.id,document.hasFocus());"
         "document.getElementById('out').textContent=seen.join('|')},10)</script>");
     check(loop_settle() && g.page.tree!=NULL,"document: the page arrives");
-    /* The window's next turn: the focus its widgets took is followed. */
     inputs_run();
     now_ms=200;
-    check(script_turn() && document_out_is("true|true|true|field|true"),
+    check(script_turn() && document_out_is("true|true|false|field|true"),
         "document: the body before anything has focus, and the window's focus while the page arrives; "
-        "the focused input once the window carried out the focus() a script asked for");
+        "the input focused as focus() returns, and still focused once the window has followed");
+    check(g.ui.focus==probe_field("field")->w,"document: the window follows the focus to the input's widget");
     loop_drop();
 }
 

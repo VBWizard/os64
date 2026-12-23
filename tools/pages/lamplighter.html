@@ -131,6 +131,22 @@ h1{margin:0;font-size:34px;letter-spacing:1px;color:var(--gold);
          animation:sweep 4s linear infinite}
 .lantern .candle{position:absolute;inset:30%;border-radius:50%;animation:glow 1.2s ease-in-out infinite alternate}
 @keyframes glow{from{background-color:#ffd54f}to{background-color:#ff5252}}
+/* Beacons: lamps out on the rocks, lit by the lamp a dotted line joins
+   them to. A link is a strip from one tile's centre turned towards the
+   other's; the spark is a strip as long, slid along it from behind its
+   start (Web Animations), a glow at its leading end, seen only while it
+   runs. */
+.lamp.beacon{border-radius:50%;box-shadow:inset 0 0 0 3px #3a5490}
+/* A lamp worker's flame: a glow over the lit lamp, scaled by the flicker
+   its worker composed (Web Animations). */
+.flame{position:absolute;inset:34%;border-radius:50%;background:radial-gradient(circle,#fffbe6 0 30%,#ffcf5c 55%,#ffcf5c00 72%);display:none}
+.lamp.lit .flame{display:block}
+.link{position:absolute;height:3px;margin-top:-1px;transform-origin:0 50%;pointer-events:none;
+      background:repeating-linear-gradient(90deg,#7d8db0aa 0 6px,#0000 6px 12px)}
+.link.lit{background:repeating-linear-gradient(90deg,#ffcf5cdd 0 6px,#0000 6px 12px)}
+.spark{position:absolute;left:0;top:0;width:100%;height:100%;opacity:0}
+.spark::after{content:"";position:absolute;right:-6px;top:-5px;width:13px;height:13px;border-radius:50%;
+      background:radial-gradient(circle,#fffbe6 0 25%,#ffcf5c 45%,#ffcf5c00 70%)}
 #banner{position:absolute;left:10%;right:10%;top:36%;padding:14px;text-align:center;border-radius:12px;
         background:#0b1630e6;border:2px solid var(--gold);font-size:22px;z-index:9;display:none}
 #banner small{display:block;font-size:15px;color:var(--dim);margin-top:6px}
@@ -217,7 +233,16 @@ h1{margin:0;font-size:34px;letter-spacing:1px;color:var(--gold);
       } },
     turncolour: { name: 'a colour moving inside a turning box', from: 'kept drawings',
       look: 'Each lantern turns on its post while the candle inside glows gold to red and back: the glow never freezes while the lantern turns. Light every lamp and press F: the meter holds up, the turning rays laid from what was kept.',
-      check: function () { return midway('background-color', 'rgb(255, 0, 0)', 'rgb(0, 0, 255)') === 'rgb(128, 0, 128)'; } }
+      check: function () { return midway('background-color', 'rgb(255, 0, 0)', 'rgb(0, 0, 255)') === 'rgb(128, 0, 128)'; } },
+    workers: { name: 'dedicated workers', from: 'Workers W1',
+      look: 'Every lamp is a worker of its own: a lit flame flickers to a pattern and a rhythm its worker made, out of step with the rest. Bump a boat and every lamp\'s worker is terminated: all the flames go out at once, and new workers stand in.',
+      check: function () { return workerProbe.answered; } },
+    workerfetch: { name: 'importScripts and fetch in a worker', from: 'Workers W2',
+      look: 'A lamp\'s worker imports its wick (a script) and fetches its oil before it lights: a lamp lights only once its worker has both.',
+      check: function () { return workerProbe.fetched; } },
+    workerports: { name: 'MessagePorts between workers', from: 'Workers W3',
+      look: 'The beacons out on the rocks cannot be reached. Light the lamp a dotted line joins one to: a spark runs along the line and the beacon lights itself, the flame handed from worker to worker over a MessagePort. One beacon hands its flame on to another.',
+      check: function () { return workerProbe.passed; } }
   };
 
   // What `read` says of a probe of class `cls` of its own, so a check
@@ -257,7 +282,9 @@ h1{margin:0;font-size:34px;letter-spacing:1px;color:var(--gold);
   // lies on, and `halo` puts a breathing glow round the tower. Steering
   // into a whirlpool (`whirls`) sends the keeper back as a boat does;
   // `lens` sets the tower's lens turning. Lanterns block the way as rocks
-  // do.
+  // do. A level with `beacons` gives every lamp a worker (the lamp
+  // workers, below), and each beacon is lit by the lamp or beacon it is
+  // joined `from`, whose worker hands it the flame over a MessagePort.
   var LEVELS = [
     { name: 'First Light', shows: ['aspect', 'conic', 'cssanim', 'waapi'],
       start: [0, 7], tower: [11, 0],
@@ -301,15 +328,101 @@ h1{margin:0;font-size:34px;letter-spacing:1px;color:var(--gold);
       lanterns: [[3, 1], [8, 3], [1, 6], [6, 5]],
       whirls: [[6, 2], [11, 5]],
       fog: [[0, 4, 1]],
-      lanes: [{ row: 2, dur: 10000, dir: 1, boats: [0, 0.5] }, { row: 6, dur: 9000, dir: -1, boats: [0.2, 0.7] }] }
+      lanes: [{ row: 2, dur: 10000, dir: 1, boats: [0, 0.5] }, { row: 6, dur: 9000, dir: -1, boats: [0.2, 0.7] }] },
+    { name: 'Beacon Chain', shows: ['workers', 'workerfetch', 'workerports'],
+      start: [0, 7], tower: [11, 0],
+      lamps: [[3, 2], [9, 1], [5, 5], [7, 6]],
+      beacons: [{ at: [6, 0], from: [3, 2] }, { at: [10, 4], from: [6, 0] }, { at: [2, 6], from: [5, 5] }],
+      rocks: [[5, 0], [7, 0], [6, 1], [9, 4], [11, 4], [10, 3], [10, 5], [1, 6], [3, 6], [2, 5], [2, 7]],
+      fog: [[9, 1, 1]],
+      lanes: [{ row: 3, dur: 10000, dir: 1, boats: [0, 0.5] }, { row: 6, dur: 9000, dir: -1, boats: [0.2, 0.7] }] }
   ];
+
+  // THE LAMP WORKERS. One source, made a data: address, runs in every
+  // lamp of a level with beacons. `init` imports the wick (a script of its
+  // own, which gives `flame`), keeps the oil's address, and takes the
+  // ports the page gives it: the one its flame arrives on, the one it
+  // hands its flame on along, either or both. `light`, or a flame
+  // arriving, fetches the oil, says the lamp is lit, hands the flame on
+  // after a pause the page draws a spark through, and composes the lamp's
+  // flicker: eight brightnesses from the wick and a rhythm of its own,
+  // sent once for the page to run as an animation. Not a message a
+  // flicker: in yonder a style changed at every message is a layout at
+  // every message. A fetch that fails says the lamp is dry.
+  var LAMP_WORKER = [
+    'var out = null, lit = false, oil = "";',
+    'onmessage = function (e) {',
+    '  var d = e.data, i = 0;',
+    '  if (d.cmd === "init") {',
+    '    importScripts(d.wick);',
+    '    oil = d.oil;',
+    '    if (d.hasIn) e.ports[i++].onmessage = function (m) { if (m.data === "flame") kindle("passed"); };',
+    '    if (d.hasOut) out = e.ports[i++];',
+    '  } else if (d.cmd === "light") kindle("keeper");',
+    '};',
+    'function kindle(how) {',
+    '  if (lit) return;',
+    '  lit = true;',
+    '  fetch(oil).then(function (r) { return r.text(); }).then(function (text) {',
+    '    postMessage({ lit: true, how: how, oil: text.length });',
+    '    if (out) { postMessage({ passing: true }); setTimeout(function () { out.postMessage("flame"); }, 700); }',
+    '    var steps = [];',
+    '    for (var i = 0; i < 8; i++) steps.push(flame());',
+    '    postMessage({ flicker: steps, beat: 900 + Math.random() * 900 });',
+    '  }, function () { postMessage({ dry: true }); });',
+    '}'
+  ].join('\n');
+  var WICK = 'function flame() { return 0.72 + Math.random() * 0.28; }';
+  var OIL = 'Whale oil, one measure, for one lamp.';
+  // The worker, its wick and its oil are data: addresses, which a worker
+  // may be started from and may read on any page, one opened as a local
+  // file too: a local page's blob: addresses have an opaque origin, which
+  // stops the level in yonder and in Chrome alike, at different steps
+  // (DEBTS.md).
+  var urls = null;
+  function dataURL(text, type) { return 'data:' + type + ',' + encodeURIComponent(text); }
+  function workerURLs() {
+    if (!urls && typeof Worker === 'function' && typeof MessageChannel === 'function')
+      urls = { lamp: dataURL(LAMP_WORKER, 'text/javascript'), wick: dataURL(WICK, 'text/javascript'),
+               oil: dataURL(OIL, 'text/plain') };
+    return urls;
+  }
+
+  // The self-check's three worker rows, from a probe of two lamp workers
+  // joined by a channel, run once at the start so the rows read on every
+  // level: the first answered (W1), it lit with the oil it fetched and
+  // flickered with the wick it imported (W2), and the second lit from the
+  // flame the first handed it over their port (W3). Both are terminated
+  // once the second lights, or after ten seconds.
+  var workerProbe = { answered: false, fetched: false, passed: false };
+  function probeWorkers() {
+    var u = workerURLs();
+    if (!u) return;
+    try {
+      var a = new Worker(u.lamp), b = new Worker(u.lamp), ch = new MessageChannel(), oiled = false;
+      var end = function () { a.terminate(); b.terminate(); };
+      a.onmessage = function (e) {
+        workerProbe.answered = true;
+        if (e.data.lit) oiled = e.data.oil === OIL.length;
+        if (e.data.flicker) workerProbe.fetched = oiled;
+      };
+      b.onmessage = function (e) { if (e.data.lit && e.data.how === 'passed') { workerProbe.passed = true; end(); } };
+      a.postMessage({ cmd: 'init', wick: u.wick, oil: u.oil, hasOut: true }, [ch.port1]);
+      b.postMessage({ cmd: 'init', wick: u.wick, oil: u.oil, hasIn: true }, [ch.port2]);
+      a.postMessage({ cmd: 'light' });
+      setTimeout(end, 10000);
+    } catch (e) {}
+  }
 
   function cs(el, prop) { return el ? getComputedStyle(el).getPropertyValue(prop).trim() : ''; }
   function place(el, x, y) { el.style.left = (x * 100 / COLS) + '%'; el.style.top = (y * 100 / ROWS) + '%'; }
   function tile(cls, x, y) { var d = document.createElement('div'); d.className = 'tile ' + cls; place(d, x, y); arena.appendChild(d); return d; }
   function store(key, value) { try { if (value === undefined) return localStorage.getItem(key); localStorage.setItem(key, value); } catch (e) {} return null; }
 
-  var at = 0, level, keeper, pos, lamps, rocks, whirls, fogs, lanes, moves, done, beam;
+  var at = 0, level, keeper, pos, lamps, rocks, whirls, fogs, lanes, moves, done, beam, links = [];
+  // The lamp workers' generation: a message from an older one, terminated
+  // with its level or by a boat, is not heard.
+  var generation = 0;
   // Whether any boat's animation clock has moved since its last frame,
   // each lane's against its own last sample (the self-check's Web
   // Animations row).
@@ -322,6 +435,8 @@ h1{margin:0;font-size:34px;letter-spacing:1px;color:var(--gold);
     // outlives its element in a browser, so a lane removed while its
     // animation runs is kept, and visited, for the page's life.
     if (lanes) lanes.forEach(function (lane) { if (lane.anim) lane.anim.cancel(); });
+    // And its lamp workers, which would otherwise run for the page's life.
+    if (lamps) quench();
     // Everything but the banner and the self-check, which outlive a level.
     var check = $('check');
     Array.prototype.slice.call(arena.children).forEach(function (c) { if (c !== banner && c !== check) arena.removeChild(c); });
@@ -354,7 +469,14 @@ h1{margin:0;font-size:34px;letter-spacing:1px;color:var(--gold);
       rocks[l[0] + ',' + l[1]] = true;
     });
     rocks[level.tower[0] + ',' + level.tower[1]] = true;
+    // A link under the lamps it joins, a beacon a lamp the keeper cannot
+    // reach.
+    links = (level.beacons || []).map(function (b) { return { from: b.from, to: b.at, el: link(b.from, b.at) }; });
     lamps = level.lamps.map(function (l) { return { x: l[0], y: l[1], lit: false, el: tile('lamp', l[0], l[1]) }; });
+    (level.beacons || []).forEach(function (b) {
+      lamps.push({ x: b.at[0], y: b.at[1], lit: false, beacon: true, el: tile('lamp beacon', b.at[0], b.at[1]) });
+    });
+    if (level.beacons) lamps.forEach(function (l) { var f = document.createElement('div'); f.className = 'flame'; l.el.appendChild(f); });
     lanes = level.lanes.map(function (spec) {
       var lane = document.createElement('div'); lane.className = 'lane'; place(lane, 0, spec.row);
       spec.boats.forEach(function (off) {
@@ -383,7 +505,102 @@ h1{margin:0;font-size:34px;letter-spacing:1px;color:var(--gold);
     $('lshows').textContent = 'shows off ' + level.shows.map(function (k) { return FEATURES[k].name; }).join(', ');
     hud();
     clearFog();
+    if (level.beacons) kindleWorkers();
     if ($('check').style.display === 'block') checks();
+  }
+
+  // A dotted line from tile `a`'s centre to tile `b`'s: as long as the
+  // distance between them (tiles are square, so a tile's width measures it
+  // at any angle) and turned towards `b`.
+  function link(a, b) {
+    var el = document.createElement('div'), dx = b[0] - a[0], dy = b[1] - a[1];
+    el.className = 'link';
+    el.style.left = ((a[0] + 0.5) * 100 / COLS) + '%';
+    el.style.top = ((a[1] + 0.5) * 100 / ROWS) + '%';
+    el.style.width = (Math.sqrt(dx * dx + dy * dy) * 100 / COLS) + '%';
+    el.style.transform = 'rotate(' + (Math.atan2(dy, dx) * 180 / Math.PI) + 'deg)';
+    var spark = document.createElement('div'); spark.className = 'spark'; el.appendChild(spark);
+    arena.appendChild(el);
+    return el;
+  }
+
+  function lampAt(p) { for (var i = 0; i < lamps.length; i++) if (lamps[i].x === p[0] && lamps[i].y === p[1]) return lamps[i]; return null; }
+  function lampClass(l) { return 'tile lamp' + (l.beacon ? ' beacon' : '') + (l.lit ? ' lit' : ''); }
+
+  // A worker for every lamp of the level, and a channel for every link: its
+  // first port to the lamp the flame leaves, its second to the beacon it
+  // reaches. Each worker's ports go with its `init`, the one in before the
+  // one out. A page that cannot start one says so, and the keeper's lamps
+  // light without workers: a throw here would end the key or the frame
+  // that built the level or sent the keeper back.
+  function kindleWorkers() {
+    var u = workerURLs();
+    if (!u) return noWorkers('');
+    var g = ++generation;
+    try {
+      lamps.forEach(function (l) {
+        l.worker = new Worker(u.lamp);
+        l.worker.onmessage = function (e) { if (g === generation) fromLamp(l, e.data); };
+        l.worker.onerror = function () { if (g === generation) failed('A lamp\'s worker failed.'); };
+        l.inPort = l.outPort = null;
+      });
+      links.forEach(function (k) {
+        var ch = new MessageChannel();
+        lampAt(k.from).outPort = ch.port1;
+        lampAt(k.to).inPort = ch.port2;
+      });
+      lamps.forEach(function (l) {
+        var ports = [];
+        if (l.inPort) ports.push(l.inPort);
+        if (l.outPort) ports.push(l.outPort);
+        l.worker.postMessage({ cmd: 'init', wick: u.wick, oil: u.oil, hasIn: !!l.inPort, hasOut: !!l.outPort }, ports);
+        l.inPort = l.outPort = null;
+      });
+    } catch (e) {
+      quench();
+      noWorkers(e.name + ': ' + e.message + '. ');
+    }
+  }
+
+  function noWorkers(why) {
+    banner.innerHTML = 'This level needs Workers.<small>' + why + 'N for the next level</small>';
+    banner.style.display = 'block';
+  }
+
+  // Every lamp worker terminated, and nothing they had queued heard; their
+  // flickers end with them, as an animation outlives its element.
+  function quench() {
+    generation++;
+    lamps.forEach(function (l) {
+      if (l.worker) { l.worker.terminate(); l.worker = null; }
+      if (l.flicker) { l.flicker.cancel(); l.flicker = null; }
+    });
+  }
+
+  function failed(what) {
+    banner.innerHTML = what + '<small>R to try again</small>';
+    banner.style.display = 'block';
+  }
+
+  // What a lamp's worker says: lit (its oil fetched), handing its flame on
+  // (a spark runs the link while it waits), the flicker it composed, or
+  // dry (its oil could not be fetched).
+  function fromLamp(l, d) {
+    if (d.dry) failed('A lamp\'s worker could not fetch its oil.');
+    else if (d.lit) {
+      l.lit = true; l.el.className = lampClass(l);
+      links.forEach(function (k) { if (k.to[0] === l.x && k.to[1] === l.y) k.el.className = 'link lit'; });
+      hud(); won();
+    } else if (d.passing) {
+      links.forEach(function (k) {
+        if (k.from[0] !== l.x || k.from[1] !== l.y || !k.el.firstChild.animate) return;
+        k.el.firstChild.animate([{ transform: 'translateX(-100%)', opacity: 1 }, { transform: 'translateX(0%)', opacity: 1 }],
+                                { duration: 700, easing: 'ease-in' });
+      });
+    } else if (d.flicker && l.lit && !l.flicker && l.el.lastChild.animate) {
+      l.flicker = l.el.lastChild.animate(d.flicker.concat([d.flicker[0]]).map(function (v) { return { transform: 'scale(' + (v * 1.4) + ')' }; }),
+                                         { duration: d.beat, iterations: Infinity });
+    }
   }
 
   function hud() {
@@ -412,13 +629,21 @@ h1{margin:0;font-size:34px;letter-spacing:1px;color:var(--gold);
     if (whirls[x + ',' + y]) bumped();
   }
 
+  // A lamp with a worker is lit by it, once the worker says so (fromLamp);
+  // any other is lit at once.
   function light() {
     if (done) return;
     lamps.forEach(function (l) {
-      if (!l.lit && l.x === pos[0] && l.y === pos[1]) { l.lit = true; l.el.className = 'tile lamp lit'; }
+      if (l.lit || l.x !== pos[0] || l.y !== pos[1]) return;
+      if (l.worker) { l.worker.postMessage({ cmd: 'light' }); return; }
+      l.lit = true; l.el.className = lampClass(l);
     });
     hud();
-    if (lamps.every(function (l) { return l.lit; })) {
+    won();
+  }
+
+  function won() {
+    if (!done && lamps.every(function (l) { return l.lit; })) {
       done = true;
       var best = parseInt(store('lamplighter.best.' + at) || '0', 10);
       if (!best || moves < best) store('lamplighter.best.' + at, String(moves));
@@ -438,11 +663,14 @@ h1{margin:0;font-size:34px;letter-spacing:1px;color:var(--gold);
   }
 
   // Hit by a boat or caught by a whirlpool: back to the dock, and every
-  // lamp lit goes out.
+  // lamp lit goes out. Lamp workers are terminated, and new ones stand in.
   function bumped() {
     keeper.className = 'tile';
     pos = level.start.slice(); place(keeper, pos[0], pos[1]);
-    lamps.forEach(function (l) { l.lit = false; l.el.className = 'tile lamp'; });
+    quench();
+    lamps.forEach(function (l) { l.lit = false; l.el.className = lampClass(l); });
+    links.forEach(function (k) { k.el.className = 'link'; });
+    if (level.beacons) kindleWorkers();
     hud();
     if (keeper.animate) keeper.animate([{ opacity: 0.2 }, { opacity: 1 }], { duration: 500, iterations: 2 });
   }
@@ -503,6 +731,7 @@ h1{margin:0;font-size:34px;letter-spacing:1px;color:var(--gold);
   });
 
   $('status').style.display = 'none';
+  probeWorkers();
   // lamplighter.html#4 opens at level 4, in a browser whose document keeps
   // the address's fragment (yonder's does not: DEBTS.md).
   var asked = parseInt(location.hash.slice(1), 10);

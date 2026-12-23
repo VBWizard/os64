@@ -22,6 +22,13 @@ typedef struct yonder_keep_key {
 } yonder_keep_key_t;
 enum { YONDER_KEEP_NO = 0, YONDER_KEEP_MAKE, YONDER_KEEP_HAVE };
 
+// A text field's inks (the `control` verb, below), flow colours with their
+// transparency: its value's, its text's fill as a page's text run is
+// filled, and its placeholder's (flow_style_t.placeholder_color).
+typedef struct {
+    uint32_t text, placeholder;
+} yonder_field_ink_t;
+
 // Everything is in PAGE coordinates — a box in a fixed subtree moved there
 // by the scroll, which the painter does for every verb — and the executor
 // moves it onto the glass; between a through_open and its close, in that
@@ -39,8 +46,12 @@ typedef struct {
                  os64_gui_rect_t clip, uint32_t colour);
     // A fetched picture or an outer inline SVG viewport, and a form control, at the content rectangle.
     void (*image)(void *ctx, const flow_box_t *box, os64_gui_rect_t content, os64_gui_rect_t clip);
+    // A text field the painter draws the box of (flow_style_t.field) is
+    // handed its INKS, `ink` non-NULL: what is written on the paper the
+    // painter laid is in colours the painter decides, as the page's own
+    // text is (dark pages relight them alike). NULL for any other control.
     void (*control)(void *ctx, const flow_box_t *box, os64_gui_rect_t content,
-                    os64_gui_rect_t clip);
+                    os64_gui_rect_t clip, const yonder_field_ink_t *ink);
     // A picture BEHIND a box (YONDER.md § Y5b). With `area` NULL, only
     // asks: true when a sheet or an attribute puts one there. Otherwise
     // sheet layer `layer`'s picture — or, at -1, the `background`
@@ -179,6 +190,10 @@ typedef struct {
     // drawn, for a frame it has no document for, which the painter then
     // gives the stand-in. NULL: every frame is a stand-in.
     bool (*frame)(void *ctx, const flow_box_t *box, os64_gui_rect_t content, os64_gui_rect_t clip);
+    // The page's zoom in thousandths (flow_env_t.zoom), for what the painter
+    // draws in CSS pixels of its own: a text field's well and an `auto`
+    // outline's two tones. 0 is 1000.
+    uint32_t zoom;
 } yonder_verbs_t;
 
 // Set in a `layer` handed to `backdrop`: the index is of a mask layer.
@@ -330,8 +345,9 @@ void yonder_paint_set_top(const os64_html_node_t *element);
 extern int32_t yonder_paint_groups_open;
 
 // One of `box`'s boxes — its border box `rect` (in any coordinates), or
-// the padding or content box inside it. A percentage padding counts as
-// none, as content_of's does; TEXT is the border box.
+// the padding or content box inside it: the content box layout placed, or
+// for a span's piece the style's border and px padding, a percentage
+// padding counting as none; TEXT is the border box.
 os64_gui_rect_t yonder_box_edge(const flow_box_t *box, os64_gui_rect_t rect, flow_edge_t edge);
 
 // Whether `box`'s visibility lets the painter draw it at all: visible, or

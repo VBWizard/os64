@@ -150,14 +150,16 @@ struct DMessage {
     const char *kind;
 };
 
-/* A post to another window (lanes.inc, A PORT CROSSES A LINK): the ask, its verb,
- * origins and lane filled in by the door, and who carries it, a handle's
- * holder or the posting port's binding. */
+/* A post to another window or a worker (lanes.inc, A PORT CROSSES A LINK):
+ * the ask, its verb, origins and lane filled in by the door, and who
+ * carries it, a handle's holder or the posting binding. `worker`: the link
+ * is a worker's, whose asks go to the workers provider. */
 typedef struct {
     DHandle *handle;
     os64_dom_t *provider;
     os64_dom_link_t link;
     os64_dom_link_ask_t ask;
+    bool worker;
 } DFarPost;
 static int far_post(os64_dom_t *dom, JSContext *ctx, DFarPost *post, DClone *clone, const JSValue *transfer,
                     size_t count);
@@ -630,6 +632,7 @@ struct DLane {
     uint32_t lane;
     uint8_t state;
     bool tried;                 /* its PORT_CLOSE answered FULL at this settle */
+    bool worker;                /* the link is a worker's: told through the workers provider */
     /* The far port, held while the lane is live; JS_UNDEFINED for a lane
      * closed as it arrived (past OS64_DOM_LANES_MAX). */
     JSValue proxy;
@@ -1001,6 +1004,16 @@ static int is_sequence(os64_dom_t *dom, JSContext *ctx, JSValueConst value)
     return sequence;
 }
 
+int d_post_transfer(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *argv, JSValue **transfer,
+                    size_t *count)
+{
+    int sequence = argc > 1 ? is_sequence(dom, ctx, argv[1]) : 0;
+    if (sequence < 0) return -1;
+    if (sequence == 0) return d_clone_transfer(dom, ctx, argc, argv, 1, transfer, count);
+    int converted = d_sequence(dom, ctx, argv[1], D_SEQUENCE_MAX, transfer, count);
+    return converted == 0 ? d_clone_objects(ctx, *transfer, *count) : converted;
+}
+
 /* postMessage(message, transfer) and postMessage(message, {transfer})
  * (HTML's message port post message steps): the overloads told apart as
  * WebIDL tells them (is_sequence), the message serialized whatever becomes
@@ -1031,14 +1044,7 @@ static JSValue port_member(JSContext *ctx, JSValueConst self, int argc, JSValueC
     if (p->shipped) return JS_UNDEFINED;
     JSValue *transfer = NULL;
     size_t count = 0;
-    int sequence = argc > 1 ? is_sequence(dom, ctx, argv[1]) : 0;
-    int converted = sequence < 0 ? -1 : 0;
-    if (sequence > 0) {
-        converted = d_sequence(dom, ctx, argv[1], D_SEQUENCE_MAX, &transfer, &count);
-        if (converted == 0) converted = d_clone_objects(ctx, transfer, count);
-    } else if (converted == 0) {
-        converted = d_clone_transfer(dom, ctx, argc, argv, 1, &transfer, &count);
-    }
+    int converted = d_post_transfer(dom, ctx, argc, argv, &transfer, &count);
     bool doomed = false;
     for (size_t i = 0; converted == 0 && i < count; i++) {
         if (same_object(transfer[i], self)) {
@@ -1236,12 +1242,16 @@ static int channel_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
 
 int d_message_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
 {
+    /* A worker's postMessage is its scope's (worker.c), not a window's. */
     if (d_clone_setup(dom, ctx, global) < 0 || d_message_event_install(dom, ctx, global) < 0 ||
-        d_method(dom, ctx, global, "postMessage", post_message, 1, 0) < 0 ||
+        (!d_is_worker(dom) && d_method(dom, ctx, global, "postMessage", post_message, 1, 0) < 0) ||
         channel_install(dom, ctx, global) < 0)
         return -1;
-    return d_event_handler(dom, ctx, global, D_EVENT_MESSAGE) < 0 ||
-           d_event_handler(dom, ctx, global, D_EVENT_MESSAGEERROR) < 0 ? -1 : 0;
+    /* A window's onmessage and onmessageerror are WindowEventHandlers',
+     * which event.c installs; a worker's are DedicatedWorkerGlobalScope's,
+     * installed here. */
+    return d_is_worker(dom) && (d_event_handler(dom, ctx, global, D_EVENT_MESSAGE) < 0 ||
+                                d_event_handler(dom, ctx, global, D_EVENT_MESSAGEERROR) < 0) ? -1 : 0;
 }
 
 #include "lanes.inc"

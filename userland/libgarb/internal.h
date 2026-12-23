@@ -120,6 +120,12 @@ typedef struct {
 // numbers past int64_t's reach included. `cap` of 48 always suffices.
 void garb_format_double(char *b, size_t cap, double v);
 
+// The value the tokenizer gives a number's text (tokenize.c), for a text
+// that is one number and nothing else, and the power of ten it works it
+// with.
+double garb_number_value(const char *s, size_t n);
+double garb_pow10(int32_t e);
+
 // Appending to a list held in the arena: the list doubles, and the arena
 // never takes the old half back, so this is for lists that stay small (a
 // selector's); parse.c builds its own on the scratch stack instead. Once

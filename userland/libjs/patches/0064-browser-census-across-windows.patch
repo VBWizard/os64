@@ -16,9 +16,9 @@
 # byte, the object's size held by a static assertion) names an object whose
 # immediate prototype it is, for a miss and a question, never a listing. A
 # miss that GET_FIELD_INLINE resumed at an exotic prototype for the
-# receiver is the receiver's. Export the language's prototypes
-# (JS_IsLanguagePrototype), and for a host's forward the chain test
-# (JS_CensusChainLacks) and the asking script's context
+# receiver is the receiver's, the global object's included. Export the
+# language's prototypes (JS_IsLanguagePrototype), and for a host's forward
+# the chain test (JS_CensusChainLacks) and the asking script's context
 # (JS_GetNearestScriptContext). No answer changes (YONDER_DIAGNOSTICS.md).
 --- a/quickjs.c
 +++ b/quickjs.c
@@ -248,7 +248,7 @@
      p->weakref_count = 0;
      p->u.opaque = NULL;
      p->shape = sh;
-@@ -10529,14 +10617,114 @@
+@@ -10529,14 +10617,119 @@
      return 0;
  }
  
@@ -349,7 +349,12 @@
 -   proxy's, an exotic object's, `super`'s), the miss of the object it began
 -   on and not of the prototype. A symbol or an index is not a name a page
 -   reached for. The lookup has two ends that say "not found":
-+   `receiver`. When `obj` is the global object, its handler hears the name.
++   `receiver`. When `obj` is the global object its handler hears the name,
++   and so it does when the receiver is the global object and its walk
++   resumed at an exotic prototype (js_census_resumed): a Window's named
++   properties object in the global's chain is where GET_FIELD_INLINE's read
++   of `window.x` goes on from. That test runs on a miss alone, and costs a
++   shape lookup on each object from the global to where the walk resumed.
 +   Otherwise the receiver is the object missed, heard as js_census_named
 +   names it (a marked object, or an instance of a prototype marked for its
 +   instances) by the member handler of the context that made that object
@@ -370,7 +375,7 @@
     JS_GetPropertyInternal's, and the inline field read in JS_CallInternal
     (GET_FIELD_INLINE), which never calls it when the chain is plain. Both
     come here. */
-@@ -10544,17 +10732,34 @@
+@@ -10544,17 +10737,36 @@
  {
      char buf[ATOM_GET_STR_BUF_SIZE];
      JSObject *p = JS_VALUE_GET_OBJ(obj);
@@ -380,7 +385,9 @@
 +    JSObject *missed, *named;
 +    JSContext *owner, *script;
 +
-+    if (p == JS_VALUE_GET_OBJ(ctx->global_obj)) {
++    if (p == JS_VALUE_GET_OBJ(ctx->global_obj) ||
++        (JS_VALUE_GET_TAG(receiver) == JS_TAG_OBJECT && JS_VALUE_GET_OBJ(receiver) == JS_VALUE_GET_OBJ(ctx->global_obj) &&
++         js_census_resumed(p, JS_VALUE_GET_OBJ(receiver), prop))) {
 +        if (__JS_AtomIsTaggedInt(prop) || JS_AtomGetKind(ctx, prop) != JS_ATOM_KIND_STRING)
 +            return;
 +        script = js_census_script_realm(ctx);
@@ -412,7 +419,7 @@
  }
  
  JSValue JS_GetPropertyInternal(JSContext *ctx, JSValueConst obj,
-@@ -10949,61 +11154,53 @@
+@@ -10949,61 +11161,53 @@
      }
  }
  
@@ -510,7 +517,7 @@
  {
      JSValue at, next;
      int ret = 0;
-@@ -11022,9 +11219,12 @@
+@@ -11022,9 +11226,12 @@
              break;
          at = next;
      }
@@ -525,7 +532,7 @@
      while (ret == 0 && JS_VALUE_GET_TAG(at) == JS_TAG_OBJECT) {
          if (JS_VALUE_GET_OBJ(at)->class_id == JS_CLASS_PROXY) {
              JS_FreeValue(ctx, at);
-@@ -11044,6 +11244,42 @@
+@@ -11044,6 +11251,42 @@
      return 0;
  }
  
@@ -568,7 +575,7 @@
  /* os64: a page's QUESTION about a name, told to the ask handlers
     (JS_SetGlobalAskHandler, JS_SetMemberAskHandler) and never to the miss
     handlers, which hear lookups alone, when its answer says the name is not
-@@ -11052,47 +11288,102 @@
+@@ -11052,47 +11295,102 @@
     query, propertyIsEnumerable) that found no own property, when nothing on
     the chain has one either (`own` TRUE): `navigator.hasOwnProperty(
     'userAgent')` is no in every browser, since the name is the prototype's,

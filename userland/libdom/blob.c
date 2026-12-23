@@ -78,9 +78,10 @@ static void iterator_close(JSContext *ctx, JSValueConst iterator)
 }
 
 /* How sequence() converts each item as it is yielded: not at all, to a
- * number, or to a BlobPart (a BufferSource or a Blob as it is, anything
- * else its string). */
-enum { SEQ_ANY, SEQ_NUMBERS, SEQ_BLOB_PARTS };
+ * number, to a BlobPart (a BufferSource or a Blob as it is, anything
+ * else its string), or to an Element (one of the binding cluster's, as it
+ * is; anything else a TypeError). */
+enum { SEQ_ANY, SEQ_NUMBERS, SEQ_BLOB_PARTS, SEQ_ELEMENTS };
 
 /* A BlobPart: `item` (taken) as it is, or its string; JS_EXCEPTION. The
  * ToString half of USVString, which can run page code; the lone surrogates
@@ -164,6 +165,14 @@ static int sequence(os64_dom_t *dom, JSContext *ctx, JSValueConst value, size_t 
         } else if (convert == SEQ_BLOB_PARTS) {
             item = blob_part(dom, ctx, item);
             if (JS_IsException(item)) { iterator_close(ctx, iterator); result = -1; break; }
+        } else if (convert == SEQ_ELEMENTS) {
+            const os64_html_node_t *node = JS_IsObject(item) ? d_node(dom, ctx, item) : NULL;
+            if (node == NULL || node->kind != OS64_HTML_ELEMENT) {
+                JS_FreeValue(ctx, item);
+                if (node != NULL || !JS_HasException(ctx)) JS_ThrowTypeError(ctx, "Expected a sequence of Elements");
+                result = -1;
+                break;
+            }
         }
         if (n == max) {
             JS_FreeValue(ctx, item);
@@ -197,10 +206,16 @@ static int sequence(os64_dom_t *dom, JSContext *ctx, JSValueConst value, size_t 
 }
 int d_sequence(os64_dom_t *dom, JSContext *ctx, JSValueConst value, size_t max, JSValue **out, size_t *count)
 { return sequence(dom,ctx,value,max,out,count,SEQ_ANY); }
-/* WebIDL numeric sequences convert each yielded value before requesting the
- * next item, including iterator closing when that conversion throws. */
+/* WebIDL's numeric and Element sequences convert each yielded value before
+ * requesting the next item. A numeric conversion that throws closes the
+ * iterator; an Element check that fails leaves it unclosed, as WebIDL's
+ * conversion does (it propagates the error with no IteratorClose) and as
+ * Chrome 159 does (the kit's ariaiter capture). */
 int d_double_sequence(os64_dom_t *dom, JSContext *ctx, JSValueConst value, size_t max, JSValue **out, size_t *count)
 { return sequence(dom,ctx,value,max,out,count,SEQ_NUMBERS); }
+int d_element_sequence(os64_dom_t *dom, JSContext *ctx, JSValueConst value, size_t max, JSValue **out,
+                       size_t *count)
+{ return sequence(dom,ctx,value,max,out,count,SEQ_ELEMENTS); }
 
 
 void d_bytes_free(JSContext *ctx, DBytes *b)

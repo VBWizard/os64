@@ -6,6 +6,7 @@
 // CSS 2.1. Incremental-layout cases additionally compare independent whole
 // layouts, proving equivalence and ownership rather than spec conformance.
 
+#include <dirent.h>
 #include <float.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -159,6 +160,14 @@ static os64_font_status_t test_fonts(void *ctx, const flow_family_list_t *famili
     primary->ascent = (int32_t)px * 48;
     primary->descent = (int32_t)px * 16;
     primary->line_height = (int32_t)px * 80;
+    // The test face's own widths (test_libflow_fonts.c); a family named
+    // "no-average" is that face answering as one with no average of its
+    // own does (os64_font_face_info_t): the same advance, and no extent.
+    bool no_average = false;
+    for (uint32_t k = 0; k < families->count; k++)
+        no_average |= families->names[k].len == 10 && memcmp(families->names[k].name, "no-average", 10) == 0;
+    primary->avg_advance = (int32_t)px * 32;
+    primary->max_extent = no_average ? 0 : (int32_t)px * (kind == 'M' ? 32 : 48);
     return OS64_FONT_OK;
 }
 
@@ -1411,9 +1420,11 @@ static void layout_sweep(void)
 #include "test_libflow_cover.inc"
 #include "test_libflow_cliptext.inc"
 #include "test_libflow_motion.inc"
+#include "test_libflow_transitions.inc"
 #include "test_libflow_computed.inc"
 #include "test_libflow_script.inc"
 #include "test_libflow_restyle.inc"
+#include "test_libflow_fields.inc"
 #include "test_libflow_snapshot.inc"
 #include "test_libflow_shadow.inc"
 #include "test_libflow_graft.inc"
@@ -1422,6 +1433,11 @@ static void layout_sweep(void)
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && strcmp(argv[1], "--fields") == 0) {
+        text_setup(); field_cases(); door_cases(); text_teardown();
+        printf("libflow fields: %d checks, %d failed%s\n", checks, failures, live ? " (AND LEAKED)" : "");
+        return failures != 0 || live != 0;
+    }
     if (argc == 2 && strcmp(argv[1], "--restyle") == 0) {
         text_setup(); restyle_in_place_cases(); pending_cases(); text_teardown();
         printf("libflow restyle: %d checks, %d failed%s\n", checks, failures, live ? " (AND LEAKED)" : "");
@@ -1471,6 +1487,7 @@ int main(int argc, char **argv)
         computed_round2_cases();
         computed_svg_cases();
         conic_computed_cases();
+        transition_runs_cases();
         text_teardown();
         printf("libflow: %d checks, %d failed%s\n", checks, failures,
                live != 0 ? " (AND LEAKED)" : "");
@@ -1536,6 +1553,14 @@ int main(int argc, char **argv)
     // test_libflow_percent_height_mutants.py.
     bool origin = argc == 2 && strcmp(argv[1], "--origin") == 0;
     bool percent = argc == 2 && strcmp(argv[1], "--percent-height") == 0;
+    // `--transitions`: test_libflow_transitions.inc's cases alone.
+    if (argc == 2 && strcmp(argv[1], "--transitions") == 0) {
+        text_setup();
+        transition_cases();
+        text_teardown();
+        printf("libflow: %d checks, %d failed%s\n", checks, failures, live != 0 ? " (AND LEAKED)" : "");
+        return failures != 0 || live != 0 ? 1 : 0;
+    }
     // `--script-effects`: test_libflow_script.inc's cases alone, a script's
     // effects and their composite, for test_web_animations_mutants.py.
     bool scripted = argc == 2 && strcmp(argv[1], "--script-effects") == 0;
@@ -1621,6 +1646,7 @@ int main(int argc, char **argv)
     transform_cases();
     cliptext_cases();
     motion_cases();
+    transition_cases();
     restyle_cases();
     snapshot_cases();
     shadow_flow_cases();
@@ -1636,6 +1662,7 @@ int main(int argc, char **argv)
     pending_cases();
     restyle_mutations();
     restyle_recompute_walk();
+    field_cases();
     computed_cases();
     computed_round1_cases();
     computed_round2_cases();
